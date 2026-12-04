@@ -18,7 +18,7 @@ import { readSchemaVersion, setSchemaVersion, XOPC_DB_SCHEMA_VERSION } from '../
 import { appendTranscriptEntry, loadTranscriptRowsForSession } from '../../storage/sqlite/transcript-repository.js';
 import { buildSessionContextForLlm } from '../../session/session-context-for-llm.js';
 import { materializeTaskHandoffFile, resolveTaskHandoffReferences } from '../task-handoff.js';
-import { createPersonalTaskTool } from '../../agent/tools/personal-task-tool.js';
+import { createDelegateTaskTool } from '../../agent/tools/delegate-task-tool.js';
 import { TaskReadModelProjector } from '../task-read-model-projector.js';
 import { TaskRepository } from '../task-repository.js';
 import { resolveMediaReference } from '../../media/media-reference.js';
@@ -38,7 +38,7 @@ import { TaskCollaborationRepository } from '../task-collaboration-repository.js
 import { TaskOriginRepository } from '../task-origin-repository.js';
 import { decisionFromTask } from '../home-query-service.js';
 import { isTaskInputNotificationActionable, notificationPlanFromGatewayEvent } from '../../notifications/planner.js';
-import { PersonalPromptContext } from '../../personal-agent/prompt-context.js';
+import { AssistantPromptContext } from '../../assistant/prompt-context.js';
 import type { ClientHistoryMessage } from '../../session/client-history.js';
 import { SessionStore } from '../../session/store.js';
 import { resetSessionRecord } from '../../storage/sqlite/session-repository.js';
@@ -48,19 +48,19 @@ import { createDevice, issueDeviceTokenPair } from '../../storage/sqlite/device-
 import type { GatewayService } from '../../gateway/service.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
-import { personalAgentId } from '../../personal-agent/repository.js';
-import { PERSONAL_PERSONA_GUIDANCE } from '../../personal-agent/persona.js';
-import { PersonalReplyComposer, buildPersonalReplyPrompt, parsePersonalReplyDraft, type PersonalReplyPacket } from '../../personal-agent/reply-composer.js';
+import { assistantAgentId } from '../../assistant/repository.js';
+import { PERSONAL_PERSONA_GUIDANCE } from '../../assistant/persona.js';
+import { AssistantReplyComposer, buildAssistantReplyPrompt, parseAssistantReplyDraft, type AssistantReplyPacket } from '../../assistant/reply-composer.js';
 import * as modelCalls from '../../providers/model-call.js';
 import * as providers from '../../providers/index.js';
-import * as resultReader from '../../personal-agent/result-reader.js';
-import { personalPerformanceSnapshot } from '../../personal-agent/performance.js';
+import * as resultReader from '../result-reader/result-reader.js';
+import { assistantPerformanceSnapshot } from '../../assistant/performance.js';
 import { insertSessionInput, claimNextSessionInput, finishSessionInputRun, bumpSessionInputRevision, findSessionInput } from '../../storage/sqlite/session-input-repository.js';
 
 describe('background task result delivery', () => {
   let stateDir: string;
   beforeEach(() => {
-    vi.spyOn(resultReader, 'warmPersonalResult').mockImplementation(() => {});
+    vi.spyOn(resultReader, 'warmTaskResult').mockImplementation(() => {});
     stateDir = mkdtempSync(join(tmpdir(), 'xopc-task-result-'));
     vi.stubEnv('XOPC_STATE_DIR', stateDir);
     resetXopcDatabaseSingletonForTest();
@@ -106,9 +106,9 @@ describe('background task result delivery', () => {
   function markPersonal(conversationId: string) {
     const repository = new AgentCatalogRepository();
     repository.ensureInitialized();
-    const agentId = personalAgentId('local-owner');
+    const agentId = assistantAgentId('local-owner');
     repository.create({ id: agentId, models: { chat: { primary: 'test/personal', fallbacks: [] } }, profile: { name: 'Ada', style: 'Natural and clear' } }, { ready: true });
-    getSqliteDatabase().prepare("UPDATE sessions SET agent_id = ?, custom_data_json = json_set(COALESCE(custom_data_json, '{}'), '$.personalAgent', 1) WHERE conversation_id = ?")
+    getSqliteDatabase().prepare("UPDATE sessions SET agent_id = ?, custom_data_json = json_set(COALESCE(custom_data_json, '{}'), '$.assistant', 1) WHERE conversation_id = ?")
       .run(agentId, conversationId);
   }
 
@@ -246,8 +246,8 @@ describe('background task result delivery', () => {
     const { main, taskId, runId } = task();
     markPersonal(main.key);
     const board = new TaskCollaborationRepository();
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => main.key,
-      getCurrentAgentId: () => personalAgentId('local-owner') });
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => main.key,
+      getCurrentAgentId: () => assistantAgentId('local-owner') });
     await tool.execute('final-only', { command: 'follow_up', taskId, notificationPreference: 'final_only' });
     expect(getTaskNotificationPreference(taskId, main.key)).toBe('final_only');
     board.append({ taskId, taskRunId: runId, authorKind: 'worker_agent', authorId: 'worker',
@@ -321,11 +321,11 @@ describe('background task result delivery', () => {
     board.markMainUpdateDelivered(progress.id);
     const question = board.append({ taskId, taskRunId: runId, authorKind: 'worker_agent', authorId: 'worker',
       kind: 'question', body: 'Which version?', idempotencyKey: 'sketch-question' });
-    board.append({ taskId, authorKind: 'main_agent', authorId: personalAgentId('local-owner'),
+    board.append({ taskId, authorKind: 'main_agent', authorId: assistantAgentId('local-owner'),
       kind: 'answer', body: 'Version two', causationId: question.id, idempotencyKey: 'sketch-answer' });
 
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => main.key,
-      getCurrentAgentId: () => personalAgentId('local-owner') });
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => main.key,
+      getCurrentAgentId: () => assistantAgentId('local-owner') });
     const status = await tool.execute('compact-status', { command: 'get', taskId, section: 'status' });
     expect(JSON.parse(status.content[0].text).summary.lastDeliveredUpdate)
       .toEqual({ entryId: progress.id, text: 'The sketch is ready.' });
@@ -341,8 +341,8 @@ describe('background task result delivery', () => {
     coordinator.captureOutcome(await image(runId));
     const initial = { status: 'not_delivered', availableFileCount: 0 };
     expect(results.fileDeliveryState(taskId, main.key)).toEqual(initial);
-    expect(new PersonalPromptContext().build(undefined, main.key)).toContain('"fileDelivery":{"status":"not_delivered"');
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => main.key, getCurrentAgentId: () => personalAgentId('local-owner') });
+    expect(new AssistantPromptContext().build(undefined, main.key)).toContain('"fileDelivery":{"status":"not_delivered"');
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => main.key, getCurrentAgentId: () => assistantAgentId('local-owner') });
     const read = await tool.execute('delivery-status', { command: 'get', taskId, section: 'receipts' });
     expect(JSON.parse(read.content[0].text).fileDelivery).toEqual(initial);
 
@@ -378,9 +378,9 @@ describe('background task result delivery', () => {
     const db = getSqliteDatabase();
     const before = db.prepare('SELECT delivery_id,payload_json FROM task_result_deliveries').get() as { delivery_id: string; payload_json: string };
     const delivery = JSON.parse(before.payload_json);
-    expect(resultReader.listPersonalResults(main.key).items[0].baselineVersion).toBe(resultReferenceVersion(delivery));
+    expect(resultReader.listTaskResults(main.key).items[0].baselineVersion).toBe(resultReferenceVersion(delivery));
     expect(new TaskReadModelProjector().get(taskId)?.allowedCommands).toContain('revise');
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => main.key, getCurrentAgentId: () => personalAgentId('local-owner') });
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => main.key, getCurrentAgentId: () => assistantAgentId('local-owner') });
     const input = { taskId, conversationId: main.key, baselineResultId: delivery.deliveryId,
       baselineVersion: resultReferenceVersion(delivery), expectedVersion: new TaskRepository().require(taskId).version,
       instruction: 'Change the sunset to blue. Retain the rest.', idempotencyKey: 'blue-revision' };
@@ -410,7 +410,7 @@ describe('background task result delivery', () => {
     if (!next.ok || !next.runId) throw new Error('Expected a new root Run');
     expect(next.runId).not.toBe(runId);
     expect(new TaskConversationRepository().activateExecutionSession({ taskId, conversationId: worker.key, agentId: 'worker', runId: next.runId }).assignmentEpoch).toBeGreaterThan(delivery.assignmentEpoch);
-    await expect(tool.execute('bad-command', { command: 'start', taskId } as never)).rejects.toThrow(/Unsupported personal_task command/);
+    await expect(tool.execute('bad-command', { command: 'start', taskId } as never)).rejects.toThrow(/Unsupported delegate_task command/);
     await resolveTaskHandoffReferences(taskId);
     const workspace = join(stateDir, 'executor'); mkdirSync(workspace);
     const copy = await materializeTaskHandoffFile(taskId, 1, workspace, ConfigSchema.parse({}));
@@ -530,7 +530,7 @@ describe('background task result delivery', () => {
     expect(new TaskRepository().require(taskId)).toMatchObject({ phase: 'closed', resolution: 'done' });
     const deliver = new TaskResultDeliveryService();
     const compose = vi.fn(async () => 'This would change the answer.');
-    const composer = new PersonalReplyComposer(compose);
+    const composer = new AssistantReplyComposer(compose);
     await deliver.drain(vi.fn());
     if (mode === 'busy personal') getSqliteDatabase().prepare('UPDATE task_result_deliveries SET created_at = ?').run(Date.now() - 6000);
     await composer.drain(vi.fn(), () => mode !== 'busy personal');
@@ -549,18 +549,18 @@ describe('background task result delivery', () => {
     const repository = new TaskResultDeliveryRepository();
     for (let i = 0; i < 8; i++) repository.retry(row.delivery_id, 'offline');
     expect(db.prepare('SELECT status FROM task_result_deliveries').get()).toMatchObject({ status: 'failed' });
-    expect(resultReader.listPersonalResults(main.key).items[0].deliveryState).toBe('failed');
-    expect(resultReader.retryPersonalResultDelivery(main.key, row.delivery_id)).toMatchObject({ retryQueued: true, executionRestarted: false });
+    expect(resultReader.listTaskResults(main.key).items[0].deliveryState).toBe('failed');
+    expect(resultReader.retryTaskResultDelivery(main.key, row.delivery_id)).toMatchObject({ retryQueued: true, executionRestarted: false });
     await new TaskResultDeliveryService().drain(vi.fn());
-    await new PersonalReplyComposer(async () => 'Delivered retained result.').drain(vi.fn());
+    await new AssistantReplyComposer(async () => 'Delivered retained result.').drain(vi.fn());
     const count = loadTranscriptRowsForSession(main.key).length;
     db.prepare('UPDATE task_result_deliveries SET notified_at = -1, reply_notified_at = -1, reply_attempts = 8').run();
-    expect(resultReader.retryPersonalResultDelivery(main.key, row.delivery_id)).toMatchObject({ retryQueued: true });
+    expect(resultReader.retryTaskResultDelivery(main.key, row.delivery_id)).toMatchObject({ retryQueued: true });
     await new TaskResultDeliveryService().drain(vi.fn());
-    await new PersonalReplyComposer(vi.fn()).drain(vi.fn());
+    await new AssistantReplyComposer(vi.fn()).drain(vi.fn());
     expect(loadTranscriptRowsForSession(main.key)).toHaveLength(count);
     expect(db.prepare('SELECT count(*) AS n FROM task_runs').get()).toMatchObject({ n: 1 });
-    expect(resultReader.retryPersonalResultDelivery(main.key, row.delivery_id)).toMatchObject({ retryQueued: false });
+    expect(resultReader.retryTaskResultDelivery(main.key, row.delivery_id)).toMatchObject({ retryQueued: false });
   });
 
   it('delivers deterministic retained text after five seconds while foreground is unavailable, exactly once', async () => {
@@ -571,7 +571,7 @@ describe('background task result delivery', () => {
     await new TaskResultDeliveryService().drain(vi.fn());
     getSqliteDatabase().prepare('UPDATE task_result_deliveries SET created_at = ?').run(Date.now() - 6000);
     const compose = vi.fn(async () => 'Should not run'); const notify = vi.fn();
-    const composer = new PersonalReplyComposer(compose);
+    const composer = new AssistantReplyComposer(compose);
     await composer.drain(notify, () => false); await composer.drain(notify, () => false);
     expect(compose).not.toHaveBeenCalled(); expect(notify).toHaveBeenCalledOnce();
     expect(loadTranscriptRowsForSession(main.key)).toHaveLength(1);
@@ -585,7 +585,7 @@ describe('background task result delivery', () => {
     const tasks = [task(), task(), task()];
     markPersonal(tasks[0].main.key);
     for (const item of tasks.slice(1)) getSqliteDatabase().prepare('UPDATE sessions SET agent_id=?, custom_data_json=? WHERE conversation_id=?')
-      .run(personalAgentId('local-owner'), JSON.stringify({ personalAgent: true }), item.main.key);
+      .run(assistantAgentId('local-owner'), JSON.stringify({ assistant: true }), item.main.key);
     for (const item of tasks) {
       const outcome = await image(item.runId); outcome.deliverables = [];
       item.coordinator.captureOutcome(outcome);
@@ -593,7 +593,7 @@ describe('background task result delivery', () => {
     }
     await new TaskResultDeliveryService().drain(vi.fn());
     const notify = vi.fn(); const compose = vi.fn(async () => { throw new Error('429 rate limited'); });
-    const composer = new PersonalReplyComposer(compose);
+    const composer = new AssistantReplyComposer(compose);
     try {
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(Date.now() + 5100);
@@ -604,7 +604,7 @@ describe('background task result delivery', () => {
         const rows = loadTranscriptRowsForSession(item.main.key);
         expect(rows).toHaveLength(1);
         expect(JSON.stringify(rows)).toContain(`Retained result ${item.taskId}`);
-        const sample = personalPerformanceSnapshot().find(row => row.phase === 'busy_fallback' && row.taskId === item.taskId);
+        const sample = assistantPerformanceSnapshot().find(row => row.phase === 'busy_fallback' && row.taskId === item.taskId);
         expect(sample?.durationMs).toBeGreaterThanOrEqual(5100);
         expect(sample?.durationMs).toBeLessThanOrEqual(6000);
       }
@@ -621,14 +621,14 @@ describe('background task result delivery', () => {
     let started!: () => void;
     let observedSignal: AbortSignal | undefined;
     const began = new Promise<void>(resolve => { started = resolve; });
-    const compose = async (_packet: PersonalReplyPacket, signal: AbortSignal) => {
+    const compose = async (_packet: AssistantReplyPacket, signal: AbortSignal) => {
       observedSignal = signal; started(); return new Promise<string>(resolve => { release = resolve; });
     };
     const notify = vi.fn();
-    const slow = new PersonalReplyComposer(compose).drain(notify);
+    const slow = new AssistantReplyComposer(compose).drain(notify);
     await began;
     getSqliteDatabase().prepare('UPDATE task_result_deliveries SET created_at = ?').run(Date.now() - 6000);
-    await new PersonalReplyComposer(vi.fn()).drain(notify, () => false);
+    await new AssistantReplyComposer(vi.fn()).drain(notify, () => false);
     await slow;
     expect(observedSignal?.aborted).toBe(true);
     release('Late model draft'); await Promise.resolve();
@@ -640,7 +640,7 @@ describe('background task result delivery', () => {
   it('composes personal text once, retains report sources internally, and recovers push failure without regenerating', async () => {
     const { main, coordinator, runId } = task();
     markPersonal(main.key);
-    const profileDir = join(stateDir, 'agents', personalAgentId('local-owner'), 'profile');
+    const profileDir = join(stateDir, 'agents', assistantAgentId('local-owner'), 'profile');
     mkdirSync(profileDir, { recursive: true });
     const soul = 'Use gentle, dry wit and a patient voice. CUSTOM_PERSONAL_SOUL';
     writeFileSync(join(profileDir, 'SOUL.md'), soul);
@@ -653,8 +653,8 @@ describe('background task result delivery', () => {
     coordinator.finalize({ status: 'succeeded', summary: 'Report ready', assistantText: 'Finding: sunset. https://example.test/source' });
     await new TaskResultDeliveryService().drain(vi.fn());
     expect(loadTranscriptRowsForSession(main.key)).toHaveLength(0);
-    const compose = vi.fn(async (packet: PersonalReplyPacket) => {
-      const prompt = buildPersonalReplyPrompt(packet);
+    const compose = vi.fn(async (packet: AssistantReplyPacket) => {
+      const prompt = buildAssistantReplyPrompt(packet);
       expect(prompt).toContain('Ada');
       expect(prompt).toContain('Tone: friendly and natural.');
       expect(prompt).toContain('Draw sunset');
@@ -663,17 +663,17 @@ describe('background task result delivery', () => {
       expect(prompt).toContain('CUSTOM_PERSONAL_SOUL');
       expect(prompt).not.toContain('OTHER_AGENT_SOUL');
       expect(prompt).not.toContain('UNTRUSTED_LONG_WORKER_INSTRUCTIONS');
-      return parsePersonalReplyDraft('The sunset finding is ready.', packet);
+      return parseAssistantReplyDraft('The sunset finding is ready.', packet);
     });
-    await new PersonalReplyComposer(compose).drain(async () => { throw new Error('Disconnected'); });
+    await new AssistantReplyComposer(compose).drain(async () => { throw new Error('Disconnected'); });
     expect(loadTranscriptRowsForSession(main.key)).toHaveLength(1);
     expect(readFileSync(join(profileDir, 'SOUL.md'), 'utf-8')).toBe(soul);
     closeXopcDatabase(); resetXopcDatabaseSingletonForTest();
     openXopcDatabase({ path: join(stateDir, 'xopc.db') });
     getSqliteDatabase().prepare('UPDATE task_result_deliveries SET reply_next_attempt_at = 0').run();
     const notify = vi.fn();
-    await new PersonalReplyComposer(compose).drain(notify);
-    await new PersonalReplyComposer(compose).drain(notify);
+    await new AssistantReplyComposer(compose).drain(notify);
+    await new AssistantReplyComposer(compose).drain(notify);
     expect(compose).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledTimes(1);
     const detail = await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true });
@@ -695,13 +695,13 @@ describe('background task result delivery', () => {
     claimNextSessionInput(main.key, 'foreground-run');
     await new TaskResultDeliveryService().drain(vi.fn());
     const compose = vi.fn(async () => 'Ready');
-    await new PersonalReplyComposer(compose).drain(vi.fn());
+    await new AssistantReplyComposer(compose).drain(vi.fn());
     expect(compose).not.toHaveBeenCalled();
     expect(loadTranscriptRowsForSession(main.key)).toHaveLength(1);
     finishSessionInputRun(main.key, 'foreground-run', 'completed');
-    await new PersonalReplyComposer(compose).drain(vi.fn(), () => false);
+    await new AssistantReplyComposer(compose).drain(vi.fn(), () => false);
     expect(compose).not.toHaveBeenCalled();
-    await new PersonalReplyComposer(compose).drain(vi.fn(), () => true);
+    await new AssistantReplyComposer(compose).drain(vi.fn(), () => true);
     expect(compose).toHaveBeenCalledTimes(1);
     expect(loadTranscriptRowsForSession(main.key)).toHaveLength(2);
   });
@@ -714,7 +714,7 @@ describe('background task result delivery', () => {
     await new TaskResultDeliveryService().drain(vi.fn());
     let complete!: () => void;
     const notify = vi.fn(() => new Promise<void>(resolve => { complete = resolve; }));
-    const composer = new PersonalReplyComposer(async () => 'Ready');
+    const composer = new AssistantReplyComposer(async () => 'Ready');
     vi.useFakeTimers();
     const delivery = composer.drain(notify);
     try {
@@ -753,14 +753,14 @@ describe('background task result delivery', () => {
       return 'Latest concise conclusion';
     });
     const notify = vi.fn();
-    await new PersonalReplyComposer(compose).drain(notify);
+    await new AssistantReplyComposer(compose).drain(notify);
     expect(notify).not.toHaveBeenCalled();
     expect(loadTranscriptRowsForSession(main.key)).toHaveLength(0);
-    await new PersonalReplyComposer(compose).drain(notify);
+    await new AssistantReplyComposer(compose).drain(notify);
     expect(compose).toHaveBeenCalledTimes(1);
     claimNextSessionInput(main.key, 'new-run');
     finishSessionInputRun(main.key, 'new-run', 'completed');
-    await new PersonalReplyComposer(compose).drain(notify);
+    await new AssistantReplyComposer(compose).drain(notify);
     expect(compose).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).toContain('Latest concise conclusion');
     expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).not.toContain('Stale detailed introduction');
@@ -775,12 +775,12 @@ describe('background task result delivery', () => {
     coordinator.captureOutcome(outcome);
     coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'Report' });
     await new TaskResultDeliveryService().drain(vi.fn());
-    await new PersonalReplyComposer(async () => {
+    await new AssistantReplyComposer(async () => {
       bumpSessionInputRevision(getSqliteDatabase(), main.key);
       return 'Old voice context';
     }).drain(vi.fn());
     expect(loadTranscriptRowsForSession(main.key)).toHaveLength(0);
-    await new PersonalReplyComposer(async () => 'Fresh voice context').drain(vi.fn());
+    await new AssistantReplyComposer(async () => 'Fresh voice context').drain(vi.fn());
     expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).toContain('Fresh voice context');
   });
 
@@ -794,8 +794,8 @@ describe('background task result delivery', () => {
     expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).not.toContain('Worker report.');
     let finish!: (value: string) => void;
     const compose = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
-    const first = new PersonalReplyComposer(compose).drain(vi.fn());
-    await new PersonalReplyComposer(compose).drain(vi.fn());
+    const first = new AssistantReplyComposer(compose).drain(vi.fn());
+    await new AssistantReplyComposer(compose).drain(vi.fn());
     expect(compose).toHaveBeenCalledTimes(1);
     finish('Here is the sunset image you asked for.');
     await first;
@@ -811,7 +811,7 @@ describe('background task result delivery', () => {
     coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'Recorded report' });
     await new TaskResultDeliveryService().drain(() => { throw new Error('Artifact push disconnected'); });
     const compose = vi.fn(async () => 'Here is your image.');
-    await new PersonalReplyComposer(compose).drain(vi.fn());
+    await new AssistantReplyComposer(compose).drain(vi.fn());
     const db = getSqliteDatabase();
     expect(db.prepare(`SELECT status, attempts, notified_at, reply_status, reply_attempts,
       reply_notified_at FROM task_result_deliveries`).all()).toEqual([
@@ -820,7 +820,7 @@ describe('background task result delivery', () => {
     ]);
     db.prepare('UPDATE task_result_deliveries SET next_attempt_at = 0').run();
     await new TaskResultDeliveryService().drain(vi.fn());
-    await new PersonalReplyComposer(compose).drain(vi.fn());
+    await new AssistantReplyComposer(compose).drain(vi.fn());
     expect(compose).toHaveBeenCalledTimes(1);
     expect(loadTranscriptRowsForSession(main.key)).toHaveLength(2);
   });
@@ -842,7 +842,7 @@ describe('background task result delivery', () => {
       return 'Late result';
     });
     const notify = vi.fn();
-    await new PersonalReplyComposer(compose).drain(notify);
+    await new AssistantReplyComposer(compose).drain(notify);
     expect(notify).not.toHaveBeenCalled();
     expect(loadTranscriptRowsForSession(main.key)).toHaveLength(0);
   });
@@ -856,10 +856,10 @@ describe('background task result delivery', () => {
     coordinator.finalize({ status: 'succeeded', summary: 'Report ready', assistantText: 'Full result with an important limitation.' });
     await new TaskResultDeliveryService().drain(vi.fn());
     getSqliteDatabase().prepare("UPDATE task_result_deliveries SET reply_status = 'generating', reply_lease_until = 0").run();
-    const compose = vi.fn((_packet: PersonalReplyPacket, signal: AbortSignal) => new Promise<string>((_resolve, reject) => {
+    const compose = vi.fn((_packet: AssistantReplyPacket, signal: AbortSignal) => new Promise<string>((_resolve, reject) => {
       signal.addEventListener('abort', () => reject(new Error('Aborted')), { once: true });
     }));
-    await new PersonalReplyComposer(compose, 10).drain(vi.fn());
+    await new AssistantReplyComposer(compose, 10).drain(vi.fn());
     expect(compose).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).toContain('Full result with an important limitation.');
   });
@@ -873,7 +873,7 @@ describe('background task result delivery', () => {
     const code = '```ts\nconst unchanged = 42;\n```';
     coordinator.finalize({ status: 'succeeded', summary: 'Code ready', assistantText: code });
     await new TaskResultDeliveryService().drain(vi.fn());
-    await new PersonalReplyComposer(async packet => {
+    await new AssistantReplyComposer(async packet => {
       expect(packet.preservedText).toBe(code);
       return 'The code is ready.';
     }).drain(vi.fn());
@@ -890,7 +890,7 @@ describe('background task result delivery', () => {
     coordinator.finalize({ status: 'succeeded', summary: '报价待核实',
       assistantText: '结论：方案 A 可能更省，报价尚未核实。\n\n# Details\n' + 'Detailed analysis.\n'.repeat(2000) });
     await new TaskResultDeliveryService().drain(vi.fn());
-    await new PersonalReplyComposer(async () => { throw new Error('Fixed format failure'); }).drain(vi.fn());
+    await new AssistantReplyComposer(async () => { throw new Error('Fixed format failure'); }).drain(vi.fn());
     const text = (await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true }))!.session.messages.at(-1)!.content;
     expect(text).toContain('Only part of the request');
     expect(text).toContain('可能更省，报价尚未核实');
@@ -911,9 +911,9 @@ describe('background task result delivery', () => {
     coordinator.captureOutcome(outcome);
     coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'Exact original prose.' });
     await new TaskResultDeliveryService().drain(vi.fn());
-    await new PersonalReplyComposer(async packet => {
+    await new AssistantReplyComposer(async packet => {
       expect(packet.preservedText).toBe('Exact original prose.');
-      expect(buildPersonalReplyPrompt(packet)).toContain('请原样输出正文');
+      expect(buildAssistantReplyPrompt(packet)).toContain('请原样输出正文');
       return '正文在下面。';
     }).drain(vi.fn());
     const page = await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true });
@@ -921,23 +921,23 @@ describe('background task result delivery', () => {
   });
 
   it('accepts omitted acknowledgement fields without appending report URLs', () => {
-    const packet = { report: Array.from({ length: 12 }, (_, index) => `https://example.test/source-${index}`).join('\n') } as PersonalReplyPacket;
-    expect(parsePersonalReplyDraft('Done', packet)).toBe('Done');
-    expect(() => parsePersonalReplyDraft('https://invented.test', packet)).toThrow('invented');
-    expect(() => parsePersonalReplyDraft(JSON.stringify({ text: 'Done', limitationIds: [] }), packet)).toThrow('plain text');
+    const packet = { report: Array.from({ length: 12 }, (_, index) => `https://example.test/source-${index}`).join('\n') } as AssistantReplyPacket;
+    expect(parseAssistantReplyDraft('Done', packet)).toBe('Done');
+    expect(() => parseAssistantReplyDraft('https://invented.test', packet)).toThrow('invented');
+    expect(() => parseAssistantReplyDraft(JSON.stringify({ text: 'Done', limitationIds: [] }), packet)).toThrow('plain text');
   });
 
   it('preserves selected source and deliverable links without adding unused sources', () => {
     const packet = { report: '[Paper](https://example.test/paper) https://example.test/unused',
-      preservedText: '[Download](https://example.test/download)' } as PersonalReplyPacket;
+      preservedText: '[Download](https://example.test/download)' } as AssistantReplyPacket;
     const text = 'Finding remains uncertain. [Paper](https://example.test/paper) [Download](https://example.test/download)';
-    expect(parsePersonalReplyDraft(text, packet)).toBe(text);
+    expect(parseAssistantReplyDraft(text, packet)).toBe(text);
   });
 
   it('rejects fabricated links and drafts that omit the result contract', () => {
-    const packet = { report: 'https://example.test/source' } as PersonalReplyPacket;
-    expect(() => parsePersonalReplyDraft('https://invented.test', packet)).toThrow('invented');
-    expect(() => parsePersonalReplyDraft(JSON.stringify({ text: 'Done', sourceIds: [], limitationIds: ['status'] }), packet)).toThrow('plain text');
+    const packet = { report: 'https://example.test/source' } as AssistantReplyPacket;
+    expect(() => parseAssistantReplyDraft('https://invented.test', packet)).toThrow('invented');
+    expect(() => parseAssistantReplyDraft(JSON.stringify({ text: 'Done', sourceIds: [], limitationIds: ['status'] }), packet)).toThrow('plain text');
   });
 
   it('delivers deterministically with zero LLM calls by default and falls back cleanly on an invalid custom composer draft', async () => {
@@ -949,7 +949,7 @@ describe('background task result delivery', () => {
     coordinator.finalize({ status: 'succeeded', summary: 'Report ready', assistantText: 'Grounded result.' });
     await new TaskResultDeliveryService().drain(vi.fn());
     const complete = vi.spyOn(modelCalls, 'completeWithResolvedCredentials');
-    await new PersonalReplyComposer().drain(vi.fn());
+    await new AssistantReplyComposer().drain(vi.fn());
     expect(complete).not.toHaveBeenCalled();
     expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).toContain('Grounded result.');
   });
@@ -961,7 +961,7 @@ describe('background task result delivery', () => {
     coordinator.captureOutcome(outcome);
     coordinator.finalize({ status: 'succeeded', summary: 'Report ready', assistantText: 'Grounded result.' });
     await new TaskResultDeliveryService().drain(vi.fn());
-    await new PersonalReplyComposer(async () => '{"text":').drain(vi.fn());
+    await new AssistantReplyComposer(async () => '{"text":').drain(vi.fn());
     expect(loadTranscriptRowsForSession(main.key).at(-1)).toMatchObject({ content: 'Grounded result.' });
   });
 
@@ -973,12 +973,12 @@ describe('background task result delivery', () => {
     coordinator.captureOutcome(outcome);
     coordinator.finalize({ status: 'succeeded', summary: 'Report ready', assistantText: 'Recorded result.' });
     await new TaskResultDeliveryService().drain(vi.fn());
-    await new PersonalReplyComposer(async () => {
+    await new AssistantReplyComposer(async () => {
       resetSessionRecord(main.key, stateDir);
       return 'Old context';
     }).drain(vi.fn());
     expect(loadTranscriptRowsForSession(main.key)).toHaveLength(0);
-    await new PersonalReplyComposer(async () => 'Fresh reply').drain(vi.fn());
+    await new AssistantReplyComposer(async () => 'Fresh reply').drain(vi.fn());
     expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).toContain('Fresh reply');
     expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).not.toContain('Old context');
   });
@@ -1164,19 +1164,19 @@ describe('background task result delivery', () => {
       DROP INDEX personal_one_shot_active_contract;
       DROP INDEX personal_one_shot_session_input;
       DROP INDEX personal_one_shot_task_wait;
-      ALTER TABLE personal_attention_threads DROP COLUMN follow_up_mode;
-      ALTER TABLE personal_attention_threads DROP COLUMN wait_id;
-      ALTER TABLE personal_attention_threads DROP COLUMN destination;
-      ALTER TABLE personal_attention_threads DROP COLUMN check_at;
-      ALTER TABLE personal_attention_threads DROP COLUMN valid_until;
-      ALTER TABLE personal_attention_threads DROP COLUMN timezone;
-      ALTER TABLE personal_attention_threads DROP COLUMN contract_key;
-      ALTER TABLE personal_attention_threads DROP COLUMN session_input_id;
-      ALTER TABLE personal_attention_threads DROP COLUMN last_checked_at;
-      ALTER TABLE personal_attention_threads DROP COLUMN last_check_error;
-      ALTER TABLE personal_attention_threads DROP COLUMN terminal_reason;
-      ALTER TABLE personal_outreach DROP COLUMN destination;
-      ALTER TABLE personal_outreach DROP COLUMN acknowledged_at`);
+      ALTER TABLE proactive_attention_threads DROP COLUMN follow_up_mode;
+      ALTER TABLE proactive_attention_threads DROP COLUMN wait_id;
+      ALTER TABLE proactive_attention_threads DROP COLUMN destination;
+      ALTER TABLE proactive_attention_threads DROP COLUMN check_at;
+      ALTER TABLE proactive_attention_threads DROP COLUMN valid_until;
+      ALTER TABLE proactive_attention_threads DROP COLUMN timezone;
+      ALTER TABLE proactive_attention_threads DROP COLUMN contract_key;
+      ALTER TABLE proactive_attention_threads DROP COLUMN session_input_id;
+      ALTER TABLE proactive_attention_threads DROP COLUMN last_checked_at;
+      ALTER TABLE proactive_attention_threads DROP COLUMN last_check_error;
+      ALTER TABLE proactive_attention_threads DROP COLUMN terminal_reason;
+      ALTER TABLE proactive_outreach DROP COLUMN destination;
+      ALTER TABLE proactive_outreach DROP COLUMN acknowledged_at`);
     setSchemaVersion(db, 278);
     const copyPath = join(stateDir, 'cutover-copy.db');
     db.prepare('VACUUM INTO ?').run(copyPath);
@@ -1328,7 +1328,7 @@ describe('background task result delivery', () => {
     coordinator.finalize({ status: 'succeeded', summary: 'Ready' });
     const reset = resetSessionRecord(main.key, stateDir)!;
     await new TaskResultDeliveryService().drain(vi.fn());
-    await new PersonalReplyComposer(async () => 'Here is the image you requested.').drain(vi.fn());
+    await new AssistantReplyComposer(async () => 'Here is the image you requested.').drain(vi.fn());
     const db = getSqliteDatabase();
     expect(db.prepare('SELECT transcript_id FROM transcript_entries WHERE role = ?').all('custom'))
       .toEqual([{ transcript_id: reset.transcriptId }, { transcript_id: reset.transcriptId }]);

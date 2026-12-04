@@ -260,7 +260,7 @@ export class EmbeddedSessionRunnerPool {
       entry.lastUsedAt = Date.now();
       reused = true;
       this.stats.reuses += 1;
-      log.debug({ runtimeId: params.runtimeId, personalConversation: executionToolPolicy.personalConversation,
+      log.debug({ runtimeId: params.runtimeId, assistantConversation: executionToolPolicy.assistantConversation,
         policyRevision: executionToolPolicy.revision }, 'Reusing pooled embedded session runner');
     } else {
       if (existing) {
@@ -269,7 +269,7 @@ export class EmbeddedSessionRunnerPool {
       entry = await this.createPooledRunner(params);
       this.pool.set(params.runtimeId, entry);
       this.stats.creates += 1;
-      log.debug({ runtimeId: params.runtimeId, personalConversation: executionToolPolicy.personalConversation,
+      log.debug({ runtimeId: params.runtimeId, assistantConversation: executionToolPolicy.assistantConversation,
         policyRevision: executionToolPolicy.revision }, 'Created embedded session runner');
     }
 

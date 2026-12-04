@@ -407,7 +407,7 @@
     "listUsesGlobalSettings": "使用全局配置",
     "listNoDescription": "暂无描述。",
     "listModelLabel": "模型",
-    "listPersonalAgentDescription": "了解你的交流偏好，为你提供贴合需求的回应，并协调各项工作。",
+    "listAssistantRecordDescription": "了解你的交流偏好，为你提供贴合需求的回应，并协调各项工作。",
     "editorChatModel": "对话",
     "editorIntentFast": "快速",
     "editorIntentReasoning": "推理",

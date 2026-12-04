@@ -64,7 +64,7 @@ describe('buildAssistantTurnViewModel', () => {
         name: 'memory_search',
         status: 'done',
         activity: {
-          category: 'memory', action: 'search', status: 'failed', source: 'memory', sensitivity: 'personal',
+          category: 'memory', action: 'search', status: 'failed', source: 'memory', sensitivity: 'private',
         },
       }]),
       isStreaming: false,
@@ -287,7 +287,7 @@ describe('buildAssistantTurnViewModel', () => {
       },
     };
     const view = buildAssistantTurnViewModel({
-      message: assistantMessage([{ type: 'tool_use', id: 'task-1', name: 'personal_task', status: 'done', result: JSON.stringify({ delivery }) }]),
+      message: assistantMessage([{ type: 'tool_use', id: 'task-1', name: 'delegate_task', status: 'done', result: JSON.stringify({ delivery }) }]),
       isStreaming: false,
       reasoningLevel: 'stream',
     });

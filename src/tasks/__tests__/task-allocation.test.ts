@@ -18,13 +18,13 @@ import { resolveEffectiveAgentConfig } from '../../agent-config/index.js';
 import { AgentToolsFactory } from '../../agent/tools/factory.js';
 import type { MessageBus } from '../../infra/bus/index.js';
 import { writeKnowledgeItem } from '../../knowledge-memory/index.js';
-import { personalAgentId } from '../../personal-agent/repository.js';
+import { assistantAgentId } from '../../assistant/repository.js';
 import { ProjectStore } from '../../projects/project-store.js';
 import { TaskRunCoordinator } from '../task-run-coordinator.js';
 import { TaskCollaborationDelivery } from '../task-collaboration-delivery.js';
 import { buildTaskExecutionDirective } from '../task-context-assembler.js';
 import { createXopcUseTool } from '../../agent/tools/xopc-use-tool.js';
-import { createPersonalTaskTool } from '../../agent/tools/personal-task-tool.js';
+import { createDelegateTaskTool } from '../../agent/tools/delegate-task-tool.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { closeXopcDatabase, getSqliteDatabase } from '../../storage/sqlite/index.js';
@@ -50,11 +50,11 @@ import { GatewayService } from '../../gateway/service.js';
 import { getTaskNotificationPreference } from '../task-notification-preference.js';
 import { TaskCollaborationRepository } from '../task-collaboration-repository.js';
 
-import { PersonalReplyComposer, buildPersonalReplyPrompt } from '../../personal-agent/reply-composer.js';
+import { AssistantReplyComposer, buildAssistantReplyPrompt } from '../../assistant/reply-composer.js';
 
-vi.mock('../../personal-agent/specialist-capabilities.js', async importOriginal => ({
-  ...await importOriginal<typeof import('../../personal-agent/specialist-capabilities.js')>(),
-  getAvailablePersonalAgentTools: () => ['read_file'], personalAgentModelAvailability: () => ({ available: true }),
+vi.mock('../../assistant/specialist-capabilities.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../../assistant/specialist-capabilities.js')>(),
+  getAvailableAssistantTools: () => ['read_file'], assistantModelAvailability: () => ({ available: true }),
 }));
 
 let catalog: ReturnType<typeof initializeTestAgentCatalog>;
@@ -64,15 +64,15 @@ let previousStateDirectory: string | undefined;
 const profile = { version: 1 as const, domains: ['data'], taskTypes: ['data_analysis'], inputKinds: ['csv'],
   outputKinds: ['report'], specialties: ['Sales analysis'], examples: [], limitations: [] };
 const requirements = { version: 1 as const, summary: 'Analyze sales', domain: 'data', taskType: 'data_analysis', requiredTools: ['read_file'] };
-const context = () => ({ ownAgentId: personalAgentId('local-owner'), getAgentToolAvailability: (_id: string, tool: string) =>
+const context = () => ({ ownAgentId: assistantAgentId('local-owner'), getAgentToolAvailability: (_id: string, tool: string) =>
   ({ condition: `tool:${tool}`, state: 'verified' as const, reasonCode: 'registered' }) });
 beforeEach(() => {
   previousStateDirectory = process.env.XOPC_STATE_DIR;
   stateDirectory = mkdtempSync(join(tmpdir(), 'xopc-allocation-'));
   process.env.XOPC_STATE_DIR = stateDirectory;
-  catalog = initializeTestAgentCatalog({ agents: [{ id: personalAgentId('local-owner') }, { id: 'general' },
+  catalog = initializeTestAgentCatalog({ agents: [{ id: assistantAgentId('local-owner') }, { id: 'general' },
     { id: 'analyst', profile: { name: 'Data Analyst' }, specialistProfile: profile }] });
-  conversationId = createConversation({ agentId: personalAgentId('local-owner'), customData: { personalAgent: true } }, '/tmp').key;
+  conversationId = createConversation({ agentId: assistantAgentId('local-owner'), customData: { assistant: true } }, '/tmp').key;
 });
 afterEach(() => {
   vi.restoreAllMocks(); closeXopcDatabase();
@@ -260,8 +260,8 @@ describe('background task allocation', () => {
   });
 
   it('advertises streamlined 5-command surface without foreground executor-selection or version-lock clutter', () => {
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId,
-      getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => conversationId,
+      getCurrentAgentId: () => assistantAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
     expect(tool.parameters.properties.command.enum).toEqual([
       'submit', 'follow_up', 'get', 'list', 'cancel',
     ]);
@@ -294,7 +294,7 @@ describe('background task allocation', () => {
       status: 'queued', content: raw, origin: { type: 'system', source: 'cli' },
       contextSnapshots: [{ kind: 'task', sourceId: selected.id, version: String(selected.version), title: 'Selected input', text: sourceText }] });
     claimNextSessionInput(conversationId, 'foreground');
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => assistantAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
     const command = { command: 'submit' as const, objective: 'Summarize', description: 'Short interpretation', idempotencyKey: 'handoff' };
     const submitted = await tool.execute('submit', command);
     expect(JSON.stringify(submitted.content)).not.toContain('Task execution service is unavailable');
@@ -328,8 +328,8 @@ describe('background task allocation', () => {
     insertSessionInput({ id: 'json-input', conversationId, clientMessageId: 'json-original', requestedDelivery: 'next',
       effectiveDelivery: 'next', status: 'queued', content: original, origin: { type: 'system', source: 'cli' } });
     claimNextSessionInput(conversationId, 'json-origin');
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId,
-      getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => conversationId,
+      getCurrentAgentId: () => assistantAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
     const submitted = await tool.execute('json-submit', { command: 'submit', objective: 'Create records.json',
       useOriginalRequest: true, notificationPreference: 'final_only', dueAt: Date.now() + 60_000 });
     expect(submitted.content[0].text).toContain('"ok": true');
@@ -374,12 +374,12 @@ describe('background task allocation', () => {
   it('shares only an exact selected passage from the originating chat with the active worker', async () => {
     const quote = 'Use the second version.';
     const visible = appendTranscriptEntry(conversationId, { role: 'user', content: `${quote} Unrelated private detail.`, timestamp: Date.now() });
-    const other = createConversation({ agentId: personalAgentId('local-owner') });
+    const other = createConversation({ agentId: assistantAgentId('local-owner') });
     const foreign = appendTranscriptEntry(other.key, { role: 'user', content: quote, timestamp: Date.now() });
     const hidden = appendTranscriptEntry(conversationId, { role: 'user', content: quote, timestamp: Date.now(),
       metadata: { hiddenFromClient: true } } as never);
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId,
-      getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => conversationId,
+      getCurrentAgentId: () => assistantAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
     const command = { command: 'submit' as const, objective: 'Update the report', description: 'Use the agreed version.' };
     for (const [entryId, text] of [[foreign.entry_id, quote], [hidden.entry_id, quote], [visible.entry_id, 'Invented text']]) {
       const result = await tool.execute(entryId, { ...command, conversationExcerpts: [{ entryId, quote: text }] });
@@ -410,7 +410,7 @@ describe('background task allocation', () => {
     const notes = new NotesStore(); notes.addNote({ id: 'history-note', kind: 'thought', status: 'inbox', markdown: 'HISTORY SOURCE',
       createdAt: 1, updatedAt: 2, capturedVia: 'text' } as never);
     const discovery = vi.fn();
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => personalAgentId('local-owner'),
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => assistantAgentId('local-owner'),
       getAgentToolAvailability: discovery, dispatchTaskRuns: vi.fn() });
     await tool.execute('history-submit', { command: 'submit', objective: 'Use history', description: 'Use the referenced note',
       sourceRefs: [{ kind: 'note', sourceId: 'history-note' }] });
@@ -426,9 +426,9 @@ describe('background task allocation', () => {
 
   it('resolves a relative input path only in the original conversation workspace after commit', async () => {
     const root = join(stateDirectory, 'origin-files'); mkdirSync(root); writeFileSync(join(root, 'input.csv'), 'x\n1\n');
-    const agent = catalog.get(personalAgentId('local-owner'))!;
+    const agent = catalog.get(assistantAgentId('local-owner'))!;
     catalog.update(agent.id, agent.revision, { id: agent.id, workspace: root });
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => agent.id, dispatchTaskRuns: vi.fn() });
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => agent.id, dispatchTaskRuns: vi.fn() });
     await tool.execute('path-submit', { command: 'submit', objective: 'Read input', description: 'Process input.csv',
       sourceRefs: [{ kind: 'file', sourceId: fileResourceId(fileSpaceId(realpathSync(root)), 'input.csv') }, { kind: 'file', sourceId: 'input.csv' }] });
     const task = new TaskRepository().list()[0]!;
@@ -442,7 +442,7 @@ describe('background task allocation', () => {
   });
 
   it('blocks invalid history pointers and replaces them on the same unstarted task', async () => {
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => assistantAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
     await tool.execute('stale-history', { command: 'submit', objective: 'Use history', description: 'Use the selected note',
       sourceRefs: [{ kind: 'note', sourceId: 'deleted-note', expectedVersion: '1' }] });
     const task = new TaskRepository().list()[0]!;
@@ -465,7 +465,7 @@ describe('background task allocation', () => {
 
   it('supplements truncated selected text files with bounded UTF-8 pages and rejects changed bytes or escaped paths', async () => {
     const root = join(stateDirectory, 'selected-workspace'); mkdirSync(root);
-    const agent = catalog.get(personalAgentId('local-owner'))!;
+    const agent = catalog.get(assistantAgentId('local-owner'))!;
     catalog.update(agent.id, agent.revision, { id: agent.id, workspace: root });
     const full = '原文'.repeat(3200) + 'TAIL-CODE';
     writeFileSync(join(root, 'selected.txt'), full);
@@ -548,7 +548,7 @@ describe('background task allocation', () => {
     expect(new TaskAllocationRepository().summary(task.id)).toMatchObject({ status: 'blocked', reasonCode: 'no_eligible_candidate' });
     expect(new TaskRunRepository().getActiveRoot(task.id)).toBeUndefined();
     ready = true;
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => personalAgentId('local-owner') });
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => assistantAgentId('local-owner') });
     await tool.execute('retry', { command: 'follow_up', taskId: task.id, retry: true });
     await new TaskAllocationDispatcher({ context: executionContext, planner, wake: vi.fn() }).drain();
     expect(new TaskAllocationRepository().summary(task.id)?.status).toBe('assigned');
@@ -573,8 +573,8 @@ describe('background task allocation', () => {
   });
   it('submits from the personal tool without discovery or model calls and deduplicates retries', async () => {
     const probe = vi.fn();
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId,
-      getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn(), getAgentSkillAvailability: probe, getAgentToolAvailability: probe });
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => conversationId,
+      getCurrentAgentId: () => assistantAgentId('local-owner'), dispatchTaskRuns: vi.fn(), getAgentSkillAvailability: probe, getAgentToolAvailability: probe });
     const input = { command: 'submit' as const, objective: 'Analyze sales', description: 'Read media://inbound/sales.csv',
       requirements, idempotencyKey: 'fast-submit' };
     const first = await tool.execute('submit', input);
@@ -586,7 +586,7 @@ describe('background task allocation', () => {
   });
 
   it('rejects incomplete model commands before execution', () => {
-    const validate = new Ajv({ strict: false }).compile(createPersonalTaskTool({}).parameters);
+    const validate = new Ajv({ strict: false }).compile(createDelegateTaskTool({}).parameters);
     expect(validate({ command: 'submit', objective: 'Analyze' })).toBe(false);
     expect(validate({ command: 'submit', objective: 'Analyze', description: 'Use uploaded CSV' })).toBe(true);
     expect(validate({ command: 'answer', taskId: 'task', instruction: 'yes' })).toBe(false);
@@ -594,7 +594,7 @@ describe('background task allocation', () => {
   });
 
   it('guides the personal agent to select the best-fit specialist from the Specialists snapshot', () => {
-    const tool = createPersonalTaskTool({});
+    const tool = createDelegateTaskTool({});
     expect(tool.description).toContain('best-fit specialist from your Specialists snapshot');
     expect(tool.parameters.properties.requirements.properties.requestedAgentId.description).toContain('Specialists snapshot');
   });
@@ -602,8 +602,8 @@ describe('background task allocation', () => {
   it('cancels through the personal tool during allocation planning without starting an executor', async () => {
     addSecondAnalyst();
     const task = submit();
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId,
-      getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => conversationId,
+      getCurrentAgentId: () => assistantAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
     await new TaskAllocationDispatcher({
       context,
       wake: vi.fn(),
@@ -637,7 +637,7 @@ describe('background task allocation', () => {
     const abort = vi.fn(async () => {});
     await lease.attach({} as never, abort);
     try {
-      const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => personalAgentId('local-owner') });
+      const tool = createDelegateTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => assistantAgentId('local-owner') });
       const result = await tool.execute('stop-worker', { command: 'cancel', taskId: task.id });
       expect(abort).toHaveBeenCalledOnce();
       expect(JSON.parse((result.content[0] as { text: string }).text)).toMatchObject({ executionStopConfirmed: false });
@@ -664,8 +664,8 @@ describe('background task allocation', () => {
   });
 
   it('returns current assignment when a submitted personal tool call is retried', async () => {
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId,
-      getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => conversationId,
+      getCurrentAgentId: () => assistantAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
     const input = { command: 'submit' as const, objective: 'Analyze sales', description: 'Inspect sales.csv', requirements, idempotencyKey: 'assigned-retry' };
     await tool.execute('submit', input);
     await dispatcher().drain();
@@ -724,8 +724,8 @@ describe('background task allocation', () => {
   });
 
   it('resolves an explicitly requested display name in the background', async () => {
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId,
-      getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => conversationId,
+      getCurrentAgentId: () => assistantAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
     const input = { command: 'submit' as const, objective: 'Analyze', description: 'Check the numbers',
       requirements: { requestedAgentId: 'Data Analyst' } };
     expect(new Ajv({ strict: false }).compile(tool.parameters)(input)).toBe(true);
@@ -767,8 +767,8 @@ describe('background task allocation', () => {
     expect(new TaskAllocationRepository().summary(task.id)?.status).toBe('blocked');
     const disabled = catalog.get('analyst')!;
     catalog.update('analyst', disabled.revision, { id: 'analyst', enabled: true, profile: disabled.profile, specialistProfile: disabled.specialistProfile });
-    const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId,
-      getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
+    const tool = createDelegateTaskTool({ getCurrentConversationId: () => conversationId,
+      getCurrentAgentId: () => assistantAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
     await tool.execute('answer-period', { command: 'follow_up', taskId: task.id, instruction: 'January through March' });
     expect(new TaskAllocationRepository().summary(task.id)?.status).toBe('pending');
     await dispatcher().drain();
@@ -893,8 +893,8 @@ describe('background task allocation', () => {
     TaskRunCoordinator.start({ runId: run.id, fallbackObjective: task.title, context: {
       runId: run.id, conversationId: worker.key, taskId: task.id,
       channel: 'webchat', origin: 'task', triggerKind: 'system' } });
-    const personal = createPersonalTaskTool({ getCurrentConversationId: () => conversationId,
-      getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
+    const personal = createDelegateTaskTool({ getCurrentConversationId: () => conversationId,
+      getCurrentAgentId: () => assistantAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
     const executor = createXopcUseTool({ getCurrentConversationId: () => worker.key,
       getCurrentAgentId: () => 'analyst', dispatchTaskRuns: vi.fn() });
     const fullQuestion = 'Important context. '.repeat(300) + 'Exact question at the end?';
@@ -992,10 +992,10 @@ describe('background task allocation', () => {
     expect(JSON.stringify(transcript)).not.toContain('started by undefined');
     expect(getSqliteDatabase().prepare('SELECT reply_status FROM task_result_deliveries WHERE task_run_id = ?').get(run.id)).toMatchObject({ reply_status: 'pending' });
     const board = new TaskCollaborationRepository();
-    const instruction = board.append({ taskId: task.id, authorKind: 'main_agent', authorId: personalAgentId('local-owner'),
+    const instruction = board.append({ taskId: task.id, authorKind: 'main_agent', authorId: assistantAgentId('local-owner'),
       kind: 'instruction', body: 'New direction persists beyond recent chat', idempotencyKey: 'final-direction', deliverToWorker: true });
-    await new PersonalReplyComposer(async packet => {
-      const context = JSON.parse(buildPersonalReplyPrompt(packet).split('\n\n').at(-1)!);
+    await new AssistantReplyComposer(async packet => {
+      const context = JSON.parse(buildAssistantReplyPrompt(packet).split('\n\n').at(-1)!);
       expect(context.collaboration).toContainEqual(expect.objectContaining({ id: instruction.id, body: instruction.body, deliveryStatus: 'pending' }));
       expect(context.task.receipt.verification).toBe('passed');
       expect(context.task.receipt.verdict).toBe('achieved');

@@ -66,7 +66,7 @@ export const AutomationTriggerSchema = z.discriminatedUnion('kind', [
 ]);
 
 export const AutomationActionSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('personal_task'), conversationId: nonEmptyString.max(200), agentId: nonEmptyString.max(64),
+  z.object({ kind: z.literal('assistant_task'), conversationId: nonEmptyString.max(200), agentId: nonEmptyString.max(64),
     instruction: nonEmptyString.max(50000), locale: z.enum(['zh', 'en']) }).strict(),
   z.object({ kind: z.literal('routine'), routineId: nonEmptyString.max(100), version: z.number().int().positive(), hash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
   z.object({
@@ -88,7 +88,7 @@ export const AutomationActionSchema = z.discriminatedUnion('kind', [
     kind: z.literal('system'),
     capability: z.enum([
       'home.advisor.refresh',
-      'personal.proactivity.tick',
+      'proactivity.tick',
       'proactive.pulse.flush',
       'memory.temporal_sweep',
       'memory.daily_reconciliation',

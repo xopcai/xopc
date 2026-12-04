@@ -8,7 +8,7 @@ import { parseTaskResultDelivery } from '@xopcai/gateway-contract';
 import { deleteMediaUris } from '../media/session-references.js';
 import { resolveMediaBufferPath } from '../media/store.js';
 import { buildMediaUri } from '../media/uri.js';
-import type { extractResult } from '../personal-agent/result-extraction.js';
+import type { extractResult } from '../tasks/result-reader/result-extraction.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 import { archiveSpaceGeneratedMedia, archiveSpaceTaskDelivery, archiveSpaceTurn } from './ingest.js';
@@ -151,8 +151,8 @@ export class SpaceWorker {
     const bundled = new URL('./result-extraction.js', import.meta.url);
     const compiled = existsSync(fileURLToPath(bundled))
       ? bundled
-      : new URL('../personal-agent/result-extraction.js', import.meta.url);
-    const source = existsSync(fileURLToPath(compiled)) ? compiled.href : new URL('../personal-agent/result-extraction.ts', import.meta.url).href;
+      : new URL('../tasks/result-reader/result-extraction.js', import.meta.url);
+    const source = existsSync(fileURLToPath(compiled)) ? compiled.href : new URL('../tasks/result-reader/result-extraction.ts', import.meta.url).href;
     const input = { title: row.file_name, mimeType: row.mime_type, text: row.body ?? undefined,
       file: row.media_id ? resolveMediaBufferPath(row.media_id, 'outbound') : undefined, expectedSha256: row.sha256 ?? undefined };
     try {

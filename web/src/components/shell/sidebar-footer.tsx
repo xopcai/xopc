@@ -1,5 +1,5 @@
 import * as Popover from '@radix-ui/react-popover';
-import { Settings, Smartphone, X } from 'lucide-react';
+import { LayoutGrid, Settings, Smartphone, X } from 'lucide-react';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import useSWR from 'swr';
@@ -8,6 +8,7 @@ import type { DevicePairingTargetKind } from '@xopcai/gateway-contract';
 import { AboutDialog } from '@/components/shell/about-dialog';
 import { Loopi } from '@/components/brand/loopi';
 import { SidebarAppMenu } from '@/components/shell/sidebar-app-menu';
+import { presetLabel } from '@/features/disclosure/explore-center-dialog';
 import {
   DEVICE_PAIRING_READINESS_KEY,
   fetchDevicePairingReadiness,
@@ -17,6 +18,7 @@ import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
+import { useWorkspaceDisclosureStore } from '@/stores/workspace-disclosure-store';
 
 const DevicePairingWizard = lazy(() => import('@/features/endpoint-tools/device-pairing-wizard').then(m => ({ default: m.DevicePairingWizard })));
 const MOBILE_PROMO_DISMISSED_KEY = 'xopc-sidebar-mobile-promo-dismissed-v1';
@@ -50,10 +52,14 @@ export function SidebarFooter({
     fetchDevicePairingReadiness,
     { revalidateOnFocus: false, shouldRetryOnError: false },
   );
+  const disclosure = useWorkspaceDisclosureStore((s) => s.disclosure);
+  const setExploreOpen = useWorkspaceDisclosureStore((s) => s.setExploreOpen);
   const deviceSummary = pairingReadiness.data?.devices;
+  const allowMobilePromo = disclosure.preset !== 'focused' || disclosure.activeDays.length >= 2;
   const showMobilePromo = Boolean(
     !collapsed
     && hasToken
+    && allowMobilePromo
     && deviceSummary
     && deviceSummary.mobileCount === 0
     && !mobilePromoDismissed,
@@ -81,7 +87,7 @@ export function SidebarFooter({
       className={cn(
         'flex shrink-0 flex-col',
         collapsed && 'mt-auto',
-        collapsed ? 'items-center px-1 py-2' : 'p-3',
+        collapsed ? 'items-center px-1 py-2' : 'px-3 pt-1.5 pb-3',
       )}
     >
       {pairingDialog.open ? (
@@ -121,6 +127,31 @@ export function SidebarFooter({
           </button>
         </div>
       ) : null}
+      <button
+        type="button"
+        data-explore-center-trigger=""
+        onClick={() => {
+          setExploreOpen(true);
+          onNavigate?.();
+        }}
+        title={language === 'zh' ? '探索中心与界面模式' : 'Explore & Modules'}
+        aria-label={language === 'zh' ? '探索中心' : 'Explore & Modules'}
+        className={cn(
+          'flex items-center text-[0.875rem] font-medium leading-5 text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base',
+          collapsed ? 'mb-1 size-10 justify-center rounded-xl' : 'min-h-8 w-full gap-2 rounded-lg px-2.5 py-1 text-left pointer-coarse:min-h-11',
+        )}
+      >
+        <LayoutGrid className="size-4 shrink-0 opacity-90" strokeWidth={1.75} aria-hidden />
+        {!collapsed ? (
+          <>
+            <span className="min-w-0 flex-1 truncate">{language === 'zh' ? '探索中心' : 'Explore'}</span>
+            <span className="shrink-0 rounded-full border border-edge bg-surface-panel px-2 py-px text-[11px] font-medium leading-4 text-fg-muted">
+              {presetLabel(disclosure.preset, language)}
+            </span>
+          </>
+        ) : null}
+      </button>
       <Popover.Root open={open} onOpenChange={setOpen}>
         {collapsed ? (
           <div className="flex flex-col items-center gap-1.5">

@@ -1,6 +1,6 @@
 import Foundation
 
-struct PersonalAmbientStatus: Equatable, Sendable {
+struct AssistantAmbientStatus: Equatable, Sendable {
     let emoji: String
     let labelKey: String
 }
@@ -26,8 +26,8 @@ enum AssistantLiveActivityClassifier {
         ["tool_search", "tool_manual", "skill_view"].contains(id)
     }
 
-    /// Muse Layer-1 calm, non-technical ambient cue for Personal (Ada) chat while a tool is actively running.
-    static func personalAmbientStatus(for tool: LiveToolActivity?) -> PersonalAmbientStatus? {
+    /// Muse Layer-1 calm, non-technical ambient cue for Assistant (Ada) chat while a tool is actively running.
+    static func assistantAmbientStatus(for tool: LiveToolActivity?) -> AssistantAmbientStatus? {
         guard let tool else { return nil }
         let id = normalizedToolID(tool.toolName)
         if isInternalDiscoveryTool(id) {
@@ -61,14 +61,14 @@ enum AssistantLiveActivityClassifier {
         return nil
     }
 
-    private static func ambientStatus(forToolID id: String) -> PersonalAmbientStatus? {
+    private static func ambientStatus(forToolID id: String) -> AssistantAmbientStatus? {
         switch id {
         case "computer_use": .init(emoji: "💻", labelKey: "正在操作电脑…")
         case "browser_use": .init(emoji: "🌐", labelKey: "正在浏览网页…")
         case "image_generate", "image_generation": .init(emoji: "🎨", labelKey: "正在绘制图片…")
         case "music_generation": .init(emoji: "🎵", labelKey: "正在创作音乐…")
         case "video_draft", "video_generation": .init(emoji: "🎬", labelKey: "正在制作视频…")
-        case "delegate_task", "personal_task", "personal_request": .init(emoji: "📋", labelKey: "正在安排任务…")
+        case "delegate_task": .init(emoji: "📋", labelKey: "正在安排任务…")
         default: nil
         }
     }
@@ -99,7 +99,7 @@ enum AssistantLiveActivityClassifier {
         case "image_generate", "image_generation": "正在生成图片…"
         case "music_generation": "正在生成音乐…"
         case "video_draft", "video_generation": "正在生成视频…"
-        case "delegate_task", "personal_task", "personal_request": "正在委派任务…"
+        case "delegate_task": "正在委派任务…"
         default: nil
         }
     }
@@ -160,8 +160,8 @@ struct AssistantRunProgress: Equatable {
         activeTools.filter { $0.status != "running" }.count
     }
 
-    var personalAmbientStatus: PersonalAmbientStatus? {
-        AssistantLiveActivityClassifier.personalAmbientStatus(for: runningTool)
+    var assistantAmbientStatus: AssistantAmbientStatus? {
+        AssistantLiveActivityClassifier.assistantAmbientStatus(for: runningTool)
     }
 
     var agentStatusKey: String {

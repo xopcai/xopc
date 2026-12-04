@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { performSessionReset } from '../../gateway/session-reset-service.js';
-import { isPersonalConversation, personalAgentId } from '../../personal-agent/repository.js';
+import { isAssistantConversation, assistantAgentId } from '../../assistant/repository.js';
 import { closeXopcDatabase, getXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
 import { loadCompactionSourceSnapshot } from '../../storage/sqlite/transcript-repository.js';
 import { initSessionTurn } from '../init-session-turn.js';
@@ -32,7 +32,7 @@ describe('persisted reply lifecycle', () => {
     resetXopcDatabaseSingletonForTest();
     openXopcDatabase({ path: join(directory, 'xopc.db') });
     seedTestAgentCatalog({ agents: [{ id: 'main', enabled: true, workspace: directory },
-      { id: personalAgentId('local-owner'), enabled: true, workspace: directory }] });
+      { id: assistantAgentId('local-owner'), enabled: true, workspace: directory }] });
     store = new SessionStore({ config });
     await store.saveMessages(id, original, { metadata: { agentId: 'main' } });
   });
@@ -107,31 +107,31 @@ describe('persisted reply lifecycle', () => {
   });
 
   it('rejects automatic and API resets of a correctly identified Personal conversation', async () => {
-    const personalId = personalAgentId('local-owner');
-    const personalConversation = '9557e481-d6db-468a-9fa8-1a54fae52ef0';
-    await store.saveMessages(personalConversation, original, { metadata: { agentId: personalId, customData: { personalAgent: true } } });
-    await store.updateMetadata(personalConversation, { sessionStartedAt: '2020-01-01T00:00:00.000Z' });
-    const before = await store.loadTranscriptRows(personalConversation);
-    expect(isPersonalConversation(personalConversation)).toBe(true);
+    const personalId = assistantAgentId('local-owner');
+    const assistantConversation = '9557e481-d6db-468a-9fa8-1a54fae52ef0';
+    await store.saveMessages(assistantConversation, original, { metadata: { agentId: personalId, customData: { assistant: true } } });
+    await store.updateMetadata(assistantConversation, { sessionStartedAt: '2020-01-01T00:00:00.000Z' });
+    const before = await store.loadTranscriptRows(assistantConversation);
+    expect(isAssistantConversation(assistantConversation)).toBe(true);
     for (const body of ['Continue', '/new']) {
-      const turn = await initSessionTurn({ cfg: config, conversationId: personalConversation, body,
+      const turn = await initSessionTurn({ cfg: config, conversationId: assistantConversation, body,
         resetSession: key => store.reset(key) });
       expect(turn.resetTriggered || turn.staleRollover).toBe(false);
     }
-    expect(await performSessionReset(personalConversation, {} as never)).toMatchObject({ ok: false });
-    expect(await store.loadTranscriptRows(personalConversation)).toEqual(before);
+    expect(await performSessionReset(assistantConversation, {} as never)).toMatchObject({ ok: false });
+    expect(await store.loadTranscriptRows(assistantConversation)).toEqual(before);
   });
 
   it('omits provider reasoning from Personal compact history when reloading a saved reply', async () => {
-    const personalConversation = '9557e481-d6db-468a-9fa8-1a54fae52ef0';
+    const assistantConversation = '9557e481-d6db-468a-9fa8-1a54fae52ef0';
     const raw = '<think>private text in a provider text block</think>\nSaved answer';
-    await store.saveMessages(personalConversation, [
+    await store.saveMessages(assistantConversation, [
       { role: 'user', content: 'Question', timestamp: 0 },
       { role: 'assistant', content: [{ type: 'text', text: raw }], stopReason: 'stop', timestamp: 1 },
-    ] as AgentMessage[], { metadata: { agentId: personalAgentId('local-owner'), customData: { personalAgent: true } } });
-    const page = await store.getMessagePage(personalConversation, { includeContextRows: true, compact: true });
+    ] as AgentMessage[], { metadata: { agentId: assistantAgentId('local-owner'), customData: { assistant: true } } });
+    const page = await store.getMessagePage(assistantConversation, { includeContextRows: true, compact: true });
     expect(page?.session.messages.map(message => message.content)).toEqual(['Question', 'Saved answer']);
     expect(JSON.stringify(page)).not.toContain('private text');
-    expect(JSON.stringify(await store.loadTranscriptRows(personalConversation))).toContain(raw.split('\n')[0]);
+    expect(JSON.stringify(await store.loadTranscriptRows(assistantConversation))).toContain(raw.split('\n')[0]);
   });
 });

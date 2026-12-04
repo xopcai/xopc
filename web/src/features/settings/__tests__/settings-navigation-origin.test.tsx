@@ -14,7 +14,7 @@ function Harness() {
   const location = useLocation();
   return <>
     <output>{`${location.pathname}${location.search}${location.hash}`}</output>
-    <Link to="/settings/personal" state={{ keep: 'other state' }}>Settings</Link>
+    <Link to="/settings/assistant" state={{ keep: 'other state' }}>Settings</Link>
     <Link to="/settings/preferences">Preferences</Link>
     <Link to={resolveSettingsBackTarget(location.state)} id="back">Back to app</Link>
     <pre>{JSON.stringify(location.state)}</pre>
@@ -29,7 +29,7 @@ async function render(path: string, state?: Record<string, unknown>) {
 }
 afterEach(() => { act(() => root.unmount()); container.remove(); });
 
-it.each(['/personal', '/chat/conversation-1?view=chat', '/projects/project-1/notes#note-1'])(
+it.each(['/assistant', '/chat/conversation-1?view=chat', '/projects/project-1/notes#note-1'])(
   'returns to %s after entering settings and switching tabs', async origin => {
     await render(origin);
     await act(async () => [...container.querySelectorAll('a')].find(link => link.textContent === 'Settings')!.click());
@@ -42,17 +42,17 @@ it.each(['/personal', '/chat/conversation-1?view=chat', '/projects/project-1/not
   });
 
 it('uses the saved origin after loading a settings history entry again', async () => {
-  await render('/settings/preferences', { settingsBackPath: '/personal' });
-  expect(container.querySelector('#back')?.getAttribute('href')).toBe('/personal');
+  await render('/settings/preferences', { settingsBackPath: '/assistant' });
+  expect(container.querySelector('#back')?.getAttribute('href')).toBe('/assistant');
 });
 
-it.each([['/settings/personal', '/personal'], ['/settings/overview', '/chat']])(
+it.each([['/settings/assistant', '/assistant'], ['/settings/overview', '/chat']])(
   'chooses a useful fallback when opening %s directly', async (path, target) => {
     await render(path);
     expect(container.querySelector('#back')?.getAttribute('href')).toBe(target);
   });
 
 it('does not turn returning to the app into a loop through settings pages', async () => {
-  await render('/settings/personal', { settingsBackPath: '/settings/overview' });
-  expect(container.querySelector('#back')?.getAttribute('href')).toBe('/personal');
+  await render('/settings/assistant', { settingsBackPath: '/settings/overview' });
+  expect(container.querySelector('#back')?.getAttribute('href')).toBe('/assistant');
 });

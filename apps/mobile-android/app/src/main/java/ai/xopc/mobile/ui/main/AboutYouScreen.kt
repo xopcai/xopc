@@ -2,9 +2,9 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.theme.themedCorners
 import ai.xopc.mobile.R
-import ai.xopc.mobile.gateway.PersonalAssertion
-import ai.xopc.mobile.gateway.PersonalSummary
-import ai.xopc.mobile.gateway.PersonalProfile
+import ai.xopc.mobile.gateway.UserAssertion
+import ai.xopc.mobile.gateway.UserModelSummary
+import ai.xopc.mobile.gateway.UserProfile
 import ai.xopc.mobile.gateway.WorkMemoryPage
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
@@ -66,13 +66,13 @@ import java.time.ZoneId
 /** Plain, state-driven content shared by the Me detail navigation and UI tests. */
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-internal fun AboutYouScreen(state: PersonalUiState, page: String, insets: PaddingValues,
+internal fun AboutYouScreen(state: MeUiState, page: String, insets: PaddingValues,
   initialSection: String,
   onBack: () -> Unit, onOpenList: () -> Unit, onOpenDetail: (String) -> Unit,
   onLoadList: (String, String, Boolean) -> Unit, onRetryDetail: () -> Unit,
-  onSaveProfile: (PersonalProfile) -> Unit = {},
+  onSaveProfile: (UserProfile) -> Unit = {},
   onSaveStatement: (String) -> Unit = {}, onDeleteAssertion: () -> Unit = {},
-  onStartChat: (PersonalAssertion?) -> Unit = {}, chatBusy: Boolean = false,
+  onStartChat: (UserAssertion?) -> Unit = {}, chatBusy: Boolean = false,
   loadWorkMemory: (suspend (String, String?) -> WorkMemoryPage)? = null) {
   val navigation = rememberNavigationPreferences()
   val sections = listOf("overview", "understanding", "work")
@@ -194,8 +194,8 @@ internal fun AboutYouScreen(state: PersonalUiState, page: String, insets: Paddin
           "work" -> WorkMemoryList(state.gatewayId, section == "work", loadWorkMemory)
           else -> Column(Modifier.fillMaxSize()) {
             SegmentedTabs(
-              listOf("all" to R.string.about_you_all, "explicit" to R.string.personal_explicit,
-                "learned" to R.string.personal_learned, "review" to R.string.personal_review).map { (value, label) ->
+              listOf("all" to R.string.about_you_all, "explicit" to R.string.me_explicit,
+                "learned" to R.string.me_learned, "review" to R.string.me_review).map { (value, label) ->
                 SegmentOption(value, stringResource(label), "about-you-filter-$value")
               }, filter, { filter = it }, Modifier.padding(start = 20.dp, end = 20.dp, top = headerTopPadding), swipeToSelect = true,
             )
@@ -267,7 +267,7 @@ internal fun AboutYouScreen(state: PersonalUiState, page: String, insets: Paddin
           modifier = Modifier.weight(1f)) { Text(stringResource(R.string.progress_cancel)) }
         Button(onClick = {
           timezoneError = !validProfileTimezone(timezone)
-          if (!timezoneError) onSaveProfile(PersonalProfile(callName, role, pronouns, timezone, locale))
+          if (!timezoneError) onSaveProfile(UserProfile(callName, role, pronouns, timezone, locale))
         }, enabled = !state.savingProfile, modifier = Modifier.weight(1f)
           .testTag("profile-save")) { Text(stringResource(R.string.progress_save)) }
       }
@@ -281,7 +281,7 @@ internal fun validProfileTimezone(value: String): Boolean = value.isBlank() || t
 } catch (_: DateTimeException) { false }
 
 @Composable
-private fun AboutOverview(summary: PersonalSummary?, onOpenList: () -> Unit,
+private fun AboutOverview(summary: UserModelSummary?, onOpenList: () -> Unit,
   onOpenDetail: (String) -> Unit, onOpenWork: () -> Unit, onEditProfile: () -> Unit) {
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
   Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -297,12 +297,12 @@ private fun AboutOverview(summary: PersonalSummary?, onOpenList: () -> Unit,
           Text(stringResource(R.string.about_you_edit))
         }
       }
-      Text(summary?.name.orEmpty().ifBlank { stringResource(R.string.personal_default_name) },
+      Text(summary?.name.orEmpty().ifBlank { stringResource(R.string.me_default_name) },
         style = MaterialTheme.typography.titleMedium)
       if (!summary?.role.isNullOrBlank()) Text(summary.role,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    AboutLabel(stringResource(R.string.personal_recent))
+    AboutLabel(stringResource(R.string.me_recent))
     if (summary?.recent.isNullOrEmpty()) {
       AboutCard { Text(stringResource(R.string.about_you_empty_all),
         style = MaterialTheme.typography.bodyMedium) }
@@ -320,7 +320,7 @@ private fun AboutOverview(summary: PersonalSummary?, onOpenList: () -> Unit,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     summary?.rules?.takeIf { it.isNotEmpty() }?.let { rules ->
-      AboutLabel(stringResource(R.string.personal_rules))
+      AboutLabel(stringResource(R.string.me_rules))
       rules.forEach { rule -> AboutCard { Text(rule.statement) } }
     }
     Card(onClick = onOpenWork, modifier = Modifier.fillMaxWidth().testTag("about-you-work-memory"),
@@ -328,7 +328,7 @@ private fun AboutOverview(summary: PersonalSummary?, onOpenList: () -> Unit,
       shape = themedCorners(18)) {
       Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         AboutLabel(stringResource(R.string.about_you_work_memory))
-        Text(stringResource(R.string.personal_work_memory, summary?.counts?.workMemory ?: 0))
+        Text(stringResource(R.string.me_work_memory, summary?.counts?.workMemory ?: 0))
         Text(stringResource(R.string.about_you_work_memory_help), style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
@@ -404,7 +404,7 @@ private fun WorkMemoryList(gatewayId: String?, active: Boolean,
 }
 
 @Composable
-private fun AssertionList(state: PersonalUiState, filter: String, query: String,
+private fun AssertionList(state: MeUiState, filter: String, query: String,
   onOpenDetail: (String) -> Unit, onLoadMore: () -> Unit, onRetry: () -> Unit,
   modifier: Modifier = Modifier) {
   XopcPullToRefreshBox(
@@ -429,7 +429,7 @@ private fun AssertionList(state: PersonalUiState, filter: String, query: String,
     if (state.assertionsError) {
       XopcErrorState(
         message = stringResource(R.string.about_you_load_error),
-        retryLabel = stringResource(R.string.personal_retry),
+        retryLabel = stringResource(R.string.me_retry),
         onRetry = onRetry,
       )
     }
@@ -444,7 +444,7 @@ private fun AssertionList(state: PersonalUiState, filter: String, query: String,
 }
 
 @Composable
-private fun AssertionRow(item: PersonalAssertion, onOpenDetail: (String) -> Unit) {
+private fun AssertionRow(item: UserAssertion, onOpenDetail: (String) -> Unit) {
   Card(onClick = { onOpenDetail(item.id) }, modifier = Modifier.fillMaxWidth()
     .testTag("assertion-${item.id}"),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -460,9 +460,9 @@ private fun AssertionRow(item: PersonalAssertion, onOpenDetail: (String) -> Unit
 }
 
 @Composable
-private fun AssertionDetail(state: PersonalUiState, onRetry: () -> Unit,
+private fun AssertionDetail(state: MeUiState, onRetry: () -> Unit,
   onSaveStatement: (String) -> Unit, onDeleteAssertion: () -> Unit,
-  onStartChat: (PersonalAssertion?) -> Unit, chatBusy: Boolean) {
+  onStartChat: (UserAssertion?) -> Unit, chatBusy: Boolean) {
   val item = state.selectedAssertion
   var editing by rememberSaveable(state.selectedAssertionId) { mutableStateOf(false) }
   var draft by rememberSaveable(state.selectedAssertionId) { mutableStateOf(item?.statement.orEmpty()) }
@@ -479,7 +479,7 @@ private fun AssertionDetail(state: PersonalUiState, onRetry: () -> Unit,
     if (state.assertionDetailLoading) BrandLoadingPanel(Modifier.weight(1f))
     else if (state.assertionDetailError || item == null) {
       Text(stringResource(R.string.about_you_detail_error), color = MaterialTheme.colorScheme.error)
-      TextButton(onClick = onRetry) { Text(stringResource(R.string.personal_retry)) }
+      TextButton(onClick = onRetry) { Text(stringResource(R.string.me_retry)) }
     } else {
       Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -572,12 +572,12 @@ private fun AssertionDetail(state: PersonalUiState, onRetry: () -> Unit,
 }
 
 @Composable
-private fun assertionSourceLabel(item: PersonalAssertion): String = stringResource(when {
-  item.status in listOf("candidate", "needs_review", "conflicted") -> R.string.personal_review
-  item.authority == "user_explicit" -> R.string.personal_explicit
+private fun assertionSourceLabel(item: UserAssertion): String = stringResource(when {
+  item.status in listOf("candidate", "needs_review", "conflicted") -> R.string.me_review
+  item.authority == "user_explicit" -> R.string.me_explicit
   item.authority == "system_inferred" -> R.string.about_you_system_inference
   item.authority == "external_untrusted" -> R.string.about_you_connected
-  else -> R.string.personal_learned
+  else -> R.string.me_learned
 })
 
 @Composable private fun AboutCard(content: @Composable () -> Unit) {

@@ -35,8 +35,8 @@ import type {
   ReasoningLevel,
   TextContent,
 } from '@/features/chat/messages/messages.types';
-import { PersonalProvenanceTail } from '@/features/chat/messages/personal-provenance-tail';
-import { usesConversationText } from '@/features/chat/messages/personal-text-surface';
+import { ProactiveProvenanceTail } from '@/features/chat/messages/proactive-provenance-tail';
+import { usesConversationText } from '@/features/chat/messages/assistant-text-surface';
 import { TaskTriggerCard } from '@/features/chat/messages/task-trigger-card';
 import { useMessageStepLabels } from '@/features/chat/messages/use-message-step-labels';
 import {
@@ -665,7 +665,7 @@ export const MessageBubble = memo(function MessageBubble({
           </div>
 
           {!isUser && message.personalProvenance && !isStreaming ? (
-            <PersonalProvenanceTail provenance={message.personalProvenance} />
+            <ProactiveProvenanceTail provenance={message.personalProvenance} />
           ) : null}
 
           {isUser ? (

@@ -32,21 +32,21 @@ describe('chat product preview navigation', () => {
   });
 
   it('recognizes Personal AI as a conversation preview origin', () => {
-    expect(isChatPreviewPath('/personal')).toBe(true);
-    expect(isChatPreviewPath('/settings/personal')).toBe(false);
+    expect(isChatPreviewPath('/assistant')).toBe(true);
+    expect(isChatPreviewPath('/settings/assistant')).toBe(false);
     expect(isChatPreviewPath('/personal-settings')).toBe(false);
-    const noteHref = noteDetailHref('/personal?view=full', 'n1');
-    expect(noteHref).toBe('/personal?view=full&note=n1');
+    const noteHref = noteDetailHref('/assistant?view=full', 'n1');
+    expect(noteHref).toBe('/assistant?view=full&note=n1');
     const noteUrl = new URL(noteHref, 'https://xopc.local');
-    expect(closeNotePreviewModalHref(noteUrl.pathname, noteUrl.search)).toBe('/personal?view=full');
-    const projectHref = chatProductHref('/personal?view=full', '/projects/p1');
+    expect(closeNotePreviewModalHref(noteUrl.pathname, noteUrl.search)).toBe('/assistant?view=full');
+    const projectHref = chatProductHref('/assistant?view=full', '/projects/p1');
     const projectUrl = new URL(projectHref, 'https://xopc.local');
-    expect(projectUrl.pathname).toBe('/personal');
-    expect(closeProductPreviewHref(projectUrl.pathname, projectUrl.search)).toBe('/personal?view=full');
+    expect(projectUrl.pathname).toBe('/assistant');
+    expect(closeProductPreviewHref(projectUrl.pathname, projectUrl.search)).toBe('/assistant?view=full');
   });
 
   it('keeps Personal AI settings navigation on a page', () => {
-    expect(chatProductHref('/personal', '/settings/capabilities/models')).toBe('/settings/capabilities/models');
+    expect(chatProductHref('/assistant', '/settings/capabilities/models')).toBe('/settings/capabilities/models');
   });
 
   it('does not modalize viewing from outside chat', () => {

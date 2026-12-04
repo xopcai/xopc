@@ -11,11 +11,11 @@ import { appendTranscriptEntry } from '../storage/sqlite/transcript-repository.j
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { emitSessionTranscriptUpdate } from '../session/transcript-events.js';
 import { createLogger } from '../utils/logger.js';
-import { getPersonalAgentByConversation } from '../personal-agent/repository.js';
-import { enqueuePersonalReply } from '../personal-agent/reply-composer.js';
-import { isGenericReportFileName, resolvePersonalReportTitle } from '../personal-agent/reply-report-title.js';
-import { warmPersonalResult } from '../personal-agent/result-reader.js';
-import { recordPersonalPerformance } from '../personal-agent/performance.js';
+import { getAssistantByConversation } from '../assistant/repository.js';
+import { enqueueAssistantReply } from '../assistant/reply-composer.js';
+import { isGenericReportFileName, resolveAssistantReportTitle } from '../assistant/reply-report-title.js';
+import { warmTaskResult } from './result-reader/result-reader.js';
+import { recordAssistantPerformance } from '../assistant/performance.js';
 import { taskInstructionSequence } from './task-research-result.js';
 import { TaskRepository } from './task-repository.js';
 import { TaskConversationRepository } from './task-conversation-repository.js';
@@ -86,7 +86,7 @@ export class TaskResultDeliveryService {
             }
             const currentTask = tasks.require(delivery.taskId);
             const zh = resolveTaskLocale(currentTask) === 'zh';
-            const personal = getPersonalAgentByConversation(delivery.conversationId);
+            const personal = getAssistantByConversation(delivery.conversationId);
             const reportText = delivery.text?.trim() || delivery.outcome.summary?.trim() || '';
             const normalizedDeliverables = personal ? deliverables.map((item) => {
               const isHtml = item.kind === 'site'
@@ -94,7 +94,7 @@ export class TaskResultDeliveryService {
                 || /\.html?$/i.test(item.title);
               if (!isHtml || item.availability !== 'available') return item;
               const title = isGenericReportFileName(item.title)
-                ? resolvePersonalReportTitle({
+                ? resolveAssistantReportTitle({
                   report: reportText,
                   taskTitle: delivery.taskTitle,
                   objective: currentTask.contract?.objective ?? delivery.taskTitle,
@@ -118,8 +118,8 @@ export class TaskResultDeliveryService {
                 : normalizedDeliverables.length ? '成果已生成' : '结果已返回'}。`
               : `${delivery.taskTitle}: ${outcome.status === 'failed' ? 'Request incomplete' : outcome.status === 'partial' ? 'Partial results ready'
                 : normalizedDeliverables.length ? 'Results ready' : 'Result returned'}.`;
-            if (personal) warmPersonalResult(delivery.conversationId, delivery.deliveryId);
-            if (personal && (delivery.text || !outcome.research?.finalText)) enqueuePersonalReply({ delivery: { ...delivery, outcome },
+            if (personal) warmTaskResult(delivery.conversationId, delivery.deliveryId);
+            if (personal && (delivery.text || !outcome.research?.finalText)) enqueueAssistantReply({ delivery: { ...delivery, outcome },
               report: reportText || statusText,
               objective: currentTask.contract?.objective ?? delivery.taskTitle });
             const nonPersonalBody = delivery.text?.trim() || outcome.summary?.trim();
@@ -144,8 +144,8 @@ export class TaskResultDeliveryService {
           });
           if (!persisted) continue;
           const saved = this.#repository.getDeliveredRecord(row.delivery_id);
-          if (saved?.messageEntryId && getPersonalAgentByConversation(delivery.conversationId)) {
-            recordPersonalPerformance({ phase: 'result_to_chat', conversationId: delivery.conversationId,
+          if (saved?.messageEntryId && getAssistantByConversation(delivery.conversationId)) {
+            recordAssistantPerformance({ phase: 'result_to_chat', conversationId: delivery.conversationId,
               taskId: delivery.taskId, runId: delivery.taskRunId, deliveryId: delivery.deliveryId,
               resultRevision: delivery.resultRevision, contractVersion: delivery.contractVersion,
               instructionSequence: delivery.instructionSequence, assignmentEpoch: delivery.assignmentEpoch,

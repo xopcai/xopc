@@ -4,7 +4,7 @@ import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { buildCapabilityPlansForConfig } from '../capabilities/readiness/from-config.js';
 import { inspectWeixinChannelState } from '../channels/weixin/outbound-targets.js';
 import type { Config } from '../config/schema.js';
-import { getPersonalAgent } from '../personal-agent/repository.js';
+import { getAssistant } from '../assistant/repository.js';
 import { getConfiguredProviders } from '../providers/index.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/index.js';
 import { readUserAvatar } from '../user-context/user-avatar.js';
@@ -107,7 +107,7 @@ export async function inspectSelfConfig(
   const userAvatar = await readUserAvatar();
   const personalRecord = (() => {
     try {
-      return isXopcDatabaseOpen() ? getPersonalAgent(options.ownerId ?? 'local-owner') : null;
+      return isXopcDatabaseOpen() ? getAssistant(options.ownerId ?? 'local-owner') : null;
     } catch {
       return null;
     }
@@ -322,14 +322,14 @@ export async function inspectSelfConfig(
           configured: userAvatar.ok || Boolean(personalRecord),
           ready: true,
           blockers: [],
-          summary: `User avatar: ${userAvatar.ok ? `set (${userAvatar.data.contentType})` : 'not set'}; Personal AI: ${personalRecord ? `${personalRecord.displayName} (${personalRecord.appearance})` : 'not initialized'}.`,
+          summary: `User avatar: ${userAvatar.ok ? `set (${userAvatar.data.contentType})` : 'not set'}; Assistant: ${personalRecord ? `${personalRecord.displayName} (${personalRecord.appearance})` : 'not initialized'}.`,
           details: {
             userAvatar: {
               configured: userAvatar.ok,
               contentType: userAvatar.ok ? userAvatar.data.contentType : null,
             },
             defaultAgentId: catalog?.defaultAgentId ?? 'main',
-            personalAgent: personalRecord
+            assistant: personalRecord
               ? {
                   agentId: personalRecord.agentId,
                   displayName: personalRecord.displayName,
@@ -340,7 +340,7 @@ export async function inspectSelfConfig(
                 }
               : null,
           },
-          settingsSection: 'personal',
+          settingsSection: 'assistant',
         };
       }
 

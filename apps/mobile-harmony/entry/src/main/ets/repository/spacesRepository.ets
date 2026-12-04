@@ -18,6 +18,30 @@ import {
   XopcSpaceVisibilitySchedule,
   XopcStoreAppItem,
 } from '../common/spacesModels';
+import {
+  parseWorkspaceDisclosurePayload,
+  RawWorkspaceDisclosureResponse,
+  XopcDisclosureModuleId,
+  XopcExperiencePreset,
+  XopcWorkspaceDisclosureState,
+} from '../common/workspaceDisclosure';
+
+export interface XopcDisclosureModulePatch {
+  unlocked?: boolean;
+  pinnedInNav?: boolean;
+}
+
+export interface XopcWorkspaceDisclosurePatch {
+  preset?: XopcExperiencePreset;
+  modules?: Record<string, XopcDisclosureModulePatch>;
+  reset?: boolean;
+}
+
+interface UnlockDisclosureModulePayload {
+  module: XopcDisclosureModuleId;
+  pinInNav: boolean;
+  source: string;
+}
 
 export interface XopcSpaceUiGrant {
   granted: boolean;
@@ -335,6 +359,32 @@ export class XopcSpacesRepository {
     const raw = JSON.parse(await gatewaySession.request('/api/spaces/layout')) as RawLayoutResponse;
     if (!raw) return createEmptySpacesLayout();
     return parseLayout(raw);
+  }
+
+  async fetchWorkspaceDisclosure(): Promise<XopcWorkspaceDisclosureState> {
+    const raw = JSON.parse(
+      await gatewaySession.request('/api/workspace/disclosure'),
+    ) as RawWorkspaceDisclosureResponse;
+    return parseWorkspaceDisclosurePayload(raw);
+  }
+
+  async patchWorkspaceDisclosure(patch: XopcWorkspaceDisclosurePatch): Promise<XopcWorkspaceDisclosureState> {
+    const raw = JSON.parse(
+      await gatewaySession.request('/api/workspace/disclosure', 'PATCH', JSON.stringify(patch)),
+    ) as RawWorkspaceDisclosureResponse;
+    return parseWorkspaceDisclosurePayload(raw);
+  }
+
+  async unlockWorkspaceDisclosureModule(
+    module: XopcDisclosureModuleId,
+    pinInNav: boolean = true,
+    source: string = 'manual',
+  ): Promise<XopcWorkspaceDisclosureState> {
+    const payload: UnlockDisclosureModulePayload = { module, pinInNav, source };
+    const raw = JSON.parse(
+      await gatewaySession.request('/api/workspace/disclosure/unlock', 'POST', JSON.stringify(payload)),
+    ) as RawWorkspaceDisclosureResponse;
+    return parseWorkspaceDisclosurePayload(raw);
   }
 
   async patchLayout(patch: XopcSpacesLayoutPatch): Promise<XopcSpacesLayout> {

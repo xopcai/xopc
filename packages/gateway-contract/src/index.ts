@@ -55,7 +55,7 @@ export * from './usage.js';
 export * from './task-result-delivery.js';
 export { isSessionCommandRejected } from './session-command-rejection.js';
 
-export * from './personal-proactivity.js';
+export * from './proactivity.js';
 export * from './specialists.js';
 export * from './result-reference.js';
 export * from './provider-setup.js';

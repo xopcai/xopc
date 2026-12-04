@@ -29,8 +29,8 @@ export function desktopWorkspaceDescriptor(action: DesktopWorkspaceAction, bound
   return { name: `desktop.workspace.${action}`, title: `${action} a native-authorized desktop workspace`,
     description: 'Explicit device and workspace only. Relative paths cannot escape the native-selected directory. UTF-8 text is limited to 32768 bytes. Writes require the previously read content version, or null to create a new file. External editor races are not a global CAS; partial writes and unknown outcomes require manual verification.'
       + (boundWorkspaceId ? ` Native-authorized workspace ID: ${boundWorkspaceId}.` : ''),
-    inputSchema: input(action), outputSchema: output(action), policyId: write ? 'user.foreground-write' : 'personal.foreground-read',
-    sensitivity: 'personal', effect: write ? 'write' : 'read', confirmation: 'always', requiresForeground: true,
+    inputSchema: input(action), outputSchema: output(action), policyId: write ? 'user.foreground-write' : 'device.foreground-read',
+    sensitivity: 'private', effect: write ? 'write' : 'read', confirmation: 'always', requiresForeground: true,
     requiredPermissions: [write ? 'workspace-write' : 'workspace-read'], timeoutMs: 60000, maxConcurrency: 1, supportsCancellation: true,
     idempotent: !write, resultKinds: ['json'] };
 }

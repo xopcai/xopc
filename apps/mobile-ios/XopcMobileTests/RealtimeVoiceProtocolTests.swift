@@ -22,18 +22,18 @@ struct RealtimeVoiceProtocolTests {
     }
 
     @Test func automaticCallLeavesEngineSelectionToTheGateway() throws {
-        let request = RealtimeVoiceSessionRequest(conversationId: "personal", mode: nil, language: "zh")
+        let request = RealtimeVoiceSessionRequest(conversationId: "assistant", mode: nil, language: "zh")
         let object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
         #expect(object["mode"] == nil)
         #expect(object["purpose"] as? String == "conversation")
-        #expect(object["conversationId"] as? String == "personal")
+        #expect(object["conversationId"] as? String == "assistant")
     }
 
     @Test func encodesOpeningReadinessAndRecoveryIdentity() throws {
         let greeting = RealtimeVoiceSessionRequest.OpeningGreetingRequest(
             logicalCallId: "c3895c61-d123-4597-9d35-72f01ba723e7", initiation: "recovery"
         )
-        let request = RealtimeVoiceSessionRequest(conversationId: "personal", mode: .assistant,
+        let request = RealtimeVoiceSessionRequest(conversationId: "assistant", mode: .assistant,
                                                   language: "zh", openingGreeting: greeting)
         let object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
         let opening = try #require(object["openingGreeting"] as? [String: Any])

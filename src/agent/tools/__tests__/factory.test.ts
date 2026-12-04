@@ -19,10 +19,10 @@ import {
 import { runWithEmbeddedExecutionSession } from '../../embedded/execution-context.js';
 import { withDelegationScope } from '../../orchestration/delegation-scope.js';
 import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
-import { personalAgentId } from '../../../personal-agent/repository.js';
+import { assistantAgentId } from '../../../assistant/repository.js';
 import { TaskRepository } from '../../../tasks/task-repository.js';
 import { TaskConversationRepository } from '../../../tasks/task-conversation-repository.js';
-import { PERSONAL_ONLY_TOOL_IDS } from '../../embedded/execution-tool-policy.js';
+import { ASSISTANT_ONLY_TOOL_IDS } from '../../embedded/execution-tool-policy.js';
 import { ProjectStore } from '../../../projects/project-store.js';
 import { SessionStore } from '../../../session/store.js';
 import { STARTER_AGENTS } from '../../starter-agents.js';
@@ -32,7 +32,7 @@ import { getExternalToolRegistry } from '../../external-tools/tool-registry.js';
 import { getXopcToolMetadata } from '../../embedded/tool-metadata.js';
 
 describe('AgentToolsFactory', () => {
-  beforeAll(() => initializeTestAgentCatalog({ agents: [{ id: personalAgentId('local-owner') }, { id: 'coder' }, { id: 'writer' }] }));
+  beforeAll(() => initializeTestAgentCatalog({ agents: [{ id: assistantAgentId('local-owner') }, { id: 'coder' }, { id: 'writer' }] }));
   afterAll(() => closeXopcDatabase());
 
   it('keeps core execution eager and preserves specialized capabilities through native discovery', () => {
@@ -145,9 +145,9 @@ describe('AgentToolsFactory', () => {
     const factory = new AgentToolsFactory({ workspace: '/tmp', bus: {} as MessageBus,
       getCurrentContext: () => null, dispatchTaskRuns: () => {} });
     for (const conversationId of [undefined, createConversation({ agentId: 'main' }).key,
-      createConversation({ agentId: personalAgentId('local-owner') }).key]) {
+      createConversation({ agentId: assistantAgentId('local-owner') }).key]) {
       const names = factory.createCoreTools({ conversationId,
-        toolAllowlist: [...PERSONAL_ONLY_TOOL_IDS, 'clarify'] }).map(tool => tool.name);
+        toolAllowlist: [...ASSISTANT_ONLY_TOOL_IDS, 'clarify'] }).map(tool => tool.name);
       expect(names.some(name => name.startsWith('personal_'))).toBe(false);
       expect(names).toContain('clarify');
     }
@@ -204,7 +204,7 @@ describe('AgentToolsFactory', () => {
       dispatchTaskRuns: () => {}, getSessionStore: () => ({}) as never,
       getProactiveHubService: () => ({}) as never,
       getPrimaryModel: () => ({ provider: 'test', id: 'fast', input: ['text'] }) as never });
-    const conversationId = createConversation({ agentId: personalAgentId('local-owner'), customData: { personalAgent: true } }).key;
+    const conversationId = createConversation({ agentId: assistantAgentId('local-owner'), customData: { assistant: true } }).key;
     const tools = factory.createCoreTools({ conversationId });
     const names = tools.map(tool => tool.name);
     expect(names).toEqual(expect.arrayContaining([
@@ -212,15 +212,15 @@ describe('AgentToolsFactory', () => {
       'read_media', 'web_search', 'web_fetch', 'xopc_use', 'clarify',
       'session_search', 'user_context_search', 'user_context_get', 'user_context_update',
       'knowledge_search', 'knowledge_get', 'knowledge_write',
-      'personal_task', 'personal_result', 'personal_attention', 'personal_inbox',
+      'delegate_task', 'read_task_result', 'follow_up', 'inbox',
     ]));
     expect(names).not.toEqual(expect.arrayContaining([
       'personal_read', 'personal_note', 'personal_calendar', 'personal_schedule',
       'personal_self_config', 'personal_memory', 'personal_request', 'personal_capability',
       'user_context_read', 'knowledge_read',
     ]));
-    expect(getXopcToolMetadata(tools.find(tool => tool.name === 'personal_task')!)?.exposure).not.toBe('deferred');
-    for (const deferredName of ['personal_result', 'personal_attention', 'personal_inbox']) {
+    expect(getXopcToolMetadata(tools.find(tool => tool.name === 'delegate_task')!)?.exposure).not.toBe('deferred');
+    for (const deferredName of ['read_task_result', 'follow_up', 'inbox']) {
       expect(getXopcToolMetadata(tools.find(tool => tool.name === deferredName)!)?.exposure).toBe('deferred');
     }
   });
@@ -428,7 +428,7 @@ describe('AgentToolsFactory', () => {
   });
 
   it('wires session_search to allow Ada and specialist agents to discover and read across agents, projects, and workspaces while keeping privacy guards', async () => {
-    const adaAgent = personalAgentId('local-owner');
+    const adaAgent = assistantAgentId('local-owner');
     const config = ConfigSchema.parse({});
     const store = new SessionStore({ config });
     const projectA = new ProjectStore().create({ name: 'Project Alpha', workspaceRoot: '/ws-alpha' });
@@ -439,7 +439,7 @@ describe('AgentToolsFactory', () => {
       sourceChannel: 'webchat',
       name: 'Ada Personal',
       hiddenFromSessionList: true,
-      customData: { personalAgent: true, keepHiddenFromSessionList: true },
+      customData: { assistant: true, keepHiddenFromSessionList: true },
     }, '/ws-home').key;
     const coderConv = createConversation({
       agentId: 'coder',
@@ -508,9 +508,9 @@ describe('AgentToolsFactory', () => {
 
   it('registers image_generation, music_generation, and video_draft for webchat chats even when getCurrentContext points elsewhere', () => {
     const personalConv = createConversation({
-      agentId: personalAgentId('local-owner'),
+      agentId: assistantAgentId('local-owner'),
       sourceChannel: 'webchat',
-      customData: { personalAgent: true },
+      customData: { assistant: true },
     }, '/tmp').key;
     const otherFactory = new AgentToolsFactory({
       workspace: '/tmp',
@@ -519,7 +519,7 @@ describe('AgentToolsFactory', () => {
       getConfig: () => ConfigSchema.parse({}),
       getPrimaryModel: () => ({ provider: 'test', id: 'fast', input: ['text'] }) as never,
     });
-    const names = otherFactory.createCoreTools({ conversationId: personalConv, agentId: personalAgentId('local-owner') })
+    const names = otherFactory.createCoreTools({ conversationId: personalConv, agentId: assistantAgentId('local-owner') })
       .map(tool => tool.name);
     expect(names).toEqual(expect.arrayContaining(['image_generation', 'music_generation', 'video_draft']));
   });

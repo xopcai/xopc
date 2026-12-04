@@ -96,7 +96,7 @@ struct TaskConversationView: View {
             if let conversation {
                 AssistantView(
                     configuration: configuration, isActive: true, realtimeVoiceCall: voiceCall,
-                    conversation: conversation, personalAgent: nil,
+                    conversation: conversation, assistantRecord: nil,
                     onStartConversation: { _ in }, onStartScopedConversation: { _, _, _ in },
                     onConversationUpdated: { self.conversation = $0 },
                     onOpenSettings: { optionsRevision += 1 },

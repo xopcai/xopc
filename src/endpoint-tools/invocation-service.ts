@@ -258,8 +258,8 @@ export class EndpointInvocationService {
     if (resourceKey && [...this.pending.values()].some(item => item.resourceKey === resourceKey)) {
       return Promise.reject(new EndpointToolExecutionError('TOOL_BUSY', 'A device resource is already in use', true));
     }
-    if (tool.descriptor.sensitivity === 'personal' && tool.descriptor.requiresForeground
-      && endpointPending.some(item => item.descriptor.sensitivity === 'personal' && item.descriptor.requiresForeground)) {
+    if (tool.descriptor.sensitivity === 'private' && tool.descriptor.requiresForeground
+      && endpointPending.some(item => item.descriptor.sensitivity === 'private' && item.descriptor.requiresForeground)) {
       return Promise.reject(new EndpointToolExecutionError('TOOL_BUSY', 'A personal device request is already awaiting user participation', true));
     }
     const maxEndpointConcurrency = endpoint.kind === 'sandbox'
@@ -314,7 +314,7 @@ export class EndpointInvocationService {
       return Promise.reject(new EndpointToolExecutionError('PERMISSION_DENIED', 'Artifact transfer is unavailable for this device, tool or conversation', true));
     }
     const uploadGrant = tool.descriptor.resultKinds.includes('file')
-      ? this.options.uploads?.createGrant(invocationId, params.endpointId, startedAt, ['desktop.computer.control', REMOTE_COMPUTER_CONTROL_TOOL, REMOTE_BROWSER_CONTROL_TOOL, 'desktop.screen.capture'].includes(params.toolName) ? 'computer-frame' : params.toolName.startsWith('mobile.') ? 'personal' : 'durable', endpoint.principalId, params.invocationScope)
+      ? this.options.uploads?.createGrant(invocationId, params.endpointId, startedAt, ['desktop.computer.control', REMOTE_COMPUTER_CONTROL_TOOL, REMOTE_BROWSER_CONTROL_TOOL, 'desktop.screen.capture'].includes(params.toolName) ? 'computer-frame' : params.toolName.startsWith('mobile.') ? 'private' : 'durable', endpoint.principalId, params.invocationScope)
       : undefined;
     try {
       this.options.audit?.started({
@@ -510,7 +510,7 @@ export class EndpointInvocationService {
         clearTimeout(pending.receiptTimer);
         return;
       case 'tool.progress':
-        if ((pending.descriptor.sensitivity === 'personal' && pending.descriptor.effect === 'read')) return;
+        if ((pending.descriptor.sensitivity === 'private' && pending.descriptor.effect === 'read')) return;
         if (pending.state !== 'running') return;
         pending.onProgress?.({
           ...(message.payload.message === undefined ? {} : { message: message.payload.message }),
@@ -550,14 +550,14 @@ export class EndpointInvocationService {
         } catch (error) {
           this.fail(invocationId, this.error(
             pending.execution || pending.descriptor.effect !== 'read' ? 'OUTCOME_UNKNOWN' : 'PROTOCOL_ERROR',
-            (pending.descriptor.sensitivity === 'personal' && pending.descriptor.effect === 'read') ? 'Invalid personal device result' : error instanceof Error ? error.message : String(error),
+            (pending.descriptor.sensitivity === 'private' && pending.descriptor.effect === 'read') ? 'Invalid personal device result' : error instanceof Error ? error.message : String(error),
           ));
           return;
         }
         this.succeed(invocationId, {
           content: message.payload.content,
           ...(message.payload.providerReceipt ? { providerReceipt: message.payload.providerReceipt } : {}),
-          ...(message.payload.details === undefined || (pending.descriptor.sensitivity === 'personal' && pending.descriptor.effect === 'read') ? {} : { details: message.payload.details }),
+          ...(message.payload.details === undefined || (pending.descriptor.sensitivity === 'private' && pending.descriptor.effect === 'read') ? {} : { details: message.payload.details }),
         });
         return;
       case 'tool.error': {
@@ -568,7 +568,7 @@ export class EndpointInvocationService {
           && ['WORKSPACE_PATH_INVALID', 'WORKSPACE_PATH_DENIED', 'WORKSPACE_ARGUMENT_INVALID', 'WORKSPACE_FILE_DENIED', 'WORKSPACE_FILE_TOO_LARGE', 'WORKSPACE_VERSION_CONFLICT', 'WORKSPACE_FILE_BUSY'].includes(value.error);
         const code = !pending.execution && pending.descriptor.effect !== 'read'
           && !(pending.descriptor.confirmation === 'always' && message.payload.code === 'USER_DENIED') ? 'OUTCOME_UNKNOWN' : message.payload.code;
-        this.fail(invocationId, new EndpointToolExecutionError(code, (pending.descriptor.sensitivity === 'personal' && pending.descriptor.effect === 'read') ? `Personal device request failed: ${message.payload.code}` : message.payload.message, noEffect));
+        this.fail(invocationId, new EndpointToolExecutionError(code, (pending.descriptor.sensitivity === 'private' && pending.descriptor.effect === 'read') ? `Personal device request failed: ${message.payload.code}` : message.payload.message, noEffect));
         return;
       }
       case 'tool.cancelled':

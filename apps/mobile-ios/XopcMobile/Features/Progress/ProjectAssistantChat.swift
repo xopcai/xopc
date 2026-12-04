@@ -30,7 +30,7 @@ struct ProjectAssistantChat: View {
 
     var body: some View {
         AssistantView(configuration: configuration, isActive: true, realtimeVoiceCall: voiceCall,
-                      conversation: selection, personalAgent: nil,
+                      conversation: selection, assistantRecord: nil,
                       onStartConversation: { start(project: project, mode: nil, agentID: $0) },
                       onStartScopedConversation: { start(project: $0, mode: $1, agentID: $2) },
                       onConversationUpdated: update, onOpenSettings: {}, onInputFocusChanged: { _ in },

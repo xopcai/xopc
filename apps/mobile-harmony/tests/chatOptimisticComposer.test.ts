@@ -50,8 +50,8 @@ describe('optimistic composer handoff', () => {
   it('steers successive messages while the same reply is active', async () => {
     const send = vi.fn((_text, _files, _refs, enqueued) => { enqueued(); return Promise.resolve(true); });
     const view = Object.assign(new Handler(), {
-      personalConversation: true, restoringDraft: false, draft: 'Keep it short', attachments: [], refs: [],
-      chat: { selectedId: 'personal', connection: 'connected', runId: 'active-run', send },
+      assistantConversation: true, restoringDraft: false, draft: 'Keep it short', attachments: [], refs: [],
+      chat: { selectedId: 'assistant', connection: 'connected', runId: 'active-run', send },
       palette: { close: vi.fn() }, followAfterSend: vi.fn(), saveDraft: vi.fn(), setPanel: vi.fn(), visible: true,
       options: { loading: false, saving: false, modelId: 'provider/model', refreshPreparation: vi.fn() },
     });

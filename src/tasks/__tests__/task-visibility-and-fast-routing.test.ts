@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { seedTestDatabase } from '../../../test/sqlite-fixture.js';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
-import { createPersonalTaskTool } from '../../agent/tools/personal-task-tool.js';
-import { personalAgentId, personalConversationId } from '../../personal-agent/repository.js';
-import * as resultReader from '../../personal-agent/result-reader.js';
+import { createDelegateTaskTool } from '../../agent/tools/delegate-task-tool.js';
+import { assistantAgentId, assistantConversationId } from '../../assistant/repository.js';
+import * as resultReader from '../result-reader/result-reader.js';
 import * as modelCalls from '../../providers/model-call.js';
 import * as providers from '../../providers/index.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
@@ -28,10 +28,10 @@ import {
   resolvePersonalSubmitVisibility,
 } from '../task-visibility.js';
 
-vi.mock('../../personal-agent/specialist-capabilities.js', async importOriginal => ({
-  ...await importOriginal<typeof import('../../personal-agent/specialist-capabilities.js')>(),
-  getAvailablePersonalAgentTools: () => ['read_file', 'exec_command', 'web_search', 'web_fetch'],
-  personalAgentModelAvailability: () => ({ available: true }),
+vi.mock('../../assistant/specialist-capabilities.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../../assistant/specialist-capabilities.js')>(),
+  getAvailableAssistantTools: () => ['read_file', 'exec_command', 'web_search', 'web_fetch'],
+  assistantModelAvailability: () => ({ available: true }),
 }));
 
 describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast path', () => {
@@ -41,7 +41,7 @@ describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast pa
   const createdTaskIds: string[] = [];
 
   beforeEach(() => {
-    vi.spyOn(resultReader, 'warmPersonalResult').mockImplementation(() => {});
+    vi.spyOn(resultReader, 'warmTaskResult').mockImplementation(() => {});
     vi.spyOn(providers, 'resolveModel').mockReturnValue({ provider: 'openai', id: 'test', api: 'openai-responses' } as never);
     vi.spyOn(providers, 'isProviderConfiguredSync').mockReturnValue(true);
     stateDir = mkdtempSync(join(tmpdir(), 'xopc-ephemeral-task-'));
@@ -50,8 +50,8 @@ describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast pa
     resetXopcDatabaseSingletonForTest();
     seedTestDatabase(join(stateDir, 'xopc.db'));
     openXopcDatabase({ path: join(stateDir, 'xopc.db') });
-    ownerAgentId = personalAgentId('local-owner');
-    conversationId = personalConversationId('local-owner');
+    ownerAgentId = assistantAgentId('local-owner');
+    conversationId = assistantConversationId('local-owner');
     const catalog = new AgentCatalogRepository();
     catalog.ensureInitialized();
     catalog.create({ id: ownerAgentId, profile: { name: 'Ada' } }, { ready: true });
@@ -72,7 +72,7 @@ describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast pa
         limitations: [],
       },
     }, { ready: true });
-    createConversation({ agentId: ownerAgentId, sourceChannel: 'webchat', customData: { personalAgent: true } }, '/tmp', conversationId);
+    createConversation({ agentId: ownerAgentId, sourceChannel: 'webchat', customData: { assistant: true } }, '/tmp', conversationId);
   });
 
   afterEach(() => {
@@ -92,7 +92,7 @@ describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast pa
   }
 
   function createTool() {
-    return createPersonalTaskTool({
+    return createDelegateTaskTool({
       getCurrentConversationId: () => conversationId,
       getCurrentAgentId: () => ownerAgentId,
       dispatchTaskRuns: vi.fn(),

@@ -96,7 +96,7 @@ describe('EndpointToolPolicy', () => {
       name: 'web.clipboard.write', title: 'Write', description: 'Write.',
       inputSchema: { type: 'object' }, effect: 'write', confirmation: 'never',
       outputSchema: ENDPOINT_TEXT_OUTPUT_SCHEMA,
-      policyId: 'user.foreground-write', sensitivity: 'personal',
+      policyId: 'user.foreground-write', sensitivity: 'private',
       requiresForeground: false, requiredPermissions: ['clipboard-write'], timeoutMs: 1_000,
       maxConcurrency: 1, supportsCancellation: false, idempotent: true,
       resultKinds: ['text'],
@@ -107,7 +107,7 @@ describe('EndpointToolPolicy', () => {
     expect(() => policy.validateDescriptor('mobile', {
       name: 'mobile.contacts.pick', title: 'Pick', description: 'Pick a contact.',
       inputSchema: { type: 'object' }, outputSchema: ENDPOINT_CONTACT_OUTPUT_SCHEMA,
-      policyId: 'personal.foreground-mediated-read', sensitivity: 'personal', effect: 'read',
+      policyId: 'device.foreground-mediated-read', sensitivity: 'private', effect: 'read',
       confirmation: 'never', requiresForeground: true, requiredPermissions: ['contacts-read-selected'],
       timeoutMs: 1_000, maxConcurrency: 1, supportsCancellation: false, idempotent: false,
       resultKinds: ['json'],
@@ -116,7 +116,7 @@ describe('EndpointToolPolicy', () => {
     expect(() => policy.validateDescriptor('mobile', {
       name: 'mobile.file.share', title: 'Share', description: 'Open the system share sheet.',
       inputSchema: { type: 'object' }, outputSchema: ENDPOINT_TEXT_OUTPUT_SCHEMA,
-      policyId: 'user.foreground-mediated-write', sensitivity: 'personal', effect: 'write',
+      policyId: 'user.foreground-mediated-write', sensitivity: 'private', effect: 'write',
       confirmation: 'never', requiresForeground: true, requiredPermissions: ['file-share'],
       timeoutMs: 1_000, maxConcurrency: 1, supportsCancellation: false, idempotent: false,
       resultKinds: ['text'],
@@ -127,7 +127,7 @@ describe('EndpointToolPolicy', () => {
     expect(() => policy.validateDescriptor('mobile', {
       name: 'mobile.contacts.pick', title: 'Pick', description: 'Pick a contact.',
       inputSchema: { type: 'object' }, outputSchema: ENDPOINT_CONTACT_OUTPUT_SCHEMA,
-      policyId: 'personal.foreground-read', sensitivity: 'personal', effect: 'read',
+      policyId: 'device.foreground-read', sensitivity: 'private', effect: 'read',
       confirmation: 'always', requiresForeground: true, requiredPermissions: ['contacts-read-selected'],
       timeoutMs: 1_000, maxConcurrency: 1, supportsCancellation: false, idempotent: false,
       resultKinds: ['json'],
@@ -148,7 +148,7 @@ describe('EndpointToolPolicy', () => {
     expect(() => policy.validateDescriptor('mobile', {
       name: 'mobile.contacts.export_all', title: 'Export', description: 'Export contacts.',
       inputSchema: { type: 'object' }, outputSchema: ENDPOINT_TEXT_OUTPUT_SCHEMA,
-      policyId: 'personal.foreground-read', sensitivity: 'personal', effect: 'read',
+      policyId: 'device.foreground-read', sensitivity: 'private', effect: 'read',
       confirmation: 'always', requiresForeground: true, requiredPermissions: ['contacts-read'],
       timeoutMs: 1_000, maxConcurrency: 1, supportsCancellation: false, idempotent: true,
       resultKinds: ['text'],
@@ -159,7 +159,7 @@ describe('EndpointToolPolicy', () => {
     expect(() => policy.validateDescriptor('mobile', {
       name: 'mobile.contacts.search', title: 'Search', description: 'Search contacts.',
       inputSchema: { type: 'object' }, outputSchema: {},
-      policyId: 'personal.foreground-read', sensitivity: 'personal', effect: 'read',
+      policyId: 'device.foreground-read', sensitivity: 'private', effect: 'read',
       confirmation: 'always', requiresForeground: true, requiredPermissions: ['contacts-read'],
       timeoutMs: 1_000, maxConcurrency: 1, supportsCancellation: false, idempotent: true,
       resultKinds: ['json'],
@@ -170,7 +170,7 @@ describe('EndpointToolPolicy', () => {
     const calendarDescriptor = {
       name: 'mobile.calendar.query_events', title: 'Calendar', description: 'Read calendar.',
       inputSchema: { type: 'object' }, outputSchema: ENDPOINT_TEXT_OUTPUT_SCHEMA,
-      policyId: 'personal.mobile-authorized-read', sensitivity: 'personal' as const, effect: 'read' as const,
+      policyId: 'device.mobile-authorized-read', sensitivity: 'private' as const, effect: 'read' as const,
       confirmation: 'never' as const, requiresForeground: true, requiredPermissions: ['calendar-read-once'],
       timeoutMs: 120_000, maxConcurrency: 1, supportsCancellation: true, idempotent: false,
       resultKinds: ['json' as const],

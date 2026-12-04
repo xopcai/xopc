@@ -9,7 +9,7 @@ struct AssistantView<Dock: View>: View {
     let isActive: Bool
     let realtimeVoiceCall: RealtimeVoiceCall
     let conversation: ConversationSelection?
-    let personalAgent: PersonalAgentRecord?
+    let assistantRecord: AssistantRecord?
     let onStartConversation: (String) -> Void
     let onStartScopedConversation: (ProjectRecord?, String?, String) -> Void
     let onConversationUpdated: (ConversationSelection) -> Void
@@ -25,13 +25,13 @@ struct AssistantView<Dock: View>: View {
     var onBack: (() -> Void)?
     var onOpenSidebar: (() -> Void)?
     var onOpenProgress: () -> Void = {}
-    var onOpenPersonalOverview: (Bool) -> Void = { _ in }
-    var onOpenPersonalTask: (String) -> Void = { _ in }
+    var onOpenAssistantOverview: (Bool) -> Void = { _ in }
+    var onOpenAssistantTask: (String) -> Void = { _ in }
     var onConversationUnavailable: (String) async -> Void = { _ in }
-    var onPersonalReadTargetChanged: (PersonalReadTarget?) -> Void = { _ in }
-    var personalUnread: PersonalUnreadSnapshot?
-    var onSessionReadTargetChanged: (PersonalReadTarget?) -> Void = { _ in }
-    var sessionUnread: PersonalUnreadSnapshot?
+    var onAssistantReadTargetChanged: (AssistantReadTarget?) -> Void = { _ in }
+    var assistantUnread: AssistantUnreadSnapshot?
+    var onSessionReadTargetChanged: (AssistantReadTarget?) -> Void = { _ in }
+    var sessionUnread: AssistantUnreadSnapshot?
     var pendingAttention = 0
     var sidebarOpen = false
     var homeChatError: String?
@@ -95,7 +95,7 @@ struct AssistantView<Dock: View>: View {
     @State private var handoffError: String?
     @State private var timelineHeight: CGFloat = 0
     @State private var chatTopInset: CGFloat = 0
-    @State private var personalHeaderHeight: CGFloat = 0
+    @State private var assistantHeaderHeight: CGFloat = 0
     @State private var ordinaryHeaderHeight: CGFloat = 0
     @State private var positionedTimeline = false
     @State private var timelineConversationID: String?
@@ -138,7 +138,7 @@ struct AssistantView<Dock: View>: View {
             }
             .task(id: desktopTargetObservationKey) { await observeDesktopTarget() }
             .onChange(of: state.isRunActive, initial: true) { onRunningStateChanged?(state.isRunActive) }
-            .onChange(of: personalReadTarget, initial: true) { onPersonalReadTargetChanged(personalReadTarget) }
+            .onChange(of: assistantReadTarget, initial: true) { onAssistantReadTargetChanged(assistantReadTarget) }
             .onChange(of: sessionReadTarget, initial: true) { onSessionReadTargetChanged(sessionReadTarget) }
             .task(id: unreadHistoryToLoad) {
                 guard unreadHistoryToLoad != nil, let conversation else { return }
@@ -149,30 +149,30 @@ struct AssistantView<Dock: View>: View {
             }
     }
 
-    private var personalReadTarget: PersonalReadTarget? {
+    private var assistantReadTarget: AssistantReadTarget? {
         guard isActive, !showingMessageSearch, let conversation, !conversation.isDraft,
-              personalAgent?.conversationId == conversation.id, state.isCurrentConversation(conversation.id),
+              assistantRecord?.conversationId == conversation.id, state.isCurrentConversation(conversation.id),
               !state.isLoadingHistory, state.errorMessage == nil,
               let transcriptID = state.historyTranscriptID(for: conversation) else { return nil }
-        return PersonalReadTarget(conversationID: conversation.id, transcriptID: transcriptID,
+        return AssistantReadTarget(conversationID: conversation.id, transcriptID: transcriptID,
                                   lastSeq: state.loadedHistorySeq ?? 0)
     }
 
-    private var sessionReadTarget: PersonalReadTarget? {
+    private var sessionReadTarget: AssistantReadTarget? {
         guard isActive, !showingMessageSearch, let conversation, !conversation.isDraft,
-              personalAgent?.conversationId != conversation.id, state.isCurrentConversation(conversation.id),
+              assistantRecord?.conversationId != conversation.id, state.isCurrentConversation(conversation.id),
               !state.isLoadingHistory, state.errorMessage == nil,
               let transcriptID = state.historyTranscriptID(for: conversation) else { return nil }
-        return PersonalReadTarget(conversationID: conversation.id, transcriptID: transcriptID,
+        return AssistantReadTarget(conversationID: conversation.id, transcriptID: transcriptID,
                                   lastSeq: state.loadedHistorySeq ?? 0)
     }
 
-    private var unreadHistoryToLoad: PersonalUnreadSnapshot? {
-        if let viewed = personalReadTarget, let personalUnread, personalUnread.unreadCount > 0,
-           personalUnread.conversationId == viewed.conversationID,
-           personalUnread.transcriptId != viewed.transcriptID || personalUnread.lastSeq > viewed.lastSeq
+    private var unreadHistoryToLoad: AssistantUnreadSnapshot? {
+        if let viewed = assistantReadTarget, let assistantUnread, assistantUnread.unreadCount > 0,
+           assistantUnread.conversationId == viewed.conversationID,
+           assistantUnread.transcriptId != viewed.transcriptID || assistantUnread.lastSeq > viewed.lastSeq
         {
-            return personalUnread
+            return assistantUnread
         }
         if let viewed = sessionReadTarget, let sessionUnread, sessionUnread.unreadCount > 0,
            sessionUnread.conversationId == viewed.conversationID,
@@ -261,12 +261,12 @@ struct AssistantView<Dock: View>: View {
     }
 
     private var showsDraftQuickSetup: Bool {
-        showsFloatingHeader && !isPersonalConversation
+        showsFloatingHeader && !isAssistantConversation
             && conversation?.isDraft == true && state.messages.isEmpty
     }
 
     private var showsBottomContextCollar: Bool {
-        guard showsFloatingHeader, !isPersonalConversation else { return false }
+        guard showsFloatingHeader, !isAssistantConversation else { return false }
         let hasContent = chatContextStrip != nil
             || desktopChatTarget?.deviceName != nil
             || showsDraftQuickSetup
@@ -409,11 +409,11 @@ struct AssistantView<Dock: View>: View {
         }
         .overlay(alignment: .top) {
             if showsFloatingHeader {
-                VStack(spacing: isPersonalConversation ? 4 : 6) {
+                VStack(spacing: isAssistantConversation ? 4 : 6) {
                     floatingHeader.padding(.horizontal, 12)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                            if isPersonalConversation {
-                                personalHeaderHeight = height
+                            if isAssistantConversation {
+                                assistantHeaderHeight = height
                             } else {
                                 ordinaryHeaderHeight = height
                             }
@@ -424,17 +424,17 @@ struct AssistantView<Dock: View>: View {
                     }
                 }
                 .padding(.top, 8)
-                .padding(.bottom, isPersonalConversation ? 6 : 8)
+                .padding(.bottom, isAssistantConversation ? 6 : 8)
                 .frame(maxWidth: .infinity)
             }
         }
     }
 
     private var chatHeaderClearance: CGFloat {
-        let measuredHeight = isPersonalConversation ? personalHeaderHeight : ordinaryHeaderHeight
+        let measuredHeight = isAssistantConversation ? assistantHeaderHeight : ordinaryHeaderHeight
         let headerHeight = showsFloatingHeader && measuredHeight > 0
-            ? measuredHeight + (isPersonalConversation ? 14 : 16) : (isPersonalConversation ? 114 : 66)
-        return chatTopInset + headerHeight + (pinsPlayingMusic ? stickyMusicHeight + (isPersonalConversation ? 4 : 6) : 0)
+            ? measuredHeight + (isAssistantConversation ? 14 : 16) : (isAssistantConversation ? 114 : 66)
+        return chatTopInset + headerHeight + (pinsPlayingMusic ? stickyMusicHeight + (isAssistantConversation ? 4 : 6) : 0)
     }
 
     private var pinsPlayingMusic: Bool {
@@ -468,7 +468,7 @@ struct AssistantView<Dock: View>: View {
                     configuration: configuration,
                     agents: state.agents,
                     currentID: conversation?.agentId,
-                    personal: personalAgent,
+                    assistant: assistantRecord,
                     select: { selectedPickerAgent = $0 },
                     onSelectProjectAgent: canHandoffCurrentConversation || hasProjectWorkspace ? nil : { project, agentID in
                         selectedPickerProjectAgent = (project, agentID)
@@ -516,7 +516,7 @@ struct AssistantView<Dock: View>: View {
                 if let agent = state.agents.first(where: { $0.id == conversation?.agentId }) {
                     state.select(agent)
                 }
-                if let conversation, !isPersonalConversation {
+                if let conversation, !isAssistantConversation {
                     options.hydrate(for: conversation, scope: ComposerDraftStore.accountScope(configuration))
                 }
                 restoreComposerDraft()
@@ -635,7 +635,7 @@ struct AssistantView<Dock: View>: View {
                 serviceTier: conversation?.serviceTier,
                 isActive: isActive && !conversationSuspendedInBackground
             )) {
-                guard isActive, !conversationSuspendedInBackground, let conversation, !isPersonalConversation else { return }
+                guard isActive, !conversationSuspendedInBackground, let conversation, !isAssistantConversation else { return }
                 await options.load(
                     conversation,
                     using: GatewayClient(configuration: configuration),
@@ -679,7 +679,7 @@ struct AssistantView<Dock: View>: View {
     private func synchronizeChatConnection() {
         guard let conversation else { return }
         let client = GatewayClient(configuration: configuration)
-        if !isPersonalConversation,
+        if !isAssistantConversation,
            !options.isLoading,
            options.failedOperation == .load || options.selectedModelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
@@ -956,7 +956,7 @@ struct AssistantView<Dock: View>: View {
                             }
                             .frame(minHeight: 44)
                         }
-                        personalConnectionCard
+                        assistantConnectionCard
                         handoffIncomingBanner
                         if automationSetup {
                             ContentUnavailableView("用对话创建定时任务", systemImage: "clock",
@@ -1186,7 +1186,7 @@ struct AssistantView<Dock: View>: View {
         if let errorMessage = state.errorMessage {
             ErrorBanner(message: errorMessage)
         }
-        personalConnectionCard
+        assistantConnectionCard
         handoffIncomingBanner
         let visibleMessages = state.messages.filter(\.isVisibleInTimeline)
         let separatorLabels = ChatTimestamp.separatorLabels(
@@ -1224,14 +1224,14 @@ struct AssistantView<Dock: View>: View {
                                 }, paused: state.clarification != nil || state.activePendingSecretRequest != nil,
                                 connected: canSendOnChatConnection)
                 .id(state.runProgress.runID ?? "sending")
-        } else if isPersonalConversation, state.isRunActive, state.errorMessage == nil,
+        } else if isAssistantConversation, state.isRunActive, state.errorMessage == nil,
                   state.clarification == nil, state.activePendingSecretRequest == nil,
                   state.runProgress.runningTool != nil
                   || !state.messages.contains(where: { $0.role == "assistant" && $0.turnId == state.runID && $0.isVisibleInTimeline && !$0.text.isEmpty })
         {
             AssistantActivityView(
                 connected: canSendOnChatConnection,
-                ambientStatus: state.runProgress.personalAmbientStatus
+                ambientStatus: state.runProgress.assistantAmbientStatus
             )
             .id(state.runID ?? "sending")
         }
@@ -1469,8 +1469,8 @@ struct AssistantView<Dock: View>: View {
     }
 
     private var conversationNavigationTitle: String {
-        if isPersonalConversation {
-            return personalAgent?.displayName ?? "Ada"
+        if isAssistantConversation {
+            return assistantRecord?.displayName ?? "Ada"
         }
         if conversation?.isDraft == true {
             if let agent = state.agents.first(where: { $0.id == conversation?.agentId }), agent.id != "main" {
@@ -1489,12 +1489,12 @@ struct AssistantView<Dock: View>: View {
         return title.count > 14
     }
 
-    private var isPersonalConversation: Bool {
-        personalAgent?.isReady == true && conversation?.id == personalAgent?.conversationId
+    private var isAssistantConversation: Bool {
+        assistantRecord?.isReady == true && conversation?.id == assistantRecord?.conversationId
     }
 
     private var showsStagedProgress: Bool {
-        !isPersonalConversation && (state.isRunActive || state.runProgress.terminalStatus != nil)
+        !isAssistantConversation && (state.isRunActive || state.runProgress.terminalStatus != nil)
     }
 
     private var currentAgent: AgentSummary? {
@@ -1502,8 +1502,8 @@ struct AssistantView<Dock: View>: View {
     }
 
     private var currentAgentName: String {
-        isPersonalConversation
-            ? (personalAgent?.displayName ?? "Ada")
+        isAssistantConversation
+            ? (assistantRecord?.displayName ?? "Ada")
             : (currentAgent?.localizedName(locale) ?? AppLocalization.string("未选择", locale: locale))
     }
 
@@ -1511,7 +1511,7 @@ struct AssistantView<Dock: View>: View {
         let trimmedSelected = options.selectedModelID.trimmingCharacters(in: .whitespacesAndNewlines)
         let cachedSnapshot: ChatModelOptionsCache.ResolvedSnapshot? = if trimmedSelected.isEmpty,
                                                                          let conversation,
-                                                                         !isPersonalConversation
+                                                                         !isAssistantConversation
         {
             ChatModelOptionsCache.shared.peek(
                 conversation: conversation,
@@ -1554,7 +1554,7 @@ struct AssistantView<Dock: View>: View {
     }
 
     private var chatContextStrip: ChatContextStripModel? {
-        guard !isPersonalConversation else { return nil }
+        guard !isAssistantConversation else { return nil }
         let work = state.contextSummary?.work
         let env = state.contextSummary?.environment
         return ChatHeaderPresentation.contextStrip(.init(
@@ -1645,7 +1645,7 @@ struct AssistantView<Dock: View>: View {
 
     private var welcome: some View {
         VStack(spacing: 18) {
-            if !isPersonalConversation {
+            if !isAssistantConversation {
                 ConfiguredAgentAvatar(
                     configuration: configuration,
                     agent: currentAgent,
@@ -1654,14 +1654,14 @@ struct AssistantView<Dock: View>: View {
                     resolveUnconfigured: false
                 )
             }
-            Text(verbatim: isPersonalConversation
+            Text(verbatim: isAssistantConversation
                 ? (locale.language.languageCode?.identifier == "zh"
-                    ? "你好，我是\(personalAgent?.displayName ?? "Ada")。" : "Hi, I'm \(personalAgent?.displayName ?? "Ada").")
+                    ? "你好，我是\(assistantRecord?.displayName ?? "Ada")。" : "Hi, I'm \(assistantRecord?.displayName ?? "Ada").")
                 : (locale.language.languageCode?.identifier == "zh"
                     ? "今天想聊点什么？" : "What’s on your mind?"))
                 .font(.system(size: 20, weight: .medium))
                 .multilineTextAlignment(.center)
-            if isPersonalConversation {
+            if isAssistantConversation {
                 Text(locale.language.languageCode?.identifier == "zh"
                     ? "想聊一件事、理清思路，或让我帮你推进工作，都可以直接说。"
                     : "Tell me what is on your mind, or what you would like to move forward.")
@@ -1691,7 +1691,7 @@ struct AssistantView<Dock: View>: View {
     }
 
     private var supportsChatSchedule: Bool {
-        showsFloatingHeader && !isPersonalConversation && conversation?.isDraft == false
+        showsFloatingHeader && !isAssistantConversation && conversation?.isDraft == false
     }
 
     private func openChatScheduleSheet() {
@@ -1710,7 +1710,7 @@ struct AssistantView<Dock: View>: View {
             embeddedInDock: embeddedInDock,
             focusAllowed: !sidebarOpen && !startingVoice && !state.isLoadingHistory && state.clarification?.kind != "approval",
             connectionReady: canSendOnChatConnection,
-            personalName: isPersonalConversation ? personalAgent?.displayName : nil,
+            assistantName: isAssistantConversation ? assistantRecord?.displayName : nil,
             suggestion: suggestion,
             onAcceptSuggestion: { item in
                 guard draft.isEmpty, suggestionKey == key, item == suggestion,
@@ -1729,9 +1729,9 @@ struct AssistantView<Dock: View>: View {
             isActionPanelExpanded: $isActionPanelExpanded,
             attachmentError: $attachmentError,
             canReferenceFiles: conversation?.isDraft == false,
-            onSwitchAgent: showsFloatingHeader && !isPersonalConversation ? { showingAgentPicker = true } : nil,
+            onSwitchAgent: showsFloatingHeader && !isAssistantConversation ? { showingAgentPicker = true } : nil,
             onOpenChatSchedule: supportsChatSchedule ? { openChatScheduleSheet() } : nil,
-            showsVoiceCallInPanel: showsFloatingHeader && !isPersonalConversation,
+            showsVoiceCallInPanel: showsFloatingHeader && !isAssistantConversation,
             canStartVoiceCall: canStartRealtimeVoice,
             onStartVoiceCall: { startRealtimeVoice() },
             isRunActive: state.isRunActive,
@@ -1797,7 +1797,7 @@ struct AssistantView<Dock: View>: View {
     }
 
     private var canHandoffCurrentConversation: Bool {
-        guard onOpenConversation != nil, !isPersonalConversation, showsFloatingHeader,
+        guard onOpenConversation != nil, !isAssistantConversation, showsFloatingHeader,
               let conversation, !conversation.isDraft else { return false }
         return state.messages.contains { $0.role == "user" || $0.role == "assistant" }
     }
@@ -1838,7 +1838,7 @@ struct AssistantView<Dock: View>: View {
 
     @ViewBuilder
     private var handoffIncomingBanner: some View {
-        if let handoff = state.handoffFrom, !isPersonalConversation {
+        if let handoff = state.handoffFrom, !isAssistantConversation {
             let sourceName = localizedAgentName(for: handoff.agentId, fallback: handoff.agentName)
             let sourceTitle = handoff.name?.trimmingCharacters(in: .whitespacesAndNewlines)
             let preview = handoff.contextPreview?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1899,7 +1899,7 @@ struct AssistantView<Dock: View>: View {
 
     @ViewBuilder
     private var handoffOutgoingBanner: some View {
-        if let latest = state.handoffs.last, !isPersonalConversation {
+        if let latest = state.handoffs.last, !isAssistantConversation {
             let targetName = localizedAgentName(for: latest.targetAgentId, fallback: latest.targetAgentName)
             HStack(spacing: 10) {
                 Text(isChineseLocale
@@ -2024,8 +2024,8 @@ struct AssistantView<Dock: View>: View {
     }
 
     private var floatingHeader: some View {
-        VStack(alignment: isPersonalConversation ? .center : .leading, spacing: isPersonalConversation ? 6 : 0) {
-            if isPersonalConversation {
+        VStack(alignment: isAssistantConversation ? .center : .leading, spacing: isAssistantConversation ? 6 : 0) {
+            if isAssistantConversation {
                 ZStack(alignment: .top) {
                     HStack(spacing: 6) {
                         if let onBack {
@@ -2041,7 +2041,7 @@ struct AssistantView<Dock: View>: View {
                             .disabled(!canStartRealtimeVoice)
                             .accessibilityIdentifier("chat-header-voice-call")
                     }
-                    personalFloatingCenterHeader
+                    assistantFloatingCenterHeader
                 }
             } else {
                 ChatHeaderBarLayout(spacing: 8) {
@@ -2067,13 +2067,13 @@ struct AssistantView<Dock: View>: View {
         .accessibilityIdentifier("chat-floating-header")
     }
 
-    private var personalFloatingCenterHeader: some View {
+    private var assistantFloatingCenterHeader: some View {
         VStack(spacing: 4) {
             Button {
-                onOpenPersonalOverview(conversation?.isDraft == false && !state.messages.isEmpty)
+                onOpenAssistantOverview(conversation?.isDraft == false && !state.messages.isEmpty)
             } label: {
                 VStack(spacing: 4) {
-                    PersonalAgentAvatar(configuration: configuration, agent: personalAgent, size: 62,
+                    AssistantAvatar(configuration: configuration, agent: assistantRecord, size: 62,
                                         active: isActive && !showingMessageSearch,
                                         working: state.isRunActive || state.isSending)
                         .background(mobileTheme.panel, in: Circle())
@@ -2083,16 +2083,16 @@ struct AssistantView<Dock: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("助理概览")
-            .accessibilityIdentifier("chat-header-personal")
-            PersonalChatActivityBar(
+            .accessibilityIdentifier("chat-header-assistant")
+            AssistantChatActivityBar(
                 configuration: configuration,
-                conversationID: personalAgent?.conversationId ?? conversation?.id ?? "",
+                conversationID: assistantRecord?.conversationId ?? conversation?.id ?? "",
                 displayName: currentAgentName,
                 isActive: isActive && !showingMessageSearch,
                 pendingAttention: pendingAttention,
                 refreshToken: state.messages.count + (state.isRunActive ? 1 : 0) + pendingAttention,
                 onOpenAttention: onOpenProgress,
-                onOpenTask: onOpenPersonalTask
+                onOpenTask: onOpenAssistantTask
             )
         }
     }
@@ -2119,27 +2119,27 @@ private struct ChatScrollEdgeEffect: ViewModifier {
 }
 
 // swiftlint:disable:next type_body_length
-struct PersonalAgentProfileView: View {
+struct AssistantProfileView: View {
     @Environment(\.mobileTheme) private var mobileTheme
     let configuration: GatewayConfiguration
     let conversation: ConversationSelection
-    let onSaved: (PersonalAgentRecord) -> Void
+    let onSaved: (AssistantRecord) -> Void
     let onModelSaved: (ConversationSelection) -> Void
     let allowsConversationSharing: Bool
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
-    @State private var record: PersonalAgentRecord
+    @State private var record: AssistantRecord
     @State private var name: String
     @State private var appearance: String
-    @State private var callMode: PersonalCallMode
+    @State private var callMode: AssistantCallMode
     @State private var voiceExpanded = false
     @State private var choosingCallMode = false
     @State private var greetingEnabled: Bool
     @State private var selectedVoice: String
     @State private var voiceProvider: String?
     @State private var voiceModel: String?
-    @State private var voiceOptions: [PersonalVoiceOption] = []
+    @State private var voiceOptions: [AssistantVoiceOption] = []
     @State private var avatarItem: PhotosPickerItem?
     @State private var avatarPreview: UIImage?
     @State private var uploadingAvatar = false
@@ -2153,8 +2153,8 @@ struct PersonalAgentProfileView: View {
     @State private var nameSaveTask: Task<Void, Never>?
     @State private var error: String?
 
-    init(configuration: GatewayConfiguration, record: PersonalAgentRecord, conversation: ConversationSelection,
-         onSaved: @escaping (PersonalAgentRecord) -> Void,
+    init(configuration: GatewayConfiguration, record: AssistantRecord, conversation: ConversationSelection,
+         onSaved: @escaping (AssistantRecord) -> Void,
          onModelSaved: @escaping (ConversationSelection) -> Void = { _ in }, allowsConversationSharing: Bool = false)
     {
         self.configuration = configuration
@@ -2181,11 +2181,11 @@ struct PersonalAgentProfileView: View {
                             if let preview {
                                 Image(uiImage: preview).resizable().scaledToFill().frame(width: 64, height: 64).clipShape(Circle())
                             } else {
-                                PersonalAgentAvatar(configuration: configuration, agent: currentRecord, size: 64, active: true)
+                                AssistantAvatar(configuration: configuration, agent: currentRecord, size: 64, active: true)
                             }
                         }.frame(maxWidth: .infinity)
                     }.accessibilityLabel("上传头像")
-                        .accessibilityIdentifier("personal-setting-avatar")
+                        .accessibilityIdentifier("assistant-setting-avatar")
                         .disabled(uploadingAvatar || saving || loadingProfile)
                     TextField("名称", text: $name)
                         .textInputAutocapitalization(.words)
@@ -2226,7 +2226,7 @@ struct PersonalAgentProfileView: View {
             .task { await loadModelSettings() }
             .navigationDestination(isPresented: $choosingCallMode) {
                 List {
-                    ForEach(PersonalCallMode.allCases) { mode in
+                    ForEach(AssistantCallMode.allCases) { mode in
                         Button {
                             callMode = mode
                             choosingCallMode = false
@@ -2268,7 +2268,7 @@ struct PersonalAgentProfileView: View {
                         }
                     }
                     .labelStyle(.iconOnly)
-                    .accessibilityIdentifier("personal-setting-close")
+                    .accessibilityIdentifier("assistant-setting-close")
                     .disabled(saving || uploadingAvatar)
                 }
             }
@@ -2276,7 +2276,7 @@ struct PersonalAgentProfileView: View {
         }
     }
 
-    private func callModeTitle(_ mode: PersonalCallMode) -> LocalizedStringKey {
+    private func callModeTitle(_ mode: AssistantCallMode) -> LocalizedStringKey {
         switch mode {
         case .auto: "自动选择"
         case .natural: "直接对话"
@@ -2291,7 +2291,7 @@ struct PersonalAgentProfileView: View {
             } label: {
                 LabeledContent("通话模式") { Text(callModeTitle(callMode)) }
             }
-            .accessibilityIdentifier("personal-setting-call-mode")
+            .accessibilityIdentifier("assistant-setting-call-mode")
             if callMode != .natural {
                 DisclosureGroup("声音与问候", isExpanded: $voiceExpanded) {
                     if loadingVoices {
@@ -2309,7 +2309,7 @@ struct PersonalAgentProfileView: View {
                                 Text(current.voice).tag(current.voice)
                             }
                         }
-                        .accessibilityIdentifier("personal-agent-voice-choice")
+                        .accessibilityIdentifier("assistant-voice-choice")
                         .onChange(of: selectedVoice) { saveNow() }
                     }
                     if record.voiceCallPreferences != nil {
@@ -2337,7 +2337,7 @@ struct PersonalAgentProfileView: View {
                         ?? (modelOptions.selectedModelID.isEmpty ? "" : modelOptions.selectedModelID))
                 }
                 .disabled(modelOptions.models.isEmpty)
-                .accessibilityIdentifier("personal-setting-model")
+                .accessibilityIdentifier("assistant-setting-model")
                 if modelOptions.models.isEmpty {
                     Text("暂无可用模型").foregroundStyle(.secondary)
                 }
@@ -2353,7 +2353,7 @@ struct PersonalAgentProfileView: View {
         loadingVoices = true
         defer { loadingVoices = false }
         do {
-            if let options = try await GatewayClient(configuration: configuration).personalVoiceOptions() {
+            if let options = try await GatewayClient(configuration: configuration).assistantVoiceOptions() {
                 voiceProvider = options.provider
                 voiceModel = options.model
                 voiceOptions = options.voices
@@ -2365,7 +2365,7 @@ struct PersonalAgentProfileView: View {
         loadingProfile = true
         defer { loadingProfile = false }
         do {
-            if let updated = try await GatewayClient(configuration: configuration).fetchPersonalAgent() {
+            if let updated = try await GatewayClient(configuration: configuration).fetchAssistant() {
                 record = updated
                 name = updated.displayName
                 appearance = updated.appearance
@@ -2390,7 +2390,7 @@ struct PersonalAgentProfileView: View {
             guard let data = try await avatarItem.loadTransferable(type: Data.self), let image = UIImage(data: data),
                   let jpeg = image.jpegData(compressionQuality: 0.8), jpeg.count <= 512 * 1024
             else { throw GatewayClientError.server("头像不能超过 512 KB") }
-            try await GatewayClient(configuration: configuration).uploadPersonalAvatar(data: jpeg)
+            try await GatewayClient(configuration: configuration).uploadAssistantAvatar(data: jpeg)
             avatarPreview = image; appearance = "custom"
             await save()
         } catch { self.error = error.localizedDescription }
@@ -2431,19 +2431,19 @@ struct PersonalAgentProfileView: View {
         error = nil
         saving = true
         defer { saving = false }
-        let voicePreference: PersonalVoicePreference? = if selectedVoice == record.voicePreference?.voice
+        let voicePreference: AssistantVoicePreference? = if selectedVoice == record.voicePreference?.voice
             || (selectedVoice.isEmpty && record.voicePreference?.voice == "default")
         {
             record.voicePreference
         } else if let voiceProvider, let voiceModel {
-            selectedVoice.isEmpty ? nil : PersonalVoicePreference(
+            selectedVoice.isEmpty ? nil : AssistantVoicePreference(
                 provider: voiceProvider, model: voiceModel, voice: selectedVoice
             )
         } else {
             record.voicePreference
         }
         do {
-            let updated = try await GatewayClient(configuration: configuration).updatePersonalAgentProfile(
+            let updated = try await GatewayClient(configuration: configuration).updateAssistantProfile(
                 record: record,
                 displayName: trimmedName,
                 appearance: appearance,
@@ -2519,9 +2519,9 @@ private struct GeneratedMediaObservationKey: Equatable {
 
 private extension AssistantView {
     @ViewBuilder
-    var personalConnectionCard: some View {
-        if isPersonalConversation, let conversation, !conversation.isDraft {
-            PersonalConnectionCard(configuration: configuration, conversationID: conversation.id)
+    var assistantConnectionCard: some View {
+        if isAssistantConversation, let conversation, !conversation.isDraft {
+            AssistantConnectionCard(configuration: configuration, conversationID: conversation.id)
         }
     }
 

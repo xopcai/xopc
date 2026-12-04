@@ -3,7 +3,7 @@ import { normalizeSpecialistRequirements } from '@xopcai/gateway-contract';
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { type MatchingContext, type SpecialistAssessment } from '../agent-matching/service.js';
 import { AgentSelectionRepository, selectionRequestHash } from '../agent-matching/selection-repository.js';
-import { isPersonalConversation } from '../personal-agent/repository.js';
+import { isAssistantConversation } from '../assistant/repository.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 import { TaskApplicationService } from './task-application-service.js';
@@ -228,7 +228,7 @@ export class TaskAllocationDispatcher {
           objective: task.contract.objective, taskContext, locale: resolveTaskLocale(task), signal,
         });
       if (planned.capabilityPlanning === 'unavailable') {
-        const retry = row.attempts < 3 && isPersonalConversation(row.origin_conversation_id);
+        const retry = row.attempts < 3 && isAssistantConversation(row.origin_conversation_id);
         this.finishFailure(row, zh ? '后台未能完成任务能力检查，任务尚未开始。'
           : 'Background capability planning could not complete. Execution has not started.', 'capability_planning_unavailable', retry);
         return;

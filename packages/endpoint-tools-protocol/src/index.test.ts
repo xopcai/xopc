@@ -39,7 +39,7 @@ const hello = {
       inputSchema: { type: 'object' },
       outputSchema: ENDPOINT_TEXT_OUTPUT_SCHEMA,
       policyId: 'user.foreground-write',
-      sensitivity: 'personal' as const,
+      sensitivity: 'private' as const,
       effect: 'write' as const,
       confirmation: 'always' as const,
       requiresForeground: true as const,

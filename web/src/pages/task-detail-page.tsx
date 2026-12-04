@@ -779,7 +779,7 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
     resultsRef.current?.focus({ preventScroll: true });
   };
   const discussWithPersonal = () => {
-    navigate('/personal', {
+    navigate('/assistant', {
       state: {
         attachTaskContext: {
           kind: 'task' as const,

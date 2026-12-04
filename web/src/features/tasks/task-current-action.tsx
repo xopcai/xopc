@@ -8,9 +8,9 @@ import { ChatMarkdownRenderer } from '@/features/chat/rendering/markdown/chat-ma
 import {
   acknowledgeWorkbenchFollowUpApi,
   formatOneShotFollowUpStatus,
-  PersonalOneShotFollowUpDialog,
+  OneShotFollowUpDialog,
   stopOneShotFollowUpApi,
-} from '@/features/personal-agent/personal-one-shot-follow-up';
+} from '@/features/proactive/one-shot-follow-up';
 
 import { fetchTask, type TaskDetail } from './home-api';
 import { currentTaskReceipt } from './task-detail-summary';
@@ -107,7 +107,7 @@ export function TaskCurrentAction({ detail, executorName, language, onUpdated, r
   }
 
   function discussWithPersonal() {
-    navigate('/personal', {
+    navigate('/assistant', {
       state: {
         attachTaskContext: {
           kind: 'task' as const,
@@ -235,7 +235,7 @@ export function TaskCurrentAction({ detail, executorName, language, onUpdated, r
       </TaskExpandableContent>}
 
     {followUpDialogId && (
-      <PersonalOneShotFollowUpDialog
+      <OneShotFollowUpDialog
         followUpId={followUpDialogId}
         open={Boolean(followUpDialogId)}
         onOpenChange={open => { if (!open) setFollowUpDialogId(null); }}

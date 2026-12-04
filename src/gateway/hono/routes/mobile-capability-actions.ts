@@ -13,8 +13,8 @@ import { getWorkspacePath } from '../../../config/workspace-path-helpers.js';
 import { AgentPluginStore } from '../../../extensions/agent-plugins/store.js';
 import { pluginAuthorizations } from '../../../extensions/agent-plugins/setup-contract.js';
 import { PluginSetupService, setupActionSchema } from '../../../extensions/agent-plugins/setup.js';
-import { personalAgentId } from '../../../personal-agent/repository.js';
-import { getGatewayPrincipal, getPersonalOwnerId } from '../../security/gateway-principal.js';
+import { assistantAgentId } from '../../../assistant/repository.js';
+import { getGatewayPrincipal, getAssistantOwnerId } from '../../security/gateway-principal.js';
 import { withGatewayConfigWriteLock } from '../lib/config-write-lock.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { registerMobileCapabilityPanels } from './mobile-capability-panels.js';
@@ -53,7 +53,7 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
   const owner = 'gateway-owner';
   const selections = new Map<string, { principal: string; provider: string; name: string; expiresAt: number }>();
   const guard = (fn: (c: Context) => unknown | Promise<unknown>) => async (c: Context) => {
-    if (!getPersonalOwnerId(c)) return c.json({ ok: false, error: 'A paired owner device is required.' }, 403);
+    if (!getAssistantOwnerId(c)) return c.json({ ok: false, error: 'A paired owner device is required.' }, 403);
     c.header('Cache-Control', 'no-store');
     try { return c.json({ ok: true, payload: await fn(c) }); }
     catch (err) {
@@ -138,7 +138,7 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
   function editableAgent(c: Context) {
     const id = c.req.param('id') ?? '';
     const agent = new AgentCatalogRepository().get(id);
-    if (!agent || agent.enabled === false || agent.id === personalAgentId(getPersonalOwnerId(c)!)) {
+    if (!agent || agent.enabled === false || agent.id === assistantAgentId(getAssistantOwnerId(c)!)) {
       throw new McpDraftError(404, 'This agent profile is not editable here.');
     }
     return agent;

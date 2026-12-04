@@ -8,7 +8,7 @@ import { SlidingTabList } from '@/components/ui/sliding-tab-list';
 import { useBrowserEvents } from '@/features/browser/browser-tab';
 import { closeEmbeddedBrowser } from '@/features/browser/browser-store';
 import { WorkspaceColumn } from '@/components/shell/workspace-column';
-import { beginPersonalAvatarFlight, completePendingPersonalAvatarFlight } from '@/features/personal-agent/personal-avatar-flight';
+import { beginAssistantAvatarFlight, completePendingAssistantAvatarFlight } from '@/features/assistant/assistant-avatar-flight';
 import { detectPreviewFileType } from '@/features/preview-runtime/detect-preview-file';
 
 const SideChatColumn = lazy(() =>
@@ -24,8 +24,8 @@ const BrowserTabView = lazy(() =>
 const AttachmentPreviewDialog = lazy(() =>
   import('@/features/chat/attachments/attachment-preview-dialog').then((m) => ({ default: m.AttachmentPreviewDialog })),
 );
-const PersonalTaskPanel = lazy(() =>
-  import('@/features/personal-agent/personal-task-panel').then((m) => ({ default: m.PersonalTaskPanel })),
+const AssistantTaskPanel = lazy(() =>
+  import('@/features/assistant/assistant-task-panel').then((m) => ({ default: m.AssistantTaskPanel })),
 );
 const WorkspaceFilePreviewPanel = lazy(() =>
   import('@/features/workspace/workspace-file-preview-dialog').then((m) => ({ default: m.WorkspaceFilePreviewPanel })),
@@ -85,10 +85,10 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   const [discardRequested, setDiscardRequested] = useState(false);
   const store = useRightWorkspaceStore.getState();
   const visible = enabled && pane.open;
-  const personalTasks = pathname === '/personal' && active?.kind === 'personal-tasks';
-  const hasPersonalTasks = pathname === '/personal' && pane.tabs.some(tab => tab.kind === 'personal-tasks');
-  const personalPreview = pathname === '/personal' && (active?.kind === 'file' || active?.kind === 'browser');
-  const floatingPersonalTasks = visible && personalPreview && pane.personalDetailsOpen === true;
+  const personalTasks = pathname === '/assistant' && active?.kind === 'personal-tasks';
+  const hasPersonalTasks = pathname === '/assistant' && pane.tabs.some(tab => tab.kind === 'personal-tasks');
+  const personalPreview = pathname === '/assistant' && (active?.kind === 'file' || active?.kind === 'browser');
+  const floatingPersonalTasks = visible && personalPreview && pane.assistantDetailsOpen === true;
   const workspaceTabs = personalPreview ? pane.tabs.filter(tab => tab.kind !== 'personal-tasks') : pane.tabs;
   const singleFileHeader = personalPreview && active?.kind === 'file' && !active.reference && workspaceTabs.length === 1;
   const showWorkspaceTabs = !singleFileHeader && (!personalTasks || workspaceTabs.length > 1);
@@ -117,7 +117,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     if (!target) return;
     if (taskPanelHost.parentElement !== target) target.appendChild(taskPanelHost);
     if (!personalTasks && !floatingPersonalTasks) return;
-    completePendingPersonalAvatarFlight('panel', taskPanelHost.querySelector<HTMLElement>('[data-personal-avatar-anchor="panel"]'));
+    completePendingAssistantAvatarFlight('panel', taskPanelHost.querySelector<HTMLElement>('[data-assistant-avatar-anchor="panel"]'));
     taskPanelHost.querySelectorAll<HTMLElement>('[role="tabpanel"]:not([hidden])').forEach(panel => {
       panel.scrollTop = taskScrollPositions.current.get(panel) ?? 0;
     });
@@ -126,7 +126,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     if (floatingPersonalTasks) taskOverlayClose.current?.focus({ preventScroll: true });
   }, [floatingPersonalTasks]);
   const present = useWorkspaceMotion(panelRef, visible, personalTasks ? 'personal' : 'default');
-  const exitingPersonalTasks = present && !visible && pathname === '/personal' && (personalTasks || !active);
+  const exitingPersonalTasks = present && !visible && pathname === '/assistant' && (personalTasks || !active);
   useLayoutEffect(() => {
     if (!visible && panelRef.current?.contains(document.activeElement)) {
       const selector = personalTasks ? '[data-personal-tasks-trigger]' : '[data-workspace-trigger]';
@@ -231,7 +231,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
       if (workspaceExpanded || treeOverlay) { event.preventDefault(); setExpanded(false); setTreeOverlay(false); return; }
       if (visible && personalTasks && panelRef.current?.contains(document.activeElement)) {
         event.preventDefault();
-        beginPersonalAvatarFlight('panel', 'header');
+        beginAssistantAvatarFlight('panel', 'header');
         store.setOpen(false, scope);
       }
     };
@@ -272,16 +272,16 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     store.activate(id, scope);
   }
   function closeFloatingTasks(restoreFocus: boolean) {
-    if (floatingPersonalTasks) beginPersonalAvatarFlight('panel', 'header');
-    store.closePersonalTasks(scope);
+    if (floatingPersonalTasks) beginAssistantAvatarFlight('panel', 'header');
+    store.closeAssistantTasks(scope);
     if (restoreFocus) requestAnimationFrame(() => {
       const target = panelRef.current?.querySelector<HTMLElement>('[data-personal-preview-tasks]')
         ?? document.querySelector<HTMLElement>('[data-personal-tasks-trigger]');
       target?.focus({ preventScroll: true });
     });
   }
-  function closePersonalTasksPanel() {
-    if (personalTasks) beginPersonalAvatarFlight('panel', 'header');
+  function closeAssistantTasksPanel() {
+    if (personalTasks) beginAssistantAvatarFlight('panel', 'header');
     store.setOpen(false, scope);
   }
   function toggleTree() {
@@ -338,7 +338,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   const personalPreviewTasksButton = personalPreview && (single || workspaceExpanded) ? (
     <button type="button" data-personal-preview-tasks className={cn(buttonClass, !singleFileHeader && 'mr-auto', 'w-auto gap-1 px-2 text-sm')}
       aria-expanded={floatingPersonalTasks} aria-controls="personal-preview-details"
-      onClick={() => floatingPersonalTasks ? closeFloatingTasks(true) : store.openPersonalTasks(scope)}>
+      onClick={() => floatingPersonalTasks ? closeFloatingTasks(true) : store.openAssistantTasks(scope)}>
       <ListTodo className="size-4" aria-hidden />{zh ? '智能体详情' : 'Agent details'}
     </button>
   ) : null;
@@ -346,7 +346,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     ? { expanded: workspaceExpanded, onToggle: () => setExpanded((value) => !value) }
     : undefined;
 
-  return <>{visible && taskDrawer ? <button type="button" tabIndex={-1} aria-hidden className="absolute inset-0 z-[39] bg-scrim" onClick={closePersonalTasksPanel} /> : null}
+  return <>{visible && taskDrawer ? <button type="button" tabIndex={-1} aria-hidden className="absolute inset-0 z-[39] bg-scrim" onClick={closeAssistantTasksPanel} /> : null}
     {floatingPersonalTasks ? <aside id="personal-preview-details" aria-label={zh ? '智能体详情' : 'Agent details'}
       data-personal-preview-details className={cn('personal-floating-details-enter file-preview-surface absolute inset-y-2 left-2 z-[45] flex min-w-0 flex-col overflow-hidden rounded-2xl shadow-popover', (single || workspaceExpanded) && 'w-[min(92%,24rem)]')}
       style={single || workspaceExpanded ? undefined : { right: panelWidth + 8 }}
@@ -420,7 +420,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
       <button className={cn(buttonClass, personalTasks && 'transition-[background-color,transform] duration-150 active:scale-90 motion-reduce:active:scale-100')} data-personal-task-close={personalTasks || undefined}
         title={personalTasks ? (zh ? '收起任务' : 'Close tasks') : (zh ? `收起工作区 · ${pane.tabs.length} 个标签` : `Collapse workspace · ${pane.tabs.length} tabs`)}
         aria-label={personalTasks ? (zh ? '收起任务' : 'Close tasks') : single ? (zh ? '返回聊天' : 'Back to chat') : (zh ? '收起工作区' : 'Collapse workspace')}
-        onClick={personalTasks ? closePersonalTasksPanel : () => store.setOpen(false, scope)}>{personalTasks ? <X className="size-5" aria-hidden /> : <PanelRight className="size-5" aria-hidden />}</button>
+        onClick={personalTasks ? closeAssistantTasksPanel : () => store.setOpen(false, scope)}>{personalTasks ? <X className="size-5" aria-hidden /> : <PanelRight className="size-5" aria-hidden />}</button>
     </div> : null}
     {notice ? <div role="alert" className="shrink-0 border-b border-edge px-3 py-2 text-sm text-fg-muted">{notice} <button className="text-accent" onClick={() => useSideChatStore.getState().requestCreate(scope)}>{zh ? '重试新建侧聊' : 'Retry new side chat'}</button></div> : null}
     {browserError ? <div role="alert" className="shrink-0 border-b border-edge px-3 py-2 text-sm text-fg-muted">{browserError} <button className="text-accent" onClick={() => setBrowserError('')}>{zh ? '关闭提示' : 'Dismiss'}</button></div> : null}
@@ -439,7 +439,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     <div id="workspace-content" role={showWorkspaceTabs ? 'tabpanel' : undefined} aria-labelledby={showWorkspaceTabs && active ? `workspace-tab-${active.id}` : undefined} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <div className={cn('min-h-0 min-w-0 flex-1 flex-col overflow-hidden', !treeOnly ? 'flex' : 'hidden')}>
         {(visible || present) && hasPersonalTasks ? <div ref={taskDock} hidden={!personalTasks} className={cn(personalTasks && 'flex', 'min-h-0 flex-1 flex-col')}>
-          {createPortal(<Suspense fallback={null}><PersonalTaskPanel key={scope} scope={scope} zh={zh}
+          {createPortal(<Suspense fallback={null}><AssistantTaskPanel key={scope} scope={scope} zh={zh}
             closeOnNavigate={taskDrawer} visible={visible && (personalTasks || floatingPersonalTasks)}
             flightReady={visible && (floatingPersonalTasks || present)}
             onNavigate={floatingPersonalTasks ? () => closeFloatingTasks(false) : undefined} /></Suspense>, taskPanelHost)}

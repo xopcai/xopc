@@ -30,7 +30,7 @@ import type {
 } from '../../media-understanding/types.js';
 import { createPreauthConnectionBudget } from '../../gateway/security/preauth-connection-budget.js';
 import { createLogger } from '../../utils/logger.js';
-import { getPersonalAgentByConversation } from '../../personal-agent/repository.js';
+import { getAssistantByConversation } from '../../assistant/repository.js';
 import { onUserContextChange } from '../../user-context/changes.js';
 import { mergeSttConfigFromAppConfig } from '../stt/config.js';
 import { resolveSTTProviderChain, resolveSTTProviderConfig } from '../stt/factory.js';
@@ -143,7 +143,7 @@ export class VoiceRealtimeRuntime {
     const config = structuredClone(this.options.getConfig());
     this.pruneTickets(now);
     const testVoice = request.testHiggsVoice;
-    const personal = request.conversationId ? getPersonalAgentByConversation(request.conversationId) : null;
+    const personal = request.conversationId ? getAssistantByConversation(request.conversationId) : null;
     const preferences = personal?.voiceCallPreferences;
     let omni: OmniRoute | undefined;
     let model: string | undefined;

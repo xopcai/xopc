@@ -66,7 +66,7 @@ describe('endpoint tools over realtime', () => {
       name: effect === 'read' ? 'web.page.get_selection' : 'web.clipboard.write', title: 'Echo', description: 'Echo text.',
       inputSchema: { type: 'object' }, effect, confirmation: effect === 'read' ? 'never' as const : 'always' as const,
       outputSchema: ENDPOINT_TEXT_OUTPUT_SCHEMA,
-      policyId: effect === 'read' ? 'public.foreground-read' : 'user.foreground-write', sensitivity: effect === 'read' ? 'public' as const : 'personal' as const,
+      policyId: effect === 'read' ? 'public.foreground-read' : 'user.foreground-write', sensitivity: effect === 'read' ? 'public' as const : 'private' as const,
       requiresForeground: true, requiredPermissions: effect === 'read' ? [] : ['clipboard-write'], timeoutMs: 10_000,
       maxConcurrency: 1, supportsCancellation: false, idempotent: true,
       resultKinds: ['text' as const],

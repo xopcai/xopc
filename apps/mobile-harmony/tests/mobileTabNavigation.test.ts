@@ -10,7 +10,7 @@ import {
   pinnedSpaceIdFromTab,
   pinnedSpaceTabId,
   shouldAllowSidebarEdgeSwipe,
-  shouldMarkPersonalViewed,
+  shouldMarkAssistantViewed,
   shouldShowBottomTabBar,
   synthesizeNotificationPlan,
   XopcMobileTabNavState,
@@ -39,14 +39,14 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(shouldAllowSidebarEdgeSwipe(0, true, false)).toBe(false);
     expect(shouldAllowSidebarEdgeSwipe(0, false, true)).toBe(false);
 
-    // viewedPersonal only when on Ada root, foreground, no sidebar, no overlay
-    expect(shouldMarkPersonalViewed('ada', 0, false, true, false)).toBe(true);
-    expect(shouldMarkPersonalViewed('ada', 1, false, true, false)).toBe(false);
-    expect(shouldMarkPersonalViewed('conversations', 0, false, true, false)).toBe(false);
-    expect(shouldMarkPersonalViewed('workbench', 0, false, true, false)).toBe(false);
-    expect(shouldMarkPersonalViewed('ada', 0, true, true, false)).toBe(false);
-    expect(shouldMarkPersonalViewed('ada', 0, false, false, false)).toBe(false);
-    expect(shouldMarkPersonalViewed('ada', 0, false, true, true)).toBe(false);
+    // viewedAssistant only when on Ada root, foreground, no sidebar, no overlay
+    expect(shouldMarkAssistantViewed('ada', 0, false, true, false)).toBe(true);
+    expect(shouldMarkAssistantViewed('ada', 1, false, true, false)).toBe(false);
+    expect(shouldMarkAssistantViewed('conversations', 0, false, true, false)).toBe(false);
+    expect(shouldMarkAssistantViewed('workbench', 0, false, true, false)).toBe(false);
+    expect(shouldMarkAssistantViewed('ada', 0, true, true, false)).toBe(false);
+    expect(shouldMarkAssistantViewed('ada', 0, false, false, false)).toBe(false);
+    expect(shouldMarkAssistantViewed('ada', 0, false, true, true)).toBe(false);
   });
 
   it('preserves independent stacks across tab switches and handles active re-tap', () => {
@@ -374,7 +374,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(sidebar).toContain("this.shortcut($r('app.string.automations'), $r('sys.symbol.clock'), 'automations')");
     expect(sidebar).toContain("this.shortcut($r('app.string.sidebar_share_center'), $r('sys.symbol.share'), 'sharing')");
     expect(sidebar).toContain("this.shortcut($r('app.string.about_you'), $r('sys.symbol.person'), 'about-you')");
-    expect(sidebar).toContain("this.shortcut($r('app.string.sidebar_goals'), $r('sys.symbol.flag'), 'personal-goals')");
+    expect(sidebar).toContain("this.shortcut($r('app.string.sidebar_goals'), $r('sys.symbol.flag'), 'user-goals')");
 
     // FloatingTabBar defines the 5 exact core slots and matches chat input panel background
     expect(tabBar).toContain(".id('floating-tab-ada')");

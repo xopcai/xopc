@@ -14,7 +14,7 @@ capability_plugin_icon = 'data:image/svg+xml;base64,' + base64.b64encode(
 now = int(time.time()*1000)
 parent = '11111111-1111-4111-8111-111111111111'
 child = '22222222-2222-4222-8222-222222222222'
-personal = '33333333-3333-4333-8333-333333333333'
+assistant = '33333333-3333-4333-8333-333333333333'
 schedule_chat = '44444444-4444-4444-8444-444444444444'
 music_job = {'id':'fixture-song','title':'模拟器背景音乐','lyrics':'用于校验歌词和跨页播放。','state':'completed','createdAt':1,'durationMs':30000}
 older_music_job = {'id':'fixture-older-song','title':'历史歌曲验收','state':'completed','createdAt':0,'durationMs':30000}
@@ -76,12 +76,12 @@ def sidebar_action_rows():
   for i in range(1,4)
  }
 sidebar_actions = sidebar_action_rows()
-record={'agentId':'personal','conversationId':personal,'state':'ready','displayName':'Ada','appearance':'loopi','revision':1,'preferences':{},'voiceCallPreferences':{'openingGreetingEnabled':True}}
-personal_unread_count = 0
+record={'agentId':'assistant','conversationId':assistant,'state':'ready','displayName':'Ada','appearance':'loopi','revision':1,'preferences':{},'voiceCallPreferences':{'openingGreetingEnabled':True}}
+assistant_unread_count = 0
 model={'id':'test/model','name':'Fixture Model','provider':'test','reasoning':True,'vision':False,'thinking':{'mode':'levels','options':['off','low','medium','high'],'initialValue':'medium'}}
 outreach={'revision':1,'mode':'balanced','timezone':'Asia/Shanghai','quietStart':22,'quietEnd':8,'dailyMessages':2,'dailyModelCalls':12}
 config={'model':'test/model','thinkingLevel':'medium','configVersion':1}
-personal_config=dict(config)
+assistant_config=dict(config)
 second_model=dict(model,id='test/model-two',name='Second Fixture Model')
 project={'id':'fixture-project','name':'资料测试项目','status':'active','updatedAt':now}
 automation={'id':'fixture-automation','name':'每天整理纪要','enabled':True,'createdAtMs':now,'updatedAtMs':now,
@@ -101,10 +101,10 @@ music_bytes = base64.b64decode(
 space_music_id = '88888888-8888-4888-8888-888888888888'
 space_music_version = dict(space_version, id='99999999-9999-4999-8999-999999999999', ordinal=1,
  fileName='音乐验收.mp3', mimeType='audio/mpeg', sizeBytes=len(music_bytes))
-space_music_origin = dict(space_origin, versionId=space_music_version['id'], conversationId=personal, label='Ada')
+space_music_origin = dict(space_origin, versionId=space_music_version['id'], conversationId=assistant, label='Ada')
 space_music_summary = dict(space_seed(), id=space_music_id, title=music_job['title'], kind='audio',
  currentVersion=space_music_version, origin=space_music_origin, versions=[], origins=[])
-space_music_detail_version = dict(space_music_version, music={'id':music_job['id'], 'conversationId':personal,
+space_music_detail_version = dict(space_music_version, music={'id':music_job['id'], 'conversationId':assistant,
  'lyrics':music_job['lyrics'], 'durationMs':music_job['durationMs']})
 w=io.BytesIO()
 with wave.open(w,'wb') as audio:
@@ -157,7 +157,7 @@ class Handler(BaseHTTPRequestHandler):
  def do_DELETE(self): self.do_GET()
  def do_GET(self):
   global live_music_state, space_item, capability_skill_enabled, global_model_revision, device_file_allowed, sidebar_actions
-  global personal_unread_count
+  global assistant_unread_count
   path=urlparse(self.path).path; query=parse_qs(urlparse(self.path).query)
   workspace_parity = path.startswith('/workspace-parity/')
   project_partial = path.startswith('/project-partial/')
@@ -175,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
   table_fixture = path.startswith('/sidebar-table/')
   sidebar_fixture = path.startswith('/sidebar-pagination/')
   sidebar_actions_fixture = path.startswith('/sidebar-actions/')
-  personal_unread_fixture = path.startswith('/personal-unread/')
+  assistant_unread_fixture = path.startswith('/assistant-unread/')
   music_fixture = path.startswith('/music/')
   slow_capabilities = path.startswith('/slow-capabilities/')
   live_music_fixture = path.startswith('/music-live/')
@@ -191,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
   if table_fixture: path = path.removeprefix('/sidebar-table')
   if sidebar_fixture: path = path.removeprefix('/sidebar-pagination')
   if sidebar_actions_fixture: path = path.removeprefix('/sidebar-actions')
-  if personal_unread_fixture: path = path.removeprefix('/personal-unread')
+  if assistant_unread_fixture: path = path.removeprefix('/assistant-unread')
   if music_fixture: path = path.removeprefix('/music')
   if slow_capabilities: path = path.removeprefix('/slow-capabilities')
   if live_music_fixture: path = path.removeprefix('/music-live')
@@ -373,42 +373,42 @@ class Handler(BaseHTTPRequestHandler):
    if slow_capabilities and category == 'plugins':
     catalog['plugins'] += [{'id':f'meeting-{i}','name':f'Meeting Plugin {i}','group':'installed'} for i in range(24)]
    data=envelope({'items':catalog[category]})
-  elif path=='/api/personal-agent': data=envelope(record)
-  elif personal_unread_fixture and path=='/fixture/new-replies' and self.command=='POST':
-   personal_unread_count=105
+  elif path=='/api/assistant': data=envelope(record)
+  elif assistant_unread_fixture and path=='/fixture/new-replies' and self.command=='POST':
+   assistant_unread_count=105
    data=envelope(None)
-  elif path=='/api/personal-agent/unread':
-   data=envelope({'conversationId':personal,'transcriptId':f'transcript-{personal}','lastSeq':105,
-    'unreadCount':personal_unread_count} if personal_unread_fixture else None)
-  elif personal_unread_fixture and path=='/api/personal-agent/read' and self.command=='POST':
-   if json.loads(body)=={'transcriptId':f'transcript-{personal}','lastSeq':105}:
-    personal_unread_count=0
-    data=envelope({'conversationId':personal,'transcriptId':f'transcript-{personal}','lastSeq':105,'unreadCount':0})
+  elif path=='/api/assistant/unread':
+   data=envelope({'conversationId':assistant,'transcriptId':f'transcript-{assistant}','lastSeq':105,
+    'unreadCount':assistant_unread_count} if assistant_unread_fixture else None)
+  elif assistant_unread_fixture and path=='/api/assistant/read' and self.command=='POST':
+   if json.loads(body)=={'transcriptId':f'transcript-{assistant}','lastSeq':105}:
+    assistant_unread_count=0
+    data=envelope({'conversationId':assistant,'transcriptId':f'transcript-{assistant}','lastSeq':105,'unreadCount':0})
    else: status=400; data={'ok':False,'error':'Wrong read snapshot'}
-  elif path=='/api/personal-agent/activity':
+  elif path=='/api/assistant/activity':
    if query.get('view') == ['deliverables']:
-    data=envelope({'items':[{'id':'personal-file','task':{'id':'task-header','title':'任务顶部栏检查','conversationId':parent},
+    data=envelope({'items':[{'id':'assistant-file','task':{'id':'task-header','title':'任务顶部栏检查','conversationId':parent},
       'artifact':{'artifactId':'fixture-file','title':'版本验收.txt','mimeType':'text/plain','uri':'xopc-file:fixture-file','availability':'available','sizeBytes':20}}], 'nextOffset':None})
    else:
     data=envelope({'current':[{'id':'task-header','title':'任务顶部栏检查','phase':'running','operationalState':'needs_user',
          'attention':{'kind':'prompt'},'updatedAt':now}] + [
         {'id':f'active-{i}','title':f'进行中的助理任务 {i}','phase':'paused','updatedAt':now} for i in range(8)],
        'items':[],'total':0})
-  elif path=='/api/personal-agent/schedules': data=envelope([])
-  elif path=='/api/personal-agent/profile':
+  elif path=='/api/assistant/schedules': data=envelope([])
+  elif path=='/api/assistant/profile':
    patch=json.loads(body)
    if patch['revision']!=record['revision']: status=409;data={'ok':False,'error':'Settings changed'}
    else:
     if 'voiceCallPreferences' in patch:
      record['voiceCallPreferences'].update(patch.pop('voiceCallPreferences'))
     record.update(patch);record['revision']+=1;data=envelope(record)
-  elif path=='/api/personal-agent/proactivity':
+  elif path=='/api/proactivity/settings':
    if body:
     patch=json.loads(body)
     if patch['revision']!=outreach['revision']: status=409;data={'ok':False,'error':'Settings changed'}
     else: outreach.update(patch);outreach['revision']+=1
    if data is None: data=envelope(outreach)
-  elif path=='/api/personal-agent/avatar': data=envelope({'agentId':record['agentId']})
+  elif path=='/api/assistant/avatar': data=envelope({'agentId':record['agentId']})
   elif path=='/api/voice/realtime/status': data=envelope({'tts':{'provider':'fixture','model':'tts'}})
   elif path=='/api/voice/tts-voices': data=envelope({'voices':[{'id':'fixture-voice','name':'Fixture voice'}]})
   elif path=='/api/models': data=envelope({'defaultId':'test/model','models':[model,second_model]})
@@ -461,20 +461,20 @@ class Handler(BaseHTTPRequestHandler):
    if long_history_fixture: history = long_history_messages
    if settings_link: history = [{'id':'settings-link','role':'assistant','content':
      '[打开语言设置](xopc://settings/language)\n\n[打开连接设置](xopc://capabilities/mcp?id=example&url=https%3A%2F%2Fexample.com%2Fmcp)'}]
-   if key == personal and (music_fixture or live_music_fixture): history = history + [music_reply]
+   if key == assistant and (music_fixture or live_music_fixture): history = history + [music_reply]
    data={'session':{'key':key,'transcriptId':f'transcript-{key}','agentId':'main','messages':history},'pagination':{'hasMore':False}}
-   if key==personal and personal_unread_fixture: data['pagination']['revision']=105
+   if key==assistant and assistant_unread_fixture: data['pagination']['revision']=105
   elif suggestion_fixture and path.endswith('/next-turn-suggestion'):
    key=path.split('/')[3]
    data={'status':'ready','suggestion':{'id':'99999999-9999-4999-8999-999999999999',
-    'conversationId':key,'transcriptId':f'transcript-{key}','agentId':'personal' if key==personal else 'main',
+    'conversationId':key,'transcriptId':f'transcript-{key}','agentId':'assistant' if key==assistant else 'main',
     'locale':query.get('locale',['zh'])[0],'prompt':'把刚才的结果拆成三个步骤',
     'sourceRunId':'fixture-run','inputRevision':1,'transcriptCursor':1,'expiresAt':now+600000}}
   elif suggestion_fixture and path.endswith('/next-turn-suggestion-feedback'):
    data={'ok':True}
   elif path.endswith('/context-summary'): data={'summary':{'conversationId':path.split('/')[3],'work':{},'sources':[],'sourcesHasMore':False,'unavailableSections':[],'environment':{'kind':'local_checkout','rootPath':'/fixture','available':True}}}
   elif path.endswith('/agent-config'):
-   current = personal_config if path.split('/')[3] == personal else config
+   current = assistant_config if path.split('/')[3] == assistant else config
    if body:
     patch=json.loads(body)
     if patch.pop('configVersion',None) != current['configVersion']:
@@ -484,7 +484,7 @@ class Handler(BaseHTTPRequestHandler):
   elif path.endswith('/clarification'): data=envelope({'clarification':None})
   elif path.endswith('/input-state'): data=envelope({'activeRunId':None,'inputs':[]})
   elif path.endswith('/run'):
-   active=child in path or (live_music_fixture and path == f'/api/sessions/{personal}/run')
+   active=child in path or (live_music_fixture and path == f'/api/sessions/{assistant}/run')
    data=envelope({'active':active,'runId':'fixture-live' if active else None})
   elif path.endswith('/execution-detail'): data={'detail':{'turnId':query.get('turnId',['turn-1'])[0],'steps':[]}}
   elif path=='/api/home':
@@ -502,24 +502,24 @@ class Handler(BaseHTTPRequestHandler):
    status=503; data={'error':'笔记暂时不可用'}
   elif path=='/api/automations/configuration-conversations' and self.command=='POST':
    scope=json.loads(body or b'{}')
-   if scope not in ({}, {'projectId':'fixture-project'}, {'personalLocale':'zh'}, {'personalLocale':'en'}):
+   if scope not in ({}, {'projectId':'fixture-project'}, {'assistantLocale':'zh'}, {'assistantLocale':'en'}):
     status=400; data={'message':'Invalid schedule scope'}
    else: data={'conversationId':schedule_chat}
-  elif path==f'/api/music-generation/sessions/{personal}/jobs' and music_fixture:
-   data={'jobs':[music_job], 'configured':True, 'transcriptId':f'transcript-{personal}'}
-  elif path==f'/api/music-generation/sessions/{personal}/jobs' and live_music_fixture:
+  elif path==f'/api/music-generation/sessions/{assistant}/jobs' and music_fixture:
+   data={'jobs':[music_job], 'configured':True, 'transcriptId':f'transcript-{assistant}'}
+  elif path==f'/api/music-generation/sessions/{assistant}/jobs' and live_music_fixture:
    jobs=[older_music_job]
    if live_music_state: jobs.append(dict(music_job,state=live_music_state))
-   data={'jobs':jobs,'configured':True,'transcriptId':f'transcript-{personal}'}
+   data={'jobs':jobs,'configured':True,'transcriptId':f'transcript-{assistant}'}
   elif path=='/fixture/music-state' and live_music_fixture and self.command=='POST':
    live_music_state=json.loads(body).get('state')
    data={'ok':True}
   elif path=='/api/media/playback-ticket' and music_fixture and self.command=='POST':
    target=json.loads(body).get('path')
-   allowed=(f'/api/music-generation/sessions/{personal}/jobs/fixture-song/audio', f'/api/spaces/items/{space_music_id}/versions/{space_music_version["id"]}/content')
+   allowed=(f'/api/music-generation/sessions/{assistant}/jobs/fixture-song/audio', f'/api/spaces/items/{space_music_id}/versions/{space_music_version["id"]}/content')
    if target in allowed: status=201; data={'path':target+'?playbackTicket='+'a'*43}
    else: status=404; data={'error':'Missing media fixture'}
-  elif path==f'/api/music-generation/sessions/{personal}/jobs/fixture-song/audio' and music_fixture:
+  elif path==f'/api/music-generation/sessions/{assistant}/jobs/fixture-song/audio' and music_fixture:
    self.send_music(); return
   elif path=='/api/automations': data={'automations':[] if 'projectId' in query else [automation]}
   elif path=='/api/automations/fixture-automation': data={'automation':automation}

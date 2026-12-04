@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import type { AutomationEvent, AutomationEventEnvelope } from '../../automations/domain/types.js';
 import { ConfigSchema } from '../../config/schema.js';
-import { getProactivitySettings, patchProactivitySettings } from '../../personal-agent/proactivity/repository.js';
-import { personalAgentId, personalConversationId } from '../../personal-agent/repository.js';
+import { getProactivitySettings, patchProactivitySettings } from '../proactivity/repository.js';
+import { assistantAgentId, assistantConversationId } from '../../assistant/repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
 import { setSessionConfig } from '../../storage/sqlite/config-repository.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
@@ -24,7 +24,7 @@ import {
   listProactiveInboxItems,
   listPulseDigests,
 } from '../repository.js';
-import { saveAttention } from '../../personal-agent/proactivity/repository.js';
+import { saveAttention } from '../proactivity/repository.js';
 import { ProactiveHubService } from '../triage-service.js';
 
 function makeEnvelope(partial: Partial<AutomationEventEnvelope> & { id: string; type: string; source: string }): AutomationEventEnvelope {
@@ -46,7 +46,7 @@ describe('ProactiveHub 4-stage funnel and local signal producers', () => {
   let dir: string;
   let now: number;
   const ownerId = 'local-owner';
-  const conversationId = personalConversationId(ownerId);
+  const conversationId = assistantConversationId(ownerId);
   const config = ConfigSchema.parse({});
   let available = true;
   const callModel = vi.fn();
@@ -72,8 +72,8 @@ describe('ProactiveHub 4-stage funnel and local signal producers', () => {
 
     const catalog = new AgentCatalogRepository();
     catalog.ensureInitialized();
-    catalog.create({ id: personalAgentId(ownerId), profile: { name: 'Ada' } }, { ready: true });
-    createConversation({ agentId: personalAgentId(ownerId), sourceChannel: 'webchat', customData: { personalAgent: true } }, '', conversationId);
+    catalog.create({ id: assistantAgentId(ownerId), profile: { name: 'Ada' } }, { ready: true });
+    createConversation({ agentId: assistantAgentId(ownerId), sourceChannel: 'webchat', customData: { assistant: true } }, '', conversationId);
     setSessionConfig(conversationId, { fixedModel: true }, dir);
     appendTranscriptEntry(conversationId, { role: 'user', content: '帮我盯一下合同审批和今日重要日程', timestamp: now });
 
@@ -281,7 +281,7 @@ describe('ProactiveHub 4-stage funnel and local signal producers', () => {
     const proactiveTranscriptRows = getSqliteDatabase()
       .prepare(`SELECT e.payload_json FROM transcript_entries e
         JOIN transcripts t ON t.transcript_id = e.transcript_id
-        WHERE t.conversation_id = ? AND json_extract(e.payload_json, '$.customType') = 'personal_proactive_message'`)
+        WHERE t.conversation_id = ? AND json_extract(e.payload_json, '$.customType') = 'proactive_message'`)
       .all(conversationId);
     expect(proactiveTranscriptRows).toHaveLength(1);
 

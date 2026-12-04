@@ -167,7 +167,7 @@ export class XopcChatRepository {
       }
       offset += page.items.length;
       hasMore = page.hasMore && page.items.length > 0;
-      // The personal conversation has a separate row and may still be loading.
+      // The assistant conversation has a separate row and may still be loading.
     } while (items.length < SIDEBAR_MIN_CONVERSATIONS && hasMore);
     return { items, total: page.total, hasMore, nextOffset: hasMore ? offset : null };
   }

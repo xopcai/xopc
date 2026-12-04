@@ -11,11 +11,11 @@ describe('workspace verification tracking', () => {
 
   it('does not inspect Git for a surface that cannot mutate the workspace', async () => {
     const run = await RunVerification.open('/workspace', {
-      required: false, trackWorkspace: false, toolNames: ['personal_task', 'read_file'],
+      required: false, trackWorkspace: false, toolNames: ['delegate_task', 'read_file'],
     });
     await run.summary();
-    await run.beforeTool('submit', 'personal_task');
-    await run.afterTool({ toolCall: { id: 'submit', name: 'personal_task' }, args: {},
+    await run.beforeTool('submit', 'delegate_task');
+    await run.afterTool({ toolCall: { id: 'submit', name: 'delegate_task' }, args: {},
       result: { content: [], details: {} }, isError: false } as unknown as AfterToolCallContext);
     expect(await run.pendingContext()).toBe('');
     expect(await run.summary()).toMatchObject({ changed: false, revision: undefined, evidence: [] });

@@ -15,7 +15,7 @@ import { useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
 import { newAgentSetupHref } from '@/features/chat/session/composer-handoff-params';
 import { navigateToNewChat } from '@/features/chat/session/new-chat-navigation';
 import { rememberSelectedAgent } from '@/features/chat/session/new-session-preferences';
-import { usePersonalProfile } from '@/features/personal-agent/use-personal-profile';
+import { useAssistantProfile } from '@/features/assistant/use-assistant-profile';
 import { externalRuntimeDefaultAvatar } from '@/components/brand/external-runtime-avatar';
 import { bumpAgentAvatarCacheRevision } from '@/features/settings/agents/agent-avatar-cache';
 import { XOPC_CUSTOM_AVATAR } from '@/features/settings/agents/agent-avatar-dicebear-value';
@@ -86,7 +86,7 @@ export function AgentsSettingsPanel({
   const messageBundle = messages(language);
   const agentsMessages = messageBundle.agentsSettings;
   const navigate = useNavigate();
-  const { profile: personalProfile } = usePersonalProfile();
+  const { profile: personalProfile } = useAssistantProfile();
   const { data, error, isLoading, mutate } = useSWR(token ? 'settings-gateway-agents' : null, fetchGatewayAgents);
   const {
     data: externalRuntimes,
@@ -277,7 +277,7 @@ export function AgentsSettingsPanel({
 
   const startChat = (id: string) => {
     if (id === personalProfile?.agentId) {
-      navigate('/personal');
+      navigate('/assistant');
       return;
     }
     rememberSelectedAgent(id);

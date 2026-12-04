@@ -76,7 +76,7 @@ describe('clarification wait repository', () => {
 
   it.each([1, 2] as const)('keeps a personal quick choice visible across reloads without replaying it as model input (v%s)', schemaVersion => {
     getSqliteDatabase().prepare("UPDATE sessions SET custom_data_json = ? WHERE conversation_id = ?")
-      .run(JSON.stringify({ personalAgent: true }), conversationId);
+      .run(JSON.stringify({ assistant: true }), conversationId);
     const choices = [{ id: 'update', label: 'Update the page' }, { id: 'keep', label: 'Leave it as is' }];
     const presentation = schemaVersion === 1 ? { choiceDetails: choices } : { schemaVersion,
       questions: [{ id: 'q', type: 'single_choice' as const, header: 'Choice', question: 'Proceed?', choices }] };

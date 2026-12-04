@@ -39,7 +39,7 @@ internal fun taskPresentationLabel(status: String): String = when (status) {
   "waiting" -> stringResource(R.string.task_status_waiting)
   "paused" -> stringResource(R.string.automation_paused)
   "blocked" -> stringResource(R.string.task_status_blocked)
-  "needsUser", "needs_user", "waiting_for_user" -> stringResource(R.string.personal_overview_attention)
+  "needsUser", "needs_user", "waiting_for_user" -> stringResource(R.string.assistant_overview_attention)
   "review" -> progressPhaseLabel("review")
   "failed" -> stringResource(R.string.execution_status_failed)
   "cancelled" -> stringResource(R.string.execution_status_cancelled)

@@ -46,7 +46,7 @@ import { ENDPOINT_PROTOCOL_VERSION, ENDPOINT_TEXT_OUTPUT_SCHEMA, type EndpointHe
 import { requireXopcDatabase } from '../../../storage/sqlite/connection.js';
 import { getEmbeddedSessionRunnerStats } from '../session-runner.js';
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
-import { personalAgentId } from '../../../personal-agent/repository.js';
+import { assistantAgentId } from '../../../assistant/repository.js';
 
 const model = { id: 'gpt-6-sol', name: 'Test', provider: 'openai', api: 'openai-completions' as const,
   baseUrl: 'https://example.invalid', reasoning: false, input: ['text' as const], contextWindow: 128000,
@@ -207,8 +207,8 @@ it.each(['android', 'ios', 'harmonyos'])('preserves a %s turn across device disc
 
 it('runs standard tools and codemode on Personal conversations while still blocking unregistered tools', async () => {
   const { params } = await fixture();
-  params.toolPolicyConversationId = createConversation({ agentId: personalAgentId('local-owner'),
-    customData: { personalAgent: true } }).key;
+  params.toolPolicyConversationId = createConversation({ agentId: assistantAgentId('local-owner'),
+    customData: { assistant: true } }).key;
   const execute = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'ok' }], details: {} }));
   params.tools.push({ name: 'exec_command', label: 'Shell', description: 'Shell', parameters: Type.Object({}), execute });
   const allowed = await runScript({ ...params, runId: crypto.randomUUID() }, '', 'exec_command', {});
@@ -369,7 +369,7 @@ it('discovers and calls real device services through pi, keeps confirmation and 
     nonce: 'fixture', signedAt: Date.now(), signature: 'fixture-signature', tools: [descriptor,
       { ...descriptor, name: 'mobile.clipboard.write', title: 'Write clipboard', description: 'Write text to the device clipboard',
         inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'], additionalProperties: false },
-        policyId: 'user.foreground-write', sensitivity: 'personal', effect: 'write', confirmation: 'always',
+        policyId: 'user.foreground-write', sensitivity: 'private', effect: 'write', confirmation: 'always',
         requiresForeground: true, requiredPermissions: ['clipboard-write'] },
     ] };
   const socket = { readyState: 1, close: vi.fn(), send(value: string) {

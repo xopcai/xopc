@@ -11,7 +11,7 @@ import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
 import { ConfigSchema } from '../../../config/schema.js';
 import { createHonoApp } from '../../../gateway/hono/app.js';
 import type { GatewayService } from '../../../gateway/service.js';
-import { personalAgentId, personalConversationId } from '../../../personal-agent/repository.js';
+import { assistantAgentId, assistantConversationId } from '../../../assistant/repository.js';
 import { createConversation } from '../conversation-repository.js';
 import {
   buildConversationUnreadEventPayload,
@@ -28,7 +28,7 @@ import { appendTranscriptEntry } from '../transcript-repository.js';
 import { getSqliteDatabase } from '../transaction.js';
 
 let directory: string;
-const adaId = personalConversationId('local-owner');
+const adaId = assistantConversationId('local-owner');
 
 function appendAssistant(conversationId: string, text = 'Hello', opts?: { stopReason?: string; hidden?: boolean }) {
   return appendTranscriptEntry(conversationId, {
@@ -79,8 +79,8 @@ beforeEach(() => {
   openXopcDatabase({ path: join(directory, 'xopc.db') });
   const catalog = new AgentCatalogRepository();
   catalog.ensureInitialized();
-  catalog.create({ id: personalAgentId('local-owner'), profile: { name: 'Ada' } }, { ready: true });
-  createConversation({ agentId: personalAgentId('local-owner'), customData: { personalAgent: true } }, '', adaId);
+  catalog.create({ id: assistantAgentId('local-owner'), profile: { name: 'Ada' } }, { ready: true });
+  createConversation({ agentId: assistantAgentId('local-owner'), customData: { assistant: true } }, '', adaId);
 });
 
 afterEach(() => {
