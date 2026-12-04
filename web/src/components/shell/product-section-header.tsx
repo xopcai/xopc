@@ -4,7 +4,7 @@ import useSWR from 'swr';
 
 import { PageTabs } from '@/components/ui/page-tabs';
 import { PopoverSelect } from '@/components/ui/popover-select';
-import { fetchAutomations } from '@/features/automations/automation-api';
+import { automationApi } from '@/features/automations/automation-api';
 import { messages } from '@/i18n/messages';
 import { preloadRouteForPath } from '@/lib/route-preload';
 import {
@@ -26,9 +26,9 @@ export function ProductSectionHeader({ fallback }: { fallback: ReactNode }) {
   const domainId = productDomainAtPath(location.pathname);
   const sectionId = productSectionAtLocation(location.pathname, location.search);
 
-  const { data: automations } = useSWR(
+  const { data: hasAutomations = false } = useSWR(
     domainId === 'work' && hasToken ? 'work-header-automations' : null,
-    () => fetchAutomations().catch(() => []),
+    () => automationApi.list().then((res) => res.automations.length > 0).catch(() => false),
     { revalidateOnFocus: false, shouldRetryOnError: false },
   );
 
@@ -37,7 +37,6 @@ export function ProductSectionHeader({ fallback }: { fallback: ReactNode }) {
   }
 
   const domain = productDomainDefinition(domainId);
-  const hasAutomations = (automations?.length ?? 0) > 0;
   const visibleSections = domainId === 'work'
     ? domain.sections.filter((section) =>
         section.id !== 'work-automations' || section.id === sectionId || hasAutomations)
