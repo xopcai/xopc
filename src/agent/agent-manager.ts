@@ -42,9 +42,9 @@ import { continuesAfterTool, trackAiUsageStream } from '../usage/recorder.js';
 import { CredentialResolver } from '../auth/credentials.js';
 import { resolveBundledSkillsDir, resolveStateDir } from '../config/paths.js';
 import { extractTextContent } from './context/workspace.js';
-import { PersonalPromptContext } from '../personal-agent/prompt-context.js';
+import { AssistantPromptContext } from '../assistant/prompt-context.js';
 import { resolveExecutionToolPolicy } from './embedded/execution-tool-policy.js';
-import { isPersonalConversation } from '../personal-agent/repository.js';
+import { isAssistantConversation } from '../assistant/repository.js';
 import { buildExecutionScopeContextForPrompt } from './context/execution-scope.js';
 import { clearBootstrapSnapshot, resolveBootstrapContextSync } from './bootstrap/bootstrap-files.js';
 import type { EmbeddedContextFile } from './bootstrap/types.js';
@@ -1370,10 +1370,10 @@ export class AgentManager implements AgentInstanceGateway {
       .join('\n\n') || undefined;
   }
 
-  private readonly personalPromptContext = new PersonalPromptContext();
+  private readonly personalPromptContext = new AssistantPromptContext();
 
   private buildExecutionScopeContext(conversationId: string): string | undefined {
-    if (isXopcDatabaseOpen() && isPersonalConversation(conversationId)) {
+    if (isXopcDatabaseOpen() && isAssistantConversation(conversationId)) {
       return this.personalPromptContext.build(this.config.config, conversationId);
     }
     const access = resolveUserContextSessionAccess(this.config.config, conversationId);

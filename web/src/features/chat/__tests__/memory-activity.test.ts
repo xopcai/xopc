@@ -35,7 +35,7 @@ describe('buildMemoryActivityView', () => {
     expect(buildMemoryActivityView({
       ...block('done'),
       activity: {
-        category: 'memory', action: 'search', status: 'failed', source: 'memory', sensitivity: 'personal',
+        category: 'memory', action: 'search', status: 'failed', source: 'memory', sensitivity: 'private',
       },
     }, labels).title).toBe('failed');
   });

@@ -6,14 +6,14 @@ import { extractProfileAgentId, resolveEffectiveAgentConfigForAgent } from '../.
 import type { Config } from '../../config/schema.js';
 import { isProviderConfiguredSync, resolveModel } from '../../providers/index.js';
 import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
-import { DEFAULT_PERSONAL_IDLE_COMPACTION } from '../../user-context/config.js';
+import { DEFAULT_ASSISTANT_IDLE_COMPACTION } from '../../user-context/config.js';
 import {
   DEFAULT_COMPACTION_CONFIG,
   type CompactionConfig,
 } from './compaction.js';
 
 export interface ResolvedCompactionPolicy extends CompactionConfig {
-  personalIdle: typeof DEFAULT_PERSONAL_IDLE_COMPACTION & { model?: string };
+  assistantIdle: typeof DEFAULT_ASSISTANT_IDLE_COMPACTION & { model?: string };
   reserveTokens: number;
   model?: string;
   minToolResultKeepChars: number;
@@ -23,7 +23,7 @@ export interface ResolvedCompactionPolicy extends CompactionConfig {
 
 const POLICY_DEFAULTS: ResolvedCompactionPolicy = {
   ...DEFAULT_COMPACTION_CONFIG,
-  personalIdle: { ...DEFAULT_PERSONAL_IDLE_COMPACTION },
+  assistantIdle: { ...DEFAULT_ASSISTANT_IDLE_COMPACTION },
   reserveTokens: 8_192,
   minToolResultKeepChars: 1_000,
   maxActiveTranscriptBytes: 2_000_000,

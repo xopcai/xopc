@@ -4,9 +4,9 @@ import type { AgentService } from '../../agent/service.js';
 import type { Config } from '../../config/schema.js';
 import { createBackgroundTask } from '../../infra/background-task.js';
 import type { NotesService } from '../../notes/index.js';
-import { personalReplyNotification } from '../../personal-agent/notifications.js';
-import { PersonalReplyComposer } from '../../personal-agent/reply-composer.js';
-import { drainPersonalResultReads } from '../../personal-agent/result-read-continuations.js';
+import { assistantReplyNotification } from '../../assistant/notifications.js';
+import { AssistantReplyComposer } from '../../assistant/reply-composer.js';
+import { drainTaskResultReads } from '../../tasks/result-reader/result-read-continuations.js';
 import { ProjectService, resolveProjectAgentId } from '../../projects/index.js';
 import type { RealtimeRuntime } from '../../realtime/runtime.js';
 import { resolveConversationId, sanitizeSegment } from '../../routing/session-key.js';
@@ -292,11 +292,11 @@ export function createTaskResultDispatchTask(deps: TaskResultBackgroundDeps): ()
     const notify = (conversationId: string, deliveryId: string) => {
       deps.realtime.broker.publish('sessions', 'session.task-result', { conversationId, deliveryId });
       deps.emit('session.transcript_updated', { key: conversationId, deliveryId });
-      const reply = personalReplyNotification(conversationId, deliveryId);
-      if (reply) deps.emit('personal.reply.delivered', reply);
+      const reply = assistantReplyNotification(conversationId, deliveryId);
+      if (reply) deps.emit('assistant.reply.delivered', reply);
     };
     await new TaskResultDeliveryService().drain(notify);
-    await drainPersonalResultReads({
+    await drainTaskResultReads({
       isAvailable: (conversationId) => !deps.isStopping()
         && !deps.agentRunner.hasActiveRun(conversationId)
         && !deps.agentRunner.inputs.isAcceptingInput(conversationId)
@@ -308,9 +308,9 @@ export function createTaskResultDispatchTask(deps: TaskResultBackgroundDeps): ()
       })).ok,
     });
     // Reply leases bound concurrency without delaying the next artifact dispatch.
-    void new PersonalReplyComposer().drain(
+    void new AssistantReplyComposer().drain(
       async (conversationId, deliveryId) => {
-        const reply = personalReplyNotification(conversationId, deliveryId);
+        const reply = assistantReplyNotification(conversationId, deliveryId);
         notify(conversationId, deliveryId);
         if (reply && typeof reply.text === 'string' && reply.text.trim() && deps.voiceRealtime.hasConversation(conversationId)) {
           const delivered = await deps.voiceRealtime.offerReply({ conversationId, deliveryId, text: reply.text });

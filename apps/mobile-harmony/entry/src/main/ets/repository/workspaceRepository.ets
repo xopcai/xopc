@@ -15,7 +15,7 @@ interface XopcWorkspaceCreated {
   task?: XopcCreatedWorkspaceId; project?: XopcCreatedWorkspaceId;
 }
 interface XopcAutomationConfiguration { conversationId: string; }
-interface XopcAutomationConfigurationScope { projectId?: string; personalLocale?: string; }
+interface XopcAutomationConfigurationScope { projectId?: string; assistantLocale?: string; }
 interface XopcWorkspaceTaskRetryBody { expectedRunId: string; idempotencyKey: string; }
 interface XopcWorkspaceTaskRetryResult { status: string; }
 
@@ -58,10 +58,10 @@ export class XopcWorkspaceRepository {
     throw new Error('INVALID_WORKSPACE_SECTION');
   }
 
-  async openAutomationConfiguration(projectId: string = '', personalLocale: string = ''): Promise<string> {
+  async openAutomationConfiguration(projectId: string = '', assistantLocale: string = ''): Promise<string> {
     const scope: XopcAutomationConfigurationScope = {};
     if (projectId) scope.projectId = projectId;
-    if (personalLocale) scope.personalLocale = personalLocale.startsWith('zh') ? 'zh' : 'en';
+    if (assistantLocale) scope.assistantLocale = assistantLocale.startsWith('zh') ? 'zh' : 'en';
     const result = JSON.parse(await gatewaySession.request('/api/automations/configuration-conversations', 'POST',
       JSON.stringify(scope))) as XopcAutomationConfiguration;
     if (typeof result.conversationId !== 'string' || !result.conversationId.trim()) throw new Error('INVALID_AUTOMATION_CONFIGURATION');

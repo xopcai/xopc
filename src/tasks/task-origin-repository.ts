@@ -5,7 +5,7 @@ import type { TaskAllocation, TaskOperationalState, TaskPresentation, TaskResolu
 
 import { getClarification } from '../storage/sqlite/clarification-wait-repository.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
-import { isPersonalConversation } from '../personal-agent/repository.js';
+import { isAssistantConversation } from '../assistant/repository.js';
 import { TaskReadModelProjector } from './task-read-model-projector.js';
 import { TaskResultDeliveryRepository } from './task-result-delivery-repository.js';
 import { TaskRunRepository } from './task-run-repository.js';
@@ -236,6 +236,6 @@ export class TaskOriginRepository {
   }
 
   private endedWork(conversationId: string): string {
-    return isPersonalConversation(conversationId) ? `(${CLOSED_WORK}) OR (${PERSONAL_BACKGROUND_OUTCOME})` : CLOSED_WORK;
+    return isAssistantConversation(conversationId) ? `(${CLOSED_WORK}) OR (${PERSONAL_BACKGROUND_OUTCOME})` : CLOSED_WORK;
   }
 }

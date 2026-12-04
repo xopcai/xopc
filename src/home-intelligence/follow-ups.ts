@@ -1,7 +1,7 @@
 /**
  * Home Intelligence Continuing Goals (`home_followups` / `home_followup_steps`).
  * Manages multi-step goal progression with explicit completion criteria — distinct from
- * Personal Agent One-Shot Conditional Follow-Ups (`src/personal-agent/proactivity/one-shot-follow-up.ts`).
+ * One-Shot Conditional Follow-Ups (`src/proactive-hub/proactivity/one-shot-follow-up.ts`).
  */
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';

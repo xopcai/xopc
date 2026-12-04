@@ -4,18 +4,18 @@ struct AppSettingsView: View {
     let configuration: GatewayConfiguration
     let gatewayName: String
     let onOpenGatewaySettings: () -> Void
-    let personalAgent: PersonalAgentRecord?
-    let personalAgentBusy: Bool
-    let personalAgentError: String?
-    let onOpenPersonalAgent: () -> Void
-    let onPersonalAgentSaved: (PersonalAgentRecord) -> Void
+    let assistant: AssistantRecord?
+    let assistantBusy: Bool
+    let assistantError: String?
+    let onOpenAssistant: () -> Void
+    let onAssistantSaved: (AssistantRecord) -> Void
     @Environment(\.locale) private var locale
 
     var body: some View {
         List {
             Section("个性化") {
-                PersonalAgentSettingsRow(configuration: configuration, personalAgent: personalAgent,
-                                         busy: personalAgentBusy, error: personalAgentError, onOpenPersonalAgent: onOpenPersonalAgent, onSaved: onPersonalAgentSaved)
+                AssistantSettingsRow(configuration: configuration, assistant: assistant,
+                                     busy: assistantBusy, error: assistantError, onOpenAssistant: onOpenAssistant, onSaved: onAssistantSaved)
                 NavigationLink {
                     UserUnderstandingView(configuration: configuration)
                 } label: {
@@ -23,7 +23,7 @@ struct AppSettingsView: View {
                 }
                 .accessibilityIdentifier("settings-privacy-memory")
                 NavigationLink {
-                    PersonalGoalsView(configuration: configuration)
+                    UserGoalsView(configuration: configuration)
                 } label: {
                     Label("目标", systemImage: "flag")
                 }

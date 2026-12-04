@@ -308,7 +308,7 @@ export function registerLocalAppP1Capabilities(dispatcher: CapabilityDispatcher,
         return { value: { ...budget, count: budget.count + 1 }, result: undefined };
       });
       const output = await tool.service.execute({ toolRef: input.toolRef, revision: tool.descriptor.revision, arguments: connectorArguments(input),
-        personalReadOnly: true, context: { toolCallId: randomUUID(), signal: context.signal, authorize: () => { context.assertCurrent?.(); connectionCurrent(tool.binding.accountId, tool.binding.connectionId, tool.binding.connectorId); } } });
+        curatedReadOnly: true, context: { toolCallId: randomUUID(), signal: context.signal, authorize: () => { context.assertCurrent?.(); connectionCurrent(tool.binding.accountId, tool.binding.connectionId, tool.binding.connectorId); } } });
       context.assertCurrent?.();
       const pending = JSON.parse(output.content.filter(part => part.type === 'text').map(part => part.text).join('\n')) as { status?: string };
       if (pending.status === 'confirmation_required') return { status: 'review_required', requestId: requestRecord(context, 'connector', input, 'xopc.connectors.read').id };

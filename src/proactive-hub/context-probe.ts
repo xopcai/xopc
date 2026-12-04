@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
 import type { Config } from '../config/schema.js';
 import { listKnowledgeItems } from '../knowledge-memory/index.js';
-import type { AttentionThread } from '../personal-agent/proactivity/repository.js';
-import { getPersonalAgent } from '../personal-agent/repository.js';
+import type { AttentionThread } from './proactivity/repository.js';
+import { getAssistant } from '../assistant/repository.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { TaskRepository } from '../tasks/task-repository.js';
 import { TaskRunRepository } from '../tasks/task-run-repository.js';
@@ -146,7 +146,7 @@ export function collectSignalReadOnlyContext(params: {
     return [];
   }
 
-  const personal = getPersonalAgent(ownerId);
+  const personal = getAssistant(ownerId);
   if (personal && !resolveUserContextSessionAccess(config, personal.conversationId).userModel) {
     return [];
   }
@@ -194,7 +194,7 @@ export function collectSignalReadOnlyContext(params: {
 
   const activeThreads = db.prepare(`
     SELECT id, subject, summary, authority, follow_up_mode, task_id, project_id
-    FROM personal_attention_threads
+    FROM proactive_attention_threads
     WHERE owner_id = ? AND status = 'active'
     ORDER BY updated_at DESC
     LIMIT 20
@@ -383,7 +383,7 @@ export function collectFollowUpReadOnlyEvidence(
 }
 
 /**
- * Bounded, strictly read-only live context probe for PersonalProactivityService recurring follow-ups.
+ * Bounded, strictly read-only live context probe for ProactivityService recurring follow-ups.
  * Bridges the gap between passive transcript-only evaluation and real workspace/task/signal state.
  */
 export function collectAttentionLiveContext(params: {

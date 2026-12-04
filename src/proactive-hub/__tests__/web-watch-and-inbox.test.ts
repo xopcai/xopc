@@ -7,14 +7,14 @@ import { serve } from '@hono/node-server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
-import { createPersonalAttentionTool } from '../../agent/tools/personal-attention-tool.js';
-import { createPersonalInboxTool } from '../../agent/tools/personal-inbox-tool.js';
+import { createFollowUpTool } from '../../agent/tools/follow-up-tool.js';
+import { createInboxTool } from '../../agent/tools/inbox-tool.js';
 import type { AutomationEvent } from '../../automations/domain/types.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { createHonoApp } from '../../gateway/hono/app.js';
 import type { GatewayService } from '../../gateway/service.js';
-import { getProactivitySettings, patchProactivitySettings } from '../../personal-agent/proactivity/repository.js';
-import { personalAgentId, personalConversationId } from '../../personal-agent/repository.js';
+import { getProactivitySettings, patchProactivitySettings } from '../proactivity/repository.js';
+import { assistantAgentId, assistantConversationId } from '../../assistant/repository.js';
 import { setSessionConfig } from '../../storage/sqlite/config-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
@@ -39,7 +39,7 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
   let dir: string;
   let now: number;
   const ownerId = 'local-owner';
-  const conversationId = personalConversationId(ownerId);
+  const conversationId = assistantConversationId(ownerId);
   const config = ConfigSchema.parse({});
 
   beforeEach(() => {
@@ -60,8 +60,8 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
 
     const catalog = new AgentCatalogRepository();
     catalog.ensureInitialized();
-    catalog.create({ id: personalAgentId(ownerId), profile: { name: 'Ada' } }, { ready: true });
-    createConversation({ agentId: personalAgentId(ownerId), sourceChannel: 'webchat', customData: { personalAgent: true } }, '', conversationId);
+    catalog.create({ id: assistantAgentId(ownerId), profile: { name: 'Ada' } }, { ready: true });
+    createConversation({ agentId: assistantAgentId(ownerId), sourceChannel: 'webchat', customData: { assistant: true } }, '', conversationId);
     setSessionConfig(conversationId, { fixedModel: true }, dir);
   });
 
@@ -202,7 +202,7 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
       now: () => now,
     });
 
-    const tool = createPersonalAttentionTool({
+    const tool = createFollowUpTool({
       getConversationId: () => conversationId,
       getConfig: () => config,
       getMatterInvestigator: () => investigator,
@@ -255,14 +255,14 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
       if (!server.listening) await once(server, 'listening');
       const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 
-      const checkRes = await fetch(`${base}/api/personal-agent/matters/${encodeURIComponent(created.matterId)}/check`, {
+      const checkRes = await fetch(`${base}/api/proactivity/matters/${encodeURIComponent(created.matterId)}/check`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
       });
       expect(checkRes.status).toBe(200);
       expect((await checkRes.json()).payload.lastSummary).toContain('尚未看到 v2.1');
 
-      const patchRes = await fetch(`${base}/api/personal-agent/matters/${encodeURIComponent(created.matterId)}`, {
+      const patchRes = await fetch(`${base}/api/proactivity/matters/${encodeURIComponent(created.matterId)}`, {
         method: 'PATCH',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'paused', userNote: '下周再看' }),
@@ -270,7 +270,7 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
       expect(patchRes.status).toBe(200);
       expect((await patchRes.json()).payload.status).toBe('paused');
 
-      const delRes = await fetch(`${base}/api/personal-agent/matters/${encodeURIComponent(created.matterId)}`, {
+      const delRes = await fetch(`${base}/api/proactivity/matters/${encodeURIComponent(created.matterId)}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -300,7 +300,7 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
 
     const item1 = saveProactiveItem({
       ownerId,
-      agentId: personalAgentId(ownerId),
+      agentId: assistantAgentId(ownerId),
       coalesceKey: 'gmail:contract-q4',
       sourceEventIds: ['evt-c1'],
       tier: 'tier_a_inbox',
@@ -334,7 +334,7 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
 
     const item2 = saveProactiveItem({
       ownerId,
-      agentId: personalAgentId(ownerId),
+      agentId: assistantAgentId(ownerId),
       coalesceKey: 'github:ci-flaky',
       sourceEventIds: ['evt-ci-2'],
       tier: 'tier_a_inbox',
@@ -356,7 +356,7 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
       now,
     });
 
-    const inboxTool = createPersonalInboxTool({
+    const inboxTool = createInboxTool({
       getConversationId: () => conversationId,
       getConfig: () => config,
       getProactiveHubService: () => hub,

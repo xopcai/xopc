@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { EndpointToolHostController, EndpointToolRegistry } from '@xopcai/endpoint-tools-client';
 import { createDesktopEndpointToolDefinitions } from '@xopcai/endpoint-tools-client/desktop-tools';
-import { desktopCapabilitySigningPayload, deviceFolderSigningPayload, DEVICE_FOLDER_SEARCH, DEVICE_FOLDER_READ, endpointHelloSigningPayload, personalDescriptor,
+import { desktopCapabilitySigningPayload, deviceFolderSigningPayload, DEVICE_FOLDER_SEARCH, DEVICE_FOLDER_READ, endpointHelloSigningPayload, deviceDataDescriptor,
   type DesktopCapabilitySnapshot, type DeviceConnections, type DeviceFolderSnapshot, type EndpointHelloPayload, type EndpointTurnClaim } from '@xopcai/endpoint-tools-protocol';
 import { RealtimeClient, type RealtimeWebSocket } from '@xopcai/realtime-client';
 import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
@@ -78,7 +78,7 @@ it('reads folders authorized to the Gateway and preserves restricted legacy acce
       const source = createEndpointPrincipal({ id: device.id, displayName, kind: 'mobile', platform: 'ios',
         publicKey: keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url') });
       const origin = { type: 'endpoint' as const, endpointId: device.id + ':fixture' };
-      const calendar = personalDescriptor('mobile.calendar.query_events');
+      const calendar = deviceDataDescriptor('mobile.calendar.query_events');
       const authorize = vi.fn(async () => {});
       const confirm = vi.fn(async () => true);
       const execute = vi.fn(async (args: Record<string, unknown>) => ({ content: [{ type: 'json' as const, value: {
@@ -86,11 +86,11 @@ it('reads folders authorized to the Gateway and preserves restricted legacy acce
         accessScope: 'all_accessible', truncated: false, events: [],
       } }] }));
       const toolHost = new EndpointToolHostController({ registry: new EndpointToolRegistry([
-        { descriptor: calendar, execute }, { descriptor: personalDescriptor('mobile.contacts.pick'), execute: async () => ({ content: [] }) },
+        { descriptor: calendar, execute }, { descriptor: deviceDataDescriptor('mobile.contacts.pick'), execute: async () => ({ content: [] }) },
       ]), getAvailability: () => 'foreground', createMessageId: crypto.randomUUID, authorize, confirm });
       const hello: EndpointHelloPayload = { endpointId: origin.endpointId, principalId: source.id, connectionInstanceId: crypto.randomUUID(),
         displayName, kind: 'mobile', platform: 'ios', appVersion: '1', availability: 'foreground',
-        nonce: crypto.randomUUID(), signedAt: Date.now(), signature: 'pending', tools: [calendar, personalDescriptor('mobile.contacts.pick')] };
+        nonce: crypto.randomUUID(), signedAt: Date.now(), signature: 'pending', tools: [calendar, deviceDataDescriptor('mobile.contacts.pick')] };
       hello.signature = sign(endpointHelloSigningPayload(hello), keys.privateKey);
       const connectionId = crypto.randomUUID();
       endpointTools.connect(hello, connectionId, { readyState: 1, send: data => void toolHost.handleMessage(JSON.parse(data)), close: () => toolHost.disconnect() });

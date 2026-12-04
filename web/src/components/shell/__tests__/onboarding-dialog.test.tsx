@@ -114,16 +114,14 @@ describe('OnboardingDialog', () => {
     expect(document.body.querySelector('[data-testid="cloud-onboarding-stage"]')).toBeNull();
   });
 
-  it('enters work understanding after desktop setup and returns to chat when it closes', async () => {
+  it('skips full-screen work understanding after desktop setup and enters chat directly', async () => {
     mocks.desktop = true; mocks.needsSetup = true;
     mocks.fetchWorkDiscoveryOnboarding.mockResolvedValue({ enabled: true, state: { status: 'not_started' } });
     mocks.refreshModels.mockImplementation(async () => { mocks.needsSetup = false; });
     await act(async () => root.render(<MemoryRouter initialEntries={['/tasks']}><OnboardingDialog /><LocationProbe /></MemoryRouter>));
     await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="model-setup-stage"]')!.click());
-    expect(document.querySelector('[data-testid="work-understanding-stage"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="work-understanding-stage"]')).toBeNull();
     expect(document.querySelector('[data-testid="cloud-onboarding-stage"]')).toBeNull();
-    expect(document.querySelector('[data-testid="route"]')?.textContent).toBe('/tasks');
-    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="work-understanding-stage"]')!.click());
     expect(document.querySelector('[data-testid="route"]')?.textContent).toBe('/chat');
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
@@ -160,7 +158,7 @@ describe('OnboardingDialog', () => {
     }
   });
 
-  it('opens work understanding when model setup is already complete', async () => {
+  it('does not auto-open full-screen work understanding on Day 0 when model setup is complete', async () => {
     mocks.fetchWorkDiscoveryOnboarding.mockResolvedValue({
       enabled: true,
       state: { status: 'not_started' },
@@ -175,7 +173,7 @@ describe('OnboardingDialog', () => {
       await Promise.resolve();
     });
 
-    expect(document.body.querySelector('[data-testid="work-understanding-stage"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="work-understanding-stage"]')).toBeNull();
     expect(document.body.querySelector('[data-testid="model-setup-stage"]')).toBeNull();
   });
 
@@ -198,7 +196,7 @@ describe('OnboardingDialog', () => {
 
   it.each([
     ['/chat', 'chat'],
-    ['/personal', 'personal'],
+    ['/assistant', 'personal'],
   ])('uses %s context for the global Cloud guide', async (route, context) => {
     mocks.cloudPending = true;
     mocks.fetchWorkDiscoveryOnboarding.mockResolvedValue(null);

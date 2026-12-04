@@ -28,7 +28,7 @@ export type AutomationAction =
       model?: string;
       timeoutSeconds?: number;
   } | { kind: 'routine'; routineId: string; version: number; hash: string } | {
-      kind: 'personal_task';
+      kind: 'assistant_task';
       conversationId: string;
       agentId: string;
       instruction: string;
@@ -41,7 +41,7 @@ export type AutomationAction =
       kind: 'system';
       capability:
         | 'home.advisor.refresh'
-        | 'personal.proactivity.tick'
+        | 'proactivity.tick'
         | 'proactive.pulse.flush'
         | 'memory.temporal_sweep'
         | 'memory.daily_reconciliation'

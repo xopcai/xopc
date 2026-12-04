@@ -24,7 +24,7 @@ import { installConnectorDefinition } from '../../connectors/install.js';
 import type { ConnectorDefinition } from '../../connectors/types.js';
 import { AgentPluginStore } from '../../extensions/agent-plugins/store.js';
 import { withAgentPluginSource } from '../../extensions/agent-plugins/sources.js';
-import { personalAgentId } from '../../personal-agent/repository.js';
+import { assistantAgentId } from '../../assistant/repository.js';
 import { closeXopcDatabase } from '../../storage/sqlite/connection.js';
 import { createDevice, issueDeviceTokenPair } from '../../storage/sqlite/device-access-repository.js';
 import { upsertConnectorConnection } from '../../storage/sqlite/connector-repository.js';
@@ -146,7 +146,7 @@ it('serves only category metadata to a signed mobile device through the authenti
     { id: 'main', enabled: true },
     { id: 'coder', enabled: true, profile: { name: 'Coding Expert' } },
     { id: 'disabled', enabled: false },
-    { id: personalAgentId('local-owner'), enabled: true, profile: { name: 'Ada' } },
+    { id: assistantAgentId('local-owner'), enabled: true, profile: { name: 'Ada' } },
   ] });
   const ownerToken = 'mobile-catalog-owner-token';
   const keys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -359,7 +359,7 @@ it('serves only category metadata to a signed mobile device through the authenti
     expect(profile).toEqual({ revision: expect.any(Number), name: 'Coding Expert', description: '' });
     expect((await signed(editAgent, 'POST', { expectedRevision: profile.revision + 1, name: 'New', description: '' })).status).toBe(409);
     expect((await signed(editAgent, 'POST', { expectedRevision: profile.revision, name: 'New', description: '', workspace: '/tmp' })).status).toBe(400);
-    expect((await signed(actions + '/agent/' + personalAgentId('local-owner'))).status).toBe(404);
+    expect((await signed(actions + '/agent/' + assistantAgentId('local-owner'))).status).toBe(404);
 
     const panel = (category: string, id: string) => actions + '/panel/' + category + '?id=' + encodeURIComponent(id);
     const chatMcp = panel('connections', 'conversation:' + setupConversation);

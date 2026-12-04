@@ -243,7 +243,7 @@ struct UIArchitectureGuardTests {
         for rel in [
             "Features/Profile/ProfileView.swift",
             "Features/Conversations/ConversationsView.swift",
-            "Features/Assistant/PersonalAgentOverview.swift",
+            "Features/Assistant/AssistantOverview.swift",
             "Features/Progress/ProgressRow.swift"
         ] {
             let text = try String(contentsOf: Self.iosSourceRoot.appendingPathComponent(rel), encoding: .utf8)

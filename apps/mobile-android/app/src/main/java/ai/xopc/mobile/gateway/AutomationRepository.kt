@@ -60,19 +60,19 @@ class AutomationRepository(private val gateway: GatewaySession) {
     return run
   }
 
-  fun openConfiguration(projectId: String?, personalLocale: String?): String {
-    require(projectId == null || personalLocale == null)
+  fun openConfiguration(projectId: String?, assistantLocale: String?): String {
+    require(projectId == null || assistantLocale == null)
     val body = JSONObject()
     projectId?.let { requireValidId(it); body.put("projectId", it) }
-    personalLocale?.let { body.put("personalLocale", if (it.startsWith("zh")) "zh" else "en") }
+    assistantLocale?.let { body.put("assistantLocale", if (it.startsWith("zh")) "zh" else "en") }
     val id = JSONObject(gateway.request("/api/automations/configuration-conversations", "POST",
       body.toString())).getString("conversationId")
     requireValidId(id)
     return id
   }
 
-  fun personalSchedules(): List<AutomationSummary> {
-    val rows = JSONObject(gateway.request("/api/personal-agent/schedules")).getJSONArray("payload")
+  fun assistantSchedules(): List<AutomationSummary> {
+    val rows = JSONObject(gateway.request("/api/assistant/schedules")).getJSONArray("payload")
     return (0 until rows.length()).map { parseAutomation(rows.getJSONObject(it)) }
       .sortedWith(compareBy<AutomationSummary> { it.nextRunAtMs ?: Long.MAX_VALUE }.thenByDescending { it.updatedAtMs })
   }

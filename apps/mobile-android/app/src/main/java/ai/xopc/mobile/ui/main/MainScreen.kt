@@ -62,7 +62,7 @@ import ai.xopc.mobile.gateway.NoteAiPreview
 import ai.xopc.mobile.gateway.VoiceCallConnection
 import ai.xopc.mobile.gateway.ManagedFile
 import ai.xopc.mobile.gateway.ManagedFileSpace
-import ai.xopc.mobile.gateway.PersonalAssertion
+import ai.xopc.mobile.gateway.UserAssertion
 import ai.xopc.mobile.gateway.PairingProtocol
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -338,7 +338,7 @@ private fun projectRecommendation(info: ProjectWelcomeInfo?): WelcomeRecommendat
 
 @Composable
 private fun AssistantWelcome(viewportHeight: androidx.compose.ui.unit.Dp,
-  recommendation: WelcomeRecommendation?, personalName: String?, standaloneDraft: Boolean,
+  recommendation: WelcomeRecommendation?, assistantName: String?, standaloneDraft: Boolean,
   showQuickSetup: Boolean = false,
   agentAvatar: Bitmap? = null,
   agentAvatarRef: String = "",
@@ -357,7 +357,7 @@ private fun AssistantWelcome(viewportHeight: androidx.compose.ui.unit.Dp,
     .testTag("assistant-welcome"),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically)) {
-    if (personalName == null && !standaloneDraft) {
+    if (assistantName == null && !standaloneDraft) {
       LoopiIcon(extent = if (viewportHeight < 620.dp) 88.dp else 108.dp, active = true, interactive = true,
         modifier = Modifier.testTag("assistant-welcome-loopi"))
     } else if (standaloneDraft) {
@@ -370,12 +370,12 @@ private fun AssistantWelcome(viewportHeight: androidx.compose.ui.unit.Dp,
       }
     }
     Text(when {
-      personalName != null -> stringResource(R.string.personal_chat_greeting, personalName)
+      assistantName != null -> stringResource(R.string.assistant_chat_greeting, assistantName)
       standaloneDraft -> stringResource(R.string.chat_draft_greeting)
       else -> stringResource(R.string.assistant_welcome)
     }, fontSize = if (standaloneDraft) 26.sp else 20.sp, lineHeight = 28.sp,
       fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-    if (personalName != null) Text(stringResource(R.string.personal_chat_invitation),
+    if (assistantName != null) Text(stringResource(R.string.assistant_chat_invitation),
       color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
     if (recommendation != null) {
       Card(onClick = { onChoose(recommendation.prompt) },
@@ -441,7 +441,7 @@ internal fun MainScreen(
   onConversationScope: (ConversationHistoryScope?) -> Unit = {},
   onRefreshConversations: () -> Unit = {},
   onRefreshRecentConversations: () -> Unit = {},
-  onRefreshPersonalUnread: suspend (String, String?, String?) -> Unit = { _, _, _ -> },
+  onRefreshAssistantUnread: suspend (String, String?, String?) -> Unit = { _, _, _ -> },
   onUpdateUnreadViewingContext: (String?, String?, String?, String?) -> Unit = { _, _, _, _ -> },
   onMarkConversationRead: (String, String?, Long?) -> Unit = { _, _, _ -> },
   onMarkAllConversationsRead: () -> Unit = {},
@@ -531,7 +531,7 @@ internal fun MainScreen(
   onOpenAutomation: (String) -> Unit = {},
   onOpenAutomationRun: (String) -> Unit = {},
   onAutomationAction: (String, String) -> Unit = { _, _ -> },
-  personalOverviewAccess: ai.xopc.mobile.gateway.PersonalOverviewAccess? = null,
+  assistantOverviewAccess: ai.xopc.mobile.gateway.AssistantOverviewAccess? = null,
   onRequestAutomationConfiguration: suspend (String?, String?) -> String = { _, _ -> error("UNAVAILABLE") },
   onShowAutomationConfiguration: (String, String) -> Unit = { _, _ -> },
   onUpdateAutomation: (String, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
@@ -623,25 +623,25 @@ internal fun MainScreen(
   onCloseShares: () -> Unit = {},
   onRevokeShare: (String) -> Unit = {},
   onExtendShare: (String, Int) -> Unit = { _, _ -> },
-  onLoadPersonal: () -> Unit = {},
-  onLoadPersonalAgent: () -> Unit = {},
-  onOpenPersonalAgent: () -> Unit = {},
-  onLoadPersonalVoiceChoices: () -> Unit = {},
-  onUpdatePersonalAgentProfile: (String, String, String?, Boolean, String) -> Unit = { _, _, _, _, _ -> },
-  onLoadPersonalModel: LoadPersonalModel? = null,
-  onSavePersonalModel: SavePersonalModel? = null,
-  onLoadPersonalProactivity: suspend () -> ai.xopc.mobile.gateway.PersonalProactivitySettings = { error("UNAVAILABLE") },
-  onSavePersonalProactivity: suspend (ai.xopc.mobile.gateway.PersonalProactivitySettings) -> ai.xopc.mobile.gateway.PersonalProactivitySettings = { error("UNAVAILABLE") },
-  onUploadPersonalAvatar: suspend (ByteArray) -> Unit = {},
-  onSavePersonalGoal: (String?, String, String, String, Long?) -> Unit = { _, _, _, _, _ -> },
+  onLoadUserModel: () -> Unit = {},
+  onLoadAssistant: () -> Unit = {},
+  onOpenAssistant: () -> Unit = {},
+  onLoadAssistantVoiceChoices: () -> Unit = {},
+  onUpdateAssistantProfile: (String, String, String?, Boolean, String) -> Unit = { _, _, _, _, _ -> },
+  onLoadAssistantModel: LoadAssistantModel? = null,
+  onSaveAssistantModel: SaveAssistantModel? = null,
+  onLoadProactivity: suspend () -> ai.xopc.mobile.gateway.ProactivitySettings = { error("UNAVAILABLE") },
+  onSaveProactivity: suspend (ai.xopc.mobile.gateway.ProactivitySettings) -> ai.xopc.mobile.gateway.ProactivitySettings = { error("UNAVAILABLE") },
+  onUploadAssistantAvatar: suspend (ByteArray) -> Unit = {},
+  onSaveUserGoal: (String?, String, String, String, Long?) -> Unit = { _, _, _, _, _ -> },
   loadWorkMemory: (suspend (String, String?) -> ai.xopc.mobile.gateway.WorkMemoryPage)? = null,
-  onLoadPersonalAssertions: (String, String, Boolean) -> Unit = { _, _, _ -> },
-  onOpenPersonalAssertion: (String) -> Unit = {},
-  onClosePersonalAssertion: () -> Unit = {},
-  onSavePersonalProfile: (ai.xopc.mobile.gateway.PersonalProfile) -> Unit = {},
-  onSavePersonalStatement: (String) -> Unit = {},
-  onDeletePersonalAssertion: () -> Unit = {},
-  onStartUnderstandingChat: (PersonalAssertion?) -> Unit = {},
+  onLoadUserAssertions: (String, String, Boolean) -> Unit = { _, _, _ -> },
+  onOpenUserAssertion: (String) -> Unit = {},
+  onCloseUserAssertion: () -> Unit = {},
+  onSaveUserProfile: (ai.xopc.mobile.gateway.UserProfile) -> Unit = {},
+  onSaveUserStatement: (String) -> Unit = {},
+  onDeleteUserAssertion: () -> Unit = {},
+  onStartUnderstandingChat: (UserAssertion?) -> Unit = {},
   onOpenGatewayProfiles: () -> Unit = {},
   onProbeGateway: (String) -> Unit = {},
   onActivateGateway: (String) -> Unit = {},
@@ -775,8 +775,8 @@ internal fun MainScreen(
   val navState = rememberMobileTabNavState()
   ExternalIntakeHost(connection, onSearchExternalConversations, onAppendExternalFiles) {
     val targetId = connection.selectedConversationId
-    val personalId = connection.personal.agent?.conversationId
-    if (targetId != null && targetId != personalId) {
+    val assistantId = connection.me.agent?.conversationId
+    if (targetId != null && targetId != assistantId) {
       navState.openOrdinaryChat(conversationId = targetId)
     } else {
       navState.openPushTarget(PushNavTarget.AdaHome)
@@ -795,10 +795,10 @@ internal fun MainScreen(
   LaunchedEffect(connection.chatNavigationId, connection.selectedConversationId) {
     val id = connection.chatNavigationId
     if (id != null && id == connection.selectedConversationId) {
-      val personalId = connection.personal.agent?.conversationId
+      val assistantId = connection.me.agent?.conversationId
       val taskId = connection.taskConversationTaskId
       when {
-        id == personalId -> navState.openPushTarget(PushNavTarget.AdaHome)
+        id == assistantId -> navState.openPushTarget(PushNavTarget.AdaHome)
         taskId != null -> navState.openTaskChat(taskId = taskId, conversationId = id)
         else -> navState.openOrdinaryChat(
           conversationId = id,
@@ -823,7 +823,7 @@ internal fun MainScreen(
     onConversationScope = onConversationScope,
     onRefreshConversations = onRefreshConversations,
     onRefreshRecentConversations = onRefreshRecentConversations,
-    onRefreshPersonalUnread = onRefreshPersonalUnread,
+    onRefreshAssistantUnread = onRefreshAssistantUnread,
     onUpdateUnreadViewingContext = onUpdateUnreadViewingContext,
     onMarkConversationRead = onMarkConversationRead,
     onMarkAllConversationsRead = onMarkAllConversationsRead,
@@ -903,7 +903,7 @@ internal fun MainScreen(
     onOpenAutomation = onOpenAutomation,
     onOpenAutomationRun = onOpenAutomationRun,
     onAutomationAction = onAutomationAction,
-    personalOverviewAccess = personalOverviewAccess,
+    assistantOverviewAccess = assistantOverviewAccess,
     onRequestAutomationConfiguration = onRequestAutomationConfiguration,
     onShowAutomationConfiguration = onShowAutomationConfiguration,
     onUpdateAutomation = onUpdateAutomation,
@@ -963,23 +963,23 @@ internal fun MainScreen(
     onNoteInsertBlockChange = onNoteInsertBlockChange,
     onLoadShares = onLoadShares, onCloseShares = onCloseShares,
     onRevokeShare = onRevokeShare, onExtendShare = onExtendShare,
-    onLoadPersonal = onLoadPersonal,
-    onLoadPersonalAgent = onLoadPersonalAgent,
-    onOpenPersonalAgent = onOpenPersonalAgent,
-    onLoadPersonalVoiceChoices = onLoadPersonalVoiceChoices,
-    onUpdatePersonalAgentProfile = onUpdatePersonalAgentProfile,
-    onLoadPersonalModel = onLoadPersonalModel, onSavePersonalModel = onSavePersonalModel,
-    onLoadPersonalProactivity = onLoadPersonalProactivity,
-    onSavePersonalProactivity = onSavePersonalProactivity,
-    onUploadPersonalAvatar = onUploadPersonalAvatar,
-    onSavePersonalGoal = onSavePersonalGoal,
+    onLoadUserModel = onLoadUserModel,
+    onLoadAssistant = onLoadAssistant,
+    onOpenAssistant = onOpenAssistant,
+    onLoadAssistantVoiceChoices = onLoadAssistantVoiceChoices,
+    onUpdateAssistantProfile = onUpdateAssistantProfile,
+    onLoadAssistantModel = onLoadAssistantModel, onSaveAssistantModel = onSaveAssistantModel,
+    onLoadProactivity = onLoadProactivity,
+    onSaveProactivity = onSaveProactivity,
+    onUploadAssistantAvatar = onUploadAssistantAvatar,
+    onSaveUserGoal = onSaveUserGoal,
     loadWorkMemory = loadWorkMemory,
-    onLoadPersonalAssertions = onLoadPersonalAssertions,
-    onOpenPersonalAssertion = onOpenPersonalAssertion,
-    onClosePersonalAssertion = onClosePersonalAssertion,
-    onSavePersonalProfile = onSavePersonalProfile,
-    onSavePersonalStatement = onSavePersonalStatement,
-    onDeletePersonalAssertion = onDeletePersonalAssertion,
+    onLoadUserAssertions = onLoadUserAssertions,
+    onOpenUserAssertion = onOpenUserAssertion,
+    onCloseUserAssertion = onCloseUserAssertion,
+    onSaveUserProfile = onSaveUserProfile,
+    onSaveUserStatement = onSaveUserStatement,
+    onDeleteUserAssertion = onDeleteUserAssertion,
     onStartUnderstandingChat = onStartUnderstandingChat,
     onOpenGatewayProfiles = onOpenGatewayProfiles,
     onProbeGateway = onProbeGateway,
@@ -1046,7 +1046,7 @@ internal fun MainContent(
   onConversationScope: (ConversationHistoryScope?) -> Unit = {},
   onRefreshConversations: () -> Unit = {},
   onRefreshRecentConversations: () -> Unit = {},
-  onRefreshPersonalUnread: suspend (String, String?, String?) -> Unit = { _, _, _ -> },
+  onRefreshAssistantUnread: suspend (String, String?, String?) -> Unit = { _, _, _ -> },
   onUpdateUnreadViewingContext: (String?, String?, String?, String?) -> Unit = { _, _, _, _ -> },
   onMarkConversationRead: (String, String?, Long?) -> Unit = { _, _, _ -> },
   onMarkAllConversationsRead: () -> Unit = {},
@@ -1132,7 +1132,7 @@ internal fun MainContent(
   onOpenAutomation: (String) -> Unit = {},
   onOpenAutomationRun: (String) -> Unit = {},
   onAutomationAction: (String, String) -> Unit = { _, _ -> },
-  personalOverviewAccess: ai.xopc.mobile.gateway.PersonalOverviewAccess? = null,
+  assistantOverviewAccess: ai.xopc.mobile.gateway.AssistantOverviewAccess? = null,
   onRequestAutomationConfiguration: suspend (String?, String?) -> String = { _, _ -> error("UNAVAILABLE") },
   onShowAutomationConfiguration: (String, String) -> Unit = { _, _ -> },
   onUpdateAutomation: (String, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
@@ -1224,25 +1224,25 @@ internal fun MainContent(
   onCloseShares: () -> Unit = {},
   onRevokeShare: (String) -> Unit = {},
   onExtendShare: (String, Int) -> Unit = { _, _ -> },
-  onLoadPersonal: () -> Unit = {},
-  onLoadPersonalAgent: () -> Unit = {},
-  onOpenPersonalAgent: () -> Unit = {},
-  onLoadPersonalVoiceChoices: () -> Unit = {},
-  onUpdatePersonalAgentProfile: (String, String, String?, Boolean, String) -> Unit = { _, _, _, _, _ -> },
-  onLoadPersonalModel: LoadPersonalModel? = null,
-  onSavePersonalModel: SavePersonalModel? = null,
-  onLoadPersonalProactivity: suspend () -> ai.xopc.mobile.gateway.PersonalProactivitySettings = { error("UNAVAILABLE") },
-  onSavePersonalProactivity: suspend (ai.xopc.mobile.gateway.PersonalProactivitySettings) -> ai.xopc.mobile.gateway.PersonalProactivitySettings = { error("UNAVAILABLE") },
-  onUploadPersonalAvatar: suspend (ByteArray) -> Unit = {},
-  onSavePersonalGoal: (String?, String, String, String, Long?) -> Unit = { _, _, _, _, _ -> },
+  onLoadUserModel: () -> Unit = {},
+  onLoadAssistant: () -> Unit = {},
+  onOpenAssistant: () -> Unit = {},
+  onLoadAssistantVoiceChoices: () -> Unit = {},
+  onUpdateAssistantProfile: (String, String, String?, Boolean, String) -> Unit = { _, _, _, _, _ -> },
+  onLoadAssistantModel: LoadAssistantModel? = null,
+  onSaveAssistantModel: SaveAssistantModel? = null,
+  onLoadProactivity: suspend () -> ai.xopc.mobile.gateway.ProactivitySettings = { error("UNAVAILABLE") },
+  onSaveProactivity: suspend (ai.xopc.mobile.gateway.ProactivitySettings) -> ai.xopc.mobile.gateway.ProactivitySettings = { error("UNAVAILABLE") },
+  onUploadAssistantAvatar: suspend (ByteArray) -> Unit = {},
+  onSaveUserGoal: (String?, String, String, String, Long?) -> Unit = { _, _, _, _, _ -> },
   loadWorkMemory: (suspend (String, String?) -> ai.xopc.mobile.gateway.WorkMemoryPage)? = null,
-  onLoadPersonalAssertions: (String, String, Boolean) -> Unit = { _, _, _ -> },
-  onOpenPersonalAssertion: (String) -> Unit = {},
-  onClosePersonalAssertion: () -> Unit = {},
-  onSavePersonalProfile: (ai.xopc.mobile.gateway.PersonalProfile) -> Unit = {},
-  onSavePersonalStatement: (String) -> Unit = {},
-  onDeletePersonalAssertion: () -> Unit = {},
-  onStartUnderstandingChat: (PersonalAssertion?) -> Unit = {},
+  onLoadUserAssertions: (String, String, Boolean) -> Unit = { _, _, _ -> },
+  onOpenUserAssertion: (String) -> Unit = {},
+  onCloseUserAssertion: () -> Unit = {},
+  onSaveUserProfile: (ai.xopc.mobile.gateway.UserProfile) -> Unit = {},
+  onSaveUserStatement: (String) -> Unit = {},
+  onDeleteUserAssertion: () -> Unit = {},
+  onStartUnderstandingChat: (UserAssertion?) -> Unit = {},
   onOpenGatewayProfiles: () -> Unit = {},
   onProbeGateway: (String) -> Unit = {},
   onActivateGateway: (String) -> Unit = {},
@@ -1278,7 +1278,7 @@ internal fun MainContent(
     else -> true
   }
   val conversationId = activeChatConnection.selectedConversationId.takeIf { chatRouteReady }
-  val personalConversationId = connection.personal.agent?.conversationId
+  val assistantConversationId = connection.me.agent?.conversationId
 
   // Bridge external legacy HomeTab updates (used in instrumentation tests).
   var lastExternalTab by remember { mutableStateOf(selectedTab) }
@@ -1420,6 +1420,10 @@ internal fun MainContent(
 
   var spaces by remember(gatewayScope) { mutableStateOf<List<ai.xopc.mobile.gateway.SpaceSummary>>(emptyList()) }
   var spacesLayout by remember(gatewayScope) { mutableStateOf(ai.xopc.mobile.gateway.SpacesLayout()) }
+  var workspaceDisclosure by remember(gatewayScope) {
+    mutableStateOf(ai.xopc.mobile.gateway.WorkspaceDisclosureState.defaultFocused)
+  }
+  var explorePresented by remember(gatewayScope) { mutableStateOf(false) }
   var tabEditorRequest by remember(gatewayScope) { mutableStateOf<BottomTabEditorRequest?>(null) }
   val spacesScope = rememberCoroutineScope()
   var pendingToolQrScan by remember { mutableStateOf<Pair<String, (Result<String>) -> Unit>?>(null) }
@@ -1429,8 +1433,10 @@ internal fun MainContent(
     if (profile != null && access != null) {
       val fetchedSpaces = runCatching { access.listSpaces(profile) }.getOrNull()
       val fetchedLayout = runCatching { access.fetchLayout(profile) }.getOrNull()
+      val fetchedDisclosure = runCatching { access.fetchWorkspaceDisclosure(profile) }.getOrNull()
       if (fetchedSpaces != null) spaces = fetchedSpaces
       if (fetchedLayout != null) spacesLayout = fetchedLayout
+      if (fetchedDisclosure != null) workspaceDisclosure = fetchedDisclosure
       val currentSpaces = fetchedSpaces ?: spaces
       val currentLayout = fetchedLayout ?: spacesLayout
       val pinnedIds = currentLayout.mobilePins.map { it.extensionId }.toSet()
@@ -1497,10 +1503,11 @@ internal fun MainContent(
   ) {
     refreshSpaces()
   }
-  val resolvedSpaceLayout = remember(spaces, spacesLayout) {
+  val resolvedSpaceLayout = remember(spaces, spacesLayout, workspaceDisclosure) {
     ai.xopc.mobile.gateway.SpaceScheduleResolver.resolveMobileTabLayout(
       layout = spacesLayout,
       installedExtensionIds = BottomTabLayoutEditor.installedExtensionIds(spaces),
+      disclosure = workspaceDisclosure,
     )
   }
   val spaceLabels = remember(spaces) {
@@ -1627,11 +1634,11 @@ internal fun MainContent(
     val tab = navState.selectedTab
     when {
       tab == MobileTab.Ada && route == null -> {
-        val personalId = connection.personal.agent?.conversationId
-        if (personalId != null && connection.selectedConversationId != personalId) {
-          onRestoreConversation(personalId)
-        } else if (personalId == null && isPaired && !connection.personal.agentCreating) {
-          onOpenPersonalAgent()
+        val assistantId = connection.me.agent?.conversationId
+        if (assistantId != null && connection.selectedConversationId != assistantId) {
+          onRestoreConversation(assistantId)
+        } else if (assistantId == null && isPaired && !connection.me.agentCreating) {
+          onOpenAssistant()
         }
       }
       route is MobileRoute.SessionChat -> {
@@ -1650,7 +1657,7 @@ internal fun MainContent(
   }
 
   // Synchronize selectedConversationId whenever navigating between AdaRoot and L1 chat routes.
-  LaunchedEffect(activeTab, topRoute, personalConversationId) {
+  LaunchedEffect(activeTab, topRoute, assistantConversationId) {
     syncChatForActiveDestination()
   }
 
@@ -1689,9 +1696,9 @@ internal fun MainContent(
   }
 
   fun openConversationRoute(id: String) {
-    if (id == personalConversationId) {
+    if (id == assistantConversationId) {
       navState.openPushTarget(PushNavTarget.AdaHome)
-      onOpenPersonalAgent()
+      onOpenAssistant()
     } else {
       navState.openOrdinaryChat(
         conversationId = id,
@@ -1736,14 +1743,14 @@ internal fun MainContent(
   }
 
   val automationLocale = LocalConfiguration.current.locales[0].toLanguageTag()
-  fun arrangeAutomation(projectId: String?, personal: Boolean, prompt: String) {
+  fun arrangeAutomation(projectId: String?, assistantSchedule: Boolean, prompt: String) {
     if (openingAutomation || gatewayId == null || topRoute is MobileRoute.AutomationSetupChat) return
     openingAutomation = true
     val sourceTab = activeTab
     val sourceConversation = conversationId
     voiceScope.launch {
       try {
-        val id = onRequestAutomationConfiguration(projectId, automationLocale.takeIf { personal })
+        val id = onRequestAutomationConfiguration(projectId, automationLocale.takeIf { assistantSchedule })
         if (latestGateway != gatewayId || latestConversation != sourceConversation ||
           projectId != null && latestProject != projectId) return@launch
         onShowAutomationConfiguration(id, prompt)
@@ -1751,7 +1758,7 @@ internal fun MainContent(
           MobileRoute.AutomationSetupChat(
             projectId = projectId,
             prompt = prompt,
-            personalSchedule = personal,
+            assistantSchedule = assistantSchedule,
             conversationId = id,
           ),
           tab = sourceTab,
@@ -1760,8 +1767,8 @@ internal fun MainContent(
         throw error
       } catch (error: Exception) {
         if (latestGateway == gatewayId && latestConversation == sourceConversation)
-          xopcShowToast(voiceContext, if (personal && (error as? ai.xopc.mobile.gateway.GatewayHttpException)?.status == 400)
-            R.string.automation_setup_personal_update_gateway else R.string.automation_create_error)
+          xopcShowToast(voiceContext, if (assistantSchedule && (error as? ai.xopc.mobile.gateway.GatewayHttpException)?.status == 400)
+            R.string.automation_setup_assistant_update_gateway else R.string.automation_create_error)
       } finally { openingAutomation = false }
     }
   }
@@ -1787,7 +1794,7 @@ internal fun MainContent(
     tabStateHolder.removeState("${gatewayId}:${activeTab.key}:${removed.routeKey}")
     when (removed) {
       is MobileRoute.ShareCenter -> onCloseShares()
-      is MobileRoute.AboutYou -> if (removed.itemId != null) onClosePersonalAssertion()
+      is MobileRoute.AboutYou -> if (removed.itemId != null) onCloseUserAssertion()
       is MobileRoute.AutomationSetupChat -> {
         removed.projectId?.let(onOpenProgressProject) ?: onLoadAutomations()
       }
@@ -1810,11 +1817,11 @@ internal fun MainContent(
     onRoutePopped(removed)
   }
 
-  LaunchedEffect(connection.personal.assertionDeletedRevision) {
+  LaunchedEffect(connection.me.assertionDeletedRevision) {
     val top = topRoute
     if (top is MobileRoute.AboutYou && top.itemId != null &&
-      connection.personal.assertionDeletedRevision > 0 &&
-      connection.personal.selectedAssertionId == null) {
+      connection.me.assertionDeletedRevision > 0 &&
+      connection.me.selectedAssertionId == null) {
       popCurrentRoute()
     }
   }
@@ -1828,16 +1835,16 @@ internal fun MainContent(
   }
   LaunchedEffect(activeTab, topRoute, gatewayId, isPaired) {
     if (!isPaired) return@LaunchedEffect
-    if (activeTab == MobileTab.Ada && topRoute == null) onLoadPersonalAgent()
+    if (activeTab == MobileTab.Ada && topRoute == null) onLoadAssistant()
     if (activeTab == MobileTab.Notes && topRoute == null) onLoadNotes(connection.notes.search, connection.notes.status)
     when (topRoute) {
       is MobileRoute.Automations -> onLoadAutomations()
       is MobileRoute.Settings -> {
-        onLoadPersonal()
+        onLoadUserModel()
         if (topRoute.section == "gateways") onOpenGatewayProfiles()
         if (topRoute.section == "sharing") onLoadShares()
       }
-      is MobileRoute.AboutYou, MobileRoute.PersonalGoals -> onLoadPersonal()
+      is MobileRoute.AboutYou, MobileRoute.UserGoals -> onLoadUserModel()
       MobileRoute.ShareCenter -> onLoadShares()
       else -> Unit
     }
@@ -1979,7 +1986,7 @@ internal fun MainContent(
   val allowSidebarEdgeSwipe = isPaired &&
     navState.allowSidebarEdgeSwipe(fullScreenOverlayActive = fullScreenOverlayActive) &&
     !assistantActionsOpen && !messageSearchOpen && !inputVoiceHeld
-  val showOverview = topRoute is MobileRoute.PersonalOverview
+  val showOverview = topRoute is MobileRoute.AssistantOverview
   val showMusicMini = activeMusic != null &&
     (!isChatRoute || inlineMusicKey != activeMusic.key || activeMusic.conversationId != conversationId)
   val showBottomChrome = isPaired && isChatRoute && chatRouteReady && !showOverview &&
@@ -2009,40 +2016,40 @@ internal fun MainContent(
     onLoadReferences(kind, assistantReferenceQuery)
   }
   val layoutDirection = LocalLayoutDirection.current
-  val refreshPersonalUnread by rememberUpdatedState(onRefreshPersonalUnread)
+  val refreshAssistantUnread by rememberUpdatedState(onRefreshAssistantUnread)
   val updateUnreadViewingContext by rememberUpdatedState(onUpdateUnreadViewingContext)
-  val canMarkPersonalRead = navState.shouldMarkPersonalRead(
+  val canMarkAssistantRead = navState.shouldMarkAssistantRead(
     appInForeground = true,
     fullScreenOverlayActive = fullScreenOverlayActive || messageSearchOpen,
   )
-  val personalTranscript = activeChatConnection.historyTranscriptId?.takeIf {
-    canMarkPersonalRead && !activeChatConnection.historyLoading && !activeChatConnection.chatError &&
-      conversationId == personalConversationId
+  val assistantTranscript = activeChatConnection.historyTranscriptId?.takeIf {
+    canMarkAssistantRead && !activeChatConnection.historyLoading && !activeChatConnection.chatError &&
+      conversationId == assistantConversationId
   }
-  val personalLastSeq = if (personalTranscript != null) activeChatConnection.historyLastSeq else null
-  val canMarkOrdinaryRead = isChatRoute && conversationId != null && conversationId != personalConversationId &&
+  val assistantLastSeq = if (assistantTranscript != null) activeChatConnection.historyLastSeq else null
+  val canMarkOrdinaryRead = isChatRoute && conversationId != null && conversationId != assistantConversationId &&
     !sidebar.open && !fullScreenOverlayActive && !messageSearchOpen
   val ordinaryTranscript = activeChatConnection.historyTranscriptId?.takeIf {
     canMarkOrdinaryRead && !activeChatConnection.historyLoading && !activeChatConnection.chatError
   }
   val ordinaryLastSeq = if (ordinaryTranscript != null) activeChatConnection.historyLastSeq else null
-  LaunchedEffect(personalTranscript, ordinaryTranscript, conversationId, sidebar.open) {
+  LaunchedEffect(assistantTranscript, ordinaryTranscript, conversationId, sidebar.open) {
     updateUnreadViewingContext(
-      conversationId.takeIf { personalTranscript != null },
-      personalTranscript,
+      conversationId.takeIf { assistantTranscript != null },
+      assistantTranscript,
       conversationId.takeIf { ordinaryTranscript != null },
       ordinaryTranscript,
     )
   }
-  LaunchedEffect(connection.profile?.deviceId, gatewayId, sidebar.open, personalTranscript, personalLastSeq,
+  LaunchedEffect(connection.profile?.deviceId, gatewayId, sidebar.open, assistantTranscript, assistantLastSeq,
     ordinaryTranscript, ordinaryLastSeq, connection.realtimeStatus) {
     if (gatewayId == null) return@LaunchedEffect
     lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-      refreshPersonalUnread(gatewayId, conversationId.takeIf { personalTranscript != null }, personalTranscript)
+      refreshAssistantUnread(gatewayId, conversationId.takeIf { assistantTranscript != null }, assistantTranscript)
       if (connection.realtimeStatus != "connected") {
         while (true) {
           delay(30_000)
-          refreshPersonalUnread(gatewayId, conversationId.takeIf { personalTranscript != null }, personalTranscript)
+          refreshAssistantUnread(gatewayId, conversationId.takeIf { assistantTranscript != null }, assistantTranscript)
         }
       }
     }
@@ -2090,9 +2097,9 @@ internal fun MainContent(
             }
             "chat", "work_discovery" -> {
               val cid = target.getString("conversationId")
-              if (cid == personalConversationId) {
+              if (cid == assistantConversationId) {
                 navState.openPushTarget(PushNavTarget.AdaHome)
-                onOpenPersonalAgent()
+                onOpenAssistant()
               } else {
                 navState.openPushTarget(PushNavTarget.OrdinaryChat(cid))
                 onSelectConversation(cid)
@@ -2110,7 +2117,7 @@ internal fun MainContent(
             }
             "home" -> {
               navState.openPushTarget(PushNavTarget.AdaHome)
-              onOpenPersonalAgent()
+              onOpenAssistant()
             }
           }
           inbox.forget(voiceContext, route)
@@ -2147,9 +2154,9 @@ internal fun MainContent(
   val workbenchAttention = connection.progress.needsUser.size.takeIf {
     connection.progress.gatewayId == gatewayId
   } ?: 0
-  val adaRunning = (connection.selectedConversationId == personalConversationId &&
+  val adaRunning = (connection.selectedConversationId == assistantConversationId &&
     (connection.activeRunId != null || connection.sending)) ||
-    (connection.personalChatSnapshot?.activeRunId != null)
+    (connection.assistantChatSnapshot?.activeRunId != null)
 
   // Single unified BackHandler following strict 4-level priority:
   // 1. IME (handled by Android) / composer action panel / L2 overlays
@@ -2191,11 +2198,11 @@ internal fun MainContent(
         closeKeyboard()
         navState.selectTab(tab)
       },
-      personalName = connection.personal.agent?.displayName,
-      personalAvatar = connection.personal.agentAvatar,
-      personalAppearance = connection.personal.agent?.appearance ?: "loopi",
-      personalUnread = connection.personal.unreadCount,
-      personalActive = adaRunning || connection.adaActiveRun,
+      assistantName = connection.me.agent?.displayName,
+      assistantAvatar = connection.me.agentAvatar,
+      assistantAppearance = connection.me.agent?.appearance ?: "loopi",
+      assistantUnread = connection.me.unreadCount,
+      assistantActive = adaRunning || connection.adaActiveRun,
       conversationsUnread = connection.conversationUnreadTotal,
       conversationsActive = connection.conversationsActiveRunCount > 0,
       workbenchAttention = workbenchAttention,
@@ -2254,14 +2261,14 @@ internal fun MainContent(
             val dockLocaleIsZh = LocalConfiguration.current.locales[0]?.language == "zh"
             val isTaskChatBottom = topRoute is MobileRoute.TaskChat
             val isAutomationBottom = topRoute is MobileRoute.AutomationSetupChat || activeChatConnection.automationConfigurationChat
-            val isPersonalBottom = activeChatConnection.personal.agent?.let {
+            val isAssistantBottom = activeChatConnection.me.agent?.let {
               it.state == "ready" && it.conversationId == activeChatConnection.selectedConversationId
             } == true
-            val bottomContextStrip = if (!isPersonalBottom && !isTaskChatBottom && !isAutomationBottom) {
+            val bottomContextStrip = if (!isAssistantBottom && !isTaskChatBottom && !isAutomationBottom) {
               chatContextStrip(activeChatConnection.context, activeChatConnection.projectWelcome?.projectName, isZh = dockLocaleIsZh)
             } else null
             val bottomSelectedSummary = activeChatConnection.conversationSummary(activeChatConnection.selectedConversationId)
-            val showsDraftCollar = !isPersonalBottom && !isTaskChatBottom && !isAutomationBottom &&
+            val showsDraftCollar = !isAssistantBottom && !isTaskChatBottom && !isAutomationBottom &&
               bottomContextStrip == null &&
               (bottomSelectedSummary?.isLocalDraft == true) &&
               activeChatConnection.messages.isEmpty()
@@ -2429,7 +2436,7 @@ internal fun MainContent(
                   AnimatedVisibility(visible = assistantActionsOpen,
                     enter = xopcExpandPanelEnter(panelMotionAllowed, Alignment.Bottom),
                     exit = xopcExpandPanelExit(panelMotionAllowed, Alignment.Bottom), label = "assistant-actions") {
-                    val showingPersonalVoiceHeader = activeChatConnection.personal.agent?.let {
+                    val showingAssistantVoiceHeader = activeChatConnection.me.agent?.let {
                       it.state == "ready" && it.conversationId == activeChatConnection.selectedConversationId
                     } == true
                     AssistantActionPanel(
@@ -2446,7 +2453,7 @@ internal fun MainContent(
                           openScheduleSheet(ChatScheduleSheetRequest(conversationId = cid))
                         }
                       },
-                      showsVoiceCall = !showingPersonalVoiceHeader &&
+                      showsVoiceCall = !showingAssistantVoiceHeader &&
                         topRoute !is MobileRoute.AutomationSetupChat && topRoute !is MobileRoute.TaskChat,
                       canStartVoiceCall = voiceCall.phase == "idle" && pendingVoiceMode == null &&
                         !activeChatConnection.creatingConversation &&
@@ -2520,7 +2527,7 @@ internal fun MainContent(
     ) else rootInsets
     val tabBottomChromeInset = if (showBottomTabBar) insets.calculateBottomPadding() else 0.dp
     val allowUnpairedRoute = topRoute is MobileRoute.Settings || topRoute is MobileRoute.AboutYou ||
-      topRoute is MobileRoute.PersonalGoals || topRoute is MobileRoute.ShareCenter
+      topRoute is MobileRoute.UserGoals || topRoute is MobileRoute.ShareCenter
     if (!isPaired && !allowUnpairedRoute) {
       PairingScreen(stringResource(R.string.pairing_title), connection, onPair, onCancelPairing,
         onScanPairing, pairingScanning, pairingScanError, insets,
@@ -2604,7 +2611,7 @@ internal fun MainContent(
                         agentId = summary?.agentId ?: connection.defaultAgentId, title = summary?.title))
                     }
                     "user_assertion" -> {
-                      onOpenPersonalAssertion(msgTarget.id)
+                      onOpenUserAssertion(msgTarget.id)
                       navState.push(MobileRoute.AboutYou(itemId = msgTarget.id))
                     }
                     "settings" -> navState.push(MobileRoute.Settings(section = msgTarget.id.ifEmpty { null }))
@@ -2631,7 +2638,7 @@ internal fun MainContent(
                 messageSearchOpen = messageSearchOpen,
                 onMessageSearchOpenChange = { messageSearchOpen = it },
                 onOpenSidebar = openSidebar,
-                onRetryHomeChat = onOpenPersonalAgent,
+                onRetryHomeChat = onOpenAssistant,
                 onCloseAutomationConfiguration = {
                   closeKeyboard()
                   popCurrentRoute()
@@ -2639,13 +2646,13 @@ internal fun MainContent(
                 onCloseProjectChat = if (projectChatRoute != null) {
                   { closeKeyboard(); popCurrentRoute() }
                 } else null,
-                onOpenPersonalOverview = {
+                onOpenAssistantOverview = {
                   closeKeyboard()
                   val allowsShare = chatConn.messages.any { it.role == "user" || it.role == "assistant" }
-                  navState.push(MobileRoute.PersonalOverview(allowsConversationSharing = allowsShare))
+                  navState.push(MobileRoute.AssistantOverview(allowsConversationSharing = allowsShare))
                 },
-                personalOverviewAccess = personalOverviewAccess,
-                onOpenPersonalTask = { taskId ->
+                assistantOverviewAccess = assistantOverviewAccess,
+                onOpenAssistantTask = { taskId ->
                   closeKeyboard()
                   openTaskConversation(taskId)
                 },
@@ -2936,14 +2943,14 @@ internal fun MainContent(
                 isAdaRootSurface = false,
                 automationSetupRoute = route,
               )
-              is MobileRoute.PersonalOverview -> {
-                val overviewAgent = connection.personal.agent?.takeIf { it.state == "ready" }
+              is MobileRoute.AssistantOverview -> {
+                val overviewAgent = connection.me.agent?.takeIf { it.state == "ready" }
                 if (overviewAgent != null) {
                   Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    PersonalAgentOverview(
-                      access = personalOverviewAccess,
+                    AssistantOverview(
+                      access = assistantOverviewAccess,
                       agent = overviewAgent,
-                      avatar = connection.personal.agentAvatar,
+                      avatar = connection.me.agentAvatar,
                       clarification = connection.clarification?.question,
                       onClose = ::popCurrentRoute,
                       onEdit = { editingOverviewProfile = true },
@@ -2990,9 +2997,9 @@ internal fun MainContent(
                       Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
                     Spacer(Modifier.navigationBarsPadding())
                   }
-                  if (editingOverviewProfile) PersonalAgentProfileSheet(connection.personal, { editingOverviewProfile = false },
-                    onLoadPersonalVoiceChoices, onUpdatePersonalAgentProfile,
-                    onUploadAvatar = onUploadPersonalAvatar, onLoadModel = onLoadPersonalModel, onSaveModel = onSavePersonalModel,
+                  if (editingOverviewProfile) AssistantProfileSheet(connection.me, { editingOverviewProfile = false },
+                    onLoadAssistantVoiceChoices, onUpdateAssistantProfile,
+                    onUploadAvatar = onUploadAssistantAvatar, onLoadModel = onLoadAssistantModel, onSaveModel = onSaveAssistantModel,
                     modelBusy = connection.sending || connection.activeRunId != null || connection.pendingInput != null,
                     onShare = { onBeginConversationShare(overviewAgent.conversationId) }.takeIf {
                       route.allowsConversationSharing
@@ -3021,14 +3028,14 @@ internal fun MainContent(
                 },
                 onReloadAgents = onReloadAgents,
                 onSelectConversation = { id ->
-                  val isPersonal = id == personalConversationId
+                  val isAssistant = id == assistantConversationId
                   navState.openFromSearch(
                     conversationId = id,
-                    isPersonalAgent = isPersonal,
+                    isAssistant = isAssistant,
                     agentId = connection.conversationSummary(id)?.agentId ?: connection.defaultAgentId,
                     title = connection.conversationSummary(id)?.title,
                   )
-                  if (isPersonal) onOpenPersonalAgent() else onSelectConversation(id)
+                  if (isAssistant) onOpenAssistant() else onSelectConversation(id)
                 },
                 onSelectTaskChild = { taskId, cid ->
                   navState.openTaskChat(taskId = taskId, conversationId = cid)
@@ -3251,13 +3258,13 @@ internal fun MainContent(
               }
               is MobileRoute.Capabilities -> CapabilitiesScreen(
                 insets = rootInsets,
-                personal = connection.personal,
+                me = connection.me,
                 agentAvatars = connection.agentAvatars,
                 onLoad = onLoadCapabilities,
                 onOpenAgent = { item ->
-                  if (item.personal) {
+                  if (item.isAssistant) {
                     navState.openPushTarget(PushNavTarget.AdaHome)
-                    onOpenPersonalAgent()
+                    onOpenAssistant()
                   } else {
                     navState.openOrdinaryChat(
                       conversationId = null,
@@ -3280,36 +3287,36 @@ internal fun MainContent(
               )
               is MobileRoute.AboutYou -> {
                 val profile = connection.profile
-                val personal = if (profile == null) PersonalUiState(gatewayId = "")
-                  else connection.personal.takeIf { it.gatewayId == profile.gatewayId }
-                    ?: PersonalUiState(gatewayId = profile.gatewayId, loading = true)
+                val meState = if (profile == null) MeUiState(gatewayId = "")
+                  else connection.me.takeIf { it.gatewayId == profile.gatewayId }
+                    ?: MeUiState(gatewayId = profile.gatewayId, loading = true)
                 AboutYouScreen(
-                  state = personal,
+                  state = meState,
                   page = if (route.itemId != null) "detail" else "about",
                   insets = insets,
                   initialSection = route.startSection,
                   onBack = ::popCurrentRoute,
                   onOpenList = {},
                   onOpenDetail = { id ->
-                    onOpenPersonalAssertion(id)
+                    onOpenUserAssertion(id)
                     navState.push(MobileRoute.AboutYou(itemId = id))
                   },
-                  onLoadList = onLoadPersonalAssertions,
-                  onRetryDetail = { route.itemId?.let(onOpenPersonalAssertion) },
+                  onLoadList = onLoadUserAssertions,
+                  onRetryDetail = { route.itemId?.let(onOpenUserAssertion) },
                   loadWorkMemory = loadWorkMemory,
-                  onSaveProfile = onSavePersonalProfile,
-                  onSaveStatement = onSavePersonalStatement,
-                  onDeleteAssertion = onDeletePersonalAssertion,
+                  onSaveProfile = onSaveUserProfile,
+                  onSaveStatement = onSaveUserStatement,
+                  onDeleteAssertion = onDeleteUserAssertion,
                   onStartChat = onStartUnderstandingChat,
                   chatBusy = connection.creatingConversation,
                 )
               }
-              MobileRoute.PersonalGoals -> {
+              MobileRoute.UserGoals -> {
                 val profile = connection.profile
-                val personal = if (profile == null) PersonalUiState(gatewayId = "")
-                  else connection.personal.takeIf { it.gatewayId == profile.gatewayId }
-                    ?: PersonalUiState(gatewayId = profile.gatewayId, loading = true)
-                PersonalGoalsScreen(personal, rootInsets, onLoadPersonal, onSavePersonalGoal, ::popCurrentRoute)
+                val meState = if (profile == null) MeUiState(gatewayId = "")
+                  else connection.me.takeIf { it.gatewayId == profile.gatewayId }
+                    ?: MeUiState(gatewayId = profile.gatewayId, loading = true)
+                UserGoalsScreen(meState, rootInsets, onLoadUserModel, onSaveUserGoal, ::popCurrentRoute)
               }
               MobileRoute.ShareCenter -> {
                 val profile = connection.profile
@@ -3326,9 +3333,9 @@ internal fun MainContent(
               }
               is MobileRoute.Settings -> {
                 val profile = connection.profile
-                val personal = if (profile == null) PersonalUiState(gatewayId = "")
-                  else connection.personal.takeIf { it.gatewayId == profile.gatewayId }
-                    ?: PersonalUiState(gatewayId = profile.gatewayId, loading = true)
+                val meState = if (profile == null) MeUiState(gatewayId = "")
+                  else connection.me.takeIf { it.gatewayId == profile.gatewayId }
+                    ?: MeUiState(gatewayId = profile.gatewayId, loading = true)
                 when (route.section) {
                   "models" -> if (profile != null && modelSettingsAccess != null) {
                     ModelSettingsScreen(profile, modelSettingsAccess, rootInsets, ::popCurrentRoute)
@@ -3374,13 +3381,13 @@ internal fun MainContent(
                       if (profile != null && mobilePush != null) MobilePushSettings(profile, mobilePush)
                     },
                     onOpenAbout = { navState.push(MobileRoute.AboutYou(startSection = "overview")) },
-                    onOpenGoals = { navState.push(MobileRoute.PersonalGoals) },
-                    personalAgent = {
-                      PersonalAgentSettings(personal, {
+                    onOpenGoals = { navState.push(MobileRoute.UserGoals) },
+                    assistantSettings = {
+                      AssistantSettings(meState, {
                         navState.openPushTarget(PushNavTarget.AdaHome)
-                        onOpenPersonalAgent()
-                      }, onLoadPersonalVoiceChoices,
-                        onUpdatePersonalAgentProfile, onUploadPersonalAvatar, onLoadPersonalModel, onSavePersonalModel)
+                        onOpenAssistant()
+                      }, onLoadAssistantVoiceChoices,
+                        onUpdateAssistantProfile, onUploadAssistantAvatar, onLoadAssistantModel, onSaveAssistantModel)
                     },
                     onOpenSharing = { navState.push(MobileRoute.ShareCenter) },
                     onOpenAppearance = { navState.push(MobileRoute.Settings("appearance")) },
@@ -3438,7 +3445,7 @@ internal fun MainContent(
         },
         onGoals = {
           setSidebarOpen(false)
-          navState.openSidebarTool(MobileRoute.PersonalGoals)
+          navState.openSidebarTool(MobileRoute.UserGoals)
         },
         onNew = {
           setSidebarOpen(false)
@@ -3476,16 +3483,63 @@ internal fun MainContent(
           setSidebarOpen(false)
           tabEditorRequest = BottomTabEditorRequest()
         },
+        disclosure = workspaceDisclosure,
+        onOpenExplore = {
+          setSidebarOpen(false)
+          explorePresented = true
+        },
       )
     },
   )
+  if (explorePresented) {
+    ExploreCenterSheet(
+      disclosure = workspaceDisclosure,
+      onDismiss = { explorePresented = false },
+      onSelectPreset = { preset ->
+        workspaceDisclosure = ai.xopc.mobile.gateway.WorkspaceDisclosureState.forPreset(preset)
+        val profile = connection.profile
+        val access = spacesAccess
+        if (profile != null && access != null) {
+          spacesScope.launch {
+            runCatching { access.patchWorkspaceDisclosure(profile = profile, preset = preset) }
+              .onSuccess { workspaceDisclosure = it }
+          }
+        }
+      },
+      onToggleModule = { module, visible ->
+        val nextModule = workspaceDisclosure.modules.state(module).copy(
+          unlocked = if (visible) true else workspaceDisclosure.modules.state(module).unlocked,
+          pinnedInNav = visible,
+          source = "manual",
+        )
+        workspaceDisclosure = workspaceDisclosure.copy(
+          modules = workspaceDisclosure.modules.updating(module, nextModule),
+        )
+        val profile = connection.profile
+        val access = spacesAccess
+        if (profile != null && access != null) {
+          spacesScope.launch {
+            runCatching {
+              access.patchWorkspaceDisclosure(
+                profile = profile,
+                modules = mapOf(module to (nextModule.unlocked to nextModule.pinnedInNav)),
+              )
+            }.onSuccess { workspaceDisclosure = it }
+          }
+        }
+      },
+      onOpenRoute = { route ->
+        navState.openSidebarTool(route)
+      },
+    )
+  }
   tabEditorRequest?.let { editorReq ->
     BottomTabEditorSheet(
       spaces = spaces,
       layout = spacesLayout,
-      personalName = connection.personal.agent?.displayName,
-      personalAvatar = connection.personal.agentAvatar,
-      personalAppearance = connection.personal.agent?.appearance ?: "loopi",
+      assistantName = connection.me.agent?.displayName,
+      assistantAvatar = connection.me.agentAvatar,
+      assistantAppearance = connection.me.agent?.appearance ?: "loopi",
       request = editorReq,
       onDismiss = { tabEditorRequest = null },
       onApplyLayout = applySpacesLayout,
@@ -3952,7 +4006,7 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
     }
     ComposerPaletteSuggestions(composerValue, composerFocused && !showVoicePad && !actionsOpen,
       connection.profile?.gatewayId, locale, onLoadComposerPalette, onComposerValueChange)
-    val personalAgent = connection.personal.agent?.takeIf { it.conversationId == connection.selectedConversationId }
+    val assistant = connection.me.agent?.takeIf { it.conversationId == connection.selectedConversationId }
     val composerScheme = MaterialTheme.colorScheme
     Surface(
       shape = themedCorners(XopcDesignTokens.RadiusComposer),
@@ -3983,7 +4037,7 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
             Box {
               if (composerValue.text.isEmpty() && suggestion == null) Text(
                 when {
-                  personalAgent != null -> stringResource(R.string.chat_ask_personal, personalAgent.displayName)
+                  assistant != null -> stringResource(R.string.chat_ask_assistant, assistant.displayName)
                   else -> stringResource(R.string.assistant_input_hint)
                 },
                 style = MaterialTheme.typography.bodyLarge,
@@ -4284,9 +4338,9 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   onRetryHomeChat: () -> Unit,
   onCloseAutomationConfiguration: () -> Unit = {},
   onCloseProjectChat: (() -> Unit)? = null,
-  onOpenPersonalOverview: () -> Unit = {},
-  personalOverviewAccess: ai.xopc.mobile.gateway.PersonalOverviewAccess? = null,
-  onOpenPersonalTask: (String) -> Unit = {},
+  onOpenAssistantOverview: () -> Unit = {},
+  assistantOverviewAccess: ai.xopc.mobile.gateway.AssistantOverviewAccess? = null,
+  onOpenAssistantTask: (String) -> Unit = {},
   sidebarGesture: Modifier,
   generatedMediaAccess: GeneratedMediaAccess? = null,
   activeMusic: MusicTrack? = null,
@@ -4301,7 +4355,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   taskChrome: @Composable (() -> Unit, () -> Unit) -> Unit = { _, _ -> }) {
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
-  val personalOverviewLabel = stringResource(R.string.personal_overview_open)
+  val assistantOverviewLabel = stringResource(R.string.assistant_overview_open)
   val bottomChromeHeight = bottomChromeInsets.calculateBottomPadding()
   val uriHandler = LocalUriHandler.current
   val context = LocalContext.current
@@ -4399,10 +4453,10 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       is24Hour = is24HourFormat,
     )
   }
-  val isPersonalChat = connection.personal.agent?.let {
+  val isAssistantChat = connection.me.agent?.let {
     it.state == "ready" && it.conversationId == connection.selectedConversationId
   } == true
-  val showStagedProgress = !isPersonalChat && (connection.sending || connection.activeRunId != null ||
+  val showStagedProgress = !isAssistantChat && (connection.sending || connection.activeRunId != null ||
     connection.runProgress.terminalStatus != null)
   val answerStarted = displayMessages.any { it.role == "assistant" && it.turnId == connection.runProgress.runId &&
     it.answerConfirmed && it.text.isNotBlank() }
@@ -4441,7 +4495,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   var previewMusic by remember(mediaScope) { mutableStateOf<MusicTrack?>(null) }
   fun musicTrack(item: GeneratedMediaItem, scope: GeneratedMediaScope) = MusicTrack(scope.gatewayId,
     scope.conversationId, item.id, item.title.orEmpty().ifBlank { context.getString(R.string.music_notification_channel) },
-    connection.personal.agent?.displayName?.takeIf { isPersonalChat }
+    connection.me.agent?.displayName?.takeIf { isAssistantChat }
       ?: connection.conversationSummary(selectedMessageConversationId)?.title.orEmpty(),
     item.lyrics, (item.duration ?: 0).coerceIn(0, Int.MAX_VALUE / 1000) * 1000)
   val playGeneratedMedia: (GeneratedMediaItem) -> Unit = { item ->
@@ -4524,14 +4578,14 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val answeredSecrets = remember(connection.secretRequests) {
     connection.secretRequests.filter { !it.isPending }
   }
-  val showPersonalWaiting = isPersonalChat && (connection.sending || connection.activeRunId != null) && !connection.runError &&
+  val showAssistantWaiting = isAssistantChat && (connection.sending || connection.activeRunId != null) && !connection.runError &&
     connection.clarification == null && connection.activeSecretRequest == null &&
     (connection.runProgress.runningTool != null ||
       !connection.liveMessages.any { it.isVisibleInTimeline() && it.text.isNotBlank() })
   val hasUnanchoredMedia = generatedCards.containsKey("")
   val leadingRows = if (connection.historyBefore != null) 1 else 0
   val latestRowIndex = leadingRows + displayMessages.size + (if (hasUnanchoredMedia) 1 else 0) +
-    (if (showStagedProgress || showPersonalWaiting) 1 else 0) + answeredSecrets.size
+    (if (showStagedProgress || showAssistantWaiting) 1 else 0) + answeredSecrets.size
   var lastTranscript by readingPosition.transcriptId
   LaunchedEffect(connection.historyTranscriptId) {
     val transcript = connection.historyTranscriptId ?: return@LaunchedEffect
@@ -4657,9 +4711,9 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val chatTopInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
   val scopedHeader = isAutomationSetupRoute || connection.automationConfigurationChat
   val taskHeader = isTaskChatRoute || isTaskChat(connection)
-  var headerHeightPx by remember(scopedHeader, taskHeader, isPersonalChat) { mutableIntStateOf(0) }
+  var headerHeightPx by remember(scopedHeader, taskHeader, isAssistantChat) { mutableIntStateOf(0) }
   val headerClearance = if (headerHeightPx > 0) with(LocalDensity.current) { headerHeightPx.toDp() }
-    else chatTopInset + if (isPersonalChat) 110.dp else 72.dp
+    else chatTopInset + if (isAssistantChat) 110.dp else 72.dp
   val topClearancePx = with(LocalDensity.current) { headerClearance.toPx() }
   val bottomClearancePx = with(LocalDensity.current) { bottomChromeHeight.toPx() }
   val showStickyMusic = musicPlaying && activeMusic?.conversationId == selectedMessageConversationId &&
@@ -4696,9 +4750,9 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
     verticalArrangement = Arrangement.spacedBy(12.dp)) {
     if (connection.selectedConversationId == null) {
       Spacer(Modifier.height(headerClearance))
-      if (connection.personal.agentCreating || connection.restoringHomeChat) BrandLoadingPanel()
-      else if (connection.personal.agentError) {
-        Text(stringResource(R.string.personal_agent_error), color = MaterialTheme.colorScheme.onSurfaceVariant)
+      if (connection.me.agentCreating || connection.restoringHomeChat) BrandLoadingPanel()
+      else if (connection.me.agentError) {
+        Text(stringResource(R.string.assistant_open_error), color = MaterialTheme.colorScheme.onSurfaceVariant)
         TextButton(onClick = onRetryHomeChat) { Text(stringResource(R.string.progress_refresh)) }
       }
       else Text(stringResource(R.string.assistant_choose_conversation), style = MaterialTheme.typography.bodyMedium,
@@ -4748,7 +4802,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
           .padding(top = headerClearance, bottom = bottomChromeHeight).testTag("assistant-welcome-viewport")) {
           val viewportMaxHeight = maxHeight
           Column(modifier = Modifier.fillMaxSize()) {
-            if (!isPersonalChat && connection.handoffFrom != null) {
+            if (!isAssistantChat && connection.handoffFrom != null) {
               val handoffFrom = connection.handoffFrom
               val sourceAgent = connection.agents.firstOrNull { it.id == handoffFrom.agentId }
               val sourceLabel = sourceAgent?.let { agentDisplayName(it) }
@@ -4830,13 +4884,13 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             )
             val activeProjectTitle = connection.context?.project?.title?.takeIf(String::isNotBlank)
               ?: connection.projectWelcome?.projectName?.takeIf(String::isNotBlank)
-            val isStandaloneDraft = selected?.isLocalDraft == true && !isPersonalChat &&
+            val isStandaloneDraft = selected?.isLocalDraft == true && !isAssistantChat &&
               !isTaskChat(connection) && connection.projectWelcome == null
-            AssistantWelcome(viewportMaxHeight, if (connection.contextLoading || isPersonalChat) null else
+            AssistantWelcome(viewportMaxHeight, if (connection.contextLoading || isAssistantChat) null else
               taskRecommendation(connection.taskWelcome) ?: projectRecommendation(connection.projectWelcome),
-              personalName = connection.personal.agent?.displayName.takeIf { isPersonalChat },
+              assistantName = connection.me.agent?.displayName.takeIf { isAssistantChat },
               standaloneDraft = isStandaloneDraft,
-              showQuickSetup = !isPersonalChat && !isTaskChat(connection) && !connection.automationConfigurationChat,
+              showQuickSetup = !isAssistantChat && !isTaskChat(connection) && !connection.automationConfigurationChat,
               agentAvatar = connection.agentAvatars[activeAgentId],
               agentAvatarRef = activeAgent?.avatar.orEmpty(),
               agentId = activeAgentId,
@@ -4864,7 +4918,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         state = messageListState,
         contentPadding = ChatMessagePadding(bottomChromeInsets, timelineHeaderClearance, bottomGap),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Top)) {
-        if (!isPersonalChat && connection.handoffFrom != null) {
+        if (!isAssistantChat && connection.handoffFrom != null) {
           val handoffFrom = connection.handoffFrom
           item(key = "assistant-handoff-incoming") {
             val sourceAgent = connection.agents.firstOrNull { it.id == handoffFrom.agentId }
@@ -5073,11 +5127,11 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               connected = connection.realtimeStatus == "connected",
               paused = connection.clarification != null || connection.activeSecretRequest != null)
           }
-        } else if (showPersonalWaiting) {
+        } else if (showAssistantWaiting) {
           item(key = "assistant-waiting") {
             AssistantWaitingBubble(
               connected = connection.realtimeStatus == "connected",
-              ambientStatus = connection.runProgress.personalAmbientStatus,
+              ambientStatus = connection.runProgress.assistantAmbientStatus,
             )
           }
         }
@@ -5090,7 +5144,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             modifier = Modifier.fillMaxWidth(),
           )
         }
-        if (!isPersonalChat && connection.handoffs.isNotEmpty()) {
+        if (!isAssistantChat && connection.handoffs.isNotEmpty()) {
           val latestHandoff = connection.handoffs.last()
           item(key = "assistant-handoff-outgoing") {
             val targetAgent = connection.agents.firstOrNull { it.id == latestHandoff.targetAgentId }
@@ -5184,7 +5238,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         }
       }
     } else if (!taskHeader) {
-      val personalAgent = connection.personal.agent?.takeIf { it.state == "ready" &&
+      val assistant = connection.me.agent?.takeIf { it.state == "ready" &&
         it.conversationId == connection.selectedConversationId }
       val headerAgentId = connection.selectedAgentId.ifBlank { selected?.agentId.orEmpty().ifBlank { connection.defaultAgentId } }
       val headerAgent = connection.agents.firstOrNull { it.id == headerAgentId }
@@ -5205,7 +5259,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         isZh = modelLanguage == "zh",
       )
       val headerPillColor = floatingPillSurfaceColor(MaterialTheme.colorScheme)
-      if (personalAgent != null) {
+      if (assistant != null) {
         Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()
           .onSizeChanged { headerHeightPx = it.height }
           .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
@@ -5226,11 +5280,11 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                 Icon(painterResource(R.drawable.action_menu), stringResource(R.string.chat_open_drawer), Modifier.size(22.dp))
               }
             }
-            IconButton(onClick = onOpenPersonalOverview,
+            IconButton(onClick = onOpenAssistantOverview,
               modifier = Modifier.align(Alignment.TopCenter).size(62.dp).background(headerPillColor, CircleShape).semantics {
-                contentDescription = personalOverviewLabel
-              }.testTag("chat-personal-overview")) {
-              PersonalAgentAvatar(connection.personal.agentAvatar, personalAgent.appearance, 62.dp,
+                contentDescription = assistantOverviewLabel
+              }.testTag("chat-assistant-overview")) {
+              AssistantAvatar(connection.me.agentAvatar, assistant.appearance, 62.dp,
                 active = !messageSearchOpen)
             }
             Row(Modifier.align(Alignment.TopEnd),
@@ -5252,15 +5306,15 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               }
             }
           }
-          PersonalChatActivityBar(
-            access = personalOverviewAccess,
-            conversationId = personalAgent.conversationId,
-            displayName = personalAgent.displayName,
+          AssistantChatActivityBar(
+            access = assistantOverviewAccess,
+            conversationId = assistant.conversationId,
+            displayName = assistant.displayName,
             active = !messageSearchOpen && !connection.chatError,
             pendingAttention = connection.progress.needsUser.size,
             refreshKey = Triple(connection.activeRunId, connection.messages.size, connection.progress.needsUser.size),
             onOpenAttention = { onOpenMessageTarget(ConversationTarget("progress", "", "")) },
-            onOpenTask = onOpenPersonalTask,
+            onOpenTask = onOpenAssistantTask,
           )
         }
       } else {
@@ -5661,16 +5715,16 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
           items(agentRows, key = { it.first.id }) { (agent, name, description) ->
-            val personal = connection.personal.agent?.takeIf { it.agentId == agent.id }
+            val assistant = connection.me.agent?.takeIf { it.agentId == agent.id }
             val selectedHere = agent.id == connection.selectedAgentId
-            val canHandoffSession = !isPersonalChat && !isTaskChat(connection) &&
+            val canHandoffSession = !isAssistantChat && !isTaskChat(connection) &&
               !connection.automationConfigurationChat && selected?.isLocalDraft != true &&
               connection.selectedConversationId != null &&
               connection.messages.any { it.role == "user" || it.role == "assistant" }
             Surface(onClick = {
               when {
                 selectedHere -> closeOptions()
-                personal != null -> { closeOptions(); onRetryHomeChat() }
+                assistant != null -> { closeOptions(); onRetryHomeChat() }
                 canHandoffSession -> {
                   pendingHandoffAgentId = agent.id
                 }
@@ -5686,7 +5740,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               shape = themedCorners(14), color = LocalChatColors.current.card) {
               Row(Modifier.heightIn(min = 60.dp).padding(10.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (personal != null) PersonalAgentAvatar(connection.personal.agentAvatar, personal.appearance, 40.dp, false)
+                if (assistant != null) AssistantAvatar(connection.me.agentAvatar, assistant.appearance, 40.dp, false)
                 else AgentAvatar(connection.agentAvatars[agent.id], agent.avatar, agent.id, 40.dp, false, fallbackName = name)
                 Column(Modifier.weight(1f)) {
                   Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -5728,7 +5782,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val fullTitle = selected?.takeIf { !it.isLocalDraft }?.title?.trim()
           ?.takeIf { it.isNotEmpty() && it != "新对话" && it != "New chat" }
-        if (!isPersonalChat && fullTitle != null) {
+        if (!isAssistantChat && fullTitle != null) {
           Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).testTag("assistant-options-title"),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(if (modelLanguage == "zh") "当前对话" else "Conversation",
@@ -5746,7 +5800,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               onShareConversation(shareId)
             }
           }
-          ContextRow(stringResource(R.string.chat_personal_search), "", "assistant-search",
+          ContextRow(stringResource(R.string.chat_assistant_search), "", "assistant-search",
             iconRes = R.drawable.action_search, compact = true, flat = true) {
             closeOptions(); onMessageSearchOpenChange(true)
           }
@@ -5776,10 +5830,10 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               onOpenScheduleSheet(ChatScheduleSheetRequest(conversationId = shareId))
             }
           }
-          val personalAgent = connection.personal.agent
-          val isPersonalConversation = personalAgent?.state == "ready" &&
-            personalAgent.conversationId == connection.selectedConversationId
-          if (!isPersonalConversation) {
+          val assistant = connection.me.agent
+          val isAssistantConversation = assistant?.state == "ready" &&
+            assistant.conversationId == connection.selectedConversationId
+          if (!isAssistantConversation) {
             ContextRow(stringResource(R.string.assistant_agent),
               connection.agents.firstOrNull { it.id == connection.selectedAgentId }?.name
                 ?: connection.selectedAgentId, "assistant-agent", iconRes = R.drawable.tab_assistant,
@@ -6661,7 +6715,7 @@ private fun ConversationsScreen(
       LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("conversations-list"),
         contentPadding = PaddingValues(top = if (hasTopNotice) 0.dp else headerTopPadding, bottom = bottomChromeInset + 80.dp)) {
         val visibleGroups = ConversationGroups.group(ConversationGroups.visibleHistory(connection.conversations)
-          .filterNot { it.id == connection.pendingDeleteId || it.id == connection.personal.agent?.conversationId })
+          .filterNot { it.id == connection.pendingDeleteId || it.id == connection.me.agent?.conversationId })
         visibleGroups.forEachIndexed { groupIndex, group ->
           item(key = "section-${group.id}") {
             Text(conversationGroupLabel(group.id),

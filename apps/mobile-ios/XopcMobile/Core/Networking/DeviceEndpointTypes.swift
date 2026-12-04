@@ -78,8 +78,8 @@ struct DeviceCompatibility: Decodable {
     let turnDeviceContextV1: Bool?
     let clarificationVersions: [Int]?
     let deviceLocationTasksV1: Bool?
-    let mobilePersonalToolsV1: Bool?
-    let mobileExtendedPersonalToolsV1: Bool?
+    let mobileDeviceDataToolsV1: Bool?
+    let mobileExtendedDeviceDataToolsV1: Bool?
     let deviceStateToolsV1: Bool?
     let endpointEnvironmentV1: Bool?
 
@@ -87,10 +87,10 @@ struct DeviceCompatibility: Decodable {
         if deviceStateToolsV1 != true {
             return "[]"
         }
-        if mobilePersonalToolsV1 == true {
-            return mobileExtendedPersonalToolsV1 == true ? DeviceToolCatalog.personalJson : DeviceToolCatalog.basePersonalJson
+        if mobileDeviceDataToolsV1 == true {
+            return mobileExtendedDeviceDataToolsV1 == true ? DeviceToolCatalog.deviceDataJson : DeviceToolCatalog.baseDeviceDataJson
         }
-        if deviceLocationTasksV1 == true, mobileExtendedPersonalToolsV1 == true {
+        if deviceLocationTasksV1 == true, mobileExtendedDeviceDataToolsV1 == true {
             return DeviceToolCatalog.json
         }
         return DeviceToolCatalog.stateJson

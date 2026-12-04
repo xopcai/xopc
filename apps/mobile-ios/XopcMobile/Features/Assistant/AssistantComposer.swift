@@ -45,7 +45,7 @@ struct AssistantComposer: View {
     var embeddedInDock = false
     var focusAllowed = true
     var connectionReady = true
-    var personalName: String?
+    var assistantName: String?
     var suggestion: NextTurnSuggestion?
     var onAcceptSuggestion: (NextTurnSuggestion) -> Void = { _ in }
     @Environment(\.locale) private var locale
@@ -529,8 +529,8 @@ struct AssistantComposer: View {
     }
 
     private var placeholder: String {
-        if let personalName {
-            return String(format: AppLocalization.string("问问 %@", locale: locale), personalName)
+        if let assistantName {
+            return String(format: AppLocalization.string("问问 %@", locale: locale), assistantName)
         }
         return AppLocalization.string("给助手发送消息", locale: locale)
     }

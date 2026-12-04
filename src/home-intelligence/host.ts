@@ -6,9 +6,9 @@ import { OBSERVATION_STARTER_COPY, type ObservationPrepareRequest } from '@xopca
 import type { HomeAdviceMetrics, HomeAdvisor, HomeOpportunityHistoryItem } from '@xopcai/gateway-contract';
 import type { HomeOpportunityActionRequest, HomeOpportunityActionResponse, HomeOpportunityFeedbackRequest, ObservationCommandRequest, ObservationTrialRequest } from '@xopcai/gateway-contract';
 
-import { PersonalProactivitySettingsSchema } from '@xopcai/gateway-contract';
+import { ProactivitySettingsSchema } from '@xopcai/gateway-contract';
 
-import { isQuiet } from '../personal-agent/proactivity/settings.js';
+import { isQuiet } from '../proactive-hub/proactivity/settings.js';
 import { canNotifyAmbientOpportunity } from '../tasks/attention-governor.js';
 import { TaskApplicationService } from '../tasks/task-application-service.js';
 import { TaskRepository } from '../tasks/task-repository.js';
@@ -568,7 +568,7 @@ export class HomeIntelligenceHost {
     try {
       const payload = this.observationRepository.getProactivitySettingsPayload(this.deps.principal.ownerId);
       if (!payload) return true;
-      const parsed = PersonalProactivitySettingsSchema.safeParse(JSON.parse(payload));
+      const parsed = ProactivitySettingsSchema.safeParse(JSON.parse(payload));
       if (!parsed.success) return true;
       return canNotifyAmbientOpportunity({
         mode: parsed.data.mode,

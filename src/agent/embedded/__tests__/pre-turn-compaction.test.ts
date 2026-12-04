@@ -40,7 +40,7 @@ vi.mock('../../../config/agent-profile.js', () => ({
   resolveEffectiveAgentProfileForSession: () => ({ config: { runtime: {}, models: profile.models } }),
 }));
 
-vi.mock('../../../personal-agent/repository.js', () => ({ isPersonalConversation: vi.fn(() => false) }));
+vi.mock('../../../assistant/repository.js', () => ({ isAssistantConversation: vi.fn(() => false) }));
 
 // ---- Helpers ----
 
@@ -195,8 +195,8 @@ describe('pre-turn auto-compaction', () => {
   });
 
   it('selects the background model when idle compaction follows an interactive turn', async () => {
-    const { isPersonalConversation } = await import('../../../personal-agent/repository.js');
-    vi.mocked(isPersonalConversation).mockReturnValue(true);
+    const { isAssistantConversation } = await import('../../../assistant/repository.js');
+    vi.mocked(isAssistantConversation).mockReturnValue(true);
     profile.models.background = {primary:'openai/background',fallbacks:[]};
     const scheduler = {beginTurn:vi.fn(()=>1),endTurn:vi.fn((_id:string,_generation:number,_job?:unknown)=>{})};
     const store = {...createMockSessionStore({needsCompaction:false}),idleCompaction:scheduler,
@@ -209,7 +209,7 @@ describe('pre-turn auto-compaction', () => {
       expect(job).toBeTypeOf('function');
       await withModelUsageOrigin('background',()=>job(new AbortController().signal,()=>true));
       expect(store.prepareCompaction.mock.calls[0]?.[1]).toMatchObject({provider:'openai',id:'background'});
-    } finally { vi.mocked(isPersonalConversation).mockReturnValue(false); }
+    } finally { vi.mocked(isAssistantConversation).mockReturnValue(false); }
   });
 
   it('retains explicit session overrides even when they equal the default chat ref', async () => {
@@ -231,8 +231,8 @@ describe('pre-turn auto-compaction', () => {
   });
 
   it('lets personal chat reply above the soft threshold and keeps hard-limit recovery', async () => {
-    const { isPersonalConversation } = await import('../../../personal-agent/repository.js');
-    vi.mocked(isPersonalConversation).mockReturnValue(true);
+    const { isAssistantConversation } = await import('../../../assistant/repository.js');
+    vi.mocked(isAssistantConversation).mockReturnValue(true);
     const scheduler = new IdleCompactionScheduler();
     const sessionStore = { ...createMockSessionStore({ needsCompaction: true }), idleCompaction: scheduler };
     try {
@@ -247,7 +247,7 @@ describe('pre-turn auto-compaction', () => {
       expect(sessionStore.compact).toHaveBeenCalled();
     } finally {
       scheduler.dispose();
-      vi.mocked(isPersonalConversation).mockReturnValue(false);
+      vi.mocked(isAssistantConversation).mockReturnValue(false);
     }
   });
 

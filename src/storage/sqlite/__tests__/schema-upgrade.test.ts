@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { memorySearchText } from '../../../knowledge-memory/search-text.js';
-import { personalAgentId } from '../../../personal-agent/repository.js';
+import { assistantAgentId } from '../../../assistant/repository.js';
 import { closeXopcDatabase, openXopcDatabase } from '../connection.js';
 import { ensureXopcDatabaseSchema, readSchemaVersion, setSchemaVersion, XOPC_DB_SCHEMA_VERSION } from '../schema.js';
 import { readSqliteAsset, resolveSqliteAssetPath } from '../sql-assets.js';
@@ -91,7 +91,7 @@ describe('supported installed database upgrades', () => {
         INSERT INTO tasks(task_id, title, body, phase, priority, source, created_at, updated_at)
         VALUES ('ordinary', 'Read documentation', 'Explain publish_task_result and finalArtifactIds.', 'ready', 'normal', 'user', 1, 2);`);
       db.prepare("UPDATE sessions SET agent_id = ?, custom_data_json = '{\"personalAgent\":true}' WHERE conversation_id = 'conversation-1'")
-        .run(personalAgentId('local-owner'));
+        .run(assistantAgentId('local-owner').replace(/^assistant-/, 'personal-'));
       db.prepare("UPDATE tasks SET latest_contract_version = 2, body = ? WHERE task_id = 'task-1'")
         .run(`User requirements.\n\n${LEGACY_PERSONAL_WORKER_RESULT_GUIDANCE}`);
       ensureXopcDatabaseSchema(db);
@@ -276,7 +276,7 @@ describe('supported installed database upgrades', () => {
   it('v299 clears legacy personal-* allowlist, skills block, and shipped instructions without altering other agents', () => {
     const db = historicalDatabase(298, ':memory:', true);
     try {
-      const personalId = personalAgentId('local-owner');
+      const personalId = assistantAgentId('local-owner').replace(/^assistant-/, 'personal-');
       db.prepare(`INSERT OR REPLACE INTO agents(id, enabled, profile_json, overrides_json, provisioning_state, revision, created_at, updated_at)
         VALUES (?, 1, ?, ?, 'ready', 1, 1, 2)`).run(
         personalId,
@@ -306,19 +306,20 @@ describe('supported installed database upgrades', () => {
       expect(retiredRouter.deleted_at).not.toBeNull();
       expect(JSON.parse(retiredRouter.overrides_json).purpose).toBeUndefined();
 
-      const personalRow = db.prepare('SELECT profile_json, overrides_json, revision FROM agents WHERE id = ?').get(personalId) as {
+      const assistantId = personalId.replace(/^personal-/, 'assistant-');
+      const assistantRow = db.prepare('SELECT profile_json, overrides_json, revision FROM agents WHERE id = ?').get(assistantId) as {
         profile_json: string;
         overrides_json: string;
         revision: number;
       };
-      const personalProfile = JSON.parse(personalRow.profile_json) as Record<string, unknown>;
-      const personalOverrides = JSON.parse(personalRow.overrides_json) as Record<string, unknown>;
-      expect(personalOverrides.toolAllowlist).toBeUndefined();
-      expect(personalOverrides.skills).toBeUndefined();
-      expect(personalProfile.instructions).toBeUndefined();
-      expect(personalProfile.name).toBe('Ada');
-      expect(personalProfile.avatar).toBe('xopc:loopi:idle');
-      expect(personalRow.revision).toBe(2);
+      const assistantProfile = JSON.parse(assistantRow.profile_json) as Record<string, unknown>;
+      const assistantOverrides = JSON.parse(assistantRow.overrides_json) as Record<string, unknown>;
+      expect(assistantOverrides.toolAllowlist).toBeUndefined();
+      expect(assistantOverrides.skills).toBeUndefined();
+      expect(assistantProfile.instructions).toBeUndefined();
+      expect(assistantProfile.name).toBe('Ada');
+      expect(assistantProfile.avatar).toBe('xopc:loopi:idle');
+      expect(assistantRow.revision).toBe(2);
 
       const coderRow = db.prepare('SELECT profile_json, overrides_json, revision FROM agents WHERE id = ?').get('coder') as {
         profile_json: string;
@@ -369,6 +370,95 @@ describe('supported installed database upgrades', () => {
       expect(custom.enabled).toBe(1);
       expect(custom.deleted_at).toBeNull();
       expect(JSON.parse(custom.overrides_json).purpose).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('v301 renames personal_* tables/columns, rewrites personal-<hex> IDs, and migrates persisted flags', () => {
+    const db = historicalDatabase(300, ':memory:', true);
+    try {
+      const legacyId = 'personal-0123456789ab';
+      const migratedId = 'assistant-0123456789ab';
+      db.prepare(`INSERT OR REPLACE INTO agents(id, enabled, profile_json, overrides_json, provisioning_state, revision, created_at, updated_at)
+        VALUES (?, 1, ?, '{}', 'ready', 1, 1, 2)`).run(legacyId, JSON.stringify({ name: 'Ada' }));
+      db.prepare(`UPDATE sessions SET agent_id = ?, custom_data_json = '{"personalAgent":true,"keepHiddenFromSessionList":true}' WHERE conversation_id = 'conversation-1'`).run(legacyId);
+      db.prepare(`INSERT INTO personal_agent_onboarding(owner_id, step, draft_json, updated_at) VALUES ('local-owner', 'welcome', '{}', 10)`).run();
+      db.prepare(`INSERT INTO personal_requests(request_id, conversation_id, transcript_id, input_id, idempotency_key, request_hash, objective, connector_id, executor_agent_id, parameters_json, state, created_at, updated_at)
+        VALUES ('req-1', 'conversation-1', 'transcript-1', 'legacy-task-input', 'idem-1', 'hash-1', 'Check mail', 'mail', ?, '{}', 'completed', 1, 2)`).run(legacyId);
+      db.prepare(`INSERT INTO personal_attention_threads(id, owner_id, agent_id, conversation_id, subject, summary, kind, status, authority, expires_at, last_meaningful_at, created_at, updated_at, destination)
+        VALUES ('thread-1', 'local-owner', ?, 'conversation-1', 'Watch PR', 'Watch PR', 'outcome', 'active', 'user_explicit', 99999, 10, 1, 2, 'personal')`).run(legacyId);
+      db.prepare(`INSERT INTO personal_wakeups(id, thread_id, dedupe_key, trigger_kind, thread_revision, not_before, expires_at, created_at)
+        VALUES ('wakeup-1', 'thread-1', 'dedupe-1', 'timer', 1, 10, 99999, 1)`).run();
+      db.prepare(`INSERT INTO personal_outreach(id, wakeup_id, thread_id, conversation_id, origin_transcript_id, thread_revision, context_revision, policy_revision, decision, reason, state, provenance_json, valid_until, created_at, destination)
+        VALUES ('outreach-1', 'wakeup-1', 'thread-1', 'conversation-1', 'transcript-1', 1, 1, 1, 'send', 'due', 'published', '{}', 99999, 1, 'personal')`).run();
+      db.prepare(`INSERT INTO automations(automation_id, name, enabled, trigger_json, action_json, management_json, delivery_json, created_at_ms, updated_at_ms)
+        VALUES ('auto-personal', 'Morning brief', 1, '{"type":"cron","cron":"0 9 * * *"}', ?, '{"owner":"personal-agent","editable":["enabled","trigger"],"runnable":true,"deletable":true}', '{"notificationPolicy":"attention"}', 1, 2)`)
+        .run(JSON.stringify({ kind: 'personal_task', conversationId: 'conversation-1', agentId: legacyId, instruction: 'Brief' }));
+      db.prepare(`INSERT INTO automations(automation_id, name, enabled, trigger_json, action_json, delivery_json, created_at_ms, updated_at_ms)
+        VALUES ('auto-proactive', 'Tick', 1, '{"type":"cron","cron":"*/15 * * * *"}', '{"kind":"system","capability":"personal.proactivity.tick"}', '{"notificationPolicy":"silent"}', 1, 2)`).run();
+      db.prepare(`INSERT INTO automation_runs(run_id, automation_id, automation_name, status, trigger_snapshot_json, action_snapshot_json, manual, created_at_ms)
+        VALUES ('run-proactive', 'auto-proactive', 'Tick', 'succeeded', '{"type":"cron","cron":"*/15 * * * *"}', '{"kind":"system","capability":"personal.proactivity.tick"}', 0, 2)`).run();
+      db.prepare(`INSERT INTO transcript_entries(entry_id, transcript_id, seq, entry_kind, role, payload_json, created_at)
+        VALUES ('entry-proactive', 'transcript-1', 2, 'custom', NULL, '{"customType":"personal_proactive_message","details":{}}', 2)`).run();
+      db.prepare(`INSERT INTO notification_events(event_id, dedupe_key, event_type, target_json, priority, title_en, title_zh, created_at)
+        VALUES ('notif-1', 'notif-dedupe', 'chat.completed', '{"kind":"chat","conversationId":"conversation-1","personal":true}', 'normal', 'Hi', '你好', 2)`).run();
+
+      ensureXopcDatabaseSchema(db);
+      expect(readSchemaVersion(db)).toBe(XOPC_DB_SCHEMA_VERSION);
+      expect(db.prepare('SELECT id FROM agents WHERE id = ?').get(migratedId)).toEqual({ id: migratedId });
+      expect(db.prepare('SELECT id FROM agents WHERE id = ?').get(legacyId)).toBeUndefined();
+      const session = db.prepare('SELECT agent_id, custom_data_json FROM sessions WHERE conversation_id = ?').get('conversation-1') as { agent_id: string; custom_data_json: string };
+      expect(session.agent_id).toBe(migratedId);
+      expect(JSON.parse(session.custom_data_json)).toEqual({ keepHiddenFromSessionList: true, assistant: true });
+      expect(db.prepare('SELECT step FROM assistant_onboarding WHERE owner_id = ?').get('local-owner')).toEqual({ step: 'welcome' });
+      expect(db.prepare('SELECT executor_agent_id FROM assistant_requests WHERE request_id = ?').get('req-1')).toEqual({ executor_agent_id: migratedId });
+      expect(db.prepare('SELECT agent_id, destination FROM proactive_attention_threads WHERE id = ?').get('thread-1')).toEqual({ agent_id: migratedId, destination: 'assistant' });
+      expect(db.prepare('SELECT destination FROM proactive_outreach WHERE id = ?').get('outreach-1')).toEqual({ destination: 'assistant' });
+      const autoTaskRow = db.prepare('SELECT action_json, management_json FROM automations WHERE automation_id = ?').get('auto-personal') as { action_json: string; management_json: string };
+      expect(JSON.parse(autoTaskRow.action_json)).toMatchObject({ kind: 'assistant_task', agentId: migratedId });
+      expect(JSON.parse(autoTaskRow.management_json)).toMatchObject({ owner: 'assistant' });
+      const autoTick = JSON.parse((db.prepare('SELECT action_json FROM automations WHERE automation_id = ?').get('auto-proactive') as { action_json: string }).action_json);
+      expect(autoTick.capability).toBe('proactivity.tick');
+      const runTick = JSON.parse((db.prepare('SELECT action_snapshot_json FROM automation_runs WHERE run_id = ?').get('run-proactive') as { action_snapshot_json: string }).action_snapshot_json);
+      expect(runTick.capability).toBe('proactivity.tick');
+      const entry = JSON.parse((db.prepare('SELECT payload_json FROM transcript_entries WHERE entry_id = ?').get('entry-proactive') as { payload_json: string }).payload_json);
+      expect(entry.customType).toBe('proactive_message');
+      const notifTarget = JSON.parse((db.prepare('SELECT target_json FROM notification_events WHERE event_id = ?').get('notif-1') as { target_json: string }).target_json);
+      expect(notifTarget).toEqual({ kind: 'chat', conversationId: 'conversation-1', assistant: true });
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('v302 migrates remaining personal automation capability/owner/system IDs and durable_state namespaces from v301', () => {
+    const db = historicalDatabase(301, ':memory:', true);
+    try {
+      db.prepare(`INSERT INTO automations(automation_id, name, enabled, trigger_json, action_json, management_json, delivery_json, created_at_ms, updated_at_ms)
+        VALUES ('system-personal-proactivity', 'Attention checks', 1, '{"kind":"schedule","schedule":{"kind":"interval","everyMs":60000}}', '{"kind":"system","capability":"personal.proactivity.tick"}', '{"owner":"personal-proactivity","editable":["enabled","trigger"],"runnable":true,"deletable":false}', '{"notificationPolicy":"none","destinations":[]}', 1, 2)`).run();
+      db.prepare(`INSERT INTO automation_runs(run_id, automation_id, automation_name, status, trigger_snapshot_json, action_snapshot_json, manual, created_at_ms)
+        VALUES ('run-1', 'system-personal-proactivity', 'Attention checks', 'succeeded', '{"kind":"schedule","schedule":{"kind":"interval","everyMs":60000}}', '{"kind":"system","capability":"personal.proactivity.tick"}', 0, 2)`).run();
+      db.prepare(`INSERT INTO automation_run_requests(run_id, automation_json)
+        VALUES ('run-1', '{"id":"system-personal-proactivity","action":{"kind":"system","capability":"personal.proactivity.tick"},"management":{"owner":"personal-proactivity"}}')`).run();
+      db.prepare(`INSERT INTO durable_state(namespace, scope, key, payload)
+        VALUES ('personal-proactivity', 'local-owner', 'settings', '{"revision":1,"mode":"balanced"}')`).run();
+
+      ensureXopcDatabaseSchema(db);
+      expect(readSchemaVersion(db)).toBe(XOPC_DB_SCHEMA_VERSION);
+      expect(db.prepare('SELECT automation_id FROM automations WHERE automation_id = ?').get('system-personal-proactivity')).toBeUndefined();
+      const auto = db.prepare('SELECT action_json, management_json FROM automations WHERE automation_id = ?').get('system-proactivity') as { action_json: string; management_json: string };
+      expect(JSON.parse(auto.action_json)).toEqual({ kind: 'system', capability: 'proactivity.tick' });
+      expect(JSON.parse(auto.management_json)).toMatchObject({ owner: 'proactivity' });
+      const run = db.prepare('SELECT automation_id, action_snapshot_json FROM automation_runs WHERE run_id = ?').get('run-1') as { automation_id: string; action_snapshot_json: string };
+      expect(run.automation_id).toBe('system-proactivity');
+      expect(JSON.parse(run.action_snapshot_json)).toEqual({ kind: 'system', capability: 'proactivity.tick' });
+      const req = JSON.parse((db.prepare('SELECT automation_json FROM automation_run_requests WHERE run_id = ?').get('run-1') as { automation_json: string }).automation_json);
+      expect(req).toEqual({ id: 'system-proactivity', action: { kind: 'system', capability: 'proactivity.tick' }, management: { owner: 'proactivity' } });
+      expect(db.prepare("SELECT namespace FROM durable_state WHERE scope = 'local-owner' AND key = 'settings'").get()).toEqual({ namespace: 'proactivity' });
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
     } finally {
       db.close();
     }

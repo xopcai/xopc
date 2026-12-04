@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { commandRegistry } from '../../../chat-commands/registry.js';
 import { tryRunSlashCommand } from '../direct-turn-helpers.js';
 
-vi.mock('../../../personal-agent/repository.js', () => ({ isPersonalConversation: (id: string) => id === 'personal-conversation' }));
+vi.mock('../../../assistant/repository.js', () => ({ isAssistantConversation: (id: string) => id === 'personal-conversation' }));
 
 const sourceContexts = [{
   kind: 'note' as const,

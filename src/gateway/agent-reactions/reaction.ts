@@ -4,7 +4,7 @@ import type { SessionAgentReaction } from '@xopcai/gateway-contract';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.js';
 import type { Config } from '../../config/schema.js';
-import { resolveMessageReactionsEnabled } from '../../personal-agent/repository.js';
+import { resolveMessageReactionsEnabled } from '../../assistant/repository.js';
 import { resolveModel } from '../../providers/index.js';
 import { completeWithResolvedCredentials } from '../../providers/model-call.js';
 import { flattenMessageContent } from '../../session/client-history.js';

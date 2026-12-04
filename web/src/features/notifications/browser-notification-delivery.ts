@@ -4,7 +4,7 @@ import {
   markNotificationDelivered,
   wasNotificationDelivered,
 } from '@/features/notifications/notification-delivery-history';
-import { decideNotification, isPersonalNotificationViewed, isClarificationNotificationViewed } from '@/features/notifications/notification-policy';
+import { decideNotification, isAssistantNotificationViewed, isClarificationNotificationViewed } from '@/features/notifications/notification-policy';
 import { isElectron } from '@/lib/electron-env';
 
 export function browserNotificationsSupported(): boolean {
@@ -26,8 +26,8 @@ export async function deliverBrowserNotification(notification: ProductNotificati
     notification,
     preferences: getBrowserNotificationPreferences(),
     permissionGranted: Notification.permission === 'granted',
-    appFocused: notification.waitId ? isClarificationNotificationViewed(notification) : notification.target.kind === 'chat' && notification.target.personal
-      ? isPersonalNotificationViewed(notification) : document.visibilityState === 'visible' && document.hasFocus(),
+    appFocused: notification.waitId ? isClarificationNotificationViewed(notification) : notification.target.kind === 'chat' && notification.target.assistant
+      ? isAssistantNotificationViewed(notification) : document.visibilityState === 'visible' && document.hasFocus(),
     alreadyDelivered: wasNotificationDelivered(notification.id),
   });
   if (!decision.notify) return false;

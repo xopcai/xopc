@@ -3,15 +3,33 @@ import type { SettingsMode } from '@/stores/settings-mode-store';
 
 /** Settings rail tabs hidden when `mode === 'simple'`. */
 export const SIMPLE_MODE_HIDDEN_SETTINGS_TABS = new Set<Tab>([
+  'settingsGateway',
+  'settingsTunnel',
+  'settingsMcpServer',
+  'settingsAgentDefaults',
+  'settingsAgentBrowser',
+  'settingsComputerUse',
+  'settingsDesktopPet',
+  'settingsDesktopApp',
+  'settingsRuntimes',
+  'usage',
   'logs',
   'tracing',
-  'settingsRuntimes',
 ]);
 
 const SIMPLE_MODE_HIDDEN_SETTINGS_PATH_PREFIXES = [
+  '/settings/gateway',
+  '/settings/remote-access',
+  '/settings/mcp-server',
+  '/settings/agent-defaults',
+  '/settings/agent-browser',
+  '/settings/computer-use',
+  '/settings/desktop-pet',
+  '/settings/desktop-app',
+  '/settings/runtimes',
+  '/settings/usage',
   '/settings/logs',
   '/settings/tracing',
-  '/settings/runtimes',
   '/settings/extensions/debug',
 ] as const;
 

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
 import { ConfigSchema } from '../../../config/schema.js';
-import { PersonalPromptContext } from '../../../personal-agent/prompt-context.js';
-import { personalAgentId } from '../../../personal-agent/repository.js';
+import { AssistantPromptContext } from '../../../assistant/prompt-context.js';
+import { assistantAgentId } from '../../../assistant/repository.js';
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest, setSessionConfig } from '../../../storage/sqlite/index.js';
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
@@ -19,9 +19,9 @@ const build = () => buildVoiceUserContext({ getConfig: () => current, conversati
 beforeEach(() => {
   resetXopcDatabaseSingletonForTest(); openXopcDatabase({ path: ':memory:' });
   const catalog = new AgentCatalogRepository(); catalog.ensureInitialized();
-  const agentId = personalAgentId('local-owner');
+  const agentId = assistantAgentId('local-owner');
   catalog.create({ id: agentId, profile: { name: 'Ada' } }, { ready: true });
-  conversationId = createConversation({ agentId, sourceChannel: 'webchat', sourceChatId: '', customData: { personalAgent: true } }).key;
+  conversationId = createConversation({ agentId, sourceChannel: 'webchat', sourceChatId: '', customData: { assistant: true } }).key;
   current = config();
 });
 afterEach(() => { closeXopcDatabase(); resetXopcDatabaseSingletonForTest(); });
@@ -31,7 +31,7 @@ describe('pinned voice user context', () => {
     applyUserProfilePatch({ callName: 'Alice', role: 'Engineer', locale: 'zh-CN' });
     current.userContext.contextPlanning.enabled = false;
     const user = build()!;
-    expect(new PersonalPromptContext().build(current, conversationId)).toContain('Alice');
+    expect(new AssistantPromptContext().build(current, conversationId)).toContain('Alice');
     const saved = JSON.parse(user.block).currentUser;
     expect(saved).toMatchObject({ relationship: 'conversation_owner', nameKnown: true,
       profile: { callName: 'Alice', role: 'Engineer', locale: 'zh-CN' } });
@@ -99,8 +99,8 @@ describe('pinned voice user context', () => {
   it('never reveals owner profile in group or unverified channel calls', () => {
     applyUserProfilePatch({ callName: 'Private owner name' });
     for (const [source, peerKind] of [['webchat', 'group'], ['telegram', 'direct']] as const) {
-      const id = createConversation({ agentId: personalAgentId('local-owner'), sourceChannel: source,
-        routing: { source, agentId: personalAgentId('local-owner'), accountId: 'default', peerKind, peerId: 'unverified' } }).key;
+      const id = createConversation({ agentId: assistantAgentId('local-owner'), sourceChannel: source,
+        routing: { source, agentId: assistantAgentId('local-owner'), accountId: 'default', peerKind, peerId: 'unverified' } }).key;
       expect(buildVoiceUserContext({ getConfig: () => current, conversationId: id })).toBeUndefined();
     }
   });

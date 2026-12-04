@@ -9,7 +9,7 @@ import type {
 import { taskRunResultKind } from '@xopcai/gateway-contract';
 
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
-import { isPersonalDelegatedTask } from '../personal-agent/repository.js';
+import { isAssistantDelegatedTask } from '../assistant/repository.js';
 
 import { TaskAllocationRepository } from './task-allocation-repository.js';
 import { TaskRepository, type TaskAggregate } from './task-repository.js';
@@ -45,7 +45,7 @@ export class TaskReadModelProjector {
     const activeRun = this.#runs.getActiveRoot(task.id);
     const latestRun = activeRun ?? this.#runs.getLatestRoot(task.id);
     const waits = this.#runs.listActiveWaits(task.id);
-    const personal = isPersonalDelegatedTask(task.id);
+    const personal = isAssistantDelegatedTask(task.id);
     const board = personal ? new TaskCollaborationRepository() : undefined;
     const paused = waits.some((wait) => wait.kind === 'paused');
     const hasIncompleteDependency = Boolean(getSqliteDatabase().prepare(

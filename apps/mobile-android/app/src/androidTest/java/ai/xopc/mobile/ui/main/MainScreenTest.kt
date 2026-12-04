@@ -55,10 +55,10 @@ import ai.xopc.mobile.gateway.AutomationMetrics
 import ai.xopc.mobile.gateway.AutomationMetricsNext
 import ai.xopc.mobile.gateway.NoteSummary
 import ai.xopc.mobile.gateway.NoteDetail
-import ai.xopc.mobile.gateway.PersonalSummary
-import ai.xopc.mobile.gateway.PersonalCounts
-import ai.xopc.mobile.gateway.PersonalGoal
-import ai.xopc.mobile.gateway.PersonalAssertion
+import ai.xopc.mobile.gateway.UserModelSummary
+import ai.xopc.mobile.gateway.UserModelCounts
+import ai.xopc.mobile.gateway.UserGoal
+import ai.xopc.mobile.gateway.UserAssertion
 import ai.xopc.mobile.gateway.ConversationContextRef
 import ai.xopc.mobile.gateway.ChatAttachment
 import ai.xopc.mobile.gateway.ChatAttachmentStore
@@ -158,19 +158,19 @@ class MainScreenTest {
     control.assertIsNotSelected()
   }
 
-  @Test fun personalAssistantEntryOpensFixedConversationAction() {
+  @Test fun assistantEntryOpensFixedConversationAction() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     var opens = 0
     composeTestRule.setContent {
       XopcTheme {
         MainContent(selectedTab = HomeTab.Me, onSelectTab = {},
           connection = ConnectionUiState(profile = profile,
-            personal = PersonalUiState(gatewayId = "gateway")),
-          onOpenPersonalAgent = { opens++ })
+            me = MeUiState(gatewayId = "gateway")),
+          onOpenAssistant = { opens++ })
       }
     }
     composeTestRule.onNodeWithTag("settings-screen").assertExists()
-    composeTestRule.onNodeWithTag("personal-agent-open").performClick()
+    composeTestRule.onNodeWithTag("assistant-open").performClick()
     composeTestRule.runOnIdle { assertEquals(1, opens) }
   }
 
@@ -231,17 +231,17 @@ class MainScreenTest {
     composeTestRule.onNodeWithText("Reply paragraph 42").assertIsDisplayed()
   }
 
-  @Test fun personalLoadingCentersLoopiInAvailableContent() {
+  @Test fun meLoadingCentersLoopiInAvailableContent() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     composeTestRule.setContent {
       XopcTheme {
         MainContent(selectedTab = HomeTab.Me, onSelectTab = {},
           connection = ConnectionUiState(profile = profile,
-            personal = PersonalUiState(gatewayId = "gateway", loading = true)))
+            me = MeUiState(gatewayId = "gateway", loading = true)))
       }
     }
-    val screen = composeTestRule.onNodeWithTag("personal-screen").fetchSemanticsNode().boundsInRoot
-    val panel = composeTestRule.onNodeWithTag("personal-loading").fetchSemanticsNode().boundsInRoot
+    val screen = composeTestRule.onNodeWithTag("me-screen").fetchSemanticsNode().boundsInRoot
+    val panel = composeTestRule.onNodeWithTag("me-loading").fetchSemanticsNode().boundsInRoot
     val logo = composeTestRule.onNodeWithTag("brand-loading-logo").fetchSemanticsNode().boundsInRoot
     assertTrue(kotlin.math.abs(logo.center.x - panel.center.x) < 2f)
     assertTrue(panel.center.y > screen.top + screen.height * 0.35f)
@@ -438,7 +438,7 @@ class MainScreenTest {
       HomeTab.Conversations to "conversations-list",
       HomeTab.Progress to "progress-overview-list",
       HomeTab.Notes to "notes-list",
-      HomeTab.Me to "personal-screen",
+      HomeTab.Me to "me-screen",
     ).forEach { (tab, contentTag) ->
       composeTestRule.runOnUiThread { selectedTab.value = tab }
       composeTestRule.waitForIdle()
@@ -1029,40 +1029,40 @@ class MainScreenTest {
 
   @Test fun settingsOpensGatewayBackedGoalsDirectly() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
-    val summary = PersonalSummary("Mia", "Designer", PersonalCounts(4, 2, 2, 1, 3),
-      "Ship app", "Launch", listOf(PersonalGoal("g1", "Ship app", "Launch", "active", null, true)),
+    val summary = UserModelSummary("Mia", "Designer", UserModelCounts(4, 2, 2, 1, 3),
+      "Ship app", "Launch", listOf(UserGoal("g1", "Ship app", "Launch", "active", null, true)),
       emptyList(), emptyList())
     var loads = 0
     composeTestRule.setContent {
       MainContent(selectedTab = HomeTab.Me, onSelectTab = {}, connection = ConnectionUiState(
         profile = profile, realtimeStatus = "connected",
-        personal = PersonalUiState("gateway", summary)), onLoadPersonal = { loads++ })
+        me = MeUiState("gateway", summary)), onLoadUserModel = { loads++ })
     }
     composeTestRule.onNodeWithTag("settings-screen").assertExists()
     composeTestRule.onNodeWithTag("settings-goals").performScrollTo().performClick()
-    composeTestRule.onNodeWithTag("personal-goals-screen").assertExists()
+    composeTestRule.onNodeWithTag("user-goals-screen").assertExists()
     composeTestRule.onNodeWithText("Ship app").assertExists()
-    composeTestRule.onNodeWithTag("personal-goals-back").performClick()
+    composeTestRule.onNodeWithTag("user-goals-back").performClick()
     composeTestRule.onNodeWithTag("settings-screen").assertExists()
     assert(loads == 1)
   }
 
   @Test fun goalListAndCapsulesSwipeBetweenOngoingAndAchieved() {
-    val summary = PersonalSummary("Mia", "", PersonalCounts(0, 0, 0, 0, 0), "", "",
-      listOf(PersonalGoal("ongoing", "In progress", "Keep going", "active", null, false),
-        PersonalGoal("achieved", "Done already", "Delivered", "achieved", null, false)),
+    val summary = UserModelSummary("Mia", "", UserModelCounts(0, 0, 0, 0, 0), "", "",
+      listOf(UserGoal("ongoing", "In progress", "Keep going", "active", null, false),
+        UserGoal("achieved", "Done already", "Delivered", "achieved", null, false)),
       emptyList(), emptyList())
     composeTestRule.setContent {
-      PersonalGoalsScreen(PersonalUiState("gateway", summary),
+      UserGoalsScreen(MeUiState("gateway", summary),
         androidx.compose.foundation.layout.PaddingValues(), onRefresh = {}, onSaveGoal = { _, _, _, _, _ -> })
     }
-    val ongoing = composeTestRule.onNodeWithTag("personal-goals-ongoing")
-    val achieved = composeTestRule.onNodeWithTag("personal-goals-achieved")
+    val ongoing = composeTestRule.onNodeWithTag("user-goals-ongoing")
+    val achieved = composeTestRule.onNodeWithTag("user-goals-achieved")
     ongoing.assertIsSelected()
     composeTestRule.onNodeWithTag("goal-ongoing").performTouchInput { swipeLeft() }
     achieved.assertIsSelected()
     composeTestRule.onNodeWithTag("goal-achieved").assertExists()
-    composeTestRule.onNodeWithTag("personal-goal-sheet").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("user-goal-sheet").assertDoesNotExist()
 
     achieved.performTouchInput { swipeRight() }
     ongoing.assertIsSelected()
@@ -1070,16 +1070,16 @@ class MainScreenTest {
     achieved.performClick()
     achieved.assertIsSelected()
     composeTestRule.onNodeWithTag("goal-achieved").performClick()
-    composeTestRule.onNodeWithTag("personal-goal-sheet").assertExists()
+    composeTestRule.onNodeWithTag("user-goal-sheet").assertExists()
   }
 
   @Test fun settingsOpensPrivacyMenuAndAppAboutDirectly() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
-    val summary = PersonalSummary("Mia", "Designer", PersonalCounts(0, 0, 0, 0, 0),
+    val summary = UserModelSummary("Mia", "Designer", UserModelCounts(0, 0, 0, 0, 0),
       "", "", emptyList(), emptyList(), emptyList())
     composeTestRule.setContent {
       MainContent(selectedTab = HomeTab.Me, onSelectTab = {}, connection = ConnectionUiState(
-        profile = profile, personal = PersonalUiState("gateway", summary)))
+        profile = profile, me = MeUiState("gateway", summary)))
     }
     composeTestRule.onNodeWithTag("settings-privacy-memory").performScrollTo().performClick()
     composeTestRule.onNodeWithTag("about-you-screen").assertExists()
@@ -1107,7 +1107,7 @@ class MainScreenTest {
     composeTestRule.setContent {
       MainContent(selectedTab = HomeTab.Me, onSelectTab = {},
         connection = ConnectionUiState(profile = profile,
-          personal = PersonalUiState(gatewayId = "gateway")),
+          me = MeUiState(gatewayId = "gateway")),
         appearanceMode = chosenMode, onAppearanceModeChange = { chosenMode = it },
         colorScheme = chosenScheme, onColorSchemeChange = { chosenScheme = it })
     }
@@ -1131,7 +1131,7 @@ class MainScreenTest {
     composeTestRule.setContent {
       MainContent(selectedTab = HomeTab.Me, onSelectTab = {},
         connection = ConnectionUiState(profile = profile,
-          personal = PersonalUiState(gatewayId = "gateway")),
+          me = MeUiState(gatewayId = "gateway")),
         language = selected.value, onLanguageChange = { selected.value = it })
     }
     composeTestRule.onNodeWithText("Language").performScrollTo().performClick()
@@ -1217,7 +1217,7 @@ class MainScreenTest {
       MainContent(selectedTab = HomeTab.Me, onSelectTab = {},
         connection = ConnectionUiState(profile = first, gatewayProfiles = listOf(first, second),
           gatewayProbes = mapOf("gateway-b" to GatewayProbeUiState(phase = "offline")),
-          personal = PersonalUiState(gatewayId = first.gatewayId)),
+          me = MeUiState(gatewayId = first.gatewayId)),
         onOpenGatewayProfiles = { opened++ }, onActivateGateway = { switched = it },
         onRemoveGateway = { removed = it })
     }
@@ -1263,17 +1263,17 @@ class MainScreenTest {
   }
 
   @Test fun understandingChatActionsPreserveSelectedAssertionAndDoNotSend() {
-    val item = PersonalAssertion("assertion-1", "Prefers concise answers", "user_explicit", recordedAt = 123)
-    val summary = PersonalSummary("Mia", "Designer", PersonalCounts(1, 1, 0, 0, 0),
+    val item = UserAssertion("assertion-1", "Prefers concise answers", "user_explicit", recordedAt = 123)
+    val summary = UserModelSummary("Mia", "Designer", UserModelCounts(1, 1, 0, 0, 0),
       "", "", emptyList(), listOf(item), emptyList())
-    val personal = PersonalUiState("gateway", summary, assertions = listOf(item), selectedAssertion = item,
+    val meState = MeUiState("gateway", summary, assertions = listOf(item), selectedAssertion = item,
       selectedAssertionId = item.id)
-    var staged: PersonalAssertion? = item
+    var staged: UserAssertion? = item
     var starts = 0
     composeTestRule.setContent {
       MainContent(selectedTab = HomeTab.Me, onSelectTab = {},
         connection = ConnectionUiState(profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), ""),
-          personal = personal),
+          me = meState),
         onStartUnderstandingChat = { staged = it; starts++ })
     }
     composeTestRule.onNodeWithTag("settings-privacy-memory").performScrollTo().performClick()
@@ -1400,13 +1400,13 @@ class MainScreenTest {
   }
 
   @Test fun goalEditorPicksOptionalDateAndKeepsDraftAfterSaveFailure() {
-    val summary = PersonalSummary("Mia", "Designer", PersonalCounts(0, 0, 0, 0, 0),
+    val summary = UserModelSummary("Mia", "Designer", UserModelCounts(0, 0, 0, 0, 0),
       "", "", emptyList(), emptyList(), emptyList())
-    val state = mutableStateOf(PersonalUiState("gateway", summary))
+    val state = mutableStateOf(MeUiState("gateway", summary))
     var saved = ""
     var attempts = 0
     composeTestRule.setContent {
-      PersonalGoalsScreen(state.value, androidx.compose.foundation.layout.PaddingValues(),
+      UserGoalsScreen(state.value, androidx.compose.foundation.layout.PaddingValues(),
         onRefresh = {}, onSaveGoal = { id, title, outcome, _, target ->
           assert(id == null)
           saved = "$title|$outcome|$target"
@@ -1434,7 +1434,7 @@ class MainScreenTest {
           .compress(Bitmap.CompressFormat.PNG, 100, it)
       }
     }
-    captureGoal("goal-editor.png", "personal-goal-sheet")
+    captureGoal("goal-editor.png", "user-goal-sheet")
     composeTestRule.onNodeWithTag("goal-date").performScrollTo().performClick()
     composeTestRule.onNodeWithTag("goal-date-picker").assertExists()
     captureGoal("goal-calendar.png", "goal-date-picker")
@@ -1447,23 +1447,23 @@ class MainScreenTest {
     composeTestRule.onNodeWithText(date).assertExists()
     composeTestRule.onNodeWithTag("goal-save").performClick()
     assert(saved == "Ship app|Launch|${goalDateTimestamp(date)}")
-    composeTestRule.onNodeWithTag("personal-goal-sheet").assertExists()
+    composeTestRule.onNodeWithTag("user-goal-sheet").assertExists()
     composeTestRule.onNodeWithTag("goal-save-error").performScrollTo().assertExists()
     composeTestRule.onNodeWithTag("goal-title").performScrollTo().assertTextContains("Ship app")
     composeTestRule.onNodeWithTag("goal-date-clear").performScrollTo().performClick()
     composeTestRule.onNodeWithTag("goal-save").performClick()
     composeTestRule.waitForIdle()
     assert(saved == "Ship app|Launch|null")
-    composeTestRule.onNodeWithTag("personal-goal-sheet").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("user-goal-sheet").assertDoesNotExist()
   }
 
   @Test fun editingGoalPrefillsFieldsAndSendsChangedStatus() {
-    val summary = PersonalSummary("Mia", "", PersonalCounts(0, 0, 0, 0, 0), "", "",
-      listOf(PersonalGoal("goal-1", "Ship app", "Launch", "active", null, false)),
+    val summary = UserModelSummary("Mia", "", UserModelCounts(0, 0, 0, 0, 0), "", "",
+      listOf(UserGoal("goal-1", "Ship app", "Launch", "active", null, false)),
       emptyList(), emptyList())
     var received = ""
     composeTestRule.setContent {
-      PersonalGoalsScreen(PersonalUiState("gateway", summary),
+      UserGoalsScreen(MeUiState("gateway", summary),
         androidx.compose.foundation.layout.PaddingValues(), onRefresh = {},
         onSaveGoal = { id, title, outcome, status, target ->
           received = "$id|$title|$outcome|$status|$target"
@@ -2578,7 +2578,7 @@ class MainScreenTest {
     val offline = ConnectedDevice("windows", "Offline PC", "desktop", "win32", null, "offline", emptySet(), emptyList())
     composeTestRule.setContent {
       XopcTheme {
-        CapabilitiesScreen(androidx.compose.foundation.layout.PaddingValues(), PersonalUiState(), emptyMap(),
+        CapabilitiesScreen(androidx.compose.foundation.layout.PaddingValues(), MeUiState(), emptyMap(),
           onLoad = { ai.xopc.mobile.gateway.CapabilityPage(emptyList()) }, onOpenAgent = {}, onExit = {},
           onSetupChat = { _, _ -> }, onPanel = { _, _, _ -> JSONObject() },
           onLoadDevices = { DeviceConnections(own.id, listOf(own, online, offline)) }, onUseComputer = { target.set(it) },
@@ -2602,7 +2602,7 @@ class MainScreenTest {
     val qrPayload = "https://example.com/scan/" + UUID.randomUUID()
     composeTestRule.setContent {
       XopcTheme {
-        CapabilitiesScreen(androidx.compose.foundation.layout.PaddingValues(), PersonalUiState(), emptyMap(),
+        CapabilitiesScreen(androidx.compose.foundation.layout.PaddingValues(), MeUiState(), emptyMap(),
           onLoad = { category ->
             ai.xopc.mobile.gateway.CapabilityPage(if (category == "channels") listOf(
               ai.xopc.mobile.gateway.CapabilityItem("direct", "Direct setup", group = "available"),
@@ -2812,11 +2812,11 @@ class MainScreenTest {
 
   @Test fun sidebarScrollsShortcutsAndAutomaticallyAppendsOlderConversations() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
-    val agent = ai.xopc.mobile.gateway.PersonalAgentRecord("ada", "personal", "ready", "Ada", "loopi", null)
+    val agent = ai.xopc.mobile.gateway.AssistantRecord("ada", "assistant", "ready", "Ada", "loopi", null)
     val rows = (1..20).map { ConversationSummary("row-$it", "Conversation $it", "", 1, "main") }
     val older = ConversationSummary("older", "Older conversation", "", 1, "main")
     val connection = mutableStateOf(ConnectionUiState(profile = profile, recentConversations = rows,
-      recentConversationsNextOffset = 20, personal = PersonalUiState(gatewayId = "gateway", agent = agent)))
+      recentConversationsNextOffset = 20, me = MeUiState(gatewayId = "gateway", agent = agent)))
     var requests = 0
     composeTestRule.setContent {
       MainScreen(connection = connection.value, onLoadMoreRecentConversations = {
@@ -2826,16 +2826,16 @@ class MainScreenTest {
     }
     composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
     composeTestRule.onNodeWithTag("chat-sidebar-search").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("chat-sidebar-personal").assertTextContains("Ada")
+    composeTestRule.onNodeWithTag("chat-sidebar-assistant").assertTextContains("Ada")
     val list = composeTestRule.onNodeWithTag("chat-sidebar-list")
     list.performScrollToIndex(25)
     composeTestRule.onNodeWithTag("chat-sidebar-search").assertIsNotDisplayed()
-    composeTestRule.onNodeWithTag("chat-sidebar-personal").assertIsNotDisplayed()
+    composeTestRule.onNodeWithTag("chat-sidebar-assistant").assertIsNotDisplayed()
     composeTestRule.runOnIdle { assertEquals(1, requests) }
     list.performScrollToNode(hasTestTag("chat-sidebar-session-older"))
     composeTestRule.onNodeWithTag("chat-sidebar-session-older").assertIsDisplayed()
     list.performScrollToIndex(0)
-    composeTestRule.onNodeWithTag("chat-sidebar-personal").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("chat-sidebar-assistant").assertIsDisplayed()
     composeTestRule.onNodeWithTag("chat-sidebar-search").performClick()
     composeTestRule.onNodeWithTag("conversations-search").assertIsFocused()
   }
@@ -3188,28 +3188,28 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("assistant-input").assertIsFocused()
   }
 
-  @Test fun personalChatAvatarOpensOverviewAndClosesBackToTheSameConversation() {
+  @Test fun assistantChatAvatarOpensOverviewAndClosesBackToTheSameConversation() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
-    val agent = ai.xopc.mobile.gateway.PersonalAgentRecord("ada", "personal", "ready", "Ada", "loopi", null)
+    val agent = ai.xopc.mobile.gateway.AssistantRecord("ada", "assistant", "ready", "Ada", "loopi", null)
     composeTestRule.setContent {
       XopcTheme {
         MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {},
-          connection = ConnectionUiState(profile = profile, selectedConversationId = "personal",
-            personal = PersonalUiState(gatewayId = "gateway", agent = agent), draftText = "Keep this draft"))
+          connection = ConnectionUiState(profile = profile, selectedConversationId = "assistant",
+            me = MeUiState(gatewayId = "gateway", agent = agent), draftText = "Keep this draft"))
       }
     }
-    composeTestRule.onNodeWithTag("chat-personal-overview").performClick()
-    composeTestRule.onNodeWithTag("personal-overview").assertExists()
+    composeTestRule.onNodeWithTag("chat-assistant-overview").performClick()
+    composeTestRule.onNodeWithTag("assistant-overview").assertExists()
     composeTestRule.onNodeWithTag("assistant-composer-shell").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("personal-overview-close").performClick()
+    composeTestRule.onNodeWithTag("assistant-overview-close").performClick()
     composeTestRule.onNodeWithTag("assistant-input").assertTextContains("Keep this draft")
   }
 
   @Test fun floatingChatHeaderKeepsItsClearanceWhenAppearanceChangesDuringReading() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
-    val agent = ai.xopc.mobile.gateway.PersonalAgentRecord("ada", "personal", "ready", "Ada", "loopi", null)
+    val agent = ai.xopc.mobile.gateway.AssistantRecord("ada", "assistant", "ready", "Ada", "loopi", null)
     val dark = mutableStateOf(false)
-    val selectedId = mutableStateOf("personal")
+    val selectedId = mutableStateOf("assistant")
     val messages = List(20) { index -> ConversationMessage("reply-$index", "assistant", "Reply $index") }
     composeTestRule.setContent {
       val density = LocalDensity.current.density
@@ -3217,7 +3217,7 @@ class MainScreenTest {
         XopcTheme(darkTheme = dark.value) {
           MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {},
             connection = ConnectionUiState(profile = profile, selectedConversationId = selectedId.value,
-              personal = PersonalUiState(gatewayId = "gateway", agent = agent), messages = messages, chatError = true,
+              me = MeUiState(gatewayId = "gateway", agent = agent), messages = messages, chatError = true,
               progress = ProgressUiState(gatewayId = "gateway",
                 needsUser = listOf(ProgressItem("waiting", "Review", "", "Waiting", null, null)))))
         }
@@ -3235,7 +3235,7 @@ class MainScreenTest {
     list.performTouchInput { swipeDown() }
     composeTestRule.runOnIdle { dark.value = true }
     checkHeader()
-    composeTestRule.onNodeWithTag("chat-personal-overview").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("chat-assistant-overview").assertIsDisplayed()
     composeTestRule.onNodeWithTag("assistant-actions-toggle").performClick()
     composeTestRule.onNodeWithTag("assistant-action-switch-agent").assertDoesNotExist()
     composeTestRule.onNodeWithTag("assistant-actions-toggle").performClick()
@@ -3261,9 +3261,9 @@ class MainScreenTest {
       XopcTheme {
         MainContent(selectedTab = tab.value, onSelectTab = { tab.value = it }, connection = state.value,
           onLoadAutomations = { automationReads++ },
-          onRequestAutomationConfiguration = { project, personal ->
+          onRequestAutomationConfiguration = { project, assistantLocale ->
             assertEquals(null, project)
-            assertEquals(null, personal)
+            assertEquals(null, assistantLocale)
             "schedule-conversation"
           }, onShowAutomationConfiguration = { id, prompt ->
             state.value = state.value.copy(selectedConversationId = id, automationConfigurationChat = true, draftText = prompt)
@@ -4393,28 +4393,28 @@ class MainScreenTest {
   }
 
 
-  @Test fun sidebarShowsTheRealPersonalAgentNameAndKeepsTheProfileInTheFooter() {
-    val personalId = "11111111-2222-3333-4444-555555555555"
-    val agent = ai.xopc.mobile.gateway.PersonalAgentRecord("personal", personalId, "ready", "Ada", "loopi", null)
+  @Test fun sidebarShowsTheRealAssistantNameAndKeepsTheProfileInTheFooter() {
+    val assistantId = "11111111-2222-3333-4444-555555555555"
+    val agent = ai.xopc.mobile.gateway.AssistantRecord("assistant", assistantId, "ready", "Ada", "loopi", null)
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     var opens = 0
     composeTestRule.setContent {
       XopcTheme(darkTheme = true) {
-        MainScreen(connection = ConnectionUiState(profile = profile, selectedConversationId = personalId,
-          personal = PersonalUiState(gatewayId = "gateway", agent = agent),
+        MainScreen(connection = ConnectionUiState(profile = profile, selectedConversationId = assistantId,
+          me = MeUiState(gatewayId = "gateway", agent = agent),
           conversations = listOf(ConversationSummary("ordinary", "Project discussion", "", 1, "main"))),
-          onOpenPersonalAgent = { opens++ })
+          onOpenAssistant = { opens++ })
       }
     }
-    composeTestRule.onNodeWithTag("chat-personal-name").assertTextEquals("Ada")
-    saveAcceptanceScreenshot("android-personal-chat.png")
+    composeTestRule.onNodeWithTag("chat-assistant-name").assertTextEquals("Ada")
+    saveAcceptanceScreenshot("android-assistant-chat.png")
     composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
-    composeTestRule.onNodeWithTag("chat-sidebar-personal").assertTextContains("Ada")
+    composeTestRule.onNodeWithTag("chat-sidebar-assistant").assertTextContains("Ada")
     val newChat = composeTestRule.onNodeWithTag("chat-sidebar-new").fetchSemanticsNode().boundsInRoot
     val profileBounds = composeTestRule.onNodeWithTag("chat-sidebar-profile").fetchSemanticsNode().boundsInRoot
     assertTrue(kotlin.math.abs(newChat.center.y - profileBounds.center.y) < 2f)
     saveAcceptanceScreenshot("android-chat-sidebar.png")
-    composeTestRule.onNodeWithTag("chat-sidebar-personal").performClick()
+    composeTestRule.onNodeWithTag("chat-sidebar-assistant").performClick()
     composeTestRule.runOnIdle { assertEquals(1, opens) }
   }
 }

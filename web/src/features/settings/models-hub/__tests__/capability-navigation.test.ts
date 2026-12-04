@@ -3,7 +3,7 @@ import { capabilityReturnPath, modelCapabilityPath, withCapabilityReturnContext 
 it('uses one canonical page and a modal command for capability configuration',()=>{
   expect(modelCapabilityPath('speech',true)).toBe('/settings/capabilities/models?configure=speech&tab=services');
 });
-it.each(['/chat/test?mode=voice','/personal'])('preserves the internal return destination %s',returnTo=>{
+it.each(['/chat/test?mode=voice','/assistant'])('preserves the internal return destination %s',returnTo=>{
   const url=new URL(withCapabilityReturnContext(modelCapabilityPath('transcription'),new URLSearchParams({returnTo})),'https://example.test');
   expect(url.searchParams.get('returnTo')).toBe(returnTo);
   expect(url.searchParams.has('from')).toBe(false);

@@ -36,7 +36,7 @@ describe('product notification presentation', () => {
 
   it('opens Personal AI for its replies', () => {
     expect(presentProductNotification({ ...event, type: 'chat.completed',
-      target: { kind: 'chat', conversationId: 'personal-chat', personal: true } }, 'zh').route).toBe('/personal');
+      target: { kind: 'chat', conversationId: 'personal-chat', assistant: true } }, 'zh').route).toBe('/assistant');
   });
 
   it('rejects malformed realtime payloads', () => {

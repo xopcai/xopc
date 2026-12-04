@@ -26,10 +26,10 @@ import {
 import { userErrorMessage } from '../common/userError';
 import { appSettings } from '../service/settings';
 import { XopcConversationShare } from './ConversationShare';
-import { XopcPersonalAgentAvatar } from './PersonalAgentAvatar';
+import { XopcAssistantAvatar } from './AssistantAvatar';
 import { XopcSessionRenameForm } from './SessionRenameForm';
-import { XopcConversationUnreadItem, XopcPersonalAgentRecord } from '../model/personalAgent';
-import { resolveSessionRowActiveRun, resolveSessionRowUnreadCount } from '../viewmodel/personalAgentViewModel';
+import { XopcConversationUnreadItem, XopcAssistantRecord } from '../model/assistant';
+import { resolveSessionRowActiveRun, resolveSessionRowUnreadCount } from '../viewmodel/assistantViewModel';
 
 import { XopcChatRepository } from '../repository/chatRepository';
 import { XopcWorkspaceRepository } from '../repository/workspaceRepository';
@@ -168,7 +168,7 @@ struct XopcSessionManagerRow {
               .fontSize(22).fontColor([this.selected ? this.colors.accent : this.colors.tertiary])
           }
           if (this.entry.secondaryAgentName) {
-            XopcPersonalAgentAvatar({
+            XopcAssistantAvatar({
               extent: 28,
               activePage: false,
               agentId: this.entry.session.agentId || 'main',
@@ -290,7 +290,7 @@ export struct XopcSessionsView {
   @Param scrollTopRevision: number = 0;
   @Param startSearching: boolean = false;
   @Param currentId: string = '';
-  @Param personalAgent: XopcPersonalAgentRecord | null = null;
+  @Param assistant: XopcAssistantRecord | null = null;
   @Param unreadByConversation: Map<string, XopcConversationUnreadItem> = new Map<string, XopcConversationUnreadItem>();
   @Param unreadSummaryLoaded: boolean = false;
   @Param unreadVersion: number = 0;
@@ -389,7 +389,7 @@ export struct XopcSessionsView {
   }
 
   private agentAppearance(agent: XopcChatAgent | undefined): string {
-    if (agent && this.personalAgent?.agentId === agent.id) return this.personalAgent.appearance;
+    if (agent && this.assistant?.agentId === agent.id) return this.assistant.appearance;
     if (agent?.avatar?.startsWith('xopc:loopi:')) return agent.avatar.endsWith(':care') ? 'loopi-care' : 'loopi';
     return 'configured';
   }
@@ -490,7 +490,7 @@ export struct XopcSessionsView {
     const agentById: Map<string, XopcChatAgent> = new Map();
     for (const agent of this.agentsCatalog) agentById.set(agent.id, agent);
     const groups = groupChatSessions(this.sessions.items.filter((item: XopcSessionItem): boolean =>
-      !this.sessions.hidden.includes(item.key) && item.key !== this.personalAgent?.conversationId));
+      !this.sessions.hidden.includes(item.key) && item.key !== this.assistant?.conversationId));
     groups.forEach((group: XopcSessionGroup, groupIndex: number): void => {
       result.push({ key: 'section:' + group.id, label: group.label, groupId: group.id, firstSection: groupIndex === 0, first: false, last: false });
       group.items.forEach((item: XopcSessionItem, index: number): void => {
@@ -756,7 +756,7 @@ export struct XopcSessionsView {
             ListItem() {
               Button({ type: ButtonType.Normal }) {
                 Row({ space: 12 }) {
-                  XopcPersonalAgentAvatar({
+                  XopcAssistantAvatar({
                     extent: 40,
                     activePage: false,
                     agentId: agent.id,

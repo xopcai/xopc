@@ -6,7 +6,7 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 
 import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
 import { ConfigSchema } from '../../../config/schema.js';
-import { personalAgentId } from '../../../personal-agent/repository.js';
+import { assistantAgentId } from '../../../assistant/repository.js';
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../../storage/sqlite/index.js';
 import { applyUserProfilePatch } from '../../../user-model/profile.js';
@@ -22,8 +22,8 @@ const enabled = process.env.XOPC_LIVE_VOICE_IDENTITY === '1' && Boolean(fixture)
 it.skipIf(!enabled).each(['saved', 'unknown', 'introduction', 'correction'])('grounds live Higgs identity without adopting assistant guesses (%s)', async scenario => {
   resetXopcDatabaseSingletonForTest(); openXopcDatabase({ path: ':memory:' });
   const catalog = new AgentCatalogRepository(); catalog.ensureInitialized();
-  const agentId = personalAgentId('local-owner'); catalog.create({ id: agentId }, { ready: true });
-  const conversationId = createConversation({ agentId, sourceChannel: 'webchat', customData: { personalAgent: true } }).key;
+  const agentId = assistantAgentId('local-owner'); catalog.create({ id: agentId }, { ready: true });
+  const conversationId = createConversation({ agentId, sourceChannel: 'webchat', customData: { assistant: true } }).key;
   if (scenario === 'saved' || scenario === 'correction') applyUserProfilePatch({ callName: '小林', role: '软件工程师' });
   const config = ConfigSchema.parse({ voice: { realtime: { enabled: true } } });
   const history: AgentMessage[] = [

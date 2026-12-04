@@ -279,12 +279,28 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
-    id: 'personal-agent',
-    samplePaths: ['/api/personal-agent', '/api/personal-agent/profile'],
-    match: prefixPaths('/api/personal-agent'),
+    id: 'assistant',
+    samplePaths: ['/api/assistant', '/api/assistant/profile'],
+    match: prefixPaths('/api/assistant'),
     load: async () => {
-      const { registerPersonalAgentRoutes } = await import('./personal-agent.js');
-      return { register: registerPersonalAgentRoutes };
+      const { registerAssistantRoutes } = await import('./assistant.js');
+      return { register: registerAssistantRoutes };
+    },
+  },
+  {
+    id: 'proactivity',
+    samplePaths: ['/api/proactivity/settings', '/api/proactivity/following', '/api/proactivity/matters/matter-1', '/api/proactivity/attention/thread-1'],
+    match: prefixPaths('/api/proactivity'),
+    load: async () => {
+      const [{ registerProactivityRoutes }, { getAssistantOwnerId }] = await Promise.all([
+        import('../../../proactive-hub/proactivity/routes.js'),
+        import('../../security/gateway-principal.js'),
+      ]);
+      return {
+        register: (authenticated, deps) => {
+          registerProactivityRoutes(authenticated, deps, getAssistantOwnerId);
+        },
+      };
     },
   },
   {
@@ -977,6 +993,23 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     load: async () => {
       const { registerHomeRoutes } = await import('./home.js');
       return { register: registerHomeRoutes };
+    },
+  },
+  {
+    id: 'workspace-disclosure',
+    samplePaths: [
+      '/api/workspace/disclosure',
+      '/api/workspace/disclosure/unlock',
+      '/api/workspace/disclosure/activity',
+    ],
+    match: exactPaths(
+      '/api/workspace/disclosure',
+      '/api/workspace/disclosure/unlock',
+      '/api/workspace/disclosure/activity',
+    ),
+    load: async () => {
+      const { registerWorkspaceDisclosureRoutes } = await import('./workspace-disclosure.js');
+      return { register: registerWorkspaceDisclosureRoutes };
     },
   },
   {

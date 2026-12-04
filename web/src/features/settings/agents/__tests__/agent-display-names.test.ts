@@ -83,9 +83,9 @@ describe('agent display names', () => {
       description: 'A personal AI that adapts its responses to the user and coordinates work.',
     };
 
-    expect(agentListDisplayDescription(agent, en)).toBe(en.listPersonalAgentDescription);
+    expect(agentListDisplayDescription(agent, en)).toBe(en.listAssistantRecordDescription);
     expect(agentListDisplayDescription(agent, zh)).toBe('了解你的交流偏好，为你提供贴合需求的回应，并协调各项工作。');
-    expect(agentListDisplayDescription({ id: agent.id }, zh)).toBe(zh.listPersonalAgentDescription);
+    expect(agentListDisplayDescription({ id: agent.id }, zh)).toBe(zh.listAssistantRecordDescription);
     expect(agentListDisplayName(agent, zh)).toBe('Ada');
     expect(agentListDisplayDescription({ ...agent, description: 'My custom assistant.' }, zh)).toBe('My custom assistant.');
     expect(agentListDisplayDescription({ ...agent, id: 'custom-agent' }, zh)).toBe(agent.description);

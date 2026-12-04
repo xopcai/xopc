@@ -441,7 +441,7 @@
                             "type": "string",
                             "enum": [
                               "public",
-                              "personal"
+                              "private"
                             ]
                           },
                           "effect": {
@@ -1262,7 +1262,7 @@
                                       "type": "string",
                                       "enum": [
                                         "public",
-                                        "personal"
+                                        "private"
                                       ]
                                     },
                                     "confirmation": {
@@ -2945,7 +2945,7 @@
                                           "type": "string",
                                           "enum": [
                                             "public",
-                                            "personal"
+                                            "private"
                                           ]
                                         },
                                         "confirmation": {

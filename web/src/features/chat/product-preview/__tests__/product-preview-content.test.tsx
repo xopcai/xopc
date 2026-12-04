@@ -56,8 +56,8 @@ describe('chat product previews', () => {
   it('opens a Personal Agent scheduled task in the personal schedule modal', async () => {
     useLocaleStore.setState({ language: 'zh' });
     mocks.getAutomation.mockResolvedValue({ automation: { id: 'p-sched-1', name: 'AI 新闻早报', enabled: true,
-      action: { kind: 'personal_task', agentId: 'personal', conversationId: 'conv-1', instruction: '整理今天最重要的 AI 新闻', locale: 'zh' },
-      management: { owner: 'personal-agent', editable: ['enabled', 'trigger'], runnable: true, deletable: true },
+      action: { kind: 'assistant_task', agentId: 'personal', conversationId: 'conv-1', instruction: '整理今天最重要的 AI 新闻', locale: 'zh' },
+      management: { owner: 'assistant', editable: ['enabled', 'trigger'], runnable: true, deletable: true },
       trigger: { kind: 'schedule', schedule: { kind: 'cron', expr: '0 9 * * *', tz: 'Asia/Shanghai' } },
       conversationMode: 'new_session', delivery: { notificationPolicy: 'attention', destinations: [] }, state: {}, createdAtMs: 1, updatedAtMs: 1 } });
     await render('/automations?automation=p-sched-1', true);

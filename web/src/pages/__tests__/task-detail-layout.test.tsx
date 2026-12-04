@@ -164,7 +164,7 @@ describe('task detail stage-adaptive layout', () => {
       value: () => [{ animationName: 'task-detail-enter', finished }],
     });
     try {
-      await renderView(<TaskDetailModal taskId="task-1" initialTitle="Prepare report" backgroundPath="/personal" onClose={vi.fn()} />, '/personal?task=task-1');
+      await renderView(<TaskDetailModal taskId="task-1" initialTitle="Prepare report" backgroundPath="/assistant" onClose={vi.fn()} />, '/assistant?task=task-1');
       const dialog = document.querySelector('[role="dialog"]')!;
       expect(dialog.querySelector('[data-task-header-compact]')?.textContent).toBe('Prepare report');
       expect(dialog.querySelector('[aria-busy="true"]')).not.toBeNull();

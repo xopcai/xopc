@@ -40,7 +40,7 @@ export function OnboardingDialog() {
   const navigate = useNavigate();
   const modelSetup = useNeedsModelSetup(Boolean(token));
   const cloudOnboarding = useCloudOnboarding(Boolean(token));
-  const isSettingsRoute = pathname.startsWith('/settings') || pathname === '/personal';
+  const isSettingsRoute = pathname.startsWith('/settings') || pathname === '/assistant';
   const [workDiscovery, setWorkDiscovery] = useState<WorkDiscoveryOnboardingSnapshot | null>(null);
   const [experienceClosed, setExperienceClosed] = useState(false);
   const [setupInProgress, setSetupInProgress] = useState(false);
@@ -143,7 +143,7 @@ export function OnboardingDialog() {
                     cloudPromptPending = false;
                   }
                   setSetupInProgress(false);
-                  if (!hasPendingWorkDiscovery(workDiscovery) && !cloudPromptPending) leaveExperience();
+                  if (!cloudPromptPending) leaveExperience();
                 }}
                 onPendingChange={setSetupPending}
                 onDismiss={dismissExperience}
@@ -151,7 +151,7 @@ export function OnboardingDialog() {
               />
             ) : experience.stage === 'cloud' ? (
               <CloudOnboardingCard
-                context={pathname.startsWith('/chat') ? 'chat' : pathname === '/personal' ? 'personal' : 'general'}
+                context={pathname.startsWith('/chat') ? 'chat' : pathname === '/assistant' ? 'personal' : 'general'}
                 onDismiss={() => void dismissCloud().catch(closeExperience)}
                 onConnected={() => {
                   void cloudOnboarding.refresh().catch(closeExperience);

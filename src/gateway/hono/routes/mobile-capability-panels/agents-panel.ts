@@ -10,8 +10,8 @@ import {
   type ExternalRuntimeProbeResult,
 } from '../../../../agent/external/index.js';
 import { McpDraftError } from '../../../../agent/mcp/connection-drafts.js';
-import { getPersonalAgent, personalAgentId } from '../../../../personal-agent/repository.js';
-import { patchPersonalProfile } from '../../../../personal-agent/service.js';
+import { getAssistant, assistantAgentId } from '../../../../assistant/repository.js';
+import { patchAssistantProfile } from '../../../../assistant/service.js';
 import type { GatewayService } from '../../../service.js';
 import { text, toggle, type Command, type Field, type Panel, type Translator } from './types.js';
 
@@ -38,9 +38,9 @@ export function createAgentsPanelHandler(service: GatewayService) {
   return async function agent(id: string, owner: string, t: Translator, command?: Command): Promise<Panel> {
     const repository = new AgentCatalogRepository();
     let entry = repository.get(id);
-    const personal = getPersonalAgent(owner);
+    const personal = getAssistant(owner);
     const own = personal?.agentId === id && personal.state === 'ready' ? personal : undefined;
-    if (!entry || entry.deletedAt || (!own && (id === personalAgentId(owner) || /^personal-[0-9a-f]{12}$/.test(id)))) {
+    if (!entry || entry.deletedAt || (!own && (id === assistantAgentId(owner) || /^assistant-[0-9a-f]{12}$/.test(id)))) {
       throw new McpDraftError(404, 'Agent not found.');
     }
     const isExternal = Boolean(entry.execution);
@@ -48,7 +48,7 @@ export function createAgentsPanelHandler(service: GatewayService) {
       if (entry.revision !== command.revision) throw new McpDraftError(409, 'This profile changed. Reopen the panel.');
       const name = z.string().trim().min(1).max(own ? 40 : 100).parse(command.values.name);
       if (own) {
-        if (!await patchPersonalProfile(service, owner, own.revision, name, own.appearance)) {
+        if (!await patchAssistantProfile(service, owner, own.revision, name, own.appearance)) {
           throw new McpDraftError(409, 'This profile changed. Reopen the panel.');
         }
       } else {

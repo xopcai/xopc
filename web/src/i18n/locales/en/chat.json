@@ -61,7 +61,7 @@
         "note": "Note",
         "calendar_event": "Event",
         "automation": "Automation",
-        "personal_follow_up": "Follow-up",
+        "follow_up": "Follow-up",
         "local_app": "App",
         "chat_preview": "Chat preview",
         "file": "File",

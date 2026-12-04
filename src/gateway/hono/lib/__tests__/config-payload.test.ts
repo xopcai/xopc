@@ -121,7 +121,7 @@ describe('buildSafeWebConfigPayload', () => {
     } as never);
 
     expect(payload.userContext.contextPlanning.compaction).toEqual({
-      personalIdle: {
+      assistantIdle: {
         enabled: true,
         idleMs: 10_000,
         triggerThreshold: 0.6,

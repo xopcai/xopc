@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { copySqliteAssets } from './sqlite-assets.mjs';
 import { buildGatewayBundle } from './build-gateway-bundle.mjs';
-import { buildPersonalResultWorker } from './build-personal-result-worker.mjs';
+import { buildTaskResultWorker } from './build-task-result-worker.mjs';
 
 const logLevel = process.env.XOPC_BUILD_VERBOSE === '1' ? 'info' : 'warn';
 const extraArgs = process.argv.slice(2);
@@ -30,7 +30,7 @@ if (code !== 0) {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..');
 
-await buildPersonalResultWorker(root, join(root, 'dist/src/personal-agent/result-extraction.js'));
+await buildTaskResultWorker(root, join(root, 'dist/src/tasks/result-reader/result-extraction.js'));
 
 copySqliteAssets(join(root, 'src/storage/sqlite'), join(root, 'dist/src/storage/sqlite'));
 const catalogDir = join(root, 'dist/src/local-apps/catalog/apps');

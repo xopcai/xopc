@@ -9,7 +9,7 @@ import {
 } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcChatAttachment, XopcChatAgent } from '../model/chat';
-import { XopcPersonalAgentRecord } from '../model/personalAgent';
+import { XopcAssistantRecord } from '../model/assistant';
 import { loadCapabilities, XopcCapabilityItem, XopcCapabilityPage } from '../repository/capabilitiesRepository';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { CAPABILITY_CARD_CORNER, CAPABILITY_CARD_GAP, CAPABILITY_CARD_HEIGHT, CAPABILITY_CARD_PADDING,
@@ -26,18 +26,18 @@ import {
   XopcPageHeader,
   XopcPageSearchField,
 } from './MobileComponents';
-import { XopcPersonalAgentAvatar } from './PersonalAgentAvatar';
+import { XopcAssistantAvatar } from './AssistantAvatar';
 
 const categories: string[] = ['plugins', 'skills', 'connections', 'devices', 'agents', 'channels'];
 const groups: string[] = ['attention', 'assistant', 'expert', 'connected', 'installed', 'configured', 'disabled', 'available'];
 
 @ComponentV2
 export struct XopcCapabilitiesView {
-  @Param personal: XopcPersonalAgentRecord | null = null;
+  @Param assistant: XopcAssistantRecord | null = null;
   @Param initialCategory: string = '';
   @Event onExit: () => void = (): void => {};
-  @Event onOpenAgent: (id: string, personal: boolean) => void = (_id: string, _personal: boolean): void => {};
-  @Event onPersonalChanged: () => void = (): void => {};
+  @Event onOpenAgent: (id: string, isAssistant: boolean) => void = (_id: string, _isAssistant: boolean): void => {};
+  @Event onAssistantChanged: () => void = (): void => {};
   @Event onSetupChat: (prompt: string, agentSetup: boolean) => void = (_prompt: string, _agentSetup: boolean): void => {};
   @Event onDeviceChat: (id: string) => void = (_id: string): void => {};
   @Event onDeviceFile: (attachment: XopcChatAttachment) => Promise<void> = async (_attachment: XopcChatAttachment): Promise<void> => {};
@@ -160,7 +160,7 @@ export struct XopcCapabilitiesView {
   private matches(): XopcCapabilityItem[] {
     if (!this.catalog) return [];
     let rows = this.catalog.items;
-    const personal = this.personal;
+    const assistant = this.assistant;
     if (this.category === 'agents') {
       rows = rows.map((item: XopcCapabilityItem): XopcCapabilityItem => {
         const agent: XopcChatAgent = { id: item.id, name: item.name, description: item.description, avatar: item.avatar };
@@ -168,9 +168,9 @@ export struct XopcCapabilitiesView {
           description: this.getLabel(agentDisplayDescription(agent)), group: item.group, avatar: item.avatar, iconUrl: item.iconUrl };
       });
     }
-    if (this.category === 'agents' && personal?.state === 'ready') {
-      const own: XopcCapabilityItem = { id: personal.agentId, name: personal.displayName,
-        description: this.getLabel($r('app.string.capability_personal_description')), group: 'assistant' };
+    if (this.category === 'agents' && assistant?.state === 'ready') {
+      const own: XopcCapabilityItem = { id: assistant.agentId, name: assistant.displayName,
+        description: this.getLabel($r('app.string.capability_assistant_description')), group: 'assistant' };
       rows = [own].concat(rows.filter((item: XopcCapabilityItem): boolean => item.id !== own.id));
     }
     const query = this.query.trim().toLowerCase();
@@ -185,9 +185,9 @@ export struct XopcCapabilitiesView {
   @Builder
   icon(item: XopcCapabilityItem) {
     if (this.category === 'agents') {
-      XopcPersonalAgentAvatar({ agentId: item.id, extent: 48, compact: true, activePage: false,
-        appearance: this.personal?.agentId === item.id ? this.personal?.appearance ?? 'loopi' : 'configured',
-        revision: this.personal?.agentId === item.id ? this.personal?.revision ?? 0 : 0,
+      XopcAssistantAvatar({ agentId: item.id, extent: 48, compact: true, activePage: false,
+        appearance: this.assistant?.agentId === item.id ? this.assistant?.appearance ?? 'loopi' : 'configured',
+        revision: this.assistant?.agentId === item.id ? this.assistant?.revision ?? 0 : 0,
         avatarReference: item.avatar ?? '', fallbackLabel: item.name })
     } else {
       XopcCapabilityLogo({ category: this.category, iconUrl: item.iconUrl ?? '', label: item.name })
@@ -234,7 +234,7 @@ export struct XopcCapabilitiesView {
         .onClick((): void => {
           if (this.category === 'agents') {
             this.getUIContext().getFocusController().clearFocus();
-            this.onOpenAgent(item.id, item.id === this.personal?.agentId);
+            this.onOpenAgent(item.id, item.id === this.assistant?.agentId);
           } else this.showDetail(item);
         })
       if (this.category === 'agents') {
@@ -258,13 +258,13 @@ export struct XopcCapabilitiesView {
       XopcCapabilityPanelView({ category: this.category, itemId: this.detail.targetId && this.category !== 'connections'
         ? this.detail.targetId : this.detail.id, itemName: this.detail.name, description: this.detail.description ?? '',
         iconUrl: this.detail.iconUrl ?? '', avatarReference: this.detail.avatar ?? '',
-        appearance: this.detail.id === this.personal?.agentId ? this.personal?.appearance ?? 'loopi' : 'configured',
-        avatarRevision: this.detail.id === this.personal?.agentId ? this.personal?.revision ?? 0 : 0,
+        appearance: this.detail.id === this.assistant?.agentId ? this.assistant?.appearance ?? 'loopi' : 'configured',
+        avatarRevision: this.detail.id === this.assistant?.agentId ? this.assistant?.revision ?? 0 : 0,
         onClose: (): void => { this.detailOpen = false; },
         onExpandedChange: (expanded: boolean): void => { this.detailExpanded = expanded; },
         onChanged: (): void => {
           void this.load(true);
-          if (this.detail?.id && this.detail.id === this.personal?.agentId) this.onPersonalChanged();
+          if (this.detail?.id && this.detail.id === this.assistant?.agentId) this.onAssistantChanged();
         },
         onUseInChat: (prompt: string): void => {
           this.pendingChatPrompt = this.detail ? nameCapabilityPrompt(prompt, this.detail.id, this.detail.name) : prompt;
