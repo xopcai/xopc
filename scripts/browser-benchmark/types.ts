@@ -61,6 +61,7 @@ export interface BrowserEvalTaskReport {
   modelRef: string;
   graderReason: string;
   summary: string;
+  finalAnswer?: string;
   visitedOrigins: string[];
   blockedEventsCount: number;
   takeoverRequested: boolean;

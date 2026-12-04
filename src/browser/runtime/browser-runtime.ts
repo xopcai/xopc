@@ -15,6 +15,7 @@ import { checkPostRedirectUrl, assertBrowserUrlAllowed, containsApiKeyPattern, e
 import { BrowserUploadStaging, isPathWithinAllowedRoots, isSensitiveUploadPath } from '../upload-staging.js';
 import type { BrowserDriver, BrowserPrimitiveInput, ManagedBrowserLiveHandle } from '../drivers/browser-driver.js';
 import { classifyBrowserRisk } from '../policy/browser-policy.js';
+import { verifyBrowserExpectation } from '../verification/expectation.js';
 
 export interface BrowserRuntimeOptions {
   getConfig: () => Config['browser'];
@@ -357,6 +358,7 @@ export class BrowserRuntime {
     if (input.steps.length === 0 || input.steps.length > config.limits.maxSequenceLength) {
       return failure('INVALID_INPUT', `Sequence length must be between 1 and ${config.limits.maxSequenceLength}.`);
     }
+    const startedAt = Date.now();
     const initialDocument = session.observation?.documentId;
     let revision = input.revision;
     let last: BrowserControlResult | undefined;
@@ -368,24 +370,31 @@ export class BrowserRuntime {
     }
     if (this.actionDenied(input, highestRisk)) return failure('INVALID_INPUT', `Browser action is denied by policy (${highestRisk}).`);
 
-    for (const step of input.steps) {
-      const primitive = { ...step, sessionId: session.id, revision } as BrowserPrimitiveInput;
+    for (const [index, step] of input.steps.entries()) {
+      const expect = step.expect ?? (index === input.steps.length - 1 ? input.expect : undefined);
+      const primitive: BrowserPrimitiveInput = { ...step, sessionId: session.id, target: input.target, revision, expect };
       if (signal?.aborted) return failure('ABORTED', 'Operation was aborted.');
-      last = await driver.perform(session.id, primitive, signal);
+      last = await this.dispatch(driver, session, primitive, signal);
       if (!last.ok) return last;
+      if (riskRank(last.receipt.risk) > riskRank(highestRisk)) highestRisk = last.receipt.risk;
       const observation = last.receipt.observation;
       if (observation) {
         session.observation = observation;
         revision = observation.revision;
-        if (initialDocument && observation.documentId !== initialDocument) {
+        if (index < input.steps.length - 1 && initialDocument && observation.documentId !== initialDocument) {
           return failure('STALE_OBSERVATION', 'Sequence stopped because navigation replaced the document.', observation);
         }
       }
     }
     if (!last?.ok) return failure('INVALID_INPUT', 'Sequence did not execute.');
+    if (input.expect) {
+      const observation = last.receipt.observation;
+      const mismatch = observation ? verifyBrowserExpectation(input.expect, observation) : 'Sequence did not produce a final observation.';
+      if (mismatch) return failure('EXPECTATION_FAILED', mismatch, observation);
+    }
     return {
       ok: true,
-      receipt: { ...last.receipt, action: 'sequence', risk: highestRisk },
+      receipt: { ...last.receipt, action: 'sequence', risk: highestRisk, durationMs: Date.now() - startedAt },
     };
   }
 
