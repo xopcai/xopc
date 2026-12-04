@@ -679,6 +679,17 @@
       "pickerDrives": "Drives"
     },
     "maxAttachmentsReached": "Maximum {{max}} files per message. Remove some to add more.",
+    "scheduleButton": {
+      "idle": "Watch this task",
+      "draft": "Watch pending confirmation",
+      "active": "Watching this task",
+      "directActive": "Scheduled messages active",
+      "paused": "Follow-up paused",
+      "completed": "Follow-up ended",
+      "expired": "Follow-up expired",
+      "failed": "Follow-up failed",
+      "cancelled": "Follow-up cancelled"
+    },
     "maxAttachmentsTruncated": "{{dropped}} file(s) not added (limit {{max}} per message).",
     "attachmentFileTooLarge": "File \"{{name}}\" is too large (max {{maxSize}} per file).",
     "attachmentLoadFailed": "Failed to load attachment: {{name}}",

@@ -47,7 +47,7 @@ async function readDiskConfig(
   const snapshot = readConfigFileSnapshot(configPath);
   const cfg = snapshot.config;
   await assertChannelPluginsIfNeeded(cfg, assertChannelPlugins);
-  if (!deferApplicationBootstrap) snapshot.discardRetiredFields();
+  if (!deferApplicationBootstrap) snapshot.persistUpgrade();
   return cfg;
 }
 
