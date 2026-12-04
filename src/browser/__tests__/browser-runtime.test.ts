@@ -177,4 +177,29 @@ describe('BrowserRuntime', () => {
     expect(driver.perform).toHaveBeenCalledTimes(actions.length);
     expect(emit.mock.calls.some(([event]) => event === 'browser.approval.required')).toBe(false);
   });
+
+  it('keeps the tab binding on each step and verifies the final sequence expectation', async () => {
+    const { runtime, driver } = setup('allow');
+    const first = observation('https://example.com/form');
+    const second = { ...first, revision: 2, textExcerpt: 'Draft' };
+    const third = { ...first, revision: 3, textExcerpt: 'Submitting' };
+    vi.mocked(driver.observe).mockResolvedValue(first);
+    vi.mocked(driver.perform).mockImplementation(async (_session, input) => ({ ok: true, receipt: {
+      action: input.action, risk: 'draft', durationMs: 1, verified: true,
+      observation: input.action === 'fill' ? second : third,
+    } }));
+
+    const target = { kind: 'attached_tab' as const, bindingId: 'tab-binding' };
+    await runtime.execute('task-a', { action: 'observe', target });
+    const expectation = { textIncludes: 'Saved' };
+    const result = await runtime.execute('task-a', { action: 'sequence', target, revision: 1, expect: expectation,
+      steps: [{ action: 'fill', ref: 'title', value: 'Draft' }, { action: 'click', ref: 'save' }],
+    });
+
+    expect(driver.perform).toHaveBeenCalledTimes(2);
+    expect(driver.perform).toHaveBeenNthCalledWith(1, expect.any(String), expect.objectContaining({ target, revision: 1 }), undefined);
+    expect(driver.perform).toHaveBeenNthCalledWith(2, expect.any(String), expect.objectContaining({ target, revision: 2, expect: expectation }), undefined);
+    expect(result).toMatchObject({ ok: false, error: { code: 'EXPECTATION_FAILED', observation: third } });
+    expect(runtime.getLastObservationForTask('task-a')).toEqual(third);
+  });
 });

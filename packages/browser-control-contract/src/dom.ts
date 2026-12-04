@@ -24,14 +24,22 @@ export async function browserDom(input: {
   } as Record<string, string>)[element.tagName]
     || (element.tagName === 'INPUT' ? element.type === 'checkbox' ? 'checkbox' : element.type === 'radio' ? 'radio'
       : ['submit', 'button', 'reset'].includes(element.type) ? 'button' : 'textbox' : 'text');
-  const name = (element: any): string => normalize(
-    (element.getAttribute('aria-labelledby') || '').split(/\s+/).map((id: string) => doc.getElementById(id)?.textContent || '').join(' ')
-    || element.getAttribute('aria-label') || element.labels?.[0]?.textContent
-    || (element.tagName === 'FIELDSET' ? element.querySelector('legend')?.textContent : '')
-    || element.getAttribute('alt') || element.getAttribute('placeholder')
-    || (['submit', 'button', 'reset'].includes(element.type) ? element.value : '')
-    || element.innerText || element.getAttribute('title') || '',
-  );
+  const name = (element: any): string => {
+    const renderedText = typeof element.innerText === 'string' ? element.innerText.trim() : '';
+    const imageLabel = element.tagName === 'A' && !renderedText
+      ? Array.from<any>(element.querySelectorAll('img[alt]')).find(image => image.alt.trim()
+          && image.getClientRects().length > 0 && image.getAttribute('aria-hidden') !== 'true'
+          && root.getComputedStyle(image).visibility !== 'hidden')?.alt
+      : '';
+    return normalize(
+      (element.getAttribute('aria-labelledby') || '').split(/\s+/).map((id: string) => doc.getElementById(id)?.textContent || '').join(' ')
+      || element.getAttribute('aria-label') || element.labels?.[0]?.textContent
+      || (element.tagName === 'FIELDSET' ? element.querySelector('legend')?.textContent : '')
+      || element.getAttribute('alt') || element.getAttribute('placeholder')
+      || (['submit', 'button', 'reset'].includes(element.type) ? element.value : '')
+      || renderedText || imageLabel || element.getAttribute('title') || '',
+    );
+  };
   const describe = (element: any): BrowserSemanticTarget => {
     const container = element.parentElement?.closest('form,fieldset,section,[role="region"],[role="group"],[role="dialog"]');
     return {

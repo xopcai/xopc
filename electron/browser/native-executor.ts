@@ -408,7 +408,7 @@ export class EmbeddedBrowserNativeExecutor {
         };
       }
 
-      if (input.action === 'click_at' || input.action === 'history') {
+      if (input.action === 'click_at' || input.action === 'history' || input.action === 'extract') {
         return {
           version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
           dispatch: 'notStarted',

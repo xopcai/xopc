@@ -13,7 +13,7 @@ Available actions:
 - \`wait\`: wait for page idle, text, or a ref visibility state.
 - \`upload\`: attach workspace files to a file input.
 - \`tabs\`: list, create, activate, or close task-owned tabs.
-- \`sequence\`: run a short list of same-document ref actions.
+- \`sequence\`: run a short list using current document refs. Put an authorized action that may navigate last and inspect the returned page.
 - \`request_user\`: pause and hand control to the user for login, CAPTCHA, MFA, or payment confirmation.
 - \`close\`: close the task-owned browser session.
 

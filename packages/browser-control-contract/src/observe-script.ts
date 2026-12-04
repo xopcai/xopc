@@ -191,7 +191,11 @@ export function runEmbeddedDomOperation(input: EmbeddedDomOperation): unknown {
     const directLabel = inputEl.labels?.[0]?.textContent || '';
     const legend = el.tagName.toUpperCase() === 'FIELDSET' ? el.querySelector('legend')?.textContent || '' : '';
     const buttonValue = ['submit', 'button', 'reset'].includes((inputEl.type || '').toLowerCase()) ? inputEl.value || '' : '';
-    const text = (el as HTMLElement).innerText || el.textContent || '';
+    const innerText = (el as HTMLElement).innerText;
+    const renderedText = typeof innerText === 'string' ? innerText : (el.textContent || '');
+    const imageLabel = el.tagName === 'A' && !renderedText.trim()
+      ? Array.from(el.querySelectorAll<HTMLImageElement>('img[alt]')).find(image => image.alt.trim() && isVisible(image))?.alt
+      : '';
     return normalize(
       labelText
       || el.getAttribute('aria-label')
@@ -200,7 +204,8 @@ export function runEmbeddedDomOperation(input: EmbeddedDomOperation): unknown {
       || el.getAttribute('alt')
       || el.getAttribute('placeholder')
       || buttonValue
-      || text
+      || renderedText.trim()
+      || imageLabel
       || el.getAttribute('title')
       || '',
     );

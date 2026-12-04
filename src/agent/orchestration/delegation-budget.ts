@@ -24,7 +24,7 @@ export function resolveDelegationBudget(tier: DelegationBudgetTier = 'standard',
 
 /** Reserve the last 20% for one tool-free handoff, without bypassing hard limits. */
 export function createDelegationBudgetPolicy(budget: ReturnType<typeof resolveDelegationBudget>,
-  options: { isComplete?: () => boolean; authorizeToolCall?: AgentTurnPolicyOptions['authorizeToolCall'] },
+  options: { isComplete?: () => boolean; authorizeToolCall?: AgentTurnPolicyOptions['authorizeToolCall']; finalizeFromEvidence?: boolean },
   now = Date.now) {
   const startedAt = now();
   const usage = { toolCalls: 0, totalTokens: 0, modelTurns: 0, toolFailures: 0, elapsedMs: 0 };
@@ -49,7 +49,9 @@ export function createDelegationBudgetPolicy(budget: ReturnType<typeof resolveDe
     handoffRequested = true;
     continuation = handoff();
   };
-  const handoff = () => `Delegation budget is approaching its ${handoffReason} limit. Do not call more tools. Return a concise handoff now: findings with file/line or source evidence, incomplete work, and precise next steps (including unread ranges). Do not claim the task is complete.`;
+  const handoff = () => `Delegation budget is approaching its ${handoffReason} limit. Do not call more tools. ${options.finalizeFromEvidence
+    ? 'Return the final answer in the format requested by the task. Report success only if prior browser evidence already confirms every requested outcome. Otherwise report confirmed progress, the unresolved requirement, and the next step.'
+    : 'Return a concise handoff now: findings with file/line or source evidence, incomplete work, and precise next steps (including unread ranges). Do not claim the task is complete.'}`;
   const policy: AgentTurnPolicy = {
     reset() {},
     beforeModelRequest(signal) {
