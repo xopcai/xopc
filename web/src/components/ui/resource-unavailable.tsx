@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { WORK_PATH } from '@/navigation/product-navigation';
 import { useLocaleStore } from '@/stores/locale-store';
 
 /** Deep links always explain the limitation and have a history-independent exit. */
@@ -13,6 +14,6 @@ export function ResourceUnavailable({ kind, missing = true, backTo, retry }: {
     : missing ? (zh ? `找不到${names[kind]}` : `${names[kind]} not found`) : (zh ? `暂时无法加载${names[kind]}` : `Unable to load ${names[kind].toLowerCase()}`);
   return <section className="mx-auto my-8 w-full max-w-xl space-y-3 rounded-xl border border-edge bg-surface-panel p-6" role="status">
     <h2 className="text-base font-semibold text-fg">{title}</h2>
-    <div className="flex gap-4 text-sm"><Link className="text-accent hover:underline" to={backTo}>{backTo === '/' ? (zh ? '返回工作台' : 'Back to work') : backTo.startsWith('/settings/') ? (zh ? '返回设置' : 'Back to settings') : (zh ? '返回列表' : 'Back to list')}</Link>{retry ? <button className="text-accent hover:underline" onClick={retry}>{zh ? '重试' : 'Retry'}</button> : null}</div>
+    <div className="flex gap-4 text-sm"><Link className="text-accent hover:underline" to={backTo}>{backTo === WORK_PATH ? (zh ? '返回工作台' : 'Back to work') : backTo.startsWith('/settings/') ? (zh ? '返回设置' : 'Back to settings') : (zh ? '返回列表' : 'Back to list')}</Link>{retry ? <button className="text-accent hover:underline" onClick={retry}>{zh ? '重试' : 'Retry'}</button> : null}</div>
   </section>;
 }

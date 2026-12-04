@@ -49,12 +49,13 @@ import { isChatPreviewPath } from '@/lib/chat-preview-origin';
 import { cn } from '@/lib/cn';
 import { isElectronDarwin } from '@/lib/electron-window-chrome';
 import { loadWorkDiscoveryOverlay } from '@/lib/route-preload';
+import { WORK_PATH } from '@/navigation/product-navigation';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useSettingsNavigationOrigin } from '@/features/settings/use-settings-navigation-origin';
 
-const WORKBENCH_CANVAS_PATHS = new Set(['/', '/projects', '/tasks', '/space', '/notes', '/apps', '/local-apps', '/automations']);
+const WORKBENCH_CANVAS_PATHS = new Set([WORK_PATH, '/projects', '/tasks', '/space', '/notes', '/apps', '/local-apps', '/automations']);
 
 const WorkDiscoveryOverlay = lazy(() =>
   loadWorkDiscoveryOverlay().then((module) => ({ default: module.WorkDiscoveryOverlay })),
@@ -300,7 +301,7 @@ function AppShellContent() {
                   {(
                     <div
                       key={routeKey}
-                      data-workbench-page-scroll={pathname === '/' ? '' : undefined}
+                      data-workbench-page-scroll={routeKey === 'work' ? '' : undefined}
                       className={cn(
                         'flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden',
                         routeKey !== 'settings' && routeKey !== 'chat' && 'page-enter',

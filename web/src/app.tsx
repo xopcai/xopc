@@ -12,6 +12,7 @@ import { ChatRouteLayout } from '@/features/chat/chat-route-layout';
 import { CHAT_SESSION_ROUTE_PATH } from '@/features/chat/chat-session-route';
 import { DesktopPetEventBridge } from '@/features/desktop-pet/desktop-pet-event-bridge';
 import { ExtensionProvider } from '@/features/extensions/extension-provider';
+import { TASK_DETAIL_MODAL_PARAM, WORK_TASK_REVIEW_PARAM } from '@/features/tasks/task-detail-route';
 import {
   loadAgentBrowserSettingsPage,
   loadComputerSettingsPage,
@@ -38,6 +39,7 @@ import {
   loadCapabilitiesSettingsPanel,
   loadDeepUnderstandingOnboarding,
 } from '@/lib/route-preload';
+import { WORK_PATH } from '@/navigation/product-navigation';
 import { SwrProvider } from '@/providers/swr-provider';
 import { syncFontScaleAfterHydration, useFontScaleStore } from '@/stores/font-scale-store';
 import { syncElectronLocaleAfterHydration, useLocaleStore } from '@/stores/locale-store';
@@ -138,12 +140,21 @@ function LegacyAppsRedirect() {
   return <Navigate to={`${base}${location.search}`} state={location.state} replace />;
 }
 
+function HomeRedirect() {
+  const { search, hash, state } = useLocation();
+  const params = new URLSearchParams(search);
+  const pathname = params.has(TASK_DETAIL_MODAL_PARAM) || params.has(WORK_TASK_REVIEW_PARAM)
+    ? WORK_PATH
+    : '/personal';
+  return <Navigate to={{ pathname, search, hash }} state={state} replace />;
+}
+
 function NotFoundRoute() {
   const zh = useLocaleStore((state) => state.language) === 'zh';
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-fg">
       <h1 className="text-xl font-semibold">{zh ? '页面不存在' : 'Page not found'}</h1>
-      <Link to="/" className="text-accent-fg hover:underline">{zh ? '返回工作台' : 'Back to work'}</Link>
+      <Link to={WORK_PATH} className="text-accent-fg hover:underline">{zh ? '返回工作台' : 'Back to work'}</Link>
     </div>
   );
 }
@@ -171,6 +182,10 @@ const router = createHashRouter([
   },
   {
     path: '/',
+    element: <HomeRedirect />,
+    errorElement: <RouteErrorFallback />,
+  },
+  {
     element: <AppShell />,
     errorElement: <RouteErrorFallback />,
     children: [
@@ -181,7 +196,7 @@ const router = createHashRouter([
         element: <Suspense fallback={<SecondaryRouteFallback />}><PersonalPage /></Suspense>,
       },
       {
-        index: true,
+        path: WORK_PATH,
         element: (
           <Suspense fallback={<SecondaryRouteFallback />}>
             <HomePage />
