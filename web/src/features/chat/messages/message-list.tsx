@@ -42,6 +42,7 @@ export const MessageList = memo(function MessageList({
   personal = false,
   authToken,
   conversationId,
+  externalAgentId,
   workspaceConversationId,
   projectId,
   streaming,
@@ -77,6 +78,7 @@ export const MessageList = memo(function MessageList({
   personal?: boolean;
   authToken?: string;
   conversationId?: string | null;
+  externalAgentId?: string;
   /** Persistent session whose workspace backs file links in this message list. */
   workspaceConversationId?: string | null;
   projectId?: string | null;
@@ -263,6 +265,7 @@ export const MessageList = memo(function MessageList({
           followUpTrigger={followUpTrigger}
           authToken={authToken}
           conversationId={conversationId}
+          externalAgentId={externalAgentId}
           workspaceConversationId={workspaceConversationId}
           projectId={projectId}
           isStreaming={isStreamRow}
