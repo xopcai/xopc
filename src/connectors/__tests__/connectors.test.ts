@@ -273,8 +273,8 @@ describe('connector install and instances', () => {
     setComposioToolkitScope(config, 'github', 'admin');
     expect(canUseComposioAction(config, 'GITHUB_DELETE_A_REPOSITORY').ok).toBe(true);
     expect(canUseComposioAction(config, 'GITHUB_LIST_WORKFLOWS')).toMatchObject({
-      ok: false,
-      reason: expect.stringContaining('not in the curated github action catalog'),
+      ok: true,
+      scope: 'read',
     });
   });
 

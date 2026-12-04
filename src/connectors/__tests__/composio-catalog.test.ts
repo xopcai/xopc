@@ -7,7 +7,6 @@ import {
 import { composioLogoResponse } from '../composio-logo.js';
 import {
   COMPOSIO_CONNECTORS,
-  isComposioActionAllowedByCatalog,
   scopeForComposioAction,
   toolkitFromComposioSlug,
 } from '../composio.js';
@@ -157,41 +156,26 @@ describe('Composio agent-ready catalog', () => {
     for (const toolkit of COMPOSIO_AGENT_READY_TOOLKITS) {
       const prefix = toolkit.toUpperCase();
       expect(toolkitFromComposioSlug(`${prefix}_LIST_ITEMS`)).toBe(toolkit);
-      if (toolkit === 'github') {
-        expect(scopeForComposioAction(`${prefix}_LIST_ITEMS`)).toMatchObject({ curated: false });
-        expect(scopeForComposioAction(`${prefix}_CREATE_ITEM`)).toMatchObject({ curated: false });
-        expect(scopeForComposioAction(`${prefix}_DELETE_ITEM`)).toMatchObject({ curated: false });
-      } else {
-        expect(scopeForComposioAction(`${prefix}_LIST_ITEMS`)).toMatchObject({ scope: 'read', curated: true });
-        expect(scopeForComposioAction(`${prefix}_CREATE_ITEM`)).toMatchObject({ scope: 'write', curated: true });
-        expect(scopeForComposioAction(`${prefix}_DELETE_ITEM`)).toMatchObject({ scope: 'admin', curated: true });
-      }
-      expect(scopeForComposioAction(`${prefix}_DO_SOMETHING_UNRECOGNIZED`)).toMatchObject({ scope: 'write', curated: false });
+      expect(scopeForComposioAction(`${prefix}_LIST_ITEMS`)).toMatchObject({ scope: 'read', curated: true });
+      expect(scopeForComposioAction(`${prefix}_CREATE_ITEM`)).toMatchObject({ scope: 'write', curated: true });
+      expect(scopeForComposioAction(`${prefix}_DELETE_ITEM`)).toMatchObject({ scope: 'admin', curated: true });
+      expect(scopeForComposioAction(`${prefix}_DO_SOMETHING_UNRECOGNIZED`)).toMatchObject({ scope: 'admin', curated: false });
     }
   });
 
-  it('matches OpenHuman GitHub curation and rejects uncurated GitHub actions', () => {
-    expect(scopeForComposioAction('GITHUB_GET_THE_AUTHENTICATED_USER')).toEqual({
-      toolkit: 'github',
-      scope: 'read',
-      curated: true,
+  it('uses provider effect hints for newly published actions while retaining higher local risk', () => {
+    expect(scopeForComposioAction('GITHUB_LIST_WORKFLOWS')).toMatchObject({ scope: 'read', curated: true });
+    expect(scopeForComposioAction('GITHUB_CREATE_AN_ISSUE')).toMatchObject({ scope: 'write', curated: true });
+    expect(scopeForComposioAction('GITHUB_ADD_A_REPOSITORY_COLLABORATOR')).toMatchObject({ scope: 'admin', curated: true });
+    expect(scopeForComposioAction('GMAIL_CHECK_AND_SEND')).toMatchObject({ scope: 'write', curated: true });
+    expect(scopeForComposioAction('SLACK_OPEN_DM', ['readOnlyHint'])).toMatchObject({ scope: 'write', curated: true });
+    expect(scopeForComposioAction('LINEAR_MATERIALIZE_ISSUE', ['createHint'])).toMatchObject({ scope: 'write', curated: true });
+    expect(scopeForComposioAction('LINEAR_MATERIALIZE_ISSUE', ['updateHint'])).toMatchObject({ scope: 'write', curated: true });
+    expect(scopeForComposioAction('GOOGLE_ANALYTICS_FETCH_REPORT', [], 'google_analytics')).toMatchObject({
+      toolkit: 'google_analytics', scope: 'read', curated: true,
     });
-    expect(scopeForComposioAction('GITHUB_MERGE_A_PULL_REQUEST')).toEqual({
-      toolkit: 'github',
-      scope: 'write',
-      curated: true,
-    });
-    expect(scopeForComposioAction('GITHUB_DELETE_A_REPOSITORY')).toEqual({
-      toolkit: 'github',
-      scope: 'admin',
-      curated: true,
-    });
-    expect(scopeForComposioAction('GITHUB_LIST_WORKFLOWS')).toEqual({
-      toolkit: 'github',
-      scope: 'write',
-      curated: false,
-    });
-    expect(isComposioActionAllowedByCatalog('GITHUB_GET_AN_ISSUE')).toBe(true);
-    expect(isComposioActionAllowedByCatalog('GITHUB_LIST_WORKFLOWS')).toBe(false);
+    expect(scopeForComposioAction('LINEAR_INSPECT_ISSUE', ['readOnlyHint'])).toMatchObject({ scope: 'read', curated: true });
+    expect(scopeForComposioAction('LINEAR_INSPECT_ISSUE', ['readOnlyHint', 'destructiveHint'])).toMatchObject({ scope: 'admin', curated: true });
+    expect(scopeForComposioAction('SLACK_DELETES_A_MESSAGE_FROM_A_CHAT', ['readOnlyHint'])).toMatchObject({ scope: 'admin', curated: true });
   });
 });

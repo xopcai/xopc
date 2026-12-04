@@ -12,7 +12,6 @@ import {
   getConnectorInstallation,
   listConnectorConnections as listStoredConnectorConnections,
   upsertConnectorConnection,
-  upsertConnectorActionMetadata,
   upsertConnectorInstallation,
 } from '../storage/sqlite/connector-repository.js';
 import {
@@ -20,11 +19,13 @@ import {
   COMPOSIO_TOOLKIT_DISPLAY_NAMES,
   connectorDefinitionFromComposioToolkit,
 } from './composio-catalog.js';
+import { readComposioActions, scopeForComposioAction, toolkitFromComposioSlug } from './composio-actions.js';
 import { connectorIdentityKey } from './connector-identity.js';
 import { canAccessConnectorAccount, currentAccountConnections } from './account-access.js';
 import { getConnectorLearningPlan } from './learning-recipes.js';
 import {
   ComposioSessionsAdapter,
+  createComposioActionSession,
   assertComposioAccessConfigured,
   type ComposioToolkitAuthState,
 } from './composio-sessions.js';
@@ -34,6 +35,8 @@ import type {
   ConnectorDefinition,
   ConnectorInstallationPolicy,
 } from './types.js';
+
+export { scopeForComposioAction, toolkitFromComposioSlug } from './composio-actions.js';
 
 export type ComposioConnection = {
   supportsLearning: boolean;
@@ -106,97 +109,6 @@ export type ComposioConnectorHealth = {
 };
 
 const COMPOSIO_SCOPE_ORDER: Record<ComposioScope, number> = { read: 1, write: 2, admin: 3 };
-const COMPOSIO_AGENT_READY = new Set<string>(COMPOSIO_AGENT_READY_TOOLKITS);
-const STRICT_CURATED_TOOLKITS = new Set<string>(['github']);
-const READ_ACTION_TOKENS = ['GET', 'LIST', 'SEARCH', 'FETCH', 'FIND', 'LOOKUP', 'RETRIEVE', 'READ', 'QUERY', 'CHECK', 'DESCRIBE', 'DOWNLOAD'];
-const WRITE_ACTION_TOKENS = ['CREATE', 'UPDATE', 'SEND', 'POST', 'ADD', 'UPLOAD', 'REPLY', 'DRAFT', 'INVITE', 'ASSIGN', 'MOVE', 'COPY', 'EDIT', 'WRITE', 'PUBLISH', 'SCHEDULE'];
-const ADMIN_ACTION_TOKENS = ['DELETE', 'REMOVE', 'REVOKE', 'TRASH', 'ARCHIVE', 'CANCEL', 'DISCONNECT', 'DEACTIVATE'];
-
-const COMPOSIO_CURATED_ACTIONS: Record<string, Record<string, ComposioScope>> = {
-  gmail: {
-    GMAIL_GET_PROFILE: 'read',
-    GMAIL_FETCH_EMAILS: 'read',
-    GMAIL_GET_EMAIL: 'read',
-    GMAIL_LIST_LABELS: 'read',
-    GMAIL_SEND_EMAIL: 'write',
-    GMAIL_CREATE_EMAIL_DRAFT: 'write',
-    GMAIL_REPLY_TO_THREAD: 'write',
-    GMAIL_TRASH_EMAIL: 'admin',
-  },
-  googlecalendar: {
-    GOOGLECALENDAR_FIND_EVENT: 'read',
-    GOOGLECALENDAR_SYNC_EVENTS: 'read',
-    GOOGLECALENDAR_CREATE_EVENT: 'write',
-    GOOGLECALENDAR_UPDATE_EVENT: 'write',
-    GOOGLECALENDAR_DELETE_EVENT: 'admin',
-  },
-  googledrive: {
-    GOOGLEDRIVE_FIND_FILE: 'read',
-    GOOGLEDRIVE_GET_ABOUT: 'read',
-    GOOGLEDRIVE_GET_FILE_METADATA: 'read',
-    GOOGLEDRIVE_DOWNLOAD_FILE: 'read',
-    GOOGLEDRIVE_EXPORT_GOOGLE_WORKSPACE_FILE: 'read',
-    GOOGLEDRIVE_GET_CHANGES_START_PAGE_TOKEN: 'read',
-    GOOGLEDRIVE_LIST_CHANGES: 'read',
-    GOOGLEDRIVE_CREATE_FILE: 'write',
-    GOOGLEDRIVE_UPDATE_FILE: 'write',
-    GOOGLEDRIVE_DELETE_FILE: 'admin',
-  },
-  slack: {
-    SLACK_TEST_AUTH: 'read',
-    SLACK_LIST_CHANNELS: 'read',
-    SLACK_FETCH_CONVERSATION_HISTORY: 'read',
-    SLACK_SENDS_A_MESSAGE_TO_A_SLACK_CHANNEL: 'write',
-    SLACK_SEND_DIRECT_MESSAGE: 'write',
-  },
-  github: {
-    GITHUB_GET_THE_AUTHENTICATED_USER: 'read',
-    GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER: 'read',
-    GITHUB_GET_A_REPOSITORY: 'read',
-    GITHUB_GET_REPOSITORY: 'read',
-    GITHUB_LIST_REPOSITORY_COLLABORATORS: 'read',
-    GITHUB_SEARCH_REPOSITORIES: 'read',
-    GITHUB_SEARCH_CODE: 'read',
-    GITHUB_SEARCH_ISSUES_AND_PULL_REQUESTS: 'read',
-    GITHUB_SEARCH_USERS: 'read',
-    GITHUB_LIST_REPOSITORY_ISSUES: 'read',
-    GITHUB_GET_AN_ISSUE: 'read',
-    GITHUB_LIST_ISSUE_COMMENTS: 'read',
-    GITHUB_LIST_PULL_REQUESTS: 'read',
-    GITHUB_GET_A_PULL_REQUEST: 'read',
-    GITHUB_LIST_BRANCHES: 'read',
-    GITHUB_GET_A_BRANCH: 'read',
-    GITHUB_LIST_COMMITS: 'read',
-    GITHUB_GET_A_COMMIT: 'read',
-    GITHUB_CREATE_A_REPOSITORY_FOR_THE_AUTHENTICATED_USER: 'write',
-    GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS: 'write',
-    GITHUB_CREATE_A_COMMIT: 'write',
-    GITHUB_CREATE_A_COMMIT_COMMENT: 'write',
-    GITHUB_CREATE_AN_ISSUE: 'write',
-    GITHUB_UPDATE_AN_ISSUE: 'write',
-    GITHUB_CREATE_AN_ISSUE_COMMENT: 'write',
-    GITHUB_ADD_LABELS_TO_AN_ISSUE: 'write',
-    GITHUB_ADD_ASSIGNEES_TO_AN_ISSUE: 'write',
-    GITHUB_CREATE_A_PULL_REQUEST: 'write',
-    GITHUB_CREATE_PULL_REQUEST: 'write',
-    GITHUB_UPDATE_A_PULL_REQUEST: 'write',
-    GITHUB_MERGE_A_PULL_REQUEST: 'write',
-    GITHUB_CREATE_A_REVIEW_FOR_A_PULL_REQUEST: 'write',
-    GITHUB_CREATE_A_REVIEW_COMMENT_FOR_A_PULL_REQUEST: 'write',
-    GITHUB_CREATE_A_GIST: 'write',
-    GITHUB_DELETE_A_REPOSITORY: 'admin',
-    GITHUB_DELETE_A_REFERENCE: 'admin',
-    GITHUB_DELETE_A_FILE: 'admin',
-    GITHUB_ADD_A_REPOSITORY_COLLABORATOR: 'admin',
-  },
-  linear: {
-    LINEAR_LIST_ISSUES: 'read',
-    LINEAR_GET_ISSUE: 'read',
-    LINEAR_CREATE_ISSUE: 'write',
-    LINEAR_UPDATE_ISSUE: 'write',
-  },
-};
-
 const LOCAL_OWNER_PRINCIPAL = 'local-owner';
 
 function toolkitFromConnectionMetadata(connection: { id: string; metadata: Record<string, unknown> }): string {
@@ -239,44 +151,6 @@ export function getConfiguredComposioAuthConfigs(
   }, {});
 }
 
-export function toolkitFromComposioSlug(slug: string): string | undefined {
-  const upper = slug.trim().toUpperCase();
-  if (!upper) return undefined;
-  const known = [...COMPOSIO_AGENT_READY].sort((left, right) => right.length - left.length)
-    .find((toolkit) => upper === toolkit.toUpperCase() || upper.startsWith(`${toolkit.toUpperCase()}_`));
-  if (known) return known;
-  const prefix = upper.split('_')[0]?.toLowerCase();
-  return prefix || undefined;
-}
-
-export function scopeForComposioAction(slug: string): { toolkit?: string; scope: ComposioScope; curated: boolean } {
-  const toolkit = toolkitFromComposioSlug(slug);
-  if (!toolkit) return { scope: 'write', curated: false };
-  const scope = COMPOSIO_CURATED_ACTIONS[toolkit]?.[slug.trim().toUpperCase()];
-  if (scope) return { toolkit, scope, curated: true };
-  if (STRICT_CURATED_TOOLKITS.has(toolkit)) {
-    return { toolkit, scope: 'write', curated: false };
-  }
-  if (COMPOSIO_AGENT_READY.has(toolkit)) {
-    const tokens = slug.trim().toUpperCase().split('_');
-    if (tokens.some((token) => ADMIN_ACTION_TOKENS.some((verb) => token.startsWith(verb)))) {
-      return { toolkit, scope: 'admin', curated: true };
-    }
-    if (tokens.some((token) => READ_ACTION_TOKENS.some((verb) => token.startsWith(verb)))) {
-      return { toolkit, scope: 'read', curated: true };
-    }
-    if (tokens.some((token) => WRITE_ACTION_TOKENS.some((verb) => token.startsWith(verb)))) {
-      return { toolkit, scope: 'write', curated: true };
-    }
-  }
-  return { toolkit, scope: 'write', curated: false };
-}
-
-export function isComposioActionAllowedByCatalog(slug: string): boolean {
-  const action = scopeForComposioAction(slug);
-  return Boolean(action.toolkit && (action.curated || !STRICT_CURATED_TOOLKITS.has(action.toolkit)));
-}
-
 export function getComposioToolkitScope(config: Config | undefined, toolkit: string): ComposioScope {
   const record = config?.connectors?.instances?.[`composio-${normalizeToolkit(toolkit)}`];
   const raw = record && typeof record === 'object' && !Array.isArray(record)
@@ -294,17 +168,15 @@ export function setComposioToolkitScope(config: Config, toolkit: string, scope: 
   (record as Record<string, unknown>).scope = scope;
 }
 
-export function canUseComposioAction(config: Config | undefined, slug: string): { ok: true; toolkit?: string; scope: ComposioScope } | { ok: false; reason: string; toolkit?: string; scope: ComposioScope } {
-  const action = scopeForComposioAction(slug);
+function configuredToolkitForAction(config: Config | undefined, slug: string): string | undefined {
+  const toolkits = Object.keys(config?.connectors?.instances ?? {})
+    .filter(id => id.startsWith('composio-')).map(id => id.slice('composio-'.length));
+  return toolkitFromComposioSlug(slug, toolkits.length ? toolkits : undefined);
+}
+
+export function canUseComposioAction(config: Config | undefined, slug: string, tags?: readonly string[]): { ok: true; toolkit?: string; scope: ComposioScope } | { ok: false; reason: string; toolkit?: string; scope: ComposioScope } {
+  const action = scopeForComposioAction(slug, tags, configuredToolkitForAction(config, slug));
   if (!action.toolkit) return { ok: false, reason: `Unknown Composio toolkit for action: ${slug}`, scope: action.scope };
-  if (!isComposioActionAllowedByCatalog(slug)) {
-    return {
-      ok: false,
-      reason: `Composio action ${slug} is not in the curated ${action.toolkit} action catalog.`,
-      toolkit: action.toolkit,
-      scope: action.scope,
-    };
-  }
   const installed = config?.connectors?.instances?.[`composio-${action.toolkit}`];
   if (!installed) return { ok: false, reason: `Composio connector is not installed: ${action.toolkit}`, toolkit: action.toolkit, scope: action.scope };
   const allowedScope = getComposioToolkitScope(config, action.toolkit);
@@ -565,77 +437,58 @@ export async function startComposioAuthorize(
 
 export async function listComposioTools(toolkit: string, config?: Config, resolver = new CredentialResolver()): Promise<ComposioTool[]> {
   const normalizedToolkit = normalizeToolkit(toolkit);
-  const session = await new ComposioSessionsAdapter({ resolver }).createSession({
-    principalId: LOCAL_OWNER_PRINCIPAL,
-    toolkits: [normalizedToolkit],
-    authConfigs: getConfiguredComposioAuthConfigs(config, [normalizedToolkit]),
-  });
-  const payload = await session.search({
-    query: `List the available ${normalizedToolkit} actions and their exact input contracts.`,
-    toolkits: [normalizedToolkit],
-  });
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
-  const schemas = (payload as Record<string, unknown>).toolSchemas;
-  if (!schemas || typeof schemas !== 'object' || Array.isArray(schemas)) return [];
-  return Object.values(schemas).flatMap((value) => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
-    const row = value as Record<string, unknown>;
-    const slug = typeof row.toolSlug === 'string' ? row.toolSlug : undefined;
-    if (!slug) return [];
-    const action = scopeForComposioAction(slug);
-    if (config && !canUseComposioAction(config, slug).ok) return [];
-    const inputSchema = row.inputSchema;
-    upsertConnectorActionMetadata({
-      connectorId: `composio-${normalizedToolkit}`,
-      actionId: slug,
-      toolkit: normalizedToolkit,
-      scope: action.scope,
-      curated: action.curated,
-      inputSchema,
-      cachedAt: new Date().toISOString(),
+  const connectorId = `composio-${normalizedToolkit}`;
+  const adapter = new ComposioSessionsAdapter({ resolver });
+  const installation = config ? getComposioInstallationPolicy(config, normalizedToolkit) : undefined;
+  const active = currentAccountConnections(listStoredConnectorConnections({ principalId: LOCAL_OWNER_PRINCIPAL, connectorId }));
+  const accounts = installation ? active.filter(connection => canAccessConnectorAccount(connection, installation)) : active;
+  const searches = accounts.length ? accounts : active.length || installation?.selectedAccountIds != null ? [] : [undefined];
+  const results = await Promise.all(searches.map(async connection => {
+    const session = await createComposioActionSession(adapter, { principalId: LOCAL_OWNER_PRINCIPAL, toolkit: normalizedToolkit,
+      authConfigs: getConfiguredComposioAuthConfigs(config, [normalizedToolkit]), connection });
+    const payload = await session.search({
+      query: `List the available ${normalizedToolkit} actions and their exact input contracts.`,
+      toolkits: [normalizedToolkit],
     });
-    return [{
-      slug,
-      name: slug,
-      description: typeof row.description === 'string' ? row.description : undefined,
-      inputSchema,
-      scope: action.scope,
-      curated: action.curated,
-    }];
-  });
+    return readComposioActions(payload, connectorId, normalizedToolkit);
+  }));
+  const tools = new Map<string, ComposioTool>();
+  for (const { metadata, description } of results.flat()) {
+    const { actionId, scope, curated, inputSchema } = metadata;
+    const existing = tools.get(actionId);
+    if (existing && COMPOSIO_SCOPE_ORDER[existing.scope] > COMPOSIO_SCOPE_ORDER[scope]) continue;
+    tools.set(actionId, { slug: actionId, name: actionId, description, scope, curated, inputSchema });
+  }
+  return [...tools.values()].filter(tool => !config || (installation?.enabled
+    && COMPOSIO_SCOPE_ORDER[tool.scope] <= COMPOSIO_SCOPE_ORDER[installation.maxScope]));
 }
 
 export async function executeComposioTool(params: { slug: string; accountId?: string; arguments?: unknown; config?: Config }, resolver = new CredentialResolver()): Promise<unknown> {
-  const allowed = canUseComposioAction(params.config, params.slug);
-  if (allowed.ok === false) {
-    throw new Error(allowed.reason);
+  const toolkit = configuredToolkitForAction(params.config, params.slug);
+  if (!toolkit) throw new Error(`Unknown Composio toolkit for action: ${params.slug}`);
+  const connectorId = `composio-${toolkit}`;
+  if (!params.config?.connectors?.instances?.[connectorId]) {
+    throw new Error(`Composio connector is not installed: ${toolkit}`);
   }
-  if (!allowed.toolkit) throw new Error(`Unknown Composio toolkit for action: ${params.slug}`);
-  const connectorId = `composio-${allowed.toolkit}`;
-  const installation = getConnectorInstallation(`${connectorId}-${LOCAL_OWNER_PRINCIPAL}`);
-  if (!installation) throw new Error('Connector policy is unavailable.');
+  const installation = getComposioInstallationPolicy(params.config, toolkit);
   const adapter = new ComposioSessionsAdapter({ resolver });
   const fresh = await adapter.syncConnections({ principalId: LOCAL_OWNER_PRINCIPAL });
   const connections = currentAccountConnections(fresh.filter(candidate => canAccessConnectorAccount(candidate, installation)));
   const connection = params.accountId ? connections.find(candidate => candidate.accountId === params.accountId)
     : connections.length === 1 ? connections[0] : undefined;
   if (!connection) throw new Error('Select an available account explicitly.');
+  const session = await createComposioActionSession(adapter, { principalId: LOCAL_OWNER_PRINCIPAL, toolkit, connection });
+  const resultPayload = await session.search({ query: params.slug, toolkits: [toolkit] });
+  const action = readComposioActions(resultPayload, connectorId, toolkit).find(item => item.metadata.actionId === params.slug);
+  if (!action) throw new Error('The exact action contract is unavailable. Search for the action again.');
   const result = await adapter.executeWithPolicy({
     context: {
       principalId: LOCAL_OWNER_PRINCIPAL,
-      toolkits: [allowed.toolkit],
-      authConfigs: getConfiguredComposioAuthConfigs(params.config, [allowed.toolkit]),
+      toolkits: [toolkit],
     },
     installation,
     connection,
-    action: {
-      connectorId,
-      actionId: params.slug,
-      toolkit: allowed.toolkit,
-      scope: allowed.scope,
-      curated: scopeForComposioAction(params.slug).curated,
-      cachedAt: new Date().toISOString(),
-    },
+    action: action.metadata,
     args: params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments)
       ? params.arguments as Record<string, unknown>
       : {},
