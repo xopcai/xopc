@@ -48,7 +48,15 @@ describe('unified media generation across channels', () => {
     vi.stubEnv('XOPC_STATE_DIR', dir);
     vi.stubEnv('XOPC_LOG_FILE', 'false');
     resetXopcDatabaseSingletonForTest();
-    initializeTestAgentCatalog({ dbPath: join(dir, 'xopc.db') });
+    const catalog = initializeTestAgentCatalog();
+    const { defaults, revision } = catalog.getSettings();
+    catalog.updateDefaults({
+      ...defaults,
+      models: {
+        ...defaults.models,
+        imageGeneration: { primary: 'openai/gpt-image-1', fallbacks: [] },
+      },
+    }, revision);
   });
 
   afterEach(() => {
