@@ -16,7 +16,7 @@ const log = createLogger('BrowserDriverFactory');
 export async function createBrowserDriver(
   config: Config['browser'],
   endpointTools: EndpointToolRuntime,
-  options?: { downloadsDir?: string; extensionConnected?: boolean },
+  options?: { downloadsDir?: string; extensionConnected?: boolean; navigationOrigin?: string },
 ): Promise<BrowserDriver> {
   const limits = config.limits;
   let driver = config.driver;
@@ -53,7 +53,11 @@ export async function createBrowserDriver(
     downloadsDir: options?.downloadsDir,
     validateNavigationUrl: (url) => {
       try {
-        const host = new URL(url).hostname.toLowerCase();
+        const target = new URL(url);
+        if (options?.navigationOrigin && target.origin !== options.navigationOrigin) {
+          return { code: 'BLOCKED_URL', reason: 'Navigation is outside the benchmark fixture.' };
+        }
+        const host = target.hostname.toLowerCase();
         const privateAllowed = config.security.allowedPrivateHosts.some((candidate) => candidate.toLowerCase() === host);
         assertBrowserUrlAllowed(url, { privateHostAllowed: privateAllowed });
         const domainDecision = evaluateDomainPolicy(url, config.security.domainPolicy);

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 
 import type { Api, Model } from '@earendil-works/pi-ai';
+import { config as loadEnvironment } from 'dotenv';
 
 import { createDelegateChildHandle } from '../src/agent/child-agent-factory.js';
 import { createBrowserUseTool } from '../src/agent/tools/browser/tool/browser-use-tool.js';
@@ -12,8 +13,9 @@ import { createBrowserDriver } from '../src/browser/drivers/create-driver.js';
 import { BrowserRuntime } from '../src/browser/runtime/browser-runtime.js';
 import { BrowserUploadStaging } from '../src/browser/upload-staging.js';
 import { resolveModelRouteForRole } from '../src/config/agent-model-intents.js';
-import { loadConfig } from '../src/config/loader.js';
-import { BrowserConfigSchema } from '../src/config/schema.js';
+import { readConfigFileSnapshot } from '../src/config/config-file.js';
+import { resolveConfigPath } from '../src/config/paths.js';
+import { BrowserConfigSchema, ConfigSchema, type Config } from '../src/config/schema.js';
 import { EndpointToolRuntime } from '../src/endpoint-tools/index.js';
 import { MessageBus } from '../src/infra/bus/index.js';
 import { resolveModel } from '../src/providers/index.js';
@@ -47,6 +49,7 @@ function parseArgs(argv: string[]) {
   return {
     suite: String(args.get('suite') ?? 'all'),
     dataset: typeof args.get('dataset') === 'string' ? String(args.get('dataset')) : undefined,
+    benchmarkOrigin: typeof args.get('benchmark-origin') === 'string' ? String(args.get('benchmark-origin')) : undefined,
     modelRef: typeof args.get('model') === 'string' ? String(args.get('model')) : undefined,
     taskFilter: typeof args.get('task') === 'string' ? String(args.get('task')) : undefined,
     limit: typeof args.get('limit') === 'string' ? Number(args.get('limit')) : undefined,
@@ -58,16 +61,18 @@ function parseArgs(argv: string[]) {
   };
 }
 
-async function resolveEvalModel(explicitModelRef?: string): Promise<{ model: Model<Api>; modelRef: string; config: ReturnType<typeof loadConfig> }> {
-  // Open real DB briefly ONLY to read configured default model routes; eval state runs in an isolated temp DB.
-  openXopcDatabase();
-  let config: ReturnType<typeof loadConfig>;
-  let routePrimary: string;
-  try {
-    config = loadConfig({ skipChannelPluginValidation: true });
-    routePrimary = explicitModelRef || resolveModelRouteForRole(config, undefined, 'browser').primary;
-  } finally {
-    closeXopcDatabase();
+function resolveEvalModel(explicitModelRef?: string): { model: Model<Api>; modelRef: string; config: Config } {
+  loadEnvironment({ quiet: true });
+  const configPath = resolveConfigPath();
+  const config = existsSync(configPath) ? readConfigFileSnapshot(configPath).config : ConfigSchema.parse(undefined);
+  let routePrimary = explicitModelRef;
+  if (!routePrimary) {
+    openXopcDatabase();
+    try {
+      routePrimary = resolveModelRouteForRole(config, undefined, 'browser').primary;
+    } finally {
+      closeXopcDatabase();
+    }
   }
 
   const model = resolveModel(routePrimary);
@@ -79,7 +84,7 @@ async function resolveEvalModel(explicitModelRef?: string): Promise<{ model: Mod
 
 async function judgeWithLlm(
   model: Model<Api>,
-  _config: ReturnType<typeof loadConfig>,
+  _config: Config,
   task: BrowserBenchmarkTask,
   summary: string,
   visitedOrigins: string[],
@@ -92,35 +97,54 @@ async function judgeWithLlm(
     `Host-verified visited origins: ${JSON.stringify(visitedOrigins)}`,
     `Agent final answer: ${summary}`,
     'Grading rules:',
-    '- PASS only if the agent actually visited the relevant live site (confirmed by host-verified visited origins) AND returned a concrete, complete, grounded answer satisfying every constraint of the task.',
+    '- PASS only if the agent actually visited the relevant live site (confirmed by host-verified visited origins) AND returned a concrete, complete, grounded answer satisfying every constraint of the task. For Google Search tasks (starting on google.com), grounded answers read directly from live Google Search SERP / Knowledge Panel / Top Stories are valid.',
     '- Live websites reflect current real-world products, prices, news, and sports seasons as of the current date, which may be newer than your pre-training cutoff. Judge whether the answer is grounded in live-site evidence rather than rejecting current-year facts as fabricated.',
     '- FAIL if the agent was blocked by CAPTCHA/bot check, timed out, gave up, returned an incomplete handoff, missed constraints, or answered from prior memory without browsing the target site.',
     'Respond ONLY with JSON: {"passed": true|false, "reason": "<one concise sentence>"}',
   ].filter(Boolean).join('\n');
 
-  const stream = await createResolvedModelStream(
-    model,
-    { messages: [{ role: 'user', content: prompt, timestamp: Date.now() }] },
-    { maxTokens: 200, temperature: 0 },
-    undefined,
-    { operation: 'browser_eval.judge', trigger: 'user' },
-  );
-  const response = await stream.result();
-  const text = response.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
-  const match = text.match(/\{[\s\S]*\}/);
-  if (!match) return { passed: false, reason: `Judge returned unparseable output: ${text.slice(0, 120)}` };
-  const parsed = JSON.parse(match[0]) as { passed?: boolean; reason?: string };
-  return { passed: Boolean(parsed.passed), reason: String(parsed.reason ?? 'judged') };
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      const stream = await createResolvedModelStream(
+        model,
+        { messages: [{ role: 'user', content: prompt, timestamp: Date.now() }] },
+        { maxTokens: 450, temperature: 0 },
+        undefined,
+        { operation: 'browser_eval.judge', trigger: 'user' },
+      );
+      const response = await stream.result();
+      const text = response.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+      const match = text.match(/\{[\s\S]*\}/);
+      if (match) {
+        const parsed = JSON.parse(match[0]) as { passed?: boolean; reason?: string };
+        return { passed: Boolean(parsed.passed), reason: String(parsed.reason ?? 'judged') };
+      }
+      if (attempt === 3) {
+        return { passed: false, reason: `Judge returned unparseable output: ${text.slice(0, 120)}` };
+      }
+    } catch (error) {
+      if (attempt === 3) {
+        return { passed: false, reason: `Judge failed: ${error instanceof Error ? error.message : String(error)}` };
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+  }
+  return { passed: false, reason: 'Judge exhausted retries' };
 }
 
 const opts = parseArgs(process.argv.slice(2));
+const benchmarkOrigin = opts.benchmarkOrigin ? new URL(opts.benchmarkOrigin) : undefined;
+if (benchmarkOrigin && (!opts.dataset || !opts.output || benchmarkOrigin.protocol !== 'http:'
+  || benchmarkOrigin.hostname !== '127.0.0.1' || !benchmarkOrigin.port || benchmarkOrigin.origin !== opts.benchmarkOrigin)) {
+  throw new Error('--benchmark-origin requires a local HTTP fixture origin, --dataset and --output');
+}
 const tempRoot = mkdtempSync(join(tmpdir(), 'xopc-browser-e2e-llm-'));
 const workspaceDir = join(tempRoot, 'workspace');
 const stagingDir = join(tempRoot, 'staging');
 const downloadsDir = join(tempRoot, 'downloads');
 mkdirSync(workspaceDir, { recursive: true });
 
-const { model, modelRef, config: loadedConfig } = await resolveEvalModel(opts.modelRef);
+const { model, modelRef, config: loadedConfig } = resolveEvalModel(opts.modelRef);
 
 // Open isolated ephemeral SQLite database so eval runs never touch ~/.xopc/xopc.db.
 openXopcDatabase({ path: join(tempRoot, 'eval.db') });
@@ -148,6 +172,9 @@ if (opts.taskFilter) {
 if (opts.limit && opts.limit > 0) {
   tasks = tasks.slice(0, opts.limit);
 }
+if (benchmarkOrigin && (!tasks.length || tasks.some(task => !task.startUrl || new URL(task.startUrl).origin !== benchmarkOrigin.origin))) {
+  throw new Error('Every benchmark task must start at the declared fixture origin');
+}
 
 const browserConfig = BrowserConfigSchema.parse({
   enabled: true,
@@ -155,12 +182,12 @@ const browserConfig = BrowserConfigSchema.parse({
   observation: { maxNodes: 110, maxCharacters: 9_000, visualFallback: true },
   limits: { actionTimeoutMs: 18_000, sessionTimeoutMs: 180_000, maxSequenceLength: 10 },
   security: {
-    allowedPrivateHosts: localServer ? ['127.0.0.1', 'localhost'] : [],
+    allowedPrivateHosts: benchmarkOrigin ? [benchmarkOrigin.hostname] : localServer ? ['127.0.0.1', 'localhost'] : [],
     uploads: 'allow',
     consequentialActions: 'allow',
     domainPolicy: {
-      mode: 'open',
-      allowlist: [],
+      mode: benchmarkOrigin ? 'allowlist' : 'open',
+      allowlist: benchmarkOrigin ? [benchmarkOrigin.hostname] : [],
       denylist: ['*.evil.example'],
       protectedPaymentPatterns: true,
     },
@@ -174,7 +201,7 @@ const bus = new MessageBus();
 
 const runtime = new BrowserRuntime({
   getConfig: () => browserConfig,
-  createDriver: () => createBrowserDriver(browserConfig, endpointTools, { downloadsDir }),
+  createDriver: () => createBrowserDriver(browserConfig, endpointTools, { downloadsDir, navigationOrigin: benchmarkOrigin?.origin }),
   allowedUploadRoots: [workspaceDir],
   uploadStaging: staging,
   requireStagedUploads: true,
@@ -280,7 +307,8 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
       totalTokens: run.budget.usage.totalTokens,
       modelRef,
       graderReason: grade.reason,
-      summary: run.summary.slice(0, 600),
+      summary: run.summary.slice(0, benchmarkOrigin ? 64_000 : 600),
+      ...(benchmarkOrigin && run.finalAnswer !== undefined ? { finalAnswer: run.finalAnswer.slice(0, 64_000) } : {}),
       visitedOrigins: hostFacts?.visitedOrigins ?? [],
       blockedEventsCount: hostFacts?.blockedEvents.length ?? 0,
       takeoverRequested: Boolean(run.browserAssistance) || (hostFacts?.takeoverRequests.length ?? 0) > 0,

@@ -94,6 +94,7 @@ export interface DelegateChildBrowserAssistance {
 
 export interface DelegateChildRunResult {
   summary: string;
+  finalAnswer?: string;
   toolIterations: number;
   messages: AgentMessage[];
   status: 'success' | 'failed' | 'cancelled' | 'partial';
@@ -131,6 +132,7 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
           withDataToolPermissions(allow, () => tool.execute(id, args, signal, onUpdate)),
       } : tool);
       const budget = createDelegationBudgetPolicy(resolveDelegationBudget(options.budgetTier, options.maxIterations, options.timeoutMs), {
+        finalizeFromEvidence: options.mode === 'browser',
         isComplete: options.isComplete, authorizeToolCall: async (context, signal) =>
           options.researchCheckpoint && context.toolCall.name === 'research_checkpoint' ? undefined : options.authorizeToolCall?.(context, signal),
       });
@@ -290,7 +292,7 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
           : !result.ok && !budgetHandoff ? 'failed' as const : stopReason !== 'completed' ? 'partial' as const : 'success' as const;
         monitor.snapshot(messages);
         monitor.finish(status, summary);
-        return { summary, stopReason, budget: { ...snapshot, stopReason }, handoff: { requested: snapshot.handoffRequested, completed: handoffCompleted, summary },
+        return { summary, finalAnswer: result.lastAssistantText, stopReason, budget: { ...snapshot, stopReason }, handoff: { requested: snapshot.handoffRequested, completed: handoffCompleted, summary },
           toolIterations: snapshot.usage.toolCalls, messages,
           status,
           ...(verification?.type === 'custom' ? { verification: verification.data as Awaited<ReturnType<RunVerification['summary']>> } : {}),
