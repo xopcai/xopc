@@ -34,6 +34,9 @@ import {
 import { consumeTunnelMutationLimit } from '../../../tunnel/tunnel-rate-limit.js';
 import { TunnelRecoveryProofRejectedError, TunnelRegistrationKeyRejectedError } from '../../../tunnel/broker-client.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
+import { revokeTunnelBrowserSessions } from '../../../storage/sqlite/browser-session-repository.js';
+import { clearTunnelBrowserInvitation, getTunnelBrowserOrigin, issueTunnelBrowserInvitation, TUNNEL_BROWSER_PREFIX } from '../../security/tunnel-browser.js';
+import { disconnectBrowser } from './browser-session.js';
 
 const log = createLogger('Gateway:Tunnel');
 
@@ -242,6 +245,26 @@ export function registerTunnelRoutes(authenticated: Hono, deps: AuthenticatedRou
     }
   });
 
+  authenticated.post('/api/tunnel/browser-sessions', tunnelMutationLimit, (c) => {
+    if (getGatewayPrincipal(c).kind !== 'owner') return c.json({ error: 'Owner access is required' }, 403);
+    const origin = getTunnelBrowserOrigin();
+    if (!origin || tunnel.getStatus().state !== 'connected') return c.json({ error: 'Tunnel is not connected' }, 409);
+    c.header('Cache-Control', 'no-store');
+    const invitation = issueTunnelBrowserInvitation(deps.service.getResolvedAuth(), origin);
+    logTunnelAudit('tunnel.browser.pairing_issued', { principalId: getGatewayPrincipal(c).principalId }, 'Remote browser pairing code issued');
+    return c.json(invitation);
+  });
+
+  authenticated.delete('/api/tunnel/browser-sessions', tunnelMutationLimit, (c) => {
+    if (getGatewayPrincipal(c).kind !== 'owner') return c.json({ error: 'Owner access is required' }, 403);
+    clearTunnelBrowserInvitation();
+    const sessions = revokeTunnelBrowserSessions();
+    for (const id of sessions) disconnectBrowser(deps.service, `${TUNNEL_BROWSER_PREFIX}${id}`);
+    c.header('Cache-Control', 'no-store');
+    logTunnelAudit('tunnel.browser.revoked', { count: sessions.length }, 'Remote browser access revoked');
+    return c.json({ ok: true });
+  });
+
   authenticated.post('/api/tunnel/start', tunnelMutationLimit, async (c) => {
     const body = await c.req.json().catch(() => ({})) as { recoverActiveLease?: unknown };
     const recoverActiveLease = body?.recoverActiveLease === true;
@@ -268,10 +291,8 @@ export function registerTunnelRoutes(authenticated: Hono, deps: AuthenticatedRou
       throw err;
     }
 
-    const gateway = config.gateway;
-    const port = gateway.port ?? 18790;
     try {
-      await tunnel.start(port, token, { recoverActiveLease });
+      await tunnel.start(token, { recoverActiveLease });
       setTunnelEnabledInConfig(config, true);
       const saved = await deps.service.saveConfig(config);
       if (!saved.saved) {
@@ -311,6 +332,7 @@ export function registerTunnelRoutes(authenticated: Hono, deps: AuthenticatedRou
       release = false;
     }
     const { released } = await tunnel.stop({ release });
+    clearTunnelBrowserInvitation();
     setTunnelEnabledInConfig(config, false);
     const saved = await deps.service.saveConfig(config);
     if (!saved.saved) {

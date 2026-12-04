@@ -47,7 +47,9 @@ Public exposure increases the impact of mistakes in Agents, tools, channels, and
 
 ## Connect a client
 
-Enter the protected Gateway URL and token in the client's connection settings. Verify that health loads before sending a message. If Sessions look unfamiliar, stop: you may be connected to the wrong Gateway.
+For built-in FRP, pair native clients from the Gateway host. For Web access, generate a one-time code in **Settings → Remote access** on the host, then open the public HTTPS URL and enter the code. See [Public tunnel safety](./tunnel-security.md#remote-browser-sign-in).
+
+For a trusted private address or SSH forwarding, enter the protected Gateway URL and its configured credential. Verify that health loads before sending a message.
 
 ## Troubleshooting
 
