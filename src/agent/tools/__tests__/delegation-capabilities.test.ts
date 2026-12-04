@@ -76,7 +76,7 @@ describe('delegated capabilities', () => {
   it('does not resurrect a denied parent tool through the fresh child factory', async () => {
     const factory = new AgentToolsFactory({ workspace: '/tmp', bus: {} as MessageBus,
       getCurrentContext: () => null, getPrimaryModel: () => model });
-    const delegate = factory.createAllTools({ disabledTools: new Set(['web_search']) }).find(tool => tool.name === 'delegate_task')!;
+    const delegate = factory.createAllTools({ disabledTools: new Set(['web_search']) }).find(tool => tool.name === 'delegate_subagent')!;
     const result = await delegate.execute('denied', { goal: 'Research', toolset: ['web_search', 'web_fetch'] });
     expect(result.details).toMatchObject({ grantedTools: ['web_fetch'], rejectedTools: [{ tool: 'web_search', reason: 'Unavailable to the parent agent' }] });
   });

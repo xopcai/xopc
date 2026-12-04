@@ -7,8 +7,6 @@ import {
 } from '@xopcai/gateway-contract';
 
 import type { AutomationRun } from '../automations/domain/types.js';
-import { hasCoveringOneShotFollowUp } from '../proactive-hub/proactivity/one-shot-follow-up.js';
-import { resolveAssistantOwnerId } from '../assistant/repository.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { markdownNotificationPreview } from './plain-text.js';
@@ -113,9 +111,6 @@ function taskPlan(payload: unknown): NotificationPlan | null {
   const target = { kind: 'task' as const, taskId };
   const notificationPayload = { taskId, sourceEventId, ...(waitId ? { waitId } : {}) };
   if (!isTaskInputNotificationActionable({ type, target, payload: notificationPayload })) return null;
-  if (type === 'task.needs_input' && isXopcDatabaseOpen()) {
-    if (hasCoveringOneShotFollowUp(resolveAssistantOwnerId(), taskId, waitId)) return null;
-  }
   const taskTitle = typeof data.task?.title === 'string' ? data.task.title.trim().slice(0, 120) : '';
   const title = type === 'task.needs_input'
     ? { en: 'Action needed', zh: '需要你的操作' }

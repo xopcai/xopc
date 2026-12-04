@@ -102,9 +102,16 @@ describe('openXopcDatabase', () => {
       ]),
     );
     expect(tables.filter((name) => /^(scene_|proactive_)/.test(name)).sort()).toEqual([
+      'proactive_adaptive_strategies',
+      'proactive_attention_sources',
+      'proactive_attention_threads',
       'proactive_coalesced_signals',
+      'proactive_feedback',
       'proactive_items',
+      'proactive_outreach',
+      'proactive_strategy_versions',
       'proactive_subscriptions',
+      'proactive_wakeups',
     ]);
     expect(tables).not.toContain('work_understanding_threads');
     expect(tables).not.toContain('focus_watches');
