@@ -29,7 +29,7 @@ const cloud = 'xopc-cloud';
 const preview = (provider: string): ModelSetupPreview => ({
   providerId: provider, profile: { id: provider, name: provider, brand: provider, access: 'api', credential: 'api-key', interactiveOnly: provider === plan },
   revision: 'a'.repeat(64), configured: true, mode: 'fill', taskModels: {},
-  uses: (['chat', 'vision', 'image', 'background', 'transcription', 'speech', 'conversation'] as ModelSetupUse[]).map(id => ({
+  uses: (['chat', 'browser', 'vision', 'image', 'background', 'transcription', 'speech', 'conversation'] as ModelSetupUse[]).map(id => ({
     id, selected: false, choices: id === 'background' && provider === plan ? [] : [{ id: `${provider}/${id}`, name: `${provider} ${id}` }],
   })),
 });
@@ -106,7 +106,7 @@ it.each([[false, 'omni'], [true, 'agent']] as const)('shows the active natural m
   expect(api.apply).toHaveBeenCalledExactlyOnceWith(enabled ? cloud : plan, { mode: 'replace', selected: ['conversation'], overrides: { conversation: `${enabled ? cloud : plan}/conversation` } }, 'a'.repeat(64));
 });
 
-it.each([['chat', plan], ['transcription', plan], ['background', cloud]] as const)('switches only %s with a fresh server revision', async (use, provider) => {
+it.each([['chat', plan], ['browser', cloud], ['transcription', plan], ['background', cloud]] as const)('switches only %s with a fresh server revision', async (use, provider) => {
   await render(); await choose(`${provider} ${use}`);
   const request = { mode: 'replace', selected: [use], overrides: { [use]: `${provider}/${use}` } };
   expect(api.preview).toHaveBeenCalledExactlyOnceWith(provider, request);
@@ -136,7 +136,7 @@ it('blocks concurrent selections until saving finishes and refreshes the saved s
 it('opens settings and service management from distinct controls', async () => {
   const settings = vi.fn(); const connect = vi.fn();
   await act(async () => root.render(<MemoryRouter><SWRConfig value={{ provider: () => new Map() }}><ModelUsesList data={data} zh onChange={connect} onSettings={settings} /></SWRConfig></MemoryRouter>));
-  expect(container.querySelectorAll('[aria-label^="选择 "]')).toHaveLength(7);
+  expect(container.querySelectorAll('[aria-label^="选择 "]')).toHaveLength(8);
   expect(container.querySelector('a')).toBeNull();
   const row = container.querySelector('[data-capability="speech"]')!;
   await act(async () => [...row.querySelectorAll('button')].find(button => button.textContent === '设置')!.click());

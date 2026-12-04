@@ -21,7 +21,7 @@ const preferred: Record<string, { fast: string[]; reasoning: string[] }> = {
   'xopc-cloud': { fast: ['auto'], reasoning: ['advanced', 'auto'] },
   'xiaomi-token-plan-cn': { fast: ['mimo-v2.6-flash', 'mimo-v2.6-pro'], reasoning: ['mimo-v2.6-pro', 'mimo-v2.6-flash'] },
 };
-const uses: ModelSetupUse[] = ['chat', 'vision', 'image', 'background'];
+const uses: ModelSetupUse[] = ['chat', 'browser', 'vision', 'image', 'background'];
 export class SetupConflictError extends Error {}
 
 function choose(models: SetupModel[], ids: string[], provider: string): string | undefined {
@@ -44,15 +44,17 @@ export function previewProviderSetup(snapshot: SetupSnapshot, request: ModelSetu
   const background = profile.interactiveOnly ? [] : models.filter(model => !isRestricted(model.ref));
   const recommended: Partial<Record<ModelSetupUse, string>> = {
     chat: fast,
+    browser: fast,
     vision: choose(vision, preference.fast, profile.id),
     image: snapshot.images[0]?.ref,
     background: choose(background, preference.fast, profile.id),
   };
   const choices: Partial<Record<ModelSetupUse, Array<{ ref: string; name: string }>>> = {
-    chat: models, vision, image: snapshot.images, background,
+    chat: models, browser: models, vision, image: snapshot.images, background,
   };
   const current: Partial<Record<ModelSetupUse, string>> = {
     chat: defaults.models.chat.primary,
+    browser: defaults.models.intents.browser?.primary ?? defaults.models.intents.fast?.primary ?? defaults.models.chat.primary,
     vision: defaults.models.imageUnderstanding?.primary,
     image: defaults.models.imageGeneration?.primary,
     background: defaults.models.background?.primary ?? (!isRestricted(defaults.models.chat.primary) ? defaults.models.chat.primary : undefined),
@@ -99,7 +101,8 @@ export function applyProviderSetup(snapshot: SetupSnapshot, request: ModelSetupR
     if (!use.recommended) throw new Error(`Choose a model for ${use.id}`);
     if (use.id === 'chat') {
       models.chat = route(use.recommended);
-    } else if (use.id === 'vision') models.imageUnderstanding = route(use.recommended);
+    } else if (use.id === 'browser') models.intents.browser = route(use.recommended);
+    else if (use.id === 'vision') models.imageUnderstanding = route(use.recommended);
     else if (use.id === 'image') models.imageGeneration = { ...models.imageGeneration, ...route(use.recommended), autoProviderFallback: false };
     else if (use.id === 'background') models.background = route(use.recommended);
     else {

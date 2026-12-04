@@ -408,6 +408,16 @@ export class EmbeddedBrowserNativeExecutor {
         };
       }
 
+      if (input.action === 'click_at' || input.action === 'history') {
+        return {
+          version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+          dispatch: 'notStarted',
+          epoch: preCheck.epoch,
+          documentGeneration: ctx.documentGeneration(),
+          result: fail('INVALID_INPUT', `Action "${input.action}" is not supported in embedded tab control.`),
+        };
+      }
+
       // All remaining actions require matching latest observation revision & document generation.
       const cache = this.caches.get(ctx.tabId);
       if (!cache || cache.revision !== input.revision || cache.documentGeneration !== ctx.documentGeneration()) {

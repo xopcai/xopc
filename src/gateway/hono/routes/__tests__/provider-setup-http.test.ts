@@ -154,7 +154,7 @@ describe('model setup authenticated Gateway HTTP', () => {
     });
     const { payload } = await (await request('xopc-cloud', '/preview', { mode: 'replace' })).json() as { payload: ModelSetupPreview };
     const selected = payload.uses.filter(use => use.selected).map(use => use.id);
-    expect(selected.sort()).toEqual(['background', 'chat', 'conversation', 'image', 'speech', 'transcription', 'vision']);
+    expect(selected.sort()).toEqual(['background', 'browser', 'chat', 'conversation', 'image', 'speech', 'transcription', 'vision']);
     expect((await request('xopc-cloud', '/apply', { mode: 'replace', selected, revision: payload.revision })).status).toBe(200);
     const config = ConfigSchema.parse(service.currentConfig);
     expect(config.tools.media?.audio).toMatchObject({ enabled: true, provider: 'xopc-cloud', models: [{ model: 'stt' }] });
@@ -166,7 +166,7 @@ describe('model setup authenticated Gateway HTTP', () => {
     expect(models.computerUse?.primary).toBe('xopc-cloud/gui');
     expect(models.chat.primary).toBe('xopc-cloud/auto');
     expect(models.imageUnderstanding?.primary).toBe('xopc-cloud/auto');
-    for (const intent of ['fast', 'reasoning', 'coding', 'review', 'vision', 'understanding'] as const) expect(models.intents[intent]?.primary).toMatch(/^xopc-cloud\//);
+    for (const intent of ['fast', 'browser', 'reasoning', 'coding', 'review', 'vision', 'understanding'] as const) expect(models.intents[intent]?.primary).toMatch(/^xopc-cloud\//);
   });
   it('supports image-only custom sources without adding chat or background choices', async () => {
     reloadImageGenerationProviders({ providers: { 'local-image-fixture': {

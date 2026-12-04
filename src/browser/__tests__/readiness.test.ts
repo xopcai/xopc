@@ -21,6 +21,7 @@ describe('browser readiness', () => {
     vi.clearAllMocks();
     delete process.env.BROWSERBASE_API_KEY;
     delete process.env.BROWSER_USE_API_KEY;
+    delete process.env.XOPC_SERVICE_MARKER;
   });
 
   afterEach(() => vi.unstubAllGlobals());
@@ -64,6 +65,16 @@ describe('browser readiness', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
     const error = await checkBrowserReadiness(cfg({ kind: 'cdp', endpoint: 'ws://127.0.0.1:9222/devtools/browser/x' }));
     expect(error?.hint).toMatchObject({ driver: 'cdp', reason: 'cdp_unreachable' });
+  });
+
+  it('falls back to built-in managed Chromium inside Electron when Chrome extension is not connected', async () => {
+    process.env.XOPC_SERVICE_MARKER = 'electron';
+    playwrightDoctor.mockResolvedValue({ installed: true, executablePath: '/usr/bin/chromium', source: 'system' });
+    expect(await checkBrowserReadiness(cfg({ kind: 'extension' }), {
+      extensionConnected: false,
+      checkExtensionInstall: false,
+    })).toBeNull();
+    expect(playwrightDoctor).toHaveBeenCalledOnce();
   });
 
   it('requires remote provider credentials', async () => {

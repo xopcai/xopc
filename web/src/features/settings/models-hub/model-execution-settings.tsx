@@ -10,7 +10,7 @@ import { useAutosave } from '@/lib/use-autosave';
 import { revalidateModelsHubCaches } from './models-hub-cache';
 import { ModelExecutionSettingsFields } from './model-execution-settings-fields';
 
-type Capability = 'chat' | 'vision' | 'image';
+type Capability = 'chat' | 'browser' | 'vision' | 'image';
 
 export function ModelExecutionSettings(props: { capability: Capability; zh: boolean; disabled: boolean; onPendingChange: (pending: boolean) => void }) {
   const { data, error } = useSWR('settings-agent-defaults', fetchGlobalDefaults);
