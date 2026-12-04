@@ -138,7 +138,7 @@ export function getVisibleRange(
   }
   if (view === 'month') {
     const days = getMonthGridDays(base);
-    return { start: days[0]!, end: addDays(days[days.length - 1]!, 1), days };
+    return { start: days[0], end: addDays(days[days.length - 1], 1), days };
   }
   // agenda: 14 days from anchor
   const days = Array.from({ length: 14 }, (_, i) => addDays(base, i));

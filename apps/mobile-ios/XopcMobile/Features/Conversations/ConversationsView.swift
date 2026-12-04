@@ -363,7 +363,7 @@ struct ConversationsView: View {
             let unassigned = AppLocalization.string("未分配", locale: locale)
             let projectRows = projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
             let showUnassigned = query.isEmpty || unassigned.localizedCaseInsensitiveContains(query)
-            if projectRows.isEmpty && !showUnassigned {
+            if projectRows.isEmpty, !showUnassigned {
                 if query.isEmpty {
                     ContentUnavailableView("暂无项目", systemImage: "folder")
                 } else {
