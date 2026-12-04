@@ -33,6 +33,7 @@ import { AgentRunSupervisor } from '../orchestration/agent-run-supervisor.js';
 import { projectTurnOutcome } from '../../session/turn-outcome-projector.js';
 import { getExternalAgentDriver, getExternalConversationAgent } from '../external/index.js';
 import { appendDynamicPromptSection } from '../prompt/cache-boundary.js';
+import { buildMediaGenerationContextPrompt } from '../../media/generation-prompt-context.js';
 import { prepareNativeMcpConfig } from '../mcp/native-mcp.js';
 import { materializeNativeExternalTools } from './external-tool-discovery.js';
 import { filterExecutionTools, resolveExecutionToolPolicy } from './execution-tool-policy.js';
@@ -236,8 +237,13 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
     const thinkingLevel = (params.thinkingOverride as ThinkingLevel | undefined) ?? agent.state.thinkingLevel;
     const baseSystemPrompt = agent.state.systemPrompt ?? '';
     const systemPrompt = appendDynamicPromptSection(baseSystemPrompt,
-      [params.dynamicSystemContext, connectionObjectiveContext(conversationId), source
-        ? `The host pinned this automation to MCP server ${source.serverId} and tools ${JSON.stringify(source.tools.map(tool => tool.name))}. Use these exact tools for the requested read. No other external source, configuration change or local file/shell fallback is permitted. An answer without a successful pinned tool call will fail verification.` : ''].filter(Boolean).join('\n\n'));
+      [
+        params.dynamicSystemContext,
+        connectionObjectiveContext(conversationId),
+        buildMediaGenerationContextPrompt(conversationId),
+        source
+          ? `The host pinned this automation to MCP server ${source.serverId} and tools ${JSON.stringify(source.tools.map(tool => tool.name))}. Use these exact tools for the requested read. No other external source, configuration change or local file/shell fallback is permitted. An answer without a successful pinned tool call will fail verification.` : '',
+      ].filter(Boolean).join('\n\n'));
     const idlePolicy = resolveCompactionPolicy(config);
     if (personal && idlePolicy.enabled && idlePolicy.assistantIdle.enabled) {
       idleJob = async (signal, isCurrent) => {

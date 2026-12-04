@@ -181,7 +181,7 @@ export function MermaidPreviewDialog({
             {snapshot ? (
               <div className="min-h-full min-w-full p-6">
                 <div
-                  className="m-auto select-none overflow-hidden rounded-lg border border-edge bg-surface-hover shadow-sm [&>svg]:block [&>svg]:size-full [&>svg]:max-w-none"
+                  className="m-auto select-none overflow-hidden rounded-lg border border-edge bg-surface-grouped shadow-sm [&>svg]:block [&>svg]:size-full [&>svg]:max-w-none"
                   style={{
                     width: `${snapshot.width * activeZoom}px`,
                     height: `${snapshot.height * activeZoom}px`,

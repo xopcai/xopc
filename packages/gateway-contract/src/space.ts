@@ -64,6 +64,7 @@ export type SpaceOrigin = {
   projectId?: string;
   taskId?: string;
   automationRunId?: string;
+  mediaGeneration?: { kind: 'music' | 'video'; jobId: string };
   label?: string;
   available: boolean;
 };

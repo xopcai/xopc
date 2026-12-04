@@ -16,6 +16,7 @@ import {
   type CapabilityContext, type CapabilityDispatcher,
 } from '../capabilities/runtime/dispatcher.js';
 import type { Config } from '../config/schema.js';
+import type { ChatScheduleService } from '../chat-schedules/index.js';
 import type { FileSpaceService } from '../files/file-service.js';
 import { resolveMediaBufferPath } from '../media/store.js';
 import { NotesStore } from '../notes/store.js';
@@ -44,6 +45,7 @@ export interface McpDelegationDeps {
   getConfig: () => Config;
   getProjects: () => ProjectService;
   getFiles: () => FileSpaceService;
+  getChatSchedules?: () => ChatScheduleService | undefined;
   wake: () => void;
   stop: (runId: string) => void;
   deliverSteer: (conversationId: string, inputId: string) => Promise<void>;

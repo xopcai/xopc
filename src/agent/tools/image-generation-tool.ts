@@ -45,19 +45,19 @@ export function createImageGenerationTool(deps: ImageGenerationToolDeps): AgentT
     name: 'image_generation',
     label: 'Generate image',
     description:
-      'Generate or revise images asynchronously as a chat card, or inspect existing image requests in this chat. '
+      'Generate or revise images asynchronously in this conversation, or inspect existing image requests in this chat. '
       + 'Call generate only when the user asks to create or edit an image. '
       + 'For a new image provide a short title and a clear visual prompt; omit optional parameters unless requested. '
       + 'For revisions of a previously generated image in this chat, inspect completed versions and pass parentId with the updated prompt. '
       + 'For editing an uploaded image, pass its media:// URI in imageUri. '
       + 'Each call enqueues one job immediately and returns without waiting; do not repeat generation to poll progress. '
-      + 'Use inspect to check status or prior prompts, and tell the user the image will appear in the chat card once ready.',
+      + 'Use inspect to check status or prior prompts, and tell the user the image will be delivered in this conversation once ready.',
     parameters: schema,
     async execute(toolCallId, rawParams, signal) {
       const params = rawParams as ImageGenerationToolInput;
       signal?.throwIfAborted();
       const conversationId = deps.getConversationId();
-      if (!conversationId) throw new Error('Image generation is available in Web chat.');
+      if (!conversationId) throw new Error('Image generation is available in interactive chat conversations.');
       const transcriptId = getCurrentTranscriptId(conversationId);
       if (!transcriptId) throw new Error('The current chat is unavailable.');
 

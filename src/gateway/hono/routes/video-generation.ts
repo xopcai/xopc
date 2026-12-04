@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { readMediaReference } from '../../../media/media-reference.js';
 import { runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
 import { readVideoArtifact } from '../../../video-generation/artifact.js';
+import { confirmPendingVideoDraft, detectVideoImageMime } from '../../../video-generation/confirm-draft.js';
 import { getVideoDraft } from '../../../video-generation/drafts.js';
 import { enqueueVideoJob, getVideoJob, listVideoJobs } from '../../../video-generation/repository.js';
 import { getAvailableVideoModelRefs, getConfiguredVideoProviders, getVideoProvider } from '../../../video-generation/providers.js';
@@ -28,13 +29,6 @@ const requestSchema = z.object({
   resolution: z.enum(VIDEO_RESOLUTIONS),
   imageUri: z.string().startsWith('media://').max(512).nullable(),
 });
-
-function imageMime(bytes: Buffer): string | undefined {
-  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
-  if (bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]))) return 'image/jpeg';
-  if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
-  return undefined;
-}
 
 async function videoSettings() {
   const configured = await getConfiguredVideoProviders();
@@ -84,7 +78,27 @@ export function registerVideoGenerationRoutes(app: Hono, deps: AuthenticatedRout
   });
 
   app.post(path, deps.strictRateLimitMiddleware, c => submit(c, false));
-  app.post(`${path}/confirm-draft`, deps.strictRateLimitMiddleware, c => submit(c, true));
+  app.post(`${path}/confirm-draft`, deps.strictRateLimitMiddleware, async c => {
+    const conversationId = c.req.param('conversationId');
+    if (!conversationId) return c.json({ error: 'Conversation not found' }, 404);
+    const session = await deps.service.sessionIndexInstance.getSessionMetadata(conversationId);
+    const transcriptId = session?.transcriptId;
+    if (!transcriptId) return c.json({ error: 'Conversation not found' }, 404);
+    const confirmation = confirmationSchema.safeParse(await c.req.json().catch(() => null));
+    if (!confirmation.success) return c.json({ error: 'Invalid draft confirmation' }, 400);
+    const result = await confirmPendingVideoDraft({
+      conversationId,
+      transcriptId,
+      expected: confirmation.data,
+      resolveImageUri: async (imageUri) => {
+        const media = await resolveScopedMediaReference(deps.service, imageUri, { conversationId });
+        const loaded = await readMediaReference(media.uri, VIDEO_IMAGE_MAX_BYTES);
+        return { bytes: loaded.buffer, imageName: media.id };
+      },
+    });
+    if (!result.ok) return c.json({ error: result.message }, result.status);
+    return c.json(result.job, 202);
+  });
 
   async function submit(c: Context, confirming: boolean) {
     const conversationId = c.req.param('conversationId');
@@ -133,7 +147,7 @@ export function registerVideoGenerationRoutes(app: Hono, deps: AuthenticatedRout
         return c.json({ error: 'Reference image is unavailable in this conversation or exceeds 5 MiB' }, 400);
       }
     }
-    const mime = bytes && imageMime(bytes);
+    const mime = bytes && detectVideoImageMime(bytes);
     if (bytes && !mime) return c.json({ error: 'Reference image must be PNG, JPEG or WebP' }, 400);
     if (bytes && (model.provider === 'volcengine-ark' || modelRef.startsWith('xopc-cloud/video-seedance'))) {
       const { default: sharp } = await import('sharp');

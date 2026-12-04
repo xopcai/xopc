@@ -213,7 +213,9 @@ export function enqueueImageJob(
       id, conversationId, transcriptId, workId, parent?.id ?? null, version, configuredRef, hash,
       title, prompt, JSON.stringify(options), now, now,
     );
-    notifyMediaGenerationAfterCommit(conversationId, transcriptId);
+    notifyMediaGenerationAfterCommit(conversationId, transcriptId, {
+      kind: 'image', jobId: id, phase: 'pending',
+    });
     return { job: publicImageJob(getImageJob(conversationId, id)!) };
   });
 }
@@ -224,9 +226,13 @@ export function claimImageJob() {
     const expired = db.prepare(`UPDATE image_generation_jobs SET state = 'failed',
       error = 'Image generation timed out before completion.', error_code = 'expired',
       lease_token = NULL, lease_until = NULL
-      WHERE state IN ('running', 'saving') AND lease_until <= ? RETURNING conversation_id, transcript_id`)
-      .all(now) as Array<Pick<ImageJobRow, 'conversation_id' | 'transcript_id'>>;
-    for (const job of expired) notifyMediaGenerationAfterCommit(job.conversation_id, job.transcript_id);
+      WHERE state IN ('running', 'saving') AND lease_until <= ? RETURNING id, conversation_id, transcript_id`)
+      .all(now) as Array<Pick<ImageJobRow, 'id' | 'conversation_id' | 'transcript_id'>>;
+    for (const job of expired) {
+      notifyMediaGenerationAfterCommit(job.conversation_id, job.transcript_id, {
+        kind: 'image', jobId: job.id, phase: 'failed',
+      });
+    }
 
     const row = db.prepare(`SELECT * FROM image_generation_jobs WHERE state = 'queued'
       AND next_attempt_at <= ? AND (lease_until IS NULL OR lease_until <= ?) ORDER BY next_attempt_at, rowid LIMIT 1`)
@@ -278,7 +284,9 @@ export function updateImageJob(
   return runSqliteWriteTransaction(db => {
     const updated = update(db);
     if (!updated) return false;
-    notifyMediaGenerationAfterCommit(updated.conversation_id, updated.transcript_id);
+    notifyMediaGenerationAfterCommit(updated.conversation_id, updated.transcript_id, {
+      kind: 'image', jobId: id, phase: mediaGenerationPhase(state),
+    });
     return true;
   });
 }

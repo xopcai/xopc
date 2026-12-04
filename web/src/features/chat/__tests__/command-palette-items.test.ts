@@ -207,6 +207,33 @@ describe('resolveExternalAgentPaletteCommands', () => {
     expect(items.some((item) => item.id === 'ext-cmd:agy-agent:compact')).toBe(true);
   });
 
+  it('shadows conflicting host /watch alias when an external runtime declares /schedule, and keeps it otherwise', () => {
+    const withWatch: CommandPaletteItem[] = [
+      ...hostCommands,
+      { ...command('watch'), id: 'cmd:tool.watch', category: 'tool', aliases: ['schedule'], acceptsArgs: true },
+    ];
+    const withNativeSchedule = resolveExternalAgentPaletteItems({
+      agentId: 'ext-with-schedule',
+      runtimeLabel: 'External',
+      runtimeCommands: [{ name: 'schedule', description: 'Native schedule', source: 'command' }],
+      supportsCompact: false,
+      hostCommands: withWatch,
+    });
+    const shadowedWatch = withNativeSchedule.find((item) => item.kind === 'command' && item.id === 'cmd:tool.watch');
+    expect(shadowedWatch?.kind === 'command' && shadowedWatch.aliases).toEqual([]);
+    expect(withNativeSchedule.some((item) => item.kind === 'command' && item.id === 'ext-cmd:ext-with-schedule:schedule')).toBe(true);
+
+    const withoutNativeSchedule = resolveExternalAgentPaletteItems({
+      agentId: 'ext-no-schedule',
+      runtimeLabel: 'External',
+      runtimeCommands: [],
+      supportsCompact: false,
+      hostCommands: withWatch,
+    });
+    const fallbackWatch = withoutNativeSchedule.find((item) => item.kind === 'command' && item.id === 'cmd:tool.watch');
+    expect(fallbackWatch?.kind === 'command' && fallbackWatch.aliases).toEqual(['schedule']);
+  });
+
   it('splits external source="skill" into skill palette items with leading /<name> insertText and supports inline slash', () => {
     const items = resolveExternalAgentPaletteItems({
       agentId: 'codex-agent',

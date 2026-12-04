@@ -53,7 +53,6 @@ export interface UseComposerPickersOptions {
   onAddContextRef: (ref: ComposerContextRef) => ComposerContextRef | null;
   onUnavailableSkill?: (item: SkillPaletteItem) => void;
   onReviewLauncher?: () => void;
-  onWatchLauncher?: () => void;
   onOpenDevicePairing?: () => void;
   /** When runBusy and command is `acceptsArgs=false` non-abort: queue the command. */
   onAddPendingFollowUp?: (text: string, atts?: WireAttachment[], contextRefs?: ComposerContextRef[]) => void | Promise<void>;
@@ -141,7 +140,6 @@ export function useComposerPickers(opts: UseComposerPickersOptions): UseComposer
     onAddContextRef,
     onUnavailableSkill,
     onReviewLauncher,
-    onWatchLauncher,
     onOpenDevicePairing,
     onAddPendingFollowUp,
     onAbort,
@@ -196,7 +194,6 @@ export function useComposerPickers(opts: UseComposerPickersOptions): UseComposer
         onAbort,
         onUnavailableSkill,
         onReviewLauncher,
-    onWatchLauncher,
       },
     }),
     [
@@ -217,7 +214,6 @@ export function useComposerPickers(opts: UseComposerPickersOptions): UseComposer
       onAbort,
       onUnavailableSkill,
       onReviewLauncher,
-    onWatchLauncher,
     ],
   );
 

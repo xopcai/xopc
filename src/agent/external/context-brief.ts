@@ -123,18 +123,32 @@ export function buildExternalWarmContextBrief(params: {
   }
 
   if (params.builtInMcpMounted && (accessTier === 'read_only' || accessTier === 'read_write')) {
-    const modeLabel = accessTier === 'read_write' ? 'read/write' : 'read-only';
-    const writeHint = accessTier === 'read_write'
-      ? ' Use xopc_projects_save_context to record high-value external links (GitHub PR/review, Slack threads, docs), key code entry files, or concise decisions for the user.'
-      : '';
-    sections.push(
-      `## xopc MCP Tools (${modeLabel})\n`
-      + 'The built-in "xopc" MCP server is attached for on-demand lookup when needed: '
-      + 'use xopc_user_context_profile and xopc_knowledge_search for user memory/decisions, '
-      + 'xopc_sessions_list / xopc_sessions_search / xopc_sessions_read for past conversations, '
-      + 'and xopc_notes_* / xopc_tasks_* / xopc_projects_* for workspace notes and tasks.'
-      + writeHint,
-    );
+    const watchHint =
+      ' For ongoing follow-ups/watching attached to this chat (e.g. watching PR comments/CI), '
+      + 'first probe workspace/PR state read-only, clarify ambiguous high-risk gates (like auto-merge), '
+      + 'then call xopc_chat_schedule_propose with concise human-readable fields and an initialWatcherState JSON baseline; '
+      + 'call xopc_chat_schedule_stop when objective tool outputs confirm completion.';
+    if (params.projectId) {
+      const modeLabel = accessTier === 'read_write' ? 'read/write' : 'read-only';
+      const writeHint = accessTier === 'read_write'
+        ? ' Use xopc_projects_save_context to record high-value external links (GitHub PR/review, Slack threads, docs), key code entry files, or concise decisions for the user.'
+        : '';
+      sections.push(
+        `## xopc MCP Tools (${modeLabel})\n`
+        + 'The built-in "xopc" MCP server is attached for on-demand lookup when needed: '
+        + 'use xopc_user_context_profile and xopc_knowledge_search for user memory/decisions, '
+        + 'xopc_sessions_list / xopc_sessions_search / xopc_sessions_read for past conversations, '
+        + 'and xopc_notes_* / xopc_tasks_* / xopc_projects_* for workspace notes and tasks.'
+        + writeHint
+        + watchHint,
+      );
+    } else {
+      sections.push(
+        '## xopc Chat Watch Tools\n'
+        + 'The built-in "xopc" MCP server exposes conversation-scoped watch tools (xopc_chat_schedule_get, xopc_chat_schedule_propose, xopc_chat_schedule_pause, xopc_chat_schedule_resume, xopc_chat_schedule_stop).'
+        + watchHint,
+      );
+    }
   }
 
   if (sections.length === 0) return undefined;

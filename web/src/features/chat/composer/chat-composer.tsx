@@ -250,11 +250,6 @@ export const ChatComposer = memo(function ChatComposer({
     void fetchCommandsCached();
   }, []);
   const onSend: ComposerSendHandler = (...args) => {
-    const trimmed = typeof args[0] === 'string' ? args[0].trim() : '';
-    if (scheduleAvailable && conversationId && /^\/(?:watch|schedule)$/i.test(trimmed)) {
-      dispatchOpenChatScheduleDialog({ conversationId, initialTab: 'config' });
-      return true;
-    }
     if (sendDisabled) return false;
     const result = submit(...args);
     if (result instanceof Promise) return result.then(accepted => {
@@ -488,9 +483,6 @@ export const ChatComposer = memo(function ChatComposer({
     onAddContextRef: addContextRef,
     onUnavailableSkill,
     onReviewLauncher: openReviewLauncher,
-    onWatchLauncher: scheduleAvailable && conversationId
-      ? () => dispatchOpenChatScheduleDialog({ conversationId, initialTab: 'config' })
-      : undefined,
     onOpenDevicePairing: () => setDevicePairingOpen(true),
     onAddPendingFollowUp,
     onAbort,

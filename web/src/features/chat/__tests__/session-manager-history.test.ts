@@ -60,6 +60,19 @@ describe('SessionManager history backfill', () => {
     expect(loaded.hasMore).toBe(false);
   });
 
+  it('continues an older history load past pages with no visible messages', async () => {
+    fetchPage.mockResolvedValueOnce(page([], true, '52'))
+      .mockResolvedValueOnce(page(diagnostics(), true, '2'))
+      .mockResolvedValueOnce(page(history, false));
+
+    const loaded = await new SessionManager().loadSession(id, 50, '102');
+
+    expect(fetchPage.mock.calls.map(([url]) => new URL(String(url), 'http://localhost').searchParams.get('before')))
+      .toEqual(['102', '52', '2']);
+    expect(loaded.messages.map(message => message.role)).toEqual(['user', 'assistant']);
+    expect(loaded.hasMore).toBe(false);
+  });
+
   it('rejects a non-advancing cursor instead of returning a destructive empty snapshot', async () => {
     fetchPage.mockResolvedValueOnce(page(diagnostics(), true, '52'))
       .mockResolvedValueOnce(page(diagnostics(), true, '52'));

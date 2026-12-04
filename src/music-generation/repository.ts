@@ -119,7 +119,7 @@ export async function enqueueMusicJob(conversationId: string, transcriptId: stri
       id, conversationId, transcriptId, workId, parent?.id ?? null, version, route.ref, hash,
       title, mode, prompt, lyrics, now, now,
     );
-    notifyMediaGenerationAfterCommit(conversationId, transcriptId);
+    notifyMediaGenerationAfterCommit(conversationId, transcriptId, { kind: 'music', jobId: id, phase: 'pending' });
     return { job: publicMusicJob(getMusicJob(conversationId, id)!) };
   });
 }
@@ -129,9 +129,13 @@ export function claimMusicJob() {
     const now = Date.now();
     const expired = db.prepare(`UPDATE music_generation_jobs SET state = 'submission_unknown', error = NULL, error_code = NULL,
       lease_token = NULL, lease_until = NULL
-      WHERE state = 'submitting' AND lease_until <= ? RETURNING conversation_id, transcript_id`)
-      .all(now) as Array<Pick<MusicJobRow, 'conversation_id' | 'transcript_id'>>;
-    for (const job of expired) notifyMediaGenerationAfterCommit(job.conversation_id, job.transcript_id);
+      WHERE state = 'submitting' AND lease_until <= ? RETURNING id, conversation_id, transcript_id`)
+      .all(now) as Array<Pick<MusicJobRow, 'id' | 'conversation_id' | 'transcript_id'>>;
+    for (const job of expired) {
+      notifyMediaGenerationAfterCommit(job.conversation_id, job.transcript_id, {
+        kind: 'music', jobId: job.id, phase: 'submission_unknown',
+      });
+    }
     const row = db.prepare(`SELECT * FROM music_generation_jobs WHERE state IN ('queued', 'submitted', 'running', 'saving')
       AND next_attempt_at <= ? AND (lease_until IS NULL OR lease_until <= ?) ORDER BY next_attempt_at, rowid LIMIT 1`)
       .get(now, now) as unknown as MusicJobRow | undefined;
@@ -162,7 +166,9 @@ export function updateMusicJob(id: string, token: string, state: MusicJobState, 
     const updated = update(db);
     if (!updated) return false;
     if (state === 'completed') archiveSpaceGeneratedMedia(db, 'music', id);
-    notifyMediaGenerationAfterCommit(updated.conversation_id, updated.transcript_id);
+    notifyMediaGenerationAfterCommit(updated.conversation_id, updated.transcript_id, {
+      kind: 'music', jobId: id, phase: mediaGenerationPhase(state),
+    });
     return true;
   });
 }

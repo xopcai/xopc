@@ -7,6 +7,17 @@ export function conciseProgress(text: string): string {
   return plain.length > 160 ? plain.slice(0, 159) + '…' : plain;
 }
 
+function parseProductDeliveryJson(text: string): ProductDeliveryEnvelope | null {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{') || !trimmed.includes('"delivery"')) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as { delivery?: unknown };
+    return parseProductDeliveryEnvelope(parsed?.delivery);
+  } catch {
+    return null;
+  }
+}
+
 export function productDeliveries(result: unknown): ProductDeliveryEnvelope[] {
   if (!result || typeof result !== 'object') return [];
   const value = result as Record<string, unknown>;
@@ -14,7 +25,8 @@ export function productDeliveries(result: unknown): ProductDeliveryEnvelope[] {
   const text = typeof value.text === 'string' ? value.text : typeof value.result === 'string' ? value.result
     : Array.isArray(value.content) ? value.content.filter(b => b?.type === 'text').map(b => b.text).join('\n') : '';
   const delivery = parseProductDeliveryEnvelope(details?.delivery) ?? parseProductDeliveryEnvelope(details)
-    ?? parseProductDeliveryText(text);
+    ?? parseProductDeliveryText(text)
+    ?? parseProductDeliveryJson(text);
   return delivery ? [delivery] : [];
 }
 

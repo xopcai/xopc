@@ -37,7 +37,7 @@ function collectNativeCommandNames(
  *
  * 1. If the external runtime natively advertises the command, the external agent always owns it.
  * 2. Otherwise, only external-compatible xopc host commands (`new`/`reset`/`restart`, `abort`/`stop`/`cancel`,
- *    and `compact` when the driver implements `compactSession`) are handled by xopc.
+ *    `watch`/`schedule`, and `compact` when the driver implements `compactSession`) are handled by xopc.
  * 3. Every other `/command` passes straight through to the external runtime (covering project-local custom
  *    commands that were not discovered during `tmpdir()` probe).
  */

@@ -1,5 +1,6 @@
 import type { Hono } from 'hono';
 
+import { isAsyncMediaChatSession } from '../../../media/async-chat-session.js';
 import { readImageArtifact } from '../../../image-generation/artifact.js';
 import {
   configuredImageGenerationModelRef,
@@ -15,7 +16,7 @@ export function registerImageGenerationRoutes(app: Hono, deps: AuthenticatedRout
   app.get(path, async c => {
     const conversationId = c.req.param('conversationId');
     const session = await deps.service.sessionIndexInstance.getSessionMetadata(conversationId);
-    if (!session?.transcriptId || session.sourceChannel !== 'webchat' || session.sessionType !== 'chat') {
+    if (!session?.transcriptId || !isAsyncMediaChatSession(session)) {
       return c.json({ error: 'Conversation not found' }, 404);
     }
     return c.json({
