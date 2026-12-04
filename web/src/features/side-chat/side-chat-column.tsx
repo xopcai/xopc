@@ -3,11 +3,14 @@ import { readClarificationPresentation } from '@xopcai/gateway-contract';
 import { ChevronRight, MessageSquarePlus, MessageSquareText, Plus, Save, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useLocation } from 'react-router-dom';
+import useSWR from 'swr';
 
 import { noteDetailHref } from '@/features/notes/note-detail-route';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ChatAgentSelector } from '@/features/chat/agent-selection/chat-agent-selector';
+import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
 import { ClarifyPrompt } from '@/features/chat/composer/clarify-prompt';
 import { ChatComposerInput, type ComposerKbdContext } from '@/features/chat/composer/chat-composer-input';
 import { ComposerAttachmentChips } from '@/features/chat/composer/composer-attachment-chips';
@@ -33,6 +36,7 @@ import {
   completeTool,
   finalizeStreamingThinking,
 } from '@/features/chat/messages/streaming';
+import { isSkillsOnlyConfigReload } from '@/features/gateway/config-reload-event';
 import { subscribeRealtimeTopic } from '@/features/gateway/gateway-realtime';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -462,6 +466,30 @@ export function SideChatConversation({
   const language = useLocaleStore((state) => state.language);
   const m = getMessages(language);
   const sideChatMessages = m.sideChat;
+  const gatewayToken = useGatewayStore((state) => state.conversationId);
+  const effectiveToken = token ?? gatewayToken;
+  const { data: chatAgentsData, mutate: mutateChatAgents } = useSWR(
+    effectiveToken ? ['gateway-chat-agents', effectiveToken] : null,
+    fetchChatAgents,
+    { revalidateOnFocus: false },
+  );
+  useEffect(() => {
+    if (!effectiveToken) return;
+    const onConfigReload = (event: Event) => {
+      if (isSkillsOnlyConfigReload((event as CustomEvent<unknown>).detail)) return;
+      void mutateChatAgents(() => fetchChatAgents({ forceRefresh: true }));
+    };
+    window.addEventListener('config-reload', onConfigReload);
+    return () => window.removeEventListener('config-reload', onConfigReload);
+  }, [effectiveToken, mutateChatAgents]);
+  const selectableAgents = useMemo(() => chatAgentsData?.items ?? [], [chatAgentsData]);
+  const currentAgentId = view?.config.agentId || chatAgentsData?.defaultId || 'main';
+  const selectedAgent = useMemo(
+    () => selectableAgents.find((agent) => agent.id === currentAgentId),
+    [selectableAgents, currentAgentId],
+  );
+  const externalAgentId = selectedAgent?.execution ? selectedAgent.id : undefined;
+  const [agentSwitching, setAgentSwitching] = useState(false);
   const attachments = useComposerAttachments({
     conversationId: sideChatId,
     chat: m.chat,
@@ -846,10 +874,28 @@ export function SideChatConversation({
     void saveAsChat();
   }, [draftAttachments.length, draftText, saveAsChat]);
 
-  const saveModelConfig = useCallback(async (patch: { modelRef?: string; thinkingLevel?: string }) => {
+  const saveModelConfig = useCallback(async (patch: { modelRef?: string; thinkingLevel?: string; serviceTier?: string | null }) => {
     const next = await updateSideChatConfig(sideChatId, patch);
     if (isCurrent() && !endedRef.current) setView(next);
   }, [isCurrent, sideChatId]);
+
+  const handleAgentChange = useCallback(async (nextAgentId: string) => {
+    const normalized = nextAgentId.trim().toLowerCase();
+    if (!normalized || normalized === view?.config.agentId || agentSwitching || running || endedRef.current) return;
+    setAgentSwitching(true);
+    setError(null);
+    try {
+      const next = await updateSideChatConfig(sideChatId, { agentId: normalized });
+      if (isCurrent() && !endedRef.current) setView(next);
+    } catch (cause) {
+      if (!isCurrent()) return;
+      const status = (cause as { status?: number }).status;
+      if (status === 404 || status === 410) handleFailure(cause);
+      else setError(sideChatErrorMessage(cause, sideChatMessages));
+    } finally {
+      if (isCurrent()) setAgentSwitching(false);
+    }
+  }, [agentSwitching, handleFailure, isCurrent, running, sideChatId, sideChatMessages, view?.config.agentId]);
 
   kbdRef.current = {
     adapters: [],
@@ -1057,21 +1103,38 @@ export function SideChatConversation({
               <Save className="size-3.5" />
               <span className="max-sm:hidden">{promoting ? sideChatMessages.savingChat : sideChatMessages.saveAsChat}</span>
             </Button>
-            <div className="ml-auto min-w-0">
+            <div className="ml-auto flex min-w-0 items-center gap-1.5">
+              {view && selectableAgents.length > 1 ? (
+                <ChatAgentSelector
+                  items={selectableAgents}
+                  value={currentAgentId}
+                  disabled={connectionUnavailable || running || agentSwitching}
+                  placeholder={m.chat.agentPlaceholder}
+                  searchPlaceholder={m.chat.agentSearchPlaceholder}
+                  noMatches={m.chat.agentNoMatches}
+                  variant="composer"
+                  contentSide="top"
+                  contentAlign="end"
+                  onChange={(agentId) => void handleAgentChange(agentId)}
+                />
+              ) : null}
               {view ? (
                 <ComposerModelConfigControl
                   chat={m.chat}
                   sessionModel={view.config.modelRef}
-                  modelDisabled={connectionUnavailable}
+                  modelDisabled={connectionUnavailable || agentSwitching}
                   onModelChange={(modelRef, thinkingLevel) => saveModelConfig({ modelRef, thinkingLevel })}
                   thinkingLevel={view.config.thinkingLevel}
-                  thinkingDisabled={connectionUnavailable}
+                  thinkingDisabled={connectionUnavailable || agentSwitching}
                   onThinkingChange={(thinkingLevel) => saveModelConfig({ thinkingLevel })}
+                  externalAgentId={externalAgentId}
+                  serviceTier={view.config.serviceTier}
+                  onServiceTierChange={externalAgentId ? (serviceTier) => saveModelConfig({ serviceTier }) : undefined}
                 />
               ) : null}
             </div>
             <ComposerRunControl
-              disabled={connectionUnavailable || textBytes(draftText) > SIDE_CHAT_DRAFT_BYTES}
+              disabled={connectionUnavailable || agentSwitching || textBytes(draftText) > SIDE_CHAT_DRAFT_BYTES}
               voiceActive={false}
               runBusy={running}
               hasDraft={Boolean(draftText.trim()) || attachments.attachments.length > 0}

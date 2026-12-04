@@ -42,7 +42,7 @@ export async function getSideChatMessages(id: string): Promise<unknown[]> {
 
 export async function updateSideChatConfig(
   id: string,
-  config: { modelRef?: string; thinkingLevel?: string },
+  config: { agentId?: string; modelRef?: string; thinkingLevel?: string; serviceTier?: string | null },
 ): Promise<SideChatView> {
   const response = await fetchJson<{ sideChat: SideChatView }>(apiUrl(`/api/side-chats/${id}/config`), {
     method: 'PATCH',

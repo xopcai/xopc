@@ -685,9 +685,11 @@ export type AgentRuntimeModelsQuery = z.infer<typeof agentRuntimeModelsQuerySche
 export const sideChatCreateBodySchema = z.object(
   {
     clientInstanceId: z.string().optional().catch(undefined),
+    agentId: z.string({ message: 'agentId must be a string' }).optional(),
     modelRef: z.string({ message: 'modelRef must be a string' }).optional(),
     selections: z.unknown().optional(),
     thinkingLevel: z.unknown().optional(),
+    serviceTier: z.string({ message: 'serviceTier must be a string' }).nullable().optional(),
   },
   { message: 'Invalid side chat request' },
 );
@@ -696,8 +698,10 @@ export type SideChatCreateBody = z.infer<typeof sideChatCreateBodySchema>;
 export const sideChatConfigPatchBodySchema = z.object(
   {
     clientInstanceId: z.string().optional().catch(undefined),
+    agentId: z.string({ message: 'agentId must be a string' }).optional(),
     modelRef: z.string({ message: 'modelRef must be a string' }).optional(),
     thinkingLevel: z.unknown().optional(),
+    serviceTier: z.string({ message: 'serviceTier must be a string' }).nullable().optional(),
   },
   { message: 'Invalid side chat config patch' },
 );

@@ -395,6 +395,7 @@ export const ChatComposer = memo(function ChatComposer({
     capabilities: personal ? PERSONAL_COMPOSER_CAPABILITIES : CHAT_COMPOSER_CAPABILITIES,
     disabled,
     agentId: currentAgentId,
+    externalAgentId,
     conversationId,
     autoFocusKey: conversationId,
     welcomeDraftSeed,
