@@ -8,6 +8,9 @@ export type TunnelAuditEvent =
   | 'tunnel.stop'
   | 'tunnel.release'
   | 'tunnel.start_denied'
+  | 'tunnel.browser.pairing_issued'
+  | 'tunnel.browser.signed_in'
+  | 'tunnel.browser.revoked'
   | 'tunnel.registration_authorized';
 
 export function logTunnelAudit(

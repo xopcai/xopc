@@ -1,20 +1,17 @@
 import { resolveGatewayAuth } from '../../gateway/auth.js';
 import { requireTunnelGatewayToken } from '../../tunnel/auth-policy.js';
-import { isXopcDatabaseOpen, openXopcDatabase } from '../../storage/sqlite/connection.js';
 import { Command } from 'commander';
 
 import { loadConfig, saveConfig } from '../../config/index.js';
+import { resolveGatewayLocalClientHost } from '../../config/gateway-bind.js';
 import { createLogger } from '../../utils/logger.js';
 import {
-  assertTunnelMayStart,
   hasValidTunnelConsent,
   TUNNEL_RISK_SUMMARY_LINES,
   TunnelConsentError,
 } from '../../tunnel/consent.js';
-import { resolveTunnelBrokerUrl, resolveTunnelRegistrationSecret } from '../../tunnel/env.js';
-import { ensureFrpcBinary, getTunnelService } from '../../tunnel/index.js';
-import { resolveFrpSubdomainHost } from '../../tunnel/frp-subdomain-host.js';
-import { applyTunnelConsentToConfig, mergeTunnelConfigPatch, setTunnelEnabledInConfig } from '../../tunnel/tunnel-config.js';
+import { ensureFrpcBinary } from '../../tunnel/index.js';
+import { applyTunnelConsentToConfig, mergeTunnelConfigPatch } from '../../tunnel/tunnel-config.js';
 import { loadTunnelState } from '../../tunnel/tunnel-state.js';
 import { formatExamples, register, type CLIContext } from '../registry.js';
 
@@ -22,15 +19,6 @@ const log = createLogger('TunnelCommand');
 
 function isInteractive(): boolean {
   return Boolean(process.stdin.isTTY && process.stdout.isTTY);
-}
-
-import { resolveGatewayEffectiveHost } from '../../config/gateway-bind.js';
-
-function resolveGatewayPortHost(config: ReturnType<typeof loadConfig>): { port: number; host: string } {
-  return {
-    port: config.gateway.port ?? 18790,
-    host: resolveGatewayEffectiveHost(config),
-  };
 }
 
 function resolveGatewayToken(config: ReturnType<typeof loadConfig>): string {
@@ -42,32 +30,40 @@ function resolveGatewayToken(config: ReturnType<typeof loadConfig>): string {
   throw new Error('Gateway token not configured. Set gateway.auth.token or XOPC_GATEWAY_TOKEN.');
 }
 
-function configureTunnel(ctx: CLIContext): void {
-  const config = loadConfig(ctx.configPath);
-  const { host } = resolveGatewayPortHost(config);
-  const brokerUrl = resolveTunnelBrokerUrl(config.tunnel?.brokerUrl);
-  getTunnelService().configure({
-    brokerUrl,
-    registrationSecret: resolveTunnelRegistrationSecret(
-      brokerUrl,
-      config.tunnel?.registrationSecret,
-    ),
-    autoStart: config.tunnel?.autoStart ?? false,
-    gatewayHost: host,
-    frpSubdomainHost: resolveFrpSubdomainHost(resolveTunnelBrokerUrl(config.tunnel?.brokerUrl)),
-  });
+async function requestTunnelGateway<T>(
+  config: ReturnType<typeof loadConfig>, operation: 'status' | 'consent' | 'start' | 'stop', body?: object,
+): Promise<T> {
+  const host = resolveGatewayLocalClientHost(config);
+  const authority = host.includes(':') ? `[${host}]` : host;
+  const port = config.gateway.port ?? 18790;
+  const token = resolveGatewayToken(config);
+  const response = await fetch(`http://${authority}:${port}/api/tunnel/${operation}`, {
+    method: operation === 'status' ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: operation === 'status' ? undefined : JSON.stringify(body ?? {}),
+    redirect: 'error', signal: AbortSignal.timeout(300_000),
+  }).catch((cause) => { throw new Error(`Cannot reach the local Gateway at ${authority}:${port}.`, { cause }); });
+  const payload = await response.json() as T & { error?: string | { message?: string } };
+  if (!response.ok) {
+    const error = typeof payload.error === 'string' ? payload.error : payload.error?.message;
+    throw new Error(error ?? `Gateway returned HTTP ${response.status}`);
+  }
+  return payload;
 }
 
 async function ensureCliTunnelConsent(
   ctx: CLIContext,
   opts: { acceptRisk?: boolean; yes?: boolean },
+  record = async (config: ReturnType<typeof loadConfig>) => {
+    applyTunnelConsentToConfig(config);
+    await saveConfig(config, ctx.configPath);
+  },
 ): Promise<void> {
   const config = loadConfig(ctx.configPath);
   if (hasValidTunnelConsent(config)) return;
 
   if (opts.acceptRisk) {
-    applyTunnelConsentToConfig(config);
-    await saveConfig(config, ctx.configPath);
+    await record(config);
     return;
   }
 
@@ -97,8 +93,7 @@ async function ensureCliTunnelConsent(
   if (!accepted) {
     throw new TunnelConsentError('Remote access not started (consent declined).');
   }
-  applyTunnelConsentToConfig(config);
-  await saveConfig(config, ctx.configPath);
+  await record(config);
 }
 
 async function readTunnelRegistrationSecretFromCli(opts: {
@@ -232,31 +227,20 @@ function createTunnelCommand(ctx: CLIContext): Command {
       'Record security consent and start (non-interactive; read risks in docs/tunnel-security.md first)',
     )
     .action(async (opts: { yes?: boolean; acceptRisk?: boolean }) => {
-      configureTunnel(ctx);
-      await ensureCliTunnelConsent(ctx, { acceptRisk: opts.acceptRisk, yes: opts.yes });
-
       const config = loadConfig(ctx.configPath);
-      assertTunnelMayStart(config);
-      if (!isXopcDatabaseOpen()) openXopcDatabase();
-
-      const { port, host } = resolveGatewayPortHost(config);
-      const token = resolveGatewayToken(config);
-      const tunnel = getTunnelService();
-
-      console.log('🚀 Starting tunnel...');
       try {
-        await tunnel.start(port, token);
-        setTunnelEnabledInConfig(config, true);
-        await saveConfig(config, ctx.configPath);
-
-        const status = tunnel.getStatus();
+        const running = await requestTunnelGateway<{ consent?: { valid: boolean } }>(config, 'status');
+        if (!running.consent?.valid) {
+          const record = async () => { await requestTunnelGateway(config, 'consent'); };
+          if (hasValidTunnelConsent(config)) await record();
+          else await ensureCliTunnelConsent(ctx, opts, record);
+        }
+        console.log('🚀 Starting tunnel...');
+        const status = await requestTunnelGateway<{ publicUrl?: string }>(config, 'start');
         console.log('');
         console.log('✅ Tunnel is active');
         if (status.publicUrl) console.log(`   URL: ${status.publicUrl}`);
         console.log('');
-        console.log(
-          `💡 Gateway must be running at ${host}:${port}. Keep frpc alive or use gateway / Web console.`,
-        );
       } catch (err) {
         const em = err instanceof Error ? err.message : String(err);
         log.error({ err }, `Tunnel start failed: ${em}`);
@@ -273,7 +257,6 @@ function createTunnelCommand(ctx: CLIContext): Command {
     )
     .option('--yes', 'Skip confirmation when using --release')
     .action(async (opts: { release?: boolean; yes?: boolean }) => {
-      configureTunnel(ctx);
       if (opts.release) {
         if (!opts.yes && isInteractive()) {
           const { confirm } = await import('@inquirer/prompts');
@@ -288,20 +271,16 @@ function createTunnelCommand(ctx: CLIContext): Command {
           }
         }
       }
-      const { released } = await getTunnelService().stop({ release: opts.release });
-      const config = loadConfig(ctx.configPath);
-      setTunnelEnabledInConfig(config, false);
-      await saveConfig(config, ctx.configPath);
+      const { released } = await requestTunnelGateway<{ released: boolean }>(loadConfig(ctx.configPath), 'stop', { release: opts.release === true });
       console.log(released ? 'Tunnel stopped and broker registration released.' : 'Tunnel stopped.');
     });
 
   cmd
     .command('status')
     .description('Show tunnel status')
-    .action(() => {
-      configureTunnel(ctx);
+    .action(async () => {
       const config = loadConfig(ctx.configPath);
-      const status = getTunnelService().getStatus();
+      const status = await requestTunnelGateway<object>(config, 'status');
       const persisted = loadTunnelState();
       console.log(
         JSON.stringify(

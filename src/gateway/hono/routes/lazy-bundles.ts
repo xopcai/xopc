@@ -1051,7 +1051,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'tunnel',
-    samplePaths: ['/api/tunnel'],
+    samplePaths: ['/api/tunnel', '/api/tunnel/browser-sessions'],
     match: prefixPaths('/api/tunnel'),
     load: async () => {
       const { registerTunnelRoutes } = await import('./tunnel.js');
