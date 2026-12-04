@@ -31,6 +31,7 @@ import { createProductDispatcher } from '../../../capabilities/runtime/product.j
 import { updateSessionConfig } from '../../../storage/sqlite/index.js';
 import { applyUserProfilePatch } from '../../../user-model/profile.js';
 import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
+import { toAgentEntry } from '../../../agent-catalog/types.js';
 
 const CONVERSATION_ID = "d2727fdb-ecad-4efa-86e1-46af39a71a2c";
 
@@ -134,7 +135,7 @@ describe('xopc_use tool', () => {
     const first = parseToolJson(await tool.execute('patch', input));
     expect(first.agent.profile).toMatchObject({ name: '小舟', description: 'Keep', language: 'zh-CN' });
     const latest = catalog.get('researcher')!;
-    const { revision: _revision, provisioningState: _state, createdAt: _created, updatedAt: _updated, ...entry } = latest;
+    const entry = toAgentEntry(latest);
     catalog.update('researcher', latest.revision, { ...entry, profile: { ...latest.profile, description: 'Concurrent' } });
     expect(parseToolJson(await tool.execute('replay', input))).toEqual(first);
     expect(catalog.get('researcher')!.profile.description).toBe('Concurrent');
