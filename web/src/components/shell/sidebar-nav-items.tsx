@@ -1,7 +1,9 @@
 import * as Popover from '@radix-ui/react-popover';
 import {
   Archive,
+  Boxes,
   BriefcaseBusiness,
+  Layers3,
   MoreHorizontal,
   Puzzle,
 } from 'lucide-react';
@@ -28,11 +30,12 @@ import { useNavOrderStore } from '@/stores/nav-order-store';
 const DRAG_MIME = 'application/x-xopc-sidebar-nav';
 export const DEFAULT_VISIBLE_NAV_ITEMS = 4;
 const SPACE_NAV_ID = 'builtin:space';
-const SIDEBAR_CORE_DOMAIN_IDS = ['work', 'space'] as const;
+const SIDEBAR_DOMAIN_IDS = ['work', 'capabilities', 'apps'] as const;
 
 const DOMAIN_ICONS = {
   work: BriefcaseBusiness,
-  space: Archive,
+  capabilities: Layers3,
+  apps: Boxes,
 } as const satisfies Partial<Record<ProductDomainId, LucideIcon>>;
 
 type MenuItem = {
@@ -82,10 +85,10 @@ export function SidebarNavItems({
   const setOrder = useNavOrderStore((state) => state.setOrder);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropHint, setDropHint] = useState<{ id: string; after: boolean } | null>(null);
-  const builtins: MenuItem[] = SIDEBAR_CORE_DOMAIN_IDS.map((domainId) => {
+  const builtins: MenuItem[] = SIDEBAR_DOMAIN_IDS.map((domainId) => {
     const domain = productDomainDefinition(domainId);
     return {
-      id: `builtin:${domainId}`,
+      id: `builtin:${domainId === 'apps' ? 'localApps' : domainId}`,
       label: copy.domains[domainId],
       to: domain.path,
       Icon: DOMAIN_ICONS[domainId],
@@ -107,16 +110,18 @@ export function SidebarNavItems({
         };
       });
   });
+  const space: MenuItem = {
+    id: SPACE_NAV_ID,
+    label: copy.domains.space,
+    to: productDomainDefinition('space').path,
+    Icon: Archive,
+    active: activeDomain === 'space',
+  };
   const shortcuts = [...builtins, ...extensionItems];
-  const byId = new Map(shortcuts.map((item) => [item.id, item]));
+  const byId = new Map([...shortcuts, space].map((item) => [item.id, item]));
   const orderedIds = [...new Set([...order, ...shortcuts.map((item) => item.id)])].filter((id) => byId.has(id));
-  if (!order.includes(SPACE_NAV_ID) && orderedIds.includes(SPACE_NAV_ID)) {
-    const workIdx = orderedIds.indexOf('builtin:work');
-    const spaceIdx = orderedIds.indexOf(SPACE_NAV_ID);
-    if (workIdx >= 0 && spaceIdx !== workIdx + 1) {
-      orderedIds.splice(spaceIdx, 1);
-      orderedIds.splice(workIdx + 1, 0, SPACE_NAV_ID);
-    }
+  if (!order.includes(SPACE_NAV_ID)) {
+    orderedIds.splice(orderedIds.indexOf('builtin:work') + 1, 0, SPACE_NAV_ID);
   }
   const ordered = orderedIds.map((id) => byId.get(id)!);
   const limit = Number.isFinite(visibleLimit)

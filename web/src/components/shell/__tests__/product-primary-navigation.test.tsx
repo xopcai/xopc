@@ -55,7 +55,7 @@ describe('product primary navigation', () => {
     expect(container.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe('/assistant');
   });
 
-  it('shows Personal, Work, and Library as stable core landmarks by default', () => {
+  it('places Library below Work and keeps all primary domains unified at the top', () => {
     renderAt('/projects/example', <SidebarNavItems />);
 
     const links = [...container.querySelectorAll('a')];
@@ -64,12 +64,20 @@ describe('product primary navigation', () => {
       '/assistant',
       '/work',
       '/space',
+      '/capabilities/extensions',
+      '/apps',
     ]);
     expect(container.querySelector('a[href="/work"]')?.getAttribute('aria-current')).toBe('page');
     expect(container.querySelector('button[aria-label="More navigation items"]')).toBeNull();
-    for (const path of ['/projects', '/notes', '/automations', '/capabilities/extensions', '/apps']) {
+    for (const path of ['/projects', '/notes', '/automations', '/capabilities/connectors', '/capabilities/skills']) {
       expect(document.body.querySelector(`a[href="${path}"]`)).toBeNull();
     }
+  });
+
+  it.each(['/capabilities/connectors/service', '/capabilities/agents/main', '/capabilities/channels/telegram', '/capabilities/extensions'])('keeps Capabilities active for %s', (path) => {
+    renderAt(path, <SidebarNavItems />);
+    expect(container.querySelector('a[href="/capabilities/extensions"]')?.getAttribute('aria-current')).toBe('page');
+    expect(container.querySelector('a[href="/capabilities/extensions"]')?.textContent).toBe('Capabilities');
   });
 
   it.each(['/work', '/automations/example', '/automations?view=activity'])('keeps Work active for %s', (path) => {
@@ -95,13 +103,24 @@ describe('product primary navigation', () => {
     expect(container.querySelector('a[href="/assistant"] span[aria-label$="unread messages"]')?.textContent).toBe('99+');
   });
 
+  it('puts Apps in More when the shortcut area is limited to three items', () => {
+    renderAt('/', <SidebarNavItems visibleLimit={3} />);
+
+    expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
+      '/assistant',
+      '/work',
+      '/space',
+      '/capabilities/extensions',
+    ]);
+    openMore();
+    expect(document.body.querySelector('a[href="/apps"]')?.textContent).toBe('Apps');
+  });
+
   it('allows the visible shortcut area to shrink to one item', () => {
     renderAt('/', <SidebarNavItems visibleLimit={1} />);
 
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/assistant', '/work']);
     expect(container.querySelector('button[aria-label="More navigation items"]')).not.toBeNull();
-    openMore();
-    expect(document.body.querySelector('a[href="/space"]')?.textContent).toBe('Library');
   });
 
   it('groups Automations under Work on mobile', () => {
@@ -145,10 +164,10 @@ describe('product primary navigation', () => {
       },
     });
 
-    renderAt('/extensions/sample-extension/dashboard', <SidebarNavItems visibleLimit={2} />);
+    renderAt('/extensions/sample-extension/dashboard', <SidebarNavItems />);
 
     const links = [...container.querySelectorAll('a')];
-    expect(links).toHaveLength(3);
+    expect(links).toHaveLength(5);
     const more = openMore();
     expect(more.className).toContain('bg-surface-active');
     const extensionLink = document.body.querySelector<HTMLAnchorElement>('a[href="/extensions/sample-extension/dashboard"]');
@@ -165,7 +184,7 @@ describe('product primary navigation', () => {
         { id: 'list', title: 'Reading list', path: '/list', entrypoint: 'list.js', showInNav: true },
       ] } },
     });
-    renderAt('/', <SidebarNavItems visibleLimit={2} />);
+    renderAt('/', <SidebarNavItems />);
     openMore();
     const plugin = document.body.querySelector<HTMLAnchorElement>('a[href="/extensions/reading/list"]')!;
     const work = container.querySelector<HTMLAnchorElement>('a[href="/work"]')!;
@@ -184,14 +203,14 @@ describe('product primary navigation', () => {
     drag(work, 'dragover');
     drag(work, 'drop');
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
-      '/assistant', '/extensions/reading/list', '/work',
+      '/assistant', '/extensions/reading/list', '/work', '/space', '/capabilities/extensions',
     ]);
     const saved = JSON.parse(localStorage.getItem('xopc-web-sidebar-nav-order')!);
     expect(saved[0]).toBe('ext:reading:list');
 
     act(unmount);
     container.remove();
-    renderAt('/extensions/reading/list', <SidebarNavItems collapsed visibleLimit={2} />);
+    renderAt('/extensions/reading/list', <SidebarNavItems collapsed />);
     const pinned = container.querySelector<HTMLAnchorElement>('a[href="/extensions/reading/list"]')!;
     expect(pinned.getAttribute('aria-current')).toBe('page');
     drag(pinned, 'dragstart');
@@ -234,11 +253,11 @@ describe('product primary navigation', () => {
     useNavOrderStore.getState().setOrder(['ext:missing:page', 'builtin:automations', 'builtin:automations']);
     renderAt('/', <SidebarNavItems />);
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
-      '/assistant', '/work', '/space',
+      '/assistant', '/work', '/space', '/capabilities/extensions', '/apps',
     ]);
     const work = container.querySelector('a[href="/work"]')!;
     const event = new Event('drop', { bubbles: true, cancelable: true });
-    Object.defineProperty(event, 'dataTransfer', { value: { getData: () => 'builtin:space' } });
+    Object.defineProperty(event, 'dataTransfer', { value: { getData: () => 'builtin:localApps' } });
     act(() => work.dispatchEvent(event));
     expect(useNavOrderStore.getState().order).toEqual(['ext:missing:page', 'builtin:automations']);
   });
@@ -283,7 +302,7 @@ describe('product primary navigation', () => {
       },
     });
 
-    renderAt('/', <SidebarNavItems visibleLimit={2} />);
+    renderAt('/', <SidebarNavItems />);
 
     expect(container.textContent).not.toContain('Extension one');
     openMore();
