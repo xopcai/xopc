@@ -90,28 +90,30 @@ struct WorkspaceDisclosureState: Codable, Equatable, Sendable {
     func isCoreTabUnlocked(_ tab: ReplaceableMobileTab) -> Bool {
         switch preset {
         case .full:
-            return true
+            true
         case .standard:
             switch tab {
             case .conversations, .workbench, .notes:
-                return true
+                true
             case .library:
-                return modules.space.unlocked
+                modules.space.unlocked
             }
         case .focused:
             switch tab {
             case .conversations:
-                return true
+                true
             case .workbench:
-                return modules.tasks.unlocked || modules.projects.unlocked || modules.automations.unlocked
+                modules.tasks.unlocked || modules.projects.unlocked || modules.automations.unlocked
             case .notes, .library:
-                return modules.space.unlocked
+                modules.space.unlocked
             }
         }
     }
 
     func isWorkPageVisible(_ page: WorkPage) -> Bool {
-        if preset == .full { return true }
+        if preset == .full {
+            return true
+        }
         switch page {
         case .progress, .tasks:
             return true

@@ -189,9 +189,9 @@ struct AssistantOverview: View {
                                               prompt: $setupPrompt, onClosed: { Task { await loadSchedules() } }))
         .sheet(isPresented: $showingEdit) {
             AssistantProfileView(configuration: configuration, record: agent,
-                                     conversation: conversation,
-                                     onSaved: onEdit, onModelSaved: onModelSaved,
-                                     allowsConversationSharing: allowsConversationSharing)
+                                 conversation: conversation,
+                                 onSaved: onEdit, onModelSaved: onModelSaved,
+                                 allowsConversationSharing: allowsConversationSharing)
                 .mobileSheetPreset(.large)
         }
     }
