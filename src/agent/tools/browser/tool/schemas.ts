@@ -28,6 +28,7 @@ const Observe = action('observe', {
 });
 const Navigate = action('navigate', { url: Type.String({ minLength: 1 }), expect: Expectation });
 const Click = action('click', { revision: Revision, ref: Ref, expect: Expectation });
+const Hover = action('hover', { revision: Revision, ref: Ref, expect: Expectation });
 const Fill = action('fill', {
   revision: Revision,
   ref: Ref,
@@ -74,6 +75,7 @@ const Tabs = action('tabs', {
 
 const SequenceStep = Type.Union([
   Type.Object({ action: Type.Literal('click'), ref: Ref, expect: Expectation }, { additionalProperties: false }),
+  Type.Object({ action: Type.Literal('hover'), ref: Ref, expect: Expectation }, { additionalProperties: false }),
   Type.Object({ action: Type.Literal('fill'), ref: Ref, value: Type.String(), submit: Type.Optional(Type.Boolean()), expect: Expectation }, { additionalProperties: false }),
   Type.Object({ action: Type.Literal('select'), ref: Ref, value: Type.String(), expect: Expectation }, { additionalProperties: false }),
   Type.Object({ action: Type.Literal('press'), ref: Type.Optional(Ref), key: Type.String(), expect: Expectation }, { additionalProperties: false }),
@@ -90,6 +92,7 @@ export const BrowserUseActionSchema = Type.Union([
   Observe,
   Navigate,
   Click,
+  Hover,
   Fill,
   Select,
   Press,
@@ -109,6 +112,7 @@ export const BrowserUseSchema = Type.Object({
     Type.Literal('observe'),
     Type.Literal('navigate'),
     Type.Literal('click'),
+    Type.Literal('hover'),
     Type.Literal('fill'),
     Type.Literal('select'),
     Type.Literal('press'),
@@ -155,6 +159,7 @@ const ACTION_FIELDS = {
   observe: ['visual'],
   navigate: ['url', 'expect'],
   click: ['revision', 'ref', 'expect'],
+  hover: ['revision', 'ref', 'expect'],
   fill: ['revision', 'ref', 'value', 'submit', 'expect'],
   select: ['revision', 'ref', 'value', 'expect'],
   press: ['revision', 'ref', 'key', 'expect'],
@@ -177,6 +182,7 @@ export function browserUseInputError(action: string, revision: unknown): string 
 
 const SEQUENCE_STEP_FIELDS = {
   click: ['ref', 'expect'],
+  hover: ['ref', 'expect'],
   fill: ['ref', 'value', 'submit', 'expect'],
   select: ['ref', 'value', 'expect'],
   press: ['ref', 'key', 'expect'],
