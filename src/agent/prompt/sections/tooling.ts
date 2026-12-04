@@ -29,6 +29,7 @@ const CORE_TOOL_ORDER = [
   'session_status',
   'tool_manual',
   'delegate_task',
+  'delegate_subagent',
   'automation',
   'skills_list',
   'skill_view',
@@ -75,7 +76,8 @@ const CORE_TOOL_SUMMARIES: Record<string, string> = {
   session_search: 'List, search, read, or summarize owner chat sessions across agents and projects (supports since/until, agentId, projectId, conversationId)',
   session_status: 'Show session usage/time/model state',
   tool_manual: 'Load built-in usage manuals for complex tools',
-  delegate_task: 'Spawn an isolated sub-agent for a delegated task',
+  delegate_task: 'Create and manage persistent delegated tasks',
+  delegate_subagent: 'Spawn an isolated sub-agent for a bounded subtask',
   automation: 'Manage product automations; explicit local create/edit/pause/resume/delete requests authorize that operation without duplicate confirmation',
   skills_list: 'List available skills',
   skill_view: 'Load a skill SKILL.md or sub-documents',
@@ -150,7 +152,7 @@ export function buildToolingSection(params: {
   const writeToolName = resolveToolName('write_file');
   const grepToolName = resolveToolName('grep');
   const findToolName = resolveToolName('find');
-  const hasDelegate = availableTools.has('delegate_task');
+  const hasDelegate = availableTools.has('delegate_subagent');
   const hasToolManual = availableTools.has('tool_manual');
   const hasRead = availableTools.has('read_file');
   const hasPatch = availableTools.has('apply_patch');
@@ -174,7 +176,7 @@ export function buildToolingSection(params: {
   const orchestrationLines: string[] = [];
   if (hasDelegate) {
     orchestrationLines.push(
-      '- Sub-agent delegation → use `delegate_task(goal, context?, mode?, capabilities?, toolset?, budgetTier?, maxIterations?)` (light/standard/deep; implement for isolated worktree changes). Supply facts and a clear stopping condition; resume incomplete work from handoff rather than repeating.',
+      '- Sub-agent delegation → use `delegate_subagent(goal, context?, mode?, capabilities?, toolset?, budgetTier?, maxIterations?)` (light/standard/deep; implement for isolated worktree changes). Supply facts and a clear stopping condition; resume incomplete work from handoff rather than repeating.',
     );
   }
 

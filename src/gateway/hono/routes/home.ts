@@ -16,7 +16,7 @@ import {
   acknowledgeHomeAttention,
   decideConnectorApproval,
 } from '../../../storage/sqlite/index.js';
-import { acknowledgeWorkbenchFollowUp } from '../../../proactive-hub/proactivity/one-shot-follow-up.js';
+import { acknowledgeWorkbenchFollowUp, listUnreadWorkbenchFollowUps } from '../../../proactive-hub/proactivity/one-shot/queries.js';
 import { getAssistantOwnerId } from '../../security/gateway-principal.js';
 import { HomeQueryService } from '../../../tasks/home-query-service.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
@@ -30,7 +30,7 @@ export { buildHomeWorkbench, decisionFromTask } from '../../../tasks/home-query-
 /** Register the unified work-home read model and its decision actions. */
 export function registerHomeRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const { service } = deps;
-  const home = new HomeQueryService(service, (locale) => service.homeIntelligence.getAdvisor(locale));
+  const home = new HomeQueryService(service, (locale) => service.homeIntelligence.getAdvisor(locale), listUnreadWorkbenchFollowUps);
 
   authenticated.get('/api/home', async (c) => {
     const locale = c.req.query('locale');

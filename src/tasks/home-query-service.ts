@@ -7,6 +7,7 @@ import type {
   HomeResponse,
   HomeResumeItem,
   HomeWorkbenchItem,
+  OneShotWorkbenchAlert,
 } from '@xopcai/gateway-contract';
 
 
@@ -28,8 +29,6 @@ import { TaskRepository, type TaskAggregate } from './task-repository.js';
 import { TaskRunRepository } from './task-run-repository.js';
 import { TaskReadModelProjector, type TaskReadModel } from './task-read-model-projector.js';
 import { AttentionGovernor, compareHomeDecisions } from './attention-governor.js';
-import { listUnreadWorkbenchFollowUps } from '../proactive-hub/proactivity/one-shot-follow-up.js';
-import { resolveAssistantOwnerId } from '../assistant/repository.js';
 import { stripMarkdown } from '../voice/tts/preprocess.js';
 
 const RECENT_WORK_MS = 7 * 24 * 60 * 60_000;
@@ -381,6 +380,7 @@ export class HomeQueryService {
   constructor(
     private readonly service: HomeGatewayPort,
     private readonly getAdvisor: (locale?: string) => HomeAdvisor = () => ({ state: 'quiet', reason: 'no_change' }),
+    private readonly listUnreadFollowUps: () => OneShotWorkbenchAlert[] = () => [],
   ) {}
 
   async getSnapshot(locale?: string, includeAll = false): Promise<HomeResponse> {
@@ -518,7 +518,7 @@ export class HomeQueryService {
       scheduled: upcomingAutomations,
       nowMs,
     });
-    const unreadFollowUps = listUnreadWorkbenchFollowUps(resolveAssistantOwnerId());
+    const unreadFollowUps = this.listUnreadFollowUps();
     const unreadByTaskId = new Map(unreadFollowUps.map(alert => [alert.taskId, alert]));
     const attachUnreadAlert = (item: HomeWorkbenchItem): HomeWorkbenchItem => {
       const taskId = item.id.startsWith('task:') ? item.id.split(':')[1] : undefined;
