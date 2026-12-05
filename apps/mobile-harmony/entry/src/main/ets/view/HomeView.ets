@@ -60,6 +60,7 @@ import { XopcEvent } from '../model/realtime';
 import { realtimeClient } from '../service/realtimeClient';
 import {
   canStartChatSidebarPan,
+  CHAT_MESSAGE_TAP_SLOP_VP,
   CHAT_SIDEBAR_PAN_DISTANCE_VP,
   chatSidebarDragProgress,
   isSidebarGestureSuppressed,
@@ -233,6 +234,8 @@ export struct XopcHomeView {
   private moreWiggleTimer: number = -1;
   private moreCardFrames: Map<string, XopcMoreCardFrame> = new Map<string, XopcMoreCardFrame>();
   @Local sidebarSessions: XopcSessionsViewModel = new XopcSessionsViewModel(true);
+  @Local sidebarMenuOpen: boolean = false;
+  @Local sidebarDismissMenuRevision: number = 0;
   private sidebarConnectionRevision: number = gatewaySession.connectionRevision();
   @Local pinnedSpaceTopRoute: string = '';
   @Local spaces: XopcSpaceSummary[] = [];
@@ -877,6 +880,10 @@ export struct XopcHomeView {
   }
 
   private handleBackPress(): boolean {
+    if (this.sidebarMenuOpen) {
+      this.sidebarDismissMenuRevision++;
+      return true;
+    }
     if (this.dockSearchOpen) { this.closeDockSearch(); return true; }
     if (this.moreEditing) {
       this.finishMoreEditing(false);
@@ -1182,6 +1189,15 @@ export struct XopcHomeView {
     await this.sidebarSessions.load(more);
   }
 
+  private async mutateSidebarConversation(item: XopcSessionItem, action: string): Promise<void> {
+    const sessions = this.sidebarSessions;
+    if (!sessions.items.some((row: XopcSessionItem): boolean => row.key === item.key)) return;
+    await sessions.act([item], action, (id: string): void => { this.onSessionChatUnavailable(id); });
+    if (!this.disposed && this.sidebarSessions === sessions && sessions.actionError) {
+      xopcToast(this.getUIContext(), userErrorMessage(sessions.actionError, 'save'));
+    }
+  }
+
   private async ensureOrdinaryRoot(): Promise<void> {
     if (this.ordinaryRootId || !gatewaySession.currentProfile()) return;
     const connection = gatewaySession.connectionRevision();
@@ -1202,6 +1218,7 @@ export struct XopcHomeView {
     if (!this.sidebarOpen && !this.sidebarDragging) return false;
     if (this.sidebarOpen) this.navigationRevision++;
     this.sidebarOpen = false;
+    this.sidebarMenuOpen = false;
     this.tabNav.sidebarOpen = false;
     this.sidebarDragging = false;
     this.settleSidebar(0);
@@ -2002,13 +2019,17 @@ export struct XopcHomeView {
       XopcPageHeader({ heading: this.moreEditing ? $r('app.string.more_reorder') : $r('app.string.more'), showStaticTitle: true,
         backVisible: this.moreEditing || pushed, drawerVisible: !this.moreEditing && !pushed,
         backId: this.moreEditing ? 'more-reorder-cancel' : 'more-back', onBack: (): void => {
+          if (this.isRootTabClickSuppressed()) return;
           if (this.moreEditing) this.finishMoreEditing(false);
           else this.popActiveStack();
         },
-        drawerId: 'more-sidebar', onOpenDrawer: (): void => { this.openSidebar(); },
+        drawerId: 'more-sidebar', onOpenDrawer: (): void => {
+          if (!this.isRootTabClickSuppressed()) this.openSidebar();
+        },
         actionLabel: this.moreEditing ? $r('app.string.more_reorder_done') : $r('app.string.settings'),
         actionIcon: this.moreEditing ? $r('sys.symbol.checkmark') : $r('sys.symbol.gearshape'),
         actionId: this.moreEditing ? 'more-reorder-done' : 'more-settings', onAction: (): void => {
+          if (this.isRootTabClickSuppressed()) return;
           if (this.moreEditing) this.finishMoreEditing(true);
           else this.openSidebarRoute({ page: 'settings', itemId: '' });
         } })
@@ -2187,12 +2208,14 @@ export struct XopcHomeView {
       }.id(card.id).accessibilityText(card.label).constraintSize({ minHeight: 108 }).layoutWeight(1)
         .padding(14).backgroundColor(this.colors.panel).borderRadius(this.colors.corner(20))
         .onClick((): void => {
+          if (this.isRootTabClickSuppressed()) return;
           if (card.page === 'capabilities') this.moreCapabilitiesExpanded = !this.moreCapabilitiesExpanded;
           else if (card.page === 'edit-tabs') this.openBottomTabEditor();
           else if (card.page === 'progress') this.selectTab('workbench');
           else this.openSidebarRoute({ page: card.page, itemId: '' });
-        })
+        }, CHAT_MESSAGE_TAP_SLOP_VP)
         .gesture(LongPressGesture({ duration: 300, repeat: false }).onAction((): void => {
+          if (this.isRootTabClickSuppressed()) return;
           this.moreMenuCardKey = `${pushed}:${card.id}`;
         }))
         .bindContextMenu(this.moreMenuCardKey === `${pushed}:${card.id}`, this.morePinMenu(card.page, pushed), {
@@ -2220,10 +2243,11 @@ export struct XopcHomeView {
     }.id(id).accessibilityText(label).width('100%').constraintSize({ minHeight: 48 })
       .padding({ left: 16, right: 16, top: 8, bottom: 8 }).backgroundColor(Color.Transparent)
       .onClick((): void => {
+        if (this.isRootTabClickSuppressed()) return;
         if (page === 'edit-tabs') this.openBottomTabEditor();
         else if (page === 'progress') this.selectTab('workbench');
         else this.openSidebarRoute({ page, itemId });
-      })
+      }, CHAT_MESSAGE_TAP_SLOP_VP)
   }
 
   @Builder
@@ -2391,7 +2415,22 @@ export struct XopcHomeView {
             recentHasMore: this.sidebarSessions.hasMore,
             recentError: this.sidebarSessions.error.length > 0,
             recentConversations: this.sidebarSessions.items.filter(
-              (item: XopcSessionItem): boolean => item.key !== (this.assistant.record?.conversationId || this.adaConversationId)),
+              (item: XopcSessionItem): boolean => item.status !== 'archived' &&
+                item.key !== (this.assistant.record?.conversationId || this.adaConversationId)),
+            actionsBusy: this.sidebarSessions.busy,
+            actionError: this.sidebarSessions.actionError,
+            dismissMenuRevision: this.sidebarDismissMenuRevision,
+            unreadByConversation: this.assistant.unreadByConversation,
+            unreadVersion: this.assistant.unreadVersion,
+            unreadSummaryLoaded: this.assistant.unreadSummaryLoaded,
+            onMarkRead: (id: string, transcriptId: string, seq: number): void => {
+              void this.assistant.markConversationRead(id, transcriptId, seq);
+            },
+            onRename: (id: string, name: string): Promise<boolean> => this.sidebarSessions.rename(id, name),
+            onMutate: (item: XopcSessionItem, action: string): void => {
+              void this.mutateSidebarConversation(item, action);
+            },
+            onMenuVisibilityChange: (open: boolean): void => { this.sidebarMenuOpen = open && this.sidebarOpen; },
             onOpenConversation: (id: string): void => { this.openSessionChat(id); },
             onLoadMore: (): void => { void this.loadSidebarRecents(true); },
             onRetry: (): void => { void this.loadSidebarRecents(this.sidebarSessions.hasMore); },

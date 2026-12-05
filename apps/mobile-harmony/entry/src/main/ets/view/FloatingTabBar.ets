@@ -1,7 +1,6 @@
 import { tabDisplayLabel } from '../common/bottomTabLayoutEditor';
 import { ROOT_DOCK_HORIZONTAL_PADDING_VP } from '../common/composerLayout';
 import {
-  CORE_MOBILE_TABS,
   FLOATING_TAB_BAR_FADE_HEIGHT_VP,
   FLOATING_TAB_BAR_HEIGHT_VP,
   FLOATING_TAB_BAR_MARGIN_BOTTOM_VP,
@@ -10,9 +9,10 @@ import {
   FLOATING_TAB_PILL_WIDTH_VP,
   isPinnedSpaceTab,
   pinnedSpaceIdFromTab,
+  PRIMARY_MOBILE_TABS,
   XopcMobileTab,
 } from '../common/mobileTabNavigation';
-import { XOPC_MOTION_MICRO_MS, xopcClickEffect, xopcMotionDuration, xopcStandardCurve } from '../common/motionTokens';
+import { XOPC_MOTION_MICRO_MS, xopcMotionDuration, xopcStandardCurve } from '../common/motionTokens';
 import { XopcSpaceSummary } from '../common/spacesModels';
 import { appThemeColors, xopcSurfaceBackgroundHex, XopcThemeColors } from '../common/themePalette';
 import { XopcAssistantRecord } from '../model/assistant';
@@ -30,19 +30,28 @@ export struct XopcFloatingTabBar {
   @Param pendingAttention: number = 0;
   @Param recordingAvailable: boolean = false;
   @Param recordingActive: boolean = false;
-  @Param visibleTabs: XopcMobileTab[] = CORE_MOBILE_TABS;
+  @Param visibleTabs: XopcMobileTab[] = PRIMARY_MOBILE_TABS;
   @Param spaces: XopcSpaceSummary[] = [];
   @Param spaceLabels: Record<string, string> = {};
   @Event onSelectTab: (tab: XopcMobileTab) => void = (_tab: XopcMobileTab): void => {};
   @Event onLongPressTab: (tab: XopcMobileTab) => void = (_tab: XopcMobileTab): void => {};
   @Local colors: XopcThemeColors = appThemeColors;
   @Local private hoveredTab: XopcMobileTab = '';
+  @Local private pressedTab: XopcMobileTab = '';
 
   private setTabHovered(tab: XopcMobileTab, hovering: boolean): void {
     if (hovering) {
       this.hoveredTab = tab;
     } else if (this.hoveredTab === tab) {
       this.hoveredTab = '';
+    }
+  }
+
+  private setTabPress(tab: XopcMobileTab, event: TouchEvent): void {
+    if (event.type === TouchType.Down) {
+      this.pressedTab = tab;
+    } else if (this.pressedTab === tab && (event.type === TouchType.Up || event.type === TouchType.Cancel)) {
+      this.pressedTab = '';
     }
   }
 
@@ -103,7 +112,7 @@ export struct XopcFloatingTabBar {
       Column() {}
         .width('100%').height('100%')
         .backgroundColor(this.colors.foreground)
-        .opacity(this.hoveredTab === tab ? 0.08 : 0)
+        .opacity(this.hoveredTab === tab || this.pressedTab === tab ? 0.08 : 0)
         .animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS), curve: xopcStandardCurve() })
     }
     .width('100%').constraintSize({ maxWidth: FLOATING_TAB_PILL_WIDTH_VP })
@@ -114,7 +123,7 @@ export struct XopcFloatingTabBar {
 
   @Builder
   adaTab() {
-    Button({ type: ButtonType.Normal }) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
       Stack() {
         this.tabPillBackground('ada')
         Stack({ alignContent: Alignment.TopEnd }) {
@@ -140,7 +149,7 @@ export struct XopcFloatingTabBar {
     .backgroundColor(Color.Transparent)
     .hoverEffect(HoverEffect.None)
     .onHover((hovering: boolean): void => { this.setTabHovered('ada', hovering); })
-    .clickEffect(xopcClickEffect())
+    .onTouch((event: TouchEvent): void => { this.setTabPress('ada', event); })
     .accessibilitySelected(this.selectedTab === 'ada')
     .accessibilityText(this.adaAccessibilityLabel())
     .onClick((): void => { this.onSelectTab('ada'); })
@@ -157,7 +166,7 @@ export struct XopcFloatingTabBar {
     attentionBadge: boolean = true,
     showActiveDot: boolean = false,
   ) {
-    Button({ type: ButtonType.Normal }) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
       Stack() {
         this.tabPillBackground(tab)
         Stack({ alignContent: Alignment.TopEnd }) {
@@ -188,7 +197,7 @@ export struct XopcFloatingTabBar {
     .backgroundColor(Color.Transparent)
     .hoverEffect(HoverEffect.None)
     .onHover((hovering: boolean): void => { this.setTabHovered(tab, hovering); })
-    .clickEffect(xopcClickEffect())
+    .onTouch((event: TouchEvent): void => { this.setTabPress(tab, event); })
     .accessibilitySelected(this.selectedTab === tab)
     .accessibilityText(label)
     .onClick((): void => { this.onSelectTab(tab); })
@@ -197,7 +206,7 @@ export struct XopcFloatingTabBar {
 
   @Builder
   pinnedSpaceTab(tab: XopcMobileTab, spaceId: string) {
-    Button({ type: ButtonType.Normal }) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
       Stack() {
         this.tabPillBackground(tab)
         XopcSpaceAppIcon({
@@ -216,7 +225,7 @@ export struct XopcFloatingTabBar {
     .backgroundColor(Color.Transparent)
     .hoverEffect(HoverEffect.None)
     .onHover((hovering: boolean): void => { this.setTabHovered(tab, hovering); })
-    .clickEffect(xopcClickEffect())
+    .onTouch((event: TouchEvent): void => { this.setTabPress(tab, event); })
     .accessibilitySelected(this.selectedTab === tab)
     .accessibilityText(this.pinnedSpaceLabel(spaceId))
     .onClick((): void => { this.onSelectTab(tab); })

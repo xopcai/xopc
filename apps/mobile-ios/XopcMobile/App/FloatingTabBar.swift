@@ -12,7 +12,7 @@ struct FloatingTabBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let configuration: GatewayConfiguration
-    var tabs: [MobileTab] = MobileTab.coreTabs
+    var tabs: [MobileTab] = MobileTab.primaryTabs
     var spaces: [SpaceSummary] = []
     var spaceLabels: [String: String] = [:]
     let selectedTab: MobileTab
@@ -30,6 +30,7 @@ struct FloatingTabBar: View {
     @Namespace private var activePillNamespace
     @State private var longPressRevision = 0
     @State private var hoveredTab: MobileTab?
+    @State private var pressedTab: MobileTab?
 
     private var isZh: Bool {
         locale.language.languageCode?.identifier == "zh"
@@ -102,10 +103,11 @@ struct FloatingTabBar: View {
             .padding(.vertical, 4)
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: Self.itemHeight)
             .background {
-                tabBackground(isSelected: isSelected, activeFill: activeFill, isHovered: hoveredTab == tab)
+                tabBackground(isSelected: isSelected, activeFill: activeFill,
+                              isHighlighted: hoveredTab == tab || pressedTab == tab)
             }
             .contentShape(Capsule())
-            .contentShape(.hoverEffect, Rectangle())
+            .hoverEffectDisabled()
             .onContinuousHover { phase in
                 switch phase {
                 case .active:
@@ -117,11 +119,17 @@ struct FloatingTabBar: View {
                 }
             }
             .onTapGesture { onSelect(tab) }
-            .onLongPressGesture(minimumDuration: 0.35) {
+            .onLongPressGesture(minimumDuration: 0.35, perform: {
                 guard let onLongPressTab else { return }
                 longPressRevision += 1
                 onLongPressTab(tab)
-            }
+            }, onPressingChanged: { pressing in
+                if pressing {
+                    pressedTab = tab
+                } else if pressedTab == tab {
+                    pressedTab = nil
+                }
+            })
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: title))
             .accessibilityValue(accessibilityValue(for: tab))
@@ -132,7 +140,7 @@ struct FloatingTabBar: View {
             .accessibilityIdentifier(tab.accessibilityID)
     }
 
-    private func tabBackground(isSelected: Bool, activeFill: Color, isHovered: Bool) -> some View {
+    private func tabBackground(isSelected: Bool, activeFill: Color, isHighlighted: Bool) -> some View {
         ZStack {
             if isSelected {
                 let pill = Capsule().fill(activeFill)
@@ -143,8 +151,8 @@ struct FloatingTabBar: View {
                 }
             }
             Capsule()
-                .fill(mobileTheme.foreground.opacity(isHovered ? 0.08 : 0))
-                .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: isHovered)
+                .fill(mobileTheme.foreground.opacity(isHighlighted ? 0.08 : 0))
+                .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: isHighlighted)
         }
         .frame(maxWidth: Self.pillWidth)
         .allowsHitTesting(false)
