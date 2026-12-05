@@ -78,6 +78,29 @@ export function ExtensionProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  useEffect(() => {
+    const onLocalAppRecordsDelta = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        extensionId?: unknown;
+        collection?: unknown;
+        records?: unknown;
+      }>).detail;
+      if (
+        typeof detail?.extensionId !== 'string'
+        || typeof detail?.collection !== 'string'
+        || !Array.isArray(detail?.records)
+        || detail.records.length === 0
+      ) {
+        return;
+      }
+      router.forwardRecordsDelta(detail.extensionId, detail.collection, detail.records);
+    };
+    window.addEventListener('local-app-records-delta', onLocalAppRecordsDelta);
+    return () => {
+      window.removeEventListener('local-app-records-delta', onLocalAppRecordsDelta);
+    };
+  }, [router]);
+
   useEffect(() => observeExtensionTheme((theme) => {
     router.broadcastEvent('theme.changed', theme);
   }), [router]);
