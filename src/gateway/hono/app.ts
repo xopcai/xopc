@@ -58,7 +58,7 @@ import { SANDBOX_ARTIFACT_MAX_BYTES } from '../../endpoint-tools/artifact-broker
 import { resetLazyRouteBundlesForTests } from './routes/lazy-fallback.js';
 import { prewarmStaticUiCache } from './lib/static-ui.js';
 import { createSiteShareMiddleware } from '../../share/site-share-router.js';
-import { isLegacyTunnelHost, isTunnelAuthenticatedRoute, isTunnelIngress, isTunnelPublicRoute } from '../security/tunnel-ingress.js';
+import { isLegacyTunnelHost, isTunnelIngress, isTunnelPublicRoute } from '../security/tunnel-ingress.js';
 import { getTunnelBrowserOrigin } from '../security/tunnel-browser.js';
 const log = createLogger('Gateway:App');
 
@@ -76,6 +76,12 @@ export interface HonoAppConfig {
 export function isExtensionGatewayUiAssetPath(path: string): boolean {
   return /^\/api\/extensions\/[^/]+\/assets\//.test(path)
     || /^\/api\/local-apps\/preview\/[^/]+\//.test(path);
+}
+
+function isPublicOnTunnel(c: Context): boolean {
+  const { method, path } = c.req;
+  return isTunnelPublicRoute(method, path) || (['GET', 'HEAD'].includes(method)
+    && (path === HTML_PREVIEW_PATH || isExtensionGatewayUiAssetPath(path)));
 }
 
 export function createHonoApp(config: HonoAppConfig): Hono {
@@ -207,8 +213,14 @@ export function createHonoApp(config: HonoAppConfig): Hono {
   // Security headers middleware
   app.use(createMiddleware(async (c, next) => {
     await next();
-    if (isExtensionGatewayUiAssetPath(c.req.path)
-      || (c.req.path === HTML_PREVIEW_PATH && (c.req.method === 'GET' || c.req.method === 'HEAD'))) {
+    if (isExtensionGatewayUiAssetPath(c.req.path)) {
+      if (isTunnelIngress(c)) {
+        // Keep plugin and preview documents isolated even when opened outside their iframe.
+        c.header('Content-Security-Policy', 'sandbox allow-scripts allow-forms allow-popups', { append: true });
+      }
+      return;
+    }
+    if (c.req.path === HTML_PREVIEW_PATH && ['GET', 'HEAD'].includes(c.req.method)) {
       return;
     }
     c.header('X-Frame-Options', 'DENY');
@@ -319,6 +331,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
 
   // Authenticate before reading potentially large note bodies. The bridge rechecks the grant at dispatch.
   app.use(MCP_BRIDGE_PATH, async (c, next) => {
+    if (isTunnelIngress(c)) return c.notFound();
     const host = c.req.header('host') ?? '';
     const token = getMcpBearerToken(c.req.header('Authorization'));
     if (!isLoopbackIpAddress(resolveRequestRemoteAddress(c))
@@ -386,8 +399,8 @@ export function createHonoApp(config: HonoAppConfig): Hono {
   });
   const enforceGatewayScopes = gatewayScopes();
   app.use(async (c, next) => {
-    if (!isTunnelIngress(c) || isTunnelPublicRoute(c.req.method, c.req.path)) return next();
-    if (!isTunnelAuthenticatedRoute(c.req.method, c.req.path)) return c.notFound();
+    if (!isTunnelIngress(c) || isPublicOnTunnel(c)) return next();
+    if (!c.req.path.startsWith('/api/')) return c.notFound();
     return gatewayAuth(c, async () => {
       const response = await enforceGatewayScopes(c, next);
       if (response instanceof Response) c.res = response;
@@ -415,7 +428,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
   const authenticated = new Hono();
   authenticated.use(routeErrorMiddleware());
   authenticated.use(async (c, next) => {
-    if (isTunnelIngress(c)) return isTunnelPublicRoute(c.req.method, c.req.path) ? c.notFound() : next();
+    if (isTunnelIngress(c)) return isPublicOnTunnel(c) ? c.notFound() : next();
     if (c.req.path === MCP_BRIDGE_PATH) return next();
     return gatewayAuth(c, next);
   });

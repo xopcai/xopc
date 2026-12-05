@@ -10,7 +10,10 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 export function browserSessionFingerprint(auth: ResolvedGatewayAuth, tunnelOrigin?: string): string | null {
   const credential = auth.mode === 'token' ? auth.token : auth.mode === 'password' ? auth.password : undefined;
   if (!credential) return null;
-  return tunnelOrigin ? `tunnel:${digest(JSON.stringify([auth.mode, credential, tunnelOrigin]))}` : digest(JSON.stringify([auth.mode, credential]));
+  // An existing limited-access cookie must be paired again before it can authenticate as the owner.
+  return tunnelOrigin
+    ? `tunnel:${digest(JSON.stringify([auth.mode, credential, tunnelOrigin, 'owner']))}`
+    : digest(JSON.stringify([auth.mode, credential]));
 }
 export class BrowserSessionLimitError extends Error {
   constructor() { super('Browser session limit reached'); }

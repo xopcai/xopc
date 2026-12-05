@@ -14,7 +14,6 @@ See [Documentation information architecture](./documentation-information-archite
 
 Active proposed designs:
 
-- [Ada 鸿蒙手表应用](./ada-harmony-watch-2026-12-05.md)：华为与 Apple Watch 竞品研究、腕上语音问答、设备授权、同会话接力及真机验证计划。
 - [移动端丝滑应用创作与微调交互 PRD](./mobile-app-creation-ux-prd.md)：移动端「说一句/拍张图/选配方/改现成 → 后台异步建造 + 自动验收发布 → 圈选+语音微调 & 一键撤销」的完整双状态机、页面线框规范与 Gateway 增量契约。
 - [应用商店（xopc-store `type=app`）与官方精品应用目录设计方案](./apps-store-and-official-catalog.md)：在 `xopc-store` 新增一等公民 `type=app`、主仓库 `catalog/apps/` 官方应用规范、Gateway 原子安装/升级与安全边界、以及 Web 与三端移动端一键安装落地计划。
 - [Spaces（自定义空间）：移动端与 WebUI 产品与技术设计方案](./spaces-customizable-mobile-and-web-design.md)：统一「Spaces（空间）」品牌、L3 受控 WebView 优先路线、`client.records` 结构化数据与离线同步、`pinnedSpace(id)` 动态底栏与时段调度、WebUI Space Studio 及 M1–M3 分阶段交付方案。

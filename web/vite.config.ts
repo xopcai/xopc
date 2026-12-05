@@ -43,6 +43,8 @@ export default defineConfig(({ mode }) => ({
   build: {
     outDir: '../dist/gateway/static/root',
     emptyOutDir: true,
+    // The Gateway console CSP permits same-origin fonts.
+    assetsInlineLimit: (filePath) => /\.(?:woff2?|ttf|otf|eot)$/i.test(filePath) ? false : undefined,
     // Production gateway UI ships inside Electron; sourcemaps add ~20MB with no runtime benefit.
     sourcemap: mode !== 'production' || process.env.VITE_SOURCEMAP === '1',
     target: 'es2022',
