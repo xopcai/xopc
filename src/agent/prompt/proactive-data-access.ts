@@ -28,6 +28,7 @@ export function buildProactiveDataAccessGuide(params: ProactiveDataAccessParams)
   const hasRequireConnection = tools.has('xopc_require_connection');
   const hasMcpSetup = tools.has('mcp_setup');
   const hasBrowser = tools.has('browser_use');
+  const hasDelegate = tools.has('delegate_subagent');
 
   if (!hasToolSearch && !hasRequireConnection && !hasMcpSetup && !hasBrowser) return '';
 
@@ -49,7 +50,9 @@ export function buildProactiveDataAccessGuide(params: ProactiveDataAccessParams)
   }
   if (hasBrowser) {
     capabilities.push(
-      '- Use `browser_use` proactively when a web route is the fastest, best, or remaining way to get the answer (or after a skipped connection): load `browser_use` if deferred and read directly without asking for pre-confirmation to open the browser. If sign-in, MFA, or CAPTCHA blocks progress, call `browser_use(action="request_user")` to hand over the tab and continue once resolved. Ask for a URL only when neither context nor open tabs identify where to look.',
+      hasDelegate
+        ? '- Use the browser proactively when a web route is the fastest, best, or remaining way to get the answer (or after a skipped connection): prefer `delegate_subagent(mode="browser", goal, context?)` directly on the first turn (no `tool_search` needed, and do not ask for pre-confirmation to open the browser); fall back to direct `browser_use` only for a single trivial check. If sign-in, MFA, CAPTCHA, or payment blocks progress, the browser sub-agent will pause via `browser_use(action="request_user")`—let the user complete it in the live tab and then continue in the same tab via `delegate_subagent(mode="browser", resumeId=...)`. Ask for a URL only when neither context nor open tabs identify where to look.'
+        : '- Use `browser_use` proactively when a web route is the fastest, best, or remaining way to get the answer (or after a skipped connection): load `browser_use` if deferred and read directly without asking for pre-confirmation to open the browser. If sign-in, MFA, or CAPTCHA blocks progress, call `browser_use(action="request_user")` to hand over the tab and continue once resolved. Ask for a URL only when neither context nor open tabs identify where to look.',
     );
   }
 

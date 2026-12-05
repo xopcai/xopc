@@ -58,10 +58,10 @@ const CORE_TOOL_SUMMARIES: Record<string, string> = {
   list_dir: 'List directory contents',
   exec_command: 'Run tests, type checks, builds, package scripts, and safe inspection commands',
   update_plan: 'Keep the current multi-step coding plan visible and accurate',
-  web_search: 'Search the web',
-  web_fetch: 'Fetch and extract readable content from a URL',
-  web_extract: 'Extract structured content from a URL',
-  browser_use: 'Control the configured browser',
+  web_search: 'Search the web for facts, news, and static documentation',
+  web_fetch: 'Fetch and extract readable content from a static URL',
+  web_extract: 'Extract structured content from a static URL',
+  browser_use: 'Operate the live browser for interactive web apps, JS-rendered sites, forms/filters, authenticated portals, and localhost UI checks (prefer delegate_subagent with mode="browser" for multi-step browsing)',
   send_message: 'Send messages to the current conversation or an explicit configured channel',
   send_media: 'Send media attachments to the current channel',
   publish_artifacts: 'Publish completed requested files; cannot read, edit, or execute',
@@ -77,7 +77,7 @@ const CORE_TOOL_SUMMARIES: Record<string, string> = {
   session_status: 'Show session usage/time/model state',
   tool_manual: 'Load built-in usage manuals for complex tools',
   delegate_task: 'Create and manage persistent delegated tasks',
-  delegate_subagent: 'Spawn an isolated sub-agent for a bounded subtask',
+  delegate_subagent: 'Spawn an isolated sub-agent for a bounded subtask (including mode="browser" for live web interaction and UI verification)',
   automation: 'Manage product automations; explicit local create/edit/pause/resume/delete requests authorize that operation without duplicate confirmation',
   skills_list: 'List available skills',
   skill_view: 'Load a skill SKILL.md or sub-documents',
@@ -173,10 +173,20 @@ export function buildToolingSection(params: {
   const currentChannel = params.currentChannel?.trim().toLowerCase();
   const isExternalChannel = isExternalMessagingChannel(currentChannel);
 
+  const hasBrowser = availableTools.has('browser_use');
   const orchestrationLines: string[] = [];
   if (hasDelegate) {
     orchestrationLines.push(
-      '- Sub-agent delegation → use `delegate_subagent(goal, context?, mode?, capabilities?, toolset?, budgetTier?, maxIterations?)` (light/standard/deep; implement for isolated worktree changes). Supply facts and a clear stopping condition; resume incomplete work from handoff rather than repeating.',
+      '- Sub-agent delegation → use `delegate_subagent(goal, context?, mode?, capabilities?, toolset?, budgetTier?, maxIterations?, resumeId?)` (light/standard/deep; `implement` for isolated worktree changes; `browser` for isolated live web tasks). Supply facts and a clear stopping condition; resume incomplete work from handoff rather than repeating.',
+    );
+  }
+  if (hasDelegate && hasBrowser) {
+    orchestrationLines.push(
+      '- Live web & browser UI tasks → call `delegate_subagent(mode="browser", goal, context?)` directly on the first turn whenever the task involves interactive web apps, JS-rendered pages (flights, hotels, shopping, maps, filters, forms), authenticated portals, multi-step browsing, or visually inspecting/testing a `localhost` web UI. Do NOT substitute `curl`, `exec_command`, or `web_fetch` for live web UI workflows (unless the user explicitly asks for a CLI command like `curl`), and avoid running multi-step `browser_use` loops in the main conversation. When the browser sub-agent pauses for user login/CAPTCHA/payment or finishes a flow that needs follow-up on the same tab, call `delegate_subagent(mode="browser", resumeId=...)` to continue in the same open browser session. Reserve `web_search`/`web_fetch` for static documentation, raw text URLs, and simple factual lookups.',
+    );
+  } else if (hasBrowser) {
+    orchestrationLines.push(
+      '- Live web & browser UI tasks → use `browser_use` directly for interactive web apps, JS-rendered pages (flights, hotels, shopping, maps, filters, forms), authenticated portals, and `localhost` UI inspection instead of `curl`/`web_fetch`; reserve `web_search`/`web_fetch` for static documentation and simple factual lookups.',
     );
   }
 
