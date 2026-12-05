@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "repository": "https://github.com/xlang-ai/OSWorld",
+  "commit": "9d6f711d234b84cbff1b5199211610baa03b000c",
+  "defaultModel": "xopc-cloud/openai-codex/gpt-6.1-sol",
+  "settings": {
+    "screenSize": [
+      1360,
+      768
+    ],
+    "observationType": "screenshot_a11y_tree",
+    "actionSpace": "pyautogui",
+    "maxSteps": 50,
+    "maxOutputTokens": 2048,
+    "sleepAfterExecution": 1,
+    "setupWaitSeconds": 60,
+    "evaluationWaitSeconds": 20
+  },
+  "splits": {
+    "holdout": [
+      {
+        "domain": "libreoffice_calc",
+        "id": "eb03d19a-b88d-4de4-8a64-ca0ac66f426b",
+        "sha256": "15b4cf5355477ef70a9820073627fa920807d360bfcbd2a396e4dc243c199cae"
+      },
+      {
+        "domain": "libreoffice_writer",
+        "id": "0810415c-bde4-4443-9047-d5f70165a697",
+        "sha256": "25b48b75bbe896e3b50f5304c831ff8c768ddf6057c4cca2f1901ba1ad6a4e3d"
+      },
+      {
+        "domain": "libreoffice_impress",
+        "id": "57667013-ea97-417c-9dce-2713091e6e2a",
+        "sha256": "d395449ce347444b60751afaaba6711811cdedf6c1a8c8e4fc43451022f3f08b"
+      },
+      {
+        "domain": "libreoffice_calc",
+        "id": "ecb0df7a-4e8d-4a03-b162-053391d3afaf",
+        "sha256": "7011efda37467e2afc1073cd0d2236462ba353319426f8889180787c8af73684"
+      },
+      {
+        "domain": "libreoffice_calc",
+        "id": "0bf05a7d-b28b-44d2-955a-50b41e24012a",
+        "sha256": "e40b3a8f1429e121dbf0cd6e4a6c5ee2fe2abede5b0e5719e864c9bf2972cacd"
+      },
+      {
+        "domain": "libreoffice_calc",
+        "id": "51b11269-2ca8-4b2a-9163-f21758420e78",
+        "sha256": "4339f8f3beeddc6763983b6cc5b4122692aa2b9f312ee56420e00a27ff7b4817"
+      },
+      {
+        "domain": "libreoffice_calc",
+        "id": "6e99a1ad-07d2-4b66-a1ce-ece6d99c20a5",
+        "sha256": "610adfe4461f26cd2c0dd95053d010be0b1ed1eac294a780a82c67df6b8f46f7"
+      },
+      {
+        "domain": "libreoffice_writer",
+        "id": "3ef2b351-8a84-4ff2-8724-d86eae9b842e",
+        "sha256": "4a78ade0632e1b3134a6224850243377da8b6b3140214d24742d1ddf4a6fb84b"
+      }
+    ]
+  }
+}

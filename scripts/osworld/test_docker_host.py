@@ -4,7 +4,20 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
-from docker_host import available_port, install_macos_docker_provider
+from docker_host import available_port, install_attached_docker_provider, install_macos_docker_provider
+
+
+def docker_modules(provider, not_found):
+    names = ["desktop_env", "desktop_env.providers", "desktop_env.providers.docker",
+             "desktop_env.providers.docker.provider", "docker", "docker.errors", "psutil"]
+    modules = {name: types.ModuleType(name) for name in names}
+    for name in names:
+        if "." in name:
+            parent, child = name.rsplit(".", 1)
+            setattr(modules[parent], child, modules[name])
+    modules["desktop_env.providers.docker.provider"].DockerProvider = provider
+    modules["docker.errors"].NotFound = not_found
+    return modules
 
 
 class DockerHostTest(unittest.TestCase):
@@ -35,16 +48,8 @@ class DockerHostTest(unittest.TestCase):
                 return kwargs
             def stop_emulator(self, *args, **kwargs):
                 self.container = None
-        names = ["desktop_env", "desktop_env.providers", "desktop_env.providers.docker",
-                 "desktop_env.providers.docker.provider", "docker", "docker.errors", "psutil"]
-        modules = {name: types.ModuleType(name) for name in names}
-        for name in names:
-            if "." in name:
-                parent, child = name.rsplit(".", 1)
-                setattr(modules[parent], child, modules[name])
+        modules = docker_modules(Original, NotFound)
         module = modules["desktop_env.providers.docker.provider"]
-        module.DockerProvider = Original
-        modules["docker.errors"].NotFound = NotFound
         modules["psutil"].AccessDenied = AccessDenied
         with patch.dict(sys.modules, modules), patch("docker_host.platform.system", return_value="Darwin"):
             install_macos_docker_provider()
@@ -55,12 +60,43 @@ class DockerHostTest(unittest.TestCase):
             provider.client.containers.list.return_value = [types.SimpleNamespace(attrs={
                 "NetworkSettings": {"Ports": {"5000/tcp": [{"HostPort": "5000"}]}}})]
             self.assertEqual(provider._get_used_ports(), {5000})
-            self.assertEqual(provider._create_container()["platform"], "linux/amd64")
+            arguments = provider._create_container(ports={5000: 15000, 9222: 19222})
+            self.assertEqual(arguments["platform"], "linux/amd64")
+            self.assertEqual(arguments["ports"], {5000: ("127.0.0.1", 15000), 9222: ("127.0.0.1", 19222)})
             with self.assertRaisesRegex(RuntimeError, "CLEANUP_UNCONFIRMED"):
                 provider.stop_emulator("fixture")
             self.assertIs(provider.container, owned)
             provider.client.containers.get.side_effect = NotFound()
             provider.stop_emulator("fixture")
+            self.assertIsNone(provider.container)
+
+    def test_attached_guest_uses_one_loopback_container_and_confirms_its_removal(self):
+        class NotFound(Exception):
+            pass
+        modules = docker_modules(object, NotFound)
+        guest = Mock(id="owned", attrs={
+            "NetworkSettings": {"Ports": {"5000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "18000"}]}},
+            "State": {"Running": True}, "HostConfig": {"AutoRemove": True},
+        })
+        with patch.dict(sys.modules, modules):
+            install_attached_docker_provider("owned")
+            provider = modules["desktop_env.providers.docker.provider"].DockerProvider()
+            provider.client = Mock()
+            provider.client.containers.get.return_value = guest
+            with self.assertRaisesRegex(RuntimeError, "ATTACHED_GUEST_UNAVAILABLE"):
+                provider.start_emulator("fixture", True, "Ubuntu")
+            guest.attrs["NetworkSettings"]["Ports"]["5000/tcp"][0]["HostIp"] = "127.0.0.1"
+            provider.start_emulator("fixture", True, "Ubuntu")
+            self.assertEqual(provider.get_ip_address("fixture"), "127.0.0.1:18000:1:1:1")
+            guest.attrs["NetworkSettings"]["Ports"]["9222/tcp"] = [{"HostIp": "0.0.0.0", "HostPort": "19222"}]
+            with self.assertRaisesRegex(RuntimeError, "ATTACHED_GUEST_UNAVAILABLE"):
+                provider.start_emulator("fixture", True, "Ubuntu")
+            guest.attrs["NetworkSettings"]["Ports"]["9222/tcp"][0]["HostIp"] = "127.0.0.1"
+            provider.start_emulator("fixture", True, "Ubuntu")
+            self.assertEqual(provider.get_ip_address("fixture"), "127.0.0.1:18000:19222:1:1")
+            provider.client.containers.get.side_effect = NotFound()
+            provider.stop_emulator()
+            guest.stop.assert_called_once_with(timeout=12)
             self.assertIsNone(provider.container)
 
 

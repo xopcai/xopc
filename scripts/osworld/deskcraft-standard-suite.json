@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "repository": "https://github.com/mrwwk/DeskCraft",
+  "commit": "73985ecdd37e7db02a6ba617bc020161641af43a",
+  "defaultModel": "xopc-cloud/openai-codex/gpt-6.1-sol",
+  "settings": {
+    "screenSize": [
+      1920,
+      1080
+    ],
+    "observationType": "screenshot_a11y_tree",
+    "actionSpace": "pyautogui",
+    "maxSteps": 100,
+    "maxOutputTokens": 2048,
+    "sleepAfterExecution": 1,
+    "setupWaitSeconds": 60,
+    "evaluationWaitSeconds": 20
+  },
+  "splits": {
+    "holdout": [
+      {
+        "domain": "writ",
+        "key": "L2_writ_1cd80191-f69d-4d57-9197-e10d0c8fbbce",
+        "id": "1cd80191-f69d-4d57-9197-e10d0c8fbbce",
+        "sha256": "f2929566079c2cbf9a7e3a10845382daab5b385102f2e0a556d5d060b46898a2",
+        "assets": {
+          "assets/docx/Policy_L2_04.docx": "07aea5d1698893ad8327caa5627a7e3e515db0d8f459ef809c606890c33f1b3c",
+          "evaluation_examples/examples_per_task/writ/L2_writ_1cd80191-f69d-4d57-9197-e10d0c8fbbce./Policy_L2_04_gold.docx": "20f252191d9f5ea435ea49d27034e1598b53099d811e2736a22ac9b5c8a808a8",
+          "evaluation_examples/examples_per_task/writ/L2_writ_1cd80191-f69d-4d57-9197-e10d0c8fbbce./evaluator.py": "80372e140d94ec7bbbe12d3c9857c6994e95586d170d158de018eed7f94d1499"
+        }
+      },
+      {
+        "domain": "calc",
+        "key": "L2_calc_4f989467-8112-445d-8f1d-d0b905bd6d74",
+        "id": "4f989467-8112-445d-8f1d-d0b905bd6d74",
+        "sha256": "e91c51b99e77c3e577c0a7247b26af957a8891b7886295105f33ef650997e0b7",
+        "assets": {
+          "assets/xlsx/EmpStats_L2_07.xlsx": "b891f7095994b19a82ada07b6a47d20041fd529f81e9145e4d89edd192ce1066",
+          "evaluation_examples/examples_per_task/calc/L2_calc_4f989467-8112-445d-8f1d-d0b905bd6d74./EmpStats_L2_07_gold.xlsx": "477c6a5cc41ce127da869e99dd319486ff0992c21c2bdaed81ebe3e9439bd45e",
+          "evaluation_examples/examples_per_task/calc/L2_calc_4f989467-8112-445d-8f1d-d0b905bd6d74./evaluator.py": "4ee2b61aab4c8066e144ed8179cc51ea7926224cb195ef224548da77fd91d5f6"
+        }
+      }
+    ]
+  },
+  "benchmark": "DeskCraft"
+}

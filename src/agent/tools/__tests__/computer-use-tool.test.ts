@@ -52,6 +52,20 @@ describe('computer tool error signaling', () => {
       .resolves.toMatchObject({ details: { status: 'ready', summary: 'Notes window' } });
     expect(f.execute).toHaveBeenLastCalledWith('owner', { op: 'observe' }, undefined);
   });
+  it.each([false, true])('returns planning labels without action handles after open (deferred: %s)', async deferred => {
+    const f = setup();
+    if (deferred) f.execute.mockResolvedValueOnce({ status: 'pending_authorization', pending: true, sessionId: 's' });
+    f.execute.mockResolvedValueOnce({ status: 'ready', sessionId: 's', observation: { id: 'private-snapshot', width: 480, height: 320 },
+      summary: JSON.stringify({ truncated: false, text: '- [2] AXButton Save',
+        elements: [{ role: 'AXButton', label: 'Save', ref: 'e2', element_index: '2', bounds: { x: 20, y: 20 }, semanticActions: ['activate'] }] }) });
+    const result = await f.tool.execute('call', { op: 'open', appRef: 'app', mode: 'control', prepare: false, planner: 'agent', inspect: true }, undefined, undefined);
+    const details = result.details as { summary: string; observation?: unknown; nextAction: string };
+    expect(details.observation).toBeUndefined();
+    expect(details.nextAction).toContain('fresh ui.observe');
+    expect(JSON.parse(details.summary)).toEqual({ truncated: false, text: '- AXButton Save',
+      elements: [{ role: 'AXButton', label: 'Save', semanticActions: ['activate'] }] });
+    expect(f.execute).toHaveBeenCalledTimes(deferred ? 2 : 1);
+  });
   it('does not echo raw host errors, keys or exception payloads', async () => {
     const f = setup(); f.execute.mockRejectedValue(new Error('private upstream response'));
     await expect(f.tool.execute('call', { op: 'discover', query: '' }, undefined, undefined)).rejects.toThrow('COMPUTER_OPERATION_FAILED');

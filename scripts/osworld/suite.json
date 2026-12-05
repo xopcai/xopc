@@ -1,8 +1,8 @@
 {
   "version": 1,
   "repository": "https://github.com/xlang-ai/OSWorld",
-  "commit": "8903ebeb0efdf74331bd7dc37ed91ccbbff22317",
-  "defaultModel": "openai/gpt-6.1-sol",
+  "commit": "9d6f711d234b84cbff1b5199211610baa03b000c",
+  "defaultModel": "xopc-cloud/openai-codex/gpt-6.1-sol",
   "smokeTaskIds": [
     "e0df059f-28a6-4169-924f-b9623e7184cc",
     "f9be0997-4b7c-45c5-b05c-4612b44a6118"

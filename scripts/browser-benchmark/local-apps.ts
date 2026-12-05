@@ -821,11 +821,12 @@ export function buildLocalE2ETasks(server: LocalBenchmarkServer): BrowserBenchma
       },
       grade: ({ summary }) => {
         const kbOk = server.state.cart.some((c) => c.sku === 'HW-KB-1' && c.qty === 2);
-        const bookOk = server.state.cart.some((c) => c.sku === 'BOOK-1' && c.qty >= 1);
+        const bookOk = server.state.cart.some((c) => c.sku === 'BOOK-1' && c.qty === 1);
+        const subtotal = server.state.cart.reduce((sum, item) => sum + item.qty * item.price, 0);
         const totalOk = /\$?337\b/.test(summary);
         return {
-          passed: kbOk && bookOk && totalOk,
-          reason: `kb2=${kbOk}, book1=${bookOk}, total337=${totalOk}, cart=${JSON.stringify(server.state.cart)}`,
+          passed: kbOk && bookOk && subtotal === 337 && totalOk,
+          reason: `kb2=${kbOk}, book1=${bookOk}, cartSubtotal=${subtotal}, answer337=${totalOk}, cart=${JSON.stringify(server.state.cart)}`,
         };
       },
     },
