@@ -4,7 +4,7 @@ import type { GatewayScope } from './gateway-scopes.js';
 import { getDevice } from '../../storage/sqlite/device-access-repository.js';
 
 export type GatewayPrincipal = {
-  kind: 'owner' | 'device' | 'trusted-proxy' | 'remote-browser';
+  kind: 'owner' | 'device' | 'trusted-proxy';
   principalId: string;
   deviceId?: string;
   accessSessionId?: string;
@@ -26,7 +26,7 @@ export function getGatewayPrincipal(c: Context): GatewayPrincipal {
 
 export function getAssistantOwnerId(c: Context): string | null {
   const principal = getGatewayPrincipal(c);
-  if (principal.kind === 'owner' || principal.kind === 'remote-browser') return 'local-owner';
+  if (principal.kind === 'owner') return 'local-owner';
   if (principal.kind !== 'device' || !principal.deviceId) return null;
   const platform = getDevice(principal.deviceId)?.platform;
   return platform === 'harmonyos' || platform === 'ios' || platform === 'android' ? 'local-owner' : null;
