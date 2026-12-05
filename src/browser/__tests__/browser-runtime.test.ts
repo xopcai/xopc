@@ -202,4 +202,45 @@ describe('BrowserRuntime', () => {
     expect(result).toMatchObject({ ok: false, error: { code: 'EXPECTATION_FAILED', observation: third } });
     expect(runtime.getLastObservationForTask('task-a')).toEqual(third);
   });
+
+  it('recycles a cached driver when browser.driver config changes while idle, without disrupting active sessions', async () => {
+    let browserConfig = BrowserConfigSchema.parse({ enabled: true, driver: { kind: 'playwright', headless: true } });
+    const drivers: BrowserDriver[] = [];
+    const makeDriver = (kind: 'playwright' | 'extension'): BrowserDriver => ({
+      kind,
+      connect: vi.fn(async () => {}),
+      disconnect: vi.fn(async () => {}),
+      createSession: vi.fn(async () => {}),
+      closeSession: vi.fn(async () => {}),
+      navigate: vi.fn(async () => ({ ok: true as const, receipt: { action: 'navigate' as const, risk: 'read' as const, durationMs: 1, verified: true, observation: observation('https://example.com') } })),
+      observe: vi.fn(async () => observation('https://example.com')),
+      perform: vi.fn(),
+      tabs: vi.fn(),
+    });
+    const runtime = new BrowserRuntime({
+      getConfig: () => browserConfig,
+      createDriver: async () => {
+        const d = makeDriver(browserConfig.driver.kind === 'extension' ? 'extension' : 'playwright');
+        drivers.push(d);
+        return d;
+      },
+    });
+
+    await runtime.execute('task-1', { action: 'observe' });
+    expect(drivers).toHaveLength(1);
+    expect(drivers[0]!.kind).toBe('playwright');
+
+    // Changing config while task-1 is still active keeps the running driver alive.
+    browserConfig = BrowserConfigSchema.parse({ enabled: true, driver: { kind: 'extension' } });
+    expect(await runtime.reloadDriverIfIdle()).toBe(false);
+    await runtime.execute('task-1', { action: 'observe' });
+    expect(drivers).toHaveLength(1);
+
+    // Once all sessions close, the next execution seamlessly switches to the new driver.
+    await runtime.closeTaskSession('task-1');
+    await runtime.execute('task-2', { action: 'observe' });
+    expect(drivers).toHaveLength(2);
+    expect(drivers[0]!.disconnect).toHaveBeenCalledOnce();
+    expect(drivers[1]!.kind).toBe('extension');
+  });
 });

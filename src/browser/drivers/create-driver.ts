@@ -5,7 +5,6 @@ import { BrowserbaseProvider } from '../providers/browserbase.js';
 import { BrowserUseProvider } from '../providers/browser-use.js';
 import { RealtimeExtensionBrowserProvider } from '../providers/realtime-extension.js';
 import { loadPlaywrightCoreModule, playwrightChromiumDoctor } from '../providers/playwright-doctor.js';
-import { isElectronEmbeddedGateway } from '../readiness.js';
 import { assertBrowserUrlAllowed, evaluateDomainPolicy } from '../url-policy.js';
 import { ExtensionDriver } from './extension-driver.js';
 import type { BrowserDriver } from './browser-driver.js';
@@ -16,25 +15,10 @@ const log = createLogger('BrowserDriverFactory');
 export async function createBrowserDriver(
   config: Config['browser'],
   endpointTools: EndpointToolRuntime,
-  options?: { downloadsDir?: string; extensionConnected?: boolean; navigationOrigin?: string },
+  options?: { downloadsDir?: string; storageStatePath?: string; navigationOrigin?: string },
 ): Promise<BrowserDriver> {
   const limits = config.limits;
-  let driver = config.driver;
-  if (driver.kind === 'extension' && isElectronEmbeddedGateway() && !options?.extensionConnected) {
-    const doctor = await playwrightChromiumDoctor().catch(() => ({
-      installed: false as const,
-      source: undefined as 'playwright' | 'system' | undefined,
-      executablePath: undefined as string | undefined,
-    }));
-    if (doctor.installed) {
-      log.info({ source: doctor.source ?? 'playwright' }, 'Using Electron built-in managed Chromium driver (no Chrome extension connected)');
-      driver = {
-        kind: 'playwright',
-        headless: true,
-        ...(doctor.source === 'system' && doctor.executablePath ? { executablePath: doctor.executablePath } : {}),
-      };
-    }
-  }
+  const driver = config.driver;
   if (driver.kind === 'extension') {
     const provider = new RealtimeExtensionBrowserProvider(endpointTools, {
       connectionTimeout: limits.actionTimeoutMs,
@@ -51,6 +35,7 @@ export async function createBrowserDriver(
     visualFallback: config.observation.visualFallback,
     actionTimeoutMs: limits.actionTimeoutMs,
     downloadsDir: options?.downloadsDir,
+    storageStatePath: driver.kind === 'playwright' ? options?.storageStatePath : undefined,
     validateNavigationUrl: (url) => {
       try {
         const target = new URL(url);

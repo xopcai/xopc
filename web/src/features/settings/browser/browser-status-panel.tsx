@@ -29,8 +29,8 @@ import { BrowserSettingsDisclosure } from './browser-settings-disclosure';
 import { usePlaywrightInstall } from './use-playwright-install';
 
 const driverNames: Record<BrowserDriverKind, string> = {
+  playwright: 'Built-in browser (Playwright)',
   extension: 'Chrome extension',
-  playwright: 'Playwright Chromium',
   cdp: 'CDP',
   remote: 'Remote browser',
 };
