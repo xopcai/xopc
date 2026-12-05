@@ -1,5 +1,8 @@
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -58,6 +61,20 @@ describe('PlaywrightDriver Set-of-Mark overlay & ARIA combobox select', () => {
 
   beforeAll(async () => {
     server = createServer((req, res) => {
+      if (req.url === '/set-login') {
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'set-cookie': 'xopc_demo_auth=signed-in-user; Path=/; HttpOnly',
+        });
+        res.end('<main><h1>Signed In</h1></main>');
+        return;
+      }
+      if (req.url === '/check-login') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        const authed = (req.headers.cookie ?? '').includes('xopc_demo_auth=signed-in-user');
+        res.end(`<main><h1>${authed ? 'Authenticated Session Active' : 'Guest Session'}</h1></main>`);
+        return;
+      }
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       if (req.url === '/forum-list') {
         res.end('<main><h1>Most recent posts</h1><article><h2><a href="/first">First post</a></h2><p>First description</p></article><article><h2><a href="/second">Second post</a></h2><p>Second description</p></article></main>');
@@ -449,5 +466,33 @@ describe('PlaywrightDriver Set-of-Mark overlay & ARIA combobox select', () => {
     if (!extQuery.ok || !extQuery.receipt.extracted) throw new Error('Expected query extracted receipt');
     expect(extQuery.receipt.extracted.text).toContain('Salon #15');
     expect(extQuery.receipt.extracted.text).not.toContain('Salon #1\n');
+  }, 30_000);
+
+  it('persists cookies across isolated built-in Playwright sessions when storageStatePath is configured', async () => {
+    const profileDir = mkdtempSync(join(tmpdir(), 'xopc-browser-storage-state-'));
+    const storageStatePath = join(profileDir, 'storage-state.json');
+    const config = BrowserConfigSchema.parse({
+      enabled: true,
+      driver: { kind: 'playwright', headless: true },
+      security: { allowedPrivateHosts: ['127.0.0.1'] },
+    });
+    const persistentRuntime = new BrowserRuntime({
+      createDriver: () => createBrowserDriver(config, new EndpointToolRuntime(), { storageStatePath }),
+      getConfig: () => config,
+    });
+    try {
+      const loginRes = await persistentRuntime.execute('conv-login-1', { action: 'navigate', url: `${baseUrl}/set-login` });
+      expect(loginRes.ok).toBe(true);
+      await persistentRuntime.closeTaskSession('conv-login-1');
+      expect(existsSync(storageStatePath)).toBe(true);
+
+      const checkRes = await persistentRuntime.execute('conv-login-2', { action: 'navigate', url: `${baseUrl}/check-login` });
+      expect(checkRes.ok).toBe(true);
+      if (!checkRes.ok || !checkRes.receipt.observation) throw new Error('Expected observation');
+      expect(checkRes.receipt.observation.nodes.some((n) => n.name.includes('Authenticated Session Active'))).toBe(true);
+    } finally {
+      await persistentRuntime.shutdown();
+      rmSync(profileDir, { recursive: true, force: true });
+    }
   }, 30_000);
 });

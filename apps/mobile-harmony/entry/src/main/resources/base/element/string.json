@@ -521,6 +521,8 @@
     { "name": "chat_open_drawer", "value": "Open sidebar" },
     { "name": "sessions_search_projects", "value": "Search projects" },
     { "name": "sessions_search_experts", "value": "Search experts" },
+    { "name": "sidebar_delete_conversation", "value": "Delete “%s” and its history? This cannot be undone." },
+    { "name": "sidebar_conversation_actions", "value": "Conversation actions" },
     { "name": "sessions_recent", "value": "Recent" },
     { "name": "sessions_unassigned", "value": "Unassigned" },
     { "name": "chat_recent_conversations", "value": "Recent conversations" },

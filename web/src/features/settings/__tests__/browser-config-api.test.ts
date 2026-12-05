@@ -7,10 +7,11 @@ import {
 } from '../config-api';
 
 describe('browser config API', () => {
-  it('provides a usable CDP endpoint when no browser config exists', () => {
+  it('defaults to built-in headless Playwright while keeping a usable CDP endpoint', () => {
     const state = parseBrowserSettings({});
 
-    expect(state.driverKind).toBe('extension');
+    expect(state.driverKind).toBe('playwright');
+    expect(state.headless).toBe(true);
     expect(state.cdpEndpoint).toBe('http://127.0.0.1:9222');
     expect(validateBrowserSettings(state)).toBeNull();
   });

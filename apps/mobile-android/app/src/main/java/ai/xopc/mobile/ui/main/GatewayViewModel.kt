@@ -5873,7 +5873,7 @@ class GatewayViewModel internal constructor(application: Application, private va
 
   fun toggleArchive(id: String) {
     val current = mutableState.value
-    val item = current.conversations.firstOrNull { it.id == id && !it.isLocalDraft } ?: return
+    val item = current.conversationSummary(id)?.takeUnless { it.isLocalDraft } ?: return
     if (current.profile == null || current.archivingConversationId != null || current.pinningConversationId != null ||
       current.renamingConversation) return
     val archived = item.status != "archived"
@@ -5881,13 +5881,14 @@ class GatewayViewModel internal constructor(application: Application, private va
     viewModelScope.launch {
       try {
         runInterruptible(Dispatchers.IO) { conversations.setArchived(id, archived) }
-        mutableState.update { it.copy(archivingConversationId = null,
-          recentConversations = it.recentConversations?.map { row ->
-            if (row.id == id) row.copy(status = if (archived) "archived" else "active") else row
-          }, conversations = it.conversations.map { row ->
+        recentConversationsJob?.cancel()
+        mutableState.update { it.copy(archivingConversationId = null, recentConversationsLoading = false,
+          recentConversations = it.recentConversations?.filterNot { row -> archived && row.id == id },
+          conversations = it.conversations.map { row ->
             if (row.id == id) row.copy(status = if (archived) "archived" else "active") else row
           }) }
         persistRecentConversations()
+        loadRecentConversations()
         loadConversations()
       } catch (error: CancellationException) {
         throw error
