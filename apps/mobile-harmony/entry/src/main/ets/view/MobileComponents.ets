@@ -285,10 +285,6 @@ export const XOPC_DOCK_FADE_HEIGHT_VP: number = 16;
 const ROOT_DOCK_SEARCH_TAB_SPACING_VP: number = FLOATING_TAB_BAR_COMPOSER_GAP_VP + ROOT_DOCK_KEYBOARD_SPACING_VP;
 export const XOPC_DOCK_SEARCH_HEIGHT_VP: number = ROOT_DOCK_TOP_PADDING_VP + ROOT_DOCK_CONTROL_HEIGHT_VP + ROOT_DOCK_SEARCH_TAB_SPACING_VP;
 
-export function xopcDockControlShadow(elevated: boolean = true): ShadowOptions {
-  return { radius: 8, offsetY: 2, color: elevated ? '#18000000' : Color.Transparent };
-}
-
 export function xopcDockGradient(colors: XopcThemeColors, measuredHeight: number, enabled: boolean): LinearGradientOptions {
   if (!enabled) {
     return { direction: GradientDirection.Bottom, colors: [[Color.Transparent, 0], [Color.Transparent, 1]] };
@@ -335,7 +331,7 @@ export struct XopcDockSearchBar {
             .onDisAppear((): void => { clearTimeout(this.focusTimer); })
         }.layoutWeight(1).height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding({ left: 14, right: 14 })
           .borderRadius(this.colors.corner(XOPC_RADIUS_COMPOSER)).backgroundColor(this.colors.panel)
-          .clip(true).shadow(xopcDockControlShadow())
+          .clip(true)
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.xmark')).fontSize(21).fontColor([this.colors.foreground])
         }.id('dock-search-close').width(ROOT_DOCK_CONTROL_HEIGHT_VP).height(ROOT_DOCK_CONTROL_HEIGHT_VP)
@@ -355,7 +351,7 @@ export struct XopcDockSearchBar {
         }.id('dock-search-open').accessibilityText(this.searchLabel)
           .layoutWeight(1).height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding(0)
           .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(XOPC_RADIUS_COMPOSER))
-          .clip(true).shadow(xopcDockControlShadow())
+          .clip(true)
           .clickEffect(xopcClickEffect()).onClick(this.onOpen)
       }
     }.id('dock-search-bar').width('100%').padding({

@@ -87,7 +87,7 @@ import { CHAT_MESSAGE_TAP_SLOP_VP, CHAT_SIDEBAR_PAN_DISTANCE_VP, CHAT_SIDEBAR_PA
 import { MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX } from '../common/markdownLayout';
 import { chatPresentationRows } from '../common/chatPresentation';
 import { chatTimeSeparatorLabels, formatChatTimeSeparator } from '../common/chatTime';
-import { XOPC_DOCK_FADE_HEIGHT_VP, XopcBrandLoading, xopcDockControlShadow, xopcDockGradient } from './MobileComponents';
+import { XOPC_DOCK_FADE_HEIGHT_VP, XopcBrandLoading, xopcDockGradient } from './MobileComponents';
 import { XopcAssistantRecord, XopcAssistantReadTarget, XopcAssistantUnreadSnapshot } from '../model/assistant';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 import { XopcAssistantChatActivity } from './AssistantChatActivity';
@@ -2433,7 +2433,6 @@ export struct XopcChatView {
       .borderRadius(this.colors.corner(XOPC_RADIUS_COMPOSER))
       .clip(true).margin({ bottom: this.showsBottomContextCollar() ? 2 : ROOT_DOCK_KEYBOARD_SPACING_VP,
         top: this.showsBottomContextCollar() ? 0 : 8 })
-      .shadow(xopcDockControlShadow(this.rootChat && !this.panelOpen && !this.showsBottomContextCollar()))
     XopcChatActionPanel({ open: this.panelOpen, canSwitchAgent: this.canSwitchAgent, showVoiceCall: this.canSwitchAgent,
       showSchedule: this.canManageSchedule,
       disabledIds: this.disabledActionIds(),
