@@ -29,6 +29,7 @@ struct FloatingTabBar: View {
 
     @Namespace private var activePillNamespace
     @State private var longPressRevision = 0
+    @State private var hoveredTab: MobileTab?
 
     private var isZh: Bool {
         locale.language.languageCode?.identifier == "zh"
@@ -100,8 +101,21 @@ struct FloatingTabBar: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: Self.itemHeight)
-            .background { tabBackground(isSelected: isSelected, activeFill: activeFill) }
+            .background {
+                tabBackground(isSelected: isSelected, activeFill: activeFill, isHovered: hoveredTab == tab)
+            }
             .contentShape(Capsule())
+            .contentShape(.hoverEffect, Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active:
+                    hoveredTab = tab
+                case .ended:
+                    if hoveredTab == tab {
+                        hoveredTab = nil
+                    }
+                }
+            }
             .onTapGesture { onSelect(tab) }
             .onLongPressGesture(minimumDuration: 0.35) {
                 guard let onLongPressTab else { return }
@@ -118,16 +132,23 @@ struct FloatingTabBar: View {
             .accessibilityIdentifier(tab.accessibilityID)
     }
 
-    @ViewBuilder
-    private func tabBackground(isSelected: Bool, activeFill: Color) -> some View {
-        if isSelected {
-            let pill = Capsule().fill(activeFill).frame(maxWidth: Self.pillWidth)
-            if reduceMotion {
-                pill
-            } else {
-                pill.matchedGeometryEffect(id: "floating-tab-active-pill", in: activePillNamespace)
+    private func tabBackground(isSelected: Bool, activeFill: Color, isHovered: Bool) -> some View {
+        ZStack {
+            if isSelected {
+                let pill = Capsule().fill(activeFill)
+                if reduceMotion {
+                    pill
+                } else {
+                    pill.matchedGeometryEffect(id: "floating-tab-active-pill", in: activePillNamespace)
+                }
             }
+            Capsule()
+                .fill(mobileTheme.foreground.opacity(isHovered ? 0.08 : 0))
+                .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: isHovered)
         }
+        .frame(maxWidth: Self.pillWidth)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder

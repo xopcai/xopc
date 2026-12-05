@@ -97,6 +97,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.click
@@ -4343,6 +4344,42 @@ class MainScreenTest {
       assertEquals(bar.left + with(composeTestRule.density) { 4.dp.toPx() }, buttons.first().left, 1f)
       assertEquals(bar.right - with(composeTestRule.density) { 4.dp.toPx() }, buttons.last().right, 1f)
     }
+  }
+
+  @Test
+  fun floatingTabHoverFollowsTheCapsuleAndKeepsTheFullSlotClickable() {
+    val selected = mutableStateOf<MobileTab>(MobileTab.Conversations)
+    composeTestRule.setContent {
+      XopcTheme {
+        FloatingTabBar(
+          selectedTab = selected.value,
+          onSelectTab = { selected.value = it },
+          assistantAvatar = null,
+          assistantAppearance = "loopi",
+          assistantUnread = 0,
+          assistantActive = false,
+          workbenchAttention = 0,
+          notesPendingRecording = false,
+          tabs = MobileTab.primaryTabs,
+        )
+      }
+    }
+    val more = composeTestRule.onNodeWithTag("floating-tab-more")
+    val conversations = composeTestRule.onNodeWithTag("floating-tab-conversations")
+    val resting = more.captureToImage().asAndroidBitmap()
+    val hoverX = resting.width / 2 - with(composeTestRule.density) { 18.dp.roundToPx() }
+    val centerY = resting.height / 2
+    more.performMouseInput { moveTo(Offset(2f, center.y)) }
+    val hovered = more.captureToImage().asAndroidBitmap()
+    assertTrue(resting.getPixel(hoverX, centerY) != hovered.getPixel(hoverX, centerY))
+    assertEquals(resting.getPixel(2, centerY), hovered.getPixel(2, centerY))
+    assertEquals(resting.getPixel(hoverX, 1), hovered.getPixel(hoverX, 1))
+    more.assertIsNotSelected()
+
+    conversations.performMouseInput { moveTo(center) }
+    assertEquals(resting.getPixel(hoverX, centerY), more.captureToImage().asAndroidBitmap().getPixel(hoverX, centerY))
+    more.performTouchInput { click(Offset(2f, center.y)) }
+    more.assertIsSelected()
   }
 
   @Test
