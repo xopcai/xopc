@@ -197,7 +197,11 @@ export function buildToolingSection(params: {
     (hasToolSearch || availableTools.has('xopc_require_connection') || availableTools.has('browser_use'))
       ? 'Use only case-sensitive names in current schemas; never probe invented names. On policy denial or missing prerequisites, state the blocker (unconnected external apps are recoverable via discovery, setup, or browser_use).'
       : 'Use only case-sensitive names in current schemas; never probe invented names. Missing prerequisites: state the blocker without unrelated calls.',
-    (availableTools.has('tool_search') || availableTools.has('xopc_tool_execute')) ? 'Use tool_search for tool discovery; externalTools require xopc_tool_describe then xopc_tool_execute.' : '',
+    (availableTools.has('tool_search') || availableTools.has('xopc_tool_execute'))
+      ? (availableTools.has('codemode')
+        ? 'Use tool_search (with concise keywords and optional server="<name>" to scope or browse an MCP server) to load and call tools directly for focused 1-2 step operations; use codemode when batching >2 calls, looping, or filtering large payloads; externalTools require xopc_tool_describe then xopc_tool_execute.'
+        : 'Use tool_search (with concise keywords and optional server="<name>" to scope or browse an MCP server) for tool discovery; externalTools require xopc_tool_describe then xopc_tool_execute.')
+      : '',
     mediaCardTools.length > 0
       ? `For user-requested image, music, or video creation in this conversation, always prefer the built-in async media tools (${mediaCardTools.map((n) => `\`${resolveToolName(n)}\``).join(', ')}) directly instead of external MCP media tools; results are delivered automatically to the conversation when ready.`
       : '',
