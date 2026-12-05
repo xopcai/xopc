@@ -94,4 +94,95 @@ describe('extension iframe identity', () => {
     router.registerIframe('draft-app', iframe, ['storage'], 'digest-2', undefined, true, 'preview-session-2');
     expect(router.previewRecordsList('draft-app', 'tasks').records).toHaveLength(0);
   });
+
+  it('forwards live records.delta events to mounted frames with storage permission and deduplicates dual-topic copies', () => {
+    const router = new ExtensionMessageRouter();
+    const iframe = document.createElement('iframe');
+    document.body.append(iframe);
+    cleanups.push(() => { router.dispose(); iframe.remove(); });
+    router.registerIframe('client-followups', iframe, ['theme', 'storage'], 'digest-1', 'grant-1', true);
+    const post = vi.spyOn(iframe.contentWindow!, 'postMessage');
+
+    const r1 = {
+      extensionId: 'client-followups',
+      collection: 'followups',
+      recordId: 'rec_1',
+      data: { title: 'Send proposal', client: 'Acme' },
+      version: 1,
+      updatedAtMs: 1000,
+      updatedBy: 'agent',
+      deletedAtMs: null,
+    };
+
+    expect(router.forwardRecordsDelta('client-followups', 'followups', [r1])).toBe(true);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenLastCalledWith(
+      {
+        source: 'xopc-host',
+        type: 'event',
+        event: 'records.delta.followups',
+        data: [r1],
+      },
+      '*',
+    );
+
+    // Exact duplicate from gateway + sessions dual-topic broadcast is skipped
+    expect(router.forwardRecordsDelta('client-followups', 'followups', [r1])).toBe(false);
+    expect(post).toHaveBeenCalledTimes(1);
+
+    // Next version is forwarded
+    const r1v2 = { ...r1, version: 2, updatedAtMs: 2000, data: { ...r1.data, status: '已完成' } };
+    expect(router.forwardRecordsDelta('client-followups', 'followups', [r1v2])).toBe(true);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenLastCalledWith(
+      {
+        source: 'xopc-host',
+        type: 'event',
+        event: 'records.delta.followups',
+        data: [r1v2],
+      },
+      '*',
+    );
+
+    // Soft-delete tombstone is forwarded
+    const r1v3 = { ...r1v2, version: 3, updatedAtMs: 3000, deletedAtMs: 3000 };
+    expect(router.forwardRecordsDelta('client-followups', 'followups', [r1v3])).toBe(true);
+    expect(post).toHaveBeenCalledTimes(3);
+
+    // Re-registering the frame clears dedup state
+    router.registerIframe('client-followups', iframe, ['theme', 'storage'], 'digest-1', 'grant-1', true);
+    expect(router.forwardRecordsDelta('client-followups', 'followups', [r1v3])).toBe(true);
+    expect(post).toHaveBeenCalledTimes(4);
+  });
+
+  it('blocks records.delta forwarding for preview frames, missing storage permission, or stale gateway sessions', () => {
+    const router = new ExtensionMessageRouter();
+    const previewFrame = document.createElement('iframe');
+    const noPermFrame = document.createElement('iframe');
+    const liveFrame = document.createElement('iframe');
+    document.body.append(previewFrame, noPermFrame, liveFrame);
+    cleanups.push(() => { router.dispose(); previewFrame.remove(); noPermFrame.remove(); liveFrame.remove(); });
+
+    router.registerIframe('preview-app', previewFrame, ['storage'], 'digest-p', undefined, true, 'preview-1');
+    router.registerIframe('no-perm-app', noPermFrame, ['theme'], 'digest-n', 'grant-n', true);
+    router.registerIframe('live-app', liveFrame, ['storage'], 'digest-l', 'grant-l', true);
+
+    const previewPost = vi.spyOn(previewFrame.contentWindow!, 'postMessage');
+    const noPermPost = vi.spyOn(noPermFrame.contentWindow!, 'postMessage');
+    const livePost = vi.spyOn(liveFrame.contentWindow!, 'postMessage');
+
+    const record = { recordId: 'rec_1', version: 1, updatedAtMs: 1000, deletedAtMs: null, data: { title: 'Test' } };
+
+    expect(router.forwardRecordsDelta('preview-app', 'items', [record])).toBe(false);
+    expect(router.forwardRecordsDelta('no-perm-app', 'items', [record])).toBe(false);
+    expect(router.forwardRecordsDelta('unregistered-app', 'items', [record])).toBe(false);
+    expect(previewPost).not.toHaveBeenCalled();
+    expect(noPermPost).not.toHaveBeenCalled();
+
+    const previous = useGatewayStore.getState().conversationId;
+    useGatewayStore.setState({ conversationId: 'switched-gateway' });
+    expect(router.forwardRecordsDelta('live-app', 'items', [record])).toBe(false);
+    expect(livePost).not.toHaveBeenCalled();
+    useGatewayStore.setState({ conversationId: previous });
+  });
 });

@@ -92,6 +92,8 @@ export class ExtensionMessageRouter {
   private eventSubscribers = new Map<string, Set<(e: { event: string; data?: unknown }) => void>>();
   /** extensionId → conversationIds subscribed for agent stream forwarding */
   private agentStreamSubscriptions = new Map<string, Set<string>>();
+  /** extensionId → (`${collection}\0${recordId}` → last forwarded signature) to deduplicate dual-topic realtime events */
+  private forwardedRecordVersions = new Map<string, Map<string, string>>();
   private boundListener = (ev: MessageEvent) => {
     void this.onWindowMessage(ev);
   };
@@ -103,6 +105,7 @@ export class ExtensionMessageRouter {
         for (const controller of this.delegationControllers.values()) controller.abort();
         for (const group of this.runSubscriptions.values()) for (const controller of group.values()) controller.abort();
         this.runSubscriptions.clear();
+        this.forwardedRecordVersions.clear();
       }
     });
   }
@@ -123,6 +126,7 @@ export class ExtensionMessageRouter {
     this.requestBudgets.clear();
     this.eventSubscribers.clear();
     this.agentStreamSubscriptions.clear();
+    this.forwardedRecordVersions.clear();
   }
 
   registerIframe(extensionId: string, iframe: HTMLIFrameElement, permissions: string[], manifestDigest?: string, grantRevision?: string, localApp = false, previewSessionId?: string): void {
@@ -134,6 +138,7 @@ export class ExtensionMessageRouter {
     }
     this.iframes.set(extensionId, iframe);
     this.extensionPermissions.set(extensionId, new Set(permissions));
+    this.forwardedRecordVersions.delete(extensionId);
     const prevSessionId = this.releaseBindings.get(extensionId)?.previewSessionId;
     if (prevSessionId && prevSessionId !== previewSessionId) {
       this.previewRecords.delete(prevSessionId);
@@ -161,6 +166,7 @@ export class ExtensionMessageRouter {
     this.extensionPermissions.delete(extensionId);
     this.releaseBindings.delete(extensionId);
     this.agentStreamSubscriptions.delete(extensionId);
+    this.forwardedRecordVersions.delete(extensionId);
     this.requestBudgets.delete(extensionId);
   }
 
@@ -190,6 +196,54 @@ export class ExtensionMessageRouter {
         this.sendEvent(extensionId, `agent.stream.${conversationId}`, event);
       }
     }
+  }
+
+  /**
+   * Forward a live `local_app.records.delta` event to its mounted extension iframe as `records.delta.<collection>`.
+   * Ignores preview frames, frames without `storage` permission, stale gateway bindings, and duplicate dual-topic deliveries.
+   */
+  forwardRecordsDelta(extensionId: string, collection: string, records: unknown[]): boolean {
+    if (!extensionId || !collection || records.length === 0) return false;
+    if (!this.iframes.has(extensionId) || this.isPreview(extensionId)) return false;
+    if (!this.extensionPermissions.get(extensionId)?.has('storage')) return false;
+    const binding = this.releaseBindings.get(extensionId);
+    if (binding) {
+      const gateway = useGatewayStore.getState();
+      if (binding.baseUrl !== gateway.baseUrl || binding.namespace !== gateway.conversationId) {
+        return false;
+      }
+    }
+
+    let seen = this.forwardedRecordVersions.get(extensionId);
+    if (!seen) {
+      seen = new Map();
+      this.forwardedRecordVersions.set(extensionId, seen);
+    }
+
+    const freshRecords: unknown[] = [];
+    for (const item of records) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        const rec = item as {
+          recordId?: unknown;
+          version?: unknown;
+          updatedAtMs?: unknown;
+          deletedAtMs?: unknown;
+        };
+        if (typeof rec.recordId === 'string' && typeof rec.version === 'number' && Number.isFinite(rec.version)) {
+          const key = `${collection}\0${rec.recordId}`;
+          const updatedAt = typeof rec.updatedAtMs === 'number' && Number.isFinite(rec.updatedAtMs) ? rec.updatedAtMs : '';
+          const deletedAt = typeof rec.deletedAtMs === 'number' && Number.isFinite(rec.deletedAtMs) ? rec.deletedAtMs : '';
+          const signature = `${rec.version}:${updatedAt}:${deletedAt}`;
+          if (seen.get(key) === signature) continue;
+          seen.set(key, signature);
+        }
+      }
+      freshRecords.push(item);
+    }
+
+    if (freshRecords.length === 0) return false;
+    this.sendEvent(extensionId, `records.delta.${collection}`, freshRecords);
+    return true;
   }
 
   /**
