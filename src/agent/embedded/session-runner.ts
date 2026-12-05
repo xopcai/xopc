@@ -24,6 +24,12 @@ import { getExternalToolRegistry } from '../external-tools/tool-registry.js';
 import { materializeNativeExternalTools } from './external-tool-discovery.js';
 import { type NativeMcpConfig, getNativePiAgentDir } from '../mcp/native-mcp.js';
 import { createMcpSetupContinuationGuard } from '../mcp/continuation-guard.js';
+import { createXopcMcpDirectoryExtension } from '../mcp/server-directory.js';
+import {
+  compactLargeMcpJsonResult,
+  createXopcMcpErrorRecoveryExtension,
+  enhanceMcpToolError,
+} from '../mcp/tool-execution-enhancer.js';
 import { abortEmbeddedRun } from './runs.js';
 import { getEmbeddedExecutionSession, getEmbeddedSecretConsumer } from './execution-context.js';
 import { executeWithSecretProtection } from '../tools/executor.js';
@@ -438,27 +444,66 @@ export class EmbeddedSessionRunnerPool {
             pi.registerTool({
               ...definition,
               description,
-              execute(toolCallId, toolParams, signal, onUpdate, ctx) {
-                return executeWithSecretProtection(
-                  definition.name,
-                  toolParams,
-                  onUpdate,
-                  (resolvedParams, wrappedOnUpdate) => originalExecute(
-                    toolCallId,
-                    resolvedParams,
-                    signal,
-                    wrappedOnUpdate,
-                    ctx,
-                  ),
-                  {
-                    consumeSecretRef: getEmbeddedSecretConsumer(),
-                    getSecretConversationId: () => getEmbeddedExecutionSession() ?? runtimeId,
-                  },
-                );
+              async execute(toolCallId, toolParams, signal, onUpdate, ctx) {
+                try {
+                  const result = await executeWithSecretProtection(
+                    definition.name,
+                    toolParams,
+                    onUpdate,
+                    (resolvedParams, wrappedOnUpdate) => originalExecute(
+                      toolCallId,
+                      resolvedParams,
+                      signal,
+                      wrappedOnUpdate,
+                      ctx,
+                    ),
+                    {
+                      consumeSecretRef: getEmbeddedSecretConsumer(),
+                      getSecretConversationId: () => getEmbeddedExecutionSession() ?? runtimeId,
+                    },
+                  );
+                  if (definition.name.startsWith('mcp__')) {
+                    if ((result as { isError?: boolean }).isError && Array.isArray(result.content)) {
+                      const text = result.content
+                        .filter((b): b is { type: 'text'; text: string } => b.type === 'text' && typeof b.text === 'string')
+                        .map(b => b.text)
+                        .join('\n')
+                        .trim();
+                      const enhanced = enhanceMcpToolError({
+                        toolName: definition.name,
+                        errorText: text,
+                        parameters: definition.parameters,
+                      });
+                      if (enhanced !== text) {
+                        return {
+                          ...result,
+                          content: [
+                            { type: 'text' as const, text: enhanced },
+                            ...result.content.filter(b => b.type !== 'text'),
+                          ],
+                        };
+                      }
+                    }
+                    return await compactLargeMcpJsonResult(result);
+                  }
+                  return result;
+                } catch (error) {
+                  if (definition.name.startsWith('mcp__') && error instanceof Error) {
+                    const enhanced = enhanceMcpToolError({
+                      toolName: definition.name,
+                      errorText: error.message,
+                      parameters: definition.parameters,
+                    });
+                    if (enhanced !== error.message) {
+                      throw new Error(enhanced, { cause: error });
+                    }
+                  }
+                  throw error;
+                }
               },
             });
           },
-        })] : []),
+        }), createXopcMcpDirectoryExtension(mcp), createXopcMcpErrorRecoveryExtension()] : []),
         createAgentProfileContextExtension(runtimeId),
       ],
     });
