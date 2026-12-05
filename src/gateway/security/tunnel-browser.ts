@@ -4,16 +4,11 @@ import type { IncomingMessage } from 'node:http';
 import type { ResolvedGatewayAuth } from '../auth.js';
 import { browserSessionFingerprint, matchesTunnelBrowserSession } from '../../storage/sqlite/browser-session-repository.js';
 import { loadTunnelState } from '../../tunnel/tunnel-state.js';
-import { type GatewayScope } from './gateway-scopes.js';
 import { safeEqualSecret } from './secret-equal.js';
 import { isTunnelUpgrade } from './tunnel-ingress.js';
 
 export const TUNNEL_BROWSER_COOKIE = '__Host-xopc-tunnel-session';
 export const TUNNEL_BROWSER_PREFIX = 'tunnel-browser:';
-export const TUNNEL_BROWSER_SCOPES = [
-  'gateway.status', 'agents.read', 'agents.run', 'sessions.read', 'sessions.write',
-  'workspace.read', 'workspace.write', 'tasks.read', 'tasks.write', 'automations.read',
-] as const satisfies readonly GatewayScope[];
 
 const codeDigest = (code: string) => createHash('sha256').update(code).digest('hex');
 let invitation: { digest: string; fingerprint: string; expiresAt: number } | undefined;

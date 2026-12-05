@@ -29,7 +29,7 @@ import { isChromeExtensionOrigin } from '../../security/origin-check.js';
 import { authenticateMediaPlaybackTicket } from '../../security/media-playback-ticket.js';
 import { setGatewayPrincipal } from '../../security/gateway-principal.js';
 import { isTunnelIngress } from '../../security/tunnel-ingress.js';
-import { getTunnelBrowserOrigin, TUNNEL_BROWSER_PREFIX, TUNNEL_BROWSER_SCOPES } from '../../security/tunnel-browser.js';
+import { getTunnelBrowserOrigin, TUNNEL_BROWSER_PREFIX } from '../../security/tunnel-browser.js';
 import { createLogger, logAuthEvent } from '../../../utils/logger.js';
 
 const log = createLogger('Gateway:Auth');
@@ -252,10 +252,12 @@ export function auth(config?: AuthConfig) {
         return c.json({ error: 'Unauthorized', code: tunnelIngress ? 'browser_pairing_required' : 'browser_session_expired' }, 401);
       }
       if (session.renewed) writeBrowserSessionCookie(c, browserCookie, session.expiresAt);
-      setGatewayPrincipal(c, tunnelIngress ? {
-        kind: 'remote-browser', principalId: `${TUNNEL_BROWSER_PREFIX}${session.sessionId}`,
-        browserSessionId: session.sessionId, scopes: TUNNEL_BROWSER_SCOPES,
-      } : { kind: 'owner', principalId: `browser:${session.sessionId}`, browserSessionId: session.sessionId, scopes: ['gateway.admin'] });
+      setGatewayPrincipal(c, {
+        kind: 'owner',
+        principalId: `${tunnelIngress ? TUNNEL_BROWSER_PREFIX : 'browser:'}${session.sessionId}`,
+        browserSessionId: session.sessionId,
+        scopes: ['gateway.admin'],
+      });
       recordSuccess(rl);
       return next();
     }
