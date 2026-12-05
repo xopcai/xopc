@@ -12,7 +12,8 @@ async function main() {
   await window.loadURL('data:text/html,<p>XOPC disposable UI benchmark endpoint</p>');
   console.error('PAIR_DESKTOP_PAGE_LOADED');
   window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); window.showInactive();
-  const host = new DesktopEndpointHost({ connection: () => ({ port: Number(process.env.XOPC_PAIR_PROXY_PORT), token: process.env.XOPC_PAIR_TOKEN! }), window: () => window });
+  const host = new DesktopEndpointHost({ connection: () => ({ port: Number(process.env.XOPC_PAIR_PROXY_PORT), token: process.env.XOPC_PAIR_TOKEN! }),
+    window: () => window, developmentComputerDriverPath: process.env.XOPC_PAIR_DRIVER_PATH });
   // Test principal only: no existing keychain identity is accessed or persisted.
   if (process.env.XOPC_PAIR_EPHEMERAL_IDENTITY === '1') {
   const pair = generateKeyPairSync('ec', {namedCurve:'prime256v1'});

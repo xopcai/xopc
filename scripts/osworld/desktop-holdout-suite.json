@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "repository": "https://github.com/xlang-ai/OSWorld",
+  "commit": "9d6f711d234b84cbff1b5199211610baa03b000c",
+  "defaultModel": "xopc-cloud/openai-codex/gpt-6.1-sol",
+  "settings": {
+    "screenSize": [1920, 1080],
+    "observationType": "screenshot_a11y_tree",
+    "actionSpace": "pyautogui",
+    "maxSteps": 40,
+    "maxOutputTokens": 2048,
+    "sleepAfterExecution": 1,
+    "setupWaitSeconds": 60,
+    "evaluationWaitSeconds": 20
+  },
+  "splits": {
+    "development": [
+      {
+        "domain": "gimp",
+        "id": "77b8ab4d-994f-43ac-8930-8ca087d7c4b4",
+        "sha256": "df7166bec58acecc615dff05be89467e56392138125bcd0309975acaee5cd858"
+      }
+    ],
+    "holdout": [
+      {
+        "domain": "gimp",
+        "id": "72f83cdc-bf76-4531-9a1b-eb893a13f8aa",
+        "sha256": "b3f7039c63442b729006f49d642972fe630bcd7f416ee0b248185e63413e377c"
+      },
+      {
+        "domain": "vs_code",
+        "id": "0ed39f63-6049-43d4-ba4d-5fa2fe04a951",
+        "sha256": "ba53fb30a0d1064b46a68babbad9b082bb79b7228788c4643fca828c17c075ff"
+      },
+      {
+        "domain": "vlc",
+        "id": "8ba5ae7a-5ae5-4eab-9fcc-5dd4fe3abf89",
+        "sha256": "c748047afac228978e7d4549977a85c26ac2532d9ad356c9c72cdb8924fe082c"
+      }
+    ]
+  }
+}

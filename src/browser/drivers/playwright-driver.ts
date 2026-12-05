@@ -295,15 +295,15 @@ const OBSERVE_PAGE_FN = `((opts) => {
   const scrollPercent = scrollHeight <= viewportHeightForScroll ? 100 : Math.min(100, Math.max(0, Math.round((scrollY / maxScroll) * 100)));
   const viewport = { width: vpWidth, height: vpHeight, scrollY, scrollHeight, scrollPercent };
 
-  // Prioritize open modal action controls (e.g. Done/Apply/Search) ahead of calendar gridcells,
-  // then in-viewport primary elements, then off-viewport primary elements, ahead of chrome links.
+  // Keep modal actions first and reserve room for visible navigation above long lists.
   const dialogActionEls = [];
   const dialogGridEls = [];
   const inVpPrimary = [];
   const offVpPrimary = [];
   const chromeEls = [];
+  const visibleChromeEls = [];
   for (const el of collected) {
-    const inDialog = Boolean(el.closest && el.closest('[role="dialog"], [aria-modal="true"]'));
+    const inDialog = Boolean(el.closest && el.closest('dialog[open], [role="dialog"], [aria-modal="true"]'));
     if (inDialog) {
       if (el.getAttribute && el.getAttribute('role') === 'gridcell') dialogGridEls.push(el);
       else dialogActionEls.push(el);
@@ -311,19 +311,30 @@ const OBSERVE_PAGE_FN = `((opts) => {
     }
     const inChrome = Boolean(el.closest && el.closest('nav, footer, [role="navigation"], [role="contentinfo"]'))
       && !Boolean(el.closest && el.closest('main, article, [role="main"], [role="search"]'));
+    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
     if (inChrome) {
       chromeEls.push(el);
+      if (visibleChromeEls.length < 12 && el.ownerDocument === doc && r && r.bottom > 0 && r.top < vpHeight
+          && r.right > 0 && r.left < vpWidth
+          && !el.closest('footer, [role="contentinfo"], [aria-hidden="true"], [inert]') && isVisible(el)) {
+        visibleChromeEls.push(el);
+      }
       continue;
     }
-    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
     if (r && r.bottom >= -20 && r.top <= vpHeight + 20) inVpPrimary.push(el);
     else offVpPrimary.push(el);
   }
+  const visibleDialog = dialogActionEls.some(isVisible) || dialogGridEls.some(isVisible);
+  const promotedChrome = visibleDialog ? [] : visibleChromeEls;
+  const promotedSet = new Set(promotedChrome);
+  const primaryPrefix = Math.min(24, Math.floor(maxNodes / 2));
   const orderedCollected = dialogActionEls
-    .concat(inVpPrimary)
+    .concat(inVpPrimary.slice(0, primaryPrefix))
+    .concat(promotedChrome)
+    .concat(inVpPrimary.slice(primaryPrefix))
     .concat(dialogGridEls.slice(0, 45))
     .concat(offVpPrimary)
-    .concat(chromeEls.slice(0, 35));
+    .concat(chromeEls.filter(el => !promotedSet.has(el)).slice(0, 35 - promotedChrome.length));
 
   const refMap = root.__xopcRefMap instanceof Map ? root.__xopcRefMap : (root.__xopcRefMap = new Map());
   refMap.clear();
@@ -520,6 +531,7 @@ const EXTRACT_PAGE_FN = `((opts) => {
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'TEMPLATE', 'HEAD', 'TITLE', 'OPTION', 'SELECT']);
   const BLOCK_TAGS = new Set(['P', 'LI', 'TR', 'DD', 'DT', 'DIV', 'SECTION', 'ARTICLE', 'HEADER', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'BLOCKQUOTE', 'FIGCAPTION']);
   const DECORATIVE_ALT_RE = /^(icon|logo|avatar|image|photo|picture|thumbnail|banner|spacer|close|menu|search|arrow|chevron|star|rating)$/i;
+  const LABELED_IMAGE_SELECTOR = 'img[alt], [role="img"][aria-label]';
   const normalize = (v, lim) => String(v ?? '').trim().replace(/\\s+/g, ' ').slice(0, lim || 800);
   const isVis = (el) => {
     if (!el) return false;
@@ -552,22 +564,41 @@ const EXTRACT_PAGE_FN = `((opts) => {
   const maxSourceChars = 512_000;
   let remainingChars = maxSourceChars;
 
-  const walker = doc.createTreeWalker(targetRoot, 4 /* NodeFilter.SHOW_TEXT */);
+  const walker = doc.createTreeWalker(targetRoot, 5 /* SHOW_ELEMENT | SHOW_TEXT */, {
+    acceptNode(node) {
+      return node.nodeType === 3 || node.matches(LABELED_IMAGE_SELECTOR) ? 1 /* FILTER_ACCEPT */ : 3 /* FILTER_SKIP */;
+    },
+  });
   const blockBuckets = new Map();
   const blockOrder = [];
-  let textNode;
+  const emittedImages = new WeakSet();
+  let imageCount = 0;
+  let node;
   let scanned = 0;
-  while (scanned < 12000 && remainingChars > 0 && (textNode = walker.nextNode())) {
-    if (reachedBoundary(textNode)) break;
+  while (scanned < 12000 && remainingChars > 0 && (node = walker.nextNode())) {
+    if (reachedBoundary(node)) break;
     scanned += 1;
-    const raw = textNode.nodeValue;
-    if (!raw || !raw.trim()) continue;
-    const parent = textNode.parentElement;
+    const isImage = node.nodeType === 1;
+    const parent = isImage ? node : node.parentElement;
     if (!parent) continue;
     const pTag = String(parent.tagName || '').toUpperCase();
-    if (SKIP_TAGS.has(pTag)) continue;
+    if (!isImage && SKIP_TAGS.has(pTag)) continue;
     if (!opts.ref && parent.closest && parent.closest('select, nav, footer, script, style, noscript, [aria-hidden="true"]')) continue;
+    if (!opts.ref && isImage && parent.closest('header')) continue;
     if (!isVis(parent)) continue;
+    let raw;
+    if (isImage) {
+      if (imageCount >= 40) continue;
+      const alt = normalize(pTag === 'IMG' ? parent.getAttribute('alt') : parent.getAttribute('aria-label'), 240);
+      if (alt.length < 2 || DECORATIVE_ALT_RE.test(alt)) continue;
+      raw = '[img: ' + alt + ']';
+      emittedImages.add(parent);
+      imageCount += 1;
+    } else {
+      if (emittedImages.has(parent.closest(LABELED_IMAGE_SELECTOR))) continue;
+      raw = node.nodeValue;
+    }
+    if (!raw || !raw.trim()) continue;
     const enclosingRow = parent.closest && parent.closest('tr');
     let block = enclosingRow || parent;
     if (!enclosingRow) {
@@ -595,32 +626,22 @@ const EXTRACT_PAGE_FN = `((opts) => {
   }
 
   const lines = [];
-  const seen = new Set();
+  const seenByItem = new Map();
   for (const block of blockOrder) {
     const tag = String(block.tagName || '').toUpperCase();
     const rawText = normalize(blockBuckets.get(block).join(' '), maxSourceChars);
     if (!rawText || rawText.length < 2) continue;
     const prefix = tag === 'H1' ? '# ' : tag === 'H2' ? '## ' : tag === 'H3' ? '### ' : '';
     const line = prefix + rawText;
+    const item = block.closest('article, li, tr, [role="listitem"], [role="row"]') || targetRoot;
+    let seen = seenByItem.get(item);
+    if (!seen) {
+      seen = new Set();
+      seenByItem.set(item, seen);
+    }
     if (seen.has(line)) continue;
     seen.add(line);
     lines.push(line);
-  }
-  if (targetRoot.querySelectorAll) {
-    let imgCount = 0;
-    for (const img of Array.from(targetRoot.querySelectorAll('img[alt], [role="img"][aria-label]'))) {
-      if (imgCount >= 40 || reachedBoundary(img)) break;
-      if (!opts.ref && img.closest && img.closest('nav, footer, header, [aria-hidden="true"]')) continue;
-      if (!isVis(img)) continue;
-      const rawLabel = img.tagName === 'IMG' ? img.getAttribute('alt') : img.getAttribute('aria-label');
-      const alt = normalize(rawLabel || '', 240);
-      if (!alt || alt.length < 2 || DECORATIVE_ALT_RE.test(alt)) continue;
-      const line = '[img: ' + alt + ']';
-      if (seen.has(line)) continue;
-      seen.add(line);
-      imgCount += 1;
-      lines.push(line);
-    }
   }
 
   // Optional in-page search filter (case-insensitive, returns matching lines +/- 2 context lines).

@@ -1,0 +1,19 @@
+rounded = 0
+border_width = 0
+background_color = #222b36 100
+
+panel_items = L
+panel_position = bottom left horizontal
+panel_size = 100% 42
+panel_padding = 12 0 8
+panel_background_id = 1
+panel_dock = 1
+panel_layer = top
+strut_policy = minimum
+autohide = 0
+
+launcher_padding = 0 4 4
+launcher_icon_size = 32
+launcher_icon_theme = Adwaita
+launcher_tooltip = 1
+launcher_item_app = /usr/share/applications/thunar.desktop

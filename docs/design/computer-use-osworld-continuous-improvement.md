@@ -2,6 +2,8 @@
 
 日期：2026-11-07。默认评测模型：`openai/gpt-6.1-sol`（GPT‑6.1）。
 
+2026-12-05 起，本地 runner 默认使用 `xopc-cloud/openai-codex/gpt-6.1-sol`。当前证据见 [Computer use 与 Codex 对照实验](technical/computer-use-codex-parity-2026-12-05.md)。
+
 ## 目标与执行边界
 
 每轮优化必须有固定任务、独立结果判定、失败证据和同条件对比。

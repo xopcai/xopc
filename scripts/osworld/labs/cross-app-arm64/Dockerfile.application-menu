@@ -1,0 +1,9 @@
+ARG CROSS_APP_LAB=xopc-osworld-arm-cross-app-lab
+FROM ${CROSS_APP_LAB}
+
+USER root
+RUN ! grep -q 'key="W-space"' /etc/xdg/openbox/rc.xml \
+    && sed -i '/<keyboard>/a\  <keybind key="W-space"><action name="ShowMenu"><menu>root-menu</menu></action></keybind>' \
+       /etc/xdg/openbox/rc.xml \
+    && grep -q 'key="W-space".*root-menu' /etc/xdg/openbox/rc.xml
+USER user

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+export ACCESSIBILITY_ENABLED=1
+# The disposable guest has no usable Chromium namespace sandbox.
+exec /usr/lib/chromium/chrome --no-sandbox --disable-dev-shm-usage --disable-gpu \
+    --force-renderer-accessibility --no-first-run \
+    --user-data-dir="$HOME/snap/chromium/common/chromium" "$@"

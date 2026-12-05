@@ -63,6 +63,14 @@ describe('PlaywrightDriver Set-of-Mark overlay & ARIA combobox select', () => {
         res.end('<main><h1>Most recent posts</h1><article><h2><a href="/first">First post</a></h2><p>First description</p></article><article><h2><a href="/second">Second post</a></h2><p>Second description</p></article></main>');
         return;
       }
+      if (req.url === '/long-page' || req.url === '/long-page?dialog') {
+        res.end(`<header style="position:sticky;top:0;background:white"><nav><a href="/first">Create item</a></nav></header>
+          <main><h1>Inventory</h1><button>Filter inventory</button>
+          ${Array.from({ length: 220 }, (_, index) => `<article style="height:100px"><a href="/item/${index}">Item ${index}</a></article>`).join('')}
+          </main><footer><nav><a href="/second">Footer help</a></nav></footer>
+          ${req.url.endsWith('?dialog') ? '<dialog><button>Dismiss inventory dialog</button></dialog><script>document.querySelector("dialog").showModal()</script>' : ''}`);
+        return;
+      }
       if (req.url === '/first' || req.url === '/second') {
         res.end(req.url === '/first' ? '<main><h1>First full article</h1></main>' : '<main><h1>Second full article</h1></main>');
         return;
@@ -91,6 +99,15 @@ describe('PlaywrightDriver Set-of-Mark overlay & ARIA combobox select', () => {
           <a href="/scoped" title="Open scoped article"><img alt="Hidden preview" hidden><img alt="" width="80" height="30"></a>
           <a href="/scoped?view=image"><img alt="Open article from image" width="80" height="30"></a>
         </main>`);
+        return;
+      }
+      if (req.url === '/results-with-ratings') {
+        res.end(`<div role="feed" aria-label="Search results">
+          <article><h3>First result</h3><div><span role="img" aria-label="4.2 stars">★★★★★</span> <span>120 reviews</span></div><p>Closes at 18:00</p></article>
+          <article><h3>Second result</h3><div><img src="missing.png" alt="4.8 stars" width="36" height="16"> <span>120 reviews</span></div><p>Closes at 18:00</p></article>
+          <article><h3>Third result</h3><div><span role="img" aria-label="4.8 stars">★★★★★</span> <span>320 reviews</span></div>
+          <span role="img" aria-label="Hidden annotation" aria-hidden="true">Hidden annotation</span></article>
+        </div>`);
         return;
       }
       res.end(`<!doctype html>
@@ -182,6 +199,30 @@ describe('PlaywrightDriver Set-of-Mark overlay & ARIA combobox select', () => {
     expect(result.receipt.extracted.text).toMatch(/Most recent posts[\s\S]*First post[\s\S]*First description[\s\S]*Second post[\s\S]*Second description/);
   });
 
+  it('keeps visible navigation controls ahead of offscreen list entries', async () => {
+    const owner = 'conv-long-page';
+    const result = await runtime.execute(owner, { action: 'navigate', url: `${baseUrl}/long-page` });
+    if (!result.ok || !result.receipt.observation) throw new Error('Expected a browser observation');
+    const { nodes, revision } = result.receipt.observation;
+    const filter = nodes.findIndex(node => node.name === 'Filter inventory');
+    const create = nodes.findIndex(node => node.name === 'Create item');
+    const offscreen = nodes.findIndex(node => node.name === 'Item 20');
+    expect(filter).toBeGreaterThanOrEqual(0);
+    expect(create).toBeGreaterThan(filter);
+    expect(offscreen).toBeGreaterThan(create);
+    expect(nodes.some(node => node.name === 'Footer help')).toBe(false);
+    const clicked = await runtime.execute(owner, { action: 'click', revision, ref: nodes[create]!.ref });
+    expect(clicked.ok && clicked.receipt.observation?.url).toBe(`${baseUrl}/first`);
+  });
+
+  it('keeps native dialog controls ahead of background navigation', async () => {
+    const result = await runtime.execute('conv-long-page-dialog', { action: 'navigate', url: `${baseUrl}/long-page?dialog` });
+    if (!result.ok || !result.receipt.observation) throw new Error('Expected a browser observation');
+    const { nodes } = result.receipt.observation;
+    expect(nodes[0]?.name).toBe('Dismiss inventory dialog');
+    expect(nodes.some(node => node.name === 'Create item')).toBe(false);
+  });
+
   it('rejects a ref from an earlier document even when a reload produces the same controls', async () => {
     const task = 'conv-stale-document';
     const navigate = () => runtime.execute(task, { action: 'navigate', url: `${baseUrl}/forum-list` });
@@ -256,6 +297,17 @@ describe('PlaywrightDriver Set-of-Mark overlay & ARIA combobox select', () => {
     expect(resolved).toMatchObject({ ok: true, receipt: { observation: { nodes: [
       expect.objectContaining({ name: 'Open article from image', href: `${baseUrl}/scoped?view=image` }),
     ] } } });
+  });
+
+  it('extracts each result badge beside its review count and preserves repeated details per result', async () => {
+    const result = await runtime.execute('conv-rating-results', {
+      action: 'navigate', url: `${baseUrl}/results-with-ratings`, maxChars: 1200,
+    });
+    expect(result).toMatchObject({ ok: true, receipt: { extracted: { text: [
+      '### First result', '[img: 4.2 stars] 120 reviews', 'Closes at 18:00',
+      '### Second result', '[img: 4.8 stars] 120 reviews', 'Closes at 18:00',
+      '### Third result', '[img: 4.8 stars] 320 reviews',
+    ].join('\n') } } });
   });
 
   it('exposes an unlabeled filter’s table column while preserving native labels and redacting sensitive values', async () => {

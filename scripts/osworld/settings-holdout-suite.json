@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "repository": "https://github.com/xlang-ai/OSWorld",
+  "commit": "9d6f711d234b84cbff1b5199211610baa03b000c",
+  "defaultModel": "xopc-cloud/openai-codex/gpt-6.1-sol",
+  "settings": {
+    "screenSize": [
+      1920,
+      1080
+    ],
+    "observationType": "screenshot_a11y_tree",
+    "actionSpace": "pyautogui",
+    "maxSteps": 40,
+    "maxOutputTokens": 2048,
+    "sleepAfterExecution": 1,
+    "setupWaitSeconds": 60,
+    "evaluationWaitSeconds": 20
+  },
+  "splits": {
+    "holdout": [
+      {
+        "domain": "vlc",
+        "id": "5ac2891a-eacd-4954-b339-98abba077adb",
+        "sha256": "4e038a7bb4c3770186209d68402e678ff723238cb31684fe452f0b0c6f4665da"
+      }
+    ]
+  }
+}

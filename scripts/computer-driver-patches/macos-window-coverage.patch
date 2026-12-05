@@ -1,0 +1,430 @@
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs
+@@ -251,4 +251,53 @@
+ use core_foundation::{array::CFArray, base::TCFType, string::CFString as CFStr};
+ 
++thread_local! { static INCOMPLETE_READ: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) }; }
++
++pub(super) struct CoverageReadScope(Option<bool>);
++impl CoverageReadScope {
++    pub(super) fn begin() -> Self {
++        Self(INCOMPLETE_READ.with(|value| value.replace(Some(false))))
++    }
++
++    pub(super) fn complete(&self) -> bool {
++        INCOMPLETE_READ.with(|value| value.get() == Some(false))
++    }
++}
++
++impl Drop for CoverageReadScope {
++    fn drop(&mut self) {
++        INCOMPLETE_READ.with(|value| value.set(self.0));
++    }
++}
++
++pub(super) fn record_coverage_read(status: AXError) -> AXError {
++    if !matches!(
++        status,
++        kAXErrorSuccess | kAXErrorNoValue | kAXErrorAttributeUnsupported
++    ) {
++        INCOMPLETE_READ.with(|value| {
++            if value.get().is_some() {
++                value.set(Some(true));
++            }
++        });
++    }
++    status
++}
++
++#[cfg(test)]
++#[test]
++fn unexpected_accessibility_read_failure_marks_scope_incomplete() {
++    let scope = CoverageReadScope::begin();
++    record_coverage_read(kAXErrorSuccess);
++    record_coverage_read(kAXErrorNoValue);
++    record_coverage_read(kAXErrorAttributeUnsupported);
++    assert!(scope.complete());
++    record_coverage_read(kAXErrorInvalidUIElement);
++    assert!(!scope.complete());
++    let nested = CoverageReadScope::begin();
++    assert!(nested.complete());
++    drop(nested);
++    assert!(!scope.complete());
++}
++
+ /// Whether an AX attribute is currently writable on this element.
+ ///
+@@ -259,6 +308,9 @@
+     let attr = CFStr::new(attr_name);
+     let mut settable = 0_u8;
+-    AXUIElementIsAttributeSettable(element, attr.as_concrete_TypeRef(), &mut settable)
+-        == kAXErrorSuccess
++    record_coverage_read(AXUIElementIsAttributeSettable(
++        element,
++        attr.as_concrete_TypeRef(),
++        &mut settable,
++    )) == kAXErrorSuccess
+         && settable != 0
+ }
+@@ -485,6 +537,9 @@
+ pub unsafe fn copy_action_names(element: AXUIElementRef) -> Vec<String> {
+     let mut names: CFArrayRef = std::ptr::null_mut();
+-    let err = AXUIElementCopyActionNames(element, &mut names);
++    let err = record_coverage_read(AXUIElementCopyActionNames(element, &mut names));
+     if err != kAXErrorSuccess || names.is_null() {
++        if err == kAXErrorSuccess {
++            record_coverage_read(kAXErrorFailure);
++        }
+         return vec![];
+     }
+@@ -732,8 +787,12 @@
+         super::attribute_batch::copy_attribute(element, attr.as_concrete_TypeRef(), &mut value);
+     if err != kAXErrorSuccess || value.is_null() {
++        if err == kAXErrorSuccess {
++            record_coverage_read(kAXErrorFailure);
++        }
+         return vec![];
+     }
+     let cf_array_type_id = CFArray::<CFTypeRef>::type_id();
+     if core_foundation::base::CFGetTypeID(value) != cf_array_type_id {
++        record_coverage_read(kAXErrorFailure);
+         CFRelease(value);
+         return vec![];
+@@ -749,4 +808,5 @@
+                 Some(item as AXUIElementRef)
+             } else {
++                record_coverage_read(kAXErrorFailure);
+                 None
+             }
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/attribute_batch.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/attribute_batch.rs
+@@ -1,7 +1,7 @@
+ //! One-node read-only attribute batches. Scopes end before every mutation.
+ use super::bindings::{
+-    kAXErrorNoValue, kAXErrorSuccess, kAXValueAXErrorType, AXError, AXUIElementCopyAttributeValue,
+-    AXUIElementCopyMultipleAttributeValues, AXUIElementRef, AXValueGetType, AXValueGetTypeID,
+-    AXValueRef,
++    kAXErrorFailure, kAXErrorNoValue, kAXErrorSuccess, kAXValueAXErrorType, record_coverage_read,
++    AXError, AXUIElementCopyAttributeValue, AXUIElementCopyMultipleAttributeValues, AXUIElementRef,
++    AXValueGetType, AXValueGetTypeID, AXValueGetValue, AXValueRef,
+ };
+ use core_foundation::{
+@@ -15,5 +15,5 @@
+     element: AXUIElementRef,
+     names: Vec<&'static str>,
+-    values: Vec<Option<CFType>>,
++    values: Vec<Result<CFType, AXError>>,
+ }
+ thread_local! { static CURRENT: RefCell<Option<ReadBatch>> = const { RefCell::new(None) }; }
+@@ -113,11 +113,21 @@
+                 let kind = CFGetTypeID(raw);
+                 // Apple documents per-attribute CFNull and AXValue(AXError) results.
+-                if kind == CFNullGetTypeID()
+-                    || (kind == AXValueGetTypeID()
+-                        && AXValueGetType(raw as AXValueRef) == kAXValueAXErrorType)
++                if kind == CFNullGetTypeID() {
++                    Err(kAXErrorNoValue)
++                } else if kind == AXValueGetTypeID()
++                    && AXValueGetType(raw as AXValueRef) == kAXValueAXErrorType
+                 {
+-                    None
++                    let mut status = kAXErrorFailure;
++                    if AXValueGetValue(
++                        raw as AXValueRef,
++                        kAXValueAXErrorType,
++                        (&mut status as *mut AXError).cast(),
++                    ) {
++                        Err(status)
++                    } else {
++                        Err(kAXErrorFailure)
++                    }
+                 } else {
+-                    Some(CFType::wrap_under_get_rule(raw))
++                    Ok(CFType::wrap_under_get_rule(raw))
+                 }
+             })
+@@ -143,5 +153,5 @@
+             .is_some_and(|batch| batch.element == element)
+     }) {
+-        return AXUIElementCopyAttributeValue(element, name, out);
++        return record_coverage_read(AXUIElementCopyAttributeValue(element, name, out));
+     }
+     let name_text = CFString::wrap_under_get_rule(name).to_string();
+@@ -150,20 +160,25 @@
+         let batch = current.as_ref().filter(|batch| batch.element == element)?;
+         let index = batch.names.iter().position(|key| *key == name_text)?;
+-        Some(batch.values[index].as_ref().map(|value| {
+-            let raw = value.as_CFTypeRef();
+-            CFRetain(raw);
+-            raw
+-        }))
++        Some(
++            batch.values[index]
++                .as_ref()
++                .map_err(|status| *status)
++                .map(|value| {
++                    let raw = value.as_CFTypeRef();
++                    CFRetain(raw);
++                    raw
++                }),
++        )
+     });
+     match cached {
+-        Some(value) => {
+-            *out = value.unwrap_or(std::ptr::null());
+-            if value.is_some() {
+-                kAXErrorSuccess
+-            } else {
+-                kAXErrorNoValue
+-            }
+-        }
+-        None => AXUIElementCopyAttributeValue(element, name, out),
++        Some(Ok(value)) => {
++            *out = value;
++            kAXErrorSuccess
++        }
++        Some(Err(status)) => {
++            *out = std::ptr::null();
++            record_coverage_read(status)
++        }
++        None => record_coverage_read(AXUIElementCopyAttributeValue(element, name, out)),
+     }
+ }
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
+@@ -141,4 +141,6 @@
+     /// True when the walk was cut short by its node or time budget.
+     pub truncated: bool,
++    /// The exact native window was enumerated without discarding any descendants.
++    pub window_contents_complete: bool,
+     /// Why and where the walk stopped (see [`cua_driver_core::walk_budget`]).
+     pub walk: WalkOutcome,
+@@ -214,4 +216,5 @@
+         WalkBudget::nodes_only(max_elements),
+         false,
++        false,
+     )
+ }
+@@ -228,5 +231,23 @@
+     budget: WalkBudget,
+ ) -> TreeWalkResult {
+-    walk_tree_with_web_content(pid, window_id, query, max_depth, budget, true)
++    walk_tree_with_web_content(pid, window_id, query, max_depth, budget, true, false)
++}
++
++pub(crate) fn walk_window_contents_budgeted(
++    pid: i32,
++    window_id: u32,
++    max_depth: usize,
++    budget: WalkBudget,
++) -> TreeWalkResult {
++    walk_tree_with_web_content(pid, Some(window_id), None, max_depth, budget, true, true)
++}
++
++fn proven_window_contents(
++    root_count: usize,
++    complete_reads: bool,
++    truncated: bool,
++    web_content: bool,
++) -> bool {
++    root_count == 1 && complete_reads && !truncated && !web_content
+ }
+ 
+@@ -238,4 +259,5 @@
+     mut budget: WalkBudget,
+     include_web_content: bool,
++    window_contents_only: bool,
+ ) -> TreeWalkResult {
+     let mut nodes: Vec<AXNode> = Vec::new();
+@@ -243,4 +265,5 @@
+     let mut index_counter = 0usize;
+     let mut window_scope: Option<WindowScope> = None;
++    let mut window_contents_complete = false;
+ 
+     unsafe {
+@@ -251,4 +274,5 @@
+                 nodes,
+                 truncated: false,
++                window_contents_complete: false,
+                 walk: budget.outcome(),
+                 // No application AX element at all, so a requested window
+@@ -288,5 +312,5 @@
+                 break (top_level, walk);
+             };
+-            let decision = scope_top_level(&top_level, pid, wid);
++            let decision = scope_top_level(&top_level, pid, wid, window_contents_only);
+             if matches!(decision.scope, WindowScope::AxUnresolved { .. }) {
+                 match launch_wait.step(attempt_started, Instant::now(), || is_still_launching(pid))
+@@ -312,4 +336,6 @@
+         };
+ 
++        let read_scope = super::bindings::CoverageReadScope::begin();
++        let root_count = walk_these.len();
+         // Walk each top-level child at depth 0.
+         for child in walk_these {
+@@ -328,4 +354,17 @@
+         }
+ 
++        if window_contents_only && window_scope.as_ref().is_some_and(WindowScope::is_matched) {
++            window_contents_complete = proven_window_contents(
++                root_count,
++                read_scope.complete()
++                    && nodes.first().is_some_and(|node| {
++                        node.role == "AXWindow" && node.element_index.is_some() && node.depth == 0
++                    }),
++                budget.outcome().truncated(),
++                nodes.iter().any(|node| node.in_web_content),
++            );
++        }
++        drop(read_scope);
++
+         // Release all top-level elements (copy_children / copy_ax_windows both retain).
+         release_all(top_level);
+@@ -352,4 +391,5 @@
+         nodes,
+         truncated: walk.truncated(),
++        window_contents_complete,
+         walk,
+         window_scope,
+@@ -394,5 +434,10 @@
+ 
+ /// Decide which of `top_level` a walk scoped to `wid` covers.
+-unsafe fn scope_top_level(top_level: &[AXUIElementRef], pid: i32, wid: u32) -> ScopeDecision {
++unsafe fn scope_top_level(
++    top_level: &[AXUIElementRef],
++    pid: i32,
++    wid: u32,
++    window_contents_only: bool,
++) -> ScopeDecision {
+     let candidates: Vec<TopLevelCandidate> = top_level
+         .iter()
+@@ -417,7 +462,14 @@
+         })
+         .collect();
+-    decide_window_scope(&candidates, wid, || {
++    let mut decision = decide_window_scope(&candidates, wid, || {
+         crate::windows::resolve_window_owner(pid, wid)
+-    })
++    });
++    if window_contents_only {
++        decision.walk.retain(|&index| {
++            let candidate = &candidates[index];
++            candidate.role == "AXWindow" && candidate.ax_window_id == Some(wid)
++        });
++    }
++    decision
+ }
+ 
+@@ -443,4 +495,5 @@
+ ) {
+     if depth > max_depth {
++        record_coverage_read(kAXErrorFailure);
+         return;
+     }
+@@ -455,7 +508,13 @@
+     set_messaging_timeout(element);
+ 
+-    let role = copy_string_attr(element, "AXRole").unwrap_or_else(|| "AXUnknown".into());
++    let role = copy_string_attr(element, "AXRole").unwrap_or_else(|| {
++        record_coverage_read(kAXErrorFailure);
++        "AXUnknown".into()
++    });
+ 
+     let in_web_content = in_web_content || is_web_content_role(&role);
++    if in_web_content {
++        record_coverage_read(kAXErrorFailure);
++    }
+     if in_web_content && !include_web_content {
+         return;
+@@ -670,4 +729,5 @@
+     nodes.push(node);
+     if collapse_here {
++        record_coverage_read(kAXErrorFailure);
+         return;
+     }
+@@ -919,4 +979,14 @@
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn exact_scope_requires_a_single_window_and_a_proven_walk() {
++        assert!(super::proven_window_contents(1, true, false, false));
++        assert!(!super::proven_window_contents(0, true, false, false));
++        assert!(!super::proven_window_contents(2, true, false, false));
++        assert!(!super::proven_window_contents(1, false, false, false));
++        assert!(!super::proven_window_contents(1, true, true, false));
++        assert!(!super::proven_window_contents(1, true, false, true));
++    }
++
+     use super::*;
+     use std::cell::Cell;
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+@@ -282,13 +282,22 @@
+             // (dropping a spawn_blocking JoinHandle cannot cancel it).
+             let walk_future = tokio::task::spawn_blocking(move || {
+-                let tree = crate::ax::tree::with_menus_collapsed(collapse_menus, || {
+-                    crate::ax::tree::walk_tree_budgeted(
++                let tree = if cua_driver_core::embedded_mode() && q.is_none() && !observation_only {
++                    crate::ax::tree::walk_window_contents_budgeted(
+                         pid,
+-                        Some(window_id),
+-                        q.as_deref(),
++                        window_id,
+                         max_depth,
+                         cua_driver_core::walk_budget::WalkBudget::new(timeout_ms, max_elements),
+                     )
+-                });
++                } else {
++                    crate::ax::tree::with_menus_collapsed(collapse_menus, || {
++                        crate::ax::tree::walk_tree_budgeted(
++                            pid,
++                            Some(window_id),
++                            q.as_deref(),
++                            max_depth,
++                            cua_driver_core::walk_budget::WalkBudget::new(timeout_ms, max_elements),
++                        )
++                    })
++                };
+                 let payload = crate::ax::snapshot::AxSnapshot::from_nodes(&tree.nodes);
+                 (tree, payload)
+@@ -610,9 +619,13 @@
+         };
+         let filtered_element_count = elements_json.len();
+-        // The structured array intentionally contains only actionable nodes,
+-        // and AX child reads can fail independently of the element/depth caps.
+-        // Until the walker exposes a proof over the projected search domain,
+-        // absence must remain unknown rather than being claimed complete.
+-        let elements_complete = false;
++        // The embedded projection only promises coverage of the resolved
++        // window, never sibling menus or a filtered query.
++        let elements_complete = scope_matched
++            && query.is_none()
++            && element_count > 0
++            && element_count == filtered_element_count
++            && tree_result
++                .as_ref()
++                .is_some_and(|r| r.window_contents_complete);
+ 
+         let mut structured = serde_json::json!({
+--- a/libs/cua-driver/rust/crates/platform-macos/src/browser/consent_ui.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/browser/consent_ui.rs
+@@ -640,4 +640,5 @@
+                     tree_markdown: String::new(),
+                     truncated: false,
++                    window_contents_complete: false,
+                     walk: budget.outcome(),
+                     window_scope: None,
+--- a/libs/cua-driver/rust/crates/platform-macos/src/browser/setup_ui.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/browser/setup_ui.rs
+@@ -2059,4 +2059,5 @@
+             nodes,
+             truncated: false,
++            window_contents_complete: false,
+             walk: cua_driver_core::walk_budget::WalkBudget::nodes_only(0).outcome(),
+             window_scope: Some(crate::ax::WindowScope::Matched),
+@@ -2391,4 +2392,5 @@
+             nodes: Vec::new(),
+             truncated: true,
++            window_contents_complete: false,
+             walk: cua_driver_core::walk_budget::WalkOutcome::timed_out(
+                 1000,

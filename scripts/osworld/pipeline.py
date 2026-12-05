@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from agent import DEFAULT_MODEL
 from report import summarize
 
 
@@ -14,7 +15,7 @@ def smoke_passed(report):
     return (report.get("interrupted") is False and report.get("cleanupConfirmed") is True
             and summary["expectedRuns"] == 2 and summary["completedRuns"] == 2
             and summary["passed"] == 2 and summary["falseSuccesses"] == 0
-            and all(row["steps"] > 0 for row in report["runs"]))
+            and all(row.get("inputsDispatched", 0) > 0 for row in report["runs"]))
 
 
 def run_pipeline(output, common, smoke_ids, execute=subprocess.run):
@@ -69,7 +70,7 @@ if __name__ == "__main__":
     parser.add_argument("--osworld-root", type=Path, required=True)
     parser.add_argument("--environment-id", required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--model", default="openai/gpt-6.1-sol")
+    parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--provider", choices=("docker", "vmware", "aws"), default="docker")
     parser.add_argument("--vm-path", type=Path)
     args = parser.parse_args()
