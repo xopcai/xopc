@@ -3020,6 +3020,10 @@ final class MobileLayoutParityUITests: XCTestCase {
         await fulfillment(of: [pinnedFirst], timeout: 6)
         second.press(forDuration: 0.6)
         XCTAssertTrue(app.buttons["chat-sidebar-action-unpin"].exists)
+        await verifySidebarDeletion(first: first, second: second, alert: alert)
+    }
+
+    private func verifySidebarDeletion(first: XCUIElement, second: XCUIElement, alert: XCUIElement) async {
         let delete = app.buttons["chat-sidebar-action-delete"]
         delete.tap()
         XCTAssertTrue(alert.waitForExistence(timeout: 5))

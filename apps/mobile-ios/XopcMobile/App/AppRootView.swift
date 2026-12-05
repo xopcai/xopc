@@ -1659,7 +1659,9 @@ struct AppRootView: View {
     private var sidebarConversationPrompts: some View {
         Color.clear.allowsHitTesting(false)
             .alert("重命名对话", isPresented: Binding(get: { sidebarRenameTarget != nil }, set: {
-                if !$0 { sidebarRenameTarget = nil }
+                if !$0 {
+                    sidebarRenameTarget = nil
+                }
             }), presenting: sidebarRenameTarget) { conversation in
                 TextField("对话名称", text: $sidebarRenameText)
                 Button("取消", role: .cancel) {}
@@ -1671,7 +1673,9 @@ struct AppRootView: View {
                 .disabled(sidebarRenameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .alert("删除对话？", isPresented: Binding(get: { sidebarDeleteTarget != nil }, set: {
-                if !$0 { sidebarDeleteTarget = nil }
+                if !$0 {
+                    sidebarDeleteTarget = nil
+                }
             }), presenting: sidebarDeleteTarget) { conversation in
                 Button("取消", role: .cancel) {}
                 Button("删除", role: .destructive) {
@@ -1682,7 +1686,9 @@ struct AppRootView: View {
                 Text("将永久删除「\(conversation.displayName)」及其历史记录。")
             }
             .alert("无法更新对话", isPresented: Binding(get: { sidebarActionError != nil }, set: {
-                if !$0 { sidebarActionError = nil }
+                if !$0 {
+                    sidebarActionError = nil
+                }
             })) {
                 Button("好", role: .cancel) {}
             } message: {
@@ -1706,14 +1712,16 @@ struct AppRootView: View {
             let lastSeq = item?.lastSeq ?? conversation.lastSeq ?? 0
             guard !transcriptID.isEmpty else { return }
             Task { await unreadState.markSessionRead(using: configuration, conversationID: conversation.id,
-                                                   transcriptID: transcriptID, lastSeq: lastSeq) }
+                                                     transcriptID: transcriptID, lastSeq: lastSeq) }
         case .share:
             sidebarShareTarget = conversation
         case .rename:
             sidebarRenameText = conversation.displayName
             sidebarRenameTarget = conversation
         case .delete:
-            if canDeleteSidebarConversation(conversation) { sidebarDeleteTarget = conversation }
+            if canDeleteSidebarConversation(conversation) {
+                sidebarDeleteTarget = conversation
+            }
         case .pin, .unpin, .archive:
             Task { await mutateSidebarConversation(conversation, action: action) }
         }
@@ -1728,28 +1736,10 @@ struct AppRootView: View {
         let configuration = appState.gatewayConfiguration
         let gateway = GatewayClient(configuration: configuration)
         do {
-            switch action {
-            case .pin: try await gateway.mutateConversation(id: conversation.id, action: .pin)
-            case .unpin: try await gateway.mutateConversation(id: conversation.id, action: .unpin)
-            case .archive: try await gateway.mutateConversation(id: conversation.id, action: .archive)
-            case .delete: try await gateway.deleteConversation(id: conversation.id)
-            case .rename: try await gateway.renameConversation(id: conversation.id, name: title)
-            default: return
-            }
-            guard configuration == appState.gatewayConfiguration else { return }
+            guard try await sendSidebarMutation(action, conversation: conversation, title: title, gateway: gateway), configuration == appState.gatewayConfiguration else { return }
             // Invalidate any page fetched before the mutation.
             sidebarRequest = nil
-            if action == .delete || action == .archive {
-                sidebarRecents.removeAll { $0.id == conversation.id }
-                if action == .delete { appState.conversationUnavailable(conversation.id) }
-            } else if let index = sidebarRecents.firstIndex(where: { $0.id == conversation.id }) {
-                switch action {
-                case .pin: sidebarRecents[index].status = "pinned"
-                case .unpin: sidebarRecents[index].status = "active"
-                case .rename: sidebarRecents[index].name = title
-                default: break
-                }
-            }
+            applySidebarMutation(action, conversation: conversation, title: title)
             let scope = ComposerDraftStore.accountScope(configuration)
             MobileListCache.shared.remove(.conversations, scope: scope)
             await RecentConversationsStore.shared.remove(scope: scope)
@@ -1759,6 +1749,36 @@ struct AppRootView: View {
         } catch {
             if configuration == appState.gatewayConfiguration {
                 sidebarActionError = error.localizedDescription
+            }
+        }
+    }
+
+    private func sendSidebarMutation(
+        _ action: SidebarConversationAction, conversation: ConversationSummary, title: String, gateway: GatewayClient
+    ) async throws -> Bool {
+        switch action {
+        case .pin: try await gateway.mutateConversation(id: conversation.id, action: .pin)
+        case .unpin: try await gateway.mutateConversation(id: conversation.id, action: .unpin)
+        case .archive: try await gateway.mutateConversation(id: conversation.id, action: .archive)
+        case .delete: try await gateway.deleteConversation(id: conversation.id)
+        case .rename: try await gateway.renameConversation(id: conversation.id, name: title)
+        case .markRead, .share: return false
+        }
+        return true
+    }
+
+    private func applySidebarMutation(_ action: SidebarConversationAction, conversation: ConversationSummary, title: String) {
+        if action == .delete || action == .archive {
+            sidebarRecents.removeAll { $0.id == conversation.id }
+            if action == .delete {
+                appState.conversationUnavailable(conversation.id)
+            }
+        } else if let index = sidebarRecents.firstIndex(where: { $0.id == conversation.id }) {
+            switch action {
+            case .pin: sidebarRecents[index].status = "pinned"
+            case .unpin: sidebarRecents[index].status = "active"
+            case .rename: sidebarRecents[index].name = title
+            default: break
             }
         }
     }
@@ -1788,7 +1808,9 @@ struct AppRootView: View {
                 guard !Task.isCancelled, sidebarRequest == request, configuration == appState.gatewayConfiguration else { return }
                 items += page.items.filter { seen.insert($0.key).inserted }
                 next = page.nextOffset
-                if items.count >= minimumCount { break }
+                if items.count >= minimumCount {
+                    break
+                }
             }
             sidebarRecents = items
             sidebarNextOffset = next

@@ -6,7 +6,9 @@ enum SidebarConversationAction: String {
 }
 
 private struct SidebarConversationMenuAnchor: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? { nil }
+    static var defaultValue: Anchor<CGRect>? {
+        nil
+    }
 
     static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
         value = nextValue() ?? value
@@ -56,7 +58,9 @@ struct ChatSidebarView: View {
                         }
                         historyRow(conversation)
                     }
-                    if recent.isEmpty { heading("最近对话") }
+                    if recent.isEmpty {
+                        heading("最近对话")
+                    }
                     paginationFooter
                 }
                 .padding(.bottom, 8)
@@ -122,11 +126,16 @@ struct ChatSidebarView: View {
             .allowsHitTesting(menuConversationID != nil || menuClosing)
         }
         .accessibilityAction(.escape) {
-            if menuConversationID != nil { dismissConversationMenu() }
-            else { onClose() }
+            if menuConversationID != nil {
+                dismissConversationMenu()
+            } else {
+                onClose()
+            }
         }
         .onChange(of: recentConversations.map(\.id)) { _, ids in
-            if let menuConversationID, !ids.contains(menuConversationID) { self.menuConversationID = nil }
+            if let menuConversationID, !ids.contains(menuConversationID) {
+                self.menuConversationID = nil
+            }
         }
     }
 
@@ -181,66 +190,6 @@ struct ChatSidebarView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityAction(named: Text("会话操作")) { openConversationMenu(conversation, haptic: false) }
         .accessibilityIdentifier("chat-sidebar-conversation-\(conversation.key)")
-    }
-
-    private func openConversationMenu(_ conversation: ConversationSummary, haptic: Bool) {
-        guard menuConversationID == nil, !menuClosing else { return }
-        if haptic { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-        MobileMotion.perform(MobileMotion.exitDuration, reduceMotion: reduceMotion) {
-            menuConversationID = conversation.key
-        }
-    }
-
-    private func dismissConversationMenu(then action: (() -> Void)? = nil) {
-        guard menuConversationID != nil, !menuClosing else { return }
-        menuClosing = true
-        withAnimation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion)) {
-            menuConversationID = nil
-        } completion: {
-            menuClosing = false
-            action?()
-        }
-    }
-
-    private func conversationMenu(_ conversation: ConversationSummary) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if canMarkRead(conversation) {
-                menuAction(.markRead, "标为已读", icon: "checkmark.circle", conversation: conversation)
-            }
-            if conversation.status == "pinned" {
-                menuAction(.unpin, "取消置顶", icon: "pin.slash", conversation: conversation)
-            } else {
-                menuAction(.pin, "置顶", icon: "pin", conversation: conversation)
-            }
-            menuAction(.rename, "重命名", icon: "pencil", conversation: conversation)
-            menuAction(.share, "分享", icon: "square.and.arrow.up", conversation: conversation)
-            menuAction(.archive, "归档", icon: "archivebox", conversation: conversation)
-            Divider().padding(.horizontal, 12)
-            menuAction(.delete, "删除", icon: "trash", conversation: conversation)
-                .disabled(!canDelete(conversation))
-        }
-        .padding(.vertical, 6)
-    }
-
-    private func menuAction(
-        _ action: SidebarConversationAction, _ title: LocalizedStringKey, icon: String, conversation: ConversationSummary
-    ) -> some View {
-        Button(role: action == .delete ? .destructive : nil) {
-            dismissConversationMenu { onConversationAction(action, conversation) }
-        } label: {
-            Label {
-                Text(title)
-            } icon: {
-                Image(systemName: icon).frame(width: 22)
-            }
-            .font(.body)
-            .foregroundStyle(action == .delete ? mobileTheme.danger : mobileTheme.foreground)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .padding(.horizontal, 14)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("chat-sidebar-action-\(action.rawValue)")
     }
 
     private func heading(_ title: LocalizedStringKey) -> some View {
@@ -309,6 +258,70 @@ struct ChatSidebarView: View {
     }
 }
 
+private extension ChatSidebarView {
+    private func openConversationMenu(_ conversation: ConversationSummary, haptic: Bool) {
+        guard menuConversationID == nil, !menuClosing else { return }
+        if haptic {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        MobileMotion.perform(MobileMotion.exitDuration, reduceMotion: reduceMotion) {
+            menuConversationID = conversation.key
+        }
+    }
+
+    private func dismissConversationMenu(then action: (() -> Void)? = nil) {
+        guard menuConversationID != nil, !menuClosing else { return }
+        menuClosing = true
+        withAnimation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion)) {
+            menuConversationID = nil
+        } completion: {
+            menuClosing = false
+            action?()
+        }
+    }
+
+    private func conversationMenu(_ conversation: ConversationSummary) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if canMarkRead(conversation) {
+                menuAction(.markRead, "标为已读", icon: "checkmark.circle", conversation: conversation)
+            }
+            if conversation.status == "pinned" {
+                menuAction(.unpin, "取消置顶", icon: "pin.slash", conversation: conversation)
+            } else {
+                menuAction(.pin, "置顶", icon: "pin", conversation: conversation)
+            }
+            menuAction(.rename, "重命名", icon: "pencil", conversation: conversation)
+            menuAction(.share, "分享", icon: "square.and.arrow.up", conversation: conversation)
+            menuAction(.archive, "归档", icon: "archivebox", conversation: conversation)
+            Divider().padding(.horizontal, 12)
+            menuAction(.delete, "删除", icon: "trash", conversation: conversation)
+                .disabled(!canDelete(conversation))
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func menuAction(
+        _ action: SidebarConversationAction, _ title: LocalizedStringKey, icon: String, conversation: ConversationSummary
+    ) -> some View {
+        Button(role: action == .delete ? .destructive : nil) {
+            dismissConversationMenu { onConversationAction(action, conversation) }
+        } label: {
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: icon).frame(width: 22)
+            }
+            .font(.body)
+            .foregroundStyle(action == .delete ? mobileTheme.danger : mobileTheme.foreground)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("chat-sidebar-action-\(action.rawValue)")
+    }
+}
+
 private struct SidebarConversationButtonStyle: PrimitiveButtonStyle {
     let onLongPress: () -> Void
 
@@ -327,20 +340,20 @@ private struct SidebarConversationButtonStyle: PrimitiveButtonStyle {
 private struct SidebarConversationMenuLayout: Layout {
     let row: CGRect
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize {
         proposal.replacingUnspecifiedDimensions()
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         guard let menu = subviews.first else { return }
         let width = min(220, max(1, bounds.width - 24))
         let bottom = max(12, bounds.height - 60)
         let height = min(bottom - 8, menu.sizeThatFits(.init(width: width, height: nil)).height)
         let below = row.maxY + 6
         let above = row.minY - height - 6
-        let y = below + height <= bottom || above < 8 ? below : above
+        let menuY = below + height <= bottom || above < 8 ? below : above
         menu.place(at: CGPoint(x: bounds.minX + min(max(12, row.minX), bounds.width - width - 12),
-                               y: bounds.minY + max(8, min(y, bottom - height))),
+                               y: bounds.minY + max(8, min(menuY, bottom - height))),
                    anchor: .topLeading, proposal: .init(width: width, height: height))
     }
 }
@@ -349,13 +362,13 @@ private struct SidebarSecondaryClick: UIViewRepresentable {
     var enabled: Bool
     let action: () -> Void
 
-    func makeUIView(context: Context) -> Region {
+    func makeUIView(context _: Context) -> Region {
         let region = Region()
         region.isUserInteractionEnabled = false
         return region
     }
 
-    func updateUIView(_ region: Region, context: Context) {
+    func updateUIView(_ region: Region, context _: Context) {
         region.onClick = enabled ? action : nil
     }
 
@@ -376,124 +389,20 @@ private struct SidebarSecondaryClick: UIViewRepresentable {
             window?.addGestureRecognizer(secondaryTap)
         }
 
-        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        func gestureRecognizer(_: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard onClick != nil, bounds.contains(touch.location(in: self)) else { return false }
             var ancestor = superview
             while let view = ancestor {
-                if view.clipsToBounds && !view.bounds.contains(touch.location(in: view)) { return false }
+                if view.clipsToBounds, !view.bounds.contains(touch.location(in: view)) {
+                    return false
+                }
                 ancestor = view.superview
             }
             return true
         }
 
-        @objc private func activate() { onClick?() }
-    }
-}
-
-struct ChatSidebarPresentation<Sidebar: View>: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let isOpen: Bool
-    let canOpenBySwipe: Bool
-    let onSetOpen: (Bool) -> Void
-    @ViewBuilder let sidebar: () -> Sidebar
-
-    @State private var isDragging = false
-
-    func body(content: Content) -> some View {
-        content
-            .accessibilityHidden(isOpen)
-            .overlay {
-                GeometryReader { geometry in
-                    let width = min(350, geometry.size.width * 0.84)
-                    ChatSidebarLayer(width: width, isOpen: isOpen, canOpenBySwipe: canOpenBySwipe,
-                                     isDragging: $isDragging,
-                                     animation: MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion),
-                                     onSetOpen: onSetOpen, sidebar: sidebar())
-                }
-                .allowsHitTesting(isOpen || isDragging)
-                .accessibilityHidden(!isOpen)
-            }
-    }
-}
-
-private struct ChatSidebarLayer<Sidebar: View>: View {
-    let width: CGFloat
-    let isOpen: Bool
-    let canOpenBySwipe: Bool
-    @Binding var isDragging: Bool
-    let animation: Animation?
-    let onSetOpen: (Bool) -> Void
-    let sidebar: Sidebar
-
-    @State private var mounted = false
-    @State private var reveal: CGFloat = 0
-
-    var body: some View {
-        Color.clear
-            .allowsHitTesting(false)
-            .background {
-                if canOpenBySwipe {
-                    HorizontalSwipeCapture(rightOnly: true, reserveBackEdge: true, reserveTrailingEdge: true,
-                                           respectsHorizontalScroll: true, onDrag: { drag($0, opening: true) },
-                                           onEnd: { finish($0, velocity: $1, opening: true) })
-                }
-            }
-            .overlay {
-                Color.black.opacity(0.4 * reveal)
-                    .ignoresSafeArea()
-                    .onTapGesture { onSetOpen(false) }
-                    .allowsHitTesting(isOpen || isDragging)
-                    .accessibilityHidden(true)
-            }
-            .overlay(alignment: .leading) {
-                if mounted {
-                    sidebar
-                        .frame(width: width)
-                        .background {
-                            if isOpen {
-                                HorizontalSwipeCapture(leftOnly: true,
-                                                       onDrag: { drag($0, opening: false) },
-                                                       onEnd: { finish($0, velocity: $1, opening: false) })
-                            }
-                        }
-                        .offset(x: (reveal - 1) * width)
-                        .allowsHitTesting(isOpen)
-                        .accessibilityHidden(!isOpen)
-                }
-            }
-            .onChange(of: isOpen, initial: true) {
-                isDragging = false
-                if isOpen {
-                    mounted = true
-                }
-                settle(open: isOpen)
-            }
-    }
-
-    private func drag(_ distance: CGFloat, opening: Bool) {
-        guard width > 0 else { return }
-        if !isDragging {
-            isDragging = true
+        @objc private func activate() {
+            onClick?()
         }
-        if opening {
-            mounted = true
-        }
-        let offset = opening ? distance : width + distance
-        reveal = min(1, max(0, offset / width))
-    }
-
-    private func finish(_ distance: CGFloat, velocity: CGFloat, opening: Bool) {
-        isDragging = false
-        let travel = opening ? distance : -distance
-        let speed = opening ? velocity : -velocity
-        if travel >= min(width * 0.32, 96) || (travel >= 24 && speed >= 550) {
-            onSetOpen(opening)
-        } else {
-            settle(open: isOpen)
-        }
-    }
-
-    private func settle(open: Bool) {
-        withAnimation(animation) { reveal = open ? 1 : 0 }
     }
 }
