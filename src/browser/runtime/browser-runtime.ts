@@ -20,6 +20,8 @@ import { verifyBrowserExpectation } from '../verification/expectation.js';
 export interface BrowserRuntimeOptions {
   getConfig: () => Config['browser'];
   createDriver: () => Promise<BrowserDriver>;
+  /** Optional fingerprint for the active driver configuration; when it changes while idle, the cached driver is recycled. */
+  getDriverKey?: () => string;
   allowedUploadRoots?: string[];
   uploadStaging?: BrowserUploadStaging;
   requireStagedUploads?: boolean;
@@ -44,6 +46,7 @@ interface RuntimeSession {
 
 export class BrowserRuntime {
   private driver: BrowserDriver | null = null;
+  private driverKey: string | null = null;
   private connecting?: Promise<BrowserDriver>;
   private readonly opening = new Map<string, Promise<RuntimeSession>>();
   private sessionsByTask = new Map<string, RuntimeSession>();
@@ -227,6 +230,7 @@ export class BrowserRuntime {
     }
     await this.driver?.disconnect();
     this.driver = null;
+    this.driverKey = null;
     this.sessionsByTask.clear();
     this.pinnedTasks.clear();
     this.humanControlledTasks.clear();
@@ -527,12 +531,39 @@ export class BrowserRuntime {
     return session;
   }
 
+  /** Disconnect a cached driver whose configuration no longer matches when no sessions are active. */
+  async reloadDriverIfIdle(): Promise<boolean> {
+    if (!this.driver || this.connecting) return false;
+    if (this.sessionsByTask.size > 0 || this.opening.size > 0) return false;
+    const nextKey = this.currentDriverKey();
+    if (nextKey === this.driverKey) return false;
+    const stale = this.driver;
+    this.driver = null;
+    this.driverKey = null;
+    await stale.disconnect().catch(() => {});
+    return true;
+  }
+
+  private currentDriverKey(): string {
+    return this.options.getDriverKey?.() ?? JSON.stringify(this.options.getConfig().driver);
+  }
+
   private async getDriver(): Promise<BrowserDriver> {
-    if (this.driver) return this.driver;
+    const nextKey = this.currentDriverKey();
+    if (this.driver) {
+      if (nextKey === this.driverKey || this.sessionsByTask.size > 0 || this.opening.size > 0) {
+        return this.driver;
+      }
+      const stale = this.driver;
+      this.driver = null;
+      this.driverKey = null;
+      await stale.disconnect().catch(() => {});
+    }
     if (this.connecting) return this.connecting;
     this.connecting = this.options.createDriver().then(async (driver) => {
       await driver.connect();
       this.driver = driver;
+      this.driverKey = nextKey;
       return driver;
     });
     try {
