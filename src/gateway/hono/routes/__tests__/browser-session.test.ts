@@ -15,6 +15,7 @@ function service(): GatewayService {
   return { currentConfig: ConfigSchema.parse({ gateway: { port: 18790, corsOrigins: [origin], auth } }),
     getResolvedAuth: () => auth, getEffectiveListenPort: () => 18790, getHealth: () => ({ status: 'healthy' }),
     realtime: { disconnectPrincipal: disconnect }, voiceRealtime: { disconnectPrincipal: disconnect },
+    discussionLiveStreams: { disconnectPrincipal: disconnect },
   } as unknown as GatewayService;
 }
 async function login() {
@@ -51,7 +52,7 @@ describe('browser session real Hono and lazy route integration', () => {
     const response = await login(); const cookie = response.headers.get('set-cookie')!.split(';')[0];
     const headers = { ...baseHeaders, Cookie: cookie };
     expect((await app.request(`${origin}/api/browser-session`, { method: 'DELETE', headers })).status).toBe(200);
-    expect(disconnect).toHaveBeenCalledTimes(2);
+    expect(disconnect).toHaveBeenCalledTimes(3);
     expect((await app.request(`${origin}/api/browser-session`, { headers })).status).toBe(401);
     const next = await login(); auth = { mode: 'token', token: 'rotated' };
     expect((await app.request(`${origin}/api/browser-session`, { headers: { ...baseHeaders, Cookie: next.headers.get('set-cookie')!.split(';')[0] } })).status).toBe(401);
