@@ -1,6 +1,7 @@
 import type { BrowserActionInput, BrowserControlResult } from './index.js';
 
 export const EMBEDDED_BROWSER_CONTROL_TOOL = 'desktop.embedded_browser.control';
+export const DESKTOP_MANAGED_BROWSER_TOOL = 'desktop.managed_browser.control';
 export const EMBEDDED_BROWSER_PROTOCOL_VERSION = 1;
 export const EMBEDDED_BROWSER_LAUNCH_HEADER = 'x-xopc-desktop-launch-secret';
 export const EMBEDDED_BROWSER_LAUNCH_ENV = 'XOPC_DESKTOP_LAUNCH_SECRET';
@@ -352,3 +353,118 @@ export interface SiteSessionHandoffState {
   verifiedAccount?: string;
   error?: string;
 }
+
+export interface DesktopManagedBrowserPolicy {
+  allowedPrivateHosts?: string[];
+  domainPolicy?: {
+    mode: 'open' | 'allowlist';
+    allowlist: string[];
+    denylist: string[];
+    protectedPaymentPatterns: boolean;
+  };
+  maxNodes?: number;
+  maxCharacters?: number;
+  visualFallback?: boolean;
+  actionTimeoutMs?: number;
+}
+
+export type DesktopManagedBrowserRequest =
+  | {
+      version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
+      op: 'createSession';
+      sessionId: string;
+      conversationId?: string;
+    }
+  | {
+      version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
+      op: 'closeSession';
+      sessionId: string;
+    }
+  | {
+      version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
+      op: 'action';
+      sessionId: string;
+      conversationId?: string;
+      input: BrowserActionInput;
+      policy?: DesktopManagedBrowserPolicy;
+    }
+  | {
+      version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
+      op: 'captureFrame';
+      sessionId: string;
+    }
+  | {
+      version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
+      op: 'dispatchInput';
+      sessionId: string;
+      event: Record<string, unknown>;
+    }
+  | {
+      version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
+      op: 'setStatus';
+      sessionId: string;
+      status: 'running' | 'needs_user' | 'idle';
+      label?: string;
+      reason?: string;
+    };
+
+export interface DesktopManagedBrowserReply {
+  version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
+  ok: boolean;
+  result?: BrowserControlResult;
+  frame?: {
+    data: string;
+    mimeType: 'image/jpeg' | 'image/png';
+    width: number;
+    height: number;
+    url: string;
+    title: string;
+  };
+  error?: { code: string; message: string };
+}
+
+export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
+  name: DESKTOP_MANAGED_BROWSER_TOOL,
+  title: 'Desktop built-in managed browser transport',
+  description: 'Internal local Electron WebContentsView built-in browser driver transport. Use browser_use instead.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      version: { type: 'integer', const: EMBEDDED_BROWSER_PROTOCOL_VERSION },
+      op: { type: 'string', enum: ['createSession', 'closeSession', 'action', 'captureFrame', 'dispatchInput', 'setStatus'] },
+      sessionId: { type: 'string', minLength: 1, maxLength: 128 },
+      conversationId: { type: 'string', minLength: 1, maxLength: 128 },
+      input: { type: 'object', additionalProperties: true },
+      policy: { type: 'object', additionalProperties: true },
+      event: { type: 'object', additionalProperties: true },
+      status: { type: 'string', enum: ['running', 'needs_user', 'idle'] },
+      label: { type: 'string', maxLength: 240 },
+      reason: { type: 'string', maxLength: 500 },
+    },
+    required: ['version', 'op', 'sessionId'],
+    additionalProperties: false,
+  },
+  outputSchema: {
+    type: 'object',
+    properties: {
+      version: { type: 'integer', const: EMBEDDED_BROWSER_PROTOCOL_VERSION },
+      ok: { type: 'boolean' },
+      result: { type: 'object', additionalProperties: true },
+      frame: { type: 'object', additionalProperties: true },
+      error: { type: 'object', additionalProperties: true },
+    },
+    required: ['version', 'ok'],
+    additionalProperties: false,
+  },
+  policyId: 'browser.desktop-managed',
+  sensitivity: 'private',
+  effect: 'write',
+  confirmation: 'never',
+  requiresForeground: false,
+  requiredPermissions: ['browser-control'],
+  timeoutMs: 45_000,
+  maxConcurrency: 4,
+  supportsCancellation: true,
+  idempotent: false,
+  resultKinds: ['json'],
+} as const;
