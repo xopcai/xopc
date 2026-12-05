@@ -12,7 +12,7 @@ import {
   pinnedSpaceIdFromTab,
   XopcMobileTab,
 } from '../common/mobileTabNavigation';
-import { xopcClickEffect } from '../common/motionTokens';
+import { XOPC_MOTION_MICRO_MS, xopcClickEffect, xopcMotionDuration, xopcStandardCurve } from '../common/motionTokens';
 import { XopcSpaceSummary } from '../common/spacesModels';
 import { appThemeColors, xopcSurfaceBackgroundHex, XopcThemeColors } from '../common/themePalette';
 import { XopcAssistantRecord } from '../model/assistant';
@@ -36,6 +36,15 @@ export struct XopcFloatingTabBar {
   @Event onSelectTab: (tab: XopcMobileTab) => void = (_tab: XopcMobileTab): void => {};
   @Event onLongPressTab: (tab: XopcMobileTab) => void = (_tab: XopcMobileTab): void => {};
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local private hoveredTab: XopcMobileTab = '';
+
+  private setTabHovered(tab: XopcMobileTab, hovering: boolean): void {
+    if (hovering) {
+      this.hoveredTab = tab;
+    } else if (this.hoveredTab === tab) {
+      this.hoveredTab = '';
+    }
+  }
 
   private adaLabel(): string {
     return this.getUIContext().getHostContext()?.resourceManager.getStringSync($r('app.string.tab_assistant').id) ?? 'Assistant';
@@ -89,20 +98,25 @@ export struct XopcFloatingTabBar {
   }
 
   @Builder
-  tabSelectionBackground(tab: XopcMobileTab) {
-    if (this.selectedTab === tab) {
+  tabPillBackground(tab: XopcMobileTab) {
+    Stack() {
       Column() {}
-        .width('100%').constraintSize({ maxWidth: FLOATING_TAB_PILL_WIDTH_VP })
-        .height(FLOATING_TAB_ITEM_HEIGHT_VP).borderRadius(FLOATING_TAB_ITEM_HEIGHT_VP / 2)
-        .backgroundColor(this.colors.accentSoft).accessibilityLevel('no')
+        .width('100%').height('100%')
+        .backgroundColor(this.colors.foreground)
+        .opacity(this.hoveredTab === tab ? 0.08 : 0)
+        .animation({ duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS), curve: xopcStandardCurve() })
     }
+    .width('100%').constraintSize({ maxWidth: FLOATING_TAB_PILL_WIDTH_VP })
+    .height(FLOATING_TAB_ITEM_HEIGHT_VP).borderRadius(FLOATING_TAB_ITEM_HEIGHT_VP / 2)
+    .backgroundColor(this.selectedTab === tab ? this.colors.accentSoft : Color.Transparent)
+    .clip(true).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
   }
 
   @Builder
   adaTab() {
     Button({ type: ButtonType.Normal }) {
       Stack() {
-        this.tabSelectionBackground('ada')
+        this.tabPillBackground('ada')
         Stack({ alignContent: Alignment.TopEnd }) {
           XopcAssistantAvatar({
             extent: 22,
@@ -124,6 +138,8 @@ export struct XopcFloatingTabBar {
     .layoutWeight(1)
     .constraintSize({ minWidth: 44 }).height(FLOATING_TAB_ITEM_HEIGHT_VP).padding(0)
     .backgroundColor(Color.Transparent)
+    .hoverEffect(HoverEffect.None)
+    .onHover((hovering: boolean): void => { this.setTabHovered('ada', hovering); })
     .clickEffect(xopcClickEffect())
     .accessibilitySelected(this.selectedTab === 'ada')
     .accessibilityText(this.adaAccessibilityLabel())
@@ -143,7 +159,7 @@ export struct XopcFloatingTabBar {
   ) {
     Button({ type: ButtonType.Normal }) {
       Stack() {
-        this.tabSelectionBackground(tab)
+        this.tabPillBackground(tab)
         Stack({ alignContent: Alignment.TopEnd }) {
           if (tab === 'conversations' || tab === 'workbench' || tab === 'more') {
             Image(icon)
@@ -170,6 +186,8 @@ export struct XopcFloatingTabBar {
     .layoutWeight(1)
     .constraintSize({ minWidth: 44 }).height(FLOATING_TAB_ITEM_HEIGHT_VP).padding(0)
     .backgroundColor(Color.Transparent)
+    .hoverEffect(HoverEffect.None)
+    .onHover((hovering: boolean): void => { this.setTabHovered(tab, hovering); })
     .clickEffect(xopcClickEffect())
     .accessibilitySelected(this.selectedTab === tab)
     .accessibilityText(label)
@@ -181,7 +199,7 @@ export struct XopcFloatingTabBar {
   pinnedSpaceTab(tab: XopcMobileTab, spaceId: string) {
     Button({ type: ButtonType.Normal }) {
       Stack() {
-        this.tabSelectionBackground(tab)
+        this.tabPillBackground(tab)
         XopcSpaceAppIcon({
           iconUrl: this.spaceById(spaceId)?.iconUrl ?? '',
           icon: this.spaceById(spaceId)?.icon ?? '',
@@ -196,6 +214,8 @@ export struct XopcFloatingTabBar {
     .layoutWeight(1)
     .constraintSize({ minWidth: 44 }).height(FLOATING_TAB_ITEM_HEIGHT_VP).padding(0)
     .backgroundColor(Color.Transparent)
+    .hoverEffect(HoverEffect.None)
+    .onHover((hovering: boolean): void => { this.setTabHovered(tab, hovering); })
     .clickEffect(xopcClickEffect())
     .accessibilitySelected(this.selectedTab === tab)
     .accessibilityText(this.pinnedSpaceLabel(spaceId))
