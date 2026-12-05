@@ -690,14 +690,16 @@ struct SpaceQuickLook: UIViewControllerRepresentable {
     }
 }
 
-
 private struct LibraryLocalSearch: ViewModifier {
     let enabled: Bool
     @Binding var query: String
     let prompt: String
 
     func body(content: Content) -> some View {
-        if enabled { content.searchable(text: $query, prompt: Text(verbatim: prompt)) }
-        else { content }
+        if enabled {
+            content.searchable(text: $query, prompt: Text(verbatim: prompt))
+        } else {
+            content
+        }
     }
 }
