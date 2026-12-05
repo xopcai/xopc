@@ -67,13 +67,20 @@ describe('browser readiness', () => {
     expect(error?.hint).toMatchObject({ driver: 'cdp', reason: 'cdp_unreachable' });
   });
 
-  it('falls back to built-in managed Chromium inside Electron when Chrome extension is not connected', async () => {
+  it('keeps explicit extension driver honest inside Electron instead of silently falling back', async () => {
     process.env.XOPC_SERVICE_MARKER = 'electron';
     playwrightDoctor.mockResolvedValue({ installed: true, executablePath: '/usr/bin/chromium', source: 'system' });
-    expect(await checkBrowserReadiness(cfg({ kind: 'extension' }), {
+    const error = await checkBrowserReadiness(cfg({ kind: 'extension' }), {
       extensionConnected: false,
       checkExtensionInstall: false,
-    })).toBeNull();
+    });
+    expect(error?.hint).toMatchObject({ driver: 'extension', reason: 'extension_not_connected' });
+    expect(playwrightDoctor).not.toHaveBeenCalled();
+  });
+
+  it('accepts system Chromium for built-in playwright driver with zero extra install', async () => {
+    playwrightDoctor.mockResolvedValue({ installed: true, executablePath: '/usr/bin/chromium', source: 'system' });
+    expect(await checkBrowserReadiness(cfg({ kind: 'playwright', headless: true }))).toBeNull();
     expect(playwrightDoctor).toHaveBeenCalledOnce();
   });
 

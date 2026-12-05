@@ -67,4 +67,13 @@ describe('chat sidebar swipe', () => {
     expect(home).toContain('shouldYieldSidebarPanToTag(recognizer.getTag())');
     expect(home).toContain('isRootTabClickSuppressed()');
   });
+
+  it('guards More card taps, context menus, and links during sidebar drags', () => {
+    const home = readFileSync(new URL('../entry/src/main/ets/view/HomeView.ets', import.meta.url), 'utf8');
+    const more = home.slice(home.indexOf('  moreCard(card:'), home.indexOf('  pinnedSpaceTabStack()'));
+    const guardedTap = /\.onClick\(\(\): void => \{\s+if \(this\.isRootTabClickSuppressed\(\)\) return;[\s\S]*?\}, CHAT_MESSAGE_TAP_SLOP_VP\)/g;
+
+    expect([...more.matchAll(guardedTap)]).toHaveLength(2);
+    expect(more).toMatch(/LongPressGesture\([\s\S]*?if \(this\.isRootTabClickSuppressed\(\)\) return;/);
+  });
 });

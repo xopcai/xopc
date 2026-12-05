@@ -30,6 +30,17 @@ struct MobileTabNavigationTests {
         #expect(MobileTab.pinnedSpace("space-1").accessibilityID == "bottom-tab-space-space-1")
     }
 
+    @Test func restoredLegacyOrderUsesFourTabDefault() {
+        let state = makeAppState()
+        var layout = SpacesLayout.empty
+        layout.mobileTabOrder = ["conversations", "notes", "workbench", "library"]
+
+        state.spacesLayout = layout
+
+        #expect(state.visibleBottomTabs == [.conversations, .ada, .workbench, .more])
+        #expect(state.relocatedCoreTabs == [.notes, .library])
+    }
+
     @Test func quickPinReplacesTheShortcutAndKeepsTheFourTabDock() throws {
         let state = makeAppState()
         let tabs = state.visibleBottomTabs
@@ -366,7 +377,7 @@ extension MobileTabNavigationTests {
         #expect(tabBar.contains("LinearGradient("))
         #expect(tabBar.contains(".ignoresSafeArea(edges: .bottom)"))
         #expect(!tabBar.contains("mobileBottomEdgeFade"))
-        #expect(composer.contains(".mobileDockControlSurface(mobileTheme"))
+        #expect(composer.contains(".mobileDockControlSurface(mobileTheme,"))
         #expect(!tabBar.contains(".regularMaterial"))
         #expect(!composer.contains(".regularMaterial"))
         #expect(tabBar.contains("accessibilityReduceMotion"))

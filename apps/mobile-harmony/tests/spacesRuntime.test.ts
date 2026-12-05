@@ -16,13 +16,23 @@ import {
   XopcSpaceBundleCacheCore,
 } from '../entry/src/main/ets/common/spaceBundleCacheCore.ets';
 import { XopcSpaceOfflineRecordsStore } from '../entry/src/main/ets/common/spaceOfflineRecordsStore.ets';
-import { XopcSpacesLayout } from '../entry/src/main/ets/common/spacesModels.ets';
+import { createEmptySpacesLayout, XopcSpacesLayout } from '../entry/src/main/ets/common/spacesModels.ets';
 
 async function nodeSha256Hex(bytes: Uint8Array): Promise<string> {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
 describe('HarmonyOS Spaces runtime', () => {
+  it('uses the four-tab default after restoring an order from the old five-tab dock', () => {
+    const layout = createEmptySpacesLayout();
+    layout.mobileTabOrder = ['conversations', 'notes', 'workbench', 'library'];
+
+    const resolved = resolveMobileTabLayout(layout, [], [], Date.now(), true);
+
+    expect(resolved.visibleBottomTabs).toEqual(['conversations', 'ada', 'workbench', 'more']);
+    expect(resolved.relocatedCoreTabs).toEqual(['notes', 'library']);
+  });
+
   it('resolves dynamic bottom tabs with Ada locked, max 2 pins, schedule & attention priority', () => {
     // 2026-09-30 09:30 Asia/Shanghai (Wednesday -> weekday 3)
     const wedMorningMs = Date.parse('2026-09-30T01:30:00Z');
