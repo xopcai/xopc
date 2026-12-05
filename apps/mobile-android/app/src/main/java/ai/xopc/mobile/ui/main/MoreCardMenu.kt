@@ -53,7 +53,6 @@ internal fun MoreCardMenu(
       Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        shadowElevation = 8.dp,
       ) {
         Column(Modifier.width(228.dp).verticalScroll(rememberScrollState()).padding(vertical = 6.dp), content = content)
       }

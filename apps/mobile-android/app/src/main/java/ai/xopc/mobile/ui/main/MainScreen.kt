@@ -2485,7 +2485,7 @@ internal fun MainContent(
                     onDismissVoiceError = inputVoiceNotice::clear,
                     onDismissError = { onDismissComposerErrors(gatewayId, conversationId) },
                     onObserveSuggestion = onObserveSuggestion, onAcceptSuggestion = onAcceptSuggestion,
-                    onLoadComposerPalette = onLoadComposerPalette, rootChat = rootChatComposer, embeddedInDock = showCollar)
+                    onLoadComposerPalette = onLoadComposerPalette, rootChat = rootChatComposer)
                   val panelMotionAllowed = rememberMotionAllowed()
                   AnimatedVisibility(visible = assistantActionsOpen,
                     enter = xopcExpandPanelEnter(panelMotionAllowed, Alignment.Bottom),
@@ -3916,7 +3916,7 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
   onVoiceCancel: () -> Unit, onVoiceRetry: () -> Unit,
   onDismissVoiceError: () -> Unit, onDismissError: () -> Unit,
   onObserveSuggestion: (String?) -> Unit, onAcceptSuggestion: (String) -> String?,
-  onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem>, rootChat: Boolean, embeddedInDock: Boolean) {
+  onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem>, rootChat: Boolean) {
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
   var composerFocused by remember { mutableStateOf(false) }
@@ -4025,7 +4025,6 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
     Surface(
       shape = themedCorners(XopcDesignTokens.RadiusComposer),
       color = if (actionsOpen) Color.Transparent else floatingPillSurfaceColor(composerScheme),
-      shadowElevation = if (rootChat && !actionsOpen && !embeddedInDock) ROOT_DOCK_SHADOW_ELEVATION else 0.dp,
       modifier = Modifier.fillMaxWidth().testTag("assistant-composer-shell"),
     ) {
     Column(modifier = Modifier.fillMaxWidth()) {
