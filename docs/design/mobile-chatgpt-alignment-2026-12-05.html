@@ -1,0 +1,828 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xopc 移动端产品设计与交互原型</title>
+<style>
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  color: #111827;
+  background: #edf1f8;
+  line-height: 1.55;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; }
+button, input, textarea { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .48; }
+a { color: #224fe0; text-underline-offset: .25em; }
+:focus-visible { outline: 3px solid #3567fb; outline-offset: 3px; }
+h1, h2, h3, h4, p, ol { margin: 0; }
+h1, h2, h3, h4 { line-height: 1.2; }
+[hidden] { display: none !important; }
+.wrap { width: min(1220px, calc(100% - 3rem)); margin-inline: auto; }
+.site-head { padding-block: 1rem; border-bottom: 1px solid #d8e0ef; }
+.site-head .wrap { display: flex; justify-content: space-between; align-items: center; gap: .6rem; }
+.wordmark { font-weight: 850; letter-spacing: -.055em; font-size: 1.4rem; }
+.site-links { display: flex; flex-wrap: wrap; gap: .45rem 1.15rem; font-size: .84rem; }
+.hero { padding: 2.15rem 0 1.55rem; }
+.hero p { max-width: 51rem; margin-top: .8rem; color: #475569; font-size: 1rem; }
+.hero .date { margin: 0 0 .6rem; font-size: .78rem; font-weight: 700; color: #224fe0; }
+.hero h1 { font-size: clamp(2.05rem, 4.6vw, 4.2rem); letter-spacing: -.055em; }
+.demo { display: grid; grid-template-columns: minmax(13rem, .85fr) minmax(340px, 1.65fr) minmax(15rem, 1fr); align-items: start; gap: clamp(.65rem, 2vw, 1.8rem); }
+.demo h2 { font-size: 1.06rem; }
+.scenes, .brief { background: #fff; padding: 1rem; border: 1px solid #dce2ec; border-radius: 1rem; margin-top: .7rem; }
+.scenes nav { display: grid; gap: .25rem; margin-top: .6rem; }
+.scene, .outer-control { width: 100%; border: 0; border-radius: .55rem; color: #111827; background: transparent; text-align: left; padding: .6rem .65rem; }
+.scene:hover, .outer-control:hover { background: #f2f4f7; }
+.scene[aria-pressed="true"] { background: #e8f0ff; color: #224fe0; }
+.scene b, .scene small { display: block; }
+.scene small { color: #475569; font-size: .74rem; margin-top: .14rem; }
+.controls { margin-top: .85rem; padding-top: .65rem; border-top: 1px solid #dce2ec; display: grid; gap: .24rem; }
+.outer-control { border: 1px solid #dce2ec; font-size: .79rem; min-height: 2.65rem; }
+.outer-control[aria-pressed="true"] { color: #734600; background: #fff2d2; border-color: #e7c98d; }
+.brief .scene-name { color: #224fe0; margin: .55rem 0 .7rem; font-weight: 750; }
+.brief ol { padding-left: 1.2rem; color: #34425a; font-size: .86rem; }
+.brief li + li { margin-top: .52rem; }
+.brief .rule { color: #475569; border-top: 1px solid #dce2ec; margin-top: .9rem; padding-top: .75rem; font-size: .82rem; }
+.demo-status { color: #475569; font-size: .79rem; margin-top: .85rem; min-height: 1.35rem; }
+.phone-wrap { margin: 0; }
+.phone-wrap figcaption { text-align: center; color: #475569; font-size: .78rem; margin-top: .55rem; }
+.phone {
+  --canvas: #f2f4f7;
+  --panel: #fff;
+  --rail: #e9edf3;
+  --group: #f7f9fc;
+  --text: #111827;
+  --muted: #475569;
+  --edge: #dce2ec;
+  --blue: #2f5ef6;
+  --link: #224fe0;
+  --on-blue: #fff;
+  --soft-blue: #e8f0ff;
+  --bubble: #d3e0f2;
+  --warn: #734600;
+  --warn-bg: #fff2d2;
+  --good: #176141;
+  --good-bg: #e6f5ec;
+  --scrim: rgb(0 0 0 / .38);
+  position: relative;
+  width: min(100%, 392px);
+  height: 674px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  isolation: isolate;
+  color: var(--text);
+  background: var(--canvas);
+  border-radius: 2rem;
+  border: 1px solid var(--edge);
+  box-shadow: 0 14px 40px #344f7c21, 0 0 0 5px #ffffffae;
+}
+.phone[data-theme="dark"] {
+  --canvas: #14171c; --panel: #1b1f26; --rail: #111318; --group: #171b21;
+  --text: #f4f6f8; --muted: #b8bec8; --edge: #323844;
+  --blue: #6f91ff; --link: #a8bcff; --on-blue: #0e1320;
+  --soft-blue: #1e2a48; --bubble: #2a364b; --warn: #ffbc63; --warn-bg: #352c22;
+  --good: #66d89a; --good-bg: #1a2f24; --scrim: rgb(0 0 0 / .48);
+  color-scheme: dark;
+}
+#app-chrome { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.phone button { color: var(--text); }
+.phone-header {
+  display: grid; grid-template-columns: minmax(2.75rem, auto) 1fr minmax(2.75rem, auto);
+  align-items: center; gap: .4rem; padding: .5rem .7rem .52rem;
+  background: var(--canvas); border-bottom: 1px solid var(--edge);
+}
+.phone-header h3 { font-size: 1rem; margin: 0; text-align: center; overflow-wrap: anywhere; }
+.header-action, .icon-btn, .p-btn {
+  border: 0; border-radius: .72rem; min-height: 44px; padding: .52rem .65rem;
+  color: var(--text); background: var(--panel); font-size: .78rem; font-weight: 700;
+}
+.header-action, .icon-btn { min-width: 44px; white-space: nowrap; }
+button.primary { background: var(--blue); color: var(--on-blue); }
+button.neutral { background: var(--group); }
+button.text-button { color: var(--link); background: transparent; border: 0; min-height: 44px; padding: .4rem .25rem; font-weight: 700; }
+.phone button:not(:disabled):active { transform: scale(.98); }
+.connection { min-height: 1.65rem; padding: .3rem .8rem; font-size: .72rem; color: var(--muted); background: var(--group); text-align: center; }
+.connection.offline { color: var(--warn); background: var(--warn-bg); }
+.screen { flex: 1; min-height: 0; overflow: auto; padding: 1rem; scrollbar-width: thin; }
+.view-title { font-size: 1.62rem; letter-spacing: -.04em; margin: 0 0 .45rem; }
+.muted { color: var(--muted); }
+.subtitle { font-size: .88rem; }
+.chat-welcome { padding-top: clamp(1rem, 7vh, 4rem); }
+.welcome-accent { border-left: 3px solid var(--blue); padding-left: .83rem; margin-bottom: 1.12rem; }
+.brand-orb { display: inline-grid; place-items: center; width: 2.28rem; height: 2.28rem; background: var(--soft-blue); color: var(--link); margin-bottom: .55rem; border-radius: 35% 50% 50% 35%; font-weight: 800; }
+.examples { display: grid; gap: .45rem; }
+.example { text-align: left; }
+.message { margin-block: .55rem .8rem; font-size: .9rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+.message.user { background: var(--bubble); max-width: 87%; margin-left: auto; padding: .6rem .8rem; border-radius: 16px 16px 4px 16px; }
+.message.assistant { padding: .3rem .12rem; }
+.message.assistant b { display: block; color: var(--muted); font-size: .76rem; margin: 0 0 .35rem; }
+.message small { display: block; margin-top: .4rem; color: var(--muted); font-size: .72rem; }
+.message mark { background: var(--warn-bg); color: var(--warn); padding: .05em .18em; }
+.composer { margin: 0 .72rem .52rem; padding: .45rem .5rem; background: var(--panel); border-radius: 24px; }
+.composer textarea { display: block; width: 100%; resize: none; min-height: 40px; padding: .45rem .38rem; border: 0; color: var(--text); background: transparent; }
+.composer-actions { display: flex; align-items: center; gap: .35rem; }
+.composer-actions .send { margin-left: auto; }
+.composer .icon-btn { background: var(--group); }
+.attachment-chip { display: flex; gap: .35rem; align-items: center; justify-content: space-between; margin: .12rem .2rem .15rem; padding-left: .45rem; border-radius: .65rem; background: var(--soft-blue); color: var(--link); font-size: .78rem; }
+.attachment-chip button { min-height: 44px; padding: 0 .65rem; border: 0; background: transparent; }
+.tab-bar { display: flex; gap: .22rem; padding: .35rem .67rem .6rem; background: var(--panel); border-top: 1px solid var(--edge); }
+.tab-bar button { flex: 1; min-width: 0; border: 0; border-radius: .72rem; background: transparent; min-height: 44px; font-size: .72rem; font-weight: 700; padding: .24rem .16rem; }
+.tab-bar button[aria-current="page"] { background: var(--soft-blue); color: var(--link); }
+.tab-bar .tab-mark { display: block; font-size: .93rem; line-height: 1.08; }
+.tab-bar .tab-count { display: inline-block; min-width: 1.05rem; margin-left: .13rem; border-radius: 1em; background: var(--warn-bg); color: var(--warn); }
+.domain-title { margin: 1rem 0 .44rem; font-size: .83rem; font-weight: 750; }
+.task-card, .menu-row, .list-card { background: var(--panel); border-radius: .8rem; padding: .72rem .78rem; }
+.task-card { margin-block: .4rem .6rem; }
+.task-card p, .list-card p { color: var(--muted); font-size: .79rem; margin-top: .33rem; }
+.task-card b, .list-card b { font-size: .91rem; }
+.task-card .p-btn { margin-top: .69rem; }
+.pill { display: inline-flex; align-items: center; min-height: 1.45rem; padding: .08rem .45rem; border-radius: 1rem; font-size: .73rem; font-weight: 750; color: var(--muted); background: var(--rail); }
+.pill.warning { color: var(--warn); background: var(--warn-bg); }
+.pill.good { color: var(--good); background: var(--good-bg); }
+.detail-meta { display: grid; gap: .5rem; padding: .75rem; margin: .85rem 0; background: var(--panel); border-radius: .85rem; font-size: .83rem; }
+.detail-meta b { display: block; }
+.detail-actions { display: flex; gap: .55rem; flex-wrap: wrap; }
+.tools-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .48rem; }
+.tool-card { background: var(--panel); border-radius: .82rem; padding: .14rem .49rem .28rem; }
+.tool-link { display: block; background: transparent; border: 0; min-height: 3.5rem; padding: .55rem .24rem .37rem; width: 100%; text-align: left; }
+.tool-link b, .tool-link small { display: block; }
+.tool-link small { color: var(--muted); margin-top: .26rem; font-size: .71rem; }
+.tool-card .pin { display: block; margin-left: auto; min-height: 44px; color: var(--link); border: 0; background: transparent; font-size: .73rem; }
+.rows { display: grid; gap: .45rem; margin-top: .66rem; }
+.menu-row { width: 100%; min-height: 44px; border: 0; text-align: left; font-size: .82rem; }
+.menu-row small { color: var(--muted); display: block; font-size: .72rem; margin-top: .15rem; }
+.menu-row:hover, .phone .p-btn:not(.primary):hover { background: var(--rail); }
+.overlay {
+  position: absolute; inset: 0; z-index: 2;
+  display: flex; align-items: end;
+  background: var(--scrim); animation: fade .18s ease-out;
+}
+.overlay-panel {
+  position: relative; width: 100%; max-height: 87%; min-height: 10rem; padding: 1rem;
+  overflow: auto; background: var(--canvas); border-radius: 1.5rem 1.5rem 0 0;
+  animation: lift .22s cubic-bezier(.32,.72,0,1);
+}
+.overlay.sidebar { align-items: stretch; }
+.sidebar .overlay-panel { max-height: 100%; width: min(88%, 340px); border-radius: 0 1.25rem 1.25rem 0; animation: slide .22s cubic-bezier(.32,.72,0,1); }
+.overlay-top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .7rem; }
+.overlay-top h4 { font-size: 1.07rem; }
+.overlay-panel .caption { font-size: .82rem; color: var(--muted); }
+.overlay-panel .detail-actions { margin-top: 1rem; }
+.history-search { background: var(--panel); color: var(--text); border: 1px solid var(--edge); border-radius: .7rem; width: 100%; min-height: 44px; padding: .5rem .65rem; }
+.sheet-scrim { position: absolute; inset: 0; border: 0; background: transparent; }
+.overlay.call { align-items: stretch; }
+.overlay.call .overlay-panel { max-height: 100%; border-radius: 0; }
+.voice-body { display: grid; min-height: min(65%, 62vh); justify-items: center; align-content: center; gap: .65rem; text-align: center; }
+.voice-body .brand-orb { width: 5rem; height: 5rem; font-size: 1.62rem; }
+.voice-dock { margin: 0 .72rem .42rem; border: 0; border-radius: .6rem; padding: .4rem .65rem; min-height: 44px; color: var(--link); background: var(--soft-blue); }
+.visual-guide { margin: 2rem 0 2.8rem; padding: 1.15rem 1.25rem; border: 1px solid #dce2ec; border-radius: 1rem; background: #fff; }
+.visual-guide h2 { font-size: 1.26rem; }
+.visual-guide p { margin: .55rem 0 .8rem; max-width: 64rem; color: #475569; font-size: .86rem; }
+.swatches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .45rem; }
+.swatches div { padding: .55rem; border: 1px solid #dce2ec; border-radius: .55rem; font-size: .79rem; }
+.swatches i { height: .45rem; display: block; border-radius: 1rem; margin-bottom: .36rem; background: var(--color); }
+@keyframes fade { from { opacity: 0; } }
+@keyframes lift { from { transform: translateY(16px); } }
+@keyframes slide { from { transform: translateX(-18px); } }
+@media (max-width: 1060px) {
+  .demo { grid-template-columns: minmax(12rem, 1fr) minmax(320px, 1.65fr); }
+  .brief { grid-column: 1; grid-row: 2; margin-top: 0; }
+  .phone-wrap { grid-column: 2; grid-row: 1 / span 2; }
+}
+@media (max-width: 680px) {
+  .wrap { width: calc(100% - 1.4rem); }
+  .site-head { padding-block: .62rem; }
+  .site-links { gap: .2rem .75rem; font-size: .75rem; }
+  .hero { padding: 1.3rem 0 .55rem; }
+  .hero p { font-size: .88rem; margin-top: .48rem; }
+  .demo { display: flex; flex-direction: column; align-items: stretch; }
+  .scenes { padding: .75rem; }
+  .scenes nav { display: flex; overflow-x: auto; padding: .18rem .16rem .3rem; }
+  .scene { width: auto; min-height: 44px; white-space: nowrap; }
+  .scene small { display: none; }
+  .controls { display: flex; flex-wrap: wrap; margin-top: .3rem; padding-top: .45rem; }
+  .outer-control { width: auto; }
+  .phone-wrap { order: 1; }
+  .phone { height: min(674px, max(560px, 86svh)); }
+  .brief { order: 2; margin-top: .5rem; }
+  .swatches { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .overlay, .overlay-panel { animation: none !important; }
+}
+</style>
+</head>
+<body>
+<header class="site-head">
+  <div class="wrap"><span class="wordmark">xopc</span><nav class="site-links" aria-label="调研与方案"><a href="./mobile-chatgpt-alignment-2026-12-05.md">完整产品方案</a><a href="./chatgpt-app-core-pages-2026-12-05.html">ChatGPT 实录调研</a></nav></div>
+</header>
+<main class="wrap">
+  <div class="hero">
+    <p class="date">2026.12.05 · Android / iOS / 鸿蒙 · 评审原型</p>
+    <h1>xopc 移动端设计</h1>
+    <p>打开就能对话，离开电脑也能继续工作。选择一个场景，在手机原型里完成操作。</p>
+  </div>
+  <section class="demo" aria-label="手机交互原型">
+    <aside class="scenes">
+      <h2>试用场景</h2>
+      <nav id="scenes" aria-label="选择演示场景"></nav>
+      <div class="controls">
+        <button type="button" id="mode" class="outer-control">切换深色</button>
+        <button type="button" id="connection-toggle" class="outer-control" aria-pressed="false">模拟断线</button>
+        <button type="button" id="reset" class="outer-control">重置场景</button>
+      </div>
+    </aside>
+    <figure class="phone-wrap">
+      <div class="phone" id="phone" data-theme="light">
+        <div id="app-chrome"></div>
+        <div id="layers"></div>
+      </div>
+      <figcaption>原型使用演示数据。发送、审批及通话在浏览器内模拟。</figcaption>
+    </figure>
+    <aside class="brief">
+      <h2>走查要点</h2>
+      <p id="scenario-title" class="scene-name"></p>
+      <ol id="scenario-steps"></ol>
+      <p class="rule" id="scenario-rule"></p>
+      <p id="demo-status" class="demo-status" role="status"></p>
+    </aside>
+  </section>
+  <section class="visual-guide" aria-labelledby="visual-title">
+    <h2 id="visual-title">视觉取舍</h2>
+    <p>画布和面板建立层次。Loop Blue 留给发送、导航选中和可操作文字，琥珀色用于待确认及连接异常。深浅配色沿用 xopc 三端共享色板。</p>
+    <div class="swatches">
+      <div><i style="--color:#F2F4F7"></i>浅色画布 · #F2F4F7</div>
+      <div><i style="--color:#2F5EF6"></i>浅色动作 · #2F5EF6</div>
+      <div><i style="--color:#14171C"></i>深色画布 · #14171C</div>
+      <div><i style="--color:#6F91FF"></i>深色动作 · #6F91FF</div>
+    </div>
+  </section>
+</main>
+<script>
+"use strict";
+const scenarios = {
+  chat: {
+    label: "打开就问", hint: "从空态写一条消息",
+    steps: ["点示例把内容放入草稿，或输入自己的问题。", "尝试用加号选取示例文件，再点发送。", "从侧栏新建第二条对话，观察原会话仍可找回。"],
+    rule: "对话入口和发消息是同一张画布。附件与文字共用一份草稿。"
+  },
+  history: {
+    label: "找回历史", hint: "搜正文并回到结果",
+    steps: ["在侧栏输入「验收」。", "打开「移动端评审」，目标消息会用高亮显示。", "点「返回搜索」，查询会保留。"],
+    rule: "最近在侧栏直达，正文命中可定位到消息。"
+  },
+  approval: {
+    label: "处理待确认", hint: "从进展进入审批",
+    steps: ["在进展点「查看并处理」。", "核对作用范围，点「批准生成」，再确认。", "返回进展，确认卡转为进行中。可再从助理打开同一项。"],
+    rule: "操作前说明影响，成功回执后刷新同一对象的所有入口。"
+  },
+  offline: {
+    label: "断线续聊", hint: "草稿等待电脑恢复",
+    steps: ["保持电脑未连接，点发送。", "观察消息的「等待电脑连接」状态。", "点外侧「恢复连接」，等待同一条消息变为已接收。"],
+    rule: "本地排队与电脑接收分别显示。已有一条待发时，后续内容保留在草稿。"
+  },
+  favorites: {
+    label: "固定常用入口", hint: "在更多里添加项目",
+    steps: ["在更多找到「项目」，点卡片里的固定。", "确认后用底栏「项目」打开列表与详情。", "回更多，将笔记固定并确认替换。"],
+    rule: "核心导航位置稳定。新增、替换和取消固定只影响一个可选位。"
+  },
+  voice: {
+    label: "助理与语音", hint: "最小化后仍能回通话",
+    steps: ["点助理页的「通话」。", "试用静音和缩小，在底部通话条重新打开。", "挂断后回到同一条助理会话。"],
+    rule: "实时通话保留来源会话。缩小、静音、挂断各有独立操作。"
+  }
+};
+const sampleSessions = [
+  { id: "review", title: "移动端评审", detail: "项目 · 移动端体验", messages: [
+    { role: "user", text: "把评审的验收要点整理成三条。" },
+    { role: "assistant", text: "验收要点：首次发送能完成，断线后能恢复，历史结果可以定位。", author: "xopc" }
+  ] },
+  { id: "summary", title: "周报摘要", detail: "今天 · 普通对话", messages: [
+    { role: "assistant", text: "本周完成配对流程检查和资料入口梳理。", author: "xopc" }
+  ] },
+  { id: "reading", title: "整理阅读清单", detail: "昨天 · 普通对话", messages: [
+    { role: "assistant", text: "先读本文的背景章节，再检查案例与操作指南。", author: "xopc" }
+  ] }
+];
+const tools = {
+  projects: { name: "项目", description: "组织关联对话和任务", pin: true },
+  notes: { name: "笔记", description: "文字记录与录音", pin: true },
+  library: { name: "资料库", description: "文件与已交付成果", pin: true },
+  spaces: { name: "空间", description: "已安装的工作空间", pin: false },
+  approvals: { name: "自动化", description: "计划与运行记录", pin: false },
+  capabilities: { name: "能力中心", description: "插件、技能与连接", pin: false }
+};
+const labels = {
+  chat: "对话", assistant: "助理", progress: "进展", more: "更多",
+  ...Object.fromEntries(Object.entries(tools).map(([id, tool]) => [id, tool.name]))
+};
+const initialState = () => ({
+  scenario: "chat", theme: "light", online: true, tab: "chat",
+  stacks: { chat: [], assistant: [], progress: [], more: [], favorite: [] },
+  overlay: "", chatId: "draft", nextDraftId: 1, drafts: {}, sent: {}, pending: {},
+  query: "", historyReturn: false, match: "", approval: "waiting", pinned: "",
+  pinCandidate: "", voice: false, muted: false, voiceSource: "",
+  status: ""
+});
+let state = initialState();
+const scrollPositions = new Map();
+let renderedPage = "";
+const byId = id => document.getElementById(id);
+const phone = byId("phone");
+const chrome = byId("app-chrome");
+const layers = byId("layers");
+
+const escapeHtml = value => String(value).replace(/[&<>"']/g, character =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
+const button = (action, text, classes = "p-btn", extra = "") =>
+  '<button type="button" class="' + classes + '" data-action="' + action + '" ' + extra + '>' + escapeHtml(text) + '</button>';
+const currentPage = () => state.stacks[state.tab].at(-1) || (state.tab === "favorite" ? state.pinned : state.tab);
+const chatKey = () => currentPage() === "assistant" ? "assistant" : state.chatId;
+const draftFor = (key = chatKey()) => state.drafts[key] ??= { text: "", attachment: "" };
+const session = () => sampleSessions.find(item => item.id === state.chatId);
+const sessionTitle = () => session()?.title || (state.sent[state.chatId]?.length ? "当前对话" : "新对话");
+
+function renderScenarios() {
+  const scenarioPicker = byId("scenes");
+  if (!scenarioPicker.firstElementChild) {
+    scenarioPicker.innerHTML = Object.entries(scenarios).map(([id, item]) =>
+      '<button type="button" class="scene" data-action="scenario" data-id="' + id +
+      '"><b>' + item.label + '</b><small>' + item.hint + '</small></button>'
+    ).join("");
+  }
+  for (const control of scenarioPicker.children) {
+    control.setAttribute("aria-pressed", String(control.dataset.id === state.scenario));
+  }
+  const selected = scenarios[state.scenario];
+  byId("scenario-title").textContent = selected.label;
+  byId("scenario-steps").innerHTML = selected.steps.map(item => "<li>" + item + "</li>").join("");
+  byId("scenario-rule").textContent = selected.rule;
+  byId("demo-status").textContent = state.status;
+  const network = byId("connection-toggle");
+  network.textContent = state.online ? "模拟断线" : "恢复连接";
+  network.setAttribute("aria-pressed", String(!state.online));
+  byId("mode").textContent = state.theme === "light" ? "切换深色" : "切换浅色";
+}
+
+function renderHeader(page) {
+  const isRoot = state.stacks[state.tab].length === 0;
+  const back = !isRoot || (page === "chat" && state.historyReturn);
+  const left = back
+    ? button("back", page === "chat" && state.historyReturn ? "返回搜索" : "返回", "header-action")
+    : button("history", "侧栏", "header-action");
+  const title = { chat: sessionTitle(), assistant: "Ada", progress: "进展", more: "更多", project: "移动端体验", task: "生成评审预览", settings: "设置", computer: "工作电脑" }[page] || labels[page];
+  const right = {
+    chat: button("options", "选项", "header-action"),
+    assistant: button("start-call", "通话", "header-action"),
+    more: button("open:settings", "设置", "header-action")
+  }[page] || "<span></span>";
+  return '<header class="phone-header">' + left + '<h3 tabindex="-1" id="page-title">' + title + '</h3>' + right + '</header>' +
+    '<div class="connection' + (state.online ? "" : " offline") + '">' +
+    (state.online ? "工作电脑 · 已连接" : "工作电脑未连接 · 草稿仍可编辑") + '</div>';
+}
+
+function tabBar() {
+  const items = [["chat", "≡"], ["assistant", "◇"], ["progress", "▤"]];
+  if (state.pinned) items.push(["favorite", "✦"]);
+  items.push(["more", "···"]);
+  return '<nav class="tab-bar" aria-label="底部导航">' + items.map(([id, glyph]) => {
+    const label = labels[id === "favorite" ? state.pinned : id];
+    const count = id === "progress" && state.approval === "waiting" ? '<span class="tab-count" aria-label="一项待处理">1</span>' : "";
+    return '<button type="button" data-action="tab" data-id="' + id + '"' +
+      (state.tab === id ? ' aria-current="page"' : "") + '><span class="tab-mark" aria-hidden="true">' + glyph + "</span>" + label + count + "</button>";
+  }).join("") + "</nav>";
+}
+
+function conversationView(page) {
+  const isAssistant = page === "assistant";
+  const key = chatKey();
+  const messages = [
+    ...(isAssistant ? [{
+      role: "assistant",
+      author: "Ada",
+      text: state.approval === "waiting" ? "评审资料已整理。生成本地预览前，需要你确认一次。" : "电脑已接收批准，正在生成评审预览。"
+    }] : (session()?.messages || [])),
+    ...(state.sent[key] || [])
+  ];
+  const queue = state.pending[key];
+  if (!messages.length && !queue) {
+    return '<div class="chat-welcome"><div class="welcome-accent"><h4 class="view-title">想做点什么？</h4><p class="muted subtitle">从问题开始，或选一项填入草稿。</p></div><div class="examples">' +
+      button("suggest", "整理三条会议要点", "p-btn example") +
+      button("history", "继续之前的对话", "p-btn example") + "</div></div>";
+  }
+  return messages.map(message => {
+    const matched = state.match && !isAssistant && message.text.includes(state.match);
+    const text = matched ? escapeHtml(message.text).split(escapeHtml(state.match)).join("<mark>" + escapeHtml(state.match) + "</mark>") : escapeHtml(message.text);
+    return '<div class="message ' + message.role + '"' + (matched ? ' data-match="true"' : "") + '>' +
+      (message.author ? "<b>" + message.author + "</b>" : "") + text +
+      (message.receipt ? "<small>" + message.receipt + "</small>" : "") + "</div>";
+  }).join("") +
+    (queue ? '<div class="message user">' + escapeHtml(queue.text) + (queue.attachment ? "<small>" + escapeHtml(queue.attachment) + "</small>" : "") +
+      '<small><span class="pill warning">等待电脑连接</span></small>' + button("cancel-queue", "取消待发送", "text-button") + '</div>' : "") +
+    (isAssistant ? '<div class="task-card"><b>生成评审预览</b><p>' + (state.approval === "waiting" ? "需要确认本次执行。" : "已批准 · 执行中") + '</p>' +
+      button("open:task", state.approval === "waiting" ? "查看并处理" : "查看任务") + "</div>" : "");
+}
+
+function canSend() {
+  const draft = draftFor();
+  return Boolean((draft.text.trim() || draft.attachment) && !state.pending[chatKey()]);
+}
+
+function composer() {
+  const draft = draftFor();
+  const chip = draft.attachment
+    ? '<div class="attachment-chip"><span>' + escapeHtml(draft.attachment) + '</span>' + button("remove-attachment", "移除附件") + '</div>'
+    : "";
+  return '<form class="composer" id="compose-form">' + chip +
+    '<textarea id="message-input" rows="1" aria-label="输入消息" placeholder="输入消息">' + escapeHtml(draft.text) + '</textarea>' +
+    '<div class="composer-actions">' + button("attachments", "＋ 添加", "icon-btn") +
+    button("dictation", "听写", "icon-btn") +
+    '<button id="send-button" type="submit" class="p-btn primary send"' + (canSend() ? "" : " disabled") + '>发送</button></div></form>';
+}
+
+function progressView() {
+  const waiting = state.approval === "waiting";
+  return '<h4 class="view-title">电脑上的工作</h4>' +
+    (waiting ? '<p class="domain-title">待我处理 <span class="pill warning">1</span></p><article class="task-card"><span class="pill warning">待确认</span>' +
+      '<p><b>生成评审预览</b></p><p>在工作电脑上生成本地草稿，完成后回传到这个项目。</p>' +
+      button("open:task", "查看并处理", "p-btn primary") + '</article>' : "") +
+    '<p class="domain-title">已交付</p><div class="list-card"><b>移动端布局核对表</b><p>已生成一份核对文件。可在资料库打开。</p>' +
+    button("open:library", "打开成果", "text-button") + '</div>' +
+    '<p class="domain-title">进行中</p><div class="list-card"><b>' + (waiting ? "汇总项目资料" : "生成评审预览") +
+    '</b><p>' + (waiting ? "已收集本周的三条记录。" : "电脑已确认请求，执行中。") + '</p>' +
+    (waiting ? "" : button("open:task", "查看任务", "text-button")) + '</div>' +
+    '<p class="domain-title">接下来</p><div class="list-card"><b>周五交付提醒</b><p>下一次 · 周五 17:00</p></div>' +
+    button("open:projects", "查看项目", "text-button");
+}
+
+function toolCard(id) {
+  const { name, description, pin } = tools[id];
+  return '<article class="tool-card"><button type="button" class="tool-link" data-action="open:' + id +
+    '"><b>' + name + '</b><small>' + description + '</small></button>' +
+    (pin ? button("pin:" + id, state.pinned === id ? "取消固定" : "固定", "pin", 'aria-label="' + (state.pinned === id ? "取消固定" : "固定") + name + '"') : "") + '</article>';
+}
+
+function moreView() {
+  return '<p class="domain-title">工作</p><div class="tools-grid">' + ["projects", "approvals", "spaces"].map(toolCard).join("") + '</div>' +
+    '<p class="domain-title">资料</p><div class="tools-grid">' + ["notes", "library"].map(toolCard).join("") + '</div>' +
+    '<p class="domain-title">能力</p><div class="tools-grid">' + toolCard("capabilities") + "</div>";
+}
+
+function secondaryPage(page) {
+  const sampleRows = {
+    notes: ["移动端走查记录", "会议行动项"],
+    library: ["移动端布局核对表", "评审参考文件"],
+    spaces: ["工作日报空间"],
+    approvals: ["周五交付提醒"],
+    capabilities: ["插件", "技能", "连接", "设备", "智能体", "消息通道"]
+  };
+  if (page === "task") {
+    return '<h4 class="view-title">生成评审预览</h4><span class="pill ' + (state.approval === "waiting" ? "warning" : "good") + '">' +
+      (state.approval === "waiting" ? "待确认" : "已批准 · 执行中") + '</span><div class="detail-meta"><p><b>项目</b>移动端体验</p>' +
+      '<p><b>将执行</b>在已连接电脑的项目文件夹生成本地评审预览。</p><p><b>作用范围</b>只写本地草稿，生成后返回项目。</p></div>' +
+      (state.approval === "waiting" ? button("approval-sheet", "批准生成", "p-btn primary", state.online ? "" : "disabled") : "") +
+      (!state.online && state.approval === "waiting" ? '<p class="muted subtitle">请在电脑恢复连接后确认。</p>' : "");
+  }
+  if (page === "projects") {
+    return '<h4 class="view-title">项目</h4><div class="rows">' + button("open:project", "移动端体验　→", "menu-row") + "</div>";
+  }
+  if (page === "project") {
+    return '<h4 class="view-title">移动端体验</h4><p class="muted subtitle">项目概览 · 对话、任务、资料、自动化</p><div class="rows">' +
+      button("open:task", "任务：生成评审预览　→", "menu-row") +
+      button("open:library", "资料：移动端布局核对表　→", "menu-row") + "</div>";
+  }
+  if (page === "settings") {
+    return '<h4 class="view-title">设置</h4><div class="rows">' + button("open:computer", "工作电脑　→", "menu-row") +
+      button("theme", "外观：" + (state.theme === "light" ? "浅色" : "深色"), "menu-row") + "</div>";
+  }
+  if (page === "computer") {
+    return '<h4 class="view-title">工作电脑</h4><p class="muted subtitle">' +
+      (state.online ? "已连接工作电脑，可以继续对话和处理任务。" : "电脑暂不可达。可以编辑草稿，等待连接恢复。") + "</p>";
+  }
+  return '<h4 class="view-title">' + labels[page] + '</h4><div class="rows">' +
+    sampleRows[page].map(name => '<div class="list-card"><b>' + name + '</b></div>').join("") + '</div>';
+}
+
+function renderHistoryResults() {
+  const host = byId("history-results");
+  if (!host) return;
+  const query = state.query.trim();
+  const newSessions = Object.entries(state.sent).filter(([key]) => key !== "assistant" && !sampleSessions.some(item => item.id === key))
+    .map(([id, messages]) => ({ id, title: "新对话", detail: "本次演示", messages }));
+  const records = [...sampleSessions, ...newSessions].filter(item => !query || item.title.includes(query) || item.messages.some(message => message.text.includes(query)));
+  byId("history-heading").textContent = query ? "搜索结果" : "最近对话";
+  host.innerHTML = records.length
+    ? records.map(item => {
+        const hit = query && item.messages.find(message => message.text.includes(query));
+        return '<button type="button" class="menu-row" data-action="open-chat" data-id="' + item.id + '"><b>' +
+          escapeHtml(item.title) + '</b><small>' + escapeHtml(hit ? "正文 · " + hit.text : item.detail) + '</small></button>';
+      }).join("")
+    : '<p class="muted subtitle">没有找到对话。试试别的标题或关键词。</p>';
+}
+
+function renderOverlay() {
+  const type = state.overlay;
+  chrome.inert = Boolean(type);
+  if (!type) {
+    layers.replaceChildren();
+    return;
+  }
+  let title;
+  let content;
+  const closeAction = type === "call" ? "minimize-call" : "close";
+  const closeLabel = type === "call" ? "缩小" : "关闭";
+  switch (type) {
+    case "history":
+      title = "会话侧栏";
+      content = '<input id="history-query" class="history-search" type="search" aria-label="搜索对话" placeholder="搜索对话标题和正文" value="' +
+        escapeHtml(state.query) + '"><div class="detail-actions">' + button("new-chat", "＋ 新建对话", "p-btn primary") +
+        button("sidebar-settings", "设置") + '</div><p class="domain-title" id="history-heading"></p><div class="rows" id="history-results"></div>';
+      break;
+    case "attachments":
+      title = "添加到对话";
+      content = '<p class="caption">添加内容</p><div class="rows">' + button("attach-photo", "选取示例照片", "menu-row") +
+        button("attach-file", "选取示例文件", "menu-row") + '</div><p class="domain-title">引用资料</p>' +
+        button("attach-note", "引用评审笔记", "menu-row");
+      break;
+    case "confirm":
+      title = "批准生成本地预览？";
+      content = '<p class="caption">这次执行会在「移动端体验」创建本地草稿。成果完成后会回传到项目。</p><div class="detail-actions">' +
+        button("close", "取消") + button("approve", "确认批准", "p-btn primary", state.online ? "" : "disabled") + "</div>";
+      break;
+    case "pin":
+      title = state.pinCandidate === state.pinned ? "取消固定" : "固定到底栏";
+      content = '<p class="caption">' + (state.pinCandidate === state.pinned ? "从底栏取消固定「" + labels[state.pinned] + "」。可继续从更多打开。" :
+        state.pinned ? "把当前固定项「" + labels[state.pinned] + "」换成「" + labels[state.pinCandidate] + "」。" :
+        "把「" + labels[state.pinCandidate] + "」放到进展和更多之间。") +
+        '</p><div class="detail-actions">' + button("close", "取消") + button("save-pin", state.pinCandidate === state.pinned ? "确认取消固定" : state.pinned ? "确认替换" : "确认固定", "p-btn primary") + "</div>";
+      break;
+    case "call":
+      title = "实时通话";
+      content = '<div class="voice-body"><span class="brand-orb" aria-hidden="true">A</span><h4>与 Ada 通话</h4><p class="caption">来源 · ' +
+        escapeHtml(state.voiceSource) + '</p><span class="pill good">' + (state.muted ? "麦克风已静音" : "通话中") + '</span><div class="detail-actions">' +
+        button("mute", state.muted ? "取消静音" : "静音") + button("end-call", "挂断", "p-btn primary") + '</div></div>';
+      break;
+    case "options":
+      title = "会话选项";
+      content = '<div class="detail-meta"><p><b>当前模式</b>普通对话</p><p><b>模型</b>使用工作电脑的会话设置</p></div>';
+      break;
+    default:
+      return;
+  }
+  const className = type === "history" ? " sidebar" : type === "call" ? " call" : "";
+  const scrim = type === "call" ? "" : '<button type="button" class="sheet-scrim" tabindex="-1" aria-hidden="true" data-action="close"></button>';
+  layers.innerHTML = '<div class="overlay' + className + '">' + scrim +
+    '<section class="overlay-panel" role="dialog" aria-modal="true" aria-labelledby="overlay-title" tabindex="-1">' +
+    '<div class="overlay-top"><h4 id="overlay-title">' + title + '</h4>' + button(closeAction, closeLabel) + '</div>' + content + '</section></div>';
+  if (type === "history") renderHistoryResults();
+}
+
+function render(focus = "", scroll = null) {
+  const oldScreen = chrome.querySelector(".screen");
+  if (oldScreen && renderedPage) scrollPositions.set(renderedPage, oldScreen.scrollTop);
+  phone.dataset.theme = state.theme;
+  renderScenarios();
+  const page = currentPage();
+  const conversation = page === "chat" || page === "assistant";
+  renderedPage = [state.tab, ...state.stacks[state.tab], page, conversation ? chatKey() : ""].join("/");
+  const content = conversation ? conversationView(page) : page === "progress" ? progressView() : page === "more" ? moreView() : secondaryPage(page);
+  chrome.innerHTML = renderHeader(page) + '<section class="screen" aria-labelledby="page-title">' + content + '</section>' +
+    (state.voice && state.overlay !== "call" ? button("resume-call", "实时通话 · 点击返回", "voice-dock") : "") +
+    (conversation ? composer() : "") + (state.stacks[state.tab].length ? "" : tabBar());
+  renderOverlay();
+  const screen = chrome.querySelector(".screen");
+  if (scroll === "bottom") screen.scrollTop = screen.scrollHeight;
+  else screen.scrollTop = scrollPositions.get(renderedPage) || 0;
+  if (focus === "match") screen.querySelector("[data-match]")?.scrollIntoView({ block: "nearest" });
+  if (focus === "dialog") layers.querySelector("[role=dialog]")?.focus({ preventScroll: true });
+  else if (focus && focus !== "match") byId(focus)?.focus({ preventScroll: true });
+}
+
+function loadScenario(id) {
+  const theme = state.theme;
+  state = { ...initialState(), scenario: id, theme };
+  scrollPositions.clear();
+  renderedPage = "";
+  if (id === "history") state.overlay = "history";
+  if (id === "approval") state.tab = "progress";
+  if (id === "offline") {
+    state.online = false;
+    draftFor().text = "请把三条验收要点保留在本次评审。";
+  }
+  if (id === "favorites") state.tab = "more";
+  if (id === "voice") state.tab = "assistant";
+  render(id === "history" ? "history-query" : "");
+}
+
+function showPage(page) {
+  state.stacks[state.tab].push(page);
+  state.overlay = "";
+  render("page-title");
+}
+
+function keepMessages(key, payload) {
+  const history = state.sent[key] ??= [];
+  const text = [payload.text, payload.attachment ? "附件 · " + payload.attachment : ""].filter(Boolean).join("\n");
+  history.push({ role: "user", text, receipt: "电脑已接收" });
+  history.push({ role: "assistant", text: "已收到。我会在当前会话继续处理。", author: key === "assistant" ? "Ada" : "xopc" });
+}
+
+function toggleConnection() {
+  state.online = !state.online;
+  if (state.online) {
+    const pending = Object.entries(state.pending);
+    for (const [key, payload] of pending) keepMessages(key, payload);
+    state.pending = {};
+    state.status = pending.length ? "已恢复连接，待发送消息已由电脑接收。" : "工作电脑已连接。";
+  } else {
+    state.status = "工作电脑暂时不可达，当前草稿保留。";
+  }
+  render("", "bottom");
+}
+
+function applyPin() {
+  const removing = state.pinned === state.pinCandidate;
+  const name = labels[state.pinCandidate];
+  state.pinned = removing ? "" : state.pinCandidate;
+  state.stacks.favorite = [];
+  if (state.tab === "favorite" && !state.pinned) state.tab = "more";
+  state.pinCandidate = "";
+  state.overlay = "";
+  state.status = removing ? "已取消固定「" + name + "」。" : "已固定「" + name + "」到底栏。";
+  render("page-title");
+}
+
+function openChat(id) {
+  state.tab = "chat";
+  state.stacks.chat = [];
+  state.chatId = id;
+  state.historyReturn = Boolean(state.query.trim());
+  state.match = state.query.trim();
+  state.overlay = "";
+  render(state.match ? "match" : "page-title");
+}
+
+function sendMessage(event) {
+  event.preventDefault();
+  if (!canSend()) return;
+  const key = chatKey();
+  const draft = draftFor();
+  const payload = { text: draft.text.trim(), attachment: draft.attachment };
+  state.drafts[key] = { text: "", attachment: "" };
+  if (state.online) {
+    keepMessages(key, payload);
+    state.status = "工作电脑已接收。";
+  } else {
+    state.pending[key] = payload;
+    state.status = "消息已在本机排队，恢复连接后发送。";
+  }
+  render("message-input", "bottom");
+}
+
+document.addEventListener("input", event => {
+  if (event.target.id === "history-query") {
+    state.query = event.target.value;
+    renderHistoryResults();
+  }
+  if (event.target.id === "message-input") {
+    draftFor().text = event.target.value;
+    byId("send-button").disabled = !canSend();
+  }
+});
+document.addEventListener("submit", event => {
+  if (event.target.id === "compose-form") sendMessage(event);
+});
+
+const chosenAttachments = { "attach-photo": "页面走查照片.jpg", "attach-file": "评审核对表.pdf", "attach-note": "评审笔记" };
+const overlays = { history: "history", attachments: "attachments", options: "options", "approval-sheet": "confirm", "resume-call": "call" };
+function handleAction(action, id) {
+  if (action.startsWith("open:")) return showPage(action.slice(5));
+  if (action.startsWith("pin:")) {
+    state.pinCandidate = action.slice(4);
+    state.overlay = "pin";
+    return render("dialog");
+  }
+  if (overlays[action]) {
+    state.overlay = overlays[action];
+    return render(action === "history" ? "history-query" : "dialog");
+  }
+  if (chosenAttachments[action]) {
+    draftFor().attachment = chosenAttachments[action];
+    state.overlay = "";
+    return render("message-input");
+  }
+  switch (action) {
+    case "scenario":
+      return loadScenario(id);
+    case "tab":
+      if (state.tab === id) state.stacks[id] = [];
+      state.tab = id;
+      return render("page-title");
+    case "back":
+      if (currentPage() === "chat" && state.historyReturn) {
+        state.overlay = "history";
+        return render("history-query");
+      }
+      state.stacks[state.tab].pop();
+      return render("page-title");
+    case "new-chat":
+      state.query = "";
+      return openChat("draft-" + state.nextDraftId++);
+    case "open-chat":
+      return openChat(id);
+    case "sidebar-settings":
+      return showPage("settings");
+    case "suggest":
+      draftFor().text = "请把移动端评审整理成三条行动项。";
+      return render("message-input");
+    case "remove-attachment":
+      draftFor().attachment = "";
+      return render("message-input");
+    case "dictation":
+      draftFor().text = [draftFor().text, "这是一段可编辑的演示听写。"].filter(Boolean).join(" ");
+      state.status = "已将示例听写放入草稿。";
+      return render("message-input");
+    case "cancel-queue": {
+      const key = chatKey();
+      const queued = state.pending[key];
+      const currentDraft = draftFor(key);
+      currentDraft.text = [queued.text, currentDraft.text].filter(Boolean).join("\n");
+      currentDraft.attachment ||= queued.attachment;
+      delete state.pending[key];
+      state.status = "已取消待发送，内容回到草稿。";
+      return render("message-input");
+    }
+    case "approve":
+      if (state.online && state.approval === "waiting") {
+        state.approval = "accepted";
+        state.status = "电脑已确认批准，进展已更新。";
+      }
+      state.overlay = "";
+      return render("page-title");
+    case "save-pin":
+      return applyPin();
+    case "start-call":
+      if (!state.online) {
+        state.status = "电脑未连接。恢复连接后可发起实时通话。";
+        return render("page-title");
+      }
+      state.voice = true;
+      state.voiceSource = currentPage() === "assistant" ? "Ada 助理会话" : sessionTitle();
+      state.overlay = "call";
+      return render("dialog");
+    case "mute":
+      state.muted = !state.muted;
+      return render("dialog");
+    case "end-call":
+      state.voice = false;
+      state.muted = false;
+      state.status = "通话已结束，仍在原会话。";
+      state.overlay = "";
+      return render("page-title");
+    case "close":
+    case "minimize-call":
+      state.overlay = "";
+      return render("page-title");
+    case "theme":
+      state.theme = state.theme === "light" ? "dark" : "light";
+      return render();
+  }
+}
+
+document.addEventListener("click", event => {
+  const target = event.target.closest("button[data-action]");
+  if (target && !target.disabled) handleAction(target.dataset.action, target.dataset.id);
+});
+document.addEventListener("keydown", event => {
+  if (!state.overlay || !phone.contains(document.activeElement)) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    handleAction(state.overlay === "call" ? "minimize-call" : "close");
+  }
+  if (event.key !== "Tab") return;
+  const dialog = layers.querySelector("[role=dialog]");
+  const focusable = [...dialog.querySelectorAll("button:not(:disabled), input, a[href]")];
+  const first = focusable[0];
+  const last = focusable.at(-1);
+  if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
+    event.preventDefault();
+    last?.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first?.focus();
+  }
+});
+byId("mode").addEventListener("click", () => handleAction("theme"));
+byId("connection-toggle").addEventListener("click", toggleConnection);
+byId("reset").addEventListener("click", () => loadScenario(state.scenario));
+render();
+</script>
+</body>
+</html>

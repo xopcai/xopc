@@ -33,11 +33,16 @@ internal sealed interface MobileTab {
     override val key: String = "library"
   }
 
+  data object More : MobileTab {
+    override val key: String = "more"
+  }
+
   data class PinnedSpace(val spaceId: String) : MobileTab {
     override val key: String = "pinnedSpace:$spaceId"
   }
 
   companion object {
+    val primaryTabs: List<MobileTab> = listOf(Conversations, Ada, Workbench, More)
     val coreTabs: List<MobileTab> = listOf(Ada, Conversations, Workbench, Notes, Library)
   }
 }
@@ -160,6 +165,18 @@ internal sealed interface MobileRoute {
     override val routeKey: String = "spacesHub"
   }
 
+  data object NotesBrowse : MobileRoute {
+    override val routeKey: String = "notesBrowse"
+  }
+
+  data object ProjectsBrowse : MobileRoute {
+    override val routeKey: String = "projectsBrowse"
+  }
+
+  data object MoreBrowse : MobileRoute {
+    override val routeKey: String = "moreBrowse"
+  }
+
   data object LibraryBrowse : MobileRoute {
     override val routeKey: String = "libraryBrowse"
   }
@@ -219,7 +236,7 @@ internal data class BackResult(
  * All transitions are pure functions so JVM unit tests can exhaustively verify every rule.
  */
 internal data class MobileNavSnapshot(
-  val selectedTab: MobileTab = MobileTab.Ada,
+  val selectedTab: MobileTab = MobileTab.Conversations,
   val stacks: Map<MobileTab, List<MobileRoute>> = defaultStacks(),
   val sidebarOpen: Boolean = false,
   val pinnedSpaceIds: Set<String> = emptySet(),
@@ -231,15 +248,16 @@ internal data class MobileNavSnapshot(
 
   val topRoute: MobileRoute? get() = activeStack.lastOrNull()
 
-  val isAtRoot: Boolean get() = activeStack.isEmpty()
+  val isAtRoot: Boolean get() = activeStack.isEmpty() ||
+    (selectedTab == MobileTab.Conversations && activeStack.singleOrNull() is MobileRoute.SessionChat)
 
   /** Iron rule 1: Bottom pill is visible iff active stack is empty, IME hidden, and no full-screen overlay. */
   fun showBottomTabBar(imeVisible: Boolean, fullScreenOverlayActive: Boolean): Boolean =
-    activeStack.isEmpty() && !imeVisible && !fullScreenOverlayActive
+    isAtRoot && !imeVisible && !fullScreenOverlayActive
 
   /** Iron rule 2: Left-edge sidebar swipe is enabled iff active stack is empty and no full-screen overlay. */
   fun allowSidebarEdgeSwipe(fullScreenOverlayActive: Boolean): Boolean =
-    activeStack.isEmpty() && !fullScreenOverlayActive
+    isAtRoot && !fullScreenOverlayActive
 
   /** Ada unread only clears when strictly viewing Ada root in foreground with no sidebar or overlay. */
   fun shouldMarkAssistantRead(appInForeground: Boolean, fullScreenOverlayActive: Boolean): Boolean =
@@ -260,8 +278,10 @@ internal data class MobileNavSnapshot(
     }
     // Active re-tap: pop to root if stack non-empty, otherwise trigger root scroll-to-top signal.
     val currentStack = stackFor(tab)
-    return if (currentStack.isNotEmpty()) {
-      copy(stacks = stacks + (tab to emptyList()), sidebarOpen = false)
+    return if (!isAtRoot) {
+      val root = if (tab == MobileTab.Conversations) currentStack.take(1).filterIsInstance<MobileRoute.SessionChat>()
+        else emptyList()
+      copy(stacks = stacks + (tab to root), sidebarOpen = false)
     } else {
       val nextRev = (rootScrollToTopRevision[tab] ?: 0) + 1
       copy(
@@ -306,15 +326,9 @@ internal data class MobileNavSnapshot(
       agentId = agentId,
       title = title,
     )
-    val conversationsStack = stackFor(MobileTab.Conversations)
-    val nextConversationsStack = if (conversationsStack.lastOrNull() is MobileRoute.SessionChat) {
-      conversationsStack.dropLast(1) + route
-    } else {
-      conversationsStack + route
-    }
     return copy(
       selectedTab = MobileTab.Conversations,
-      stacks = stacks + (MobileTab.Conversations to nextConversationsStack),
+      stacks = stacks + (MobileTab.Conversations to listOf(route)),
       sidebarOpen = false,
     )
   }
@@ -586,7 +600,7 @@ internal data class MobileNavSnapshot(
       return BackResult(copy(sidebarOpen = false), BackAction.ClosedSidebar)
     }
     val current = activeStack
-    if (current.isNotEmpty()) {
+    if (!isAtRoot) {
       val popped = current.last()
       return BackResult(
         state = copy(stacks = stacks + (selectedTab to current.dropLast(1))),
@@ -600,7 +614,7 @@ internal data class MobileNavSnapshot(
    * Atomically clears all tab stacks, closes sidebar, and resets to Ada root on gateway switch/removal.
    */
   fun resetForGatewaySwitch(): MobileNavSnapshot = MobileNavSnapshot(
-    selectedTab = MobileTab.Ada,
+    selectedTab = MobileTab.Conversations,
     stacks = defaultStacks(),
     sidebarOpen = false,
     pinnedSpaceIds = emptySet(),
@@ -624,6 +638,7 @@ internal data class MobileNavSnapshot(
       MobileTab.Workbench to emptyList(),
       MobileTab.Notes to emptyList(),
       MobileTab.Library to emptyList(),
+      MobileTab.More to emptyList(),
     )
   }
 }

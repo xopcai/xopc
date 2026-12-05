@@ -168,6 +168,17 @@ describe('Spaces records, layout, and bundle archive', () => {
     expect(clamped.replacedMobileTabs).toEqual(['library', 'notes', 'workbench']);
   });
 
+  it('keeps More in the saved mobile order after a shortcut replacement', () => {
+    const layoutStore = new SpacesLayoutStore();
+    const saved = layoutStore.patchLayout({
+      replacedMobileTabs: ['workbench', 'library'],
+      mobileTabOrder: ['conversations', 'notes', 'more'],
+    });
+    expect(saved.mobileTabOrder).toEqual(['conversations', 'notes', 'more']);
+    expect(layoutStore.getLayout().mobileTabOrder).toEqual(saved.mobileTabOrder);
+    expect(layoutStore.getLayout().replacedMobileTabs).toEqual(['workbench', 'library']);
+  });
+
   it('builds a verified bundle manifest with SHA-256 hashes and deterministic ETag', () => {
     const artifactRoot = join(tempDir, 'release-v1');
     mkdirSync(join(artifactRoot, 'ui'), { recursive: true });

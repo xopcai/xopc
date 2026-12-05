@@ -111,6 +111,7 @@ internal fun SpaceContainerScreen(
   onToggleBottomPin: (() -> Unit)? = null,
   onEditBottomTabs: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
+  findInPage: String = "",
 ) {
   val context = LocalContext.current
   val density = LocalDensity.current
@@ -362,6 +363,7 @@ internal fun SpaceContainerScreen(
             tabBarInsetPx = tabBarInsetPx,
             isDarkMode = isDark,
             reloadToken = reloadToken,
+            findInPage = findInPage,
             modifier = Modifier.fillMaxSize(),
           )
           else -> Column(

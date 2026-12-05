@@ -31,6 +31,44 @@ describe('slash command source context policy', () => {
     expect(executeCommandAndAggregateReply).not.toHaveBeenCalled();
   });
 
+  it('ignores ambient device_context for commands without acceptsContext', async () => {
+    commandRegistry.register({
+      id: 'test.plain',
+      name: 'plain',
+      description: 'Plain command',
+      category: 'system',
+      scope: ['private'],
+      handler: vi.fn(),
+    });
+    const executeCommandAndAggregateReply = vi.fn(async () => ({
+      handled: true,
+      aggregatedText: 'ok',
+    }));
+
+    const result = await tryRunSlashCommand(
+      { commandHandler: { executeCommandAndAggregateReply }, log: { warn: vi.fn() } },
+      commandContext,
+      '/plain hello',
+      {
+        sourceContexts: [{
+          kind: 'device_context',
+          sourceId: 'ep-1',
+          version: '1',
+          title: 'Device Context',
+          text: 'macOS',
+        }],
+      },
+    );
+
+    expect(result).toMatchObject({ matched: true, aggregatedText: 'ok' });
+    expect(executeCommandAndAggregateReply).toHaveBeenCalledWith(
+      'plain',
+      'hello',
+      expect.any(Object),
+      expect.any(Object),
+    );
+  });
+
   it('returns an explicit receipt instead of silently dropping unsupported context', async () => {
     commandRegistry.register({
       id: 'test.plain',

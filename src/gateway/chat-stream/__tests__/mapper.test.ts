@@ -148,6 +148,31 @@ describe('ChatStreamMapper', () => {
     });
   });
 
+  it('strips runtime media metadata from image-only live user messages', () => {
+    const m = mapper();
+    const [event] = m.map({
+      type: 'user_message',
+      timestamp: 43,
+      content: '[media attached: screenshot.png (image/png, 48210 bytes)]',
+      media: [{ uri: 'media://inbound/screenshot.png', mimeType: 'image/png', name: 'screenshot.png' }],
+    });
+
+    expect(event).toMatchObject({
+      type: 'user_message',
+      payload: {
+        message: {
+          role: 'user',
+          turnId: 'run-1',
+          timestamp: 43,
+          content: '',
+          attachments: [
+            { uri: 'media://inbound/screenshot.png', mimeType: 'image/png', name: 'screenshot.png' },
+          ],
+        },
+      },
+    });
+  });
+
   it('keeps the steering input identity and removes runtime context from its live message', () => {
     const [event] = mapper().map({
       type: 'user_message',

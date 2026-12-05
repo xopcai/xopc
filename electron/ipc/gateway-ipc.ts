@@ -221,6 +221,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
             desktopEndpointHost = createEndpointHostInstance();
             void previous?.close().catch(() => {});
             void desktopEndpointHost.start();
+            void maybeAutoStartTunnel();
           },
         };
         reportProgress({ phase: 'checking-core' });

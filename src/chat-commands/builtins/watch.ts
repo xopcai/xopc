@@ -66,6 +66,7 @@ const watchCommand: CommandDefinition = {
   category: 'tool',
   scope: ['global', 'private'],
   acceptsArgs: true,
+  acceptsContext: true,
   examples: [
     '/watch',
     '/watch 15m 盯着 PR #418 有新评论就修，PR 合并或关闭就停',
@@ -166,9 +167,13 @@ const watchCommand: CommandDefinition = {
     // Natural-language watch creation (works on BOTH Native Agents and External Agents!).
     await ctx.setTyping(true);
     try {
+      const explicitSourceContexts = ctx.sourceContexts?.filter(
+        (context) => context.kind !== 'device_context' && context.kind !== 'chat_schedule',
+      );
       const { input: draftInput, missingDetails } = await draftScheduleFromNaturalLanguageWithMeta({
         conversationId: ctx.conversationId,
         requestText: args,
+        sourceContexts: explicitSourceContexts,
         getConfig: () => ctx.getConfig?.(),
       });
       const draft = service.proposeDraft(ctx.conversationId, draftInput);

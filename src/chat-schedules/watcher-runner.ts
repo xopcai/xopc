@@ -14,6 +14,7 @@ import {
 import { extractTextContent } from '../agent/context/workspace.js';
 import { readAgentMessageContent } from '../agent/memory/agent-message-access.js';
 import { runAgentTurnWithTimeout } from '../agent/orchestration/run-agent-turn-with-timeout.js';
+import type { AgentSourceContext } from '../agent/source-context/types.js';
 import {
   createExecCommandTool,
   createFindTool,
@@ -322,11 +323,18 @@ export interface DraftScheduleFromNaturalLanguageResult {
 export async function draftScheduleFromNaturalLanguageWithMeta(params: {
   conversationId: string;
   requestText: string;
+  sourceContexts?: AgentSourceContext[];
   getConfig: () => Config | undefined;
 }): Promise<DraftScheduleFromNaturalLanguageResult> {
-  const { conversationId, requestText, getConfig } = params;
+  const { conversationId, requestText, sourceContexts, getConfig } = params;
   const trimmed = requestText.trim();
   const config = getConfig();
+  const attachedContextLines = (sourceContexts ?? [])
+    .filter((context) => context.kind !== 'device_context' && context.kind !== 'chat_schedule')
+    .map((context) => {
+      const snippet = context.text.trim().slice(0, 800);
+      return `[${context.kind}] ${context.title}${snippet ? `\n${snippet}` : ''}`;
+    });
 
   // Quick heuristic fallback in case LLM parsing fails or no model is configured.
   const fallback = (): DraftScheduleFromNaturalLanguageResult => {
@@ -404,6 +412,7 @@ export async function draftScheduleFromNaturalLanguageWithMeta(params: {
       runAgentTurnWithTimeout(parserAgent, async () => {
         const promptLines = [
           `User request: ${trimmed}`,
+          ...(attachedContextLines.length > 0 ? ['', 'Attached references:', ...attachedContextLines] : []),
           ...(conversationSnippet ? ['', 'Recent conversation context:', conversationSnippet] : []),
         ];
         await parserAgent.prompt({

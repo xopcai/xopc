@@ -21,7 +21,37 @@ import type { FrpcDownloadProgress, TunnelStartPhase, TunnelStartProgress } from
 const log = createLogger('Tunnel');
 const PUBLIC_PROBE_INTERVAL_MS = 10_000;
 const PUBLIC_PROBE_FAILURE_LIMIT = 3;
+const MAX_RECONNECT_DELAY_MS = 60_000;
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+type ActiveTunnelSession = {
+  frpcBin: string;
+  configPath: string;
+  broker: TunnelBrokerClient;
+  state: PersistedTunnelState;
+  heartbeatIntervalMs: number;
+};
+
+type ReconnectOptions = {
+  leaseExpired?: boolean;
+  immediate?: boolean;
+};
+
+export type TunnelNudgeAction =
+  | 'woke_reconnect'
+  | 'probed_ok'
+  | 'triggered_reconnect'
+  | 'noop';
+
+function isFatalTunnelAuthError(err: unknown): boolean {
+  if (err instanceof TunnelRegistrationSecretError) return true;
+  return err instanceof TunnelBrokerError && (err.status === 401 || err.status === 403);
+}
+
+function computeReconnectDelayMs(attempt: number): number {
+  const exponent = Math.min(Math.max(attempt - 1, 0), 6);
+  return Math.min(MAX_RECONNECT_DELAY_MS, 1000 * 2 ** exponent);
+}
 
 async function probePublicRoute(publicUrl: string): Promise<void> {
   const url = new URL('/api/health', publicUrl);
@@ -73,6 +103,10 @@ export class TunnelService extends EventEmitter {
   private state: TunnelStatus['state'] = 'disconnected';
   private reconnectAttempt = 0;
   private reconnectTask: Promise<void> | null = null;
+  private wakeReconnectSleep: (() => void) | null = null;
+  private activeSession: ActiveTunnelSession | null = null;
+  private wakeProbeTask: Promise<{ action: TunnelNudgeAction }> | null = null;
+  private authBlocked = false;
   private lifecycle = 0;
   private stopping = false;
   private ingressPort?: number;
@@ -81,6 +115,11 @@ export class TunnelService extends EventEmitter {
 
   configure(cfg: TunnelServiceConfig): void {
     this.serviceConfig = cfg;
+    this.authBlocked = false;
+  }
+
+  canAutoRecover(): boolean {
+    return !this.authBlocked;
   }
 
   setIngressPort(port: number | undefined): void {
@@ -156,8 +195,11 @@ export class TunnelService extends EventEmitter {
     if (ingressPort !== this.ingressPort) throw new Error('Gateway tunnel ingress is unavailable');
 
     this.stopping = false;
+    this.authBlocked = false;
     const lifecycle = ++this.lifecycle;
+    this.interruptReconnectSleep();
     this.reconnectTask = null;
+    this.activeSession = null;
     this.clearHeartbeat();
     this.clearPublicProbe();
     this.state = 'connecting';
@@ -201,6 +243,7 @@ export class TunnelService extends EventEmitter {
       this.clearStartProgress();
       this.state = 'error';
       this.lastError = err instanceof Error ? err.message : String(err);
+      if (isFatalTunnelAuthError(err)) this.authBlocked = true;
       this.emit('tunnel:error', this.lastError);
       throw err;
     }
@@ -254,9 +297,12 @@ export class TunnelService extends EventEmitter {
   async stop(opts?: { release?: boolean }): Promise<{ released: boolean }> {
     const release = opts?.release === true;
     this.stopping = true;
+    this.authBlocked = false;
     this.lifecycle++;
+    this.interruptReconnectSleep();
     this.reconnectTask = null;
     this.reconnectAttempt = 0;
+    this.activeSession = null;
     this.clearHeartbeat();
     this.clearPublicProbe();
     if (this.frpcHandle) {
@@ -360,6 +406,7 @@ export class TunnelService extends EventEmitter {
 
     const handle = spawnFrpcProcess(frpcBin, configPath);
     this.frpcHandle = handle;
+    this.activeSession = { frpcBin, configPath, broker, state, heartbeatIntervalMs };
 
     let loggedIn = false;
     handle.onExit((code, signal) => {
@@ -432,17 +479,161 @@ export class TunnelService extends EventEmitter {
     this.publicProbeTimer = null;
   }
 
+  private waitForReconnectDelay(ms: number): Promise<void> {
+    this.interruptReconnectSleep();
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (this.wakeReconnectSleep === finish) this.wakeReconnectSleep = null;
+        resolve();
+      };
+      const timer = setTimeout(finish, ms);
+      timer.unref?.();
+      this.wakeReconnectSleep = finish;
+    });
+  }
+
+  private interruptReconnectSleep(): void {
+    const wake = this.wakeReconnectSleep;
+    this.wakeReconnectSleep = null;
+    wake?.();
+  }
+
+  async nudgeReconnect(): Promise<{ action: TunnelNudgeAction }> {
+    if (this.stopping) return { action: 'noop' };
+
+    if (this.state === 'reconnecting' && this.reconnectTask) {
+      this.reconnectAttempt = 0;
+      log.info({ phase: 'tunnel_wake' }, 'Waking tunnel reconnect loop immediately');
+      this.interruptReconnectSleep();
+      return { action: 'woke_reconnect' };
+    }
+
+    if (this.state !== 'connected' || !this.activeSession || !this.frpcHandle) {
+      return { action: 'noop' };
+    }
+
+    if (this.wakeProbeTask) return this.wakeProbeTask;
+
+    const lifecycle = this.lifecycle;
+    const handle = this.frpcHandle;
+    const session = this.activeSession;
+
+    const task = (async (): Promise<{ action: TunnelNudgeAction }> => {
+      try {
+        await probePublicRoute(session.state.publicUrl);
+        return { action: 'probed_ok' };
+      } catch {
+        if (this.stopping || lifecycle !== this.lifecycle || this.frpcHandle !== handle) {
+          return { action: 'noop' };
+        }
+        await delay(1000);
+        if (this.stopping || lifecycle !== this.lifecycle || this.frpcHandle !== handle) {
+          return { action: 'noop' };
+        }
+        try {
+          await probePublicRoute(session.state.publicUrl);
+          return { action: 'probed_ok' };
+        } catch (err) {
+          if (this.stopping || lifecycle !== this.lifecycle || this.frpcHandle !== handle) {
+            return { action: 'noop' };
+          }
+          const em = err instanceof Error ? err.message : String(err);
+          log.warn(
+            { err, tunnelId: session.state.tunnelId, phase: 'tunnel_wake' },
+            `Public tunnel route failed wake verification; reconnecting immediately: ${em}`,
+          );
+          this.lastError = em;
+          this.clearHeartbeat();
+          this.clearPublicProbe();
+          void this.scheduleReconnect(
+            session.frpcBin,
+            session.configPath,
+            session.broker,
+            session.state,
+            session.heartbeatIntervalMs,
+            { immediate: true },
+          );
+          return { action: 'triggered_reconnect' };
+        }
+      }
+    })().finally(() => {
+      if (this.wakeProbeTask === task) this.wakeProbeTask = null;
+    });
+
+    this.wakeProbeTask = task;
+    return task;
+  }
+
+  private async renewExpiredLease(
+    broker: TunnelBrokerClient,
+    previous: PersistedTunnelState,
+    lifecycle: number,
+  ): Promise<ActiveTunnelSession | null> {
+    const ingressPort = this.ingressPort;
+    const cfg = this.serviceConfig;
+    if (ingressPort === undefined || !cfg) {
+      throw new Error('Gateway tunnel ingress is unavailable');
+    }
+    if (!cfg.registrationSecret) {
+      throw new TunnelRegistrationSecretError(cfg.brokerUrl);
+    }
+
+    const registration = await broker.register({
+      brokerUrl: resolveBrokerApiBase(cfg.brokerUrl),
+      registrationSecret: cfg.registrationSecret,
+      gatewayVersion: PACKAGE_VERSION,
+      platform: platformLabel(),
+      recoveryToken: previous.tunnelToken,
+      preferredSubdomain: previous.subdomain,
+    });
+    if (this.stopping || lifecycle !== this.lifecycle || ingressPort !== this.ingressPort) {
+      return null;
+    }
+
+    const next = persistedFromRegistration(registration);
+    removeFrpcConfig(previous.tunnelId);
+    saveTunnelState(next);
+    const frpcBin = await ensureFrpcBinary();
+    if (this.stopping || lifecycle !== this.lifecycle || ingressPort !== this.ingressPort) {
+      return null;
+    }
+    publishFrpcPathForProcess(frpcBin);
+    const configPath = writeFrpcConfig(registration, ingressPort);
+    const session: ActiveTunnelSession = {
+      frpcBin,
+      configPath,
+      broker,
+      state: next,
+      heartbeatIntervalMs: registration.heartbeatIntervalMs,
+    };
+    this.activeSession = session;
+    return session;
+  }
+
+  private async failWithAuthRevoked(message: string): Promise<void> {
+    await this.stop();
+    this.authBlocked = true;
+    this.lastError = message;
+    this.state = 'error';
+    this.emit('tunnel:error', this.lastError);
+  }
+
   private async scheduleReconnect(
     frpcBin: string,
     configPath: string,
     broker: TunnelBrokerClient,
     state: PersistedTunnelState,
     heartbeatIntervalMs: number,
+    options?: ReconnectOptions,
   ): Promise<void> {
     if (this.stopping) return;
     if (this.reconnectTask) return this.reconnectTask;
 
-    const task = this.runReconnectLoop(frpcBin, configPath, broker, state, heartbeatIntervalMs)
+    const task = this.runReconnectLoop(frpcBin, configPath, broker, state, heartbeatIntervalMs, options)
       .finally(() => {
         if (this.reconnectTask === task) this.reconnectTask = null;
       });
@@ -456,35 +647,84 @@ export class TunnelService extends EventEmitter {
     broker: TunnelBrokerClient,
     state: PersistedTunnelState,
     heartbeatIntervalMs: number,
+    options?: ReconnectOptions,
   ): Promise<void> {
-    const maxAttempts = 5;
     const lifecycle = this.lifecycle;
+    let currentBin = frpcBin;
+    let currentConfigPath = configPath;
+    let currentState = state;
+    let currentHeartbeatIntervalMs = heartbeatIntervalMs;
+    let needsLeaseRenewal = options?.leaseExpired === true;
+    let immediateNext = options?.immediate === true;
+
     while (!this.stopping && lifecycle === this.lifecycle) {
       this.reconnectAttempt += 1;
-      if (this.reconnectAttempt > maxAttempts) {
-        this.state = 'error';
-        this.lastError = 'frpc reconnect failed after maximum attempts';
-        log.error({ attempts: maxAttempts }, this.lastError);
-        this.emit('tunnel:error', this.lastError);
-        return;
-      }
-
       this.state = 'reconnecting';
       this.connectedSince = null;
-      this.setStartPhase('reconnecting_frpc', { publicUrl: state.publicUrl ?? null });
-      const delayMs = Math.min(16_000, 1000 * 2 ** (this.reconnectAttempt - 1));
-      log.info({ attempt: this.reconnectAttempt, delayMs }, 'Scheduling frpc reconnect');
-      await delay(delayMs);
-      if (this.stopping || lifecycle !== this.lifecycle) return;
+      this.setStartPhase('reconnecting_frpc', { publicUrl: currentState.publicUrl ?? null });
+
+      if (!immediateNext) {
+        const delayMs = computeReconnectDelayMs(this.reconnectAttempt);
+        log.info({ attempt: this.reconnectAttempt, delayMs }, 'Scheduling frpc reconnect');
+        await this.waitForReconnectDelay(delayMs);
+        if (this.stopping || lifecycle !== this.lifecycle) return;
+      }
+      immediateNext = false;
 
       try {
-        await this.spawnAndWait(frpcBin, configPath, broker, state, heartbeatIntervalMs);
+        if (!needsLeaseRenewal) {
+          try {
+            await broker.heartbeat(currentState.tunnelId, currentState.tunnelToken);
+          } catch (hbErr) {
+            if (this.stopping || lifecycle !== this.lifecycle) return;
+            if (hbErr instanceof TunnelBrokerError && (hbErr.status === 401 || hbErr.status === 403)) {
+              await this.failWithAuthRevoked('TUNNEL_AUTH_REVOKED');
+              return;
+            }
+            if (hbErr instanceof TunnelBrokerError && hbErr.status === 410) {
+              log.info(
+                { tunnelId: currentState.tunnelId, phase: 'tunnel_reconnect' },
+                'Tunnel lease expired before reconnect; renewing registration',
+              );
+              needsLeaseRenewal = true;
+            } else {
+              const em = hbErr instanceof Error ? hbErr.message : String(hbErr);
+              log.warn(
+                { err: hbErr, tunnelId: currentState.tunnelId, phase: 'tunnel_reconnect' },
+                `Broker heartbeat unavailable during reconnect; trying saved credentials: ${em}`,
+              );
+            }
+          }
+        }
+
+        if (needsLeaseRenewal) {
+          const renewed = await this.renewExpiredLease(broker, currentState, lifecycle);
+          if (!renewed || this.stopping || lifecycle !== this.lifecycle) return;
+          currentBin = renewed.frpcBin;
+          currentConfigPath = renewed.configPath;
+          currentState = renewed.state;
+          currentHeartbeatIntervalMs = renewed.heartbeatIntervalMs;
+          needsLeaseRenewal = false;
+          this.setStartPhase('reconnecting_frpc', { publicUrl: currentState.publicUrl ?? null });
+        }
+
+        await this.spawnAndWait(currentBin, currentConfigPath, broker, currentState, currentHeartbeatIntervalMs);
         if (this.stopping || lifecycle !== this.lifecycle) return;
         this.markConnected();
         return;
       } catch (err) {
         if (this.stopping || lifecycle !== this.lifecycle) return;
-        this.lastError = err instanceof Error ? err.message : String(err);
+        const em = err instanceof Error ? err.message : String(err);
+        if (isFatalTunnelAuthError(err)) {
+          log.error({ err, phase: 'tunnel_reconnect' }, `Tunnel reconnect stopped due to auth error: ${em}`);
+          await this.failWithAuthRevoked(em);
+          return;
+        }
+        this.lastError = em;
+        log.warn(
+          { err, attempt: this.reconnectAttempt, phase: 'tunnel_reconnect' },
+          `Tunnel reconnect attempt failed; will retry: ${em}`,
+        );
       }
     }
   }
@@ -511,53 +751,29 @@ export class TunnelService extends EventEmitter {
         if (!(err instanceof TunnelBrokerError) || ![401, 403, 410].includes(err.status)) return;
         this.clearHeartbeat();
         if (err.status === 401 || err.status === 403) {
-          await this.stop();
-          this.lastError = 'TUNNEL_AUTH_REVOKED';
-          this.state = 'error';
-          this.emit('tunnel:error', this.lastError);
+          await this.failWithAuthRevoked('TUNNEL_AUTH_REVOKED');
           return;
         }
-        const renewalGeneration = this.heartbeatGeneration;
-        const ingressPort = this.ingressPort;
-        const cfg = this.serviceConfig;
-        if (ingressPort === undefined || !cfg) return;
+        const session = this.activeSession;
+        if (!session) return;
         this.clearPublicProbe();
-        this.state = 'reconnecting';
-        this.connectedSince = null;
-        this.setStartPhase('reconnecting_frpc', { publicUrl: state.publicUrl });
-        try {
-          if (!cfg.registrationSecret) {
-            throw new TunnelRegistrationSecretError(cfg.brokerUrl);
-          }
-          const registration = await broker.register({
-            brokerUrl: resolveBrokerApiBase(cfg.brokerUrl),
-            registrationSecret: cfg.registrationSecret,
-            gatewayVersion: PACKAGE_VERSION,
-            platform: platformLabel(),
-            recoveryToken: state.tunnelToken,
-            preferredSubdomain: state.subdomain,
-          });
-          if (this.stopping || renewalGeneration !== this.heartbeatGeneration) return;
-          const next = persistedFromRegistration(registration);
-          removeFrpcConfig(state.tunnelId);
-          saveTunnelState(next);
-          const frpcBin = await ensureFrpcBinary();
-          if (this.stopping || renewalGeneration !== this.heartbeatGeneration || ingressPort !== this.ingressPort) return;
-          const configPath = writeFrpcConfig(registration, ingressPort);
-          await this.spawnAndWait(frpcBin, configPath, broker, next, registration.heartbeatIntervalMs);
-          this.markConnected();
-        } catch (reErr) {
-          if (this.stopping || renewalGeneration !== this.heartbeatGeneration) return;
-          if (reErr instanceof TunnelBrokerError && [401, 403].includes(reErr.status)) await this.stop();
-          this.lastError = reErr instanceof Error ? reErr.message : String(reErr);
-          this.state = 'error';
-          this.clearStartProgress();
-          this.emit('tunnel:error', this.lastError);
-        }
+        log.info(
+          { tunnelId: state.tunnelId, phase: 'tunnel_heartbeat_410' },
+          'Tunnel lease expired (410); scheduling renewal and reconnect',
+        );
+        void this.scheduleReconnect(
+          session.frpcBin,
+          session.configPath,
+          broker,
+          state,
+          intervalMs,
+          { leaseExpired: true, immediate: true },
+        );
       } finally { pending = false; }
     };
     void tick();
     this.heartbeatTimer = setInterval(() => void tick(), intervalMs);
+    this.heartbeatTimer.unref?.();
   }
 
   private clearHeartbeat(): void {

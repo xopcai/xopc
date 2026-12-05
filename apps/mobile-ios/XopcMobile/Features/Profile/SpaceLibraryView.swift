@@ -93,6 +93,7 @@ struct SpaceLibraryView: View {
     let onUseInChat: (MessageAttachment, LibraryOrigin?) async throws -> Void
     var onOpenSidebar: (() -> Void)?
     var retapToken = 0
+    var dockSearchQuery: String?
     @Environment(\.locale) private var locale
     @Environment(\.mobileTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -113,8 +114,12 @@ struct SpaceLibraryView: View {
         GatewayClient(configuration: configuration)
     }
 
+    private var effectiveQuery: String {
+        String((dockSearchQuery ?? query).prefix(160)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private var filters: [String] {
-        [scope.rawValue, String(query.prefix(160)).trimmingCharacters(in: .whitespacesAndNewlines), kind]
+        [scope.rawValue, effectiveQuery, kind]
     }
 
     // swiftlint:disable:next identifier_name
@@ -164,7 +169,7 @@ struct SpaceLibraryView: View {
                     SegmentOption(id: $0, title: $0.title, accessibilityID: "library-scope-\($0.rawValue)")
                 }, selected: scope, identifier: "space-scope-menu") { scope = $0 }
             }
-            .searchable(text: $query, prompt: Text(verbatim: label("搜索资料", "Search files")))
+            .modifier(LibraryLocalSearch(enabled: dockSearchQuery == nil, query: $query, prompt: label("搜索资料", "Search files")))
             .toolbar {
                 if let onOpenSidebar {
                     ToolbarItem(placement: .topBarLeading) {
@@ -260,7 +265,7 @@ struct SpaceLibraryView: View {
     }
 
     private var emptyMessage: String {
-        if !query.isEmpty {
+        if !effectiveQuery.isEmpty {
             return label("没有匹配的资料", "No matching results")
         }
         switch scope {
@@ -682,5 +687,17 @@ struct SpaceQuickLook: UIViewControllerRepresentable {
         func previewController(_: QLPreviewController, previewItemAt _: Int) -> any QLPreviewItem {
             url as NSURL
         }
+    }
+}
+
+
+private struct LibraryLocalSearch: ViewModifier {
+    let enabled: Bool
+    @Binding var query: String
+    let prompt: String
+
+    func body(content: Content) -> some View {
+        if enabled { content.searchable(text: $query, prompt: Text(verbatim: prompt)) }
+        else { content }
     }
 }

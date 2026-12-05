@@ -1,5 +1,6 @@
 import {
   CORE_MOBILE_TABS,
+  PRIMARY_MOBILE_TABS,
   isPinnedSpaceTab,
   pinnedSpaceIdFromTab,
   pinnedSpaceTabId,
@@ -137,11 +138,18 @@ export function resolveMobileTabLayout(
     }
   }
 
-  const replaced: XopcReplaceableMobileTab[] = [];
   const hasUserCustomization = layout.replacedMobileTabs.length > 0
     || (layout.mobileTabOrder?.length ?? 0) > 0
     || resolvedPinIds.length > 0;
-  const minReplaced = (preferFourCoreTabs && !hasUserCustomization) ? 1 : resolvedPinIds.length;
+  if (preferFourCoreTabs && !hasUserCustomization) {
+    return {
+      visibleBottomTabs: PRIMARY_MOBILE_TABS.slice(),
+      relocatedCoreTabs: ['notes', 'library'],
+      activeScheduledSpaceIds: scheduledNow,
+    };
+  }
+  const replaced: XopcReplaceableMobileTab[] = [];
+  const minReplaced = resolvedPinIds.length;
   const maxReplaced = Math.min(4, 3 + resolvedPinIds.length);
   for (const tab of layout.replacedMobileTabs) {
     if (replaced.length >= maxReplaced) break;
@@ -167,6 +175,20 @@ export function resolveMobileTabLayout(
   }
 
   const customOrder = layout.mobileTabOrder ?? [];
+  if (preferFourCoreTabs && customOrder.includes('more')) {
+    const shortcuts: XopcMobileTab[] = [];
+    for (const token of customOrder) {
+      if (shortcuts.length >= 3) break;
+      const rawId = pinnedSpaceIdFromTab(token);
+      const mappedId = pinOriginMap.get(rawId) ?? rawId;
+      const tab = isPinnedSpaceTab(token) ? pinnedSpaceTabId(mappedId) : token;
+      if (defaultNonAda.includes(tab) && !shortcuts.includes(tab)) shortcuts.push(tab);
+    }
+    shortcuts.splice(Math.min(1, shortcuts.length), 0, 'ada');
+    shortcuts.push('more');
+    return { visibleBottomTabs: shortcuts, relocatedCoreTabs: replaced, activeScheduledSpaceIds: scheduledNow };
+  }
+
   const orderedNonAda: XopcMobileTab[] = [];
   if (customOrder.length > 0) {
     for (const rawEntry of customOrder) {

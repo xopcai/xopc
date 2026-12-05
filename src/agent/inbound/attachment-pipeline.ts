@@ -112,6 +112,11 @@ async function readImageBase64FromRef(ref: MediaRef): Promise<{ data: string; mi
   };
 }
 
+function formatMediaAttachedLine(ref: MediaRef): string {
+  const safeName = (ref.name || 'attachment').replace(/[\r\n\]]+/g, ' ').trim() || 'attachment';
+  return `[media attached: ${safeName} (${ref.mimeType}, ${ref.size} bytes)]`;
+}
+
 function appendMediaAttachedLines(
   textParts: string[],
   media: MediaRef[],
@@ -121,7 +126,7 @@ function appendMediaAttachedLines(
     if (!isImageInboundAttachment(ref) && !suppressMediaPromptUris?.has(ref.uri)) {
       textParts.push(
         [
-          `[media attached: ${ref.name} (${ref.mimeType}, ${ref.size} bytes)]`,
+          formatMediaAttachedLine(ref),
           `xopc-media-uri:${ref.uri}`,
           `xopc-media-path:${ref.path}`,
           'Use the read_media tool with the xopc-media-uri value when you need to inspect this attachment.',
@@ -211,7 +216,9 @@ export async function buildTranscriptUserMessage(opts: {
   }
 
   if (textParts.length === 0 && prepared.length > 0) {
-    textParts.push('Please analyze the attachment(s) I sent.');
+    for (const ref of prepared) {
+      textParts.push(formatMediaAttachedLine(ref));
+    }
   }
 
   const content = joinTextBlocks(textParts);

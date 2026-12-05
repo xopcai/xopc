@@ -61,6 +61,7 @@ export struct XopcSpaceWebView {
   @Param readAsset: ((relativePath: string) => XopcSpaceCachedAsset | undefined) | undefined = undefined;
   @Param jsProxy: XopcSpaceJsProxy = new XopcSpaceJsProxy((_raw: string): void => {});
   @Param reloadToken: number = 0;
+  @Param findInPage: string = '';
   @Event onControllerReady: (controller: webview.WebviewController) => void =
     (_controller: webview.WebviewController): void => {};
   @Local colors: XopcThemeColors = appThemeColors;
@@ -70,6 +71,15 @@ export struct XopcSpaceWebView {
   private injectBootstrap(): void {
     const script = buildSpaceBridgeBootstrapScript(this.surface, this.tabBarInsetVp, this.isDarkMode);
     this.controller.runJavaScript(script).catch((): void => {});
+  }
+
+  @Monitor('findInPage')
+  private applyFind(): void {
+    const query = this.findInPage.trim();
+    try {
+      if (query) this.controller.searchAllAsync(query);
+      else this.controller.clearMatches();
+    } catch (_) {}
   }
 
   @Monitor('reloadToken', 'entryUrl')
@@ -116,6 +126,7 @@ export struct XopcSpaceWebView {
         })
         .onPageEnd((): void => {
           this.injectBootstrap();
+          if (this.findInPage.trim()) this.applyFind();
         })
         .onLoadIntercept((event: OnLoadInterceptEvent): boolean => {
           const reqUrl = event.data.getRequestUrl();

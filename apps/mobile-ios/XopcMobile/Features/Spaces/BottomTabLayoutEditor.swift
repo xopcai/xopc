@@ -36,6 +36,7 @@ enum BottomTabLayoutEditor {
         case .workbench: "workbench"
         case .notes: "notes"
         case .library: "library"
+        case .more: "more"
         case let .pinnedSpace(spaceID): "pinnedSpace:\(spaceID)"
         }
     }
@@ -89,8 +90,32 @@ enum BottomTabLayoutEditor {
         case .workbench: .workbench
         case .notes: .notes
         case .library: .library
-        case .ada, .pinnedSpace: nil
+        case .ada, .more, .pinnedSpace: nil
         }
+    }
+
+    static func shortcutReplacementTargets(
+        visibleTabs: [MobileTab],
+        incoming: ReplaceableMobileTab
+    ) -> [ReplaceableMobileTab] {
+        guard visibleTabs.contains(.more), !visibleTabs.contains(incoming.mobileTab) else { return [] }
+        return visibleTabs.compactMap(replaceableTab(for:)).filter { $0 != .conversations }
+    }
+
+    static func replaceShortcut(
+        in layout: SpacesLayout,
+        visibleTabs: [MobileTab],
+        incoming: ReplaceableMobileTab,
+        target: ReplaceableMobileTab
+    ) -> SpacesLayout? {
+        guard shortcutReplacementTargets(visibleTabs: visibleTabs, incoming: incoming).contains(target) else { return nil }
+        let order = visibleTabs.filter { $0 != .ada }.map {
+            $0 == target.mobileTab ? incoming.rawValue : wireToken(for: $0)
+        }
+        var result = layout
+        result.replacedMobileTabs = defaultReplacementOrder.filter { !order.contains($0.rawValue) }
+        result.mobileTabOrder = order
+        return result
     }
 
     static func installedExtensionIDs(from spaces: [SpaceSummary]) -> Set<String> {

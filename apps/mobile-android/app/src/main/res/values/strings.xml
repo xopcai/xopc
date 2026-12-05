@@ -1,6 +1,7 @@
 <resources>
     <string name="brand_loading">Loading…</string>
     <string name="app_name">xopc</string>
+    <string name="p0_tab_assistant">Assistant</string>
     <string name="tab_assistant">Assistant</string>
     <string name="tab_conversations">Chats</string>
     <string name="tab_workbench">Workbench</string>
@@ -20,6 +21,10 @@
     <string name="library_recent_results">Recent results</string>
     <string name="library_empty">No matching library items</string>
     <string name="library_no_results">No matching recent results</string>
+    <string name="tab_more">More</string>
+    <string name="sidebar_all_conversations">All conversations</string>
+    <string name="more_spaces">Spaces</string>
+    <string name="more_materials">Materials</string>
     <string name="tab_notes">Notes</string>
     <string name="tab_me">Me</string>
     <string name="settings_title">Settings</string>
@@ -1388,4 +1393,20 @@
     <string name="chat_schedule_err_max_runs">Max checks must be a positive integer or blank</string>
     <string name="chat_schedule_err_expires">Expiration must be positive hours or blank</string>
     <string name="chat_schedule_err_generic">Schedule action failed. Please try again.</string>
+    <string name="more_my_apps">My Apps</string>
+    <string name="more_app_workshop">App Workshop</string>
+    <string name="more_edit_tabs">Edit Bottom Bar</string>
+    <string name="sidebar_no_conversations">No conversations yet</string>
+    <string name="more_pin_to_tab">Pin to Tab Bar</string>
+    <string name="more_pin_hint">Touch and hold a supported card to pin it to the tab bar.</string>
+    <string name="more_pin_replace">Choose a tab to replace</string>
+    <string name="more_pin_failed">Couldn’t update the tab bar</string>
+    <string name="more_reorder">Reorder</string>
+    <string name="more_reorder_done">Done</string>
+    <string name="more_move_earlier">Move earlier</string>
+    <string name="more_move_later">Move later</string>
+    <string name="dock_search_progress">Search progress</string>
+    <string name="dock_search_page">Find on page</string>
+    <string name="dock_search_no_results">No matching results</string>
+    <string name="dock_search_hint">Search features</string>
 </resources>

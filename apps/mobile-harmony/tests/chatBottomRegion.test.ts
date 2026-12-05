@@ -96,13 +96,21 @@ describe('chat bottom region composition', () => {
     expect(mobileComponents).toContain('activePage: !this.reduceMotion');
   });
   it('keeps the composer inside the chat safe-area surface', () => {
+    const suggestion = chat.indexOf('this.nextTurnSuggestionButton()');
+    const composer = chat.indexOf("id('chat-composer')");
+    expect(suggestion).toBeGreaterThan(composer);
+    expect(suggestion).toBeLessThan(chat.indexOf("id('chat-composer-shell')"));
+    expect(chat.match(/this\.nextTurnSuggestionButton\(\)/g)).toHaveLength(1);
+    expect(chat).toContain("placeholder: this.nextTurnPrompt ? ''");
+
     expect(chat.match(/TextArea\(\{ text: this.draft/g)).toHaveLength(1);
-    expect(chat).toContain("Column().id('chat-dock-corner-mask').width('100%').height(24).backgroundColor(this.colors.chat.canvas)");
+    expect(chat).not.toContain("id('chat-dock-corner-mask')");
     expect(chat).toContain(".id('chat-composer-shell').width('100%')");
     expect(chat).toContain('.backgroundColor(this.panelOpen ? Color.Transparent : this.colors.panel)');
     expect(chat).toContain(".width('calc(100% - 24vp)')");
     expect(chat).toContain('.backgroundColor(this.panelOpen ? this.colors.panel : this.showsBottomContextCollar() ? this.colors.input : Color.Transparent)');
-    expect(chat).toContain(".id('chat-bottom-surface').width('100%').backgroundColor(Color.Transparent)");
+    expect(chat).toContain("Blank().height(XOPC_DOCK_FADE_HEIGHT_VP)");
+    expect(chat).toContain(".linearGradient(xopcDockGradient(this.colors, this.bottomRegionHeight, true))");
     expect(chat).toContain(".id('chat-bottom-region').width('100%')");
     expect(chat).toContain(".id('chat-bottom-clearance')");
     expect(chat).toContain('.height(this.bottomRegionHeight + 12)');
@@ -118,28 +126,35 @@ describe('chat bottom region composition', () => {
     expect(chat).not.toContain(".id('chat-composer-voice-call')");
   });
 
-  it('keeps flattened sidebar direct-access sections and opens ordinary drafts on session-chat', () => {
-    expect(sidebar).not.toContain("this.shortcut($r('app.string.chat_assistant')");
-    expect(sidebar).toContain(".id(itemId ? 'chat-sidebar-' + page + '-' + itemId : 'chat-sidebar-' + page)");
-    expect(sidebar).toContain("id('chat-sidebar-new')");
-    expect(sidebar).not.toContain('recentConversations');
+  it('shows history and search in the sidebar and creates drafts at the conversation root', () => {
+    expect(sidebar).toContain("'chat-sidebar-new'");
+    expect(sidebar).toContain('this.recentConversations');
+    expect(sidebar).toContain("'chat-sidebar-search'");
+    expect(sidebar).toContain("this.go('sessions')");
+    expect(sidebar).toContain("this.go('more')");
+    expect(sidebar).toContain('.onReachEnd(');
     expect(sessions).toContain("item.key !== this.assistant?.conversationId");
     expect(home).toContain('this.assistant.openOrCreate()');
     expect(home).toContain('this.openSessionChat(id');
     expect(home).toContain('this.chatRepository.create()');
     expect(chat).toContain('this.chat.localDraft && !this.chat.rows.length');
-    const profile = sidebar.slice(sidebar.indexOf("id('chat-sidebar-new')"));
-    expect(profile).toContain("id('chat-sidebar-profile')");
-    expect(profile).toContain("this.go('settings')");
-    expect(sidebar).not.toContain("this.shortcut($r('app.string.me_tab')");
+    expect(sidebar).not.toContain('chat-sidebar-profile');
+    expect(home).toContain("actionId: this.moreEditing ? 'more-reorder-done' : 'more-settings'");
   });
 
   it('keeps the bottom surface flush with the app safe-area edge', () => {
-    expect(home).toMatch(/\.height\(LayoutPolicy\.matchParent\)\s+\.ignoreLayoutSafeArea\(\[LayoutSafeAreaType\.SYSTEM\], \[LayoutSafeAreaEdge\.TOP\]\)/);
+    const chatRoots = home.slice(home.indexOf('  adaTabStack()'), home.indexOf('  workbenchTabStack()'));
+    expect(chatRoots.match(/rootChat: true/g)).toHaveLength(2);
+    expect(chatRoots.match(/bottomChromeInset: this.rootChatBottomInset/g)).toHaveLength(2);
+    expect(chatRoots.match(/\.height\(LayoutPolicy\.matchParent\)\s+\.ignoreLayoutSafeArea\(\[LayoutSafeAreaType\.SYSTEM\], this.rootChatSafeAreaEdges\)/g)).toHaveLength(2);
+    expect(home).toContain('this.bottomChromeInset + this.getUIContext().px2vp(this.layout.systemBottomInsetPx) : 0');
+    expect(home).toContain('this.showBottomTabBar || this.layout.keyboardVisible');
     const sidebarStart = home.indexOf('XopcChatSidebar({');
     const sidebarOverlay = home.slice(sidebarStart, home.indexOf('if (this.recordingAvailable', sidebarStart));
     expect(sidebarOverlay).toMatch(/\.width\('100%'\)\.height\(LayoutPolicy\.matchParent\)\.zIndex\(45\)\s+\.ignoreLayoutSafeArea\(\[LayoutSafeAreaType\.SYSTEM\], \[LayoutSafeAreaEdge\.TOP\]\)/);
-    expect(chat).toContain(".margin({ top: 4, bottom: 0 })");
+    expect(chat).toMatch(/\.padding\(\{ top: ROOT_DOCK_TOP_PADDING_VP,\s+bottom: this\.bottomChromeInset > 0/);
+    expect(home).toContain(".linearGradient(xopcDockGradient(this.colors, this.dockHeight, this.showDockSearch))");
+    expect(mobileComponents).toContain("[colors.surface, midpoint / height], [colors.surface, 1]");
     expect(sidebar).toMatch(/\.backgroundColor\(this\.colors\.scrim\)\s+\.opacity\(this\.reveal\)\s+\.expandSafeArea\(\[SafeAreaType\.SYSTEM\], \[SafeAreaEdge\.BOTTOM\]\)/);
     expect(sidebar).toMatch(/\.backgroundColor\(this\.colors\.panel\)\s+\.expandSafeArea\(\[SafeAreaType\.SYSTEM\], \[SafeAreaEdge\.BOTTOM\]\)/);
   });
@@ -180,21 +195,26 @@ describe('chat bottom region composition', () => {
     expect(meView).not.toContain("padding({ left: 20, right: 20, bottom: 28 })");
   });
 
-  it('scrolls search and flattened direct-access shortcuts in the sidebar and reserves the system back edge', () => {
-    const list = sidebar.slice(sidebar.indexOf('List({ space: 2 })'), sidebar.indexOf(".id('chat-sidebar-list')"));
-    expect(list).toMatch(/List\(\{ space: 2 \}\) \{\s*ListItem\(\) \{\s*Column\(\{ space: 6 \}\)/);
-    expect(list).toContain(".id('chat-sidebar-search')");
-    expect(list).toContain("this.go('sessions-search')");
-    expect(list).toContain("this.shortcut($r('app.string.capability_plugins'), $r('sys.symbol.square_grid_2x2'), 'capabilities', 'plugins')");
-    expect(list).toContain("this.shortcut($r('app.string.capability_skills'), $r('sys.symbol.lightbulb'), 'capabilities', 'skills')");
-    expect(list).toContain("this.shortcut($r('app.string.capability_connections'), $r('sys.symbol.link'), 'capabilities', 'connections')");
-    expect(list).toContain("this.shortcut($r('app.string.device_connection_devices'), $r('sys.symbol.phone_1'), 'capabilities', 'devices')");
-    expect(list).toContain("this.shortcut($r('app.string.capability_agents'), $r('sys.symbol.person'), 'capabilities', 'agents')");
-    expect(list).toContain("this.shortcut($r('app.string.capability_channels'), $r('sys.symbol.ellipsis_bubble'), 'capabilities', 'channels')");
-    expect(list).toContain("this.shortcut($r('app.string.automations'), $r('sys.symbol.clock'), 'automations')");
-    expect(list).toContain("this.shortcut($r('app.string.sidebar_share_center'), $r('sys.symbol.share'), 'sharing')");
-    expect(list).toContain("this.shortcut($r('app.string.about_you'), $r('sys.symbol.person'), 'about-you')");
-    expect(list).toContain("this.shortcut($r('app.string.sidebar_goals'), $r('sys.symbol.flag'), 'user-goals')");
+  it('keeps the leading new button and trailing search and settings visible while history scrolls', () => {
+    const start = sidebar.indexOf('List({ space: 2 })');
+    const end = sidebar.indexOf(".id('chat-sidebar-list')");
+    const header = sidebar.slice(0, start);
+    const list = sidebar.slice(start, end);
+    const footer = sidebar.slice(end);
+    expect(list).toContain('this.recentConversations');
+    expect(list).not.toContain('chat-sidebar-search');
+    expect(footer).toContain("id('chat-sidebar-toolbar').width('100%')");
+    for (const action of ['new', 'search', 'settings']) {
+      expect(footer).toContain(`'chat-sidebar-${action}'`);
+    }
+    for (const action of ['history', 'more']) {
+      expect(header).toContain(`'chat-sidebar-${action}'`);
+      expect(footer).not.toContain(`'chat-sidebar-${action}'`);
+    }
+    expect(footer).toContain('Blank().layoutWeight(1)');
+    expect(footer).toContain("this.go('sessions-search')");
+    expect(footer).toContain("this.go('settings')");
+    expect(footer).toContain('.onReachEnd(');
     expect(list).not.toContain('.sticky(');
     expect(sidebar).not.toContain("$r('app.string.chat_recent_conversations')");
     expect(sidebar).not.toContain(".id('chat-sidebar-sessions')");

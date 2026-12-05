@@ -283,8 +283,9 @@ describe('HarmonyOS Spaces runtime', () => {
     expect(home).toContain('XopcBottomTabEditorSheet');
     expect(tabBar).toContain('pinnedSpaceTab(');
     expect(tabBar).toContain('onLongPressTab');
-    expect(sidebar).toContain('我的应用');
-    expect(sidebar).toContain('onManageBottomTabs');
+    expect(sidebar).not.toContain('我的应用');
+    expect(home).toContain('app.media.more_workshop');
+    expect(home).toContain("'edit-tabs', 'more-edit-tabs'");
     expect(hub).toContain('XopcPageHeader');
     expect(hub).toContain('XopcSpaceDragDropDock');
     expect(hub).not.toContain('systemTopInsetPx');

@@ -15,11 +15,12 @@ struct MobileTabNavigationTests {
         return try JSONDecoder().decode(AssistantRecord.self, from: Data(json.utf8))
     }
 
-    @Test func coldStartDefaultsToAdaRootWithFiveCoreTabsOrdered() {
+    @Test func coldStartDefaultsToConversationComposerWithFourTabsOrdered() {
         let state = makeAppState()
-        #expect(state.selectedTab == .ada)
+        #expect(state.selectedTab == .conversations)
         #expect(state.tabPaths.isEmpty)
-        #expect(state.isShowingAdaRoot)
+        #expect(state.activeSessionConversation?.isDraft == true)
+        #expect(state.visibleBottomTabs == [.conversations, .ada, .workbench, .more])
         #expect(MobileTab.coreTabs == [.ada, .conversations, .workbench, .notes, .library])
         #expect(MobileTab.ada.accessibilityID == "bottom-tab-ada")
         #expect(MobileTab.conversations.accessibilityID == "bottom-tab-conversations")
@@ -29,12 +30,31 @@ struct MobileTabNavigationTests {
         #expect(MobileTab.pinnedSpace("space-1").accessibilityID == "bottom-tab-space-space-1")
     }
 
+    @Test func quickPinReplacesTheShortcutAndKeepsTheFourTabDock() throws {
+        let state = makeAppState()
+        let tabs = state.visibleBottomTabs
+        #expect(BottomTabLayoutEditor.shortcutReplacementTargets(visibleTabs: tabs, incoming: .notes) == [.workbench])
+        #expect(BottomTabLayoutEditor.replaceShortcut(
+            in: .empty, visibleTabs: tabs, incoming: .notes, target: .conversations
+        ) == nil)
+        state.spacesLayout = try #require(BottomTabLayoutEditor.replaceShortcut(
+            in: .empty, visibleTabs: tabs, incoming: .notes, target: .workbench
+        ))
+        #expect(state.spacesLayout.mobileTabOrder == ["conversations", "notes", "more"])
+        let pinned = state.visibleBottomTabs
+        #expect(pinned == [.conversations, .ada, .notes, .more])
+        state.spacesLayout = try #require(BottomTabLayoutEditor.replaceShortcut(
+            in: state.spacesLayout, visibleTabs: pinned, incoming: .workbench, target: .notes
+        ))
+        #expect(state.visibleBottomTabs == tabs)
+    }
+
     @Test func linkedConversationReturnsToOriginalConversation() {
         let state = makeAppState()
         state.openConversation(id: "source", title: "Source", agentId: "main")
         let original = state.activeStack
         state.pushLinkedConversation(.existing(id: "target", title: "Target", agentId: "main"))
-        #expect(state.activeStack.count == 2)
+        #expect(state.activeStack.count == 1)
         #expect(state.activeConversation?.id == "target")
         state.pop()
         #expect(state.activeStack == original)
@@ -43,7 +63,6 @@ struct MobileTabNavigationTests {
 
     @Test func switchingTabsPreservesIndependentStacksAndActiveRetapBehavior() {
         let state = makeAppState()
-        state.switchTab(.conversations)
         state.openTaskChat(taskID: "task-child-1", in: .conversations)
         #expect(state.selectedTab == .conversations)
         #expect(state.path(for: .conversations) == [.taskChat("task-child-1")])
@@ -75,7 +94,7 @@ struct MobileTabNavigationTests {
         #expect(state.retapRevision(for: .notes) == 0)
     }
 
-    @Test func ordinarySessionChatLivesOnConversationsStackAndReplacesTop() throws {
+    @Test func ordinarySessionChatLivesAtConversationsRootAndReusesTheSlot() throws {
         let state = makeAppState()
         let ada = try makeAssistantRecord(conversationID: "ada-conv-1")
         state.syncAssistant(ada)
@@ -90,7 +109,7 @@ struct MobileTabNavigationTests {
         #expect(state.selectedTab == .conversations)
         #expect(state.path(for: .workbench) == [.projectDetail("proj-9")])
         #expect(state.path(for: .ada).isEmpty)
-        #expect(state.path(for: .conversations).count == 1)
+        #expect(state.path(for: .conversations).isEmpty)
         #expect(state.activeSessionConversation?.id == "chat-a")
         #expect(state.assistantConversation?.id == "ada-conv-1")
         #expect(!state.isShowingAdaRoot)
@@ -100,7 +119,7 @@ struct MobileTabNavigationTests {
         let chatB = ConversationSelection.existing(id: "chat-b", title: "Chat B", agentId: "coder")
         state.openOrdinaryConversation(chatB)
         #expect(state.selectedTab == .conversations)
-        #expect(state.path(for: .conversations).count == 1)
+        #expect(state.path(for: .conversations).isEmpty)
         #expect(state.activeSessionRoute == initialSlot)
         #expect(state.activeSessionConversation?.id == "chat-b")
         #expect(state.assistantConversation?.id == "ada-conv-1")
@@ -108,17 +127,17 @@ struct MobileTabNavigationTests {
         // In-chat top-right switcher also replaces top .sessionChat on conversations stack.
         let chatC = ConversationSelection.existing(id: "chat-c", title: "Chat C", agentId: "main")
         state.replaceTopSessionChat(chatC, in: .conversations)
-        #expect(state.path(for: .conversations).count == 1)
+        #expect(state.path(for: .conversations).isEmpty)
         #expect(state.activeSessionRoute == initialSlot)
         #expect(state.activeSessionConversation?.id == "chat-c")
 
-        // Single pop returns straight to Conversations root with session slots pruned.
+        // Popping the root keeps the selected conversation.
         state.pop(in: .conversations)
         #expect(state.selectedTab == .conversations)
         #expect(state.path(for: .conversations).isEmpty)
-        #expect(state.activeSessionConversation == nil)
+        #expect(state.activeSessionConversation?.id == "chat-c")
         #expect(state.assistantConversation?.id == "ada-conv-1")
-        #expect(state.sessionConversations.isEmpty)
+        #expect(state.sessionConversations.count == 1)
 
         // Selecting Ada via openOrdinaryConversation routes directly to Ada root.
         let adaSelection = ConversationSelection.existing(id: "ada-conv-1", title: "Ada", agentId: "assistant-1")
@@ -137,7 +156,7 @@ struct MobileTabNavigationTests {
         #expect(state.selectedTab == .conversations)
         #expect(initialRoute != nil)
         #expect(initialConversation?.isDraft == true)
-        #expect(state.path(for: .conversations).count == 1)
+        #expect(state.path(for: .conversations).isEmpty)
         #expect(state.path(for: .ada).isEmpty)
 
         let draftID = initialConversation?.id ?? ""
@@ -147,7 +166,7 @@ struct MobileTabNavigationTests {
 
         #expect(state.selectedTab == .conversations)
         #expect(state.activeSessionRoute == initialRoute)
-        #expect(state.path(for: .conversations).count == 1)
+        #expect(state.path(for: .conversations).isEmpty)
         #expect(state.activeSessionConversation?.isDraft == false)
         #expect(state.activeSessionConversation?.transcriptId == "tr-100")
         #expect(state.sessionPromotionRevision == previousPromotionRevision + 1)
@@ -212,10 +231,10 @@ struct MobileTabNavigationTests {
         #expect(state.selectedTab == .library)
         #expect(state.path(for: .library) == [.automations, .shareCenter, .aboutYou, .userGoals])
 
-        // Core tab destinations switch to that core tab at root.
+        // All conversations opens history on the active tab without replacing its root.
         state.openSidebarDestination(.conversations)
-        #expect(state.selectedTab == .conversations)
-        #expect(state.path(for: .conversations).isEmpty)
+        #expect(state.selectedTab == .library)
+        #expect(state.path(for: .library).last == .conversations)
     }
 
     @Test func deletingOrUnavailableOrdinaryChatPopsBackToConversationsRootWithoutAffectingAda() throws {
@@ -223,12 +242,12 @@ struct MobileTabNavigationTests {
         try state.syncAssistant(makeAssistantRecord(conversationID: "ada-conv-1"))
         state.openConversation(id: "chat-delete-me", title: "Temp", agentId: "main")
         #expect(state.selectedTab == .conversations)
-        #expect(state.path(for: .conversations).count == 1)
+        #expect(state.path(for: .conversations).isEmpty)
 
         state.conversationUnavailable("chat-delete-me")
         #expect(state.selectedTab == .conversations)
         #expect(state.path(for: .conversations).isEmpty)
-        #expect(state.activeSessionConversation == nil)
+        #expect(state.activeSessionConversation?.isDraft == true)
         #expect(state.assistantConversation?.id == "ada-conv-1")
 
         // Ada's assistant conversation is never dropped by conversationUnavailable.
@@ -292,7 +311,7 @@ struct MobileTabNavigationTests {
         // Ordinary chat push synthesizes [sessionChat] on conversations tab.
         state.openPushTarget(MobilePushTarget(kind: "chat", conversationId: "chat-push-1"), assistantConversationID: ada.conversationId)
         #expect(state.selectedTab == .conversations)
-        #expect(state.path(for: .conversations).count == 1)
+        #expect(state.path(for: .conversations).isEmpty)
         #expect(state.path(for: .ada).isEmpty)
         #expect(state.activeSessionConversation?.id == "chat-push-1")
 
@@ -303,7 +322,7 @@ struct MobileTabNavigationTests {
         #expect(state.isShowingAdaRoot)
     }
 
-    @Test func clearAllStacksForGatewaySwitchResetsAllFiveTabsAndSessionState() throws {
+    @Test func clearAllStacksForGatewaySwitchResetsTabsAndStartsADraft() throws {
         let state = makeAppState()
         try state.syncAssistant(makeAssistantRecord(conversationID: "ada-conv-1"))
         state.openConversation(id: "chat-1", title: "One", agentId: "main")
@@ -315,11 +334,11 @@ struct MobileTabNavigationTests {
         state.push(.shareCenter, in: .library)
 
         state.clearAllStacksForGatewaySwitch()
-        #expect(state.selectedTab == .ada)
+        #expect(state.selectedTab == .conversations)
         #expect(state.tabPaths.isEmpty)
-        #expect(state.sessionConversations.isEmpty)
+        #expect(state.sessionConversations.count == 1)
         #expect(state.assistantConversation == nil)
-        #expect(state.isShowingAdaRoot)
+        #expect(state.activeSessionConversation?.isDraft == true)
     }
 }
 
@@ -342,7 +361,7 @@ extension MobileTabNavigationTests {
         #expect(appRoot.contains("tabStack(for: .conversations)"))
         #expect(appRoot.contains("ShareCenterView("))
         #expect(appRoot.contains("initialCategory: initialCategory"))
-        #expect(tabBar.contains(".background(mobileTheme.panel, in: Capsule())"))
+        #expect(!tabBar.contains(".background(mobileTheme.panel, in: Capsule())"))
         #expect(tabBar.contains("floatingBackdrop"))
         #expect(tabBar.contains("LinearGradient("))
         #expect(tabBar.contains(".ignoresSafeArea(edges: .bottom)"))
@@ -351,12 +370,15 @@ extension MobileTabNavigationTests {
         #expect(!tabBar.contains(".regularMaterial"))
         #expect(!composer.contains(".regularMaterial"))
         #expect(tabBar.contains("accessibilityReduceMotion"))
-        #expect(tabBar.contains("bubble.left.and.bubble.right"))
-        #expect(sidebar.contains("CapabilityCategory.allCases"))
-        #expect(sidebar.contains(".shareCenter"))
-        #expect(sidebar.contains(".userGoals"))
-        #expect(sidebar.contains(".aboutYou"))
-        #expect(!sidebar.contains("chat-sidebar-session-"))
+        #expect(tabBar.contains("ChatDockConversations"))
+        #expect(tabBar.contains("ChatDockProgress"))
+        #expect(tabBar.contains(".accessibilityLabel(Text(verbatim: title))"))
+        #expect(sidebar.contains("LazyVStack"))
+        #expect(sidebar.contains(".onAppear(perform: onLoadMore)"))
+        #expect(!sidebar.contains("CapabilityCategory.allCases"))
+        #expect(appRoot.contains("moreCard(\"分享中心\", icon: \"MoreShare\""))
+        #expect(appRoot.contains("moreCard(\"目标\", icon: \"MoreGoals\""))
+        #expect(appRoot.contains("moreCard(\"关于我\", icon: \"MoreProfile\""))
     }
 
     @Test func horizontalSwipeCaptureArbitratesCleanlyWithoutSimultaneousScrollOrTapLeaks() throws {

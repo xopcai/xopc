@@ -4,6 +4,7 @@ import { SystemPromptBuilder } from '../service-prompt-builder.js';
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
 import { requireXopcDatabase } from '../../../storage/sqlite/connection.js';
 import { assistantAgentId } from '../../../assistant/repository.js';
+import { applyUserProfilePatch } from '../../../user-model/profile.js';
 import { PROMPT_CACHE_BOUNDARY } from '../cache-boundary.js';
 
 describe('SystemPromptBuilder project scope', () => {
@@ -80,5 +81,23 @@ describe('SystemPromptBuilder runtime responsibility', () => {
     expect(fullWorkerPrompt).toContain('### Task Contract');
     expect(fullWorkerPrompt).toContain('Read named inputs directly. Search only if missing');
     expect(fullWorkerPrompt).not.toContain('## Personal Assistant');
+  });
+
+  it('passes synced UI locale into response language fallback for attachment-only turns', () => {
+    requireXopcDatabase();
+    applyUserProfilePatch({ locale: 'zh-CN' });
+    const builder = new SystemPromptBuilder({ workspace: '/workspace', config: {} as never,
+      skillManager: { getPromptForSkillAllowlist: () => '' } as never });
+
+    const prompt = builder.build([], {
+      agentProfile: { name: 'Smart Assistant', language: 'en' },
+    });
+
+    expect(prompt).toContain(
+      'On system triggers or attachment-only messages with no identifiable language, ignore runtime metadata and follow the latest actual user message (or Simplified Chinese).',
+    );
+    expect(prompt).toContain(
+      'Only when neither the current nor any earlier user message has an identifiable language, fall back to the user locale (Simplified Chinese), or else the Agent primary language (English).',
+    );
   });
 });

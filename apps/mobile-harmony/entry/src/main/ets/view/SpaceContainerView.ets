@@ -41,6 +41,7 @@ export struct XopcSpaceContainerView {
   @Param bottomChromeInset: number = 0;
   @Param isPinnedToBottomBar: boolean = false;
   @Param canPinToBottomBar: boolean = false;
+  @Param findInPage: string = '';
   @Event onOpenSidebar: () => void = (): void => {};
   @Event onBack: () => void = (): void => {};
   @Event onOpenHub: () => void = (): void => {};
@@ -396,6 +397,7 @@ export struct XopcSpaceContainerView {
               readAsset: this.resolveSpaceAssetSync,
               jsProxy: this.bridge.jsProxy,
               reloadToken: this.reloadToken,
+              findInPage: this.findInPage,
               onControllerReady: (ctrl: webview.WebviewController): void => {
                 this.webController = ctrl;
               },

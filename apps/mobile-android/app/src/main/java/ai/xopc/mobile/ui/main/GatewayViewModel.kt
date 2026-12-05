@@ -689,6 +689,7 @@ class GatewayViewModel internal constructor(application: Application, private va
   private var recentConversationsJob: Job? = null
   private var remoteConversationOffset = 0
   private var historyRevision = 0
+  private val importingDraftAttachments = mutableSetOf<Pair<String, String>>()
   private var contextRevision = 0
   private var historyJob: Job? = null
   private var desktopTargetJob: Job? = null
@@ -4060,7 +4061,10 @@ class GatewayViewModel internal constructor(application: Application, private va
       draftText = if (initialDraft.isNotBlank()) initialDraft else cached?.draftText.orEmpty(),
       draftRefs = cached?.draftRefs.orEmpty(),
       draftAttachments = cached?.draftAttachments.orEmpty(),
-      attachmentLoading = false, attachmentError = false,
+      attachmentLoading = it.profile?.gatewayId?.let { gatewayId ->
+        (gatewayId to id) in importingDraftAttachments
+      } == true,
+      attachmentError = false,
       historyLoading = !hasCachedContent,
       historyTranscriptId = cached?.historyTranscriptId,
       historyLastSeq = cached?.historyLastSeq,
@@ -5263,8 +5267,8 @@ class GatewayViewModel internal constructor(application: Application, private va
       preserveDraft = true)
   }
 
-  fun addDraftAttachment(gatewayId: String, conversationId: String, uri: Uri) =
-    importDraftAttachment(gatewayId, conversationId, uri, captured = false)
+  fun addDraftAttachments(gatewayId: String, conversationId: String, uris: List<Uri>) =
+    importDraftAttachments(gatewayId, conversationId, uris)
 
   suspend fun previewDraftImage(conversationId: String, item: ChatAttachment): Bitmap? {
     if (mutableState.value.selectedConversationId != conversationId ||
@@ -5322,37 +5326,57 @@ class GatewayViewModel internal constructor(application: Application, private va
   }
 
   fun addCapturedDraftAttachment(gatewayId: String, conversationId: String, uri: Uri) =
-    importDraftAttachment(gatewayId, conversationId, uri, captured = true)
+    importDraftAttachments(gatewayId, conversationId, listOf(uri), capturedUri = uri)
 
-  private fun importDraftAttachment(gatewayId: String, conversationId: String, uri: Uri,
-    captured: Boolean) {
+  private fun importDraftAttachments(
+    gatewayId: String,
+    conversationId: String,
+    uris: List<Uri>,
+    capturedUri: Uri? = null,
+  ) {
     val current = mutableState.value
+    val scope = gatewayId to conversationId
     if (current.profile?.gatewayId != gatewayId || current.selectedConversationId != conversationId ||
-      current.attachmentLoading || current.sending || current.pendingInput != null) {
-      if (captured) CameraCaptureStore.discard(getApplication(), uri)
+      uris.isEmpty() || current.attachmentLoading || current.sending || current.pendingInput != null ||
+      !importingDraftAttachments.add(scope)) {
+      if (capturedUri != null) CameraCaptureStore.discard(getApplication(), capturedUri)
       return
     }
     mutableState.update { it.copy(attachmentLoading = true, attachmentError = false) }
     viewModelScope.launch {
+      val available = (ai.xopc.mobile.gateway.ChatAttachmentStore.MAX_ATTACHMENTS - current.draftAttachments.size)
+        .coerceAtLeast(0)
+      var failed = uris.size > available
+      var items: List<ChatAttachment>? = null
       try {
-        runInterruptible(Dispatchers.IO) {
-          conversations.addComposerAttachment(gatewayId, conversationId, uri)
+        for (uri in uris.take(available)) {
+          try {
+            runInterruptible(Dispatchers.IO) {
+              conversations.addComposerAttachment(gatewayId, conversationId, uri)
+            }
+          } catch (error: CancellationException) {
+            throw error
+          } catch (error: Exception) {
+            failed = true
+            Log.w("XopcAndroid", "Attachment import failed: ${error.javaClass.simpleName}")
+          }
         }
         if (mutableState.value.profile?.gatewayId == gatewayId &&
           mutableState.value.selectedConversationId == conversationId) {
-          val items = runInterruptible(Dispatchers.IO) { conversations.composerAttachments(conversationId) }
-          mutableState.update { it.copy(draftAttachments = items, attachmentLoading = false) }
+          items = runInterruptible(Dispatchers.IO) { conversations.composerAttachments(conversationId) }
         }
       } catch (error: CancellationException) {
         throw error
-      } catch (error: Exception) {
-        Log.w("XopcAndroid", "Attachment import failed: ${error.javaClass.simpleName}:${error.message}")
-        if (mutableState.value.profile?.gatewayId == gatewayId &&
-          mutableState.value.selectedConversationId == conversationId) mutableState.update {
-          it.copy(attachmentLoading = false, attachmentError = true)
-        }
+      } catch (_: Exception) {
+        failed = true
       } finally {
-        if (captured) CameraCaptureStore.discard(getApplication(), uri)
+        importingDraftAttachments.remove(scope)
+        mutableState.update {
+          if (it.profile?.gatewayId == gatewayId && it.selectedConversationId == conversationId) {
+            it.copy(draftAttachments = items ?: it.draftAttachments, attachmentLoading = false, attachmentError = failed)
+          } else it
+        }
+        if (capturedUri != null) CameraCaptureStore.discard(getApplication(), capturedUri)
       }
     }
   }

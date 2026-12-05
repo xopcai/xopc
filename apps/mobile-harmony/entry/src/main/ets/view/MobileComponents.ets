@@ -1,11 +1,14 @@
 import { CHAT_MESSAGE_TAP_SLOP_VP } from '../common/chatSidebarGesture';
-import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, xopcBackIcon } from '../common/designTokens';
+import { ROOT_DOCK_CONTROL_HEIGHT_VP, ROOT_DOCK_HORIZONTAL_PADDING_VP, ROOT_DOCK_KEYBOARD_SPACING_VP,
+  ROOT_DOCK_TOP_PADDING_VP } from '../common/composerLayout';
+import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, XOPC_RADIUS_COMPOSER, xopcBackIcon } from '../common/designTokens';
+import { FLOATING_TAB_BAR_COMPOSER_GAP_VP } from '../common/mobileTabNavigation';
 import {
   XOPC_MOTION_SKELETON_MS,
   xopcClickEffect,
   xopcRevealTransition,
 } from '../common/motionTokens';
-import { appThemeColors, XopcThemeColors } from '../common/themePalette';
+import { appThemeColors, xopcSurfaceBackgroundHex, XopcThemeColors } from '../common/themePalette';
 import { userErrorMessage, userErrorTitle } from '../common/userError';
 import { XopcUserErrorContext } from '../common/userErrorClassifier';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
@@ -275,6 +278,90 @@ export struct XopcPageSearchField {
         }, 50);
       })
       .onDisAppear((): void => { clearTimeout(this.focusTimer); })
+  }
+}
+
+export const XOPC_DOCK_FADE_HEIGHT_VP: number = 16;
+const ROOT_DOCK_SEARCH_TAB_SPACING_VP: number = FLOATING_TAB_BAR_COMPOSER_GAP_VP + ROOT_DOCK_KEYBOARD_SPACING_VP;
+export const XOPC_DOCK_SEARCH_HEIGHT_VP: number = ROOT_DOCK_TOP_PADDING_VP + ROOT_DOCK_CONTROL_HEIGHT_VP + ROOT_DOCK_SEARCH_TAB_SPACING_VP;
+
+export function xopcDockControlShadow(elevated: boolean = true): ShadowOptions {
+  return { radius: 8, offsetY: 2, color: elevated ? '#18000000' : Color.Transparent };
+}
+
+export function xopcDockGradient(colors: XopcThemeColors, measuredHeight: number, enabled: boolean): LinearGradientOptions {
+  if (!enabled) {
+    return { direction: GradientDirection.Bottom, colors: [[Color.Transparent, 0], [Color.Transparent, 1]] };
+  }
+  const midpoint = XOPC_DOCK_FADE_HEIGHT_VP + ROOT_DOCK_TOP_PADDING_VP + ROOT_DOCK_CONTROL_HEIGHT_VP / 2;
+  const height = Math.max(midpoint, measuredHeight);
+  const canvas = xopcSurfaceBackgroundHex(colors.scheme, !colors.light).slice(1);
+  return {
+    direction: GradientDirection.Bottom,
+    colors: [['#00' + canvas, 0], ['#A3' + canvas, XOPC_DOCK_FADE_HEIGHT_VP / height],
+      [colors.surface, midpoint / height], [colors.surface, 1]],
+  };
+}
+
+@ComponentV2
+export struct XopcDockSearchBar {
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Param searchLabel: Resource = $r('app.string.search');
+  @Param expanded: boolean = false;
+  @Param query: string = '';
+  @Param bottomInset: number = 0;
+  @Event onOpen: () => void = (): void => {};
+  @Event onChange: (text: string) => void = (_text: string): void => {};
+  @Event onClose: () => void = (): void => {};
+  private focusTimer: number = -1;
+
+  build() {
+    Row({ space: 8 }) {
+      if (this.expanded) {
+        Row({ space: 12 }) {
+          SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(20).fontColor([this.colors.foreground])
+            .accessibilityLevel('no')
+          TextInput({ text: this.query, placeholder: this.searchLabel }).id('dock-search-input')
+            .layoutWeight(1).height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding(0).maxLength(160).fontSize(16)
+            .fontColor(this.colors.foreground).placeholderColor(this.colors.secondary)
+            .backgroundColor(Color.Transparent).enterKeyType(EnterKeyType.Search).defaultFocus(true)
+            .onChange(this.onChange)
+            .onSubmit((): void => { this.getUIContext().getFocusController().clearFocus(); })
+            .onAppear((): void => {
+              this.focusTimer = setTimeout((): void => {
+                if (this.expanded) this.getUIContext().getFocusController().requestFocus('dock-search-input');
+              }, 50);
+            })
+            .onDisAppear((): void => { clearTimeout(this.focusTimer); })
+        }.layoutWeight(1).height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding({ left: 14, right: 14 })
+          .borderRadius(this.colors.corner(XOPC_RADIUS_COMPOSER)).backgroundColor(this.colors.panel)
+          .clip(true).shadow(xopcDockControlShadow())
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.xmark')).fontSize(21).fontColor([this.colors.foreground])
+        }.id('dock-search-close').width(ROOT_DOCK_CONTROL_HEIGHT_VP).height(ROOT_DOCK_CONTROL_HEIGHT_VP)
+          .padding(0).backgroundColor(this.colors.panel)
+          .accessibilityText($r('app.string.note_ui_close_search')).onClick(this.onClose)
+      } else {
+        Button({ type: ButtonType.Normal }) {
+          Stack({ alignContent: Alignment.Center }) {
+            Text(this.searchLabel).fontSize(16).fontColor(this.colors.secondary).maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).padding({ left: 44, right: 44 })
+            Row() {
+              SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(20).fontColor([this.colors.foreground])
+                .accessibilityLevel('no')
+              Blank().layoutWeight(1)
+            }.width('100%').padding({ left: 14, right: 14 })
+          }.width('100%')
+        }.id('dock-search-open').accessibilityText(this.searchLabel)
+          .layoutWeight(1).height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding(0)
+          .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(XOPC_RADIUS_COMPOSER))
+          .clip(true).shadow(xopcDockControlShadow())
+          .clickEffect(xopcClickEffect()).onClick(this.onOpen)
+      }
+    }.id('dock-search-bar').width('100%').padding({
+      left: ROOT_DOCK_HORIZONTAL_PADDING_VP, right: ROOT_DOCK_HORIZONTAL_PADDING_VP, top: ROOT_DOCK_TOP_PADDING_VP,
+      bottom: (this.expanded ? ROOT_DOCK_KEYBOARD_SPACING_VP : ROOT_DOCK_SEARCH_TAB_SPACING_VP) + this.bottomInset,
+    }).hitTestBehavior(HitTestMode.Default)
   }
 }
 

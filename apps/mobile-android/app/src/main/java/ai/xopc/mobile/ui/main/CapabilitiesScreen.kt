@@ -111,7 +111,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import kotlinx.coroutines.launch
 
-private enum class CapabilityCategory(val key: String, val title: Int, val icon: Int) {
+internal enum class CapabilityCategory(val key: String, val title: Int, val icon: Int) {
   Plugins("plugins", R.string.capability_plugins, R.drawable.action_capabilities),
   Skills("skills", R.string.capability_skills, R.drawable.action_task_list),
   Connections("connections", R.string.capability_connections, R.drawable.action_phone),
