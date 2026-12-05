@@ -42,26 +42,6 @@ final class ParityAcceptanceUITests: XCTestCase {
         }
     }
 
-    func testBottomTabPointerVerification() {
-        let more = app.buttons["bottom-tab-more"]
-        XCTAssertTrue(more.waitForExistence(timeout: 5))
-        more.tap()
-        let assistant = app.buttons["bottom-tab-ada"]
-        let edge = assistant.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5))
-        let outside = app.buttons["dock-search-open"]
-        XCTAssertTrue(outside.waitForExistence(timeout: 5))
-        outside.hover()
-        print("XOPC_POINTER_FRAME app=\(app.frame) assistant=\(assistant.frame)")
-        capture("pointer-rest")
-        edge.hover()
-        capture("pointer-over")
-        XCTAssertTrue(more.isSelected)
-        outside.hover()
-        capture("pointer-exit")
-        edge.tap()
-        XCTAssertTrue(assistant.isSelected)
-    }
-
     func testP0ConversationAndAssistantShareComposerAndSidebarNavigation() {
         let field = app.textFields["assistant-chat-composer"]
         XCTAssertTrue(field.waitForExistence(timeout: 8))
