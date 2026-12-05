@@ -21,7 +21,7 @@ struct BottomTabEditorSlotIcon: View {
         case .library:
             Image(systemName: selected ? "doc.on.doc.fill" : "doc.on.doc").font(.caption.weight(.semibold))
         case .more:
-            Image(systemName: "ellipsis")
+            Image(systemName: "ellipsis.circle")
         case let .pinnedSpace(spaceID):
             SpaceAppIconView(
                 iconUrl: space?.iconUrl,

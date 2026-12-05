@@ -238,7 +238,7 @@ struct SpaceDragDropDock: View {
             Image(systemName: "doc.on.doc")
                 .font(.caption.weight(.semibold))
         case .more:
-            Image(systemName: "ellipsis")
+            Image(systemName: "ellipsis.circle")
         case let .pinnedSpace(spaceID):
             let space = space(for: spaceID)
             let name = tabLabel(for: .pinnedSpace(spaceID))
