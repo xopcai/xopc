@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ada 手表交互原型</title>
+<style>
+  :root {
+    color-scheme: light;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #eef1f6;
+    color: #161b24;
+    --muted: #526075;
+    --accent: #294de0;
+    --edge: #d7deea;
+    --surface: #fbfcff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  button { font: inherit; cursor: pointer; }
+  button:focus-visible, [tabindex]:focus-visible { outline: 3px solid #4a6af1; outline-offset: 3px; }
+  main { width: min(1024px, calc(100% - 40px)); margin: 0 auto; padding: 44px 0 36px; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: clamp(26px, 4vw, 40px); line-height: 1.18; letter-spacing: -.045em; }
+  header p { color: var(--muted); margin-top: 12px; line-height: 1.55; font-size: 14px; }
+  .scenarios { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 16px; }
+  .scenarios button {
+    min-height: 44px; border-radius: 14px; padding: 0 16px; border: 1px solid var(--edge);
+    background: var(--surface); color: #273449; font-size: 14px; font-weight: 600;
+  }
+  .scenarios button[aria-pressed=true] { background: #e3eaff; color: #203db4; border-color: #aebffb; }
+  .layout {
+    display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px;
+    align-items: stretch;
+  }
+  .watch-panel, .phone-panel { border: 1px solid var(--edge); border-radius: 28px; }
+  .watch-panel {
+    display: grid; place-items: center; min-height: 474px; overflow: hidden;
+    padding: 36px 12px; background: radial-gradient(ellipse at 50% 38%, #f9faff, #e3e9f4 78%);
+  }
+  .shell { position: relative; width: min(100%, 364px); }
+  .crown {
+    position: absolute; width: 16px; height: 50px; right: -8px; top: 25%; border-radius: 7px;
+    background: repeating-linear-gradient(#585f6b 0 2px, #2d3440 2px 4px); border: 1px solid #2d3440;
+  }
+  .watch {
+    position: relative; aspect-ratio: 1; overflow: hidden; border-radius: 50%;
+    border: clamp(6px, 1.3vw, 12px) solid #242b36; background: #090d15;
+    color: #f5f7fc; box-shadow: 0 14px 32px #17244035, inset 0 0 0 1px #46505f;
+    container-type: inline-size;
+  }
+  .watch-screen {
+    height: 100%; width: 100%; display: flex; flex-direction: column; align-items: center;
+    text-align: center; padding: 10% 12% 8%; color-scheme: dark;
+  }
+  .watch h2 { font-size: clamp(13px, 5.2cqw, 19px); font-weight: 650; letter-spacing: -.02em; flex: none; }
+  .watch-detail { width: 100%; flex: 1; min-height: 0; display: grid; place-content: center; gap: 6px; }
+  .watch-detail.scrollable { display: block; overflow-y: auto; scrollbar-width: thin; padding: 12px 0 4px; }
+  .watch-detail strong { display: block; font-size: clamp(16px, 6.1cqw, 23px); line-height: 1.3; overflow-wrap: anywhere; }
+  .watch-detail p { font-size: clamp(12px, 4.2cqw, 15px); color: #b7c3d7; line-height: 1.48; overflow-wrap: anywhere; }
+  .watch-detail .reply { color: #f5f7fc; font-size: clamp(14px, 5cqw, 18px); text-align: left; }
+  .watch-detail .display-note { text-align: left; margin-top: 6px; font-size: clamp(11px, 3.8cqw, 13px); }
+  .watch-detail label { font-size: 13px; color: #b7c3d7; }
+  .watch-detail input {
+    width: 100%; min-width: 0; border-radius: 10px; min-height: 40px; padding: 8px;
+    border: 1px solid #7e8da8; background: #151d2c; color: #fff; font: inherit; font-size: 14px;
+  }
+  .avatar {
+    display: grid; place-items: center; width: clamp(38px, 17cqw, 60px); aspect-ratio: 1; margin: 0 auto 4px;
+    border: 1px solid #3a4e8a; border-radius: 50%; background: #182444; color: #a8bcff;
+    font-size: clamp(24px, 9.5cqw, 32px); line-height: 1; font-weight: 650;
+  }
+  .meter { display: flex; align-items: center; justify-content: center; gap: 4px; height: 22px; }
+  .meter i { width: 3px; height: var(--height); border-radius: 2px; background: #ff9b9b; }
+  .watch-actions { flex: none; width: min(100%, 210px); display: grid; justify-items: center; }
+  .watch-actions button { min-height: 44px; font-size: clamp(12px, 4.4cqw, 16px); border: 0; padding: 0 9px; }
+  .watch-actions .primary { background: #9bb1ff; color: #111b36; border-radius: 40px; font-weight: 680; width: 92%; }
+  .watch-actions .secondary { background: transparent; color: #beceea; border-radius: 18px; }
+  .watch-actions :disabled { opacity: .5; cursor: default; }
+  .secondary-row { display: flex; justify-content: center; }
+  .phone-panel { background: var(--surface); display: flex; flex-direction: column; gap: 20px; padding: 28px; }
+  .phone-panel h2 { font-size: 21px; letter-spacing: -.03em; }
+  .phone-content { flex: 1; display: grid; align-content: start; gap: 12px; min-width: 0; }
+  .phone-content p, .phone-content li { color: var(--muted); line-height: 1.6; font-size: 14px; }
+  .phone-content h3 { font-size: 16px; }
+  .phone-content .message {
+    border: 1px solid #dce4f4; border-radius: 14px; background: #f1f5ff; color: #203558;
+    padding: 12px; overflow-wrap: anywhere; white-space: pre-line;
+  }
+  .phone-content button {
+    min-height: 44px; justify-self: start; border: 0; border-radius: 12px; padding: 0 16px;
+    background: var(--accent); color: #fff; font-size: 14px; font-weight: 650;
+  }
+  .phone-content .assistant-message { background: #f6f8fc; color: #232f43; }
+  .footer-note { margin-top: 16px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+  @media (max-width: 700px) {
+    main { width: min(460px, calc(100% - 24px)); padding-top: 26px; }
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .watch-panel { min-height: 0; padding: 24px 16px; }
+    .phone-panel { padding: 20px; }
+  }
+  @media (max-width: 359px) {
+    .watch-screen { padding-top: 8%; padding-bottom: 6%; }
+    .watch-actions button { padding: 0 6px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Ada 手表交互原型</h1>
+    <p>在腕上问一句。需要更多细节时，回到手机上的同一段对话。</p>
+  </header>
+  <nav class="scenarios" aria-label="演示场景">
+    <button data-mode="chat" aria-pressed="true">短语音问答</button>
+    <button data-mode="pair" aria-pressed="false">首次绑定</button>
+    <button data-mode="offline" aria-pressed="false">断网与恢复</button>
+    <button data-mode="handoff" aria-pressed="false">在手机继续</button>
+  </nav>
+  <div class="layout">
+    <section class="watch-panel" aria-label="手表预览">
+      <div class="shell">
+        <span class="crown" aria-hidden="true"></span>
+        <div class="watch">
+          <div class="watch-screen" id="watch"></div>
+        </div>
+      </div>
+    </section>
+    <section class="phone-panel" aria-labelledby="phone-heading">
+      <h2 id="phone-heading">手机端 · xopc</h2>
+      <div class="phone-content" id="phone" aria-live="polite"></div>
+    </section>
+  </div>
+  <p class="footer-note">原型使用示例对话和模拟网络。录音、播报、配对码和手机唤起均为交互演示。</p>
+</main>
+<script>
+  const watch = document.querySelector('#watch');
+  const phone = document.querySelector('#phone');
+  const modeButtons = [...document.querySelectorAll('[data-mode]')];
+  const sampleQuestion = '帮我回顾一下和设计团队开会前要准备什么。';
+  const fullReply = '会前准备两件事。先发最新稿，其次确认此次要拍板的范围。\n\n可以先发这条消息给设计团队：请大家提前看最新稿，会上集中确认首版范围和上线条件。';
+  const nextReply = '先定首版范围，再过上线条件。最后留五分钟确认负责人。';
+  let mode = 'chat';
+  let state = 'home';
+  let question = sampleQuestion;
+  let turn = 0;
+  let phoneOpened = false;
+  let online = true;
+  let pairCode = '246 813';
+  let returnState = 'home';
+  let readyAt = 0;
+  let lastReply;
+  let recordingInterval;
+  let transition;
+
+  function action(label, target, primary = false) {
+    return '<button class="' + (primary ? 'primary' : 'secondary') +
+      '" data-action="' + target + '">' + label + '</button>';
+  }
+
+  function renderWatch(detail, primary, secondary = '', scrollable = false) {
+    const detailClass = 'watch-detail' + (scrollable ? ' scrollable' : '');
+    watch.innerHTML = '<h2>Ada</h2><div class="' + detailClass + '" aria-live="polite"' +
+      (scrollable ? ' tabindex="0"' : '') + '>' + detail + '</div><div class="watch-actions">' +
+      primary + '<div class="secondary-row">' + secondary + '</div></div>';
+  }
+
+  function renderPhone(title, copy, controls = '') {
+    phone.innerHTML = '<h3></h3><p></p>';
+    phone.querySelector('h3').textContent = title;
+    phone.querySelector('p').textContent = copy;
+    if (controls) phone.insertAdjacentHTML('beforeend', controls);
+  }
+
+  function showPhoneThread() {
+    renderPhone('Ada · 当前对话', '已打开手表发来的会话位置。');
+    const userMessage = document.createElement('p');
+    userMessage.className = 'message';
+    userMessage.textContent = lastReply.question;
+    phone.append(userMessage);
+    const assistantMessage = document.createElement('p');
+    assistantMessage.className = 'message assistant-message';
+    assistantMessage.textContent = lastReply.answer;
+    phone.append(assistantMessage);
+  }
+
+  function render() {
+    switch (state) {
+      case 'pair':
+        renderWatch('<strong>连接 Ada</strong><p>在手机 xopc 确认</p><strong>' + pairCode + '</strong>',
+          action('刷新配对码', 'pair', true));
+        renderPhone('设备 · 连接手表', '核对手表上的配对码，再授权它访问当前 Gateway 的 Ada。',
+          '<button data-phone="pair">确认连接</button>');
+        return;
+      case 'record':
+        renderWatch('<strong>正在听</strong><div class="meter" aria-hidden="true">' +
+          '<i style="--height:8px"></i><i style="--height:15px"></i><i style="--height:20px"></i>' +
+          '<i style="--height:12px"></i><i style="--height:6px"></i></div><p id="duration" aria-live="off">00:00</p>',
+          action('发送', 'send', true), action('取消', 'cancel'));
+        break;
+      case 'record-limit':
+        renderWatch('<strong>录音已结束</strong><p>00:20</p>',
+          action('发送', 'send', true), action('取消', 'cancel'));
+        break;
+      case 'typing':
+        renderWatch('<label for="message">输入问题</label><input id="message" type="text" maxlength="200" autocomplete="off">',
+          action('发送', 'send-text', true), action('取消', 'cancel'));
+        break;
+      case 'transcribing':
+        renderWatch('<strong>正在识别</strong><p>正在转换语音</p>',
+          action('取消', 'cancel', true));
+        break;
+      case 'waiting':
+        renderWatch('<strong>Ada 已收到</strong><p>可以稍后回来查看</p>',
+          action('返回首页', 'leave', true));
+        break;
+      case 'away':
+        renderWatch('<span class="avatar" aria-hidden="true">A</span><p>上一条消息已发送</p>',
+          action('查看回复', 'resume', true));
+        break;
+      case 'offline':
+        renderWatch('<strong>暂时连不上</strong><p>发送结果待确认</p>',
+          action(online ? '检查发送状态' : '重试连接', 'retry', true), action('返回', 'leave-offline'));
+        renderPhone('恢复网络', '模拟网络恢复后，手表先检查上一条消息的收据。',
+          '<button data-phone="network">恢复表端网络</button>');
+        return;
+      case 'reply':
+      case 'playing':
+        renderWatch('<p class="reply">' + (turn > 1 ? nextReply : '会前先发最新稿，再确认这次要拍板的范围。') +
+          '</p>' + (state === 'playing' ? '<p class="display-note">正在播放示意</p>' : ''),
+          action('继续问', 'continue', true),
+          action(state === 'playing' ? '停止' : '听回复', 'play') + action('在手机看', 'open-phone'), true);
+        break;
+      default:
+        renderWatch('<span class="avatar" aria-hidden="true">A</span><strong>想问什么？</strong>',
+          action('说话', 'record', true), action('打字', 'typing'));
+        break;
+    }
+    if (phoneOpened && lastReply) showPhoneThread();
+    else if (mode === 'pair') renderPhone('手表已连接', '可以在设备列表查看或解除绑定。');
+    else renderPhone('Ada · 当前对话', '手表和手机共享同一段对话。点手表上的「在手机看」查看完整回复。');
+  }
+
+  function enter(next, moveFocus = true) {
+    clearInterval(recordingInterval);
+    clearTimeout(transition);
+    state = next;
+    if (next === 'reply') lastReply = { question, answer: turn > 1 ? nextReply : fullReply };
+    render();
+    if (moveFocus) {
+      const target = next === 'typing' ? watch.querySelector('input') :
+        next === 'reply' ? watch.querySelector('.watch-detail') : watch.querySelector('button');
+      target?.focus();
+    }
+    if (next === 'record') {
+      const started = Date.now();
+      recordingInterval = setInterval(() => {
+        const elapsed = Math.floor((Date.now() - started) / 1000);
+        if (elapsed >= 20) {
+          enter('record-limit');
+          return;
+        }
+        watch.querySelector('#duration').textContent = '00:' + String(elapsed).padStart(2, '0');
+      }, 250);
+    }
+    if (next === 'transcribing') {
+      transition = setTimeout(() => {
+        turn++;
+        question = turn > 1 ? '给我一个三条以内的会议议程。' : sampleQuestion;
+        if (online) acceptTurn();
+        else enter('offline');
+      }, 850);
+    }
+    if (next === 'waiting') transition = setTimeout(() => enter('reply'), Math.max(0, readyAt - Date.now()));
+  }
+
+  function acceptTurn() {
+    readyAt = Date.now() + 1700;
+    enter('waiting');
+  }
+
+  function selectMode(next) {
+    mode = next;
+    phoneOpened = false;
+    online = next !== 'offline';
+    turn = next === 'handoff' || next === 'offline' ? 1 : 0;
+    question = sampleQuestion;
+    returnState = 'home';
+    readyAt = 0;
+    lastReply = undefined;
+    for (const button of modeButtons) button.setAttribute('aria-pressed', String(button.dataset.mode === next));
+    enter({ chat: 'home', pair: 'pair', offline: 'offline', handoff: 'reply' }[next], false);
+  }
+
+  for (const button of modeButtons) button.addEventListener('click', () => selectMode(button.dataset.mode));
+
+  function sendText() {
+    const input = watch.querySelector('input');
+    if (!input.value.trim()) {
+      input.setCustomValidity('请输入问题');
+      input.reportValidity();
+      return;
+    }
+    question = input.value.trim();
+    turn++;
+    if (online) acceptTurn();
+    else enter('offline');
+  }
+
+  watch.addEventListener('click', event => {
+    const control = event.target.closest('button[data-action]');
+    if (!control) return;
+    switch (control.dataset.action) {
+      case 'record':
+      case 'continue':
+        returnState = state === 'reply' || state === 'playing' ? 'reply' : 'home';
+        enter('record');
+        break;
+      case 'typing':
+        returnState = state;
+        enter('typing');
+        break;
+      case 'cancel': enter(returnState); break;
+      case 'send':
+        enter('transcribing');
+        break;
+      case 'send-text': sendText(); break;
+      case 'leave': enter('away'); break;
+      case 'leave-offline': enter('home'); break;
+      case 'resume': enter(Date.now() >= readyAt ? 'reply' : 'waiting'); break;
+      case 'retry':
+        if (online) acceptTurn();
+        else {
+          const feedback = watch.querySelector('.watch-detail p');
+          feedback.textContent = '网络仍不可用，发送结果待确认';
+        }
+        break;
+      case 'play': enter(state === 'playing' ? 'reply' : 'playing'); break;
+      case 'open-phone':
+        phoneOpened = true;
+        showPhoneThread();
+        break;
+      case 'pair':
+        pairCode = pairCode === '246 813' ? '719 452' : '246 813';
+        enter('pair');
+        break;
+    }
+  });
+
+  watch.addEventListener('input', event => {
+    if (event.target instanceof HTMLInputElement) event.target.setCustomValidity('');
+  });
+
+  watch.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+      event.preventDefault();
+      sendText();
+    }
+  });
+
+  phone.addEventListener('click', event => {
+    const control = event.target.closest('button[data-phone]');
+    if (!control) return;
+    if (control.dataset.phone === 'pair') enter('home');
+    if (control.dataset.phone === 'network') {
+      online = true;
+      enter('offline');
+      renderPhone('表端网络已恢复', '点手表上的「检查发送状态」找回这次回复。');
+    }
+  });
+
+  render();
+</script>
+</body>
+</html>
