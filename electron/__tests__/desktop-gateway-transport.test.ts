@@ -109,6 +109,39 @@ it('relays realtime and closes the old connection on Gateway switch', async () =
   expect((await fetch(transport.origin + '/api/config', { headers: { Cookie: cookie } })).status).toBe(401);
 });
 
+it('returns structured 401 auth codes so renderer session bootstrap can exchange the desktop credential', async () => {
+  const a = await backend('a'), b = await backend('b');
+  transport.select(a);
+
+  const initialProbe = await fetch(transport.origin + '/api/browser-session');
+  expect(initialProbe.status).toBe(401);
+  expect(await initialProbe.json()).toMatchObject({ code: 'missing_credential' });
+
+  const missingAuthPost = await fetch(transport.origin + '/api/browser-session', {
+    method: 'POST',
+    headers: { Origin: transport.origin },
+  });
+  expect(missingAuthPost.status).toBe(401);
+  expect(await missingAuthPost.json()).toMatchObject({ code: 'missing_credential' });
+
+  const invalidAuthPost = await fetch(transport.origin + '/api/browser-session', {
+    method: 'POST',
+    headers: { Origin: transport.origin, Authorization: 'Bearer wrong-credential' },
+  });
+  expect(invalidAuthPost.status).toBe(401);
+  expect(await invalidAuthPost.json()).toMatchObject({ code: 'invalid_credential' });
+
+  const cookie = await login();
+  const activeSession = await fetch(transport.origin + '/api/browser-session', { headers: { Cookie: cookie } });
+  expect(activeSession.status).toBe(200);
+  expect(await activeSession.json()).toMatchObject({ conversationId: 'a:owner' });
+
+  transport.select(b);
+  const expiredProbe = await fetch(transport.origin + '/api/browser-session', { headers: { Cookie: cookie } });
+  expect(expiredProbe.status).toBe(401);
+  expect(await expiredProbe.json()).toMatchObject({ code: 'browser_session_expired' });
+});
+
 
 it('preserves client ownership through real side chat routes for create, reads, heartbeat and close', async () => {
   const owner = 'side-chat-client';
