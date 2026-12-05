@@ -188,8 +188,6 @@ struct TaskConversationView: View {
 extension TaskConversationView {
     private func taskComposerDock(_ composer: AssistantComposer) -> some View {
         let showCollar = !taskComposerFocused || taskNeedsAttention
-        var dockedComposer = composer
-        dockedComposer.embeddedInDock = showCollar
         return ChatComposerContextDock(showsCollar: showCollar) {
             taskDetailsChip
             if let projectName, !projectName.isEmpty {
@@ -207,7 +205,7 @@ extension TaskConversationView {
                 .background(mobileTheme.panel, in: Capsule())
             }
         } composer: {
-            dockedComposer
+            composer
         }
         .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: showCollar)
     }

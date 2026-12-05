@@ -391,7 +391,7 @@ struct AssistantView<Dock: View>: View {
                         ChatComposerContextDock(showsCollar: showCollar) {
                             composerContextChips
                         } composer: {
-                            bottomDock(makeComposer(embeddedInDock: showCollar))
+                            bottomDock(makeComposer())
                         }
                         .padding(.bottom, bottomComposerSpacing)
                         .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: showCollar)
@@ -1702,7 +1702,7 @@ struct AssistantView<Dock: View>: View {
         scheduleSheetPresentation = ChatScheduleSheetPresentation()
     }
 
-    private func makeComposer(embeddedInDock: Bool = false) -> AssistantComposer {
+    private func makeComposer() -> AssistantComposer {
         let key = suggestionKey
         let suggestion = state.visibleNextTurnSuggestion(using: configuration).flatMap { item in
             item.conversationId == key.conversationID && item.transcriptId == key.transcriptID &&
@@ -1710,7 +1710,6 @@ struct AssistantView<Dock: View>: View {
         }
         return AssistantComposer(
             configuration: configuration,
-            embeddedInDock: embeddedInDock,
             isActive: isActive,
             rootChat: rootChat,
             focusAllowed: isActive && !sidebarOpen && !startingVoice && !state.isLoadingHistory && state.clarification?.kind != "approval",

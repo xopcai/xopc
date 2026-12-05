@@ -1,10 +1,31 @@
-import { xopcClickEffect } from '../common/motionTokens';
+import { deviceInfo } from '@kit.BasicServicesKit';
+import { vibrator } from '@kit.SensorServiceKit';
+import { xopcConfirmDialog, xopcSheetOptions } from '../common/dialogActions';
+import { XOPC_MOTION_EXIT_MS, XOPC_MOTION_MICRO_MS, xopcClickEffect, xopcStandardCurve } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
+import { XopcConversationUnreadItem } from '../model/assistant';
 import { XopcMobileRoute } from '../model/home';
 import { XopcSessionItem } from '../model/chat';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
+import { resolveSessionRowActiveRun, resolveSessionRowUnreadCount } from '../viewmodel/assistantViewModel';
+import { XopcConversationShare } from './ConversationShare';
+import { XopcSessionRenameForm } from './SessionRenameForm';
 
 const SIDEBAR_TAP_SLOP_VP = 8;
+
+class XopcSidebarMenuAccessibility implements AttributeModifier<ButtonAttribute> {
+  private open: () => void;
+
+  constructor(open: () => void) {
+    this.open = open;
+  }
+
+  applyNormalAttribute(button: ButtonAttribute): void {
+    if (deviceInfo.sdkApiVersion >= 26) {
+      button.accessibilityCustomActions([{ name: $r('app.string.sidebar_conversation_actions'), onAction: this.open }]);
+    }
+  }
+}
 
 @ComponentV2
 export struct XopcChatSidebar {
@@ -18,6 +39,30 @@ export struct XopcChatSidebar {
   @Param recentLoading: boolean = false;
   @Param recentHasMore: boolean = false;
   @Param recentError: boolean = false;
+  @Param actionsBusy: boolean = false;
+  @Param actionError: string = '';
+  @Param dismissMenuRevision: number = 0;
+  @Param unreadByConversation: Map<string, XopcConversationUnreadItem> = new Map<string, XopcConversationUnreadItem>();
+  @Param unreadVersion: number = 0;
+  @Param unreadSummaryLoaded: boolean = false;
+  @Event onMarkRead: (id: string, transcriptId: string, seq: number) => void =
+    (_id: string, _transcriptId: string, _seq: number): void => {};
+  @Event onRename: (id: string, name: string) => Promise<boolean> =
+    async (_id: string, _name: string): Promise<boolean> => false;
+  @Event onMutate: (item: XopcSessionItem, action: string) => void =
+    (_item: XopcSessionItem, _action: string): void => {};
+  @Event onMenuVisibilityChange: (open: boolean) => void = (_open: boolean): void => {};
+  @Local menuConversation: XopcSessionItem | undefined = undefined;
+  @Local menuClosing: boolean = false;
+  @Local menuOffsetX: number = 0;
+  @Local menuOffsetY: number = 0;
+  @Local menuWidth: number = 220;
+  @Local menuHeight: number = 0;
+  @Local renameOpen: boolean = false;
+  @Local shareOpen: boolean = false;
+  @Local renameText: string = '';
+  @Local renameAttempted: boolean = false;
+  @Local actionItemKey: string = '';
   @Event onOpenConversation: (id: string) => void = (_id: string): void => {};
   @Event onLoadMore: () => void = (): void => {};
   @Event onRetry: () => void = (): void => {};
@@ -31,6 +76,170 @@ export struct XopcChatSidebar {
     this.onNavigate({ page, itemId: '' });
   }
 
+  private titleFor(item: XopcSessionItem): string {
+    return item.name?.trim() || item.title?.trim() || item.displayName?.trim() || '';
+  }
+
+  private unreadFor(item: XopcSessionItem): XopcConversationUnreadItem | undefined {
+    const _version = this.unreadVersion;
+    return this.unreadByConversation.get(item.key);
+  }
+
+  private canMarkRead(item: XopcSessionItem): boolean {
+    const live = this.unreadFor(item);
+    return !!(live?.transcriptId || item.transcriptId) &&
+      resolveSessionRowUnreadCount(live, item.unreadCount, this.unreadSummaryLoaded) > 0;
+  }
+
+  private canDelete(item: XopcSessionItem): boolean {
+    return !resolveSessionRowActiveRun(this.unreadFor(item), item.hasActiveRun, this.unreadSummaryLoaded);
+  }
+
+  private openMenu(item: XopcSessionItem, haptic: boolean = false): void {
+    if (!this.interactive || this.menuConversation || this.menuClosing || this.actionsBusy) return;
+    const context = this.getUIContext();
+    const components = context.getComponentUtils();
+    const host = components.getRectangleById('chat-sidebar-layer');
+    const list = components.getRectangleById('chat-sidebar-list');
+    const row = components.getRectangleById('chat-sidebar-conversation-' + item.key);
+    if (!host.size.width || !list.size.height || !row.size.height) return;
+    const width = context.px2vp(list.size.width);
+    const top = context.px2vp(list.windowOffset.y - host.windowOffset.y);
+    const bottom = top + context.px2vp(list.size.height);
+    const rowTop = context.px2vp(row.windowOffset.y - host.windowOffset.y);
+    const below = rowTop + context.px2vp(row.size.height) + 6;
+    this.menuWidth = Math.min(220, width);
+    this.menuHeight = Math.min(this.canMarkRead(item) ? 277 : 233, bottom - top);
+    const above = rowTop - this.menuHeight - 6;
+    this.menuOffsetX = context.px2vp(list.windowOffset.x - host.windowOffset.x);
+    this.menuOffsetY = Math.max(top, Math.min(bottom - this.menuHeight,
+      below + this.menuHeight <= bottom || above < top ? below : above));
+    this.menuConversation = item;
+    this.onMenuVisibilityChange(true);
+    if (haptic) {
+      vibrator.startVibration({ type: 'time', duration: 12 }, { id: 0, usage: 'touch' }).catch((): void => {});
+    }
+  }
+
+  @Monitor('dismissMenuRevision')
+  onDismissMenuRequest(): void {
+    this.dismissMenu();
+  }
+
+  private dismissMenu(action: string = ''): void {
+    const item = this.menuConversation;
+    if (!item || this.menuClosing) return;
+    this.menuClosing = true;
+    this.menuConversation = undefined;
+    const delay = this.layout.reduceMotion ? 0 : XOPC_MOTION_MICRO_MS;
+    setTimeout((): void => {
+      this.menuClosing = false;
+      this.onMenuVisibilityChange(false);
+      if (action) void this.performMenuAction(item, action);
+    }, delay);
+  }
+
+  private menuTransition(): TransitionEffect {
+    if (this.layout.reduceMotion) return TransitionEffect.IDENTITY;
+    return TransitionEffect.asymmetric(
+      TransitionEffect.opacity(0).combine(TransitionEffect.scale({ x: 0.97, y: 0.97 }))
+        .animation({ duration: XOPC_MOTION_EXIT_MS, curve: xopcStandardCurve() }),
+      TransitionEffect.opacity(0).combine(TransitionEffect.scale({ x: 0.97, y: 0.97 }))
+        .animation({ duration: XOPC_MOTION_MICRO_MS, curve: xopcStandardCurve() }),
+    );
+  }
+
+  private async performMenuAction(item: XopcSessionItem, action: string): Promise<void> {
+    if (!this.interactive || this.actionsBusy || !action) return;
+    if (action === 'mark-read') {
+      const live = this.unreadFor(item);
+      const transcript = live?.transcriptId || item.transcriptId || '';
+      if (transcript) this.onMarkRead(item.key, transcript, live?.lastSeq ?? item.lastSeq ?? 0);
+      return;
+    }
+    if (action === 'share' || action === 'rename') {
+      this.actionItemKey = item.key;
+      if (action === 'share') this.shareOpen = true;
+      else {
+        this.renameText = this.titleFor(item);
+        this.renameAttempted = false;
+        this.renameOpen = true;
+      }
+      return;
+    }
+    if (action === 'delete') {
+      if (!this.canDelete(item)) return;
+      const confirmed = await xopcConfirmDialog(this.getUIContext(), {
+        title: $r('app.string.delete'),
+        message: $r('app.string.sidebar_delete_conversation', this.titleFor(item)),
+        confirmLabel: $r('app.string.delete'),
+        destructive: true,
+      });
+      if (!confirmed || !this.interactive || !this.canDelete(item)) return;
+    }
+    this.onMutate(item, action);
+  }
+
+  @Builder
+  menuItem(action: string, label: Resource, icon: Resource, allowed: boolean = true) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 10 }) {
+        SymbolGlyph(icon).fontSize(19)
+          .fontColor([action === 'delete' ? this.colors.danger : this.colors.foreground])
+          .accessibilityLevel('no')
+        Text(label).fontSize(16).fontColor(action === 'delete' ? this.colors.danger : this.colors.foreground)
+      }.width('100%').alignItems(VerticalAlign.Center)
+    }.id('chat-sidebar-action-' + action).height(44).width('100%')
+      .padding({ left: 14, right: 14 }).borderRadius(0)
+      .backgroundColor(Color.Transparent).accessibilityText(label)
+      .enabled(allowed)
+      .onClick((): void => { this.dismissMenu(action); })
+  }
+
+  @Builder
+  conversationMenu(item: XopcSessionItem) {
+    Scroll() {
+      Column() {
+        if (this.canMarkRead(item)) {
+          this.menuItem('mark-read', $r('app.string.sessions_mark_read'), $r('sys.symbol.checkmark_circle'))
+        }
+        if (item.status === 'pinned') {
+          this.menuItem('unpin', $r('app.string.unpin'), $r('sys.symbol.pin'))
+        } else {
+          this.menuItem('pin', $r('app.string.pin'), $r('sys.symbol.pin'))
+        }
+        this.menuItem('rename', $r('app.string.sessions_rename'), $r('sys.symbol.pencil_line'))
+        this.menuItem('share', $r('app.string.chat_share'), $r('sys.symbol.share'))
+        this.menuItem('archive', $r('app.string.archive'), $r('sys.symbol.archivebox'))
+        Divider().color(this.colors.border).strokeWidth(1).margin({ left: 12, right: 12 })
+        this.menuItem('delete', $r('app.string.delete'), $r('sys.symbol.trash'), this.canDelete(item))
+      }.width('100%').padding({ top: 6, bottom: 6 })
+    }.id('chat-sidebar-conversation-menu').width(this.menuWidth).height(this.menuHeight)
+      .backgroundColor(this.colors.panel).scrollBar(BarState.Off)
+      .borderRadius(this.colors.corner(18)).clip(true)
+      .shadow({ radius: 12, color: '#26000000', offsetY: 5 })
+      .position({ x: this.menuOffsetX, y: this.menuOffsetY })
+      .transition(this.menuTransition())
+  }
+
+  @Builder
+  renameSheet() {
+    XopcSessionRenameForm({
+      name: this.renameText, busy: this.actionsBusy, error: this.renameAttempted ? this.actionError : '',
+      onChange: (name: string): void => { this.renameText = name; },
+      onCancel: (): void => { this.renameOpen = false; },
+      onSave: async (): Promise<void> => {
+        this.renameAttempted = true;
+        if (await this.onRename(this.actionItemKey, this.renameText)) this.renameOpen = false;
+      },
+    })
+  }
+
+  @Builder
+  shareSheet() {
+    XopcConversationShare({ conversationId: this.actionItemKey, onClose: (): void => { this.shareOpen = false; } })
+  }
+
   @Builder
   sectionHeading(label: Resource) {
     Text(label).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
@@ -40,15 +249,24 @@ export struct XopcChatSidebar {
   @Builder
   historyEntry(item: XopcSessionItem) {
     Button({ type: ButtonType.Normal }) {
-      Text(item.name?.trim() || item.title?.trim() || item.displayName?.trim() || $r('app.string.sessions'))
+      Text(this.titleFor(item) || $r('app.string.sessions'))
         .fontSize(15).fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontWeight(this.selectedConversationId === item.key ? FontWeight.Medium : FontWeight.Normal)
         .width('100%').textAlign(TextAlign.Start)
     }.id('chat-sidebar-conversation-' + item.key).width('100%').height(44)
-      .backgroundColor(this.selectedConversationId === item.key ? this.colors.accentSoft : Color.Transparent)
+      .backgroundColor(this.menuConversation?.key === item.key ? this.colors.active
+        : this.selectedConversationId === item.key ? this.colors.accentSoft : Color.Transparent)
       .borderRadius(this.colors.corner(10)).padding({ left: 12, right: 12 })
       .accessibilitySelected(this.selectedConversationId === item.key)
+      .attributeModifier(new XopcSidebarMenuAccessibility((): void => { this.openMenu(item); }))
       .onClick((): void => { this.onOpenConversation(item.key); }, SIDEBAR_TAP_SLOP_VP)
+      .onMouse((event: MouseEvent): void => {
+        if (event.button === MouseButton.Right && event.action === MouseAction.Release) {
+          event.stopPropagation();
+          this.openMenu(item);
+        }
+      })
+      .gesture(LongPressGesture({ duration: 300, repeat: false }).onAction((): void => { this.openMenu(item, true); }))
   }
 
   @Builder
@@ -148,11 +366,29 @@ export struct XopcChatSidebar {
         .alignItems(HorizontalAlign.Start).backgroundColor(this.colors.panel)
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
         .translate({ x: (this.reveal - 1) * this.drawerWidth })
-    }.width('100%').height('100%')
+        .accessibilityLevel(this.menuConversation ? 'no-hide-descendants' : 'auto')
+      if (this.menuConversation || this.menuClosing) {
+        Column().width('100%').height('100%').backgroundColor(Color.Transparent)
+          .accessibilityLevel('no').onClick((): void => { this.dismissMenu(); })
+      }
+      if (this.menuConversation) {
+        this.conversationMenu(this.menuConversation)
+      }
+      Column().width(0).height(0)
+        .bindSheet($$this.renameOpen, this.renameSheet, xopcSheetOptions('compact'))
+      Column().width(0).height(0)
+        .bindSheet($$this.shareOpen, this.shareSheet, xopcSheetOptions('immersive', { backgroundColor: this.colors.panel }))
+    }.id('chat-sidebar-layer').width('100%').height('100%')
       .priorityGesture(PanGesture({ direction: PanDirection.Left, distance: SIDEBAR_TAP_SLOP_VP })
-        .onActionUpdate((event: GestureEvent): void => { this.onDismissDrag(event.offsetX); })
-        .onActionEnd((event: GestureEvent): void => { this.onDismissEnd(event.offsetX, event.velocityX); })
-        .onActionCancel((): void => { this.onDismissEnd(0, 0); }))
+        .onActionUpdate((event: GestureEvent): void => {
+          if (!this.menuConversation && !this.menuClosing) this.onDismissDrag(event.offsetX);
+        })
+        .onActionEnd((event: GestureEvent): void => {
+          if (!this.menuConversation && !this.menuClosing) this.onDismissEnd(event.offsetX, event.velocityX);
+        })
+        .onActionCancel((): void => {
+          if (!this.menuConversation && !this.menuClosing) this.onDismissEnd(0, 0);
+        }))
       .hitTestBehavior(this.interactive ? HitTestMode.Default : HitTestMode.None)
       .accessibilityLevel(this.interactive ? 'auto' : 'no-hide-descendants')
   }
