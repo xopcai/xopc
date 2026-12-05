@@ -60,10 +60,9 @@ enum SpaceScheduleResolver {
             scheduledNow: scheduledNow
         )
 
-        let hasUserCustomization = !layout.replacedMobileTabs.isEmpty
-            || !layout.mobileTabOrder.isEmpty
-            || !resolvedPinIDs.isEmpty
-        if preferFourCoreTabs, !hasUserCustomization {
+        let hasModernOrder = layout.mobileTabOrder.contains("more")
+        // Legacy native order alone still represented the old five-tab dock.
+        if preferFourCoreTabs, !hasModernOrder, layout.replacedMobileTabs.isEmpty, resolvedPinIDs.isEmpty {
             return ResolvedMobileTabLayout(
                 visibleBottomTabs: MobileTab.primaryTabs,
                 relocatedCoreTabs: [.notes, .library],
@@ -78,7 +77,7 @@ enum SpaceScheduleResolver {
         }
         let defaultNonAda = allowedCoreTabs + resolvedPinIDs.map { MobileTab.pinnedSpace($0) }
 
-        if preferFourCoreTabs, layout.mobileTabOrder.contains("more") {
+        if preferFourCoreTabs, hasModernOrder {
             let shortcuts = compactShortcutTabs(tokens: layout.mobileTabOrder, allowedTabs: defaultNonAda, pinOriginMap: pinOriginMap)
             return ResolvedMobileTabLayout(visibleBottomTabs: shortcuts, relocatedCoreTabs: replaced,
                                            activeScheduledSpaceIDs: scheduledSet)

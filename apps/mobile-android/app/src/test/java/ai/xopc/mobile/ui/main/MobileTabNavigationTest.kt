@@ -54,6 +54,16 @@ class MobileTabNavigationTest {
   }
 
   @Test
+  fun restoredLegacyOrderUsesFourTabDefault() {
+    val layout = SpacesLayout.Empty.copy(mobileTabOrder = listOf("conversations", "notes", "workbench", "library"))
+
+    val resolved = SpaceScheduleResolver.resolveMobileTabLayout(layout, emptySet(), preferFourCoreTabs = true)
+
+    assertEquals(listOf(MobileTab.Conversations, MobileTab.Ada, MobileTab.Workbench, MobileTab.More), resolved.visibleBottomTabs)
+    assertEquals(listOf(ReplaceableMobileTab.Notes, ReplaceableMobileTab.Library), resolved.relocatedCoreTabs)
+  }
+
+  @Test
   fun quickPinReplacesTheShortcutAndKeepsTheFourTabDock() {
     val tabs = MobileTab.primaryTabs
     val notes = ReplaceableMobileTab.Notes

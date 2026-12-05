@@ -291,6 +291,8 @@
     <string name="conversations_discard_error">丢弃草稿失败，请重试。</string>
     <string name="conversations_cancel">取消</string>
     <string name="conversations_rename">重命名</string>
+    <string name="sidebar_delete_conversation">删除「%1$s」及其历史记录？此操作无法撤销。</string>
+    <string name="sidebar_share_conversation">分享</string>
     <string name="conversations_more_actions">更多对话操作</string>
     <string name="conversations_name">名称</string>
     <string name="conversations_save">保存</string>
