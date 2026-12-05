@@ -878,7 +878,6 @@ struct AppRootView: View {
                         ScrollView { moreCardMenu(page: page, pinTab: menu.pinTab) }
                     }
                     .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(18)))
-                    .shadow(color: .black.opacity(0.14), radius: 12, y: 5)
                     .accessibilityAddTraits(.isModal)
                     .accessibilityAction(.escape) { dismissMoreCardMenu() }
                 }
@@ -996,8 +995,7 @@ struct AppRootView: View {
         let face = moreCardFace(title, icon: icon, colors: colors, indicator: indicator)
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 108, alignment: .topLeading)
-            .background(mobileTheme.panel, in: shape)
-            .overlay { shape.strokeBorder(moreDropTarget == entry ? mobileTheme.action : .clear) }
+            .background(moreDropTarget == entry ? mobileTheme.accentSoft : mobileTheme.panel, in: shape)
             .contentShape(shape)
 
         return Group {
