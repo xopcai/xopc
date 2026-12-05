@@ -7,6 +7,7 @@ import { performance } from 'node:perf_hooks';
 import type { Api, Model } from '@earendil-works/pi-ai';
 import { config as loadEnvironment } from 'dotenv';
 
+import { AgentCatalogRepository } from '../src/agent-catalog/repository.js';
 import { createDelegateChildHandle } from '../src/agent/child-agent-factory.js';
 import { createBrowserUseTool } from '../src/agent/tools/browser/tool/browser-use-tool.js';
 import { createDelegateTool } from '../src/agent/tools/delegate-tool.js';
@@ -152,6 +153,9 @@ const { model, modelRef, config: loadedConfig } = resolveEvalModel(opts.modelRef
 
 // Open isolated ephemeral SQLite database so eval runs never touch ~/.xopc/xopc.db.
 openXopcDatabase({ path: join(tempRoot, 'eval.db') });
+const evalCatalog = new AgentCatalogRepository();
+evalCatalog.ensureInitialized();
+evalCatalog.markProvisioned('main');
 
 const localServer = opts.dataset || opts.suite === 'webvoyager-sample'
   ? undefined
