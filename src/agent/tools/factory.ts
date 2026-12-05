@@ -102,6 +102,7 @@ import { createImageGenerateTool } from './image-generate-tool.js';
 import { isAsyncMediaChatChannel, isAsyncMediaChatSession } from '../../media/async-chat-session.js';
 import { BrowserNotReadyError, BrowserUploadStaging, checkBrowserReadiness } from '../../browser/index.js';
 import { createBrowserDriver } from '../../browser/drivers/create-driver.js';
+import { findDesktopManagedBrowserEndpoint } from '../../browser/drivers/desktop-managed-driver.js';
 import { RemoteDeviceBrowserDriver } from '../../browser/remote/device-driver.js';
 import { RemoteDeviceBrowserRuntime } from '../../browser/remote/device-runtime.js';
 import { remoteBrowserEndpoint } from '../../browser/remote/device-target.js';
@@ -351,10 +352,15 @@ export class AgentToolsFactory {
     })).env;
   };
 
+  private desktopManagedBrowserEndpointId(): string | undefined {
+    return findDesktopManagedBrowserEndpoint(this.deps.endpointTools);
+  }
+
   private browserReadinessKey(): string {
     return JSON.stringify({
       driver: this.deps.getConfig?.()?.browser.driver ?? null,
       extensionConnected: this.hasBrowserEndpoint(),
+      desktopManagedEndpointId: this.desktopManagedBrowserEndpointId() ?? null,
     });
   }
 
@@ -393,6 +399,7 @@ export class AgentToolsFactory {
     const inflight = checkBrowserReadiness(this.deps.getConfig?.(), {
       extensionConnected: this.hasBrowserEndpoint(),
       checkExtensionInstall: false,
+      desktopManagedConnected: Boolean(this.desktopManagedBrowserEndpointId()),
     });
     this.browserReadinessCache = { key, expiresAt: now + 30_000, inflight };
     try {
@@ -477,6 +484,10 @@ export class AgentToolsFactory {
           if (!config) throw new Error('Browser configuration is unavailable');
           return config.browser;
         },
+        getDriverKey: () => JSON.stringify({
+          driver: this.deps.getConfig?.()?.browser.driver ?? null,
+          desktopManagedEndpointId: this.desktopManagedBrowserEndpointId() ?? null,
+        }),
         createDriver: async () => {
           const config = this.deps.getConfig?.();
           if (!config) throw new Error('Browser configuration is unavailable');
@@ -486,6 +497,7 @@ export class AgentToolsFactory {
           return createBrowserDriver(config.browser, this.deps.endpointTools!, {
             downloadsDir: join(resolveStateDir(), 'runtime', 'browser-staging', 'downloads'),
             storageStatePath: join(resolveStateDir(), 'runtime', 'browser-profile', 'storage-state.json'),
+            getConversationId: (sessionId) => this.browserRuntime?.getTaskKeyForSession(sessionId),
           });
         },
         allowedUploadRoots: [this.deps.workspace],
