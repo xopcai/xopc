@@ -112,7 +112,6 @@ struct ChatSidebarView: View {
                             ScrollView { conversationMenu(menu) }
                         }
                         .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(18)))
-                        .shadow(color: .black.opacity(0.14), radius: 12, y: 5)
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("chat-sidebar-conversation-menu")
                         .accessibilityAddTraits(.isModal)
