@@ -45,14 +45,7 @@ final class ParityAcceptanceUITests: XCTestCase {
     func testP0ConversationAndAssistantShareComposerAndSidebarNavigation() {
         let field = app.textFields["assistant-chat-composer"]
         XCTAssertTrue(field.waitForExistence(timeout: 8))
-        for (id, title) in [("conversations", "对话"), ("ada", "助理"), ("workbench", "进展"), ("more", "更多")] {
-            let tab = app.buttons["bottom-tab-\(id)"]
-            XCTAssertTrue(tab.exists)
-            XCTAssertTrue(tab.isHittable)
-            XCTAssertEqual(tab.label, title)
-            XCTAssertGreaterThanOrEqual(tab.frame.height, 44)
-        }
-        assertFullWidthBottomTabs(["conversations", "ada", "workbench", "more"])
+        verifyDefaultBottomTabs()
         let sidebar = app.buttons["chat-header-sidebar"]
         let add = app.buttons["assistant-actions-toggle"]
         let voice = app.buttons["assistant-voice-toggle"]
@@ -65,33 +58,13 @@ final class ParityAcceptanceUITests: XCTestCase {
         let composerBottom = add.frame.maxY + 2
         let composerLeft = add.frame.minX - 8
         let composerRight = voice.frame.maxX + 8
-        func assertSearchAligned() {
-            let search = app.buttons["dock-search-open"]
-            XCTAssertTrue(search.waitForExistence(timeout: 5))
-            XCTAssertEqual(search.frame.height, composerHeight, accuracy: 1)
-            XCTAssertEqual(search.frame.maxY, composerBottom, accuracy: 1)
-            XCTAssertEqual(search.frame.minX, composerLeft, accuracy: 1)
-            XCTAssertEqual(search.frame.maxX, composerRight, accuracy: 1)
-        }
+        let composerFrame = CGRect(x: composerLeft, y: composerBottom - composerHeight,
+                                   width: composerRight - composerLeft, height: composerHeight)
         XCTAssertEqual(composerHeight, 48, accuracy: 1)
         XCTAssertEqual(composerLeft - app.frame.minX, 12, accuracy: 1)
         XCTAssertEqual(chatGap, 8, accuracy: 1)
         capture("p0-conversation-compact")
-        XCTAssertFalse(app.buttons["assistant-setting-model"].exists)
-        app.buttons["chat-header-identity"].tap()
-        let model = app.buttons["assistant-option-model"]
-        XCTAssertTrue(model.waitForExistence(timeout: 5))
-        model.tap()
-        XCTAssertTrue(app.navigationBars["模型"].waitForExistence(timeout: 5))
-        let alternate = app.buttons["Second Fixture Model"]
-        XCTAssertTrue(alternate.waitForExistence(timeout: 5))
-        alternate.tap()
-        let modelUpdated = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == true AND value == %@", "Second Fixture Model"),
-            object: model
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [modelUpdated], timeout: 5), .completed)
-        app.buttons["sheet-close"].tap()
+        verifyConversationModelPicker()
         app.buttons["bottom-tab-ada"].tap()
         XCTAssertTrue(app.buttons["chat-header-assistant"].waitForExistence(timeout: 8))
         XCTAssertTrue(field.isHittable)
@@ -112,13 +85,55 @@ final class ParityAcceptanceUITests: XCTestCase {
         let progressTab = app.buttons["bottom-tab-workbench"]
         progressTab.tap()
         XCTAssertTrue(progressTab.isSelected)
-        assertSearchAligned()
+        assertDockSearchAligned(with: composerFrame)
         capture("p0-progress-tab")
         app.buttons["bottom-tab-more"].tap()
         XCTAssertTrue(app.buttons["more-spaces"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["bottom-tab-more"].isSelected)
-        assertSearchAligned()
+        assertDockSearchAligned(with: composerFrame)
         capture("p0-more-tab")
+        verifySidebarSearchAndDraft(field: field, sidebar: sidebar)
+    }
+
+    private func verifyDefaultBottomTabs() {
+        for (id, title) in [("conversations", "对话"), ("ada", "助理"), ("workbench", "进展"), ("more", "更多")] {
+            let tab = app.buttons["bottom-tab-\(id)"]
+            XCTAssertTrue(tab.exists)
+            XCTAssertTrue(tab.isHittable)
+            XCTAssertEqual(tab.label, title)
+            XCTAssertGreaterThanOrEqual(tab.frame.height, 44)
+        }
+        assertFullWidthBottomTabs(["conversations", "ada", "workbench", "more"])
+    }
+
+    private func verifyConversationModelPicker() {
+        XCTAssertFalse(app.buttons["assistant-setting-model"].exists)
+        app.buttons["chat-header-identity"].tap()
+        let model = app.buttons["assistant-option-model"]
+        XCTAssertTrue(model.waitForExistence(timeout: 5))
+        model.tap()
+        XCTAssertTrue(app.navigationBars["模型"].waitForExistence(timeout: 5))
+        let alternate = app.buttons["Second Fixture Model"]
+        XCTAssertTrue(alternate.waitForExistence(timeout: 5))
+        alternate.tap()
+        let modelUpdated = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND value == %@", "Second Fixture Model"),
+            object: model
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [modelUpdated], timeout: 5), .completed)
+        app.buttons["sheet-close"].tap()
+    }
+
+    private func assertDockSearchAligned(with frame: CGRect) {
+        let search = app.buttons["dock-search-open"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertEqual(search.frame.height, frame.height, accuracy: 1)
+        XCTAssertEqual(search.frame.maxY, frame.maxY, accuracy: 1)
+        XCTAssertEqual(search.frame.minX, frame.minX, accuracy: 1)
+        XCTAssertEqual(search.frame.maxX, frame.maxX, accuracy: 1)
+    }
+
+    private func verifySidebarSearchAndDraft(field: XCUIElement, sidebar: XCUIElement) {
         app.buttons["bottom-tab-conversations"].tap()
         sidebar.tap()
         let search = app.buttons["chat-sidebar-search"]
@@ -173,7 +188,7 @@ final class ParityAcceptanceUITests: XCTestCase {
         }
     }
 
-    func testChatGalleryMultiSelect() async throws {
+    func testChatGalleryMultiSelect() throws {
         guard ProcessInfo.processInfo.environment["XOPC_E2E_PHOTO_FIXTURES"] == "1" else {
             throw XCTSkip("Seed the simulator photo library with two test images.")
         }
@@ -188,7 +203,7 @@ final class ParityAcceptanceUITests: XCTestCase {
         let photos = app.images.matching(photoLabel)
         XCTAssertTrue(photos.element(boundBy: 1).waitForExistence(timeout: 8))
         let origin = app.coordinate(withNormalizedOffset: .zero)
-        for index in 0..<2 {
+        for index in 0 ..< 2 {
             let photo = photos.element(boundBy: index).frame
             origin.withOffset(CGVector(dx: photo.midX - app.frame.minX, dy: photo.midY - app.frame.minY)).tap()
         }
@@ -3157,7 +3172,9 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(pinnedNotes.waitForExistence(timeout: 8))
         more.tap()
         let edit = app.buttons["more-edit-tabs"]
-        for _ in 0 ..< 4 where !edit.isHittable { app.swipeUp() }
+        for _ in 0 ..< 4 where !edit.isHittable {
+            app.swipeUp()
+        }
         let share = app.buttons["more-share-center"]
         XCTAssertTrue(share.isHittable && edit.isHittable)
         XCTAssertEqual(share.frame.minY, edit.frame.minY, accuracy: 1)
@@ -3201,6 +3218,10 @@ final class MobileLayoutParityUITests: XCTestCase {
         }
         capture("sidebar-toolbar")
 
+        verifySidebarSettingsAndMoreDestinations()
+    }
+
+    private func verifySidebarSettingsAndMoreDestinations() {
         app.buttons["chat-sidebar-settings"].tap()
         XCTAssertTrue(app.buttons["settings-models"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()

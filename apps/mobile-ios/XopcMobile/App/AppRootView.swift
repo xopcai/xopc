@@ -376,7 +376,9 @@ struct AppRootView: View {
         .ignoresSafeArea(.container, edges: showBottomTabBar ? .bottom : [])
         .onChange(of: appState.selectedTab) { closeDockSearch() }
         .onChange(of: dockSearchAvailable) { _, allowed in
-            if !allowed { closeDockSearch() }
+            if !allowed {
+                closeDockSearch()
+            }
         }
         .overlay(alignment: .top) {
             if let readyJob = appState.spaceBuildTracker.completedBannerJob {
@@ -623,7 +625,7 @@ struct AppRootView: View {
         ) { composer in composer }
     }
 
-    @ViewBuilder private var dockSearchBar: some View {
+    private var dockSearchBar: some View {
         HStack(spacing: 8) {
             if dockSearchOpen {
                 DockSearchInput(title: dockSearchTitle, query: $dockSearchQuery)
@@ -709,7 +711,9 @@ struct AppRootView: View {
         return (saved + MoreEntry.allCases).filter { seen.insert($0).inserted }
     }
 
-    private var moreEntries: [MoreEntry] { moreDraftOrder ?? savedMoreEntries }
+    private var moreEntries: [MoreEntry] {
+        moreDraftOrder ?? savedMoreEntries
+    }
 
     private func moreVisibleEntries(profile: Bool, query: String = "") -> [MoreEntry] {
         moreEntries.filter {
@@ -727,9 +731,9 @@ struct AppRootView: View {
 
     private func moveMoreCard(_ source: MoreEntry, to target: MoreEntry) {
         guard var draft = moreDraftOrder, source != target, source.isProfile == target.isProfile,
-              let from = draft.firstIndex(of: source), let to = draft.firstIndex(of: target) else { return }
+              let from = draft.firstIndex(of: source), let destination = draft.firstIndex(of: target) else { return }
         draft.remove(at: from)
-        draft.insert(source, at: to)
+        draft.insert(source, at: destination)
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.19)) {
             moreDraftOrder = draft
             clearMoreDrag()
@@ -762,31 +766,78 @@ struct AppRootView: View {
         let dockClearance = showsSidebar && showDockSearch && showBottomTabBar
             ? MobileDockLayout.searchHeight + MobileDockLayout.tabTopPadding + FloatingTabBar.pillHeight + tabBarBottomPadding
             : 0
+        return ScrollView {
+            moreSections(in: tab, page: page, query: query)
+                .frame(maxWidth: 560)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .padding(.bottom, dockClearance)
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+        }
+        .coordinateSpace(name: moreSortCoordinateSpace)
+        .accessibilityIdentifier("more-list")
+        .accessibilityHidden(moreMenu?.page == page)
+        .overlayPreferenceValue(MoreCardMenuAnchor.self) { anchor in
+            moreMenuOverlay(anchor: anchor, page: page)
+        }
+        .alert("无法更新底栏", isPresented: $morePinFailed) {
+            Button("好", role: .cancel) {}
+        }
+        .background(mobileTheme.canvas)
+        .mobilePageTitle(moreEditing ? Text("重新排序") : Text("更多"))
+        .navigationBarBackButtonHidden(moreEditing)
+        .onDisappear {
+            cancelMoreEditing(on: page)
+        }
+        .onChange(of: appState.selectedTab) { _, _ in
+            cancelMoreEditing(on: page)
+            if moreMenu?.page == page {
+                dismissMoreCardMenu()
+            }
+        }
+        .onChange(of: dockSearchOpen) { _, open in
+            if open, moreMenu?.page == page {
+                dismissMoreCardMenu()
+            }
+        }
+        .toolbar {
+            moreToolbar(in: tab, editing: moreEditing, showsSidebar: showsSidebar)
+        }
+    }
+
+    private func cancelMoreEditing(on page: String) {
+        if moreEditingPage == page {
+            finishMoreEditing(save: false)
+        }
+    }
+
+    private func moreSections(in tab: MobileTab, page: String, query: String) -> some View {
+        let moreEditing = moreEditingPage == page
         let features = moreVisibleEntries(profile: false, query: query)
         let profile = moreVisibleEntries(profile: true, query: query)
         let categories = CapabilityCategory.allCases.filter { moreMatches(LocalizedStringResource(stringLiteral: $0.titleKey), query: query) }
         let columns = Array(repeating: GridItem(.flexible(), spacing: 12),
                             count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(features, id: \.self) { entry in
-                        moreEntry(entry, in: tab, page: page)
+        return VStack(alignment: .leading, spacing: 16) {
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(features, id: \.self) { entry in
+                    moreEntry(entry, in: tab, page: page)
+                }
+            }
+            if !moreEditing, moreCapabilitiesExpanded || !query.isEmpty, !categories.isEmpty {
+                moreGroup {
+                    ForEach(categories) { category in
+                        moreRow(LocalizedStringKey(category.titleKey),
+                                .capabilities(initialCategory: category.rawValue), "more-capability-\(category.rawValue)", in: tab)
                     }
                 }
-                if !moreEditing && (moreCapabilitiesExpanded || !query.isEmpty) && !categories.isEmpty {
-                    moreGroup {
-                        ForEach(categories) { category in
-                            moreRow(LocalizedStringKey(category.titleKey),
-                                    .capabilities(initialCategory: category.rawValue), "more-capability-\(category.rawValue)", in: tab)
-                        }
-                    }
-                }
-                if !query.isEmpty && features.isEmpty && profile.isEmpty && categories.isEmpty {
-                    ContentUnavailableView("没有匹配的结果", systemImage: "magnifyingglass")
-                }
-                if !profile.isEmpty {
-                  VStack(alignment: .leading, spacing: 8) {
+            }
+            if !query.isEmpty, features.isEmpty, profile.isEmpty, categories.isEmpty {
+                ContentUnavailableView("没有匹配的结果", systemImage: "magnifyingglass")
+            }
+            if !profile.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
                     Text("我的")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(mobileTheme.secondary)
@@ -797,95 +848,74 @@ struct AppRootView: View {
                             moreEntry(entry, in: tab, page: page)
                         }
                     }
-                  }
-                }
-                if !moreEditing && query.isEmpty {
-                    Text("长按可固定的卡片，将其置顶到标签栏")
-                        .font(.footnote)
-                        .foregroundStyle(mobileTheme.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 8)
-                        .accessibilityIdentifier("more-pin-hint")
                 }
             }
-            .frame(maxWidth: 560)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .padding(.bottom, dockClearance)
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
+            if !moreEditing, query.isEmpty {
+                Text("长按可固定的卡片，将其置顶到标签栏")
+                    .font(.footnote)
+                    .foregroundStyle(mobileTheme.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .accessibilityIdentifier("more-pin-hint")
+            }
         }
-        .coordinateSpace(name: moreSortCoordinateSpace)
-        .accessibilityIdentifier("more-list")
-        .accessibilityHidden(moreMenu?.page == page)
-        .overlayPreferenceValue(MoreCardMenuAnchor.self) { anchor in
-            GeometryReader { proxy in
-                if let menu = moreMenu, menu.page == page, let anchor {
-                    let card = proxy[anchor]
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture { dismissMoreCardMenu() }
-                        .accessibilityHidden(true)
+    }
 
-                    MoreCardMenuLayout(card: card) {
-                        ViewThatFits(in: .vertical) {
-                            moreCardMenu(page: page, pinTab: menu.pinTab)
-                            ScrollView { moreCardMenu(page: page, pinTab: menu.pinTab) }
-                        }
-                        .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(18)))
-                        .shadow(color: .black.opacity(0.14), radius: 12, y: 5)
-                        .accessibilityAddTraits(.isModal)
-                        .accessibilityAction(.escape) { dismissMoreCardMenu() }
+    private func moreMenuOverlay(anchor: Anchor<CGRect>?, page: String) -> some View {
+        GeometryReader { proxy in
+            if let menu = moreMenu, menu.page == page, let anchor {
+                let card = proxy[anchor]
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { dismissMoreCardMenu() }
+                    .accessibilityHidden(true)
+
+                MoreCardMenuLayout(card: card) {
+                    ViewThatFits(in: .vertical) {
+                        moreCardMenu(page: page, pinTab: menu.pinTab)
+                        ScrollView { moreCardMenu(page: page, pinTab: menu.pinTab) }
                     }
-                    .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.97, anchor: UnitPoint(
-                        x: card.midX / max(1, proxy.size.width), y: card.midY / max(1, proxy.size.height)
-                    ))))
+                    .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(18)))
+                    .shadow(color: .black.opacity(0.14), radius: 12, y: 5)
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape) { dismissMoreCardMenu() }
                 }
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.97, anchor: UnitPoint(
+                    x: card.midX / max(1, proxy.size.width), y: card.midY / max(1, proxy.size.height)
+                ))))
             }
-            .allowsHitTesting(moreMenu?.page == page)
         }
-        .alert("无法更新底栏", isPresented: $morePinFailed) {
-            Button("好", role: .cancel) {}
-        }
-        .background(mobileTheme.canvas)
-        .mobilePageTitle(moreEditing ? Text("重新排序") : Text("更多"))
-        .navigationBarBackButtonHidden(moreEditing)
-        .onDisappear { if moreEditingPage == page { finishMoreEditing(save: false) } }
-        .onChange(of: appState.selectedTab) { _, _ in
-            if moreEditingPage == page { finishMoreEditing(save: false) }
-            if moreMenu?.page == page { dismissMoreCardMenu() }
-        }
-        .onChange(of: dockSearchOpen) { _, open in
-            if open && moreMenu?.page == page { dismissMoreCardMenu() }
-        }
-        .toolbar {
-            if moreEditing {
+        .allowsHitTesting(moreMenu?.page == page)
+    }
+
+    @ToolbarContentBuilder
+    private func moreToolbar(in tab: MobileTab, editing: Bool, showsSidebar: Bool) -> some ToolbarContent {
+        if editing {
+            ToolbarItem(placement: .topBarLeading) {
+                MobileHeaderIconButton("取消", systemImage: "xmark", size: 44) { finishMoreEditing(save: false) }
+                    .accessibilityIdentifier("more-reorder-cancel")
+            }
+            .mobileTransparentToolbarItem()
+            ToolbarItem(placement: .topBarTrailing) {
+                MobileHeaderIconButton("完成", systemImage: "checkmark", size: 44) { finishMoreEditing(save: true) }
+                    .accessibilityIdentifier("more-reorder-done")
+            }
+            .mobileTransparentToolbarItem()
+        } else {
+            if showsSidebar {
                 ToolbarItem(placement: .topBarLeading) {
-                    MobileHeaderIconButton("取消", systemImage: "xmark", size: 44) { finishMoreEditing(save: false) }
-                        .accessibilityIdentifier("more-reorder-cancel")
-                }
-                .mobileTransparentToolbarItem()
-                ToolbarItem(placement: .topBarTrailing) {
-                    MobileHeaderIconButton("完成", systemImage: "checkmark", size: 44) { finishMoreEditing(save: true) }
-                        .accessibilityIdentifier("more-reorder-done")
-                }
-                .mobileTransparentToolbarItem()
-            } else {
-                if showsSidebar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        MobileHeaderIconButton("侧栏", systemImage: "line.3.horizontal", size: 44) { setSidebar(true) }
-                            .accessibilityIdentifier("more-sidebar")
-                    }
-                    .mobileTransparentToolbarItem()
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    MobileHeaderIconButton("设置", systemImage: "gearshape", size: 44) { appState.push(.settings, in: tab) }
-                        .accessibilityIdentifier("more-settings")
+                    MobileHeaderIconButton("侧栏", systemImage: "line.3.horizontal", size: 44) { setSidebar(true) }
+                        .accessibilityIdentifier("more-sidebar")
                 }
                 .mobileTransparentToolbarItem()
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                MobileHeaderIconButton("设置", systemImage: "gearshape", size: 44) { appState.push(.settings, in: tab) }
+                    .accessibilityIdentifier("more-settings")
+            }
+            .mobileTransparentToolbarItem()
         }
     }
 
@@ -893,89 +923,82 @@ struct AppRootView: View {
     private func moreEntry(_ entry: MoreEntry, in tab: MobileTab, page: String) -> some View {
         let purple = colorScheme == .dark ? Color(red: 0.80, green: 0.71, blue: 1) : Color(red: 0.36, green: 0.25, blue: 0.64)
         let purpleFill = colorScheme == .dark ? Color(red: 0.17, green: 0.14, blue: 0.25) : Color(red: 0.95, green: 0.92, blue: 1)
+        let placement = (entry: entry, page: page)
         switch entry {
         case .workshop:
-            moreCard("应用工坊", icon: "MoreWorkshop", entry: entry, page: page, tint: mobileTheme.action, fill: mobileTheme.accentSoft) {
+            moreCard("应用工坊", icon: "MoreWorkshop", placement: placement, colors: (mobileTheme.action, mobileTheme.accentSoft)) {
                 appState.push(.spacesHub, in: tab)
             }
         case .projects:
-            moreCard("项目", icon: "MoreProjects", entry: entry, page: page, tint: mobileTheme.warningForeground, fill: mobileTheme.warningFill) {
+            moreCard("项目", icon: "MoreProjects", placement: placement, colors: (mobileTheme.warningForeground, mobileTheme.warningFill)) {
                 appState.push(.projects, in: tab)
             }
         case .automations:
-            moreCard("自动化", icon: "MoreAutomations", entry: entry, page: page, tint: purple, fill: purpleFill) {
+            moreCard("自动化", icon: "MoreAutomations", placement: placement, colors: (purple, purpleFill)) {
                 appState.push(.automations, in: tab)
             }
         case .notes:
-            moreCard("笔记", icon: "MoreNotes", entry: entry, page: page, tint: mobileTheme.success, fill: mobileTheme.successSoft, pinTab: .notes) {
+            moreCard("笔记", icon: "MoreNotes", placement: placement, colors: (mobileTheme.success, mobileTheme.successSoft), pinTab: .notes) {
                 appState.push(.notes, in: tab)
             }
         case .library:
-            moreCard("资料库", icon: "MoreLibrary", entry: entry, page: page, tint: mobileTheme.secondary, fill: mobileTheme.input, pinTab: .library) {
+            moreCard("资料库", icon: "MoreLibrary", placement: placement, colors: (mobileTheme.secondary, mobileTheme.input), pinTab: .library) {
                 appState.push(.library, in: tab)
             }
         case .capabilities:
-            moreCard("capability_title", icon: "MoreCapabilities", entry: entry, page: page, tint: mobileTheme.action, fill: mobileTheme.accentSoft,
-                     indicator: moreEditingPage == page ? nil : (moreCapabilitiesExpanded ? "chevron.up" : "chevron.down")) {
+            moreCard("capability_title", icon: "MoreCapabilities", placement: placement, colors: (mobileTheme.action, mobileTheme.accentSoft),
+                     indicator: moreEditingPage == page ? nil : (moreCapabilitiesExpanded ? "chevron.up" : "chevron.down"))
+            {
                 moreCapabilitiesExpanded.toggle()
             }
         case .progress:
-            moreCard("进展", icon: "ChatDockProgress", entry: entry, page: page, tint: mobileTheme.action, fill: mobileTheme.accentSoft, pinTab: .workbench) {
+            moreCard("进展", icon: "ChatDockProgress", placement: placement, colors: (mobileTheme.action, mobileTheme.accentSoft), pinTab: .workbench) {
                 appState.push(.progress, in: tab)
             }
-        case .about:
-            moreCard("关于我", icon: "MoreProfile", entry: entry, page: page, tint: mobileTheme.action, fill: mobileTheme.accentSoft) {
-                appState.push(.aboutYou, in: tab)
-            }
-        case .goals:
-            moreCard("目标", icon: "MoreGoals", entry: entry, page: page, tint: mobileTheme.warningForeground, fill: mobileTheme.warningFill) {
-                appState.push(.userGoals, in: tab)
-            }
-        case .share:
-            moreCard("分享中心", icon: "MoreShare", entry: entry, page: page, tint: mobileTheme.success, fill: mobileTheme.successSoft) {
-                appState.push(.shareCenter, in: tab)
-            }
+        case .about, .goals, .share:
+            moreProfileEntry(entry, in: tab, page: page)
         case .editTabs:
-            moreCard("编辑底栏", icon: "MoreTabLayout", entry: entry, page: page, tint: purple, fill: purpleFill) {
+            moreCard("编辑底栏", icon: "MoreTabLayout", placement: placement, colors: (purple, purpleFill)) {
                 tabEditorRequest = BottomTabEditorRequest()
             }
         }
     }
 
-    private func moreCard(_ title: LocalizedStringKey, icon: String, entry: MoreEntry, page: String, tint: Color, fill: Color,
+    @ViewBuilder
+    private func moreProfileEntry(_ entry: MoreEntry, in tab: MobileTab, page: String) -> some View {
+        let placement = (entry: entry, page: page)
+        switch entry {
+        case .about:
+            moreCard("关于我", icon: "MoreProfile", placement: placement, colors: (mobileTheme.action, mobileTheme.accentSoft)) {
+                appState.push(.aboutYou, in: tab)
+            }
+        case .goals:
+            moreCard("目标", icon: "MoreGoals", placement: placement, colors: (mobileTheme.warningForeground, mobileTheme.warningFill)) {
+                appState.push(.userGoals, in: tab)
+            }
+        case .share:
+            moreCard("分享中心", icon: "MoreShare", placement: placement, colors: (mobileTheme.success, mobileTheme.successSoft)) {
+                appState.push(.shareCenter, in: tab)
+            }
+        case .workshop, .projects, .automations, .notes, .library, .capabilities, .progress, .editTabs:
+            EmptyView()
+        }
+    }
+
+    private func moreCard(_ title: LocalizedStringKey, icon: String, placement: (entry: MoreEntry, page: String), colors: (tint: Color, fill: Color),
                           indicator: String? = nil, pinTab: ReplaceableMobileTab? = nil,
-                          action: @escaping () -> Void) -> some View {
+                          action: @escaping () -> Void) -> some View
+    {
+        let (entry, page) = placement
         let moreEditing = moreEditingPage == page
         let menu = MoreCardMenuSelection(page: page, id: entry.rawValue, pinTab: pinTab)
         let shape = RoundedRectangle(cornerRadius: mobileTheme.corner(20))
-        let face = VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top) {
-                Image(icon)
-                    .renderingMode(.template)
-                    .resizable()
-                    .frame(width: 24, height: 24)
-                    .foregroundStyle(tint)
-                    .frame(width: 40, height: 40)
-                    .background(fill, in: .rect(cornerRadius: mobileTheme.corner(12)))
-                    .accessibilityHidden(true)
-                Spacer(minLength: 0)
-                if let indicator {
-                    Image(systemName: indicator)
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(mobileTheme.secondary)
-                        .padding(.top, 5)
-                        .accessibilityHidden(true)
-                }
-            }
-            Text(title)
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(mobileTheme.foreground)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 108, alignment: .topLeading)
-        .background(mobileTheme.panel, in: shape)
-        .overlay { shape.strokeBorder(moreDropTarget == entry ? mobileTheme.action : .clear) }
-        .contentShape(shape)
+        let face = moreCardFace(title, icon: icon, colors: colors, indicator: indicator)
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 108, alignment: .topLeading)
+            .background(mobileTheme.panel, in: shape)
+            .overlay { shape.strokeBorder(moreDropTarget == entry ? mobileTheme.action : .clear) }
+            .contentShape(shape)
 
         return Group {
             if moreEditing {
@@ -994,12 +1017,42 @@ struct AppRootView: View {
                         moreMenu == menu ? $0 : nil
                     }
                     .onDisappear {
-                        if moreMenu == menu { moreMenu = nil }
+                        if moreMenu == menu {
+                            moreMenu = nil
+                        }
                     }
             }
         }
         .accessibilityIdentifier(entry.rawValue)
         .zIndex(moreDrag?.entry == entry ? 2 : 0)
+    }
+
+    private func moreCardFace(
+        _ title: LocalizedStringKey, icon: String, colors: (tint: Color, fill: Color), indicator: String?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                Image(icon)
+                    .renderingMode(.template)
+                    .resizable()
+                    .frame(width: 24, height: 24)
+                    .foregroundStyle(colors.tint)
+                    .frame(width: 40, height: 40)
+                    .background(colors.fill, in: .rect(cornerRadius: mobileTheme.corner(12)))
+                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
+                if let indicator {
+                    Image(systemName: indicator)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .padding(.top, 5)
+                        .accessibilityHidden(true)
+                }
+            }
+            Text(title)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(mobileTheme.foreground)
+        }
     }
 
     private func dismissMoreCardMenu(then action: (() -> Void)? = nil) {
@@ -1054,7 +1107,7 @@ struct AppRootView: View {
         .padding(.vertical, 6)
     }
 
-    private func moreDraggableCard<Face: View>(_ face: Face, title: LocalizedStringKey, entry: MoreEntry) -> some View {
+    private func moreDraggableCard(_ face: some View, title: LocalizedStringKey, entry: MoreEntry) -> some View {
         let dragging = moreDrag?.entry == entry
         let travel = dragging ? moreDrag?.translation ?? .zero : .zero
         let direction = (MoreEntry.allCases.firstIndex(of: entry) ?? 0).isMultiple(of: 2) ? 1.1 : -1.1
@@ -1083,7 +1136,9 @@ struct AppRootView: View {
                     moreDropTarget = moreTarget(at: value.location, source: entry)
                 }
                 .onEnded { value in
-                    if let target = moreTarget(at: value.location, source: entry) { moveMoreCard(entry, to: target) }
+                    if let target = moreTarget(at: value.location, source: entry) {
+                        moveMoreCard(entry, to: target)
+                    }
                     clearMoreDrag()
                 }
         )
@@ -1113,7 +1168,7 @@ struct AppRootView: View {
     private func replaceMoreShortcut(_ incoming: ReplaceableMobileTab, target: ReplaceableMobileTab) {
         guard !morePinSaving,
               let layout = BottomTabLayoutEditor.replaceShortcut(
-                in: appState.spacesLayout, visibleTabs: appState.visibleBottomTabs, incoming: incoming, target: target
+                  in: appState.spacesLayout, visibleTabs: appState.visibleBottomTabs, incoming: incoming, target: target
               ) else { return }
         morePinSaving = true
         Task {
@@ -1128,7 +1183,7 @@ struct AppRootView: View {
         }
     }
 
-    private func moreGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+    private func moreGroup(@ViewBuilder content: () -> some View) -> some View {
         VStack(spacing: 0, content: content)
             .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(16)))
     }
@@ -1466,29 +1521,24 @@ struct AppRootView: View {
             conversation: conversation,
             assistantRecord: nil,
             onStartConversation: { agentID in
-                if root { appState.startConversation(agentId: agentID) }
-                else { appState.replaceTopSessionChat(.draft(agentId: agentID), in: tab) }
+                startSessionChat(agentID: agentID, in: tab, root: root)
             },
             onStartScopedConversation: { project, mode, agentID in
                 let draft: ConversationSelection = project.map {
                     .projectDraft(project: $0, executionMode: mode, agentId: agentID)
                 } ?? .draft(agentId: agentID)
-                if root { appState.openOrdinaryConversation(draft) }
-                else { appState.replaceTopSessionChat(draft, in: tab) }
+                openSessionChat(draft, in: tab, root: root)
             },
             onConversationUpdated: { updated in
-                let sourceID = conversation?.id ?? updated.id
-                appState.promoteSessionDraftInPlace(draftID: sourceID, to: updated)
-                appState.updateSessionConversation(updated, for: route)
+                updateSessionChat(updated, sourceID: conversation?.id, route: route)
             },
             onOpenConversation: { target in
-                if root { appState.openOrdinaryConversation(target) }
-                else { appState.replaceTopSessionChat(target, in: tab) }
+                openSessionChat(target, in: tab, root: root)
                 appState.sessionPromotionRevision += 1
             },
             onOpenSettings: { settingsPresented = true },
             onInputFocusChanged: { focused in
-                if root && (isTopOfActiveTab || !focused) { composerFocused = focused }
+                updateChatComposerFocus(focused, root: root, active: isTopOfActiveTab)
             },
             rootChat: root,
             bottomComposerSpacing: root ? rootComposerBottomSpacing : 4,
@@ -1497,23 +1547,62 @@ struct AppRootView: View {
             onBack: root ? nil : { appState.pop(in: tab) },
             onOpenSidebar: root && isTopOfActiveTab ? { setSidebar(true) } : nil,
             onConversationUnavailable: { id in
-                guard configuration == appState.gatewayConfiguration else { return }
-                appState.conversationUnavailable(id)
+                markSessionChatUnavailable(id, configuration: configuration)
             },
-            onSessionReadTargetChanged: { target in
-                if target != nil || sessionReadTarget?.conversationID == conversation?.id {
-                    sessionReadTarget = target
-                }
-            },
+            onSessionReadTargetChanged: { updateSessionChatReadTarget($0, conversationID: conversation?.id) },
             sessionUnread: conversation.flatMap { unreadState.unreadSnapshot(for: $0.id, using: configuration) },
             sidebarOpen: sidebarOpen,
             onActionPanelVisibilityChanged: { shown in
-                if root && (isTopOfActiveTab || !shown) { actionPanelVisible = shown }
+                updateChatActionPanel(shown, root: root, active: isTopOfActiveTab)
             },
             externalIntake: appState.externalIntake,
             onExternalIntakeFinished: appState.externalIntakeFinished
         ) { composer in composer }
             .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private func updateSessionChatReadTarget(_ target: AssistantReadTarget?, conversationID: String?) {
+        if target != nil || sessionReadTarget?.conversationID == conversationID {
+            sessionReadTarget = target
+        }
+    }
+
+    private func startSessionChat(agentID: String, in tab: MobileTab, root: Bool) {
+        if root {
+            appState.startConversation(agentId: agentID)
+        } else {
+            openSessionChat(.draft(agentId: agentID), in: tab, root: false)
+        }
+    }
+
+    private func updateSessionChat(_ updated: ConversationSelection, sourceID: String?, route: SessionChatRoute) {
+        appState.promoteSessionDraftInPlace(draftID: sourceID ?? updated.id, to: updated)
+        appState.updateSessionConversation(updated, for: route)
+    }
+
+    private func updateChatComposerFocus(_ focused: Bool, root: Bool, active: Bool) {
+        if root, active || !focused {
+            composerFocused = focused
+        }
+    }
+
+    private func updateChatActionPanel(_ shown: Bool, root: Bool, active: Bool) {
+        if root, active || !shown {
+            actionPanelVisible = shown
+        }
+    }
+
+    private func markSessionChatUnavailable(_ id: String, configuration: GatewayConfiguration) {
+        guard configuration == appState.gatewayConfiguration else { return }
+        appState.conversationUnavailable(id)
+    }
+
+    private func openSessionChat(_ selection: ConversationSelection, in tab: MobileTab, root: Bool) {
+        if root {
+            appState.openOrdinaryConversation(selection)
+        } else {
+            appState.replaceTopSessionChat(selection, in: tab)
+        }
     }
 
     private var sidebar: some View {
@@ -1552,8 +1641,14 @@ struct AppRootView: View {
         let request = UUID()
         sidebarRequest = request
         sidebarHistoryError = false
-        if refresh { sidebarNextOffset = nil }
-        defer { if sidebarRequest == request { sidebarRequest = nil } }
+        if refresh {
+            sidebarNextOffset = nil
+        }
+        defer {
+            if sidebarRequest == request {
+                sidebarRequest = nil
+            }
+        }
         do {
             let page = try await GatewayClient(configuration: configuration).fetchSidebarConversations(startOffset: offset)
             guard !Task.isCancelled, sidebarRequest == request, configuration == appState.gatewayConfiguration else { return }
@@ -1841,7 +1936,6 @@ private struct VoiceCallPresentation: ViewModifier {
     }
 }
 
-
 private struct MoreCardMenuSelection: Equatable {
     let page: String
     let id: String
@@ -1849,7 +1943,9 @@ private struct MoreCardMenuSelection: Equatable {
 }
 
 private struct MoreCardMenuAnchor: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? { nil }
+    static var defaultValue: Anchor<CGRect>? {
+        nil
+    }
 
     static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
         value = nextValue() ?? value
@@ -1859,20 +1955,20 @@ private struct MoreCardMenuAnchor: PreferenceKey {
 private struct MoreCardMenuLayout: Layout {
     let card: CGRect
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize {
         proposal.replacingUnspecifiedDimensions()
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         guard let menu = subviews.first else { return }
         let viewport = bounds.insetBy(dx: 8, dy: 8)
         let width = min(228, max(1, viewport.width))
         let height = min(max(1, viewport.height), menu.sizeThatFits(.init(width: width, height: nil)).height)
-        let x = min(max(viewport.minX, bounds.minX + card.midX - width / 2), viewport.maxX - width)
+        let menuX = min(max(viewport.minX, bounds.minX + card.midX - width / 2), viewport.maxX - width)
         let below = bounds.minY + card.maxY + 6
         let above = bounds.minY + card.minY - height - 6
-        let y = below + height <= viewport.maxY || above < viewport.minY ? below : above
-        menu.place(at: CGPoint(x: x, y: min(max(viewport.minY, y), viewport.maxY - height)),
+        let menuY = below + height <= viewport.maxY || above < viewport.minY ? below : above
+        menu.place(at: CGPoint(x: menuX, y: min(max(viewport.minY, menuY), viewport.maxY - height)),
                    anchor: .topLeading, proposal: .init(width: width, height: height))
     }
 }
@@ -1897,12 +1993,16 @@ private struct DockSearchInput: View {
                 .accessibilityIdentifier("dock-search-input")
                 .onSubmit { focused = false }
                 .onChange(of: query) { _, value in
-                    if value.count > 160 { query = String(value.prefix(160)) }
+                    if value.count > 160 {
+                        query = String(value.prefix(160))
+                    }
                 }
         }
         .task {
             await Task.yield()
-            if !Task.isCancelled { focused = true }
+            if !Task.isCancelled {
+                focused = true
+            }
         }
     }
 }

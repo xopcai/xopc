@@ -164,19 +164,9 @@ struct FloatingTabBar: View {
             )
             .accessibilityHidden(true)
         case .conversations:
-            Image("ChatDockConversations")
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 22, height: 22)
-                .accessibilityHidden(true)
+            assetIcon("ChatDockConversations")
         case .workbench:
-            Image("ChatDockProgress")
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 22, height: 22)
-                .accessibilityHidden(true)
+            assetIcon("ChatDockProgress")
         case .notes:
             Image(systemName: "note.text")
                 .font(.subheadline.weight(selected ? .semibold : .medium))
@@ -186,12 +176,7 @@ struct FloatingTabBar: View {
                 .font(.subheadline.weight(selected ? .semibold : .medium))
                 .accessibilityHidden(true)
         case .more:
-            Image("ChatDockMore")
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 22, height: 22)
-                .accessibilityHidden(true)
+            assetIcon("ChatDockMore")
         case let .pinnedSpace(spaceID):
             let space = space(for: spaceID)
             let name = label(for: .pinnedSpace(spaceID))
@@ -253,6 +238,17 @@ struct FloatingTabBar: View {
             .frame(width: 7, height: 7)
             .accessibilityHidden(true)
     }
+}
+
+private extension FloatingTabBar {
+    func assetIcon(_ name: String) -> some View {
+        Image(name)
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 22, height: 22)
+            .accessibilityHidden(true)
+    }
 
     private func space(for spaceID: String) -> SpaceSummary? {
         spaces.first { $0.extensionId == spaceID || $0.id == spaceID }
@@ -276,9 +272,7 @@ struct FloatingTabBar: View {
             BottomTabLayoutEditor.tabDisplayLabel(space(for: spaceID)?.name ?? spaceLabels[spaceID], fallback: spaceID)
         }
     }
-}
 
-private extension FloatingTabBar {
     private func accessibilityValue(for tab: MobileTab) -> Text {
         switch tab {
         case .ada:

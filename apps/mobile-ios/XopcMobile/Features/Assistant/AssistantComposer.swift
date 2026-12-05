@@ -268,9 +268,13 @@ struct AssistantComposer: View {
                 HStack(spacing: 8) {
                     voiceToggle
                     inputArea
-                    if isRunActive { stopAction }
+                    if isRunActive {
+                        stopAction
+                    }
                     addAction
-                    if hasPayload { sendAction }
+                    if hasPayload {
+                        sendAction
+                    }
                 }
             }
         }
@@ -287,7 +291,9 @@ struct AssistantComposer: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(spacing: 4))
         return layout {
-            if !expanded { addAction }
+            if !expanded {
+                addAction
+            }
             inputArea.frame(minHeight: 40).layoutPriority(1)
             if expanded {
                 HStack(spacing: 4) {
@@ -303,9 +309,15 @@ struct AssistantComposer: View {
 
     private var rootTrailingActions: some View {
         HStack(spacing: 4) {
-            if voiceMode || (!hasPayload && !isRunActive) { voiceToggle }
-            if hasPayload { sendAction }
-            if isRunActive { stopAction }
+            if voiceMode || (!hasPayload && !isRunActive) {
+                voiceToggle
+            }
+            if hasPayload {
+                sendAction
+            }
+            if isRunActive {
+                stopAction
+            }
         }
     }
 
@@ -418,7 +430,9 @@ struct AssistantComposer: View {
             .accessibilityHidden(!isActive)
             .accessibilityIdentifier(isActive ? "assistant-chat-composer" : "inactive-chat-composer")
             .overlay(alignment: .leading) {
-                if !isComposerFocused, let suggestion { suggestionButton(suggestion) }
+                if !isComposerFocused, let suggestion {
+                    suggestionButton(suggestion)
+                }
             }
     }
 

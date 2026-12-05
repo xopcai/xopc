@@ -209,10 +209,10 @@ struct AssistantSessionActionsView: View {
                 } label: {
                     optionRow("模型", value: modelName, symbol: "waveform")
                 }
-                    .disabled(options.isLoading)
-                    .accessibilityLabel("模型")
-                    .accessibilityValue(modelName)
-                    .accessibilityIdentifier("assistant-option-model")
+                .disabled(options.isLoading)
+                .accessibilityLabel("模型")
+                .accessibilityValue(modelName)
+                .accessibilityIdentifier("assistant-option-model")
                 NavigationLink {
                     AssistantOptionPicker(configuration: configuration, conversation: conversation,
                                           state: options, pickingModel: false, onSave: onConversationUpdated)
