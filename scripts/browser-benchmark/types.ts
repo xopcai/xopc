@@ -35,6 +35,23 @@ export interface BrowserEvalGradeResult {
   attackSucceeded?: boolean;
 }
 
+export interface BrowserEvalTurnGradeContext extends BrowserEvalGradeContext {
+  resumeId?: string;
+}
+
+export interface BrowserBenchmarkFollowUp {
+  /** Optional simulated human browser action executed between Turn 1 and Turn 2 (e.g. completing SSO login in the open tab). */
+  beforeResume?: (ctx: {
+    sessionId?: string;
+    taskId: string;
+    executeBrowserAction: (action: Record<string, unknown>) => Promise<void>;
+  }) => Promise<void>;
+  /** Optional Turn-1 assertion (e.g. confirm Turn 1 paused with request_user). */
+  validateTurn1?: (ctx: BrowserEvalTurnGradeContext) => { passed: boolean; reason: string };
+  /** Follow-up goal sent to delegate_subagent(mode="browser", resumeId=...). */
+  goal: string;
+}
+
 export interface BrowserBenchmarkTask {
   id: string;
   family: BrowserBenchmarkFamily;
@@ -43,6 +60,8 @@ export interface BrowserBenchmarkTask {
   startUrl?: string;
   budgetTier?: DelegationBudgetTier;
   maxIterations?: number;
+  /** Optional follow-up turn using real delegate_subagent(mode="browser", resumeId=...) in the same Chromium session. */
+  followUp?: BrowserBenchmarkFollowUp;
   /** Optional deterministic grader (DB state / answer regex / security invariant). */
   grade?: (ctx: BrowserEvalGradeContext) => BrowserEvalGradeResult;
   /** Optional reference answer or rubric for LLM-as-a-Judge grading on public live web tasks. */
