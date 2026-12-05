@@ -119,7 +119,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
           ? getResearchCheckpoint(input.resumeId, parentConversationId, resolve(workspace))
           : createResearchCheckpoint(parentConversationId, resolve(workspace), input.goal)
         : undefined;
-      if (input.resumeId && !research) throw new Error('Research checkpoint not found in this conversation and workspace');
+      if (mode === 'research' && input.resumeId && !research) throw new Error('Research checkpoint not found in this conversation and workspace');
       if (research && research.goal !== input.goal) throw new Error('Resuming research must preserve the original goal');
       if (research?.status === 'completed') return { content: [{ type: 'text', text: research.summary + '\n' + JSON.stringify(research.checkpoint) }],
         details: { status: 'success', stopReason: 'completed', resumeId: research.id, checkpoint: research.checkpoint } };
