@@ -5,6 +5,7 @@ export default [
   {
     ignores: [
       "dist/**",
+      ".cache/",
       ".xopc-evals/**",
       "docs/**",
       "node_modules/**",

@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { useGatewayStore } from '@/stores/gateway-store';
 
 import { verifyGatewayCredential } from './gateway-credential-verification';
 
 describe('verifyGatewayCredential', () => {
+  beforeEach(() => {
+    useGatewayStore.setState({ credentialModeKnown: true, tunnelBrowser: false });
+  });
+
   afterEach(() => {
+    useGatewayStore.setState(useGatewayStore.getInitialState());
     vi.unstubAllGlobals();
   });
 
