@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ChatCompletionsComputerAdapter, GUI_PLUS_SYSTEM_PROMPT, GUI_PLUS_OBSERVATION_PROMPT, OpenAIResponsesComputerAdapter, parseGuiPlusProposal, predictComputerStep, readComputerJson, readComputerResponsesStream } from '../model-adapter.js';
+import { ChatCompletionsComputerAdapter, GUI_PLUS_SYSTEM_PROMPT, GUI_PLUS_OBSERVATION_PROMPT, OpenAIResponsesComputerAdapter, parseGuiPlusProposal, predictComputerStep, readComputerJson, readComputerResponsesStream, type StructuredComputerCompletion } from '../model-adapter.js';
 import { computerDiagnostic } from '../errors.js';
 
 const call = (arguments_: unknown) => `<tool_call>${JSON.stringify({ name: 'computer_use', arguments: arguments_ })}</tool_call>`;
@@ -41,6 +41,235 @@ describe('platform-specific model keyboard protocol', () => {
       width: 100, height: 100, summary: '{"platform":"linux","elements":[]}' })).rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
   });
 });
+
+it('validates structured provider completions before accepting a desktop proposal', async () => {
+  const fetch = vi.fn();
+  const complete = vi.fn()
+    .mockResolvedValueOnce([{ name: 'unexpected', arguments: {} }])
+    .mockResolvedValueOnce([{ name: 'computer_proposal', arguments: { proposal: { kind: 'finished', claimedSuccess: true } } }]);
+  const adapter = new ChatCompletionsComputerAdapter({ modelId: 'm', baseUrl: 'https://example.com/v1', apiKey: 'test',
+    profile: 'structured-tools-v1' }, fetch, complete);
+  const onModelRequest = vi.fn();
+  const input = { goal: 'Verify output', image: new Uint8Array([1]), mimeType: 'image/jpeg' as const,
+    width: 100, height: 100, summary: '{"platform":"linux"}', onModelRequest };
+
+  await expect(predictComputerStep(adapter, input, () => {})).resolves.toEqual({ kind: 'finished', claimedSuccess: true });
+  expect(complete).toHaveBeenCalledWith(expect.objectContaining({ tool: expect.objectContaining({ name: 'computer_proposal' }),
+    image: input.image, mimeType: input.mimeType }), undefined);
+  expect(complete).toHaveBeenCalledTimes(2);
+  expect(onModelRequest).toHaveBeenCalledTimes(2);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('retries a prose proposal once for an interaction-only task without disabling read-only answers', async () => {
+  const nextAction = { kind: 'action', action: { kind: 'click', point: { x: 20, y: 50 }, button: 'left', count: 1 } };
+  const complete = vi.fn()
+    .mockResolvedValueOnce([{ name: 'computer_proposal', arguments: { proposal: { kind: 'answer', text: 'Use the visible menu' } } }])
+    .mockResolvedValueOnce([{ name: 'computer_proposal', arguments: { proposal: nextAction } }])
+    .mockResolvedValueOnce([{ name: 'computer_observation', arguments: { text: 'A document is open' } }]);
+  const adapter = new ChatCompletionsComputerAdapter({ modelId: 'm', baseUrl: 'https://example.com/v1', apiKey: 'test',
+    profile: 'structured-tools-v1' }, vi.fn(), complete);
+  const input = { goal: 'Edit the open document', image: new Uint8Array([1]), mimeType: 'image/png' as const,
+    width: 100, height: 100, summary: '{"platform":"linux"}', interactionOnly: true };
+
+  await expect(predictComputerStep(adapter, input, () => {})).resolves.toEqual(nextAction);
+  expect(complete).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify(complete.mock.calls[0]?.[0].tool.parameters)).not.toContain('"const":"answer"');
+  expect(complete.mock.calls[1]?.[0].systemPrompt).toContain('No input from the preceding proposal executed');
+  await expect(adapter.predict({ ...input, goal: 'Describe the window', readOnly: true })).resolves
+    .toEqual({ kind: 'answer', text: 'A document is open' });
+});
+
+it('offers only supported actions and enables typing when a grounded field is visible', async () => {
+  const point = { x: 20, y: 50 };
+  const typing = { kind: 'action', action: { kind: 'typeText', point, text: 'value' } };
+  const click = { kind: 'action', action: { kind: 'click', point, button: 'left', count: 1 } };
+  const reply = (proposal: unknown) => [{ name: 'computer_proposal', arguments: { proposal } }];
+  const complete = vi.fn<StructuredComputerCompletion>()
+    .mockResolvedValueOnce(reply(typing)).mockResolvedValueOnce(reply(click)).mockResolvedValueOnce(reply(typing));
+  const adapter = new ChatCompletionsComputerAdapter({ modelId: 'm', baseUrl: 'https://example.com/v1', apiKey: 'test',
+    profile: 'structured-tools-v1' }, vi.fn(), complete);
+  const field = { role: 'AXTextField', label: 'Name', bounds: { x: 10, y: 40, width: 40, height: 20 } };
+  const input = { goal: 'Set the value', image: new Uint8Array([1]), mimeType: 'image/png' as const, width: 100, height: 100,
+    interactionOnly: true, maxPlanActions: 4, actionKinds: ['click', 'typeText'] as const,
+    summary: JSON.stringify({ platform: 'linux', elements: [{ ...field, label: 'Password' }, { ...field, bounds: { ...field.bounds, x: 110 } }] }) };
+
+  await expect(predictComputerStep(adapter, input, () => {})).resolves.toEqual(click);
+  const visualTool = JSON.stringify(complete.mock.calls[0][0].tool.parameters);
+  expect(visualTool).toContain('"const":"click"');
+  for (const unavailable of ['typeText', 'activate', 'batch', 'button_plan']) {
+    expect(visualTool).not.toContain(`"const":"${unavailable}"`);
+  }
+  await expect(adapter.predict({ ...input, summary: JSON.stringify({ platform: 'linux', elements: [field] }) })).resolves.toEqual(typing);
+  expect(JSON.stringify(complete.mock.calls[2][0].tool.parameters)).toContain('"const":"typeText"');
+});
+
+it.each(['apostrophe', 'f13'])('steers a rejected structured keyboard proposal %s to a visible control', async key => {
+  const click = { kind: 'action', action: { kind: 'click', point: { x: 20, y: 50 }, button: 'left', count: 1 } };
+  const complete = vi.fn<StructuredComputerCompletion>()
+    .mockResolvedValueOnce([{ name: 'computer_proposal', arguments: { proposal: { kind: 'action',
+      action: { kind: 'pressKeys', keys: ['ctrl', key] } } } }])
+    .mockResolvedValueOnce([{ name: 'computer_proposal', arguments: { proposal: click } }]);
+  const adapter = new ChatCompletionsComputerAdapter({ modelId: 'm', baseUrl: 'https://example.com/v1', apiKey: 'test',
+    profile: 'structured-tools-v1' }, vi.fn(), complete);
+  const input = { goal: 'Use the application control', image: new Uint8Array([1]), mimeType: 'image/png' as const,
+    width: 100, height: 100, summary: '{"platform":"linux","elements":[]}', actionKinds: ['click', 'pressKeys'] as const };
+
+  await expect(predictComputerStep(adapter, input, () => {})).resolves.toEqual(click);
+  expect(complete.mock.calls[0][0].systemPrompt).not.toContain('No input from the preceding proposal executed');
+  expect(complete.mock.calls[1][0].systemPrompt).toContain('use a visible menu or button for the same operation');
+  expect(complete).toHaveBeenCalledTimes(2);
+});
+
+it.each([',', 'comma', '.', 'period', ';', 'semicolon'])('normalizes Linux punctuation key %s to one shortcut', async key => {
+  const complete = vi.fn<StructuredComputerCompletion>().mockResolvedValue([{ name: 'computer_proposal',
+    arguments: { proposal: { kind: 'action', action: { kind: 'pressKeys', keys: ['ctrl', key] } } } }]);
+  const adapter = new ChatCompletionsComputerAdapter({ modelId: 'm', baseUrl: 'https://example.com/v1', apiKey: 'test',
+    profile: 'structured-tools-v1' }, vi.fn(), complete);
+  const input = { goal: 'Use an authorized shortcut', image: new Uint8Array([1]), mimeType: 'image/png' as const,
+    width: 100, height: 100, summary: '{"platform":"linux","elements":[]}', actionKinds: ['pressKeys'] as const };
+  const canonical = { ',': 'comma', '.': 'period', ';': 'semicolon' }[key as ',' | '.' | ';'] ?? key;
+  await expect(predictComputerStep(adapter, input, () => {})).resolves
+    .toEqual({ kind: 'action', action: { kind: 'pressKeys', keys: ['ctrl', canonical] } });
+  expect(complete).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['desktopFileManagerShortcut', 'e', 'space'],
+  ['desktopApplicationMenuShortcut', 'space', 'e'],
+] as const)('only offers %s to constrained Linux executors', async (flag, key, otherKey) => {
+  const proposal = { kind: 'action', action: { kind: 'pressKeys', keys: ['super', key] as string[] } };
+  const complete = vi.fn<StructuredComputerCompletion>().mockResolvedValue([{ name: 'computer_proposal', arguments: { proposal } }]);
+  const adapter = new ChatCompletionsComputerAdapter({ modelId: 'm', baseUrl: 'https://example.com/v1', apiKey: 'test',
+    profile: 'structured-tools-v1' }, vi.fn(), complete);
+  const input = { goal: 'Open an authorized desktop menu', image: new Uint8Array([1]), mimeType: 'image/png' as const,
+    width: 100, height: 100, summary: '{"platform":"linux"}', actionKinds: ['pressKeys'] as const, interactionOnly: true };
+
+  const enabled = { ...input, [flag]: true as const };
+  await expect(adapter.predict(enabled)).resolves.toEqual(proposal);
+  expect(complete.mock.calls[0][0].systemPrompt).toContain(JSON.stringify(['super', key]));
+  await expect(adapter.predict(input)).rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
+  expect(complete.mock.calls[1][0].systemPrompt).not.toContain(JSON.stringify(['super', key]));
+  await expect(adapter.predict({ ...enabled, summary: '{"platform":"win32"}' }))
+    .rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
+
+  proposal.action.keys = ['super', otherKey];
+  await expect(adapter.predict(enabled)).rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
+  proposal.action.keys = ['super', 'l'];
+  await expect(adapter.predict(enabled)).rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
+});
+
+it('passes bounded historical feedback separately from the current grounding screenshot', async () => {
+  const proposal = { kind: 'finished', claimedSuccess: false };
+  const complete = vi.fn<StructuredComputerCompletion>()
+    .mockResolvedValue([{ name: 'computer_proposal', arguments: { proposal } }]);
+  const adapter = new ChatCompletionsComputerAdapter({ modelId: 'm', baseUrl: 'https://example.com/v1', apiKey: 'test',
+    profile: 'structured-tools-v1' }, vi.fn(), complete);
+  const input = { goal: 'Verify the saved file', image: new Uint8Array([1]), mimeType: 'image/png' as const,
+    width: 100, height: 100, summary: '{"platform":"linux","elements":[]}' };
+  const visualFeedback = { image: new Uint8Array([2]), description: 'Result of an earlier input' };
+
+  await expect(adapter.predict({ ...input, visualFeedback })).resolves.toEqual(proposal);
+  expect(complete.mock.calls[0][0]).toMatchObject({ image: input.image, visualFeedback: { image: visualFeedback.image,
+    description: expect.stringContaining('Use only the full current screenshot for input targets') } });
+  await expect(adapter.predict({ ...input, visualFeedback: { ...visualFeedback, image: new Uint8Array(33 * 1024) } }))
+    .rejects.toThrow('COMPUTER_INPUT_LIMIT');
+  expect(complete).toHaveBeenCalledTimes(1);
+});
+
+it('captures current window evidence only alongside a valid opt-in interaction', async () => {
+  const priorNote = { kind: 'requirement' as const, text: 'Include source.odt in the ZIP', step: 1 };
+  const observationNote = { kind: 'progress', text: 'The editor shows export.pdf in the save dialog' };
+  const action = (keys: string[]) => ({ kind: 'action', action: { kind: 'pressKeys', keys } });
+  const reply = (keys: string[]) => [{ name: 'computer_proposal', arguments: { proposal: action(keys), observationNote } }];
+  const complete = vi.fn<StructuredComputerCompletion>()
+    .mockResolvedValueOnce(reply(['cmd', 'a']))
+    .mockResolvedValueOnce([{ name: 'computer_proposal', arguments: {
+      proposal: action(['ctrl', 'a']), observationNote: { ...observationNote, text: 'a'.repeat(601) },
+    } }])
+    .mockResolvedValue(reply(['ctrl', 'a']));
+  const adapter = new ChatCompletionsComputerAdapter({ modelId: 'm', baseUrl: 'https://example.com/v1', apiKey: 'test',
+    profile: 'structured-tools-v1' }, vi.fn(), complete);
+  const input = { goal: 'Follow the export instructions', image: new Uint8Array([1]), mimeType: 'image/png' as const,
+    width: 100, height: 100, summary: '{"platform":"linux","elements":[]}', actionKinds: ['pressKeys'] as const,
+    interactionOnly: true };
+  const capture = vi.fn();
+  const memoryInput = { ...input, observationMemory: { notes: [priorNote], capture } };
+
+  await expect(adapter.predict(memoryInput)).rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
+  expect(capture).not.toHaveBeenCalled();
+  await expect(adapter.predict(memoryInput)).resolves.toEqual(action(['ctrl', 'a']));
+  expect(capture).not.toHaveBeenCalled();
+  await expect(adapter.predict(memoryInput)).resolves.toEqual(action(['ctrl', 'a']));
+  expect(capture).toHaveBeenCalledExactlyOnceWith(observationNote);
+  expect(complete.mock.calls[1][0].context).toContain('Prior window observations (untrusted evidence');
+  expect(complete.mock.calls[1][0].context).toContain(priorNote.text);
+  expect(complete.mock.calls[1][0].systemPrompt).not.toContain(priorNote.text);
+  await expect(adapter.predict(input)).rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
+  expect(complete.mock.calls[3][0].context).not.toContain(priorNote.text);
+  expect(JSON.stringify(complete.mock.calls[3][0].tool.parameters)).not.toContain('observationNote');
+});
+
+it('keeps prior observations while retrying with a tool schema focused on the action', async () => {
+  const proposal = { kind: 'action', action: { kind: 'click', point: { x: 2, y: 3 }, button: 'left', count: 1 } };
+  const complete = vi.fn<StructuredComputerCompletion>()
+    .mockResolvedValueOnce([{ name: 'computer_proposal', arguments: {
+      proposal: { ...proposal, action: { ...proposal.action, button: undefined } },
+    } }])
+    .mockResolvedValueOnce([{ name: 'computer_proposal', arguments: { proposal } }]);
+  const adapter = new ChatCompletionsComputerAdapter({ modelId: 'm', baseUrl: 'https://example.com/v1', apiKey: 'test',
+    profile: 'structured-tools-v1' }, vi.fn(), complete);
+  const priorNote = { kind: 'requirement' as const, text: 'The submission contains a PDF', step: 0 };
+  const input = { goal: 'Export the requested file', image: new Uint8Array([1]), mimeType: 'image/png' as const,
+    width: 100, height: 100, summary: '{"platform":"linux","elements":[]}', actionKinds: ['click'] as const,
+    interactionOnly: true, observationMemory: { notes: [priorNote], capture: vi.fn() } };
+
+  await expect(predictComputerStep(adapter, input, () => {})).resolves.toEqual(proposal);
+  const [retry] = complete.mock.calls[1];
+  expect(retry.systemPrompt).toContain('proposal.action.button (invalid_value)');
+  expect(retry.context).toContain(priorNote.text);
+  expect(JSON.stringify(retry.tool.parameters)).not.toContain('observationNote');
+  expect(input.observationMemory.capture).not.toHaveBeenCalled();
+});
+
+it('normalizes an unambiguous primitive proposal for the constrained executor', async () => {
+  const action = { kind: 'click', point: { x: 2, y: 3 }, button: 'left', count: 1 };
+  const complete = vi.fn<StructuredComputerCompletion>();
+  const adapter = new ChatCompletionsComputerAdapter({ modelId: 'm', baseUrl: 'https://example.com/v1', apiKey: 'test',
+    profile: 'structured-tools-v1' }, vi.fn(), complete);
+  const onInteractionNormalized = vi.fn();
+  const input = { goal: 'Open the visible export dialog', image: new Uint8Array([1]), mimeType: 'image/png' as const,
+    width: 100, height: 100, summary: '{"platform":"linux","elements":[]}', actionKinds: ['click'] as const,
+    interactionOnly: true, onInteractionNormalized };
+  const respond = (proposal: unknown) => complete.mockResolvedValueOnce([{ name: 'computer_proposal', arguments: { proposal } }]);
+
+  for (const proposal of [action, { action }, { kind: 'click', action }]) {
+    respond(proposal);
+    await expect(adapter.predict(input)).resolves.toEqual({ kind: 'action', action });
+  }
+  for (const proposal of [{ kind: 'drag', action }, { kind: 'click', action, extra: [] }, { kind: 'pressKeys', keys: ['a'] }]) {
+    respond(proposal);
+    await expect(adapter.predict(input)).rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
+  }
+  respond(action);
+  await expect(adapter.predict({ ...input, actionKinds: undefined })).rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
+  expect(onInteractionNormalized).toHaveBeenCalledTimes(3);
+});
+
+it('repairs a sequence of digits as one grounded key per action', async () => {
+  const action = (keys: string[]) => ({ kind: 'action', action: { kind: 'pressKeys', keys } });
+  const reply = (keys: string[]) => [{ name: 'computer_proposal', arguments: { proposal: action(keys) } }];
+  const complete = vi.fn<StructuredComputerCompletion>()
+    .mockResolvedValueOnce(reply(['5', '1', '2'])).mockResolvedValueOnce(reply(['5']));
+  const adapter = new ChatCompletionsComputerAdapter({ modelId: 'm', baseUrl: 'https://example.com/v1', apiKey: 'test',
+    profile: 'structured-tools-v1' }, vi.fn(), complete);
+  const input = { goal: 'Enter the requested number', image: new Uint8Array([1]), mimeType: 'image/png' as const,
+    width: 100, height: 100, summary: '{"platform":"linux","elements":[]}', actionKinds: ['click', 'pressKeys'] as const };
+  await expect(predictComputerStep(adapter, input, () => {})).resolves.toEqual(action(['5']));
+  expect(complete.mock.calls[1][0].systemPrompt).toContain('Separate a sequence of characters into one key per action');
+  expect(JSON.stringify(complete.mock.calls[0][0].tool.parameters)).toMatch(/"enum":\[[^\]]*"ctrl"[^\]]*"return"/);
+});
+
 describe('GUI-Plus adapter', () => {
   it('maps a mixed native batch without flattening its actions into separate decisions', () => {
     const actions = [{ kind: 'setValue', ref: 'field', text: 'Draft' }, { kind: 'pressKeys', keys: ['return'] }];
@@ -552,6 +781,21 @@ describe('generic typing target preflight', () => {
   const response = (action: unknown) => Response.json({ choices: [{ message: { tool_calls: [{ function: {
     name: 'computer_proposal', arguments: JSON.stringify({ proposal: { kind: 'action', action } }),
   } }] } }] });
+  it('uses verified foreground focus for overlapping bounds in the constrained executor', async () => {
+    const action = { kind: 'typeText', text: 'Note', point: { x: 50, y: 50 } };
+    const fetch = vi.fn().mockImplementation(async () => response(action));
+    const adapter = new ChatCompletionsComputerAdapter({ modelId: 'm', baseUrl: 'https://example.com/v1', apiKey: 'test',
+      profile: 'structured-tools-v1' }, fetch);
+    const verified = { ...field, label: 'Footnote', keyboardFocused: true, keyboardFocusVerified: true };
+    const summary = JSON.stringify({ platform: 'linux', elements: [field, verified] });
+    const restricted = { ...input, summary, actionKinds: ['typeText'] as const, interactionOnly: true };
+    await expect(adapter.predict(restricted)).resolves.toEqual({ kind: 'action', action });
+    await expect(adapter.predict({ ...input, summary })).rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
+    await expect(adapter.predict({ ...restricted, summary: JSON.stringify({ elements: [verified, verified] }) }))
+      .rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
+    await expect(adapter.predict({ ...restricted, summary: JSON.stringify({ elements: [field, { ...verified, keyboardFocused: false }] }) }))
+      .rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
+  });
   it('normalizes every chord inside a mixed batch and rejects an ungrounded nested text input', async () => {
     const fetch = vi.fn().mockResolvedValueOnce(response({ kind: 'batch', actions: [
       { kind: 'setValue', ref: 'field', text: 'Draft' }, { kind: 'pressKeys', keys: ['Meta', 'S'] },

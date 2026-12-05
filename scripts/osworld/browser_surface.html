@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OSWorld desktop</title>
+<style>
+body { margin: 0; font: 14px system-ui, sans-serif; color: #172033; background: #f0f3f7; }
+header, footer { padding: 10px 14px; background: #fff; }
+header { border-bottom: 1px solid #cbd4e0; }
+#instruction { margin: 0 0 8px; font-weight: 600; }
+#status { color: #43526b; }
+#frame { display: block; height: auto; width: min(100%, 1920px); margin: auto; cursor: crosshair; }
+#frame:focus-visible { outline: 2px solid #245bd0; outline-offset: -2px; }
+footer { border-top: 1px solid #cbd4e0; }
+form { margin: 6px 0; }
+button, input, select, textarea { font: inherit; padding: 4px 8px; }
+pre { overflow: auto; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <p id="instruction"></p>
+  <div id="status" role="status">Waiting for the desktop</div>
+</header>
+<main><img id="frame" tabindex="0" alt="Guest desktop screenshot"></main>
+<footer>
+  <label for="mouse">Screenshot click</label>
+  <select id="mouse">
+    <option value="left">Left</option><option value="double">Double</option><option value="right">Right</option>
+    <option value="drag">Drag</option>
+  </select>
+  <button id="finish">Finish and evaluate</button>
+  <button id="unsuccessful">End without success</button>
+  <button id="refresh">Refresh observation</button>
+  <button id="file-manager" hidden>Open file manager (Super+E)</button>
+  <button id="application-menu" hidden>Open application menu (Super+Space)</button>
+  <form id="shortcut">
+    <label for="keys">Keyboard shortcut</label>
+    <input type="text" id="keys" placeholder="ctrl+a" autocomplete="off" maxlength="60" required>
+    <button>Send keys</button>
+  </form>
+  <form id="type">
+    <label for="text">Text at last clicked point</label>
+    <textarea id="text" rows="2" autocomplete="off" maxlength="16384"></textarea>
+    <button>Send text</button>
+    <button type="button" id="focused-text" disabled>Send text to focused field</button>
+  </form>
+  <details><summary>Accessibility context</summary><pre id="accessibility"></pre></details>
+</footer>
+<script>
+const frame = document.querySelector('#frame');
+const instruction = document.querySelector('#instruction');
+const status = document.querySelector('#status');
+const accessibility = document.querySelector('#accessibility');
+const mouse = document.querySelector('#mouse');
+const text = document.querySelector('#text');
+const focusedText = document.querySelector('#focused-text');
+const fileManager = document.querySelector('#file-manager');
+const applicationMenu = document.querySelector('#application-menu');
+const shortcut = document.querySelector('#keys');
+let revision = 0;
+let available = false;
+let pending;
+let lastPoint;
+let anchor;
+
+async function update() {
+  const response = await fetch('state');
+  if (!response.ok) return;
+  const state = await response.json();
+  if (revision !== state.revision) {
+    const image = new Image();
+    image.src = 'frame/' + state.revision;
+    await image.decode();
+    frame.src = image.src;
+    instruction.textContent = state.instruction;
+    accessibility.textContent = JSON.stringify(state.context, null, 2);
+    revision = state.revision;
+    anchor = undefined;
+  }
+  available = state.available && pending !== revision;
+  focusedText.disabled = !available || state.context.elements.filter(field => field.keyboardFocused).length !== 1;
+  fileManager.hidden = state.fileManagerShortcut !== true;
+  fileManager.disabled = !available;
+  applicationMenu.hidden = state.applicationMenuShortcut !== true;
+  applicationMenu.disabled = !available;
+  status.textContent = available ? `Observation ${revision} ready` : 'Waiting for the next observation';
+}
+
+async function watch() {
+  try { await update(); }
+  catch { status.textContent = 'Waiting for the desktop connection'; }
+  setTimeout(watch, 400);
+}
+
+async function send(proposal) {
+  if (!available) return;
+  available = false;
+  pending = revision;
+  status.textContent = 'Waiting for the next observation';
+  try {
+    const response = await fetch('action', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({revision, proposal}),
+    });
+    if (response.status === 400) {
+      pending = undefined;
+      status.textContent = 'Unsupported input';
+    }
+  } catch {
+    status.textContent = 'Input confirmation unavailable';
+  }
+}
+
+function desktop(action) { return send({kind: 'action', action}); }
+
+function framePoint(event) {
+  const rect = frame.getBoundingClientRect();
+  const x = Math.floor((event.clientX - rect.left) * frame.naturalWidth / rect.width);
+  const y = Math.floor((event.clientY - rect.top) * frame.naturalHeight / rect.height);
+  if (x >= 0 && x < frame.naturalWidth && y >= 0 && y < frame.naturalHeight) return {x, y};
+}
+
+frame.addEventListener('pointerdown', event => {
+  if (available && mouse.value === 'drag') {
+    anchor = framePoint(event);
+    frame.setPointerCapture(event.pointerId);
+  }
+});
+frame.addEventListener('pointerup', event => {
+  const point = framePoint(event);
+  if (available && anchor && point) desktop({kind: 'drag', from: anchor, to: point});
+  anchor = undefined;
+});
+frame.addEventListener('dragstart', event => event.preventDefault());
+
+frame.addEventListener('click', event => {
+  if (!available || mouse.value === 'drag' || !frame.complete) return;
+  lastPoint = framePoint(event);
+  if (!lastPoint) return;
+  frame.focus();
+  desktop({kind: 'click', point: lastPoint, button: mouse.value === 'right' ? 'right' : 'left',
+           count: mouse.value === 'double' ? 2 : 1});
+});
+
+frame.addEventListener('wheel', event => {
+  const point = framePoint(event);
+  if (!available || !point || !event.altKey) return;
+  event.preventDefault();
+  const delta = value => Math.max(-2000, Math.min(2000, Math.round(value)));
+  desktop({kind: 'scroll', point, deltaX: delta(event.deltaX), deltaY: delta(event.deltaY)});
+}, {passive: false});
+
+frame.addEventListener('keydown', event => {
+  const aliases = {ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', ' ': 'space',
+                   ',': 'comma', '.': 'period', ';': 'semicolon'};
+  const key = aliases[event.key] ?? event.key.toLowerCase();
+  if (!/^(enter|tab|escape|up|down|left|right|space|delete|backspace|home|end|pageup|pagedown|comma|period|semicolon|f(?:[1-9]|1[0-2])|[a-z0-9])$/.test(key)) return;
+  event.preventDefault();
+  const keys = [event.ctrlKey && 'ctrl', event.altKey && 'alt', event.shiftKey && 'shift', key].filter(Boolean);
+  desktop({kind: 'pressKeys', keys});
+});
+
+document.querySelector('#type').addEventListener('submit', event => {
+  event.preventDefault();
+  if (lastPoint) desktop({kind: 'typeText', point: lastPoint, text: text.value});
+});
+focusedText.onclick = () => desktop({kind: 'typeText', text: text.value});
+document.querySelector('#shortcut').addEventListener('submit', event => {
+  event.preventDefault();
+  const keys = shortcut.value.toLowerCase().split('+').map(key => key.trim());
+  desktop({kind: 'pressKeys', keys});
+});
+document.querySelector('#finish').onclick = () => send({kind: 'finished', claimedSuccess: true});
+document.querySelector('#unsuccessful').onclick = () => send({kind: 'finished', claimedSuccess: false});
+document.querySelector('#refresh').onclick = () => desktop({kind: 'wait', durationMs: 0});
+fileManager.onclick = () => desktop({kind: 'pressKeys', keys: ['super', 'e']});
+applicationMenu.onclick = () => desktop({kind: 'pressKeys', keys: ['super', 'space']});
+watch();
+</script>
+</body>
+</html>

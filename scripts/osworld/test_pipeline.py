@@ -12,7 +12,7 @@ def fixture_report(tasks, repetitions=1, score=1, cleanup=True):
     return {"plan": {"tasks": [{"id": task} for task in tasks], "repetitions": repetitions},
             "interrupted": False, "cleanupConfirmed": cleanup,
             "runs": [{"taskId": task, "repetition": repetition, "score": score, "status": "completed",
-                      "steps": 2, "durationMs": 10, "modelRequests": 1, "claimedSuccess": True, "takeover": False}
+                      "steps": 2, "inputsDispatched": 1, "durationMs": 10, "modelRequests": 1, "claimedSuccess": True, "takeover": False}
                      for task in tasks for repetition in range(repetitions)]}
 
 
@@ -60,6 +60,9 @@ class PipelineTest(unittest.TestCase):
     def test_cleanup_uncertainty_or_protocol_preflight_cannot_count_as_two_passed_tasks(self):
         self.assertFalse(smoke_passed(fixture_report(["a", "b"], cleanup=False)))
         self.assertFalse(smoke_passed(fixture_report(["a"])))
+        terminal_only = fixture_report(["a", "b"])
+        terminal_only["runs"][0]["inputsDispatched"] = 0
+        self.assertFalse(smoke_passed(terminal_only))
         with self.assertRaises((KeyError, ValueError)):
             smoke_passed({"ok": True, "modelRef": "openai/gpt-6.1-sol"})
 

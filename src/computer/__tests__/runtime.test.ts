@@ -1,6 +1,7 @@
 import { EndpointTaskTargetService } from '../../endpoint-tools/task-targets.js';
 import * as deviceCapabilities from '../../endpoint-tools/device-capability-grants.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import sharp from 'sharp';
 import { ComputerBroker } from '../broker.js';
 import { ComputerRuntime, ComputerUseInputSchema } from '../runtime.js';
 import { isComputerControlActive } from '../control-guard.js';
@@ -67,6 +68,136 @@ function fixture(autoApprove = true, flowStore?: ComputerFlowRepository) {
     open: async (appRef: string, mode: 'observe' | 'control' = 'control') => runtime.execute('owner', { op: 'open', appRef, mode, prepare: false }) };
 }
 describe('agent to broker desktop lifecycle', () => {
+  it('inspects a ready programmable window without acting or retaining its frame', async () => {
+    const f = fixture();
+    const appRef = await f.discover();
+    bindComputerAgentTurn('owner', 'agent-run', { id: 'visual-main', provider: 'custom', baseUrl: 'https://main.test/v1', input: ['image'] } as any);
+    const opened = await f.runtime.execute('owner', { op: 'open', appRef, mode: 'control', prepare: false, planner: 'agent', inspect: true });
+    expect(opened).toMatchObject({ status: 'ready', summary: 'fixture' });
+    expect(f.invoke.mock.calls.map(([call]) => call.arguments.op)).toEqual(['discover', 'open', 'observe']);
+    expect(f.driver.perform).not.toHaveBeenCalled();
+    expect(f.images).toHaveLength(1);
+    expect(f.images[0].every(byte => byte === 0)).toBe(true);
+  });
+
+  it('leaves the opening window unobserved while authorization is pending', async () => {
+    const f = fixture(false);
+    const appRef = await f.discover();
+    bindComputerAgentTurn('owner', 'agent-run', { id: 'visual-main', provider: 'custom', baseUrl: 'https://main.test/v1', input: ['image'] } as any);
+    const opened = await f.runtime.execute('owner', { op: 'open', appRef, mode: 'control', prepare: false, planner: 'agent', inspect: true });
+    expect(opened).toMatchObject({ status: 'pending_authorization' });
+    expect(opened.observation).toBeUndefined();
+    expect(f.driver.observe).not.toHaveBeenCalled();
+    f.approve();
+  });
+
+  it('attaches a bounded before/after image of a completed agent activation to its own model request', async () => {
+    const f = fixture();
+    const initial = await sharp({ create: { width: 800, height: 600, channels: 3, background: '#ff0000' } }).png().toBuffer();
+    const saved = await sharp({ create: { width: 800, height: 600, channels: 3, background: '#0000ff' } }).png().toBuffer();
+    const target = await f.driver.resolveTarget();
+    let clicked = false;
+    f.driver.observe.mockImplementation(async () => {
+      const image = new Uint8Array(clicked ? saved : initial);
+      f.images.push(image);
+      return { target, image, mimeType: 'image/png', imageWidth: 800, imageHeight: 600, stateDigest: clicked ? 'saved' : 'editing',
+        summary: JSON.stringify({ text: clicked ? 'Saved' : 'Editing', elements: [
+          { role: 'AXWindow' }, { role: 'AXButton', label: 'Save', ref: 'save', semanticActions: ['activate'] },
+        ] }) };
+    });
+    f.driver.perform.mockImplementation(async () => { clicked = true; });
+    bindComputerAgentTurn('owner', 'agent-run', { id: 'visual-main', provider: 'custom', baseUrl: 'https://main.test/v1', input: ['image'] } as any);
+    await f.runtime.execute('owner', { op: 'open', appRef: await f.discover(), mode: 'control', prepare: false, planner: 'agent' });
+    const result = await f.runtime.execute('owner', { op: 'exec', code: `
+      const s = await ui.observe({});
+      const saved = await ui.act({ snapshotId:s.snapshotId, action:{kind:'activate',ref:'save'}, visualTransition:true });
+      text({ visualTransition:saved.visualTransition });
+    ` }, undefined, { toolCallId: 'transition' });
+    expect(result).toMatchObject({ status: 'program_completed', imageKind: 'before_after',
+      receipts: [{ dispatch: 'completed' }] });
+    expect(JSON.parse(result.output!)).toEqual({ visualTransition: 'attached' });
+    const images = computerImagesForRequest('owner', 'agent-run', 'transition');
+    expect(images).toHaveLength(1);
+    expect(computerImagesForRequest('owner', 'agent-run', 'other')).toHaveLength(0);
+    expect(computerImagesForRequest('owner', 'other', 'transition')).toHaveLength(0);
+    expect(images[0].mimeType).toBe('image/jpeg');
+    const image = Buffer.from(images[0].data, 'base64');
+    expect(image.length).toBeLessThanOrEqual(32 * 1024);
+    const { data, info } = await sharp(image).raw().toBuffer({ resolveWithObject: true });
+    const colorAt = (x: number) => [...data.subarray(x * info.channels, (x + 1) * info.channels)];
+    expect(colorAt(30)[0]).toBeGreaterThan(245);
+    expect(colorAt(info.width - 30)[2]).toBeGreaterThan(245);
+    expect(f.invoke.mock.calls.filter(([call]) => call.arguments.op === 'observe')).toHaveLength(1);
+    expect(f.driver.perform).toHaveBeenCalledTimes(1);
+    expect(f.images.every(frame => frame.every(byte => byte === 0))).toBe(true);
+  });
+
+  it('attaches only the requested screenshot pixels and reports their window offset', async () => {
+    const f = fixture();
+    const target = await f.driver.resolveTarget();
+    const frame = await sharp({ create: { width: 800, height: 600, channels: 3, background: '#ff0000' } })
+      .composite([{ input: { create: { width: 12, height: 8, channels: 3, background: '#0000ff' } }, left: 240, top: 170 }])
+      .png().toBuffer();
+    f.driver.observe.mockImplementation(async () => {
+      const image = new Uint8Array(frame);
+      f.images.push(image);
+      return { target, image, mimeType: 'image/png', imageWidth: 800, imageHeight: 600, stateDigest: 'same',
+        summary: JSON.stringify({ text: 'Fixture', elements: [] }) };
+    });
+    bindComputerAgentTurn('owner', 'agent-run', { id: 'visual-main', provider: 'custom', baseUrl: 'https://main.test/v1', input: ['image'] } as any);
+    await f.runtime.execute('owner', { op: 'open', appRef: await f.discover(), mode: 'observe', prepare: false, planner: 'agent' });
+    const region = { x: 240, y: 170, width: 12, height: 8 };
+    const result = await f.runtime.execute('owner', { op: 'exec', code: `
+      const s = await ui.observe({});
+      await ui.emitScreenshot({ snapshotId: s.snapshotId, region: ${JSON.stringify(region)} });
+      text(s.imageSize);
+    ` }, undefined, { toolCallId: 'crop' });
+    expect(result).toMatchObject({ status: 'program_completed', imageKind: 'region', imageRegion: region });
+    expect(JSON.parse(result.output!)).toEqual({ width: 800, height: 600 });
+    const images = computerImagesForRequest('owner', 'agent-run', 'crop');
+    expect(images).toHaveLength(1);
+    expect(computerImagesForRequest('owner', 'agent-run', 'other')).toHaveLength(0);
+    const { data, info } = await sharp(Buffer.from(images[0].data, 'base64')).raw().toBuffer({ resolveWithObject: true });
+    expect(info).toMatchObject({ width: 12, height: 8, channels: 4 });
+    expect(data).toEqual(Buffer.alloc(12 * 8 * 4).fill(Buffer.from([0, 0, 255, 255])));
+    expect(f.driver.perform).not.toHaveBeenCalled();
+    expect(f.images.every(image => image.every(byte => byte === 0))).toBe(true);
+  });
+
+  it.each([
+    ['stale', 'await ui.observe({});', { x: 0, y: 0, width: 100, height: 100 }],
+    ['outside the frame', '', { x: 760, y: 570, width: 100, height: 100 }],
+  ])('rejects a screenshot region that is %s', async (name, extraObservation, region) => {
+    const f = fixture();
+    bindComputerAgentTurn('owner', 'agent-run', { id: 'visual-main', provider: 'custom', baseUrl: 'https://main.test/v1', input: ['image'] } as any);
+    await f.runtime.execute('owner', { op: 'open', appRef: await f.discover(), mode: 'observe', prepare: false, planner: 'agent' });
+    const result = await f.runtime.execute('owner', { op: 'exec', code: `
+      const s = await ui.observe({});
+      ${extraObservation}
+      await ui.emitScreenshot({ snapshotId: s.snapshotId, region: ${JSON.stringify(region)} });
+    ` }, undefined, { toolCallId: name });
+    expect(result).toMatchObject({ status: 'program_error' });
+    expect(computerImagesForRequest('owner', 'agent-run', name)).toHaveLength(0);
+    expect(f.driver.perform).not.toHaveBeenCalled();
+  });
+
+  it('preserves a completed action when the optional transition image cannot be rendered', async () => {
+    const f = fixture();
+    bindComputerAgentTurn('owner', 'agent-run', { id: 'visual-main', provider: 'custom', baseUrl: 'https://main.test/v1', input: ['image'] } as any);
+    await f.runtime.execute('owner', { op: 'open', appRef: await f.discover(), mode: 'control', prepare: false, planner: 'agent' });
+    const result = await f.runtime.execute('owner', { op: 'exec', code: `
+      const s = await ui.observe({});
+      const action = await ui.act({snapshotId:s.snapshotId, action:{kind:'click',point:{x:300,y:200},button:'left',count:1}, visualTransition:true});
+      text(action.visualTransition);
+    ` }, undefined, { toolCallId: 'unavailable' });
+    expect(result).toMatchObject({ status: 'program_completed', receipts: [{ dispatch: 'completed' }] });
+    expect(result.output).toBe('unavailable');
+    expect(result.imageRef).toBeUndefined();
+    expect(computerImagesForRequest('owner', 'agent-run', 'unavailable')).toEqual([]);
+    expect(f.driver.perform).toHaveBeenCalledTimes(1);
+    expect(f.images.every(frame => frame.every(byte => byte === 0))).toBe(true);
+  });
+
   it('requires the selected desktop capability for window control in a device chat', async () => {
     const f = fixture();
     const permission = vi.spyOn(deviceCapabilities, 'deviceCapabilityAllowed').mockReturnValue(false);
@@ -926,6 +1057,24 @@ describe('bounded small-goal execution', () => {
     expect(f.driver.perform).toHaveBeenCalledTimes(3);
     expect(f.images.every(image => image.every(byte => byte === 0))).toBe(true);
     expect(JSON.stringify(result)).not.toMatch(/base64|mimeType|stateDigest/);
+  });
+  it('retries a structured prose answer in an execution goal before dispatching a single input', async () => {
+    const f = goalFixture(1);
+    vi.mocked(resolveModel).mockReturnValueOnce({ id: 'custom-vision', provider: 'custom', api: 'openai-completions',
+      input: ['text', 'image'], baseUrl: 'https://proxy.test/v1' } as any);
+    const reply = (proposal: unknown) => Response.json({ choices: [{ message: { tool_calls: [{ function: {
+      name: 'computer_proposal', arguments: JSON.stringify({ proposal }),
+    } }] } }] });
+    f.fetch.mockResolvedValueOnce(reply({ kind: 'answer', text: 'Use the visible button.' }));
+    f.fetch.mockImplementationOnce(async () => {
+      expect(f.driver.perform).not.toHaveBeenCalled();
+      return reply({ kind: 'action', action: { kind: 'click', point: { x: 400, y: 300 }, button: 'left', count: 1 } });
+    });
+    await f.open(await f.discover());
+
+    await expect(f.runtime.execute('owner', goal)).resolves.toMatchObject({ status: 'goal_satisfied', verified: true,
+      run: { actionsExecuted: 1, modelRequests: 2, stopReason: 'condition_satisfied' } });
+    expect(f.driver.perform).toHaveBeenCalledOnce();
   });
   it('counts eight presses while observing only before and after a single sequence dispatch', async () => {
     const f = goalFixture(1); await f.open(await f.discover());

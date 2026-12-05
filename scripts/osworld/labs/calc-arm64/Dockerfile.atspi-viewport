@@ -1,0 +1,8 @@
+ARG CALC_LAB=xopc-osworld-arm-calc-lab
+FROM ${CALC_LAB}
+
+USER root
+COPY calc_viewport.py /home/user/server/calc_viewport.py
+COPY install_calc_viewport.py /tmp/install_calc_viewport.py
+RUN python /tmp/install_calc_viewport.py && rm /tmp/install_calc_viewport.py
+USER user
