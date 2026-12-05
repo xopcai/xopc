@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -67,7 +68,7 @@ internal fun floatingPillSurfaceColor(scheme: ColorScheme): Color = scheme.surfa
 
 /**
  * Icon-only navigation with accessible labels and at least 44dp touch targets.
- * Selection and pointer hover share the same capsule.
+ * Selection, hover, and press share the same capsule.
  */
 @Composable
 internal fun FloatingTabBar(
@@ -81,7 +82,7 @@ internal fun FloatingTabBar(
   conversationsActive: Boolean = false,
   workbenchAttention: Int,
   notesPendingRecording: Boolean,
-  tabs: List<MobileTab> = MobileTab.coreTabs,
+  tabs: List<MobileTab> = MobileTab.primaryTabs,
   spaces: List<SpaceSummary> = emptyList(),
   spaceLabels: Map<String, String> = emptyMap(),
   onLongPressTab: ((MobileTab) -> Unit)? = null,
@@ -425,10 +426,11 @@ private fun FloatingTabSlot(
   val scheme = MaterialTheme.colorScheme
   val interaction = remember { MutableInteractionSource() }
   val hovered by interaction.collectIsHoveredAsState()
-  val hoverAlpha by animateFloatAsState(
-    targetValue = if (hovered) 0.08f else 0f,
+  val pressed by interaction.collectIsPressedAsState()
+  val highlightAlpha by animateFloatAsState(
+    targetValue = if (hovered || pressed) 0.08f else 0f,
     animationSpec = tween(XopcMotionTokens.MicroMs, easing = XopcMotionTokens.StandardEasing),
-    label = "tab hover",
+    label = "tab highlight",
   )
   val selectionFill = if (isSelected) scheme.primaryContainer else Color.Transparent
 
@@ -452,7 +454,7 @@ private fun FloatingTabSlot(
   ) {
     Box(
       Modifier.widthIn(max = FLOATING_TAB_PILL_WIDTH).fillMaxWidth().height(FLOATING_TAB_ITEM_HEIGHT)
-        .background(scheme.onSurface.copy(alpha = hoverAlpha).compositeOver(selectionFill), CircleShape),
+        .background(scheme.onSurface.copy(alpha = highlightAlpha).compositeOver(selectionFill), CircleShape),
     )
     Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
       icon(isSelected)

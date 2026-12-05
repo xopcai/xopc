@@ -2897,6 +2897,22 @@ final class MobileLayoutParityUITests: XCTestCase {
         }
     }
 
+    func testMoreCardSwipeOpensSidebarWithoutOpeningTheCard() {
+        app.buttons["bottom-tab-more"].tap()
+        let workshop = app.buttons["more-spaces"]
+        XCTAssertTrue(workshop.waitForExistence(timeout: 5))
+        let start = workshop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = start.withOffset(CGVector(dx: app.frame.width * 0.48, dy: 0))
+        start.press(forDuration: 0.05, thenDragTo: end)
+
+        XCTAssertTrue(app.buttons["chat-sidebar-close"].waitForExistence(timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.62)).tap()
+        XCTAssertTrue(workshop.waitForExistence(timeout: 5))
+        XCTAssertTrue(workshop.isHittable)
+        workshop.tap()
+        XCTAssertTrue(app.navigationBars["我的应用"].waitForExistence(timeout: 5))
+    }
+
     func testSidebarSwipeFromMarkdownTableAtItsLeadingEdge() {
         app.terminate()
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = fixtureBase + "/sidebar-table"
@@ -2966,7 +2982,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertFalse(withUnread.exists)
     }
 
-    func testSidebarSessionLongPressAndBatchDelete() async throws {
+    func testSidebarConversationMenuAnchorsToRowAndConfirmsSingleDeletion() async throws {
         app.terminate()
         let base = fixtureBase + "/sidebar-actions"
         var reset = try URLRequest(url: XCTUnwrap(URL(string: base + "/fixture/reset")))
@@ -2979,9 +2995,12 @@ final class MobileLayoutParityUITests: XCTestCase {
         let first = app.buttons["chat-sidebar-conversation-11111111-2026-4000-9000-000000000001"]
         let second = app.buttons["chat-sidebar-conversation-11111111-2026-4000-9000-000000000002"]
         XCTAssertTrue(second.waitForExistence(timeout: 6))
-        second.press(forDuration: 0.8)
-        let rename = app.buttons["重命名"]
+        let rowFrame = second.frame
+        second.press(forDuration: 0.6)
+        let rename = app.buttons["chat-sidebar-action-rename"]
         XCTAssertTrue(rename.waitForExistence(timeout: 5))
+        let pin = app.buttons["chat-sidebar-action-pin"]
+        XCTAssertLessThanOrEqual(abs(pin.frame.minY - rowFrame.maxY), 24)
         capture("ios-sidebar-session-menu")
         rename.tap()
         let alert = app.alerts.firstMatch
@@ -2993,25 +3012,34 @@ final class MobileLayoutParityUITests: XCTestCase {
         alert.buttons["保存"].tap()
         let renamed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Renamed"), object: second)
         await fulfillment(of: [renamed], timeout: 6)
-        second.press(forDuration: 0.8)
-        app.buttons["置顶"].tap()
+        second.press(forDuration: 0.6)
+        pin.tap()
         let pinnedFirst = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             second.isHittable && second.frame.minY < first.frame.minY
         }, object: second)
         await fulfillment(of: [pinnedFirst], timeout: 6)
-        second.press(forDuration: 0.8)
-        app.buttons["多选"].tap()
-        XCTAssertTrue(app.staticTexts["已选 1 项"].exists)
-        first.tap()
-        let batchDelete = app.buttons["chat-sidebar-batch-delete"]
-        batchDelete.tap()
+        second.press(forDuration: 0.6)
+        XCTAssertTrue(app.buttons["chat-sidebar-action-unpin"].exists)
+        let delete = app.buttons["chat-sidebar-action-delete"]
+        delete.tap()
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Renamed")).firstMatch.exists)
         alert.buttons["取消"].tap()
         XCTAssertTrue(first.exists && second.exists)
-        batchDelete.tap()
-        alert.buttons["删除"].tap()
-        XCTAssertTrue(first.waitForNonExistence(timeout: 6))
-        XCTAssertFalse(second.exists)
+        second.press(forDuration: 0.6)
+        delete.tap()
+        let confirm = alert.buttons["删除"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),
+                                                         object: confirm)], timeout: 5)
+        confirm.tap()
+        XCTAssertTrue(second.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(first.exists)
+        first.tap()
+        let sidebarClosed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"),
+                                                      object: app.buttons["chat-sidebar-close"])
+        await fulfillment(of: [sidebarClosed], timeout: 5)
+        XCTAssertTrue(app.textFields["assistant-chat-composer"].isHittable)
     }
 
     func testSidebarSearchSwipesAcrossHistoryModes() {

@@ -5,9 +5,11 @@ import ai.xopc.mobile.gateway.ConversationSummary
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -28,12 +30,17 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -46,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -54,6 +62,10 @@ internal enum class HorizontalSwipeMoveDecision {
   Yield,
   SuppressTapAndContinue,
   Continue,
+}
+
+internal enum class SidebarConversationAction(val key: String) {
+  MarkRead("mark-read"), Pin("pin"), Unpin("unpin"), Rename("rename"), Share("share"), Archive("archive"), Delete("delete"),
 }
 
 internal fun classifyHorizontalSwipeMove(
@@ -206,6 +218,10 @@ internal fun ChatSidebar(
   onSettings: () -> Unit,
   onMore: () -> Unit,
   onNew: () -> Unit,
+  canMarkRead: (ConversationSummary) -> Boolean,
+  canDelete: (ConversationSummary) -> Boolean,
+  onConversationAction: (SidebarConversationAction, ConversationSummary) -> Unit,
+  actionError: String? = null,
 ) {
   val listState = rememberLazyListState()
   val motionAllowed = rememberMotionAllowed()
@@ -218,6 +234,29 @@ internal fun ChatSidebar(
     else state.settled.animateTo(target, tween(duration, easing = XopcMotionTokens.StandardEasing))
   }
   if (!state.visible) return
+  var menuId by remember { mutableStateOf<String?>(null) }
+  var deleteTarget by remember { mutableStateOf<ConversationSummary?>(null) }
+  LaunchedEffect(state.open) {
+    if (!state.open) {
+      menuId = null
+      deleteTarget = null
+    }
+  }
+  deleteTarget?.let { target ->
+    XopcConfirmDialog(
+      onDismiss = { deleteTarget = null },
+      onConfirm = {
+        deleteTarget = null
+        if (canDelete(target)) onConversationAction(SidebarConversationAction.Delete, target)
+      },
+      title = stringResource(R.string.conversations_delete),
+      message = stringResource(R.string.sidebar_delete_conversation, target.title),
+      cancelLabel = stringResource(R.string.conversations_cancel),
+      confirmLabel = stringResource(R.string.conversations_delete),
+      destructive = true,
+      confirmTag = "chat-sidebar-delete-confirm",
+    )
+  }
 
   val scheme = MaterialTheme.colorScheme
   val dismissLabel = stringResource(R.string.assistant_close)
@@ -241,7 +280,7 @@ internal fun ChatSidebar(
     Modifier
       .fillMaxSize()
       .horizontalSwipe(
-        enabled = state.open && widthPx > 0f,
+        enabled = state.open && widthPx > 0f && menuId == null,
         allowRight = false,
         onDrag = { state.dragFraction = (1f + it / widthPx).coerceIn(0f, 1f) },
         onRelease = { distance, speed ->
@@ -322,6 +361,7 @@ internal fun ChatSidebar(
         }
       }
 
+      if (actionError != null) XopcInlineBanner(actionError, tone = XopcBannerTone.Danger)
       LazyColumn(
         Modifier.weight(1f).fillMaxWidth().testTag("chat-sidebar-list"),
         state = listState,
@@ -332,12 +372,20 @@ internal fun ChatSidebar(
         if (pinned.isNotEmpty()) {
           item("pinned-heading") { SidebarSectionHeader(R.string.conversations_pinned) }
           items(pinned, key = { it.id }) { row ->
-            SidebarConversationRow(row, row.id == selectedConversationId, onRecent)
+            SidebarConversationRow(
+              row, row.id == selectedConversationId, menuId == row.id, canMarkRead(row), canDelete(row),
+              onOpen = onRecent, onMenuChange = { if (it) menuId = row.id else if (menuId == row.id) menuId = null },
+              onAction = { if (it == SidebarConversationAction.Delete) deleteTarget = row else onConversationAction(it, row) },
+            )
           }
         }
         item("recent-heading") { SidebarSectionHeader(R.string.conversations_recent) }
         items(recentConversations.filterNot { it.status == "pinned" }, key = { it.id }) { row ->
-          SidebarConversationRow(row, row.id == selectedConversationId, onRecent)
+          SidebarConversationRow(
+            row, row.id == selectedConversationId, menuId == row.id, canMarkRead(row), canDelete(row),
+            onOpen = onRecent, onMenuChange = { if (it) menuId = row.id else if (menuId == row.id) menuId = null },
+            onAction = { if (it == SidebarConversationAction.Delete) deleteTarget = row else onConversationAction(it, row) },
+          )
         }
         when {
           loading -> item("loading") {
@@ -469,19 +517,116 @@ private fun SidebarRow(
 private fun SidebarConversationRow(
   conversation: ConversationSummary,
   isSelected: Boolean,
+  menuOpen: Boolean,
+  canMarkRead: Boolean,
+  canDelete: Boolean,
   onOpen: (String) -> Unit,
+  onMenuChange: (Boolean) -> Unit,
+  onAction: (SidebarConversationAction) -> Unit,
 ) {
-  Text(
-    conversation.title.ifBlank { stringResource(R.string.assistant_action_new_chat) },
-    style = MaterialTheme.typography.bodyMedium,
-    maxLines = 1,
-    overflow = TextOverflow.Ellipsis,
-    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
-      .clip(MaterialTheme.shapes.small)
-      .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-      .clickable(role = Role.Button) { onOpen(conversation.id) }
-      .semantics { selected = isSelected }
-      .padding(horizontal = 12.dp, vertical = 12.dp)
-      .testTag("chat-sidebar-conversation-${conversation.id}"),
-  )
+  val scheme = MaterialTheme.colorScheme
+  val haptic = LocalHapticFeedback.current
+  val viewConfiguration = LocalViewConfiguration.current
+  val sidebarConfiguration = remember(viewConfiguration) {
+    object : ViewConfiguration by viewConfiguration {
+      override val longPressTimeoutMillis = 300L
+    }
+  }
+  val visible = remember { MutableTransitionState(false) }
+  var pendingAction by remember { mutableStateOf<SidebarConversationAction?>(null) }
+  val openMenu by rememberUpdatedState { onMenuChange(true) }
+  val latestMenuChange by rememberUpdatedState(onMenuChange)
+  DisposableEffect(Unit) { onDispose { latestMenuChange(false) } }
+  visible.targetState = menuOpen
+  LaunchedEffect(visible.isIdle, menuOpen) {
+    if (!menuOpen && visible.isIdle) {
+      val action = pendingAction
+      pendingAction = null
+      action?.let(onAction)
+    }
+  }
+  Box(Modifier.fillMaxWidth()) {
+    CompositionLocalProvider(LocalViewConfiguration provides sidebarConfiguration) {
+      Text(
+        conversation.title.ifBlank { stringResource(R.string.assistant_action_new_chat) },
+        style = MaterialTheme.typography.bodyMedium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
+          .clip(MaterialTheme.shapes.small)
+          .background(when {
+            menuOpen -> scheme.secondaryContainer
+            isSelected -> scheme.primaryContainer
+            else -> Color.Transparent
+          })
+          .pointerInput(Unit) {
+            awaitPointerEventScope {
+              while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                  event.changes.forEach { it.consume() }
+                  openMenu()
+                }
+              }
+            }
+          }
+          .combinedClickable(
+            role = Role.Button,
+            onClick = { onOpen(conversation.id) },
+            onLongClickLabel = stringResource(R.string.conversations_more_actions),
+            onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); openMenu() },
+            hapticFeedbackEnabled = false,
+          )
+          .semantics { selected = isSelected }
+          .padding(horizontal = 12.dp, vertical = 12.dp)
+          .testTag("chat-sidebar-conversation-${conversation.id}"),
+      )
+    }
+    MoreCardMenu(visible, { onMenuChange(false) }, alignToStart = true, menuWidth = 220.dp, bottomClearance = 72.dp) {
+      val selectAction: (SidebarConversationAction) -> Unit = {
+        pendingAction = it
+        onMenuChange(false)
+      }
+      if (canMarkRead) {
+        SidebarMenuItem(SidebarConversationAction.MarkRead, R.string.conversations_mark_read, R.drawable.action_check_circle, selectAction)
+      }
+      if (conversation.status == "pinned") {
+        SidebarMenuItem(SidebarConversationAction.Unpin, R.string.conversations_unpin, R.drawable.action_pin, selectAction)
+      } else {
+        SidebarMenuItem(SidebarConversationAction.Pin, R.string.conversations_pin, R.drawable.action_pin, selectAction)
+      }
+      SidebarMenuItem(SidebarConversationAction.Rename, R.string.conversations_rename, R.drawable.sidebar_compose, selectAction)
+      SidebarMenuItem(SidebarConversationAction.Share, R.string.sidebar_share_conversation, R.drawable.message_share, selectAction)
+      SidebarMenuItem(SidebarConversationAction.Archive, R.string.conversations_archive, R.drawable.action_archive, selectAction)
+      HorizontalDivider(Modifier.padding(horizontal = 12.dp))
+      SidebarMenuItem(SidebarConversationAction.Delete, R.string.conversations_delete, R.drawable.action_delete, selectAction, canDelete)
+    }
+  }
+}
+
+@Composable
+private fun SidebarMenuItem(
+  action: SidebarConversationAction,
+  @StringRes title: Int,
+  @DrawableRes icon: Int,
+  onAction: (SidebarConversationAction) -> Unit,
+  enabled: Boolean = true,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val color = when {
+    !enabled -> scheme.onSurface.copy(alpha = 0.38f)
+    action == SidebarConversationAction.Delete -> scheme.error
+    else -> scheme.onSurface
+  }
+  Row(
+    Modifier.fillMaxWidth().heightIn(min = 44.dp)
+      .clickable(enabled = enabled, role = Role.Button) { onAction(action) }
+      .padding(horizontal = 14.dp)
+      .testTag("chat-sidebar-action-${action.key}"),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Icon(painterResource(icon), contentDescription = null, Modifier.size(20.dp), tint = color)
+    Text(stringResource(title), color = color, style = MaterialTheme.typography.bodyLarge)
+  }
 }

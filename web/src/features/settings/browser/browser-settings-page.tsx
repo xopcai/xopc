@@ -12,7 +12,7 @@ import { BrowserStatusPanel } from './browser-status-panel';
 import { AgentDefaultsRouteLayout } from './browser-settings-route-layout';
 import { useAgentDefaultsForm } from './use-browser-settings-form';
 
-const driverKinds = ['extension', 'playwright', 'cdp', 'remote'] as const;
+const driverKinds = ['playwright', 'extension', 'cdp', 'remote'] as const;
 
 export function AgentBrowserSettingsPage() {
   const language = useLocaleStore((state) => state.language);
@@ -33,8 +33,8 @@ export function AgentBrowserSettingsPage() {
   }, [form, searchParams, vm.update]);
 
   const driverOptions = [
-    { value: 'extension', label: zh ? 'Chrome 扩展（推荐）' : 'Chrome extension (recommended)' },
-    { value: 'playwright', label: 'Playwright Chromium' },
+    { value: 'playwright', label: zh ? '内置浏览器（推荐）' : 'Built-in browser (recommended)' },
+    { value: 'extension', label: zh ? 'Chrome 扩展' : 'Chrome extension' },
     { value: 'cdp', label: zh ? 'CDP 已有浏览器' : 'Existing browser over CDP' },
     { value: 'remote', label: zh ? '远程浏览器' : 'Remote browser' },
   ];
@@ -99,8 +99,8 @@ export function AgentBrowserSettingsPage() {
 
 function DriverDescription({ kind, zh }: { kind: typeof driverKinds[number]; zh: boolean }) {
   const copy = {
-    extension: zh ? '直接操作你正在使用的 Chrome，保留登录状态和现有标签页；最适合日常协作。' : 'Operate your current Chrome with its signed-in state and existing tabs; best for daily collaboration.',
-    playwright: zh ? '由 xopc 启动独立 Chromium，环境隔离、自动化稳定，适合无人值守任务。' : 'Let xopc launch an isolated Chromium; stable for unattended automation.',
+    playwright: zh ? '默认使用独立隔离的内置 Chromium，不打扰你的日常 Chrome，支持右侧实时预览、人工接管登录与自动记住登录态；如需控制当前 Chrome 标签页，仍可在对话中直接绑定标签页。' : 'Default isolated built-in Chromium that stays out of your personal Chrome, with live preview, human takeover, and persisted sign-ins. You can still explicitly attach any Chrome tab in chat.',
+    extension: zh ? '全局默认直接操作你正在使用的 Chrome 扩展，保留现有登录状态和标签页。' : 'Use your Chrome extension by default with its signed-in state and existing tabs.',
     cdp: zh ? '连接已开启远程调试的 Chrome 或 Chromium，适合自定义浏览器启动方式。' : 'Connect to Chrome or Chromium already running with remote debugging.',
     remote: zh ? '使用 Browserbase 或 Browser Use 的云端浏览器，适合服务器环境和长任务。' : 'Use a Browserbase or Browser Use cloud browser for servers and long-running tasks.',
   };
