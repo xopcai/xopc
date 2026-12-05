@@ -292,3 +292,19 @@ it.each(['codemode', 'direct', 'hidden'] as const)('matches native %s exposure w
     expect(session.getActiveToolNames()).not.toContain('codemode');
   }
 }, 20_000);
+
+it('enriches <mcp_servers> with auto-summaries, supports server browse mode and Chinese recall over stdio MCP', async () => {
+  const { session } = await fixture('stdio', true, 'deferred', 'fixture');
+  // Browse server menu without activating tool schemas.
+  const browsed = await call(session, 'tool_search', { server: 'fixture', limit: 10 });
+  expect(JSON.stringify(browsed.result)).toContain('"mode":"browse"');
+  expect(JSON.stringify(browsed.result)).toContain('mcp__fixture__lookup');
+  expect(session.getActiveToolNames()).not.toContain('mcp__fixture__lookup');
+
+  // Next turn's <mcp_servers> reflects auto-synthesized capabilities and unified routing.
+  const recalled = await call(session, 'tool_search', { query: '查文档', server: 'fixture', limit: 2 });
+  expect(recalled.prompts[0]).toContain('<mcp_servers>');
+  expect(recalled.prompts[0]).toContain('tool_search(query, server?)');
+  expect(recalled.prompts[0]).toContain('documentation');
+  expect(session.getActiveToolNames().some(name => name.startsWith('mcp__fixture__'))).toBe(true);
+}, 20_000);
