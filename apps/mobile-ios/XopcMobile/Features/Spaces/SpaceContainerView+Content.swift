@@ -145,7 +145,8 @@ extension SpaceContainerView {
                     safeAreaTop: proxy.safeAreaInsets.top,
                     safeAreaBottom: proxy.safeAreaInsets.bottom,
                     isDarkMode: colorScheme == .dark,
-                    reloadToken: reloadToken
+                    reloadToken: reloadToken,
+                    findInPage: findInPage
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

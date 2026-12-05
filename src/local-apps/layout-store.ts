@@ -38,7 +38,7 @@ function normalizeMobileTabOrder(items: readonly unknown[]): string[] {
     if (typeof item !== 'string') continue;
     const trimmed = item.trim();
     if (!trimmed || trimmed === 'ada') continue;
-    const isNative = ReplaceableMobileTabSchema.safeParse(trimmed).success;
+    const isNative = trimmed === 'more' || ReplaceableMobileTabSchema.safeParse(trimmed).success;
     const isPinned = trimmed.startsWith('pinnedSpace:') && trimmed.length > 'pinnedSpace:'.length;
     if (!isNative && !isPinned) continue;
     if (!unique.includes(trimmed)) unique.push(trimmed);

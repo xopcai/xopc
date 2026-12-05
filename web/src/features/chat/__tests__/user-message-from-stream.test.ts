@@ -38,6 +38,17 @@ describe('userMessageFromStreamPayload', () => {
     expect(msg?.attachments?.[0]?.uri).toBe('media://inbound/x.png');
   });
 
+  it('keeps image-only user messages text-free when server content only carries media metadata', () => {
+    const msg = userMessageFromStreamPayload({
+      timestamp: 42,
+      content: '[media attached: screenshot.png (image/png, 48210 bytes)]',
+      media: [{ uri: 'media://inbound/screenshot.png', type: 'photo', mimeType: 'image/png', name: 'screenshot.png' }],
+    });
+    expect(msg?.role).toBe('user');
+    expect(msg?.content).toEqual([]);
+    expect(msg?.attachments?.[0]?.uri).toBe('media://inbound/screenshot.png');
+  });
+
   it('preserves the server turn id for edit-and-resend', () => {
     const msg = userMessageFromStreamPayload({
       turnId: 'turn-1',

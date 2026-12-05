@@ -4,8 +4,9 @@ import Observation
 @MainActor
 @Observable
 final class AppState {
-    var selectedTab: MobileTab = .ada
+    var selectedTab: MobileTab = .conversations
     var tabPaths: [MobileTab: [HomeDestination]] = [:]
+    let ordinaryRootRoute = SessionChatRoute()
     var sessionConversations: [UUID: ConversationSelection] = [:]
     var assistantConversation: ConversationSelection?
     var tabRetapRevision: [MobileTab: Int] = [:]
@@ -67,6 +68,7 @@ final class AppState {
             gatewayConfiguration = configurationStore.load()
         #endif
         selectionScope = ComposerDraftStore.accountScope(gatewayConfiguration)
+        sessionConversations[ordinaryRootRoute.slotID] = .draft(agentId: "main")
     }
 
     #if DEBUG
@@ -331,7 +333,7 @@ extension AppState {
             spacesLayout = nextLayout
         }
         saveCachedSpaces()
-        if !visibleBottomTabs.contains(selectedTab) {
+        if !MobileTab.primaryTabs.contains(selectedTab), !visibleBottomTabs.contains(selectedTab) {
             selectedTab = .ada
         }
         prefetchPinnedSpaceBundles(using: config)

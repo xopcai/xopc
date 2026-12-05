@@ -28,6 +28,7 @@ struct AttachmentPickerModifier: ViewModifier {
     @Binding var showingPhotoPicker: Bool
     @Binding var showingFilePicker: Bool
     @Binding var showingCameraPicker: Bool
+    var importingPhotos: Binding<Bool> = .constant(false)
 
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var photoImportTask: Task<Void, Never>?
@@ -39,6 +40,7 @@ struct AttachmentPickerModifier: ViewModifier {
                 isPresented: $showingPhotoPicker,
                 selection: $photoItems,
                 maxSelectionCount: singleSelection ? 1 : max(AttachmentPolicy.maximumCount - attachments.count, 1),
+                selectionBehavior: singleSelection ? .default : .ordered,
                 matching: .images
             )
             .fileImporter(
@@ -59,6 +61,7 @@ struct AttachmentPickerModifier: ViewModifier {
             .onChange(of: photoItems) {
                 photoImportTask?.cancel()
                 photoImportGeneration += 1
+                importingPhotos.wrappedValue = !photoItems.isEmpty
                 guard !photoItems.isEmpty else { return }
                 let items = photoItems
                 let generation = photoImportGeneration
@@ -67,8 +70,14 @@ struct AttachmentPickerModifier: ViewModifier {
             .onChange(of: scopeID) {
                 photoImportGeneration += 1
                 photoImportTask?.cancel(); photoItems = []; errorMessage = nil
+                importingPhotos.wrappedValue = false
             }
-            .onDisappear { photoImportGeneration += 1; photoImportTask?.cancel() }
+            .onDisappear {
+                photoImportGeneration += 1
+                photoImportTask?.cancel()
+                photoItems = []
+                importingPhotos.wrappedValue = false
+            }
     }
 
     @MainActor
@@ -89,8 +98,10 @@ struct AttachmentPickerModifier: ViewModifier {
     private func importPhotos(_ items: [PhotosPickerItem], generation: Int) async {
         guard !Task.isCancelled, generation == photoImportGeneration else { return }
         errorMessage = nil
+        let firstPhotoNumber = attachments.count + 1
         defer {
             if generation == photoImportGeneration {
+                importingPhotos.wrappedValue = false
                 photoItems = []
             }
         }
@@ -108,7 +119,7 @@ struct AttachmentPickerModifier: ViewModifier {
                 let contentType = item.supportedContentTypes.first ?? .jpeg
                 try append(
                     data: data,
-                    name: "照片-\(attachments.count + index + 1).\(contentType.preferredFilenameExtension ?? "jpg")",
+                    name: "照片-\(firstPhotoNumber + index).\(contentType.preferredFilenameExtension ?? "jpg")",
                     contentType: contentType
                 )
             } catch {

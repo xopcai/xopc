@@ -28,6 +28,8 @@ import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.ByteArrayInputStream
@@ -597,7 +599,10 @@ internal fun SpaceWebView(
   isDarkMode: Boolean,
   reloadToken: Int,
   modifier: Modifier = Modifier,
+  findInPage: String = "",
 ) {
+  val query = findInPage.trim()
+  val currentQuery by rememberUpdatedState(query)
   val lastLoaded = remember { arrayOf("", "0") }
   DisposableEffect(bridge) {
     onDispose {
@@ -625,6 +630,7 @@ internal fun SpaceWebView(
           override fun onPageFinished(view: WebView?, url: String?) {
             view?.evaluateJavascript(SpaceNativeBridge.INJECTION_SCRIPT, null)
             bridge.sendInit()
+            if (currentQuery.isNotEmpty()) view?.findAllAsync(currentQuery)
           }
 
           override fun shouldInterceptRequest(
@@ -676,6 +682,10 @@ internal fun SpaceWebView(
     },
     update = { view ->
       bridge.webView = view
+      if (view.tag != query) {
+        view.tag = query
+        if (query.isEmpty()) view.clearMatches() else view.findAllAsync(query)
+      }
       val changed = bridge.tabBarInsetPx != tabBarInsetPx || bridge.isDarkMode != isDarkMode
       bridge.tabBarInsetPx = tabBarInsetPx
       bridge.isDarkMode = isDarkMode

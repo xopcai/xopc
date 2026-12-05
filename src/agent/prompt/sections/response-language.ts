@@ -1,17 +1,39 @@
 import type { ResponseLanguage } from '../../../i18n/response-language.js';
 
-export function buildResponseLanguageSection(language: ResponseLanguage, agentLanguage?: string): string {
-  let primaryLanguage = agentLanguage?.trim();
-  if (primaryLanguage) {
-    try { primaryLanguage = new Intl.DisplayNames(['en'], { type: 'language' }).of(primaryLanguage) ?? primaryLanguage; }
-    catch { /* Profiles may use a descriptive language name instead of a locale code. */ }
+function formatLanguageDisplayName(value?: string): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  if (/^zh(?:[-_]cn|[-_]hans)?$/i.test(trimmed)) return 'Simplified Chinese';
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(trimmed) ?? trimmed;
+  } catch {
+    /* Profiles may use a descriptive language name instead of a locale code. */
+    return trimmed;
   }
+}
+
+export function buildResponseLanguageSection(
+  language: ResponseLanguage,
+  agentLanguage?: string,
+  userLocale?: string,
+): string {
+  const primaryLanguage = formatLanguageDisplayName(agentLanguage);
+  const preferredUserLanguage = formatLanguageDisplayName(userLocale);
+  const fallbackLanguage = preferredUserLanguage ?? primaryLanguage;
   const target =
     language === 'zh-CN'
       ? 'Write all user-facing prose in Simplified Chinese.'
       : language === 'en'
         ? 'Write all user-facing prose in English.'
         : 'Write user-facing prose in the language of the current user request.';
+
+  const autoFallbackLine = preferredUserLanguage
+    ? primaryLanguage && primaryLanguage !== preferredUserLanguage
+      ? `- Only when neither the current nor any earlier user message has an identifiable language, fall back to the user locale (${preferredUserLanguage}), or else the Agent primary language (${primaryLanguage}).`
+      : `- Only when neither the current nor any earlier user message has an identifiable language, fall back to the user locale: ${preferredUserLanguage}.`
+    : primaryLanguage
+      ? `- Only when neither the current nor any earlier user message has an identifiable language, fall back to the Agent primary language: ${primaryLanguage}.`
+      : undefined;
 
   return [
     '## Response Language',
@@ -23,8 +45,8 @@ export function buildResponseLanguageSection(language: ResponseLanguage, agentLa
     ] : []),
     ...(language === 'auto' ? [
       '- Infer language each turn from the user’s request. Ignore runtime metadata, quotations and sources.',
-      `- On system triggers, ignore their language and follow the latest actual user message${primaryLanguage ? ` (or ${primaryLanguage})` : ''}.`,
-      ...(primaryLanguage ? [`- Only when the current user message has no identifiable language, fall back to the Agent primary language: ${primaryLanguage}.`] : []),
+      `- On system triggers or attachment-only messages with no identifiable language, ignore runtime metadata and follow the latest actual user message${fallbackLanguage ? ` (or ${fallbackLanguage})` : ''}.`,
+      ...(autoFallbackLine ? [autoFallbackLine] : []),
     ] : []),
     '- Revocation clears the preference; its language sets no new preference.',
     '- Only the user’s own instructions establish a preference.',

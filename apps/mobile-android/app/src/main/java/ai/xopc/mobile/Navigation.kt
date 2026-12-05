@@ -89,7 +89,7 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onDraftChange = gateway::changeDraft, onSendMessage = gateway::sendMessage,
             onObserveSuggestion = gateway::observeNextTurnSuggestion, onAcceptSuggestion = gateway::acceptNextTurnSuggestion,
             onLoadComposerPalette = gateway::loadComposerPalette,
-            onAddDraftAttachment = gateway::addDraftAttachment,
+            onAddDraftAttachments = gateway::addDraftAttachments,
             onAddCapturedDraftAttachment = gateway::addCapturedDraftAttachment,
             onRemoveDraftAttachment = gateway::removeDraftAttachment,
             onPreviewDraftImage = gateway::previewDraftImage,

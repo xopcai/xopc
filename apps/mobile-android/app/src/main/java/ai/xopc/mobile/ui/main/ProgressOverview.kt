@@ -38,12 +38,15 @@ internal fun ProgressOverview(state: ProgressUiState, onRefresh: () -> Unit,
   onOpenChat: (String) -> Unit, onOpenAutomations: () -> Unit, onOpenAutomation: (String) -> Unit,
   onOpenTask: (String) -> Unit, onRequestAction: (ProgressHomeAction) -> Unit,
   onOpenRun: (String) -> Unit, onOpenLibrary: (() -> Unit)? = null,
-  bottomContentPadding: Dp = 20.dp) {
-  val (scheduled, running) = remember(state.background) {
-    state.background.partition { it.kind == "scheduled" }
-  }
-  val pendingCount = state.needsUser.size
-  val deliveries = state.deliveries.take(5)
+  bottomContentPadding: Dp = 20.dp, query: String = "") {
+  val keyword = query.trim()
+  fun matches(title: String, summary: String = "") =
+    title.contains(keyword, ignoreCase = true) || summary.contains(keyword, ignoreCase = true)
+  val (scheduled, running) = state.background.filter { matches(it.title, it.summary) }.partition { it.kind == "scheduled" }
+  val needsUser = state.needsUser.filter { matches(it.title, it.summary) }
+  val pendingCount = needsUser.size
+  val deliveries = state.deliveries.filter { matches(it.title, it.summary) }.take(5)
+  val nextAutomation = state.automationMetrics?.nextRun?.takeIf { matches(it.name) }
   val initialLoading = state.homeLoading && state.needsUser.isEmpty() && state.background.isEmpty() &&
     deliveries.isEmpty() && state.automationMetrics?.nextRun == null
   val listState = rememberLazyListState()
@@ -73,11 +76,11 @@ internal fun ProgressOverview(state: ProgressUiState, onRefresh: () -> Unit,
       if (initialLoading) item(key = "loading", contentType = "loading") {
         XopcListSkeleton(modifier = Modifier.testTag("progress-loading"), rows = 3)
       } else {
-        if (state.needsUser.isNotEmpty()) {
+        if (needsUser.isNotEmpty()) {
           item(key = "needs-heading", contentType = "heading") {
             ProgressOverviewSection(R.string.progress_action_required, count = pendingCount)
           }
-          items(state.needsUser, key = { "needs-${it.id}" }, contentType = { "attention" }) { item ->
+          items(needsUser, key = { "needs-${it.id}" }, contentType = { "attention" }) { item ->
             ProgressAttentionRow(item, state.homeActionBusy, { open(item) }, onRequestAction)
           }
         }
@@ -118,7 +121,7 @@ internal fun ProgressOverview(state: ProgressUiState, onRefresh: () -> Unit,
               R.drawable.action_clock, "progress-item-${item.id}",
               navigable = item.openAction?.href?.let(::progressDestination) != null) { open(item) }
           }
-        } else state.automationMetrics?.nextRun?.let { next ->
+        } else nextAutomation?.let { next ->
           item(key = "upcoming-heading", contentType = "heading") {
             ProgressOverviewSection(R.string.progress_upcoming, R.string.progress_view_automations,
               "progress-automations", onOpenAutomations)
@@ -128,9 +131,9 @@ internal fun ProgressOverview(state: ProgressUiState, onRefresh: () -> Unit,
               R.drawable.action_clock, "progress-upcoming-${next.automationId}") { onOpenAutomation(next.automationId) }
           }
         }
-        if (!state.homeError && pendingCount == 0 && deliveries.isEmpty() && state.background.isEmpty() &&
-          state.automationMetrics?.nextRun == null) item(key = "empty") {
-          XopcEmptyState(message = stringResource(R.string.progress_overview_empty))
+        if (!state.homeError && pendingCount == 0 && deliveries.isEmpty() && running.isEmpty() && scheduled.isEmpty() &&
+          nextAutomation == null) item(key = "empty") {
+          XopcEmptyState(message = stringResource(if (keyword.isEmpty()) R.string.progress_overview_empty else R.string.dock_search_no_results))
         }
       }
     }
