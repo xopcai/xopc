@@ -14,8 +14,9 @@ describe('workspace list loading layout', () => {
       workspace.indexOf('if (this.model.busy && !this.model.items.length)'),
     );
     expect(workspace).not.toContain("if (this.section === 'tasks') {\n        Row({ space: 8 })");
-    expect(home).toContain("this.selectedIndex === 1 ? 'tasks-open-search'");
-    expect(home).toContain('workbenchSearchOpen: this.taskSearchOpen');
+    expect(home).toContain('XopcDockSearchBar({');
+    expect(home).toContain('dockSearchQuery: this.selectedIndex === 1 ? this.dockSearchQuery');
+    expect(workspace).toContain("@Monitor('dockSearchQuery')");
   });
 
   it('keeps file search above navigable rows without adding a loading row', () => {

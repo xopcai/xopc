@@ -1,9 +1,7 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
-import ai.xopc.mobile.gateway.ReplaceableMobileTab
-import ai.xopc.mobile.gateway.SpaceSummary
-import ai.xopc.mobile.theme.LocalChatColors
+import ai.xopc.mobile.gateway.ConversationSummary
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.core.Animatable
@@ -14,6 +12,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -27,7 +27,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -41,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -187,10 +187,6 @@ internal class ChatSidebarState {
   val progress: Float get() = dragFraction ?: settled.value
 }
 
-/**
- * Flattened left navigation drawer with zero duplication against the 5 core bottom tabs.
- * Surfaces previously nested capability categories, work tools, and user entries in 1 tap.
- */
 @Composable
 internal fun ChatSidebar(
   state: ChatSidebarState,
@@ -198,27 +194,20 @@ internal fun ChatSidebar(
   creatingConversation: Boolean,
   onClose: () -> Unit,
   onSearch: () -> Unit,
-  onCapability: (String) -> Unit,
-  onAutomations: () -> Unit,
-  onShareCenter: () -> Unit,
-  onAboutYou: () -> Unit,
-  onGoals: () -> Unit,
-  onNew: () -> Unit,
+  recentConversations: List<ConversationSummary>,
+  selectedConversationId: String?,
+  nextOffset: Int?,
+  loading: Boolean,
+  loadError: Boolean,
+  onLoadMore: () -> Unit,
+  onRetry: () -> Unit,
+  onRecent: (String) -> Unit,
+  onHistory: () -> Unit,
   onSettings: () -> Unit,
-  spaces: List<SpaceSummary> = emptyList(),
-  pinnedSpaceIds: Set<String> = emptySet(),
-  activeScheduledSpaceIds: Set<String> = emptySet(),
-  relocatedCoreTabs: List<ReplaceableMobileTab> = emptyList(),
-  selectedTab: MobileTab = MobileTab.Ada,
-  conversationsUnread: Int = 0,
-  conversationsActive: Boolean = false,
-  workbenchAttention: Int = 0,
-  notesPendingRecording: Boolean = false,
-  onOpenRelocatedTab: (ReplaceableMobileTab) -> Unit = {},
-  onOpenSpace: (SpaceSummary) -> Unit = {},
-  onOpenSpacesHub: () -> Unit = {},
-  onManageBottomTabs: (() -> Unit)? = null,
+  onMore: () -> Unit,
+  onNew: () -> Unit,
 ) {
+  val listState = rememberLazyListState()
   val motionAllowed = rememberMotionAllowed()
   LaunchedEffect(state.open, state.dragFraction != null, motionAllowed) {
     val fraction = state.dragFraction
@@ -238,7 +227,6 @@ internal fun ChatSidebar(
   val flickDistance = with(density) { 24.dp.toPx() }
   val flickVelocity = with(density) { 550.dp.toPx() }
   val scope = rememberCoroutineScope()
-  var capabilitiesExpanded by remember { mutableStateOf(false) }
   val settleDrag: (Boolean) -> Unit = { close ->
     state.dragFraction?.let { fraction ->
       scope.launch {
@@ -306,24 +294,22 @@ internal fun ChatSidebar(
           .fillMaxWidth()
           .padding(start = 12.dp, top = 6.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(0.dp),
       ) {
-        val mark = if (scheme.surface.luminance() < 0.2f) {
-          R.drawable.sidebar_brand_dark
-        } else {
-          R.drawable.sidebar_brand_light
-        }
-        Icon(painterResource(mark), null, Modifier.size(27.dp), tint = Color.Unspecified)
         Text(
-          "xopc",
+          stringResource(R.string.tab_conversations),
           Modifier.weight(1f),
           style = MaterialTheme.typography.titleLarge,
-          fontWeight = FontWeight.Bold,
-          color = scheme.onSurface,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
+        SidebarIcon(R.string.sidebar_all_conversations, R.drawable.sidebar_history, "chat-sidebar-history", onClick = onHistory)
+        SidebarIcon(R.string.tab_more, R.drawable.chat_dock_more, "chat-sidebar-more", onClick = onMore)
         IconButton(
           onClick = onClose,
           modifier = Modifier
+            .size(44.dp)
             .testTag("chat-sidebar-close")
             .background(scheme.surfaceContainer, CircleShape),
         ) {
@@ -337,408 +323,96 @@ internal fun ChatSidebar(
       }
 
       LazyColumn(
-        Modifier
-          .weight(1f)
-          .fillMaxWidth()
-          .testTag("chat-sidebar-list"),
+        Modifier.weight(1f).fillMaxWidth().testTag("chat-sidebar-list"),
+        state = listState,
         verticalArrangement = Arrangement.spacedBy(2.dp),
         contentPadding = PaddingValues(bottom = 12.dp),
       ) {
-        item("search") {
-          SidebarRow(
-            label = R.string.conversations_search,
-            icon = R.drawable.action_search,
-            tag = "chat-sidebar-search",
-            modifier = Modifier
-              .padding(bottom = 8.dp)
-              .clip(MaterialTheme.shapes.large)
-              .background(scheme.surfaceContainer),
-            onClick = onSearch,
-          )
+        val pinned = recentConversations.filter { it.status == "pinned" }
+        if (pinned.isNotEmpty()) {
+          item("pinned-heading") { SidebarSectionHeader(R.string.conversations_pinned) }
+          items(pinned, key = { it.id }) { row ->
+            SidebarConversationRow(row, row.id == selectedConversationId, onRecent)
+          }
         }
-
-        val canonicalRelocated = listOf(
-          ReplaceableMobileTab.Conversations,
-          ReplaceableMobileTab.Workbench,
-          ReplaceableMobileTab.Notes,
-          ReplaceableMobileTab.Library,
-        ).filter { it in relocatedCoreTabs }
-
-        if (canonicalRelocated.isNotEmpty()) {
-          item("section-relocated") {
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(
-                "快捷入口",
-                style = MaterialTheme.typography.labelMedium,
-                color = scheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-              )
-              if (onManageBottomTabs != null) {
-                Text(
-                  "编辑底栏",
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.Medium,
-                  color = scheme.primary,
-                  modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onManageBottomTabs)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                    .testTag("chat-sidebar-manage-bottom-tabs"),
-                )
-              }
+        item("recent-heading") { SidebarSectionHeader(R.string.conversations_recent) }
+        items(recentConversations.filterNot { it.status == "pinned" }, key = { it.id }) { row ->
+          SidebarConversationRow(row, row.id == selectedConversationId, onRecent)
+        }
+        when {
+          loading -> item("loading") {
+            Box(Modifier.fillMaxWidth().height(44.dp).testTag("chat-sidebar-loading"),
+              contentAlignment = Alignment.Center) {
+              CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             }
           }
-          canonicalRelocated.forEach { relocated ->
-            item("relocated-${relocated.wireKey}") {
-              val (labelRes, iconRes) = when (relocated) {
-                ReplaceableMobileTab.Conversations -> R.string.tab_conversations to R.drawable.tab_conversations
-                ReplaceableMobileTab.Workbench -> R.string.tab_workbench to R.drawable.tab_progress
-                ReplaceableMobileTab.Notes -> R.string.tab_notes to R.drawable.tab_notes
-                ReplaceableMobileTab.Library -> R.string.library_title to R.drawable.action_folder
-              }
-              val isSelected = selectedTab == relocated.toMobileTab()
-              val badgeCount = when (relocated) {
-                ReplaceableMobileTab.Conversations -> conversationsUnread
-                ReplaceableMobileTab.Workbench -> workbenchAttention
-                else -> 0
-              }
-              val isAttentionBadge = relocated == ReplaceableMobileTab.Workbench
-              val showActiveDot = when (relocated) {
-                ReplaceableMobileTab.Conversations -> conversationsActive && badgeCount == 0
-                ReplaceableMobileTab.Notes -> notesPendingRecording
-                else -> false
-              }
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .heightIn(min = 44.dp)
-                  .clip(MaterialTheme.shapes.medium)
-                  .background(if (isSelected) scheme.primaryContainer else Color.Transparent)
-                  .clickable { onOpenRelocatedTab(relocated) }
-                  .padding(horizontal = 12.dp, vertical = 10.dp)
-                  .testTag("chat-sidebar-relocated-${relocated.wireKey}"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-              ) {
-                Icon(
-                  painterResource(iconRes),
-                  contentDescription = null,
-                  modifier = Modifier.size(18.dp),
-                  tint = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
-                )
-                Text(
-                  stringResource(labelRes),
-                  style = MaterialTheme.typography.bodyMedium,
-                  fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                  color = if (isSelected) scheme.primary else scheme.onSurface,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                  modifier = Modifier.weight(1f),
-                )
-                if (badgeCount > 0) {
-                  Box(
-                    modifier = Modifier
-                      .clip(CircleShape)
-                      .background(if (isAttentionBadge) scheme.errorContainer else scheme.primary)
-                      .padding(horizontal = 6.dp, vertical = 2.dp),
-                    contentAlignment = Alignment.Center,
-                  ) {
-                    Text(
-                      text = if (badgeCount > 99) "99+" else badgeCount.toString(),
-                      style = MaterialTheme.typography.labelSmall,
-                      color = if (isAttentionBadge) scheme.error else scheme.onPrimary,
-                    )
-                  }
-                } else if (showActiveDot) {
-                  Box(Modifier.size(7.dp).clip(CircleShape).background(scheme.primary))
-                }
-              }
+          loadError -> item("retry") {
+            SidebarRow(R.string.conversations_more_error, R.drawable.action_clock,
+              "chat-sidebar-retry", onClick = onRetry)
+          }
+          nextOffset != null -> item("load-more-$nextOffset") {
+            LaunchedEffect(state.open, nextOffset) {
+              if (state.open) onLoadMore()
             }
+            SidebarRow(R.string.conversations_load_more, R.drawable.action_clock,
+              "chat-sidebar-load-more", onClick = onLoadMore)
           }
-        }
-
-        val sortedSpaces = spaces.sortedWith(
-          compareByDescending<SpaceSummary> { it.enabled && it.installationState == "installed" && it.extensionId !in pinnedSpaceIds }
-            .thenByDescending { it.extensionId in activeScheduledSpaceIds }
-            .thenByDescending { it.updatedAt },
-        )
-        if (sortedSpaces.isNotEmpty()) {
-          item("section-spaces") {
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(
-                "我的应用",
-                style = MaterialTheme.typography.labelMedium,
-                color = scheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-              )
-              if (canonicalRelocated.isEmpty() && onManageBottomTabs != null) {
-                Text(
-                  "编辑底栏",
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.Medium,
-                  color = scheme.primary,
-                  modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onManageBottomTabs)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                    .testTag("chat-sidebar-manage-bottom-tabs"),
-                )
-              }
-            }
+          recentConversations.isEmpty() -> item("empty") {
+            Text(stringResource(R.string.sidebar_no_conversations),
+              Modifier.padding(horizontal = 10.dp, vertical = 12.dp), color = scheme.onSurfaceVariant)
           }
-          sortedSpaces.forEach { space ->
-            item("space-${space.extensionId}") {
-              val isPinned = space.extensionId in pinnedSpaceIds
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .heightIn(min = 44.dp)
-                  .clip(MaterialTheme.shapes.medium)
-                  .clickable { onOpenSpace(space) }
-                  .padding(horizontal = 12.dp, vertical = 10.dp)
-                  .testTag("chat-sidebar-space-${space.extensionId}"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-              ) {
-                SpaceAppIcon(
-                  iconUrl = space.iconUrl,
-                  icon = space.icon,
-                  label = space.name.ifBlank { space.extensionId },
-                  seed = space.extensionId.ifBlank { space.id },
-                  size = 24.dp,
-                  cornerRadius = 6.dp,
-                )
-                Text(space.name, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (isPinned) {
-                  Text(
-                    "底栏",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = scheme.primary,
-                    modifier = Modifier
-                      .clip(RoundedCornerShape(8.dp))
-                      .background(scheme.primaryContainer)
-                      .padding(horizontal = 6.dp, vertical = 2.dp),
-                  )
-                } else if (space.extensionId in activeScheduledSpaceIds) {
-                  Box(Modifier.size(7.dp).clip(CircleShape).background(scheme.primary))
-                }
-              }
-            }
-          }
-          item("spaces-hub") {
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 44.dp)
-                .clip(MaterialTheme.shapes.medium)
-                .clickable(onClick = onOpenSpacesHub)
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-                .testTag("chat-sidebar-spaces-hub"),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              Icon(painterResource(R.drawable.action_folder), null, Modifier.size(18.dp), tint = scheme.primary)
-              Text("全部应用与新建", style = MaterialTheme.typography.bodyMedium, color = scheme.primary, modifier = Modifier.weight(1f))
-            }
-          }
-        } else {
-          item("spaces-hub-single") {
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 44.dp)
-                .clip(MaterialTheme.shapes.medium)
-                .clickable(onClick = onOpenSpacesHub)
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-                .testTag("chat-sidebar-spaces-hub"),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              Icon(painterResource(R.drawable.action_folder), null, Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
-              Text("应用工坊", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface, modifier = Modifier.weight(1f))
-            }
-          }
-        }
-
-        // Section 1: Capabilities (collapsible by default) & Automations
-        item("divider-work-tools") {
-          SidebarSectionDivider()
-        }
-        item("section-work-tools") {
-          SidebarSectionHeader(R.string.sidebar_section_work_tools)
-        }
-        item("capabilities-toggle") {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .heightIn(min = 44.dp)
-              .clip(MaterialTheme.shapes.medium)
-              .clickable { capabilitiesExpanded = !capabilitiesExpanded }
-              .padding(horizontal = 12.dp, vertical = 10.dp)
-              .testTag("chat-sidebar-capabilities"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            Icon(
-              painterResource(R.drawable.action_capabilities),
-              contentDescription = null,
-              modifier = Modifier.size(18.dp),
-              tint = scheme.onSurfaceVariant,
-            )
-            Text(
-              stringResource(R.string.capability_title),
-              style = MaterialTheme.typography.bodyMedium,
-              color = scheme.onSurface,
-              modifier = Modifier.weight(1f),
-            )
-            Text(
-              if (capabilitiesExpanded) "▴" else "▾",
-              style = MaterialTheme.typography.labelMedium,
-              color = scheme.onSurfaceVariant,
-            )
-          }
-        }
-        if (capabilitiesExpanded) {
-          item("capability-plugins") {
-            SidebarRow(
-              label = R.string.capability_plugins,
-              icon = R.drawable.action_capabilities,
-              tag = "chat-sidebar-capability-plugins",
-              modifier = Modifier.padding(start = 12.dp),
-              onClick = { onCapability("plugins") },
-            )
-          }
-          item("capability-skills") {
-            SidebarRow(
-              label = R.string.capability_skills,
-              icon = R.drawable.action_task_list,
-              tag = "chat-sidebar-capability-skills",
-              modifier = Modifier.padding(start = 12.dp),
-              onClick = { onCapability("skills") },
-            )
-          }
-          item("capability-connections") {
-            SidebarRow(
-              label = R.string.capability_connections,
-              icon = R.drawable.action_link,
-              tag = "chat-sidebar-capability-connections",
-              modifier = Modifier.padding(start = 12.dp),
-              onClick = { onCapability("connections") },
-            )
-          }
-          item("capability-devices") {
-            SidebarRow(
-              label = R.string.capability_devices,
-              icon = R.drawable.action_phone,
-              tag = "chat-sidebar-capability-devices",
-              modifier = Modifier.padding(start = 12.dp),
-              onClick = { onCapability("devices") },
-            )
-          }
-          item("capability-agents") {
-            SidebarRow(
-              label = R.string.capability_agents,
-              icon = R.drawable.tab_assistant,
-              tag = "chat-sidebar-capability-agents",
-              modifier = Modifier.padding(start = 12.dp),
-              onClick = { onCapability("agents") },
-            )
-          }
-          item("capability-channels") {
-            SidebarRow(
-              label = R.string.capability_channels,
-              icon = R.drawable.tab_conversations,
-              tag = "chat-sidebar-capability-channels",
-              modifier = Modifier.padding(start = 12.dp),
-              onClick = { onCapability("channels") },
-            )
-          }
-        }
-        item("automations") {
-          SidebarRow(
-            label = R.string.progress_automations,
-            icon = R.drawable.action_clock,
-            tag = "chat-sidebar-automations",
-            onClick = onAutomations,
-          )
-        }
-
-        // Section 2: Me
-        item("divider-me") {
-          SidebarSectionDivider()
-        }
-        item("section-me") {
-          SidebarSectionHeader(R.string.tab_me)
-        }
-        item("about") {
-          SidebarRow(
-            label = R.string.about_you_title,
-            icon = R.drawable.tab_me,
-            tag = "chat-sidebar-about",
-            onClick = onAboutYou,
-          )
-        }
-        item("goals") {
-          SidebarRow(
-            label = R.string.me_goals,
-            icon = R.drawable.action_check_circle,
-            tag = "chat-sidebar-goals",
-            onClick = onGoals,
-          )
-        }
-        item("share-center") {
-          SidebarRow(
-            label = R.string.sidebar_share_center,
-            icon = R.drawable.message_share,
-            tag = "chat-sidebar-share-center",
-            onClick = onShareCenter,
-          )
         }
       }
 
       Row(
-        Modifier
-          .fillMaxWidth()
-          .padding(vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("chat-sidebar-toolbar"),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Button(
+        val newChatLabel = stringResource(R.string.assistant_action_new_chat)
+        Surface(
           onClick = onNew,
           enabled = !creatingConversation,
-          colors = ButtonDefaults.buttonColors(
-            containerColor = LocalChatColors.current.action,
-            contentColor = LocalChatColors.current.onAction,
-          ),
-          modifier = Modifier
-            .heightIn(min = 46.dp)
-            .testTag("chat-sidebar-new"),
+          shape = CircleShape,
+          color = scheme.primaryContainer,
+          contentColor = if (creatingConversation) scheme.onSurfaceVariant else scheme.primary,
+          modifier = Modifier.testTag("chat-sidebar-new").semantics {
+            contentDescription = newChatLabel
+          },
         ) {
-          Icon(painterResource(R.drawable.action_new_chat), null, Modifier.size(20.dp))
-          Spacer(Modifier.width(8.dp))
-          Text(stringResource(R.string.assistant_action_new_chat))
+          Row(
+            Modifier.heightIn(min = 44.dp).padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(painterResource(R.drawable.sidebar_compose), null, Modifier.size(20.dp))
+            Text(stringResource(R.string.assistant_new_action), style = MaterialTheme.typography.labelLarge)
+          }
         }
         Spacer(Modifier.weight(1f))
-        IconButton(
-          onClick = onSettings,
-          modifier = Modifier
-            .background(scheme.surfaceContainer, CircleShape)
-            .testTag("chat-sidebar-profile"),
-        ) {
-          Icon(
-            painterResource(R.drawable.action_settings),
-            stringResource(R.string.settings_title),
-            Modifier.size(22.dp),
-            tint = scheme.onSurface,
-          )
+        Row(Modifier.background(scheme.surfaceContainerLow, CircleShape).padding(horizontal = 4.dp)) {
+          SidebarIcon(R.string.conversations_search, R.drawable.sidebar_search, "chat-sidebar-search", onClick = onSearch)
+          SidebarIcon(R.string.settings_title, R.drawable.sidebar_settings, "chat-sidebar-settings", onClick = onSettings)
         }
       }
     }
+  }
+}
+
+@Composable
+private fun SidebarIcon(
+  @StringRes label: Int,
+  @DrawableRes drawable: Int,
+  tag: String,
+  onClick: () -> Unit,
+) {
+  IconButton(onClick = onClick, modifier = Modifier.size(44.dp).testTag(tag)) {
+    Icon(
+      painterResource(drawable),
+      stringResource(label),
+      Modifier.size(22.dp),
+      tint = MaterialTheme.colorScheme.onSurface,
+    )
   }
 }
 
@@ -754,28 +428,18 @@ private fun SidebarSectionHeader(@StringRes title: Int) {
 }
 
 @Composable
-private fun SidebarSectionDivider() {
-  HorizontalDivider(
-    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-  )
-}
-
-@Composable
 private fun SidebarRow(
   @StringRes label: Int,
   @DrawableRes icon: Int,
   tag: String,
-  modifier: Modifier = Modifier,
-  enabled: Boolean = true,
   onClick: () -> Unit,
 ) {
   Row(
-    modifier
+    Modifier
       .fillMaxWidth()
       .heightIn(min = 46.dp)
       .clip(MaterialTheme.shapes.small)
-      .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+      .clickable(role = Role.Button, onClick = onClick)
       .padding(horizontal = 10.dp)
       .testTag(tag),
     verticalAlignment = Alignment.CenterVertically,
@@ -798,4 +462,26 @@ private fun SidebarRow(
       color = MaterialTheme.colorScheme.onSurface,
     )
   }
+}
+
+
+@Composable
+private fun SidebarConversationRow(
+  conversation: ConversationSummary,
+  isSelected: Boolean,
+  onOpen: (String) -> Unit,
+) {
+  Text(
+    conversation.title.ifBlank { stringResource(R.string.assistant_action_new_chat) },
+    style = MaterialTheme.typography.bodyMedium,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
+      .clip(MaterialTheme.shapes.small)
+      .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+      .clickable(role = Role.Button) { onOpen(conversation.id) }
+      .semantics { selected = isSelected }
+      .padding(horizontal = 12.dp, vertical = 12.dp)
+      .testTag("chat-sidebar-conversation-${conversation.id}"),
+  )
 }

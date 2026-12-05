@@ -9,6 +9,7 @@ import {
   isPinnedSpaceTab,
   pinnedSpaceIdFromTab,
   pinnedSpaceTabId,
+  PRIMARY_MOBILE_TABS,
   shouldAllowSidebarEdgeSwipe,
   shouldMarkAssistantViewed,
   shouldShowBottomTabBar,
@@ -19,6 +20,7 @@ import {
 describe('HarmonyOS multi-stack mobile tab navigation', () => {
   it('enforces the global visibility, edge-swipe, bottom-inset and Ada unread formulas', () => {
     expect(CORE_MOBILE_TABS).toEqual(['ada', 'conversations', 'workbench', 'notes', 'library']);
+    expect(PRIMARY_MOBILE_TABS).toEqual(['conversations', 'ada', 'workbench', 'more']);
 
     // showBottomTabBar = activeStackDepth === 0 && !keyboardVisible && !fullScreenOverlayActive
     expect(shouldShowBottomTabBar(0, false, false)).toBe(true);
@@ -121,6 +123,12 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     // Single back press returns directly to Conversations root
     expect(nav.resolveBackPress(false)).toBe('pop');
     expect(nav.stackDepth('conversations')).toBe(0);
+    expect(nav.selectedTab).toBe('conversations');
+
+    nav.sidebarOpen = true;
+    expect(nav.openSidebarLowFrequencyRoute({ page: 'more', itemId: '' }).tab).toBe('conversations');
+    expect(nav.topRoute('conversations')?.page).toBe('more');
+    expect(nav.resolveBackPress(false)).toBe('pop');
     expect(nav.selectedTab).toBe('conversations');
   });
 
@@ -306,7 +314,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(nav.selectedTab).toBe('pinnedSpace:space-alpha');
   });
 
-  it('mounts the 5 preserved stacks, FloatingTabBar, L0 SessionsView, initialCategory CapabilitiesView, and flattened ChatSidebar', () => {
+  it('mounts the full-width icon-only tabs, history sidebar and preserved destination stacks', () => {
     const home = readFileSync(new URL('../entry/src/main/ets/view/HomeView.ets', import.meta.url), 'utf8');
     const homeModel = readFileSync(new URL('../entry/src/main/ets/model/home.ets', import.meta.url), 'utf8');
     const sidebar = readFileSync(new URL('../entry/src/main/ets/view/ChatSidebar.ets', import.meta.url), 'utf8');
@@ -337,6 +345,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(library).not.toContain('XopcBottomEdgeFade');
     expect(tabBar).toContain(".id('floating-tab-bar-fade')");
     expect(tabBar).toContain(".id('floating-tab-bar-bottom-shield')");
+    expect(tabBar).not.toContain(".backgroundColor(this.colors.panel)");
     expect(tabBar).toContain('.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])');
     expect(tabBar).toContain('.backgroundColor(Color.Transparent)');
     expect(tabBar).not.toContain('HitTestMode.Transparent');
@@ -361,28 +370,26 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(capabilities).not.toContain('titleOptions:');
     expect(capabilities).not.toContain('Swiper(');
 
-    // Flattened sidebar has zero duplication with bottom tabs and no recent conversations list
-    expect(sidebar).not.toContain('XopcSessionsViewModel');
-    expect(sidebar).not.toContain('recentConversations');
-    expect(sidebar).not.toContain("'personal'");
-    expect(sidebar).not.toContain("'workbench'");
-    expect(sidebar).not.toContain("'notes-list'");
-    expect(sidebar).not.toContain("'library'");
-    for (const category of ['plugins', 'skills', 'connections', 'devices', 'agents', 'channels']) {
-      expect(sidebar).toContain(`'capabilities', '${category}'`);
+    expect(home).toContain('new XopcSessionsViewModel(true)');
+    expect(sidebar).toContain('this.recentConversations');
+    expect(sidebar).toContain("this.go('sessions')");
+    expect(sidebar).toContain('.onReachEnd(');
+    for (const route of ['capabilities', 'automations', 'sharing', 'about-you', 'user-goals']) {
+      expect(sidebar).not.toContain(`'${route}'`);
+      expect(home.slice(home.indexOf('const MORE_CARDS:'), home.indexOf('export struct XopcHomeView'))).toContain(`'${route}'`);
     }
-    expect(sidebar).toContain("this.shortcut($r('app.string.automations'), $r('sys.symbol.clock'), 'automations')");
-    expect(sidebar).toContain("this.shortcut($r('app.string.sidebar_share_center'), $r('sys.symbol.share'), 'sharing')");
-    expect(sidebar).toContain("this.shortcut($r('app.string.about_you'), $r('sys.symbol.person'), 'about-you')");
-    expect(sidebar).toContain("this.shortcut($r('app.string.sidebar_goals'), $r('sys.symbol.flag'), 'user-goals')");
 
-    // FloatingTabBar defines the 5 exact core slots and matches chat input panel background
+    expect(home).toContain("visibleTabs: this.visibleBottomTabs");
+    expect(tabBar).not.toContain('maxWidth: this.visibleTabs.length');
+    expect(sidebar).toContain("this.go('more')");
+    expect(home).toContain('this.moreContent(true)');
+    expect(tabBar).not.toMatch(/^\s*Text\((label|this\.adaLabel\(\)|this\.pinnedSpaceLabel\()/m);
+    expect(tabBar).toContain("this.iconTab('more'");
     expect(tabBar).toContain(".id('floating-tab-ada')");
     expect(tabBar).toContain("this.iconTab('conversations'");
     expect(tabBar).toContain("this.iconTab('workbench'");
     expect(tabBar).toContain("this.iconTab('notes'");
     expect(tabBar).toContain("this.iconTab('library'");
-    expect(tabBar).toContain('.backgroundColor(this.colors.panel)');
     expect(tabBar).not.toContain('.backgroundBlurStyle(');
   });
 });

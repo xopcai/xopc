@@ -1,10 +1,13 @@
 import { tabDisplayLabel } from '../common/bottomTabLayoutEditor';
+import { ROOT_DOCK_HORIZONTAL_PADDING_VP } from '../common/composerLayout';
 import {
   CORE_MOBILE_TABS,
   FLOATING_TAB_BAR_FADE_HEIGHT_VP,
   FLOATING_TAB_BAR_HEIGHT_VP,
   FLOATING_TAB_BAR_MARGIN_BOTTOM_VP,
   FLOATING_TAB_BAR_TOP_PADDING_VP,
+  FLOATING_TAB_ITEM_HEIGHT_VP,
+  FLOATING_TAB_PILL_WIDTH_VP,
   isPinnedSpaceTab,
   pinnedSpaceIdFromTab,
   XopcMobileTab,
@@ -35,8 +38,7 @@ export struct XopcFloatingTabBar {
   @Local colors: XopcThemeColors = appThemeColors;
 
   private adaLabel(): string {
-    const name = this.assistant?.displayName?.trim() ?? '';
-    return name || 'Ada';
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync($r('app.string.tab_assistant').id) ?? 'Assistant';
   }
 
   private spaceById(spaceId: string): XopcSpaceSummary | undefined {
@@ -71,7 +73,7 @@ export struct XopcFloatingTabBar {
         .borderRadius(8)
         .textAlign(TextAlign.Center)
         .maxLines(1)
-        .offset({ x: 8, y: -4 })
+        .offset({ x: 13, y: -4 })
         .accessibilityLevel('no')
     }
   }
@@ -87,12 +89,23 @@ export struct XopcFloatingTabBar {
   }
 
   @Builder
+  tabSelectionBackground(tab: XopcMobileTab) {
+    if (this.selectedTab === tab) {
+      Column() {}
+        .width('100%').constraintSize({ maxWidth: FLOATING_TAB_PILL_WIDTH_VP })
+        .height(FLOATING_TAB_ITEM_HEIGHT_VP).borderRadius(FLOATING_TAB_ITEM_HEIGHT_VP / 2)
+        .backgroundColor(this.colors.accentSoft).accessibilityLevel('no')
+    }
+  }
+
+  @Builder
   adaTab() {
     Button({ type: ButtonType.Normal }) {
-      Column({ space: 1 }) {
+      Stack() {
+        this.tabSelectionBackground('ada')
         Stack({ alignContent: Alignment.TopEnd }) {
           XopcAssistantAvatar({
-            extent: 20,
+            extent: 22,
             compact: true,
             activePage: false,
             agentId: this.assistant?.agentId ?? '',
@@ -104,25 +117,13 @@ export struct XopcFloatingTabBar {
           } else if (this.assistantActive) {
             this.tabActiveDot(this.colors.accent)
           }
-        }.width(26).height(21).alignContent(Alignment.Center)
-        Text(this.adaLabel())
-          .fontSize(10)
-          .fontWeight(this.selectedTab === 'ada' ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.selectedTab === 'ada' ? this.colors.accent : this.colors.secondary)
-          .width('100%')
-          .constraintSize({ maxWidth: 80 })
-          .textAlign(TextAlign.Center)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }.width('100%').justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+        }.width(24).height(24).alignContent(Alignment.Center)
+      }.width('100%').height(FLOATING_TAB_ITEM_HEIGHT_VP)
     }
     .id('floating-tab-ada')
     .layoutWeight(1)
-    .constraintSize({ minWidth: 44, minHeight: 44 })
-    .height(46)
-    .padding({ left: 6, right: 6 })
-    .borderRadius(23)
-    .backgroundColor(this.selectedTab === 'ada' ? this.colors.accentSoft : Color.Transparent)
+    .constraintSize({ minWidth: 44 }).height(FLOATING_TAB_ITEM_HEIGHT_VP).padding(0)
+    .backgroundColor(Color.Transparent)
     .clickEffect(xopcClickEffect())
     .accessibilitySelected(this.selectedTab === 'ada')
     .accessibilityText(this.adaAccessibilityLabel())
@@ -134,19 +135,27 @@ export struct XopcFloatingTabBar {
   iconTab(
     tab: XopcMobileTab,
     label: Resource,
-    symbol: Resource,
+    icon: Resource,
     badgeCount: number = 0,
     showRecordingDot: boolean = false,
     attentionBadge: boolean = true,
     showActiveDot: boolean = false,
   ) {
     Button({ type: ButtonType.Normal }) {
-      Column({ space: 1 }) {
+      Stack() {
+        this.tabSelectionBackground(tab)
         Stack({ alignContent: Alignment.TopEnd }) {
-          SymbolGlyph(symbol)
-            .fontSize(18)
-            .fontColor([this.selectedTab === tab ? this.colors.accent : this.colors.secondary])
-            .accessibilityLevel('no')
+          if (tab === 'conversations' || tab === 'workbench' || tab === 'more') {
+            Image(icon)
+              .width(22).height(22)
+              .fillColor(this.selectedTab === tab ? this.colors.accent : this.colors.secondary)
+              .accessibilityLevel('no')
+          } else {
+            SymbolGlyph(icon)
+              .fontSize(20)
+              .fontColor([this.selectedTab === tab ? this.colors.accent : this.colors.secondary])
+              .accessibilityLevel('no')
+          }
           if (badgeCount > 0) {
             this.tabBadge(badgeCount, attentionBadge)
           } else if (showActiveDot) {
@@ -154,25 +163,13 @@ export struct XopcFloatingTabBar {
           } else if (showRecordingDot) {
             this.tabActiveDot(this.recordingActive ? this.colors.danger : this.colors.accent)
           }
-        }.width(26).height(21).alignContent(Alignment.Center)
-        Text(label)
-          .fontSize(10)
-          .fontWeight(this.selectedTab === tab ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.selectedTab === tab ? this.colors.accent : this.colors.secondary)
-          .width('100%')
-          .constraintSize({ maxWidth: 80 })
-          .textAlign(TextAlign.Center)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }.width('100%').justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+        }.width(24).height(24).alignContent(Alignment.Center)
+      }.width('100%').height(FLOATING_TAB_ITEM_HEIGHT_VP)
     }
     .id('floating-tab-' + tab)
     .layoutWeight(1)
-    .constraintSize({ minWidth: 44, minHeight: 44 })
-    .height(46)
-    .padding({ left: 6, right: 6 })
-    .borderRadius(23)
-    .backgroundColor(this.selectedTab === tab ? this.colors.accentSoft : Color.Transparent)
+    .constraintSize({ minWidth: 44 }).height(FLOATING_TAB_ITEM_HEIGHT_VP).padding(0)
+    .backgroundColor(Color.Transparent)
     .clickEffect(xopcClickEffect())
     .accessibilitySelected(this.selectedTab === tab)
     .accessibilityText(label)
@@ -183,35 +180,22 @@ export struct XopcFloatingTabBar {
   @Builder
   pinnedSpaceTab(tab: XopcMobileTab, spaceId: string) {
     Button({ type: ButtonType.Normal }) {
-      Column({ space: 1 }) {
-        Stack({ alignContent: Alignment.TopEnd }) {
-          XopcSpaceAppIcon({
-            iconUrl: this.spaceById(spaceId)?.iconUrl ?? '',
-            icon: this.spaceById(spaceId)?.icon ?? '',
-            label: this.pinnedSpaceLabel(spaceId),
-            seed: spaceId,
-            extent: 20,
-            radius: 6,
-          })
-        }.width(26).height(21).alignContent(Alignment.Center)
-        Text(this.pinnedSpaceLabel(spaceId))
-          .fontSize(10)
-          .fontWeight(this.selectedTab === tab ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.selectedTab === tab ? this.colors.accent : this.colors.secondary)
-          .width('100%')
-          .constraintSize({ maxWidth: 80 })
-          .textAlign(TextAlign.Center)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }.width('100%').justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+      Stack() {
+        this.tabSelectionBackground(tab)
+        XopcSpaceAppIcon({
+          iconUrl: this.spaceById(spaceId)?.iconUrl ?? '',
+          icon: this.spaceById(spaceId)?.icon ?? '',
+          label: this.pinnedSpaceLabel(spaceId),
+          seed: spaceId,
+          extent: 22,
+          radius: 6,
+        })
+      }.width('100%').height(FLOATING_TAB_ITEM_HEIGHT_VP)
     }
     .id('floating-tab-' + tab)
     .layoutWeight(1)
-    .constraintSize({ minWidth: 44, minHeight: 44 })
-    .height(46)
-    .padding({ left: 6, right: 6 })
-    .borderRadius(23)
-    .backgroundColor(this.selectedTab === tab ? this.colors.accentSoft : Color.Transparent)
+    .constraintSize({ minWidth: 44 }).height(FLOATING_TAB_ITEM_HEIGHT_VP).padding(0)
+    .backgroundColor(Color.Transparent)
     .clickEffect(xopcClickEffect())
     .accessibilitySelected(this.selectedTab === tab)
     .accessibilityText(this.pinnedSpaceLabel(spaceId))
@@ -257,13 +241,15 @@ export struct XopcFloatingTabBar {
             if (tab === 'ada') {
               this.adaTab()
             } else if (tab === 'conversations') {
-              this.iconTab('conversations', $r('app.string.sessions'), $r('sys.symbol.ellipsis_bubble'),
+              this.iconTab('conversations', $r('app.string.sessions'), $r('app.media.chat_dock_conversations'),
                 this.conversationsUnread, false, false, this.conversationsActive)
             } else if (tab === 'workbench') {
-              this.iconTab('workbench', $r('app.string.workbench'), $r('sys.symbol.square_grid_2x2'),
+              this.iconTab('workbench', $r('app.string.progress'), $r('app.media.chat_dock_progress'),
                 this.pendingAttention, false, true, false)
             } else if (tab === 'notes') {
               this.iconTab('notes', $r('app.string.notes'), $r('sys.symbol.doc_text'), 0, this.recordingAvailable, true, false)
+            } else if (tab === 'more') {
+              this.iconTab('more', $r('app.string.more'), $r('app.media.chat_dock_more'), 0, false, false, false)
             } else if (tab === 'library') {
               this.iconTab('library', $r('app.string.library_title'), $r('sys.symbol.doc'), 0, false, true, false)
             } else if (isPinnedSpaceTab(tab)) {
@@ -273,21 +259,16 @@ export struct XopcFloatingTabBar {
         }
         .id('floating-tab-bar')
         .width('100%')
-        .constraintSize({
-          maxWidth: this.visibleTabs.length <= 2 ? 224 : (this.visibleTabs.length === 3 ? 316 : (this.visibleTabs.length === 4 ? 392 : 460)),
-        })
         .height(FLOATING_TAB_BAR_HEIGHT_VP)
         .padding({ left: 4, right: 4 })
-        .borderRadius(FLOATING_TAB_BAR_HEIGHT_VP / 2)
-        .backgroundColor(this.colors.panel)
         .alignItems(VerticalAlign.Center)
         .hitTestBehavior(HitTestMode.Default)
       }
       .id('floating-tab-bar-host')
       .width('100%')
       .padding({
-        left: 12,
-        right: 12,
+        left: ROOT_DOCK_HORIZONTAL_PADDING_VP,
+        right: ROOT_DOCK_HORIZONTAL_PADDING_VP,
         top: FLOATING_TAB_BAR_TOP_PADDING_VP,
         bottom: FLOATING_TAB_BAR_MARGIN_BOTTOM_VP,
       })

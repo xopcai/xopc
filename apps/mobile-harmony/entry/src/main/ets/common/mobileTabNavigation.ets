@@ -1,16 +1,19 @@
 import { XopcMobileRoute } from '../model/home';
 import { XopcNotificationRoute } from './notificationRoute';
 
-export type XopcCoreMobileTab = 'ada' | 'conversations' | 'workbench' | 'notes' | 'library';
+export type XopcCoreMobileTab = 'ada' | 'conversations' | 'workbench' | 'notes' | 'library' | 'more';
 export type XopcMobileTab = XopcCoreMobileTab | string;
 
 export const CORE_MOBILE_TABS: XopcCoreMobileTab[] = ['ada', 'conversations', 'workbench', 'notes', 'library'];
+export const PRIMARY_MOBILE_TABS: XopcCoreMobileTab[] = ['conversations', 'ada', 'workbench', 'more'];
 export const PINNED_SPACE_TAB_PREFIX: string = 'pinnedSpace:';
 
-export const FLOATING_TAB_BAR_HEIGHT_VP: number = 54;
+export const FLOATING_TAB_ITEM_HEIGHT_VP: number = 44;
+export const FLOATING_TAB_PILL_WIDTH_VP: number = 60;
+export const FLOATING_TAB_BAR_HEIGHT_VP: number = 46;
 export const FLOATING_TAB_BAR_TOP_PADDING_VP: number = 2;
 export const FLOATING_TAB_BAR_MARGIN_BOTTOM_VP: number = 0;
-export const FLOATING_TAB_BAR_COMPOSER_GAP_VP: number = 4;
+export const FLOATING_TAB_BAR_COMPOSER_GAP_VP: number = 0;
 export const FLOATING_TAB_BAR_FADE_HEIGHT_VP: number = FLOATING_TAB_BAR_HEIGHT_VP / 2 + FLOATING_TAB_BAR_TOP_PADDING_VP;
 
 export type XopcTabTapResult = 'switched' | 'popped-to-root' | 'scroll-to-top';

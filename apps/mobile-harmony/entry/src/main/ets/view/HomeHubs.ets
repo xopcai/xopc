@@ -19,15 +19,26 @@ export struct XopcProgressView {
   @Param activePage: boolean = false;
   @Param model: XopcProgressViewModel = new XopcProgressViewModel();
   @Param bottomChromeInset: number = 0;
+  @Param dockSearchQuery: string = '';
+  private matchesDockSearch(title: string, summary: string = ''): boolean {
+    const query = this.dockSearchQuery.trim().toLowerCase();
+    return !query || title.toLowerCase().includes(query) || (summary ?? '').toLowerCase().includes(query);
+  }
+  @Computed get matchingAttention(): XopcHomeItem[] {
+    return this.model.needsUser.filter((item: XopcHomeItem): boolean => this.matchesDockSearch(item.title, item.summary));
+  }
+  @Computed get matchingDeliveries(): XopcHomeDelivery[] {
+    return this.model.deliveries.filter((item: XopcHomeDelivery): boolean => this.matchesDockSearch(item.title, item.summary));
+  }
   @Param scrollTopRevision: number = 0;
   @Local pulling: boolean = false;
   @Local actionInFlight: boolean = false;
   private listScroller: Scroller = new Scroller();
   @Computed get runningItems(): XopcHomeItem[] {
-    return this.model.background.filter((item: XopcHomeItem): boolean => item.kind !== 'scheduled');
+    return this.model.background.filter((item: XopcHomeItem): boolean => item.kind !== 'scheduled' && this.matchesDockSearch(item.title, item.summary));
   }
   @Computed get scheduledItems(): XopcHomeItem[] {
-    return this.model.background.filter((item: XopcHomeItem): boolean => item.kind === 'scheduled');
+    return this.model.background.filter((item: XopcHomeItem): boolean => item.kind === 'scheduled' && this.matchesDockSearch(item.title, item.summary));
   }
   @Event onExit: () => void = (): void => {};
   @Event onSelectWorkPage: (page: string) => void = (_page: string): void => {};
@@ -152,15 +163,15 @@ export struct XopcProgressView {
                 XopcHubRow({ heading: $r('app.string.load_failed'), summary: this.model.homeError, symbol: $r('sys.symbol.arrow_clockwise'), onOpen: (): void => { this.model.refresh(); } })
               }
             } else {
-              if (this.model.needsUser.length) {
-                ListItem() { this.sectionHeading($r('app.string.needs_you'), $r('app.string.progress_item_count', this.model.pendingCount)) }
-                ForEach(this.model.needsUser, (item: XopcHomeItem) => {
+              if (this.matchingAttention.length) {
+                ListItem() { this.sectionHeading($r('app.string.needs_you'), $r('app.string.progress_item_count', this.matchingAttention.length)) }
+                ForEach(this.matchingAttention, (item: XopcHomeItem) => {
                   ListItem() { this.attention(item) }
                 }, (item: XopcHomeItem): string => item.id + JSON.stringify(item))
               }
-              if (this.model.deliveries.length) {
+              if (this.matchingDeliveries.length) {
                 ListItem() { this.sectionHeading($r('app.string.progress_delivered'), $r('app.string.progress_view_library'), 'library') }
-                ForEach(this.model.deliveries.slice(0, 5), (item: XopcHomeDelivery) => {
+                ForEach(this.matchingDeliveries.slice(0, 5), (item: XopcHomeDelivery) => {
                   ListItem() {
                     XopcHubRow({ heading: item.title, summary: item.summary, symbol: $r('sys.symbol.checkmark_circle'),
                       onOpen: (): void => { this.runAction({ type: 'open', label: item.title, href: item.href }); } })
@@ -187,7 +198,7 @@ export struct XopcProgressView {
                     onOpen: (): void => { if (item.openAction) this.runAction(item.openAction); } })
                 }
               }, (item: XopcHomeItem): string => item.id + JSON.stringify(item))
-            } else if (this.model.automationMetrics?.nextRun) {
+            } else if (this.model.automationMetrics?.nextRun && this.matchesDockSearch(this.model.automationMetrics.nextRun.name)) {
               ListItem() { this.sectionHeading($r('app.string.upcoming'), $r('app.string.progress_view_automations'), 'automations') }
               ListItem() {
                 XopcHubRow({ heading: this.model.automationMetrics.nextRun.name,
@@ -197,9 +208,13 @@ export struct XopcProgressView {
                   } })
               }
             }
-            if (!this.model.homeError && this.model.needsUser.length === 0 && this.model.deliveries.length === 0
-              && this.model.background.length === 0 && !this.model.automationMetrics?.nextRun) {
-              ListItem() { XopcEmptyHint({ message: $r('app.string.progress_empty') }) }
+            if (!this.model.homeError && this.matchingAttention.length === 0 && this.matchingDeliveries.length === 0
+              && this.runningItems.length === 0 && this.scheduledItems.length === 0 &&
+              (!this.model.automationMetrics?.nextRun || !this.matchesDockSearch(this.model.automationMetrics.nextRun.name))) {
+              ListItem() {
+                XopcEmptyHint({ message: this.dockSearchQuery.trim()
+                  ? $r('app.string.dock_search_no_results') : $r('app.string.progress_empty') })
+              }
             }
           }
         }.width('100%').height('100%').padding({ left: 20, right: 20 })

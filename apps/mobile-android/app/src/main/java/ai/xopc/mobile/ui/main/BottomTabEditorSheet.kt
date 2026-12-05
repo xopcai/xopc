@@ -156,6 +156,7 @@ internal fun BottomTabEditorSheet(
     MobileTab.Workbench -> "工作台"
     MobileTab.Notes -> "笔记"
     MobileTab.Library -> "资料库"
+    MobileTab.More -> "更多"
     is MobileTab.PinnedSpace -> BottomTabLayoutEditor.tabDisplayLabel(
       spacesById[tab.spaceId]?.name ?: spaceLabels[tab.spaceId],
       fallback = tab.spaceId,
@@ -1293,6 +1294,7 @@ private fun EditorSlotIcon(
     MobileTab.Workbench -> Icon(painterResource(R.drawable.tab_progress), null, Modifier.size(18.dp), tint = tint)
     MobileTab.Notes -> Icon(painterResource(R.drawable.tab_notes), null, Modifier.size(18.dp), tint = tint)
     MobileTab.Library -> Icon(painterResource(R.drawable.action_folder), null, Modifier.size(18.dp), tint = tint)
+    MobileTab.More -> Icon(painterResource(R.drawable.action_capabilities), null, Modifier.size(18.dp), tint = tint)
     is MobileTab.PinnedSpace -> {
       SpaceAppIcon(
         iconUrl = space?.iconUrl,

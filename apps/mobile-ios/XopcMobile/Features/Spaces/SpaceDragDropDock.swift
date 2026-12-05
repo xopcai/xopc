@@ -237,6 +237,8 @@ struct SpaceDragDropDock: View {
         case .library:
             Image(systemName: "doc.on.doc")
                 .font(.caption.weight(.semibold))
+        case .more:
+            Image(systemName: "ellipsis")
         case let .pinnedSpace(spaceID):
             let space = space(for: spaceID)
             let name = tabLabel(for: .pinnedSpace(spaceID))
@@ -262,6 +264,7 @@ struct SpaceDragDropDock: View {
         case .workbench: nativeLabel(.workbench)
         case .notes: nativeLabel(.notes)
         case .library: nativeLabel(.library)
+        case .more: "More"
         case let .pinnedSpace(spaceID):
             BottomTabLayoutEditor.tabDisplayLabel(space(for: spaceID)?.name ?? spaceLabels[spaceID], fallback: spaceID)
         }

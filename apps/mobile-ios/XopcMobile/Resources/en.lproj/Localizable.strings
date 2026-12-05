@@ -506,6 +506,7 @@
 "昨天" = "Yesterday";
 "日期未知" = "Unknown Date";
 "新建对话" = "New Chat";
+"新建" = "New";
 "继续保存语音笔记" = "Finish Saving Voice Note";
 "继续处理语音笔记" = "Resume Voice Note";
 "录音已保存在此设备，点此重试上传。" = "The recording is saved on this device. Tap to retry uploading.";
@@ -1403,7 +1404,7 @@
 "无法播放录音" = "Could not play the recording";
 "关于我与目标" = "About You & Goals";
 "关于我" = "About You";
-"sidebar_section_workspace" = "Workspace";
+"sidebar_section_workspace" = "Work & Tools";
 "切换对话" = "Switch Chat";
 "全部对话" = "All Chats";
 
@@ -1577,3 +1578,20 @@
 "chat_schedule_watcher_model_label" = "Watcher Model";
 "chat_schedule_watcher_state_label" = "Last Baseline / Cursor";
 "chat_schedule_watcher_target_section" = "Background Watcher";
+
+"我的应用" = "My Apps";
+"应用工坊" = "App Workshop";
+"编辑底栏" = "Edit Bottom Bar";
+"固定到底栏" = "Pin to Tab Bar";
+"长按可固定的卡片，将其置顶到标签栏" = "Touch and hold a supported card to pin it to the tab bar.";
+"无法更新底栏" = "Couldn’t update the tab bar";
+
+"重新排序" = "Reorder";
+"向前移动" = "Move earlier";
+"向后移动" = "Move later";
+
+"搜索进展" = "Search progress";
+"搜索功能" = "Search features";
+"在此页查找" = "Find on page";
+"关闭搜索" = "Close search";
+"没有匹配的结果" = "No matching results";

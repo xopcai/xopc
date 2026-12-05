@@ -77,6 +77,7 @@ export interface SystemPromptOptions {
   includeToneSection?: boolean;
   actionTrustLevel?: UserTrustLevel;
   responseLanguage?: ResponseLanguage;
+  userLocale?: string;
   customInstructions?: string;
   agentProfile?: AgentProfile;
 }
@@ -110,6 +111,7 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
     includeToneSection = true,
     actionTrustLevel,
     responseLanguage = 'auto',
+    userLocale,
     customInstructions,
     agentProfile,
   } = options;
@@ -125,7 +127,7 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
       isPersonal ? buildAssistantPromptSection(toolNames) : undefined,
       activeProjectContext,
       buildAgentIdentitySection(agentProfile),
-      buildResponseLanguageSection(responseLanguage, agentProfile?.language),
+      buildResponseLanguageSection(responseLanguage, agentProfile?.language, userLocale),
     ]);
   }
 
@@ -273,7 +275,7 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
   dynamicSections.push(
     buildRuntimeSection(runtime),
     buildAgentIdentitySection(agentProfile) ?? '',
-    buildResponseLanguageSection(responseLanguage, agentProfile?.language),
+    buildResponseLanguageSection(responseLanguage, agentProfile?.language, userLocale),
   );
 
   const stablePrefix = joinSections(stableSections);

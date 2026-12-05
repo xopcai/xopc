@@ -11,8 +11,8 @@ struct ChatComposerContextDock<Chips: View, Composer: View>: View {
     @Environment(\.mobileTheme) private var mobileTheme
 
     var body: some View {
-        if showsCollar {
-            VStack(spacing: 0) {
+        VStack(spacing: 0) {
+            if showsCollar {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         chips()
@@ -22,19 +22,17 @@ struct ChatComposerContextDock<Chips: View, Composer: View>: View {
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("chat-context-collar")
-                composer()
-                    .padding(.horizontal, 2)
-                    .padding(.bottom, 2)
             }
-            .background(
-                mobileTheme.input,
-                in: RoundedRectangle(cornerRadius: mobileTheme.corner(26), style: .continuous)
-            )
-            .padding(.horizontal, 12)
-            .padding(.top, 4)
-        } else {
             composer()
+                .padding(.horizontal, showsCollar ? 2 : 0)
+                .padding(.bottom, showsCollar ? 2 : 0)
         }
+        .background(
+            showsCollar ? mobileTheme.input : Color.clear,
+            in: RoundedRectangle(cornerRadius: mobileTheme.corner(26), style: .continuous)
+        )
+        .padding(.horizontal, showsCollar ? 12 : 0)
+        .padding(.top, showsCollar ? 4 : 0)
     }
 }
 
@@ -43,8 +41,11 @@ struct AssistantComposer: View {
     @Environment(\.mobileTheme) private var mobileTheme
     let configuration: GatewayConfiguration
     var embeddedInDock = false
+    var isActive = true
+    var rootChat = false
     var focusAllowed = true
     var connectionReady = true
+    var importingPhotos = false
     var assistantName: String?
     var suggestion: NextTurnSuggestion?
     var onAcceptSuggestion: (NextTurnSuggestion) -> Void = { _ in }
@@ -123,6 +124,11 @@ struct AssistantComposer: View {
             if !attachments.isEmpty {
                 attachmentStrip
             }
+            if importingPhotos {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityIdentifier("assistant-photo-import-progress")
+            }
             if let attachmentError {
                 TransientComposerFeedback(message: attachmentError) { self.attachmentError = nil }
                     .accessibilityLabel(AppLocalization.resolve("附件错误：\(attachmentError)", locale: locale))
@@ -143,7 +149,7 @@ struct AssistantComposer: View {
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, embeddedInDock ? 0 : 12)
+        .padding(.horizontal, embeddedInDock ? 0 : MobileDockLayout.horizontalPadding)
         .padding(.top, embeddedInDock ? 0 : 4)
         .onChange(of: focusAllowed) {
             if !focusAllowed {
@@ -255,116 +261,169 @@ struct AssistantComposer: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 8) {
-            Button {
-                isComposerFocused = false
-                isActionPanelExpanded = false
-                voiceMode.toggle()
-            } label: {
-                Image(systemName: voiceMode ? "keyboard" : "mic")
-                    .font(.title3).frame(width: 44, height: 44)
-            }
-            .accessibilityLabel(voiceMode ? "键盘输入" : "语音输入")
-            if voiceMode {
-                HoldToSpeakBar(configuration: configuration, onStart: onVoiceStart, onAttachment: onVoiceAttachment,
-                               onText: { text in
-                                   draft += draft.isEmpty ? text : "\n" + text
-                                   voiceMode = false
-                                   Task { @MainActor in
-                                       await Task.yield()
-                                       if focusAllowed, !voiceMode {
-                                           isComposerFocused = true
-                                       }
-                                   }
-                               },
-                               onError: { attachmentError = $0.isEmpty ? nil : $0 })
+        Group {
+            if rootChat {
+                rootControls
             } else {
-                messageField
-            }
-
-            if isRunActive {
-                Button(action: onStop) {
-                    if isStopping {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(width: 40, height: 44)
-                    } else {
-                        Image(systemName: "stop.fill")
-                            .font(.callout)
-                            .frame(width: 40, height: 44)
-                    }
+                HStack(spacing: 8) {
+                    voiceToggle
+                    inputArea
+                    if isRunActive { stopAction }
+                    addAction
+                    if hasPayload { sendAction }
                 }
-                .disabled(isStopping)
-                .foregroundStyle(mobileTheme.danger)
-                .accessibilityLabel(isStopping ? "正在停止" : "停止")
-            }
-
-            Button {
-                isComposerFocused = false
-                withAnimation(panelAnimation) {
-                    isActionPanelExpanded.toggle()
-                }
-            } label: {
-                Image(systemName: isActionPanelExpanded ? "xmark.circle" : "plus.circle")
-                    .font(.title2)
-                    .frame(width: 40, height: 44)
-            }
-            .accessibilityLabel(AppLocalization.string(
-                isActionPanelExpanded ? "关闭添加面板" : "添加附件或引用",
-                locale: locale
-            ))
-
-            if hasPayload {
-                Button(action: onSend) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.title)
-                        .frame(width: 40, height: 44)
-                }
-                .disabled(!sendEnabled)
-                .accessibilityLabel(AppLocalization.string("发送", locale: locale))
-                .accessibilityIdentifier("assistant-chat-send")
             }
         }
         .foregroundStyle(mobileTheme.action)
         .padding(.horizontal, 8)
-        .padding(.vertical, 2)
-        .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(24)))
+        .padding(.vertical, MobileDockLayout.composerVerticalPadding)
+        .frame(minHeight: rootChat ? MobileDockLayout.controlHeight : nil)
+        .mobileDockControlSurface(mobileTheme, elevated: rootChat && !embeddedInDock && !isActionPanelExpanded)
     }
 
-    private var messageField: some View {
-        ZStack(alignment: .leading) {
-            composerInput
-                .foregroundStyle(.primary)
-                .lineLimit(1 ... 3)
-                .submitLabel(.send)
-                .onSubmit {
-                    if sendEnabled {
-                        onSend()
-                    }
+    private var rootControls: some View {
+        let expanded = !voiceMode && (isComposerFocused || hasPayload)
+        let layout = expanded
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 4))
+        return layout {
+            if !expanded { addAction }
+            inputArea.frame(minHeight: 40).layoutPriority(1)
+            if expanded {
+                HStack(spacing: 4) {
+                    addAction
+                    Spacer(minLength: 0)
+                    rootTrailingActions
                 }
-                .accessibilityIdentifier("assistant-chat-composer")
-            if let suggestion {
-                Button {
-                    onAcceptSuggestion(suggestion)
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(suggestion.prompt).lineLimit(1)
-                        Image(systemName: "arrow.turn.down.right").font(.caption)
-                    }
-                    .foregroundStyle(.secondary)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(format: AppLocalization.string("填入建议：%@", locale: locale), suggestion.prompt))
-                .accessibilityIdentifier("assistant-next-turn-suggestion")
-                .padding(.trailing, 24)
+            } else {
+                rootTrailingActions
             }
         }
     }
 
+    private var rootTrailingActions: some View {
+        HStack(spacing: 4) {
+            if voiceMode || (!hasPayload && !isRunActive) { voiceToggle }
+            if hasPayload { sendAction }
+            if isRunActive { stopAction }
+        }
+    }
+
+    private var voiceToggle: some View {
+        Button {
+            isComposerFocused = false
+            isActionPanelExpanded = false
+            voiceMode.toggle()
+        } label: {
+            Image(systemName: voiceMode ? "keyboard" : "mic")
+                .font(.title3).frame(width: 44, height: 44)
+        }
+        .accessibilityLabel(voiceMode ? "键盘输入" : "语音输入")
+        .accessibilityIdentifier(isActive ? "assistant-voice-toggle" : "inactive-assistant-voice-toggle")
+    }
+
+    @ViewBuilder private var inputArea: some View {
+        if voiceMode {
+            HoldToSpeakBar(configuration: configuration, onStart: onVoiceStart, onAttachment: onVoiceAttachment,
+                           onText: { text in
+                               draft += draft.isEmpty ? text : "\n" + text
+                               voiceMode = false
+                               Task { @MainActor in
+                                   await Task.yield()
+                                   if focusAllowed, !voiceMode {
+                                       isComposerFocused = true
+                                   }
+                               }
+                           },
+                           onError: { attachmentError = $0.isEmpty ? nil : $0 })
+        } else {
+            messageField
+        }
+    }
+
+    private var addAction: some View {
+        Button {
+            isComposerFocused = false
+            withAnimation(panelAnimation) {
+                isActionPanelExpanded.toggle()
+            }
+        } label: {
+            Image(systemName: isActionPanelExpanded ? "xmark.circle" : "plus.circle")
+                .font(.title2)
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel(AppLocalization.string(
+            isActionPanelExpanded ? "关闭添加面板" : "添加附件或引用", locale: locale
+        ))
+        .disabled(importingPhotos)
+        .accessibilityIdentifier(isActive ? "assistant-actions-toggle" : "inactive-assistant-actions-toggle")
+    }
+
+    private var stopAction: some View {
+        Button(action: onStop) {
+            if isStopping {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 40, height: 44)
+            } else {
+                Image(systemName: "stop.fill")
+                    .font(.callout)
+                    .frame(width: 40, height: 44)
+            }
+        }
+        .disabled(isStopping)
+        .foregroundStyle(mobileTheme.danger)
+        .accessibilityLabel(isStopping ? "正在停止" : "停止")
+    }
+
+    private var sendAction: some View {
+        Button(action: onSend) {
+            Image(systemName: "arrow.up.circle.fill")
+                .font(.title)
+                .frame(width: 40, height: 44)
+        }
+        .disabled(!sendEnabled)
+        .accessibilityLabel(AppLocalization.string("发送", locale: locale))
+        .accessibilityIdentifier(isActive ? "assistant-chat-send" : "inactive-assistant-chat-send")
+    }
+
+    private func suggestionButton(_ suggestion: NextTurnSuggestion) -> some View {
+        Button {
+            onAcceptSuggestion(suggestion)
+        } label: {
+            HStack(spacing: 4) {
+                Text(suggestion.prompt).lineLimit(1)
+                Image(systemName: "arrow.turn.down.right").font(.caption)
+            }
+            .foregroundStyle(.secondary)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(format: AppLocalization.string("填入建议：%@", locale: locale), suggestion.prompt))
+        .accessibilityIdentifier("assistant-next-turn-suggestion")
+        .padding(.trailing, 12)
+    }
+
+    private var messageField: some View {
+        composerInput
+            .foregroundStyle(.primary)
+            .lineLimit(1 ... 3)
+            .submitLabel(.send)
+            .onSubmit {
+                if sendEnabled {
+                    onSend()
+                }
+            }
+            .accessibilityHidden(!isActive)
+            .accessibilityIdentifier(isActive ? "assistant-chat-composer" : "inactive-chat-composer")
+            .overlay(alignment: .leading) {
+                if !isComposerFocused, let suggestion { suggestionButton(suggestion) }
+            }
+    }
+
     @ViewBuilder private var composerInput: some View {
-        let prompt: Text? = suggestion == nil ? nil : Text("")
+        let prompt: Text? = isComposerFocused || suggestion == nil ? nil : Text("")
         if #available(iOS 18, *) {
             ComposerCaretField(placeholder: placeholder, prompt: prompt, draft: $draft, caretOffset: $caretOffset,
                                request: caretRequest, focused: $isComposerFocused)
@@ -497,7 +556,7 @@ struct AssistantComposer: View {
     }
 
     private var sendEnabled: Bool {
-        hasPayload && connectionReady
+        hasPayload && connectionReady && !importingPhotos
     }
 
     private func selectAction(_ action: AssistantAction) {
@@ -505,7 +564,12 @@ struct AssistantComposer: View {
             isActionPanelExpanded = false
         }
         switch action {
-        case .photo: showingPhotoPicker = true
+        case .photo:
+            guard attachments.count < AttachmentPolicy.maximumCount else {
+                attachmentError = AttachmentImportError.tooMany.localizedDescription
+                return
+            }
+            showingPhotoPicker = true
         case .camera: showingCameraPicker = true
         case .localFile: showingFilePicker = true
         case .voice: voiceMode = true

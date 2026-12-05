@@ -53,6 +53,13 @@ export class XopcSettings {
     } catch (_) { return fallback; }
   }
 
+  moreCardOrder(): string {
+    try {
+      const value = this.data?.getSync('navigation.more.card-order', '');
+      return typeof value === 'string' ? value : '';
+    } catch (_) { return ''; }
+  }
+
   rememberPageSelection(key: string, value: string): void {
     const data = this.data;
     if (!data) return;

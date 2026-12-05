@@ -200,7 +200,55 @@ extension ToolbarContent {
     }
 }
 
+enum MobileDockLayout {
+    static let controlHeight: CGFloat = 48
+    static let horizontalPadding: CGFloat = 12
+    static let topPadding: CGFloat = 4
+    static let composerVerticalPadding: CGFloat = 2
+    static let tabTopPadding: CGFloat = 2
+    static let tabSpacing: CGFloat = 8
+    static let keyboardSpacing: CGFloat = 6
+    static let searchTabPadding = tabSpacing - tabTopPadding
+    static let searchHeight = topPadding + controlHeight + searchTabPadding
+
+    static func controlShape(_ theme: MobileTheme) -> RoundedRectangle {
+        RoundedRectangle(cornerRadius: theme.corner(MobileDesignTokens.radiusComposer))
+    }
+}
+
 extension View {
+    func mobileDockControlSurface(_ theme: MobileTheme, elevated: Bool = true) -> some View {
+        background {
+            MobileDockLayout.controlShape(theme)
+                .fill(theme.panel)
+                .shadow(color: .black.opacity(elevated ? 0.09 : 0), radius: 6, y: 2)
+        }
+    }
+
+    func mobileDockBackdrop(_ canvas: Color, extendsToBottomSafeArea: Bool = true) -> some View {
+        background(alignment: .top) {
+            GeometryReader { proxy in
+                let fadeAbove: CGFloat = 16
+                let fieldMidpoint = min(MobileDockLayout.topPadding + MobileDockLayout.controlHeight / 2, proxy.size.height)
+                let span = fadeAbove + fieldMidpoint
+                VStack(spacing: 0) {
+                    LinearGradient(stops: [
+                        .init(color: canvas.opacity(0), location: 0),
+                        .init(color: canvas.opacity(0.64), location: fadeAbove / span),
+                        .init(color: canvas, location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
+                    .frame(height: span)
+                    canvas
+                }
+                .frame(height: proxy.size.height + fadeAbove)
+                .offset(y: -fadeAbove)
+            }
+            .ignoresSafeArea(.container, edges: extendsToBottomSafeArea ? .bottom : [])
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
     @ViewBuilder
     func mobileTransparentHeaderScrollEdge() -> some View {
         if #available(iOS 26, *) {

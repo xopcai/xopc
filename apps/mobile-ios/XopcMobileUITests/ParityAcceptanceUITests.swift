@@ -42,6 +42,188 @@ final class ParityAcceptanceUITests: XCTestCase {
         }
     }
 
+    func testP0ConversationAndAssistantShareComposerAndSidebarNavigation() {
+        let field = app.textFields["assistant-chat-composer"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        for (id, title) in [("conversations", "对话"), ("ada", "助理"), ("workbench", "进展"), ("more", "更多")] {
+            let tab = app.buttons["bottom-tab-\(id)"]
+            XCTAssertTrue(tab.exists)
+            XCTAssertTrue(tab.isHittable)
+            XCTAssertEqual(tab.label, title)
+            XCTAssertGreaterThanOrEqual(tab.frame.height, 44)
+        }
+        assertFullWidthBottomTabs(["conversations", "ada", "workbench", "more"])
+        let sidebar = app.buttons["chat-header-sidebar"]
+        let add = app.buttons["assistant-actions-toggle"]
+        let voice = app.buttons["assistant-voice-toggle"]
+        XCTAssertTrue(add.isHittable && voice.isHittable)
+        XCTAssertLessThan(add.frame.midX, field.frame.midX)
+        XCTAssertGreaterThan(voice.frame.midX, field.frame.midX)
+        let tabs = app.descendants(matching: .any)["mobile-floating-tab-bar"].firstMatch
+        let chatGap = tabs.frame.minY - add.frame.maxY
+        let composerHeight = add.frame.height + 4
+        let composerBottom = add.frame.maxY + 2
+        let composerLeft = add.frame.minX - 8
+        let composerRight = voice.frame.maxX + 8
+        func assertSearchAligned() {
+            let search = app.buttons["dock-search-open"]
+            XCTAssertTrue(search.waitForExistence(timeout: 5))
+            XCTAssertEqual(search.frame.height, composerHeight, accuracy: 1)
+            XCTAssertEqual(search.frame.maxY, composerBottom, accuracy: 1)
+            XCTAssertEqual(search.frame.minX, composerLeft, accuracy: 1)
+            XCTAssertEqual(search.frame.maxX, composerRight, accuracy: 1)
+        }
+        XCTAssertEqual(composerHeight, 48, accuracy: 1)
+        XCTAssertEqual(composerLeft - app.frame.minX, 12, accuracy: 1)
+        XCTAssertEqual(chatGap, 8, accuracy: 1)
+        capture("p0-conversation-compact")
+        XCTAssertFalse(app.buttons["assistant-setting-model"].exists)
+        app.buttons["chat-header-identity"].tap()
+        let model = app.buttons["assistant-option-model"]
+        XCTAssertTrue(model.waitForExistence(timeout: 5))
+        model.tap()
+        XCTAssertTrue(app.navigationBars["模型"].waitForExistence(timeout: 5))
+        let alternate = app.buttons["Second Fixture Model"]
+        XCTAssertTrue(alternate.waitForExistence(timeout: 5))
+        alternate.tap()
+        let modelUpdated = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND value == %@", "Second Fixture Model"),
+            object: model
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [modelUpdated], timeout: 5), .completed)
+        app.buttons["sheet-close"].tap()
+        app.buttons["bottom-tab-ada"].tap()
+        XCTAssertTrue(app.buttons["chat-header-assistant"].waitForExistence(timeout: 8))
+        XCTAssertTrue(field.isHittable)
+        XCTAssertLessThan(add.frame.midX, field.frame.midX)
+        XCTAssertGreaterThan(voice.frame.midX, field.frame.midX)
+        XCTAssertEqual(tabs.frame.minY - add.frame.maxY, chatGap, accuracy: 2)
+        XCTAssertEqual(add.frame.maxY + 2, composerBottom, accuracy: 1)
+        XCTAssertEqual(add.frame.minX - 8, composerLeft, accuracy: 1)
+        XCTAssertEqual(voice.frame.maxX + 8, composerRight, accuracy: 1)
+        capture("p0-assistant-compact")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(add.frame.midY, field.frame.midY)
+        XCTAssertFalse(app.buttons["assistant-setting-model"].exists)
+        capture("p0-assistant-keyboard")
+        sidebar.tap()
+        app.buttons["chat-sidebar-close"].tap()
+        let progressTab = app.buttons["bottom-tab-workbench"]
+        progressTab.tap()
+        XCTAssertTrue(progressTab.isSelected)
+        assertSearchAligned()
+        capture("p0-progress-tab")
+        app.buttons["bottom-tab-more"].tap()
+        XCTAssertTrue(app.buttons["more-spaces"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["bottom-tab-more"].isSelected)
+        assertSearchAligned()
+        capture("p0-more-tab")
+        app.buttons["bottom-tab-conversations"].tap()
+        sidebar.tap()
+        let search = app.buttons["chat-sidebar-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        let query = app.textFields["conversations-search-field"]
+        XCTAssertTrue(query.waitForExistence(timeout: 5))
+        query.tap()
+        query.typeText("P0 query")
+        XCTAssertEqual(query.value as? String, "P0 query")
+
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        sidebar.tap()
+        let more = app.buttons["chat-sidebar-more"]
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        more.tap()
+        XCTAssertTrue(app.buttons["more-spaces"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        sidebar.tap()
+        let recent = app.buttons["chat-sidebar-conversation-11111111-1111-4111-8111-111111111111"]
+        XCTAssertTrue(recent.waitForExistence(timeout: 8))
+        recent.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        sidebar.tap()
+        app.buttons["chat-sidebar-new"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let tappable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: field)
+        XCTAssertEqual(XCTWaiter.wait(for: [tappable], timeout: 8), .completed)
+        field.tap()
+        field.typeText("P0 draft")
+        XCTAssertEqual(field.value as? String, "P0 draft")
+        XCTAssertTrue(app.buttons["assistant-chat-send"].exists)
+        capture("p0-conversation-draft")
+    }
+
+    func testCustomBottomTabsUseFullWidthWithTwoAndThreeItems() throws {
+        let base = try XCTUnwrap(ProcessInfo.processInfo.environment["XOPC_E2E_GATEWAY_URL"])
+        for count in [2, 3] {
+            app.terminate()
+            app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = base + "/bottom-tabs-\(count)"
+            app.launch()
+            let expected = Array(["ada", "conversations", "workbench"].prefix(count))
+            let navigation = app.descendants(matching: .any)["mobile-floating-tab-bar"].firstMatch
+            let loaded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                navigation.exists && navigation.buttons.count == count
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 10), .completed)
+            assertFullWidthBottomTabs(expected)
+            capture("p0-bottom-tabs-\(count)")
+        }
+    }
+
+    func testChatGalleryMultiSelect() async throws {
+        guard ProcessInfo.processInfo.environment["XOPC_E2E_PHOTO_FIXTURES"] == "1" else {
+            throw XCTSkip("Seed the simulator photo library with two test images.")
+        }
+        app.buttons["assistant-actions-toggle"].tap()
+        let gallery = app.buttons["照片"]
+        XCTAssertTrue(gallery.waitForExistence(timeout: 5))
+        gallery.tap()
+        let photoLabel = NSPredicate(
+            format: "label BEGINSWITH[c] %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",
+            "Photo,", "照片，", "照片,"
+        )
+        let photos = app.images.matching(photoLabel)
+        XCTAssertTrue(photos.element(boundBy: 1).waitForExistence(timeout: 8))
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        for index in 0..<2 {
+            let photo = photos.element(boundBy: index).frame
+            origin.withOffset(CGVector(dx: photo.midX - app.frame.minX, dy: photo.midY - app.frame.minY)).tap()
+        }
+        let confirm = app.buttons.matching(
+            NSPredicate(
+                format: "(label BEGINSWITH %@ AND NOT label BEGINSWITH %@) OR label BEGINSWITH %@ OR label IN %@",
+                "添加", "添加附件", "Add", ["完成", "Done"]
+            )
+        ).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirm.isEnabled)
+        capture("chat-multi-photo-picker")
+        let confirmFrame = confirm.frame
+        origin.withOffset(CGVector(dx: confirmFrame.midX - app.frame.minX, dy: confirmFrame.midY - app.frame.minY)).tap()
+
+        let removeButtons = app.buttons.matching(identifier: "assistant-attachment-remove")
+        XCTAssertTrue(removeButtons.element(boundBy: 1).waitForExistence(timeout: 10))
+        capture("chat-multi-photo-draft")
+        removeButtons.firstMatch.tap()
+        XCTAssertEqual(removeButtons.count, 1)
+        removeButtons.firstMatch.tap()
+        XCTAssertEqual(removeButtons.count, 0)
+    }
+
+    private func assertFullWidthBottomTabs(_ orderedIDs: [String], file: StaticString = #filePath, line: UInt = #line) {
+        let frames = orderedIDs.map { app.buttons["bottom-tab-\($0)"].frame }
+        XCTAssertEqual(frames.first?.minX ?? 0, app.frame.minX + 15, accuracy: 1, file: file, line: line)
+        XCTAssertEqual(frames.last?.maxX ?? 0, app.frame.maxX - 15, accuracy: 1, file: file, line: line)
+        for frame in frames {
+            XCTAssertEqual(frame.width, frames[0].width, accuracy: 1, file: file, line: line)
+        }
+        let navigation = app.descendants(matching: .any)["mobile-floating-tab-bar"].firstMatch
+        XCTAssertEqual(navigation.buttons.count, orderedIDs.count, file: file, line: line)
+    }
+
     func testAssistantConversationAndComposerJourneys() {
         capture("01-assistant-home")
         openTab("对话")
@@ -1868,9 +2050,9 @@ final class MobileLayoutParityUITests: XCTestCase {
         tab("progress")
         app.selectPageOption("work-page-tasks", from: "work-page-menu")
         XCTAssertTrue(app.buttons["task-task-header"].waitForExistence(timeout: 8))
-        let search = app.textFields["tasks-search"]
+        let search = app.textFields["dock-search-input"]
         XCTAssertFalse(search.exists)
-        let openSearch = app.buttons["tasks-open-search"]
+        let openSearch = app.buttons["dock-search-open"]
         XCTAssertTrue(openSearch.waitForExistence(timeout: 5))
         openSearch.tap()
         XCTAssertTrue(search.waitForExistence(timeout: 5))
@@ -1878,6 +2060,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         search.typeText("80")
         XCTAssertTrue(app.buttons["task-task-history-80"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["task-task-header"].exists)
+        app.buttons["dock-search-close"].tap()
         let create = app.buttons["tasks-create"]
         XCTAssertTrue(create.waitForExistence(timeout: 5))
         create.tap()
@@ -2134,15 +2317,18 @@ final class MobileLayoutParityUITests: XCTestCase {
     func testNextTurnSuggestionFillsDraftWithoutSending() {
         app.terminate()
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = fixtureBase + "/next-turn"
+        app.launchEnvironment["XOPC_E2E_GATEWAY_TOKEN"] = "next-turn-fixture-\(UUID().uuidString)"
         app.launch()
+        tab("assistant")
 
         let suggestion = app.buttons["assistant-next-turn-suggestion"]
         XCTAssertTrue(suggestion.waitForExistence(timeout: 8))
+        let composer = app.descendants(matching: .any)["assistant-chat-composer"].firstMatch
+        XCTAssertTrue(composer.frame.contains(CGPoint(x: suggestion.frame.midX, y: suggestion.frame.midY)))
         XCTAssertFalse(app.buttons["assistant-chat-send"].exists)
         XCTAssertTrue(suggestion.label.contains("把刚才的结果拆成三个步骤"))
         suggestion.tap()
 
-        let composer = app.descendants(matching: .any)["assistant-chat-composer"].firstMatch
         XCTAssertEqual(composer.value as? String, "把刚才的结果拆成三个步骤")
         XCTAssertFalse(suggestion.exists)
         XCTAssertTrue(app.buttons["assistant-chat-send"].isHittable)
@@ -2587,7 +2773,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         let sticky = app.descendants(matching: .any)["music-sticky-player"].firstMatch
         XCTAssertTrue(sticky.waitForExistence(timeout: 6))
         XCTAssertTrue(app.openHomeSidebar())
-        let recent = app.buttons["chat-sidebar-session-11111111-1111-4111-8111-111111111111"]
+        let recent = app.buttons["chat-sidebar-conversation-11111111-1111-4111-8111-111111111111"]
         XCTAssertTrue(recent.waitForExistence(timeout: 5))
         recent.tap()
         let open = app.buttons["music-open-player"]
@@ -2684,7 +2870,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         edge.press(forDuration: 0.05, thenDragTo: end)
         XCTAssertFalse(app.buttons["chat-sidebar-close"].isHittable)
         inside.press(forDuration: 0.05, thenDragTo: end)
-        XCTAssertTrue(app.buttons["chat-sidebar-profile"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["chat-sidebar-more"].waitForExistence(timeout: 5))
         let create = app.buttons["chat-sidebar-new"]
         XCTAssertTrue(create.exists)
         XCTAssertLessThan(create.frame.minX, 30)
@@ -2705,7 +2891,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(table.waitForExistence(timeout: 8))
         let start = table.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
         let end = table.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
-        let sidebarProfile = app.buttons["chat-sidebar-profile"]
+        let sidebarProfile = app.buttons["chat-sidebar-more"]
         let header = table.staticTexts["markdown-table-row-0"]
         let leftEdge = header.frame.minX
 
@@ -2731,7 +2917,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = base
         app.launch()
         XCTAssertTrue(app.openHomeSidebar())
-        let ordinary = app.buttons["chat-sidebar-session-11111111-1111-4111-8111-111111111111"]
+        let ordinary = app.buttons["chat-sidebar-conversation-11111111-1111-4111-8111-111111111111"]
         XCTAssertTrue(ordinary.waitForExistence(timeout: 8))
         ordinary.tap()
         XCTAssertTrue(app.textFields["assistant-chat-composer"].waitForExistence(timeout: 5))
@@ -2775,8 +2961,8 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = base
         app.launch()
         XCTAssertTrue(app.openHomeSidebar())
-        let first = app.buttons["chat-sidebar-session-11111111-2026-4000-9000-000000000001"]
-        let second = app.buttons["chat-sidebar-session-11111111-2026-4000-9000-000000000002"]
+        let first = app.buttons["chat-sidebar-conversation-11111111-2026-4000-9000-000000000001"]
+        let second = app.buttons["chat-sidebar-conversation-11111111-2026-4000-9000-000000000002"]
         XCTAssertTrue(second.waitForExistence(timeout: 6))
         second.press(forDuration: 0.8)
         let rename = app.buttons["重命名"]
@@ -2830,7 +3016,156 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(search.exists)
     }
 
-    func testSidebarScrollsShortcutsAndAutomaticallyAppendsOlderConversations() {
+    func testBottomSearchFiltersMoreInPlaceAndMovesAboveKeyboard() {
+        let more = app.buttons["bottom-tab-more"]
+        more.tap()
+        let open = app.buttons["dock-search-open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        let idle = open.frame
+        XCTAssertLessThan(idle.maxY, more.frame.minY)
+        capture("dock-search-idle")
+        open.tap()
+        let field = app.textFields["dock-search-input"]
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["dock-search-close"].frame.height, idle.height, accuracy: 1)
+        XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY)
+        XCTAssertLessThan(field.frame.maxY, idle.maxY)
+        XCTAssertFalse(more.exists)
+        field.typeText("unmatchedfeature")
+        XCTAssertTrue(app.staticTexts["没有匹配的结果"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["more-spaces"].exists)
+        let pinHint = app.staticTexts["more-pin-hint"]
+        XCTAssertFalse(pinHint.exists)
+        capture("dock-search-keyboard")
+        app.buttons["dock-search-close"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        XCTAssertTrue(more.isSelected)
+        XCTAssertTrue(app.buttons["more-spaces"].exists)
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.72))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.26))
+        for _ in 0 ..< 5 where !pinHint.exists || pinHint.frame.maxY > open.frame.minY {
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+        }
+        capture("more-pin-hint")
+        XCTAssertTrue(pinHint.exists)
+        XCTAssertGreaterThan(pinHint.frame.minY, app.frame.minY + 70)
+        XCTAssertLessThanOrEqual(pinHint.frame.maxY, open.frame.minY)
+    }
+
+    func testBottomSearchOnPinnedNotesAndLibrary() {
+        app.terminate()
+        app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = fixtureBase + "/dock-search-tabs"
+        app.launch()
+        let notes = app.buttons["bottom-tab-notes"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 8))
+        notes.tap()
+        let open = app.buttons["dock-search-open"]
+        let input = app.textFields["dock-search-input"]
+        let close = app.buttons["dock-search-close"]
+        XCTAssertTrue(app.buttons["note-row-note-1"].waitForExistence(timeout: 8))
+        XCTAssertEqual(open.label, "搜索笔记")
+        open.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.typeText("none")
+        XCTAssertTrue(app.staticTexts["没有匹配的笔记"].waitForExistence(timeout: 8))
+        close.tap()
+        XCTAssertTrue(app.buttons["note-row-note-1"].waitForExistence(timeout: 8))
+
+        app.buttons["bottom-tab-library"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        XCTAssertEqual(open.label, "搜索资料")
+        open.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.typeText("none")
+        XCTAssertTrue(app.staticTexts["没有匹配的资料"].waitForExistence(timeout: 8))
+        close.tap()
+        XCTAssertTrue(open.exists)
+    }
+
+    func testMoreCardsDragAndSaveTheNewOrder() {
+        let more = app.buttons["bottom-tab-more"]
+        more.tap()
+        let workshop = app.descendants(matching: .any)["more-spaces"].firstMatch
+        let projects = app.descendants(matching: .any)["more-projects"].firstMatch
+        XCTAssertTrue(workshop.waitForExistence(timeout: 5))
+        let initiallyFirst = workshop.frame.midX < projects.frame.midX
+        let cardCenter = CGPoint(x: workshop.frame.midX, y: workshop.frame.midY)
+        workshop.press(forDuration: 0.36)
+        let menu = app.buttons["more-reorder-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: cardCenter.x - app.frame.minX, dy: cardCenter.y - app.frame.minY)).tap()
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 5))
+
+        func dragWorkshopToProjects() {
+            let cardFrame = workshop.frame
+            workshop.press(forDuration: 0.36)
+            let reorder = app.buttons["more-reorder-menu"]
+            XCTAssertTrue(reorder.waitForExistence(timeout: 5))
+            let menuRow = reorder.frame
+            let gap = max(menuRow.minY - cardFrame.maxY, cardFrame.minY - menuRow.maxY)
+            XCTAssertGreaterThanOrEqual(gap, 0)
+            XCTAssertLessThanOrEqual(gap, 18)
+            XCTAssertTrue((menuRow.minX ... menuRow.maxX).contains(cardFrame.midX))
+            reorder.tap()
+            XCTAssertTrue(app.buttons["more-reorder-done"].waitForExistence(timeout: 5))
+            workshop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: projects.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        }
+
+        dragWorkshopToProjects()
+        XCTAssertNotEqual(workshop.frame.midX < projects.frame.midX, initiallyFirst)
+        app.buttons["more-reorder-cancel"].tap()
+        XCTAssertEqual(workshop.frame.midX < projects.frame.midX, initiallyFirst)
+        dragWorkshopToProjects()
+        app.buttons["more-reorder-done"].tap()
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        more.tap()
+        XCTAssertTrue(workshop.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(workshop.frame.midX < projects.frame.midX, initiallyFirst)
+        dragWorkshopToProjects()
+        app.buttons["more-reorder-done"].tap()
+        XCTAssertEqual(workshop.frame.midX < projects.frame.midX, initiallyFirst)
+    }
+
+    func testMorePinsNotesInPlaceAndPersistsAcrossRelaunch() {
+        app.terminate()
+        app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = fixtureBase + "/more-shortcuts/" + UUID().uuidString
+        app.launch()
+        let more = app.buttons["bottom-tab-more"]
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        more.tap()
+        let notes = app.buttons["more-notes"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        notes.press(forDuration: 0.36)
+        let replace = app.buttons["more-pin-replace-workbench"]
+        XCTAssertTrue(replace.waitForExistence(timeout: 5))
+        replace.tap()
+        let pinnedNotes = app.buttons["bottom-tab-notes"]
+        XCTAssertTrue(pinnedNotes.waitForExistence(timeout: 5))
+        XCTAssertTrue(more.isSelected)
+        XCTAssertFalse(app.buttons["bottom-tab-workbench"].exists)
+        XCTAssertTrue(app.buttons["bottom-tab-conversations"].exists && app.buttons["bottom-tab-ada"].exists)
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(pinnedNotes.waitForExistence(timeout: 8))
+        more.tap()
+        let edit = app.buttons["more-edit-tabs"]
+        for _ in 0 ..< 4 where !edit.isHittable { app.swipeUp() }
+        let share = app.buttons["more-share-center"]
+        XCTAssertTrue(share.isHittable && edit.isHittable)
+        XCTAssertEqual(share.frame.minY, edit.frame.minY, accuracy: 1)
+        XCTAssertEqual(share.frame.width, edit.frame.width, accuracy: 1)
+        XCTAssertLessThan(share.frame.maxX, edit.frame.minX)
+    }
+
+    func testSidebarKeepsSearchVisibleAndAutomaticallyAppendsOlderConversations() {
         app.terminate()
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = fixtureBase + "/sidebar-pagination"
         app.launch()
@@ -2838,40 +3173,65 @@ final class MobileLayoutParityUITests: XCTestCase {
 
         let list = app.scrollViews["chat-sidebar-list"]
         let search = app.buttons["chat-sidebar-search"]
-        let assistant = app.buttons["chat-sidebar-assistant"]
-        let first = app.buttons["chat-sidebar-session-11111111-2026-4000-8000-000000000001"]
-        let older = app.buttons["chat-sidebar-session-11111111-2026-4000-8000-000000000024"]
+        let first = app.buttons["chat-sidebar-conversation-11111111-2026-4000-8000-000000000001"]
+        let older = app.buttons["chat-sidebar-conversation-11111111-2026-4000-8000-000000000024"]
         XCTAssertTrue(first.waitForExistence(timeout: 8))
         XCTAssertTrue(search.isHittable)
-        XCTAssertEqual(assistant.label, "Ada")
         XCTAssertFalse(older.isHittable)
         for _ in 0 ..< 8 where !older.isHittable {
             list.swipeUp()
         }
         XCTAssertTrue(older.isHittable)
-        XCTAssertFalse(search.isHittable)
-        XCTAssertFalse(assistant.isHittable)
-        XCTAssertTrue(app.buttons["chat-sidebar-new"].isHittable)
-
-        app.buttons["chat-sidebar-close"].tap()
-        XCTAssertTrue(app.openHomeSidebar())
-        XCTAssertTrue(older.isHittable)
-
-        for _ in 0 ..< 8 where !search.isHittable || !assistant.isHittable {
-            list.swipeDown()
-        }
         XCTAssertTrue(search.isHittable)
-        XCTAssertTrue(assistant.isHittable)
-        search.tap()
-        XCTAssertTrue(app.textFields["conversations-search-field"].waitForExistence(timeout: 5))
+        let newChat = app.buttons["chat-sidebar-new"]
+        let sidebarSettings = app.buttons["chat-sidebar-settings"]
+        XCTAssertTrue(newChat.isHittable)
+        XCTAssertTrue(sidebarSettings.isHittable)
+        XCTAssertLessThan(newChat.frame.width, list.frame.width / 2)
+        XCTAssertLessThan(newChat.frame.maxX, search.frame.minX)
+        XCTAssertEqual(newChat.frame.midY, search.frame.midY, accuracy: 1)
+        XCTAssertEqual(search.frame.midY, sidebarSettings.frame.midY, accuracy: 1)
+        XCTAssertEqual(search.frame.maxX, sidebarSettings.frame.minX, accuracy: 1)
+        XCTAssertEqual(newChat.frame.minX, list.frame.minX, accuracy: 1)
+        XCTAssertEqual(sidebarSettings.frame.maxX + 4, list.frame.maxX, accuracy: 1)
+        for name in ["history", "more"] {
+            let action = app.buttons["chat-sidebar-\(name)"]
+            XCTAssertTrue(action.isHittable)
+            XCTAssertLessThan(action.frame.maxY, newChat.frame.minY)
+        }
+        capture("sidebar-toolbar")
+
+        app.buttons["chat-sidebar-settings"].tap()
+        XCTAssertTrue(app.buttons["settings-models"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["bottom-tab-more"].tap()
+        let workshop = app.buttons["more-spaces"]
+        let projects = app.buttons["more-projects"]
+        XCTAssertTrue(workshop.waitForExistence(timeout: 5))
+        XCTAssertTrue(projects.exists)
+        XCTAssertEqual(workshop.frame.minY, projects.frame.minY, accuracy: 1)
+        XCTAssertEqual(workshop.frame.width, projects.frame.width, accuracy: 1)
+        XCTAssertLessThan(workshop.frame.maxX, projects.frame.minX)
+        let settings = app.buttons["more-settings"]
+        XCTAssertTrue(settings.isHittable)
+        XCTAssertLessThanOrEqual(settings.frame.maxY, workshop.frame.minY)
+        capture("more-apps-and-work")
+        settings.tap()
+        XCTAssertTrue(app.buttons["settings-models"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(workshop.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tapMoreEntry("more-capabilities"))
+        XCTAssertTrue(app.tapMoreEntry("more-capability-skills"))
+        XCTAssertTrue(app.buttons["capability-add-skills"].waitForExistence(timeout: 5))
+        capture("more-skills-destination")
     }
 
     func testSidebarAndCapabilitySwipesDoNotOpenRows() {
         XCTAssertTrue(app.openHomeSidebar())
-        let pluginsEntry = app.buttons["chat-sidebar-capability-plugins"]
-        XCTAssertTrue(pluginsEntry.waitForExistence(timeout: 5))
-        pluginsEntry.swipeLeft()
-        XCTAssertTrue(pluginsEntry.waitForNonExistence(timeout: 5))
+        let search = app.buttons["chat-sidebar-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.swipeLeft()
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["chat-header-sidebar"].isHittable)
 
         tab("capabilities")
@@ -3281,7 +3641,6 @@ final class MobileLayoutParityUITests: XCTestCase {
     func testSecondarySearchOpensFromHeaderAndSidebarShortcut() {
         for (destination, buttonID, fieldID) in [
             ("conversations", "conversations-open-search", "conversations-search-field"),
-            ("projects", "projects-open-search", "projects-search"),
             ("automations", "automation-open-search", "automation-search"),
             ("notes", "notes-open-search", "notes-search-field")
         ] {
@@ -3303,6 +3662,18 @@ final class MobileLayoutParityUITests: XCTestCase {
             header.buttons[buttonID + "-close"].tap()
         }
 
+        tab("projects")
+        let dockSearch = app.buttons["dock-search-open"]
+        XCTAssertTrue(dockSearch.waitForExistence(timeout: 5))
+        XCTAssertEqual(dockSearch.label, "搜索项目")
+        dockSearch.tap()
+        let projectQuery = app.textFields["dock-search-input"]
+        XCTAssertTrue(projectQuery.waitForExistence(timeout: 5))
+        projectQuery.typeText("layout-query")
+        XCTAssertEqual(projectQuery.value as? String, "layout-query")
+        app.buttons["dock-search-close"].tap()
+        XCTAssertFalse(projectQuery.exists)
+
         tab("search")
         XCTAssertTrue(app.textFields["conversations-search-field"].waitForExistence(timeout: 5))
     }
@@ -3313,7 +3684,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["chat-header-assistant"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.openHomeSidebar())
-        let ordinary = app.buttons["chat-sidebar-session-11111111-1111-4111-8111-111111111111"]
+        let ordinary = app.buttons["chat-sidebar-conversation-11111111-1111-4111-8111-111111111111"]
         XCTAssertTrue(ordinary.waitForExistence(timeout: 5))
         ordinary.tap()
         let field = app.textFields["assistant-chat-composer"]
@@ -3512,7 +3883,7 @@ final class MobileLayoutParityUITests: XCTestCase {
 
     func testMessageSearchBottomControlsAndClose() {
         XCTAssertTrue(app.openHomeSidebar())
-        let ordinary = app.buttons["chat-sidebar-session-11111111-1111-4111-8111-111111111111"]
+        let ordinary = app.buttons["chat-sidebar-conversation-11111111-1111-4111-8111-111111111111"]
         XCTAssertTrue(ordinary.waitForExistence(timeout: 10))
         ordinary.tap()
         openChatMessageSearch()
@@ -3772,15 +4143,9 @@ final class MobileLayoutParityUITests: XCTestCase {
     }
 
     func testGlobalModelSettingsSearchAndPersist() {
-        let settings = app.buttons["chat-sidebar-profile"]
-        app.buttons["chat-header-sidebar"].tap()
-        if !settings.waitForExistence(timeout: 3) {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.86))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.86))
-            start.press(forDuration: 0.08, thenDragTo: end)
-        }
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
-        settings.tap()
+        XCTAssertTrue(app.openHomeSidebar())
+        app.buttons["chat-sidebar-more"].tap()
+        XCTAssertTrue(app.tapMoreEntry("more-settings"))
         let entry = app.buttons["settings-models"]
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         if !entry.isHittable {
@@ -4028,16 +4393,19 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(openTasks.isSelected)
         app.buttons["tasks-filter-closed"].tap()
         XCTAssertTrue(app.buttons["tasks-filter-closed"].isSelected)
-        XCTAssertTrue(app.buttons["tasks-open-search"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["dock-search-open"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["dock-search-open"].label, "搜索任务")
         XCTAssertFalse(app.textFields["tasks-search"].exists)
         XCTAssertFalse(app.buttons["projects-open-search"].exists)
         openTasks.tap()
         app.selectPageOption("work-page-projects", from: "work-page-menu")
-        XCTAssertTrue(app.buttons["projects-open-search"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["dock-search-open"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["dock-search-open"].label, "搜索项目")
         XCTAssertFalse(app.buttons["tasks-open-search"].exists)
         pager.swipeRight()
         XCTAssertTrue(app.buttons["tasks-filter-open"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["tasks-open-search"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["dock-search-open"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["dock-search-open"].label, "搜索任务")
         XCTAssertFalse(app.buttons["projects-open-search"].exists)
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["chat-sidebar-workbench"].waitForExistence(timeout: 5))
@@ -4077,10 +4445,42 @@ private extension MobileLayoutParityUITests {
 extension XCUIApplication {
     func selectCapability(_ identifier: String) {
         let category = identifier.replacingOccurrences(of: "capability-category-", with: "")
-        XCTAssertTrue(openHomeSidebar(), "Could not open navigation")
-        let button = buttons["chat-sidebar-capability-\(category)"]
-        XCTAssertTrue(button.waitForExistence(timeout: 5))
-        button.tap()
+        let entry = "more-capability-\(category)"
+        let back = navigationBars.buttons.firstMatch
+        if !buttons["chat-header-sidebar"].isHittable, back.isHittable {
+            back.tap()
+        }
+        if !buttons["more-spaces"].exists {
+            XCTAssertTrue(openHomeSidebar(), "Could not open navigation")
+            buttons["chat-sidebar-more"].tap()
+        }
+        if !descendants(matching: .any).matching(identifier: entry).firstMatch.exists {
+            XCTAssertTrue(tapMoreEntry("more-capabilities"))
+        }
+        XCTAssertTrue(tapMoreEntry(entry))
+    }
+
+    @discardableResult
+    func tapMoreEntry(_ identifier: String) -> Bool {
+        let matches = buttons.matching(identifier: identifier)
+        let viewport = frame.insetBy(dx: 0, dy: 100)
+        for _ in 0 ..< 5 {
+            let candidates = matches.allElementsBoundByIndex
+            if let entry = candidates.first(where: \.isHittable) {
+                entry.tap()
+                return true
+            }
+            if let entry = candidates.first(where: {
+                !$0.frame.isEmpty && viewport.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY))
+            }) {
+                entry.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
+                return true
+            }
+            let start = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.77))
+            let end = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.31))
+            start.press(forDuration: 0.06, thenDragTo: end)
+        }
+        return false
     }
 
     func selectPageOption(_ identifier: String, from menu: String) {
@@ -4140,21 +4540,21 @@ extension XCUIApplication {
                 return
             }
         }
+        if destination == "capabilities" {
+            selectCapability("capability-category-plugins")
+            return
+        }
         XCTAssertTrue(openHomeSidebar(), "Could not open navigation")
-        let identifier = [
-            "conversations": "search",
-            "capabilities": "capability-plugins",
+        if destination == "conversations" {
+            buttons["chat-sidebar-history"].tap()
+            return
+        }
+        buttons["chat-sidebar-more"].tap()
+        let entry = [
             "shareCenter": "share-center",
             "aboutYou": "about-you",
-            "userGoals": "user-goals"
+            "userGoals": "goals"
         ][destination] ?? destination
-        let button = buttons["chat-sidebar-\(identifier)"]
-        XCTAssertTrue(button.waitForExistence(timeout: 5))
-        button.tap()
-        if destination == "conversations" {
-            let closeSearch = navigationBars.firstMatch.buttons["conversations-open-search-close"]
-            XCTAssertTrue(closeSearch.waitForExistence(timeout: 5))
-            closeSearch.tap()
-        }
+        XCTAssertTrue(tapMoreEntry("more-\(entry)"))
     }
 }

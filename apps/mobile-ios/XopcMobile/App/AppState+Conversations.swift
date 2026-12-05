@@ -32,6 +32,9 @@ extension AppState {
         guard id != assistantConversation?.id else { return }
         let draftScope = ComposerDraftStore.scope(gatewayConfiguration, conversationID: id)
         try? ComposerDraftStore().save(SavedComposerDraft(), scope: draftScope)
+        if let current = sessionConversations[ordinaryRootRoute.slotID], current.id == id {
+            sessionConversations[ordinaryRootRoute.slotID] = .draft(agentId: current.agentId)
+        }
         let tabs = Array(tabPaths.keys)
         for tab in tabs {
             guard var stack = tabPaths[tab] else { continue }
@@ -79,7 +82,7 @@ extension AppState {
     }
 
     func pruneOrphanedSessionConversations() {
-        var liveSlots = Set<UUID>()
+        var liveSlots: Set<UUID> = [ordinaryRootRoute.slotID]
         for stack in tabPaths.values {
             for destination in stack {
                 if let route = destination.sessionChatRoute {

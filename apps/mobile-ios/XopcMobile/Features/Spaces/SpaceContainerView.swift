@@ -14,6 +14,7 @@ struct SpaceContainerView: View {
     var onRefreshSpaces: (() async -> Void)?
     let isPinnedTabRoot: Bool
     let tabBarInset: CGFloat
+    var findInPage = ""
     let onOpenSidebar: (() -> Void)?
     let onBack: (() -> Void)?
     let onOpenHub: () -> Void

@@ -69,6 +69,32 @@ export function replaceableTabFromMobileTab(tab: XopcMobileTab): XopcReplaceable
   return undefined;
 }
 
+export function shortcutReplacementTargets(
+  visibleTabs: XopcMobileTab[],
+  incoming: XopcReplaceableMobileTab,
+): XopcReplaceableMobileTab[] {
+  if (!visibleTabs.includes('more') || visibleTabs.includes(incoming)) return [];
+  const targets: XopcReplaceableMobileTab[] = [];
+  for (const tab of visibleTabs) {
+    const nativeTab = replaceableTabFromMobileTab(tab);
+    if (nativeTab !== undefined && nativeTab !== 'conversations') targets.push(nativeTab);
+  }
+  return targets;
+}
+
+export function replaceShortcut(
+  layout: XopcSpacesLayout,
+  visibleTabs: XopcMobileTab[],
+  incoming: XopcReplaceableMobileTab,
+  target: XopcReplaceableMobileTab,
+): XopcSpacesLayout | null {
+  if (!shortcutReplacementTargets(visibleTabs, incoming).includes(target)) return null;
+  const order: string[] = visibleTabs.filter((tab: XopcMobileTab): boolean => tab !== 'ada')
+    .map((tab: XopcMobileTab): string => tab === target ? incoming : tab);
+  const replaced = DEFAULT_MOBILE_REPLACEMENT_ORDER.filter((tab: XopcReplaceableMobileTab): boolean => !order.includes(tab));
+  return cloneLayoutWith(layout, layout.mobilePins, replaced, order);
+}
+
 export function installedSpaceExtensionIds(spaces: XopcSpaceSummary[]): string[] {
   const ids: string[] = [];
   for (const space of spaces) {
