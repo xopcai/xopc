@@ -73,7 +73,13 @@ import java.util.concurrent.atomic.AtomicReference
 import ai.xopc.mobile.gateway.ShareItem
 import java.time.Instant
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsOff
@@ -121,6 +127,8 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
@@ -2747,7 +2755,7 @@ class MainScreenTest {
     }
   }
 
-  @Test fun sidebarSessionLongPressRoutesActionsAndConfirmsBatchDeletion() {
+  @Test fun sidebarConversationMenuKeepsShortTapAndConfirmsSingleDeletion() {
     val first = ConversationSummary("first", "First conversation", "2026-11-20", 1, "main")
     val second = ConversationSummary("second", "Second conversation", "2026-11-19", 1, "main")
     val state = mutableStateOf(ConnectionUiState(
@@ -2776,22 +2784,20 @@ class MainScreenTest {
     val secondRow = composeTestRule.onNodeWithTag("chat-sidebar-conversation-second")
     list.performScrollToNode(hasTestTag("chat-sidebar-conversation-second"))
     secondRow.performTouchInput { longClick() }
-    composeTestRule.onNodeWithTag("chat-sidebar-menu-rename").performClick()
+    composeTestRule.onNodeWithTag("chat-sidebar-action-rename").performClick()
     composeTestRule.runOnIdle { assertEquals("second", renamed); assertEquals(null, opened) }
     secondRow.performTouchInput { longClick() }
-    composeTestRule.onNodeWithTag("chat-sidebar-menu-pin").performClick()
+    composeTestRule.onNodeWithTag("chat-sidebar-action-pin").performClick()
     assertTrue(secondRow.fetchSemanticsNode().boundsInRoot.top < firstRow.fetchSemanticsNode().boundsInRoot.top)
     secondRow.performTouchInput { longClick() }
-    composeTestRule.onNodeWithTag("chat-sidebar-menu-select").performClick()
-    secondRow.assertIsSelected()
-    firstRow.performClick()
-    firstRow.assertIsSelected()
-    composeTestRule.onNodeWithTag("chat-sidebar-batch-delete").performClick()
+    composeTestRule.onNodeWithTag("chat-sidebar-action-unpin").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("chat-sidebar-action-delete").performClick()
     composeTestRule.runOnIdle { assertTrue(deleted.isEmpty()) }
     composeTestRule.onNodeWithTag("chat-sidebar-delete-confirm").performClick()
-    composeTestRule.runOnIdle { assertEquals(setOf("first", "second"), deleted.toSet()) }
-    firstRow.assertDoesNotExist()
+    composeTestRule.runOnIdle { assertEquals(listOf("second"), deleted) }
     secondRow.assertDoesNotExist()
+    firstRow.performTouchInput { click() }
+    composeTestRule.runOnIdle { assertEquals("first", opened) }
   }
 
   @Test fun sidebarSearchSwipesAcrossHistoryModesWithSearchStillOpen() {
@@ -2877,6 +2883,27 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("work-page-menu").performClick()
     composeTestRule.onNodeWithTag("work-page-tasks").performClick()
     open.assertTextContains(composeTestRule.activity.getString(R.string.progress_search))
+  }
+
+  @Test fun moreCardSwipeOpensSidebarWithoutOpeningTheCard() {
+    val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
+    composeTestRule.setContent {
+      XopcTheme { MainContent(connection = ConnectionUiState(profile = profile, realtimeStatus = "connected")) }
+    }
+    composeTestRule.onNodeWithTag("floating-tab-more").performClick()
+    val list = composeTestRule.onNodeWithTag("more-list")
+    val workshop = composeTestRule.onNodeWithTag("more-spaces").assertIsDisplayed()
+    val start = workshop.fetchSemanticsNode().boundsInRoot.center - list.fetchSemanticsNode().boundsInRoot.topLeft
+    list.performTouchInput {
+      swipe(start, androidx.compose.ui.geometry.Offset(width * 0.88f, start.y), 400)
+    }
+    composeTestRule.onNodeWithTag("chat-sidebar").assertIsDisplayed()
+    Espresso.pressBack()
+    composeTestRule.onNodeWithTag("floating-tab-bar").assertIsDisplayed()
+    workshop.assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("floating-tab-bar").assertDoesNotExist()
+    Espresso.pressBack()
+    workshop.assertIsDisplayed()
   }
 
   @Test fun moreCardsCanBeDraggedAndSavedOrCanceled() {
@@ -4347,7 +4374,47 @@ class MainScreenTest {
   }
 
   @Test
-  fun floatingTabHoverFollowsTheCapsuleAndKeepsTheFullSlotClickable() {
+  fun composerContextRailStartsAtTheComposerEdgeAndScrollsOverflowWithoutABackdrop() {
+    val chipCount = mutableStateOf(1)
+    val canvas = Color(0xFFEEF2F6)
+    val control = Color.White
+    composeTestRule.setContent {
+      XopcTheme {
+        ChatComposerContextDock(
+          showsCollar = true,
+          modifier = Modifier.background(canvas),
+          chips = {
+            repeat(chipCount.value) { index ->
+              Box(Modifier.width(88.dp).height(32.dp).background(control).testTag("context-chip-$index"))
+            }
+          },
+          composer = {
+            Box(Modifier.fillMaxWidth().padding(horizontal = ROOT_DOCK_HORIZONTAL_PADDING).height(48.dp)
+              .background(control).testTag("context-test-composer"))
+          },
+        )
+      }
+    }
+    val rail = composeTestRule.onNodeWithTag("chat-context-collar")
+    val first = composeTestRule.onNodeWithTag("context-chip-0")
+    val last = composeTestRule.onNodeWithTag("context-chip-7")
+    val composer = composeTestRule.onNodeWithTag("context-test-composer")
+    assertEquals(composer.fetchSemanticsNode().boundsInRoot.left, first.fetchSemanticsNode().boundsInRoot.left, 1f)
+    val image = rail.captureToImage().asAndroidBitmap()
+    assertEquals(canvas.toArgb(), image.getPixel(image.width - 3, image.height / 2))
+
+    composeTestRule.runOnIdle { chipCount.value = 8 }
+    last.assertIsNotDisplayed()
+    repeat(3) { if (!last.isDisplayed()) rail.performTouchInput { swipeLeft() } }
+    last.assertIsDisplayed()
+    first.assertIsNotDisplayed()
+    repeat(3) { if (!first.isDisplayed()) rail.performTouchInput { swipeRight() } }
+    first.assertIsDisplayed()
+    assertEquals(composer.fetchSemanticsNode().boundsInRoot.left, first.fetchSemanticsNode().boundsInRoot.left, 1f)
+  }
+
+  @Test
+  fun floatingTabFeedbackFollowsTheCapsuleAndKeepsTheFullSlotClickable() {
     val selected = mutableStateOf<MobileTab>(MobileTab.Conversations)
     composeTestRule.setContent {
       XopcTheme {
@@ -4378,6 +4445,15 @@ class MainScreenTest {
 
     conversations.performMouseInput { moveTo(center) }
     assertEquals(resting.getPixel(hoverX, centerY), more.captureToImage().asAndroidBitmap().getPixel(hoverX, centerY))
+    more.performTouchInput { down(Offset(2f, center.y)) }
+    val pressed = more.captureToImage().asAndroidBitmap()
+    assertEquals(hovered.getPixel(hoverX, centerY), pressed.getPixel(hoverX, centerY))
+    assertEquals(resting.getPixel(2, centerY), pressed.getPixel(2, centerY))
+    assertEquals(resting.getPixel(hoverX, 1), pressed.getPixel(hoverX, 1))
+    more.performTouchInput { cancel() }
+    more.assertIsNotSelected()
+    assertEquals(resting.getPixel(hoverX, centerY), more.captureToImage().asAndroidBitmap().getPixel(hoverX, centerY))
+
     more.performTouchInput { click(Offset(2f, center.y)) }
     more.assertIsSelected()
   }

@@ -2466,7 +2466,7 @@ internal fun MainContent(
                 }
               },
               composer = {
-                MainBottomSurface("assistant-bottom-surface", assistantActionsOpen, embeddedInDock = showCollar) {
+                MainBottomSurface("assistant-bottom-surface", assistantActionsOpen) {
                   AssistantComposer(activeChatConnection, assistantComposerValue, { value ->
                     inputVoiceNotice.clear()
                     onDismissComposerErrors(gatewayId, conversationId)
@@ -2485,7 +2485,7 @@ internal fun MainContent(
                     onDismissVoiceError = inputVoiceNotice::clear,
                     onDismissError = { onDismissComposerErrors(gatewayId, conversationId) },
                     onObserveSuggestion = onObserveSuggestion, onAcceptSuggestion = onAcceptSuggestion,
-                    onLoadComposerPalette = onLoadComposerPalette, rootChat = rootChatComposer, embeddedInDock = showCollar)
+                    onLoadComposerPalette = onLoadComposerPalette, rootChat = rootChatComposer)
                   val panelMotionAllowed = rememberMotionAllowed()
                   AnimatedVisibility(visible = assistantActionsOpen,
                     enter = xopcExpandPanelEnter(panelMotionAllowed, Alignment.Bottom),
@@ -2906,6 +2906,7 @@ internal fun MainContent(
               )
               MobileTab.More -> MobileMoreScreen(
                 tabRootInsets, tabBottomChromeInset, openSidebar,
+                sidebarGesture = sidebarGesture,
                 dockSearchQuery = dockSearch.query,
                 onReorderingChange = dockSearch::updateMoreEditing,
                 onEditTabs = { tabEditorRequest = BottomTabEditorRequest() },
@@ -3489,7 +3490,9 @@ internal fun MainContent(
         state = sidebar,
         width = sidebarWidth,
         creatingConversation = connection.creatingConversation,
-        recentConversations = connection.recentConversations.orEmpty().filter { it.id != assistantConversationId },
+        recentConversations = connection.recentConversations.orEmpty().filter {
+          it.id != assistantConversationId && it.status != "archived"
+        },
         selectedConversationId = conversationId,
         nextOffset = connection.recentConversationsNextOffset,
         loading = connection.recentConversationsLoading,
@@ -3523,7 +3526,36 @@ internal fun MainContent(
           setSidebarOpen(false)
           openNewOrdinaryDraft()
         },
-
+        canMarkRead = { row ->
+          val live = connection.conversationUnreadById[row.id]
+          resolveConversationRowUnreadCount(live, row.unreadCount, connection.conversationUnreadSummaryLoaded) > 0 &&
+            !(live?.transcriptId ?: row.transcriptId).isNullOrEmpty()
+        },
+        canDelete = { row ->
+          val live = connection.conversationUnreadById[row.id]
+          val active = live?.hasActiveRun ?: (!connection.conversationUnreadSummaryLoaded && row.hasActiveRun)
+          !active && !connection.sending && connection.pendingDeleteId == null &&
+            (row.id != connection.selectedConversationId || (connection.activeRunId == null && connection.pendingInput == null))
+        },
+        onConversationAction = { action, row ->
+          when (action) {
+            SidebarConversationAction.MarkRead -> {
+              val live = connection.conversationUnreadById[row.id]
+              onMarkConversationRead(row.id, live?.transcriptId ?: row.transcriptId, live?.lastSeq ?: row.lastSeq)
+            }
+            SidebarConversationAction.Pin, SidebarConversationAction.Unpin -> onTogglePin(row.id)
+            SidebarConversationAction.Rename -> onBeginRename(row.id)
+            SidebarConversationAction.Share -> onBeginConversationShare(row.id)
+            SidebarConversationAction.Archive -> onToggleArchive(row.id)
+            SidebarConversationAction.Delete -> onBatchConversations(listOf(row.id), "delete")
+          }
+        },
+        actionError = when {
+          connection.pinActionError -> stringResource(R.string.conversations_pin_error)
+          connection.archiveActionError -> stringResource(R.string.conversations_archive_error)
+          connection.batchConversationFailedIds.isNotEmpty() -> stringResource(R.string.conversations_delete_one_error)
+          else -> null
+        },
       )
     },
   )
@@ -3793,9 +3825,9 @@ private fun ConnectionUiState.matchesComposer(gatewayId: String?, conversationId
   profile?.gatewayId == gatewayId && selectedConversationId == conversationId
 
 @Composable
-private fun MainBottomSurface(tag: String, expanded: Boolean, embeddedInDock: Boolean = false,
+private fun MainBottomSurface(tag: String, expanded: Boolean,
   content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-  Column(modifier = Modifier.fillMaxWidth().padding(horizontal = if (embeddedInDock) 0.dp else ROOT_DOCK_HORIZONTAL_PADDING).testTag(tag)
+  Column(modifier = Modifier.fillMaxWidth().padding(horizontal = ROOT_DOCK_HORIZONTAL_PADDING).testTag(tag)
     .background(if (expanded) MaterialTheme.colorScheme.surface else Color.Transparent, themedCorners(XopcDesignTokens.RadiusComposer)),
     content = content)
 }
@@ -3916,7 +3948,7 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
   onVoiceCancel: () -> Unit, onVoiceRetry: () -> Unit,
   onDismissVoiceError: () -> Unit, onDismissError: () -> Unit,
   onObserveSuggestion: (String?) -> Unit, onAcceptSuggestion: (String) -> String?,
-  onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem>, rootChat: Boolean, embeddedInDock: Boolean) {
+  onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem>, rootChat: Boolean) {
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
   var composerFocused by remember { mutableStateOf(false) }
@@ -4025,7 +4057,7 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
     Surface(
       shape = themedCorners(XopcDesignTokens.RadiusComposer),
       color = if (actionsOpen) Color.Transparent else floatingPillSurfaceColor(composerScheme),
-      shadowElevation = if (rootChat && !actionsOpen && !embeddedInDock) ROOT_DOCK_SHADOW_ELEVATION else 0.dp,
+      shadowElevation = if (rootChat && !actionsOpen) ROOT_DOCK_SHADOW_ELEVATION else 0.dp,
       modifier = Modifier.fillMaxWidth().testTag("assistant-composer-shell"),
     ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -7638,6 +7670,7 @@ private fun MobileMoreScreen(
   bottomInset: Dp,
   onSidebar: () -> Unit,
   asDestination: Boolean = false,
+  sidebarGesture: Modifier = Modifier,
   dockSearchQuery: String = "",
   onReorderingChange: (Boolean) -> Unit = {},
   onEditTabs: () -> Unit,
@@ -7800,7 +7833,8 @@ private fun MobileMoreScreen(
   }
 
   Column(
-    Modifier.fillMaxSize().padding(insets).background(scheme.background),
+    Modifier.fillMaxSize().padding(insets).background(scheme.background)
+      .then(if (editing) Modifier else sidebarGesture),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
     XopcPageHeader(
