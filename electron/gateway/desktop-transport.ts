@@ -142,7 +142,14 @@ export class DesktopGatewayTransport {
     return (req.headers.cookie ?? '').split(';').some(value => equal(value.trim(), `${this.cookieName}=${this.cookie}`));
   }
   private async handle(req: IncomingMessage, res: ServerResponse) {
-    const fail = (status: number, message: string) => { if (!res.headersSent) res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify({ error: message })); else res.destroy(); };
+    const fail = (status: number, message: string, code?: string) => {
+      if (!res.headersSent) {
+        res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+          .end(JSON.stringify(code ? { error: message, code } : { error: message }));
+      } else {
+        res.destroy();
+      }
+    };
     try {
       const path = new URL(req.url ?? '/', this.origin).pathname;
       const uiAssetScope = (req.method === 'GET' || req.method === 'HEAD') ? sandboxedUiAssetScope(path) : null;
@@ -166,8 +173,15 @@ export class DesktopGatewayTransport {
       const browserSession = path === '/api/browser-session';
       const isAuthenticated = this.authenticated(req);
       if (browserSession && req.method === 'POST') {
-        if (!equal(req.headers.authorization ?? '', `Bearer ${this.credential}`)) { fail(401, 'Desktop credential required'); return; }
-      } else if (!uiAssetScope && !isAuthenticated) { fail(401, 'Desktop session required'); return; }
+        if (!equal(req.headers.authorization ?? '', `Bearer ${this.credential}`)) {
+          fail(401, 'Desktop credential required', req.headers.authorization ? 'invalid_credential' : 'missing_credential');
+          return;
+        }
+      } else if (!uiAssetScope && !isAuthenticated) {
+        const hasDesktopCookie = (req.headers.cookie ?? '').split(';').some(value => value.trim().startsWith(`${this.cookieName}=`));
+        fail(401, 'Desktop session required', hasDesktopCookie ? 'browser_session_expired' : 'missing_credential');
+        return;
+      }
       if (browserSession && req.method === 'DELETE') {
         this.cookie = randomBytes(32).toString('base64url');
         res.setHeader('Set-Cookie', `${this.cookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
