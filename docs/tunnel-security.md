@@ -14,7 +14,7 @@ A public tunnel gives your local Gateway an internet-accessible URL. Use it only
 
 Open **Settings → Remote access** on the Gateway host and generate a browser pairing code. Open the public HTTPS URL in the remote browser and enter the code within five minutes. Browser sessions renew during authenticated use, expire after about seven days of inactivity, and require a new code after 30 days. Use **Revoke all remote browsers** on the Gateway host to end browser sessions and invalidate any pending code.
 
-Paired browsers can use chat, tasks and workspace features within their scopes. The public listener rejects shared Gateway credentials and administrative API requests. Desktop and mobile devices continue to authenticate with their paired-device credentials. FRP connects to a dedicated loopback listener even when the administrator console listens on a different address.
+Paired browsers have the same Gateway owner access as a console signed in with the Gateway token, including administrative settings. Pair only browsers you trust with that access. After upgrading from limited browser access, accept the updated security notice to restart the tunnel and generate new pairing codes for existing browsers. The public listener accepts browser pairing and paired-device credentials. FRP connects to a dedicated loopback listener even when the administrator console listens on a different address.
 
 Webhook and MCP clients use their own configured credentials. Approve built-in MCP OAuth grants through a trusted administrator entry point. Serve interactive site shares on their dedicated share hostname to keep shared content isolated from the console session.
 
