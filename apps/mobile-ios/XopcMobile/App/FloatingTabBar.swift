@@ -124,11 +124,7 @@ struct FloatingTabBar: View {
                 longPressRevision += 1
                 onLongPressTab(tab)
             }, onPressingChanged: { pressing in
-                if pressing {
-                    pressedTab = tab
-                } else if pressedTab == tab {
-                    pressedTab = nil
-                }
+                updateTabPress(tab, pressing: pressing)
             })
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: title))
@@ -138,6 +134,14 @@ struct FloatingTabBar: View {
                 onLongPressTab?(tab)
             }
             .accessibilityIdentifier(tab.accessibilityID)
+    }
+
+    private func updateTabPress(_ tab: MobileTab, pressing: Bool) {
+        if pressing {
+            pressedTab = tab
+        } else if pressedTab == tab {
+            pressedTab = nil
+        }
     }
 
     private func tabBackground(isSelected: Bool, activeFill: Color, isHighlighted: Bool) -> some View {
