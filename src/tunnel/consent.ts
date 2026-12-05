@@ -1,7 +1,7 @@
 import type { Config } from '../config/schema.js';
 
 /** Bump when risk copy or terms change; users must re-accept. */
-export const CURRENT_TUNNEL_CONSENT_VERSION = '2026-12';
+export const CURRENT_TUNNEL_CONSENT_VERSION = '2026-12-owner-web';
 
 /** Bump when Tailscale Serve risk copy changes. */
 export const CURRENT_TAILSCALE_CONSENT_VERSION = '2026-05-serve';
@@ -87,7 +87,7 @@ export function buildTunnelConsentRecord(): NonNullable<Config['tunnel']>['conse
 
 /** Short risk summary for CLI (keep in sync with web i18n). */
 export const TUNNEL_RISK_SUMMARY_LINES = [
-  'Starting remote access exposes a limited gateway entry point via the FRP broker.',
-  'Remote devices must pair. Browser pairing codes expire and grant limited access.',
+  'Starting remote access exposes a gateway entry point via the FRP broker.',
+  'Devices and browsers must pair. A browser pairing code grants full Gateway owner access.',
   'Traffic passes through the broker. Protect pairing codes and stop the tunnel when it is not needed.',
 ] as const;
