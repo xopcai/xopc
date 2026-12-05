@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { DEFAULT_BROWSER_EXTENSION_SCOPES } from '@xopcai/gateway-contract';
 import { REMOTE_BROWSER_DESCRIPTOR } from '@xopcai/browser-control-contract/remote';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 
@@ -10,6 +11,9 @@ import { invokeRemoteBrowserCommand } from '../../../browser/remote/endpoint-tra
 import { ConfigSchema } from '../../../config/schema.js';
 import { EndpointTaskTargetService } from '../../../endpoint-tools/task-targets.js';
 import { closeXopcDatabase } from '../../../storage/sqlite/connection.js';
+import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
+import { createDevice } from '../../../storage/sqlite/device-access-repository.js';
+import { setBrowserTabBinding, deleteBrowserTabBinding } from '../../../storage/sqlite/browser-tab-binding-repository.js';
 import { hasVerifiedDesktopExecutionStop } from '../../../storage/sqlite/desktop-execution-stop-repository.js';
 import { AgentToolsFactory } from '../factory.js';
 
@@ -59,4 +63,87 @@ it('routes the public browser_use tool to its explicit independent device withou
   expect(createBrowserDriver).not.toHaveBeenCalled();
   await factory.closeBrowserPageForSession(owner);
   expect(factory.hasBrowserSessions()).toBe(false);
+});
+
+it('routes an explicitly attached Chrome tab to the extension driver even when default driver is built-in Playwright', async () => {
+  vi.mocked(createBrowserDriver).mockReset();
+  vi.mocked(checkBrowserReadiness).mockReset();
+  vi.mocked(checkBrowserReadiness).mockResolvedValue(null);
+
+  const attachedConv = randomUUID();
+  const defaultConv = randomUUID();
+  createConversation({ agentId: 'main', channel: 'webchat', chatId: 'attached' }, '/tmp/xopc-attached-tab-factory', attachedConv);
+  const device = createDevice({
+    displayName: 'Local Chrome',
+    platform: 'chrome',
+    extensionId: 'a'.repeat(32),
+    publicKeyJwk: { kty: 'EC', crv: 'P-256', x: 'test-x', y: 'test-y' },
+    scopes: DEFAULT_BROWSER_EXTENSION_SCOPES,
+  });
+  const endpointId = randomUUID();
+  const registry = {
+    get: () => ({ endpointId, kind: 'browser', tools: [] }),
+    list: () => [],
+    getTool: () => undefined,
+  };
+  const endpoints = { registry, targets: new EndpointTaskTargetService(registry as never) };
+  setBrowserTabBinding({
+    conversationId: attachedConv,
+    endpointId,
+    principalId: device.id,
+    tabId: '7',
+    windowId: '1',
+    documentId: 'doc-7',
+    urlOrigin: 'https://mail.example.com',
+    mode: 'act',
+  });
+
+  const makeMockDriver = (kind: 'playwright' | 'extension') => ({
+    kind,
+    connect: vi.fn(async () => {}),
+    disconnect: vi.fn(async () => {}),
+    createSession: vi.fn(async () => {}),
+    closeSession: vi.fn(async () => {}),
+    navigate: vi.fn(),
+    observe: vi.fn(async () => ({
+      sessionId: 'sess',
+      tabId: '7',
+      revision: 1,
+      documentId: 'doc',
+      url: 'https://mail.example.com/',
+      title: `via-${kind}`,
+      nodes: [],
+      changes: { added: [], changed: [], removed: [] },
+    })),
+    perform: vi.fn(),
+    tabs: vi.fn(),
+  });
+  vi.mocked(createBrowserDriver).mockImplementation(async (cfg) => makeMockDriver(cfg.driver.kind === 'extension' ? 'extension' : 'playwright') as never);
+
+  let currentConv = defaultConv;
+  const defaultConfig = ConfigSchema.parse(undefined);
+  expect(defaultConfig.browser.driver).toEqual({ kind: 'playwright', headless: true });
+
+  const factory = new AgentToolsFactory({
+    workspace: '/tmp/xopc-attached-tab-factory',
+    bus: {} as never,
+    endpointTools: endpoints as never,
+    getCurrentContext: () => ({ conversationId: currentConv, origin: { type: 'gateway' } }) as never,
+    getConfig: () => defaultConfig,
+  });
+
+  // 1. Conversation without explicit tab binding uses default built-in Playwright.
+  const defaultTool = factory.createCoreTools({ conversationId: defaultConv }).find((t) => t.name === 'browser_use')!;
+  const r1 = await defaultTool.execute('call-default', { action: 'observe', visual: 'never' });
+  expect(r1.details).toMatchObject({ ok: true, receipt: { observation: { title: 'via-playwright' } } });
+
+  // 2. Conversation with explicit Chrome tab binding routes to ExtensionDriver without changing global config.
+  currentConv = attachedConv;
+  const attachedTool = factory.createCoreTools({ conversationId: attachedConv }).find((t) => t.name === 'browser_use')!;
+  const r2 = await attachedTool.execute('call-attached', { action: 'observe', visual: 'never' });
+  expect(r2.details).toMatchObject({ ok: true, receipt: { observation: { title: 'via-extension' } } });
+  expect(vi.mocked(createBrowserDriver).mock.calls.map(([cfg]) => cfg.driver.kind)).toEqual(['playwright', 'extension']);
+
+  deleteBrowserTabBinding(attachedConv);
+  await factory.shutdownBrowser();
 });
