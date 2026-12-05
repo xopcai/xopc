@@ -1,5 +1,5 @@
 import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
-import { EMBEDDED_BROWSER_CONTROL_TOOL } from '@xopcai/browser-control-contract/embedded';
+import { DESKTOP_MANAGED_BROWSER_TOOL, EMBEDDED_BROWSER_CONTROL_TOOL } from '@xopcai/browser-control-contract/embedded';
 import { REMOTE_BROWSER_CONTROL_TOOL } from '@xopcai/browser-control-contract/remote';
 import { COMPUTER_CONTROL_TOOL, REMOTE_COMPUTER_CONTROL_TOOL } from '@xopcai/computer-control-contract';
 import type { EndpointKind } from '@xopcai/endpoint-tools-protocol';
@@ -9,6 +9,7 @@ import type { EndpointConnectionSnapshot } from './registry.js';
 const INTERNAL_CONTROL_TOOLS = new Set<string>([
   BROWSER_CONTROL_ENDPOINT_TOOL_NAME,
   EMBEDDED_BROWSER_CONTROL_TOOL,
+  DESKTOP_MANAGED_BROWSER_TOOL,
   REMOTE_BROWSER_CONTROL_TOOL,
   COMPUTER_CONTROL_TOOL,
   REMOTE_COMPUTER_CONTROL_TOOL,
