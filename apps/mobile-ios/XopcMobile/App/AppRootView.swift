@@ -26,6 +26,13 @@ struct AppRootView: View {
     @State private var sidebarNextOffset: Int?
     @State private var sidebarRequest: UUID?
     @State private var sidebarHistoryError = false
+    @State private var sidebarMenuConversationID: String?
+    @State private var sidebarRenameTarget: ConversationSummary?
+    @State private var sidebarRenameText = ""
+    @State private var sidebarDeleteTarget: ConversationSummary?
+    @State private var sidebarShareTarget: ConversationSummary?
+    @State private var sidebarActionBusy = false
+    @State private var sidebarActionError: String?
     @State private var moreCapabilitiesExpanded = false
     @State private var dockSearchOpen = false
     @State private var dockSearchQuery = ""
@@ -535,8 +542,12 @@ struct AppRootView: View {
             await attention
         }
         .onChange(of: ComposerDraftStore.accountScope(appState.gatewayConfiguration)) {
+            sidebarMenuConversationID = nil
             setSidebar(false)
             sidebarRecents = []
+            sidebarRenameTarget = nil
+            sidebarDeleteTarget = nil
+            sidebarShareTarget = nil
             sidebarNextOffset = nil
             sidebarRequest = nil
             sidebarHistoryError = false
@@ -1518,6 +1529,7 @@ struct AppRootView: View {
 
     private var sidebar: some View {
         ChatSidebarView(
+            menuConversationID: $sidebarMenuConversationID,
             onClose: { setSidebar(false) },
             onNavigate: { route in
                 leaveLinkedProject()
@@ -1541,26 +1553,152 @@ struct AppRootView: View {
                 guard !sidebarHistoryError else { return }
                 Task { await loadSidebarHistory(refresh: false) }
             },
-            onRetry: { Task { await loadSidebarHistory(refresh: sidebarNextOffset == nil) } }
+            onRetry: { Task { await loadSidebarHistory(refresh: sidebarNextOffset == nil) } },
+            canMarkRead: { conversation in
+                let configuration = appState.gatewayConfiguration
+                let live = unreadState.itemsByConversation(using: configuration)[conversation.id]
+                let count = live?.unreadCount ?? (unreadState.hasSummary(using: configuration) ? 0 : conversation.unreadCount ?? 0)
+                return count > 0 && !(live?.transcriptId ?? conversation.transcriptId ?? "").isEmpty
+            },
+            canDelete: canDeleteSidebarConversation,
+            onConversationAction: handleSidebarConversationAction
         )
+        .background { sidebarConversationPrompts }
+        .sheet(item: $sidebarShareTarget) { conversation in
+            ConversationShareView(configuration: appState.gatewayConfiguration, conversationID: conversation.id)
+        }
     }
 
-    private func loadSidebarHistory(refresh: Bool) async {
+    private var sidebarConversationPrompts: some View {
+        Color.clear.allowsHitTesting(false)
+            .alert("重命名对话", isPresented: Binding(get: { sidebarRenameTarget != nil }, set: {
+                if !$0 { sidebarRenameTarget = nil }
+            }), presenting: sidebarRenameTarget) { conversation in
+                TextField("对话名称", text: $sidebarRenameText)
+                Button("取消", role: .cancel) {}
+                Button("保存") {
+                    let title = sidebarRenameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !title.isEmpty else { return }
+                    Task { await mutateSidebarConversation(conversation, action: .rename, title: title) }
+                }
+                .disabled(sidebarRenameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .alert("删除对话？", isPresented: Binding(get: { sidebarDeleteTarget != nil }, set: {
+                if !$0 { sidebarDeleteTarget = nil }
+            }), presenting: sidebarDeleteTarget) { conversation in
+                Button("取消", role: .cancel) {}
+                Button("删除", role: .destructive) {
+                    guard canDeleteSidebarConversation(conversation) else { return }
+                    Task { await mutateSidebarConversation(conversation, action: .delete) }
+                }
+            } message: { conversation in
+                Text("将永久删除「\(conversation.displayName)」及其历史记录。")
+            }
+            .alert("无法更新对话", isPresented: Binding(get: { sidebarActionError != nil }, set: {
+                if !$0 { sidebarActionError = nil }
+            })) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(sidebarActionError ?? "")
+            }
+    }
+
+    private func canDeleteSidebarConversation(_ conversation: ConversationSummary) -> Bool {
+        let configuration = appState.gatewayConfiguration
+        let item = unreadState.itemsByConversation(using: configuration)[conversation.id]
+        return !(item?.hasActiveRun ?? (unreadState.hasSummary(using: configuration) ? false : conversation.hasActiveRun ?? false))
+    }
+
+    private func handleSidebarConversationAction(_ action: SidebarConversationAction, _ conversation: ConversationSummary) {
+        guard sidebarPresented, !sidebarActionBusy else { return }
+        switch action {
+        case .markRead:
+            let configuration = appState.gatewayConfiguration
+            let item = unreadState.itemsByConversation(using: configuration)[conversation.id]
+            let transcriptID = item?.transcriptId ?? conversation.transcriptId ?? ""
+            let lastSeq = item?.lastSeq ?? conversation.lastSeq ?? 0
+            guard !transcriptID.isEmpty else { return }
+            Task { await unreadState.markSessionRead(using: configuration, conversationID: conversation.id,
+                                                   transcriptID: transcriptID, lastSeq: lastSeq) }
+        case .share:
+            sidebarShareTarget = conversation
+        case .rename:
+            sidebarRenameText = conversation.displayName
+            sidebarRenameTarget = conversation
+        case .delete:
+            if canDeleteSidebarConversation(conversation) { sidebarDeleteTarget = conversation }
+        case .pin, .unpin, .archive:
+            Task { await mutateSidebarConversation(conversation, action: action) }
+        }
+    }
+
+    private func mutateSidebarConversation(
+        _ conversation: ConversationSummary, action: SidebarConversationAction, title: String = ""
+    ) async {
+        guard !sidebarActionBusy else { return }
+        sidebarActionBusy = true
+        defer { sidebarActionBusy = false }
+        let configuration = appState.gatewayConfiguration
+        let gateway = GatewayClient(configuration: configuration)
+        do {
+            switch action {
+            case .pin: try await gateway.mutateConversation(id: conversation.id, action: .pin)
+            case .unpin: try await gateway.mutateConversation(id: conversation.id, action: .unpin)
+            case .archive: try await gateway.mutateConversation(id: conversation.id, action: .archive)
+            case .delete: try await gateway.deleteConversation(id: conversation.id)
+            case .rename: try await gateway.renameConversation(id: conversation.id, name: title)
+            default: return
+            }
+            guard configuration == appState.gatewayConfiguration else { return }
+            // Invalidate any page fetched before the mutation.
+            sidebarRequest = nil
+            if action == .delete || action == .archive {
+                sidebarRecents.removeAll { $0.id == conversation.id }
+                if action == .delete { appState.conversationUnavailable(conversation.id) }
+            } else if let index = sidebarRecents.firstIndex(where: { $0.id == conversation.id }) {
+                switch action {
+                case .pin: sidebarRecents[index].status = "pinned"
+                case .unpin: sidebarRecents[index].status = "active"
+                case .rename: sidebarRecents[index].name = title
+                default: break
+                }
+            }
+            let scope = ComposerDraftStore.accountScope(configuration)
+            MobileListCache.shared.remove(.conversations, scope: scope)
+            await RecentConversationsStore.shared.remove(scope: scope)
+            if configuration == appState.gatewayConfiguration {
+                await loadSidebarHistory(refresh: true, minimumCount: sidebarRecents.count)
+            }
+        } catch {
+            if configuration == appState.gatewayConfiguration {
+                sidebarActionError = error.localizedDescription
+            }
+        }
+    }
+
+    private func loadSidebarHistory(refresh: Bool, minimumCount: Int = 0) async {
         guard sidebarPresented, !Task.isCancelled, sidebarRequest == nil,
               let offset = refresh ? 0 : sidebarNextOffset else { return }
         let configuration = appState.gatewayConfiguration
         let request = UUID()
         sidebarRequest = request
         sidebarHistoryError = false
-        if refresh { sidebarNextOffset = nil }
+        if refresh, minimumCount == 0 { sidebarNextOffset = nil }
         defer { if sidebarRequest == request { sidebarRequest = nil } }
         do {
-            let page = try await GatewayClient(configuration: configuration).fetchSidebarConversations(startOffset: offset)
-            guard !Task.isCancelled, sidebarRequest == request, configuration == appState.gatewayConfiguration else { return }
-            let retained = refresh ? [] : sidebarRecents
-            var seen = Set(retained.map(\.key))
-            sidebarRecents = retained + page.items.filter { seen.insert($0.key).inserted }
-            sidebarNextOffset = page.nextOffset
+            let gateway = GatewayClient(configuration: configuration)
+            var items = refresh ? [] : sidebarRecents
+            var seen = Set(items.map(\.key))
+            var next: Int? = offset
+            while let pageOffset = next {
+                let page = try await gateway.fetchSidebarConversations(startOffset: pageOffset)
+                guard !Task.isCancelled, sidebarRequest == request, configuration == appState.gatewayConfiguration else { return }
+                items += page.items.filter { seen.insert($0.key).inserted }
+                next = page.nextOffset
+                if items.count >= minimumCount { break }
+            }
+            sidebarRecents = items
+            sidebarNextOffset = next
         } catch {
             guard !Task.isCancelled, sidebarRequest == request, configuration == appState.gatewayConfiguration else { return }
             sidebarHistoryError = true
@@ -1749,6 +1887,10 @@ struct AppRootView: View {
     }
 
     private func setSidebar(_ open: Bool) {
+        if !open, sidebarMenuConversationID != nil {
+            MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) { sidebarMenuConversationID = nil }
+            return
+        }
         sidebarOpen = open && projectChat.conversationID == nil
         projectChat.sidebarOpen = open && projectChat.conversationID != nil
     }

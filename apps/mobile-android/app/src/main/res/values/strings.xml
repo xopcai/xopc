@@ -291,6 +291,8 @@
     <string name="conversations_discard_error">Could not discard the draft. Try again.</string>
     <string name="conversations_cancel">Cancel</string>
     <string name="conversations_rename">Rename</string>
+    <string name="sidebar_delete_conversation">Delete “%1$s” and its history? This cannot be undone.</string>
+    <string name="sidebar_share_conversation">Share</string>
     <string name="conversations_more_actions">More conversation actions</string>
     <string name="conversations_name">Name</string>
     <string name="conversations_save">Save</string>

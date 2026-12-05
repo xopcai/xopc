@@ -5,7 +5,6 @@ import ai.xopc.mobile.gateway.ContextDelegatedTask
 import ai.xopc.mobile.gateway.ConversationContext
 import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalChatColors
-import ai.xopc.mobile.theme.themedCorners
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -451,31 +450,22 @@ internal fun ChatComposerContextDock(
   composer: @Composable () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  if (showsCollar) {
-    Surface(
-      shape = themedCorners(26),
-      color = MaterialTheme.colorScheme.surfaceContainer,
-      modifier = modifier
-        .fillMaxWidth()
-        .padding(horizontal = 12.dp)
-        .testTag("chat-context-collar"),
-    ) {
-      Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          content = chips,
-        )
-        Box(modifier = Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 2.dp)) {
-          composer()
-        }
-      }
+  Column(modifier = modifier.fillMaxWidth()) {
+    if (showsCollar) {
+      val scroll = rememberScrollState()
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = ROOT_DOCK_HORIZONTAL_PADDING)
+          .testTag("chat-context-collar")
+          .claimSidebarRightSwipe(scroll.maxValue > 0)
+          .horizontalScroll(scroll)
+          .padding(vertical = ROOT_DOCK_TOP_PADDING),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
+        verticalAlignment = Alignment.CenterVertically,
+        content = chips,
+      )
     }
-  } else {
     composer()
   }
 }

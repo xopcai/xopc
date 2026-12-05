@@ -275,10 +275,9 @@ object SpaceScheduleResolver {
       }
     }
 
-    val hasUserCustomization = layout.replacedMobileTabs.isNotEmpty() ||
-      layout.mobileTabOrder.isNotEmpty() ||
-      resolvedPinIds.isNotEmpty()
-    if (preferFourCoreTabs && !hasUserCustomization) {
+    val hasModernOrder = "more" in layout.mobileTabOrder
+    // Legacy native order alone still represented the old five-tab dock.
+    if (preferFourCoreTabs && !hasModernOrder && layout.replacedMobileTabs.isEmpty() && resolvedPinIds.isEmpty()) {
       return ResolvedMobileTabLayout(
         visibleBottomTabs = MobileTab.primaryTabs,
         relocatedCoreTabs = listOf(ReplaceableMobileTab.Notes, ReplaceableMobileTab.Library),
@@ -306,7 +305,7 @@ object SpaceScheduleResolver {
       resolvedPinIds.forEach { add(MobileTab.PinnedSpace(it)) }
     }
 
-    if (preferFourCoreTabs && "more" in layout.mobileTabOrder) {
+    if (preferFourCoreTabs && hasModernOrder) {
       val shortcuts = layout.mobileTabOrder.mapNotNull { token ->
         if (token.startsWith("pinnedSpace:")) {
           val rawId = token.removePrefix("pinnedSpace:")
