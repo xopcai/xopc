@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "repository": "https://github.com/xlang-ai/OSWorld",
+  "commit": "9d6f711d234b84cbff1b5199211610baa03b000c",
+  "defaultModel": "xopc-cloud/openai-codex/gpt-6.1-sol",
+  "settings": {
+    "screenSize": [1920, 1080],
+    "observationType": "screenshot_a11y_tree",
+    "actionSpace": "pyautogui",
+    "maxSteps": 50,
+    "maxOutputTokens": 2048,
+    "sleepAfterExecution": 1,
+    "setupWaitSeconds": 60,
+    "evaluationWaitSeconds": 20
+  },
+  "splits": {
+    "holdout": [
+      {
+        "domain": "multi_apps",
+        "id": "227d2f97-562b-4ccb-ae47-a5ec9e142fbb",
+        "sha256": "227b0aa19cb5001b2fa5bfbd1cd25f078b3309da43fee11d1f52def842b06054"
+      },
+      {
+        "domain": "multi_apps",
+        "id": "00fa164e-2612-4439-992e-157d019a8436",
+        "sha256": "75a6700342fdba1339c781a0491b8b1aec7dfd1717e9e52e238109d8acb14ab7"
+      },
+      {
+        "domain": "multi_apps",
+        "id": "eb303e01-261e-4972-8c07-c9b4e7a4922a",
+        "sha256": "d5a85d2e1c9fb50581ab56f434b48ea8db9ec9e416004cda8dad938262c5c833"
+      },
+      {
+        "domain": "multi_apps",
+        "id": "8df7e444-8e06-4f93-8a1a-c5c974269d82",
+        "sha256": "947232c27d3c8ed3068826932e9a51d957d97304a4470dc9d61c05c993a94019"
+      }
+    ]
+  }
+}

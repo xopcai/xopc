@@ -1,0 +1,8 @@
+ARG VLC_LAB=xopc-osworld-arm-vlc-lab
+FROM ${VLC_LAB}
+
+USER root
+RUN sed -i -e 's@<command>kfmclient openProfile filemanagement</command>@<command>thunar</command>@' \
+    -e 's@<name>Konqueror</name>@<name>Thunar</name>@' /etc/xdg/openbox/rc.xml \
+    && test "$(sed -n '/key="W-e"/,+9p' /etc/xdg/openbox/rc.xml | grep -c '<command>thunar</command>')" = 1
+USER user

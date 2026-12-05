@@ -91,6 +91,7 @@ export class DesktopEndpointHost {
     window(): BrowserWindow | null;
     embeddedBrowser?: EmbeddedBrowserService;
     launchSecret?: () => string | undefined;
+    developmentComputerDriverPath?: string;
   }) {
     if (options.embeddedBrowser) {
       this.embeddedBridge = new DesktopEmbeddedBrowserControlBridge({
@@ -104,7 +105,8 @@ export class DesktopEndpointHost {
       options.embeddedBrowser.setControlBridge(this.embeddedBridge);
     }
     // Dev launches out/main/index.js directly, so app.getAppPath() is not the repository root.
-    const binary = resolveComputerDriverPath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDir: import.meta.dirname });
+    const developmentBinary = app.isPackaged ? undefined : options.developmentComputerDriverPath;
+    const binary = developmentBinary ?? resolveComputerDriverPath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDir: import.meta.dirname });
     const sdkUrl = resolveComputerDriverSdkUrl({ packaged: app.isPackaged, resourcesPath: process.resourcesPath });
     const loadSdk = sdkUrl ? () => import(/* @vite-ignore */ sdkUrl) : undefined;
     this.broker = new ComputerBroker(new CuaComputerDriver(binary, app.isPackaged ? 'ai.xopc.xopc' : 'com.github.Electron', loadSdk, process.platform,

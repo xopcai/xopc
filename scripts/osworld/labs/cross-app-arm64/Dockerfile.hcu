@@ -1,0 +1,13 @@
+ARG DESKTOP_LAB=xopc-osworld-arm-cross-app-lab
+FROM ${DESKTOP_LAB}
+
+USER root
+RUN apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=25 update \
+    && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=25 install -y --no-install-recommends \
+       gir1.2-gtk-3.0 xdotool libxres1 x11-xserver-utils \
+    && rm -rf /var/lib/apt/lists/* \
+    && sed -i -e 's/1920x1080x24/1360x768x24/' \
+       -e '/^chmod 700 "\$XDG_RUNTIME_DIR"$/a (umask 077; printf "%s\\n" "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/xopc-hcu-session-bus")' \
+       -e '/^openbox /i xsetroot -solid "#283a4a"' \
+       /usr/local/bin/start-osworld-writer-lab
+USER user

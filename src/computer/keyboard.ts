@@ -1,3 +1,12 @@
+export const COMPUTER_PRIMARY_KEYS: readonly string[] = [
+  'return', 'tab', 'escape', 'up', 'down', 'left', 'right', 'space', 'delete', 'backspace', 'home', 'end', 'pageup', 'pagedown',
+  ...Array.from({ length: 12 }, (_, index) => `f${index + 1}`),
+  ...'abcdefghijklmnopqrstuvwxyz0123456789',
+];
+const primaryKeys = new Set(COMPUTER_PRIMARY_KEYS);
+export const COMPUTER_LINUX_PUNCTUATION = { ',': 'comma', '.': 'period', ';': 'semicolon' } as const;
+const linuxPrimaryKeys = new Set([...COMPUTER_PRIMARY_KEYS, ...Object.values(COMPUTER_LINUX_PUNCTUATION)]);
+
 /** Normalize individual key names; combined chord strings are deliberately rejected. */
 export function normalizeComputerKeys(input: string[], platform: NodeJS.Platform = 'darwin'): string[] {
   const aliases: Record<string, string> = { enter: 'return', esc: 'escape', backspace: 'delete', arrowup: 'up', arrowdown: 'down',
@@ -9,8 +18,15 @@ export function normalizeComputerKeys(input: string[], platform: NodeJS.Platform
     const main = input.at(-1)?.toLowerCase();
     if (main === 'backspace') keys[keys.length - 1] = 'backspace';
   }
+  if (platform === 'linux') {
+    const primary = keys.at(-1) as keyof typeof COMPUTER_LINUX_PUNCTUATION;
+    if (Object.hasOwn(COMPUTER_LINUX_PUNCTUATION, primary)) {
+      keys[keys.length - 1] = COMPUTER_LINUX_PUNCTUATION[primary];
+    }
+  }
+  const acceptedPrimaryKeys = platform === 'linux' ? linuxPrimaryKeys : primaryKeys;
   if (!keys.length || keys.length > 4 || !keys.slice(0, -1).every(key => ['cmd', 'ctrl', 'alt', 'shift', 'fn'].includes(key))
-    || !/^(return|tab|escape|up|down|left|right|space|delete|backspace|home|end|pageup|pagedown|f[1-9]|f1[0-2]|[a-z0-9])$/.test(keys.at(-1)!)) {
+    || !acceptedPrimaryKeys.has(keys.at(-1)!)) {
     throw new Error('COMPUTER_KEY_NOT_SUPPORTED');
   }
   return keys;
