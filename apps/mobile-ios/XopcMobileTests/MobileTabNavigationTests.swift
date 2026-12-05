@@ -282,7 +282,9 @@ struct MobileTabNavigationTests {
         state.openTaskDetail(taskID: "task-99")
         #expect(state.path(for: .workbench) == [.taskDetail("task-99")])
     }
+}
 
+extension MobileTabNavigationTests {
     @Test func pushNotificationsSynthesizeExpectedTabStacks() throws {
         let state = makeAppState()
         let ada = try makeAssistantRecord(conversationID: "ada-conv-1")
@@ -340,9 +342,7 @@ struct MobileTabNavigationTests {
         #expect(state.assistantConversation == nil)
         #expect(state.activeSessionConversation?.isDraft == true)
     }
-}
 
-extension MobileTabNavigationTests {
     @Test func appShellMountsFiveTabStacksAndFlattenedSidebar() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

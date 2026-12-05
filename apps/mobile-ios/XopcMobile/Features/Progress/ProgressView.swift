@@ -126,7 +126,7 @@ private struct ProgressHubView: View {
         let running = runningItems.filter { matches($0.title, $0.summary) }
         let scheduled = scheduledItems.filter { matches($0.title, $0.summary) }
         let delivered = deliveries.filter { matches($0.title, $0.summary) }
-        let nextAutomation = self.nextAutomation.flatMap { matches($0.name, nil) ? $0 : nil }
+        let nextAutomation = nextAutomation.flatMap { matches($0.name, nil) ? $0 : nil }
         ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -709,7 +709,7 @@ private struct TasksView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if dockSearchQuery == nil && searchOpen {
+            if dockSearchQuery == nil, searchOpen {
                 PageSearchField("搜索任务", text: $searchText, focused: $searchFocused,
                                 accessibilityID: "tasks-search")
                     .padding(.horizontal, 20)
@@ -887,7 +887,7 @@ struct ProjectsView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if dockSearchQuery == nil && searchOpen {
+            if dockSearchQuery == nil, searchOpen {
                 PageSearchField("搜索项目", text: $searchText, focused: $isSearchFocused,
                                 accessibilityID: "projects-search")
                     .padding(.horizontal, 20)

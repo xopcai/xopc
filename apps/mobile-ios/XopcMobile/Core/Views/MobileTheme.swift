@@ -237,7 +237,7 @@ extension View {
                         .init(color: canvas.opacity(0.64), location: fadeAbove / span),
                         .init(color: canvas, location: 1)
                     ], startPoint: .top, endPoint: .bottom)
-                    .frame(height: span)
+                        .frame(height: span)
                     canvas
                 }
                 .frame(height: proxy.size.height + fadeAbove)

@@ -32,7 +32,7 @@ extension NotesView {
     var body: some View {
         let matchingNotes = loadedQuery == currentQuery ? notes : []
         return VStack(spacing: 0) {
-            if dockSearchQuery == nil && searchOpen {
+            if dockSearchQuery == nil, searchOpen {
                 PageSearchField("搜索笔记", text: $search, focused: $isSearchFocused,
                                 accessibilityID: "notes-search-field")
                 {
