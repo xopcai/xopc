@@ -6,7 +6,7 @@ const BrowserDriverSchema = z.discriminatedUnion('kind', [
   }).strict(),
   z.object({
     kind: z.literal('playwright'),
-    headless: z.boolean().default(false),
+    headless: z.boolean().default(true),
     executablePath: z.string().min(1).optional(),
   }).strict(),
   z.object({
@@ -49,7 +49,7 @@ const BrowserDomainRuleSchema = z.string().min(1).refine((value) => {
 export const BrowserConfigSchema = z
   .object({
     enabled: z.boolean().default(true),
-    driver: BrowserDriverSchema.default({ kind: 'extension' }),
+    driver: BrowserDriverSchema.default({ kind: 'playwright', headless: true }),
     observation: z.object({
       maxNodes: z.number().int().min(20).max(500).default(180),
       maxCharacters: z.number().int().min(1_000).max(50_000).default(12_000),

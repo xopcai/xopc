@@ -1,7 +1,7 @@
 import { browserDom, redactBrowserUrl } from '@xopcai/browser-control-contract';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import type {
@@ -45,6 +45,8 @@ export interface PlaywrightDriverOptions {
   visualFallback: boolean;
   actionTimeoutMs: number;
   downloadsDir?: string;
+  /** Optional path to persist cookies/localStorage across isolated built-in Playwright sessions (e.g. after human takeover login). */
+  storageStatePath?: string;
   /** Optional network-level URL policy hook invoked before every navigation/redirect request. */
   validateNavigationUrl?: (url: string) => { code: 'BLOCKED_URL' | 'POLICY_REQUIRES_USER'; reason: string } | null;
 }
@@ -861,6 +863,8 @@ export class PlaywrightDriver implements BrowserDriver {
           tab.lastNodes = [];
           tab.documentMarker = '';
         }
+        // Best-effort persist cookies/localStorage right after a user hands back control from human takeover.
+        void this.persistStorageState(session.context);
       },
     };
   }
@@ -886,11 +890,7 @@ export class PlaywrightDriver implements BrowserDriver {
     if (!connection) throw new Error('Playwright driver is not connected');
     const uaInfo = this.buildRealisticUserAgent(connection.browser);
     const context = this.options.isolateSessions
-      ? await connection.browser.newContext({
-          viewport: { width: 1280, height: 720 },
-          locale: 'en-US',
-          ...(uaInfo ? { userAgent: uaInfo.userAgent } : {}),
-        })
+      ? await this.createIsolatedContext(connection.browser, uaInfo?.userAgent)
       : connection.context;
     if (!context) throw new Error('Playwright browser context is unavailable');
     try {
@@ -929,11 +929,45 @@ export class PlaywrightDriver implements BrowserDriver {
     const session = this.sessions.get(sessionId);
     if (!session) return;
     if (this.options.isolateSessions) {
+      await this.persistStorageState(session.context);
       await session.context.close();
     } else {
       await Promise.allSettled([...session.tabs.values()].map((state) => state.page.close().catch(() => {})));
     }
     this.sessions.delete(sessionId);
+  }
+
+  private async createIsolatedContext(browser: Browser, userAgent?: string): Promise<BrowserContext> {
+    const baseOptions = {
+      viewport: { width: 1280, height: 720 },
+      locale: 'en-US',
+      ...(userAgent ? { userAgent } : {}),
+    };
+    const storagePath = this.options.storageStatePath;
+    if (storagePath && existsSync(storagePath)) {
+      try {
+        return await browser.newContext({ ...baseOptions, storageState: storagePath });
+      } catch {
+        // Ignore corrupt or incompatible saved storage state and fall back to a clean context.
+      }
+    }
+    return browser.newContext(baseOptions);
+  }
+
+  private async persistStorageState(context: BrowserContext): Promise<void> {
+    const storagePath = this.options.storageStatePath;
+    if (!storagePath || !this.options.isolateSessions) return;
+    try {
+      mkdirSync(dirname(storagePath), { recursive: true });
+      await context.storageState({ path: storagePath });
+      try {
+        chmodSync(storagePath, 0o600);
+      } catch {
+        // Best-effort restrictive permissions on platforms supporting POSIX chmod.
+      }
+    } catch {
+      // Non-fatal: context may already be closed or transient.
+    }
   }
 
   async navigate(sessionId: string, input: BrowserNavigateInput, signal?: AbortSignal): Promise<BrowserControlResult> {

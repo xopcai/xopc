@@ -26,8 +26,8 @@ export interface BrowserSettingsState {
 
 const defaults: BrowserSettingsState = {
   enabled: true,
-  driverKind: 'extension',
-  headless: false,
+  driverKind: 'playwright',
+  headless: true,
   executablePath: '',
   cdpEndpoint: 'http://127.0.0.1:9222',
   remoteProvider: 'browserbase',
@@ -57,8 +57,8 @@ export function parseBrowserSettings(config: unknown): BrowserSettingsState {
   return {
     ...defaults,
     enabled: browser.enabled !== false,
-    driverKind: kind === 'playwright' || kind === 'cdp' || kind === 'remote' ? kind : 'extension',
-    headless: driver.headless === true,
+    driverKind: kind === 'extension' || kind === 'playwright' || kind === 'cdp' || kind === 'remote' ? kind : 'playwright',
+    headless: driver.headless !== false,
     executablePath: stringValue(driver.executablePath, ''),
     cdpEndpoint: stringValue(driver.endpoint, defaults.cdpEndpoint),
     remoteProvider: driver.provider === 'browser-use' ? 'browser-use' : 'browserbase',
