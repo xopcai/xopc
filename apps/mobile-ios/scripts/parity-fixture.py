@@ -32,6 +32,7 @@ def space_seed():
   'updatedAt':now,'revision':1,'currentVersion':space_version,'origin':space_origin,
   'versions':[space_version,older_space_version],'origins':[space_origin,older_space_origin]}
 space_item = space_seed()
+more_shortcut_layouts = {}
 task_space_origin = dict(space_origin, kind='task', taskId='task-header', label='任务顶部栏检查')
 task_space_item = dict(space_seed(), origin=task_space_origin, origins=[task_space_origin])
 goals = [
@@ -159,10 +160,23 @@ class Handler(BaseHTTPRequestHandler):
   global live_music_state, space_item, capability_skill_enabled, global_model_revision, device_file_allowed, sidebar_actions
   global assistant_unread_count
   path=urlparse(self.path).path; query=parse_qs(urlparse(self.path).query)
+  shortcut_fixture = ''
+  if path.startswith('/more-shortcuts/'):
+   _, _, shortcut_fixture, rest = path.split('/', 3)
+   path = '/' + rest
+  dock_search_tabs = path.startswith('/dock-search-tabs/')
+  if dock_search_tabs: path = path.removeprefix('/dock-search-tabs')
   workspace_parity = path.startswith('/workspace-parity/')
   project_partial = path.startswith('/project-partial/')
   project_chat_fixture = path.startswith('/project-chat/')
   settings_link = path.startswith('/settings-link/')
+  bottom_tabs_count = 0
+  for count in (2, 3):
+   prefix = f'/bottom-tabs-{count}'
+   if path.startswith(prefix + '/'):
+    bottom_tabs_count = count
+    path = path.removeprefix(prefix)
+    break
   if workspace_parity: path = path.removeprefix('/workspace-parity')
   if project_partial: path = path.removeprefix('/project-partial')
   if project_chat_fixture: path = path.removeprefix('/project-chat')
@@ -199,6 +213,17 @@ class Handler(BaseHTTPRequestHandler):
   data=None; status=200
   if path=='/fixture/space-reset' and self.command=='POST':
    space_item=space_seed(); data={'ok':True}
+  elif path=='/api/spaces/layout':
+   removed = ['notes', 'library', 'workbench'][:5-bottom_tabs_count] if bottom_tabs_count else []
+   data={'desktopPins':[], 'mobilePins':[], 'replacedMobileTabs':removed, 'schedules':{}, 'updatedAtMs':0}
+   if dock_search_tabs:
+    data['replacedMobileTabs'] = ['workbench']
+    data['mobileTabOrder'] = ['conversations','notes','library','more']
+   if shortcut_fixture:
+    if self.command == 'PATCH':
+     saved = json.loads(body)
+     more_shortcut_layouts[shortcut_fixture] = {key: saved[key] for key in ('mobilePins','replacedMobileTabs','mobileTabOrder')}
+    data.update(more_shortcut_layouts.get(shortcut_fixture, {}))
   elif path=='/api/spaces/items' and self.command=='GET':
    view=query.get('view',['all'])[0]; kind=query.get('kind',[''])[0]; q=query.get('q',[''])[0]
    item=task_space_item if task_delivery_fixture else space_item
@@ -469,7 +494,7 @@ class Handler(BaseHTTPRequestHandler):
    data={'status':'ready','suggestion':{'id':'99999999-9999-4999-8999-999999999999',
     'conversationId':key,'transcriptId':f'transcript-{key}','agentId':'assistant' if key==assistant else 'main',
     'locale':query.get('locale',['zh'])[0],'prompt':'把刚才的结果拆成三个步骤',
-    'sourceRunId':'fixture-run','inputRevision':1,'transcriptCursor':1,'expiresAt':now+600000}}
+    'sourceRunId':'fixture-run','inputRevision':1,'transcriptCursor':1,'expiresAt':int(time.time()*1000)+600000}}
   elif suggestion_fixture and path.endswith('/next-turn-suggestion-feedback'):
    data={'ok':True}
   elif path.endswith('/context-summary'): data={'summary':{'conversationId':path.split('/')[3],'work':{},'sources':[],'sourcesHasMore':False,'unavailableSections':[],'environment':{'kind':'local_checkout','rootPath':'/fixture','available':True}}}

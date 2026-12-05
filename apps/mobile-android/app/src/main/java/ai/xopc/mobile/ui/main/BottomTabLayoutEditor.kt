@@ -53,6 +53,7 @@ internal object BottomTabLayoutEditor {
     MobileTab.Workbench -> "workbench"
     MobileTab.Notes -> "notes"
     MobileTab.Library -> "library"
+    MobileTab.More -> "more"
     is MobileTab.PinnedSpace -> "pinnedSpace:${tab.spaceId}"
   }
 
@@ -96,7 +97,31 @@ internal object BottomTabLayoutEditor {
     MobileTab.Workbench -> ReplaceableMobileTab.Workbench
     MobileTab.Notes -> ReplaceableMobileTab.Notes
     MobileTab.Library -> ReplaceableMobileTab.Library
-    MobileTab.Ada, is MobileTab.PinnedSpace -> null
+    MobileTab.Ada, MobileTab.More, is MobileTab.PinnedSpace -> null
+  }
+
+  fun shortcutReplacementTargets(
+    visibleTabs: List<MobileTab>,
+    incoming: ReplaceableMobileTab,
+  ): List<ReplaceableMobileTab> {
+    if (MobileTab.More !in visibleTabs || incoming.toMobileTab() in visibleTabs) return emptyList()
+    return visibleTabs.mapNotNull(::replaceableTab).filter { it != ReplaceableMobileTab.Conversations }
+  }
+
+  fun replaceShortcut(
+    layout: SpacesLayout,
+    visibleTabs: List<MobileTab>,
+    incoming: ReplaceableMobileTab,
+    target: ReplaceableMobileTab,
+  ): SpacesLayout? {
+    if (target !in shortcutReplacementTargets(visibleTabs, incoming)) return null
+    val order = visibleTabs.filter { it != MobileTab.Ada }.map {
+      if (it == target.toMobileTab()) incoming.wireKey else wireToken(it)
+    }
+    return layout.copy(
+      replacedMobileTabs = ReplaceableMobileTab.entries.filter { it.wireKey !in order },
+      mobileTabOrder = order,
+    )
   }
 
   fun installedExtensionIds(spaces: List<SpaceSummary>): Set<String> =
@@ -513,7 +538,7 @@ internal object BottomTabLayoutEditor {
     val isDraggedPinned = activePins.any { it.extensionId == draggedExtensionId }
 
     return when (hoveredTab) {
-      MobileTab.Ada -> BottomTabDropOutcome.LockedAda
+      MobileTab.Ada, MobileTab.More -> BottomTabDropOutcome.LockedAda
       is MobileTab.PinnedSpace -> {
         if (hoveredTab.spaceId == draggedExtensionId) {
           BottomTabDropOutcome.SameSlot

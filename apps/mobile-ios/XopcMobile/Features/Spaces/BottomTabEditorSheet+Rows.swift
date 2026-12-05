@@ -476,6 +476,7 @@ extension BottomTabEditorSheet {
         case .workbench: nativeLabel(.workbench)
         case .notes: nativeLabel(.notes)
         case .library: nativeLabel(.library)
+        case .more: "More"
         case let .pinnedSpace(spaceID):
             BottomTabLayoutEditor.tabDisplayLabel(space(forExtensionID: spaceID)?.name ?? spaceLabels[spaceID], fallback: spaceID)
         }

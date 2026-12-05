@@ -275,11 +275,18 @@ object SpaceScheduleResolver {
       }
     }
 
-    val replaced = mutableListOf<ReplaceableMobileTab>()
     val hasUserCustomization = layout.replacedMobileTabs.isNotEmpty() ||
       layout.mobileTabOrder.isNotEmpty() ||
       resolvedPinIds.isNotEmpty()
-    val minReplaced = if (preferFourCoreTabs && !hasUserCustomization) 1 else resolvedPinIds.size
+    if (preferFourCoreTabs && !hasUserCustomization) {
+      return ResolvedMobileTabLayout(
+        visibleBottomTabs = MobileTab.primaryTabs,
+        relocatedCoreTabs = listOf(ReplaceableMobileTab.Notes, ReplaceableMobileTab.Library),
+        activeScheduledSpaceIds = scheduledSet,
+      )
+    }
+    val replaced = mutableListOf<ReplaceableMobileTab>()
+    val minReplaced = resolvedPinIds.size
     val maxReplaced = minOf(4, 3 + resolvedPinIds.size)
     for (tab in layout.replacedMobileTabs) {
       if (replaced.size >= maxReplaced) break
@@ -297,6 +304,20 @@ object SpaceScheduleResolver {
     val defaultNonAda = buildList<MobileTab> {
       addAll(allowedCoreTabs)
       resolvedPinIds.forEach { add(MobileTab.PinnedSpace(it)) }
+    }
+
+    if (preferFourCoreTabs && "more" in layout.mobileTabOrder) {
+      val shortcuts = layout.mobileTabOrder.mapNotNull { token ->
+        if (token.startsWith("pinnedSpace:")) {
+          val rawId = token.removePrefix("pinnedSpace:")
+          MobileTab.PinnedSpace(pinOriginMap[rawId] ?: rawId)
+        } else {
+          ReplaceableMobileTab.fromWireKey(token)?.toMobileTab()
+        }
+      }.filter { it in defaultNonAda }.distinct().take(3).toMutableList()
+      shortcuts.add(minOf(1, shortcuts.size), MobileTab.Ada)
+      shortcuts.add(MobileTab.More)
+      return ResolvedMobileTabLayout(shortcuts, replaced, scheduledSet)
     }
 
     val orderedNonAda = mutableListOf<MobileTab>()

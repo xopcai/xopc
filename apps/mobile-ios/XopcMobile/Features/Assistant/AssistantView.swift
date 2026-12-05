@@ -17,6 +17,7 @@ struct AssistantView<Dock: View>: View {
     let onOpenSettings: () -> Void
     let onInputFocusChanged: (Bool) -> Void
     var showsFloatingHeader = true
+    var rootChat = false
     var bottomComposerSpacing: CGFloat = 4
     var backAccessibilityID = "project-chat-close"
     var showsSessionConversationTitle = true
@@ -59,6 +60,7 @@ struct AssistantView<Dock: View>: View {
     @State var references: [ContextReference] = []
     @State var attachmentError: String?
     @State private var showingPhotoPicker = false
+    @State var importingChatPhotos = false
     @State private var showingFilePicker = false
     @State private var showingCameraPicker = false
     @State private var voiceMode = false
@@ -261,7 +263,7 @@ struct AssistantView<Dock: View>: View {
     }
 
     private var showsDraftQuickSetup: Bool {
-        showsFloatingHeader && !isAssistantConversation
+        showsFloatingHeader && !rootChat && !isAssistantConversation
             && conversation?.isDraft == true && state.messages.isEmpty
     }
 
@@ -396,7 +398,7 @@ struct AssistantView<Dock: View>: View {
                     }
                 }
             }
-            .background(mobileTheme.canvas.ignoresSafeArea(edges: .bottom))
+            .mobileDockBackdrop(mobileTheme.canvas, extendsToBottomSafeArea: false)
         }
         .background(mobileTheme.canvas.ignoresSafeArea())
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { chatTopInset = $0 }
@@ -742,7 +744,8 @@ struct AssistantView<Dock: View>: View {
                 errorMessage: $attachmentError,
                 showingPhotoPicker: $showingPhotoPicker,
                 showingFilePicker: $showingFilePicker,
-                showingCameraPicker: $showingCameraPicker
+                showingCameraPicker: $showingCameraPicker,
+                importingPhotos: $importingChatPhotos
             ))
             .sheet(isPresented: $showingSessionActions, onDismiss: {
                 sharingConversation = false
@@ -1708,8 +1711,11 @@ struct AssistantView<Dock: View>: View {
         return AssistantComposer(
             configuration: configuration,
             embeddedInDock: embeddedInDock,
-            focusAllowed: !sidebarOpen && !startingVoice && !state.isLoadingHistory && state.clarification?.kind != "approval",
+            isActive: isActive,
+            rootChat: rootChat,
+            focusAllowed: isActive && !sidebarOpen && !startingVoice && !state.isLoadingHistory && state.clarification?.kind != "approval",
             connectionReady: canSendOnChatConnection,
+            importingPhotos: importingChatPhotos,
             assistantName: isAssistantConversation ? assistantRecord?.displayName : nil,
             suggestion: suggestion,
             onAcceptSuggestion: { item in
