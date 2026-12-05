@@ -100,7 +100,10 @@ export async function tryRunSlashCommand(
   if (options?.skipResetCommands && shouldSkipResetOverlapCommand(parsed.command, true)) {
     return { matched: false, aggregatedText: '' };
   }
-  if (options?.sourceContexts?.length && !parsed.definition.acceptsContext) {
+  const explicitSourceContexts = options?.sourceContexts?.filter(
+    (context) => context.kind !== 'device_context' && context.kind !== 'chat_schedule',
+  );
+  if (explicitSourceContexts?.length && !parsed.definition.acceptsContext) {
     return {
       matched: true,
       aggregatedText: `Command /${parsed.command} does not accept Note context. Remove the Note reference or use it with a regular prompt.`,
@@ -118,7 +121,7 @@ export async function tryRunSlashCommand(
         senderId: ctx.senderId ?? '',
         isGroup: ctx.isGroup ?? false,
         inboundMetadata: ctx.inboundMetadata ?? {},
-        sourceContexts: options?.sourceContexts,
+        sourceContexts: explicitSourceContexts?.length ? explicitSourceContexts : undefined,
       },
       { emitEvent: options?.emitEvent },
     );

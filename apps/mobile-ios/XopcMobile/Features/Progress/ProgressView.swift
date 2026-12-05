@@ -19,6 +19,8 @@ struct WorkPagesView: View {
     let onOpenLibrary: () -> Void
     var isTabActive = true
     var retapToken = 0
+    var dockSearchQuery: String?
+    var onDockSearchPage: ((WorkPage) -> Void)?
     var onOpenSidebar: (() -> Void)?
     var onNavigate: ((HomeDestination) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -26,6 +28,7 @@ struct WorkPagesView: View {
 
     init(configuration: GatewayConfiguration, initialPage: WorkPage = .progress,
          isTabActive: Bool = true, retapToken: Int = 0,
+         dockSearchQuery: String? = nil, onDockSearchPage: ((WorkPage) -> Void)? = nil,
          onOpenSidebar: (() -> Void)? = nil,
          onNavigate: ((HomeDestination) -> Void)? = nil,
          onOpenConversation: @escaping (String, String, String) -> Void, onOpenLibrary: @escaping () -> Void)
@@ -33,6 +36,8 @@ struct WorkPagesView: View {
         self.configuration = configuration
         self.isTabActive = isTabActive
         self.retapToken = retapToken
+        self.dockSearchQuery = dockSearchQuery
+        self.onDockSearchPage = onDockSearchPage
         self.onOpenSidebar = onOpenSidebar
         self.onNavigate = onNavigate
         self.onOpenConversation = onOpenConversation
@@ -44,21 +49,24 @@ struct WorkPagesView: View {
         ZStack {
             ProgressHubView(configuration: configuration, onOpenConversation: onOpenConversation, onSelectPage: selectPage,
                             onOpenLibrary: onOpenLibrary, onNavigate: onNavigate,
-                            isActive: isTabActive && page == .progress, scrollToTopToken: retapToken)
+                            isActive: isTabActive && page == .progress, scrollToTopToken: retapToken,
+                            dockSearchQuery: dockSearchQuery ?? "")
                 .opacity(page == .progress ? 1 : 0)
                 .allowsHitTesting(page == .progress)
                 .accessibilityHidden(page != .progress)
-            TasksView(configuration: configuration, isActive: isTabActive && page == .tasks, onNavigate: onNavigate)
+            TasksView(configuration: configuration, isActive: isTabActive && page == .tasks, onNavigate: onNavigate,
+                      dockSearchQuery: dockSearchQuery)
                 .opacity(page == .tasks ? 1 : 0)
                 .allowsHitTesting(page == .tasks)
                 .accessibilityHidden(page != .tasks)
             ProjectsView(configuration: configuration, onOpenConversation: onOpenConversation,
-                         isActive: isTabActive && page == .projects, onNavigate: onNavigate)
+                         isActive: isTabActive && page == .projects, onNavigate: onNavigate, dockSearchQuery: dockSearchQuery)
                 .opacity(page == .projects ? 1 : 0)
                 .allowsHitTesting(page == .projects)
                 .accessibilityHidden(page != .projects)
         }
         .accessibilityIdentifier("work-page-pager")
+        .onChange(of: page, initial: true) { _, page in onDockSearchPage?(page) }
         .onChange(of: retapToken) {
             guard retapToken > 0 else { return }
             if page != .progress {
@@ -96,6 +104,7 @@ private struct ProgressHubView: View {
     var onNavigate: ((HomeDestination) -> Void)?
     let isActive: Bool
     var scrollToTopToken = 0
+    var dockSearchQuery = ""
 
     @Environment(\.locale) private var locale
     @State private var home: HomeSnapshot?
@@ -108,9 +117,16 @@ private struct ProgressHubView: View {
     @State private var isPerformingAction = false
 
     var body: some View {
-        let running = runningItems
-        let scheduled = scheduledItems
-        let delivered = deliveries
+        let query = dockSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches: (String, String?) -> Bool = { title, summary in
+            query.isEmpty || title.localizedCaseInsensitiveContains(query)
+                || summary?.localizedCaseInsensitiveContains(query) == true
+        }
+        let attention = home?.needsUser.filter { matches($0.title, $0.summary) } ?? []
+        let running = runningItems.filter { matches($0.title, $0.summary) }
+        let scheduled = scheduledItems.filter { matches($0.title, $0.summary) }
+        let delivered = deliveries.filter { matches($0.title, $0.summary) }
+        let nextAutomation = self.nextAutomation.flatMap { matches($0.name, nil) ? $0 : nil }
         ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -122,15 +138,15 @@ private struct ProgressHubView: View {
                         Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                         Button("重试") { Task { await load() } }.frame(minHeight: 44)
                     }
-                    if let home, !home.needsUser.isEmpty {
+                    if !attention.isEmpty {
                         HStack {
                             workSectionHeading("需要你处理")
                             Spacer()
-                            Text("\(home.needsUser.count)")
+                            Text("\(attention.count)")
                                 .mobileTextStyle(.footnote)
                                 .foregroundStyle(.secondary)
                         }
-                        ForEach(home.needsUser) { item in homeRow(item, showsActions: true) }
+                        ForEach(attention) { item in homeRow(item, showsActions: true) }
                     }
                     if !delivered.isEmpty {
                         HStack {
@@ -183,10 +199,10 @@ private struct ProgressHubView: View {
                             }
                         }
                     }
-                    if !isLoading, error == nil, home?.needsUser.isEmpty == true, delivered.isEmpty,
+                    if !isLoading, error == nil, attention.isEmpty, delivered.isEmpty,
                        running.isEmpty, scheduled.isEmpty, nextAutomation == nil
                     {
-                        ContentUnavailableView("暂无进展", systemImage: "checklist")
+                        ContentUnavailableView(query.isEmpty ? "暂无进展" : "没有匹配的结果", systemImage: "checklist")
                     }
                 }
                 .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 24)
@@ -622,6 +638,7 @@ private struct TasksView: View {
     let configuration: GatewayConfiguration
     let isActive: Bool
     var onNavigate: ((HomeDestination) -> Void)?
+    var dockSearchQuery: String?
 
     @State private var items: [TaskListItem] = []
     @State private var filter = "all"
@@ -638,7 +655,7 @@ private struct TasksView: View {
     @State private var selectedTaskID: String?
 
     private var query: String {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        (dockSearchQuery ?? searchText).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var body: some View {
@@ -692,7 +709,7 @@ private struct TasksView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if searchOpen {
+            if dockSearchQuery == nil && searchOpen {
                 PageSearchField("搜索任务", text: $searchText, focused: $searchFocused,
                                 accessibilityID: "tasks-search")
                     .padding(.horizontal, 20)
@@ -717,8 +734,10 @@ private struct TasksView: View {
             if isActive {
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 8) {
-                        PageSearchButton("搜索任务", isOpen: $searchOpen, query: $searchText,
-                                         accessibilityID: "tasks-open-search")
+                        if dockSearchQuery == nil {
+                            PageSearchButton("搜索任务", isOpen: $searchOpen, query: $searchText,
+                                             accessibilityID: "tasks-open-search")
+                        }
                         MobileHeaderIconButton("新建任务", systemImage: "plus") {
                             searchFocused = false
                             creating = true
@@ -793,6 +812,7 @@ struct ProjectsView: View {
 
     var isActive = true
     var onNavigate: ((HomeDestination) -> Void)?
+    var dockSearchQuery: String?
 
     @State private var items: [ProjectRecord] = []
     @State private var filter = "active"
@@ -816,7 +836,7 @@ struct ProjectsView: View {
             if isLoading, items.isEmpty {
                 ProgressListSkeleton()
             } else if visible.isEmpty {
-                ContentUnavailableView(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ContentUnavailableView((dockSearchQuery ?? searchText).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? "暂无项目" : "没有匹配的项目", systemImage: "folder")
                     .listRowBackground(Color.clear)
             } else {
@@ -867,7 +887,7 @@ struct ProjectsView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if searchOpen {
+            if dockSearchQuery == nil && searchOpen {
                 PageSearchField("搜索项目", text: $searchText, focused: $isSearchFocused,
                                 accessibilityID: "projects-search")
                     .padding(.horizontal, 20)
@@ -880,8 +900,10 @@ struct ProjectsView: View {
             if isActive {
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 8) {
-                        PageSearchButton("搜索项目", isOpen: $searchOpen, query: $searchText,
-                                         accessibilityID: "projects-open-search")
+                        if dockSearchQuery == nil {
+                            PageSearchButton("搜索项目", isOpen: $searchOpen, query: $searchText,
+                                             accessibilityID: "projects-open-search")
+                        }
                         MobileHeaderIconButton("新建项目", systemImage: "plus") { creating = true }
                             .accessibilityIdentifier("project-create")
                     }
@@ -904,7 +926,7 @@ struct ProjectsView: View {
     }
 
     private var visibleItems: [ProjectRecord] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = (dockSearchQuery ?? searchText).trimmingCharacters(in: .whitespacesAndNewlines)
         return items.filter { project in
             (filter == "all" || (filter == "archived") == (project.status == "archived")) &&
                 (query.isEmpty || project.name.localizedCaseInsensitiveContains(query)

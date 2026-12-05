@@ -181,18 +181,29 @@ describe('buildSystemPrompt response language', () => {
     ])('follows the current user message with %s as a fallback only', (language, displayName) => {
       const prompt = buildSystemPrompt('/ws', { promptMode, responseLanguage: 'auto', agentProfile: { name: 'Mira', language } });
       expect(prompt).toContain('Write user-facing prose in the language of the current user request.');
-      expect(prompt).toContain(`Only when the current user message has no identifiable language, fall back to the Agent primary language: ${displayName}.`);
+      expect(prompt).toContain(`Only when neither the current nor any earlier user message has an identifiable language, fall back to the Agent primary language: ${displayName}.`);
       expect(prompt).not.toContain(`Write all user-facing prose in ${displayName}.`);
       expect(prompt).toContain('Infer language each turn from the user’s request.');
       expect(prompt).toContain('Ignore runtime metadata, quotations and sources.');
-      expect(prompt).toContain(`On system triggers, ignore their language and follow the latest actual user message (or ${displayName}).`);
+      expect(prompt).toContain(`On system triggers or attachment-only messages with no identifiable language, ignore runtime metadata and follow the latest actual user message (or ${displayName}).`);
       expect(prompt).toContain('Explicit user language instructions override the default: use a current-turn override first');
+    });
+
+    it('prefers user locale over default agent primary language when attachment-only turns have no prior user language', () => {
+      const prompt = buildSystemPrompt('/ws', {
+        promptMode,
+        responseLanguage: 'auto',
+        userLocale: 'zh-CN',
+        agentProfile: { name: 'Smart Assistant', language: 'en' },
+      });
+      expect(prompt).toContain('On system triggers or attachment-only messages with no identifiable language, ignore runtime metadata and follow the latest actual user message (or Simplified Chinese).');
+      expect(prompt).toContain('Only when neither the current nor any earlier user message has an identifiable language, fall back to the user locale (Simplified Chinese), or else the Agent primary language (English).');
     });
 
     it('follows the current user message without an Agent primary language', () => {
       const prompt = buildSystemPrompt('/ws', { promptMode });
       expect(prompt).toContain('Write user-facing prose in the language of the current user request.');
-      expect(prompt).toContain('On system triggers, ignore their language and follow the latest actual user message.');
+      expect(prompt).toContain('On system triggers or attachment-only messages with no identifiable language, ignore runtime metadata and follow the latest actual user message.');
       expect(prompt).not.toContain('fall back to the Agent primary language');
     });
   });
@@ -473,7 +484,7 @@ describe('conversation communication preferences', () => {
 
     const auto = buildSystemPrompt('/ws', options);
     expect(auto).toContain('Default: Write user-facing prose in the language of the current user request.');
-    expect(auto).toContain('Only when the current user message has no identifiable language');
+    expect(auto).toContain('Only when neither the current nor any earlier user message has an identifiable language');
     expect(auto).toContain('## Personal Assistant');
   });
 

@@ -83,6 +83,7 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
   bottomChromeInset: Dp = 0.dp,
   scrollToTopRevision: Int = 0,
   sidebarGesture: Modifier = Modifier,
+  dockSearchQuery: String? = null,
 ) {
   val zh = LocalConfiguration.current.locales[0].language == "zh"
   fun t(zhText: String, enText: String) = if (zh) zhText else enText
@@ -93,7 +94,8 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
   var view by rememberSaveable(profile.gatewayId, profile.deviceId) {
     mutableStateOf(navigation.selection("library-scope", listOf("all", "favorites", "trash"), "all"))
   }
-  var query by rememberSaveable(profile.gatewayId, profile.deviceId) { mutableStateOf("") }
+  var localQuery by rememberSaveable(profile.gatewayId, profile.deviceId) { mutableStateOf("") }
+  val query = dockSearchQuery ?: localQuery
   var kind by rememberSaveable(profile.gatewayId, profile.deviceId) {
     mutableStateOf(navigation.selection("library-kind", fileKinds, ""))
   }
@@ -137,7 +139,7 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
   )
   fun selectScope(value: String) {
     if (view == value) return
-    query = ""
+    localQuery = ""
     view = value
     navigation.rememberSelection("library-scope", value)
   }
@@ -163,6 +165,25 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
   }
   val isLibraryRoot = onOpenSidebar != null
   val activeID = selected
+  val fileTypeFilter: @Composable () -> Unit = {
+    Box {
+      XopcHeaderPillButton(
+        label = kinds[fileKinds.indexOf(kind).coerceAtLeast(0)],
+        onClick = { filterMenu = true },
+        accent = kind.isNotEmpty(),
+        modifier = Modifier.testTag("space-file-type"),
+      )
+      DropdownMenu(expanded = filterMenu, onDismissRequest = { filterMenu = false }) {
+        fileKinds.forEachIndexed { index, type ->
+          DropdownMenuItem(text = { Text(kinds[index]) }, onClick = {
+            kind = type
+            navigation.rememberSelection("library-kind", type)
+            filterMenu = false
+          })
+        }
+      }
+    }
+  }
   XopcFloatingHeaderScaffold(
     modifier = Modifier.fillMaxSize().then(if (isLibraryRoot) sidebarGesture else Modifier).padding(insets).testTag("space-library"),
     header = {
@@ -173,37 +194,22 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
           showBack = !isLibraryRoot,
           leadingContent = if (isLibraryRoot) ({ PageSidebarButton("library-sidebar", onOpenSidebar!!) }) else null,
           titleContent = { PageTitleMenu(scopes, view, "space-scope-menu", onSelect = ::selectScope) },
+          actions = { if (dockSearchQuery != null) fileTypeFilter() },
         )
-        Row(
+        if (dockSearchQuery == null) Row(
           Modifier.fillMaxWidth().padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, bottom = 8.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           XopcPageSearchField(
             query = query,
-            onQueryChange = { query = it },
+            onQueryChange = { localQuery = it },
             placeholder = t("搜索资料", "Search files"),
             tag = "space-search",
             autoFocus = false,
             modifier = Modifier.weight(1f),
           )
-          Box {
-            XopcHeaderPillButton(
-              label = kinds[fileKinds.indexOf(kind).coerceAtLeast(0)],
-              onClick = { filterMenu = true },
-              accent = kind.isNotEmpty(),
-              modifier = Modifier.testTag("space-file-type"),
-            )
-            DropdownMenu(expanded = filterMenu, onDismissRequest = { filterMenu = false }) {
-              fileKinds.forEachIndexed { index, type ->
-                DropdownMenuItem(text = { Text(kinds[index]) }, onClick = {
-                  kind = type
-                  navigation.rememberSelection("library-kind", type)
-                  filterMenu = false
-                })
-              }
-            }
-          }
+          fileTypeFilter()
         }
       }
     },

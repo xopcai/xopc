@@ -1,3 +1,5 @@
+import { networkInterfaces } from 'node:os';
+
 import { powerMonitor } from 'electron';
 
 import {
@@ -7,11 +9,18 @@ import {
 } from './tunnel-tray-status.js';
 import { updateTrayTunnelStatus } from './tray.js';
 
+const RESUME_SETTLE_DELAY_MS = 4_000;
+const RECONNECT_REQUEST_TIMEOUT_MS = 10_000;
+
 let embeddedGatewayPort: number | null = null;
 let embeddedGatewayToken: string | null = null;
 let tunnelPollTimer: ReturnType<typeof setInterval> | null = null;
+let resumeSettleTimer: ReturnType<typeof setTimeout> | null = null;
 let lastTunnelTrayStatus: TunnelTrayStatus | null = null;
+let lastNetworkSignature: string | null = null;
 let tunnelPollIntervalMs = 30_000;
+let powerMonitorRegistered = false;
+let reconnectInFlight: Promise<void> | null = null;
 
 export function setEmbeddedGatewayCredentials(port: number, token: string): void {
   embeddedGatewayPort = port;
@@ -24,9 +33,27 @@ function authHeaders(): Record<string, string> {
     : {};
 }
 
+export function getActiveNetworkSignature(): string {
+  const interfaces = networkInterfaces();
+  const entries: string[] = [];
+  for (const [name, list] of Object.entries(interfaces)) {
+    if (!list) continue;
+    for (const info of list) {
+      if (info.internal) continue;
+      if (info.family !== 'IPv4' && info.family !== 'IPv6') continue;
+      // Ignore link-local IPv6 addresses that churn without affecting internet routing.
+      if (info.family === 'IPv6' && info.address.toLowerCase().startsWith('fe80:')) continue;
+      entries.push(`${name}:${info.address}`);
+    }
+  }
+  entries.sort();
+  return entries.join('|');
+}
+
 type TunnelStatusPayload = {
   enabled: boolean;
   state?: string;
+  lastError?: string | null;
   consentRequired?: boolean;
   canAutoStart?: boolean;
   config?: { autoStart?: boolean };
@@ -37,6 +64,7 @@ async function fetchTunnelStatus(): Promise<TunnelStatusPayload | null> {
   try {
     const res = await fetch(`http://127.0.0.1:${embeddedGatewayPort}/api/tunnel/status`, {
       headers: authHeaders(),
+      signal: AbortSignal.timeout(RECONNECT_REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     return (await res.json()) as TunnelStatusPayload;
@@ -53,6 +81,38 @@ function isTunnelAlreadyActive(status: TunnelStatusPayload): boolean {
     state === 'reconnecting' ||
     status.enabled
   );
+}
+
+function canAutoRecoverFromStatus(status: TunnelStatusPayload): boolean {
+  return Boolean(
+    status.config?.autoStart &&
+      !status.consentRequired &&
+      status.canAutoStart &&
+      status.lastError !== 'TUNNEL_AUTH_REVOKED',
+  );
+}
+
+export async function triggerTunnelReconnect(reason: string): Promise<void> {
+  if (!embeddedGatewayPort || !embeddedGatewayToken) return;
+  if (reconnectInFlight) return reconnectInFlight;
+
+  const task = (async () => {
+    try {
+      await fetch(`http://127.0.0.1:${embeddedGatewayPort}/api/tunnel/reconnect`, {
+        method: 'POST',
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason }),
+        signal: AbortSignal.timeout(RECONNECT_REQUEST_TIMEOUT_MS),
+      });
+    } catch {
+      /* gateway may still be waking or restarting; subsequent poll/backoff will recover */
+    }
+  })().finally(() => {
+    if (reconnectInFlight === task) reconnectInFlight = null;
+  });
+
+  reconnectInFlight = task;
+  return task;
 }
 
 export async function maybeAutoStartTunnel(): Promise<void> {
@@ -90,6 +150,25 @@ function scheduleTunnelPoll(runImmediately: boolean): void {
       lastTunnelTrayStatus = next;
       updateTrayTunnelStatus(next);
     }
+
+    const currentNetworkSig = getActiveNetworkSignature();
+    const networkChanged =
+      lastNetworkSignature !== null &&
+      currentNetworkSig !== lastNetworkSignature &&
+      currentNetworkSig.length > 0;
+    lastNetworkSignature = currentNetworkSig;
+
+    if (
+      networkChanged &&
+      (data.state === 'connected' ||
+        data.state === 'reconnecting' ||
+        (data.state === 'error' && canAutoRecoverFromStatus(data)))
+    ) {
+      void triggerTunnelReconnect('network-change');
+    } else if (data.state === 'error' && currentNetworkSig.length > 0 && canAutoRecoverFromStatus(data)) {
+      void triggerTunnelReconnect('poll-recovery');
+    }
+
     const desiredInterval = pollIntervalForTunnelTrayStatus(next);
     if (desiredInterval !== tunnelPollIntervalMs) {
       tunnelPollIntervalMs = desiredInterval;
@@ -105,6 +184,7 @@ export function startTunnelStatusPolling(): void {
   stopTunnelStatusPolling();
   tunnelPollIntervalMs = 30_000;
   lastTunnelTrayStatus = null;
+  lastNetworkSignature = getActiveNetworkSignature();
   scheduleTunnelPoll(true);
 }
 
@@ -113,15 +193,38 @@ export function stopTunnelStatusPolling(): void {
     clearInterval(tunnelPollTimer);
     tunnelPollTimer = null;
   }
+  if (resumeSettleTimer) {
+    clearTimeout(resumeSettleTimer);
+    resumeSettleTimer = null;
+  }
 }
 
 export function registerTunnelPowerMonitor(): void {
+  if (powerMonitorRegistered) return;
+  powerMonitorRegistered = true;
+
   powerMonitor.on('resume', () => {
-    if (!embeddedGatewayPort || !embeddedGatewayToken) return;
-    void fetch(`http://127.0.0.1:${embeddedGatewayPort}/api/tunnel/status`, {
-      headers: authHeaders(),
-    }).catch(() => {
-      /* gateway may still be waking; TunnelService will reconnect */
-    });
+    void triggerTunnelReconnect('system-resume');
+    if (resumeSettleTimer) clearTimeout(resumeSettleTimer);
+    resumeSettleTimer = setTimeout(() => {
+      resumeSettleTimer = null;
+      void triggerTunnelReconnect('system-resume-settle');
+    }, RESUME_SETTLE_DELAY_MS);
   });
+
+  powerMonitor.on('unlock-screen', () => {
+    void triggerTunnelReconnect('screen-unlock');
+  });
+}
+
+/** @internal */
+export function resetTunnelMainStateForTests(): void {
+  stopTunnelStatusPolling();
+  embeddedGatewayPort = null;
+  embeddedGatewayToken = null;
+  lastTunnelTrayStatus = null;
+  lastNetworkSignature = null;
+  tunnelPollIntervalMs = 30_000;
+  powerMonitorRegistered = false;
+  reconnectInFlight = null;
 }

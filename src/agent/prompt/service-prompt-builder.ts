@@ -12,7 +12,7 @@ import {
   getUserTrustPolicy,
   isXopcDatabaseOpen,
 } from '../../storage/sqlite/index.js';
-import { getUserTimezone } from '../../user-model/index.js';
+import { getUserProfileSnapshot, getUserTimezone } from '../../user-model/index.js';
 import { buildInteractionStatePrompt } from '../../user-context/interaction-state.js';
 import { DEFAULT_USER_TRUST_LEVEL } from '../../user-context/trust-policy.js';
 import type { EmbeddedContextFile } from '../bootstrap/types.js';
@@ -79,6 +79,7 @@ export class SystemPromptBuilder {
       : undefined;
     const interactionPrompt = interactionState ? buildInteractionStatePrompt(interactionState) : '';
     const userTimezone = isXopcDatabaseOpen() ? getUserTimezone() : undefined;
+    const userLocale = isXopcDatabaseOpen() ? getUserProfileSnapshot().locale : undefined;
 
     const ttsMerged = mergeTtsConfigFromAppConfig(this.config.messages?.tts);
     const reg = options.registeredToolNames ?? [];
@@ -138,6 +139,7 @@ export class SystemPromptBuilder {
       includeToneSection: resolved.includeToneSection,
       actionTrustLevel,
       responseLanguage,
+      userLocale,
       customInstructions: options.customInstructions,
       agentProfile: options.agentProfile,
     });
@@ -229,6 +231,7 @@ export class SystemPromptBuilder {
       userTimezone: resolved.userTimezone,
       runtime: resolved.runtimeInfo,
       channels: resolved.channels,
+      userLocale: isXopcDatabaseOpen() ? getUserProfileSnapshot().locale : undefined,
     });
   }
 }

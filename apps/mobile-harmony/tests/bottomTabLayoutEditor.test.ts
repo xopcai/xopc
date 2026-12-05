@@ -10,6 +10,8 @@ import {
   pinSpaceToLayout,
   removeVisibleTabFromBottomBar,
   reorderVisibleTabInLayout,
+  replaceShortcut,
+  shortcutReplacementTargets,
   resetBottomTabsLayout,
   restoreRelocatedNativeTabInLayout,
   tabDisplayLabel,
@@ -21,6 +23,30 @@ import { createEmptySpacesLayout } from '../entry/src/main/ets/common/spacesMode
 
 describe('HarmonyOS bottom tab layout editor', () => {
   const installed = ['brief', 'bills', 'habits'];
+
+  it('defaults the phone shell to four tabs and honors smaller saved layouts', () => {
+    const defaults = createEmptySpacesLayout();
+    expect(resolveMobileTabLayout(defaults, [], [], 0, true).visibleBottomTabs)
+      .toEqual(['conversations', 'ada', 'workbench', 'more']);
+    expect(resolveMobileTabLayout({ ...defaults, replacedMobileTabs: ['notes', 'library'] }, [], [], 0, true)
+      .visibleBottomTabs).toEqual(['ada', 'conversations', 'workbench']);
+    expect(resolveMobileTabLayout({ ...defaults, replacedMobileTabs: ['notes', 'library', 'workbench'] }, [], [], 0, true)
+      .visibleBottomTabs).toEqual(['ada', 'conversations']);
+  });
+
+  it('replaces the More shortcut in place and can put Progress back', () => {
+    const layout = createEmptySpacesLayout();
+    const visible = resolveMobileTabLayout(layout, [], [], 0, true).visibleBottomTabs;
+    expect(shortcutReplacementTargets(visible, 'notes')).toEqual(['workbench']);
+    expect(replaceShortcut(layout, visible, 'notes', 'conversations')).toBeNull();
+    const updated = replaceShortcut(layout, visible, 'notes', 'workbench')!;
+    expect(updated.mobileTabOrder).toEqual(['conversations', 'notes', 'more']);
+    const pinned = resolveMobileTabLayout(updated, [], [], 0, true).visibleBottomTabs;
+    expect(pinned).toEqual(['conversations', 'ada', 'notes', 'more']);
+    expect(shortcutReplacementTargets(pinned, 'notes')).toEqual([]);
+    expect(resolveMobileTabLayout(replaceShortcut(updated, pinned, 'workbench', 'notes')!, [], [], 0, true)
+      .visibleBottomTabs).toEqual(visible);
+  });
 
   it('pins replacing a specific native tab and relocates only that tab', () => {
     const updated = pinSpaceToLayout(createEmptySpacesLayout(), 'brief', undefined, 'workbench');

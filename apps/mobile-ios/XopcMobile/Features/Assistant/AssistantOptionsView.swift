@@ -200,18 +200,19 @@ struct AssistantSessionActionsView: View {
                 }
             }
             if let conversation {
+                let modelName = options.selectedModel?.localizedName(locale)
+                    ?? options.selectedModelID.split(separator: "/").last.map(String.init)
+                    ?? AppLocalization.string("默认模型", locale: locale)
                 NavigationLink {
                     AssistantOptionPicker(configuration: configuration, conversation: conversation,
                                           state: options, pickingModel: true, onSave: onConversationUpdated)
                 } label: {
-                    optionRow(
-                        "模型",
-                        value: options.selectedModel?.localizedName(locale)
-                            ?? options.selectedModelID.split(separator: "/").last.map(String.init)
-                            ?? AppLocalization.string("默认模型", locale: locale),
-                        symbol: "waveform"
-                    )
-                }.disabled(options.isLoading)
+                    optionRow("模型", value: modelName, symbol: "waveform")
+                }
+                    .disabled(options.isLoading)
+                    .accessibilityLabel("模型")
+                    .accessibilityValue(modelName)
+                    .accessibilityIdentifier("assistant-option-model")
                 NavigationLink {
                     AssistantOptionPicker(configuration: configuration, conversation: conversation,
                                           state: options, pickingModel: false, onSave: onConversationUpdated)
@@ -291,13 +292,12 @@ struct AssistantSessionActionsView: View {
     }
 
     private func loadOptions() async {
-        if let conversation {
-            await options.load(
-                conversation,
-                using: GatewayClient(configuration: configuration),
-                cacheScope: ComposerDraftStore.accountScope(configuration)
-            )
-        }
+        guard let conversation, !options.isLoading, sharedOptions == nil || options.models.isEmpty else { return }
+        await options.load(
+            conversation,
+            using: GatewayClient(configuration: configuration),
+            cacheScope: ComposerDraftStore.accountScope(configuration)
+        )
     }
 
     private func reloadContext() {

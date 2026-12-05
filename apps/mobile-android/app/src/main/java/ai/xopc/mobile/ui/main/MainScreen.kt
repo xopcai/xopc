@@ -6,8 +6,11 @@ import ai.xopc.mobile.theme.themedCorners
 import ai.xopc.mobile.theme.themedGroupItemCorners
 import ai.xopc.mobile.theme.CHAT_MESSAGE_WIDTH
 import ai.xopc.mobile.theme.LocalChatColors
+import ai.xopc.mobile.theme.LocalNoteSemanticColors
 import ai.xopc.mobile.theme.LocalAttentionColors
+import ai.xopc.mobile.gateway.ReplaceableMobileTab
 import ai.xopc.mobile.gateway.ConversationAgent
+import ai.xopc.mobile.gateway.ChatAttachmentStore
 import ai.xopc.mobile.gateway.ConversationHistoryScope
 import ai.xopc.mobile.gateway.ChatScheduleMutationInput
 import ai.xopc.mobile.gateway.ChatScheduleRepository
@@ -89,8 +92,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -110,6 +115,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Button
@@ -124,6 +130,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
@@ -162,6 +170,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -171,6 +180,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -185,7 +196,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -223,7 +233,18 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import java.time.YearMonth
@@ -488,7 +509,7 @@ internal fun MainScreen(
   onObserveSuggestion: (String?) -> Unit = {},
   onAcceptSuggestion: (String) -> String? = { null },
   onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem> = { emptyList() },
-  onAddDraftAttachment: (String, String, Uri) -> Unit = { _, _, _ -> },
+  onAddDraftAttachments: (String, String, List<Uri>) -> Unit = { _, _, _ -> },
   onAddCapturedDraftAttachment: (String, String, Uri) -> Unit = { _, _, _ -> },
   onRemoveDraftAttachment: (String) -> Unit = {},
   onPreviewDraftImage: suspend (String, ChatAttachment) -> Bitmap? = { _, _ -> null },
@@ -675,25 +696,30 @@ internal fun MainScreen(
   var pairingPermissionRationale by remember { mutableStateOf(false) }
   var pairingPermissionPermanentlyDenied by remember { mutableStateOf(false) }
   var pairingScanError by remember { mutableStateOf(false) }
-  val latestAddAttachment by rememberUpdatedState(onAddDraftAttachment)
+  val latestAddAttachments by rememberUpdatedState(onAddDraftAttachments)
   val latestAddCapturedAttachment by rememberUpdatedState(onAddCapturedDraftAttachment)
   var pickerGatewayId by rememberSaveable { mutableStateOf<String?>(null) }
   var pickerConversationId by rememberSaveable { mutableStateOf<String?>(null) }
-  val handlePickedUri: (Uri?) -> Unit = { uri ->
+  val handlePickedAttachments: (List<Uri>) -> Unit = { uris ->
     val gatewayId = pickerGatewayId
     val conversationId = pickerConversationId
     pickerGatewayId = null
     pickerConversationId = null
-    if (uri != null && gatewayId != null && connection.profile?.gatewayId == gatewayId) {
+    if (uris.isNotEmpty() && gatewayId != null && connection.profile?.gatewayId == gatewayId) {
       if (conversationId != null && connection.selectedConversationId == conversationId)
-        latestAddAttachment(gatewayId, conversationId, uri)
+        latestAddAttachments(gatewayId, conversationId, uris)
     }
   }
   val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-    handlePickedUri(it)
+    handlePickedAttachments(listOfNotNull(it))
   }
-  val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) {
-    handlePickedUri(it)
+  val singlePhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) {
+    handlePickedAttachments(listOfNotNull(it))
+  }
+  val photoPicker = rememberLauncherForActivityResult(
+    ActivityResultContracts.PickMultipleVisualMedia(ChatAttachmentStore.MAX_ATTACHMENTS),
+  ) {
+    handlePickedAttachments(it)
   }
   val pairingCameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     pairingPermissionRequesting = false
@@ -857,17 +883,24 @@ internal fun MainScreen(
     onDismissComposerErrors = onDismissComposerErrors,
     onDraftChange = onDraftChange, onObserveSuggestion = onObserveSuggestion,
     onAcceptSuggestion = onAcceptSuggestion, onLoadComposerPalette = onLoadComposerPalette, onRemoveDraftRef = onRemoveDraftRef,
-    onPickDraftAttachment = { kind ->
+    onPickDraftAttachment = { kind, conversationId, availableSlots ->
       val gatewayId = connection.profile?.gatewayId
-      val conversationId = connection.selectedConversationId
-      if (gatewayId != null && conversationId != null) {
+      if (gatewayId != null && connection.selectedConversationId == conversationId && availableSlots > 0) {
         if (kind == "camera") launchCamera(gatewayId, conversationId)
         else {
           pickerGatewayId = gatewayId
           pickerConversationId = conversationId
-          if (kind == "photos") photoPicker.launch(PickVisualMediaRequest(
-            ActivityResultContracts.PickVisualMedia.ImageOnly))
-          else documentPicker.launch(arrayOf("*/*"))
+          when {
+            kind != "photos" -> documentPicker.launch(arrayOf("*/*"))
+            availableSlots == 1 -> singlePhotoPicker.launch(
+              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+            else -> photoPicker.launch(PickVisualMediaRequest.Builder()
+              .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
+              .setMaxItems(availableSlots)
+              .setOrderedSelection(true)
+              .build())
+          }
         }
       }
     },
@@ -1090,7 +1123,7 @@ internal fun MainContent(
   onObserveSuggestion: (String?) -> Unit = {},
   onAcceptSuggestion: (String) -> String? = { null },
   onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem> = { emptyList() },
-  onPickDraftAttachment: (String) -> Unit = {},
+  onPickDraftAttachment: (String, String, Int) -> Unit = { _, _, _ -> },
   onRemoveDraftAttachment: (String) -> Unit = {},
   onPreviewDraftImage: suspend (String, ChatAttachment) -> Bitmap? = { _, _ -> null },
   onPreviewDraftFile: suspend (String, ChatAttachment) -> ByteArray? = { _, _ -> null },
@@ -1504,8 +1537,24 @@ internal fun MainContent(
       preferFourCoreTabs = true,
     )
   }
-  val spaceLabels = remember(spaces) {
-    spaces.associate { it.extensionId to it.name }
+  var savingMoreShortcut by remember { mutableStateOf(false) }
+  fun replaceMoreShortcut(incoming: ReplaceableMobileTab, target: ReplaceableMobileTab) {
+    if (savingMoreShortcut) return
+    val next = BottomTabLayoutEditor.replaceShortcut(
+      spacesLayout, resolvedSpaceLayout.visibleBottomTabs, incoming, target,
+    ) ?: return
+    savingMoreShortcut = true
+    spacesScope.launch {
+      try {
+        applySpacesLayout(next)
+      } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+      } catch (_: Exception) {
+        xopcShowToast(voiceContext, R.string.more_pin_failed)
+      } finally {
+        savingMoreShortcut = false
+      }
+    }
   }
   LaunchedEffect(resolvedSpaceLayout.visibleBottomTabs) {
     val pinnedIds = resolvedSpaceLayout.visibleBottomTabs
@@ -1525,6 +1574,7 @@ internal fun MainContent(
       MobileTab.Workbench -> "workbench"
       MobileTab.Notes -> "notes"
       MobileTab.Library -> "library"
+      MobileTab.More -> "more"
       is MobileTab.PinnedSpace -> "space:${tab.spaceId}"
     }
     ai.xopc.mobile.gateway.MobileAppToolBridge.register(object : ai.xopc.mobile.gateway.MobileAppToolBridge.Hooks {
@@ -1575,6 +1625,7 @@ internal fun MainContent(
               "workbench" -> MobileTab.Workbench
               "notes" -> MobileTab.Notes
               "library" -> MobileTab.Library
+              "more" -> MobileTab.More
               else -> null
             } ?: return false
             navState.selectTab(nextTab)
@@ -1703,7 +1754,7 @@ internal fun MainContent(
     }
   }
 
-  fun openNewOrdinaryDraft() {
+  fun openNewOrdinaryDraft(fromRoot: Boolean = false) {
     if (!isPaired || openingOrdinaryDraft || connection.creatingConversation) return
     openingOrdinaryDraft = true
     val sourceTab = navState.selectedTab
@@ -1720,11 +1771,18 @@ internal fun MainContent(
       } catch (error: CancellationException) {
         throw error
       } catch (_: Exception) {
-        if (sourceIsCurrent()) xopcShowToast(voiceContext, R.string.chat_create_error)
+        if (sourceIsCurrent() && !fromRoot) xopcShowToast(voiceContext, R.string.chat_create_error)
       } finally {
         openingOrdinaryDraft = false
       }
     }
+  }
+
+  LaunchedEffect(activeTab, topRoute, gatewayScope) {
+    if (isPaired && activeTab == MobileTab.Conversations && topRoute == null) openNewOrdinaryDraft(fromRoot = true)
+  }
+  LaunchedEffect(sidebar.open, gatewayScope) {
+    if (isPaired && sidebar.open) onRefreshRecentConversations()
   }
 
   fun openTaskConversation(taskId: String) {
@@ -1830,7 +1888,9 @@ internal fun MainContent(
   LaunchedEffect(activeTab, topRoute, gatewayId, isPaired) {
     if (!isPaired) return@LaunchedEffect
     if (activeTab == MobileTab.Ada && topRoute == null) onLoadAssistant()
-    if (activeTab == MobileTab.Notes && topRoute == null) onLoadNotes(connection.notes.search, connection.notes.status)
+    if ((activeTab == MobileTab.Notes && topRoute == null) || topRoute == MobileRoute.NotesBrowse) {
+      onLoadNotes(connection.notes.search, connection.notes.status)
+    }
     when (topRoute) {
       is MobileRoute.Automations -> onLoadAutomations()
       is MobileRoute.Settings -> {
@@ -1973,16 +2033,20 @@ internal fun MainContent(
   val imeVisible = WindowInsets.isImeVisible
   var voiceExpanded by remember(voiceCall) { mutableStateOf(true) }
   val fullScreenOverlayActive = musicPlayerOpen || (voiceCall.phase != "idle" && voiceExpanded)
-  val showBottomTabBar = isPaired && navState.showBottomTabBar(
+  val dockSearch = rememberTabDockSearch(gatewayScope, activeTab, topRoute, fullScreenOverlayActive)
+  val showDockSearch = dockSearch.isVisible(isPaired && navState.isAtRoot, imeVisible, fullScreenOverlayActive)
+  val showBottomTabBar = isPaired && !dockSearch.open && navState.showBottomTabBar(
     imeVisible = imeVisible,
     fullScreenOverlayActive = fullScreenOverlayActive,
   )
   val allowSidebarEdgeSwipe = isPaired &&
     navState.allowSidebarEdgeSwipe(fullScreenOverlayActive = fullScreenOverlayActive) &&
-    !assistantActionsOpen && !messageSearchOpen && !inputVoiceHeld
+    !assistantActionsOpen && !messageSearchOpen && !inputVoiceHeld && !dockSearch.open
   val showOverview = topRoute is MobileRoute.AssistantOverview
   val showMusicMini = activeMusic != null &&
     (!isChatRoute || inlineMusicKey != activeMusic.key || activeMusic.conversationId != conversationId)
+  val rootChatComposer = navState.isAtRoot &&
+    (activeTab == MobileTab.Conversations || activeTab == MobileTab.Ada)
   val showBottomChrome = isPaired && isChatRoute && chatRouteReady && !showOverview &&
     (conversationId != null || !activeChatConnection.restoringHomeChat)
   LaunchedEffect(showBottomChrome) {
@@ -2133,6 +2197,7 @@ internal fun MainContent(
     keyboardController?.hide()
   }
   val openSidebar: () -> Unit = {
+    dockSearch.close()
     assistantActionsOpen = false
     closeKeyboard()
     setSidebarOpen(true)
@@ -2158,7 +2223,7 @@ internal fun MainContent(
   // 3. Active tab stack non-empty -> pop()
   // 4. Any tab root -> disabled (system exits/backgrounds app)
   val hasTransientUi = assistantActionsOpen || messageSearchOpen || musicPlayerOpen ||
-    linkedMcp != null
+    linkedMcp != null || dockSearch.open
   val canHandleBack = (isPaired && (
     hasTransientUi ||
     sidebar.open ||
@@ -2169,6 +2234,7 @@ internal fun MainContent(
       when {
         linkedMcp != null -> linkedMcp = null
         musicPlayerOpen -> musicPlayerOpen = false
+        dockSearch.open -> dockSearch.close()
         messageSearchOpen -> messageSearchOpen = false
         assistantActionsOpen -> assistantActionsOpen = false
       }
@@ -2192,7 +2258,6 @@ internal fun MainContent(
         closeKeyboard()
         navState.selectTab(tab)
       },
-      assistantName = connection.me.agent?.displayName,
       assistantAvatar = connection.me.agentAvatar,
       assistantAppearance = connection.me.agent?.appearance ?: "loopi",
       assistantUnread = connection.me.unreadCount,
@@ -2203,11 +2268,6 @@ internal fun MainContent(
       notesPendingRecording = notesPendingVoiceCount > 0,
       tabs = resolvedSpaceLayout.visibleBottomTabs,
       spaces = spaces,
-      spaceLabels = spaceLabels,
-      onLongPressTab = { tab ->
-        closeKeyboard()
-        tabEditorRequest = BottomTabEditorRequest(initialSelectedTab = if (tab == MobileTab.Ada) null else tab)
-      },
     )
   }
 
@@ -2222,8 +2282,8 @@ internal fun MainContent(
       if (showBottomChrome) Column(
         modifier = Modifier
           .fillMaxWidth()
-          .background(MaterialTheme.colorScheme.background)
-          .padding(top = 4.dp),
+          .dockBackdrop(MaterialTheme.colorScheme.background)
+          .padding(top = ROOT_DOCK_TOP_PADDING),
       ) {
           if (conversationId != null) ChatConnectionNotice(
             activeChatConnection.realtimeStatus, activeChatConnection.realtimeNoticeStage,
@@ -2262,7 +2322,7 @@ internal fun MainContent(
               chatContextStrip(activeChatConnection.context, activeChatConnection.projectWelcome?.projectName, isZh = dockLocaleIsZh)
             } else null
             val bottomSelectedSummary = activeChatConnection.conversationSummary(activeChatConnection.selectedConversationId)
-            val showsDraftCollar = !isAssistantBottom && !isTaskChatBottom && !isAutomationBottom &&
+            val showsDraftCollar = !rootChatComposer && !isAssistantBottom && !isTaskChatBottom && !isAutomationBottom &&
               bottomContextStrip == null &&
               (bottomSelectedSummary?.isLocalDraft == true) &&
               activeChatConnection.messages.isEmpty()
@@ -2425,7 +2485,7 @@ internal fun MainContent(
                     onDismissVoiceError = inputVoiceNotice::clear,
                     onDismissError = { onDismissComposerErrors(gatewayId, conversationId) },
                     onObserveSuggestion = onObserveSuggestion, onAcceptSuggestion = onAcceptSuggestion,
-                    onLoadComposerPalette = onLoadComposerPalette)
+                    onLoadComposerPalette = onLoadComposerPalette, rootChat = rootChatComposer, embeddedInDock = showCollar)
                   val panelMotionAllowed = rememberMotionAllowed()
                   AnimatedVisibility(visible = assistantActionsOpen,
                     enter = xopcExpandPanelEnter(panelMotionAllowed, Alignment.Bottom),
@@ -2460,10 +2520,15 @@ internal fun MainContent(
                       canRecord = !inputVoiceBusy && !inputVoiceMode && inputVoice.phase == "idle" && !activeChatConnection.sending,
                       canReference = !activeChatConnection.sending && activeChatConnection.pendingInput == null,
                       canPick = !activeChatConnection.sending && !activeChatConnection.attachmentLoading &&
-                        activeChatConnection.pendingInput == null && activeChatConnection.draftAttachments.size < 10,
+                        activeChatConnection.pendingInput == null &&
+                        conversationId != null && conversationId == connection.selectedConversationId &&
+                        activeChatConnection.draftAttachments.size < ChatAttachmentStore.MAX_ATTACHMENTS,
                       onPick = { kind ->
                         assistantActionsOpen = false
-                        onPickDraftAttachment(kind)
+                        conversationId?.let { target ->
+                          onPickDraftAttachment(kind, target,
+                            ChatAttachmentStore.MAX_ATTACHMENTS - activeChatConnection.draftAttachments.size)
+                        }
                       }, onVoiceAction = {
                         assistantActionsOpen = false
                         toggleInputVoice()
@@ -2481,16 +2546,17 @@ internal fun MainContent(
             Spacer(
               Modifier
                 .fillMaxWidth()
-                .height(FLOATING_TAB_BAR_COMPOSER_GAP)
-                .background(MaterialTheme.colorScheme.background),
+                .height(if (rootChatComposer) ROOT_DOCK_TAB_SPACING else FLOATING_TAB_BAR_COMPOSER_GAP),
             )
             floatingTabBarSlot()
           } else {
-            Spacer(Modifier.fillMaxWidth().navigationBarsPadding().testTag("bottom-content-mask"))
+            Spacer(Modifier.fillMaxWidth().navigationBarsPadding()
+              .height(if (rootChatComposer && imeVisible) ROOT_DOCK_KEYBOARD_SPACING else 0.dp).testTag("bottom-content-mask"))
           }
-      } else if (showBottomTabBar) {
+      } else if (showBottomTabBar || showDockSearch) {
         Column(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth()
+            .then(if (showDockSearch) Modifier.dockBackdrop(MaterialTheme.colorScheme.background) else Modifier),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
           if (showMusicMini && !showOverview) {
@@ -2500,7 +2566,8 @@ internal fun MainContent(
               Modifier.padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 4.dp),
             )
           }
-          floatingTabBarSlot()
+          if (showDockSearch) dockSearch.Content()
+          if (showBottomTabBar) floatingTabBarSlot()
         }
       } else if (showMusicMini && !showOverview) {
         MusicMiniPlayer(activeMusic, openMusicPlayer, Modifier.navigationBarsPadding()
@@ -2514,12 +2581,12 @@ internal fun MainContent(
       start = insets.calculateLeftPadding(layoutDirection),
       top = if (isChatRoute) 0.dp else insets.calculateTopPadding(),
       end = insets.calculateRightPadding(layoutDirection)) else insets
-    val tabRootInsets = if (showBottomTabBar) PaddingValues(
+    val tabRootInsets = if (showBottomTabBar || showDockSearch) PaddingValues(
       start = insets.calculateLeftPadding(layoutDirection),
       top = insets.calculateTopPadding(),
       end = insets.calculateRightPadding(layoutDirection),
     ) else rootInsets
-    val tabBottomChromeInset = if (showBottomTabBar) insets.calculateBottomPadding() else 0.dp
+    val tabBottomChromeInset = if (showBottomTabBar || showDockSearch) insets.calculateBottomPadding() else 0.dp
     val allowUnpairedRoute = topRoute is MobileRoute.Settings || topRoute is MobileRoute.AboutYou ||
       topRoute is MobileRoute.UserGoals || topRoute is MobileRoute.ShareCenter
     if (!isPaired && !allowUnpairedRoute) {
@@ -2546,6 +2613,7 @@ internal fun MainContent(
             chatConn: ConnectionUiState,
             isAdaRootSurface: Boolean,
             sessionChatRoute: MobileRoute.SessionChat? = null,
+            isOrdinaryRootSurface: Boolean = false,
             taskChatRoute: MobileRoute.TaskChat? = null,
             projectChatRoute: MobileRoute.ProjectChat? = null,
             automationSetupRoute: MobileRoute.AutomationSetupChat? = null,
@@ -2650,7 +2718,7 @@ internal fun MainContent(
                   closeKeyboard()
                   openTaskConversation(taskId)
                 },
-                sidebarGesture = if (isAdaRootSurface) sidebarGesture else Modifier,
+                sidebarGesture = if (isAdaRootSurface || isOrdinaryRootSurface) sidebarGesture else Modifier,
                 canStartVoiceCall = voiceCall.phase == "idle" && pendingVoiceMode == null &&
                   !chatConn.creatingConversation && chatConn.selectedConversationId != null && !chatConn.sending,
                 onReselectConnectedComputer = onReselectConnectedComputer,
@@ -2664,7 +2732,7 @@ internal fun MainContent(
                 onExpandMusic = openMusicPlayer,
                 isAdaRoot = isAdaRootSurface,
                 scrollToTopRevision = if (isAdaRootSurface) navState.scrollToTopRevision(MobileTab.Ada) else 0,
-                onBackFromChat = if (sessionChatRoute != null) {
+                onBackFromChat = if (sessionChatRoute != null && !isOrdinaryRootSurface) {
                   { closeKeyboard(); popCurrentRoute() }
                 } else null,
                 sessionTitleOverride = sessionChatRoute?.title,
@@ -2679,7 +2747,7 @@ internal fun MainContent(
                       MobileTab.Conversations -> HomeTab.Conversations
                       MobileTab.Workbench -> HomeTab.Progress
                       MobileTab.Notes -> HomeTab.Notes
-                      MobileTab.Library, is MobileTab.PinnedSpace -> HomeTab.Library
+                      MobileTab.Library, MobileTab.More, is MobileTab.PinnedSpace -> HomeTab.Library
                     }
                     TaskChatChrome(
                       taskId = tid,
@@ -2702,52 +2770,27 @@ internal fun MainContent(
               )
           }
 
-          if (route == null) {
-            // L0 Tab Roots (5 preserved tabs + future PinnedSpace)
-            when (target.tab) {
+          if (route == null || route == MobileRoute.NotesBrowse) {
+            when (if (route == MobileRoute.NotesBrowse) MobileTab.Notes else target.tab) {
               MobileTab.Ada -> renderChatSurface(
                 chatConn = connection.forAdaRoot(),
                 isAdaRootSurface = true,
               )
-              MobileTab.Conversations -> ConversationsScreen(
-                connection = connection,
-                insets = tabRootInsets,
-                onSearchChange = onConversationSearchChange,
-                onRefresh = onRefreshConversations,
-                onLoadMore = onLoadMoreConversations,
-                onCreateConversation = ::openNewOrdinaryDraft,
-                onStartWithAgent = { agentId ->
-                  navState.openOrdinaryChat(
-                    conversationId = null,
-                    draftId = "pending-draft",
-                    agentId = agentId,
-                  )
-                  onCreateAgentConversation(agentId)
-                },
-                onReloadAgents = onReloadAgents,
-                onSelectConversation = ::openConversationRoute,
-                onSelectTaskChild = { taskId, cid ->
-                  navState.openTaskChat(taskId = taskId, conversationId = cid)
-                  onSelectTaskChildConversation(taskId, cid)
-                },
-                onBeginRename = onBeginRename,
-                onTogglePin = onTogglePin,
-                onToggleArchive = onToggleArchive,
-                onMarkRead = onMarkConversationRead,
-                onMarkAllRead = onMarkAllConversationsRead,
-                onBatchConversations = onBatchConversations,
-                onBeginShare = onBeginConversationShare,
-                onScheduleDelete = onScheduleDelete,
-                onUndoDelete = onUndoDelete,
-                onExit = null,
-                startSearching = false,
-                onScope = onConversationScope,
-                onLoadProjects = onLoadProgressProjects,
-                onOpenSidebar = openSidebar,
-                bottomChromeInset = tabBottomChromeInset,
-                scrollToTopRevision = navState.scrollToTopRevision(MobileTab.Conversations),
-                sidebarGesture = sidebarGesture,
-              )
+              MobileTab.Conversations -> Column(Modifier.fillMaxSize().padding(tabRootInsets)) {
+                XopcPageHeader(backTag = "chat-header-sidebar", onBack = openSidebar,
+                  title = stringResource(R.string.tab_conversations), leadingContent = {
+                    IconButton(onClick = openSidebar, modifier = Modifier.testTag("chat-header-sidebar")) {
+                      Icon(painterResource(R.drawable.action_menu), stringResource(R.string.chat_open_drawer))
+                    }
+                  })
+                if (openingOrdinaryDraft || connection.creatingConversation) {
+                  BrandLoadingPanel()
+                } else {
+                  Button(onClick = { openNewOrdinaryDraft() }, modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Text(stringResource(R.string.assistant_action_new_chat))
+                  }
+                }
+              }
               MobileTab.Workbench -> ProgressScreen(
                 state = connection.progress.takeIf { it.gatewayId == gatewayId }
                   ?: ProgressUiState(gatewayId = gatewayId, loading = true),
@@ -2805,6 +2848,8 @@ internal fun MainContent(
                 },
                 chatBusy = connection.creatingConversation || openingProjectChat,
                 initialPage = "overview",
+                dockSearchQuery = dockSearch.query,
+                onDockSearchTitle = dockSearch::setWorkbenchTitle,
                 onExit = null,
                 onOpenLibrary = { navState.selectTab(MobileTab.Library) },
                 onOpenSidebar = openSidebar,
@@ -2850,13 +2895,25 @@ internal fun MainContent(
                 onNoteFileContent = onNoteFileContent,
                 onUploadSpaceFile = onUploadSpaceFile,
                 voiceNotes = voiceNotes,
-                onExit = null,
-                onOpenSidebar = openSidebar,
+                onExit = if (route == MobileRoute.NotesBrowse) ::popCurrentRoute else null,
+                onOpenSidebar = if (route == MobileRoute.NotesBrowse) null else openSidebar,
+                dockSearchQuery = dockSearch.query.takeIf { route == null },
                 bottomChromeInset = tabBottomChromeInset,
                 scrollToTopRevision = navState.scrollToTopRevision(MobileTab.Notes),
                 onNavigateRoute = { nextRoute -> navState.push(nextRoute) },
                 onPendingVoiceCountChange = { notesPendingVoiceCount = it },
                 sidebarGesture = sidebarGesture,
+              )
+              MobileTab.More -> MobileMoreScreen(
+                tabRootInsets, tabBottomChromeInset, openSidebar,
+                dockSearchQuery = dockSearch.query,
+                onReorderingChange = dockSearch::updateMoreEditing,
+                onEditTabs = { tabEditorRequest = BottomTabEditorRequest() },
+                visibleTabs = resolvedSpaceLayout.visibleBottomTabs,
+                onReplaceShortcut = ::replaceMoreShortcut,
+                onOpenProgress = { navState.selectTab(MobileTab.Workbench) }
+                  .takeIf { MobileTab.Workbench !in resolvedSpaceLayout.visibleBottomTabs },
+                onOpen = { navState.push(it) },
               )
               MobileTab.Library -> {
                 val profile = connection.profile
@@ -2878,6 +2935,7 @@ internal fun MainContent(
                     },
                     onUse = onUseLibraryFile,
                     onOpenSidebar = openSidebar,
+                    dockSearchQuery = dockSearch.query,
                     bottomChromeInset = tabBottomChromeInset,
                     scrollToTopRevision = navState.scrollToTopRevision(target.tab),
                     sidebarGesture = sidebarGesture,
@@ -2885,9 +2943,10 @@ internal fun MainContent(
                 }
               }
               is MobileTab.PinnedSpace -> {
+                val spaceTab = target.tab as MobileTab.PinnedSpace
                 val profile = connection.profile
                 val pinnedSpace = spaces.firstOrNull {
-                  it.extensionId == target.tab.spaceId || it.id == target.tab.spaceId
+                  it.extensionId == spaceTab.spaceId || it.id == spaceTab.spaceId
                 }
                 if (profile != null && spacesAccess != null && pinnedSpace != null) {
                   SpaceContainerScreen(
@@ -2895,6 +2954,7 @@ internal fun MainContent(
                     profile = profile,
                     spacesAccess = spacesAccess,
                     isPinnedTabRoot = true,
+                    findInPage = dockSearch.query,
                     bottomChromeInset = tabBottomChromeInset,
                     onOpenSidebar = openSidebar,
                     onBack = null,
@@ -2912,11 +2972,23 @@ internal fun MainContent(
           } else {
             // L1 Pushed Routes (bottom tab bar automatically hidden, `< Back` shown)
             when (route) {
+              MobileRoute.NotesBrowse -> Unit
+              MobileRoute.MoreBrowse -> MobileMoreScreen(
+                rootInsets, 0.dp, ::popCurrentRoute, asDestination = true,
+                onEditTabs = { tabEditorRequest = BottomTabEditorRequest() },
+                visibleTabs = resolvedSpaceLayout.visibleBottomTabs,
+                onReplaceShortcut = ::replaceMoreShortcut,
+                onOpenProgress = { navState.selectTab(MobileTab.Workbench) }
+                  .takeIf { MobileTab.Workbench !in resolvedSpaceLayout.visibleBottomTabs },
+                onOpen = { navState.push(it) },
+              )
               is MobileRoute.SessionChat -> {
                 if (route.effectiveConversationId == connection.selectedConversationId) {
-                  renderChatSurface(chatConn = connection, isAdaRootSurface = false, sessionChatRoute = route)
+                  renderChatSurface(chatConn = connection, isAdaRootSurface = false, sessionChatRoute = route,
+                    isOrdinaryRootSurface = target.tab == MobileTab.Conversations && navState.isAtRoot)
                 } else {
-                  ChatRouteLoading("session-chat-back", rootInsets, ::popCurrentRoute)
+                  val atRoot = target.tab == MobileTab.Conversations && navState.isAtRoot
+                  ChatRouteLoading("session-chat-back", rootInsets, if (atRoot) openSidebar else ::popCurrentRoute)
                 }
               }
               is MobileRoute.TaskChat -> {
@@ -3050,11 +3122,12 @@ internal fun MainContent(
                 onLoadProjects = onLoadProgressProjects,
               )
               is MobileRoute.TaskDetail, is MobileRoute.TaskEditor, is MobileRoute.ProjectDetail,
-              MobileRoute.Automations, is MobileRoute.AutomationDetail, is MobileRoute.AutomationRun -> {
+              MobileRoute.ProjectsBrowse, MobileRoute.Automations, is MobileRoute.AutomationDetail, is MobileRoute.AutomationRun -> {
                 val initialPage = when (route) {
                   is MobileRoute.TaskDetail -> "detail"
                   is MobileRoute.TaskEditor -> "create"
                   is MobileRoute.ProjectDetail -> "project"
+                  MobileRoute.ProjectsBrowse -> "projects"
                   MobileRoute.Automations -> "automations"
                   is MobileRoute.AutomationDetail -> "automation"
                   is MobileRoute.AutomationRun -> "automation-run"
@@ -3416,67 +3489,41 @@ internal fun MainContent(
         state = sidebar,
         width = sidebarWidth,
         creatingConversation = connection.creatingConversation,
-        onClose = { setSidebarOpen(false) },
-        onSearch = {
+        recentConversations = connection.recentConversations.orEmpty().filter { it.id != assistantConversationId },
+        selectedConversationId = conversationId,
+        nextOffset = connection.recentConversationsNextOffset,
+        loading = connection.recentConversationsLoading,
+        loadError = connection.recentConversationsError,
+        onLoadMore = onLoadMoreRecentConversations,
+        onRetry = if (connection.recentConversationsNextOffset == null) onRefreshRecentConversations
+          else onLoadMoreRecentConversations,
+        onRecent = { id ->
           setSidebarOpen(false)
-          navState.openSidebarTool(MobileRoute.ConversationSearch(autoFocusSearch = true))
+          openConversationRoute(id)
         },
-        onCapability = { section ->
+        onHistory = {
           setSidebarOpen(false)
-          navState.openSidebarTool(MobileRoute.Capabilities(section = section))
-        },
-        onAutomations = {
-          setSidebarOpen(false)
-          navState.openSidebarTool(MobileRoute.Automations)
-        },
-        onShareCenter = {
-          setSidebarOpen(false)
-          navState.openSidebarTool(MobileRoute.ShareCenter)
-        },
-        onAboutYou = {
-          setSidebarOpen(false)
-          navState.openSidebarTool(MobileRoute.AboutYou())
-        },
-        onGoals = {
-          setSidebarOpen(false)
-          navState.openSidebarTool(MobileRoute.UserGoals)
-        },
-        onNew = {
-          setSidebarOpen(false)
-          openNewOrdinaryDraft()
+          onConversationSearchChange("")
+          navState.openSidebarTool(MobileRoute.ConversationSearch(autoFocusSearch = false))
         },
         onSettings = {
           setSidebarOpen(false)
           navState.openSidebarTool(MobileRoute.Settings())
         },
-        spaces = spaces,
-        pinnedSpaceIds = resolvedSpaceLayout.visibleBottomTabs
-          .filterIsInstance<MobileTab.PinnedSpace>()
-          .map { it.spaceId }
-          .toSet(),
-        activeScheduledSpaceIds = resolvedSpaceLayout.activeScheduledSpaceIds,
-        relocatedCoreTabs = resolvedSpaceLayout.relocatedCoreTabs,
-        selectedTab = activeTab,
-        conversationsUnread = connection.conversationUnreadTotal,
-        conversationsActive = connection.conversationsActiveRunCount > 0,
-        workbenchAttention = workbenchAttention,
-        notesPendingRecording = notesPendingVoiceCount > 0,
-        onOpenRelocatedTab = { relocated ->
+        onMore = {
           setSidebarOpen(false)
-          navState.selectTab(relocated.toMobileTab())
+          navState.openSidebarTool(MobileRoute.MoreBrowse)
         },
-        onOpenSpace = { selected ->
+        onClose = { setSidebarOpen(false) },
+        onSearch = {
           setSidebarOpen(false)
-          navState.openSpace(selected.extensionId)
+          navState.openSidebarTool(MobileRoute.ConversationSearch(autoFocusSearch = true))
         },
-        onOpenSpacesHub = {
+        onNew = {
           setSidebarOpen(false)
-          navState.openSidebarTool(MobileRoute.SpacesHub)
+          openNewOrdinaryDraft()
         },
-        onManageBottomTabs = {
-          setSidebarOpen(false)
-          tabEditorRequest = BottomTabEditorRequest()
-        },
+
       )
     },
   )
@@ -3748,7 +3795,7 @@ private fun ConnectionUiState.matchesComposer(gatewayId: String?, conversationId
 @Composable
 private fun MainBottomSurface(tag: String, expanded: Boolean, embeddedInDock: Boolean = false,
   content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-  Column(modifier = Modifier.fillMaxWidth().padding(horizontal = if (embeddedInDock) 0.dp else 12.dp).testTag(tag)
+  Column(modifier = Modifier.fillMaxWidth().padding(horizontal = if (embeddedInDock) 0.dp else ROOT_DOCK_HORIZONTAL_PADDING).testTag(tag)
     .background(if (expanded) MaterialTheme.colorScheme.surface else Color.Transparent, themedCorners(XopcDesignTokens.RadiusComposer)),
     content = content)
 }
@@ -3869,13 +3916,17 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
   onVoiceCancel: () -> Unit, onVoiceRetry: () -> Unit,
   onDismissVoiceError: () -> Unit, onDismissError: () -> Unit,
   onObserveSuggestion: (String?) -> Unit, onAcceptSuggestion: (String) -> String?,
-  onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem>) {
+  onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem>, rootChat: Boolean, embeddedInDock: Boolean) {
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
   var composerFocused by remember { mutableStateOf(false) }
-  val expandedComposer = composerValue.text.isNotEmpty() || connection.draftRefs.isNotEmpty() ||
-    connection.draftAttachments.isNotEmpty()
   val showVoicePad = voiceMode || voicePhase != "idle"
+  val hasPayload = composerValue.text.isNotBlank() || connection.draftRefs.isNotEmpty() ||
+    connection.draftAttachments.isNotEmpty()
+  val expandedComposer = (rootChat && composerFocused && !showVoicePad) ||
+    composerValue.text.isNotEmpty() || connection.draftRefs.isNotEmpty() || connection.draftAttachments.isNotEmpty()
+  val showRootVoiceToggle = showVoicePad || (!hasPayload && connection.activeRunId == null)
+  val voiceToggleDisabled = voiceBusy || voicePhase != "idle" || connection.sending
   val lifecycleOwner = LocalLifecycleOwner.current
   var foreground by remember(lifecycleOwner) {
     mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
@@ -3896,7 +3947,7 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
     onDispose { if (canSuggest) onObserveSuggestion(null) }
   }
   val suggestion = connection.nextTurnSuggestion?.takeIf {
-    canSuggest && it.conversationId == connection.selectedConversationId &&
+    canSuggest && !composerFocused && it.conversationId == connection.selectedConversationId &&
       it.transcriptId == connection.historyTranscriptId && it.locale == locale
   }
   val toggleActions: () -> Unit = {
@@ -3905,6 +3956,22 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
       keyboardController?.hide()
     }
     onActionsOpenChange(!actionsOpen)
+  }
+  val suggestionContent: @Composable (Modifier) -> Unit = { modifier ->
+    if (suggestion != null) {
+      val label = stringResource(R.string.assistant_fill_suggestion, suggestion.prompt)
+      Row(modifier
+        .clickable(role = Role.Button) {
+          onAcceptSuggestion(suggestion.id)?.let { onComposerValueChange(TextFieldValue(it, TextRange(it.length))) }
+        }
+        .semantics { contentDescription = label }
+        .testTag("assistant-next-turn-suggestion"), verticalAlignment = Alignment.CenterVertically) {
+        Text(suggestion.prompt, Modifier.weight(1f, fill = false).clearAndSetSemantics {},
+          style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(" ↳", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+    }
   }
   Column(modifier = Modifier.fillMaxWidth()) {
     val feedback = when {
@@ -3958,13 +4025,16 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
     Surface(
       shape = themedCorners(XopcDesignTokens.RadiusComposer),
       color = if (actionsOpen) Color.Transparent else floatingPillSurfaceColor(composerScheme),
+      shadowElevation = if (rootChat && !actionsOpen && !embeddedInDock) ROOT_DOCK_SHADOW_ELEVATION else 0.dp,
       modifier = Modifier.fillMaxWidth().testTag("assistant-composer-shell"),
     ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-      Row(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.Bottom) {
+      Row(modifier = Modifier.fillMaxWidth()
+        .heightIn(min = ROOT_DOCK_CONTROL_HEIGHT).padding(horizontal = 4.dp),
+        verticalAlignment = if (rootChat && !expandedComposer) Alignment.CenterVertically else Alignment.Bottom) {
         if (!expandedComposer) {
-          VoiceInputToggle(voiceMode, voiceBusy || voicePhase != "idle" || connection.sending, onVoiceToggle)
+          if (rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
+          else VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
         }
         if (showVoicePad) {
           VoiceInputPad(Modifier.weight(1f), voiceHeld, voiceBusy, voicePhase,
@@ -3990,33 +4060,23 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
               innerTextField()
-              if (suggestion != null) {
-                val label = stringResource(R.string.assistant_fill_suggestion, suggestion.prompt)
-                Row(Modifier.align(Alignment.CenterStart).padding(end = 24.dp)
-                  .clickable(role = Role.Button) {
-                    onAcceptSuggestion(suggestion.id)?.let { onComposerValueChange(TextFieldValue(it, TextRange(it.length))) }
-                  }
-                  .semantics { contentDescription = label }
-                  .testTag("assistant-next-turn-suggestion"), verticalAlignment = Alignment.CenterVertically) {
-                  Text(suggestion.prompt, Modifier.weight(1f, fill = false).clearAndSetSemantics {},
-                    style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                  Text(" ↳", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-              }
+              suggestionContent(Modifier.align(Alignment.CenterStart).padding(end = 12.dp))
             }
           })
         if (!expandedComposer) {
-          AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
+          if (!rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
+          else if (showRootVoiceToggle) VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
           AssistantComposerButtons(connection, onSendMessage, onStopRun, voiceBusy || voiceHeld)
         }
       }
       if (expandedComposer) {
         Row(modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp),
           horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-          VoiceInputToggle(voiceMode, voiceBusy || voicePhase != "idle" || connection.sending, onVoiceToggle)
+          if (rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
+          else VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
           Spacer(Modifier.weight(1f))
-          AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
+          if (!rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
+          else if (showRootVoiceToggle) VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
           AssistantComposerButtons(connection, onSendMessage, onStopRun, voiceBusy || voiceHeld)
         }
       }
@@ -7536,5 +7596,407 @@ private fun PairingScreen(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 20.dp))
     }
+  }
+}
+
+
+private enum class MoreEntry(val id: String, val label: Int, val profile: Boolean = false) {
+  Workshop("more-spaces", R.string.more_app_workshop),
+  Projects("more-projects", R.string.progress_projects),
+  Automations("more-automations", R.string.progress_automations),
+  Notes("more-notes", R.string.tab_notes),
+  Library("more-library", R.string.library_title),
+  Capabilities("more-capabilities", R.string.capability_title),
+  Progress("more-progress", R.string.tab_progress),
+  About("more-about-you", R.string.about_you_title, true),
+  Goals("more-goals", R.string.me_goals, true),
+  Share("more-share-center", R.string.sidebar_share_center, true),
+  EditTabs("more-edit-tabs", R.string.more_edit_tabs, true);
+
+  val pinTab: ReplaceableMobileTab?
+    get() = when (this) {
+      Notes -> ReplaceableMobileTab.Notes
+      Library -> ReplaceableMobileTab.Library
+      Progress -> ReplaceableMobileTab.Workbench
+      else -> null
+    }
+}
+
+private fun readMoreOrder(saved: String?): List<MoreEntry> {
+  val defaults = MoreEntry.entries
+  val entriesById = defaults.associateBy { it.id }
+  return (saved.orEmpty().split(',').mapNotNull(entriesById::get) + defaults).distinct()
+}
+
+private data class MoreCardDrag(val entry: MoreEntry, val start: Offset, val travel: Offset = Offset.Zero) {
+  val location: Offset get() = start + travel
+}
+
+@Composable
+private fun MobileMoreScreen(
+  insets: PaddingValues,
+  bottomInset: Dp,
+  onSidebar: () -> Unit,
+  asDestination: Boolean = false,
+  dockSearchQuery: String = "",
+  onReorderingChange: (Boolean) -> Unit = {},
+  onEditTabs: () -> Unit,
+  onOpenProgress: (() -> Unit)?,
+  visibleTabs: List<MobileTab>,
+  onReplaceShortcut: (ReplaceableMobileTab, ReplaceableMobileTab) -> Unit,
+  onOpen: (MobileRoute) -> Unit,
+) {
+  val context = LocalContext.current
+  val preferences = remember(context) { context.getSharedPreferences("more-layout", android.content.Context.MODE_PRIVATE) }
+  var savedOrder by remember(preferences) { mutableStateOf(readMoreOrder(preferences.getString("card-order", null))) }
+  var draftOrder by remember { mutableStateOf<List<MoreEntry>?>(null) }
+  val editing = draftOrder != null
+  val order = draftOrder ?: savedOrder
+  val keyword = dockSearchQuery.trim()
+  val matchingEntries = order.filter { stringResource(it.label).contains(keyword, ignoreCase = true) }
+  val functionEntries = matchingEntries.filter { !it.profile && (it != MoreEntry.Progress || onOpenProgress != null) }
+  val profileEntries = matchingEntries.filter { it.profile }
+  val matchingCategories = CapabilityCategory.entries.filter {
+    stringResource(it.title).contains(keyword, ignoreCase = true)
+  }
+  LaunchedEffect(editing) { onReorderingChange(editing) }
+  val frames = remember { mutableMapOf<MoreEntry, Rect>() }
+  var drag by remember { mutableStateOf<MoreCardDrag?>(null) }
+  var dropTarget by remember { mutableStateOf<MoreEntry?>(null) }
+  var capabilitiesExpanded by rememberSaveable { mutableStateOf(false) }
+  val palette = LocalNoteSemanticColors.current
+  val scheme = MaterialTheme.colorScheme
+  val motionAllowed = rememberMotionAllowed()
+  val wiggle = if (editing && motionAllowed) {
+    val transition = rememberInfiniteTransition(label = "More card editing")
+    transition.animateFloat(
+      initialValue = -1.1f, targetValue = 1.1f,
+      animationSpec = infiniteRepeatable(tween(205), RepeatMode.Reverse), label = "Card rotation",
+    )
+  } else null
+
+  fun moveCard(source: MoreEntry, target: MoreEntry) {
+    val current = draftOrder ?: return
+    if (source == target || source.profile != target.profile) return
+    draftOrder = current.toMutableList().apply {
+      val destination = indexOf(target)
+      remove(source)
+      add(destination, source)
+    }
+  }
+
+  fun cancelEditing() {
+    drag = null
+    dropTarget = null
+    draftOrder = null
+  }
+
+  fun saveOrder() {
+    val next = draftOrder ?: return
+    preferences.edit().putString("card-order", next.joinToString(",") { it.id }).apply()
+    savedOrder = next
+    cancelEditing()
+  }
+
+  BackHandler(enabled = editing, onBack = ::cancelEditing)
+  val renderCard: @Composable (MoreEntry, Modifier) -> Unit = { entry, itemModifier ->
+    val (icon, route) = when (entry) {
+      MoreEntry.Workshop -> R.drawable.more_workshop to MobileRoute.SpacesHub
+      MoreEntry.Projects -> R.drawable.more_projects to MobileRoute.ProjectsBrowse
+      MoreEntry.Automations -> R.drawable.more_automations to MobileRoute.Automations
+      MoreEntry.Notes -> R.drawable.more_notes to MobileRoute.NotesBrowse
+      MoreEntry.Library -> R.drawable.more_library to MobileRoute.LibraryBrowse
+      MoreEntry.Capabilities -> R.drawable.more_capabilities to null
+      MoreEntry.Progress -> R.drawable.chat_dock_progress to null
+      MoreEntry.About -> R.drawable.more_profile to MobileRoute.AboutYou()
+      MoreEntry.Goals -> R.drawable.more_goals to MobileRoute.UserGoals
+      MoreEntry.Share -> R.drawable.more_share to MobileRoute.ShareCenter
+      MoreEntry.EditTabs -> R.drawable.more_tablayout to null
+    }
+    val (fill, tint) = when (entry) {
+      MoreEntry.Projects, MoreEntry.Goals -> palette.amberBg to palette.amberFg
+      MoreEntry.Automations, MoreEntry.EditTabs -> palette.purpleBg to palette.purpleFg
+      MoreEntry.Notes, MoreEntry.Share -> palette.mintBg to palette.mintFg
+      MoreEntry.Library -> scheme.surfaceContainer to scheme.onSurfaceVariant
+      else -> palette.blueBg to palette.blueFg
+    }
+    val pinTab = entry.pinTab
+    val activeDrag = drag?.takeIf { it.entry == entry }
+    val group = if (entry.profile) profileEntries else functionEntries
+    val position = group.indexOf(entry)
+    val earlier = stringResource(R.string.more_move_earlier)
+    val later = stringResource(R.string.more_move_later)
+    val dragModifier = if (editing) Modifier
+      .pointerInput(entry, onOpenProgress != null) {
+        detectDragGestures(
+          onDragStart = { local ->
+            val frame = frames[entry]
+            if (frame != null) drag = MoreCardDrag(entry, frame.topLeft + local)
+          },
+          onDrag = { change, amount ->
+            val current = drag
+            if (current?.entry == entry) {
+              change.consume()
+              val next = current.copy(travel = current.travel + amount)
+              drag = next
+              dropTarget = frames.entries.firstOrNull { (candidate, frame) ->
+                candidate != entry && candidate.profile == entry.profile && next.location in frame
+              }?.key
+            }
+          },
+          onDragEnd = {
+            dropTarget?.let { moveCard(entry, it) }
+            drag = null
+            dropTarget = null
+          },
+          onDragCancel = {
+            drag = null
+            dropTarget = null
+          },
+        )
+      }
+      .semantics {
+        customActions = buildList {
+          group.getOrNull(position - 1)?.let { target ->
+            add(CustomAccessibilityAction(earlier) { moveCard(entry, target); true })
+          }
+          group.getOrNull(position + 1)?.let { target ->
+            add(CustomAccessibilityAction(later) { moveCard(entry, target); true })
+          }
+        }
+      }
+    else Modifier
+    DisposableEffect(entry) { onDispose { frames.remove(entry) } }
+    Box(
+      itemModifier.zIndex(if (activeDrag != null) 2f else 0f)
+        .onGloballyPositioned { frames[entry] = it.boundsInWindow() }
+        .then(dragModifier),
+    ) {
+      MoreCard(
+        label = entry.label, icon = icon, tag = entry.id, fill = fill, tint = tint,
+        expanded = capabilitiesExpanded.takeIf { entry == MoreEntry.Capabilities && !editing },
+        pinTargets = if (pinTab != null) BottomTabLayoutEditor.shortcutReplacementTargets(visibleTabs, pinTab) else emptyList(),
+        onPin = { target -> pinTab?.let { onReplaceShortcut(it, target) } },
+        editing = editing,
+        dropTarget = dropTarget == entry,
+        modifier = Modifier.graphicsLayer {
+          translationX = activeDrag?.travel?.x ?: 0f
+          translationY = activeDrag?.travel?.y ?: 0f
+          scaleX = if (activeDrag == null) 1f else 1.035f
+          scaleY = scaleX
+          rotationZ = if (activeDrag == null) (wiggle?.value ?: 0f) * if (position % 2 == 0) 1f else -1f else 0f
+        },
+        onReorder = { draftOrder = savedOrder },
+        onClick = {
+          when (entry) {
+            MoreEntry.Capabilities -> capabilitiesExpanded = !capabilitiesExpanded
+            MoreEntry.Progress -> onOpenProgress?.invoke()
+            MoreEntry.EditTabs -> onEditTabs()
+            else -> if (route != null) onOpen(route)
+          }
+        },
+      )
+    }
+  }
+
+  Column(
+    Modifier.fillMaxSize().padding(insets).background(scheme.background),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    XopcPageHeader(
+      backTag = "more-back",
+      onBack = onSidebar,
+      title = stringResource(if (editing) R.string.more_reorder else R.string.tab_more),
+      leadingContent = when {
+        editing -> { { MoreHeaderButton(R.drawable.action_close, R.string.progress_cancel, "more-reorder-cancel", ::cancelEditing) } }
+        asDestination -> null
+        else -> { { MoreHeaderButton(R.drawable.action_menu, R.string.chat_open_drawer, "more-sidebar", onSidebar) } }
+      },
+      actions = {
+        if (editing) {
+          MoreHeaderButton(R.drawable.action_check_circle, R.string.more_reorder_done, "more-reorder-done", ::saveOrder)
+        } else {
+          MoreHeaderButton(R.drawable.action_settings, R.string.settings_title, "more-settings") {
+            onOpen(MobileRoute.Settings())
+          }
+        }
+      },
+    )
+    LazyVerticalGrid(
+      columns = GridCells.Fixed(2),
+      modifier = Modifier.widthIn(max = 592.dp).fillMaxWidth().weight(1f).testTag("more-list"),
+      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomInset + 16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      items(functionEntries, key = { it.id }) { entry ->
+        renderCard(entry, if (keyword.isEmpty()) Modifier.animateItem() else Modifier)
+      }
+      if (!editing && (capabilitiesExpanded || keyword.isNotEmpty()) && matchingCategories.isNotEmpty()) {
+        item("capability-categories", span = { GridItemSpan(maxLineSpan) }) {
+          MoreLinks {
+            matchingCategories.forEach { category ->
+              MoreLink(category.title, "more-capability-${category.key}") { onOpen(MobileRoute.Capabilities(category.key)) }
+            }
+          }
+        }
+      }
+      if (profileEntries.isNotEmpty()) item("profile-heading", span = { GridItemSpan(maxLineSpan) }) {
+        Text(stringResource(R.string.tab_me), Modifier.padding(start = 4.dp, top = 4.dp),
+          style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+      }
+      if (keyword.isNotEmpty() && functionEntries.isEmpty() && profileEntries.isEmpty() && matchingCategories.isEmpty()) {
+        item("no-results", span = { GridItemSpan(maxLineSpan) }) {
+          XopcEmptyState(message = stringResource(R.string.dock_search_no_results))
+        }
+      }
+      items(profileEntries, key = { it.id }) { entry ->
+        renderCard(entry, if (keyword.isEmpty()) Modifier.animateItem() else Modifier)
+      }
+      if (!editing && keyword.isEmpty()) item("more-pin-hint", span = { GridItemSpan(maxLineSpan) }) {
+        Text(stringResource(R.string.more_pin_hint),
+          Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp).testTag("more-pin-hint"),
+          style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center)
+      }
+    }
+  }
+}
+
+@Composable
+private fun MoreHeaderButton(
+  @androidx.annotation.DrawableRes icon: Int,
+  @androidx.annotation.StringRes label: Int,
+  tag: String,
+  onClick: () -> Unit,
+) {
+  IconButton(
+    onClick = onClick,
+    modifier = Modifier.size(44.dp).background(floatingPillSurfaceColor(MaterialTheme.colorScheme), CircleShape).testTag(tag),
+  ) {
+    Icon(painterResource(icon), stringResource(label), Modifier.size(22.dp))
+  }
+}
+
+@Composable
+private fun MoreCard(
+  @androidx.annotation.StringRes label: Int,
+  @androidx.annotation.DrawableRes icon: Int,
+  tag: String,
+  fill: Color,
+  tint: Color,
+  expanded: Boolean? = null,
+  pinTargets: List<ReplaceableMobileTab> = emptyList(),
+  onPin: (ReplaceableMobileTab) -> Unit = {},
+  editing: Boolean,
+  dropTarget: Boolean,
+  modifier: Modifier,
+  onReorder: () -> Unit,
+  onClick: () -> Unit,
+) {
+  val pinMenu = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+  var queuedMenuAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+  val scheme = MaterialTheme.colorScheme
+  val shape = MaterialTheme.shapes.large
+  val pinAction = stringResource(R.string.more_pin_to_tab)
+  val haptics = LocalHapticFeedback.current
+  val systemConfiguration = LocalViewConfiguration.current
+  val cardConfiguration = remember(systemConfiguration) {
+    object : ViewConfiguration by systemConfiguration {
+      override val longPressTimeoutMillis = systemConfiguration.longPressTimeoutMillis.let { duration ->
+        if (duration > 500L) duration else duration.coerceAtMost(300L)
+      }
+    }
+  }
+  LaunchedEffect(pinMenu.isIdle, pinMenu.currentState) {
+    if (pinMenu.isIdle && !pinMenu.currentState) {
+      val action = queuedMenuAction
+      queuedMenuAction = null
+      action?.invoke()
+    }
+  }
+  Box(modifier) {
+    val interaction = if (editing) Modifier else Modifier.combinedClickable(
+      onClick = onClick, role = Role.Button, hapticFeedbackEnabled = false,
+      onLongClick = {
+        haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+        pinMenu.targetState = true
+      },
+    )
+    CompositionLocalProvider(LocalViewConfiguration provides cardConfiguration) {
+      Column(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 108.dp).clip(shape).background(scheme.surface)
+          .then(if (dropTarget) Modifier.border(1.dp, scheme.primary, shape) else Modifier)
+          .then(interaction).testTag(tag).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+          Box(Modifier.size(40.dp).background(fill, MaterialTheme.shapes.medium), contentAlignment = Alignment.Center) {
+            Icon(painterResource(icon), null, Modifier.size(24.dp), tint = tint)
+          }
+          if (expanded != null) {
+            Icon(painterResource(R.drawable.action_chevron_down), null,
+              Modifier.size(16.dp).rotate(if (expanded) 180f else 0f), tint = scheme.onSurfaceVariant)
+          }
+        }
+        Text(stringResource(label), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+      }
+    }
+    if (!editing) {
+      MoreCardMenu(pinMenu, onDismiss = { pinMenu.targetState = false }) {
+        if (pinTargets.isNotEmpty()) Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)) {
+          Text(pinAction, style = MaterialTheme.typography.titleSmall)
+          Text(stringResource(R.string.more_pin_replace), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        }
+        pinTargets.forEach { target ->
+          val (title, icon) = when (target) {
+            ReplaceableMobileTab.Workbench -> R.string.tab_progress to R.drawable.chat_dock_progress
+            ReplaceableMobileTab.Notes -> R.string.tab_notes to R.drawable.more_notes
+            ReplaceableMobileTab.Library -> R.string.library_title to R.drawable.more_library
+            ReplaceableMobileTab.Conversations -> R.string.tab_conversations to R.drawable.chat_dock_conversations
+          }
+          DropdownMenuItem(
+            text = { Text(stringResource(title)) },
+            leadingIcon = { Icon(painterResource(icon), null, Modifier.size(20.dp)) },
+            modifier = Modifier.testTag("more-pin-replace-${target.wireKey}"),
+            onClick = {
+              if (pinMenu.targetState) {
+                queuedMenuAction = { onPin(target) }
+                pinMenu.targetState = false
+              }
+            },
+          )
+        }
+        DropdownMenuItem(
+          text = { Text(stringResource(R.string.more_reorder)) },
+          modifier = Modifier.testTag("more-reorder-menu"),
+          onClick = {
+            if (pinMenu.targetState) {
+              queuedMenuAction = onReorder
+              pinMenu.targetState = false
+            }
+          },
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun MoreLinks(content: @Composable ColumnScope.() -> Unit) {
+  Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
+    Column(Modifier.fillMaxWidth(), content = content)
+  }
+}
+
+@Composable
+private fun MoreLink(@androidx.annotation.StringRes label: Int, tag: String, onClick: () -> Unit) {
+  Row(
+    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick)
+      .padding(horizontal = 16.dp).testTag(tag),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(stringResource(label), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+    Icon(painterResource(R.drawable.action_chevron_right), null, Modifier.size(16.dp),
+      tint = MaterialTheme.colorScheme.onSurfaceVariant)
   }
 }

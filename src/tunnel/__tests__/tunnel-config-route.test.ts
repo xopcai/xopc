@@ -128,4 +128,69 @@ describe('PATCH /api/config tunnel key', () => {
     expect(service.currentConfig.tunnel.enabled).toBe(false);
     expect(service.currentConfig.tunnel.autoStart).toBe(false);
   });
+
+  it('nudges an active or reconnecting tunnel via POST /api/tunnel/reconnect', async () => {
+    const tunnel = getTunnelService();
+    vi.spyOn(tunnel, 'getStatus').mockReturnValue({
+      enabled: true,
+      state: 'reconnecting',
+      subdomain: 'abc',
+      publicUrl: 'https://abc.frp.xopc.ai',
+      connectedSince: null,
+      frpcPid: null,
+      lastHeartbeatAt: null,
+      lastError: null,
+      config: { autoStart: true, brokerUrl: 'https://frp.xopc.ai/api', transport: { tls: 'broker_terminated' } },
+    });
+    const nudge = vi.spyOn(tunnel, 'nudgeReconnect').mockResolvedValue({ action: 'woke_reconnect' });
+    const app = createHonoApp({ service: mockService(), token: 'gateway-secret-token' });
+
+    const res = await app.request('/api/tunnel/reconnect', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer gateway-secret-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'system-resume' }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, action: 'woke_reconnect' });
+    expect(nudge).toHaveBeenCalledOnce();
+  });
+
+  it('starts recovery via POST /api/tunnel/reconnect when autoStart tunnel is in error unless auth is blocked', async () => {
+    const tunnel = getTunnelService();
+    vi.spyOn(tunnel, 'getStatus').mockReturnValue({
+      enabled: false,
+      state: 'error',
+      subdomain: 'abc',
+      publicUrl: 'https://abc.frp.xopc.ai',
+      connectedSince: null,
+      frpcPid: null,
+      lastHeartbeatAt: null,
+      lastError: 'network unreachable',
+      config: { autoStart: true, brokerUrl: 'https://frp.xopc.ai/api', transport: { tls: 'broker_terminated' } },
+    });
+    const canAutoRecover = vi.spyOn(tunnel, 'canAutoRecover').mockReturnValue(true);
+    const start = vi.spyOn(tunnel, 'start').mockResolvedValue();
+    const app = createHonoApp({ service: mockService(), token: 'gateway-secret-token' });
+
+    const res = await app.request('/api/tunnel/reconnect', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer gateway-secret-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'network-change' }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, action: 'started_recovery' });
+    expect(start).toHaveBeenCalledWith('gateway-secret-token');
+
+    start.mockClear();
+    canAutoRecover.mockReturnValue(false);
+    const blockedRes = await app.request('/api/tunnel/reconnect', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer gateway-secret-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'network-change' }),
+    });
+    expect(blockedRes.status).toBe(200);
+    expect(await blockedRes.json()).toMatchObject({ ok: true, action: 'noop' });
+    expect(start).not.toHaveBeenCalled();
+  });
 });

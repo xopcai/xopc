@@ -134,6 +134,8 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   scrollToTopRevision: Int = 0,
   onNavigateRoute: ((MobileRoute) -> Unit)? = null,
   sidebarGesture: Modifier = Modifier,
+  dockSearchQuery: String? = null,
+  onDockSearchTitle: (Int) -> Unit = {},
   ) {
   var pendingHomeAction by remember(state.gatewayId) { mutableStateOf<ProgressHomeAction?>(null) }
   val navigation = rememberNavigationPreferences()
@@ -164,6 +166,16 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
     taskSearchOpen = false
     focusManager.clearFocus(force = true)
     keyboardController?.hide()
+  }
+  LaunchedEffect(page, dockSearchQuery) {
+    if (dockSearchQuery != null) {
+      onDockSearchTitle(when (page) {
+        "tasks" -> R.string.progress_search
+        "projects" -> R.string.progress_search_projects
+        else -> R.string.dock_search_progress
+      })
+      if (page == "tasks" && state.taskSearchText != dockSearchQuery) onSearchChange(dockSearchQuery)
+    }
   }
   LaunchedEffect(page, state.taskSearchText, state.taskSearch) {
     if (page == "tasks" && state.taskSearchText.trim() != state.taskSearch) {
@@ -513,7 +525,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   @Composable
   fun WorkPageContent(target: String) {
     when (target) {
-      "projects" -> ProgressProjects(state, onLoadProjects, ::openProject, projectSearchOpen, page == target, workbenchBottomPadding)
+      "projects" -> ProgressProjects(state, onLoadProjects, ::openProject, projectSearchOpen, page == target, workbenchBottomPadding, dockSearchQuery)
       "tasks" -> ProgressTaskList(state, taskFilter, { taskFilter = it }, onRefreshTasks,
         onLoadMore, onSearchChange, onSubmitSearch, taskSearchOpen, page == target,
         onCreateTaskWithChat, workbenchBottomPadding) { task -> onOpenTaskChat(task.id) }
@@ -522,7 +534,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
         { action ->
           val taskId = action.reviewTaskId
           if (taskId != null) onOpenTaskChat(taskId) else pendingHomeAction = action
-        }, ::openRun, onOpenLibrary, workbenchBottomPadding)
+        }, ::openRun, onOpenLibrary, workbenchBottomPadding, dockSearchQuery.orEmpty())
     }
   }
   val motionAllowed = rememberMotionAllowed()
@@ -562,7 +574,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
             navigation.rememberSelection("automation-filter", it)
           }
         } else if (page == "projects") {
-          PageSearchButton(projectSearchOpen, R.string.progress_search_projects, "projects-open-search") {
+          if (dockSearchQuery == null) PageSearchButton(projectSearchOpen, R.string.progress_search_projects, "projects-open-search") {
             projectSearchOpen = !projectSearchOpen
           }
           XopcHeaderIconButton(onClick = { openProjectEditor("create") }, accent = true,
@@ -575,7 +587,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
           modifier = Modifier.testTag("project-open-actions")) {
           Icon(painterResource(R.drawable.action_add), stringResource(R.string.project_add_item))
         } else if (page == "tasks") {
-          PageSearchButton(taskSearchOpen, R.string.progress_search, "progress-open-search") {
+          if (dockSearchQuery == null) PageSearchButton(taskSearchOpen, R.string.progress_search, "progress-open-search") {
             if (taskSearchOpen) closeTaskSearch() else taskSearchOpen = true
           }
           XopcHeaderIconButton(onClick = { createTask(null) }, accent = true,
@@ -796,10 +808,10 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
 @Composable
 private fun ProgressProjects(state: ProgressUiState, onRefresh: () -> Unit,
   onOpenProject: (String) -> Unit, searchOpen: Boolean, active: Boolean,
-  bottomContentPadding: Dp = 20.dp) {
+  bottomContentPadding: Dp = 20.dp, dockSearchQuery: String? = null) {
   var search by rememberSaveable(state.gatewayId, searchOpen) { mutableStateOf("") }
   var filter by rememberSaveable(state.gatewayId) { mutableStateOf("all") }
-  val query = search.trim()
+  val query = (dockSearchQuery ?: search).trim()
   val matching = remember(state.projects, query) {
     state.projects.sortedWith(
       compareByDescending<ProgressProject> { it.pinnedAt != null }

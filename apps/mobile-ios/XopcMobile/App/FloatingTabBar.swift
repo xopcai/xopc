@@ -1,6 +1,11 @@
 import SwiftUI
 
 struct FloatingTabBar: View {
+    private static let itemHeight: CGFloat = 44
+    private static let pillPadding: CGFloat = 1
+    private static let pillWidth: CGFloat = 60
+    static let pillHeight = itemHeight + 2 * pillPadding
+
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.locale) private var locale
@@ -29,11 +34,6 @@ struct FloatingTabBar: View {
         locale.language.languageCode?.identifier == "zh"
     }
 
-    private var adaLabel: String {
-        let trimmed = assistant?.displayName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? "Ada" : trimmed
-    }
-
     private var floatingBackdrop: some View {
         VStack(spacing: 0) {
             LinearGradient(
@@ -46,9 +46,9 @@ struct FloatingTabBar: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 27)
+            .frame(height: MobileDockLayout.tabTopPadding + Self.pillHeight / 2)
             mobileTheme.canvas
-                .frame(height: 25 + bottomPadding)
+                .frame(height: Self.pillHeight / 2 + bottomPadding)
         }
         .ignoresSafeArea(edges: .bottom)
     }
@@ -59,11 +59,11 @@ struct FloatingTabBar: View {
                 tabButton(for: tab)
             }
         }
-        .padding(3)
-        .background(mobileTheme.panel, in: Capsule())
-        .frame(maxWidth: tabs.count <= 2 ? 216 : (tabs.count == 3 ? 296 : (tabs.count == 4 ? 384 : 440)))
-        .padding(.horizontal, 12)
-        .padding(.top, 2)
+        .padding(.horizontal, 3)
+        .padding(.vertical, Self.pillPadding)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, MobileDockLayout.horizontalPadding)
+        .padding(.top, MobileDockLayout.tabTopPadding)
         .padding(.bottom, bottomPadding)
         .frame(maxWidth: .infinity)
         .background(alignment: .bottom) {
@@ -90,51 +90,42 @@ struct FloatingTabBar: View {
             ? mobileTheme.active.opacity(0.92)
             : mobileTheme.action.opacity(0.13)
 
-        return VStack(spacing: 2) {
-            tabIcon(for: tab, selected: isSelected)
-                .frame(width: 22, height: 20)
-                .overlay(alignment: .topTrailing) {
-                    tabBadge(for: tab)
-                        .offset(x: 9, y: -5)
-                }
-            Text(verbatim: title)
-                .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 80)
-        }
-        .foregroundStyle(foreground)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 44)
-        .background { tabBackground(isSelected: isSelected, activeFill: activeFill) }
-        .contentShape(Capsule())
-        .onTapGesture { onSelect(tab) }
-        .onLongPressGesture(minimumDuration: 0.35) {
-            guard let onLongPressTab else { return }
-            longPressRevision += 1
-            onLongPressTab(tab)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: title))
-        .accessibilityValue(accessibilityValue(for: tab))
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction(named: Text(isZh ? "编辑底部导航" : "Edit Bottom Bar")) {
-            onLongPressTab?(tab)
-        }
-        .accessibilityIdentifier(tab.accessibilityID)
+        return tabIcon(for: tab, selected: isSelected)
+            .frame(width: 24, height: 24)
+            .overlay(alignment: .topTrailing) {
+                tabBadge(for: tab)
+                    .offset(x: 13, y: -4)
+            }
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: Self.itemHeight)
+            .background { tabBackground(isSelected: isSelected, activeFill: activeFill) }
+            .contentShape(Capsule())
+            .onTapGesture { onSelect(tab) }
+            .onLongPressGesture(minimumDuration: 0.35) {
+                guard let onLongPressTab else { return }
+                longPressRevision += 1
+                onLongPressTab(tab)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: title))
+            .accessibilityValue(accessibilityValue(for: tab))
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction(named: Text(isZh ? "编辑底部导航" : "Edit Bottom Bar")) {
+                onLongPressTab?(tab)
+            }
+            .accessibilityIdentifier(tab.accessibilityID)
     }
 
     @ViewBuilder
     private func tabBackground(isSelected: Bool, activeFill: Color) -> some View {
         if isSelected {
+            let pill = Capsule().fill(activeFill).frame(maxWidth: Self.pillWidth)
             if reduceMotion {
-                Capsule().fill(activeFill)
+                pill
             } else {
-                Capsule()
-                    .fill(activeFill)
-                    .matchedGeometryEffect(id: "floating-tab-active-pill", in: activePillNamespace)
+                pill.matchedGeometryEffect(id: "floating-tab-active-pill", in: activePillNamespace)
             }
         }
     }
@@ -146,18 +137,24 @@ struct FloatingTabBar: View {
             AssistantAvatar(
                 configuration: configuration,
                 agent: assistant,
-                size: 20,
+                size: 22,
                 active: selected,
                 working: assistantWorking
             )
             .accessibilityHidden(true)
         case .conversations:
-            Image(systemName: selected ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
-                .font(.subheadline.weight(selected ? .semibold : .medium))
+            Image("ChatDockConversations")
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 22, height: 22)
                 .accessibilityHidden(true)
         case .workbench:
-            Image(systemName: selected ? "square.grid.2x2.fill" : "square.grid.2x2")
-                .font(.subheadline.weight(selected ? .semibold : .medium))
+            Image("ChatDockProgress")
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 22, height: 22)
                 .accessibilityHidden(true)
         case .notes:
             Image(systemName: "note.text")
@@ -166,6 +163,13 @@ struct FloatingTabBar: View {
         case .library:
             Image(systemName: selected ? "doc.on.doc.fill" : "doc.on.doc")
                 .font(.subheadline.weight(selected ? .semibold : .medium))
+                .accessibilityHidden(true)
+        case .more:
+            Image("ChatDockMore")
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 22, height: 22)
                 .accessibilityHidden(true)
         case let .pinnedSpace(spaceID):
             let space = space(for: spaceID)
@@ -197,7 +201,7 @@ struct FloatingTabBar: View {
             if hasPendingRecording {
                 dotBadge(color: mobileTheme.onAttention)
             }
-        case .library, .pinnedSpace:
+        case .library, .more, .pinnedSpace:
             EmptyView()
         }
     }
@@ -236,15 +240,17 @@ struct FloatingTabBar: View {
     private func label(for tab: MobileTab) -> String {
         switch tab {
         case .ada:
-            adaLabel
+            isZh ? "助理" : "Assistant"
         case .conversations:
             isZh ? "对话" : "Chats"
         case .workbench:
-            isZh ? "工作台" : "Work"
+            isZh ? "进展" : "Progress"
         case .notes:
             isZh ? "笔记" : "Notes"
         case .library:
             isZh ? "资料库" : "Library"
+        case .more:
+            isZh ? "更多" : "More"
         case let .pinnedSpace(spaceID):
             BottomTabLayoutEditor.tabDisplayLabel(space(for: spaceID)?.name ?? spaceLabels[spaceID], fallback: spaceID)
         }
@@ -268,7 +274,7 @@ private extension FloatingTabBar {
                 return Text("待恢复录音")
             }
             return Text("")
-        case .library, .pinnedSpace:
+        case .library, .more, .pinnedSpace:
             return Text("")
         }
     }

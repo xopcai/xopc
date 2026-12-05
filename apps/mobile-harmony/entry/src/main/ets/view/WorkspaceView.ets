@@ -95,7 +95,7 @@ export struct XopcWorkspaceView {
   @Param createOnAppear: boolean = false;
   @Param projectId: string = '';
   @Param embeddedInWorkbench: boolean = false;
-  @Param workbenchSearchOpen: boolean = false;
+  @Param dockSearchQuery: string = '';
   @Param workbenchRefresh: number = 0;
   @Param bottomChromeInset: number = 0;
   @Event onExit: () => void = (): void => {};
@@ -127,7 +127,7 @@ export struct XopcWorkspaceView {
   @Local expandedTaskEvidenceId: string = '';
 
   aboutToAppear(): void {
-    if (this.embeddedInWorkbench) this.searchOpen = this.workbenchSearchOpen;
+    if (this.embeddedInWorkbench) this.search = this.dockSearchQuery;
     if (this.section === 'automations') {
       this.filter = appSettings.pageSelection('automation-filter', ['all', 'primary', 'secondary', 'attention'], 'all');
     }
@@ -141,11 +141,11 @@ export struct XopcWorkspaceView {
     if (this.embeddedInWorkbench) void this.model.list(this.section === 'tasks' ? this.search : '');
   }
 
-  @Monitor('workbenchSearchOpen')
+  @Monitor('dockSearchQuery')
   private updateWorkbenchSearch(): void {
     if (!this.embeddedInWorkbench) return;
-    this.searchOpen = this.workbenchSearchOpen;
-    if (!this.searchOpen) this.resetSearchOnClose();
+    this.search = this.dockSearchQuery;
+    if (this.section === 'tasks') this.scheduleTaskSearch(this.search);
   }
 
   private clearSearchTimer(): void {

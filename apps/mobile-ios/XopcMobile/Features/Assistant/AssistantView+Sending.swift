@@ -2,7 +2,8 @@ import Foundation
 
 extension AssistantView {
     func send(voice: MessageAttachment? = nil) {
-        guard let conversation, let scope = composerDraftScope,
+        guard voice != nil || !importingChatPhotos,
+              let conversation, let scope = composerDraftScope,
               scope == ComposerDraftStore.scope(configuration, conversationID: conversation.id) else { return }
         guard canSendOnChatConnection else {
             if let voice {

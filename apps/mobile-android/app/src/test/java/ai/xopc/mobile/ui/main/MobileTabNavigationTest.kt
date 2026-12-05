@@ -2,6 +2,9 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.AssistantRecord
+import ai.xopc.mobile.gateway.ReplaceableMobileTab
+import ai.xopc.mobile.gateway.SpaceScheduleResolver
+import ai.xopc.mobile.gateway.SpacesLayout
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,21 +28,44 @@ class MobileTabNavigationTest {
       MobileTab.coreTabs,
     )
     val defaults = MobileNavSnapshot.defaultStacks()
-    assertEquals(5, defaults.size)
+    assertEquals(6, defaults.size)
     for (tab in MobileTab.coreTabs) {
       assertTrue("Default stack for ${tab.key} must exist and start empty", defaults[tab]?.isEmpty() == true)
     }
   }
 
   @Test
-  fun coldStartDefaultsToAdaRootWithVisibleTabBarAndSwipe() {
+  fun coldStartDefaultsToConversationRootWithFourVisibleTabsAndSwipe() {
     val nav = MobileNavSnapshot()
-    assertEquals(MobileTab.Ada, nav.selectedTab)
+    assertEquals(MobileTab.Conversations, nav.selectedTab)
+    assertEquals(listOf(MobileTab.Conversations, MobileTab.Ada, MobileTab.Workbench, MobileTab.More),
+      MobileTab.primaryTabs)
+    val defaultLayout = SpaceScheduleResolver.resolveMobileTabLayout(
+      layout = SpacesLayout.Empty,
+      installedExtensionIds = emptySet(),
+      preferFourCoreTabs = true,
+    )
+    assertEquals(MobileTab.primaryTabs, defaultLayout.visibleBottomTabs)
     assertTrue(nav.isAtRoot)
     assertFalse(nav.sidebarOpen)
     assertTrue(nav.showBottomTabBar(imeVisible = false, fullScreenOverlayActive = false))
     assertTrue(nav.allowSidebarEdgeSwipe(fullScreenOverlayActive = false))
-    assertTrue(nav.shouldMarkAssistantRead(appInForeground = true, fullScreenOverlayActive = false))
+    assertFalse(nav.shouldMarkAssistantRead(appInForeground = true, fullScreenOverlayActive = false))
+  }
+
+  @Test
+  fun quickPinReplacesTheShortcutAndKeepsTheFourTabDock() {
+    val tabs = MobileTab.primaryTabs
+    val notes = ReplaceableMobileTab.Notes
+    val progress = ReplaceableMobileTab.Workbench
+    assertEquals(listOf(progress), BottomTabLayoutEditor.shortcutReplacementTargets(tabs, notes))
+    assertNull(BottomTabLayoutEditor.replaceShortcut(SpacesLayout.Empty, tabs, notes, ReplaceableMobileTab.Conversations))
+    val layout = requireNotNull(BottomTabLayoutEditor.replaceShortcut(SpacesLayout.Empty, tabs, notes, progress))
+    assertEquals(listOf("conversations", "notes", "more"), layout.mobileTabOrder)
+    val pinned = SpaceScheduleResolver.resolveMobileTabLayout(layout, emptySet(), preferFourCoreTabs = true).visibleBottomTabs
+    assertEquals(listOf(MobileTab.Conversations, MobileTab.Ada, MobileTab.Notes, MobileTab.More), pinned)
+    val restored = requireNotNull(BottomTabLayoutEditor.replaceShortcut(layout, pinned, progress, notes))
+    assertEquals(tabs, SpaceScheduleResolver.resolveMobileTabLayout(restored, emptySet(), preferFourCoreTabs = true).visibleBottomTabs)
   }
 
   @Test
@@ -58,7 +84,7 @@ class MobileTabNavigationTest {
     assertTrue(conversationsRoot.allowSidebarEdgeSwipe(fullScreenOverlayActive = false))
 
     // Entering any L1 screen forces bottom tab bar hidden and disables sidebar edge swipe
-    val pushed = conversationsRoot.openOrdinaryChat(conversationId = "chat-1")
+    val pushed = conversationsRoot.openOrdinaryChat(conversationId = "chat-1").push(MobileRoute.ConversationSearch())
     assertEquals(MobileTab.Conversations, pushed.selectedTab)
     assertFalse(pushed.isAtRoot)
     assertFalse(pushed.showBottomTabBar(imeVisible = false, fullScreenOverlayActive = false))
@@ -89,7 +115,7 @@ class MobileTabNavigationTest {
     nav = nav.selectTab(MobileTab.Conversations)
     assertEquals(1, nav.activeStack.size)
     assertEquals("conv-1", (nav.topRoute as MobileRoute.SessionChat).conversationId)
-    assertFalse(nav.showBottomTabBar(imeVisible = false, fullScreenOverlayActive = false))
+    assertTrue(nav.showBottomTabBar(imeVisible = false, fullScreenOverlayActive = false))
 
     // Returning to Workbench restores its deep stack intact
     nav = nav.selectTab(MobileTab.Workbench)
@@ -106,20 +132,18 @@ class MobileTabNavigationTest {
 
   @Test
   fun activeRetapPopsToRootOrTriggersScrollToTopAtRoot() {
-    var nav = MobileNavSnapshot()
-      .selectTab(MobileTab.Conversations)
-      .openOrdinaryChat(conversationId = "chat-1")
+    var nav = MobileNavSnapshot().openOrdinaryChat(conversationId = "chat-1")
     assertEquals(1, nav.activeStack.size)
     assertEquals(0, nav.scrollToTopRevision(MobileTab.Conversations))
 
-    // Active re-tap with non-empty stack pops to Conversations root
-    nav = nav.selectTab(MobileTab.Conversations)
-    assertTrue(nav.activeStack.isEmpty())
+    // Active re-tap pops a subpage, keeping the conversation root.
+    nav = nav.push(MobileRoute.ConversationSearch()).selectTab(MobileTab.Conversations)
+    assertEquals("chat-1", (nav.topRoute as MobileRoute.SessionChat).conversationId)
     assertEquals(0, nav.scrollToTopRevision(MobileTab.Conversations))
 
     // Active re-tap already at root increments scroll-to-top signal
     nav = nav.selectTab(MobileTab.Conversations)
-    assertTrue(nav.activeStack.isEmpty())
+    assertEquals("chat-1", (nav.topRoute as MobileRoute.SessionChat).conversationId)
     assertEquals(1, nav.scrollToTopRevision(MobileTab.Conversations))
     assertEquals(0, nav.scrollToTopRevision(MobileTab.Ada))
   }
@@ -147,11 +171,11 @@ class MobileTabNavigationTest {
     assertEquals(1, nav.activeStack.size)
     assertEquals("chat-c", (nav.topRoute as MobileRoute.SessionChat).conversationId)
 
-    // Single back returns directly to Conversations root (bottom bar reappears)
+    // Back from the ordinary conversation root follows the system action.
     val back = nav.handleBack(hasTransientUi = false)
-    assertTrue(back.action is BackAction.PoppedRoute)
+    assertEquals(BackAction.SystemBack, back.action)
     assertEquals(MobileTab.Conversations, back.state.selectedTab)
-    assertTrue(back.state.activeStack.isEmpty())
+    assertEquals("chat-c", (back.state.topRoute as MobileRoute.SessionChat).conversationId)
     assertTrue(back.state.showBottomTabBar(imeVisible = false, fullScreenOverlayActive = false))
   }
 
@@ -259,7 +283,7 @@ class MobileTabNavigationTest {
     assertTrue(backToConversations.activeStack.isEmpty())
 
     // From Ada root
-    val fromAda = MobileNavSnapshot().openTaskChat("t-1")
+    val fromAda = MobileNavSnapshot(selectedTab = MobileTab.Ada).openTaskChat("t-1")
     assertEquals(MobileTab.Ada, fromAda.selectedTab)
     assertEquals(listOf(MobileRoute.TaskChat("t-1")), fromAda.activeStack)
 
@@ -317,9 +341,10 @@ class MobileTabNavigationTest {
     val chat = MobileNavSnapshot().openPushTarget(PushNavTarget.OrdinaryChat("cid-5"))
     assertEquals(MobileTab.Conversations, chat.selectedTab)
     assertEquals("cid-5", (chat.topRoute as MobileRoute.SessionChat).conversationId)
-    val chatBack = chat.handleBack(false).state
-    assertEquals(MobileTab.Conversations, chatBack.selectedTab)
-    assertTrue(chatBack.activeStack.isEmpty())
+    val chatBack = chat.handleBack(false)
+    assertEquals(BackAction.SystemBack, chatBack.action)
+    assertEquals(MobileTab.Conversations, chatBack.state.selectedTab)
+    assertEquals("cid-5", (chatBack.state.topRoute as MobileRoute.SessionChat).conversationId)
   }
 
   @Test
@@ -372,7 +397,7 @@ class MobileTabNavigationTest {
 
   @Test
   fun assistantUnreadClearsStrictlyAtAdaRootInForeground() {
-    val adaRoot = MobileNavSnapshot()
+    val adaRoot = MobileNavSnapshot(selectedTab = MobileTab.Ada)
     assertTrue(adaRoot.shouldMarkAssistantRead(appInForeground = true, fullScreenOverlayActive = false))
     assertFalse(adaRoot.shouldMarkAssistantRead(appInForeground = false, fullScreenOverlayActive = false))
     assertFalse(adaRoot.shouldMarkAssistantRead(appInForeground = true, fullScreenOverlayActive = true))
@@ -383,7 +408,7 @@ class MobileTabNavigationTest {
   }
 
   @Test
-  fun gatewaySwitchAtomicallyClearsAllFiveStacksAndResetsToAdaRoot() {
+  fun gatewaySwitchAtomicallyClearsStacksAndResetsToConversationRoot() {
     val dirty = MobileNavSnapshot()
       .selectTab(MobileTab.Workbench)
       .push(MobileRoute.ProjectDetail("p1"))
@@ -391,7 +416,7 @@ class MobileTabNavigationTest {
       .setSidebarOpen(true)
 
     val clean = dirty.resetForGatewaySwitch()
-    assertEquals(MobileTab.Ada, clean.selectedTab)
+    assertEquals(MobileTab.Conversations, clean.selectedTab)
     assertFalse(clean.sidebarOpen)
     for (tab in MobileTab.coreTabs) {
       assertTrue("Stack for ${tab.key} must be empty after gateway switch", clean.stackFor(tab).isEmpty())
@@ -458,7 +483,7 @@ class MobileTabNavigationTest {
 
     val tabBar = File(uiMainDir, "FloatingTabBar.kt").readText()
     assertTrue("FloatingTabBar must sit flush at bottom navigation inset", tabBar.contains("FLOATING_TAB_BAR_BOTTOM_MARGIN: Dp = 0.dp"))
-    assertFalse("FloatingTabBar host must not paint a full-height opaque background box above the pill", tabBar.contains(".background(scheme.background)"))
+    assertFalse("FloatingTabBar should use the page backdrop between individual tab highlights", tabBar.contains("Surface("))
     assertTrue("FloatingTabBar must draw a top fade and opaque lower shield in drawBehind", tabBar.contains(".drawBehind {") && tabBar.contains("Brush.verticalGradient(") && tabBar.contains("color = scheme.background"))
     assertFalse("FloatingTabBar must not apply per-screen bottom edge fade modifiers", tabBar.contains("floatingTabBottomEdgeFade"))
     assertFalse("MainScreen must mount non-chat FloatingTabBar in Scaffold bottomBar rather than overlays", mainScreen.contains("if (showBottomTabBar && !showBottomChrome)"))
@@ -482,22 +507,11 @@ class MobileTabNavigationTest {
     )) {
       assertFalse("Duplicate/removed sidebar entry $removedTag must not exist", sidebar.contains(removedTag))
     }
-    for (keptTag in listOf(
-      "chat-sidebar-search",
-      "chat-sidebar-capability-plugins",
-      "chat-sidebar-capability-skills",
-      "chat-sidebar-capability-connections",
-      "chat-sidebar-capability-devices",
-      "chat-sidebar-capability-agents",
-      "chat-sidebar-capability-channels",
-      "chat-sidebar-automations",
-      "chat-sidebar-share-center",
-      "chat-sidebar-about",
-      "chat-sidebar-goals",
-      "chat-sidebar-new",
-      "chat-sidebar-profile",
-    )) {
-      assertTrue("Flattened sidebar must contain $keptTag", sidebar.contains(keptTag))
+    for (keptTag in listOf("search", "conversation-", "new", "history", "more", "load-more")) {
+      assertTrue("Conversation sidebar must contain $keptTag", sidebar.contains("chat-sidebar-$keptTag"))
+    }
+    for (moreTag in listOf("spaces", "capabilities", "automations", "about-you", "goals", "settings")) {
+      assertTrue("More must contain $moreTag", mainScreen.contains("more-$moreTag"))
     }
 
     assertTrue("MainScreen must provide HorizontalSwipeExclusionRegistry", mainScreen.contains("LocalHorizontalSwipeExclusions provides"))

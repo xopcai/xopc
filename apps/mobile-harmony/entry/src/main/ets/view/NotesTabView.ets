@@ -39,6 +39,7 @@ export struct XopcNotesTabView {
   @Param activePage: boolean = false;
   @Param rootTab: boolean = false;
   @Param bottomChromeInset: number = 0;
+  @Param dockSearchQuery: string | undefined = undefined;
   @Param scrollTopRevision: number = 0;
   @Param recordingAvailable: boolean = false;
   @Param initialStatus: XopcNoteStatus | '' = '';
@@ -54,6 +55,19 @@ export struct XopcNotesTabView {
   @Local selectedId: string = '';
   @Local recoveriesOpen: boolean = false;
   private initialized: boolean = false;
+  private dockSearchTimer: number = -1;
+
+  @Monitor('dockSearchQuery')
+  onDockSearchChanged(): void {
+    if (this.dockSearchQuery === undefined) return;
+    clearTimeout(this.dockSearchTimer);
+    const query = this.dockSearchQuery.trim();
+    if (query === this.model.search) return;
+    this.dockSearchTimer = setTimeout((): void => {
+      this.model.search = query;
+      void this.model.list(false, true);
+    }, query ? 250 : 0);
+  }
   private listScroller: Scroller = new Scroller();
   private pager: SwiperController = new SwiperController();
   private readonly statusOptions: XopcPageTitleOption[] = [
@@ -89,6 +103,7 @@ export struct XopcNotesTabView {
     this.updateActivity();
   }
   aboutToDisappear(): void {
+    clearTimeout(this.dockSearchTimer);
     this.onBackHandler();
     this.model.dispose();
     this.initialized = false;
@@ -493,7 +508,7 @@ export struct XopcNotesTabView {
           backVisible: !this.rootTab || this.model.selecting, backId: 'notes-back',
           onBack: (): void => { if (!this.back()) this.onExit(); },
           drawerVisible: this.rootTab && !this.model.selecting, drawerId: 'notes-header-sidebar', onOpenDrawer: this.onOpenSidebar,
-          searchId: 'notes-open-search', searchOpen: this.searchOpen, searchLabel: $r('app.string.search_notes'),
+          searchId: this.dockSearchQuery === undefined ? 'notes-open-search' : '', searchOpen: this.searchOpen, searchLabel: $r('app.string.search_notes'),
           onSearch: (): void => { this.toggleSearch(); } })
         if (this.searchOpen && !this.model.selecting) {
           Column() {

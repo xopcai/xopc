@@ -2,22 +2,28 @@ import {
   installedSpaceExtensionIds,
   MAX_MOBILE_PINNED_SPACES,
   pinSpaceToLayout,
+  replaceShortcut,
+  shortcutReplacementTargets,
   unpinSpaceFromLayout,
   XopcBottomTabEditorRequest,
 } from '../common/bottomTabLayoutEditor';
 import { xopcConfirmDialog, xopcToast } from '../common/dialogActions';
 import {
+  XOPC_MOTION_EXIT_MS,
+  XOPC_MOTION_MICRO_MS,
   XOPC_MOTION_STANDARD_MS,
   xopcPagerAnimated,
   xopcPagerDuration,
+  xopcStandardCurve,
   xopcWithMotion,
 } from '../common/motionTokens';
 import {
   bottomChromeInsetFor,
-  CORE_MOBILE_TABS,
+  PRIMARY_MOBILE_TABS,
   isActiveMobileDestination,
   isPinnedSpaceTab,
   pinnedSpaceIdFromTab,
+  pinnedSpaceTabId,
   shouldAllowSidebarEdgeSwipe,
   shouldMarkAssistantViewed,
   shouldShowBottomTabBar,
@@ -46,7 +52,9 @@ import { XopcAssistantOverview } from './AssistantOverview';
 import { XopcChatOptionsViewModel } from '../viewmodel/chatOptionsViewModel';
 import { XopcChatView } from './ChatView';
 import { XopcSessionsView } from './SessionsView';
-import { XopcChatSidebar, XopcRelocatedTabEntry } from './ChatSidebar';
+import { XopcChatSidebar } from './ChatSidebar';
+import { XopcSessionsViewModel } from '../viewmodel/SessionsViewModel';
+import { XopcSessionItem } from '../model/chat';
 import { XopcFloatingTabBar } from './FloatingTabBar';
 import { XopcEvent } from '../model/realtime';
 import { realtimeClient } from '../service/realtimeClient';
@@ -108,6 +116,10 @@ import { accessibility } from '@kit.AccessibilityKit';
 import { chatDraftIntake } from '../service/chatDraftIntake';
 import {
   XopcBrandLoading,
+  XOPC_DOCK_FADE_HEIGHT_VP,
+  XOPC_DOCK_SEARCH_HEIGHT_VP,
+  xopcDockGradient,
+  XopcDockSearchBar,
   XopcErrorState,
   XopcPageHeader,
   XopcPageTitleOption,
@@ -119,6 +131,45 @@ import { XopcDiscussionRecordingPanelView } from './DiscussionRecordingPanel';
 import { generatedMusicPlayback, XopcGeneratedMusicPlayback } from '../service/generatedMusicPlayback';
 import { XopcMusicMiniPlayer } from './MusicPlaybackView';
 import { voiceCall, XopcVoiceCall } from '../service/voiceCall';
+
+class XopcMoreCard {
+  readonly label: Resource;
+  readonly icon: Resource;
+  readonly tone: string;
+  readonly page: string;
+  readonly id: string;
+  readonly profile: boolean;
+
+  constructor(label: Resource, icon: Resource, tone: string, page: string, id: string, profile: boolean = false) {
+    this.label = label;
+    this.icon = icon;
+    this.tone = tone;
+    this.page = page;
+    this.id = id;
+    this.profile = profile;
+  }
+}
+
+interface XopcMoreCardFrame {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+const MORE_CARDS: XopcMoreCard[] = [
+  new XopcMoreCard($r('app.string.more_app_workshop'), $r('app.media.more_workshop'), 'blue', 'spaces-hub', 'more-spaces'),
+  new XopcMoreCard($r('app.string.projects'), $r('app.media.more_projects'), 'amber', 'projects', 'more-projects'),
+  new XopcMoreCard($r('app.string.automations'), $r('app.media.more_automations'), 'purple', 'automations', 'more-automations'),
+  new XopcMoreCard($r('app.string.notes'), $r('app.media.more_notes'), 'mint', 'notes-list', 'more-notes'),
+  new XopcMoreCard($r('app.string.library_title'), $r('app.media.more_library'), 'neutral', 'library', 'more-library'),
+  new XopcMoreCard($r('app.string.capability_title'), $r('app.media.more_capabilities'), 'blue', 'capabilities', 'more-capabilities'),
+  new XopcMoreCard($r('app.string.progress'), $r('app.media.chat_dock_progress'), 'blue', 'progress', 'more-progress'),
+  new XopcMoreCard($r('app.string.about_you'), $r('app.media.more_profile'), 'blue', 'about-you', 'more-about-you', true),
+  new XopcMoreCard($r('app.string.sidebar_goals'), $r('app.media.more_goals'), 'amber', 'user-goals', 'more-goals', true),
+  new XopcMoreCard($r('app.string.sidebar_share_center'), $r('app.media.more_share'), 'mint', 'sharing', 'more-share-center', true),
+  new XopcMoreCard($r('app.string.more_edit_tabs'), $r('app.media.more_tablayout'), 'purple', 'edit-tabs', 'more-edit-tabs', true),
+];
 
 @ComponentV2
 export struct XopcHomeView {
@@ -145,24 +196,49 @@ export struct XopcHomeView {
   private workbenchStack: NavPathStack = new NavPathStack();
   private notesStack: NavPathStack = new NavPathStack();
   private libraryStack: NavPathStack = new NavPathStack();
+  private moreStack: NavPathStack = new NavPathStack();
   private pinnedSpaceStack: NavPathStack = new NavPathStack();
-  @Local selectedTab: XopcMobileTab = 'ada';
+  @Local selectedTab: XopcMobileTab = 'conversations';
   @Local adaDepth: number = 0;
   @Local conversationsDepth: number = 0;
   @Local workbenchDepth: number = 0;
   @Local notesDepth: number = 0;
   @Local libraryDepth: number = 0;
+  @Local moreDepth: number = 0;
   @Local pinnedSpaceDepth: number = 0;
   @Local adaTopRoute: string = '';
   @Local conversationsTopRoute: string = '';
   @Local workbenchTopRoute: string = '';
   @Local notesTopRoute: string = '';
   @Local libraryTopRoute: string = '';
+  @Local moreTopRoute: string = '';
+  @Local ordinaryRootId: string = '';
+  @Local ordinaryRootError: string = '';
+  @Local moreCapabilitiesExpanded: boolean = false;
+  @Local dockSearchOpen: boolean = false;
+  @Local dockSearchQuery: string = '';
+  @Local dockHeight: number = 0;
+  @Local dockWorkbenchPage: number = 0;
+  @Local moreMenuCardKey: string = '';
+  private moreMenuAction?: () => void;
+  @Local moreEditing: boolean = false;
+  @Local moreEditingPushed: boolean = false;
+  @Local moreSavedOrder: string[] = [];
+  @Local moreDraftOrder: string[] = [];
+  @Local moreWigglePhase: boolean = false;
+  @Local moreDragId: string = '';
+  @Local moreDropId: string = '';
+  @Local moreDragX: number = 0;
+  @Local moreDragY: number = 0;
+  private moreWiggleTimer: number = -1;
+  private moreCardFrames: Map<string, XopcMoreCardFrame> = new Map<string, XopcMoreCardFrame>();
+  @Local sidebarSessions: XopcSessionsViewModel = new XopcSessionsViewModel(true);
+  private sidebarConnectionRevision: number = gatewaySession.connectionRevision();
   @Local pinnedSpaceTopRoute: string = '';
   @Local spaces: XopcSpaceSummary[] = [];
   @Local spacesLayout: XopcSpacesLayout = createEmptySpacesLayout();
-  @Local visibleBottomTabs: XopcMobileTab[] = ['ada', 'conversations', 'workbench', 'notes'];
-  @Local relocatedCoreTabs: XopcReplaceableMobileTab[] = ['library'];
+  private savingMoreShortcut: boolean = false;
+  @Local visibleBottomTabs: XopcMobileTab[] = PRIMARY_MOBILE_TABS.slice();
   @Local activeScheduledSpaceIds: string[] = [];
   @Local spaceLabels: Record<string, string> = {};
   @Local pinnedSpacesForKeepAlive: XopcSpaceSummary[] = [];
@@ -191,11 +267,9 @@ export struct XopcHomeView {
   // Overlay & back handlers
   @Local chatOverlayActive: boolean = false;
   @Local libraryDetailOpen: boolean = false;
-  private conversationsBackHandler?: () => boolean;
   private notesBackHandler?: () => boolean;
   private notesListBackHandler?: () => boolean;
   private libraryBackHandler?: () => boolean;
-  private workbenchBackHandler?: () => boolean;
   @Local music: XopcGeneratedMusicPlayback = generatedMusicPlayback;
   @Local call: XopcVoiceCall = voiceCall;
   @Local layout: XopcLayoutState = layoutState;
@@ -222,6 +296,7 @@ export struct XopcHomeView {
     if (this.selectedTab === 'workbench') return this.workbenchDepth;
     if (this.selectedTab === 'notes') return this.notesDepth;
     if (this.selectedTab === 'library') return this.libraryDepth;
+    if (this.selectedTab === 'more') return this.moreDepth;
     if (isPinnedSpaceTab(this.selectedTab)) return this.pinnedSpaceDepth;
     return this.adaDepth;
   }
@@ -231,6 +306,7 @@ export struct XopcHomeView {
     if (this.selectedTab === 'workbench') return this.workbenchTopRoute;
     if (this.selectedTab === 'notes') return this.notesTopRoute;
     if (this.selectedTab === 'library') return this.libraryTopRoute;
+    if (this.selectedTab === 'more') return this.moreTopRoute;
     if (isPinnedSpaceTab(this.selectedTab)) return this.pinnedSpaceTopRoute;
     return this.adaTopRoute;
   }
@@ -244,20 +320,38 @@ export struct XopcHomeView {
       || !!this.intake.pending || (this.call.phase !== 'idle' && this.call.expanded) || this.music.expanded;
   }
 
+  @Computed get showDockSearch(): boolean {
+    return this.activeStackDepth === 0 && this.selectedTab !== 'conversations' && this.selectedTab !== 'ada' &&
+      !this.moreEditing && !this.fullScreenOverlayActive && !this.sidebarMounted &&
+      (this.dockSearchOpen || !this.layout.keyboardVisible);
+  }
+
   @Computed get showBottomTabBar(): boolean {
-    return shouldShowBottomTabBar(this.activeStackDepth, this.layout.keyboardVisible, this.fullScreenOverlayActive);
+    return !this.dockSearchOpen && shouldShowBottomTabBar(this.activeStackDepth, this.layout.keyboardVisible, this.fullScreenOverlayActive);
   }
 
   @Computed get bottomChromeInset(): number {
     return bottomChromeInsetFor(this.showBottomTabBar);
   }
 
+  @Computed get rootChatBottomInset(): number {
+    // The chat viewport reaches the screen edge, while the dock sits above the navigation indicator.
+    return this.showBottomTabBar
+      ? this.bottomChromeInset + this.getUIContext().px2vp(this.layout.systemBottomInsetPx) : 0;
+  }
+
+  @Computed get rootChatSafeAreaEdges(): LayoutSafeAreaEdge[] {
+    return this.showBottomTabBar || this.layout.keyboardVisible
+      ? [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM] : [LayoutSafeAreaEdge.TOP];
+  }
+
   @Computed get tabContentBottomInset(): number {
-    return this.bottomChromeInset + (this.showGlobalMusicMiniPlayer ? 64 : 0);
+    return this.bottomChromeInset + (this.showDockSearch ? XOPC_DOCK_SEARCH_HEIGHT_VP + XOPC_DOCK_FADE_HEIGHT_VP : 0)
+      + (this.showGlobalMusicMiniPlayer ? 64 : 0);
   }
 
   @Computed get allowSidebarEdgeSwipe(): boolean {
-    return shouldAllowSidebarEdgeSwipe(this.activeStackDepth, this.sidebarMounted, this.fullScreenOverlayActive);
+    return !this.moreEditing && !this.dockSearchOpen && shouldAllowSidebarEdgeSwipe(this.activeStackDepth, this.sidebarMounted, this.fullScreenOverlayActive);
   }
 
   @Computed get viewedAssistant(): XopcAssistantReadTarget | undefined {
@@ -273,12 +367,13 @@ export struct XopcHomeView {
   private viewedSessionTarget(): XopcAssistantReadTarget | undefined {
     const target = this.sessionReadTarget;
     if (!target || !this.layout.foreground || this.sidebarMounted || this.fullScreenOverlayActive) return undefined;
-    if (target.conversationId === this.adaConversationId) return undefined;
+    if (target.conversationId === this.adaConversationId || target.conversationId !== this.visibleConversationId) return undefined;
     return target;
   }
 
   @Computed get visibleConversationId(): string {
     if (this.detailRoute === 'session-chat') return this.sessionChatId;
+    if (this.selectedTab === 'conversations' && !this.detailVisible) return this.ordinaryRootId;
     if (this.detailRoute === 'project-chat') return this.projectConversationId;
     return '';
   }
@@ -290,7 +385,7 @@ export struct XopcHomeView {
   @Computed get showGlobalMusicMiniPlayer(): boolean {
     if (!this.music.track) return false;
     if (this.activeStackDepth === 0) {
-      return this.selectedTab === 'conversations' || this.selectedTab === 'workbench' || this.selectedTab === 'library';
+      return this.selectedTab === 'workbench' || this.selectedTab === 'library' || this.selectedTab === 'more';
     }
     return this.detailRoute !== 'library' && this.detailRoute !== 'notes-list'
       && this.detailRoute !== 'session-chat' && this.detailRoute !== 'project-chat'
@@ -310,6 +405,7 @@ export struct XopcHomeView {
     if (tab === 'workbench') return this.workbenchStack;
     if (tab === 'notes') return this.notesStack;
     if (tab === 'library') return this.libraryStack;
+    if (tab === 'more') return this.moreStack;
     if (isPinnedSpaceTab(tab)) return this.pinnedSpaceStack;
     return this.adaStack;
   }
@@ -348,13 +444,16 @@ export struct XopcHomeView {
     } else if (tab === 'notes') {
       this.notesDepth = depth;
       this.notesTopRoute = depth > 0 ? topName : '';
+    } else if (tab === 'more') {
+      this.moreDepth = depth;
+      this.moreTopRoute = depth > 0 ? topName : '';
     } else {
       this.libraryDepth = depth;
       this.libraryTopRoute = depth > 0 ? topName : '';
     }
     if (this.adaTopRoute !== 'session-chat' && this.conversationsTopRoute !== 'session-chat'
       && this.workbenchTopRoute !== 'session-chat' && this.notesTopRoute !== 'session-chat'
-      && this.libraryTopRoute !== 'session-chat') {
+      && this.libraryTopRoute !== 'session-chat' && this.moreTopRoute !== 'session-chat') {
       this.sessionChatId = '';
     }
   }
@@ -408,7 +507,6 @@ export struct XopcHomeView {
       true,
     );
     this.visibleBottomTabs = resolved.visibleBottomTabs;
-    this.relocatedCoreTabs = resolved.relocatedCoreTabs;
     this.activeScheduledSpaceIds = resolved.activeScheduledSpaceIds;
     const labels: Record<string, string> = {};
     for (const space of this.spaces) {
@@ -519,52 +617,6 @@ export struct XopcHomeView {
     } catch (_err) {}
   }
 
-  private relocatedTabEntries(): XopcRelocatedTabEntry[] {
-    const canonicalOrder: XopcReplaceableMobileTab[] = ['conversations', 'workbench', 'notes', 'library'];
-    const ordered: XopcReplaceableMobileTab[] = [];
-    for (const tab of canonicalOrder) {
-      if (this.relocatedCoreTabs.includes(tab)) ordered.push(tab);
-    }
-    return ordered.map((tab: XopcReplaceableMobileTab): XopcRelocatedTabEntry => {
-      const selected = this.selectedTab === tab;
-      if (tab === 'conversations') {
-        return {
-          tab,
-          label: $r('app.string.sessions'),
-          icon: $r('sys.symbol.ellipsis_bubble'),
-          badgeCount: this.assistant.conversationsTotalUnread,
-          badgeAttention: false,
-          activeDot: this.assistant.conversationsActiveRunCount > 0,
-          selected,
-        };
-      }
-      if (tab === 'workbench') {
-        return {
-          tab,
-          label: $r('app.string.workbench'),
-          icon: $r('sys.symbol.square_grid_2x2'),
-          badgeCount: this.pendingAttention,
-          badgeAttention: true,
-          selected,
-        };
-      }
-      if (tab === 'notes') {
-        return {
-          tab,
-          label: $r('app.string.notes'),
-          icon: $r('sys.symbol.doc_text'),
-          activeDot: this.recordingAvailable || this.capture.phase === 'recording',
-          selected,
-        };
-      }
-      return { tab, label: $r('app.string.library_title'), icon: $r('sys.symbol.doc'), selected };
-    });
-  }
-
-  private pinnedSpaceIdsList(): string[] {
-    return this.pinnedSpacesForKeepAlive.map((s: XopcSpaceSummary): string => s.extensionId);
-  }
-
   private openSpace(space: XopcSpaceSummary): void {
     this.closeSidebar();
     const exists = this.spaces.some(
@@ -582,6 +634,7 @@ export struct XopcHomeView {
   }
 
   aboutToAppear(): void {
+    this.moreSavedOrder = this.validMoreOrder(appSettings.moreCardOrder());
     layoutState.dismissSidebar = (): boolean => this.closeSidebar();
     layoutState.handleBackPress = (): boolean => this.handleBackPress();
     this.attachStackInterception('ada', this.adaStack);
@@ -589,6 +642,8 @@ export struct XopcHomeView {
     this.attachStackInterception('workbench', this.workbenchStack);
     this.attachStackInterception('notes', this.notesStack);
     this.attachStackInterception('library', this.libraryStack);
+    this.attachStackInterception('more', this.moreStack);
+    this.tabNav.selectedTab = this.selectedTab;
     this.attachPinnedSpaceStackInterception();
     pushNotifications.restore();
     const captureContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -629,7 +684,7 @@ export struct XopcHomeView {
           }
           return true;
         }
-        if (target === 'tab' && ['ada', 'conversations', 'workbench', 'notes', 'library'].includes(tab)) {
+        if (target === 'tab' && ['ada', 'conversations', 'workbench', 'notes', 'library', 'more'].includes(tab)) {
           this.selectTab(tab as XopcMobileTab);
           return true;
         }
@@ -681,8 +736,8 @@ export struct XopcHomeView {
         (): void => { void this.chatRepository.refreshRecent().catch((): void => {}); },
       );
     });
-    void this.chatRepository.restoreRecent().catch((): void => {});
-    void this.chatRepository.refreshRecent().catch((): void => {});
+    void this.loadSidebarRecents();
+    void this.ensureOrdinaryRoot();
     void this.restoreInitialChat();
     void this.refreshSpaces();
     this.attentionTimer = setInterval((): void => {
@@ -696,6 +751,7 @@ export struct XopcHomeView {
   }
 
   aboutToDisappear(): void {
+    if (this.moreEditing) this.finishMoreEditing(false);
     registerMobileAppToolHooks(undefined);
     chatDraftIntake.clear();
     this.disposed = true;
@@ -707,6 +763,7 @@ export struct XopcHomeView {
     notificationNavigation.onTarget = undefined;
     clearInterval(this.attentionTimer);
     this.attention.dispose();
+    this.sidebarSessions.dispose();
     try { accessibility.offAnimationReduceStateChange(this.onMotionChange); } catch (_) {}
   }
 
@@ -719,6 +776,8 @@ export struct XopcHomeView {
   onGatewayIdChanged(): void {
     if (!this.gatewayId) return;
     this.resetForGatewaySwitch();
+    void this.loadSidebarRecents();
+    void this.ensureOrdinaryRoot();
     void this.attention.refresh();
     this.refreshAssistantUnread();
     void this.restoreInitialChat();
@@ -733,30 +792,37 @@ export struct XopcHomeView {
     this.workbenchStack.clear(false);
     this.notesStack.clear(false);
     this.libraryStack.clear(false);
+    this.moreStack.clear(false);
     this.pinnedSpaceStack.clear(false);
     this.pinnedSpaceDepth = 0;
     this.pinnedSpaceTopRoute = '';
     this.spaces = [];
     this.spacesLayout = createEmptySpacesLayout();
-    this.visibleBottomTabs = CORE_MOBILE_TABS.slice();
-    this.relocatedCoreTabs = [];
+    this.visibleBottomTabs = PRIMARY_MOBILE_TABS.slice();
     this.activeScheduledSpaceIds = [];
     this.spaceLabels = {};
     this.sidebarOpen = false;
     this.sidebarMounted = false;
     this.sidebarProgress = 0;
     this.sidebarDragging = false;
-    this.selectedTab = 'ada';
+    this.selectedTab = 'conversations';
+    this.tabNav.selectedTab = 'conversations';
+    this.ordinaryRootId = '';
+    this.ordinaryRootError = '';
+    this.resetSidebarSessions();
+    this.moreCapabilitiesExpanded = false;
     this.adaDepth = 0;
     this.conversationsDepth = 0;
     this.workbenchDepth = 0;
     this.notesDepth = 0;
     this.libraryDepth = 0;
+    this.moreDepth = 0;
     this.adaTopRoute = '';
     this.conversationsTopRoute = '';
     this.workbenchTopRoute = '';
     this.notesTopRoute = '';
     this.libraryTopRoute = '';
+    this.moreTopRoute = '';
     this.tabTopEntries.clear();
     this.adaChatReady = false;
     this.adaConversationId = '';
@@ -786,14 +852,41 @@ export struct XopcHomeView {
     }
   }
 
+  private dockSearchLabel(): Resource {
+    if (this.selectedTab === 'notes') return $r('app.string.search_notes');
+    if (this.selectedTab === 'library') return $r('app.string.dock_search_files');
+    if (this.selectedTab === 'workbench') {
+      if (this.dockWorkbenchPage === 1) return $r('app.string.search_tasks');
+      if (this.dockWorkbenchPage === 2) return $r('app.string.sessions_search_projects');
+      return $r('app.string.dock_search_progress');
+    }
+    if (isPinnedSpaceTab(this.selectedTab)) return $r('app.string.dock_search_page');
+    return $r('app.string.dock_search_features');
+  }
+
+  private closeDockSearch(): void {
+    if (!this.dockSearchOpen) return;
+    this.dockSearchOpen = false;
+    this.dockSearchQuery = '';
+    this.getUIContext().getFocusController().clearFocus();
+  }
+
+  @Monitor('activeStackDepth', 'fullScreenOverlayActive')
+  closeDockSearchOnNavigation(): void {
+    if (this.activeStackDepth > 0 || this.fullScreenOverlayActive) this.closeDockSearch();
+  }
+
   private handleBackPress(): boolean {
+    if (this.dockSearchOpen) { this.closeDockSearch(); return true; }
+    if (this.moreEditing) {
+      this.finishMoreEditing(false);
+      return true;
+    }
     const hasOverlay = this.layout.keyboardVisible
       || (layoutState.dismissChatOverlay?.() ?? false)
       || this.collapseNotesRecording()
-      || (this.selectedTab === 'conversations' && this.conversationsDepth === 0 && (this.conversationsBackHandler?.() ?? false))
       || (this.selectedTab === 'notes' && this.notesDepth === 0 && (this.notesBackHandler?.() ?? false))
-      || (this.selectedTab === 'library' && this.libraryDepth === 0 && (this.libraryBackHandler?.() ?? false))
-      || (this.selectedTab === 'workbench' && this.workbenchDepth === 0 && (this.workbenchBackHandler?.() ?? false));
+      || (this.selectedTab === 'library' && this.libraryDepth === 0 && (this.libraryBackHandler?.() ?? false));
     if (hasOverlay) {
       if (this.layout.keyboardVisible) this.getUIContext().getFocusController().clearFocus();
       return true;
@@ -812,10 +905,13 @@ export struct XopcHomeView {
   }
 
   private selectTab(tab: XopcMobileTab): void {
+    this.closeDockSearch();
+    if (this.moreEditing) this.finishMoreEditing(false);
     this.navigationRevision++;
     this.closeSidebar();
     const result = this.tabNav.selectTab(tab);
     this.selectedTab = this.tabNav.selectedTab;
+    if (tab === 'conversations') void this.ensureOrdinaryRoot();
     if (result === 'popped-to-root') {
       this.stackFor(tab).clear();
       return;
@@ -859,7 +955,7 @@ export struct XopcHomeView {
     this.navigationRevision++;
     this.closeSidebar();
     if (route.page === 'sessions' && !route.itemId) {
-      this.selectTab('conversations');
+      this.openSidebarRoute(route);
       return;
     }
     if (route.page === 'workbench' || route.page === 'progress') {
@@ -1055,6 +1151,7 @@ export struct XopcHomeView {
   }
 
   private openSidebar(): void {
+    this.closeDockSearch();
     if (this.sidebarOpen) return;
     this.navigationRevision++;
     this.sidebarOpen = true;
@@ -1066,6 +1163,39 @@ export struct XopcHomeView {
       this.sidebarMounted = true;
     }
     void this.attention.refresh();
+    void this.loadSidebarRecents();
+  }
+
+  private resetSidebarSessions(): void {
+    this.sidebarSessions.dispose();
+    this.sidebarSessions = new XopcSessionsViewModel(true);
+    this.sidebarConnectionRevision = gatewaySession.connectionRevision();
+  }
+
+  private async loadSidebarRecents(more: boolean = false): Promise<void> {
+    if (this.disposed || !gatewaySession.currentProfile()) return;
+    if (this.sidebarConnectionRevision !== gatewaySession.connectionRevision()) {
+      this.resetSidebarSessions();
+      more = false;
+    }
+    if (this.sidebarSessions.loading || this.sidebarSessions.loadingMore) return;
+    await this.sidebarSessions.load(more);
+  }
+
+  private async ensureOrdinaryRoot(): Promise<void> {
+    if (this.ordinaryRootId || !gatewaySession.currentProfile()) return;
+    const connection = gatewaySession.connectionRevision();
+    this.ordinaryRootError = '';
+    try {
+      const id = await this.chatRepository.create();
+      if (!this.disposed && gatewaySession.connectionRevision() === connection && !this.ordinaryRootId) {
+        this.ordinaryRootId = id;
+      }
+    } catch (error) {
+      if (!this.disposed && gatewaySession.connectionRevision() === connection) {
+        this.ordinaryRootError = (error as Error).message;
+      }
+    }
   }
 
   private closeSidebar(): boolean {
@@ -1153,14 +1283,15 @@ export struct XopcHomeView {
     }
     this.navigationRevision++;
     this.closeSidebar();
-    const transition = this.tabNav.openSessionChat({ page: 'session-chat', itemId: id, prompt });
+    if (prompt) chatDraftIntake.stage(id, prompt, []);
+    this.tabNav.selectedTab = 'conversations';
     this.selectedTab = 'conversations';
-    this.sessionChatId = id;
+    this.tabNav.clearTab('conversations');
+    this.conversationsStack.clear(false);
+    this.ordinaryRootId = id;
     this.sessionChatRequestRevision++;
     if (focusComposer) this.sessionChatFocusRevision++;
-    if (transition.route) {
-      this.placeDestination(this.conversationsStack, transition.route, transition.operation === 'replace', !this.layout.reduceMotion);
-    }
+
   }
 
   private openConversationTarget(id: string): void {
@@ -1203,6 +1334,10 @@ export struct XopcHomeView {
   private onSessionChatUnavailable(id: string): void {
     if (this.disposed || !id) return;
     if (id === (this.assistant.record?.conversationId || this.adaConversationId)) return;
+    if (this.ordinaryRootId === id) {
+      this.ordinaryRootId = '';
+      void this.ensureOrdinaryRoot();
+    }
     const result = this.tabNav.handleSessionUnavailable(id);
     if (result.popped && result.tab) {
       const stack = this.stackFor(result.tab);
@@ -1322,6 +1457,14 @@ export struct XopcHomeView {
           },
         })
       }.hideTitleBar(true).backgroundColor(this.colors.surface)
+    } else if (page === 'more') {
+      NavDestination() {
+        this.moreContent(true)
+      }.hideTitleBar(true).backgroundColor(this.colors.surface).onBackPressed((): boolean => {
+        if (!this.moreEditing) return false;
+        this.finishMoreEditing(false);
+        return true;
+      })
     } else if (page === 'capabilities') {
       NavDestination() {
         XopcCapabilitiesView({ assistant: this.assistant.record,
@@ -1563,7 +1706,8 @@ export struct XopcHomeView {
               intakeRevision: this.intake.chatRevision,
               intakeText: this.adaRequestedDraft,
               activePage: this.selectedTab === 'ada' && this.adaDepth === 0,
-              bottomChromeInset: this.bottomChromeInset,
+              rootChat: true,
+              bottomChromeInset: this.rootChatBottomInset,
               scrollToLatestRevision: this.adaScrollRevision,
               sidebarSwipeWidth: this.recordingViewportWidth,
               sidebarSwipeEnabled: this.allowSidebarEdgeSwipe && this.adaChatReady,
@@ -1603,7 +1747,7 @@ export struct XopcHomeView {
             .justifyContent(FlexAlign.Center).backgroundColor(this.colors.surface)
         }
       }.width('100%').height(LayoutPolicy.matchParent)
-        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
+        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.rootChatSafeAreaEdges)
     }.hideTitleBar(true).mode(NavigationMode.Stack).navDestination(this.destination)
       .width('100%').height('100%').backgroundColor(this.colors.surface)
       .visibility(this.selectedTab === 'ada' ? Visibility.Visible : Visibility.Hidden)
@@ -1615,30 +1759,49 @@ export struct XopcHomeView {
   @Builder
   conversationsTabStack() {
     Navigation(this.conversationsStack) {
-      XopcSessionsView({
-        rootTab: true,
-        activePage: this.selectedTab === 'conversations' && this.conversationsDepth === 0 && this.layout.foreground,
-        currentId: this.visibleConversationId,
-        assistant: this.assistant.record,
-        unreadByConversation: this.assistant.unreadByConversation,
-        unreadSummaryLoaded: this.assistant.unreadSummaryLoaded,
-        unreadVersion: this.assistant.unreadVersion,
-        totalUnreadCount: this.assistant.conversationsTotalUnread,
-        bottomChromeInset: this.tabContentBottomInset,
-        scrollTopRevision: this.conversationsScrollRevision,
-        onOpenSidebar: (): void => { this.openSidebar(); },
-        onBackHandler: (handler?: () => boolean): void => { this.conversationsBackHandler = handler; },
-        onOpen: (id: string): void => { if (!this.isRootTabClickSuppressed()) this.openSessionChat(id); },
-        onTask: (id: string): void => { if (!this.isRootTabClickSuppressed()) this.navigate({ page: 'task-chat', itemId: id }); },
-        onNew: (id: string): void => { if (!this.isRootTabClickSuppressed()) this.openSessionChat(id, '', true); },
-        onMarkRead: (cid: string, tid: string, seq: number): void => {
-          void this.assistant.markConversationRead(cid, tid, seq);
-        },
-        onMarkAllRead: (): void => {
-          void this.assistant.markAllOrdinaryConversationsRead();
-        },
-        onDelete: (id: string): void => { this.onSessionChatUnavailable(id); },
-      })
+      if (this.ordinaryRootId) {
+        Column() {
+          XopcChatView({
+            requestedId: this.ordinaryRootId,
+            requestRevision: this.sessionChatRequestRevision,
+            focusRevision: this.sessionChatFocusRevision,
+            intakeRevision: this.intake.chatRevision,
+            sessionChat: true,
+            rootChat: true,
+            assistant: this.assistant.record,
+            activePage: this.selectedTab === 'conversations' && this.conversationsDepth === 0 && this.layout.foreground,
+            bottomChromeInset: this.rootChatBottomInset,
+            scrollToLatestRevision: this.conversationsScrollRevision,
+            sessionUnread: this.assistant.unreadSnapshotFor(this.ordinaryRootId),
+            onOpenSidebar: (): void => { this.openSidebar(); },
+            onOverlayActiveChange: (active: boolean): void => { this.chatOverlayActive = active; },
+            onNewOrdinaryChat: (): void => { void this.openOrdinaryChat(); },
+            onOpenAssistant: (): void => { this.switchToAdaRoot(); },
+            onLocalChatCreated: (id: string): void => { this.ordinaryRootId = id; },
+            onConversationChange: (id: string): void => { this.ordinaryRootId = id; },
+            onConversationUnavailable: (id: string): void => { this.onSessionChatUnavailable(id); },
+            onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); },
+            onSessionReadTargetChange: (target?: XopcAssistantReadTarget): void => {
+              const previous = this.sessionReadTarget;
+              this.sessionReadTarget = target;
+              if (target || previous) {
+                void this.assistant.acknowledgeCurrentTargets(this.viewedAssistant, this.viewedSessionTarget());
+              }
+            },
+          })
+        }.width('100%').height(LayoutPolicy.matchParent)
+          .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.rootChatSafeAreaEdges)
+      } else {
+        Column() {
+          XopcPageHeader({ heading: $r('app.string.sessions'), backVisible: false, drawerVisible: true,
+            drawerId: 'chat-header-sidebar', onOpenDrawer: (): void => { this.openSidebar(); } })
+          if (this.ordinaryRootError) {
+            XopcErrorState({ error: this.ordinaryRootError, onAction: (): void => { void this.ensureOrdinaryRoot(); } })
+          } else {
+            XopcBrandLoading({ reduceMotion: this.layout.reduceMotion })
+          }
+        }.width('100%').height('100%')
+      }
     }.hideTitleBar(true).mode(NavigationMode.Stack).navDestination(this.destination)
       .width('100%').height('100%').backgroundColor(this.colors.surface)
       .visibility(this.selectedTab === 'conversations' ? Visibility.Visible : Visibility.Hidden)
@@ -1655,8 +1818,9 @@ export struct XopcHomeView {
         activePage: this.selectedTab === 'workbench' && this.workbenchDepth === 0 && this.layout.foreground,
         bottomChromeInset: this.tabContentBottomInset,
         resetRevision: this.workbenchResetRevision,
+        dockSearchQuery: this.selectedTab === 'workbench' ? this.dockSearchQuery : '',
+        onDockSearchPage: (page: number): void => { this.dockWorkbenchPage = page; },
         onOpenSidebar: (): void => { this.openSidebar(); },
-        onBackHandler: (handler?: () => boolean): void => { this.workbenchBackHandler = handler; },
         onNavigate: (route: XopcMobileRoute): void => { if (!this.isRootTabClickSuppressed()) this.navigate(route); },
       })
     }.hideTitleBar(true).mode(NavigationMode.Stack).navDestination(this.destination)
@@ -1673,7 +1837,8 @@ export struct XopcHomeView {
       XopcNotesTabView({
         activePage: this.selectedTab === 'notes' && this.notesDepth === 0 && this.layout.foreground,
         rootTab: true,
-        bottomChromeInset: this.bottomChromeInset,
+        bottomChromeInset: this.tabContentBottomInset,
+        dockSearchQuery: this.selectedTab === 'notes' ? this.dockSearchQuery : '',
         scrollTopRevision: this.notesScrollRevision,
         recordingAvailable: this.recordingAvailable,
         onOpenSidebar: (): void => { this.openSidebar(); },
@@ -1690,12 +1855,385 @@ export struct XopcHomeView {
   }
 
   @Builder
+  moreTabStack() {
+    Navigation(this.moreStack) {
+      this.moreContent(false)
+    }.hideTitleBar(true).mode(NavigationMode.Stack).navDestination(this.destination)
+      .width('100%').height('100%').backgroundColor(this.colors.surface)
+      .visibility(this.selectedTab === 'more' ? Visibility.Visible : Visibility.Hidden)
+      .zIndex(this.selectedTab === 'more' ? 2 : 0)
+      .hitTestBehavior(this.selectedTab === 'more' ? HitTestMode.Default : HitTestMode.None)
+      .accessibilityLevel(this.selectedTab === 'more' && !this.sidebarOpen ? 'auto' : 'no-hide-descendants')
+  }
+
+  private validMoreOrder(saved: string): string[] {
+    const ids = MORE_CARDS.map((card: XopcMoreCard): string => card.id);
+    const result: string[] = [];
+    for (const id of saved.split(',').concat(ids)) {
+      if (ids.includes(id) && !result.includes(id)) result.push(id);
+    }
+    return result;
+  }
+
+  private moreEntries(profile: boolean): XopcMoreCard[] {
+    const order = this.moreEditing ? this.moreDraftOrder : this.moreSavedOrder;
+    const result: XopcMoreCard[] = [];
+    for (const id of order) {
+      const card = MORE_CARDS.find((candidate: XopcMoreCard): boolean => candidate.id === id);
+      if (card && card.profile === profile && (card.page !== 'progress' || !this.visibleBottomTabs.includes('workbench'))) {
+        result.push(card);
+      }
+    }
+    return result;
+  }
+
+  private moreSearchKeyword(pushed: boolean): string {
+    return !pushed && this.selectedTab === 'more' ? this.dockSearchQuery.trim().toLowerCase() : '';
+  }
+
+  private matchesMoreSearch(label: Resource, pushed: boolean): boolean {
+    const keyword = this.moreSearchKeyword(pushed);
+    if (!keyword) return true;
+    const text = this.getUIContext().getHostContext()?.resourceManager.getStringSync(label.id) ?? '';
+    return text.toLowerCase().includes(keyword);
+  }
+
+  private hasMatchingMoreCategory(pushed: boolean): boolean {
+    return [$r('app.string.capability_plugins'), $r('app.string.capability_skills'),
+      $r('app.string.capability_connections'), $r('app.string.device_connection_devices'),
+      $r('app.string.capability_agents'), $r('app.string.capability_channels')]
+      .some((label: Resource): boolean => this.matchesMoreSearch(label, pushed));
+  }
+
+  private moreRows(profile: boolean, pushed: boolean): XopcMoreCard[][] {
+    const cards = this.moreEntries(profile).filter((card: XopcMoreCard): boolean => this.matchesMoreSearch(card.label, pushed));
+    const rows: XopcMoreCard[][] = [];
+    for (let index = 0; index < cards.length; index += 2) rows.push(cards.slice(index, index + 2));
+    return rows;
+  }
+
+  private moreRowKey(cards: XopcMoreCard[]): string {
+    return cards.map((card: XopcMoreCard): string => card.id).join('|');
+  }
+
+  private startMoreEditing(pushed: boolean): void {
+    this.closeDockSearch();
+    this.moreEditingPushed = pushed;
+    this.moreCardFrames.clear();
+    this.moreDraftOrder = this.moreSavedOrder.slice();
+    this.moreWigglePhase = false;
+    this.moreEditing = true;
+    this.moreWiggleTimer = setTimeout((): void => {
+      if (this.moreEditing) this.moreWigglePhase = true;
+      this.moreWiggleTimer = -1;
+    }, 50);
+  }
+
+  private finishMoreEditing(save: boolean): void {
+    if (save && this.moreEditing) {
+      this.moreSavedOrder = this.moreDraftOrder.slice();
+      appSettings.rememberPageSelection('more.card-order', this.moreSavedOrder.join(','));
+    }
+    if (this.moreWiggleTimer !== -1) {
+      clearTimeout(this.moreWiggleTimer);
+      this.moreWiggleTimer = -1;
+    }
+    this.resetMoreDrag();
+    this.moreCardFrames.clear();
+    this.moreEditing = false;
+    this.moreWigglePhase = false;
+  }
+
+  private resetMoreDrag(): void {
+    this.moreDragId = '';
+    this.moreDropId = '';
+    this.moreDragX = 0;
+    this.moreDragY = 0;
+  }
+
+  private updateMoreDrag(card: XopcMoreCard, event: GestureEvent): void {
+    if (!this.moreEditing || this.moreDragId !== card.id) return;
+    const finger = event.fingerList[0];
+    if (!finger) return;
+    this.moreDragX = event.offsetX;
+    this.moreDragY = event.offsetY;
+    const target = this.moreEntries(card.profile).find((candidate: XopcMoreCard): boolean => {
+      const frame = this.moreCardFrames.get(candidate.id);
+      return candidate.id !== card.id && frame !== undefined &&
+        finger.globalX >= frame.x && finger.globalX <= frame.x + frame.width &&
+        finger.globalY >= frame.y && finger.globalY <= frame.y + frame.height;
+    });
+    this.moreDropId = target?.id ?? '';
+  }
+
+  private finishMoreDrag(): void {
+    const from = this.moreDraftOrder.indexOf(this.moreDragId);
+    const to = this.moreDraftOrder.indexOf(this.moreDropId);
+    if (this.moreEditing && from >= 0 && to >= 0 && from !== to) {
+      const order = this.moreDraftOrder.slice();
+      const moved = order.splice(from, 1)[0];
+      order.splice(to, 0, moved);
+      this.moreDraftOrder = order;
+    }
+    this.resetMoreDrag();
+  }
+
+  private moreWiggle(card: XopcMoreCard): number {
+    if (!this.moreEditing || this.layout.reduceMotion || this.moreDragId === card.id) return 0;
+    const direction = MORE_CARDS.indexOf(card) % 2 === 0 ? 1 : -1;
+    return (this.moreWigglePhase ? 1.1 : -1.1) * direction;
+  }
+
+  @Builder
+  moreGrid(profile: boolean, pushed: boolean) {
+    ForEach(this.moreRows(profile, pushed), (cards: XopcMoreCard[]): void => {
+      Row({ space: 12 }) {
+        ForEach(cards, (card: XopcMoreCard): void => {
+          this.moreCard(card, pushed)
+        }, (card: XopcMoreCard): string => card.id)
+        if (cards.length === 1) Blank().layoutWeight(1)
+      }.width('100%').zIndex(cards.some((card: XopcMoreCard): boolean => card.id === this.moreDragId) ? 1 : 0)
+    }, (cards: XopcMoreCard[]): string => this.moreRowKey(cards))
+  }
+
+  @Builder
+  moreContent(pushed: boolean) {
+    Column() {
+      XopcPageHeader({ heading: this.moreEditing ? $r('app.string.more_reorder') : $r('app.string.more'), showStaticTitle: true,
+        backVisible: this.moreEditing || pushed, drawerVisible: !this.moreEditing && !pushed,
+        backId: this.moreEditing ? 'more-reorder-cancel' : 'more-back', onBack: (): void => {
+          if (this.moreEditing) this.finishMoreEditing(false);
+          else this.popActiveStack();
+        },
+        drawerId: 'more-sidebar', onOpenDrawer: (): void => { this.openSidebar(); },
+        actionLabel: this.moreEditing ? $r('app.string.more_reorder_done') : $r('app.string.settings'),
+        actionIcon: this.moreEditing ? $r('sys.symbol.checkmark') : $r('sys.symbol.gearshape'),
+        actionId: this.moreEditing ? 'more-reorder-done' : 'more-settings', onAction: (): void => {
+          if (this.moreEditing) this.finishMoreEditing(true);
+          else this.openSidebarRoute({ page: 'settings', itemId: '' });
+        } })
+      Scroll() {
+        Column({ space: 12 }) {
+          this.moreGrid(false, pushed)
+          if (this.moreSearchKeyword(pushed) && this.moreRows(false, pushed).length === 0
+            && this.moreRows(true, pushed).length === 0 && !this.hasMatchingMoreCategory(pushed)) {
+            Text($r('app.string.dock_search_no_results')).fontSize(15).fontColor(this.colors.secondary)
+              .width('100%').padding({ top: 24 }).textAlign(TextAlign.Center)
+          }
+          if ((this.moreCapabilitiesExpanded || this.moreSearchKeyword(pushed)) && !this.moreEditing && this.hasMatchingMoreCategory(pushed)) {
+            Column() {
+              if (this.matchesMoreSearch($r('app.string.capability_plugins'), pushed)) this.moreLink($r('app.string.capability_plugins'), 'capabilities', 'more-capability-plugins', 'plugins')
+              if (this.matchesMoreSearch($r('app.string.capability_skills'), pushed)) this.moreLink($r('app.string.capability_skills'), 'capabilities', 'more-capability-skills', 'skills')
+              if (this.matchesMoreSearch($r('app.string.capability_connections'), pushed)) this.moreLink($r('app.string.capability_connections'), 'capabilities', 'more-capability-connections', 'connections')
+              if (this.matchesMoreSearch($r('app.string.device_connection_devices'), pushed)) this.moreLink($r('app.string.device_connection_devices'), 'capabilities', 'more-capability-devices', 'devices')
+              if (this.matchesMoreSearch($r('app.string.capability_agents'), pushed)) this.moreLink($r('app.string.capability_agents'), 'capabilities', 'more-capability-agents', 'agents')
+              if (this.matchesMoreSearch($r('app.string.capability_channels'), pushed)) this.moreLink($r('app.string.capability_channels'), 'capabilities', 'more-capability-channels', 'channels')
+            }.width('100%').backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16)).clip(true)
+          }
+          if (this.moreRows(true, pushed).length > 0) Column({ space: 12 }) {
+            Text($r('app.string.sidebar_section_mine'))
+              .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+              .width('100%').padding({ top: 4, left: 4 })
+            this.moreGrid(true, pushed)
+          }.width('100%').zIndex(this.moreEntries(true).some((card: XopcMoreCard): boolean => card.id === this.moreDragId) ? 2 : 0)
+          if (!this.moreEditing && !this.moreSearchKeyword(pushed)) {
+            Text($r('app.string.more_pin_hint')).id('more-pin-hint')
+              .width('100%').textAlign(TextAlign.Center).fontSize(14).fontColor(this.colors.secondary)
+              .padding({ top: 12, left: 12, right: 12 })
+          }
+        }.width('100%').constraintSize({ maxWidth: 592 })
+          .padding({ left: 16, right: 16, top: 12, bottom: this.tabContentBottomInset + 16 })
+      }.id('more-list').width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
+    }.width('100%').height('100%')
+  }
+
+  private moreShortcutForPage(page: string): XopcReplaceableMobileTab | undefined {
+    if (page === 'notes-list') return 'notes';
+    if (page === 'library') return 'library';
+    if (page === 'progress') return 'workbench';
+    return undefined;
+  }
+
+  private morePinTargets(page: string): XopcReplaceableMobileTab[] {
+    const incoming = this.moreShortcutForPage(page);
+    return incoming === undefined ? [] : shortcutReplacementTargets(this.visibleBottomTabs, incoming);
+  }
+
+  private moreShortcutLabel(target: XopcReplaceableMobileTab): Resource {
+    if (target === 'workbench') return $r('app.string.progress');
+    if (target === 'notes') return $r('app.string.notes');
+    if (target === 'library') return $r('app.string.library_title');
+    return $r('app.string.conversations');
+  }
+
+  private moreShortcutIcon(target: XopcReplaceableMobileTab): Resource {
+    if (target === 'workbench') return $r('app.media.chat_dock_progress');
+    if (target === 'notes') return $r('app.media.more_notes');
+    if (target === 'library') return $r('app.media.more_library');
+    return $r('app.media.chat_dock_conversations');
+  }
+
+  private async replaceMoreShortcut(page: string, target: XopcReplaceableMobileTab): Promise<void> {
+    const incoming = this.moreShortcutForPage(page);
+    if (incoming === undefined || this.savingMoreShortcut) return;
+    const next = replaceShortcut(this.spacesLayout, this.visibleBottomTabs, incoming, target);
+    if (next === null) return;
+    this.savingMoreShortcut = true;
+    try {
+      await this.applySpacesLayout(next);
+    } catch (error) {
+      if (!this.disposed) xopcToast(this.getUIContext(), userErrorMessage((error as Error).message, 'save'));
+    } finally {
+      this.savingMoreShortcut = false;
+    }
+  }
+
+  @Builder
+  morePinMenu(page: string, pushed: boolean) {
+    Menu() {
+      if (this.morePinTargets(page).length > 0) {
+        MenuItemGroup({ header: $r('app.string.more_pin_to_tab') }) {
+          ForEach(this.morePinTargets(page), (target: XopcReplaceableMobileTab): void => {
+            MenuItem({ content: this.moreShortcutLabel(target), startIcon: this.moreShortcutIcon(target) })
+              .id('more-pin-replace-' + target)
+              .onClick((): void => {
+                this.moreMenuAction = (): void => { void this.replaceMoreShortcut(page, target); };
+                this.moreMenuCardKey = '';
+              })
+          }, (target: XopcReplaceableMobileTab): string => target)
+        }
+      }
+      MenuItem({ content: $r('app.string.more_reorder'), startIcon: $r('app.media.more_tablayout') })
+        .id('more-reorder-menu')
+        .onClick((): void => {
+          this.moreMenuAction = (): void => { this.startMoreEditing(pushed); };
+          this.moreMenuCardKey = '';
+        })
+    }
+  }
+
+  private moreMenuTransition(): TransitionEffect {
+    if (this.layout.reduceMotion) return TransitionEffect.IDENTITY;
+    return TransitionEffect.asymmetric(
+      TransitionEffect.opacity(0).combine(TransitionEffect.scale({ x: 0.97, y: 0.97 }))
+        .animation({ duration: XOPC_MOTION_EXIT_MS, curve: xopcStandardCurve() }),
+      TransitionEffect.opacity(0).combine(TransitionEffect.scale({ x: 0.97, y: 0.97 }))
+        .animation({ duration: XOPC_MOTION_MICRO_MS, curve: xopcStandardCurve() }),
+    );
+  }
+
+  @Builder
+  moreCardFace(card: XopcMoreCard, editing: boolean) {
+    Column({ space: 12 }) {
+      Row() {
+        Row() {
+          Image(card.icon).width(24).height(24)
+            .fillColor(card.tone === 'neutral' ? this.colors.secondary : this.colors.highlightFg(card.tone))
+            .accessibilityLevel('no')
+        }.width(40).height(40).justifyContent(FlexAlign.Center)
+          .backgroundColor(card.tone === 'neutral' ? this.colors.input : this.colors.highlightBg(card.tone))
+          .borderRadius(this.colors.corner(12))
+        if (card.page === 'capabilities' && !editing) {
+          Blank().layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(14)
+            .fontColor([this.colors.secondary]).rotate({ angle: this.moreCapabilitiesExpanded ? 180 : 0 })
+            .accessibilityLevel('no')
+        }
+      }.width('100%').alignItems(VerticalAlign.Top)
+      Text(card.label).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  moreCard(card: XopcMoreCard, pushed: boolean) {
+    if (this.moreEditing && this.moreEditingPushed === pushed) {
+      Stack() {
+        Stack() {
+          this.moreCardFace(card, true)
+        }.id(card.id).accessibilityText(card.label).constraintSize({ minHeight: 108 }).width('100%')
+          .padding(14).borderRadius(this.colors.corner(20))
+          .rotate({ angle: this.moreWiggle(card) })
+          .animation({
+            duration: !this.layout.reduceMotion && this.moreDragId !== card.id ? 205 : 0,
+            iterations: !this.layout.reduceMotion && this.moreDragId !== card.id ? -1 : 1,
+            playMode: PlayMode.Alternate, curve: Curve.EaseInOut,
+          })
+          .backgroundColor(this.moreDropId === card.id ? this.colors.accentSoft : this.colors.panel)
+          .translate({ x: this.moreDragId === card.id ? this.moreDragX : 0,
+            y: this.moreDragId === card.id ? this.moreDragY : 0 })
+      }.layoutWeight(1).zIndex(this.moreDragId === card.id ? 2 : 0)
+        .onAreaChange((_previous: Area, current: Area): void => {
+          this.moreCardFrames.set(card.id, {
+            x: Number(current.globalPosition.x ?? 0), y: Number(current.globalPosition.y ?? 0),
+            width: Number(current.width), height: Number(current.height),
+          });
+        })
+        .priorityGesture(
+          PanGesture({ distance: 4 })
+            .onActionStart((event: GestureEvent): void => {
+              this.moreDragId = card.id;
+              this.updateMoreDrag(card, event);
+            })
+            .onActionUpdate((event: GestureEvent): void => { this.updateMoreDrag(card, event); })
+            .onActionEnd((event: GestureEvent): void => {
+              this.updateMoreDrag(card, event);
+              this.finishMoreDrag();
+            })
+            .onActionCancel((): void => { this.resetMoreDrag(); }),
+        )
+    } else {
+      Button({ type: ButtonType.Normal }) {
+        this.moreCardFace(card, false)
+      }.id(card.id).accessibilityText(card.label).constraintSize({ minHeight: 108 }).layoutWeight(1)
+        .padding(14).backgroundColor(this.colors.panel).borderRadius(this.colors.corner(20))
+        .onClick((): void => {
+          if (card.page === 'capabilities') this.moreCapabilitiesExpanded = !this.moreCapabilitiesExpanded;
+          else if (card.page === 'edit-tabs') this.openBottomTabEditor();
+          else if (card.page === 'progress') this.selectTab('workbench');
+          else this.openSidebarRoute({ page: card.page, itemId: '' });
+        })
+        .gesture(LongPressGesture({ duration: 300, repeat: false }).onAction((): void => {
+          this.moreMenuCardKey = `${pushed}:${card.id}`;
+        }))
+        .bindContextMenu(this.moreMenuCardKey === `${pushed}:${card.id}`, this.morePinMenu(card.page, pushed), {
+          placement: Placement.Bottom,
+          transition: this.moreMenuTransition(),
+          modalMode: ModalMode.TARGET_WINDOW,
+          hapticFeedbackMode: HapticFeedbackMode.ENABLED,
+          onDisappear: (): void => {
+            if (this.moreMenuCardKey === `${pushed}:${card.id}`) this.moreMenuCardKey = '';
+            const action = this.moreMenuAction;
+            this.moreMenuAction = undefined;
+            action?.();
+          },
+        })
+    }
+  }
+
+  @Builder
+  moreLink(label: Resource, page: string, id: string, itemId: string = '') {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 12 }) {
+        Text(label).fontSize(15).fontColor(this.colors.foreground).layoutWeight(1)
+        SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.secondary]).accessibilityLevel('no')
+      }.width('100%')
+    }.id(id).accessibilityText(label).width('100%').constraintSize({ minHeight: 48 })
+      .padding({ left: 16, right: 16, top: 8, bottom: 8 }).backgroundColor(Color.Transparent)
+      .onClick((): void => {
+        if (page === 'edit-tabs') this.openBottomTabEditor();
+        else if (page === 'progress') this.selectTab('workbench');
+        else this.openSidebarRoute({ page, itemId });
+      })
+  }
+
+  @Builder
   libraryTabStack() {
     Navigation(this.libraryStack) {
       XopcSpaceLibraryView({
         rootTab: true,
         activePage: this.selectedTab === 'library' && this.libraryDepth === 0 && this.layout.foreground,
         bottomChromeInset: this.tabContentBottomInset,
+        dockSearchQuery: this.selectedTab === 'library' ? this.dockSearchQuery : '',
         scrollTopRevision: this.libraryScrollRevision,
         onOpenSidebar: (): void => { this.openSidebar(); },
         onDetailOpenChange: (open: boolean): void => { this.libraryDetailOpen = open; },
@@ -1723,7 +2261,8 @@ export struct XopcHomeView {
           XopcSpaceContainerView({
             space: pinnedSpace,
             isPinnedTabRoot: true,
-            bottomChromeInset: this.bottomChromeInset,
+            bottomChromeInset: this.tabContentBottomInset,
+            findInPage: this.selectedTab === pinnedSpaceTabId(pinnedSpace.extensionId) ? this.dockSearchQuery : '',
             isPinnedToBottomBar: true,
             canPinToBottomBar: true,
             onOpenSidebar: (): void => { this.openSidebar(); },
@@ -1772,6 +2311,7 @@ export struct XopcHomeView {
           this.workbenchTabStack()
           this.notesTabStack()
           this.libraryTabStack()
+          this.moreTabStack()
           this.pinnedSpaceTabStack()
         }.width('100%').height('100%')
           .parallelGesture(PanGesture({ fingers: 1, direction: PanDirection.Right, distance: CHAT_SIDEBAR_PAN_DISTANCE_VP })
@@ -1786,14 +2326,29 @@ export struct XopcHomeView {
             return this.judgeRootEdgeSwipe(event as PanGestureEvent, others);
           })
 
-        if (this.showGlobalMusicMiniPlayer || this.showBottomTabBar) {
+        if (this.showGlobalMusicMiniPlayer || this.showBottomTabBar || this.showDockSearch) {
           Column() {
+            if (this.showDockSearch) Blank().height(XOPC_DOCK_FADE_HEIGHT_VP)
+            Column() {
             if (this.showGlobalMusicMiniPlayer) {
               Column() { XopcMusicMiniPlayer() }
                 .width('100%')
                 .padding({ top: 4, bottom: 4 })
                 .backgroundColor(Color.Transparent)
                 .hitTestBehavior(HitTestMode.Default)
+            }
+
+            if (this.showDockSearch) {
+              XopcDockSearchBar({
+                searchLabel: this.dockSearchLabel(),
+                expanded: this.dockSearchOpen,
+                query: this.dockSearchQuery,
+                bottomInset: this.dockSearchOpen && !this.layout.keyboardVisible
+                  ? this.getUIContext().px2vp(this.layout.systemBottomInsetPx) : 0,
+                onOpen: (): void => { this.dockSearchOpen = true; },
+                onChange: (query: string): void => { this.dockSearchQuery = query; },
+                onClose: (): void => { this.closeDockSearch(); },
+              })
             }
 
             if (this.showBottomTabBar) {
@@ -1811,13 +2366,15 @@ export struct XopcHomeView {
                 spaces: this.spaces,
                 spaceLabels: this.spaceLabels,
                 onSelectTab: (tab: XopcMobileTab): void => { this.selectTab(tab); },
-                onLongPressTab: (tab: XopcMobileTab): void => {
-                  this.openBottomTabEditor(tab === 'ada' ? undefined : tab);
-                },
               })
             }
+            }.width('100%').hitTestBehavior(HitTestMode.None)
           }
           .width('100%')
+          .linearGradient(xopcDockGradient(this.colors, this.dockHeight, this.showDockSearch))
+          .onAreaChange((_previous: Area, current: Area): void => {
+            this.dockHeight = Number(current.height);
+          })
           .hitTestBehavior(HitTestMode.None)
         }
       }.width('100%').height('100%').backgroundColor(this.colors.surface)
@@ -1829,10 +2386,15 @@ export struct XopcHomeView {
             reveal: this.sidebarProgress,
             drawerWidth: this.sidebarWidth,
             interactive: this.sidebarOpen,
-            spaces: this.spaces,
-            pinnedSpaceIds: this.pinnedSpaceIdsList(),
-            activeScheduledSpaceIds: this.activeScheduledSpaceIds,
-            relocatedCoreTabs: this.relocatedTabEntries(),
+            selectedConversationId: this.visibleConversationId,
+            recentLoading: this.sidebarSessions.loading || this.sidebarSessions.loadingMore,
+            recentHasMore: this.sidebarSessions.hasMore,
+            recentError: this.sidebarSessions.error.length > 0,
+            recentConversations: this.sidebarSessions.items.filter(
+              (item: XopcSessionItem): boolean => item.key !== (this.assistant.record?.conversationId || this.adaConversationId)),
+            onOpenConversation: (id: string): void => { this.openSessionChat(id); },
+            onLoadMore: (): void => { void this.loadSidebarRecents(true); },
+            onRetry: (): void => { void this.loadSidebarRecents(this.sidebarSessions.hasMore); },
             onClose: (): void => { this.closeSidebar(); },
             onDismissDrag: (offset: number): void => {
               if (this.sidebarOpen) this.sidebarProgress = 1 - chatSidebarDragProgress(-offset, this.sidebarWidth);
@@ -1844,16 +2406,6 @@ export struct XopcHomeView {
             },
             onNew: (): void => { void this.openOrdinaryChat(); },
             onNavigate: (route: XopcMobileRoute): void => { this.openSidebarRoute(route); },
-            onSelectRelocatedTab: (tab: XopcReplaceableMobileTab): void => {
-              this.closeSidebar();
-              this.selectTab(tab);
-            },
-            onOpenSpace: (space: XopcSpaceSummary): void => { this.openSpace(space); },
-            onOpenSpacesHub: (): void => { this.openSidebarRoute({ page: 'spaces-hub', itemId: '' }); },
-            onManageBottomTabs: (): void => {
-              this.closeSidebar();
-              this.openBottomTabEditor();
-            },
           })
         }.width('100%').height(LayoutPolicy.matchParent).zIndex(45)
           .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
@@ -1924,37 +2476,16 @@ struct XopcWorkbenchView {
   @Param bottomChromeInset: number = 0;
   @Param resetRevision: number = 0;
   @Event onOpenSidebar: () => void = (): void => {};
-  @Event onBackHandler: (handler?: () => boolean) => void = (_handler?: () => boolean): void => {};
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
   @Local colors: XopcThemeColors = appThemeColors;
   @Local layout: XopcLayoutState = layoutState;
   @Local selectedIndex: number = 0;
-  @Local taskSearchOpen: boolean = false;
-  @Local projectSearchOpen: boolean = false;
+  @Param dockSearchQuery: string = '';
+  @Event onDockSearchPage: (page: number) => void = (_page: number): void => {};
   @Local refreshRevision: number = 0;
   @Local progressScrollTopRevision: number = 0;
   private pager: SwiperController = new SwiperController();
   private shown: boolean = false;
-
-  aboutToAppear(): void {
-    this.onBackHandler((): boolean => {
-      if (this.selectedIndex === 1 && this.taskSearchOpen) {
-        this.taskSearchOpen = false;
-        this.getUIContext().getFocusController().clearFocus();
-        return true;
-      }
-      if (this.selectedIndex === 2 && this.projectSearchOpen) {
-        this.projectSearchOpen = false;
-        this.getUIContext().getFocusController().clearFocus();
-        return true;
-      }
-      return false;
-    });
-  }
-
-  aboutToDisappear(): void {
-    this.onBackHandler();
-  }
 
   @Monitor('activePage')
   onActiveChange(): void {
@@ -1970,11 +2501,6 @@ struct XopcWorkbenchView {
   @Monitor('resetRevision')
   onResetRequest(): void {
     if (this.resetRevision <= 0) return;
-    if (this.taskSearchOpen || this.projectSearchOpen) {
-      this.taskSearchOpen = false;
-      this.projectSearchOpen = false;
-      this.getUIContext().getFocusController().clearFocus();
-    }
     if (this.selectedIndex !== 0) {
       this.selectPage('progress');
     }
@@ -1987,22 +2513,13 @@ struct XopcWorkbenchView {
     this.pager.changeIndex(index, xopcPagerAnimated(this.layout.reduceMotion, index - this.selectedIndex));
   }
 
-  private toggleWorkbenchSearch(): void {
-    if (this.selectedIndex === 1) {
-      this.taskSearchOpen = !this.taskSearchOpen;
-      if (!this.taskSearchOpen) this.getUIContext().getFocusController().clearFocus();
-    } else if (this.selectedIndex === 2) {
-      this.projectSearchOpen = !this.projectSearchOpen;
-      if (!this.projectSearchOpen) this.getUIContext().getFocusController().clearFocus();
-    }
-  }
-
   build() {
     Stack({ alignContent: Alignment.Top }) {
       Swiper(this.pager) {
         XopcProgressView({
           activePage: this.activePage,
           model: this.progress,
+          dockSearchQuery: this.selectedIndex === 0 ? this.dockSearchQuery : '',
           bottomChromeInset: this.bottomChromeInset,
           scrollTopRevision: this.progressScrollTopRevision,
           onSelectWorkPage: (page: string): void => { this.selectPage(page); },
@@ -2013,7 +2530,7 @@ struct XopcWorkbenchView {
           heading: $r('app.string.tasks'),
           embeddedInWorkbench: true,
           workbenchRefresh: this.refreshRevision,
-          workbenchSearchOpen: this.taskSearchOpen,
+          dockSearchQuery: this.selectedIndex === 1 ? this.dockSearchQuery : '',
           bottomChromeInset: this.bottomChromeInset,
           onNavigate: this.onNavigate,
         })
@@ -2022,7 +2539,7 @@ struct XopcWorkbenchView {
           heading: $r('app.string.projects'),
           embeddedInWorkbench: true,
           workbenchRefresh: this.refreshRevision,
-          workbenchSearchOpen: this.projectSearchOpen,
+          dockSearchQuery: this.selectedIndex === 2 ? this.dockSearchQuery : '',
           bottomChromeInset: this.bottomChromeInset,
           onNavigate: this.onNavigate,
         })
@@ -2031,7 +2548,7 @@ struct XopcWorkbenchView {
         .width('100%').height('100%').clip(true)
         .onChange((index: number): void => {
           this.selectedIndex = index;
-          this.getUIContext().getFocusController().clearFocus();
+          this.onDockSearchPage(index);
         })
       XopcPageHeader({
         heading: WORK_PAGE_OPTIONS[this.selectedIndex].label,
@@ -2043,10 +2560,6 @@ struct XopcWorkbenchView {
         drawerVisible: true,
         drawerId: 'workbench-header-sidebar',
         onOpenDrawer: (): void => { this.onOpenSidebar(); },
-        searchId: this.selectedIndex === 1 ? 'tasks-open-search' : this.selectedIndex === 2 ? 'projects-open-search' : '',
-        searchOpen: this.selectedIndex === 1 ? this.taskSearchOpen : this.projectSearchOpen,
-        searchLabel: this.selectedIndex === 1 ? $r('app.string.search_tasks') : this.selectedIndex === 2 ? $r('app.string.sessions_search_projects') : $r('app.string.search'),
-        onSearch: (): void => { this.toggleWorkbenchSearch(); },
         actionLabel: this.selectedIndex === 0 ? '' : this.selectedIndex === 1 ? $r('app.string.new_task') : $r('app.string.new_project'),
         actionIcon: $r('sys.symbol.plus'),
         onAction: (): void => {
