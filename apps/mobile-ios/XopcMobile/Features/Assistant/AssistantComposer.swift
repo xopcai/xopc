@@ -8,8 +8,6 @@ struct ChatComposerContextDock<Chips: View, Composer: View>: View {
     @ViewBuilder let chips: () -> Chips
     @ViewBuilder let composer: () -> Composer
 
-    @Environment(\.mobileTheme) private var mobileTheme
-
     var body: some View {
         VStack(spacing: 0) {
             if showsCollar {
@@ -17,22 +15,16 @@ struct ChatComposerContextDock<Chips: View, Composer: View>: View {
                     HStack(spacing: 6) {
                         chips()
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
+                    .padding(.top, MobileDockLayout.topPadding)
                 }
+                .defaultScrollAnchor(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, MobileDockLayout.horizontalPadding)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("chat-context-collar")
             }
             composer()
-                .padding(.horizontal, showsCollar ? 2 : 0)
-                .padding(.bottom, showsCollar ? 2 : 0)
         }
-        .background(
-            showsCollar ? mobileTheme.input : Color.clear,
-            in: RoundedRectangle(cornerRadius: mobileTheme.corner(26), style: .continuous)
-        )
-        .padding(.horizontal, showsCollar ? 12 : 0)
-        .padding(.top, showsCollar ? 4 : 0)
     }
 }
 
@@ -40,7 +32,6 @@ struct ChatComposerContextDock<Chips: View, Composer: View>: View {
 struct AssistantComposer: View {
     @Environment(\.mobileTheme) private var mobileTheme
     let configuration: GatewayConfiguration
-    var embeddedInDock = false
     var isActive = true
     var rootChat = false
     var focusAllowed = true
@@ -149,8 +140,8 @@ struct AssistantComposer: View {
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, embeddedInDock ? 0 : MobileDockLayout.horizontalPadding)
-        .padding(.top, embeddedInDock ? 0 : 4)
+        .padding(.horizontal, MobileDockLayout.horizontalPadding)
+        .padding(.top, MobileDockLayout.topPadding)
         .onChange(of: focusAllowed) {
             if !focusAllowed {
                 isComposerFocused = false; isActionPanelExpanded = false
@@ -278,7 +269,7 @@ struct AssistantComposer: View {
         .padding(.horizontal, 8)
         .padding(.vertical, MobileDockLayout.composerVerticalPadding)
         .frame(minHeight: rootChat ? MobileDockLayout.controlHeight : nil)
-        .mobileDockControlSurface(mobileTheme, elevated: rootChat && !embeddedInDock && !isActionPanelExpanded)
+        .mobileDockControlSurface(mobileTheme, elevated: rootChat && !isActionPanelExpanded)
     }
 
     private var rootControls: some View {

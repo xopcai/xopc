@@ -108,7 +108,10 @@ describe('chat bottom region composition', () => {
     expect(chat).toContain(".id('chat-composer-shell').width('100%')");
     expect(chat).toContain('.backgroundColor(this.panelOpen ? Color.Transparent : this.colors.panel)');
     expect(chat).toContain(".width('calc(100% - 24vp)')");
-    expect(chat).toContain('.backgroundColor(this.panelOpen ? this.colors.panel : this.showsBottomContextCollar() ? this.colors.input : Color.Transparent)');
+    const contextDock = chat.slice(chat.indexOf("if (this.showsBottomContextCollar())"), chat.indexOf(".id('chat-bottom-surface')"));
+    expect(contextDock).toContain('.align(Alignment.TopStart).scrollable(ScrollDirection.Horizontal)');
+    expect(contextDock).toContain('.backgroundColor(this.panelOpen ? this.colors.panel : Color.Transparent)');
+    expect(contextDock).not.toContain('this.colors.input : Color.Transparent');
     expect(chat).toContain("Blank().height(XOPC_DOCK_FADE_HEIGHT_VP)");
     expect(chat).toContain(".linearGradient(xopcDockGradient(this.colors, this.bottomRegionHeight, true))");
     expect(chat).toContain(".id('chat-bottom-region').width('100%')");

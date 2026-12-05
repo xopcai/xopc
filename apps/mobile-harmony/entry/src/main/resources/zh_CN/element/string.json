@@ -521,6 +521,8 @@
     { "name": "chat_open_drawer", "value": "打开侧栏" },
     { "name": "sessions_search_projects", "value": "搜索项目" },
     { "name": "sessions_search_experts", "value": "搜索专家" },
+    { "name": "sidebar_delete_conversation", "value": "删除「%s」及其历史记录？此操作无法撤销。" },
+    { "name": "sidebar_conversation_actions", "value": "会话操作" },
     { "name": "sessions_recent", "value": "最近" },
     { "name": "sessions_unassigned", "value": "未分配" },
     { "name": "chat_recent_conversations", "value": "最近对话" },

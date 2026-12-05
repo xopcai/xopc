@@ -2264,7 +2264,6 @@ export struct XopcChatView {
         onCancelDraft: (): void => { void this.cancelScheduleFromUi(); },
       })
     }
-    Column() {
     if (this.showsBottomContextCollar()) {
       Scroll() {
         Row({ space: 6 }) {
@@ -2278,9 +2277,11 @@ export struct XopcChatView {
           if (this.desktopChatTarget?.deviceName) {
             this.desktopTargetCollarChip()
           }
-        }.padding({ left: 8, right: 8, top: 6, bottom: 6 }).alignItems(VerticalAlign.Center)
-      }.id('chat-context-collar').width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
+        }.padding({ top: ROOT_DOCK_TOP_PADDING_VP, bottom: ROOT_DOCK_TOP_PADDING_VP }).alignItems(VerticalAlign.Center)
+      }.id('chat-context-collar').width(`calc(100% - ${ROOT_DOCK_HORIZONTAL_PADDING_VP * 2}vp)`)
+        .align(Alignment.TopStart).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
     }
+    Column() {
     Column() {
       if (this.editingTurnId) {
         Column() {
@@ -2431,18 +2432,16 @@ export struct XopcChatView {
       .constraintSize({ minHeight: this.rootChat && !this.expandedComposer ? ROOT_DOCK_CONTROL_HEIGHT_VP : 0 })
       .backgroundColor(this.panelOpen ? Color.Transparent : this.colors.panel)
       .borderRadius(this.colors.corner(XOPC_RADIUS_COMPOSER))
-      .clip(true).margin({ bottom: this.showsBottomContextCollar() ? 2 : ROOT_DOCK_KEYBOARD_SPACING_VP,
+      .clip(true).margin({ bottom: ROOT_DOCK_KEYBOARD_SPACING_VP,
         top: this.showsBottomContextCollar() ? 0 : 8 })
-      .shadow(xopcDockControlShadow(this.rootChat && !this.panelOpen && !this.showsBottomContextCollar()))
+      .shadow(xopcDockControlShadow(this.rootChat && !this.panelOpen))
     XopcChatActionPanel({ open: this.panelOpen, canSwitchAgent: this.canSwitchAgent, showVoiceCall: this.canSwitchAgent,
       showSchedule: this.canManageSchedule,
       disabledIds: this.disabledActionIds(),
       onSelect: (id: string): void => { this.chooseAction(id); } })
     }.width(`calc(100% - ${ROOT_DOCK_HORIZONTAL_PADDING_VP * 2}vp)`)
-      .padding(this.showsBottomContextCollar() && !this.panelOpen ? { left: 2, right: 2 } : 0)
-      .backgroundColor(this.panelOpen ? this.colors.panel : this.showsBottomContextCollar() ? this.colors.input : Color.Transparent)
-      .borderRadius(this.colors.corner(this.showsBottomContextCollar() && !this.panelOpen ? 26 : 24))
-      .margin({ bottom: this.showsBottomContextCollar() ? 4 : 0 })
+      .backgroundColor(this.panelOpen ? this.colors.panel : Color.Transparent)
+      .borderRadius(this.colors.corner(24))
     }
     }.id('chat-bottom-surface').width('100%').clip(true)
       .padding({ top: ROOT_DOCK_TOP_PADDING_VP,

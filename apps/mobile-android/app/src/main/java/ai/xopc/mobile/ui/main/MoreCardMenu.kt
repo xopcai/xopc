@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
@@ -32,12 +33,15 @@ import androidx.compose.ui.window.PopupProperties
 internal fun MoreCardMenu(
   visible: MutableTransitionState<Boolean>,
   onDismiss: () -> Unit,
+  alignToStart: Boolean = false,
+  menuWidth: Dp = 228.dp,
+  bottomClearance: Dp = 8.dp,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   if (!visible.currentState && !visible.targetState) return
   val density = LocalDensity.current
-  val position = remember(density) {
-    with(density) { MoreCardMenuPosition(6.dp.roundToPx(), 8.dp.roundToPx()) }
+  val position = remember(density, alignToStart, bottomClearance) {
+    with(density) { MoreCardMenuPosition(6.dp.roundToPx(), 8.dp.roundToPx(), alignToStart, bottomClearance.roundToPx()) }
   }
   val motionAllowed = rememberMotionAllowed()
   val enterTime = xopcMotionDuration(XopcMotionTokens.ExitMs, motionAllowed)
@@ -55,19 +59,28 @@ internal fun MoreCardMenu(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shadowElevation = 8.dp,
       ) {
-        Column(Modifier.width(228.dp).verticalScroll(rememberScrollState()).padding(vertical = 6.dp), content = content)
+        Column(Modifier.width(menuWidth).verticalScroll(rememberScrollState()).padding(vertical = 6.dp), content = content)
       }
     }
   }
 }
 
-private class MoreCardMenuPosition(private val gap: Int, private val margin: Int) : PopupPositionProvider {
+private class MoreCardMenuPosition(
+  private val gap: Int,
+  private val margin: Int,
+  private val alignToStart: Boolean,
+  private val bottomClearance: Int,
+) : PopupPositionProvider {
   override fun calculatePosition(
     anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize,
   ): IntOffset {
     val maxX = (windowSize.width - popupContentSize.width - margin).coerceAtLeast(0)
-    val maxY = (windowSize.height - popupContentSize.height - margin).coerceAtLeast(0)
-    val x = anchorBounds.center.x - popupContentSize.width / 2
+    val maxY = (windowSize.height - popupContentSize.height - bottomClearance).coerceAtLeast(0)
+    val x = when {
+      !alignToStart -> anchorBounds.center.x - popupContentSize.width / 2
+      layoutDirection == LayoutDirection.Rtl -> anchorBounds.right - popupContentSize.width
+      else -> anchorBounds.left
+    }
     val above = anchorBounds.top - gap - popupContentSize.height
     val below = anchorBounds.bottom + gap
     val y = if (below <= maxY || above < margin) below else above
