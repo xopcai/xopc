@@ -153,4 +153,135 @@ describe('unified tool_search', () => {
     await expect(f.call(params)).rejects.toThrow('Tool search requires');
     expect(f.search).not.toHaveBeenCalled();
   });
+
+  it('supports server-scoped search, compact browse mode, and Chinese-to-English MCP recall', async () => {
+    const mcpDefs: ToolDefinition[] = [
+      {
+        name: 'mcp__github__create_issue',
+        label: 'github/create_issue',
+        description: 'Create a new issue in a GitHub repository',
+        parameters: Type.Object({ owner: Type.String(), repo: Type.String(), title: Type.String() }),
+        exposure: 'deferred',
+        namespace: { name: 'mcp__github', aliases: ['github'], description: 'GitHub repositories and issues' },
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        execute: vi.fn(),
+      },
+      {
+        name: 'mcp__github__list_issues',
+        label: 'github/list_issues',
+        description: 'List issues in a GitHub repository',
+        parameters: Type.Object({ owner: Type.String(), repo: Type.String() }),
+        exposure: 'deferred',
+        namespace: { name: 'mcp__github', aliases: ['github'], description: 'GitHub repositories and issues' },
+        annotations: { readOnlyHint: true },
+        execute: vi.fn(),
+      },
+      {
+        name: 'mcp__linear__create_issue',
+        label: 'linear/create_issue',
+        description: 'Create a new issue in Linear',
+        parameters: Type.Object({ teamId: Type.String(), title: Type.String() }),
+        exposure: 'deferred',
+        namespace: { name: 'mcp__linear', aliases: ['linear'], description: 'Linear issue tracking' },
+        execute: vi.fn(),
+      },
+    ];
+    const definitions = [...mcpDefs];
+    let active: string[] = [];
+    const api = {
+      registerTool: (def: ToolDefinition) => {
+        const idx = definitions.findIndex(t => t.name === def.name);
+        if (idx < 0) definitions.push(def); else definitions[idx] = def;
+      },
+      getAllTools: () => definitions as unknown as ToolInfo[],
+      getActiveTools: () => [...active],
+      setActiveTools: (names: string[]) => { active = [...new Set(names)].filter(n => definitions.some(t => t.name === n)); },
+      appendEntry: vi.fn(),
+    } as unknown as ExtensionAPI;
+
+    createXopcToolSearchExtension([], { externalDiscovery: false })(api);
+    const searchDef = definitions.find(t => t.name === 'tool_search')!;
+    const run = async (input: Record<string, unknown>) => {
+      const res = await searchDef.execute('s', input, new AbortController().signal, undefined, {} as ExtensionToolContext);
+      return JSON.parse((res.content[0] as { text: string }).text);
+    };
+
+    // Browse mode lists tools for github without activating any schemas.
+    const browsed = await run({ server: 'github' });
+    expect(browsed.mode).toBe('browse');
+    expect(browsed.browsedTools.map((t: { name: string }) => t.name)).toEqual([
+      'mcp__github__create_issue',
+      'mcp__github__list_issues',
+    ]);
+    expect(active).toEqual([]);
+
+    // Server-scoped Chinese query recalls the English GitHub create_issue tool and narrows reachesTools.
+    expect(searchDef.reachesTools?.({ query: '新建工单', server: 'github' })).toEqual(['github', 'github', 'mcp__github']);
+    const loaded = await run({ query: '新建工单', server: 'github', limit: 3 });
+    expect(loaded.loadedTools[0]?.name).toBe('mcp__github__create_issue');
+    expect(loaded.loadedTools.some((t: { name: string }) => t.name.includes('linear'))).toBe(false);
+    expect(active).toContain('mcp__github__create_issue');
+  });
+
+  it('bounds active dynamic working set with LRU eviction while preserving recently used tools', async () => {
+    const dynamicTools: ToolDefinition[] = Array.from({ length: 7 }, (_, i) => ({
+      name: `mcp__svc__tool_${i + 1}`,
+      label: `svc/tool_${i + 1}`,
+      description: `Operation alpha${i + 1} for service svc`,
+      parameters: Type.Object({}),
+      exposure: 'deferred',
+      namespace: { name: 'mcp__svc', aliases: ['svc'] },
+      execute: vi.fn(),
+    }));
+    const definitions = [...dynamicTools];
+    let active: string[] = ['read_file'];
+    const listeners = new Map<string, Array<(event: Record<string, unknown>) => void>>();
+    const emit = (type: string, event: Record<string, unknown> = {}) => {
+      for (const fn of listeners.get(type) ?? []) fn(event);
+    };
+    const api = {
+      on: (type: string, fn: (event: Record<string, unknown>) => void) => {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      registerTool: (def: ToolDefinition) => {
+        const idx = definitions.findIndex(t => t.name === def.name);
+        if (idx < 0) definitions.push(def); else definitions[idx] = def;
+      },
+      getAllTools: () => [{ name: 'read_file', exposure: 'direct', description: 'Read' }, ...definitions] as unknown as ToolInfo[],
+      getActiveTools: () => [...active],
+      setActiveTools: (names: string[]) => { active = [...new Set(names)]; },
+      appendEntry: vi.fn(),
+    } as unknown as ExtensionAPI;
+
+    createXopcToolSearchExtension([], {
+      externalDiscovery: false,
+      maxActiveDynamicTools: 4,
+      trimTargetDynamicTools: 3,
+      recentTurnGrace: 2,
+    })(api);
+    const searchDef = definitions.find(t => t.name === 'tool_search')!;
+    const run = async (query: string) => {
+      const res = await searchDef.execute('s', { query, limit: 2 }, new AbortController().signal, undefined, {} as ExtensionToolContext);
+      return JSON.parse((res.content[0] as { text: string }).text);
+    };
+
+    // Load tool_1 and tool_2 on turn 0; touch tool_1 on turn 3 so tool_2 is older LRU.
+    await run('alpha1');
+    await run('alpha2');
+    emit('turn_start');
+    await run('alpha3');
+    emit('turn_start');
+    await run('alpha4');
+    emit('turn_start');
+    emit('tool_call', { toolName: 'mcp__svc__tool_1' }); // bump tool_1 to turn 3
+    // Exceed cap (4 -> 5 dynamic tools) on turn 3; tool_2 (last used turn 0) should be evicted, while read_file & tool_1 stay.
+    const fifth = await run('alpha5');
+    expect(fifth.evictedTools).toContain('mcp__svc__tool_2');
+    expect(active).toContain('read_file');
+    expect(active).toContain('mcp__svc__tool_1');
+    expect(active).toContain('mcp__svc__tool_5');
+    expect(active).not.toContain('mcp__svc__tool_2');
+  });
 });
