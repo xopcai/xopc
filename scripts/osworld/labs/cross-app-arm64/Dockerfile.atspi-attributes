@@ -1,0 +1,6 @@
+ARG DESKTOP_LAB=xopc-osworld-arm-cross-app-lab
+FROM ${DESKTOP_LAB}
+
+USER root
+RUN python -c 'from pathlib import Path; path = Path("/home/user/server/main.py"); source = path.read_text(); original = "attributes: Dict[str, str] = node.get_attributes()"; assert source.count(original) == 1; path.write_text(source.replace(original, original + " or {}"))'
+USER user

@@ -949,15 +949,15 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           toolCall: { ...context.toolCall, id: `${context.toolCall.id}/ui/${++operationNumber}` },
           args: { op: 'exec', operation, input: args },
         });
-        let activeOperation: ReturnType<typeof nestedContext> | undefined;
+        const activeOperations: ReturnType<typeof nestedContext>[] = [];
         setComputerProgramAuthorization(conversationId, async (operation, args) => {
-          activeOperation = nestedContext(operation, args);
+          const activeOperation = nestedContext(operation, args);
           const result = await hostBeforeTool(activeOperation, signal);
           if (result?.block) throw new Error('COMPUTER_PROGRAM_POLICY_REFUSED');
-        }, async (_operation, result) => {
-          if (!activeOperation) throw new Error('COMPUTER_PROGRAM_POLICY_REFUSED');
-          const operation = activeOperation;
-          activeOperation = undefined;
+          activeOperations.push(activeOperation);
+        }, async (method, result) => {
+          const operation = activeOperations.pop();
+          if (operation?.args.operation !== method) throw new Error('COMPUTER_PROGRAM_POLICY_REFUSED');
           const checked = await hostAfterTool({ ...operation, result: {
             content: [{ type: 'text', text: JSON.stringify(result) }], details: {},
           }, isError: false }, signal);
