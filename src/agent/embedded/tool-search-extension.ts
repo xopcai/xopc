@@ -1,16 +1,86 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
-import { createToolSearchExtension, type ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import { createToolSearchExtension, type ExtensionFactory, type ToolInfo } from '@earendil-works/pi-coding-agent';
+import { Type } from '@sinclair/typebox';
 
 import type { ExternalDiscoveryResult } from '../external-tools/discovery.js';
 import { getExternalToolRegistry, type ExternalToolRegistry } from '../external-tools/tool-registry.js';
+import {
+  defaultMcpToolEnrichmentCache,
+  extractOriginalMcpToolName,
+  matchesServerFilter,
+  normalizeIdentifier,
+  rankToolsHybrid,
+  type McpToolEnrichmentCache,
+  type SearchableToolMetadata,
+} from '../mcp/tool-search-index.js';
 import { deferredToolContract, getXopcToolMetadata } from './tool-metadata.js';
 import { xopcToolsToDefinitions } from './xopc-tools-bridge.js';
 
 export const TOOL_DISCOVERY_STATE = 'xopc-tool-discovery';
 
-function exactIdentifiers(text: string): string[] {
-  const words = text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
-  return words.filter(word => /\p{L}/u.test(word) && /\p{N}/u.test(word));
+const DEFAULT_MAX_ACTIVE_DYNAMIC_TOOLS = 16;
+const DEFAULT_TRIM_TARGET_DYNAMIC_TOOLS = 12;
+const DEFAULT_RECENT_TURN_GRACE = 2;
+
+const PINNED_SYSTEM_TOOLS = new Set([
+  'tool_search',
+  'codemode',
+  'xopc_tool_describe',
+  'xopc_tool_execute',
+  'xopc_require_connection',
+]);
+
+const xopcToolSearchSchema = Type.Object({
+  query: Type.Optional(Type.String({
+    description: 'Concise capability keywords (English or Chinese). May be omitted only when `server` is provided to browse that MCP server.',
+  })),
+  server: Type.Optional(Type.String({
+    description: 'Optional MCP server or namespace filter (e.g. "github" or "mcp__github") to scope search or browse its tools.',
+  })),
+  browse: Type.Optional(Type.Boolean({
+    description: 'When true, list compact tool summaries without loading full tool schemas into active declarations yet.',
+  })),
+  limit: Type.Optional(Type.Number({
+    description: 'Maximum number of tools to return (1-20, default 8).',
+  })),
+});
+
+type ToolSearchInput = {
+  query?: string;
+  server?: string;
+  browse?: boolean;
+  limit?: number;
+};
+
+type DynamicToolUsage = {
+  loadedTurn: number;
+  lastUsedTurn: number;
+  seq: number;
+};
+
+function isSearchableExposure(exposure: string | undefined): boolean {
+  return exposure === 'deferred' || exposure === 'codemode';
+}
+
+function firstLine(text: string | undefined): string {
+  return (text ?? '').trim().split(/\r?\n/, 1)[0]?.trim() ?? '';
+}
+
+function toSearchableMetadata(
+  tool: ToolInfo,
+  deferredByName: ReadonlyMap<string, AgentTool>,
+): SearchableToolMetadata {
+  const hostTool = deferredByName.get(tool.name);
+  const deviceRole = hostTool ? getXopcToolMetadata(hostTool)?.external?.deviceRole : undefined;
+  return {
+    name: tool.name,
+    label: (tool as { label?: string }).label,
+    description: tool.description,
+    parameters: tool.parameters,
+    namespace: tool.namespace,
+    annotations: tool.annotations,
+    deviceRole,
+  };
 }
 
 /** One model-facing discovery entry; execution and connection permissions remain host-owned. */
@@ -20,31 +90,173 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
   registry?: ExternalToolRegistry;
   externalTimeoutMs?: number;
   refreshNative?: () => Promise<AgentTool[]>;
+  enrichmentCache?: McpToolEnrichmentCache;
+  maxActiveDynamicTools?: number;
+  trimTargetDynamicTools?: number;
+  recentTurnGrace?: number;
 } = {}): ExtensionFactory {
   let deferred = tools.filter(tool => getXopcToolMetadata(tool)?.exposure === 'deferred');
   const registry = options.externalDiscovery === false ? undefined : options.registry ?? getExternalToolRegistry(tools);
   const nativeDiscovery = options.nativeDiscovery !== false;
   const mcpSetupAvailable = tools.some(tool => tool.name === 'mcp_setup');
+  const enrichmentCache = options.enrichmentCache ?? defaultMcpToolEnrichmentCache;
+  const maxActiveDynamicTools = options.maxActiveDynamicTools ?? DEFAULT_MAX_ACTIVE_DYNAMIC_TOOLS;
+  const trimTargetDynamicTools = Math.min(
+    maxActiveDynamicTools,
+    options.trimTargetDynamicTools ?? DEFAULT_TRIM_TARGET_DYNAMIC_TOOLS,
+  );
+  const recentTurnGrace = options.recentTurnGrace ?? DEFAULT_RECENT_TURN_GRACE;
+
   return pi => {
+    let currentTurn = 0;
+    let activationSeq = 0;
+    const dynamicUsage = new Map<string, DynamicToolUsage>();
+
+    const isPinnedTool = (name: string, deferredByName: ReadonlyMap<string, AgentTool>): boolean => {
+      if (PINNED_SYSTEM_TOOLS.has(name)) return true;
+      const hostTool = deferredByName.get(name);
+      const role = hostTool ? getXopcToolMetadata(hostTool)?.external?.deviceRole : undefined;
+      return role === 'source' || role === 'selected';
+    };
+
+    if (typeof pi.on === 'function') {
+      pi.on('turn_start', () => {
+        currentTurn += 1;
+      });
+      pi.on('tool_call', event => {
+        const entry = dynamicUsage.get(event.toolName);
+        if (entry) entry.lastUsedTurn = currentTurn;
+      });
+    }
+
     const setActiveTools = (names: string[]) => {
       pi.setActiveTools(names);
       if (!nativeDiscovery) return;
       const active = new Set(pi.getActiveTools());
-      pi.appendEntry(TOOL_DISCOVERY_STATE, { loaded: deferred.filter(tool => active.has(tool.name))
-        .map(tool => ({ name: tool.name, contract: deferredToolContract(tool) })) });
+      for (const name of [...dynamicUsage.keys()]) {
+        if (!active.has(name)) dynamicUsage.delete(name);
+      }
+      pi.appendEntry(TOOL_DISCOVERY_STATE, {
+        loaded: deferred
+          .filter(tool => active.has(tool.name))
+          .map(tool => ({ name: tool.name, contract: deferredToolContract(tool) })),
+      });
     };
-    return createToolSearchExtension()({ ...pi,
+
+    /**
+     * Cache-friendly append-only activation with bounded working-set LRU eviction.
+     * Existing active tools stay in place until dynamic count exceeds `maxActiveDynamicTools`.
+     */
+    const activateWithBoundedWorkingSet = (
+      newlyLoaded: readonly string[],
+      keepActive: ReadonlySet<string>,
+      extraPinned: readonly string[],
+      deferredByName: ReadonlyMap<string, AgentTool>,
+    ): string[] => {
+      const currentActive = pi.getActiveTools();
+      const nextActive = [...currentActive];
+      const nextSet = new Set(nextActive);
+
+      for (const name of extraPinned) {
+        if (!nextSet.has(name)) {
+          nextActive.push(name);
+          nextSet.add(name);
+        }
+      }
+
+      for (const name of newlyLoaded) {
+        if (!nextSet.has(name)) {
+          nextActive.push(name);
+          nextSet.add(name);
+        }
+        if (!isPinnedTool(name, deferredByName)) {
+          dynamicUsage.set(name, { loadedTurn: currentTurn, lastUsedTurn: currentTurn, seq: ++activationSeq });
+        }
+      }
+
+      for (const name of keepActive) {
+        const tracked = dynamicUsage.get(name);
+        if (tracked) tracked.lastUsedTurn = currentTurn;
+      }
+
+      const dynamicActive = nextActive.filter(name => dynamicUsage.has(name));
+      const evicted: string[] = [];
+      if (dynamicActive.length > maxActiveDynamicTools) {
+        const protectedNames = new Set([...newlyLoaded, ...keepActive]);
+        const evictCount = Math.max(0, dynamicActive.length - trimTargetDynamicTools);
+        const candidates = dynamicActive
+          .filter(name => !protectedNames.has(name) && !isPinnedTool(name, deferredByName))
+          .map(name => ({ name, usage: dynamicUsage.get(name)! }))
+          .sort((a, b) => {
+            const aGrace = currentTurn - a.usage.lastUsedTurn < recentTurnGrace ? 1 : 0;
+            const bGrace = currentTurn - b.usage.lastUsedTurn < recentTurnGrace ? 1 : 0;
+            return aGrace - bGrace || a.usage.lastUsedTurn - b.usage.lastUsedTurn || a.usage.seq - b.usage.seq;
+          });
+
+        for (const candidate of candidates) {
+          if (evicted.length >= evictCount) break;
+          // Respect grace window unless significantly over cap (+4 overflow safety valve).
+          const withinGrace = currentTurn - candidate.usage.lastUsedTurn < recentTurnGrace;
+          if (withinGrace && dynamicActive.length - evicted.length <= maxActiveDynamicTools + 4) continue;
+          evicted.push(candidate.name);
+        }
+
+        if (evicted.length > 0) {
+          const evictedSet = new Set(evicted);
+          for (const name of evicted) dynamicUsage.delete(name);
+          setActiveTools(nextActive.filter(name => !evictedSet.has(name)));
+          return evicted;
+        }
+      }
+
+      if (newlyLoaded.length > 0 || extraPinned.some(name => !currentActive.includes(name))) {
+        setActiveTools(nextActive);
+      }
+      return evicted;
+    };
+
+    return createToolSearchExtension()({
+      ...pi,
       registerTool(definition) {
-        pi.registerTool({ ...definition,
-          description: 'Search for tools and connector capabilities using concise capability keywords. loadedTools are available by name from the next model call. externalTools require xopc_tool_describe, then xopc_tool_execute with the exact revision. Connection and install candidates are recovery options, not executable tools or proof of missing authorization. Use xopc_require_connection only when authorization, installation or account selection is actually required. Source errors do not mean a capability is unavailable. Searches never grant permissions.',
+        pi.registerTool({
+          ...definition,
+          parameters: xopcToolSearchSchema as unknown as typeof definition.parameters,
+          description:
+            'Search or browse tools and connector capabilities using concise keywords (English or Chinese) and optional `server` filter (e.g. server="github"). '
+            + 'Use `server` without `query` (or `browse=true`) to inspect a server\'s compact tool menu before loading specific schemas. '
+            + 'loadedTools are available by name from the next model call; prefer direct calls after loading for simple 1-2 step operations and `codemode` for batching/filtering. '
+            + 'externalTools require xopc_tool_describe, then xopc_tool_execute with the exact revision. '
+            + 'Connection and install candidates are recovery options, not executable tools or proof of missing authorization. '
+            + 'Use xopc_require_connection only when authorization, installation or account selection is actually required. Source errors do not mean a capability is unavailable. Searches never grant permissions.',
           executionMode: 'sequential',
-          async execute(id, params, signal, update, context) {
-            const input = params as { limit?: number; query: string };
+          reachesTools(input) {
+            const server = typeof (input as ToolSearchInput | undefined)?.server === 'string'
+              ? (input as ToolSearchInput).server!.trim()
+              : '';
+            if (!server) return 'all';
+            const normalized = normalizeIdentifier(server);
+            const stripped = normalized.startsWith('mcp__') ? normalized.slice('mcp__'.length) : normalized;
+            return [server, normalized, `mcp__${stripped}`];
+          },
+          async execute(_id, params, signal) {
+            const input = params as ToolSearchInput;
             const limit = input.limit ?? 8;
-            if (!Number.isInteger(limit) || limit < 1 || limit > 20 || !input.query?.trim() || input.query.length > 2000) {
-              throw new Error('Tool search requires a nonempty query of at most 2000 characters and a limit from 1 to 20');
+            const rawQuery = typeof input.query === 'string' ? input.query.trim() : '';
+            const serverFilter = typeof input.server === 'string' ? input.server.trim() : '';
+            const browseMode = input.browse === true || (!rawQuery && Boolean(serverFilter));
+
+            if (
+              !Number.isInteger(limit)
+              || limit < 1
+              || limit > 20
+              || (!rawQuery && !serverFilter)
+              || (typeof input.query === 'string' && input.query.length > 2000)
+              || serverFilter.length > 200
+            ) {
+              throw new Error('Tool search requires a nonempty query of at most 2000 characters (or a server filter) and a limit from 1 to 20');
             }
             signal?.throwIfAborted();
+
             if (nativeDiscovery && options.refreshNative) {
               const fresh = await options.refreshNative();
               signal?.throwIfAborted();
@@ -65,56 +277,189 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
               const removed = new Set(previous.filter(tool => !names.has(tool.name)).map(tool => tool.name));
               setActiveTools(pi.getActiveTools().filter(name => !removed.has(name)));
             }
-            // Rank within each directory: pi BM25 scores and connector scores are not comparable.
-            const nativeLimit = nativeDiscovery ? registry ? Math.max(1, Math.floor(limit / 2)) : limit : 0;
-            const externalLimit = nativeDiscovery ? Math.max(1, limit - nativeLimit) : limit;
-            const externalSearch = registry ? boundedSearch(() => registry.search({ query: input.query, limit: externalLimit, signal, timeoutMs: 4000 }),
-              options.externalTimeoutMs ?? 8000, signal) : Promise.resolve(undefined);
-            const result = nativeDiscovery
-              ? await definition.execute(id, { ...params, limit: nativeLimit }, signal, update, context)
-              : { content: [], details: { loaded: [] as string[] } };
-            const external = await externalSearch;
-            signal?.throwIfAborted();
-            let loaded = (result.details as { loaded?: string[] } | undefined)?.loaded ?? [];
-            const queryNames = new Set(input.query.match(/[\w.:-]+/g));
-            const activeBeforeBackfill = new Set(pi.getActiveTools());
-            const alreadyLoaded = nativeDiscovery ? deferred.filter(tool => activeBeforeBackfill.has(tool.name)
-              && !loaded.includes(tool.name) && queryNames.has(tool.name)).map(tool => tool.name) : [];
-            const externalTools = (external?.result?.tools ?? []).slice(0, Math.max(0, limit - loaded.length));
-            let extraNativeText = '';
-            const remainingNative = nativeDiscovery && loaded.length === nativeLimit
-              ? Math.max(0, limit - loaded.length - externalTools.length)
-              : 0;
-            if (remainingNative > 0) {
-              const extra = await definition.execute(id, { ...params, limit: remainingNative }, signal, update, context);
-              const extraLoaded = (extra.details as { loaded?: string[] } | undefined)?.loaded ?? [];
-              if (extraLoaded.length) {
-                loaded = [...loaded, ...extraLoaded];
-                extraNativeText = (extra.content as { type: string; text?: string }[])
-                  .filter(block => block.type === 'text').map(block => block.text).join('\n');
+
+            const allTools = pi.getAllTools();
+            const allByName = new Map(allTools.map(tool => [tool.name, tool]));
+            const deferredByName = new Map(deferred.map(tool => [tool.name, tool]));
+            const activeSet = new Set(pi.getActiveTools());
+
+            // Seed usage tracking for any already-active searchable tools (e.g. restored from transcript).
+            for (const tool of allTools) {
+              if (activeSet.has(tool.name) && isSearchableExposure(tool.exposure) && !isPinnedTool(tool.name, deferredByName) && !dynamicUsage.has(tool.name)) {
+                dynamicUsage.set(tool.name, { loadedTurn: 0, lastUsedTurn: 0, seq: ++activationSeq });
               }
             }
-            const active = new Set(pi.getActiveTools());
-            if (externalTools.length) {
-              // The contracts must be callable without a second discovery round trip.
-              setActiveTools([...active, 'xopc_tool_describe', 'xopc_tool_execute']);
+
+            const searchableNative = nativeDiscovery
+              ? allTools
+                .filter(tool => isSearchableExposure(tool.exposure))
+                .map(tool => toSearchableMetadata(tool, deferredByName))
+              : [];
+
+            // Browse mode: return compact tool menu without activating schemas into context.
+            if (browseMode) {
+              const scoped = serverFilter
+                ? searchableNative.filter(tool => matchesServerFilter(tool, serverFilter))
+                : searchableNative;
+              const rankedBrowse = rawQuery
+                ? rankToolsHybrid(rawQuery, scoped, { limit, enrichmentCache })
+                : scoped
+                  .slice()
+                  .sort((a, b) => a.name.localeCompare(b.name))
+                  .slice(0, limit)
+                  .map(tool => ({ name: tool.name, score: 1, exact: false, serverMatched: Boolean(serverFilter) }));
+
+              const browsedTools = rankedBrowse.map(match => {
+                const tool = allByName.get(match.name);
+                const meta = scoped.find(item => item.name === match.name);
+                const originalName = meta ? extractOriginalMcpToolName(meta) : undefined;
+                return {
+                  name: match.name,
+                  ...(originalName && !match.name.endsWith(`__${originalName}`) ? { originalName } : {}),
+                  summary: firstLine(tool?.description),
+                  ...(tool?.annotations?.readOnlyHint !== undefined ? { readOnly: tool.annotations.readOnlyHint } : {}),
+                  ...(tool?.annotations?.destructiveHint !== undefined ? { destructive: tool.annotations.destructiveHint } : {}),
+                  alreadyLoaded: activeSet.has(match.name),
+                  nextAction: activeSet.has(match.name) ? 'call' : 'load',
+                };
+              });
+
+              const payload = {
+                mode: 'browse',
+                ...(serverFilter ? { server: serverFilter } : {}),
+                totalMatchingInScope: scoped.length,
+                browsedTools,
+                loadedTools: [],
+                alreadyLoaded: browsedTools.filter(item => item.alreadyLoaded).map(item => item.name),
+                externalTools: [],
+                connectionCandidates: [],
+                installCandidates: [],
+                selectedConnections: [],
+                sourceErrors: [],
+                unavailableSources: [],
+                scope: { native: nativeDiscovery, connectors: false },
+                instruction: browsedTools.length > 0
+                  ? `Showing ${browsedTools.length} of ${scoped.length} tools${serverFilter ? ` in "${serverFilter}"` : ''} (schemas not loaded yet). Call tool_search with specific keywords or exact tool names (without browse=true) to load the 1–3 tools you need.`
+                  : `No tools matched${serverFilter ? ` server "${serverFilter}"` : ''}. Check <mcp_servers> or retry tool_search with capability keywords.`,
+              };
+              return {
+                content: [{ type: 'text', text: JSON.stringify(payload) }],
+                details: { ...payload, loaded: [] },
+              } as Awaited<ReturnType<typeof definition.execute>>;
             }
-            const all = new Map(pi.getAllTools().map(tool => [tool.name, tool]));
-            const deferredByName = new Map(deferred.map(tool => [tool.name, tool]));
-            const deviceRoleScore = (name: string): number => {
-              const role = deferredByName.get(name) ? getXopcToolMetadata(deferredByName.get(name)!)?.external?.deviceRole : undefined;
-              return role === 'source' ? 3 : role === 'selected' ? 2 : role === 'other' ? 0 : 1;
-            };
-            // BM25 can separate a numeric suffix from its label. Preserve exact identifier matches and source-device priority within its shortlist.
-            const identifiers = new Set(exactIdentifiers(input.query));
-            const ranked = loaded.map((name, index) => {
-              const matches = identifiers.size === 0 ? 0
-                : new Set(exactIdentifiers(`${name} ${all.get(name)?.description ?? ''}`).filter(term => identifiers.has(term))).size;
-              return { name, matches, roleScore: deviceRoleScore(name), index };
-            }).sort((a, b) => b.matches - a.matches || b.roleScore - a.roleScore || a.index - b.index).map(item => item.name);
+
+            const nonActiveNative = searchableNative.filter(tool => !activeSet.has(tool.name));
+            const activeNative = searchableNative.filter(tool => activeSet.has(tool.name));
+
+            const nativeServerMatched = serverFilter
+              ? searchableNative.some(tool => matchesServerFilter(tool, serverFilter))
+              : false;
+
+            const shouldQueryExternal = Boolean(registry) && (!serverFilter || !nativeServerMatched);
+
+            // Smart quota: favor native catalog (70%) when mixed, 100% when scoped to a native server.
+            const nativeQuota = !nativeDiscovery
+              ? 0
+              : !shouldQueryExternal
+                ? limit
+                : limit === 1
+                  ? 1
+                  : Math.max(1, Math.ceil(limit * 0.7));
+            const externalQuota = !shouldQueryExternal
+              ? 0
+              : !nativeDiscovery
+                ? limit
+                : limit === 1
+                  ? 1
+                  : Math.max(1, limit - nativeQuota);
+
+            const effectiveExternalQuery = serverFilter && !nativeServerMatched
+              ? `${serverFilter} ${rawQuery}`.trim()
+              : rawQuery;
+
+            const externalSearch = shouldQueryExternal && registry
+              ? boundedSearch(
+                () => registry.search({ query: effectiveExternalQuery, limit: Math.max(externalQuota, limit), signal, timeoutMs: 4000 }),
+                options.externalTimeoutMs ?? 8000,
+                signal,
+              )
+              : Promise.resolve(undefined);
+
+            // Rank full native shortlist up to `limit` in memory so unused external slots backfill immediately.
+            const allNativeRanked = nativeDiscovery
+              ? rankToolsHybrid(rawQuery, nonActiveNative, {
+                limit,
+                server: serverFilter || undefined,
+                enrichmentCache,
+              })
+              : [];
+
+            const external = await externalSearch;
+            signal?.throwIfAborted();
+
+            const rawExternalTools = external?.result?.tools ?? [];
+            let nativeCount = Math.min(allNativeRanked.length, nativeQuota);
+            let externalCount = Math.min(rawExternalTools.length, Math.max(0, Math.min(externalQuota, limit - nativeCount)));
+
+            // Backfill remaining budget in both directions without exceeding `limit`.
+            const remainingAfterInitial = Math.max(0, limit - nativeCount - externalCount);
+            if (remainingAfterInitial > 0) {
+              if (allNativeRanked.length > nativeCount) {
+                const addNative = Math.min(remainingAfterInitial, allNativeRanked.length - nativeCount);
+                nativeCount += addNative;
+              }
+              const remainingForExternal = Math.max(0, limit - nativeCount - externalCount);
+              if (remainingForExternal > 0 && rawExternalTools.length > externalCount) {
+                externalCount += Math.min(remainingForExternal, rawExternalTools.length - externalCount);
+              }
+            }
+
+            const loaded = allNativeRanked.slice(0, nativeCount).map(item => item.name);
+            const externalTools = rawExternalTools.slice(0, externalCount);
+
+            // Report already-loaded tools that match exact names or rank strongly for the query.
+            const queryNames = new Set(rawQuery.match(/[\w.:-]+/g));
+            const activeRanked = nativeDiscovery && activeNative.length > 0
+              ? rankToolsHybrid(rawQuery, activeNative, {
+                limit: 5,
+                server: serverFilter || undefined,
+                enrichmentCache,
+              })
+              : [];
+            const alreadyLoadedSet = new Set<string>();
+            if (nativeDiscovery) {
+              for (const tool of deferred) {
+                if (activeSet.has(tool.name) && !loaded.includes(tool.name) && queryNames.has(tool.name)) {
+                  alreadyLoadedSet.add(tool.name);
+                }
+              }
+              for (const match of activeRanked) {
+                if (!loaded.includes(match.name) && (match.exact || queryNames.has(match.name) || loaded.length === 0)) {
+                  alreadyLoadedSet.add(match.name);
+                }
+              }
+            }
+            const alreadyLoaded = [...alreadyLoadedSet];
+
+            const extraPinned = externalTools.length > 0 ? ['xopc_tool_describe', 'xopc_tool_execute'] : [];
+            const evictedTools = activateWithBoundedWorkingSet(loaded, alreadyLoadedSet, extraPinned, deferredByName);
+
+            const nativeSummaryText = loaded.length > 0
+              ? `Loaded ${loaded.length} tool${loaded.length === 1 ? '' : 's'}. They are available from your next call:\n${loaded
+                .map(name => `- ${name}: ${firstLine(allByName.get(name)?.description)}`)
+                .join('\n')}`
+              : nativeDiscovery
+                ? 'No matching tools found.'
+                : '';
+
             const payload = {
-              loadedTools: ranked.map(name => ({ name, description: all.get(name)?.description, nextAction: 'call' })),
+              loadedTools: loaded.map(name => ({
+                name,
+                description: allByName.get(name)?.description,
+                nextAction: 'call',
+              })),
               alreadyLoaded,
+              ...(evictedTools.length > 0 ? { evictedTools } : {}),
               externalTools: externalTools.map(tool => ({ ...tool, nextAction: 'describe' })),
               connectionCandidates: external?.result?.connectionCandidates ?? [],
               installCandidates: external?.result?.installCandidates ?? [],
@@ -127,11 +472,14 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
                 ...(external?.result?.installCatalogError ? [{ source: 'store', message: external.result.installCatalogError }] : []),
               ],
               unavailableSources: external?.result?.unavailableSources ?? [],
-              scope: { native: nativeDiscovery, connectors: Boolean(registry),
-                ...(nativeDiscovery ? {} : { restriction: 'Only the selected Personal request connector, account and curated reads are discoverable.' }) },
+              scope: {
+                native: nativeDiscovery,
+                connectors: shouldQueryExternal,
+                ...(serverFilter ? { server: serverFilter } : {}),
+                ...(nativeDiscovery ? {} : { restriction: 'Only the selected Personal request connector, account and curated reads are discoverable.' }),
+              },
               instruction: [
-                nativeDiscovery ? (result.content as { type: string; text?: string }[]).filter(block => block.type === 'text').map(block => block.text).join('\n') : '',
-                extraNativeText,
+                nativeSummaryText,
                 alreadyLoaded.length ? `Already loaded: ${alreadyLoaded.join(', ')}. Call these tools directly.` : '',
                 external?.result?.instruction ?? '',
                 mcpSetupAvailable && nativeDiscovery
@@ -140,7 +488,11 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
                 'loadedTools are declared from the next model call; externalTools are references and must be described before execution. No matches alone do not prove missing authorization.',
               ].filter(Boolean).join('\n'),
             };
-            return { content: [{ type: 'text', text: JSON.stringify(payload) }], details: { ...payload, loaded } } as Awaited<ReturnType<typeof definition.execute>>;
+
+            return {
+              content: [{ type: 'text', text: JSON.stringify(payload) }],
+              details: { ...payload, loaded, evictedTools },
+            } as Awaited<ReturnType<typeof definition.execute>>;
           },
         });
       },
