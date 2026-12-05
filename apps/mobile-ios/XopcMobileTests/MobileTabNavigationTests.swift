@@ -366,7 +366,7 @@ extension MobileTabNavigationTests {
         #expect(tabBar.contains("LinearGradient("))
         #expect(tabBar.contains(".ignoresSafeArea(edges: .bottom)"))
         #expect(!tabBar.contains("mobileBottomEdgeFade"))
-        #expect(composer.contains(".background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(24)))"))
+        #expect(composer.contains(".mobileDockControlSurface(mobileTheme"))
         #expect(!tabBar.contains(".regularMaterial"))
         #expect(!composer.contains(".regularMaterial"))
         #expect(tabBar.contains("accessibilityReduceMotion"))
