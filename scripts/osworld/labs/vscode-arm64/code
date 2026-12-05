@@ -1,0 +1,4 @@
+#!/bin/sh
+# This disposable container blocks Chromium's namespace sandbox setup.
+export ACCESSIBILITY_ENABLED=1
+exec /usr/bin/code --no-sandbox --disable-gpu --force-renderer-accessibility "$@"

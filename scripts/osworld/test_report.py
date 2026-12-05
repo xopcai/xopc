@@ -6,7 +6,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
-from report import compare, summarize
+from report import compare, compare_executors, compare_product, summarize
 from run import checked_controller, close_environment
 
 
@@ -29,6 +29,25 @@ class ReportTest(unittest.TestCase):
         self.assertFalse(summary["nativeCertified"])
         self.assertIsNone(summary["cost"])
         self.assertFalse(compare(value, value)["regressionGatePassed"])
+
+    def test_reports_dispatched_input_totals_only_for_complete_known_runs(self):
+        before, after = report(), report()
+        for row in before["runs"]:
+            row.update(steps=3, inputsDispatched=2)
+        for row in after["runs"]:
+            row.update(steps=2, inputsDispatched=1)
+        result = compare(before, after)
+        self.assertEqual(result["baseline"]["inputsDispatched"], 4)
+        self.assertEqual(result["candidate"]["inputsDispatched"], 2)
+        self.assertEqual(result["inputsDispatchedDelta"], -2)
+        after["runs"][1].pop("inputsDispatched")
+        self.assertIsNone(compare(before, after)["inputsDispatchedDelta"])
+        after["runs"].pop()
+        self.assertIsNone(summarize(after)[0]["inputsDispatched"])
+        for invalid in (-1, 3, 0.5, True):
+            after["runs"][0]["inputsDispatched"] = invalid
+            with self.assertRaisesRegex(ValueError, "INVALID_RUN"):
+                summarize(after)
 
     def test_false_claim_error_or_partial_score_regression_fails_the_gate(self):
         before, after = report(), report()
@@ -56,6 +75,60 @@ class ReportTest(unittest.TestCase):
             after = report()
             after[field] = value
             self.assertFalse(compare(report(), after)["regressionGatePassed"])
+
+    def test_product_comparison_preserves_environment_and_does_not_certify_regression(self):
+        xopc, codex = report(), report()
+        xopc["plan"].update(surface="xopc", modelIdentity="known")
+        codex["plan"].update(surface="codex", modelIdentity=None, modelRef=None)
+        result = compare_product(xopc, codex)
+        self.assertEqual(result["ties"], 2)
+        self.assertNotIn("regressionGatePassed", result)
+        self.assertIsNone(result["products"][1]["modelRef"])
+        with self.assertRaisesRegex(ValueError, "INCOMPARABLE_SURFACES"):
+            compare_product(codex, xopc)
+        for key, value in (("environment", "other-image"), ("observationType", "screenshot"),
+                           ("unchangedFrameRefresh", {"attempts": 3}), ("setupReadiness", "screenshot")):
+            incompatible = copy.deepcopy(codex)
+            incompatible["plan"][key] = value
+            with self.assertRaisesRegex(ValueError, "INCOMPARABLE_PLANS"):
+                compare_product(xopc, incompatible)
+
+    def test_product_report_reads_older_screenshot_only_capture_order(self):
+        xopc, codex = report(), report()
+        xopc["plan"].update(surface="xopc", observationType="screenshot")
+        codex["plan"].update(surface="codex", modelRef=None, observationType="screenshot", captureOrder="screen")
+        self.assertTrue(compare_product(xopc, codex)["complete"])
+        codex["plan"]["captureOrder"] = "accessibility-then-screen"
+        with self.assertRaisesRegex(ValueError, "INCOMPARABLE_PLANS"):
+            compare_product(xopc, codex)
+
+    def test_product_report_checks_hashes_when_both_runs_reuse_the_same_asset(self):
+        xopc, codex = report(), report()
+        xopc["plan"].update(surface="xopc")
+        codex["plan"].update(surface="codex")
+        xopc["seededAssets"] = [{"taskId": "a", "name": "input.png", "sha256": "a" * 64}]
+        self.assertEqual(compare_product(xopc, codex)["matchedSeededAssets"], 0)
+        codex["seededAssets"] = copy.deepcopy(xopc["seededAssets"])
+        self.assertEqual(compare_product(xopc, codex)["matchedSeededAssets"], 1)
+        codex["seededAssets"][0]["sha256"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "INCOMPARABLE_ASSETS"):
+            compare_product(xopc, codex)
+
+    def test_executor_comparison_requires_matching_model_observer_sources_options_and_assets(self):
+        control = report()
+        control["plan"].update(surface="xopc", modelIdentity="0" * 64, hcuFrameBinarySha256="1" * 64)
+        control.update(executionPath="shared-model-adapter/pyautogui-vm", sourceHashes={"run.py": "2" * 64},
+                       documentTextEnabled=True, seededAssets=[{"taskId": "a", "name": "input.png", "sha256": "3" * 64}])
+        candidate = copy.deepcopy(control)
+        candidate["executionPath"] = "shared-model-adapter/hcu-gui-vm"
+        self.assertTrue(compare_executors(control, candidate)["regressionGatePassed"])
+        for field, value, error in (("sourceHashes", {"run.py": "4" * 64}, "SOURCES"),
+                                    ("documentTextEnabled", False, "OPTIONS"), ("seededAssets", [], "ASSETS")):
+            with self.assertRaisesRegex(ValueError, f"INCOMPARABLE_{error}"):
+                compare_executors(control, {**candidate, field: value})
+        for name in ("modelIdentity", "hcuFrameBinarySha256"):
+            with self.assertRaisesRegex(ValueError, "INCOMPARABLE_PLANS"):
+                compare_executors(control, {**candidate, "plan": {**candidate["plan"], name: "5" * 64}})
 
     def test_duplicate_samples_and_invalid_oracle_scores_cannot_inflate_results(self):
         value = report()
@@ -103,7 +176,8 @@ class ReportTest(unittest.TestCase):
         self.assertFalse(development & holdout)
         self.assertEqual(len(set(suite["smokeTaskIds"])), 2)
         self.assertTrue(set(suite["smokeTaskIds"]) <= development)
-        self.assertEqual(suite["defaultModel"], "openai/gpt-6.1-sol")
+        from agent import DEFAULT_MODEL
+        self.assertEqual(suite["defaultModel"], DEFAULT_MODEL)
         self.assertEqual(suite["settings"]["maxOutputTokens"], 2048)
 
 

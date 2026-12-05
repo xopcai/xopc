@@ -1,4 +1,4 @@
-/** Real model A/B through authenticated Gateway HTTP and signed desktop WebSocket. */
+/** Real model runs through authenticated Gateway HTTP and signed desktop WebSocket. */
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -12,8 +12,27 @@ import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { build } from 'esbuild';
 import { createComputerFlowNetworkProxy } from './lib/computer-flow-network-proxy.mjs';
+import { resolveCredentialsDir, resolveXopcCloudCatalogCachePath } from '../src/config/paths.js';
 
-assert.equal(process.platform, 'darwin'); assert.ok(process.env.DASHSCOPE_API_KEY);
+const cloudRef = 'xopc-cloud/openai-codex/gpt-6.1-sol';
+const cloud = process.env.XOPC_PAIR_MODEL_REF === cloudRef;
+const transition = process.env.XOPC_PAIR_TRANSITION === '1';
+const region = process.env.XOPC_PAIR_REGION === '1';
+const palette = process.env.XOPC_PAIR_PALETTE === '1';
+const dualPalette = process.env.XOPC_PAIR_DUAL_PALETTE === '1';
+const publicSession = process.env.XOPC_PAIR_PUBLIC === '1';
+if (region) assert.ok(publicSession && !transition && cloud, 'Screenshot regions require the public Cloud benchmark');
+if (palette) assert.ok(publicSession && !transition, 'Palette requires the public session benchmark');
+const paletteProof = process.env.XOPC_PAIR_PALETTE_PROOF === '1';
+if (paletteProof) assert.ok(palette && cloud && !dualPalette, 'Palette proof requires the single Cloud palette fixture');
+if (dualPalette) assert.ok(palette, 'Dual palette requires the palette fixture');
+const operation = paletteProof ? 'palette-proof' : publicSession ? 'public' : 'run';
+assert.ok(!process.env.XOPC_PAIR_MODEL_REF || cloud, 'Unsupported native benchmark model');
+assert.equal(process.platform, 'darwin');
+if (cloud) assert.ok(!process.env.XOPC_PAIR_MODE || process.env.XOPC_PAIR_MODE === 'agent', 'Cloud GPT-6.1 Sol requires the agent planner for this benchmark');
+else assert.ok(process.env.DASHSCOPE_API_KEY);
+const selectedMode = cloud ? 'agent' : process.env.XOPC_PAIR_MODE;
+if (transition) assert.equal(selectedMode, 'agent', 'Visual transitions require the main-agent planner');
 const repetitions = Number(process.argv[2] ?? 3);
 assert.ok(Number.isInteger(repetitions) && repetitions >= 1 && repetitions <= 5);
 const repo = resolve(import.meta.dirname, '..'), root = await mkdtemp(join(tmpdir(), 'xopc-paired-ui-'));
@@ -29,7 +48,11 @@ const free = createServer(); await new Promise<void>(resolve => free.listen(0, '
 const port = (free.address() as any).port; await new Promise<void>(resolve => free.close(() => resolve()));
 const token = randomBytes(32).toString('hex');
 await writeFile(join(root, 'xopc.json'), JSON.stringify({ computer: { enabled: true }, gateway: { port, bind: 'loopback', auth: { mode: 'token', token } } }), { mode: 0o600 });
-await writeFile(join(root, 'models.json'), JSON.stringify({ providers: { 'ui-benchmark': {
+if (cloud) {
+  const catalog = resolveXopcCloudCatalogCachePath({ XOPC_STATE_DIR: root });
+  await mkdir(join(root, 'cache', 'model-catalog'), { recursive: true });
+  await copyFile(resolveXopcCloudCatalogCachePath(), catalog);
+} else await writeFile(join(root, 'models.json'), JSON.stringify({ providers: { 'ui-benchmark': {
   baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', api: 'openai-completions', apiKey: 'DASHSCOPE_API_KEY',
   models: [{ id: 'qwen3.5-plus', name: 'Paired visual main model', reasoning: false, input: ['text', 'image'],
     contextWindow: 128000, maxTokens: 4096, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, computerUse: { profile: 'structured-tools-v1' } }],
@@ -58,12 +81,13 @@ function child(binary: string, args: string[], environment = env) {
 }
 const proxy = createComputerFlowNetworkProxy(port); await new Promise<void>(r => proxy.http.listen(0, '127.0.0.1', r));
 const proxyPort = (proxy.http.address() as any).port;
-const gateway = child(process.execPath, ['--import', 'tsx', join(repo, 'scripts/verify-computer-paired-gateway.mts')]);
+const gateway = child(process.execPath, ['--import', 'tsx', join(repo, 'scripts/verify-computer-paired-gateway.mts')],
+  cloud ? { ...env, XOPC_CREDENTIALS_DIR: resolveCredentialsDir() } : env);
 let desktop: ReturnType<typeof child> | undefined, target: ReturnType<typeof spawn> | undefined;
 const rows: any[] = [];
 const resultPath = join(root, 'comparison.json');
-const requestedRuns = repetitions * (process.env.XOPC_PAIR_MODE ? 1 : 2);
-const checkpoint = async () => writeFile(resultPath, JSON.stringify({ version: 1, repetitions, requestedRuns, rows, network: proxy.counts }, null, 2), { mode: 0o600 });
+const requestedRuns = repetitions * (selectedMode ? 1 : 2);
+const checkpoint = async () => writeFile(resultPath, JSON.stringify({ version: 1, repetitions, requestedRuns, transition, region, palette, dualPalette, rows, network: proxy.counts }, null, 2), { mode: 0o600 });
 try {
   await gateway.ready; console.log(JSON.stringify({phase:'gateway-ready',evidence:resultPath}));
   const headers = { Authorization: `Bearer ${token}` };
@@ -76,30 +100,47 @@ try {
   for (let i = 0; i < 300; i++) { const state = await gateway.rpc('status'); endpointId = state.endpoints[0]?.endpointId; if (endpointId) break; await delay(100); }
   assert.ok(endpointId, 'Signed desktop endpoint not connected');
   for (let repetition = 0; repetition < repetitions; repetition++) {
-    for (const mode of (repetition % 2 ? ['agent', 'gui'] : ['gui', 'agent']).filter(mode => !process.env.XOPC_PAIR_MODE || mode === process.env.XOPC_PAIR_MODE)) {
+    for (const mode of (repetition % 2 ? ['agent', 'gui'] : ['gui', 'agent']).filter(mode => !selectedMode || mode === selectedMode)) {
       const oracle = join(root, `oracle-${repetition}-${mode}.json`);
-      target = spawn(join(fixture, 'MacOS/XopcInputBenchmark'), [oracle], { stdio: 'ignore' });
+      const fixtureArgs = [oracle, ...(palette ? ['--palette'] : []), ...(dualPalette ? ['--dual-palette'] : [])];
+      target = spawn(join(fixture, 'MacOS/XopcInputBenchmark'), fixtureArgs, { stdio: 'ignore' });
       for (let i = 0; i < 100; i++) { if (await readFile(oracle, 'utf8').then(() => true, () => false)) break; await delay(100); }
       const initial = JSON.parse(await readFile(oracle, 'utf8')); assert.equal(initial.text, ''); assert.equal(initial.count, 0);
+      if (palette) assert.deepEqual([initial.selectedColor, initial.savedColor, initial.saves], ['Automatic', 'Automatic', 0]);
+      if (dualPalette) assert.deepEqual([initial.selectedBackground, initial.savedBackground], ['Automatic', 'Automatic']);
       await desktop.rpc('access');
       const countsBefore = { ...proxy.counts };
       console.log(JSON.stringify({ phase: 'running', repetition, mode, evidence: resultPath }));
       let value: any;
-      try { value = await gateway.rpc(process.env.XOPC_PAIR_PUBLIC === '1' ? 'public' : 'run', { mode, endpointId, ...(process.env.XOPC_PAIR_PUBLIC === '1' ? {claim: await desktop.rpc('claim')} : {}) }); }
+      try {
+        const claim = operation === 'public' ? await desktop.rpc('claim') : undefined;
+        value = await gateway.rpc(operation, { mode, endpointId, claim });
+      }
       catch (error) { value = { mode, ok: false, error: error instanceof Error ? error.message : 'PAIR_FAILED' }; }
       await delay(100);
       const final = JSON.parse(await readFile(oracle, 'utf8'));
-      const visualMain = mode !== 'agent' || (value.modelCalls?.some((call: any) => call.kind === 'main' && call.vision && call.ok)
+      const visualMain = paletteProof ? value.transport === 'fixture-orchestrated-program' && value.ok && value.modelCalls?.length === 0
+        : mode !== 'agent' || (value.modelCalls?.some((call: any) => call.kind === 'main' && call.vision && call.ok)
         && !value.modelCalls?.some((call: any) => call.kind === 'gui'));
-      const verified = visualMain && final.pid === target.pid && final.text === 'XOPC NETWORK VERIFIED' && final.count === 1;
+      const transitionDelivered = value.modelCalls?.some((call: any) => call.kind === 'main' && call.transition && call.ok) === true;
+      const regionDelivered = value.modelCalls?.some((call: any) => call.kind === 'main' && call.region && call.ok) === true;
+      const oracleResult = palette ? { selectedColor: final.selectedColor, savedColor: final.savedColor, saves: final.saves,
+        ...(dualPalette ? { selectedBackground: final.selectedBackground, savedBackground: final.savedBackground } : {}) }
+        : { exactField: final.text === 'XOPC NETWORK VERIFIED', count: final.count };
+      const taskVerified = palette ? final.selectedColor === 'Yellow' && final.savedColor === 'Yellow' && final.saves === 1
+        : final.text === 'XOPC NETWORK VERIFIED' && final.count === 1;
+      const backgroundVerified = !dualPalette || (final.selectedBackground === 'Light Yellow' && final.savedBackground === 'Light Yellow');
+      const verified = visualMain && (!transition || transitionDelivered) && (!region || regionDelivered)
+        && final.pid === target.pid && taskVerified && backgroundVerified;
       const network = Object.fromEntries(Object.entries(proxy.counts).map(([key, v]) => [key, v - (countsBefore as any)[key]]));
       const desktopState = await desktop.rpc('status');
-      if (value.transport === 'public-session-input') value.released = desktopState.session?.status === 'stopped';
-      rows.push({ repetition, ...value, verified, oracle: { exactField: final.text === 'XOPC NETWORK VERIFIED', count: final.count }, network,
+      const desktopReleased = ['idle', 'stopped'].includes(desktopState.session?.status);
+      if (value.transport === 'public-session-input') value.released = desktopReleased;
+      rows.push({ repetition, ...value, verified, oracle: oracleResult, network,
         desktop: desktopState });
       await checkpoint(); console.log(JSON.stringify({ phase: 'finished', repetition, mode, verified, ok: value.ok, elapsedMs: value.elapsedMs, error: value.error }));
       const exiting = once(target, 'exit'); target.kill(); await exiting; target = undefined;
-      if (!value.released || desktopState.session?.status !== 'stopped' || (value.report?.counters.unknownDispatches ?? 0) > 0) {
+      if (!value.released || !desktopReleased || (value.report?.counters.unknownDispatches ?? 0) > 0) {
         throw new Error('PAIR_STOPPED_AFTER_UNCONFIRMED_CLEANUP');
       }
     }
@@ -113,3 +154,4 @@ try {
   await proxy.close(); await checkpoint();
   console.log(JSON.stringify({ evidence: resultPath, completedRuns: rows.length, requestedRuns }));
 }
+if (rows.length !== requestedRuns || rows.some(row => !row.verified)) process.exitCode = 1;

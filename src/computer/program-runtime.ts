@@ -13,7 +13,8 @@ function computerWorkerUrl(): URL {
   return workerUrl;
 }
 
-export type ComputerProgramMethod = 'observe' | 'resolve' | 'batch' | 'act' | 'waitFor' | 'verify' | 'emitScreenshot';
+const methods = ['observe', 'resolve', 'batch', 'selectOption', 'act', 'waitFor', 'verify', 'emitScreenshot'] as const;
+export type ComputerProgramMethod = typeof methods[number];
 export type ComputerProgramHost = (method: ComputerProgramMethod, args: unknown, signal: AbortSignal) => Promise<unknown>;
 
 /** UI-only capability table; no general tool discovery, disk store, or output spill. */
@@ -29,7 +30,7 @@ export async function executeComputerProgram(code: string, host: ComputerProgram
   const combined = AbortSignal.any([signal, lifetime.signal]);
   const inFlight = new Set<Promise<unknown>>();
   const sandbox = new CodemodeSandbox({ timeoutMs, memoryLimitBytes: 64 * 1024 * 1024, workerUrl: computerWorkerUrl(),
-    globals: (['observe', 'resolve', 'batch', 'act', 'waitFor', 'verify', 'emitScreenshot'] as const).map(method => ({
+    globals: methods.map(method => ({
       name: `ui.${method}`,
       async execute(args, context) {
         if (ended || ++calls > 64) { lifetime.abort(); throw new Error('COMPUTER_PROGRAM_BUDGET'); }

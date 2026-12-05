@@ -1,13 +1,13 @@
 import { Type } from '@sinclair/typebox';
 import { z } from 'zod';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
-import { ComputerUseInputSchema, type ComputerRuntime } from '../../computer/runtime.js';
+import { ComputerUseInputSchema, type ComputerPublicResult, type ComputerRuntime } from '../../computer/runtime.js';
 import { computerDiagnostic, computerRecovery, computerRecoveryDirective } from '../../computer/errors.js';
 import { buildSetupRecoveryHint } from '../../self-config/recovery.js';
 
 const Schema = Type.Object({
   op: Type.Union(['discover', 'open', 'observe', 'step', 'run', 'exec', 'close', 'report', 'flows', 'forget_flow'].map(op => Type.Literal(op))),
-  code: Type.Optional(Type.String({ maxLength: 65536, description: 'For exec: UI-only JavaScript using ui.observe/resolve/act/batch/waitFor/verify/emitScreenshot. Await EVERY ui.* call, including emitScreenshot. observe({visual:true}) already attaches the image. Start each exec that acts with await ui.observe({}); snapshotId and refs cannot be reused across exec calls. No Node, filesystem or network.' })),
+  code: Type.Optional(Type.String({ maxLength: 65536, description: 'For exec: UI-only JavaScript using ui.observe/resolve/act/batch/selectOption/waitFor/verify/emitScreenshot. Await EVERY ui.* call, including emitScreenshot. observe({visual:true}) already attaches the image. Start each exec that acts with await ui.observe({}); snapshotId and refs cannot be reused across exec calls. No Node, filesystem or network.' })),
   timeoutMs: Type.Optional(Type.Integer({ minimum: 100, maximum: 120000 })),
   planner: Type.Optional(Type.Union([Type.Literal('gui'), Type.Literal('agent')], { description: 'For open: agent enables direct UI JavaScript with the current visual main model. Default gui uses the configured GUI model.' })),
   saveFlowAs: Type.Optional(Type.String({ minLength: 1, maxLength: 160, description: 'For close: explicitly save a verified native navigation flow under this non-sensitive title after control is released. No input values or screenshots are retained.' })),
@@ -17,6 +17,7 @@ const Schema = Type.Object({
   windowRef: Type.Optional(Type.String({ description: 'For open: optional windowRef returned with a window-selection error.' })),
   mode: Type.Optional(Type.Union([Type.Literal('observe'), Type.Literal('control')], { description: 'Required for open. Use observe for read-only tasks.' })),
   prepare: Type.Optional(Type.Boolean({ description: 'Required for open. True only when the task authorizes starting/restoring the app; false for inspecting existing windows without desktop changes. Already-visible windows use background delivery without activation, even when true; keyboard focus is not required.' })),
+  inspect: Type.Optional(Type.Boolean({ description: 'For open: return the authorized window’s initial accessibility context in the same call. Prefer true with planner:"agent" when planning the first exec. Start exec with a new ui.observe to ground actions.' })),
   question: Type.Optional(Type.String({ minLength: 1, maxLength: 4000, description: 'For observe: optional question to answer visually without any input actions.' })),
   goal: Type.Optional(Type.String({ minLength: 1, maxLength: 4000, description: 'Required for step or run. For run, one small authorized goal in the current window, including any consequential effects explicitly authorized by the user.' })),
   maxActions: Type.Optional(Type.Integer({ minimum: 1, maximum: 12, description: 'For run or exec: maximum inputs across individual actions and mixed batches, including explicit waits; defaults to 6. Group predictable inputs with ui.batch and add observe checkpoints where a condition or visual decision is needed. The loop also yields after 120 seconds between completed actions.' })),
@@ -26,6 +27,25 @@ const Schema = Type.Object({
     Type.Object({ kind: Type.Literal('selected'), label: Type.String({ minLength: 1, maxLength: 300 }) }, { additionalProperties: false }),
   ], { description: 'Required for run; optional for observe or step: a native condition grounded in the user task. Text checks visible AX text; an already-visible navigation label does not prove a page change. Field checks an exact field value. Selected checks a uniquely labelled control with native selected=true. Does not prove unrelated business outcomes.' })),
 }, { additionalProperties: false });
+
+function openPlanningContext(result: ComputerPublicResult): ComputerPublicResult {
+  const { observation: _observation, ...planning } = result;
+  let summary = result.summary;
+  if (summary) {
+    try {
+      const context = JSON.parse(summary);
+      if (context && Array.isArray(context.elements)) {
+        const elements = context.elements.map(({ role, label, value, enabled, selected, semanticActions }: Record<string, unknown>) =>
+          ({ role, label, value, enabled, selected, semanticActions }));
+        const axText = typeof context.text === 'string' ? context.text.replace(/^(\s*- )\[\d+\] +/gm, '$1') : undefined;
+        summary = JSON.stringify({ platform: context.platform, truncated: context.truncated, text: axText, elements });
+      }
+    } catch { /* Retain the driver's text-only context. */ }
+  }
+  return { ...planning, summary,
+    nextAction: 'Use this window context to plan your first program. Start exec with a fresh ui.observe and ground actions in that snapshot.' };
+}
+
 export function createComputerUseTool(deps: {
   runtime: ComputerRuntime;
   context(): { conversationId: string; runId: string };
@@ -74,6 +94,7 @@ export function createComputerUseTool(deps: {
         recovery: computerRecoveryDirective(result.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED', result.receipt?.dispatch ?? result.report?.failure?.dispatch),
         ...(result.errorCode && !result.nextAction ? { nextAction: computerRecovery(result.errorCode) } : {}),
       }));
+      if (input.op === 'open' && input.inspect && result.status === 'ready' && result.observation) result = openPlanningContext(result);
       return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result };
     },
   };

@@ -69,7 +69,7 @@ async function main() {
       };
       const observe = async () => {
         current = await command({ op: 'observe', owner, sessionId });
-        assert.ok(current.observation, current.errorCode);
+        assert.ok(current.observation, current.errorCode ?? 'Windows benchmark could not observe the fixture');
         return JSON.parse(current.observation.summary).elements as Array<any>;
       };
       const envelope = (action: ComputerAction) => ({ actionId: randomUUID(), sessionId, observationId: current.observation!.id,
@@ -125,7 +125,7 @@ async function main() {
         assert.equal(candidates.length, 1, 'Disposable fixture selection must be unique');
         current = await command({ op: 'open', owner, sessionId, appRef: candidates[0].appRef, mode: 'control', prepare: false,
           model: { modelRef: plan.modelRef, profile: 'structured-tools-v1', origin: 'https://fixture.invalid', runtimeLocation: 'local' } });
-        assert.equal(current.status, 'ready', current.errorCode);
+        assert.equal(current.status, 'ready', current.errorCode ?? 'Windows benchmark could not open the fixture');
         const taskId: WindowsComputerTaskId = task.id;
         if (taskId === 'replace') {
           await replace('old draft'); await replace('Windows 中文 exact 42');

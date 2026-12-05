@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "repository": "https://github.com/xlang-ai/OSWorld",
+  "commit": "9d6f711d234b84cbff1b5199211610baa03b000c",
+  "defaultModel": "xopc-cloud/openai-codex/gpt-6.1-sol",
+  "settings": {
+    "screenSize": [1360, 768],
+    "observationType": "screenshot_a11y_tree",
+    "actionSpace": "pyautogui",
+    "maxSteps": 50,
+    "maxOutputTokens": 2048,
+    "sleepAfterExecution": 1,
+    "setupWaitSeconds": 60,
+    "evaluationWaitSeconds": 20
+  },
+  "splits": {
+    "holdout": [
+      {
+        "domain": "libreoffice_writer",
+        "id": "0b17a146-2934-46c7-8727-73ff6b6483e8",
+        "sha256": "4f3be5a89f23c2b1eaf258b0a963bbd28095cd7830db9c3bcce2b0ef95f2f199"
+      },
+      {
+        "domain": "libreoffice_calc",
+        "id": "1d17d234-e39d-4ed7-b46f-4417922a4e7c",
+        "sha256": "20c7d2839faf39e5238da6f908b077f76e88f42b0a518cfc8f4d61b4a3d525e4"
+      },
+      {
+        "domain": "libreoffice_calc",
+        "id": "0cecd4f3-74de-457b-ba94-29ad6b5dafb6",
+        "sha256": "ca66b23e400a26626a7fb9da6b26e184d2f62caf0405239317a0b8e777305bff"
+      },
+      {
+        "domain": "libreoffice_impress",
+        "id": "21760ecb-8f62-40d2-8d85-0cee5725cb72",
+        "sha256": "653d609237911e9ba049e202a994e8ad511199f5471e1c2577e583c8ee0aeb42"
+      }
+    ]
+  }
+}
