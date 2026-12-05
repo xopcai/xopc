@@ -1,5 +1,10 @@
 import Ajv2020 from 'ajv/dist/2020.js';
-import { EMBEDDED_BROWSER_CONTROL_TOOL, EMBEDDED_BROWSER_DESCRIPTOR } from '@xopcai/browser-control-contract/embedded';
+import {
+  DESKTOP_MANAGED_BROWSER_DESCRIPTOR,
+  DESKTOP_MANAGED_BROWSER_TOOL,
+  EMBEDDED_BROWSER_CONTROL_TOOL,
+  EMBEDDED_BROWSER_DESCRIPTOR,
+} from '@xopcai/browser-control-contract/embedded';
 import { REMOTE_BROWSER_DESCRIPTOR, REMOTE_BROWSER_CONTROL_TOOL } from '@xopcai/browser-control-contract/remote';
 import { COMPUTER_INPUT_SCHEMA, COMPUTER_OUTPUT_SCHEMA, REMOTE_COMPUTER_CONTROL_TOOL } from '@xopcai/computer-control-contract';
 
@@ -77,6 +82,13 @@ const POLICY_BY_TOOL: Readonly<Record<string, TrustedToolContract>> = {
     ['json'],
     ['browser-control'],
     EMBEDDED_BROWSER_DESCRIPTOR.inputSchema,
+  ),
+  [DESKTOP_MANAGED_BROWSER_TOOL]: contract(
+    DESKTOP_MANAGED_BROWSER_DESCRIPTOR.policyId,
+    DESKTOP_MANAGED_BROWSER_DESCRIPTOR.outputSchema,
+    ['json'],
+    ['browser-control'],
+    DESKTOP_MANAGED_BROWSER_DESCRIPTOR.inputSchema,
   ),
   [REMOTE_BROWSER_CONTROL_TOOL]: contract(REMOTE_BROWSER_DESCRIPTOR.policyId, REMOTE_BROWSER_DESCRIPTOR.outputSchema, ['json', 'file'], ['browser-control'], REMOTE_BROWSER_DESCRIPTOR.inputSchema),
   ...Object.fromEntries(deviceFolderDescriptors().map(descriptor => [descriptor.name,

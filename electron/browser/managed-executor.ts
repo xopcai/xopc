@@ -1,0 +1,941 @@
+import { randomUUID } from 'node:crypto';
+import type {
+  BrowserActionInput,
+  BrowserControlResult,
+  BrowserExtractedText,
+  BrowserNode,
+  BrowserObservation,
+  BrowserObservationChanges,
+  BrowserRiskLevel,
+} from '@xopcai/browser-control-contract';
+import type { DesktopManagedBrowserPolicy } from '@xopcai/browser-control-contract/embedded';
+import {
+  buildEmbeddedDomScript,
+  type EmbeddedDomInspectResult,
+  type EmbeddedDomObserveResult,
+} from '@xopcai/browser-control-contract/observe-script';
+
+import { EMBEDDED_ISOLATED_WORLD_ID } from './native-executor.js';
+
+export interface ManagedWebContentsTarget {
+  tabId: string;
+  contents: Electron.WebContents;
+  documentGeneration: () => number;
+  markProgrammaticNavigation: (url: string) => void;
+  setActionLabel: (label?: string) => void;
+}
+
+interface ManagedObservationCache {
+  documentGeneration: number;
+  documentId: string;
+  revision: number;
+  nodes: BrowserNode[];
+}
+
+const PROTECTED_PAYMENT_HOSTS = [
+  /(?:^|\.)checkout\.stripe\.com$/i,
+  /(?:^|\.)billing\.stripe\.com$/i,
+  /(?:^|\.)pay\.stripe\.com$/i,
+  /(?:^|\.)paypal\.com$/i,
+  /(?:^|\.)checkout\.shopify\.com$/i,
+  /(?:^|\.)pay\.google\.com$/i,
+  /(?:^|\.)checkout\.paddle\.com$/i,
+  /(?:^|\.)alipay\.com$/i,
+  /(?:^|\.)pay\.weixin\.qq\.com$/i,
+];
+
+const CLOUD_METADATA_HOSTS = new Set([
+  '169.254.169.254',
+  'metadata.google.internal',
+  'metadata.goog',
+  '100.100.100.200',
+]);
+
+function isPrivateOrLocalIp(host: string): boolean {
+  const clean = host.replace(/^\[|\]$/g, '').toLowerCase();
+  if (clean === 'localhost' || clean.endsWith('.localhost') || clean.endsWith('.local')) return true;
+  if (clean === '::1' || clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80:')) return true;
+  const parts = clean.split('.').map(Number);
+  if (parts.length === 4 && parts.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
+    const [a, b] = parts as [number, number, number, number];
+    if (a === 127 || a === 10 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  return false;
+}
+
+function matchesDomainRule(host: string, rule: string): boolean {
+  const h = host.toLowerCase();
+  const r = rule.toLowerCase();
+  if (r.startsWith('*.')) {
+    const suffix = r.slice(2);
+    return h === suffix || h.endsWith(`.${suffix}`);
+  }
+  return h === r;
+}
+
+export function validateManagedNavigationUrl(
+  rawUrl: string,
+  policy?: DesktopManagedBrowserPolicy,
+): { code: 'BLOCKED_URL' | 'POLICY_REQUIRES_USER'; reason: string } | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return { code: 'BLOCKED_URL', reason: 'Invalid navigation URL.' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { code: 'BLOCKED_URL', reason: `Blocked unsupported URL scheme: ${parsed.protocol}` };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (CLOUD_METADATA_HOSTS.has(host)) {
+    return { code: 'BLOCKED_URL', reason: 'Blocked: cloud metadata address.' };
+  }
+  const allowedPrivate = (policy?.allowedPrivateHosts ?? []).some((h) => h.toLowerCase() === host);
+  if (!allowedPrivate && isPrivateOrLocalIp(host)) {
+    return { code: 'BLOCKED_URL', reason: `Blocked private or loopback host: ${host}` };
+  }
+  const dp = policy?.domainPolicy;
+  if (dp) {
+    if (dp.denylist.some((rule) => matchesDomainRule(host, rule))) {
+      return { code: 'BLOCKED_URL', reason: `Blocked: domain "${host}" is denied by browser domain policy.` };
+    }
+    if (dp.mode === 'allowlist' && !dp.allowlist.some((rule) => matchesDomainRule(host, rule))) {
+      return { code: 'BLOCKED_URL', reason: `Blocked: domain "${host}" is not in the browser allowlist.` };
+    }
+    if (dp.protectedPaymentPatterns && PROTECTED_PAYMENT_HOSTS.some((re) => re.test(host))) {
+      return {
+        code: 'POLICY_REQUIRES_USER',
+        reason: `Payment or checkout page (${host}) requires manual user completion. Call request_user so the user can complete payment directly.`,
+      };
+    }
+  }
+  return null;
+}
+
+function fail(
+  code: Extract<BrowserControlResult, { ok: false }>['error']['code'],
+  message: string,
+  observation?: BrowserObservation,
+): BrowserControlResult {
+  return { ok: false, error: { code, message, ...(observation ? { observation } : {}) } };
+}
+
+function computeChanges(previous: BrowserNode[], next: BrowserNode[]): BrowserObservationChanges {
+  const prevByRef = new Map(previous.map((n) => [n.ref, n]));
+  const nextByRef = new Map(next.map((n) => [n.ref, n]));
+  const added: BrowserNode[] = [];
+  const changed: BrowserNode[] = [];
+  const removed: string[] = [];
+  for (const node of next) {
+    const prev = prevByRef.get(node.ref);
+    if (!prev) added.push(node);
+    else if (prev.name !== node.name || prev.value !== node.value || prev.states.join(',') !== node.states.join(',')) {
+      changed.push(node);
+    }
+  }
+  for (const ref of prevByRef.keys()) {
+    if (!nextByRef.has(ref)) removed.push(ref);
+  }
+  return { added, changed, removed };
+}
+
+function formatActionLabel(input: BrowserActionInput): string {
+  switch (input.action) {
+    case 'navigate': {
+      try {
+        const u = new URL(input.url);
+        const path = u.pathname === '/' ? '' : u.pathname.slice(0, 28);
+        return `Open ${u.host}${path}`;
+      } catch {
+        return 'Navigating…';
+      }
+    }
+    case 'observe':
+      return 'Inspecting page';
+    case 'extract':
+      return input.query ? `Searching page: "${input.query.slice(0, 28)}"` : 'Reading page content';
+    case 'click':
+      return `Clicking ${input.ref}`;
+    case 'click_at':
+      return `Clicking (${Math.round(input.x)}, ${Math.round(input.y)})`;
+    case 'hover':
+      return `Hovering ${input.ref}`;
+    case 'fill':
+      return `Typing into ${input.ref}`;
+    case 'select':
+      return `Selecting "${input.value.slice(0, 24)}"`;
+    case 'check':
+      return `${input.checked === false ? 'Unchecking' : 'Checking'} ${input.ref}`;
+    case 'press':
+      return `Pressing ${input.key}`;
+    case 'scroll':
+      return input.deltaY < 0 ? 'Scrolling up' : 'Scrolling down';
+    case 'wait':
+      return 'Waiting for page update';
+    case 'history':
+      return input.direction === 'back' ? 'Going back' : input.direction === 'forward' ? 'Going forward' : 'Reloading page';
+    case 'upload':
+      return 'Uploading file';
+    default:
+      return 'Working on page';
+  }
+}
+
+const EXTRACT_PAGE_SCRIPT = (opts: { maxChars?: number; offset?: number; query?: string; beforeHeading?: string }) => `(() => {
+  const opts = ${JSON.stringify(opts)};
+  const doc = document;
+  const maxSourceChars = 48000;
+  function normalize(value, limit) {
+    return String(value ?? '').trim().replace(/\\s+/g, ' ').slice(0, limit || 1200);
+  }
+  function isVisible(el) {
+    if (!el || !el.isConnected) return false;
+    if (el.id === 'xopc-managed-agent-pill' || el.id === 'xopc-som-overlay') return false;
+    if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
+    const style = window.getComputedStyle(el);
+    if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+  const feed = doc.querySelector('[role="feed"]');
+  const main = (feed && isVisible(feed) ? feed : null)
+    || doc.querySelector('main, [role="main"], article')
+    || doc.body;
+  if (!main) return { text: '', totalChars: 0, offset: 0, returnedChars: 0, hasMore: false };
+
+  let boundary = null;
+  if (opts.beforeHeading) {
+    const needle = String(opts.beforeHeading).trim().toLowerCase();
+    for (const h of main.querySelectorAll('h1,h2,h3,h4,[role="heading"]')) {
+      if (isVisible(h) && normalize(h.textContent, 200).toLowerCase().includes(needle)) {
+        boundary = h;
+        break;
+      }
+    }
+  }
+
+  const lines = [];
+  const seen = new Set();
+  const blocks = main.querySelectorAll('h1,h2,h3,h4,p,li,tr,article,section > div,figcaption,dd,dt,blockquote,pre,code,[role="listitem"],[role="row"],[role="status"],[role="alert"]');
+  const candidates = blocks.length > 0 ? Array.from(blocks) : [main];
+  for (const el of candidates) {
+    if (boundary && (el === boundary || (boundary.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))) break;
+    if (!isVisible(el)) continue;
+    if (el.closest('#xopc-managed-agent-pill, #xopc-som-overlay, script, style, noscript, svg')) continue;
+    // Skip container blocks that have nested block children we will visit individually.
+    if (el.tagName === 'DIV' && el.querySelector('h1,h2,h3,p,li,tr,article')) continue;
+    let text = '';
+    if (el.tagName === 'TR') {
+      const cells = Array.from(el.querySelectorAll('th,td')).map(c => normalize(c.innerText || c.textContent, 300)).filter(Boolean);
+      text = cells.join(' | ');
+    } else {
+      const parts = [];
+      for (const imgRating of el.querySelectorAll('[role="img"][aria-label]')) {
+        const lbl = normalize(imgRating.getAttribute('aria-label'), 80);
+        if (lbl && /\\d|star|rating|星|分/i.test(lbl)) parts.push('[' + lbl + ']');
+      }
+      const raw = normalize(el.innerText || el.textContent, 1600);
+      if (raw) parts.unshift(raw);
+      text = parts.join(' ');
+    }
+    if (!text || text.length < 2) continue;
+    const tag = el.tagName;
+    const prefix = tag === 'H1' ? '# ' : tag === 'H2' ? '## ' : tag === 'H3' ? '### ' : '';
+    const line = prefix + text;
+    if (seen.has(line)) continue;
+    seen.add(line);
+    lines.push(line);
+    if (lines.length >= 2500) break;
+  }
+
+  let filtered = lines;
+  const query = typeof opts.query === 'string' ? opts.query.trim() : '';
+  if (query) {
+    const terms = query.toLowerCase().split(/\\s+/).filter(Boolean);
+    const keep = new Set();
+    for (let i = 0; i < lines.length; i += 1) {
+      const lower = lines[i].toLowerCase();
+      if (terms.every(t => lower.includes(t))) {
+        for (let k = Math.max(0, i - 5); k <= Math.min(lines.length - 1, i + 5); k += 1) keep.add(k);
+      }
+    }
+    const sorted = Array.from(keep).sort((a, b) => a - b);
+    filtered = [];
+    for (let j = 0; j < sorted.length; j += 1) {
+      if (j > 0 && sorted[j] > sorted[j - 1] + 1) filtered.push('---');
+      filtered.push(lines[sorted[j]]);
+    }
+  }
+
+  let scrollInfo;
+  const scroller = main.scrollHeight > main.clientHeight + 40
+    ? main
+    : (doc.documentElement && doc.documentElement.scrollHeight > (window.innerHeight || 720) + 40 ? doc.documentElement : null);
+  if (scroller) {
+    const isDoc = scroller === doc.documentElement;
+    const sY = Math.round(isDoc ? (window.scrollY || scroller.scrollTop || 0) : (scroller.scrollTop || 0));
+    const vpH = Math.round(isDoc ? (window.innerHeight || scroller.clientHeight || 720) : (scroller.clientHeight || 720));
+    const sH = Math.round(scroller.scrollHeight || vpH);
+    const maxS = Math.max(1, sH - vpH);
+    scrollInfo = {
+      scrollY: sY,
+      scrollHeight: sH,
+      viewportHeight: vpH,
+      scrollPercent: sH <= vpH ? 100 : Math.min(100, Math.max(0, Math.round((sY / maxS) * 100))),
+    };
+  }
+
+  const fullText = filtered.join('\\n').slice(0, maxSourceChars);
+  const totalChars = fullText.length;
+  const offset = Math.min(totalChars, Math.max(0, Number(opts.offset) || 0));
+  const maxChars = Math.min(16000, Math.max(500, Number(opts.maxChars) || 10000));
+  const slice = fullText.slice(offset, offset + maxChars);
+  const nextOffset = offset + slice.length;
+  const hasMore = nextOffset < totalChars;
+  return {
+    text: slice,
+    ...(query ? { query } : {}),
+    ...(boundary ? { stoppedBeforeHeading: normalize(boundary.textContent, 120) } : {}),
+    totalChars,
+    offset,
+    returnedChars: slice.length,
+    hasMore,
+    ...(hasMore ? { nextOffset } : {}),
+    ...(scrollInfo ? { scroll: scrollInfo } : {}),
+  };
+})()`;
+
+const FLOATING_PILL_SCRIPT = (label: string | null) => `(() => {
+  const id = 'xopc-managed-agent-pill';
+  let host = document.getElementById(id);
+  if (!${JSON.stringify(label)}) {
+    if (host) host.remove();
+    return true;
+  }
+  if (!host) {
+    host = document.createElement('div');
+    host.id = id;
+    host.setAttribute('aria-hidden', 'true');
+    host.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;pointer-events:none;margin:0;padding:0;';
+    const shadow = host.attachShadow({ mode: 'open' });
+    const pill = document.createElement('div');
+    pill.id = 'pill';
+    pill.style.cssText = [
+      'display:inline-flex;align-items:center;gap:8px;',
+      'max-width:360px;padding:6px 14px;border-radius:9999px;',
+      'background:rgba(255,255,255,0.96);color:#0f172a;',
+      'border:1px solid rgba(15,23,42,0.12);',
+      'box-shadow:0 6px 20px rgba(0,0,0,0.22);',
+      'font:500 12px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;',
+      'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;',
+      'backdrop-filter:blur(8px);',
+    ].join('');
+    const dot = document.createElement('span');
+    dot.style.cssText = 'width:7px;height:7px;border-radius:9999px;background:#2563eb;flex-shrink:0;';
+    const txt = document.createElement('span');
+    txt.id = 'txt';
+    txt.style.cssText = 'overflow:hidden;text-overflow:ellipsis;';
+    pill.appendChild(dot);
+    pill.appendChild(txt);
+    shadow.appendChild(pill);
+    (document.documentElement || document.body)?.appendChild(host);
+  }
+  const txt = host.shadowRoot?.getElementById('txt');
+  if (txt) txt.textContent = ${JSON.stringify(label)};
+  host.style.display = 'block';
+  return true;
+})()`;
+
+const TOGGLE_PILL_VISIBILITY_SCRIPT = (visible: boolean) => `(() => {
+  const host = document.getElementById('xopc-managed-agent-pill');
+  if (host) host.style.display = ${visible ? "'block'" : "'none'"};
+  return true;
+})()`;
+
+const SOM_OVERLAY_SCRIPT = (show: boolean) => `(() => {
+  const id = 'xopc-som-overlay';
+  const existing = document.getElementById(id);
+  if (existing) existing.remove();
+  if (!${show}) return true;
+  const container = document.createElement('div');
+  container.id = id;
+  container.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646;';
+  const nodes = document.querySelectorAll('[data-xopc-ref]');
+  for (const el of nodes) {
+    const ref = el.getAttribute('data-xopc-ref');
+    if (!ref) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2 || rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth) continue;
+    const shortRef = ref.replace(/^xopc-/, '');
+    const badge = document.createElement('span');
+    badge.textContent = shortRef;
+    badge.style.cssText = [
+      'position:fixed;',
+      'left:' + Math.max(0, Math.round(rect.left)) + 'px;',
+      'top:' + Math.max(0, Math.round(rect.top)) + 'px;',
+      'background:#2563eb;color:#fff;font:700 10px/1.2 monospace;',
+      'padding:1px 3px;border-radius:3px;box-shadow:0 1px 2px rgba(0,0,0,0.35);',
+    ].join('');
+    container.appendChild(badge);
+  }
+  (document.documentElement || document.body)?.appendChild(container);
+  return true;
+})()`;
+
+function normalizeRef(ref: string): string {
+  const trimmed = ref.trim();
+  return /^e\d+$/i.test(trimmed) ? `xopc-${trimmed.toLowerCase()}` : trimmed;
+}
+
+export class ElectronManagedBrowserExecutor {
+  private readonly caches = new Map<string, ManagedObservationCache>();
+  private readonly cdpGuarded = new WeakSet<Electron.WebContents>();
+  private readonly blockedNavigations = new WeakMap<Electron.WebContents, { code: 'BLOCKED_URL' | 'POLICY_REQUIRES_USER'; reason: string }>();
+  private readonly activePolicy = new WeakMap<Electron.WebContents, DesktopManagedBrowserPolicy>();
+
+  clearTab(tabId: string): void {
+    this.caches.delete(tabId);
+  }
+
+  private async runIsolated<T>(wc: Electron.WebContents, code: string): Promise<T> {
+    if (wc.isDestroyed()) throw new Error('Browser tab is destroyed');
+    const mainFrame = wc.mainFrame as unknown as {
+      executeJavaScriptInIsolatedWorld?: (worldId: number, scripts: Array<{ code: string }>, userGesture?: boolean) => Promise<T>;
+    } | null;
+    if (typeof mainFrame?.executeJavaScriptInIsolatedWorld === 'function') {
+      return await mainFrame.executeJavaScriptInIsolatedWorld(EMBEDDED_ISOLATED_WORLD_ID, [{ code }], false);
+    }
+    if (typeof wc.executeJavaScriptInIsolatedWorld === 'function') {
+      return await wc.executeJavaScriptInIsolatedWorld(EMBEDDED_ISOLATED_WORLD_ID, [{ code }], false) as T;
+    }
+    return await wc.executeJavaScript(code, false) as T;
+  }
+
+  async updateFloatingPill(wc: Electron.WebContents, label: string | null): Promise<void> {
+    if (wc.isDestroyed()) return;
+    await this.runIsolated(wc, FLOATING_PILL_SCRIPT(label)).catch(() => {});
+  }
+
+  private async attachCdpGuard(wc: Electron.WebContents, policy?: DesktopManagedBrowserPolicy): Promise<void> {
+    if (policy) this.activePolicy.set(wc, policy);
+    if (this.cdpGuarded.has(wc) || wc.isDestroyed()) return;
+    const dbg = wc.debugger;
+    if (!dbg || typeof dbg.attach !== 'function') return;
+    try {
+      if (!dbg.isAttached()) dbg.attach('1.3');
+      await dbg.sendCommand('Fetch.enable', {
+        patterns: [{ urlPattern: '*', resourceType: 'Document' }],
+      });
+      dbg.on('message', (_event, method, params) => {
+        if (method !== 'Fetch.requestPaused') return;
+        const p = params as { requestId: string; request?: { url?: string } };
+        const reqUrl = p.request?.url ?? '';
+        const blocked = reqUrl && (reqUrl.startsWith('http://') || reqUrl.startsWith('https://'))
+          ? validateManagedNavigationUrl(reqUrl, this.activePolicy.get(wc))
+          : null;
+        if (blocked) {
+          this.blockedNavigations.set(wc, blocked);
+          void dbg.sendCommand('Fetch.failRequest', { requestId: p.requestId, errorReason: 'BlockedByClient' }).catch(() => {});
+        } else {
+          void dbg.sendCommand('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {});
+        }
+      });
+      this.cdpGuarded.add(wc);
+    } catch {
+      // Best-effort: fallback URL validation still enforces pre-navigation rules.
+    }
+  }
+
+  private async observeInternal(
+    target: ManagedWebContentsTarget,
+    sessionId: string,
+    opts: { maxNodes?: number; visual?: 'auto' | 'always' | 'never'; visualFallback?: boolean } = {},
+  ): Promise<BrowserObservation> {
+    const wc = target.contents;
+    await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(false)).catch(() => {});
+    try {
+      const code = buildEmbeddedDomScript({
+        op: 'observe',
+        maxNodes: opts.maxNodes ?? 180,
+        maxTextLength: 240,
+      });
+      const raw = await this.runIsolated<EmbeddedDomObserveResult & { error?: string }>(wc, code);
+      if (!raw || raw.error) {
+        throw new Error(raw?.error || 'Failed to observe page');
+      }
+
+      const generation = target.documentGeneration();
+      const existing = this.caches.get(target.tabId);
+      const sameDoc = existing && existing.documentGeneration === generation;
+      const documentId = sameDoc ? existing.documentId : `${target.tabId}:g${generation}:${randomUUID().slice(0, 8)}`;
+      const revision = sameDoc ? existing.revision + 1 : 1;
+      const changes = sameDoc ? computeChanges(existing.nodes, raw.nodes) : { added: raw.nodes, changed: [], removed: [] };
+
+      this.caches.set(target.tabId, {
+        documentGeneration: generation,
+        documentId,
+        revision,
+        nodes: raw.nodes,
+      });
+
+      const shouldCaptureVisual = opts.visual === 'always'
+        || (opts.visual !== 'never' && opts.visualFallback !== false && raw.nodes.length === 0);
+      let visual: BrowserObservation['visual'];
+      if (shouldCaptureVisual && typeof wc.capturePage === 'function') {
+        try {
+          await this.runIsolated(wc, SOM_OVERLAY_SCRIPT(true)).catch(() => {});
+          const image = await wc.capturePage();
+          const jpeg = image.toJPEG(78);
+          visual = { mimeType: 'image/jpeg', data: jpeg.toString('base64') };
+        } finally {
+          await this.runIsolated(wc, SOM_OVERLAY_SCRIPT(false)).catch(() => {});
+        }
+      }
+
+      return {
+        sessionId,
+        tabId: target.tabId,
+        revision,
+        documentId,
+        url: raw.url,
+        title: raw.title,
+        ...(raw.focused ? { focused: raw.focused } : {}),
+        nodes: raw.nodes,
+        changes,
+        ...(visual ? { visual } : {}),
+        ...(raw.omittedNodeCount > 0
+          ? { truncation: { omittedNodeCount: raw.omittedNodeCount, visualOmitted: !visual, changesOmitted: false } }
+          : {}),
+      };
+    } finally {
+      await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(true)).catch(() => {});
+    }
+  }
+
+  private async waitForLoad(wc: Electron.WebContents, timeoutMs: number, signal?: AbortSignal): Promise<void> {
+    if (!wc.isLoading()) return;
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        wc.removeListener('did-stop-loading', onDone);
+        wc.removeListener('did-fail-load', onDone);
+        wc.removeListener('destroyed', onDestroyed);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onDone = () => { cleanup(); resolve(); };
+      const onDestroyed = () => { cleanup(); reject(new Error('Tab closed during navigation')); };
+      const onAbort = () => { cleanup(); reject(new Error('Navigation aborted')); };
+      const timer = setTimeout(() => { cleanup(); resolve(); }, timeoutMs);
+      wc.once('did-stop-loading', onDone);
+      wc.once('did-fail-load', onDone);
+      wc.once('destroyed', onDestroyed);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  private async waitForHydrationIfEmpty(wc: Electron.WebContents): Promise<void> {
+    const empty = await this.runIsolated<boolean>(
+      wc,
+      `(() => (document.body?.innerText?.trim().length ?? 0) < 20 && document.querySelectorAll('a[href],button,input,textarea,select').length === 0)()`,
+    ).catch(() => false);
+    if (!empty) return;
+    const deadline = Date.now() + 2500;
+    while (Date.now() < deadline && !wc.isDestroyed()) {
+      await new Promise((r) => setTimeout(r, 200));
+      const ready = await this.runIsolated<boolean>(
+        wc,
+        `(() => (document.body?.innerText?.trim().length ?? 0) >= 20 || document.querySelectorAll('a[href],button,input,textarea,select').length > 0)()`,
+      ).catch(() => true);
+      if (ready) break;
+    }
+  }
+
+  private async dispatchClickCoords(wc: Electron.WebContents, x: number, y: number): Promise<void> {
+    const zoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
+    const px = Math.max(0, Math.round(x * zoom));
+    const py = Math.max(0, Math.round(y * zoom));
+    wc.sendInputEvent({ type: 'mouseMove', x: px, y: py });
+    wc.sendInputEvent({ type: 'mouseDown', x: px, y: py, button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', x: px, y: py, button: 'left', clickCount: 1 });
+  }
+
+  async captureFrame(wc: Electron.WebContents): Promise<{
+    data: string;
+    mimeType: 'image/jpeg';
+    width: number;
+    height: number;
+    url: string;
+    title: string;
+  }> {
+    if (wc.isDestroyed()) throw new Error('Tab is destroyed');
+    const image = await wc.capturePage();
+    const size = image.getSize();
+    return {
+      data: image.toJPEG(78).toString('base64'),
+      mimeType: 'image/jpeg',
+      width: size.width || 1280,
+      height: size.height || 720,
+      url: wc.getURL() || '',
+      title: wc.getTitle() || 'Browser',
+    };
+  }
+
+  async dispatchInteractiveInput(wc: Electron.WebContents, event: Record<string, unknown>): Promise<void> {
+    if (wc.isDestroyed()) return;
+    const kind = String(event.kind ?? '');
+    const bounds = await this.runIsolated<{ w: number; h: number }>(
+      wc,
+      '(() => ({ w: window.innerWidth || 1280, h: window.innerHeight || 720 }))()',
+    ).catch(() => ({ w: 1280, h: 720 }));
+    const clamp = (v: unknown) => Math.max(0, Math.min(1, Number(v) || 0));
+    if (kind === 'pointer') {
+      const x = Math.round(clamp(event.x) * bounds.w);
+      const y = Math.round(clamp(event.y) * bounds.h);
+      const button = event.button === 'right' ? 'right' : event.button === 'middle' ? 'middle' : 'left';
+      const phase = String(event.phase ?? '');
+      if (phase === 'down') {
+        wc.sendInputEvent({ type: 'mouseMove', x, y });
+        wc.sendInputEvent({ type: 'mouseDown', x, y, button, clickCount: 1 });
+      } else if (phase === 'move') {
+        wc.sendInputEvent({ type: 'mouseMove', x, y });
+      } else if (phase === 'up' || phase === 'cancel') {
+        wc.sendInputEvent({ type: 'mouseUp', x, y, button, clickCount: 1 });
+      }
+    } else if (kind === 'wheel') {
+      const x = Math.round(clamp(event.x) * bounds.w);
+      const y = Math.round(clamp(event.y) * bounds.h);
+      wc.sendInputEvent({
+        type: 'mouseWheel',
+        x,
+        y,
+        deltaX: Math.round(Number(event.deltaX) || 0),
+        deltaY: -Math.round(Number(event.deltaY) || 0),
+      });
+    } else if (kind === 'text') {
+      const text = String(event.text ?? '');
+      if (text) await wc.insertText(text);
+    } else if (kind === 'key') {
+      const key = String(event.key ?? '');
+      if (key) {
+        wc.sendInputEvent({ type: 'keyDown', keyCode: key });
+        if (key.length === 1) wc.sendInputEvent({ type: 'char', keyCode: key });
+        wc.sendInputEvent({ type: 'keyUp', keyCode: key });
+      }
+    } else if (kind === 'navigate') {
+      if (event.action === 'back' && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+      else if (event.action === 'forward' && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
+      else if (event.action === 'reload') wc.reload();
+    }
+  }
+
+  async execute(
+    target: ManagedWebContentsTarget,
+    sessionId: string,
+    input: BrowserActionInput,
+    policy?: DesktopManagedBrowserPolicy,
+    signal?: AbortSignal,
+  ): Promise<BrowserControlResult> {
+    const startedAt = Date.now();
+    const wc = target.contents;
+    const timeoutMs = policy?.actionTimeoutMs ?? 30_000;
+    const label = formatActionLabel(input);
+    target.setActionLabel(label);
+    await this.updateFloatingPill(wc, label);
+    await this.attachCdpGuard(wc, policy);
+
+    try {
+      if (input.action === 'observe') {
+        const observation = await this.observeInternal(target, sessionId, {
+          maxNodes: policy?.maxNodes,
+          visual: 'auto',
+          visualFallback: policy?.visualFallback,
+        });
+        return {
+          ok: true,
+          receipt: { action: 'observe', risk: 'read', durationMs: Date.now() - startedAt, verified: true, observation },
+        };
+      }
+
+      if (input.action === 'extract') {
+        await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(false)).catch(() => {});
+        try {
+          const extracted = await this.runIsolated<BrowserExtractedText>(
+            wc,
+            EXTRACT_PAGE_SCRIPT({
+              maxChars: input.maxChars,
+              offset: input.offset,
+              query: input.query,
+              beforeHeading: input.beforeHeading,
+            }),
+          );
+          const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+          return {
+            ok: true,
+            receipt: {
+              action: 'extract',
+              risk: 'read',
+              durationMs: Date.now() - startedAt,
+              verified: true,
+              observation,
+              extracted,
+            },
+          };
+        } finally {
+          await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(true)).catch(() => {});
+        }
+      }
+
+      if (input.action === 'navigate') {
+        const preBlocked = validateManagedNavigationUrl(input.url, policy);
+        if (preBlocked) return fail(preBlocked.code, preBlocked.reason);
+        this.blockedNavigations.delete(wc);
+        target.markProgrammaticNavigation(input.url);
+        try {
+          await wc.loadURL(input.url);
+        } catch (err) {
+          const cdpBlocked = this.blockedNavigations.get(wc);
+          this.blockedNavigations.delete(wc);
+          if (cdpBlocked) return fail(cdpBlocked.code, cdpBlocked.reason);
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!/ERR_ABORTED/i.test(msg)) throw err;
+        }
+        await this.waitForLoad(wc, Math.min(timeoutMs, 15_000), signal);
+        const cdpBlocked = this.blockedNavigations.get(wc);
+        this.blockedNavigations.delete(wc);
+        if (cdpBlocked) return fail(cdpBlocked.code, cdpBlocked.reason);
+        await this.waitForHydrationIfEmpty(wc);
+        await this.updateFloatingPill(wc, label);
+        const observation = await this.observeInternal(target, sessionId, {
+          maxNodes: policy?.maxNodes,
+          visual: 'auto',
+          visualFallback: policy?.visualFallback,
+        });
+        let extracted: BrowserExtractedText | undefined;
+        if (input.maxChars) {
+          extracted = await this.runIsolated<BrowserExtractedText>(
+            wc,
+            EXTRACT_PAGE_SCRIPT({ maxChars: input.maxChars }),
+          ).catch(() => undefined);
+        }
+        return {
+          ok: true,
+          receipt: {
+            action: 'navigate',
+            risk: 'read',
+            durationMs: Date.now() - startedAt,
+            verified: true,
+            observation,
+            ...(extracted ? { extracted } : {}),
+          },
+        };
+      }
+
+      if (input.action === 'history') {
+        if (input.direction === 'back' && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+        else if (input.direction === 'forward' && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
+        else if (input.direction === 'reload') wc.reload();
+        await new Promise((r) => setTimeout(r, 250));
+        await this.waitForLoad(wc, Math.min(timeoutMs, 12_000), signal);
+        const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+        return {
+          ok: true,
+          receipt: { action: 'history', risk: 'read', durationMs: Date.now() - startedAt, verified: true, observation },
+        };
+      }
+
+      if (input.action === 'wait') {
+        const waitTimeout = Math.min(Math.max(input.timeoutMs ?? 800, 100), 10_000);
+        if (input.condition === 'page_idle') {
+          await new Promise((r) => setTimeout(r, Math.min(waitTimeout, 1_500)));
+        } else {
+          const deadline = Date.now() + waitTimeout;
+          while (Date.now() < deadline && !wc.isDestroyed()) {
+            const matched = await this.runIsolated<boolean>(
+              wc,
+              buildEmbeddedDomScript({
+                op: 'check_wait',
+                condition: input.condition,
+                value: input.value,
+                ref: input.ref ? normalizeRef(input.ref) : undefined,
+              }),
+            ).catch(() => false);
+            if (matched) break;
+            await new Promise((r) => setTimeout(r, 150));
+          }
+        }
+        const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+        return {
+          ok: true,
+          receipt: { action: 'wait', risk: 'read', durationMs: Date.now() - startedAt, verified: true, observation },
+        };
+      }
+
+      if (input.action === 'scroll') {
+        const delta = input.deltaY || 650;
+        const targetRef = input.ref ? normalizeRef(input.ref) : undefined;
+        await this.runIsolated(
+          wc,
+          `(() => {
+            const refEl = ${JSON.stringify(targetRef ?? null)} ? document.querySelector('[data-xopc-ref="' + ${JSON.stringify(targetRef ?? '')} + '"]') : null;
+            const feed = document.querySelector('[role="feed"]');
+            const scroller = (refEl && refEl.scrollHeight > refEl.clientHeight + 20)
+              ? refEl
+              : ((feed && feed.scrollHeight > feed.clientHeight + 40) ? feed : null);
+            if (scroller) scroller.scrollBy({ top: ${delta}, behavior: 'instant' });
+            else window.scrollBy({ top: ${delta}, behavior: 'instant' });
+          })()`,
+        );
+        await new Promise((r) => setTimeout(r, 220));
+        const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+        return {
+          ok: true,
+          receipt: { action: 'scroll', risk: 'read', durationMs: Date.now() - startedAt, verified: true, observation },
+        };
+      }
+
+      if (input.action === 'click_at') {
+        const coords = await this.runIsolated<{ x: number; y: number }>(
+          wc,
+          `(() => {
+            const rawX = ${Number(input.x)};
+            const rawY = ${Number(input.y)};
+            const x = rawX >= 0 && rawX <= 1 ? rawX * (window.innerWidth || 1280) : rawX;
+            const y = rawY >= 0 && rawY <= 1 ? rawY * (window.innerHeight || 720) : rawY;
+            return { x, y };
+          })()`,
+        );
+        await this.dispatchClickCoords(wc, coords.x, coords.y);
+        await new Promise((r) => setTimeout(r, 220));
+        if (wc.isLoading()) await this.waitForLoad(wc, 8_000, signal);
+        const cdpBlocked = this.blockedNavigations.get(wc);
+        this.blockedNavigations.delete(wc);
+        if (cdpBlocked) return fail(cdpBlocked.code, cdpBlocked.reason);
+        const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+        return {
+          ok: true,
+          receipt: { action: 'click_at', risk: 'draft', durationMs: Date.now() - startedAt, verified: true, observation },
+        };
+      }
+
+      // Ref-based interactions: validate revision & locate element.
+      const normalizedRef = 'ref' in input && input.ref ? normalizeRef(input.ref) : undefined;
+      if ('revision' in input && typeof input.revision === 'number') {
+        const cached = this.caches.get(target.tabId);
+        if (cached && cached.revision !== input.revision && cached.documentGeneration !== target.documentGeneration()) {
+          const fresh = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+          return fail('STALE_OBSERVATION', 'The page changed since the last observation. Re-observe and retry with the latest ref.', fresh);
+        }
+      }
+
+      let inspected: EmbeddedDomInspectResult | undefined;
+      if (normalizedRef) {
+        inspected = await this.runIsolated<EmbeddedDomInspectResult>(
+          wc,
+          buildEmbeddedDomScript({ op: 'inspect', ref: normalizedRef }),
+        );
+        if (!inspected?.found) {
+          const fresh = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+          return fail('TARGET_NOT_FOUND', `Element "${normalizedRef}" was not found on the current page.`, fresh);
+        }
+      }
+
+      let risk: BrowserRiskLevel = 'draft';
+      if (input.action === 'hover' && inspected?.center) {
+        risk = 'read';
+        const zoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
+        wc.sendInputEvent({ type: 'mouseMove', x: Math.round(inspected.center.x * zoom), y: Math.round(inspected.center.y * zoom) });
+      } else if (input.action === 'click' && inspected?.center) {
+        this.blockedNavigations.delete(wc);
+        await this.dispatchClickCoords(wc, inspected.center.x, inspected.center.y);
+      } else if (input.action === 'fill' && normalizedRef) {
+        await this.runIsolated(wc, buildEmbeddedDomScript({ op: 'prepare_fill', ref: normalizedRef }));
+        if (input.value) {
+          await wc.insertText(input.value);
+        }
+        if (input.submit) {
+          wc.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+          wc.sendInputEvent({ type: 'char', keyCode: '\r' });
+          wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+        }
+      } else if (input.action === 'check' && inspected?.center) {
+        const currentlyChecked = inspected.states?.includes('checked') === true;
+        if (currentlyChecked !== input.checked) {
+          await this.dispatchClickCoords(wc, inspected.center.x, inspected.center.y);
+        }
+      } else if (input.action === 'select' && normalizedRef) {
+        const applied = await this.runIsolated<{ ok: boolean; reason?: string }>(
+          wc,
+          buildEmbeddedDomScript({ op: 'apply_select', ref: normalizedRef, value: input.value }),
+        );
+        if (!applied?.ok) {
+          // Try custom ARIA combobox visible option click fallback.
+          const ariaOk = await this.runIsolated<boolean>(
+            wc,
+            `(() => {
+              const needle = ${JSON.stringify(input.value.trim().toLowerCase())};
+              const opts = Array.from(document.querySelectorAll('[role="option"], [role="menuitem"], li'));
+              for (const el of opts) {
+                const st = window.getComputedStyle(el);
+                const r = el.getBoundingClientRect();
+                if (!r.width || !r.height || st.display === 'none' || st.visibility === 'hidden') continue;
+                const txt = (el.textContent || '').trim().toLowerCase();
+                if (txt === needle || txt.includes(needle)) { el.click(); return true; }
+              }
+              return false;
+            })()`,
+          );
+          if (!ariaOk) {
+            return fail('TARGET_NOT_FOUND', `Could not select "${input.value}" on ${input.ref}.`);
+          }
+        }
+      } else if (input.action === 'press') {
+        if (inspected?.center) await this.dispatchClickCoords(wc, inspected.center.x, inspected.center.y);
+        const keyCode = input.key === 'Enter' ? 'Return' : input.key;
+        wc.sendInputEvent({ type: 'keyDown', keyCode });
+        if (input.key.length === 1 || input.key === 'Enter') {
+          wc.sendInputEvent({ type: 'char', keyCode: input.key === 'Enter' ? '\r' : input.key });
+        }
+        wc.sendInputEvent({ type: 'keyUp', keyCode });
+      } else if (input.action === 'upload' && normalizedRef) {
+        const dbg = wc.debugger;
+        if (!dbg) return fail('DRIVER_UNAVAILABLE', 'CDP debugger unavailable for file upload.');
+        if (!dbg.isAttached()) dbg.attach('1.3');
+        const docNode = await dbg.sendCommand('DOM.getDocument', { depth: 1 }) as { root: { nodeId: number } };
+        const q = await dbg.sendCommand('DOM.querySelector', {
+          nodeId: docNode.root.nodeId,
+          selector: `[data-xopc-ref="${normalizedRef}"]`,
+        }) as { nodeId?: number };
+        if (!q.nodeId) return fail('TARGET_NOT_FOUND', `Upload target "${input.ref}" not found.`);
+        await dbg.sendCommand('DOM.setFileInputFiles', { nodeId: q.nodeId, files: input.paths });
+      }
+
+      await new Promise((r) => setTimeout(r, 200));
+      if (wc.isLoading()) await this.waitForLoad(wc, 8_000, signal);
+      const cdpBlocked = this.blockedNavigations.get(wc);
+      this.blockedNavigations.delete(wc);
+      if (cdpBlocked) return fail(cdpBlocked.code, cdpBlocked.reason);
+
+      await this.updateFloatingPill(wc, label);
+      const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+      return {
+        ok: true,
+        receipt: {
+          action: input.action,
+          risk,
+          durationMs: Date.now() - startedAt,
+          verified: true,
+          observation,
+        },
+      };
+    } catch (error) {
+      return fail(
+        signal?.aborted ? 'ABORTED' : 'DRIVER_UNAVAILABLE',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+}
