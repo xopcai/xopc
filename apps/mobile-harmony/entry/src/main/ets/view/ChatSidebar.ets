@@ -109,7 +109,7 @@ export struct XopcChatSidebar {
     const rowTop = context.px2vp(row.windowOffset.y - host.windowOffset.y);
     const below = rowTop + context.px2vp(row.size.height) + 6;
     this.menuWidth = Math.min(220, width);
-    this.menuHeight = Math.min(this.canMarkRead(item) ? 277 : 233, bottom - top);
+    this.menuHeight = Math.min(this.canMarkRead(item) ? 276 : 232, bottom - top);
     const above = rowTop - this.menuHeight - 6;
     this.menuOffsetX = context.px2vp(list.windowOffset.x - host.windowOffset.x);
     this.menuOffsetY = Math.max(top, Math.min(bottom - this.menuHeight,
@@ -211,13 +211,11 @@ export struct XopcChatSidebar {
         this.menuItem('rename', $r('app.string.sessions_rename'), $r('sys.symbol.pencil_line'))
         this.menuItem('share', $r('app.string.chat_share'), $r('sys.symbol.share'))
         this.menuItem('archive', $r('app.string.archive'), $r('sys.symbol.archivebox'))
-        Divider().color(this.colors.border).strokeWidth(1).margin({ left: 12, right: 12 })
         this.menuItem('delete', $r('app.string.delete'), $r('sys.symbol.trash'), this.canDelete(item))
       }.width('100%').padding({ top: 6, bottom: 6 })
     }.id('chat-sidebar-conversation-menu').width(this.menuWidth).height(this.menuHeight)
       .backgroundColor(this.colors.panel).scrollBar(BarState.Off)
       .borderRadius(this.colors.corner(18)).clip(true)
-      .shadow({ radius: 12, color: '#26000000', offsetY: 5 })
       .position({ x: this.menuOffsetX, y: this.menuOffsetY })
       .transition(this.menuTransition())
   }
