@@ -63,7 +63,7 @@ jobs:
           fi
           ffmpeg -version
       - name: Install pinned browser test runtime
-        run: pnpm exec playwright-core install --no-shell chromium
+        run: pnpm exec playwright-core install chromium
       - name: Run tests
         run: |
           mkdir -p test-results
