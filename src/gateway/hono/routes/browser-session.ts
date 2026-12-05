@@ -48,9 +48,10 @@ export function registerBrowserSessionRoutes(app: Hono, deps: AuthenticatedRoute
   app.get('/api/browser-session', (c) => {
     c.header('Cache-Control', 'no-store');
     const principal = getGatewayPrincipal(c);
-    return c.json({ conversationId: `${getOrCreateGatewayIdentity().id}:${principal.principalId}`, ...(principal.kind === 'remote-browser' ? { tunnel: true } : {}) });
+    return c.json({ conversationId: `${getOrCreateGatewayIdentity().id}:${principal.principalId}`, ...(isTunnelIngress(c) && principal.browserSessionId ? { tunnel: true } : {}) });
   });
   app.post('/api/browser-session', deps.strictRateLimitMiddleware, (c) => {
+    if (isTunnelIngress(c)) return c.notFound();
     const principal = getGatewayPrincipal(c);
     if (principal.kind !== 'owner' || !browserCookieRequestAllowed(c)) return c.json({ error: 'Forbidden' }, 403);
     let session;
