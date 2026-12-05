@@ -138,10 +138,10 @@ export function resolveMobileTabLayout(
     }
   }
 
-  const hasUserCustomization = layout.replacedMobileTabs.length > 0
-    || (layout.mobileTabOrder?.length ?? 0) > 0
-    || resolvedPinIds.length > 0;
-  if (preferFourCoreTabs && !hasUserCustomization) {
+  const customOrder = layout.mobileTabOrder ?? [];
+  const hasModernOrder = customOrder.includes('more');
+  // Legacy native order alone still represented the old five-tab dock.
+  if (preferFourCoreTabs && !hasModernOrder && layout.replacedMobileTabs.length === 0 && resolvedPinIds.length === 0) {
     return {
       visibleBottomTabs: PRIMARY_MOBILE_TABS.slice(),
       relocatedCoreTabs: ['notes', 'library'],
@@ -174,8 +174,7 @@ export function resolveMobileTabLayout(
     defaultNonAda.push(pinnedSpaceTabId(spaceId));
   }
 
-  const customOrder = layout.mobileTabOrder ?? [];
-  if (preferFourCoreTabs && customOrder.includes('more')) {
+  if (preferFourCoreTabs && hasModernOrder) {
     const shortcuts: XopcMobileTab[] = [];
     for (const token of customOrder) {
       if (shortcuts.length >= 3) break;
