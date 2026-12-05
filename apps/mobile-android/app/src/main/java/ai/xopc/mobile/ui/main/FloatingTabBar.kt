@@ -5,10 +5,13 @@ import ai.xopc.mobile.gateway.SpaceSummary
 import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalChatColors
 import android.graphics.Bitmap
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -25,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -62,7 +67,7 @@ internal fun floatingPillSurfaceColor(scheme: ColorScheme): Color = scheme.surfa
 
 /**
  * Icon-only navigation with accessible labels and at least 44dp touch targets.
- * Each selected tab draws its own capsule highlight.
+ * Selection and pointer hover share the same capsule.
  */
 @Composable
 internal fun FloatingTabBar(
@@ -419,6 +424,13 @@ private fun FloatingTabSlot(
 ) {
   val scheme = MaterialTheme.colorScheme
   val interaction = remember { MutableInteractionSource() }
+  val hovered by interaction.collectIsHoveredAsState()
+  val hoverAlpha by animateFloatAsState(
+    targetValue = if (hovered) 0.08f else 0f,
+    animationSpec = tween(XopcMotionTokens.MicroMs, easing = XopcMotionTokens.StandardEasing),
+    label = "tab hover",
+  )
+  val selectionFill = if (isSelected) scheme.primaryContainer else Color.Transparent
 
   Box(
     modifier = modifier
@@ -438,10 +450,10 @@ private fun FloatingTabSlot(
       .testTag(tag),
     contentAlignment = Alignment.Center,
   ) {
-    if (isSelected) {
-      Box(Modifier.widthIn(max = FLOATING_TAB_PILL_WIDTH).fillMaxWidth().height(FLOATING_TAB_ITEM_HEIGHT)
-        .background(scheme.primaryContainer, CircleShape))
-    }
+    Box(
+      Modifier.widthIn(max = FLOATING_TAB_PILL_WIDTH).fillMaxWidth().height(FLOATING_TAB_ITEM_HEIGHT)
+        .background(scheme.onSurface.copy(alpha = hoverAlpha).compositeOver(selectionFill), CircleShape),
+    )
     Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
       icon(isSelected)
       if (badgeCount > 0) {
