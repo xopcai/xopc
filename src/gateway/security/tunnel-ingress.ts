@@ -2,7 +2,6 @@ import type { Context } from 'hono';
 import type { IncomingMessage } from 'node:http';
 
 import { MCP_OAUTH_AS_METADATA_PATH, MCP_OAUTH_BASE_PATH, MCP_RESOURCE_METADATA_PATH, MCP_ROOT_RESOURCE_METADATA_PATH, REMOTE_MCP_PATH } from '../../mcp/remote-config.js';
-import { requiredGatewayScope } from './gateway-scopes.js';
 
 export const TUNNEL_INGRESS = Symbol('gateway.tunnelIngress');
 const tunnelUpgrades = new WeakSet<IncomingMessage>();
@@ -62,8 +61,4 @@ export function isTunnelPublicRoute(method: string, path: string): boolean {
     || /^\/(?:channel-icons|connector-icons)\/[a-z0-9_%.-]+(?:\/[a-z0-9_%.-]+)?$/i.test(path)
     || /^\/mcp-setup\/callback\/mobile\/[^/]+$/.test(path)
     || path.startsWith('/s/');
-}
-
-export function isTunnelAuthenticatedRoute(method: string, path: string): boolean {
-  return path.startsWith('/api/') && requiredGatewayScope(method, path) !== 'gateway.admin';
 }
