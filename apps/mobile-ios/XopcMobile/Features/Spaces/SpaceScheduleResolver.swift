@@ -60,7 +60,6 @@ enum SpaceScheduleResolver {
             scheduledNow: scheduledNow
         )
 
-        let fallbackReplacementOrder: [ReplaceableMobileTab] = [.library, .notes, .workbench, .conversations]
         let hasUserCustomization = !layout.replacedMobileTabs.isEmpty
             || !layout.mobileTabOrder.isEmpty
             || !resolvedPinIDs.isEmpty
@@ -71,19 +70,7 @@ enum SpaceScheduleResolver {
                 activeScheduledSpaceIDs: scheduledSet
             )
         }
-        var replaced: [ReplaceableMobileTab] = []
-        let minReplaced = resolvedPinIDs.count
-        let maxReplaced = min(4, 3 + resolvedPinIDs.count)
-        for tab in layout.replacedMobileTabs where replaced.count < maxReplaced {
-            if !replaced.contains(tab) {
-                replaced.append(tab)
-            }
-        }
-        for tab in fallbackReplacementOrder where replaced.count < minReplaced {
-            if !replaced.contains(tab) {
-                replaced.append(tab)
-            }
-        }
+        let replaced = relocatedCoreTabs(layout.replacedMobileTabs, pinCount: resolvedPinIDs.count)
 
         let replacedSet = Set(replaced.map(\.mobileTab))
         let allowedCoreTabs = MobileTab.coreTabs.filter { tab in
@@ -92,21 +79,7 @@ enum SpaceScheduleResolver {
         let defaultNonAda = allowedCoreTabs + resolvedPinIDs.map { MobileTab.pinnedSpace($0) }
 
         if preferFourCoreTabs, layout.mobileTabOrder.contains("more") {
-            var shortcuts: [MobileTab] = []
-            for token in layout.mobileTabOrder where shortcuts.count < 3 {
-                let tab: MobileTab?
-                if token.hasPrefix("pinnedSpace:") {
-                    let rawID = String(token.dropFirst("pinnedSpace:".count))
-                    tab = .pinnedSpace(pinOriginMap[rawID] ?? rawID)
-                } else {
-                    tab = ReplaceableMobileTab(rawValue: token)?.mobileTab
-                }
-                if let tab, defaultNonAda.contains(tab), !shortcuts.contains(tab) {
-                    shortcuts.append(tab)
-                }
-            }
-            shortcuts.insert(.ada, at: min(1, shortcuts.count))
-            shortcuts.append(.more)
+            let shortcuts = compactShortcutTabs(tokens: layout.mobileTabOrder, allowedTabs: defaultNonAda, pinOriginMap: pinOriginMap)
             return ResolvedMobileTabLayout(visibleBottomTabs: shortcuts, relocatedCoreTabs: replaced,
                                            activeScheduledSpaceIDs: scheduledSet)
         }
@@ -126,6 +99,43 @@ enum SpaceScheduleResolver {
             relocatedCoreTabs: replaced,
             activeScheduledSpaceIDs: scheduledSet
         )
+    }
+
+    private static func relocatedCoreTabs(_ existing: [ReplaceableMobileTab], pinCount: Int) -> [ReplaceableMobileTab] {
+        let fallbackReplacementOrder: [ReplaceableMobileTab] = [.library, .notes, .workbench, .conversations]
+        var replaced: [ReplaceableMobileTab] = []
+        let minReplaced = pinCount
+        let maxReplaced = min(4, 3 + pinCount)
+        for tab in existing where replaced.count < maxReplaced {
+            if !replaced.contains(tab) {
+                replaced.append(tab)
+            }
+        }
+        for tab in fallbackReplacementOrder where replaced.count < minReplaced {
+            if !replaced.contains(tab) {
+                replaced.append(tab)
+            }
+        }
+        return replaced
+    }
+
+    private static func compactShortcutTabs(tokens: [String], allowedTabs: [MobileTab], pinOriginMap: [String: String]) -> [MobileTab] {
+        var shortcuts: [MobileTab] = []
+        for token in tokens where shortcuts.count < 3 {
+            let tab: MobileTab?
+            if token.hasPrefix("pinnedSpace:") {
+                let rawID = String(token.dropFirst("pinnedSpace:".count))
+                tab = .pinnedSpace(pinOriginMap[rawID] ?? rawID)
+            } else {
+                tab = ReplaceableMobileTab(rawValue: token)?.mobileTab
+            }
+            if let tab, allowedTabs.contains(tab), !shortcuts.contains(tab) {
+                shortcuts.append(tab)
+            }
+        }
+        shortcuts.insert(.ada, at: min(1, shortcuts.count))
+        shortcuts.append(.more)
+        return shortcuts
     }
 
     private static func orderedTabs(

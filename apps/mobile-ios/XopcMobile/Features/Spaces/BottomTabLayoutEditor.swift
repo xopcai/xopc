@@ -283,7 +283,9 @@ enum BottomTabLayoutEditor {
             mobileTabOrder: layout.mobileTabOrder
         )
     }
+}
 
+extension BottomTabLayoutEditor {
     static func badgeColors(for seed: String, theme: MobileTheme) -> (fill: Color, foreground: Color) {
         let palette: [(Color, Color)] = [
             (theme.accentSoft, theme.action),
@@ -313,9 +315,7 @@ enum BottomTabLayoutEditor {
         case .library: "doc.on.doc"
         }
     }
-}
 
-extension BottomTabLayoutEditor {
     static func tabDisplayLabel(_ raw: String?, fallback: String = "App") -> String {
         let collapsed = (raw ?? "")
             .components(separatedBy: .whitespacesAndNewlines)

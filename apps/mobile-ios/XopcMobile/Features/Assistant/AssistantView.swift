@@ -1747,15 +1747,17 @@ struct AssistantView<Dock: View>: View {
                 Task { await state.stop(using: GatewayClient(configuration: configuration)) }
             },
             onSend: { send() },
-            onVoiceStart: {
-                music.yieldAudioSession()
-                readAloud.stop()
-                assistantAudio.stop()
-                presentedGeneratedVideo = nil
-            },
+            onVoiceStart: prepareComposerVoiceInput,
             onVoiceAttachment: { send(voice: $0) },
             isComposerFocused: $composerFocused
         )
+    }
+
+    private func prepareComposerVoiceInput() {
+        music.yieldAudioSession()
+        readAloud.stop()
+        assistantAudio.stop()
+        presentedGeneratedVideo = nil
     }
 
     private var canStartRealtimeVoice: Bool {
