@@ -1,4 +1,4 @@
-import { ArrowLeft, Maximize2, RotateCw, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Info, Lock, Maximize2, RotateCw, ShieldAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -281,29 +281,46 @@ export function ManagedBrowserView({ conversationId }: { conversationId: string 
   const ownControl = Boolean(status?.ownControl);
   const needsUser = status?.status === 'needs_user';
 
+  const compactUrl = useMemo(() => {
+    if (!status?.url) return '';
+    try {
+      const parsed = new URL(status.url);
+      const path = parsed.pathname === '/' ? '' : parsed.pathname;
+      return `${parsed.host}${path}${parsed.search}`.slice(0, 120);
+    } catch {
+      return status.url;
+    }
+  }, [status?.url]);
+  const isSecure = Boolean(status?.url?.startsWith('https://'));
+
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface-base">
-      <div className="flex items-center justify-between gap-2 border-b border-edge px-3 py-1.5 text-xs text-fg-muted">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className={`size-2 shrink-0 rounded-full ${ownControl ? 'bg-accent' : needsUser ? 'bg-amber-500' : ended ? 'bg-fg-subtle' : 'bg-emerald-500'}`} aria-hidden />
-          <span className="truncate" title={status?.url || ''}>{status?.url || (zh ? '服务器托管浏览器' : 'Managed browser')}</span>
+      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-edge-subtle bg-surface-inset px-2 text-xs text-fg-muted">
+        {ownControl ? (
+          <>
+            <button type="button" onClick={() => { void sendInput({ kind: 'navigate', action: 'back' }); }}
+              className="inline-flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-surface-hover hover:text-fg" aria-label={zh ? '后退' : 'Back'} title={zh ? '后退' : 'Back'}>
+              <ArrowLeft className="size-3.5" aria-hidden />
+            </button>
+            <button type="button" onClick={() => { void sendInput({ kind: 'navigate', action: 'forward' }); }}
+              className="inline-flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-surface-hover hover:text-fg" aria-label={zh ? '前进' : 'Forward'} title={zh ? '前进' : 'Forward'}>
+              <ArrowRight className="size-3.5" aria-hidden />
+            </button>
+            <button type="button" onClick={() => { void sendInput({ kind: 'navigate', action: 'reload' }); }}
+              className="inline-flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-surface-hover hover:text-fg" aria-label={zh ? '刷新' : 'Reload'} title={zh ? '刷新' : 'Reload'}>
+              <RotateCw className="size-3.5" aria-hidden />
+            </button>
+          </>
+        ) : null}
+        <div className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-full border border-edge-subtle bg-surface-base px-2.5">
+          <span className={`size-1.5 shrink-0 rounded-full ${ownControl ? 'bg-accent' : needsUser ? 'bg-amber-500' : ended ? 'bg-fg-subtle' : 'bg-emerald-500'}`} aria-hidden />
+          {isSecure ? <Lock className="size-3 shrink-0 text-fg-subtle" aria-hidden /> : <Info className="size-3 shrink-0 text-fg-subtle" aria-hidden />}
+          <span className="truncate text-fg" title={status?.url || ''}>{compactUrl || (zh ? '内置浏览器' : 'Built-in browser')}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {ownControl ? (
-            <>
-              <button type="button" onClick={() => { void sendInput({ kind: 'navigate', action: 'back' }); }}
-                className="rounded p-1 hover:bg-surface-hover hover:text-fg" aria-label={zh ? '后退' : 'Back'} title={zh ? '后退' : 'Back'}>
-                <ArrowLeft className="size-3.5" aria-hidden />
-              </button>
-              <button type="button" onClick={() => { void sendInput({ kind: 'navigate', action: 'reload' }); }}
-                className="rounded p-1 hover:bg-surface-hover hover:text-fg" aria-label={zh ? '刷新' : 'Reload'} title={zh ? '刷新' : 'Reload'}>
-                <RotateCw className="size-3.5" aria-hidden />
-              </button>
-            </>
-          ) : null}
           {canFullscreen ? (
             <button type="button" onClick={toggleFullscreen}
-              className="rounded p-1 hover:bg-surface-hover hover:text-fg" aria-label={zh ? '全屏查看' : 'Fullscreen'} title={zh ? '全屏查看' : 'Fullscreen'}>
+              className="inline-flex size-7 items-center justify-center rounded-md hover:bg-surface-hover hover:text-fg" aria-label={zh ? '全屏查看' : 'Fullscreen'} title={zh ? '全屏查看' : 'Fullscreen'}>
               <Maximize2 className="size-3.5" aria-hidden />
             </button>
           ) : null}

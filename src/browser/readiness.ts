@@ -38,7 +38,7 @@ export function isElectronEmbeddedGateway(): boolean {
 
 export async function checkBrowserReadiness(
   cfg: Config | undefined,
-  options: { extensionConnected?: boolean; checkExtensionInstall?: boolean } = {},
+  options: { extensionConnected?: boolean; checkExtensionInstall?: boolean; desktopManagedConnected?: boolean } = {},
 ): Promise<BrowserNotReadyError | null> {
   if (!cfg?.browser.enabled) return null;
   const driver = cfg.browser.driver;
@@ -59,6 +59,9 @@ export async function checkBrowserReadiness(
         }
       }
     } else if (driver.kind === 'playwright') {
+      if (options.desktopManagedConnected && isElectronEmbeddedGateway()) {
+        return null;
+      }
       if (driver.executablePath) {
         await access(driver.executablePath);
       } else {
