@@ -12,6 +12,9 @@ import {
 import {
   EMBEDDED_BROWSER_MAX_RUN_TTL_MS,
   EMBEDDED_BROWSER_PENDING_TTL_MS,
+  EMBEDDED_BROWSER_PROTOCOL_VERSION,
+  type DesktopManagedBrowserReply,
+  type DesktopManagedBrowserRequest,
   type EmbeddedBrowserCommand,
   type EmbeddedBrowserGrantMode,
   type EmbeddedBrowserReply,
@@ -22,6 +25,7 @@ import {
 import { getShellWindowBackground } from '../generated/shell-tokens.js';
 import { getElectronShellColorScheme } from '../ipc/system-settings-ipc.js';
 import { assertTrustedRenderer } from '../ipc/trusted-renderer.js';
+import { ElectronManagedBrowserExecutor } from './managed-executor.js';
 import { EmbeddedBrowserNativeExecutor } from './native-executor.js';
 import { buildCompatibleBrowserUserAgent, EmbeddedBrowserProfileStore } from './profile-store.js';
 import { SiteSessionHandoffManager } from './site-handoff.js';
@@ -115,6 +119,16 @@ export class EmbeddedBrowserHost {
   private screenLocked = false;
   private downloadHandlers = new Map<Electron.Session, (event: Electron.Event, item: Electron.DownloadItem, source: Electron.WebContents) => void>();
   private readonly executor = new EmbeddedBrowserNativeExecutor();
+  private readonly managedExecutor = new ElectronManagedBrowserExecutor();
+  private readonly managedSessions = new Map<string, {
+    sessionId: string;
+    conversationId: string;
+    activeTabId: string;
+    tabIds: string[];
+    status: 'running' | 'needs_user' | 'idle';
+    actionLabel?: string;
+    reason?: string;
+  }>();
   private readonly profileStore?: EmbeddedBrowserProfileStore;
   readonly handoff: SiteSessionHandoffManager;
 
@@ -921,7 +935,267 @@ export class EmbeddedBrowserHost {
     });
   }
 
+  private ensureManagedSessionTab(sessionId: string, conversationId?: string): {
+    session: {
+      sessionId: string;
+      conversationId: string;
+      activeTabId: string;
+      tabIds: string[];
+      status: 'running' | 'needs_user' | 'idle';
+      actionLabel?: string;
+      reason?: string;
+    };
+    tab: Entry;
+  } {
+    const scope = conversationId?.trim() || sessionId;
+    let session = this.managedSessions.get(sessionId);
+    if (session) {
+      const active = this.tabs.get(session.activeTabId);
+      if (active && !active.contents.isDestroyed()) {
+        return { session, tab: active };
+      }
+      session.tabIds = session.tabIds.filter((id) => {
+        const entry = this.tabs.get(id);
+        return Boolean(entry && !entry.contents.isDestroyed());
+      });
+      if (session.tabIds.length > 0) {
+        session.activeTabId = session.tabIds[0]!;
+        return { session, tab: this.tabs.get(session.activeTabId)! };
+      }
+    }
+
+    const workspaceTabId = `managed-browser:${scope}`;
+    const existing = [...this.tabs.values()].find((t) => t.state.workspaceTabId === workspaceTabId && !t.contents.isDestroyed());
+    const identity = this.identity || this.options.resolveVerifiedGatewayId?.() || 'managed-desktop';
+    const ensured = existing ? existing.state : this.ensure({ workspaceTabId, scope, identity });
+    const tab = this.entry(ensured.id);
+
+    session = {
+      sessionId,
+      conversationId: scope,
+      activeTabId: tab.state.id,
+      tabIds: [tab.state.id],
+      status: 'running',
+    };
+    this.managedSessions.set(sessionId, session);
+    tab.state.managed = {
+      sessionId,
+      conversationId: scope,
+      status: 'running',
+    };
+    this.emit({
+      kind: 'open-managed-tab',
+      workspaceTabId,
+      scope,
+      title: tab.state.title || 'Browser',
+      url: tab.state.url || undefined,
+    });
+    this.update(tab);
+    return { session, tab };
+  }
+
+  async executeManagedCommand(
+    request: DesktopManagedBrowserRequest,
+    signal?: AbortSignal,
+  ): Promise<DesktopManagedBrowserReply> {
+    try {
+      if (request.op === 'createSession') {
+        this.ensureManagedSessionTab(request.sessionId, request.conversationId);
+        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
+      }
+
+      if (request.op === 'closeSession') {
+        const session = this.managedSessions.get(request.sessionId);
+        if (session) {
+          session.status = 'idle';
+          session.actionLabel = undefined;
+          for (const tabId of session.tabIds) {
+            const tab = this.tabs.get(tabId);
+            if (tab && !tab.contents.isDestroyed()) {
+              await this.managedExecutor.updateFloatingPill(tab.contents, null);
+              tab.state.managed = {
+                sessionId: session.sessionId,
+                conversationId: session.conversationId,
+                status: 'idle',
+              };
+              this.update(tab);
+            }
+          }
+          this.managedSessions.delete(request.sessionId);
+        }
+        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
+      }
+
+      if (request.op === 'setStatus') {
+        const session = this.managedSessions.get(request.sessionId);
+        if (session) {
+          session.status = request.status;
+          session.actionLabel = request.label;
+          session.reason = request.reason;
+          const tab = this.tabs.get(session.activeTabId);
+          if (tab && !tab.contents.isDestroyed()) {
+            await this.managedExecutor.updateFloatingPill(
+              tab.contents,
+              request.status === 'running' ? (request.label ?? null) : null,
+            );
+            tab.state.managed = {
+              sessionId: session.sessionId,
+              conversationId: session.conversationId,
+              status: request.status,
+              ...(request.label ? { actionLabel: request.label } : {}),
+              ...(request.reason ? { reason: request.reason } : {}),
+            };
+            this.update(tab);
+          }
+        }
+        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
+      }
+
+      const { session, tab } = this.ensureManagedSessionTab(
+        request.sessionId,
+        request.op === 'action' ? request.conversationId : undefined,
+      );
+
+      if (request.op === 'captureFrame') {
+        const frame = await this.managedExecutor.captureFrame(tab.contents);
+        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, frame };
+      }
+
+      if (request.op === 'dispatchInput') {
+        await this.managedExecutor.dispatchInteractiveInput(tab.contents, request.event);
+        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
+      }
+
+      if (request.op === 'action') {
+        const input = request.input;
+        if (input.action === 'tabs') {
+          if (input.operation === 'create') {
+            const newWorkspaceTabId = `managed-browser:${session.conversationId}:${randomUUID().slice(0, 6)}`;
+            const identity = this.identity || this.options.resolveVerifiedGatewayId?.() || 'managed-desktop';
+            const created = this.ensure({ workspaceTabId: newWorkspaceTabId, scope: session.conversationId, identity });
+            const newTab = this.entry(created.id);
+            session.tabIds.push(newTab.state.id);
+            session.activeTabId = newTab.state.id;
+            newTab.state.managed = { sessionId: session.sessionId, conversationId: session.conversationId, status: 'running' };
+            this.emit({ kind: 'open-managed-tab', workspaceTabId: newWorkspaceTabId, scope: session.conversationId, title: 'Browser', url: input.url });
+            if (input.url) {
+              const navRes = await this.managedExecutor.execute(
+                {
+                  tabId: newTab.state.id,
+                  contents: newTab.contents,
+                  documentGeneration: () => newTab.documentGeneration,
+                  markProgrammaticNavigation: (u) => { newTab.programmaticNavUrl = u; newTab.requested = u; },
+                  setActionLabel: (label) => {
+                    session.actionLabel = label;
+                    newTab.state.managed = { sessionId: session.sessionId, conversationId: session.conversationId, status: 'running', ...(label ? { actionLabel: label } : {}) };
+                    this.update(newTab);
+                  },
+                },
+                session.sessionId,
+                { action: 'navigate', url: input.url },
+                request.policy,
+                signal,
+              );
+              return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, result: navRes };
+            }
+          } else if (input.operation === 'activate' && input.tabId) {
+            if (session.tabIds.includes(input.tabId) && this.tabs.has(input.tabId)) {
+              session.activeTabId = input.tabId;
+              const switched = this.tabs.get(input.tabId)!;
+              this.emit({ kind: 'open-managed-tab', workspaceTabId: switched.state.workspaceTabId, scope: session.conversationId, title: switched.state.title, url: switched.state.url });
+            }
+          } else if (input.operation === 'close' && input.tabId) {
+            const targetTab = this.tabs.get(input.tabId);
+            if (targetTab && !targetTab.contents.isDestroyed()) targetTab.contents.close();
+            session.tabIds = session.tabIds.filter((id) => id !== input.tabId);
+            if (session.activeTabId === input.tabId && session.tabIds.length > 0) {
+              session.activeTabId = session.tabIds[0]!;
+            }
+          }
+          const tabList = session.tabIds
+            .map((id) => this.tabs.get(id))
+            .filter((entry): entry is Entry => Boolean(entry && !entry.contents.isDestroyed()))
+            .map((entry) => ({
+              id: entry.state.id,
+              url: entry.contents.getURL() || entry.state.url || 'about:blank',
+              title: entry.contents.getTitle() || entry.state.title || 'Browser',
+              active: entry.state.id === session.activeTabId,
+            }));
+          const activeEntry = this.tabs.get(session.activeTabId);
+          const obsRes = activeEntry && !activeEntry.contents.isDestroyed()
+            ? await this.managedExecutor.execute(
+                {
+                  tabId: activeEntry.state.id,
+                  contents: activeEntry.contents,
+                  documentGeneration: () => activeEntry.documentGeneration,
+                  markProgrammaticNavigation: () => {},
+                  setActionLabel: () => {},
+                },
+                session.sessionId,
+                { action: 'observe', visual: 'never' },
+                request.policy,
+                signal,
+              )
+            : undefined;
+          return {
+            version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+            ok: true,
+            result: {
+              ok: true,
+              receipt: {
+                action: 'tabs',
+                risk: 'read',
+                durationMs: 1,
+                verified: true,
+                tabs: tabList,
+                ...(obsRes && obsRes.ok && obsRes.receipt.observation ? { observation: obsRes.receipt.observation } : {}),
+              },
+            },
+          };
+        }
+
+        const result = await this.managedExecutor.execute(
+          {
+            tabId: tab.state.id,
+            contents: tab.contents,
+            documentGeneration: () => tab.documentGeneration,
+            markProgrammaticNavigation: (u) => {
+              tab.programmaticNavUrl = u;
+              tab.requested = u;
+              this.update(tab, { error: undefined, notice: undefined, crashed: false, url: u });
+            },
+            setActionLabel: (label) => {
+              session.status = 'running';
+              session.actionLabel = label;
+              tab.state.managed = {
+                sessionId: session.sessionId,
+                conversationId: session.conversationId,
+                status: 'running',
+                ...(label ? { actionLabel: label } : {}),
+              };
+              this.update(tab);
+            },
+          },
+          session.sessionId,
+          input,
+          request.policy,
+          signal,
+        );
+        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, result };
+      }
+
+      return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: false, error: { code: 'INVALID_INPUT', message: 'Unsupported managed browser operation' } };
+    } catch (error) {
+      return {
+        version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+        ok: false,
+        error: { code: 'DRIVER_UNAVAILABLE', message: error instanceof Error ? error.message : String(error) },
+      };
+    }
+  }
+
   dispose() {
+    this.managedSessions.clear();
     this.revokeAllGrants('host_disposed');
     this.handoff.dispose();
     this.hideActive();
@@ -950,9 +1224,14 @@ export class EmbeddedBrowserHost {
 export class EmbeddedBrowserService {
   private readonly hosts = new WeakMap<BrowserWindow, EmbeddedBrowserHost>();
   private currentWindow: BrowserWindow | null = null;
+  private resolveMainWindow?: () => BrowserWindow | null;
   private controlBridge?: EmbeddedBrowserControlBridge;
 
   constructor(private readonly options: EmbeddedBrowserHostOptions = {}) {}
+
+  bindWindowResolver(resolver: () => BrowserWindow | null): void {
+    this.resolveMainWindow = resolver;
+  }
 
   setControlBridge(bridge: EmbeddedBrowserControlBridge | undefined): void {
     this.controlBridge = bridge;
@@ -973,8 +1252,14 @@ export class EmbeddedBrowserService {
   }
 
   getActiveHost(): EmbeddedBrowserHost | undefined {
-    if (!this.currentWindow || this.currentWindow.isDestroyed()) return undefined;
-    return this.hosts.get(this.currentWindow);
+    if (this.currentWindow && !this.currentWindow.isDestroyed()) {
+      return this.hosts.get(this.currentWindow);
+    }
+    const win = this.resolveMainWindow?.();
+    if (win && !win.isDestroyed()) {
+      return this.getOrCreateForWindow(win);
+    }
+    return undefined;
   }
 
   setScreenLocked(locked: boolean): void {
@@ -992,6 +1277,7 @@ export function registerBrowserIpc(
   service?: EmbeddedBrowserService,
 ): EmbeddedBrowserService {
   const managed = service ?? new EmbeddedBrowserService();
+  managed.bindWindowResolver(getWindow);
   const host = (event: IpcMainInvokeEvent) => {
     assertTrustedRenderer(event);
     const win = getWindow();

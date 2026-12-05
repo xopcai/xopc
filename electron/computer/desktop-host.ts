@@ -11,7 +11,12 @@ import { desktopCapabilitySigningPayload, desktopCapabilityTitles, desktopDevice
 import { RealtimeClient, RealtimeConnectionError, type RealtimeWebSocket } from '@xopcai/realtime-client';
 import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 import { COMPUTER_DESCRIPTOR, ComputerCommandSchema } from '@xopcai/computer-control-contract';
-import { EMBEDDED_BROWSER_DESCRIPTOR, type EmbeddedBrowserCommand } from '@xopcai/browser-control-contract/embedded';
+import {
+  DESKTOP_MANAGED_BROWSER_DESCRIPTOR,
+  EMBEDDED_BROWSER_DESCRIPTOR,
+  type DesktopManagedBrowserRequest,
+  type EmbeddedBrowserCommand,
+} from '@xopcai/browser-control-contract/embedded';
 import { ComputerBroker, type ComputerApproval } from '../../src/computer/broker.js';
 import type { EmbeddedBrowserService } from '../browser/browser-host.js';
 import { DesktopEmbeddedBrowserControlBridge, type DesktopEmbeddedBrowserSessionInfo } from '../browser/desktop-control-bridge.js';
@@ -428,6 +433,26 @@ export class DesktopEndpointHost {
             };
           }
           const reply = await host.executeEmbeddedCommand(args as unknown as EmbeddedBrowserCommand, context.signal);
+          return { content: [{ type: 'json' as const, value: reply }] };
+        },
+      }] satisfies import('@xopcai/endpoint-tools-client').EndpointToolDefinition[] : []),
+      ...(this.options.embeddedBrowser && this.options.launchSecret?.() ? [{
+        descriptor: structuredClone(DESKTOP_MANAGED_BROWSER_DESCRIPTOR) as any,
+        execute: async (args, context) => {
+          const host = this.options.embeddedBrowser?.getActiveHost();
+          if (!host) {
+            return {
+              content: [{
+                type: 'json' as const,
+                value: {
+                  version: 1,
+                  ok: false,
+                  error: { code: 'DRIVER_UNAVAILABLE', message: 'Desktop built-in browser window is unavailable.' },
+                },
+              }],
+            };
+          }
+          const reply = await host.executeManagedCommand(args as unknown as DesktopManagedBrowserRequest, context.signal);
           return { content: [{ type: 'json' as const, value: reply }] };
         },
       }] satisfies import('@xopcai/endpoint-tools-client').EndpointToolDefinition[] : []),
