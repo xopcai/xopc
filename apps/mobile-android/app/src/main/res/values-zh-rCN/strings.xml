@@ -1,6 +1,7 @@
 <resources>
     <string name="brand_loading">加载中…</string>
     <string name="app_name">xopc</string>
+    <string name="p0_tab_assistant">助理</string>
     <string name="tab_assistant">助手</string>
     <string name="tab_conversations">对话</string>
     <string name="tab_workbench">工作台</string>
@@ -20,6 +21,10 @@
     <string name="library_recent_results">近期成果</string>
     <string name="library_empty">没有匹配的资料</string>
     <string name="library_no_results">没有匹配的近期成果</string>
+    <string name="tab_more">更多</string>
+    <string name="sidebar_all_conversations">全部对话</string>
+    <string name="more_spaces">空间</string>
+    <string name="more_materials">资料</string>
     <string name="tab_notes">笔记</string>
     <string name="tab_me">我的</string>
     <string name="settings_title">设置</string>
@@ -1386,4 +1391,20 @@
     <string name="chat_schedule_err_max_runs">次数上限需为正整数或留空</string>
     <string name="chat_schedule_err_expires">有效期需为正数小时或留空</string>
     <string name="chat_schedule_err_generic">定时操作失败，请稍后重试</string>
+    <string name="more_my_apps">我的应用</string>
+    <string name="more_app_workshop">应用工坊</string>
+    <string name="more_edit_tabs">编辑底栏</string>
+    <string name="sidebar_no_conversations">暂无对话</string>
+    <string name="more_pin_to_tab">固定到底栏</string>
+    <string name="more_pin_hint">长按可固定的卡片，将其置顶到标签栏</string>
+    <string name="more_pin_replace">选择要替换的标签</string>
+    <string name="more_pin_failed">无法更新底栏</string>
+    <string name="more_reorder">重新排序</string>
+    <string name="more_reorder_done">完成</string>
+    <string name="more_move_earlier">向前移动</string>
+    <string name="more_move_later">向后移动</string>
+    <string name="dock_search_progress">搜索进展</string>
+    <string name="dock_search_page">在此页查找</string>
+    <string name="dock_search_no_results">没有匹配的结果</string>
+    <string name="dock_search_hint">搜索功能</string>
 </resources>

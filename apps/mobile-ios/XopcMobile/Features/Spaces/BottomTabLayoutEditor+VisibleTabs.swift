@@ -277,7 +277,7 @@ extension BottomTabLayoutEditor {
         let isDraggedPinned = activePins.contains { $0.extensionId == draggedExtensionID }
 
         switch hoveredTab {
-        case .ada:
+        case .ada, .more:
             return .lockedAda
         case let .pinnedSpace(existingID):
             if existingID == draggedExtensionID {

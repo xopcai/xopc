@@ -104,6 +104,7 @@ export struct XopcSpaceLibraryView {
   @Param rootTab: boolean = false;
   @Param activePage: boolean = true;
   @Param bottomChromeInset: number = 0;
+  @Param dockSearchQuery: string | undefined = undefined;
   @Param scrollTopRevision: number = 0;
   @Event onExit: () => void = (): void => {};
   @Event onOpenSidebar: () => void = (): void => {};
@@ -231,6 +232,13 @@ export struct XopcSpaceLibraryView {
       }
     }
     finally { if (seq === this.listRequest) state.loading = false; }
+  }
+
+  @Monitor('dockSearchQuery')
+  onDockSearchChanged(): void {
+    if (this.dockSearchQuery === undefined || this.query === this.dockSearchQuery) return;
+    this.query = this.dockSearchQuery;
+    this.setFilters();
   }
 
   private setFilters(reset: boolean = true): void {
@@ -413,9 +421,11 @@ export struct XopcSpaceLibraryView {
         this.selectScope(scope);
       } }).id('space-library-header')
     Row({ space: 8 }) {
-      TextInput({ text: this.query, placeholder: this.t('搜索资料', 'Search files') }).id('space-search')
-        .layoutWeight(1).height(44).maxLength(160).backgroundColor(this.colors.panel).fontColor(this.colors.foreground)
-        .borderRadius(22).onChange((value: string): void => { this.query = value; this.setFilters(); })
+      if (this.dockSearchQuery === undefined) {
+        TextInput({ text: this.query, placeholder: this.t('搜索资料', 'Search files') }).id('space-search')
+          .layoutWeight(1).height(44).maxLength(160).backgroundColor(this.colors.panel).fontColor(this.colors.foreground)
+          .borderRadius(22).onChange((value: string): void => { this.query = value; this.setFilters(); })
+      } else Blank().layoutWeight(1)
       Select(this.typeOptions()).id('space-file-type').selected(this.typeIndex()).value(this.typeOptions()[this.typeIndex()].value)
         .fontColor(this.colors.foreground).backgroundColor(this.colors.panel)
         .borderRadius(22)

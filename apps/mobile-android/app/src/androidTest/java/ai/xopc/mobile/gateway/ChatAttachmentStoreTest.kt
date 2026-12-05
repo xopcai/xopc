@@ -142,12 +142,19 @@ class ChatAttachmentStoreTest {
     } finally { store.removeGateway(gatewayId) }
   }
 
-  @Test fun galleryContractRequestsOnlyOneImageWithoutLibraryPermission() {
+  @Test fun galleryContractRequestsMultipleImagesWithinTheDraftLimit() {
     val context = ApplicationProvider.getApplicationContext<Context>()
-    val intent = ActivityResultContracts.PickVisualMedia().createIntent(context,
-      PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    val intent = ActivityResultContracts.PickMultipleVisualMedia(ChatAttachmentStore.MAX_ATTACHMENTS)
+      .createIntent(context, PickVisualMediaRequest.Builder()
+        .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        .setMaxItems(3)
+        .build())
     assertEquals("image/*", intent.type)
-    assertTrue(intent.action == MediaStore.ACTION_PICK_IMAGES || intent.action == Intent.ACTION_OPEN_DOCUMENT)
+    if (intent.action == MediaStore.ACTION_PICK_IMAGES) {
+      assertEquals(3, intent.getIntExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 0))
+    } else if (intent.action == Intent.ACTION_OPEN_DOCUMENT) {
+      assertTrue(intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+    }
   }
 
   @Test fun cameraContractGrantsOnlyItsOutputUriTemporarily() {

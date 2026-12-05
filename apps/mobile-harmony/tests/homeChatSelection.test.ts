@@ -55,7 +55,9 @@ function setup() {
     adaChatReady: false,
     initialChatError: '',
     sessionChatId: '',
-    selectedTab: 'ada',
+    ordinaryRootId: '',
+    selectedTab: 'conversations',
+    ensureOrdinaryRoot: vi.fn(async () => {}),
     disposed: false,
     layout: { reduceMotion: false },
     assistant: {
@@ -79,35 +81,37 @@ function setup() {
     notesStack,
     stackFor: (tab: string) => (tab === 'conversations' ? conversationsStack : tab === 'notes' ? notesStack : adaStack),
   });
+  home.tabNav.selectedTab = 'conversations';
   return home;
 }
 
 describe('HarmonyOS home chat selection & state isolation', () => {
-  it('anchors AdaRoot permanently to assistant.conversationId on cold start', async () => {
+  it('loads the separate assistant conversation without leaving the conversation root', async () => {
     const home = setup();
     await home.restoreInitialChat();
     expect(home.assistant.refresh).toHaveBeenCalledBefore(home.assistant.openOrCreate);
     expect(home.adaConversationId).toBe('assistant');
     expect(home.adaChatReady).toBe(true);
-    expect(home.selectedTab).toBe('ada');
+    expect(home.selectedTab).toBe('conversations');
   });
 
-  it('opens ordinary conversations on conversationsStack without mutating AdaRoot state', async () => {
+  it('opens ordinary conversations at the root without pushing a detail or changing the assistant', async () => {
     const home = setup();
     await home.restoreInitialChat();
 
     home.openSessionChat('ordinary-a');
     expect(home.selectedTab).toBe('conversations');
     expect(home.adaConversationId).toBe('assistant');
-    expect(home.sessionChatId).toBe('ordinary-a');
-    expect(home.conversationsStack.pushPath).toHaveBeenCalledOnce();
+    expect(home.ordinaryRootId).toBe('ordinary-a');
+    expect(home.conversationsStack.clear).toHaveBeenCalledWith(false);
+    expect(home.conversationsStack.pushPath).not.toHaveBeenCalled();
     expect(home.adaStack.pushPath).not.toHaveBeenCalled();
 
     home.openSessionChat('ordinary-b');
     expect(home.selectedTab).toBe('conversations');
     expect(home.adaConversationId).toBe('assistant');
-    expect(home.sessionChatId).toBe('ordinary-b');
-    expect(home.conversationsStack.replacePath).toHaveBeenCalledOnce();
+    expect(home.ordinaryRootId).toBe('ordinary-b');
+    expect(home.conversationsStack.replacePath).not.toHaveBeenCalled();
   });
 
   it('switches to AdaRoot instead of pushing session-chat when opening assistant conversation', async () => {
@@ -128,23 +132,25 @@ describe('HarmonyOS home chat selection & state isolation', () => {
     home.tabTopEntries.set('notes', searchChat.stackEntryId);
     expect(isActiveMobileDestination(home.selectedTab, home.tabTopEntries, searchChat.stackEntryId)).toBe(true);
 
-    home.openSessionChat('same-chat');
+    home.selectedTab = 'conversations';
+    home.tabNav.selectedTab = 'conversations';
+    home.openConversationFromSearch('same-chat');
     const otherChat = home.tabNav.topRoute('conversations');
     home.tabTopEntries.set('conversations', otherChat.stackEntryId);
     expect(isActiveMobileDestination(home.selectedTab, home.tabTopEntries, searchChat.stackEntryId)).toBe(false);
     expect(isActiveMobileDestination(home.selectedTab, home.tabTopEntries, otherChat.stackEntryId)).toBe(true);
 
-    home.openSessionChat('same-chat');
+    home.openConversationFromSearch('same-chat');
     const replacement = home.tabNav.topRoute('conversations');
     home.tabTopEntries.set('conversations', replacement.stackEntryId);
     expect(isActiveMobileDestination(home.selectedTab, home.tabTopEntries, otherChat.stackEntryId)).toBe(false);
     expect(isActiveMobileDestination(home.selectedTab, home.tabTopEntries, replacement.stackEntryId)).toBe(true);
   });
 
-  it('promotes a new draft in-place and pops back to conversations root when unavailable', async () => {
+  it('promotes a pushed draft in place and restores the root when a conversation becomes unavailable', async () => {
     const home = setup();
     await home.restoreInitialChat();
-    home.openSessionChat('draft-1');
+    home.openConversationFromSearch('draft-1');
     const route = home.tabNav.topRoute('conversations');
     home.tabTopEntries.set('conversations', route.stackEntryId);
 
@@ -157,6 +163,10 @@ describe('HarmonyOS home chat selection & state isolation', () => {
     home.onSessionChatUnavailable('persisted-1');
     expect(home.conversationsStack.pop).toHaveBeenCalledOnce();
     expect(home.sessionChatId).toBe('');
+    home.openSessionChat('root-1');
+    home.onSessionChatUnavailable('root-1');
+    expect(home.ordinaryRootId).toBe('');
+    expect(home.ensureOrdinaryRoot).toHaveBeenCalledOnce();
     expect(home.adaConversationId).toBe('assistant');
   });
 });

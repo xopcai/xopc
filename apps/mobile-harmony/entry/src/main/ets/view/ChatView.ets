@@ -43,7 +43,7 @@ import { chatSpeechReplies } from '../common/chatAutoRead';
 import { common } from '@kit.AbilityKit';
 import { voiceCapture, XopcVoiceCapture } from '../service/voiceCapture';
 import { appSettings } from '../service/settings';
-import { pickChatAttachment } from '../service/chatAttachmentPicker';
+import { pickChatAttachment, readChatAttachment } from '../service/chatAttachmentPicker';
 import { XopcChatOptions } from './ChatOptions';
 import { XopcChatOptionsViewModel } from '../viewmodel/chatOptionsViewModel';
 import { XopcMobileRoute } from '../model/home';
@@ -55,7 +55,7 @@ import { MAX_ATTACHMENTS, validateAttachmentSize } from '../common/attachments';
 import { copyChatMessage, saveChatMessage } from '../service/chatMessageActions';
 import { XopcChatMenuTouch } from './ChatSelectableText';
 import { shareSelectedChatText } from '../service/chatMediaShare';
-import { pickChatPhoto } from '../service/chatPhotoPicker';
+import { pickChatPhoto, pickChatPhotoUris } from '../service/chatPhotoPicker';
 import { XopcChatPromptViewModel } from '../viewmodel/chatPromptViewModel';
 import { XopcConnectionWaitViewModel } from '../viewmodel/connectionWaitViewModel';
 import { XopcChatPrompt } from './ChatPrompt';
@@ -67,8 +67,11 @@ import { XopcChatDrafts } from '../service/chatDrafts';
 import { gatewaySession } from '../service/gatewaySession';
 import { XopcChatPaletteViewModel } from '../viewmodel/chatPaletteViewModel';
 import { XopcPaletteItem } from '../common/composerTokens';
-import { COMPOSER_INPUT_MIN, COMPOSER_INPUT_MAX, COMPOSER_TOOL_SIZE,
+import { COMPOSER_ADD_ACTION_SIZE_VP, COMPOSER_INPUT_MIN, COMPOSER_INPUT_MAX, COMPOSER_TOOL_SIZE,
+  ROOT_COMPOSER_VERTICAL_PADDING_VP,
+  ROOT_DOCK_CONTROL_HEIGHT_VP, ROOT_DOCK_HORIZONTAL_PADDING_VP, ROOT_DOCK_KEYBOARD_SPACING_VP, ROOT_DOCK_TOP_PADDING_VP,
   composerExpanded, composerHasPayload } from '../common/composerLayout';
+import { XOPC_RADIUS_COMPOSER } from '../common/designTokens';
 import { XopcChatDraft } from '../service/chatDrafts';
 import { shareIntake } from '../service/shareIntake';
 import { voiceCall, XopcVoiceCall } from '../service/voiceCall';
@@ -84,7 +87,7 @@ import { CHAT_MESSAGE_TAP_SLOP_VP, CHAT_SIDEBAR_PAN_DISTANCE_VP, CHAT_SIDEBAR_PA
 import { MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX } from '../common/markdownLayout';
 import { chatPresentationRows } from '../common/chatPresentation';
 import { chatTimeSeparatorLabels, formatChatTimeSeparator } from '../common/chatTime';
-import { XopcBrandLoading } from './MobileComponents';
+import { XOPC_DOCK_FADE_HEIGHT_VP, XopcBrandLoading, xopcDockControlShadow, xopcDockGradient } from './MobileComponents';
 import { XopcAssistantRecord, XopcAssistantReadTarget, XopcAssistantUnreadSnapshot } from '../model/assistant';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 import { XopcAssistantChatActivity } from './AssistantChatActivity';
@@ -169,6 +172,7 @@ export struct XopcChatView {
   @Param projectChat: boolean = false;
   @Event onProjectClose: () => void = (): void => {};
   @Param sessionChat: boolean = false;
+  @Param rootChat: boolean = false;
   @Event onSessionClose: () => void = (): void => {};
   @Param bottomChromeInset: number = 0;
   @Param scrollToLatestRevision: number = 0;
@@ -259,7 +263,8 @@ export struct XopcChatView {
   @Local voiceRetryDestination: XopcVoiceRecordingDestination = 'send';
   @Local voiceDestination: XopcVoiceRecordingDestination = 'send';
   @Computed get expandedComposer(): boolean {
-    return composerExpanded(this.draft, this.attachments.length, this.refs.length, !!this.palette.range);
+    return (this.rootChat && this.composerFocused && !this.showVoice) ||
+      composerExpanded(this.draft, this.attachments.length, this.refs.length, !!this.palette.range);
   }
   @Computed get nextTurnEligible(): boolean {
     return this.activePage && this.layout.foreground && !this.panelOpen && !this.sheetOpen
@@ -273,7 +278,7 @@ export struct XopcChatView {
   @Computed get nextTurnLocale(): string { return appSettings.effectiveLanguage().startsWith('zh') ? 'zh' : 'en'; }
   @Computed get nextTurnPrompt(): string {
     const item = this.chat.nextTurnSuggestion;
-    return this.nextTurnEligible && item && item.conversationId === this.chat.selectedId
+    return !this.composerFocused && this.nextTurnEligible && item && item.conversationId === this.chat.selectedId
       && item.transcriptId === this.chat.transcriptId && item.locale === this.nextTurnLocale ? item.prompt : '';
   }
   @Computed get hasPayload(): boolean { return composerHasPayload(this.draft, this.attachments.length, this.refs.length); }
@@ -1348,7 +1353,7 @@ export struct XopcChatView {
   }
 
   private async send(): Promise<void> {
-    if (this.restoringDraft || this.chat.connection !== 'connected' || this.chat.cachedHistory) return;
+    if (this.restoringDraft || this.pickingAttachment || this.chat.connection !== 'connected' || this.chat.cachedHistory) return;
     // A local-first conversation becomes visible before its model catalog is loaded.
     // Do not create a doomed optimistic bubble during that short initialization window.
     if (this.options.loading || this.options.saving) return;
@@ -1387,17 +1392,45 @@ export struct XopcChatView {
   }
 
   private async addAttachment(kind: string = 'document'): Promise<void> {
-    if (this.pickingAttachment || this.chat.sending) return;
+    if (this.pickingAttachment || this.restoringDraft || this.chat.sending) return;
     const id = this.chat.selectedId; const context = this.getUIContext().getHostContext();
     if (!id || !context) return;
+    const generation = this.draftGeneration;
+    const stillCurrent = (): boolean => this.visible && !this.disposed &&
+      id === this.chat.selectedId && generation === this.draftGeneration;
     this.setPanel(false);
     this.composerNotice.clear();
     this.pickingAttachment = true;
     try {
-      const file = kind === 'document' ? await pickChatAttachment(context, this.attachments) : await pickChatPhoto(context, this.attachments, kind === 'camera');
-      if (file && this.visible && id === this.chat.selectedId) this.attachments = this.attachments.concat([file]);
-    } catch (error) { if (this.visible && id === this.chat.selectedId) this.composerNotice.show((error as Error).message); }
+      if (kind === 'photos') {
+        await this.addGalleryPhotos(stillCurrent);
+      } else {
+        const file = kind === 'camera' ? await pickChatPhoto(context, this.attachments, true)
+          : await pickChatAttachment(context, this.attachments);
+        if (file && stillCurrent()) this.attachments = this.attachments.concat([file]);
+      }
+    } catch (error) { if (stillCurrent()) this.composerNotice.show((error as Error).message); }
     finally { this.pickingAttachment = false; }
+  }
+
+  private async addGalleryPhotos(stillCurrent: () => boolean): Promise<void> {
+    const uris = await pickChatPhotoUris(MAX_ATTACHMENTS - this.attachments.length);
+    let failure = '';
+    for (const uri of uris) {
+      if (!stillCurrent()) return;
+      try {
+        const file = await readChatAttachment(uri, this.attachments);
+        if (!stillCurrent()) return;
+        validateAttachmentSize(file.size, this.attachments);
+        this.attachments = this.attachments.concat([file]);
+      } catch (error) {
+        failure = (error as Error).message;
+      }
+    }
+    if (failure) {
+      // Wait for the draft monitor to process the successfully imported attachments.
+      setTimeout((): void => { if (stillCurrent() && !this.pickingAttachment) this.composerNotice.show(failure); }, 0);
+    }
   }
 
   private async transcribe(): Promise<void> {
@@ -1561,16 +1594,34 @@ export struct XopcChatView {
     Button({ type: ButtonType.Circle }) {
       SymbolGlyph(this.panelOpen ? $r('sys.symbol.xmark') : $r('sys.symbol.plus'))
         .fontSize(22).fontColor([this.colors.light && !this.panelOpen ? this.colors.secondary : this.colors.foreground])
-    }.id('chat-composer-actions').width(44).height(44).padding(0)
+    }.id('chat-composer-actions').width(COMPOSER_ADD_ACTION_SIZE_VP).height(COMPOSER_ADD_ACTION_SIZE_VP).padding(0)
       .backgroundColor(Color.Transparent).accessibilityText(this.panelOpen ? $r('app.string.close') : $r('app.string.add_attachment'))
       .enabled(!!this.chat.selectedId && !this.pickingAttachment && !this.chat.sending && this.voice.state === 'idle' && !this.voice.busy)
       .onClick((): void => { this.setPanel(!this.panelOpen); })
   }
 
   @Builder
+  nextTurnSuggestionButton() {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 4 }) {
+        Text(this.nextTurnPrompt).layoutWeight(1).fontSize(16).fontColor(this.colors.secondary)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text('↳').fontSize(14).fontColor(this.colors.secondary)
+      }
+    }.id('chat-next-turn-suggestion').width('87%').height(COMPOSER_INPUT_MIN)
+      .padding({ left: 4, right: 4 }).backgroundColor(Color.Transparent)
+      .accessibilityText($r('app.string.chat_fill_suggestion', this.nextTurnPrompt))
+      .onClick((): void => { this.fillNextTurnSuggestion(); })
+  }
+
+  @Builder
   composerRightActions() {
     Row({ space: 4 }) {
-      this.composerAddAction()
+      if (!this.rootChat) {
+        this.composerAddAction()
+      } else if ((!this.hasPayload && !this.chat.runId) || this.showVoice) {
+        this.voiceToggle()
+      }
       if (this.hasPayload) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.arrow_up')).fontSize(22).fontColor([this.colors.chat.onAction])
@@ -2111,8 +2162,8 @@ export struct XopcChatView {
         if (current.getTag() !== CHAT_SIDEBAR_PAN_TAG) return GestureJudgeResult.CONTINUE;
         return this.judgeSidebarPan(event as PanGestureEvent, others);
       })
-    Column().id('chat-dock-corner-mask').width('100%').height(24).backgroundColor(this.colors.chat.canvas)
     Column() {
+    Blank().height(XOPC_DOCK_FADE_HEIGHT_VP)
     Column() {
     if (this.networkNotice) { this.chatNetworkNotice() }
     if (this.connectionWait.snapshot?.wait && !this.prompt.prompt && !this.chat.activeSecretRequest) { XopcChatConnectionWait({ model: this.connectionWait }) }
@@ -2294,7 +2345,9 @@ export struct XopcChatView {
           .align(Alignment.TopStart)
       }
       Row({ space: 4 }) {
-        if (!this.expandedComposer) { this.voiceToggle() }
+        if (!this.expandedComposer) {
+          if (this.rootChat) { this.composerAddAction() } else { this.voiceToggle() }
+        }
         if (this.showVoice || this.voice.state !== 'idle') {
           Column() {
             if (this.voice.state === 'ready' && !this.voiceHeld && !this.voiceFinishing && !this.voice.busy) {
@@ -2355,48 +2408,47 @@ export struct XopcChatView {
                 if (start === end) this.palette.update(this.draft, this.cursor, this.chat.selectedId, appSettings.effectiveLanguage()); else this.palette.close();
               })
             if (this.nextTurnPrompt) {
-              Button({ type: ButtonType.Normal }) {
-                Row({ space: 4 }) {
-                  Text(this.nextTurnPrompt).layoutWeight(1).fontSize(16).fontColor(this.colors.secondary)
-                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text('↳').fontSize(14).fontColor(this.colors.secondary)
-                }
-              }.id('chat-next-turn-suggestion').width('87%').height(44).padding({ left: 4, right: 4 })
-                .backgroundColor(Color.Transparent)
-                .accessibilityText($r('app.string.chat_fill_suggestion', this.nextTurnPrompt))
-                .onClick((): void => { this.fillNextTurnSuggestion(); })
+              this.nextTurnSuggestionButton()
             }
           }.layoutWeight(1)
         }
         if (!this.expandedComposer) { this.composerRightActions() }
       }.width('100%').padding({ left: this.expandedComposer ? 12 : 4, right: this.expandedComposer ? 12 : 4,
-        top: this.expandedComposer ? 8 : 4, bottom: this.expandedComposer ? 0 : 4 })
+        top: this.expandedComposer ? 8 : this.rootChat ? ROOT_COMPOSER_VERTICAL_PADDING_VP : ROOT_DOCK_TOP_PADDING_VP,
+        bottom: this.expandedComposer ? 0 : this.rootChat ? ROOT_COMPOSER_VERTICAL_PADDING_VP : ROOT_DOCK_TOP_PADDING_VP })
       if (this.expandedComposer) {
         Row({ space: 4 }) {
-          this.voiceToggle()
+          if (this.rootChat) {
+            this.composerAddAction()
+          } else {
+            this.voiceToggle()
+          }
           Blank().layoutWeight(1)
           this.composerRightActions()
         }.width('100%').padding({ left: 8, right: 8, bottom: 8 })
       }
     }.id('chat-composer-shell').width('100%')
-      .backgroundColor(this.panelOpen ? Color.Transparent : this.colors.panel).borderRadius(this.colors.corner(24))
-      .clip(true).margin({ bottom: this.showsBottomContextCollar() ? 2 : 6, top: this.showsBottomContextCollar() ? 0 : 8 })
+      .constraintSize({ minHeight: this.rootChat && !this.expandedComposer ? ROOT_DOCK_CONTROL_HEIGHT_VP : 0 })
+      .backgroundColor(this.panelOpen ? Color.Transparent : this.colors.panel)
+      .borderRadius(this.colors.corner(XOPC_RADIUS_COMPOSER))
+      .clip(true).margin({ bottom: this.showsBottomContextCollar() ? 2 : ROOT_DOCK_KEYBOARD_SPACING_VP,
+        top: this.showsBottomContextCollar() ? 0 : 8 })
+      .shadow(xopcDockControlShadow(this.rootChat && !this.panelOpen && !this.showsBottomContextCollar()))
     XopcChatActionPanel({ open: this.panelOpen, canSwitchAgent: this.canSwitchAgent, showVoiceCall: this.canSwitchAgent,
       showSchedule: this.canManageSchedule,
       disabledIds: this.disabledActionIds(),
       onSelect: (id: string): void => { this.chooseAction(id); } })
-    }.width('calc(100% - 24vp)')
+    }.width(`calc(100% - ${ROOT_DOCK_HORIZONTAL_PADDING_VP * 2}vp)`)
       .padding(this.showsBottomContextCollar() && !this.panelOpen ? { left: 2, right: 2 } : 0)
       .backgroundColor(this.panelOpen ? this.colors.panel : this.showsBottomContextCollar() ? this.colors.input : Color.Transparent)
       .borderRadius(this.colors.corner(this.showsBottomContextCollar() && !this.panelOpen ? 26 : 24))
       .margin({ bottom: this.showsBottomContextCollar() ? 4 : 0 })
     }
-    }.id('chat-bottom-surface').width('100%').backgroundColor(Color.Transparent)
-      .borderRadius(this.colors.corner(24)).clip(true)
+    }.id('chat-bottom-surface').width('100%').clip(true)
+      .padding({ top: ROOT_DOCK_TOP_PADDING_VP,
+        bottom: this.bottomChromeInset > 0 ? this.bottomChromeInset + FLOATING_TAB_BAR_COMPOSER_GAP_VP : 0 })
     }.id('chat-bottom-region').width('100%')
-      .backgroundColor(this.colors.chat.canvas)
-      .padding({ bottom: this.bottomChromeInset > 0 ? this.bottomChromeInset + FLOATING_TAB_BAR_COMPOSER_GAP_VP : 0 })
-      .margin({ top: 4, bottom: 0 })
+      .linearGradient(xopcDockGradient(this.colors, this.bottomRegionHeight, true))
       .onAreaChange((_previous: Area, current: Area): void => { this.bottomRegionHeight = Number(current.height); })
     if (this.voiceHeld) { this.voiceGestureFeedback() }
     }.width('100%').layoutWeight(1)
@@ -2624,7 +2676,7 @@ export struct XopcChatView {
   @Builder
   navigationButtons() {
     Row({ space: 3 }) {
-      if (this.sessionChat) {
+      if (this.sessionChat && !this.rootChat) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(22).fontColor([this.colors.foreground])
         }.id('session-chat-back').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
@@ -2727,7 +2779,7 @@ export struct XopcChatView {
   }
 
   private showsDraftQuickSetupCollar(): boolean {
-    return !this.assistantConversation && !this.taskId && !this.embedded
+    return !this.rootChat && !this.assistantConversation && !this.taskId && !this.embedded
       && !this.headerContextStrip && this.chat.localDraft && !this.chat.rows.length;
   }
 

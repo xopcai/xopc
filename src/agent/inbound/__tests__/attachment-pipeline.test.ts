@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SPACE_WORKBOOK_SELECTION_MIME, stripMediaClaimCheck } from '@xopcai/gateway-contract';
+import { SPACE_WORKBOOK_SELECTION_MIME, stripMediaClaimCheck, stripUserMessageForDisplay } from '@xopcai/gateway-contract';
 
 import { readMediaReference } from '../../../media/media-reference.js';
 import { saveMediaBuffer } from '../../../media/store.js';
@@ -136,6 +136,40 @@ describe('attachment-pipeline', () => {
     expect(message.media![0]!.uri).toBe(uri);
     expect(message.content).toContain('Check this');
     assertTranscriptUserMessage(message);
+  });
+
+  it('uses display-stripped media metadata instead of English fallback prose for image-only turns', async () => {
+    const uri = await seedMedia(Buffer.from('jpeg-bytes'), 'screenshot [1].jpg');
+
+    const message = await buildTranscriptUserMessage({
+      text: '',
+      prepared: [
+        {
+          id: 'att-1',
+          bucket: 'inbound',
+          type: 'photo',
+          mimeType: 'image/jpeg',
+          name: 'screenshot [1].jpg',
+          size: 10,
+          uri,
+          path: '/tmp/unused',
+        },
+      ],
+      conversationId: 'agent:main:webchat:1',
+      modelRef: 'openai/gpt-4o',
+      config: undefined,
+      agentManager,
+    });
+
+    expect(message.media).toHaveLength(1);
+    expect(String(message.content)).toMatch(/^\[media attached: .+ \(image\/jpeg, 10 bytes\)\]$/);
+    expect(String(message.content)).not.toContain('Please analyze');
+    expect(stripMediaClaimCheck(String(message.content))).toBe('');
+    expect(stripUserMessageForDisplay(String(message.content))).toBe('');
+    assertTranscriptUserMessage(message);
+
+    const turn = await hydrateUserTurnForLlm({ message, modelRef: 'openai/gpt-4o' });
+    expect(turn.images).toHaveLength(1);
   });
 
   it('hydrateUserTurnForLlm loads image base64 for native vision models', async () => {

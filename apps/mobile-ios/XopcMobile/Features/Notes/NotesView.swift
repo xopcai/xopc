@@ -7,6 +7,7 @@ struct NotesView: View {
     let onOpenConversation: (String, String, String) -> Void
     var onOpenSidebar: (() -> Void)?
     var retapToken = 0
+    var dockSearchQuery: String?
     var onPendingVoiceNoteChanged: ((Bool) -> Void)?
 
     @State private var notes: [NoteSummary] = []
@@ -31,7 +32,7 @@ extension NotesView {
     var body: some View {
         let matchingNotes = loadedQuery == currentQuery ? notes : []
         return VStack(spacing: 0) {
-            if searchOpen {
+            if dockSearchQuery == nil && searchOpen {
                 PageSearchField("搜索笔记", text: $search, focused: $isSearchFocused,
                                 accessibilityID: "notes-search-field")
                 {
@@ -181,11 +182,13 @@ extension NotesView {
                 }
                 .mobileTransparentToolbarItem()
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                PageSearchButton("搜索笔记", isOpen: $searchOpen, query: $search,
-                                 accessibilityID: "notes-open-search")
+            if dockSearchQuery == nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    PageSearchButton("搜索笔记", isOpen: $searchOpen, query: $search,
+                                     accessibilityID: "notes-open-search")
+                }
+                .mobileTransparentToolbarItem()
             }
-            .mobileTransparentToolbarItem()
         }
         .navigationDestination(item: $pushedDestination) { destination in
             switch destination {
@@ -262,7 +265,7 @@ extension NotesView {
 
 private extension NotesView {
     var currentQuery: NotesSearch {
-        NotesSearch(query: search.trimmingCharacters(in: .whitespacesAndNewlines), status: status, configuration: configuration)
+        NotesSearch(query: (dockSearchQuery ?? search).trimmingCharacters(in: .whitespacesAndNewlines), status: status, configuration: configuration)
     }
 
     var statusOptions: [SegmentOption<String>] {
@@ -279,7 +282,7 @@ private extension NotesView {
     }
 
     var emptyTitle: LocalizedStringResource {
-        search.isEmpty ? "暂无笔记" : "没有匹配的笔记"
+        currentQuery.query.isEmpty ? "暂无笔记" : "没有匹配的笔记"
     }
 
     var errorBinding: Binding<Bool> {

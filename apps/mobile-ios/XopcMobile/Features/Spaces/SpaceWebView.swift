@@ -10,6 +10,7 @@ struct SpaceWebView: UIViewRepresentable {
     let safeAreaBottom: CGFloat
     let isDarkMode: Bool
     let reloadToken: Int
+    var findInPage = ""
 
     func makeCoordinator() -> Coordinator {
         Coordinator(bridge: bridge, schemeHandler: SpaceURLSchemeHandler(scope: accountScope))
@@ -46,6 +47,7 @@ struct SpaceWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         bridge.webView = webView
+        context.coordinator.updateFind(findInPage, in: webView)
         let envChanged = bridge.tabBarInset != tabBarInset
             || bridge.safeAreaTop != safeAreaTop
             || bridge.safeAreaBottom != safeAreaBottom
@@ -75,14 +77,34 @@ struct SpaceWebView: UIViewRepresentable {
         let schemeHandler: SpaceURLSchemeHandler
         var lastLoadedURL: URL?
         var lastReloadToken: Int = 0
+        private var query = ""
 
         init(bridge: SpaceNativeBridge, schemeHandler: SpaceURLSchemeHandler) {
             self.bridge = bridge
             self.schemeHandler = schemeHandler
         }
 
-        func webView(_: WKWebView, didFinish _: WKNavigation!) {
+        func updateFind(_ value: String, in webView: WKWebView) {
+            let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard query != normalized else { return }
+            query = normalized
+            if query.isEmpty {
+                webView.evaluateJavaScript("window.getSelection()?.removeAllRanges()")
+            } else {
+                find(in: webView)
+            }
+        }
+
+        private func find(in webView: WKWebView) {
+            guard !query.isEmpty else { return }
+            let configuration = WKFindConfiguration()
+            configuration.caseSensitive = false
+            webView.find(query, configuration: configuration) { _ in }
+        }
+
+        func webView(_ webView: WKWebView, didFinish _: WKNavigation!) {
             bridge.sendInit()
+            find(in: webView)
         }
 
         func webView(

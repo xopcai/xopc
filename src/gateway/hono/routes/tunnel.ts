@@ -7,6 +7,7 @@ import { createLogger } from '../../../utils/logger.js';
 import {
   assertTunnelMayStart,
   getTunnelConsentState,
+  hasValidTunnelConsent,
   TUNNEL_CONSENT_REQUIRED_CODE,
   TunnelConsentError,
 } from '../../../tunnel/consent.js';
@@ -319,6 +320,53 @@ export function registerTunnelRoutes(authenticated: Hono, deps: AuthenticatedRou
       }
       return c.json({ error: message }, 500);
     }
+  });
+
+  authenticated.post('/api/tunnel/reconnect', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
+    const reason = typeof body?.reason === 'string' && body.reason.trim() ? body.reason.trim().slice(0, 64) : 'manual';
+    const status = tunnel.getStatus();
+
+    if (status.state === 'connected' || status.state === 'reconnecting') {
+      const result = await tunnel.nudgeReconnect();
+      return c.json({ ok: true, action: result.action, state: tunnel.getStatus().state });
+    }
+
+    if (status.state === 'connecting') {
+      return c.json({ ok: true, action: 'noop', state: status.state });
+    }
+
+    const config = deps.service.currentConfig as Config;
+    if (
+      config.tunnel?.enabled !== true ||
+      config.tunnel?.autoStart !== true ||
+      !hasValidTunnelConsent(config) ||
+      !tunnel.canAutoRecover() ||
+      status.lastError === 'TUNNEL_AUTH_REVOKED'
+    ) {
+      return c.json({ ok: true, action: 'noop', state: status.state });
+    }
+
+    let token: string;
+    try {
+      token = requireTunnelGatewayToken(deps.service.getResolvedAuth());
+    } catch {
+      return c.json({ ok: true, action: 'noop', state: status.state });
+    }
+
+    await configureTunnelFromService(deps, { force: true, deferWellKnownFetch: true });
+    log.info(
+      { reason, previousState: status.state, phase: 'tunnel_reconnect' },
+      'Starting remote access tunnel recovery',
+    );
+    void tunnel.start(token).catch((err) => {
+      const message = err instanceof Error ? err.message : String(err);
+      log.warn(
+        { err, reason, errorMessage: message, phase: 'tunnel_reconnect' },
+        `Tunnel recovery start failed: ${message}`,
+      );
+    });
+    return c.json({ ok: true, action: 'started_recovery', state: tunnel.getStatus().state });
   });
 
   authenticated.post('/api/tunnel/stop', tunnelMutationLimit, async (c) => {

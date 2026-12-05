@@ -147,6 +147,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   onOpenSidebar: (() -> Unit)? = null,
   bottomChromeInset: Dp = 0.dp,
   scrollToTopRevision: Int = 0,
+  dockSearchQuery: String? = null,
   onNavigateRoute: ((MobileRoute) -> Unit)? = null,
   onPendingVoiceCountChange: (Int) -> Unit = {},
   sidebarGesture: Modifier = Modifier) {
@@ -197,12 +198,13 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), ::attach)
   val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), ::attach)
   val uriHandler = LocalUriHandler.current
-  var query by rememberSaveable(state.gatewayId) { mutableStateOf(state.search) }
+  var localQuery by rememberSaveable(state.gatewayId) { mutableStateOf(state.search) }
+  val query = dockSearchQuery ?: localQuery
   val notesListState = rememberLazyListState()
   var searchOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
   fun toggleSearch() {
     searchOpen = !searchOpen
-    if (!searchOpen) query = ""
+    if (!searchOpen) localQuery = ""
   }
   LaunchedEffect(query, state.gatewayId) {
     if (query.trim() != state.search) {
@@ -708,7 +710,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
             }
           }
         } else {
-          PageSearchButton(searchOpen, R.string.notes_search, "notes-open-search", ::toggleSearch)
+          if (dockSearchQuery == null) PageSearchButton(searchOpen, R.string.notes_search, "notes-open-search", ::toggleSearch)
           XopcHeaderIconButton(onClick = {
             focusManager.clearFocus(force = true)
             if (onNavigateRoute != null && isNotesRoot) {
@@ -765,7 +767,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     else if (selectedId == null) {
       val effectiveBottomInset = if (isNotesRoot) bottomChromeInset else 0.dp
       Box(Modifier.weight(1f).fillMaxWidth()) {
-        NotesListContent(state, query, { query = it },
+        NotesListContent(state, query, { localQuery = it },
           { onSearch(query.trim(), state.status) }, { status -> onSearch(query.trim(), status) },
           { id ->
             if (onNavigateRoute != null && isNotesRoot) {
