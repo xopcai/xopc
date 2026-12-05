@@ -1,7 +1,23 @@
 import SwiftUI
+import UIKit
+
+enum SidebarConversationAction: String {
+    case markRead = "mark-read", pin, unpin, rename, share, archive, delete
+}
+
+private struct SidebarConversationMenuAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
 
 struct ChatSidebarView: View {
     @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var menuConversationID: String?
+    @State private var menuClosing = false
     let onClose: () -> Void
     let onNavigate: (HomeDestination) -> Void
     let onNew: () -> Void
@@ -13,6 +29,9 @@ struct ChatSidebarView: View {
     var onOpenRecent: (ConversationSummary) -> Void = { _ in }
     var onLoadMore: () -> Void = {}
     var onRetry: () -> Void = {}
+    var canMarkRead: (ConversationSummary) -> Bool = { _ in false }
+    var canDelete: (ConversationSummary) -> Bool = { _ in true }
+    var onConversationAction: (SidebarConversationAction, ConversationSummary) -> Void = { _, _ in }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -28,16 +47,16 @@ struct ChatSidebarView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     let pinned = recentConversations.filter { $0.status == "pinned" }
-                    if !pinned.isEmpty {
-                        heading("置顶")
-                        ForEach(pinned) { conversation in
-                            historyRow(conversation)
+                    let recent = recentConversations.filter { $0.status != "pinned" }
+                    ForEach(pinned + recent) { conversation in
+                        if conversation.id == pinned.first?.id {
+                            heading("置顶")
+                        } else if conversation.id == recent.first?.id {
+                            heading("最近对话")
                         }
-                    }
-                    heading("最近对话")
-                    ForEach(recentConversations.filter { $0.status != "pinned" }) { conversation in
                         historyRow(conversation)
                     }
+                    if recent.isEmpty { heading("最近对话") }
                     paginationFooter
                 }
                 .padding(.bottom, 8)
@@ -75,7 +94,40 @@ struct ChatSidebarView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(mobileTheme.panel.ignoresSafeArea(edges: .vertical))
-        .accessibilityAction(.escape, onClose)
+        .accessibilityHidden(menuConversationID != nil)
+        .overlayPreferenceValue(SidebarConversationMenuAnchor.self) { anchor in
+            GeometryReader { geometry in
+                if let anchor, let menu = recentConversations.first(where: { $0.key == menuConversationID }) {
+                    let row = geometry[anchor]
+                    Color.clear.contentShape(Rectangle())
+                        .onTapGesture { dismissConversationMenu() }
+                        .accessibilityHidden(true)
+                    SidebarConversationMenuLayout(row: row) {
+                        ViewThatFits(in: .vertical) {
+                            conversationMenu(menu)
+                            ScrollView { conversationMenu(menu) }
+                        }
+                        .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(18)))
+                        .shadow(color: .black.opacity(0.14), radius: 12, y: 5)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("chat-sidebar-conversation-menu")
+                        .accessibilityAddTraits(.isModal)
+                        .accessibilityAction(.escape) { dismissConversationMenu() }
+                    }
+                    .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.97, anchor: UnitPoint(
+                        x: row.minX / max(1, geometry.size.width), y: row.midY / max(1, geometry.size.height)
+                    ))))
+                }
+            }
+            .allowsHitTesting(menuConversationID != nil || menuClosing)
+        }
+        .accessibilityAction(.escape) {
+            if menuConversationID != nil { dismissConversationMenu() }
+            else { onClose() }
+        }
+        .onChange(of: recentConversations.map(\.id)) { _, ids in
+            if let menuConversationID, !ids.contains(menuConversationID) { self.menuConversationID = nil }
+        }
     }
 
     @ViewBuilder
@@ -104,6 +156,7 @@ struct ChatSidebarView: View {
 
     private func historyRow(_ conversation: ConversationSummary) -> some View {
         let selected = selectedConversationID == conversation.key
+        let menuTarget = menuConversationID == conversation.key
         return Button {
             onOpenRecent(conversation)
         } label: {
@@ -113,11 +166,81 @@ struct ChatSidebarView: View {
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .padding(.horizontal, 12)
                 .contentShape(.rect)
-                .background(selected ? mobileTheme.accentSoft : .clear, in: .rect(cornerRadius: mobileTheme.corner(12)))
+                .background(menuTarget ? mobileTheme.active : selected ? mobileTheme.accentSoft : .clear,
+                            in: .rect(cornerRadius: mobileTheme.corner(12)))
+        }
+        .buttonStyle(SidebarConversationButtonStyle {
+            openConversationMenu(conversation, haptic: true)
+        })
+        .background {
+            SidebarSecondaryClick(enabled: menuConversationID == nil && !menuClosing) {
+                openConversationMenu(conversation, haptic: false)
+            }
+        }
+        .anchorPreference(key: SidebarConversationMenuAnchor.self, value: .bounds) { menuTarget ? $0 : nil }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAction(named: Text("会话操作")) { openConversationMenu(conversation, haptic: false) }
+        .accessibilityIdentifier("chat-sidebar-conversation-\(conversation.key)")
+    }
+
+    private func openConversationMenu(_ conversation: ConversationSummary, haptic: Bool) {
+        guard menuConversationID == nil, !menuClosing else { return }
+        if haptic { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        MobileMotion.perform(MobileMotion.exitDuration, reduceMotion: reduceMotion) {
+            menuConversationID = conversation.key
+        }
+    }
+
+    private func dismissConversationMenu(then action: (() -> Void)? = nil) {
+        guard menuConversationID != nil, !menuClosing else { return }
+        menuClosing = true
+        withAnimation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion)) {
+            menuConversationID = nil
+        } completion: {
+            menuClosing = false
+            action?()
+        }
+    }
+
+    private func conversationMenu(_ conversation: ConversationSummary) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if canMarkRead(conversation) {
+                menuAction(.markRead, "标为已读", icon: "checkmark.circle", conversation: conversation)
+            }
+            if conversation.status == "pinned" {
+                menuAction(.unpin, "取消置顶", icon: "pin.slash", conversation: conversation)
+            } else {
+                menuAction(.pin, "置顶", icon: "pin", conversation: conversation)
+            }
+            menuAction(.rename, "重命名", icon: "pencil", conversation: conversation)
+            menuAction(.share, "分享", icon: "square.and.arrow.up", conversation: conversation)
+            menuAction(.archive, "归档", icon: "archivebox", conversation: conversation)
+            Divider().padding(.horizontal, 12)
+            menuAction(.delete, "删除", icon: "trash", conversation: conversation)
+                .disabled(!canDelete(conversation))
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func menuAction(
+        _ action: SidebarConversationAction, _ title: LocalizedStringKey, icon: String, conversation: ConversationSummary
+    ) -> some View {
+        Button(role: action == .delete ? .destructive : nil) {
+            dismissConversationMenu { onConversationAction(action, conversation) }
+        } label: {
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: icon).frame(width: 22)
+            }
+            .font(.body)
+            .foregroundStyle(action == .delete ? mobileTheme.danger : mobileTheme.foreground)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 14)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("chat-sidebar-conversation-\(conversation.key)")
+        .accessibilityIdentifier("chat-sidebar-action-\(action.rawValue)")
     }
 
     private func heading(_ title: LocalizedStringKey) -> some View {
@@ -183,6 +306,87 @@ struct ChatSidebarView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct SidebarConversationButtonStyle: PrimitiveButtonStyle {
+    let onLongPress: () -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .gesture(LongPressGesture(minimumDuration: 0.3, maximumDistance: 8)
+                .exclusively(before: TapGesture()).onEnded { result in
+                    switch result {
+                    case .first: onLongPress()
+                    case .second: configuration.trigger()
+                    }
+                })
+    }
+}
+
+private struct SidebarConversationMenuLayout: Layout {
+    let row: CGRect
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let menu = subviews.first else { return }
+        let width = min(220, max(1, bounds.width - 24))
+        let bottom = max(12, bounds.height - 60)
+        let height = min(bottom - 8, menu.sizeThatFits(.init(width: width, height: nil)).height)
+        let below = row.maxY + 6
+        let above = row.minY - height - 6
+        let y = below + height <= bottom || above < 8 ? below : above
+        menu.place(at: CGPoint(x: bounds.minX + min(max(12, row.minX), bounds.width - width - 12),
+                               y: bounds.minY + max(8, min(y, bottom - height))),
+                   anchor: .topLeading, proposal: .init(width: width, height: height))
+    }
+}
+
+private struct SidebarSecondaryClick: UIViewRepresentable {
+    var enabled: Bool
+    let action: () -> Void
+
+    func makeUIView(context: Context) -> Region {
+        let region = Region()
+        region.isUserInteractionEnabled = false
+        return region
+    }
+
+    func updateUIView(_ region: Region, context: Context) {
+        region.onClick = enabled ? action : nil
+    }
+
+    final class Region: UIView, UIGestureRecognizerDelegate {
+        var onClick: (() -> Void)?
+        private lazy var secondaryTap: UITapGestureRecognizer = {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(activate))
+            tap.buttonMaskRequired = .secondary
+            tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            return tap
+        }()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            secondaryTap.view?.removeGestureRecognizer(secondaryTap)
+            window?.addGestureRecognizer(secondaryTap)
+        }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard onClick != nil, bounds.contains(touch.location(in: self)) else { return false }
+            var ancestor = superview
+            while let view = ancestor {
+                if view.clipsToBounds && !view.bounds.contains(touch.location(in: view)) { return false }
+                ancestor = view.superview
+            }
+            return true
+        }
+
+        @objc private func activate() { onClick?() }
     }
 }
 
