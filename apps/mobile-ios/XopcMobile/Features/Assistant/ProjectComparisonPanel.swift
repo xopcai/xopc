@@ -223,8 +223,10 @@ private final class ChatA2uiRenderer {
             self.status = status
         }
         if packets.isEmpty {
-            if let messages = surface.messagesV1, !messages.isEmpty { render(messages, version: .v10) }
-            if (packets.isEmpty || renderFailed), let messages = surface.messagesV09, !messages.isEmpty {
+            if let messages = surface.messagesV1, !messages.isEmpty {
+                render(messages, version: .v10)
+            }
+            if packets.isEmpty || renderFailed, let messages = surface.messagesV09, !messages.isEmpty {
                 render(messages, version: .v09)
             }
         }
@@ -232,7 +234,7 @@ private final class ChatA2uiRenderer {
             let snapshotPath = protocolVersion == .v09 ? path + "?version=v0.9" : path
             let response: ChatA2uiSnapshotResponse = try await gateway.request(path: snapshotPath)
             let saved = response.surface
-            guard !Task.isCancelled, saved.surfaceId == id, (saved.kind == "a2ui_surface" || saved.messagesV09 != nil),
+            guard !Task.isCancelled, saved.surfaceId == id, saved.kind == "a2ui_surface" || saved.messagesV09 != nil,
                   saved.revision >= max(requestedRevision, revision) else { return }
             revision = saved.revision
             status = saved.status
@@ -266,8 +268,8 @@ private final class ChatA2uiRenderer {
         renderFailed = false
         next.outboundListener = { [weak self, weak next] message in
             Task { @MainActor [weak self, weak next] in
-                guard let self, let next, self.processor === next else { return }
-                await self.receive(message)
+                guard let self, let next, processor === next else { return }
+                await receive(message)
             }
         }
         do {
