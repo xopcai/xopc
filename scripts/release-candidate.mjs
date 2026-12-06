@@ -1,0 +1,63 @@
+import { execFileSync } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+const workflowPath = '.github/workflows/release-candidate.yml';
+const marker = 'xopc-release-candidate:';
+
+export function candidateMarker(runId) {
+  if (!/^[1-9][0-9]*$/.test(runId)) throw new Error('Expected a numeric release candidate run ID');
+  return `${marker} ${runId}`;
+}
+
+export function readCandidateMarker(message) {
+  const lines = message.split('\n').filter((line) => line.startsWith(marker));
+  if (lines.length === 0) return '';
+  const runId = lines[0].slice(marker.length).trim();
+  if (lines.length !== 1 || lines[0] !== candidateMarker(runId)) {
+    throw new Error('Invalid release candidate tag annotation');
+  }
+  return runId;
+}
+
+export function verifyCandidateRun(run, { repository, sha, allowUnfinished = false }) {
+  if (run.path !== workflowPath || run.event !== 'workflow_dispatch' || run.head_branch !== 'main' ||
+      (!allowUnfinished && run.conclusion !== 'success') || run.head_repository?.full_name !== repository || run.head_sha !== sha) {
+    throw new Error(`Run ${run.id} must be a successful ${workflowPath} run on ${repository}/main at ${sha}`);
+  }
+}
+
+export function loadCandidateRun(repository, runId, sha, options) {
+  candidateMarker(runId);
+  const run = JSON.parse(execFileSync('gh', ['api', `repos/${repository}/actions/runs/${runId}`], { encoding: 'utf8' }));
+  verifyCandidateRun(run, { repository, sha, ...options });
+  return run;
+}
+
+function resolveTagCandidate({ tag, version, sha, repository, output, event, tagPrefix = 'v' }) {
+  let runId = '';
+  if (tag) {
+    if (tag !== `${tagPrefix}${version}`) throw new Error(`Release tag ${tag} does not match package version ${version}`);
+    const ref = `refs/tags/${tag}`;
+    const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+    git('fetch', '--depth=1', '--no-tags', 'origin', `${ref}:${ref}`);
+    runId = readCandidateMarker(git('for-each-ref', '--format=%(contents)', ref));
+    if ((runId || event === 'push') && git('rev-parse', `${ref}^{commit}`) !== sha) {
+      throw new Error(`Tag ${tag} does not point to ${sha}`);
+    }
+    if (runId) loadCandidateRun(repository, runId, sha);
+  }
+  appendFileSync(output, `run_id=${runId}\n`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  resolveTagCandidate({
+    tag: process.env.RELEASE_TAG,
+    version: process.env.RELEASE_VERSION,
+    sha: process.env.GITHUB_SHA,
+    repository: process.env.GITHUB_REPOSITORY,
+    output: process.env.GITHUB_OUTPUT,
+    event: process.env.GITHUB_EVENT_NAME,
+    tagPrefix: process.env.RELEASE_TAG_PREFIX,
+  });
+}
