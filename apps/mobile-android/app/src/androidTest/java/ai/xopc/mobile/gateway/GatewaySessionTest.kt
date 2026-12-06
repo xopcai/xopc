@@ -327,7 +327,7 @@ class GatewaySessionTest {
     } finally { clear(store) }
   }
 
-  @Test fun chatDefaultsToAssistantRestoresUserSelectionAndKeepsDraftWhenSwitchingImmediately() = runBlocking {
+  @Test fun coldStartOpensAssistantAndKeepsDraftAndOrdinarySelection(): Unit = runBlocking {
     val app = ApplicationProvider.getApplicationContext<Application>()
     val store = AndroidSecureStore(app, "home_chat_credentials_test_v1", "xopc.gateway.credentials.home.chat.test.v1")
     val session = GatewaySession(app, FakeGateway(), DeviceIdentity("xopc.gateway.device.home.chat.test.v1"), store)
@@ -354,8 +354,11 @@ class GatewaySessionTest {
         withContext(Dispatchers.Main) { owner.clear() }
         val restarted = GatewayViewModel(app, session)
         withContext(Dispatchers.Main) { owner.put("restarted", restarted); restarted.restore() }
-        withTimeout(5_000) { restarted.state.first { it.selectedConversationId == ordinary && !it.historyLoading } }
+        withTimeout(5_000) { restarted.state.first { it.selectedConversationId == assistant && !it.historyLoading } }
         assertEquals(ordinary, session.mainConversationId())
+        assertEquals("Keep this unfinished message", repository.composerDraft(assistant))
+        withContext(Dispatchers.Main) { restarted.restoreConversation(ordinary) }
+        withTimeout(5_000) { restarted.state.first { it.selectedConversationId == ordinary && !it.historyLoading } }
       } finally { repository.saveComposerDraft(assistant, original) }
     } finally {
       withContext(Dispatchers.Main) { owner.clear() }
@@ -1760,7 +1763,7 @@ class GatewaySessionTest {
           assertEquals(false, input.getJSONArray("contextRefs").getJSONObject(0).has("title"))
           assertEquals("transcript-task", input.getString("expectedTranscriptId"))
           assertEquals(13, input.getInt("configVersion"))
-          assertEquals("next", input.getString("delivery"))
+          assertEquals("steer", input.getString("delivery"))
           assertEquals("endpoint", input.getJSONObject("origin").getString("endpointId"))
           """{"ok":true,"payload":{"conversationId":"bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
             "state":{"activeRunId":"run-task"}}}"""
