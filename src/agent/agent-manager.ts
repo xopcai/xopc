@@ -1596,6 +1596,7 @@ export class AgentManager implements AgentInstanceGateway {
         const decision = evaluateAuthorizationDecision({
           approvalTier,
           mode: interaction.mode,
+          access: interaction.access,
           classification,
           explicitToolMode: policy?.mode,
           remembered,

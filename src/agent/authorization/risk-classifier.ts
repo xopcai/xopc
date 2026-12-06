@@ -303,11 +303,12 @@ export function classifyToolAction(params: {
 export function evaluateAuthorizationDecision(params: {
   approvalTier: ApprovalTier;
   mode: 'default' | 'plan';
+  access?: 'configured' | 'read-only';
   classification: RiskClassification;
   explicitToolMode?: 'allow' | 'ask' | 'deny';
   remembered: boolean;
 }): AuthorizationEvaluation {
-  const { approvalTier, mode, classification, explicitToolMode, remembered } = params;
+  const { approvalTier, mode, access = 'configured', classification, explicitToolMode, remembered } = params;
 
   if (explicitToolMode === 'deny') {
     return { outcome: 'deny', reason: 'Denied by explicit tool policy.' };
@@ -317,6 +318,9 @@ export function evaluateAuthorizationDecision(params: {
   }
   if (mode === 'plan' && classification.tier !== 'tier0_read') {
     return { outcome: 'deny', reason: 'Plan mode is read-only. Switch out of Plan mode to execute changes.' };
+  }
+  if (access === 'read-only' && classification.tier !== 'tier0_read') {
+    return { outcome: 'deny', reason: 'Read-only session policy blocks mutating or external actions.' };
   }
 
   const rememberAllowedDecisions: ReadonlyArray<'approve' | 'approve_session' | 'deny'> =

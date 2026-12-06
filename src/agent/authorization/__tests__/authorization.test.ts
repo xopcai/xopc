@@ -16,6 +16,8 @@ import {
   evaluateAuthorizationDecision,
 } from '../risk-classifier.js';
 import {
+  applyAutomationInteractionPolicy,
+  getLastSelectedApprovalTier,
   getSessionInteractionPolicy,
   setSessionApprovalTier,
   setSessionInteractionPolicy,
@@ -280,5 +282,59 @@ describe('risk classifier and authorization decision matrix', () => {
       classification: outsideWrite,
       remembered: false,
     })).toEqual({ outcome: 'allow' });
+  });
+
+  it('hard-denies mutating actions when session access is read-only and maps automation safety modes without polluting sticky tier', () => {
+    setSessionApprovalTier('interactive-chat', 'ask');
+    expect(getLastSelectedApprovalTier()).toBe('ask');
+
+    const suggestPolicy = applyAutomationInteractionPolicy('auto-suggest-1', 'suggest_only');
+    expect(suggestPolicy).toEqual({ mode: 'default', access: 'read-only', approvalTier: 'ask' });
+    expect(getLastSelectedApprovalTier()).toBe('ask');
+
+    const writeAction = classifyToolAction({
+      toolName: 'write_file',
+      args: { path: `${workspace}/a.ts`, content: 'hi' },
+      workspaceRoot: workspace,
+    });
+    expect(evaluateAuthorizationDecision({
+      approvalTier: 'full',
+      mode: 'default',
+      access: 'read-only',
+      classification: writeAction,
+      remembered: true,
+    })).toMatchObject({ outcome: 'deny' });
+
+    const readAction = classifyToolAction({
+      toolName: 'read_file',
+      args: { path: `${workspace}/a.ts` },
+      workspaceRoot: workspace,
+    });
+    expect(evaluateAuthorizationDecision({
+      approvalTier: 'ask',
+      mode: 'default',
+      access: 'read-only',
+      classification: readAction,
+      remembered: false,
+    })).toEqual({ outcome: 'allow' });
+
+    const askPolicy = applyAutomationInteractionPolicy('auto-ask-1', 'ask_before_apply');
+    expect(askPolicy).toEqual({ mode: 'default', access: 'configured', approvalTier: 'ask' });
+
+    const autoPolicy = applyAutomationInteractionPolicy('auto-full-1', 'auto_apply');
+    expect(autoPolicy).toEqual({ mode: 'default', access: 'configured', approvalTier: 'full' });
+    // Interactive sticky tier must remain untouched by unattended automation runs.
+    expect(getLastSelectedApprovalTier()).toBe('ask');
+    expect(getSessionInteractionPolicy('interactive-new-chat').approvalTier).toBe('ask');
+
+    // Downgrading a continuous automation session clears remembered grants.
+    rememberSessionApproval({
+      conversationId: 'auto-full-1',
+      signature: 'tool:message',
+      label: 'Allow message',
+    });
+    expect(listSessionApprovalGrants('auto-full-1')).toHaveLength(1);
+    applyAutomationInteractionPolicy('auto-full-1', 'suggest_only');
+    expect(listSessionApprovalGrants('auto-full-1')).toHaveLength(0);
   });
 });
