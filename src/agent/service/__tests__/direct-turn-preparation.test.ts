@@ -9,6 +9,7 @@ vi.mock('../../inbound/attachment-pipeline.js', () => ({ hydrateUserTurnForLlm: 
 vi.mock('../../../storage/sqlite/connection-wait-repository.js', () => ({ getConnectionResumeInput: () => undefined }));
 vi.mock('../../../storage/sqlite/clarification-wait-repository.js', () => ({ getClarificationResumeInput: () => undefined }));
 vi.mock('../../../tasks/task-context-assembler.js', () => ({
+  buildTaskExecutionStaticGuidance: () => '',
   buildTaskExecutionDirective: () => '', buildDelegatedTaskDirective: () => '',
 }));
 vi.mock('../../image/vision-detection.js', () => ({ resolveImageHandlingStrategy: () => 'native' }));

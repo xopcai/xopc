@@ -14,7 +14,11 @@ import { resolveResponseLanguageForSession } from '../../agent/prompt/response-l
 import { applyUserProfilePatch } from '../../user-model/profile.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { updateSessionConfig } from '../../storage/sqlite/index.js';
-import { buildTaskExecutionDirective } from '../task-context-assembler.js';
+import {
+  buildTaskExecutionDirective,
+  buildTaskExecutionStaticGuidance,
+  TASK_EXECUTION_STATIC_GUIDANCE,
+} from '../task-context-assembler.js';
 import { TaskContextRepository } from '../task-context-repository.js';
 import { TaskConversationRepository } from '../task-conversation-repository.js';
 import { TaskRepository } from '../task-repository.js';
@@ -106,5 +110,30 @@ describe('task context assembler', () => {
     });
 
     expect(buildTaskExecutionDirective(conversationId)).toBe('');
+    expect(buildTaskExecutionStaticGuidance(conversationId)).toBe('');
+  });
+
+  it('splits static durable task guidance from per-task dynamic fields for KV cache reuse', () => {
+    const task = new TaskRepository().create({
+      idempotencyKey: 'split-task-context',
+      title: 'Split task guidance',
+      objective: 'Verify static and dynamic task prompt split',
+      expectedOutputs: ['summary.md'],
+      acceptanceCriteria: ['Output is verified'],
+    });
+    const conversationId = '95f10c32-8a4a-4cf6-b7a1-6004b4a2b711';
+    ensureSessionRecord(conversationId, stateDir, { agentId: 'main' });
+    new TaskConversationRepository().activateExecutionSession({
+      taskId: task.id,
+      conversationId,
+      agentId: 'main',
+    });
+
+    const staticBlock = buildTaskExecutionStaticGuidance(conversationId);
+    const dynamicOnly = buildTaskExecutionDirective(conversationId, { includeStaticGuidance: false });
+    expect(staticBlock).toBe(TASK_EXECUTION_STATIC_GUIDANCE);
+    expect(staticBlock).toContain('## Durable Task Execution');
+    expect(dynamicOnly).toContain('Task: Verify static and dynamic task prompt split');
+    expect(dynamicOnly).not.toContain('## Durable Task Execution');
   });
 });

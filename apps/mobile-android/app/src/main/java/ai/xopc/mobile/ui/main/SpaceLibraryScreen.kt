@@ -3,6 +3,7 @@ package ai.xopc.mobile.ui.main
 import ai.xopc.mobile.playback.MusicPlayback
 import ai.xopc.mobile.playback.MusicTrack
 import ai.xopc.mobile.R
+import androidx.activity.compose.BackHandler
 import ai.xopc.mobile.gateway.ChatAttachmentStore
 import ai.xopc.mobile.gateway.GatewayProfile
 import ai.xopc.mobile.gateway.LibraryItem
@@ -60,6 +61,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.File
@@ -95,6 +97,13 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
     mutableStateOf(navigation.selection("library-scope", listOf("all", "favorites", "trash"), "all"))
   }
   var localQuery by rememberSaveable(profile.gatewayId, profile.deviceId) { mutableStateOf("") }
+  val isLibraryRoot = onOpenSidebar != null
+  var searchOpen by rememberSaveable(profile.gatewayId, profile.deviceId) { mutableStateOf(false) }
+  fun toggleSearch() {
+    searchOpen = !searchOpen
+    if (!searchOpen) localQuery = ""
+  }
+  BackHandler(enabled = !isLibraryRoot && searchOpen && selected == null, onBack = ::toggleSearch)
   val query = dockSearchQuery ?: localQuery
   var kind by rememberSaveable(profile.gatewayId, profile.deviceId) {
     mutableStateOf(navigation.selection("library-kind", fileKinds, ""))
@@ -128,7 +137,7 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
   }
 
   val scopes = listOf(
-    SegmentOption("all", t("全部资料", "All files"), "space-tab-all"),
+    SegmentOption("all", if (isLibraryRoot) t("全部资料", "All files") else t("全部", "All"), "space-tab-all"),
     SegmentOption("favorites", t("收藏", "Favorites"), "space-tab-favorites"),
     SegmentOption("trash", t("回收站", "Trash"), "space-tab-trash"),
   )
@@ -139,7 +148,7 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
   )
   fun selectScope(value: String) {
     if (view == value) return
-    localQuery = ""
+    if (isLibraryRoot) localQuery = ""
     view = value
     navigation.rememberSelection("library-scope", value)
   }
@@ -163,7 +172,6 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
       listState.animateScrollToItem(0)
     }
   }
-  val isLibraryRoot = onOpenSidebar != null
   val activeID = selected
   val fileTypeFilter: @Composable () -> Unit = {
     Box {
@@ -190,25 +198,31 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
       Column(Modifier.fillMaxWidth()) {
         XopcPageHeader(
           backTag = "library-back",
-          onBack = onExit,
+          onBack = { if (searchOpen) toggleSearch() else onExit() },
           showBack = !isLibraryRoot,
-          leadingContent = if (isLibraryRoot) ({ PageSidebarButton("library-sidebar", onOpenSidebar!!) }) else null,
-          titleContent = { PageTitleMenu(scopes, view, "space-scope-menu", onSelect = ::selectScope) },
-          actions = { if (dockSearchQuery != null) fileTypeFilter() },
-        )
-        if (dockSearchQuery == null) Row(
+          title = if (isLibraryRoot) null else stringResource(R.string.library_title),
+          plainTitle = !isLibraryRoot,
+          leadingContent = if (isLibraryRoot) ({ PageSidebarButton("library-sidebar", onOpenSidebar) }) else null,
+          titleContent = if (isLibraryRoot) ({ PageTitleMenu(scopes, view, "space-scope-menu", onSelect = ::selectScope) }) else null,
+        ) {
+          if (!isLibraryRoot) PageSearchButton(searchOpen, R.string.library_search, "space-open-search", ::toggleSearch)
+        }
+        if (!isLibraryRoot && searchOpen) {
+          XopcPageSearchField(query = query, onQueryChange = { localQuery = it },
+            placeholder = t("搜索资料", "Search files"), tag = "space-search", autoFocus = true,
+            modifier = Modifier.padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, bottom = 8.dp),
+          )
+        }
+        Row(
           Modifier.fillMaxWidth().padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, bottom = 8.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          XopcPageSearchField(
-            query = query,
-            onQueryChange = { localQuery = it },
-            placeholder = t("搜索资料", "Search files"),
-            tag = "space-search",
-            autoFocus = false,
-            modifier = Modifier.weight(1f),
-          )
+          if (isLibraryRoot) {
+            Box(Modifier.weight(1f))
+          } else {
+            SegmentedTabs(scopes, view, ::selectScope, modifier = Modifier.weight(1f), minimumSegmentWidth = 40.dp)
+          }
           fileTypeFilter()
         }
       }
@@ -254,7 +268,7 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
       } else if (items.isEmpty()) item {
         XopcEmptyState(
           message = when {
-            query.isNotBlank() -> t("没有匹配的资料", "No matching results")
+            (query.isNotBlank() || kind.isNotEmpty()) -> t("没有匹配的资料", "No matching results")
             view == "favorites" -> t("暂无收藏", "No favorites")
             view == "trash" -> t("回收站为空", "Trash is empty")
             else -> t("暂无资料", "No results yet")
@@ -336,18 +350,14 @@ private fun LibraryRow(file: LibraryItem, date: String, zh: Boolean, onOpen: () 
     .background(MaterialTheme.colorScheme.surface)
     .clickable(onClick = onOpen).padding(12.dp).testTag("space-item-${file.id}"),
     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-    Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.medium),
-      contentAlignment = Alignment.Center) {
-      val icon = when (file.kind) {
-        "audio" -> R.drawable.action_waveform
-        "image" -> R.drawable.action_photo
-        "video" -> R.drawable.action_camera
-        else -> R.drawable.tab_notes
-      }
-      ActionIcon(icon, color = MaterialTheme.colorScheme.primary, size = 21.dp)
-    }
+    XopcListGlyph(when (file.kind) {
+      "audio" -> R.drawable.action_microphone
+      "image" -> R.drawable.action_photo
+      "video" -> R.drawable.action_film
+      else -> R.drawable.tab_notes
+    })
     Column(Modifier.weight(1f)) {
-      Text(file.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Text(file.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
       if (metadata.isNotEmpty()) Text(metadata, style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
       file.hit?.let { Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }

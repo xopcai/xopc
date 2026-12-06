@@ -36,18 +36,15 @@ class AutomationScreensTest {
     var filter by mutableStateOf("all")
     composeTestRule.setContent {
       Column {
-        AutomationFilterButton(filter) { filter = it }
         AutomationListContent(AutomationUiState(items = listOf(enabled, paused)), "gateway-1", {}, { opened = it },
-          searchOpen = true, filter = filter, onToggle = { id, action -> toggled = "$id:$action" })
+          searchOpen = true, filter = filter, onFilter = { filter = it }, onToggle = { id, action -> toggled = "$id:$action" })
       }
     }
-    composeTestRule.onNodeWithTag("automation-filter-menu").performClick()
     composeTestRule.onNodeWithTag("automation-filter-all").assertIsSelected()
     composeTestRule.onNodeWithTag("automation-filter-paused").performClick()
     composeTestRule.onNodeWithTag("automation-auto-1").assertDoesNotExist()
     composeTestRule.onNodeWithTag("automation-auto-2").performClick()
     assertEquals("auto-2", opened)
-    composeTestRule.onNodeWithTag("automation-filter-menu").performClick()
     composeTestRule.onNodeWithTag("automation-filter-all").performClick()
     composeTestRule.onNodeWithTag("automation-card-menu-auto-1").performClick()
     composeTestRule.onNodeWithTag("automation-card-toggle").performClick()
