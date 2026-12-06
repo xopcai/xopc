@@ -153,6 +153,7 @@ export interface XopcResolvedMobileTabLayout {
   visibleBottomTabs: XopcMobileTab[];
   relocatedCoreTabs: XopcReplaceableMobileTab[];
   activeScheduledSpaceIds: string[];
+  mobilePinOrigins?: Record<string, string>;
 }
 
 export function createEmptySpacesLayout(): XopcSpacesLayout {

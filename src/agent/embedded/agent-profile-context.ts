@@ -6,6 +6,7 @@ import { getCurrentTools } from '@earendil-works/pi-ai';
 import type { AgentProfile } from '../../agent-config/index.js';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { getSessionConfig, getSessionMetadata, isXopcDatabaseOpen } from '../../storage/sqlite/index.js';
+import { relocateStablePiSectionsBeforeCacheBoundary } from '../prompt/cache-boundary.js';
 
 export const AGENT_PROFILE_CONTEXT_STATE = 'xopc.agent-profile-context';
 export const AGENT_PROFILE_UPDATE_EVENT = 'xopc.agent-profile-update';
@@ -63,8 +64,9 @@ export function createAgentProfileContextExtension(conversationId: string): Exte
       const inputIndex = messages.findLastIndex(message => message.role === 'user' || message.role === 'custom');
       if (snapshot) messages.splice(inputIndex < 0 ? messages.length : inputIndex, 0, snapshot);
       // Rebuild from pi's current options on every request so tools activated
-      // within a turn retain their latest guidelines and declarations.
-      return { messages: [{ role: 'system', content: context.getSystemPrompt(),
+      // within a turn retain their latest guidelines and declarations, and keep
+      // pi-appended `<cwd>` / `<mcp_servers>` blocks inside the KV-cached stable prefix.
+      return { messages: [{ role: 'system', content: relocateStablePiSectionsBeforeCacheBoundary(context.getSystemPrompt()),
         toolsAdded: getCurrentTools(event.messages), timestamp: Date.now() }, ...messages] as typeof event.messages };
     });
   };

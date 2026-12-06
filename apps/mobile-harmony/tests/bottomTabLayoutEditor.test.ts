@@ -3,6 +3,7 @@ import {
   applyBottomTabDrop,
   dropRelocatedNativeTabIntoBottomBar,
   dropSpaceIntoBottomBar,
+  editModernBottomTabs,
   evaluateBottomTabDrop,
   hasBottomTabCustomization,
   insertRelocatedNativeTabIntoBottomBar,
@@ -23,6 +24,33 @@ import { createEmptySpacesLayout } from '../entry/src/main/ets/common/spacesMode
 
 describe('HarmonyOS bottom tab layout editor', () => {
   const installed = ['brief', 'bills', 'habits'];
+
+  it('previews edits to the current four-tab dock without mutating the saved layout', () => {
+    const saved = createEmptySpacesLayout();
+    const visible = (layout: typeof saved) => resolveMobileTabLayout(layout, installed, [], 0, true).visibleBottomTabs;
+    const draft = editModernBottomTabs(saved, visible(saved), 'notes', 3, 'insert')!;
+
+    expect(visible(saved)).toEqual(['conversations', 'ada', 'workbench', 'more']);
+    expect(visible(draft)).toEqual(['conversations', 'ada', 'workbench', 'notes', 'more']);
+    expect(editModernBottomTabs(draft, visible(draft), 'more', -1, 'remove')).toBeNull();
+
+    const pinned = editModernBottomTabs(draft, visible(draft), pinnedSpaceTabId('brief'), 2, 'replace')!;
+    const removed = editModernBottomTabs(pinned, visible(pinned), pinnedSpaceTabId('brief'), -1, 'remove')!;
+    expect(visible(pinned)).toEqual(['conversations', 'ada', pinnedSpaceTabId('brief'), 'notes', 'more']);
+    expect(visible(removed)).toEqual(['conversations', 'ada', 'notes', 'more']);
+    expect(removed.mobilePins).toEqual([]);
+  });
+
+  it('keeps the configured pin and schedule slot when an active replacement is being displayed', () => {
+    const layout = createEmptySpacesLayout();
+    layout.mobilePins = [{ slot: 1, extensionId: 'brief', mode: 'scheduled' }];
+    layout.dynamicSlotIndex = 1;
+    const visible = ['conversations', 'ada', pinnedSpaceTabId('bills'), 'more'];
+    const edited = editModernBottomTabs(layout, visible, 'notes', 3, 'insert', { bills: 'brief' })!;
+    expect(edited.mobilePins).toEqual(layout.mobilePins);
+    expect(edited.dynamicSlotIndex).toBe(1);
+    expect(edited.mobileTabOrder).toEqual(['conversations', pinnedSpaceTabId('brief'), 'notes', 'more']);
+  });
 
   it('defaults the phone shell to four tabs and honors smaller saved layouts', () => {
     const defaults = createEmptySpacesLayout();

@@ -104,15 +104,14 @@ class NotesScreenTest {
     }
     composeTestRule.onNodeWithTag("notes-open-search").performClick()
     composeTestRule.onNodeWithTag("notes-search").performTextInput("idea")
-    composeTestRule.onNodeWithTag("notes-refresh").performClick()
-    assertEquals("idea", submitted)
-    composeTestRule.onNodeWithTag("notes-page-menu").performClick()
+    composeTestRule.waitUntil(5_000) { submitted == "idea" }
     composeTestRule.onNodeWithTag("notes-filter-inbox").performClick()
     assertEquals("inbox", status)
-    composeTestRule.onNodeWithTag("note-note-1").performClick()
-    assertEquals("note-1", opened)
+    composeTestRule.onNodeWithTag("notes-open-search-close").performClick()
     composeTestRule.onNodeWithTag("notes-load-more").performClick()
     assertEquals(1, more)
+    composeTestRule.onNodeWithTag("note-note-1").performClick()
+    assertEquals("note-1", opened)
   }
 
   @Test fun filesKeepRecentResultsWhenSpacesFail() {
