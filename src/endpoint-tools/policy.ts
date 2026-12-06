@@ -277,8 +277,10 @@ export class EndpointToolPolicy {
           throw new EndpointToolPolicyError(`Browser tool ${descriptor.name} violates its trusted policy`);
         }
         return;
-      case EMBEDDED_BROWSER_DESCRIPTOR.policyId: {
-        const expected = EMBEDDED_BROWSER_DESCRIPTOR;
+      case EMBEDDED_BROWSER_DESCRIPTOR.policyId:
+      case DESKTOP_MANAGED_BROWSER_DESCRIPTOR.policyId: {
+        const expected = descriptor.policyId === DESKTOP_MANAGED_BROWSER_DESCRIPTOR.policyId
+          ? DESKTOP_MANAGED_BROWSER_DESCRIPTOR : EMBEDDED_BROWSER_DESCRIPTOR;
         this.assertFields(descriptor, expected.effect, expected.confirmation, expected.requiresForeground, expected.sensitivity);
         if (descriptor.timeoutMs !== expected.timeoutMs || descriptor.maxConcurrency !== expected.maxConcurrency
           || descriptor.supportsCancellation !== expected.supportsCancellation || descriptor.idempotent !== expected.idempotent) {
