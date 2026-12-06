@@ -241,4 +241,58 @@ describe('bounded on-demand recall', () => {
     expect(result.recall?.status).toBe('completed');
     expect(result.recall?.evidence.some(item => item.conversationId === uuid('branch-revised'))).toBe(true);
   });
+
+  it('ignores expanded skill documentation and runtime envelopes when deciding and filtering deep recall', async () => {
+    const config = structuredClone(ConfigSchema.parse({}));
+    session('wrapped-noise');
+    append('wrapped-noise', [
+      '<source_contexts>',
+      '<source_context kind="device_context" id="dev-1" version="v1">',
+      'This is the frozen source device of this user message. Current-device reads target this source.',
+      '</source_context>',
+      '</source_contexts>',
+      '',
+      '<user_message>',
+      '[2026-12-04 07:54 GMT+8] hello',
+      '</user_message>',
+    ].join('\n'));
+    const planQueries = vi.fn(async () => ['source device user message']);
+    const coordinator = new ExecutionContextCoordinator({
+      getConfig: () => config,
+      getAccessForSession: id => resolveUserContextSessionAccess(config, id),
+      getWorkspaceIdForSession: () => '/recall',
+      getProjectIdForSession: () => undefined,
+      getSessionStore: () => store,
+      planRecallQueries: () => planQueries,
+    });
+    const expandedSkillMessage = {
+      role: 'user' as const,
+      content: [
+        '<source_contexts>',
+        '<source_context kind="device_context" id="dev-1" version="v1">',
+        'This is the frozen source device of this user message.',
+        '</source_context>',
+        '</source_contexts>',
+        '',
+        '<user_message>',
+        '## Skill: chat-schedule',
+        '',
+        'Guide the user to create a watch so round #1 does not re-trigger on historical items and check history anytime.',
+        '</user_message>',
+      ].join('\n'),
+      timestamp: 1,
+    };
+    const skillPlan = await coordinator.prepare(expandedSkillMessage as never, uuid('query'), 'skill-turn');
+    expect(skillPlan.executionContext?.recall).toBeUndefined();
+    expect(skillPlan.dynamicSystemContext ?? '').not.toContain('On-demand recall:');
+    expect(planQueries).not.toHaveBeenCalled();
+
+    expect(deepRecallReason('/skill:git-history', buildExecutionContext({ ...request, query: '/skill:git-history' }))).toBeUndefined();
+    expect(deepRecallReason('/skill:notes 之前发布分支是什么？', buildExecutionContext({ ...request, query: '/skill:notes 之前发布分支是什么？' }))).toBe('historical_question');
+
+    // Even when deep recall runs on a genuine historical question, hits that only matched
+    // <source_contexts> boilerplate must be excluded after stripping the envelope.
+    const filtered = await recall('What was the previous device message?', ['frozen source device user message']);
+    expect(filtered.recall?.evidence).toEqual([]);
+  });
 });
