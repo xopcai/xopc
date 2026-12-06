@@ -216,16 +216,6 @@ struct ChatSidebarView: View {
         return unreadCount(for: conversation) > 0 && !transcriptID.isEmpty
     }
 
-    private func heading(_ title: LocalizedStringKey) -> some View {
-        Text(title)
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(mobileTheme.secondary)
-            .padding(.horizontal, 10)
-            .padding(.top, 10)
-            .padding(.bottom, 4)
-            .accessibilityAddTraits(.isHeader)
-    }
-
     private func circleButton(_ title: LocalizedStringKey, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
@@ -283,6 +273,16 @@ struct ChatSidebarView: View {
 }
 
 private extension ChatSidebarView {
+    private func heading(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(mobileTheme.secondary)
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     private func openConversationMenu(_ conversation: ConversationSummary, haptic: Bool) {
         guard menuConversationID == nil, !menuClosing else { return }
         if haptic {
