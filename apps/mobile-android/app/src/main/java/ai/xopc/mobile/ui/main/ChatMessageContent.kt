@@ -159,7 +159,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
     val maxBubbleWidth = maxWidth.coerceIn(0.dp, 680.dp) * CHAT_MESSAGE_WIDTH
     val textWidthAllowance = horizontalPadding * 2 + 2.dp
     val contentCount = message.media.size + message.references.size + message.targets.size +
-      message.scheduleProposals.size + message.projectComparisons.size +
+      message.scheduleProposals.size + message.projectComparisons.size + message.a2uiSurfaces.size +
       message.outcome?.artifacts.orEmpty().size
     val hasWideSyntax = remember(isUser, message.text) { !isUser && assistantWideText.containsMatchIn(message.text) }
     val wideAssistant = !isUser && (showPreview || contentCount > 0 || message.outcome?.status == "failed" || hasWideSyntax)
@@ -233,6 +233,9 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         Text(stringResource(R.string.assistant_view_more), color = chat.action)
       }
       if (isUser) MessageReferences(message.references, onOpenTarget)
+      message.a2uiSurfaces.forEach { surface ->
+        androidx.compose.runtime.key(surface.id) { ChatA2uiPanel(surface) }
+      }
       message.projectComparisons.forEach { comparison ->
         androidx.compose.runtime.key(comparison.surfaceId) {
           ProjectComparisonPanel(comparison)

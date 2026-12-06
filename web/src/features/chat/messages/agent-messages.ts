@@ -1,5 +1,5 @@
 import { clarificationChoiceReceiptSchema, ProactiveProvenanceSchema } from '@xopcai/gateway-contract';
-import { isUserTurnDocument, parseTaskResultDelivery, parseTurnOutcome, resolveToolActivity } from '@xopcai/gateway-contract';
+import { isUserTurnDocument, parseTaskResultDelivery, parseTurnOutcome, readRichUiDelivery, resolveToolActivity } from '@xopcai/gateway-contract';
 
 import type {
   Message,
@@ -191,7 +191,8 @@ function assistantToolsFingerprint(content: readonly MessageContent[]): string {
     .map((b) => {
       const result =
         typeof b.result === 'string' ? b.result.trim() : JSON.stringify(b.result ?? '');
-      return `${b.name}|${b.status}|${result}`;
+      const richUi = readRichUiDelivery(b.details);
+      return JSON.stringify([b.name, b.status, result, richUi]);
     })
     .join('\n');
 }
