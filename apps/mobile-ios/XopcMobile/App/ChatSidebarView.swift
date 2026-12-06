@@ -303,7 +303,13 @@ private extension ChatSidebarView {
         _ action: SidebarConversationAction, _ title: LocalizedStringKey, icon: String, conversation: ConversationSummary
     ) -> some View {
         Button(role: action == .delete ? .destructive : nil) {
-            dismissConversationMenu { onConversationAction(action, conversation) }
+            switch action {
+            case .markRead, .pin, .unpin, .archive:
+                onConversationAction(action, conversation)
+                dismissConversationMenu()
+            case .rename, .share, .delete:
+                dismissConversationMenu { onConversationAction(action, conversation) }
+            }
         } label: {
             Label {
                 Text(title)

@@ -100,6 +100,7 @@ struct AssistantView<Dock: View>: View {
     @State private var assistantHeaderHeight: CGFloat = 0
     @State private var ordinaryHeaderHeight: CGFloat = 0
     @State private var positionedTimeline = false
+    @State private var timelineRevealed = false
     @State private var timelineConversationID: String?
     @State private var readingHistory = ChatReadingHistory()
     @State private var timelineScrollCommands = ChatTimelineScrollCommands()
@@ -943,7 +944,7 @@ struct AssistantView<Dock: View>: View {
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if state.isLoadingHistory, cards.isEmpty {
+        } else if isAwaitingConversationHistory, cards.isEmpty || !isLoadedCurrentConversation {
             ProgressView("正在读取消息…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if state.messages.isEmpty, cards.isEmpty, state.answeredSecretRequests.isEmpty, !showsStagedProgress {
@@ -989,69 +990,110 @@ struct AssistantView<Dock: View>: View {
         }
     }
 
+    private var isLoadedCurrentConversation: Bool {
+        guard let conversation else { return false }
+        return conversation.isDraft || state.isCurrentConversation(conversation.id)
+    }
+
+    private var isAwaitingConversationHistory: Bool {
+        guard let conversation, !conversation.isDraft else { return false }
+        return state.isLoadingHistory || !state.isCurrentConversation(conversation.id)
+    }
+
+    private func performImmediateBottomScroll(_ scroller: ScrollViewProxy) {
+        if #available(iOS 18, *) {
+            timelineScrollCommands.scrollToBottom()
+        } else {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { scroller.scrollTo("chat-bottom", anchor: .bottom) }
+        }
+    }
+
     private func scheduleBottomScroll(_ scroller: ScrollViewProxy) {
         guard isActive, !sidebarOpen, followingBottom, !userScrollingMessages,
               bottomJumpID == nil, readingHistory.bottomScrollTask == nil else { return }
+        if !timelineRevealed {
+            performImmediateBottomScroll(scroller)
+            return
+        }
         readingHistory.bottomScrollTask = Task {
             do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
             readingHistory.bottomScrollTask = nil
             guard isActive, !sidebarOpen, followingBottom, !userScrollingMessages, bottomJumpID == nil else { return }
-            if #available(iOS 18, *) {
-                timelineScrollCommands.scrollToBottom()
-            } else {
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { scroller.scrollTo("chat-bottom", anchor: .bottom) }
-            }
+            performImmediateBottomScroll(scroller)
         }
     }
 
     private func messageTimeline(cards: [String: [GeneratedMediaCard]]) -> some View {
-        GeometryReader { viewport in
-            let maximumMessageWidth = ChatAppearance.maximumMessageWidth(in: viewport.size.width)
-            ScrollViewReader { scroller in
-                ScrollView {
-                    timelineContent(cards: cards, maximumMessageWidth: maximumMessageWidth,
-                                    viewportHeight: viewport.size.height, scroller: scroller)
-                }
-                .modifier(ChatTimelineAlignment(commands: timelineScrollCommands) { finishBottomJump($0, scroller: scroller) })
-                .accessibilityIdentifier("chat-message-timeline")
-                .contentMargins(.top, chatHeaderClearance, for: .scrollContent)
-                .contentMargins(.bottom, 24, for: .scrollContent)
-                .coordinateSpace(name: "chat-scroll")
-                .onDisappear {
-                    bottomJumpID = nil
-                    readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
-                }
-                .onChange(of: state.isLoadingHistory, initial: true) {
-                    restoreTimeline(scroller)
-                }
-                .onChange(of: state.messages.last) {
-                    restoreTimeline(scroller)
-                    scheduleBottomScroll(scroller)
-                }
-                .onChange(of: chatHeaderClearance) { scheduleBottomScroll(scroller) }
-                .onChange(of: followingBottom) { scheduleBottomScroll(scroller) }
-                .onChange(of: sidebarOpen) {
-                    if sidebarOpen {
-                        readingHistory.bottomScrollTask?.cancel()
-                        readingHistory.bottomScrollTask = nil
-                    } else {
-                        scheduleBottomScroll(scroller)
-                    }
-                }
-                .onChange(of: viewport.size.height, initial: true) {
-                    timelineHeight = viewport.size.height
-                    restoreTimeline(scroller)
-                    scheduleBottomScroll(scroller)
-                }
-                .onChange(of: scrollToLatestToken) {
-                    guard scrollToLatestToken > 0, isActive else { return }
-                    scrollToLatestMessage(scroller)
-                }
-                .modifier(timelineScrollInteraction())
-                .overlay(alignment: .bottom) { jumpToBottomButton(scroller) }
+        ZStack {
+            if !timelineRevealed {
+                ProgressView("正在读取消息…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(false)
             }
+            GeometryReader { viewport in
+                messageTimelineScrollView(cards: cards, viewport: viewport)
+            }
+        }
+    }
+
+    private func messageTimelineScrollView(cards: [String: [GeneratedMediaCard]], viewport: GeometryProxy) -> some View {
+        let maximumMessageWidth = ChatAppearance.maximumMessageWidth(in: viewport.size.width)
+        return ScrollViewReader { scroller in
+            ScrollView {
+                timelineContent(cards: cards, maximumMessageWidth: maximumMessageWidth,
+                                viewportHeight: viewport.size.height, scroller: scroller)
+            }
+            .id(conversation?.id)
+            .modifier(ChatTimelineAlignment(commands: timelineScrollCommands) { finishBottomJump($0, scroller: scroller) })
+            .accessibilityIdentifier("chat-message-timeline")
+            .contentMargins(.top, chatHeaderClearance, for: .scrollContent)
+            .contentMargins(.bottom, 24, for: .scrollContent)
+            .coordinateSpace(name: "chat-scroll")
+            .opacity(timelineRevealed ? 1 : 0)
+            .animation(
+                timelineRevealed ? MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion) : nil,
+                value: timelineRevealed
+            )
+            .onDisappear { resetTimelineTasksOnDisappear() }
+            .onChange(of: state.isLoadingHistory, initial: true) { restoreTimeline(scroller) }
+            .onChange(of: state.messages.last) {
+                restoreTimeline(scroller)
+                scheduleBottomScroll(scroller)
+            }
+            .onChange(of: chatHeaderClearance) { scheduleBottomScroll(scroller) }
+            .onChange(of: followingBottom) { scheduleBottomScroll(scroller) }
+            .onChange(of: sidebarOpen) { handleTimelineSidebarChange(scroller) }
+            .onChange(of: viewport.size.height, initial: true) {
+                timelineHeight = viewport.size.height
+                restoreTimeline(scroller)
+                scheduleBottomScroll(scroller)
+            }
+            .onChange(of: scrollToLatestToken) {
+                guard scrollToLatestToken > 0, isActive else { return }
+                scrollToLatestMessage(scroller)
+            }
+            .modifier(timelineScrollInteraction())
+            .overlay(alignment: .bottom) { jumpToBottomButton(scroller) }
+        }
+    }
+
+    private func resetTimelineTasksOnDisappear() {
+        bottomJumpID = nil
+        readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
+        readingHistory.revealTask?.cancel(); readingHistory.revealTask = nil
+        if !timelineRevealed {
+            positionedTimeline = false
+        }
+    }
+
+    private func handleTimelineSidebarChange(_ scroller: ScrollViewProxy) {
+        if sidebarOpen {
+            readingHistory.bottomScrollTask?.cancel()
+            readingHistory.bottomScrollTask = nil
+        } else {
+            scheduleBottomScroll(scroller)
         }
     }
 
@@ -1064,6 +1106,10 @@ struct AssistantView<Dock: View>: View {
             userScrollingMessages = true
             followingBottom = false
             readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
+            readingHistory.revealTask?.cancel(); readingHistory.revealTask = nil
+            if !timelineRevealed {
+                timelineRevealed = true
+            }
         }, onEnd: {
             guard userScrollingMessages else { return }
             followingBottom = readingHistory.towardLatest && isAtBottom
@@ -1411,6 +1457,7 @@ struct AssistantView<Dock: View>: View {
     private final class ChatReadingHistory {
         var towardLatest = false
         var bottomScrollTask: Task<Void, Never>?
+        var revealTask: Task<Void, Never>?
         private var anchors: [String: ChatReadingAnchor] = [:]
 
         func anchor(for scope: String) -> ChatReadingAnchor? {
@@ -1438,16 +1485,48 @@ struct AssistantView<Dock: View>: View {
         showJumpBottom = false
         readingHistory.towardLatest = false
         positionedTimeline = false
+        timelineRevealed = false
         userScrollingMessages = false
         bottomJumpID = nil
         readingHistory.bottomScrollTask?.cancel()
         readingHistory.bottomScrollTask = nil
+        readingHistory.revealTask?.cancel()
+        readingHistory.revealTask = nil
+    }
+
+    private func scheduleInitialTimelineReveal(_ scroller: ScrollViewProxy, savedAnchor: (id: String, alignment: CGFloat)?) {
+        readingHistory.revealTask?.cancel()
+        let targetConversationID = conversation?.id
+        readingHistory.revealTask = Task {
+            // Wait for the first ScrollView / LazyVStack layout pass to measure rows and margins before revealing.
+            do { try await Task.sleep(for: .milliseconds(24)) } catch { return }
+            guard !Task.isCancelled, conversation?.id == targetConversationID else { return }
+            if let savedAnchor {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    scroller.scrollTo(savedAnchor.id, anchor: UnitPoint(x: 0.5, y: savedAnchor.alignment))
+                }
+            } else if followingBottom, !userScrollingMessages, bottomJumpID == nil {
+                performImmediateBottomScroll(scroller)
+            }
+            await Task.yield()
+            guard !Task.isCancelled, conversation?.id == targetConversationID else { return }
+            readingHistory.revealTask = nil
+            timelineRevealed = true
+        }
     }
 
     private func restoreTimeline(_ scroller: ScrollViewProxy) {
         resetTimelineIfNeeded()
         guard !positionedTimeline, !state.isLoadingHistory, let id = conversation?.id,
-              state.isCurrentConversation(id), !state.messages.isEmpty else { return }
+              isLoadedCurrentConversation else { return }
+        if state.messages.isEmpty {
+            positionedTimeline = true
+            timelineRevealed = true
+            return
+        }
+        guard timelineHeight > 0 else { return }
         positionedTimeline = true
         let draftScope = "\(ComposerDraftStore.accountScope(configuration))|\(id)|"
         if let scope = timelineReadingScope, let saved = readingHistory.anchor(for: scope) ?? readingHistory.anchor(for: draftScope),
@@ -1456,9 +1535,15 @@ struct AssistantView<Dock: View>: View {
             followingBottom = false
             let travel = timelineHeight - chatHeaderClearance - 24 - saved.rowHeight
             let alignment = abs(travel) > 1 ? saved.offset / travel : 0
-            scroller.scrollTo(saved.id, anchor: UnitPoint(x: 0.5, y: alignment))
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                scroller.scrollTo(saved.id, anchor: UnitPoint(x: 0.5, y: alignment))
+            }
+            scheduleInitialTimelineReveal(scroller, savedAnchor: (id: saved.id, alignment: alignment))
         } else {
-            scheduleBottomScroll(scroller)
+            performImmediateBottomScroll(scroller)
+            scheduleInitialTimelineReveal(scroller, savedAnchor: nil)
         }
     }
 
@@ -1466,6 +1551,9 @@ struct AssistantView<Dock: View>: View {
         bottomJumpID = nil
         followingBottom = true
         showJumpBottom = false
+        if state.messages.isEmpty {
+            timelineRevealed = true
+        }
         if let scope = timelineReadingScope {
             readingHistory.removeAnchor(for: scope)
         }

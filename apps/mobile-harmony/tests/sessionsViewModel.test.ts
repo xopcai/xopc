@@ -213,4 +213,47 @@ describe('native conversation manager', () => {
     const next = new XopcSessionsViewModel(); const created = deferred<string>(); mock.create.mockReturnValueOnce(created.promise);
     const creating = next.newConversation(); mock.gatewayId = 'gateway-b'; created.resolve('new'); expect(await creating).toBe('');
   });
+  it('applies optimistic sidebar mutations immediately, preserves unread metadata, and rolls back failures', async () => {
+    const rich = { ...item('alpha'), transcriptId: 'tr-1', unreadCount: 2, lastSeq: 7, hasActiveRun: false };
+    const second = { ...item('beta'), transcriptId: 'tr-2', unreadCount: 0, lastSeq: 3, hasActiveRun: false };
+    mock.restoreRecent.mockResolvedValueOnce(undefined);
+    mock.refreshRecent.mockResolvedValueOnce({ items: [rich, second], total: 2, hasMore: false, nextOffset: null });
+    const vm = new XopcSessionsViewModel(true);
+    await vm.load();
+
+    // Pin updates status optimistically and preserves transcriptId / unreadCount.
+    const pendingPin = deferred<void>();
+    mock.action.mockReturnValueOnce(pendingPin.promise);
+    const pinning = vm.act([rich], 'pin');
+    expect(vm.items[0].status).toBe('pinned');
+    expect(vm.items[0].transcriptId).toBe('tr-1');
+    expect(vm.items[0].unreadCount).toBe(2);
+    pendingPin.resolve();
+    await pinning;
+    expect(mock.refreshRecent).toHaveBeenCalledTimes(1);
+
+    // Rename preserves metadata and skips redundant sidebar reload.
+    expect(await vm.rename('alpha', 'Renamed Alpha')).toBe(true);
+    expect(vm.items[0].name).toBe('Renamed Alpha');
+    expect(vm.items[0].transcriptId).toBe('tr-1');
+    expect(vm.items[0].unreadCount).toBe(2);
+    expect(mock.refreshRecent).toHaveBeenCalledTimes(1);
+
+    // Delete removes immediately and notifies onDeleted before network finishes.
+    const onDeleted = vi.fn();
+    const pendingDelete = deferred<void>();
+    mock.action.mockReturnValueOnce(pendingDelete.promise);
+    const deleting = vm.act([vm.items[0]], 'delete', onDeleted);
+    expect(vm.items.map(row => row.key)).toEqual(['beta']);
+    expect(onDeleted).toHaveBeenCalledExactlyOnceWith('alpha');
+    pendingDelete.resolve();
+    await deleting;
+    expect(vm.busy).toBe(false);
+
+    // Failed delete rolls back item into place and exposes actionError.
+    mock.action.mockRejectedValueOnce(new Error('SERVER_ERROR'));
+    await vm.act([vm.items[0]], 'delete');
+    expect(vm.items.map(row => row.key)).toEqual(['beta']);
+    expect(vm.actionError).toBe('SERVER_ERROR');
+  });
 });

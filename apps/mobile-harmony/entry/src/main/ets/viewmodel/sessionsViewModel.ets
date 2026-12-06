@@ -40,8 +40,49 @@ export class XopcSessionsViewModel {
   }
 
   private current(): boolean {
+    if (!this.gatewayId) {
+      this.gatewayId = gatewaySession.currentProfile()?.gatewayId ?? '';
+    }
     return !this.disposed && !!this.gatewayId && gatewaySession.currentProfile()?.gatewayId === this.gatewayId
       && (!this.sidebar || gatewaySession.connectionRevision() === this.connection);
+  }
+  private copyWithStatus(row: XopcSessionItem, status: string): XopcSessionItem {
+    return {
+      key: row.key,
+      name: row.name,
+      displayName: row.displayName,
+      title: row.title,
+      status,
+      messageCount: row.messageCount,
+      updatedAt: row.updatedAt,
+      agentId: row.agentId,
+      projectId: row.projectId,
+      transcriptId: row.transcriptId,
+      unreadCount: row.unreadCount,
+      lastSeq: row.lastSeq,
+      hasActiveRun: row.hasActiveRun,
+      lastMessagePreview: row.lastMessagePreview,
+      customData: row.customData,
+    };
+  }
+  private copyWithName(row: XopcSessionItem, name: string): XopcSessionItem {
+    return {
+      key: row.key,
+      name,
+      displayName: name,
+      title: name,
+      status: row.status,
+      messageCount: row.messageCount,
+      updatedAt: row.updatedAt,
+      agentId: row.agentId,
+      projectId: row.projectId,
+      transcriptId: row.transcriptId,
+      unreadCount: row.unreadCount,
+      lastSeq: row.lastSeq,
+      hasActiveRun: row.hasActiveRun,
+      lastMessagePreview: row.lastMessagePreview,
+      customData: row.customData,
+    };
   }
   dispose(): void {
     this.disposed = true; this.generation++; clearTimeout(this.searchTimer);
@@ -147,14 +188,15 @@ export class XopcSessionsViewModel {
   }
   async rename(id: string, name: string): Promise<boolean> {
     if (!this.current() || this.busy || !name.trim() || !id) return false;
+    const trimmed = name.trim();
     this.busy = true; this.actionError = ''; this.generation++;
     try {
-      await this.repository.rename(id, name.trim());
+      await this.repository.rename(id, trimmed);
       if (!this.current()) return false;
       this.items = this.items.map((item: XopcSessionItem): XopcSessionItem => item.key === id
-        ? { key: item.key, name: name.trim(), displayName: name.trim(), title: name.trim(), status: item.status,
-          messageCount: item.messageCount, updatedAt: item.updatedAt, agentId: item.agentId, projectId: item.projectId } : item);
-      await this.load(); this.selected = []; this.selecting = false; return true;
+        ? this.copyWithName(item, trimmed) : item);
+      if (!this.sidebar) await this.load();
+      this.selected = []; this.selecting = false; return true;
     } catch (error) { if (this.current()) this.actionError = (error as Error).message; return false; }
     finally { this.busy = false; }
   }
@@ -162,24 +204,58 @@ export class XopcSessionsViewModel {
     if (!this.current() || this.busy || !targets.length || !['pin', 'unpin', 'archive', 'delete'].includes(action)) return;
     const keepFailedSelection = !this.sidebar || this.selecting;
     this.busy = true; this.actionError = ''; this.generation++;
-    const failed: string[] = [];
+    const uniqueTargets: XopcSessionItem[] = [];
     const seen: Set<string> = new Set<string>();
     for (const item of targets) {
-      if (!this.current()) break;
       if (seen.has(item.key) || this.hidden.includes(item.key)) continue;
       seen.add(item.key);
+      uniqueTargets.push(item);
+    }
+    const targetKeys: Set<string> = new Set<string>(uniqueTargets.map((item: XopcSessionItem): string => item.key));
+    const originalByKey: Map<string, XopcSessionItem> = new Map<string, XopcSessionItem>();
+    const originalIndexByKey: Map<string, number> = new Map<string, number>();
+    this.items.forEach((row: XopcSessionItem, index: number): void => {
+      if (targetKeys.has(row.key)) {
+        originalByKey.set(row.key, row);
+        originalIndexByKey.set(row.key, index);
+      }
+    });
+    const optimisticSidebar = this.sidebar && !this.selecting;
+    if (optimisticSidebar) {
+      if (action === 'delete') {
+        this.items = this.items.filter((row: XopcSessionItem): boolean => !targetKeys.has(row.key));
+        for (const item of uniqueTargets) {
+          if (gatewaySession.currentProfile()?.gatewayId === this.gatewayId) onDeleted?.(item.key);
+        }
+      } else {
+        const targetByKey: Map<string, XopcSessionItem> = new Map<string, XopcSessionItem>();
+        uniqueTargets.forEach((item: XopcSessionItem): void => { targetByKey.set(item.key, item); });
+        this.items = this.items.map((row: XopcSessionItem): XopcSessionItem => {
+          const matched = targetByKey.get(row.key);
+          if (!matched) return row;
+          const nextStatus = action === 'pin' ? 'pinned' : action === 'unpin' || matched.status === 'archived' ? 'active' : 'archived';
+          return this.copyWithStatus(row, nextStatus);
+        });
+      }
+    }
+    const failed: string[] = [];
+    for (const item of uniqueTargets) {
+      if (!this.current()) break;
       try {
         if (action !== 'pin' || item.status !== 'pinned') {
           await this.repository.action(item.key, action === 'archive' && item.status === 'archived' ? 'unarchive' : action);
         }
-        if (action === 'delete' && gatewaySession.currentProfile()?.gatewayId === this.gatewayId) onDeleted?.(item.key);
+        if (!optimisticSidebar && action === 'delete' && gatewaySession.currentProfile()?.gatewayId === this.gatewayId) {
+          onDeleted?.(item.key);
+        }
         if (this.current()) {
           this.selected = this.selected.filter((id: string): boolean => id !== item.key);
-          this.items = action === 'delete' ? this.items.filter((row: XopcSessionItem): boolean => row.key !== item.key)
-            : this.items.map((row: XopcSessionItem): XopcSessionItem => row.key === item.key
-              ? { key: row.key, name: row.name, displayName: row.displayName, title: row.title,
-                status: action === 'pin' ? 'pinned' : action === 'unpin' || item.status === 'archived' ? 'active' : 'archived',
-                messageCount: row.messageCount, updatedAt: row.updatedAt, agentId: row.agentId, projectId: row.projectId } : row);
+          if (!optimisticSidebar) {
+            this.items = action === 'delete' ? this.items.filter((row: XopcSessionItem): boolean => row.key !== item.key)
+              : this.items.map((row: XopcSessionItem): XopcSessionItem => row.key === item.key
+                ? this.copyWithStatus(row, action === 'pin' ? 'pinned' : action === 'unpin' || item.status === 'archived' ? 'active' : 'archived')
+                : row);
+          }
         }
       } catch (error) {
         failed.push(item.key);
@@ -187,7 +263,30 @@ export class XopcSessionsViewModel {
       }
     }
     if (this.current()) {
-      const failedItems = targets.filter((item: XopcSessionItem): boolean => failed.includes(item.key));
+      const failedItems = uniqueTargets.filter((item: XopcSessionItem): boolean => failed.includes(item.key));
+      if (optimisticSidebar) {
+        if (failed.length > 0) {
+          const restored = this.items.slice();
+          for (const failedId of failed) {
+            const original = originalByKey.get(failedId) ?? failedItems.find((item: XopcSessionItem): boolean => item.key === failedId);
+            if (!original) continue;
+            const existingIndex = restored.findIndex((row: XopcSessionItem): boolean => row.key === failedId);
+            if (existingIndex >= 0) restored[existingIndex] = original;
+            else {
+              const targetIndex = originalIndexByKey.get(failedId);
+              const insertAt = targetIndex !== undefined ? Math.min(targetIndex, restored.length) : restored.length;
+              restored.splice(insertAt, 0, original);
+            }
+          }
+          this.items = restored;
+        }
+        this.selected = []; this.selecting = false;
+        this.busy = false;
+        if (failed.length === 0 && (action === 'delete' || action === 'archive') && this.items.length < 10 && this.hasMore) {
+          void this.load(true);
+        }
+        return;
+      }
       await this.load();
       // Keep unsuccessful targets reachable even if they were on a later page.
       this.items = this.items.concat(failedItems.filter((item: XopcSessionItem): boolean =>
