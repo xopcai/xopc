@@ -554,18 +554,7 @@ final class AssistantState {
         if event.name != "assistant_delta" {
             flushStream()
         }
-        for surface in event.a2uiSurfaces {
-            if let index = messages.firstIndex(where: { $0.a2uiSurfaces.contains { $0.id == surface.id } }) {
-                messages[index].a2uiSurfaces = messages[index].a2uiSurfaces.map {
-                    $0.id == surface.id ? $0.merging(surface) : $0
-                }
-            } else if surface.canOpen {
-                messages.append(TimelineMessage(
-                    id: "a2ui:\(surface.id)", role: "assistant", text: "", isPending: false,
-                    turnId: runID, a2uiSurfaces: [surface]
-                ))
-            }
-        }
+        applyA2uiSurfaces(event.a2uiSurfaces, runID: runID)
         if event.isTerminal {
             runProgress.status = event.name == "error" ? "error" : event.status ?? "success"
             streamGap = false
@@ -594,6 +583,21 @@ final class AssistantState {
             streamCommit = Task { [weak self] in
                 do { try await Task.sleep(for: .milliseconds(32)) } catch { return }
                 self?.flushStream()
+            }
+        }
+    }
+
+    private func applyA2uiSurfaces(_ surfaces: [ChatA2uiSurface], runID: String) {
+        for surface in surfaces {
+            if let index = messages.firstIndex(where: { $0.a2uiSurfaces.contains { $0.id == surface.id } }) {
+                messages[index].a2uiSurfaces = messages[index].a2uiSurfaces.map {
+                    $0.id == surface.id ? $0.merging(surface) : $0
+                }
+            } else if surface.canOpen {
+                messages.append(TimelineMessage(
+                    id: "a2ui:\(surface.id)", role: "assistant", text: "", isPending: false,
+                    turnId: runID, a2uiSurfaces: [surface]
+                ))
             }
         }
     }

@@ -161,7 +161,9 @@ private final class ChatA2uiRenderer {
     private var pending = false
     private let gateway: GatewayClient
     private let id: String
-    private var path: String { "/api/ui-surfaces/\(id)" }
+    private var path: String {
+        "/api/ui-surfaces/\(id)"
+    }
 
     init(id: String, configuration: GatewayConfiguration) {
         self.id = id
@@ -199,7 +201,9 @@ private final class ChatA2uiRenderer {
             Task { @MainActor [weak self] in await self?.receive(message) }
         }
         do {
-            for message in messages { try next.processMessages(message) }
+            for message in messages {
+                try next.processMessages(message)
+            }
         } catch {
             renderFailed = true
         }
@@ -207,7 +211,9 @@ private final class ChatA2uiRenderer {
     }
 
     private func receive(_ message: RendererToAgentMessage) async {
-        if case .error = message { renderFailed = true }
+        if case .error = message {
+            renderFailed = true
+        }
         guard case let .action(action) = message, action.version == .v10,
               action.surfaceID == id, status == "active", !pending else { return }
         pending = true
