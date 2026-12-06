@@ -1,5 +1,6 @@
 <resources>
     <string name="chat_project_comparison_failed">Could not update the project comparison. Try again.</string>
+    <string name="chat_a2ui_action_failed">Could not submit the card action. Try again.</string>
     <string name="brand_loading">Loading…</string>
     <string name="app_name">xopc</string>
     <string name="app_name_beta">xopc Beta</string>

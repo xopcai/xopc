@@ -53,6 +53,7 @@ data class RunStreamEvent(
   val toolAction: String? = null,
   val stage: String? = null,
   val textSurface: String? = null,
+  val a2uiSurfaces: List<ChatA2uiSurface> = emptyList(),
 ) {
   companion object {
     fun parse(topic: String, event: String, data: JSONObject): RunStreamEvent? {
@@ -61,7 +62,7 @@ data class RunStreamEvent(
       val conversationId = data.optString("conversationId").takeIf(String::isNotBlank) ?: return null
       if (event !in setOf(
           "run_start", "tool_start", "tool_end", "progress",
-          "assistant_delta", "assistant_message_end", "clarify_request", "run_end", "error"
+          "assistant_delta", "assistant_message_end", "clarify_request", "run_end", "error", "ui_surface"
         )) return null
       val payload = data.optJSONObject("payload") ?: if (event == "run_start") JSONObject() else return null
       val activity = payload.optJSONObject("activity")
@@ -80,6 +81,11 @@ data class RunStreamEvent(
         toolAction = activity?.optString("action")?.takeIf(String::isNotBlank),
         stage = (payload.opt("stage") as? String)?.takeIf(String::isNotBlank),
         textSurface = (payload.opt("textSurface") as? String)?.takeIf(String::isNotBlank),
+        a2uiSurfaces = when (event) {
+          "ui_surface" -> listOfNotNull(ChatA2uiSurface.stream(payload))
+          "tool_end" -> ChatA2uiSurface.deliveries(payload.optJSONArray("deliveries"))
+          else -> emptyList()
+        },
       )
     }
   }

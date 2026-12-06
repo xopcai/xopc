@@ -70,7 +70,7 @@ export interface AssistantTurnWorkLogPresentation {
 
 function isTurnResultDelivery(delivery: ProductDeliveryEnvelope): boolean {
   if (!isProductDeliveryVisibleResult(delivery)) return false;
-  if (delivery.presentation || delivery.related?.length) return true;
+  if (delivery.presentation || delivery.projectComparison || delivery.related?.length) return true;
   if (!delivery.primary) return false;
   return delivery.primary.kind !== 'note'
     || delivery.operation === 'created'

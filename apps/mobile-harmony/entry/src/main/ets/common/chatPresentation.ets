@@ -6,13 +6,13 @@ import { chatStageStatus } from './chatLiveActivity';
 export function chatNeedsWideBubble(row: XopcChatRow): boolean {
   return !!row.executionActivity || (row.blocks || []).some((block: XopcChatBlock): boolean =>
     block.kind !== 'text' || block.presentation === 'narration')
-    || (row.deliveries?.length || 0) > 0 || (row.media?.length || 0) > 0
+    || (row.deliveries?.length || 0) > 0 || (row.a2uiUpdates?.length || 0) > 0 || (row.media?.length || 0) > 0
     || (row.refs?.length || 0) > 0 || (row.toolCalls?.length || 0) > 0 || !!row.outcome;
 }
 
 function copyPresentationRow(row: XopcChatRow): XopcChatRow {
   return { id: row.id, role: row.role, text: row.text, thinking: row.thinking, tools: row.tools,
-    timestampMs: row.timestampMs,
+    timestampMs: row.timestampMs, a2uiUpdates: row.a2uiUpdates,
     media: row.media?.slice(), refs: row.refs, deliveries: row.deliveries?.slice(), toolCalls: row.toolCalls, blocks: row.blocks?.slice(),
     generatedMediaIds: row.generatedMediaIds?.slice(), outcome: row.outcome, turnId: row.turnId, live: row.live, progress: row.progress, sourceIds: row.sourceIds?.slice(),
     activity: row.activity, activityUpdatedAtMs: row.activityUpdatedAtMs, activityTools: row.activityTools?.slice(),
@@ -54,7 +54,7 @@ export function chatPresentationRows(history: XopcChatRow[], live: XopcChatRow |
     else rows.push({ id: 'live:' + runId, role: 'assistant', text: '', live: true, executionActivity: true });
   }
   return rows.filter((row: XopcChatRow): boolean => row.role !== 'assistant' || !!row.live
-    || !!chatAnswerText(row) || (row.media || []).length > 0 || (row.deliveries || []).length > 0
+    || !!chatAnswerText(row) || (row.media || []).length > 0 || (row.deliveries || []).length > 0 || (row.a2uiUpdates?.length || 0) > 0
     || (row.generatedMediaIds?.length ?? 0) > 0
     || (row.outcome?.deliverables || []).length > 0 || !!chatStageStatus(row)
     || (row.blocks || []).some((block: XopcChatBlock): boolean => block.kind === 'review'));

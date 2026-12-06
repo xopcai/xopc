@@ -1,11 +1,46 @@
 import { describe, it, expect, vi } from 'vitest';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
+import { A2UI_PROTOCOL_V1, A2UI_V1_BASIC_CATALOG_ID, A2uiSurfacePresentationSchema, PRODUCT_DELIVERY_VERSION } from '@xopcai/gateway-contract';
 
 import { guardSessionManager } from '../session-tool-result-guard.js';
 import { onSessionTranscriptUpdate } from '../../../session/transcript-events.js';
-import { transcriptRowsToClientHistory } from '../../../session/client-history.js';
+import { stripToolDetailsFromClientHistory, transcriptRowsToClientHistory } from '../../../session/client-history.js';
 
 describe('session-tool-result-guard', () => {
+  it('keeps a hydratable Rich UI delivery when its full spec exceeds the persisted details limit', () => {
+    const listener = vi.fn();
+    const unsubscribe = onSessionTranscriptUpdate(listener);
+    try {
+      const sm = guardSessionManager(SessionManager.inMemory(process.cwd()), { conversationId: 'rich-ui-history' });
+      const surfaceId = 'large-rich-ui-form';
+      const createSurface = { surfaceId, catalogId: A2UI_V1_BASIC_CATALOG_ID };
+      const presentation = A2uiSurfacePresentationSchema.parse({
+        kind: 'a2ui_surface', surfaceId, title: 'Large form', fallbackMarkdown: 'Large form summary',
+        messagesV1: [{ version: A2UI_PROTOCOL_V1, createSurface: {
+          ...createSurface, components: [{ id: 'root', component: 'Text', text: 'x'.repeat(9000) }],
+        } }],
+      });
+      const toolName = 'emit_a2ui_surface';
+      const toolCallId = 'rich-ui-call';
+      sm.appendMessage({ role: 'toolResult', toolCallId, toolName, content: [{ type: 'text', text: 'Created' }],
+        timestamp: Date.now(), isError: false, details: { delivery: { version: PRODUCT_DELIVERY_VERSION, operation: 'created', presentation } },
+      } as never);
+      const persisted = listener.mock.calls.at(-1)?.[0]?.message;
+      expect(Buffer.byteLength(JSON.stringify(persisted.details))).toBeLessThanOrEqual(8192);
+      const history = stripToolDetailsFromClientHistory(transcriptRowsToClientHistory([
+        { role: 'assistant', content: [{ type: 'toolCall', id: toolCallId, name: toolName, arguments: {} }], timestamp: 1 },
+        persisted,
+      ] as never));
+      expect(history[0]?.toolCalls?.[0]?.details).toMatchObject({ delivery: { presentation: {
+        kind: 'a2ui_surface', surfaceId, fallbackMarkdown: 'Large form summary',
+        messagesV1: [{ version: A2UI_PROTOCOL_V1, createSurface }],
+      } } });
+      expect(JSON.stringify(history)).not.toContain('x'.repeat(9000));
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it('retains compact search provenance when large results exceed the persisted details limit', () => {
     const listener = vi.fn();
     const unsubscribe = onSessionTranscriptUpdate(listener);

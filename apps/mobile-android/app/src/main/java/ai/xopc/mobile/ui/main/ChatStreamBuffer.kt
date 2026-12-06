@@ -4,6 +4,7 @@ import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.ConversationNarration
 import ai.xopc.mobile.gateway.RunStreamEvent
+import ai.xopc.mobile.gateway.mergeChatA2uiSurfaces
 
 data class AssistantAmbientStatus(val emoji: String, val labelResId: Int)
 
@@ -227,7 +228,8 @@ internal class ChatStreamBuffer {
 internal fun chatPresentationMessages(history: List<ConversationMessage>, live: List<ConversationMessage>): List<ConversationMessage> {
   val saved = history.flatMapTo(hashSetOf()) { it.sourceIds }
   val rows = history.filter { it.role != "assistant" || it.text.isNotBlank() || it.media.isNotEmpty() ||
-    it.references.isNotEmpty() || it.targets.isNotEmpty() || it.generatedMediaIds.isNotEmpty() || it.outcome != null }.toMutableList()
+    it.references.isNotEmpty() || it.targets.isNotEmpty() || it.generatedMediaIds.isNotEmpty() || it.outcome != null ||
+    it.projectComparisons.isNotEmpty() || it.a2uiSurfaces.isNotEmpty() }.toMutableList()
   live.filter { it.isVisibleInTimeline() }.filterNot { it.id in saved }.forEach { part ->
     val previous = rows.lastOrNull()
     if (previous?.role == "assistant" && part.turnId != null && part.turnId == previous.turnId) {
@@ -242,6 +244,7 @@ internal fun chatPresentationMessages(history: List<ConversationMessage>, live: 
         text = listOf(previous.text, part.text).filter(String::isNotBlank).joinToString("\n"),
         sourceIds = previous.sourceIds + part.sourceIds,
         generatedMediaIds = (previous.generatedMediaIds + part.generatedMediaIds).distinct(),
+        a2uiSurfaces = mergeChatA2uiSurfaces(previous.a2uiSurfaces, part.a2uiSurfaces),
         timestampMs = previous.timestampMs ?: part.timestampMs,
         conversationSurface = previous.conversationSurface || part.conversationSurface,
         answerConfirmed = previous.answerConfirmed && part.answerConfirmed,

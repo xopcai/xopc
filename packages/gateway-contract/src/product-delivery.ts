@@ -147,6 +147,16 @@ export function parseProductDeliveryEnvelope(value: unknown): ProductDeliveryEnv
   return parsed.success ? parsed.data : null;
 }
 
+/** Extract the renderable Rich UI envelope independently of optional tool details. */
+export function readRichUiDelivery(details: unknown): ProductDeliveryEnvelope | null {
+  if (!details || typeof details !== 'object') return null;
+  const raw = (details as { delivery?: unknown }).delivery ?? details;
+  if (!raw || typeof raw !== 'object') return null;
+  const { projectComparison, presentation } = raw as { projectComparison?: unknown; presentation?: { kind?: string } };
+  if (!projectComparison && presentation?.kind !== 'a2ui_surface' && presentation?.kind !== 'mcp_app') return null;
+  return parseProductDeliveryEnvelope(raw);
+}
+
 const PRODUCT_DELIVERY_TEXT_PREFIX = 'xopc-product-delivery:';
 
 export function appendProductDeliveryText(

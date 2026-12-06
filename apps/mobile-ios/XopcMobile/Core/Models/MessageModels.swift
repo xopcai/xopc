@@ -198,6 +198,7 @@ struct TimelineMessage: Equatable, Identifiable, Sendable {
     var productResults: [HistoryProductReference] = []
     var scheduleProposals: [ChatScheduleProposalPresentation] = []
     var projectComparisons: [ChatProjectComparison] = []
+    var a2uiSurfaces: [ChatA2uiSurface] = []
     var generatedMediaIds: [String] = []
     var agentReaction: AgentMessageReaction?
     var clientMessageID: String?
@@ -263,11 +264,38 @@ struct ChatProjectComparison: Decodable, Equatable, Identifiable, Sendable {
     }
 }
 
+struct ChatA2uiSurface: Decodable, Equatable, Identifiable, Sendable {
+    let surfaceId: String
+    var fallbackMarkdown: String?
+    var messagesV1: [JSONValue]?
+    var revision: Int?
+    var status: String?
+
+    var id: String { surfaceId }
+    var canOpen: Bool { messagesV1?.isEmpty == false || fallbackMarkdown?.isEmpty == false }
+    var hasValidID: Bool {
+        surfaceId.range(of: #"^[a-zA-Z0-9._:-]{1,128}$"#, options: .regularExpression) != nil
+    }
+
+    func merging(_ incoming: Self) -> Self {
+        var result = (incoming.revision ?? 0) >= (revision ?? 0) ? incoming : self
+        result.fallbackMarkdown = incoming.fallbackMarkdown ?? fallbackMarkdown
+        if incoming.messagesV1 == nil || (incoming.revision == nil && messagesV1 != nil) {
+            result.messagesV1 = messagesV1
+        } else {
+            result.messagesV1 = incoming.messagesV1
+        }
+        result.status = result.status ?? status ?? incoming.status
+        return result
+    }
+}
+
 struct HistoryProductPresentation: Decodable, Sendable {
     let kind: String
     let query: String?
     let items: [HistoryProductReference]?
     let chatScheduleProposal: ChatScheduleProposalPresentation?
+    let a2uiSurface: ChatA2uiSurface?
 
     private enum CodingKeys: String, CodingKey {
         case kind
@@ -285,6 +313,7 @@ struct HistoryProductPresentation: Decodable, Sendable {
         self.query = query
         self.items = items
         self.chatScheduleProposal = chatScheduleProposal
+        a2uiSurface = nil
     }
 
     init(from decoder: Decoder) throws {
@@ -292,6 +321,11 @@ struct HistoryProductPresentation: Decodable, Sendable {
         kind = try container.decode(String.self, forKey: .kind)
         query = try container.decodeIfPresent(String.self, forKey: .query)
         items = try container.decodeIfPresent([HistoryProductReference].self, forKey: .items)
+        if kind == "a2ui_surface", let surface = try? ChatA2uiSurface(from: decoder), surface.hasValidID {
+            a2uiSurface = surface
+        } else {
+            a2uiSurface = nil
+        }
         if kind == "chat_schedule_proposal" {
             chatScheduleProposal = try? ChatScheduleProposalPresentation(from: decoder)
         } else {

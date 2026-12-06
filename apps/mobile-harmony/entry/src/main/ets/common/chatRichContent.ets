@@ -1,6 +1,7 @@
 import { XopcArtifact, XopcChatBlock, XopcChatRow, XopcChatTool, XopcContentBlock, XopcHistoryMedia,
   XopcProductDelivery, XopcProductPresentation, XopcProductReference, XopcTurnOutcome, XopcReviewFinding, XopcMessage, XopcAudioCandidate, XopcAudioWire } from '../model/chat';
 import { markdownLink } from './markdown';
+import { mergeChatA2uiUpdates } from './chatA2ui';
 
 export function chatReview(raw?: XopcContentBlock): XopcContentBlock | undefined {
   if (!raw || raw.type !== 'review') return undefined;
@@ -265,6 +266,7 @@ export function mergeAssistantRows(rows: XopcChatRow[]): XopcChatRow[] {
     if (previous.timestampMs === undefined && row.timestampMs !== undefined) previous.timestampMs = row.timestampMs;
     previous.executionActivity = previous.executionActivity || row.executionActivity;
     if (previous.deliveries || row.deliveries) previous.deliveries = (previous.deliveries || []).concat(row.deliveries || []);
+    if (row.a2uiUpdates) previous.a2uiUpdates = mergeChatA2uiUpdates(previous.a2uiUpdates, row.a2uiUpdates);
     if (previous.generatedMediaIds || row.generatedMediaIds) {
       previous.generatedMediaIds = Array.from(new Set<string>((previous.generatedMediaIds ?? []).concat(row.generatedMediaIds ?? [])));
     }

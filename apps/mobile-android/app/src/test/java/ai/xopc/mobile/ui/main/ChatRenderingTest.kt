@@ -3,7 +3,9 @@ package ai.xopc.mobile.ui.main
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.ConversationNarration
+import ai.xopc.mobile.gateway.ConversationRepository
 import ai.xopc.mobile.gateway.GeneratedMediaKind
+import ai.xopc.mobile.gateway.RunStreamEvent
 import ai.xopc.mobile.gateway.generatedMediaByReply
 import ai.xopc.mobile.gateway.parseGeneratedMedia
 import org.json.JSONObject
@@ -11,6 +13,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatRenderingTest {
+  @Test fun genericA2uiCardIsVisibleFromTheRunAndFromCardOnlyHistory() {
+    val id = "11111111-1111-4111-8111-111111111111"
+    val packet = """{"version":"v0.9","createSurface":{"surfaceId":"card","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"}}"""
+    val event = RunStreamEvent.parse("run:run", "ui_surface", JSONObject("""
+      {"runId":"run","conversationId":"$id","payload":{"kind":"a2ui_surface","surfaceId":"card",
+        "operation":"open","revision":1,"messagesV09":[$packet]}}
+    """.trimIndent()))!!
+    val live = ConversationMessage("a2ui:card", "assistant", "", turnId = "run", a2uiSurfaces = event.a2uiSurfaces)
+    assertEquals("card", chatPresentationMessages(emptyList(), listOf(live)).single().a2uiSurfaces.single().id)
+    val saved = ConversationRepository.parseHistory(id, """
+      {"session":{"key":"$id","messages":[{"id":"saved","role":"assistant","turnId":"run","content":"",
+        "deliveries":[{"version":1,"operation":"created","presentation":{"kind":"a2ui_surface","surfaceId":"card",
+          "fallbackMarkdown":"Card fallback","messagesV09":[$packet]}}]}]}}
+    """.trimIndent()).messages
+    val combined = chatPresentationMessages(saved, listOf(live)).single().a2uiSurfaces.single()
+    assertEquals(1, combined.revision)
+    assertEquals("Card fallback", combined.fallback)
+    assertEquals(event.a2uiSurfaces.single().messages, chatPresentationMessages(saved, emptyList()).single().a2uiSurfaces.single().messages)
+  }
+
   @Test fun chatConnectionNoticeDistinguishesShortOutagesAndSyncFailures() {
     assertNull(chatConnectionNoticeTitle("reconnecting", 0, true))
     assertEquals(R.string.chat_network_reconnecting, chatConnectionNoticeTitle("reconnecting", 1, false))

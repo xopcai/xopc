@@ -1,4 +1,5 @@
 import Foundation
+import OrderedJSON
 
 actor RealtimeRunSocket {
     private let configuration: GatewayConfiguration
@@ -117,7 +118,7 @@ actor RealtimeRunSocket {
             return nil
         }
         if let conversationID {
-            guard ["session.task-result", "session.agent-reaction", "session.agent-reaction.preference",
+            guard ["run.started", "run.completed", "session.task-result", "session.agent-reaction", "session.agent-reaction.preference",
                    "session.next-turn-suggestion.changed", "session.schedule.updated"].contains(eventName),
                 frame.payload.data?.conversationId == conversationID
             else {
@@ -256,7 +257,8 @@ struct RealtimeServerFrame: Decodable {
             offset: body?.offset, status: body?.status ?? payload.data?.status, errorMessage: body?.message,
             toolName: body?.toolName, stage: body?.stage, presentation: body?.presentation,
             conversationId: payload.data?.conversationId, sessionUnread: sessionUnread,
-            toolCallId: body?.toolCallId, toolActivity: body?.activity, textSurface: body?.textSurface
+            toolCallId: body?.toolCallId, toolActivity: body?.activity, textSurface: body?.textSurface,
+            a2uiSurfaces: body?.a2uiSurfaces ?? []
         )
     }
 }
@@ -296,6 +298,23 @@ struct RealtimeRunPayload: Decodable {
     let toolCallId: String?
     let activity: RunToolActivity?
     let textSurface: String?
+    let deliveries: [HistoryProductDelivery]?
+    let kind: String?
+    let surfaceId: String?
+    let revision: Int?
+    let operation: String?
+    let messagesV1: [JSONValue]?
+
+    var a2uiSurfaces: [ChatA2uiSurface] {
+        if kind == "a2ui_surface", let surfaceId, let revision, revision > 0 {
+            let surface = ChatA2uiSurface(
+                surfaceId: surfaceId, messagesV1: operation == "open" ? messagesV1 : nil,
+                revision: revision, status: operation == "close" ? "closed" : status
+            )
+            return surface.hasValidID ? [surface] : []
+        }
+        return (deliveries ?? []).compactMap { $0.presentation?.a2uiSurface }
+    }
 }
 
 extension GatewayClient {

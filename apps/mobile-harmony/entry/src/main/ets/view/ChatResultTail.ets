@@ -1,7 +1,7 @@
 import { xopcConfirmDialog, xopcToast } from '../common/dialogActions';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { common } from '@kit.AbilityKit';
-import { XopcArtifact, XopcHistoryMedia, XopcChatRow, XopcProductDelivery, XopcProductReference, XopcProjectComparison } from '../model/chat';
+import { XopcA2uiSurface, XopcArtifact, XopcHistoryMedia, XopcChatRow, XopcProductDelivery, XopcProductReference, XopcProjectComparison } from '../model/chat';
 import { XopcMobileRoute } from '../model/home';
 import { artifactMedia, chatDeliveries, chatProductCapability } from '../common/chatRichContent';
 import { parseScheduleProposalFromPresentation } from '../common/chatScheduleHelpers';
@@ -14,6 +14,8 @@ import { XopcChatMediaView } from './ChatMediaView';
 import { appSettings } from '../service/settings';
 import { hiddenResultCount, previewArtifacts, previewDeliveries } from '../common/chatResultPreview';
 import { ProjectComparisonPanel } from './ProjectComparisonPanel';
+import { A2uiSurfacePanel } from './A2uiSurfacePanel';
+import { chatA2uiSurfaces } from '../common/chatA2ui';
 
 @ComponentV2
 export struct XopcChatResultTail {
@@ -32,6 +34,7 @@ export struct XopcChatResultTail {
   @Event onEditSchedule: (prefill: XopcChatSchedulePrefill) => void = (_prefill: XopcChatSchedulePrefill): void => {};
   @Event onCancelSchedule: (scheduleId: string) => void = (_scheduleId: string): void => {};
   @Computed get deliveries(): XopcProductDelivery[] { return chatDeliveries(this.row); }
+  @Computed get surfaces(): XopcA2uiSurface[] { return chatA2uiSurfaces(this.row); }
   @Computed get comparisons(): XopcProjectComparison[] {
     const panels = new Map<string, XopcProjectComparison>();
     for (const delivery of this.row.deliveries || []) {
@@ -133,8 +136,11 @@ export struct XopcChatResultTail {
     }
   }
   build() {
-    if (this.comparisons.length || (!this.row.live && (this.artifacts.length || this.deliveries.length))) {
+    if (this.surfaces.length || this.comparisons.length || (!this.row.live && (this.artifacts.length || this.deliveries.length))) {
       Column({ space: 12 }) {
+          Repeat<XopcA2uiSurface>(this.surfaces).each((item: RepeatItem<XopcA2uiSurface>) => {
+            A2uiSurfacePanel({ surface: item.item, conversationId: this.conversationId, onNavigate: this.onNavigate })
+          }).key((surface: XopcA2uiSurface): string => surface.surfaceId)
           ForEach(this.comparisons, (comparison: XopcProjectComparison): void => {
             ProjectComparisonPanel({ comparison })
           }, (comparison: XopcProjectComparison): string => comparison.surfaceId)
