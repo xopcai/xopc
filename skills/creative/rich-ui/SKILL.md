@@ -1,0 +1,38 @@
+---
+name: rich-ui
+description: Render an interactive A2UI v1.0 surface card in xopc chat when structured forms, option comparisons, live progress boards, or KPI dashboards help the user decide or act faster than plain text.
+metadata:
+  i18n:
+    en:
+      name: "Rich Interactive UI"
+      description: "Build structured forms, comparison cards, progress boards, and KPI dashboards with A2UI surfaces."
+    zh-CN:
+      name: "富交互界面"
+      description: "使用 A2UI 交互卡片呈现多字段表单、方案对比、实时进度看板和指标图表。"
+---
+
+# Rich Interactive UI (A2UI)
+
+Default to plain Markdown. Escalate to an interactive UI surface only when structured inputs, live status updates, or visual decision cards clearly outperform text.
+
+Before calling `emit_a2ui_surface`, read [references/examples.md](references/examples.md) for the exact A2UI v1.0 schema, supported components, and tested examples. With xopc, load it using `skill_view(name="rich-ui", path="references/examples.md")`.
+
+## UI Escalation Policy
+
+- **L0 — Markdown (default):** Use prose, bullet lists, tables, or a standalone `chart` block (`chat-charts`) for explanations, summaries, code, or a single simple question.
+- **L1 — A2UI Surface (`emit_a2ui_surface` / `update_a2ui_surface`):** Use when the user needs to fill multiple fields, compare structured options and pick one, monitor live step-by-step progress, or inspect KPI metrics paired with `XopcChart`.
+- **L2 — Sandboxed Preview (`chat_preview`):** Use only for custom interactive HTML/CSS/JS prototypes, calculators, or visual mockups that cannot be expressed with A2UI components.
+
+## Turn Discipline
+
+- Emit **at most 1 primary interactive surface** per assistant turn.
+- Keep surrounding assistant prose to **1–3 short sentences** stating the context or next step; never repeat the card's fields, rows, or metrics in prose.
+- Always provide clear, self-contained **`fallbackMarkdown`** so TUI, IM channels, and share links remain readable.
+- Reuse an existing surface with **`update_a2ui_surface`** (`dataPatches`, `components`, `status`) instead of creating replacement cards for progress or state changes.
+
+## A2UI v1.0 Rules
+
+- Pass a flat `components` array (1–120 nodes) containing a root node with `id: "root"` and no cycles or missing child references.
+- Use `{ "@path": "/pointer" }` for reactive data bindings and form inputs.
+- Declare every `Button` action name in `actionBindings` (`agent_turn`, `host_effect`, or `direct_capability`); unbound actions are rejected fail-closed by the server.
+- Use `catalogId: "https://xopc.ai/a2ui/catalogs/xopc-v1.json"` when including xopc extensions (`XopcBadge`, `XopcMetric`, `XopcProgress`, `XopcResourceChip`, `XopcChart`). For `XopcChart`, `spec` must be a valid ChartSpec v1 object (never invent real data; mark illustrative charts `dataKind: "example"`).

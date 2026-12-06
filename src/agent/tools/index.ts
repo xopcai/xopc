@@ -118,6 +118,11 @@ export {
 export { createAutomationTool, type AutomationToolDeps } from './automation-tool.js';
 export { createChatScheduleTool, type ChatScheduleToolDeps } from './chat-schedule-tool.js';
 export { createXopcUseTool, type XopcUseToolDeps, type XopcUseToolInput } from './xopc-use-tool.js';
+export {
+  createEmitA2uiSurfaceTool,
+  createUpdateA2uiSurfaceTool,
+  type UiSurfaceToolDeps,
+} from './ui-surface-tool.js';
 
 export { createSkillsListTool, createSkillViewTool, type SkillsToolsDeps } from './skills-tools.js';
 export { createSkillManageTool, type SkillManageToolDeps } from './skill-manage-tool.js';

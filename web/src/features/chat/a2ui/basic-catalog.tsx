@@ -84,6 +84,7 @@ import {
   type A2uiJsonValue,
   type A2uiSurfaceState,
 } from './processor';
+import { A2uiXopcChartNode } from './xopc-chart-node';
 
 export interface A2uiActionEvent {
   name: string;
@@ -1360,6 +1361,16 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
         </button>
       );
     }
+
+    case 'XopcChart':
+      return (
+        <A2uiXopcChartNode
+          node={node}
+          dataModel={ctx.state.dataModel}
+          scopePath={scopePath}
+          language={ctx.language}
+        />
+      );
 
     case 'TextField':
       return <A2uiTextFieldNode node={node} scopePath={scopePath} ctx={ctx} />;
