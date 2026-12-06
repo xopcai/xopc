@@ -59,9 +59,9 @@ it('serves authenticated TUI controls through the lazy Gateway and real runtime 
     const url = `http://127.0.0.1:${address.port}`;
     const backend = new GatewayRealtimeBackend({ url, credential: createGatewayCredential('token', auth.token) });
     expect((await fetch(`${url}/api/tui/sessions/${id}/policy`)).status).toBe(401);
-    expect(await backend.setInteractionPolicy(id, { mode: 'plan', access: 'configured' })).toEqual({ mode: 'plan', access: 'configured' });
+    expect(await backend.setInteractionPolicy(id, { mode: 'plan', access: 'configured' })).toEqual({ mode: 'plan', access: 'configured', approvalTier: 'auto' });
     expect(allowsExecutionTool(resolveExecutionToolPolicy(id), 'write_file')).toBe(false);
-    expect(await backend.getInteractionPolicy(other)).toEqual({ mode: 'default', access: 'configured' });
+    expect(await backend.getInteractionPolicy(other)).toEqual({ mode: 'default', access: 'configured', approvalTier: 'auto' });
     await backend.setInteractionPolicy(id, { mode: 'default', access: 'configured' });
 
     execFileSync('git', ['init', '-q', workspace]);
