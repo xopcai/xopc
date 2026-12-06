@@ -1,6 +1,7 @@
 import type { Hono, MiddlewareHandler } from 'hono';
 
 import type { Config } from '../../../config/schema.js';
+import { TailscaleServeSetupRequiredError } from '../../../infra/tailscale.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { getExposureManager } from '../../../remote-access/exposure-manager.js';
 import type { GatewayTailscaleMode } from '../../server-tailscale.js';
@@ -45,6 +46,9 @@ export function registerExposureRoutes(authenticated: Hono, deps: AuthenticatedR
     try {
       await manager.startTailscale(config, port, mode);
     } catch (err) {
+      if (err instanceof TailscaleServeSetupRequiredError) {
+        return c.json({ error: err.message, code: 'tailscale_serve_setup_required', setupUrl: err.setupUrl }, 400);
+      }
       const em = err instanceof Error ? err.message : String(err);
       return c.json({ error: em }, 400);
     }

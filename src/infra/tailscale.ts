@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { win32 } from 'node:path';
 
 import { runExec, type ExecResult } from './exec.js';
 
@@ -42,14 +43,30 @@ function parseTailnetIpv4Lines(stdout: string): string | undefined {
 const WELL_KNOWN_TAILSCALE_PATHS = [
   '/opt/homebrew/bin/tailscale',
   '/usr/local/bin/tailscale',
+  '/usr/bin/tailscale',
+  '/bin/tailscale',
+  '/snap/bin/tailscale',
   '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
 ] as const;
+
+function getTailscaleCandidatePaths(): string[] {
+  if (process.platform !== 'win32') {
+    return [...WELL_KNOWN_TAILSCALE_PATHS];
+  }
+  return [...new Set([
+    process.env.ProgramW6432,
+    process.env.ProgramFiles,
+    process.env['ProgramFiles(x86)'],
+    'C:\\Program Files',
+  ].filter((path): path is string => Boolean(path)))]
+    .map((path) => win32.join(path, 'Tailscale', 'tailscale.exe'));
+}
 
 export class TailscaleCliNotFoundError extends Error {
   constructor() {
     super(
       'Tailscale CLI not found. Install Tailscale (https://tailscale.com/download) and sign in, ' +
-        'or ensure the tailscale command is on PATH (macOS app: /Applications/Tailscale.app).',
+        'or, if already installed, restart the gateway and ensure the tailscale command is on PATH.',
     );
     this.name = 'TailscaleCliNotFoundError';
   }
@@ -71,20 +88,29 @@ async function checkBinary(path: string): Promise<boolean> {
 }
 
 export async function findTailscaleBinary(): Promise<string | null> {
-  for (const path of WELL_KNOWN_TAILSCALE_PATHS) {
+  for (const path of getTailscaleCandidatePaths()) {
     if (await checkBinary(path)) {
       return path;
     }
   }
 
   try {
-    const { stdout } = await runExec('which', ['tailscale'], { timeoutMs: 3000 });
-    const fromPath = stdout.trim();
-    if (fromPath && (await checkBinary(fromPath))) {
-      return fromPath;
+    const { stdout } = await runExec(
+      process.platform === 'win32' ? 'where.exe' : 'which',
+      ['tailscale'],
+      { timeoutMs: 3000 },
+    );
+    for (const fromPath of stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)) {
+      if (await checkBinary(fromPath)) {
+        return fromPath;
+      }
     }
   } catch {
     // continue
+  }
+
+  if (process.platform !== 'darwin') {
+    return null;
   }
 
   try {
@@ -165,10 +191,24 @@ function findTailscaleBinarySync(): string | null {
   if (cachedTailscaleBinary) {
     return cachedTailscaleBinary;
   }
-  for (const path of WELL_KNOWN_TAILSCALE_PATHS) {
+  for (const path of getTailscaleCandidatePaths()) {
     if (existsSync(path)) {
       return path;
     }
+  }
+  try {
+    const stdout = execFileSync(process.platform === 'win32' ? 'where.exe' : 'which', ['tailscale'], {
+      encoding: 'utf8',
+      timeout: 3000,
+      windowsHide: true,
+    });
+    for (const path of stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)) {
+      if (existsSync(path)) {
+        return path;
+      }
+    }
+  } catch {
+    // The CLI may not be installed or available on PATH.
   }
   return null;
 }
@@ -221,6 +261,32 @@ export async function getTailnetHostname(exec: typeof runExec = runExec): Promis
     return ips[0]!;
   }
   throw new Error('Could not determine Tailscale DNS or IP');
+}
+
+export type TailscaleConnectionStatus = {
+  cliAvailable: boolean;
+  platform: NodeJS.Platform;
+  connectionState: 'missing' | 'needs-login' | 'stopped' | 'connected' | 'unavailable';
+};
+
+export async function getTailscaleConnectionStatus(): Promise<TailscaleConnectionStatus> {
+  let binary: string;
+  try {
+    binary = await requireTailscaleBinary();
+  } catch {
+    return { cliAvailable: false, platform: process.platform, connectionState: 'missing' };
+  }
+  try {
+    const { stdout } = await runExec(binary, ['status', '--json'], { timeoutMs: 5000, maxBuffer: 400_000 });
+    const status = parsePossiblyNoisyJsonObject(stdout);
+    const state = status.BackendState;
+    const connectionState = state === 'Running' ? 'connected'
+      : state === 'NeedsLogin' || state === 'NeedsMachineAuth' ? 'needs-login'
+      : state === 'Stopped' ? 'stopped' : 'unavailable';
+    return { cliAvailable: true, platform: process.platform, connectionState };
+  } catch {
+    return { cliAvailable: true, platform: process.platform, connectionState: 'unavailable' };
+  }
 }
 
 type ExecErrorDetails = {
@@ -276,11 +342,24 @@ async function execWithSudoFallback(
 }
 
 function wrapTailscaleExecError(err: unknown): Error {
-  const { code, message } = extractExecErrorText(err);
+  const { code, message, stdout, stderr } = extractExecErrorText(err);
   if (code === 'ENOENT' || message.includes('ENOENT')) {
     return new TailscaleCliNotFoundError();
   }
+  const setupLink = `${stdout}\n${stderr}`.match(/https:\/\/login\.tailscale\.com\/f\/serve\?[^\s]+/)?.[0];
+  if (setupLink) {
+    return new TailscaleServeSetupRequiredError(setupLink);
+  }
+  const detail = (stderr.trim() || stdout.trim()).slice(0, 2000);
+  if (detail) return new Error(detail);
   return err instanceof Error ? err : new Error(String(err));
+}
+
+export class TailscaleServeSetupRequiredError extends Error {
+  constructor(readonly setupUrl: string) {
+    super('Enable Tailscale Serve for this network, then retry.');
+    this.name = 'TailscaleServeSetupRequiredError';
+  }
 }
 
 export async function enableTailscaleServe(port: number, exec: typeof runExec = runExec): Promise<void> {
