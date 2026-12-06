@@ -1,4 +1,5 @@
 import Foundation
+import OrderedJSON
 
 struct AgentMessageReaction: Decodable, Equatable, Sendable {
     let emoji: String
@@ -196,6 +197,7 @@ struct TimelineMessage: Equatable, Identifiable, Sendable {
     var taskReceipts: [HistoryTaskReceipt] = []
     var productResults: [HistoryProductReference] = []
     var scheduleProposals: [ChatScheduleProposalPresentation] = []
+    var projectComparisons: [ChatProjectComparison] = []
     var generatedMediaIds: [String] = []
     var agentReaction: AgentMessageReaction?
     var clientMessageID: String?
@@ -237,6 +239,28 @@ struct HistoryProductDelivery: Decodable, Sendable {
     let operation: String
     let primary: HistoryProductReference?
     let presentation: HistoryProductPresentation?
+    let projectComparison: ChatProjectComparison?
+
+    enum CodingKeys: CodingKey {
+        case operation, primary, presentation, projectComparison
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        operation = try values.decode(String.self, forKey: .operation)
+        primary = try values.decodeIfPresent(HistoryProductReference.self, forKey: .primary)
+        presentation = try values.decodeIfPresent(HistoryProductPresentation.self, forKey: .presentation)
+        projectComparison = try? values.decode(ChatProjectComparison.self, forKey: .projectComparison)
+    }
+}
+
+struct ChatProjectComparison: Decodable, Equatable, Identifiable, Sendable {
+    let surfaceId: String
+    let messages: [JSONValue]
+    let messagesV1: [JSONValue]?
+    var id: String {
+        surfaceId
+    }
 }
 
 struct HistoryProductPresentation: Decodable, Sendable {

@@ -27,7 +27,8 @@ function normalizedTaskTitle(title: string): string {
 
 export function isProductDeliveryVisibleResult(delivery: ProductDeliveryEnvelope): boolean {
   if (delivery.operation !== 'opened') return true;
-  return (delivery.presentation?.kind === 'table' && Boolean(delivery.presentation.query))
+  return Boolean(delivery.projectComparison)
+    || (delivery.presentation?.kind === 'table' && Boolean(delivery.presentation.query))
     || delivery.presentation?.kind === 'diff'
     || delivery.presentation?.kind === 'inline_app'
     || delivery.presentation?.kind === 'inline_preview'
