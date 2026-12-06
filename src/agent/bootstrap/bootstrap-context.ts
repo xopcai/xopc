@@ -68,6 +68,20 @@ function trimBootstrapContent(
   };
 }
 
+function isUnmodifiedToolsPlaceholder(fileName: string, content: string): boolean {
+  if (fileName.trim().toLowerCase() !== 'tools.md') return false;
+  const normalized = content.trim();
+  if (!normalized) return true;
+  if (normalized === '# TOOLS.md - Local Notes\n\nRecord environment-specific notes here (SSH aliases, device nicknames, local endpoints, preferred TTS voices).') {
+    return true;
+  }
+  // Legacy stock TOOLS.md shipped fake SSH/TTS examples; skip injecting it unless the user customized it.
+  return normalized.startsWith('# TOOLS.md - Local Notes')
+    && normalized.includes('home-server → 192.168.1.100, user: admin')
+    && normalized.includes('Preferred voice: "Nova" (warm, slightly British)')
+    && normalized.endsWith('Add whatever helps you do your job. This is your cheat sheet.');
+}
+
 export function buildBootstrapContextFiles(
   files: WorkspaceBootstrapFile[],
   opts?: { warn?: (message: string) => void; maxChars?: number; totalMaxChars?: number },
@@ -87,6 +101,10 @@ export function buildBootstrapContextFiles(
     const pathValue = file.path.trim();
     if (!pathValue) {
       opts?.warn?.(`skipping bootstrap file "${file.name}" — missing path`);
+      continue;
+    }
+
+    if (!file.missing && isUnmodifiedToolsPlaceholder(file.name, file.content ?? '')) {
       continue;
     }
 

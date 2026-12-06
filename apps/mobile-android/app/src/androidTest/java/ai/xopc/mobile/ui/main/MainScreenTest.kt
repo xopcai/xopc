@@ -1501,29 +1501,25 @@ class MainScreenTest {
     assert(received == "goal-1|Ship app|Launch|paused|null")
   }
 
-  @Test fun sidebarNavigationKeepsLibrarySearchStateAcrossDestinations() {
+  @Test fun librarySearchKeepsQueryAcrossScopesAndClearsOnBack() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     composeTestRule.setContent {
       MainScreen(connection = ConnectionUiState(profile = profile), spaceLibraryAccess =
         ai.xopc.mobile.gateway.SpaceLibraryAccess(ai.xopc.mobile.gateway.GatewaySession(composeTestRule.activity)))
     }
-    fun selectSidebar(tag: String) {
-      composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
-      composeTestRule.onNodeWithTag(tag).performClick()
-    }
-    selectSidebar("chat-sidebar-library")
-    composeTestRule.onNodeWithTag("space-scope-menu").performClick()
+    composeTestRule.onNodeWithTag("floating-tab-more").performClick()
+    composeTestRule.onNodeWithTag("more-library").performClick()
     composeTestRule.onNodeWithTag("space-tab-all").performClick()
-    composeTestRule.onNodeWithTag("space-search").performClick().performTextInput("persistent")
+    composeTestRule.onNodeWithTag("space-search").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("space-open-search").performClick()
+    composeTestRule.onNodeWithTag("space-search").performTextInput("persistent")
+    composeTestRule.onNodeWithTag("space-tab-favorites").performClick()
+    composeTestRule.onNodeWithTag("space-search").assertTextContains("persistent")
     Espresso.closeSoftKeyboard()
     composeTestRule.onNodeWithTag("library-back").performClick()
-    selectSidebar("chat-sidebar-profile")
-    composeTestRule.onNodeWithTag("settings-screen").assertIsDisplayed()
-    Espresso.pressBack()
-    selectSidebar("chat-sidebar-library")
-    composeTestRule.onNodeWithTag("space-search").assertTextContains("persistent")
-    composeTestRule.onNodeWithTag("space-scope-menu").performClick()
-    composeTestRule.onNodeWithTag("space-tab-favorites").performClick()
+    composeTestRule.onNodeWithTag("space-search").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("space-tab-favorites").assertIsSelected()
+    composeTestRule.onNodeWithTag("space-open-search").performClick()
     assertEquals("", composeTestRule.onNodeWithTag("space-search").fetchSemanticsNode()
       .config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text)
   }
@@ -1805,14 +1801,11 @@ class MainScreenTest {
           connection = connection.copy(progress = connection.progress.copy(taskSearch = submitted.trim()))
         })
     }
-    composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
-    composeTestRule.onNodeWithTag("chat-sidebar-workbench").performClick()
+    composeTestRule.onNodeWithTag("floating-tab-workbench").performClick()
     composeTestRule.onNodeWithTag("work-page-menu").performClick()
     composeTestRule.onNodeWithTag("work-page-tasks").performClick()
     composeTestRule.onNodeWithTag("progress-workflows").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("progress-back").assertExists()
-    composeTestRule.onNodeWithTag("progress-create-task-chat").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("progress-task-search").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("dock-search-input").assertDoesNotExist()
     composeTestRule.onNodeWithTag("progress-filter-open").performClick()
     composeTestRule.onNodeWithTag("progress-task-task-open").assertExists()
     composeTestRule.onNodeWithTag("progress-task-task-closed").assertDoesNotExist()
@@ -1821,24 +1814,21 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("progress-task-task-closed").assertExists()
     composeTestRule.onNodeWithTag("progress-task-task-closed").performClick()
     composeTestRule.onNodeWithTag("task-chat-close").assertIsDisplayed()
+    composeTestRule.runOnIdle { assertEquals(taskConversation, connection.selectedConversationId) }
     composeTestRule.onNodeWithTag("work-page-pager").assertDoesNotExist()
     Espresso.closeSoftKeyboard()
     Espresso.pressBack()
     composeTestRule.onNodeWithTag("progress-task-task-open").assertDoesNotExist()
     composeTestRule.onNodeWithTag("progress-task-task-closed").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("progress-open-search").assertIsDisplayed().performClick()
-    composeTestRule.onNodeWithTag("progress-task-search").performTextInput("release")
+    composeTestRule.onNodeWithTag("dock-search-open").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("dock-search-input").performTextInput("release")
     composeTestRule.waitUntil(5_000) { submitted == "release" }
     composeTestRule.onNodeWithTag("progress-task-refresh").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("progress-open-search-close").performClick()
-    composeTestRule.onNodeWithTag("progress-task-search").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("progress-open-search").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("dock-search-close").performClick()
+    composeTestRule.onNodeWithTag("dock-search-input").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("dock-search-open").assertIsDisplayed()
     composeTestRule.onNodeWithTag("progress-filter-closed").assertIsSelected()
-    composeTestRule.runOnIdle {
-      assertEquals(mainConversation, connection.selectedConversationId)
-      assertEquals("", connection.progress.taskSearchText)
-      assertEquals("", submitted)
-    }
+    composeTestRule.waitUntil(5_000) { connection.progress.taskSearchText.isEmpty() && submitted.isEmpty() }
   }
 
   @Test fun workbenchBackKeepsOverviewAndTasksInSync() {

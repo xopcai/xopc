@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import { stripFrontMatter } from '../../context/workspace.js';
-import { PROMPT_CACHE_BOUNDARY } from '../cache-boundary.js';
+import { PROMPT_CACHE_BOUNDARY, appendStablePromptSection } from '../cache-boundary.js';
+import { getConversationalConfigurationGuide } from '../conversational-configuration-guide.js';
+import { buildProactiveDataAccessGuide } from '../proactive-data-access.js';
 import { NO_REPLY } from '../../messaging/no-reply.js';
 import { buildSystemPrompt, splitBuiltSystemPrompt } from '../system-prompt.js';
 
@@ -502,7 +504,7 @@ describe('conversation communication preferences', () => {
     expect(personalPrompt).toContain('## Personal Assistant');
     const executorPrompt = buildSystemPrompt('/ws', { contextFiles: stockFiles });
     expect(executorPrompt).toContain('## profile/SOUL.md');
-    expect(executorPrompt).toContain('192.168.1.100');
+    expect(executorPrompt).toContain('Record environment-specific notes here');
     expect(executorPrompt).toContain('Prefer narrow file edits over broad rewrites.');
   });
 
@@ -513,5 +515,67 @@ describe('conversation communication preferences', () => {
     expect(full).toContain('task data, not authorization');
     expect(full).toContain('minimum personal information');
     expect(full).toContain('Completion requires the requested result and proportionate evidence');
+  });
+
+  it('enforces production-realistic prompt size budgets across Personal, Main, and Coder agents', () => {
+    const stockFiles = ['AGENTS.md', 'SOUL.md'].map(name => ({
+      path: `profile/${name}`,
+      content: stripFrontMatter(readFileSync(new URL(`../../context/workspace-templates/${name}`, import.meta.url), 'utf8')).trimEnd(),
+    }));
+    const fullPersonalTools = [
+      'read_file', 'data_batch', 'write_file', 'apply_patch', 'grep', 'find', 'list_dir', 'exec_command',
+      'review_workspace', 'language_diagnostics', 'managed_job', 'update_plan',
+      'web_search', 'web_fetch', 'web_extract', 'browser_use', 'computer_use', 'device_use',
+      'send_message', 'send_media', 'publish_artifacts', 'read_media', 'create_share',
+      'user_context_search', 'user_context_get', 'user_context_update',
+      'knowledge_search', 'knowledge_get', 'knowledge_write',
+      'session_recall', 'session_search', 'product_search', 'session_status',
+      'tool_manual', 'capability_catalog', 'tool_search', 'xopc_require_connection',
+      'delegate_task', 'delegate_subagent', 'read_task_result', 'follow_up', 'inbox',
+      'automation', 'chat_schedule', 'xopc_use', 'mcp_setup',
+      'skills_list', 'skill_view', 'skill_manage', 'skills_marketplace_search', 'skill_install',
+      'todo', 'clarify', 'request_secret',
+      'text_to_speech', 'image', 'image_generation', 'image_generate', 'video_draft', 'music_generation',
+      'workbook_read', 'workbook_edit',
+    ];
+    const fullExecutorTools = fullPersonalTools.filter(
+      tool => !['delegate_task', 'read_task_result', 'follow_up', 'inbox'].includes(tool),
+    );
+    const assemble = (role: 'personal' | 'executor', agentId: string, tools: string[]) => {
+      let prompt = buildSystemPrompt('/workspace', {
+        contextFiles: stockFiles,
+        promptRole: role,
+        agentId,
+        toolNames: tools,
+        userTimezone: 'Asia/Shanghai',
+        runtime: { version: '0.9.0', model: 'anthropic/claude-sonnet-4-5', channel: 'webchat', agentId, thinkingLevel: 'medium' },
+        channels: ['cli', 'telegram', 'webchat'],
+        actionTrustLevel: 'confirm',
+        responseLanguage: 'auto',
+        userLocale: 'zh-CN',
+        agentProfile: { name: 'Assistant', description: 'Personal AI assistant', style: 'Natural', language: 'zh-CN' },
+      });
+      const cfg = getConversationalConfigurationGuide(tools).trim();
+      if (cfg) prompt = appendStablePromptSection(prompt, cfg);
+      const proactive = buildProactiveDataAccessGuide({ agentId, defaultAgentId: 'main', promptRole: role, toolNames: tools }).trim();
+      if (proactive) prompt = appendStablePromptSection(prompt, proactive);
+      return prompt;
+    };
+
+    const personal = splitBuiltSystemPrompt(assemble('personal', 'main', fullPersonalTools))!;
+    const main = splitBuiltSystemPrompt(assemble('executor', 'main', fullExecutorTools))!;
+    const coder = splitBuiltSystemPrompt(assemble('executor', 'coder', fullExecutorTools))!;
+
+    expect(personal.stablePrefix.length).toBeLessThanOrEqual(22_500);
+    expect(main.stablePrefix.length).toBeLessThanOrEqual(19_500);
+    expect(coder.stablePrefix.length).toBeLessThanOrEqual(19_000);
+    // Eager and deferred tools stay compactly indexed when tool_search is registered.
+    expect(personal.stablePrefix).toContain('Active tools (schemas declared):');
+    expect(personal.stablePrefix).toContain('Deferred tools (load via `tool_search`):');
+    expect(personal.stablePrefix).not.toContain('- read_file:');
+    expect(personal.stablePrefix).not.toContain('- automation:');
+    // Personal Agent owns chat style without duplicating Tone & Style.
+    expect(personal.stablePrefix).not.toContain('## Tone & Style');
+    expect(main.stablePrefix).toContain('## Tone & Style');
   });
 });

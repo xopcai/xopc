@@ -26,6 +26,7 @@ import { evictEmbeddedSessionRunner } from '../session-runner.js';
 import { createReadFileTool } from '../../tools/read.js';
 import { ProjectTrustStore } from '../../../project-trust/trust-store.js';
 import { SystemPromptBuilder } from '../../prompt/service-prompt-builder.js';
+import { splitPromptCacheBoundary } from '../../prompt/cache-boundary.js';
 
 it('applies one trusted repository instruction source and removes it after trust is revoked', async () => {
   const root = await mkdtemp(join(tmpdir(), 'embedded-instructions-'));
@@ -80,6 +81,11 @@ it('applies one trusted repository instruction source and removes it after trust
       for (const prompt of prompts.slice(firstRequest)) {
         expect(prompt.match(/UNIQUE_PROFILE_RULE/g)).toHaveLength(1);
         expect(prompt.match(/UNIQUE_ROOT_RULE/g) ?? []).toHaveLength(included ? 1 : 0);
+        if (included) {
+          const split = splitPromptCacheBoundary(prompt);
+          expect(split?.stablePrefix).toContain('UNIQUE_ROOT_RULE');
+          expect(split?.dynamicSuffix).not.toContain('UNIQUE_ROOT_RULE');
+        }
       }
       const rows = await transcriptRuntime.loadMessages();
       const lastRead = rows.filter(row => row.role === 'toolResult').at(-1);

@@ -98,6 +98,20 @@ extension EnvironmentValues {
     @Entry var mobileTheme: MobileTheme = .init()
 }
 
+struct MobileListGlyph: View {
+    @Environment(\.mobileTheme) private var theme
+    let systemImage: String
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 19, weight: .medium))
+            .foregroundStyle(theme.secondary)
+            .frame(width: 36, height: 36)
+            .background(theme.input, in: .rect(cornerRadius: theme.corner(10)))
+            .accessibilityHidden(true)
+    }
+}
+
 struct MobileHeaderTitlePill: View {
     @Environment(\.mobileTheme) private var theme
     let title: Text
@@ -253,6 +267,30 @@ extension View {
     func mobileTransparentHeaderScrollEdge() -> some View {
         if #available(iOS 26, *) {
             scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            self
+        }
+    }
+
+    func mobilePlainPageTitle(_ title: Text) -> some View {
+        mobilePageTitle(title) {
+            title.font(.system(.headline, weight: .medium))
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    @ViewBuilder
+    func mobileSearchBack(_ active: Bool, close: @escaping () -> Void) -> some View {
+        if active {
+            navigationBarBackButtonHidden()
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        MobileHeaderIconButton("返回", systemImage: "chevron.left", action: close)
+                            .accessibilityIdentifier("secondary-search-back")
+                    }
+                    .mobileTransparentToolbarItem()
+                }
         } else {
             self
         }

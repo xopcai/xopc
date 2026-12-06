@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import Ajv2020 from 'ajv/dist/2020.js';
 
 import { createLogger } from '../../utils/logger.js';
+import { scoreExternalToolRelevance } from '../mcp/tool-search-index.js';
 import { searchFailureDetails } from './search-error.js';
 
 import type {
@@ -21,19 +22,8 @@ const MAX_SEARCH_LIMIT = 20;
 const MAX_DESCRIBE_COUNT = 3;
 const MAX_DESCRIPTOR_BYTES = 64 * 1024;
 
-function normalizedTokens(value: string): string[] {
-  return value.toLowerCase().split(/[^\p{L}\p{N}_-]+/u).filter(Boolean);
-}
-
 function relevanceScore(hit: ExternalToolSearchHit, query: string): number {
-  const haystack = `${hit.title} ${hit.summary} ${hit.namespace}`.toLowerCase();
-  const tokens = normalizedTokens(query);
-  if (tokens.length === 0) return 0;
-  return tokens.reduce((score, token) => {
-    if (hit.title.toLowerCase() === token) return score + 8;
-    if (hit.title.toLowerCase().includes(token)) return score + 4;
-    return haystack.includes(token) ? score + 1 : score;
-  }, 0);
+  return scoreExternalToolRelevance(hit, query);
 }
 
 function descriptorRevision(descriptor: Omit<VersionedExternalToolDescriptor, 'revision'>): string {
@@ -136,7 +126,7 @@ export class ExternalToolService {
     const limit = Math.min(MAX_SEARCH_LIMIT, Math.max(1, params.limit ?? DEFAULT_SEARCH_LIMIT));
     const tools = hits
       .map((hit) => ({ hit, score: relevanceScore(hit, params.query) }))
-      .filter((entry) => entry.score > 0 || normalizedTokens(params.query).length === 0)
+      .filter((entry) => entry.score > 0 || params.query.trim().length === 0)
       .toSorted((left, right) => right.score - left.score || left.hit.toolRef.localeCompare(right.hit.toolRef))
       .slice(0, limit)
       .map(({ hit }) => ({

@@ -8,6 +8,7 @@ import { getProjectForSession } from '../projects/workspace.js';
 import { listConnectorConnections } from '../storage/sqlite/connector-repository.js';
 import { getSessionMetadata, isXopcDatabaseOpen } from '../storage/sqlite/index.js';
 import { getTaskLiveActivity } from '../tasks/task-live-activity.js';
+import { TaskCollaborationRepository } from '../tasks/task-collaboration-repository.js';
 import { TaskOriginRepository } from '../tasks/task-origin-repository.js';
 import { TaskResultDeliveryRepository } from '../tasks/task-result-delivery-repository.js';
 import { resolveUserContextSessionAccess } from '../user-context/access-policy.js';
@@ -88,11 +89,14 @@ export class AssistantPromptContext {
       }
     } catch { /* Non-owner or uninitialized connector state stays empty. */ }
     const deliveries = new TaskResultDeliveryRepository();
+    const board = new TaskCollaborationRepository();
     const delegated = new TaskOriginRepository().list(conversationId, 6).items.map(task => {
       const live = getTaskLiveActivity(task.id);
+      const latest = board.latest(task.id);
       return {
         ...task,
         ...(live ? { liveActivity: live.toolName ? `${live.summary} (${live.toolName})` : live.summary } : {}),
+        ...(latest ? { latestEntry: { id: latest.id, kind: latest.kind, author: latest.authorKind, body: clip(latest.body, 200) } } : {}),
         fileDelivery: deliveries.fileDeliveryState(task.id, conversationId),
       };
     });

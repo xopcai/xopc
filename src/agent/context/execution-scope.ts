@@ -4,6 +4,7 @@ import { sanitizeForPromptLiteral } from '../prompt/sanitize-for-prompt.js';
 import { TaskRepository } from '../../tasks/task-repository.js';
 import { TaskConversationRepository } from '../../tasks/task-conversation-repository.js';
 import { TaskReadModelProjector } from '../../tasks/task-read-model-projector.js';
+import { getTaskExecutionBrief } from '../../tasks/task-context-assembler.js';
 
 import { buildActiveProjectContextForPrompt } from './project-context.js';
 import type { KnowledgeReadPolicy } from '../../knowledge-memory/index.js';
@@ -104,13 +105,16 @@ export function buildExecutionScopeContextForPrompt(
   options: { includeKnowledge?: boolean; knowledgePolicy?: KnowledgeReadPolicy } = {},
 ): string | undefined {
   const scope = resolveExecutionScope(conversationId);
+  // Active task runs with a full contract receive `<xopc_task_execution>` via
+  // `buildTaskExecutionDirective`, so avoid duplicating the same contract here.
+  const hasFullTaskDirective = scope.objective?.kind === 'task' && Boolean(getTaskExecutionBrief(scope.objective.id));
   const sections = [
     buildActiveProjectContextForPrompt(conversationId, {
       knowledgeQuery: scope.objective?.objective,
       includeKnowledge: options.includeKnowledge,
       knowledgePolicy: options.knowledgePolicy,
     }),
-    formatCurrentWorkForPrompt(scope),
+    hasFullTaskDirective ? undefined : formatCurrentWorkForPrompt(scope),
     buildAutomationSetupContext(conversationId),
   ].filter((section): section is string => Boolean(section?.trim()));
   return sections.join('\n\n') || undefined;
