@@ -183,6 +183,7 @@ internal fun XopcPageHeader(
   modifier: Modifier = Modifier,
   title: String? = null,
   backEnabled: Boolean = true,
+  plainTitle: Boolean = false,
   showBack: Boolean = true,
   leadingContent: (@Composable () -> Unit)? = null,
   titleContent: (@Composable () -> Unit)? = null,
@@ -212,11 +213,11 @@ internal fun XopcPageHeader(
         } else if (!title.isNullOrBlank()) {
           Surface(
             shape = CircleShape,
-            color = floatingPillSurfaceColor(MaterialTheme.colorScheme),
+            color = if (plainTitle) Color.Transparent else floatingPillSurfaceColor(MaterialTheme.colorScheme),
             modifier = Modifier.heightIn(min = XopcDesignTokens.ButtonHeightMd),
           ) {
             Box(
-              modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+              modifier = Modifier.padding(horizontal = if (plainTitle) 0.dp else 16.dp, vertical = 8.dp),
               contentAlignment = Alignment.Center,
             ) {
               Text(
@@ -259,6 +260,16 @@ internal fun XopcPageHeader(
         titleLayout.placeRelative(titleStart, (height - titleLayout.height) / 2)
       }
     }
+  }
+}
+
+@Composable
+internal fun XopcListGlyph(@DrawableRes icon: Int) {
+  Box(
+    Modifier.size(36.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, themedCorners(10)),
+    contentAlignment = Alignment.Center,
+  ) {
+    ActionIcon(icon, color = MaterialTheme.colorScheme.onSurfaceVariant, size = 19.dp)
   }
 }
 

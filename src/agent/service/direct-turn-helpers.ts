@@ -9,6 +9,8 @@ import { getMcpSetupResumeInput } from '../mcp/continuation-input.js';
 
 import crypto from 'node:crypto';
 
+import { isAssistantConversation } from '../../assistant/repository.js';
+import { isXopcDatabaseOpen } from '../../storage/sqlite/index.js';
 import { getConnectionResumeInput } from '../../storage/sqlite/connection-wait-repository.js';
 import { getClarificationResumeInput } from '../../storage/sqlite/clarification-wait-repository.js';
 import { getSecretResumeInput } from '../../storage/sqlite/secret-request-repository.js';
@@ -32,7 +34,7 @@ import type { ModelManager } from '../models/index.js';
 import { runEmbeddedTurnForSession } from '../embedded/run-for-session.js';
 import type { EmbeddedStreamEvent } from '../embedded/types.js';
 import { resolveImageHandlingStrategy } from '../image/vision-detection.js';
-import { buildDelegatedTaskDirective, buildTaskExecutionDirective } from '../../tasks/task-context-assembler.js';
+import * as taskContextAssembler from '../../tasks/task-context-assembler.js';
 
 export interface HydratePerTurnStateDeps {
   hydrateSessionWorkspaceFromStore: (conversationId: string) => Promise<void>;
@@ -206,8 +208,15 @@ export async function runDirectAgentTurn(
     input.userMessage,
     sourceContexts,
   );
-  const taskContext = [buildTaskExecutionDirective(input.conversationId), buildDelegatedTaskDirective(input.conversationId)]
-    .filter(Boolean).join('\n');
+  const skipDelegatedDirective = isXopcDatabaseOpen() && isAssistantConversation(input.conversationId);
+  const taskStableGuidance = taskContextAssembler.buildTaskExecutionStaticGuidance?.(input.conversationId) ?? '';
+  const taskContext = [
+    taskContextAssembler.buildTaskExecutionDirective(
+      input.conversationId,
+      taskStableGuidance ? { includeStaticGuidance: false } : undefined,
+    ),
+    skipDelegatedDirective ? '' : taskContextAssembler.buildDelegatedTaskDirective(input.conversationId),
+  ].filter(Boolean).join('\n');
   const contextImages = sourceContexts.flatMap((context) => context.images ?? []);
   const sourceImages = resolveImageHandlingStrategy(modelRef) === 'native'
     ? [...(input.sourceImages ?? []), ...contextImages]
@@ -220,6 +229,7 @@ export async function runDirectAgentTurn(
     gatewayRunStartedMonotonic: input.gatewayRunStartedMonotonic,
     preparationTimings: { ...preparationTimings, directPreparationMs: performance.now() - directStartedAt },
     userMessage: sourceEnrichedMessage,
+    ...(taskStableGuidance ? { stableSystemContext: taskStableGuidance } : {}),
     dynamicSystemContext: [userContext.dynamicSystemContext, taskContext].filter(Boolean).join('\n\n'),
     llmImages,
     presentation: input.presentation,
