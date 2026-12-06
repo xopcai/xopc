@@ -255,6 +255,7 @@ export const UiSurfaceActionResponseSchema = z.strictObject({
   effects: z.array(HostEffectSpecSchema).max(8).default([]),
   hiddenContextId: z.string().trim().min(1).max(128).optional(),
   triggeredRunId: z.string().trim().min(1).max(128).optional(),
+  continuation: z.enum(['queued', 'started']).optional(),
 });
 
 export type UiSurfaceActionResponse = z.infer<typeof UiSurfaceActionResponseSchema>;

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { Type } from '@sinclair/typebox';
+import { mcpAppResourcePath } from '@xopcai/gateway-contract';
 import {
   createAgentSession, createMcpExtension, createToolSearchExtension, DefaultResourceLoader,
   ModelRuntime, SessionManager, SettingsManager, type AgentSession, type ExtensionFactory,
@@ -36,36 +37,44 @@ afterEach(async () => {
 });
 
 // The same small protocol server runs over real stdio and Streamable HTTP transports.
-const protocol = (clippingTools: boolean) => `
+const protocol = (clippingTools: boolean, apps: boolean) => `
 let changed = false;
+let supportsApps = false;
 function respond(q) {
-  if (q.method === 'initialize') return { protocolVersion: '2025-03-26',
+  if (q.method === 'initialize') {
+    supportsApps = q.params.capabilities.extensions?.['io.modelcontextprotocol/ui']?.mimeTypes.includes('text/html;profile=mcp-app') === true;
+    return { protocolVersion: '2025-03-26',
     serverInfo: {name: 'sdk-fixture', version: '1'},
     capabilities: {tools: {listChanged: true}, resources: {}} };
+  }
   if (q.method === 'tools/list') return {tools: (changed ? ['fresh'] : ${JSON.stringify(clippingTools ? ['clip_save', 'article_read'] : ['lookup', 'invalid', 'refresh', 'slow', 'a-b', 'a_b'])}).map(name => ({
     name, description: name === 'article_read' ? 'Extract readable text from a supplied webpage or HTML'
       : name === 'clip_save' ? 'Save a user-requested article as Markdown' : 'SDK fixture documentation ' + name,
     inputSchema: {type: 'object', properties: {}},
-    outputSchema: {type: 'object', properties: {records: {type: 'number'}}, required: ['records']}
+    outputSchema: {type: 'object', properties: {records: {type: 'number'}}, required: ['records']},
+    ...(${apps} && supportsApps && name === 'lookup' ? { _meta: { ui: { resourceUri: 'ui://fixture/cards.html' } } } : {})
   }))};
   if (q.method === 'tools/call') {
     if (q.params.name === 'refresh') changed = true;
     return {content: [{type: 'text', text: 'fixture evidence: ' + q.params.name}],
-      structuredContent: {records: q.params.name === 'invalid' ? 'invalid-number' : 7}};
+      structuredContent: {records: q.params.name === 'invalid' ? 'invalid-number' : 7},
+      ...(${apps} && q.params.name === 'lookup' ? { _meta: { widgetLabel: 'UI-only label' } } : {}) };
   }
   if (q.method === 'resources/list') return {resources: [{uri: 'fixture://note', name: 'Note'}]};
   if (q.method === 'resources/templates/list') return {resourceTemplates: [{uriTemplate: 'fixture://{id}', name: 'Notes'}]};
-  if (q.method === 'resources/read') return {contents: [{uri: q.params.uri, text: 'resource evidence'}]};
+  if (q.method === 'resources/read') return {contents: [supportsApps && q.params.uri === 'ui://fixture/cards.html'
+    ? {uri: q.params.uri, mimeType: 'text/html;profile=mcp-app', text: '<!doctype html><html><body>Fixture dashboard</body></html>'}
+    : {uri: q.params.uri, text: 'resource evidence'}]};
   throw new Error('Unsupported fixture method: ' + q.method);
 }`;
 
-async function fixture(transport: 'stdio' | 'http', host = false, exposure: 'deferred' | 'codemode' | 'direct' | 'hidden' = 'deferred', serverName = 'fixture') {
+async function fixture(transport: 'stdio' | 'http', host = false, exposure: 'deferred' | 'codemode' | 'direct' | 'hidden' = 'deferred', serverName = 'fixture', apps = false) {
   const root = await mkdtemp(join(tmpdir(), 'xopc-pi-mcp-sdk-'));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   vi.stubEnv('PI_CODING_AGENT_DIR', root);
   vi.stubEnv('XOPC_STATE_DIR', root);
   vi.stubEnv('OPENAI_API_KEY', 'fixture');
-  const commands = protocol(serverName !== 'fixture');
+  const commands = protocol(serverName !== 'fixture', apps);
   const started = join(root, 'request-started');
   const cancelled = join(root, 'request-cancelled');
   let config: McpServerConfig;
@@ -116,18 +125,30 @@ createInterface({input: process.stdin}).on('line', line => {
   }
   if (host) {
     const { EmbeddedSessionRunnerPool } = await import('../session-runner.js');
-    const { InMemoryTranscriptRuntime } = await import('../transcript-runtime.js');
+    const { createSqliteTranscriptRuntime, InMemoryTranscriptRuntime } = await import('../transcript-runtime.js');
     const { prepareNativeMcpConfig } = await import('../../mcp/native-mcp.js');
-    const transcriptRuntime = new InMemoryTranscriptRuntime({ runtimeId: crypto.randomUUID(), cwd: root });
+    const conversationId = crypto.randomUUID();
+    let transcriptRuntime: import('../transcript-runtime.js').EmbeddedTranscriptRuntime = new InMemoryTranscriptRuntime({ runtimeId: conversationId, cwd: root });
+    if (apps) {
+      const { closeXopcDatabase, ensureSessionRecord } = await import('../../../storage/sqlite/index.js');
+      const { SessionStore } = await import('../../../session/store.js');
+      const { ConfigSchema } = await import('../../../config/schema.js');
+      const { initializeTestAgentCatalog } = await import('../../../agent-catalog/test-support.js');
+      initializeTestAgentCatalog({ agents: [{ id: 'main', enabled: true, workspace: root }] });
+      cleanup.push(async () => closeXopcDatabase());
+      ensureSessionRecord(conversationId, root, { agentId: 'main' });
+      transcriptRuntime = await createSqliteTranscriptRuntime({ conversationId, sessionStore: new SessionStore({ config: ConfigSchema.parse({}) }) });
+    }
     const pool = new EmbeddedSessionRunnerPool({ isEnabled: () => true });
-    const mcp = await prepareNativeMcpConfig({ mcp: { servers: { [serverName]: config } } } as never, root);
+    const mcpConfig = { servers: { [serverName]: config } };
+    const mcp = await prepareNativeMcpConfig({ mcp: mcpConfig } as never, root);
     const acquired = await pool.acquire({ runtimeId: transcriptRuntime.runtimeId, transcriptId: transcriptRuntime.transcriptId,
       workspaceDir: root, model, modelRef: 'openai/fixture', tools: [], systemPrompt: 'Native MCP fixture',
       thinkingLevel: 'off', transcriptRuntime, mcp,
       codemode: { enabled: exposure === 'deferred', timeoutMs: 5000, maxConcurrentCalls: 4, maxCalls: 8, maxOutputTokens: 4000 },
     });
     cleanup.push(async () => { pool.evictAll(); await pool.drainShutdowns(); });
-    return { session: acquired.session, pool, acquired, started, cancelled };
+    return { session: acquired.session, pool, acquired, started, cancelled, conversationId, mcpConfig, root };
   }
   const before = vi.fn(() => undefined as { block: true; reason: string } | undefined);
   const results: string[] = [];
@@ -210,6 +231,37 @@ it.each(['stdio', 'http'] as const)('uses the public MCP extension over %s with 
   const resource = await call(session, 'read_mcp_resource', { server: 'fixture', uri: 'fixture://note' });
   expect(JSON.stringify(resource.result)).toContain('resource evidence');
 }, 20_000);
+
+it.each(['stdio', 'http'] as const)('opens an MCP App from the production pi tool and serves its HTML over %s', async transport => {
+  const { session, conversationId, mcpConfig, root } = await fixture(transport, true, 'direct', 'fixture', true);
+  const { listUiSurfacesForConversation } = await import('../../../storage/sqlite/ui-surface-repository.js');
+  const { ConfigSchema } = await import('../../../config/schema.js');
+  const { createHonoApp } = await import('../../../gateway/hono/app.js');
+  const auth = { mode: 'token' as const, token: 'mcp-app-fixture-token' };
+  const config = ConfigSchema.parse({ gateway: { auth }, mcp: mcpConfig });
+  const app = createHonoApp({ service: {
+    currentConfig: config,
+    agentService: { getResolvedWorkspaceForSession: () => root },
+    getConfig: () => config,
+    getResolvedAuth: () => auth,
+    isGatewayReady: () => true,
+  } as unknown as import('../../../gateway/service.js').GatewayService });
+
+  const invoked = await call(session, 'mcp__fixture__lookup', {});
+  expect(invoked.result).toMatchObject({
+    role: 'toolResult',
+    isError: false,
+    details: { delivery: { presentation: { kind: 'mcp_app', resourceUri: 'ui://fixture/cards.html' } } },
+  });
+  expect(JSON.stringify(invoked.result)).not.toContain('UI-only label');
+  const surfaces = listUiSurfacesForConversation(conversationId!);
+  expect(surfaces).toHaveLength(1);
+  expect(surfaces[0].uiMeta).toMatchObject({ structuredContent: { records: 7 }, resultMeta: { widgetLabel: 'UI-only label' } });
+
+  const response = await app.request(mcpAppResourcePath(surfaces[0].surfaceId), { headers: { Authorization: `Bearer ${auth.token}` } });
+  expect(response.status).toBe(200);
+  expect(await response.text()).toContain('Fixture dashboard');
+}, 25_000);
 
 it.each(['stdio', 'http'] as const)('cancels an actual %s nested MCP request when its pi session is aborted', async transport => {
   const { session, started, cancelled } = await fixture(transport);

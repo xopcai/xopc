@@ -11,6 +11,7 @@ import { getExternalConversationAgent } from '../../../agent/external/index.js';
 import { capabilityHttpContext, capabilityHttpError } from '../../../capabilities/adapters/http.js';
 import { CapabilityError, type CapabilityDispatcher } from '../../../capabilities/runtime/dispatcher.js';
 import { createProductDispatcher } from '../../../capabilities/runtime/product.js';
+import { findSessionInput } from '../../../storage/sqlite/session-input-repository.js';
 import {
   getUiSurface,
   listUiSurfacesForConversation,
@@ -20,7 +21,7 @@ import {
 import {
   executeUiSurfaceAction,
   type UiSurfaceActionErrorCode,
-  type UiSurfaceAgentTurnTriggerContext,
+  type UiSurfaceAgentTurnTrigger,
 } from '../../../ui-surface/surface-service.js';
 import { createLogger } from '../../../utils/logger.js';
 import { externalAgentAccessError } from '../../security/external-agent-access.js';
@@ -34,9 +35,7 @@ const TranscriptIdQuerySchema = z.string().trim().min(1).max(128);
 
 export interface RegisterUiSurfaceRoutesOptions {
   createDispatcher?: (deps: Pick<AuthenticatedRouteDeps, 'service'>) => CapabilityDispatcher;
-  onTriggerAgentTurn?: (
-    ctx: UiSurfaceAgentTurnTriggerContext,
-  ) => string | undefined | Promise<string | undefined>;
+  onTriggerAgentTurn?: UiSurfaceAgentTurnTrigger;
 }
 
 function defaultProductDispatcher(deps: Pick<AuthenticatedRouteDeps, 'service'>): CapabilityDispatcher {
@@ -61,10 +60,10 @@ function defaultProductDispatcher(deps: Pick<AuthenticatedRouteDeps, 'service'>)
 function createDefaultAgentTurnTrigger(
   deps: Pick<AuthenticatedRouteDeps, 'service'>,
   principal: GatewayPrincipal,
-): (ctx: UiSurfaceAgentTurnTriggerContext) => Promise<string | undefined> {
-  return async ({ surface, envelope, binding, hiddenContext }) => {
+): UiSurfaceAgentTurnTrigger {
+  return async ({ surface, envelope, binding, hiddenContextId, summaryText, commitAcceptedAction }) => {
     const submitSessionInput = deps.service?.submitSessionInput?.bind(deps.service);
-    if (!submitSessionInput) return undefined;
+    if (!submitSessionInput) return { accepted: false };
 
     const externalForbidden = externalAgentAccessError(
       getExternalConversationAgent(surface.conversationId),
@@ -80,14 +79,14 @@ function createDefaultAgentTurnTrigger(
         },
         `Skipped UI surface continuation turn: ${externalForbidden}`,
       );
-      return undefined;
+      return { accepted: false };
     }
 
-    const clientMessageId = `ui-surface:${surface.surfaceId}:${hiddenContext.id}`.slice(0, 128);
+    const clientMessageId = `ui-surface:${hiddenContextId}`;
     const content = [
       `[UI Surface Action — ${surface.title}]`,
       `Surface: ${surface.surfaceId} · Action: ${envelope.action.name} · Intent: ${binding.intent}`,
-      hiddenContext.summaryText,
+      summaryText,
     ].join('\n');
 
     try {
@@ -98,12 +97,10 @@ function createDefaultAgentTurnTrigger(
         delivery: 'next',
         origin: { type: 'system', source: 'internal' },
         content,
-      });
+      }, { commitWithInput: commitAcceptedAction });
 
-      if (!submitted || typeof submitted !== 'object' || submitted.ok === false) {
-        const code = submitted && typeof submitted === 'object' && 'code' in submitted
-          ? String(submitted.code)
-          : 'UNKNOWN';
+      if (!submitted.ok) {
+        const { code } = submitted;
         log.warn(
           {
             surfaceId: surface.surfaceId,
@@ -112,31 +109,19 @@ function createDefaultAgentTurnTrigger(
             code,
             phase: 'trigger_agent_turn',
           },
-          `UI surface continuation turn was not accepted (${code}); hidden context remains persisted`,
+          `UI surface continuation turn was not accepted (${code})`,
         );
-        return undefined;
+        return { accepted: false };
       }
 
-      const latestState = deps.service?.getSessionInputState?.(surface.conversationId) ?? submitted.state;
-      const matched = latestState?.inputs?.find((item) => item.clientMessageId === clientMessageId);
-      const matchedRunId = matched?.runId?.trim();
-      if (matchedRunId) return matchedRunId;
-      if (matched?.status === 'running' && latestState?.activeRunId?.trim()) {
-        return latestState.activeRunId.trim();
-      }
-      return undefined;
+      const matched = submitted.state.inputs.find(item => item.clientMessageId === clientMessageId);
+      const runId = matched?.runId ?? (matched?.status === 'running' ? submitted.state.activeRunId : undefined);
+      return { accepted: true, runId };
     } catch (error) {
-      log.warn(
-        {
-          err: error,
-          surfaceId: surface.surfaceId,
-          conversationId: surface.conversationId,
-          actionName: envelope.action.name,
-          phase: 'trigger_agent_turn',
-        },
-        'Failed to trigger automatic UI surface continuation turn; hidden context remains persisted',
-      );
-      return undefined;
+      // A notification can fail after the input is committed. The stored receipt settles acceptance.
+      const persisted = findSessionInput(surface.conversationId, clientMessageId);
+      if (persisted) return { accepted: true, runId: persisted.runId };
+      throw error;
     }
   };
 }
@@ -152,6 +137,8 @@ function uiSurfaceErrorStatus(code: UiSurfaceActionErrorCode): ContentfulStatusC
       return 404;
     case 'SURFACE_LOCKED':
       return 409;
+    case 'TURN_NOT_ACCEPTED':
+      return 503;
   }
 }
 

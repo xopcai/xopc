@@ -351,17 +351,20 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
     };
   }, [shouldSyncSelectionRef]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const handler = (e: Event) => {
       if (options.receiveExternalFill === false) return;
       const d = (e as CustomEvent<FillChatComposerDetail>).detail;
       if (typeof d?.text !== 'string') return;
-      onExternalTextReplace?.(d);
-      resetEditor({ nextText: d.text, focus: true });
+      if (d.conversationId !== undefined && d.conversationId !== options.conversationId) return;
+      if (d.replace !== false) onExternalTextReplace?.(d);
+      const draft = valueRef.current;
+      const nextText = d.replace === false && draft ? `${draft}\n\n${d.text}` : d.text;
+      resetEditor({ nextText, focus: true });
     };
     window.addEventListener(FILL_CHAT_COMPOSER_EVENT, handler);
     return () => window.removeEventListener(FILL_CHAT_COMPOSER_EVENT, handler);
-  }, [onExternalTextReplace, options.receiveExternalFill, resetEditor]);
+  }, [onExternalTextReplace, options.conversationId, options.receiveExternalFill, resetEditor]);
 
   const onWireInput = useCallback((wire: string, caret: number) => {
     valueRef.current = wire;
