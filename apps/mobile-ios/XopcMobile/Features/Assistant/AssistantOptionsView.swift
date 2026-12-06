@@ -240,6 +240,21 @@ struct AssistantSessionActionsView: View {
                     .disabled(options.isLoading || options.isSaving)
                     .accessibilityIdentifier("assistant-fast-mode-toggle")
                 }
+                NavigationLink {
+                    AssistantApprovalPolicyView(
+                        configuration: configuration,
+                        conversation: conversation,
+                        options: options,
+                        isRunBusy: state.isSending || state.runID != nil
+                    )
+                } label: {
+                    optionRow(
+                        LocalizedStringKey(locale.language.languageCode?.identifier == "zh" ? "操作审批" : "Approval mode"),
+                        value: options.approvalSummary(locale: locale),
+                        symbol: options.approvalSymbol
+                    )
+                }
+                .accessibilityIdentifier("assistant-option-approval")
             }
             if !isTaskConversation {
                 Button {
@@ -292,12 +307,17 @@ struct AssistantSessionActionsView: View {
     }
 
     private func loadOptions() async {
-        guard let conversation, !options.isLoading, sharedOptions == nil || options.models.isEmpty else { return }
-        await options.load(
-            conversation,
-            using: GatewayClient(configuration: configuration),
-            cacheScope: ComposerDraftStore.accountScope(configuration)
-        )
+        guard let conversation else { return }
+        let client = GatewayClient(configuration: configuration)
+        if !options.isLoading, sharedOptions == nil || options.models.isEmpty {
+            await options.load(
+                conversation,
+                using: client,
+                cacheScope: ComposerDraftStore.accountScope(configuration)
+            )
+            return
+        }
+        await options.loadInteractionPolicy(for: conversation, using: client)
     }
 
     private func reloadContext() {

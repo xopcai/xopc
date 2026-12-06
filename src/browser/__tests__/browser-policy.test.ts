@@ -25,4 +25,31 @@ describe('browser action risk policy', () => {
     expect(classifyBrowserRisk({ action: 'fill', revision: 1, ref: 'e1', value: '123' }, node(['sensitive'])))
       .toBe('sensitive');
   });
+
+  it('requires the action policy for a coordinate click without a semantic target', () => {
+    expect(classifyBrowserRisk({ action: 'click_at', x: 50, y: 50 })).toBe('external_effect');
+  });
+
+  it('avoids false positives on article links and read-only search submit buttons', () => {
+    expect(classifyBrowserRisk(
+      { action: 'click', revision: 1, ref: 'e1' },
+      { ref: 'e1', role: 'link', name: 'First post', states: [] },
+    )).toBe('read');
+    expect(classifyBrowserRisk(
+      { action: 'click', revision: 1, ref: 'e1' },
+      { ref: 'e1', role: 'button', name: 'Search', states: ['submit', 'get-form'] },
+    )).toBe('draft');
+    expect(classifyBrowserRisk(
+      { action: 'click', revision: 1, ref: 'e1' },
+      { ref: 'e1', role: 'button', name: 'Search', states: ['submit'] },
+    )).toBe('external_effect');
+    expect(classifyBrowserRisk(
+      { action: 'click', revision: 1, ref: 'e1' },
+      { ref: 'e1', role: 'button', name: 'Publish', states: ['submit'] },
+    )).toBe('external_effect');
+    expect(classifyBrowserRisk(
+      { action: 'click', revision: 1, ref: 'e1' },
+      { ref: 'e1', role: 'link', name: 'Delete account', states: [] },
+    )).toBe('destructive');
+  });
 });

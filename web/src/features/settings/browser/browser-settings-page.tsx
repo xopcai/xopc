@@ -121,4 +121,4 @@ function Toggle({ label, description, checked, onChange }: { label: string; desc
     </button>
   </div>;
 }
-function Policy({ zh, label, value, onChange }: { zh: boolean; label: string; value: 'allow' | 'deny'; onChange: (value: 'allow' | 'deny') => void }) { const options = [{ value: 'allow', label: zh ? '允许' : 'Allow' }, { value: 'deny', label: zh ? '拒绝' : 'Deny' }]; return <Field label={label}><PopoverSelect value={value} options={options} placeholder={zh ? '选择策略' : 'Choose a policy'} allowEmpty={false} onChange={(next) => onChange(next as typeof value)} /></Field>; }
+function Policy({ zh, label, value, onChange }: { zh: boolean; label: string; value: 'allow' | 'ask' | 'deny'; onChange: (value: 'allow' | 'ask' | 'deny') => void }) { const options = [{ value: 'allow', label: zh ? '允许' : 'Allow' }, { value: 'ask', label: zh ? '操作前确认' : 'Ask before acting' }, { value: 'deny', label: zh ? '拒绝' : 'Deny' }]; return <Field label={label}><PopoverSelect value={value} options={options} placeholder={zh ? '选择策略' : 'Choose a policy'} allowEmpty={false} onChange={(next) => onChange(next as typeof value)} /></Field>; }

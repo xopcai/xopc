@@ -40,6 +40,28 @@ describe('lazy route bundles', () => {
     }
   });
 
+  it('loads session-authorization endpoints without capturing neighboring session routes', () => {
+    for (const path of [
+      '/api/sessions/session-1/interaction-policy',
+      '/api/sessions/session-1/approvals',
+      '/api/sessions/session-1/approvals/grant-1',
+      '/api/sessions/session-1/approvals/all',
+      '/api/settings/trust-policy',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('session-authorization');
+    }
+    for (const path of [
+      '/api/sessions/session-1',
+      '/api/sessions/session-1/input-control',
+      '/api/sessions/session-1/interaction-policy/extra',
+      '/api/sessions/session-1/approvals/grant-1/extra',
+      '/api/settings/trust-policy/extra',
+      '/api/settings/other',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('session-authorization');
+    }
+  });
+
   it('loads calendar endpoints without capturing neighboring routes', () => {
     for (const path of [
       '/api/calendar/occurrences',

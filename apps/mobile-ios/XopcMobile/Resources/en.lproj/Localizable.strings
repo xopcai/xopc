@@ -1602,3 +1602,15 @@
 "下次运行 · %@" = "Next run · %@";
 "高优先级" = "High priority";
 "资料范围" = "File scope";
+"运行终端命令" = "Run a terminal command";
+"运行含文件删除的命令" = "Run a command that deletes files";
+"命令会直接删除文件，可能无法恢复。" = "The command deletes files directly. Recovery may be impossible.";
+"命令" = "Command";
+"运行目录" = "Working directory";
+"删除对象" = "Files to delete";
+"命令预览已截断。" = "The command preview has been shortened.";
+"此命令可能访问网络。" = "This command may connect to the internet.";
+"此命令将在工作区外运行。" = "The command runs outside the workspace.";
+"会话授权仅适用于相同命令和运行目录。" = "Session approval applies to the same command and directory.";
+"本会话内允许" = "Allow for this session";
+"仅允许本次" = "Allow once";

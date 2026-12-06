@@ -91,6 +91,18 @@ describe('compact run transport', () => {
     expect(outputs[5]).toMatchObject({ payload: { data: { payload: { toolCallId: 'c', status: 'error' } } } });
     expect(JSON.stringify(outputs)).not.toMatch(/secret-path|secret-output|errorMessage|"args"|"result"/);
   });
+  it('keeps the approval wait status without exposing tool output', () => {
+    const mapper = new ChatStreamMapper({ runId: 'r', conversationId: 'c', channel: 'webchat' });
+    const [end] = mapper.map({
+      type: 'tool_execution_end',
+      toolCallId: 'command',
+      toolName: 'exec_command',
+      result: { content: [{ type: 'text', text: 'private-output' }], details: { status: 'waiting', kind: 'approval', waitId: 'internal-id' } },
+    });
+    const output = compactRunEvent(new RealtimeBroker().publish('run:r', end.type, end));
+    expect(output).toMatchObject({ payload: { data: { payload: { result: { details: { status: 'waiting', kind: 'approval' } } } } } });
+    expect(JSON.stringify(output)).not.toMatch(/private-output|internal-id/);
+  });
   it.each(['error', 'clarify_request', 'run_end', 'tts_audio', 'review'])('retains %s', type => {
     const event = new RealtimeBroker().publish('run:r', type, { type, payload: { message: 'important' } });
     expect(compactRunEvent(event)).toEqual(event);

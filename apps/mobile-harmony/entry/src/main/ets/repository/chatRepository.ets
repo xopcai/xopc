@@ -13,6 +13,8 @@ import {
   XopcSessionList, XopcSessionItem, XopcHistory, XopcCreateSession,
   XopcRun, XopcAbort, XopcRename, XopcChatAttachment,
   XopcChatModels, XopcChatAgents, XopcAgentConfig, XopcInputState, XopcContextRef,
+  XopcSessionApprovalGrant, XopcSessionInteractionPolicyPayload, XopcSessionInteractionPolicyPatch,
+  XopcSessionApprovalRevokePayload,
   XopcInputResult, XopcExecutionDetail, XopcNextTurnSuggestion, XopcNextTurnSuggestionResponse,
   XopcSessionHandoffRequest, XopcSessionHandoffResponse, XopcSidebarTaskGroup,
   XopcSecretRequestView, XopcSecretSubmission, XopcSecretRequestsListResponse,
@@ -513,6 +515,45 @@ export class XopcChatRepository {
     gatewaySession.assertConnection(connection);
     if (!result.payload) throw new Error('INVALID_AGENT_CONFIG');
     return result.payload;
+  }
+  async interactionPolicy(id: string): Promise<XopcSessionInteractionPolicyPayload> {
+    const connection = gatewaySession.connectionRevision();
+    const result = JSON.parse(
+      await gatewaySession.request('/api/sessions/' + encodeURIComponent(id) + '/interaction-policy'),
+    ) as XopcPayload<XopcSessionInteractionPolicyPayload>;
+    gatewaySession.assertConnection(connection);
+    if (!result.payload) throw new Error('INVALID_INTERACTION_POLICY');
+    return result.payload;
+  }
+  async updateInteractionPolicy(
+    id: string,
+    patch: XopcSessionInteractionPolicyPatch,
+  ): Promise<XopcSessionInteractionPolicyPayload> {
+    const connection = gatewaySession.connectionRevision();
+    const result = JSON.parse(
+      await gatewaySession.request(
+        '/api/sessions/' + encodeURIComponent(id) + '/interaction-policy',
+        'PATCH',
+        JSON.stringify(patch),
+      ),
+    ) as XopcPayload<XopcSessionInteractionPolicyPayload>;
+    gatewaySession.assertConnection(connection);
+    if (!result.payload) throw new Error('INVALID_INTERACTION_POLICY');
+    return result.payload;
+  }
+  async revokeApprovalGrant(id: string, grantId: string): Promise<XopcSessionApprovalGrant[]> {
+    const connection = gatewaySession.connectionRevision();
+    const draft = await this.draft(id);
+    gatewaySession.assertConnection(connection);
+    if (draft) return [];
+    const result = JSON.parse(
+      await gatewaySession.request(
+        '/api/sessions/' + encodeURIComponent(id) + '/approvals/' + encodeURIComponent(grantId),
+        'DELETE',
+      ),
+    ) as XopcPayload<XopcSessionApprovalRevokePayload>;
+    gatewaySession.assertConnection(connection);
+    return Array.isArray(result.payload?.grants) ? result.payload!.grants : [];
   }
   async rememberModel(agentId: string, model: string, thinkingLevel?: string): Promise<void> {
     const gatewayId = gatewaySession.currentProfile()?.gatewayId;

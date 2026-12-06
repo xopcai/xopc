@@ -4,6 +4,38 @@ import { delimiter } from 'node:path';
 
 export type NativeCommandSandbox = { access: 'read-only' | 'workspace-write'; network: boolean; workspace: string };
 
+let nativeSandboxAvailabilityPromise: Promise<boolean> | undefined;
+
+/** Detect whether the host OS provides a supported native command sandbox (`sandbox-exec` or `bwrap`). */
+export function isNativeSandboxAvailable(): Promise<boolean> {
+  if (!nativeSandboxAvailabilityPromise) {
+    nativeSandboxAvailabilityPromise = (async () => {
+      if (process.platform === 'darwin') {
+        try {
+          await access('/usr/bin/sandbox-exec');
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      if (process.platform === 'linux') {
+        const candidates = (process.env.PATH ?? '/usr/bin:/bin').split(delimiter).map(path => `${path}/bwrap`);
+        for (const path of candidates) {
+          try {
+            await access(path);
+            return true;
+          } catch {
+            // Try next PATH entry.
+          }
+        }
+        return false;
+      }
+      return false;
+    })();
+  }
+  return nativeSandboxAvailabilityPromise;
+}
+
 /** The selected OS boundary must be available; execution never falls back to an unrestricted host. */
 export async function sandboxCommand(launch: { executable: string; args: string[]; shell: boolean }, sandbox: NativeCommandSandbox) {
   const workspace = await realpath(sandbox.workspace);

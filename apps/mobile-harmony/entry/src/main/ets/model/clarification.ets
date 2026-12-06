@@ -1,5 +1,14 @@
 export interface XopcClarificationChoice { id: string; label: string; description?: string; }
-export interface XopcClarificationApproval { operation: string; target?: string; impact?: string; argumentsPreview?: Object; }
+export interface XopcApprovalCommand {
+  text: string; workingDirectory?: string; removalTargets?: string[];
+  mayAccessNetwork?: boolean; outsideWorkspace?: boolean; truncated?: boolean;
+}
+export interface XopcApprovalCommandArguments { cmd?: string; command?: string; cwd?: string; }
+export interface XopcApprovalRememberScope { label: string; }
+export interface XopcClarificationApproval {
+  operation: string; target?: string; impact?: string; argumentsPreview?: Object;
+  command?: XopcApprovalCommand; riskTier?: string; allowedDecisions?: string[]; rememberScope?: XopcApprovalRememberScope;
+}
 export interface XopcClarificationQuestion {
   id: string; header: string; question: string; type: string;
   choices?: XopcClarificationChoice[]; recommendedChoiceId?: string;

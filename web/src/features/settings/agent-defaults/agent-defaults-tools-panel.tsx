@@ -1,4 +1,5 @@
 import { toolGroup, toolGroupLabel } from './tool-presentation';
+import { TrustPolicySection } from './trust-policy-section';
 import { Search, SlidersHorizontal } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
@@ -74,7 +75,9 @@ export function AgentDefaultsToolsPanel({
   ];
 
   return (
-    <section className="rounded-xl bg-surface-hover/20 p-5">
+    <>
+      <TrustPolicySection zh={zh} />
+      <section className="rounded-xl bg-surface-hover/20 p-5">
       <div>
         <h2 className="text-base font-semibold text-fg">{zh ? '默认工具权限' : 'Default tool permissions'}</h2>
         <p className="mt-1 text-sm text-fg-muted">{zh ? '允许：直接执行；询问：执行前确认；禁用：智能体无法使用。分组只解释用途；命令、组合工具的实际读写与外部影响取决于调用内容，请逐项核对。' : 'Allow runs directly, Ask requires confirmation, and Deny makes the tool unavailable.'}</p>
@@ -120,5 +123,6 @@ export function AgentDefaultsToolsPanel({
         {visibleTools.length === 0 ? <p className="px-4 py-10 text-center text-sm text-fg-muted">{zh ? '没有匹配的工具。' : 'No matching tools.'}</p> : null}
       </div>
     </section>
+    </>
   );
 }

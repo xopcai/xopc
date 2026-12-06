@@ -84,6 +84,36 @@ export type ClarificationWaitSnapshot = {
 export type ClarificationResponseAction = 'answer' | 'agent_decide' | 'cancel';
 
 export const CLARIFICATION_ANSWER_LIMIT = 8_000;
+const approvalCommandSchema = z.object({
+  text: z.string().min(1).max(8_000),
+  workingDirectory: z.string().max(2_000).optional(),
+  removalTargets: z.array(z.string().min(1).max(500)).max(5).optional(),
+  mayAccessNetwork: z.boolean().optional(),
+  outsideWorkspace: z.boolean().optional(),
+  truncated: z.boolean().optional(),
+}).strict();
+export type ApprovalCommand = z.infer<typeof approvalCommandSchema>;
+
+/** Recognize a leading rm and list only literal arguments from its first command. */
+export function readApprovalRemovalTargets(command: string): string[] | undefined {
+  if (!/^\s*(?:(?:\/usr)?\/bin\/)?rm(?:\s|$)/.test(command)) return undefined;
+  const literal = /[ \t]+(?:"([^"$`\\\n]+)"|'([^'\n]+)'|([^\s;|&<>$"'\\`*?[\]{}()~]+))/gy;
+  literal.lastIndex = /^\s*(?:(?:\/usr)?\/bin\/)?rm/.exec(command)![0].length;
+  const targets: string[] = [];
+  let index = literal.lastIndex;
+  let options = true;
+  for (let word = literal.exec(command); word; word = literal.exec(command)) {
+    index = literal.lastIndex;
+    if (!/^(?:\s|[;|&<>\n]|$)/.test(command.slice(index))) return [];
+    const value = word[1] ?? word[2] ?? word[3]!;
+    if (options && value === '--') { options = false; continue; }
+    if (options && value.startsWith('-')) continue;
+    if (targets.length >= 5 || value.length > 500) return [];
+    targets.push(value);
+  }
+  return /^\s*(?:[;|&<>\n]|$)/.test(command.slice(index)) ? targets : [];
+}
+
 export const clarificationPresentationSchema = z.object({
   schemaVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   questions: clarificationQuestionsSchema.optional(),
@@ -99,6 +129,14 @@ export const clarificationPresentationSchema = z.object({
     target: z.string().max(2_000).optional(),
     impact: z.string().max(4_000).optional(),
     argumentsPreview: z.record(z.string(), z.unknown()).optional(),
+    command: approvalCommandSchema.optional(),
+    riskTier: z.enum(['tier2', 'tier3']).optional(),
+    rationale: z.string().max(1_000).optional(),
+    allowedDecisions: z.array(z.enum(['approve', 'approve_session', 'deny'])).min(1).max(3).optional(),
+    rememberScope: z.object({
+      signature: z.string().min(1).max(256),
+      label: z.string().min(1).max(200),
+    }).strict().optional(),
   }).strict().optional(),
 });
 export type ClarificationPresentation = z.infer<typeof clarificationPresentationSchema>;
@@ -129,7 +167,7 @@ export const clarificationSubmissionSchema = z.object({
     choiceId: z.string().min(1).max(160).optional(),
     text: z.string().trim().max(CLARIFICATION_ANSWER_LIMIT).optional(),
   }).strict().optional(),
-  decision: z.enum(['approve', 'deny']).optional(),
+  decision: z.enum(['approve', 'approve_session', 'deny']).optional(),
 }).strict();
 export const clarificationResponseCommandSchema = clarificationSubmissionSchema.extend({
   action: z.enum(['answer', 'agent_decide', 'cancel']),
@@ -178,7 +216,24 @@ export function normalizeClarificationSubmission(question: Question, raw: unknow
   }
   if (input.schemaVersion === 2 || input.answers !== undefined) throw new Error('Unexpected multi-question response');
   if (question.kind === 'approval') {
-    if (input.response || !input.decision) throw new Error('An explicit approval decision is required');
+    if (!input.decision) throw new Error('An explicit approval decision is required');
+    const allowedDecisions = question.approval?.allowedDecisions;
+    if (allowedDecisions && !allowedDecisions.includes(input.decision)) {
+      throw new Error('Disallowed approval decision');
+    }
+    if (input.decision === 'approve_session' && (!question.approval?.rememberScope || question.approval.riskTier === 'tier3')) {
+      throw new Error('Session approval is not permitted for this action');
+    }
+    if (input.decision === 'deny' && input.response) {
+      if (input.response.choiceId) throw new Error('Approval denial does not accept a choiceId');
+      const guidance = input.response.text?.trim() ?? '';
+      return {
+        answer: guidance ? `deny\nUser guidance: ${guidance}` : 'deny',
+        decision: 'deny',
+        ...(guidance ? { response: { text: guidance } } : {}),
+      };
+    }
+    if (input.response) throw new Error('An explicit approval decision is required');
     return { answer: input.decision, decision: input.decision };
   }
   if (input.decision || !input.response) throw new Error('A structured response is required');

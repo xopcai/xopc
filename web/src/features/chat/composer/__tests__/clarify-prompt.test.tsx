@@ -127,4 +127,47 @@ describe('clarify prompt', () => {
     await act(async () => vi.advanceTimersByTime(2100));
     expect(button(labels.clarifyApprove).disabled).toBe(true); expect(props.onSubmit).toHaveBeenCalledTimes(1);
   });
+  it('supports approve_session when allowed, hides it for tier3, and preserves deny guidance on bottom Deny', async () => {
+    props.prompt = {
+      ...props.prompt!,
+      kind: 'approval',
+      choiceDetails: undefined,
+      approval: {
+        operation: 'Run command: pnpm install',
+        riskTier: 'tier2',
+        allowedDecisions: ['approve', 'approve_session', 'deny'],
+        rememberScope: { signature: 'exec:pnpm:install', label: 'Allow `pnpm install *` this session' },
+      },
+    };
+    await render();
+    await click(labels.clarifyApproveForSession);
+    expect(props.onSubmit).toHaveBeenCalledWith({ decision: 'approve_session' });
+
+    // Tier 3 hides approve_session and bottom Deny carries typed guidance text.
+    props.onSubmit = vi.fn();
+    props.prompt = {
+      ...props.prompt,
+      requestId: 'q-tier3',
+      approval: {
+        operation: 'git push --force origin main',
+        riskTier: 'tier3',
+        allowedDecisions: ['approve', 'deny'],
+        rememberScope: { signature: 'ignored', label: 'Should not appear' },
+      },
+    };
+    await render();
+    expect(button(labels.clarifyApproveForSession)).toBeUndefined();
+    await click(labels.clarifyCompose);
+    await act(async () => {
+      const input = container.querySelector('input[type="text"]') as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Use a feature branch instead');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const denyButtons = Array.from(container.querySelectorAll('button')).filter(b => b.textContent?.includes(labels.clarifyDeny));
+    await act(async () => denyButtons[denyButtons.length - 1].click());
+    expect(props.onSubmit).toHaveBeenCalledWith({
+      decision: 'deny',
+      response: { text: 'Use a feature branch instead' },
+    });
+  });
 });
