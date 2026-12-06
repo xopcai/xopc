@@ -152,40 +152,41 @@ export function SidebarFooter({
             </Popover.Trigger>
           </div>
         ) : (
-          <div className="flex w-full min-w-0 items-center gap-1 rounded-xl p-1">
+          <div className="mx-1 flex min-w-0 items-center gap-0.5 pt-2">
             <Link
               to="/user-model"
               onClick={() => onNavigate?.()}
               className={cn(
-                'flex size-10 shrink-0 items-center justify-center rounded-full text-left outline-none transition-transform duration-150 ease-out',
-                'hover:bg-surface-active/70',
-                'hover:opacity-95 active:scale-95',
-                'focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base',
+                'flex size-11 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-surface-active/50',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent',
               )}
               title={m.nav.profile}
               aria-label={m.nav.profile}
             >
-              <Loopi variant="avatar" className="size-10" />
+              <Loopi variant="avatar" className="size-9" />
             </Link>
             <Popover.Trigger asChild>
               <button
                 type="button"
                 className={cn(
-                  'flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-xl px-2 text-left text-fg-muted transition-colors',
-                  'outline-none hover:bg-surface-hover hover:text-fg',
-                  'focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base',
-                  open && 'bg-accent-soft text-accent-fg',
+                  'group flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-xl py-1 pr-2.5 pl-1.5 text-left transition-colors',
+                  'hover:bg-surface-active/50 data-[state=open]:bg-surface-active/60',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent',
                 )}
                 aria-expanded={open}
                 aria-haspopup="dialog"
                 title={m.sidebar.appMenuAria}
                 aria-label={m.sidebar.appMenuAria}
               >
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[0.9375rem] font-semibold leading-tight text-fg">{m.appBrand}</div>
-                  <div className="truncate text-[0.8125rem] text-fg-muted">{m.appearanceSettings.quickMenuHint}</div>
-                </div>
-                <Settings className="size-[18px] shrink-0" strokeWidth={1.5} />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold leading-5 text-fg">{m.appBrand}</span>
+                  <span className="block text-xs leading-4 text-fg-muted">{m.appearanceSettings.quickMenuHint}</span>
+                </span>
+                <Settings
+                  className="size-4 shrink-0 text-fg-subtle transition-colors group-hover:text-fg-muted group-data-[state=open]:text-accent-fg"
+                  strokeWidth={1.75}
+                  aria-hidden
+                />
               </button>
             </Popover.Trigger>
           </div>
