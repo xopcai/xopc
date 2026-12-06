@@ -175,7 +175,7 @@ struct SpaceLibraryView: View {
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 8) {
-                    if onOpenSidebar == nil && searchOpen {
+                    if onOpenSidebar == nil, searchOpen {
                         PageSearchField("搜索资料", text: $query, focused: $searchFocused, accessibilityID: "space-search")
                     }
                     HStack(spacing: 8) {
@@ -210,7 +210,9 @@ struct SpaceLibraryView: View {
                 }
             }
             .onChange(of: scope) {
-                if onOpenSidebar != nil { query = "" }
+                if onOpenSidebar != nil {
+                    query = ""
+                }
                 undo = nil
             }
             .task(id: filters + [String(refresh), ComposerDraftStore.accountScope(configuration)]) {
@@ -306,63 +308,6 @@ struct SpaceLibraryView: View {
         }
     }
 
-    private var fileTypeMenu: some View {
-        Menu {
-            Picker(label("资料类型", "File type"), selection: $kind) {
-                Text(label("全部类型", "All types")).tag("")
-                ForEach(kinds, id: \.self) { type in Text(typeName(type)).tag(type) }
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Text(kind.isEmpty ? label("全部类型", "All types") : typeName(kind)).lineLimit(1)
-                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true)
-            }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(kind.isEmpty ? theme.foreground : theme.action)
-            .padding(.horizontal, 10).frame(minHeight: 44)
-            .background(kind.isEmpty ? theme.panel : theme.active, in: Capsule())
-        }
-        .accessibilityLabel(Text(verbatim: label("资料类型", "File type")))
-        .accessibilityIdentifier("space-file-type")
-    }
-
-    private func typeName(_ type: String) -> String {
-        ["document": label("文档", "Documents"), "spreadsheet": label("表格", "Spreadsheets"),
-         "presentation": label("演示", "Slides"), "image": label("图片", "Images"), "audio": label("音频", "Audio"),
-         "video": label("视频", "Video"), "archive": label("压缩包", "Archives")][type] ?? label("文件", "Files")
-    }
-
-    private func row(_ item: LibraryItem) -> some View {
-        let symbol = ["image": "photo", "audio": "mic", "video": "film"][item.kind] ?? "doc"
-        let ext = (item.currentVersion.fileName as NSString).pathExtension.uppercased()
-        let date = Date(timeIntervalSince1970: item.updatedAt / 1000).formatted(.dateTime.month().day())
-        let metadata = [ext, item.origin.map(originLabel) ?? "", date].filter { !$0.isEmpty }.joined(separator: " · ")
-        return HStack(spacing: 12) {
-            MobileListGlyph(systemImage: symbol)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: item.title).mobileTextStyle(.rowTitle).lineLimit(1)
-                Text(verbatim: metadata).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
-                if let hit = item.hit {
-                    Text(verbatim: hit.text).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
-                }
-            }
-            Spacer(minLength: 4)
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                .foregroundStyle(theme.secondary).accessibilityHidden(true)
-        }
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .frame(minHeight: 64)
-        .background(theme.panel, in: .rect(cornerRadius: theme.corner(16)))
-        .contentShape(.rect)
-        .contentShape(.hoverEffect, .rect(cornerRadius: theme.corner(16)))
-        .hoverEffect(.highlight)
-    }
-
-    private func originLabel(_ origin: LibraryOrigin) -> String {
-        origin.label ?? (origin.kind == "task" ? label("任务", "Task")
-            : origin.kind == "automation" ? label("定时任务", "Automation") : label("对话", "Chat"))
-    }
-
     @MainActor private func load(_ filters: [String], after pageCursor: String? = nil, cache: String? = nil) async {
         loading = true
         var parameters = [URLQueryItem(name: "view", value: filters[0]), URLQueryItem(name: "q", value: filters[1])]
@@ -391,6 +336,65 @@ struct SpaceLibraryView: View {
             failed = true
         }
         loading = false
+    }
+}
+
+private extension SpaceLibraryView {
+    var fileTypeMenu: some View {
+        Menu {
+            Picker(label("资料类型", "File type"), selection: $kind) {
+                Text(label("全部类型", "All types")).tag("")
+                ForEach(kinds, id: \.self) { type in Text(typeName(type)).tag(type) }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(kind.isEmpty ? label("全部类型", "All types") : typeName(kind)).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true)
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(kind.isEmpty ? theme.foreground : theme.action)
+            .padding(.horizontal, 10).frame(minHeight: 44)
+            .background(kind.isEmpty ? theme.panel : theme.active, in: Capsule())
+        }
+        .accessibilityLabel(Text(verbatim: label("资料类型", "File type")))
+        .accessibilityIdentifier("space-file-type")
+    }
+
+    func typeName(_ type: String) -> String {
+        ["document": label("文档", "Documents"), "spreadsheet": label("表格", "Spreadsheets"),
+         "presentation": label("演示", "Slides"), "image": label("图片", "Images"), "audio": label("音频", "Audio"),
+         "video": label("视频", "Video"), "archive": label("压缩包", "Archives")][type] ?? label("文件", "Files")
+    }
+
+    func row(_ item: LibraryItem) -> some View {
+        let symbol = ["image": "photo", "audio": "mic", "video": "film"][item.kind] ?? "doc"
+        let ext = (item.currentVersion.fileName as NSString).pathExtension.uppercased()
+        let date = Date(timeIntervalSince1970: item.updatedAt / 1000).formatted(.dateTime.month().day())
+        let metadata = [ext, item.origin.map(originLabel) ?? "", date].filter { !$0.isEmpty }.joined(separator: " · ")
+        return HStack(spacing: 12) {
+            MobileListGlyph(systemImage: symbol)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: item.title).mobileTextStyle(.rowTitle).lineLimit(1)
+                Text(verbatim: metadata).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
+                if let hit = item.hit {
+                    Text(verbatim: hit.text).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                .foregroundStyle(theme.secondary).accessibilityHidden(true)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .frame(minHeight: 64)
+        .background(theme.panel, in: .rect(cornerRadius: theme.corner(16)))
+        .contentShape(.rect)
+        .contentShape(.hoverEffect, .rect(cornerRadius: theme.corner(16)))
+        .hoverEffect(.highlight)
+    }
+
+    func originLabel(_ origin: LibraryOrigin) -> String {
+        origin.label ?? (origin.kind == "task" ? label("任务", "Task")
+            : origin.kind == "automation" ? label("定时任务", "Automation") : label("对话", "Chat"))
     }
 }
 

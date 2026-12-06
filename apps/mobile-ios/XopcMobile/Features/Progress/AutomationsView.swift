@@ -54,7 +54,7 @@ struct AutomationsView: View {
                     .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(18)))
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: MobileDesignTokens.pagePaddingX, bottom: 4,
-                                             trailing: MobileDesignTokens.pagePaddingX))
+                                              trailing: MobileDesignTokens.pagePaddingX))
                 }
             }
             if !isLoading, error == nil, filter == "all", searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
