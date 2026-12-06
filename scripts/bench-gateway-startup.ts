@@ -66,6 +66,7 @@ function tail(value: string, maxLength = 4000): string {
 async function reservePort(): Promise<number> {
   return await new Promise((resolve, reject) => {
     const server = createServer();
+    server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
       const address = server.address();
       if (!address || typeof address === 'string') {
@@ -332,7 +333,7 @@ async function main(): Promise<void> {
       const sample = await runOnce({
         entry,
         executable,
-        port: port + index + 1,
+        port: index === 0 ? port : await reservePort(),
         timeoutMs,
         compileCacheDir: freshCompileCache ? join(compileCacheDir, String(index)) : compileCacheDir,
         skipChannels,
