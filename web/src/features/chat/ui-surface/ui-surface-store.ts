@@ -22,26 +22,11 @@ export type UiSurfaceSidepaneRenderer = (props: {
 
 const sidepaneRenderers = new Map<UiSurfaceHostKind, UiSurfaceSidepaneRenderer>();
 
-export function registerUiSurfaceSidepaneRenderer(
-  kind: UiSurfaceHostKind,
-  renderer: UiSurfaceSidepaneRenderer,
-): () => void {
-  sidepaneRenderers.set(kind, renderer);
-  return () => {
-    if (sidepaneRenderers.get(kind) === renderer) {
-      sidepaneRenderers.delete(kind);
-    }
-  };
-}
-
-export function getUiSurfaceSidepaneRenderer(kind: UiSurfaceHostKind): UiSurfaceSidepaneRenderer | undefined {
-  return sidepaneRenderers.get(kind);
-}
-
 interface UiSurfaceRuntimeState {
   displayModes: Record<string, UiSurfaceDisplayMode>;
   modalSurface: ModalSurfaceState | null;
   streamUpdates: Record<string, AgentStreamUiSurfacePayload[]>;
+  sidepaneRendererVersion: number;
   setDisplayMode: (surfaceId: string, mode: UiSurfaceDisplayMode) => void;
   openModalSurface: (surface: ModalSurfaceState) => void;
   closeModalSurface: (surfaceId?: string) => void;
@@ -56,6 +41,7 @@ export const useUiSurfaceStore = create<UiSurfaceRuntimeState>((set) => ({
   displayModes: {},
   modalSurface: null,
   streamUpdates: {},
+  sidepaneRendererVersion: 0,
   setDisplayMode: (surfaceId, mode) =>
     set((state) => ({
       displayModes: { ...state.displayModes, [surfaceId]: mode },
@@ -97,3 +83,25 @@ export const useUiSurfaceStore = create<UiSurfaceRuntimeState>((set) => ({
     }),
   reset: () => set({ displayModes: {}, modalSurface: null, streamUpdates: {} }),
 }));
+
+export function registerUiSurfaceSidepaneRenderer(
+  kind: UiSurfaceHostKind,
+  renderer: UiSurfaceSidepaneRenderer,
+): () => void {
+  sidepaneRenderers.set(kind, renderer);
+  useUiSurfaceStore.setState((state) => ({
+    sidepaneRendererVersion: state.sidepaneRendererVersion + 1,
+  }));
+  return () => {
+    if (sidepaneRenderers.get(kind) === renderer) {
+      sidepaneRenderers.delete(kind);
+      useUiSurfaceStore.setState((state) => ({
+        sidepaneRendererVersion: state.sidepaneRendererVersion + 1,
+      }));
+    }
+  };
+}
+
+export function getUiSurfaceSidepaneRenderer(kind: UiSurfaceHostKind): UiSurfaceSidepaneRenderer | undefined {
+  return sidepaneRenderers.get(kind);
+}

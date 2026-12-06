@@ -19,6 +19,7 @@ import {
   buildMcpAppCspHeader,
   extractMcpToolUiPayload,
   extractMcpUiResourceUri,
+  injectMcpAppCspMeta,
   isValidMcpUiResourceUri,
   persistMcpAppSurface,
   validateMcpAppResourcePayload,
@@ -98,7 +99,7 @@ describe('mcp-apps metadata extraction, CSP hardening, resource validation, and 
       expect(extracted?.resourceUri).toBe('ui://standard/app.html');
     });
 
-    it('rejects non-ui:// schemes, malformed URIs, credentials, whitespace, and URIs > 1024 chars', () => {
+    it('rejects non-ui:// schemes, malformed URIs, credentials, traversal, backslashes, whitespace, and URIs > 1024 chars', () => {
       const invalidUris = [
         'https://evil.example.com/app.html',
         'http://localhost:3000/app.html',
@@ -110,6 +111,15 @@ describe('mcp-apps metadata extraction, CSP hardening, resource validation, and 
         'ui://user:pass@linear/board.html',
         'ui://linear/board.html\nEvil: header',
         'ui://linear/board with spaces.html',
+        'ui://linear/../secret.html',
+        'ui://linear/a/../../secret.html',
+        'ui://linear/a/..',
+        'ui://linear/%2e%2e/secret.html',
+        'ui://linear/%2E%2E/secret.html',
+        'ui://linear/.%2e/secret.html',
+        'ui://linear/%2e./secret.html',
+        'ui://linear/board\\secret.html',
+        'ui://linear\\board.html',
         `ui://linear/${'a'.repeat(1020)}`,
       ];
 
@@ -118,6 +128,9 @@ describe('mcp-apps metadata extraction, CSP hardening, resource validation, and 
         expect(extractMcpUiResourceUri({ ui: { resourceUri: uri } })).toBeNull();
         expect(extractMcpUiResourceUri({ 'openai/outputTemplate': uri })).toBeNull();
       }
+
+      // Non-traversal double dots inside a filename remain valid.
+      expect(isValidMcpUiResourceUri('ui://linear/board..v2.html')).toBe(true);
     });
   });
 
@@ -174,17 +187,26 @@ describe('mcp-apps metadata extraction, CSP hardening, resource validation, and 
   });
 
   describe('buildMcpAppCspHeader', () => {
-    it('builds a fail-closed strict CSP by default', () => {
+    it('builds a fail-closed strict CSP by default (http mode) and omits frame-ancestors/sandbox in meta mode', () => {
       const csp = buildMcpAppCspHeader();
       expect(csp).toContain("default-src 'none'");
       expect(csp).toContain("script-src 'unsafe-inline'");
       expect(csp).toContain("style-src 'unsafe-inline'");
       expect(csp).toContain('img-src data: blob:');
       expect(csp).toContain("connect-src 'none'");
+      expect(csp).toContain("worker-src 'none'");
+      expect(csp).toContain("frame-src 'none'");
       expect(csp).toContain("frame-ancestors 'self'");
+      expect(csp).toContain('sandbox allow-scripts');
       expect(csp).toContain("base-uri 'none'");
       expect(csp).toContain("form-action 'none'");
       expect(csp).toContain("object-src 'none'");
+
+      const metaCsp = buildMcpAppCspHeader(undefined, { mode: 'meta' });
+      expect(metaCsp).toContain("default-src 'none'");
+      expect(metaCsp).toContain("worker-src 'none'");
+      expect(metaCsp).not.toContain('frame-ancestors');
+      expect(metaCsp).not.toContain('sandbox');
     });
 
     it('admits validated public https:// origins and rejects wildcards, non-https, injection, loopback, and private IPs', () => {
@@ -245,6 +267,38 @@ describe('mcp-apps metadata extraction, CSP hardening, resource validation, and 
       expect(csp).toContain('https://cdn10.example.com');
       expect(csp).not.toContain('https://cdn11.example.com');
       expect(csp).not.toContain('https://cdn15.example.com');
+    });
+  });
+
+  describe('injectMcpAppCspMeta', () => {
+    it('injects an HTML-attribute-escaped meta CSP right after <head> when present', () => {
+      const html = '<!doctype html><html><head lang="en"><title>App</title></head><body>Hi</body></html>';
+      const injected = injectMcpAppCspMeta(html, {
+        connectDomains: ['https://api.example.com'],
+      });
+
+      expect(injected).toMatch(
+        /^<!doctype html><html><head lang="en"><meta http-equiv="Content-Security-Policy" content="[^"]+"><title>App<\/title>/,
+      );
+      expect(injected).toContain('default-src &#39;none&#39;');
+      expect(injected).toContain('worker-src &#39;none&#39;');
+      expect(injected).toContain('connect-src https://api.example.com');
+      expect(injected).not.toContain('frame-ancestors');
+      expect(injected).not.toContain('sandbox');
+    });
+
+    it('wraps meta CSP in <head> after <!doctype> or at the start when no <head> exists (ignoring <header>)', () => {
+      const withDoctype = '<!DOCTYPE html><html><body><header>Top</header><h1>Board</h1></body></html>';
+      const injectedDoctype = injectMcpAppCspMeta(withDoctype);
+      expect(injectedDoctype).toMatch(
+        /^<!DOCTYPE html><head><meta http-equiv="Content-Security-Policy" content="[^"]+"><\/head><html><body><header>Top<\/header>/,
+      );
+
+      const fragment = '<div>Simple fragment</div>';
+      const injectedFragment = injectMcpAppCspMeta(fragment);
+      expect(injectedFragment).toMatch(
+        /^<head><meta http-equiv="Content-Security-Policy" content="[^"]+"><\/head><div>Simple fragment<\/div>$/,
+      );
     });
   });
 
@@ -326,6 +380,34 @@ describe('mcp-apps metadata extraction, CSP hardening, resource validation, and 
         expect(err).toBeInstanceOf(McpAppResourceValidationError);
         expect((err as McpAppResourceValidationError).code).toBe('PAYLOAD_TOO_LARGE');
         expect((err as McpAppResourceValidationError).statusCode).toBe(413);
+      }
+    });
+
+    it('validates expectedUri when provided and throws INVALID_URI on mismatch', () => {
+      const ok = validateMcpAppResourcePayload(
+        {
+          contents: [
+            { uri: 'ui://linear/board.html', mimeType: 'text/html', text: '<h1>Board</h1>' },
+          ],
+        },
+        { expectedUri: 'ui://linear/board.html' },
+      );
+      expect(ok.uri).toBe('ui://linear/board.html');
+
+      try {
+        validateMcpAppResourcePayload(
+          {
+            contents: [
+              { uri: 'ui://linear/other.html', mimeType: 'text/html', text: '<h1>Wrong</h1>' },
+            ],
+          },
+          { expectedUri: 'ui://linear/board.html' },
+        );
+        expect.unreachable('Expected mismatched URI to throw');
+      } catch (err) {
+        expect(err).toBeInstanceOf(McpAppResourceValidationError);
+        expect((err as McpAppResourceValidationError).code).toBe('INVALID_URI');
+        expect((err as McpAppResourceValidationError).statusCode).toBe(502);
       }
     });
   });

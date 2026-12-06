@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import type { MessageAttachment } from '@/features/chat/messages/messages.types';
+import { useUiSurfaceStore } from '@/features/chat/ui-surface/ui-surface-store';
 import type { FileReferencePreview } from '@/features/workspace/file-reference-preview';
 import { useGatewayStore } from '@/stores/gateway-store';
 
@@ -358,18 +359,23 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
       activeId: p.activeId === `side:${oldId}` ? `side:${id}` : p.activeId,
       tabs: p.tabs.map((t) => t.id === `side:${oldId}` ? { ...t, id: `side:${id}`, kind: 'sidechat', sideChatId: id } : t),
     })),
-    remove: (id, scope = get().scope) => commit(scope, (p) => {
-      const removed = p.tabs.find((t) => t.id === id);
-      const tabs = p.tabs.filter((t) => t.id !== id);
-      if (p.activeId === id && (removed?.kind === 'file' || removed?.kind === 'browser') && tabs.some(t => t.id === ASSISTANT_TASKS_TAB_ID)) {
-        const previewTabs = tabs.filter(t => t.id !== ASSISTANT_TASKS_TAB_ID);
-        const next = previewTabs.find(t => t.id === removed.returnTo) ?? [...previewTabs].sort((a, b) => b.visitedAt - a.visitedAt)[0];
-        return { tabs, open: p.open && Boolean(next || p.assistantDetailsOpen), activeId: next?.id ?? ASSISTANT_TASKS_TAB_ID,
-          ...(next && p.assistantDetailsOpen ? { assistantDetailsOpen: true } : {}) };
+    remove: (id, scope = get().scope) => {
+      const removed = get().panes[scope]?.tabs.find((t) => t.id === id);
+      commit(scope, (p) => {
+        const tabs = p.tabs.filter((t) => t.id !== id);
+        if (p.activeId === id && (removed?.kind === 'file' || removed?.kind === 'browser') && tabs.some(t => t.id === ASSISTANT_TASKS_TAB_ID)) {
+          const previewTabs = tabs.filter(t => t.id !== ASSISTANT_TASKS_TAB_ID);
+          const next = previewTabs.find(t => t.id === removed.returnTo) ?? [...previewTabs].sort((a, b) => b.visitedAt - a.visitedAt)[0];
+          return { tabs, open: p.open && Boolean(next || p.assistantDetailsOpen), activeId: next?.id ?? ASSISTANT_TASKS_TAB_ID,
+            ...(next && p.assistantDetailsOpen ? { assistantDetailsOpen: true } : {}) };
+        }
+        const next = tabs.find((t) => t.id === removed?.returnTo) ?? [...tabs].sort((a, b) => b.visitedAt - a.visitedAt)[0];
+        return { ...p, open: p.open && tabs.length > 0, tabs, activeId: p.activeId === id ? next?.id ?? null : p.activeId };
+      });
+      if (removed?.kind === 'ui-surface') {
+        useUiSurfaceStore.getState().setDisplayMode(removed.surfaceId, 'inline');
       }
-      const next = tabs.find((t) => t.id === removed?.returnTo) ?? [...tabs].sort((a, b) => b.visitedAt - a.visitedAt)[0];
-      return { ...p, open: p.open && tabs.length > 0, tabs, activeId: p.activeId === id ? next?.id ?? null : p.activeId };
-    }),
+    },
     setWidth: (width) => { set({ width }); try { localStorage.setItem('xopc:workspace-width', String(width)); } catch { /* Optional preference. */ } },
     setPersonalTasksWidth: (personalTasksWidth) => { set({ personalTasksWidth }); try { localStorage.setItem('xopc:personal-tasks-width', String(personalTasksWidth)); } catch { /* Optional preference. */ } },
     setPersonalPreviewChatWidth: (personalPreviewChatWidth) => { set({ personalPreviewChatWidth }); try { localStorage.setItem('xopc:personal-preview-chat-width', String(personalPreviewChatWidth)); } catch { /* Optional preference. */ } },

@@ -290,6 +290,31 @@ export function updateUiSurfaceState(input: {
   });
 }
 
+export function transitionUiSurfaceStatus(input: {
+  surfaceId: string;
+  fromStatus: UiSurfaceStatus;
+  toStatus: UiSurfaceStatus;
+  now?: number;
+}): PersistedUiSurface | undefined {
+  const now = input.now ?? Date.now();
+  return runSqliteWriteTransaction((db) => {
+    const result = db
+      .prepare(
+        `UPDATE conversation_ui_surfaces
+         SET status = ?,
+             revision = revision + 1,
+             updated_at_ms = ?
+         WHERE surface_id = ? AND status = ?`,
+      )
+      .run(input.toStatus, now, input.surfaceId, input.fromStatus);
+    if (Number(result.changes) === 0) return undefined;
+    const row = db
+      .prepare(`SELECT ${SELECT_COLUMNS} FROM conversation_ui_surfaces WHERE surface_id = ?`)
+      .get(input.surfaceId) as SurfaceRow | undefined;
+    return row ? fromRow(row) : undefined;
+  });
+}
+
 export function deleteUiSurface(surfaceId: string): boolean {
   return runSqliteWriteTransaction((db) => {
     const result = db.prepare(`DELETE FROM conversation_ui_surfaces WHERE surface_id = ?`).run(surfaceId);
