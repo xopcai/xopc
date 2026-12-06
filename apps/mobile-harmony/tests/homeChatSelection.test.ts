@@ -12,7 +12,11 @@ const placeDestination = source.slice(
   source.indexOf('  private placeDestination('),
   source.indexOf('  private updateTabStackMetrics('),
 );
-const compiled = ts.transpileModule(`class Home { ${placeDestination} ${methods} }`, {
+const visibleConversation = source.slice(
+  source.indexOf('get visibleConversationId()'),
+  source.indexOf('  @Computed get notesListVisible()'),
+);
+const compiled = ts.transpileModule(`class Home { ${visibleConversation} ${placeDestination} ${methods} }`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const Home = new Function('isActiveMobileDestination', `${compiled}; return Home;`)(isActiveMobileDestination);
@@ -56,6 +60,8 @@ function setup() {
     initialChatError: '',
     sessionChatId: '',
     ordinaryRootId: '',
+    detailRoute: '',
+    detailVisible: false,
     selectedTab: 'conversations',
     ensureOrdinaryRoot: vi.fn(async () => {}),
     disposed: false,
@@ -150,7 +156,10 @@ describe('HarmonyOS home chat selection & state isolation', () => {
   it('promotes a pushed draft in place and restores the root when a conversation becomes unavailable', async () => {
     const home = setup();
     await home.restoreInitialChat();
+    home.openSessionChat('previous-root');
     home.openConversationFromSearch('draft-1');
+    home.detailRoute = 'session-chat';
+    home.detailVisible = true;
     const route = home.tabNav.topRoute('conversations');
     home.tabTopEntries.set('conversations', route.stackEntryId);
 
@@ -163,6 +172,13 @@ describe('HarmonyOS home chat selection & state isolation', () => {
     home.onSessionChatUnavailable('persisted-1');
     expect(home.conversationsStack.pop).toHaveBeenCalledOnce();
     expect(home.sessionChatId).toBe('');
+    expect(home.ordinaryRootId).toBe('');
+    expect(home.ensureOrdinaryRoot).toHaveBeenCalledOnce();
+    expect(home.selectedTab).toBe('conversations');
+
+    home.detailRoute = '';
+    home.detailVisible = false;
+    home.ensureOrdinaryRoot.mockClear();
     home.openSessionChat('root-1');
     home.onSessionChatUnavailable('root-1');
     expect(home.ordinaryRootId).toBe('');
