@@ -153,8 +153,8 @@ export function registerPublicGatewayRoutes(app: Hono, service: GatewayService):
       const token = c.req.param('token');
       const target = new URL(`/mcp-setup/callback/mobile/${encodeURIComponent(token)}`, origin);
       target.search = incoming.search;
-      const accepted = consumeMobileMcpCallbackRelay(token, target.href);
-      return c.html(renderMobileMcpCallbackHtml(accepted), accepted ? 200 : 400);
+      const result = consumeMobileMcpCallbackRelay(token, target.href);
+      return c.html(renderMobileMcpCallbackHtml(result?.accepted ?? false, result?.target), result?.accepted ? 200 : 400);
     } catch { return c.html(renderMobileMcpCallbackHtml(false), 400); }
   });
 

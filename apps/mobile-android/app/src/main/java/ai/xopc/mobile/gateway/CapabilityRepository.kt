@@ -1,5 +1,6 @@
 package ai.xopc.mobile.gateway
 
+import ai.xopc.mobile.BuildConfig
 import java.net.URLEncoder
 import org.json.JSONObject
 
@@ -23,7 +24,8 @@ internal class CapabilityRepository(private val gateway: GatewaySession) {
     require(category in setOf("plugins", "skills", "connections", "agents", "channels"))
     val key = URLEncoder.encode(id, "UTF-8")
     val language = URLEncoder.encode(locale, "UTF-8")
-    val path = "/api/capabilities/mobile-actions/panel/$category?id=$key&locale=$language"
+    val callbackTarget = if (category == "connections" && BuildConfig.BUILD_TYPE == "beta") "&callbackTarget=android-beta" else ""
+    val path = "/api/capabilities/mobile-actions/panel/$category?id=$key&locale=$language$callbackTarget"
     val response = JSONObject(gateway.request(path, if (command == null) "GET" else "POST", command?.toString().orEmpty()))
     check(response.optBoolean("ok")) { "CAPABILITY_SETUP_FAILED" }
     return response.getJSONObject("payload")
