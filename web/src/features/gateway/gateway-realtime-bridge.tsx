@@ -123,6 +123,13 @@ export function GatewayRealtimeBridge() {
   }, [mutate, identity]);
 
   useEffect(() => {
+    const refreshModels = () => {
+      void invalidateConfiguredModelsCache();
+      void mutate(apiUrl('/api/providers/meta'));
+      void mutate(key => Array.isArray(key) && ['model-use-choices', 'capability-service-connections'].includes(key[0]));
+    };
+    const stopModelUpdates = (['models-json-updated', 'models-json-reloaded', 'model-catalog-updated', 'provider-auth-changed'] as const)
+      .map(event => subscribeAppEvent(event, refreshModels));
     const stopAgentCatalog = subscribeAppEvent('agent-catalog', () => {
       clearChatSkillsCache();
       void mutate(isAgentCatalogCacheKey);
@@ -138,6 +145,7 @@ export function GatewayRealtimeBridge() {
     });
     const stopGap = subscribeAppEvent('realtime-gap', detail => {
       const topic = detail?.topic;
+      if (topic === 'gateway') void invalidateConfiguredModelsCache();
       if (topic === 'gateway' || topic === 'sessions') void mutate(() => true);
     });
     const stopAgentAvatar = subscribeAppEvent('agent-avatar-updated', detail => {
@@ -146,6 +154,7 @@ export function GatewayRealtimeBridge() {
       void mutate(isAgentCatalogCacheKey);
     });
     return () => {
+      stopModelUpdates.forEach(stop => stop());
       stopAgentCatalog();
       stopAgentAvatar();
       stopConfigReload();

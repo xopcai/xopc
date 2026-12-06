@@ -1,6 +1,8 @@
 import { createLogger } from '../utils/logger.js';
 import type { Config } from '../config/schema.js';
 import { loadModelsJson, type ModelsJsonConfig } from '../config/models-json.js';
+import { CredentialResolver } from '../auth/credentials.js';
+import { getApiKeyFromEnv } from './env-keys.js';
 import { getModelCatalogStore, type ModelCatalogStore } from './model-catalog-store.js';
 import { discoverProviderModels, isProviderApiDiscoverable } from './model-discovery.js';
 import { getModelRegistry } from './model-registry.js';
@@ -28,6 +30,7 @@ export class ModelCatalogSyncService {
   private timer: NodeJS.Timeout | null = null;
   private refreshPromise: Promise<CatalogReadiness> | null = null;
   private refreshAllPromise: Promise<{ updatedSources: string[] }> | null = null;
+  private providerRefresh: Promise<string[]> | null = null;
   private status: ModelCatalogSyncStatus = { running: false, refreshing: false };
 
   constructor(
@@ -39,6 +42,7 @@ export class ModelCatalogSyncService {
       catalogStore?: ModelCatalogStore;
       loadProviders?: () => ModelsJsonConfig['providers'];
       discoverModels?: typeof discoverProviderModels;
+      resolveStoredApiKey?: (providerId: string) => Promise<string | null>;
       refreshModels?: () => void;
       getModelCount?: () => number;
     } = {},
@@ -69,7 +73,7 @@ export class ModelCatalogSyncService {
   }
 
   getStatus(): ModelCatalogSyncStatus {
-    return { ...this.status };
+    return { ...this.status, refreshing: this.status.refreshing || this.providerRefresh !== null };
   }
 
   refreshNow(): Promise<CatalogReadiness> {
@@ -123,9 +127,31 @@ export class ModelCatalogSyncService {
     } catch (err) {
       sourceErrors['xopc-cloud'] = err instanceof Error ? err.message : String(err);
     }
-    this.status.refreshing = true;
 
-    const providers = this.options.loadProviders?.() ?? loadModelsJson().config.providers;
+    const providers = await this.refreshProviders(sourceErrors['xopc-cloud'] ?? null);
+    return { updatedSources: [...updatedSources, ...providers] };
+  }
+
+  refreshProviders(cloudError?: string | null): Promise<string[]> {
+    // Re-read configuration after the previous refresh finishes. A save can replace an in-flight endpoint.
+    const previous = this.providerRefresh;
+    const pending = Promise.resolve(previous).catch(() => {}).then(() => this.refreshProviderSources(cloudError));
+    this.providerRefresh = pending;
+    return pending.finally(() => {
+      if (this.providerRefresh === pending) this.providerRefresh = null;
+    });
+  }
+
+  private async refreshProviderSources(cloudError?: string | null): Promise<string[]> {
+    const loadProviders = this.options.loadProviders ?? (() => {
+      const { config, error } = loadModelsJson();
+      if (error) throw new Error(error);
+      return config.providers;
+    });
+    const providers = loadProviders();
+    const sourceErrors: Record<string, string> = {};
+    const lastCloudError = cloudError === undefined ? this.status.sourceErrors?.['xopc-cloud'] : cloudError;
+    if (lastCloudError) sourceErrors['xopc-cloud'] = lastCloudError;
     const discoverable = Object.entries(providers).filter(([providerId, provider]) =>
       !isRetiredModelProvider(providerId) &&
       provider.modelDiscovery?.enabled === true &&
@@ -133,20 +159,28 @@ export class ModelCatalogSyncService {
       isProviderApiDiscoverable(provider.api),
     );
     const catalogStore = this.options.catalogStore ?? getModelCatalogStore();
-    const enabledSourceIds = new Set(discoverable.map(([providerId]) => `provider:${providerId}`));
-    const removedSource = Object.keys(catalogStore.load().sources)
-      .filter((sourceId) => sourceId.startsWith('provider:') && !enabledSourceIds.has(sourceId))
-      .map((sourceId) => catalogStore.removeSource(sourceId))
+    const endpoints = new Map(discoverable);
+    const removedSource = Object.entries(catalogStore.load().sources)
+      .filter(([sourceId, source]) => sourceId.startsWith('provider:') && (
+        endpoints.get(source.providerId)?.baseUrl !== source.baseUrl
+        || (endpoints.get(source.providerId)?.api ?? 'openai-completions') !== source.api
+      ))
+      .map(([sourceId]) => catalogStore.removeSource(sourceId))
       .some(Boolean);
+    const credentials = new CredentialResolver();
+    const readStoredKey = this.options.resolveStoredApiKey ?? (id => credentials.resolveGatewayStoredApiKey(id));
     const results = await Promise.all(discoverable.map(async ([providerId, provider]) => {
       try {
+        const resolvedApiKey = await readStoredKey(providerId) || getApiKeyFromEnv(providerId);
         const models = await (this.options.discoverModels ?? discoverProviderModels)({
           providerId,
           baseUrl: provider.baseUrl!,
           apiKey: provider.apiKey,
+          resolvedApiKey,
           api: provider.api,
           headers: provider.headers,
         });
+        if (JSON.stringify(loadProviders()[providerId]) !== JSON.stringify(provider)) return null;
         catalogStore.replaceSourceModels(`provider:${providerId}`, {
           providerId,
           baseUrl: provider.baseUrl!,
@@ -158,12 +192,12 @@ export class ModelCatalogSyncService {
           id: model.id,
           name: model.name ?? model.id,
           kind: 'language',
-          input: ['text'],
+          input: model.input ?? ['text'],
           output: ['text'],
           operations: provider.api === 'openai-responses' ? ['responses'] : ['chat.completions'],
-          reasoning: false,
-          contextWindow: 128_000,
-          maxOutputTokens: null,
+          reasoning: model.reasoning ?? false,
+          contextWindow: model.contextWindow ?? 128_000,
+          maxOutputTokens: model.maxTokens ?? null,
         })));
         return providerId;
       } catch (err) {
@@ -171,11 +205,8 @@ export class ModelCatalogSyncService {
         return null;
       }
     }));
-    for (const providerId of results) {
-      if (providerId) updatedSources.push(providerId);
-    }
-    const genericUpdated = results.some(Boolean) || removedSource;
-    if (genericUpdated) {
+    const updatedSources = results.filter(providerId => providerId !== null);
+    if (updatedSources.length || removedSource) {
       (this.options.refreshModels ?? (() => getModelRegistry().refresh()))();
       this.status.lastSuccessAt = Date.now();
       this.options.onUpdated?.(
@@ -183,6 +214,6 @@ export class ModelCatalogSyncService {
       );
     }
     this.status.sourceErrors = Object.keys(sourceErrors).length > 0 ? sourceErrors : undefined;
-    return { updatedSources };
+    return updatedSources;
   }
 }

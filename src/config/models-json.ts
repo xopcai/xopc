@@ -433,15 +433,6 @@ export function validateModelsConfig(config: unknown): ValidationResult {
 					});
 				}
 
-				// Validate model ID doesn't contain slashes
-				if (model.id.includes('/')) {
-					errors.push({
-						path: `providers.${providerName}.models[${i}].id`,
-						message: 'Model ID cannot contain "/" character',
-						severity: 'error',
-					});
-				}
-
 				// Validate cost values are non-negative
 				if (model.cost) {
 					const costFields = ['input', 'output', 'cacheRead', 'cacheWrite'] as const;
