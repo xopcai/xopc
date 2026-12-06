@@ -33,6 +33,7 @@ describe('EmbeddedSessionRunner fingerprint', () => {
       transcriptId: 'aaa2f53e-7cc1-43bf-8581-84f4254cb335',
       workspaceDir: '/tmp/ws',
       modelRef: 'openai/gpt-4o',
+      model: getModel('openai', 'gpt-6-sol'),
       toolNames: ['read', 'write'],
       toolContracts: ['read-v1', 'write-v1'],
       systemPrompt: 'You are helpful.',
@@ -50,6 +51,7 @@ describe('EmbeddedSessionRunner fingerprint', () => {
     expect(c).not.toBe(a);
     expect(d).not.toBe(a);
     expect(e).not.toBe(a);
+    expect(buildEmbeddedRunnerFingerprint({ ...base, model: { ...base.model, baseUrl: 'https://proxy.example/v1' } })).not.toBe(a);
     expect(buildEmbeddedRunnerFingerprint({ ...base, toolContracts: ['read-v2', 'write-v1'] })).not.toBe(a);
     const mcp = { servers: [], errors: [], credentialAliases: { docs: 'first' } };
     expect(buildEmbeddedRunnerFingerprint({ ...base, mcp: { ...mcp, automationSourceRunId: 'first-run' } }))
@@ -72,6 +74,7 @@ describe('EmbeddedSessionRunner fingerprint', () => {
       transcriptId: 'aaa2f53e-7cc1-43bf-8581-84f4254cb335',
       workspaceDir: '/tmp/ws',
       modelRef: 'openai/gpt-4o',
+      model: getModel('openai', 'gpt-6-sol'),
       toolNames: ['b', 'a'],
       toolContracts: ['b-v1', 'a-v1'],
       systemPrompt: 'Prompt',
@@ -87,6 +90,7 @@ describe('EmbeddedSessionRunner fingerprint', () => {
       transcriptId: 'aaa2f53e-7cc1-43bf-8581-84f4254cb335',
       workspaceDir: '/tmp/ws',
       modelRef: 'openai/gpt-4o',
+      model: getModel('openai', 'gpt-6-sol'),
       toolNames: ['read'],
       toolContracts: ['read-v1'],
       thinkingLevel: 'medium',
