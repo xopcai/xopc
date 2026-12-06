@@ -608,6 +608,8 @@ function ConfigureCustomStep({
 
   const { preset, providerId, baseUrl, api, apiKey, modelSlots, error } = form;
   const modelIds = modelSlots.map((slot) => slot.value);
+  const supportsDiscovery = api === 'openai-completions' || api === 'openai-responses';
+  const discoverOnSave = supportsDiscovery && modelIds.every(id => !id.trim());
 
   const handleSave = async () => {
     const trimmedId = providerId.trim();
@@ -622,6 +624,10 @@ function ConfigureCustomStep({
     }
 
     const validModels = modelIds.map((m) => m.trim()).filter(Boolean);
+    if (validModels.length === 0 && !supportsDiscovery) {
+      dispatch({ type: 'setError', value: messages(language).modelsSettings.modelIdRequired });
+      return;
+    }
 
     setSaving(true);
     dispatch({ type: 'setError', value: null });
@@ -633,6 +639,7 @@ function ConfigureCustomStep({
         baseUrl: trimmedUrl,
         api,
         apiKey: apiKey.trim() || undefined,
+        ...(discoverOnSave ? { modelDiscovery: { enabled: true } } : {}),
         models: validModels.map((id) => presetConfig?.models?.find((model) => model.id === id) ?? { id }),
       };
 
@@ -671,7 +678,7 @@ function ConfigureCustomStep({
         api,
         headers: presetConfig?.headers,
       });
-      const ids = models.map((model) => model.id).filter((id) => id && !id.includes('/'));
+      const ids = models.map((model) => model.id).filter(Boolean);
       dispatch({ type: 'setModelIds', values: ids });
       if (ids.length === 0) {
         dispatch({ type: 'setError', value: labels.discoverModelsHint });
@@ -684,7 +691,7 @@ function ConfigureCustomStep({
   };
 
   const canSave = providerId.trim() && baseUrl.trim();
-  const canDiscover = (api === 'openai-completions' || api === 'openai-responses') && baseUrl.trim();
+  const canDiscover = supportsDiscovery && baseUrl.trim();
 
   return (
     <>
@@ -813,6 +820,9 @@ function ConfigureCustomStep({
               {discovering ? labels.discoveringModels : labels.discoverModels}
             </Button>
           </div>
+          {discoverOnSave && <p className="text-xs text-fg-muted">{language === 'zh'
+            ? '留空后保存，网关会从此服务的 /models 接口加载模型。'
+            : 'Leave the model IDs blank to load models from this service’s /models endpoint after saving.'}</p>}
           {modelIds.map((modelId, index) => (
             <div key={modelSlots[index].clientKey} className="flex items-center gap-2">
               <input

@@ -4,7 +4,6 @@ import useSWR from 'swr';
 import { HIGGS_REALTIME_REF } from '@xopcai/realtime-protocol/voice';
 import { apiUrl } from '@/lib/url';
 import { bosonVoiceSettingsUrl, fetchBosonVoiceSettings, fetchVoiceProviders, fetchVoiceSttProviders, saveBosonVoiceSettings } from '@/features/settings/voice-config-api';
-import { modelsJsonPresetKeyForProviderId } from '@/features/settings/models/models-settings-lib';
 import { fetchImageCatalog } from '@/features/settings/image-generation-api';
 import { capabilityDescriptions, serviceDisplayName } from './capability-presentation';
 import { capabilityGroups, capabilityLabels } from './capability-navigation';
@@ -17,6 +16,8 @@ import { PopoverSelect, type PopoverSelectOption } from '@/components/ui/popover
 import { fetchGlobalDefaults } from '@/features/settings/global-defaults-api';
 import { revalidateGatewayConfig, useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
 import { normalizeVoiceSettings } from '@/features/settings/voice-config-api';
+import { modelsJsonPresetKeyForProviderId } from '@/features/settings/models/models-settings-lib';
+
 import type { ConnectedProvidersData } from './connected-providers-grid';
 import { ModelUseGroup, ModelUseRow, ModelUseService } from './model-use-layout';
 import { applyModelSetup, fetchModelSetup, previewModelSetup } from './provider-setup-api';
@@ -63,7 +64,9 @@ export function ModelUsesList({ data, zh, onChange, onSettings, onlyUse, disable
     const results = await Promise.allSettled([fetchVoiceProviders(), fetchVoiceSttProviders(), fetchImageCatalog()]);
     return { ids: [...new Set(results.flatMap(result => result.status === 'fulfilled' ? (Array.isArray(result.value) ? result.value : result.value.providers).filter(entry => entry.configured).map(entry => entry.id) : []))], failed: results.some(result => result.status === 'rejected') };
   });
-  const providers = [...new Set([...data.cards.filter(card => card.configured && (!modelsJsonPresetKeyForProviderId(card.id) || Boolean(data.customConfig?.providers?.[card.id]))).map(card => card.id), ...(media?.ids ?? [])])].sort();
+  const providers = [...new Set([...data.cards.filter(card => card.configured && (
+    !modelsJsonPresetKeyForProviderId(card.id) || card.modelCount > 0 || Boolean(data.customConfig?.providers?.[card.id])
+  )).map(card => card.id), ...(media?.ids ?? [])])].sort();
   const { data: catalog, isLoading: loadingCatalog, mutate: refreshCatalog } = useSWR(
     data.loading ? null : ['model-use-choices', ...providers],
     async () => {
