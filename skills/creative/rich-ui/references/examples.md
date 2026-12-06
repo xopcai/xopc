@@ -4,8 +4,8 @@
 
 - **Layout:** `Column`, `Row`, `Card`, `Tabs` (`tabItems: [{ title, child }]`), `List`, `Divider` (`axis: "horizontal" | "vertical"`)
 - **Display:** `Text` (`variant: "body" | "caption" | "code" | "h1".."h5"`), `Image` (HTTPS or relative URL only), `Icon`
-- **Inputs (two-way `{ "@path": "/..." }` bindings):** `TextField` (`variant: "shortText" | "longText" | "number" | "email" | "url"`), `CheckBox`, `ChoicePicker` / `MultipleChoice` (`options: [{ value, label }]`), `Slider` (`min`, `max`, `step`, `unit`), `DateTimeInput`
-- **Actions:** `Button` (`variant: "primary" | "secondary" | "borderless" | "danger"`, `child` or `label`, `action: { event: { name, context } }`)
+- **Inputs (two-way `{ "@path": "/..." }` bindings):** `TextField` (`variant: "shortText" | "longText" | "number"`), `CheckBox`, `ChoicePicker` (`variant: "mutuallyExclusive" | "multipleSelection"`, `options: [{ value, label }]`, `value` bound to a string array), `Slider` (`min`, `max`, `step`), `DateTimeInput` (`enableDate`, `enableTime`).
+- **Actions:** `Button` (`variant: "primary" | "default" | "borderless"`, `child` points to a `Text` label, `action: { event: { name, context } }`). The client applies its current theme to cards and controls.
 - **xopc Catalog Extensions** (`catalogId: "https://xopc.ai/a2ui/catalogs/xopc-v1.json"`):
   - `XopcBadge` (`label`, `tone: "neutral" | "info" | "accent" | "success" | "warning" | "danger"`)
   - `XopcMetric` (`label`, `value`, `unit`, `delta`, `trend: "up" | "down"`, `caption`)
@@ -22,7 +22,6 @@ Call `emit_a2ui_surface` with:
 ```json
 {
   "title": "Release Preferences",
-  "catalogId": "https://xopc.ai/a2ui/catalogs/xopc-v1.json",
   "preferredDisplayMode": "inline",
   "components": [
     {
@@ -35,7 +34,7 @@ Call `emit_a2ui_surface` with:
       "id": "env_picker",
       "component": "ChoicePicker",
       "label": "Target Environment",
-      "variant": "single",
+      "variant": "mutuallyExclusive",
       "value": { "@path": "/form/environment" },
       "options": [
         { "value": "staging", "label": "Staging" },
@@ -87,7 +86,7 @@ Call `emit_a2ui_surface` with:
   ],
   "dataModel": {
     "form": {
-      "environment": "staging",
+      "environment": ["staging"],
       "canaryPercent": 20,
       "notifyChannel": true,
       "notes": ""
