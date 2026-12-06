@@ -85,6 +85,17 @@ export struct XopcChatSidebar {
     return this.unreadByConversation.get(item.key);
   }
 
+  private unreadCountFor(item: XopcSessionItem): number {
+    return resolveSessionRowUnreadCount(this.unreadFor(item), item.unreadCount, this.unreadSummaryLoaded);
+  }
+
+  private unreadDescriptionFor(item: XopcSessionItem): string {
+    const count = this.unreadCountFor(item);
+    if (count <= 0) return '';
+    return this.getUIContext().getHostContext()?.resourceManager
+      .getStringSync($r('app.string.assistant_unread_messages').id, count) ?? '';
+  }
+
   private canMarkRead(item: XopcSessionItem): boolean {
     const live = this.unreadFor(item);
     return !!(live?.transcriptId || item.transcriptId) &&
@@ -250,15 +261,21 @@ export struct XopcChatSidebar {
   @Builder
   historyEntry(item: XopcSessionItem) {
     Button({ type: ButtonType.Normal }) {
-      Text(this.titleFor(item) || $r('app.string.sessions'))
-        .fontSize(15).fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        .fontWeight(this.selectedConversationId === item.key ? FontWeight.Medium : FontWeight.Normal)
-        .width('100%').textAlign(TextAlign.Start)
+      Row({ space: 8 }) {
+        Text(this.titleFor(item) || $r('app.string.sessions'))
+          .fontSize(15).fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontWeight(this.selectedConversationId === item.key ? FontWeight.Medium : FontWeight.Normal)
+          .layoutWeight(1).textAlign(TextAlign.Start)
+        if (this.unreadCountFor(item) > 0) {
+          Circle().width(7).height(7).fill(this.colors.accent).accessibilityLevel('no')
+        }
+      }.width('100%').alignItems(VerticalAlign.Center)
     }.id('chat-sidebar-conversation-' + item.key).width('100%').height(44)
       .backgroundColor(this.menuConversation?.key === item.key ? this.colors.active
         : this.selectedConversationId === item.key ? this.colors.accentSoft : Color.Transparent)
       .borderRadius(this.colors.corner(10)).padding({ left: 12, right: 12 })
       .accessibilitySelected(this.selectedConversationId === item.key)
+      .accessibilityDescription(this.unreadDescriptionFor(item))
       .attributeModifier(new XopcSidebarMenuAccessibility((): void => { this.openMenu(item); }))
       .onClick((): void => { this.onOpenConversation(item.key); }, SIDEBAR_TAP_SLOP_VP)
       .onMouse((event: MouseEvent): void => {

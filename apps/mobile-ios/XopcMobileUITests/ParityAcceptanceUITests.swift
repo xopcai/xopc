@@ -3038,6 +3038,37 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertFalse(withUnread.exists)
     }
 
+    func testSidebarUnreadIndicatorClearsOnMarkRead() async throws {
+        app.terminate()
+        let base = fixtureBase + "/sidebar-unread"
+        var reset = try URLRequest(url: XCTUnwrap(URL(string: base + "/fixture/reset")))
+        reset.httpMethod = "POST"
+        let (_, response) = try await URLSession.shared.data(for: reset)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = base
+        app.launch()
+
+        let tab = app.buttons["bottom-tab-conversations"]
+        let showsUnread = NSPredicate(format: "value CONTAINS %@", "2 条未读消息")
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: showsUnread, object: tab)], timeout: 8)
+        XCTAssertTrue(app.openHomeSidebar())
+        let unread = app.buttons["chat-sidebar-conversation-11111111-1111-4111-8111-111111111111"]
+        let read = app.buttons["chat-sidebar-conversation-22222222-2222-4222-8222-222222222222"]
+        XCTAssertTrue(unread.waitForExistence(timeout: 5))
+        XCTAssertTrue(read.exists)
+        XCTAssertTrue(showsUnread.evaluate(with: unread))
+        XCTAssertFalse(showsUnread.evaluate(with: read))
+
+        unread.press(forDuration: 0.6)
+        let markRead = app.buttons["chat-sidebar-action-mark-read"]
+        XCTAssertTrue(markRead.waitForExistence(timeout: 5))
+        markRead.tap()
+        let unreadCleared = NSCompoundPredicate(notPredicateWithSubpredicate: showsUnread)
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: unreadCleared, object: unread)], timeout: 5)
+        app.buttons["chat-sidebar-close"].tap()
+        XCTAssertTrue(unreadCleared.evaluate(with: tab))
+    }
+
     func testSidebarConversationMenuAnchorsToRowAndConfirmsSingleDeletion() async throws {
         app.terminate()
         let base = fixtureBase + "/sidebar-actions"

@@ -24,6 +24,7 @@ import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
 import type { ExtensionRegistry } from '../../extensions/types/index.js';
 import { resolveDefaultAgentId } from '../agent-scope.js';
 import {
+  emitEmbeddedUiSurfaceUpdate,
   getEmbeddedExecutionRunId,
   getEmbeddedExecutionSession,
 } from '../embedded/execution-context.js';
@@ -1165,6 +1166,7 @@ export class AgentToolsFactory {
             createXopcUseTool(productToolDeps),
             createEmitA2uiSurfaceTool({
               getConversationId: currentConversationId,
+              emitStreamEvent: emitEmbeddedUiSurfaceUpdate,
               getTranscriptId: () => {
                 const cid = currentConversationId();
                 return cid && isXopcDatabaseOpen() ? getSessionMetadata(cid)?.transcriptId : undefined;
@@ -1172,6 +1174,7 @@ export class AgentToolsFactory {
             }),
             createUpdateA2uiSurfaceTool({
               getConversationId: currentConversationId,
+              emitStreamEvent: emitEmbeddedUiSurfaceUpdate,
               getTranscriptId: () => {
                 const cid = currentConversationId();
                 return cid && isXopcDatabaseOpen() ? getSessionMetadata(cid)?.transcriptId : undefined;

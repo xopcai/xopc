@@ -5,7 +5,7 @@ import type {
   Api,
   ImageContent,
 } from '@earendil-works/pi-ai';
-import type { TurnOutcome } from '@xopcai/gateway-contract';
+import type { AgentStreamUiSurfacePayload, TurnOutcome } from '@xopcai/gateway-contract';
 
 import type { SessionStore } from '../../session/store.js';
 import type { EmbeddedTranscriptRuntime } from './transcript-runtime.js';
@@ -45,6 +45,7 @@ export type EmbeddedStreamEvent =
   | { type: 'progress'; runId?: string; stage: string; message: string; completed?: number; total?: number }
   | { type: 'error'; runId?: string; content: string }
   | { type: 'turn_outcome'; runId?: string; outcome: TurnOutcome }
+  | { type: 'ui_surface'; runId?: string; payload: AgentStreamUiSurfacePayload }
   | {
       type: 'compaction';
       runId?: string;

@@ -162,7 +162,7 @@ describe('emit_a2ui_surface tool', () => {
     expect(emitted[0]?.messagesV09).toHaveLength(3);
 
     // Declared agent_turn action is automatically allowlisted by executeUiSurfaceAction
-    const actionRes = await executeUiSurfaceAction({
+    const input = {
       surfaceId,
       expectedConversationId: 'conv-1',
       envelope: {
@@ -174,6 +174,14 @@ describe('emit_a2ui_surface tool', () => {
           timestamp: '2026-12-06T15:05:00.000Z',
           context: { env: 'production' },
         },
+      },
+    };
+    expect(await executeUiSurfaceAction(input)).toMatchObject({ ok: false, code: 'TURN_NOT_ACCEPTED' });
+    const actionRes = await executeUiSurfaceAction({
+      ...input,
+      onTriggerAgentTurn: async ({ commitAcceptedAction }) => {
+        commitAcceptedAction();
+        return { accepted: true };
       },
     });
     expect(actionRes.ok).toBe(true);

@@ -3507,6 +3507,8 @@ internal fun MainContent(
         recentConversations = connection.recentConversations.orEmpty().filter {
           it.id != assistantConversationId && it.status != "archived"
         },
+        unreadByConversation = connection.conversationUnreadById,
+        hasUnreadSummary = connection.conversationUnreadSummaryLoaded,
         selectedConversationId = conversationId,
         nextOffset = connection.recentConversationsNextOffset,
         loading = connection.recentConversationsLoading,
@@ -3539,11 +3541,6 @@ internal fun MainContent(
         onNew = {
           setSidebarOpen(false)
           openNewOrdinaryDraft()
-        },
-        canMarkRead = { row ->
-          val live = connection.conversationUnreadById[row.id]
-          resolveConversationRowUnreadCount(live, row.unreadCount, connection.conversationUnreadSummaryLoaded) > 0 &&
-            !(live?.transcriptId ?: row.transcriptId).isNullOrEmpty()
         },
         canDelete = { row ->
           val live = connection.conversationUnreadById[row.id]
