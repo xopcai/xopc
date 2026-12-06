@@ -554,7 +554,7 @@ describe('ui-surfaces HTTP routes', () => {
         conversationId: 'conv-1',
         expectedTranscriptId: 'tr-1',
         delivery: 'next',
-        origin: { type: 'system', source: 'internal' },
+        origin: { type: 'system', source: 'ui_surface' },
         clientMessageId: `ui-surface:${body.hiddenContextId}`,
         content: expect.stringContaining('Approved release v2.1.0'),
       }),

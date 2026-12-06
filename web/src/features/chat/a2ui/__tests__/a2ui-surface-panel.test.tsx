@@ -500,6 +500,30 @@ describe('A2uiSurfacePanel', () => {
     expect(submit.disabled).toBe(true);
   });
 
+  it('keeps form edits made while the saved card loads', async () => {
+    const presentation = buildFormPresentation();
+    let completeSnapshot: (body: unknown) => void = () => {};
+    mock.fetchJson.mockReturnValueOnce(new Promise(resolve => { completeSnapshot = resolve; }));
+    mock.apiFetch.mockResolvedValueOnce(makeJsonResponse({
+      ok: true, surfaceId: presentation.surfaceId, status: 'active', revision: 3,
+    }));
+    await act(async () => root.render(<A2uiSurfacePanel presentation={presentation} language="en" />));
+    const input = container.querySelector<HTMLInputElement>('[data-a2ui-component="TextField"] input')!;
+    await act(async () => setNativeInputValue(input, 'v2.1-demo'));
+    await act(async () => completeSnapshot({ ok: true, surface: {
+      surfaceId: presentation.surfaceId, status: 'active', revision: 2, spec: presentation.messagesV1,
+      dataPatches: [{ version: A2UI_PROTOCOL_V1, updateDataModel: {
+        surfaceId: presentation.surfaceId, path: '/statusMessage', value: 'Ready for preview',
+      } }],
+    } }));
+
+    expect(input.value).toBe('v2.1-demo');
+    expect(container.textContent).toContain('Ready for preview');
+    const submit = container.querySelector<HTMLButtonElement>('[data-a2ui-action="submitLaunch"]')!;
+    await act(async () => submit.click());
+    expect(JSON.parse(mock.apiFetch.mock.calls[0]![1].body).action.context.name).toBe('v2.1-demo');
+  });
+
   it('hydrates persisted patches on mount and applies live useUiSurfaceStore stream updates', async () => {
     const presentation = buildComparisonPresentation('surf_hydrate_1');
     mock.fetchJson.mockResolvedValue({
