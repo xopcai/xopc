@@ -19,7 +19,9 @@ final class ProjectComparisonUITests: XCTestCase {
         let marker = app.staticTexts["Mobile A2UI verification \(surfaceID.suffix(8))"].firstMatch
         if !marker.waitForExistence(timeout: 8) {
             let timeline = app.scrollViews["chat-message-timeline"].firstMatch
-            for _ in 0 ..< 5 where !marker.exists { timeline.swipeDown() }
+            for _ in 0 ..< 5 where !marker.exists {
+                timeline.swipeDown()
+            }
         }
         XCTAssertTrue(marker.waitForExistence(timeout: 10))
         capture(app, name: "iOS A2UI reopened from history")
@@ -51,7 +53,7 @@ final class ProjectComparisonUITests: XCTestCase {
         let (_, readyResponse) = try await URLSession.shared.data(for: request)
         XCTAssertEqual((readyResponse as? HTTPURLResponse)?.statusCode, 200)
         XCTAssertTrue(marker.waitForExistence(timeout: 120))
-        var runRequest = URLRequest(url: try XCTUnwrap(URL(string: base + "/api/sessions/\(conversationID)/run")))
+        var runRequest = try URLRequest(url: XCTUnwrap(URL(string: base + "/api/sessions/\(conversationID)/run")))
         runRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (runData, _) = try await URLSession.shared.data(for: runRequest)
         XCTAssertTrue(try JSONDecoder().decode(AcceptanceRunEnvelope.self, from: runData).payload.active)
@@ -72,15 +74,12 @@ final class ProjectComparisonUITests: XCTestCase {
         try openComparison(app, conversationId: conversationID)
         if !marker.waitForExistence(timeout: 8) {
             let timeline = app.scrollViews["chat-message-timeline"].firstMatch
-            for _ in 0 ..< 3 where !marker.exists { timeline.swipeDown() }
+            for _ in 0 ..< 3 where !marker.exists {
+                timeline.swipeDown()
+            }
         }
         XCTAssertTrue(marker.waitForExistence(timeout: 10))
         capture(app, name: "iOS A2UI reopened")
-    }
-
-    private struct AcceptanceRunEnvelope: Decodable {
-        struct Run: Decodable { let active: Bool }
-        let payload: Run
     }
 
     func testProjectComparisonThroughGateway() throws {
@@ -143,4 +142,9 @@ final class ProjectComparisonUITests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
     }
+}
+
+private struct AcceptanceRunEnvelope: Decodable {
+    struct Run: Decodable { let active: Bool }
+    let payload: Run
 }
