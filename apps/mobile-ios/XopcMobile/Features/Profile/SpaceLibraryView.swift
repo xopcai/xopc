@@ -99,6 +99,8 @@ struct SpaceLibraryView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("navigation.library-scope") private var scope = LibraryScope.all
     @State private var query = ""
+    @State private var searchOpen = false
+    @FocusState private var searchFocused: Bool
     @AppStorage("navigation.library-kind") private var kind = ""
     @State private var items: [LibraryItem] = []
     @State private var selectedItem: LibraryItem?
@@ -165,11 +167,34 @@ struct SpaceLibraryView: View {
                 }
             }
             .mobilePageTitle(Text(verbatim: label("资料库", "Library"))) {
-                MobilePageTitleMenu(options: LibraryScope.allCases.map {
-                    SegmentOption(id: $0, title: $0.title, accessibilityID: "library-scope-\($0.rawValue)")
-                }, selected: scope, identifier: "space-scope-menu") { scope = $0 }
+                if onOpenSidebar == nil {
+                    Text("资料库").font(.system(.headline, weight: .medium)).accessibilityAddTraits(.isHeader)
+                } else {
+                    MobilePageTitleMenu(options: scopeOptions, selected: scope, identifier: "space-scope-menu") { scope = $0 }
+                }
             }
-            .modifier(LibraryLocalSearch(enabled: dockSearchQuery == nil, query: $query, prompt: label("搜索资料", "Search files")))
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 8) {
+                    if onOpenSidebar == nil && searchOpen {
+                        PageSearchField("搜索资料", text: $query, focused: $searchFocused, accessibilityID: "space-search")
+                    }
+                    HStack(spacing: 8) {
+                        if onOpenSidebar == nil {
+                            SegmentedTabs(options: scopeOptions, selected: scope, label: "资料范围", minimumSegmentWidth: 40) { scope = $0 }
+                        } else {
+                            Spacer()
+                        }
+                        fileTypeMenu
+                    }
+                }
+                .padding(.horizontal, MobileDesignTokens.pagePaddingX).padding(.bottom, 8)
+                .background(theme.canvas)
+            }
+            .mobileSearchBack(onOpenSidebar == nil && searchOpen) {
+                searchFocused = false
+                searchOpen = false
+                query = ""
+            }
             .toolbar {
                 if let onOpenSidebar {
                     ToolbarItem(placement: .topBarLeading) {
@@ -177,21 +202,17 @@ struct SpaceLibraryView: View {
                             .accessibilityIdentifier("chat-header-sidebar")
                     }
                     .mobileTransparentToolbarItem()
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Picker(label("资料类型", "File type"), selection: $kind) {
-                            Text(label("全部类型", "All types")).tag("")
-                            ForEach(kinds, id: \.self) { type in Text(typeName(type)).tag(type) }
-                        }
-                    } label: {
-                        MobileHeaderIconLabel(systemImage: "line.3.horizontal.decrease.circle", tone: kind.isEmpty ? .neutral : .accent)
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        PageSearchButton("搜索资料", isOpen: $searchOpen, query: $query, accessibilityID: "space-open-search")
                     }
-                    .accessibilityLabel(Text(verbatim: label("资料类型", "File type")))
+                    .mobileTransparentToolbarItem()
                 }
-                .mobileTransparentToolbarItem()
             }
-            .onChange(of: scope) { query = ""; undo = nil }
+            .onChange(of: scope) {
+                if onOpenSidebar != nil { query = "" }
+                undo = nil
+            }
             .task(id: filters + [String(refresh), ComposerDraftStore.accountScope(configuration)]) {
                 let request = filters
                 let cache = ComposerDraftStore.accountScope(configuration) + ":space:" + request.joined(separator: "\u{1F}")
@@ -214,6 +235,7 @@ struct SpaceLibraryView: View {
                     Color.clear
                         .frame(height: 0)
                         .id("library-list-top")
+                        .accessibilityHidden(true)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -248,10 +270,12 @@ struct SpaceLibraryView: View {
                     if let cursor {
                         Button(label("加载更多", "Load more")) { Task { await load(filters, after: cursor) } }
                             .disabled(loading)
+                            .frame(minHeight: 44)
                     }
                 }
             }
             .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 0)
             .scrollContentBackground(.hidden)
             .contentMargins(.bottom, 24, for: .scrollContent)
             .refreshable { await load(filters) }
@@ -265,7 +289,7 @@ struct SpaceLibraryView: View {
     }
 
     private var emptyMessage: String {
-        if !effectiveQuery.isEmpty {
+        if !effectiveQuery.isEmpty || !kind.isEmpty {
             return label("没有匹配的资料", "No matching results")
         }
         switch scope {
@@ -275,6 +299,33 @@ struct SpaceLibraryView: View {
         }
     }
 
+    private var scopeOptions: [SegmentOption<LibraryScope>] {
+        LibraryScope.allCases.map {
+            SegmentOption(id: $0, title: $0 == .all && onOpenSidebar == nil ? "全部" : $0.title,
+                          accessibilityID: "library-scope-\($0.rawValue)")
+        }
+    }
+
+    private var fileTypeMenu: some View {
+        Menu {
+            Picker(label("资料类型", "File type"), selection: $kind) {
+                Text(label("全部类型", "All types")).tag("")
+                ForEach(kinds, id: \.self) { type in Text(typeName(type)).tag(type) }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(kind.isEmpty ? label("全部类型", "All types") : typeName(kind)).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true)
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(kind.isEmpty ? theme.foreground : theme.action)
+            .padding(.horizontal, 10).frame(minHeight: 44)
+            .background(kind.isEmpty ? theme.panel : theme.active, in: Capsule())
+        }
+        .accessibilityLabel(Text(verbatim: label("资料类型", "File type")))
+        .accessibilityIdentifier("space-file-type")
+    }
+
     private func typeName(_ type: String) -> String {
         ["document": label("文档", "Documents"), "spreadsheet": label("表格", "Spreadsheets"),
          "presentation": label("演示", "Slides"), "image": label("图片", "Images"), "audio": label("音频", "Audio"),
@@ -282,17 +333,14 @@ struct SpaceLibraryView: View {
     }
 
     private func row(_ item: LibraryItem) -> some View {
-        let symbol = ["image": "photo", "audio": "music.note", "video": "film", "spreadsheet": "tablecells",
-                      "presentation": "rectangle.on.rectangle", "archive": "archivebox"][item.kind] ?? "doc"
+        let symbol = ["image": "photo", "audio": "mic", "video": "film"][item.kind] ?? "doc"
         let ext = (item.currentVersion.fileName as NSString).pathExtension.uppercased()
         let date = Date(timeIntervalSince1970: item.updatedAt / 1000).formatted(.dateTime.month().day())
         let metadata = [ext, item.origin.map(originLabel) ?? "", date].filter { !$0.isEmpty }.joined(separator: " · ")
         return HStack(spacing: 12) {
-            Image(systemName: symbol).frame(width: 40, height: 40).foregroundStyle(theme.action)
-                .background(theme.input, in: .rect(cornerRadius: theme.corner(12)))
-                .accessibilityHidden(true)
+            MobileListGlyph(systemImage: symbol)
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: item.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                Text(verbatim: item.title).mobileTextStyle(.rowTitle).lineLimit(1)
                 Text(verbatim: metadata).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
                 if let hit = item.hit {
                     Text(verbatim: hit.text).font(.caption).foregroundStyle(theme.secondary).lineLimit(1)
@@ -302,7 +350,7 @@ struct SpaceLibraryView: View {
             Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                 .foregroundStyle(theme.secondary).accessibilityHidden(true)
         }
-        .padding(12)
+        .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(minHeight: 64)
         .background(theme.panel, in: .rect(cornerRadius: theme.corner(16)))
         .contentShape(.rect)
@@ -686,20 +734,6 @@ struct SpaceQuickLook: UIViewControllerRepresentable {
 
         func previewController(_: QLPreviewController, previewItemAt _: Int) -> any QLPreviewItem {
             url as NSURL
-        }
-    }
-}
-
-private struct LibraryLocalSearch: ViewModifier {
-    let enabled: Bool
-    @Binding var query: String
-    let prompt: String
-
-    func body(content: Content) -> some View {
-        if enabled {
-            content.searchable(text: $query, prompt: Text(verbatim: prompt))
-        } else {
-            content
         }
     }
 }

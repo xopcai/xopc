@@ -1,0 +1,244 @@
+import { randomUUID } from 'node:crypto';
+import type {
+  BrowserActionInput,
+  BrowserControlResult,
+  BrowserNavigateInput,
+  BrowserObservation,
+  BrowserObserveInput,
+  BrowserTabsInput,
+  BrowserTarget,
+} from '@xopcai/browser-control-contract';
+import {
+  DESKTOP_MANAGED_BROWSER_TOOL,
+  EMBEDDED_BROWSER_PROTOCOL_VERSION,
+  type DesktopManagedBrowserPolicy,
+  type DesktopManagedBrowserReply,
+  type DesktopManagedBrowserRequest,
+} from '@xopcai/browser-control-contract/embedded';
+
+import type { Config } from '../../config/schema.js';
+import type { EndpointToolRuntime } from '../../endpoint-tools/runtime.js';
+import type {
+  BrowserDriver,
+  BrowserInteractiveInput,
+  BrowserPrimitiveInput,
+  ManagedBrowserFrame,
+  ManagedBrowserLiveHandle,
+  ManagedBrowserViewport,
+} from './browser-driver.js';
+
+export interface DesktopManagedBrowserDriverOptions {
+  endpointTools: EndpointToolRuntime;
+  endpointId: string;
+  getConfig: () => Config['browser'];
+  getConversationId?: (sessionId: string) => string | undefined;
+}
+
+/**
+ * Find the local Electron desktop endpoint that provides native WebContentsView managed browser control.
+ */
+export function findDesktopManagedBrowserEndpoint(endpointTools: EndpointToolRuntime | undefined): string | undefined {
+  if (!endpointTools) return undefined;
+  const candidates = endpointTools.registry
+    .list()
+    .filter((endpoint) => endpoint.kind === 'desktop'
+      && endpoint.tools.some((tool) => tool.descriptor.name === DESKTOP_MANAGED_BROWSER_TOOL))
+    .sort((a, b) => {
+      if (Boolean(a.localTransport) !== Boolean(b.localTransport)) return a.localTransport ? -1 : 1;
+      return b.lastHeartbeatAt - a.lastHeartbeatAt;
+    });
+  return candidates[0]?.endpointId;
+}
+
+/**
+ * Native Electron built-in browser driver backed by `WebContentsView` inside the right-hand workspace pane.
+ * Also implements `getLiveHandle` so Mobile and Web clients can stream frames and interact remotely.
+ */
+export class DesktopManagedBrowserDriver implements BrowserDriver {
+  readonly kind = 'desktop' as const;
+  private readonly sessions = new Map<string, { url: string; title: string; width: number; height: number }>();
+
+  constructor(private readonly options: DesktopManagedBrowserDriverOptions) {}
+
+  async connect(): Promise<void> {
+    this.requireTool();
+  }
+
+  async disconnect(): Promise<void> {
+    await Promise.allSettled([...this.sessions.keys()].map((id) => this.closeSession(id)));
+    this.sessions.clear();
+  }
+
+  async createSession(sessionId: string): Promise<void> {
+    if (this.sessions.has(sessionId)) return;
+    const reply = await this.invoke({
+      version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+      op: 'createSession',
+      sessionId,
+      conversationId: this.options.getConversationId?.(sessionId),
+    });
+    if (!reply.ok) {
+      throw new Error(reply.error?.message || 'Failed to create desktop built-in browser session.');
+    }
+    this.sessions.set(sessionId, { url: '', title: 'Browser', width: 1280, height: 720 });
+  }
+
+  async closeSession(sessionId: string, _target?: BrowserTarget): Promise<void> {
+    if (!this.sessions.has(sessionId)) return;
+    this.sessions.delete(sessionId);
+    await this.invoke({
+      version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+      op: 'closeSession',
+      sessionId,
+    }).catch(() => {});
+  }
+
+  async navigate(sessionId: string, input: BrowserNavigateInput, signal?: AbortSignal): Promise<BrowserControlResult> {
+    return this.executeAction(sessionId, input, signal);
+  }
+
+  async observe(sessionId: string, input: BrowserObserveInput, signal?: AbortSignal): Promise<BrowserObservation> {
+    const res = await this.executeAction(sessionId, input, signal);
+    if (!res.ok) throw new Error(res.error.message);
+    if (!res.receipt.observation) throw new Error('Desktop built-in browser returned no observation.');
+    return res.receipt.observation;
+  }
+
+  async perform(sessionId: string, input: BrowserPrimitiveInput, signal?: AbortSignal): Promise<BrowserControlResult> {
+    return this.executeAction(sessionId, input, signal);
+  }
+
+  async tabs(sessionId: string, input: BrowserTabsInput, signal?: AbortSignal): Promise<BrowserControlResult> {
+    return this.executeAction(sessionId, input, signal);
+  }
+
+  getLiveHandle(sessionId: string): ManagedBrowserLiveHandle | undefined {
+    if (!this.sessions.has(sessionId)) return undefined;
+    const getViewport = (): ManagedBrowserViewport => {
+      const state = this.sessions.get(sessionId);
+      return { width: state?.width ?? 1280, height: state?.height ?? 720, version: 1 };
+    };
+    return {
+      sessionId,
+      getViewport,
+      getUrl: () => this.sessions.get(sessionId)?.url ?? '',
+      getTitle: async () => this.sessions.get(sessionId)?.title ?? 'Browser',
+      startScreencast: async (onFrame: (frame: ManagedBrowserFrame) => void) => {
+        let stopped = false;
+        const poll = async () => {
+          while (!stopped && this.sessions.has(sessionId)) {
+            try {
+              const reply = await this.invoke({
+                version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+                op: 'captureFrame',
+                sessionId,
+              });
+              if (stopped) break;
+              if (reply.ok && reply.frame) {
+                const state = this.sessions.get(sessionId);
+                if (state) {
+                  state.url = reply.frame.url;
+                  state.title = reply.frame.title;
+                  state.width = reply.frame.width;
+                  state.height = reply.frame.height;
+                }
+                onFrame({
+                  bytes: Buffer.from(reply.frame.data, 'base64'),
+                  width: reply.frame.width,
+                  height: reply.frame.height,
+                  timestamp: Date.now(),
+                });
+              }
+            } catch {
+              // Transient capture error; retry on next interval.
+            }
+            await new Promise((r) => setTimeout(r, 450));
+          }
+        };
+        void poll();
+        return async () => { stopped = true; };
+      },
+      dispatchInput: async (input: BrowserInteractiveInput) => {
+        await this.invoke({
+          version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+          op: 'dispatchInput',
+          sessionId,
+          event: input as unknown as Record<string, unknown>,
+        });
+      },
+      invalidateRefs: () => {
+        // Native WebContentsView refreshes refs on next observe automatically.
+      },
+    };
+  }
+
+  private buildPolicy(): DesktopManagedBrowserPolicy {
+    const cfg = this.options.getConfig();
+    return {
+      allowedPrivateHosts: cfg.security.allowedPrivateHosts,
+      domainPolicy: cfg.security.domainPolicy,
+      maxNodes: cfg.observation.maxNodes,
+      maxCharacters: cfg.observation.maxCharacters,
+      visualFallback: cfg.observation.visualFallback,
+      actionTimeoutMs: cfg.limits.actionTimeoutMs,
+    };
+  }
+
+  private async executeAction(
+    sessionId: string,
+    input: BrowserActionInput,
+    signal?: AbortSignal,
+  ): Promise<BrowserControlResult> {
+    const reply = await this.invoke({
+      version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+      op: 'action',
+      sessionId,
+      conversationId: this.options.getConversationId?.(sessionId),
+      input,
+      policy: this.buildPolicy(),
+    }, signal);
+    if (!reply.ok || !reply.result) {
+      return {
+        ok: false,
+        error: {
+          code: 'DRIVER_UNAVAILABLE',
+          message: reply.error?.message || 'Desktop built-in browser command failed.',
+        },
+      };
+    }
+    const obs = reply.result.ok ? reply.result.receipt.observation : reply.result.error.observation;
+    if (obs) {
+      const state = this.sessions.get(sessionId);
+      if (state) {
+        state.url = obs.url;
+        state.title = obs.title;
+      }
+    }
+    return reply.result;
+  }
+
+  private requireTool() {
+    const tool = this.options.endpointTools.registry.getTool(this.options.endpointId, DESKTOP_MANAGED_BROWSER_TOOL);
+    if (!tool) {
+      throw new Error('Desktop built-in browser endpoint is unavailable.');
+    }
+    return tool;
+  }
+
+  private async invoke(request: DesktopManagedBrowserRequest, signal?: AbortSignal): Promise<DesktopManagedBrowserReply> {
+    const tool = this.requireTool();
+    const response = await this.options.endpointTools.invocations.invoke({
+      endpointId: this.options.endpointId,
+      toolCallId: `desktop-managed-browser:${randomUUID()}`,
+      toolName: DESKTOP_MANAGED_BROWSER_TOOL,
+      arguments: request as unknown as Record<string, unknown>,
+      descriptorRevision: tool.revision,
+      signal,
+    });
+    const jsonPart = response.content.find((item) => item.type === 'json');
+    if (!jsonPart || !jsonPart.value || typeof jsonPart.value !== 'object') {
+      throw new Error('Desktop built-in browser returned an invalid response.');
+    }
+    return jsonPart.value as DesktopManagedBrowserReply;
+  }
+}

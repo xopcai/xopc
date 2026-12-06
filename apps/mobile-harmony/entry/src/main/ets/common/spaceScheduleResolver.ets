@@ -185,7 +185,16 @@ export function resolveMobileTabLayout(
     }
     shortcuts.splice(Math.min(1, shortcuts.length), 0, 'ada');
     shortcuts.push('more');
-    return { visibleBottomTabs: shortcuts, relocatedCoreTabs: replaced, activeScheduledSpaceIds: scheduledNow };
+    const mobilePinOrigins: Record<string, string> = {};
+    pinOriginMap.forEach((effectiveId: string, configuredId: string): void => {
+      mobilePinOrigins[effectiveId] = configuredId;
+    });
+    return {
+      visibleBottomTabs: shortcuts,
+      relocatedCoreTabs: replaced,
+      activeScheduledSpaceIds: scheduledNow,
+      mobilePinOrigins,
+    };
   }
 
   const orderedNonAda: XopcMobileTab[] = [];

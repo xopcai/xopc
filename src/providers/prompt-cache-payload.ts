@@ -52,11 +52,46 @@ export function buildPromptCachePlan(
   };
 }
 
-function splitAnthropicSystem(payload: unknown, lifetime: 'short' | 'long'): unknown {
+function attachAnthropicRuntimeContext(payload: JsonRecord, dynamicSuffix: string): JsonRecord {
+  if (!dynamicSuffix || !Array.isArray(payload.messages) || payload.messages.length < 2) return payload;
+  const messages = [...payload.messages];
+  const lastIndex = messages.length - 1;
+  const last = asRecord(messages[lastIndex]);
+  if (!last || last.role !== 'user') return payload;
+
+  const runtimeBlock = { type: 'text', text: `<runtime_context>\n${dynamicSuffix}\n</runtime_context>` };
+  if (typeof last.content === 'string') {
+    messages[lastIndex] = {
+      ...last,
+      content: [runtimeBlock, { type: 'text', text: last.content }],
+    };
+    return { ...payload, messages };
+  }
+  if (!Array.isArray(last.content)) return payload;
+  const blocks = [...last.content];
+  const containsToolResult = blocks.some((block) => asRecord(block)?.type === 'tool_result');
+  // For tool-result continuations, append AFTER the history cache_control breakpoint on the
+  // tool_result block; for normal user turns, prepend before the current user prompt text.
+  messages[lastIndex] = {
+    ...last,
+    content: containsToolResult ? [...blocks, runtimeBlock] : [runtimeBlock, ...blocks],
+  };
+  return { ...payload, messages };
+}
+
+function splitAnthropicSystem(
+  payload: unknown,
+  lifetime: 'short' | 'long',
+): { payload: unknown; relocatedDynamic?: string } {
   const record = asRecord(payload);
-  if (!record || !Array.isArray(record.system)) return payload;
+  if (!record || !Array.isArray(record.system)) return { payload };
+
+  const canRelocateDynamic = Array.isArray(record.messages)
+    && record.messages.length >= 2
+    && asRecord(record.messages[record.messages.length - 1])?.role === 'user';
 
   let changed = false;
+  const relocatedParts: string[] = [];
   const system = record.system.flatMap((value) => {
     const block = asRecord(value);
     if (!block || typeof block.text !== 'string') return [value];
@@ -65,19 +100,27 @@ function splitAnthropicSystem(payload: unknown, lifetime: 'short' | 'long'): unk
 
     changed = true;
     const { text: _text, ...rest } = block;
+    const stableBlock = {
+      ...rest,
+      type: block.type ?? 'text',
+      text: split.stablePrefix,
+      cache_control: lifetime === 'long'
+        ? { type: 'ephemeral', ttl: '1h' }
+        : { type: 'ephemeral' },
+    };
+    if (split.dynamicSuffix && canRelocateDynamic) {
+      relocatedParts.push(split.dynamicSuffix);
+      return [stableBlock];
+    }
     return [
-      {
-        ...rest,
-        type: block.type ?? 'text',
-        text: split.stablePrefix,
-        cache_control: lifetime === 'long'
-          ? { type: 'ephemeral', ttl: '1h' }
-          : { type: 'ephemeral' },
-      },
+      stableBlock,
       ...(split.dynamicSuffix ? [{ type: block.type ?? 'text', text: split.dynamicSuffix }] : []),
     ];
   });
-  return changed ? { ...record, system } : payload;
+  return {
+    payload: changed ? { ...record, system } : payload,
+    ...(relocatedParts.length > 0 ? { relocatedDynamic: relocatedParts.join('\n\n') } : {}),
+  };
 }
 
 function addAnthropicHistoryBreakpoint(payload: unknown, lifetime: 'short' | 'long'): unknown {
@@ -114,11 +157,34 @@ function addAnthropicHistoryBreakpoint(payload: unknown, lifetime: 'short' | 'lo
   return payload;
 }
 
-function splitBedrockSystem(payload: unknown): unknown {
+function attachBedrockRuntimeContext(payload: JsonRecord, dynamicSuffix: string): JsonRecord {
+  if (!dynamicSuffix || !Array.isArray(payload.messages) || payload.messages.length < 2) return payload;
+  const messages = [...payload.messages];
+  const lastIndex = messages.length - 1;
+  const last = asRecord(messages[lastIndex]);
+  if (!last || last.role !== 'user' || !Array.isArray(last.content)) return payload;
+
+  const blocks = [...last.content];
+  const runtimeBlock = { text: `<runtime_context>\n${dynamicSuffix}\n</runtime_context>` };
+  const containsToolResult = blocks.some((block) => 'toolResult' in (asRecord(block) ?? {}));
+  messages[lastIndex] = {
+    ...last,
+    content: containsToolResult ? [...blocks, runtimeBlock] : [runtimeBlock, ...blocks],
+  };
+  return { ...payload, messages };
+}
+
+function splitBedrockSystem(payload: unknown): { payload: unknown; relocatedDynamic?: string } {
   const record = asRecord(payload);
-  if (!record || !Array.isArray(record.system)) return payload;
+  if (!record || !Array.isArray(record.system)) return { payload };
+
+  const canRelocateDynamic = Array.isArray(record.messages)
+    && record.messages.length >= 2
+    && asRecord(record.messages[record.messages.length - 1])?.role === 'user'
+    && Array.isArray(asRecord(record.messages[record.messages.length - 1])?.content);
 
   let changed = false;
+  const relocatedParts: string[] = [];
   const system: unknown[] = [];
   for (let index = 0; index < record.system.length; index += 1) {
     const value = record.system[index];
@@ -140,9 +206,15 @@ function splitBedrockSystem(payload: unknown): unknown {
     }
     system.push({ ...block, text: split.stablePrefix }, next);
     index += 1;
-    if (split.dynamicSuffix) system.push({ text: split.dynamicSuffix });
+    if (split.dynamicSuffix) {
+      if (canRelocateDynamic) relocatedParts.push(split.dynamicSuffix);
+      else system.push({ text: split.dynamicSuffix });
+    }
   }
-  return changed ? { ...record, system } : payload;
+  return {
+    payload: changed ? { ...record, system } : payload,
+    ...(relocatedParts.length > 0 ? { relocatedDynamic: relocatedParts.join('\n\n') } : {}),
+  };
 }
 
 function addBedrockHistoryBreakpoint(payload: unknown): unknown {
@@ -250,13 +322,20 @@ export function transformPromptCachePayload(
   if (model.api === 'anthropic-messages') {
     const lifetime = plan.policy.lifetime === 'long' && model.compat && 'supportsLongCacheRetention' in model.compat
       && model.compat.supportsLongCacheRetention === false ? 'short' : plan.policy.lifetime;
-    return addAnthropicHistoryBreakpoint(
-      splitAnthropicSystem(payload, lifetime),
-      lifetime,
-    );
+    const split = splitAnthropicSystem(payload, lifetime);
+    const withHistoryBp = addAnthropicHistoryBreakpoint(split.payload, lifetime);
+    const record = asRecord(withHistoryBp);
+    return split.relocatedDynamic && record
+      ? attachAnthropicRuntimeContext(record, split.relocatedDynamic)
+      : withHistoryBp;
   }
   if (model.api === 'bedrock-converse-stream') {
-    return addBedrockHistoryBreakpoint(splitBedrockSystem(payload));
+    const split = splitBedrockSystem(payload);
+    const withHistoryBp = addBedrockHistoryBreakpoint(split.payload);
+    const record = asRecord(withHistoryBp);
+    return split.relocatedDynamic && record
+      ? attachBedrockRuntimeContext(record, split.relocatedDynamic)
+      : withHistoryBp;
   }
   if (plan.providerMode === 'explicit' && plan.cacheKey
     && supportsExplicitOpenAICache(model)
