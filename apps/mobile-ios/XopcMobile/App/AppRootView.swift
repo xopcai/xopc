@@ -1614,7 +1614,8 @@ struct AppRootView: View {
     }
 
     private var sidebar: some View {
-        ChatSidebarView(
+        let configuration = appState.gatewayConfiguration
+        return ChatSidebarView(
             menuConversationID: $sidebarMenuConversationID,
             onClose: { setSidebar(false) },
             onNavigate: { route in
@@ -1626,6 +1627,8 @@ struct AppRootView: View {
                 startNew()
             },
             recentConversations: sidebarRecents.filter { $0.key != appState.assistantConversation?.id },
+            unreadByConversation: unreadState.itemsByConversation(using: configuration),
+            hasUnreadSummary: unreadState.hasSummary(using: configuration),
             selectedConversationID: appState.activeConversation?.id,
             nextOffset: sidebarNextOffset,
             isLoading: sidebarRequest != nil,
@@ -1640,12 +1643,6 @@ struct AppRootView: View {
                 Task { await loadSidebarHistory(refresh: false) }
             },
             onRetry: { Task { await loadSidebarHistory(refresh: sidebarNextOffset == nil) } },
-            canMarkRead: { conversation in
-                let configuration = appState.gatewayConfiguration
-                let live = unreadState.itemsByConversation(using: configuration)[conversation.id]
-                let count = live?.unreadCount ?? (unreadState.hasSummary(using: configuration) ? 0 : conversation.unreadCount ?? 0)
-                return count > 0 && !(live?.transcriptId ?? conversation.transcriptId ?? "").isEmpty
-            },
             canDelete: canDeleteSidebarConversation,
             onConversationAction: handleSidebarConversationAction
         )

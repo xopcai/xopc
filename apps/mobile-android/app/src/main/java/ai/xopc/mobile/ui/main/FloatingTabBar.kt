@@ -203,9 +203,9 @@ internal fun FloatingTabBar(
             badgeTextColor = scheme.onPrimary,
             badgeTag = "floating-tab-conversations-badge",
             badgeContentDescription = conversationsUnreadDesc,
-            showDot = conversationsActive && conversationsUnread == 0,
+            showDot = false,
             dotColor = chatColors.action,
-            dotTag = "floating-tab-conversations-active-dot",
+            dotTag = null,
             dotDescription = null,
             onClick = {
               haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)

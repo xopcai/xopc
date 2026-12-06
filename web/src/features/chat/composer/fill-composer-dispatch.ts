@@ -7,16 +7,19 @@ export type FillChatComposerDetail = {
   text: string;
   attachments?: WireAttachment[];
   contextRefs?: ComposerContextRef[];
+  conversationId?: string;
+  replace?: boolean;
 };
 
 export function dispatchFillChatComposer(
   text: string,
   attachments?: WireAttachment[],
   contextRefs?: ComposerContextRef[],
+  options?: Pick<FillChatComposerDetail, 'conversationId' | 'replace'>,
 ): void {
   window.dispatchEvent(
     new CustomEvent<FillChatComposerDetail>(FILL_CHAT_COMPOSER_EVENT, {
-      detail: { text, attachments, contextRefs },
+      detail: { text, attachments, contextRefs, ...options },
     }),
   );
 }

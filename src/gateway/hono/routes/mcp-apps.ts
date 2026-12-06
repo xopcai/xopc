@@ -6,6 +6,7 @@ import {
   UiSurfaceIdSchema,
 } from '@xopcai/gateway-contract';
 
+import { MCP_APPS_CLIENT_CAPABILITIES } from '../../../agent/mcp/app-metadata-transport.js';
 import {
   McpAppResourceValidationError,
   buildMcpAppCspHeader,
@@ -197,7 +198,8 @@ export function createDefaultMcpAppRuntimeBridge(deps: AuthenticatedRouteDeps): 
     ]);
 
     const config = deps.service.getConfig();
-    const workspaceDir = getWorkspacePath(config) || process.cwd();
+    const workspaceDir = deps.service.agentService?.getResolvedWorkspaceForSession(params.conversationId)
+      ?? getWorkspacePath(config);
     const session = getSessionMetadata(params.conversationId);
     const loaded = await prepareNativeMcpConfig(
       resolveMcpSetupConfig(config, params.serverName),
@@ -229,6 +231,7 @@ export function createDefaultMcpAppRuntimeBridge(deps: AuthenticatedRouteDeps): 
     const client = new McpClient({
       name: 'xopc-mcp-apps',
       version: '1.0.0',
+      capabilities: MCP_APPS_CLIENT_CAPABILITIES,
       requestTimeoutMs: MCP_APP_DEFAULT_REQUEST_TIMEOUT_MS,
     });
 
