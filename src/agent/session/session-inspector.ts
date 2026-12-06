@@ -50,6 +50,7 @@ import {
 import { getSessionInteractionPolicy } from './interaction-policy.js';
 import type { SessionHydrator } from './session-hydrator.js';
 import { resolveModel } from '../../providers/index.js';
+import { getLocalModelThinkingValue } from '../../providers/model-thinking.js';
 
 const log = createLogger('SessionInspector');
 
@@ -282,6 +283,7 @@ export class SessionInspector {
     const model = externalAgent && externalDriver
       ? resolveValidExternalSessionModel(externalAgent.execution, sc?.modelOverride)
       : (sc?.modelOverride ?? this.opts.modelManager.getModelForSession(conversationId));
+    const localLevel = externalAgent ? undefined : getLocalModelThinkingValue(this.opts.modelManager.findByRef(model), level);
     const project = getProjectForSession(conversationId);
     const environment = getExecutionEnvironmentForSession(conversationId);
     const projectWorkspace = projectWorkspacePath(project);
@@ -292,7 +294,7 @@ export class SessionInspector {
       externalAgent?.execution.kind === 'codex' ? externalAgent.execution.serviceTier?.trim() : undefined;
     const serviceTier = sc?.serviceTierOverride?.trim() || defaultExternalServiceTier || undefined;
     return {
-      thinkingLevel: level,
+      thinkingLevel: localLevel ?? level,
       model,
       ...(serviceTier ? { serviceTier } : {}),
       configVersion: sc?.updatedAt ?? 0,
