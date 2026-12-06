@@ -584,8 +584,21 @@ private fun SidebarConversationRow(
     }
     MoreCardMenu(visible, { onMenuChange(false) }, alignToStart = true, menuWidth = 220.dp, bottomClearance = 72.dp) {
       val selectAction: (SidebarConversationAction) -> Unit = {
-        pendingAction = it
-        onMenuChange(false)
+        when (it) {
+          SidebarConversationAction.MarkRead,
+          SidebarConversationAction.Pin,
+          SidebarConversationAction.Unpin,
+          SidebarConversationAction.Archive -> {
+            onMenuChange(false)
+            onAction(it)
+          }
+          SidebarConversationAction.Rename,
+          SidebarConversationAction.Share,
+          SidebarConversationAction.Delete -> {
+            pendingAction = it
+            onMenuChange(false)
+          }
+        }
       }
       if (canMarkRead) {
         SidebarMenuItem(SidebarConversationAction.MarkRead, R.string.conversations_mark_read, R.drawable.action_check_circle, selectAction)

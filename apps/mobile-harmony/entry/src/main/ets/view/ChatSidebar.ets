@@ -131,11 +131,13 @@ export struct XopcChatSidebar {
     if (!item || this.menuClosing) return;
     this.menuClosing = true;
     this.menuConversation = undefined;
+    const immediate = action === 'mark-read' || action === 'pin' || action === 'unpin' || action === 'archive';
+    if (immediate) void this.performMenuAction(item, action);
     const delay = this.layout.reduceMotion ? 0 : XOPC_MOTION_MICRO_MS;
     setTimeout((): void => {
       this.menuClosing = false;
       this.onMenuVisibilityChange(false);
-      if (action) void this.performMenuAction(item, action);
+      if (action && !immediate) void this.performMenuAction(item, action);
     }, delay);
   }
 
@@ -193,6 +195,7 @@ export struct XopcChatSidebar {
       .padding({ left: 14, right: 14 }).borderRadius(0)
       .backgroundColor(Color.Transparent).accessibilityText(label)
       .enabled(allowed)
+      .opacity(allowed ? 1 : 0.38)
       .onClick((): void => { this.dismissMenu(action); })
   }
 

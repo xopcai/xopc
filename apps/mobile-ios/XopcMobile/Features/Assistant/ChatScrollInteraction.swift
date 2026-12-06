@@ -90,11 +90,17 @@ private struct EdgePositionedChatTimeline: ViewModifier {
             .scrollPosition($position)
             .onChange(of: commands.bottomRequest) { _, request in
                 guard let request else { return }
-                withAnimation(request.jumpID != nil && !reduceMotion ? .easeInOut(duration: 0.3) : nil) {
-                    position.scrollTo(edge: .bottom)
-                } completion: {
-                    if let id = request.jumpID {
+                if let id = request.jumpID {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
+                        position.scrollTo(edge: .bottom)
+                    } completion: {
                         onJumpCompleted(id)
+                    }
+                } else {
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        position.scrollTo(edge: .bottom)
                     }
                 }
             }
