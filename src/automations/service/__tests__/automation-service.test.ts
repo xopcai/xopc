@@ -14,6 +14,11 @@ import { getSqliteDatabase, runSqliteWriteTransaction } from '../../../storage/s
 import { AutomationService } from '../automation-service.js';
 import { AutomationEventDispatcher, ingestAutomationEvent } from '../../events/index.js';
 import { saveAutomationRun } from '../../storage/index.js';
+import {
+  getLastSelectedApprovalTier,
+  getSessionInteractionPolicy,
+  setLastSelectedApprovalTier,
+} from '../../../agent/session/interaction-policy.js';
 
 async function waitFor<T>(read: () => Promise<T> | T, predicate: (value: T) => boolean): Promise<T> {
   const deadline = Date.now() + 2_000;
@@ -638,6 +643,56 @@ describe('AutomationService', () => {
     const failed = await waitFor(() => service.getRun(run.id), value => value?.status === 'failed');
     expect(failed?.error).toContain('The selected model is unavailable');
     expect(processDirect).not.toHaveBeenCalled();
+  });
+
+  it('applies automation safety modes to the execution session without mutating the interactive sticky approval tier', async () => {
+    setLastSelectedApprovalTier('ask');
+    const seenPolicies: Array<{ conversationId: string; access: string; approvalTier?: string }> = [];
+    service.setDeps({
+      agentService: {
+        turnDispatcher: {
+          processDirect: async (_message, conversationId) => {
+            const policy = getSessionInteractionPolicy(conversationId);
+            seenPolicies.push({ conversationId, access: policy.access, approvalTier: policy.approvalTier });
+            return 'ok';
+          },
+        },
+      },
+    });
+
+    const suggestAuto = await service.create({
+      name: 'Read-only watcher',
+      trigger: { kind: 'manual' },
+      action: { kind: 'agent', instruction: 'Inspect status' },
+      safety: { mode: 'suggest_only' },
+    });
+    const r1 = await service.runNow(suggestAuto.id);
+    await waitFor(() => service.getRun(r1.id), value => value?.status === 'succeeded');
+
+    const askAuto = await service.create({
+      name: 'Ask-before-apply task',
+      trigger: { kind: 'manual' },
+      action: { kind: 'agent', instruction: 'Propose update' },
+      safety: { mode: 'ask_before_apply' },
+    });
+    const r2 = await service.runNow(askAuto.id);
+    await waitFor(() => service.getRun(r2.id), value => value?.status === 'succeeded');
+
+    const fullAuto = await service.create({
+      name: 'Unattended auto-apply task',
+      trigger: { kind: 'manual' },
+      action: { kind: 'agent', instruction: 'Send daily digest' },
+      safety: { mode: 'auto_apply' },
+    });
+    const r3 = await service.runNow(fullAuto.id);
+    await waitFor(() => service.getRun(r3.id), value => value?.status === 'succeeded');
+
+    expect(seenPolicies).toEqual([
+      expect.objectContaining({ access: 'read-only', approvalTier: 'ask' }),
+      expect.objectContaining({ access: 'configured', approvalTier: 'ask' }),
+      expect.objectContaining({ access: 'configured', approvalTier: 'full' }),
+    ]);
+    expect(getLastSelectedApprovalTier()).toBe('ask');
   });
 
 });
