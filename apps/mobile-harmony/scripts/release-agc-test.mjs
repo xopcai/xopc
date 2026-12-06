@@ -1,4 +1,4 @@
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -89,7 +89,7 @@ async function waitForSubmission(versionId, group) {
   throw new Error(`Huawei has not confirmed submission for ${versionId}. Check the version before submitting again.`);
 }
 
-export async function releaseAgcTest(build, packagePath, channel, groupName, resumePkg, resumeVersion) {
+export async function releaseAgcTest(build, packagePath, channel, groupName, resumePkg, resumeVersion, checkpoint = () => {}) {
   const group = await findGroup(channel === 'internal' ? 1 : 0, groupName);
   const tests = await queryTests();
   const bound = tests.filter((v) => v.packageList?.some((pkg) => exactBuild(pkg, build)));
@@ -114,6 +114,7 @@ export async function releaseAgcTest(build, packagePath, channel, groupName, res
     else if (detail.openTestInfo?.testDesc !== description) throw new Error('The unbound draft has a different description.');
     const phase = status(detail);
     if (phase && bound.length) {
+      checkpoint({ state: phase, packageId: pkgId, versionId });
       record(`xopc ${build.versionName} (${build.versionCode}) already submitted to ${groupName}: ${phase}. Version ID: ${versionId}.`);
       return;
     }
@@ -137,6 +138,7 @@ export async function releaseAgcTest(build, packagePath, channel, groupName, res
     pkgId = await registerAgcTestPackage(appId, upload.objectId, upload.fileName);
   }
   requireId(pkgId, 'package ID');
+  checkpoint({ state: 'package registered', packageId: pkgId });
   record(`Huawei package ID (resume_package_id): ${pkgId}.`);
   await waitAgcTestPackage(appId, pkgId);
   const { packageInfo } = await agcRequest(url('/api/publish/v2/app-package-info', { packageId: pkgId }), {
@@ -151,6 +153,7 @@ export async function releaseAgcTest(build, packagePath, channel, groupName, res
     });
     versionId = requireId(created.versionId, 'test version ID');
   }
+  checkpoint({ versionId });
   record(`Huawei test version ID (resume_version_id): ${versionId}.`);
   const startTime = Date.now() + (channel === 'internal' ? 0 : 15 * 60_000);
   await agcRequest(draftPath, {
@@ -173,9 +176,26 @@ export async function releaseAgcTest(build, packagePath, channel, groupName, res
   await agcRequest(url(`${versionPath}/submit`, { appId }), {
     method: 'POST', body: { versionId }, label: 'Submit AGC test version',
   });
+  checkpoint({ state: 'accepted', submittedAt: new Date().toISOString() });
   record(`Huawei accepted the submission request for ${versionId}.`);
   const phase = await waitForSubmission(versionId, group);
+  checkpoint({ state: phase });
   record(`xopc ${build.versionName} (${build.versionCode}) submitted to ${groupName}: ${phase}.`);
+}
+
+export async function readInternalTestStatus({ versionName, versionCode }) {
+  const bound = (await queryTests()).filter((entry) => entry.packageList?.some((pkg) => exactBuild(pkg, { versionName, versionCode })));
+  if (bound.length > 1) throw new Error('Multiple Huawei AppTest records match this build.');
+  if (bound.length === 0) return null;
+  const { versionId, packageList } = bound[0];
+  const detail = await queryVersion(requireId(versionId, 'test version ID'));
+  checkAudience(detail, await findGroup(1, 'xopc 内测'));
+  return {
+    versionId,
+    packageId: packageList.find((pkg) => exactBuild(pkg, { versionName, versionCode })).packageId,
+    phase: status(detail) ?? 'unconfirmed',
+    installable: detail.appInfo?.releaseState === 0,
+  };
 }
 
 if (import.meta.main) {
@@ -197,7 +217,16 @@ if (import.meta.main) {
       if (resumePkg) requireId(resumePkg, 'package ID');
       if (resumeVersion) requireId(resumeVersion, 'test version ID');
       if (!packagePath?.endsWith('.app')) throw new Error('Expected a signed .app.');
-      await releaseAgcTest(build, packagePath, channel, channel === 'internal' ? 'xopc 内测' : externalGroup.trim(), resumePkg, resumeVersion);
+      const result = { sha: build.commit, version: build.versionName, buildNumber: build.versionCode, state: 'submitting' };
+      const checkpoint = (update) => {
+        if (process.env.HARMONY_RELEASE_RESULT) {
+          Object.assign(result, update);
+          writeFileSync(process.env.HARMONY_RELEASE_RESULT, JSON.stringify(result));
+        }
+      };
+      checkpoint({});
+      await releaseAgcTest(build, packagePath, channel, channel === 'internal' ? 'xopc 内测' : externalGroup.trim(),
+        resumePkg, resumeVersion, checkpoint);
     }
   } catch (error) {
     console.error(error.message);

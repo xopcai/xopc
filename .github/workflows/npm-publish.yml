@@ -4,6 +4,11 @@
 name: npm Publish
 
 on:
+  workflow_call:
+    inputs:
+      prepare_only:
+        type: boolean
+        required: true
   workflow_dispatch:
     inputs:
       release_tag:
@@ -16,9 +21,10 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: npm-publish-${{ github.ref }}
+  group: npm-publish-${{ inputs.prepare_only && 'candidate-' || '' }}${{ inputs.release_tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -29,6 +35,7 @@ jobs:
       version: ${{ steps.release.outputs.version }}
       tag: ${{ steps.release.outputs.tag }}
       exists: ${{ steps.release.outputs.exists }}
+      candidate: ${{ steps.candidate.outputs.run_id }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -39,27 +46,30 @@ jobs:
       - name: Validate release and check npm
         id: release
         run: node scripts/npm-release-preflight.mjs
-      - name: Confirm the existing release tag for recovery
-        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+      - name: Resolve verified candidate for release tag
+        id: candidate
+        if: ${{ !inputs.prepare_only }}
         env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          VERSION: ${{ steps.release.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: node scripts/release-candidate.mjs
+      - name: Require an unpublished version for a new candidate
+        if: inputs.prepare_only && steps.release.outputs.exists == 'true'
         run: |
-          test "$RELEASE_TAG" = "v$VERSION"
-          git ls-remote --exit-code origin "refs/tags/$RELEASE_TAG" >/dev/null
+          echo "::error::Bump the npm version before preparing a release candidate."
+          exit 1
 
   tests:
     needs: preflight
-    if: needs.preflight.outputs.exists != 'true'
+    if: needs.preflight.outputs.exists != 'true' && needs.preflight.outputs.candidate == ''
     uses: ./.github/workflows/test-suite.yml
 
   build:
     needs: preflight
-    if: needs.preflight.outputs.exists != 'true'
+    if: needs.preflight.outputs.exists != 'true' && needs.preflight.outputs.candidate == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    outputs:
-      sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -78,7 +88,6 @@ jobs:
       - name: Validate publish manifest
         run: pnpm run release:check-package
       - name: Pack verified build
-        id: pack
         run: |
           test -s dist/src/index.d.ts
           test -s dist/src/extensions/sdk/index.d.ts
@@ -86,13 +95,13 @@ jobs:
           test -s dist/gateway/static/root/index.html
           mkdir -p release-package
           node scripts/pack-npm-release.mjs release-package/xopc.tgz
-          echo "sha256=$(sha256sum release-package/xopc.tgz | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          (cd release-package && sha256sum xopc.tgz > SHA256SUMS)
       - name: Test a clean npm install and gateway startup
         run: pnpm run release:smoke-package release-package/xopc.tgz
       - uses: actions/upload-artifact@v7
         with:
           name: npm-package-${{ github.sha }}
-          path: release-package/xopc.tgz
+          path: release-package/
           overwrite: true
           compression-level: 0
           if-no-files-found: error
@@ -101,56 +110,71 @@ jobs:
   publish:
     needs: [preflight, tests, build]
     if: >-
-      ${{ !cancelled() && needs.preflight.result == 'success' &&
-          (needs.preflight.outputs.exists == 'true' ||
+      ${{ !cancelled() && !inputs.prepare_only && needs.preflight.result == 'success' &&
+          (needs.preflight.outputs.candidate != '' || needs.preflight.outputs.exists == 'true' ||
            (needs.tests.result == 'success' && needs.build.result == 'success')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       id-token: write
+    outputs:
+      sha256: ${{ steps.checksum.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: true
       - uses: pnpm/action-setup@v5
+        with:
+          # This job does not check out package.json.
+          version: 11.9.0
       - uses: actions/setup-node@v6
         with:
           node-version: 26.12.1
           registry-url: 'https://registry.npmjs.org'
       - uses: actions/download-artifact@v8
-        if: needs.preflight.outputs.exists != 'true'
+        if: needs.preflight.outputs.candidate != '' || needs.preflight.outputs.exists != 'true'
         with:
           name: npm-package-${{ github.sha }}
           path: release-package
-      - name: Verify and publish the built tarball
-        if: needs.preflight.outputs.exists != 'true'
-        env:
-          PACKAGE_SHA256: ${{ needs.build.outputs.sha256 }}
-          NPM_TAG: ${{ needs.preflight.outputs.tag }}
+          github-token: ${{ needs.preflight.outputs.candidate != '' && github.token || '' }}
+          run-id: ${{ needs.preflight.outputs.candidate || github.run_id }}
+      - name: Verify the built tarball
+        id: checksum
+        if: needs.preflight.outputs.candidate != '' || needs.preflight.outputs.exists != 'true'
+        working-directory: release-package
         run: |
-          test -n "$PACKAGE_SHA256"
-          echo "$PACKAGE_SHA256  release-package/xopc.tgz" | sha256sum --check
-          pnpm publish release-package/xopc.tgz --ignore-scripts --no-git-checks --tag "$NPM_TAG" --access public
-      - name: Confirm existing npm version
-        if: needs.preflight.outputs.exists == 'true'
+          sha256sum --check --strict SHA256SUMS
+          read -r digest name < SHA256SUMS
+          [[ "$digest" =~ ^[0-9a-f]{64}$ && "$name" == xopc.tgz ]]
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+      - name: Publish the verified tarball
+        if: needs.preflight.outputs.candidate == '' && needs.preflight.outputs.exists != 'true'
         env:
-          VERSION: ${{ needs.preflight.outputs.version }}
-        run: npm view "@xopcai/xopc@${VERSION}" version dist.tarball
+          NPM_TAG: ${{ needs.preflight.outputs.tag }}
+        run: pnpm publish release-package/xopc.tgz --ignore-scripts --no-git-checks --tag "$NPM_TAG" --access public
 
+  verify-publication:
+    needs: [preflight, publish]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.12.1
       - name: Verify public npm availability and tarball bytes
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
           NPM_TAG: ${{ needs.preflight.outputs.tag }}
-          PACKAGE_SHA256: ${{ needs.build.outputs.sha256 }}
+          PACKAGE_SHA256: ${{ needs.publish.outputs.sha256 }}
         run: node scripts/verify-npm-publication.mjs
 
   docker:
     name: Docker (${{ matrix.arch }})
-    needs: [preflight, publish]
+    needs: preflight
     if: >-
-      ${{ !cancelled() && (github.event_name == 'push' || inputs.release_tag != '') &&
-          needs.preflight.result == 'success' && needs.publish.result == 'success' }}
+      ${{ !cancelled() && !inputs.prepare_only && (github.event_name == 'push' || inputs.release_tag != '') &&
+          needs.preflight.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -209,8 +233,8 @@ jobs:
 
   docker-manifest:
     name: Publish Docker manifest
-    needs: [docker, preflight]
-    if: ${{ !cancelled() && needs.docker.result == 'success' }}
+    needs: [docker, preflight, verify-publication]
+    if: ${{ !cancelled() && needs.docker.result == 'success' && needs.verify-publication.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
