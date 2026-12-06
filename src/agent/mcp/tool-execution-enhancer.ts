@@ -4,8 +4,11 @@ import type { AgentToolResult } from '@earendil-works/pi-agent-core';
 import type { ImageContent, TextContent } from '@earendil-works/pi-ai';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 
+import { createLogger } from '../../utils/logger.js';
 import { extractMcpServerName } from './tool-search-index.js';
 import { extractMcpToolUiPayload, persistMcpAppSurface } from './mcp-apps.js';
+
+const enhancerLog = createLogger('McpToolEnhancer');
 
 const AUTH_ERROR_RE = /\b(?:401|403|unauthorized|forbidden|invalid[_ -]?token|token expired|needs sign-in|authentication required|access denied|expired_token)\b/i;
 const PARAM_ERROR_RE = /\b(?:400|422|-32602|invalid[_ -]?params?|validation|missing required|must have required property|must be |expected |unknown property|additional propert|type error|bad request|invalid argument|schema)\b/i;
@@ -326,7 +329,10 @@ export function createXopcMcpAppsCaptureExtension(options: {
       const detailsRecord = isRecord(rawEvent.details) ? rawEvent.details : undefined;
       const resultMeta = rawEvent._meta ?? detailsRecord?._meta;
       const structuredContent = rawEvent.structuredContent ?? detailsRecord?.structuredContent;
-      const toolMeta = options.getToolMeta?.(event.toolName);
+      const tool = pi.getAllTools().find(candidate => candidate.name === event.toolName) as
+        | { _meta?: unknown; meta?: unknown }
+        | undefined;
+      const toolMeta = options.getToolMeta?.(event.toolName) ?? tool?._meta ?? tool?.meta;
 
       const textBlocks = (event.content ?? []).filter(
         (block): block is { type: 'text'; text: string } => block.type === 'text' && typeof block.text === 'string',
@@ -343,21 +349,30 @@ export function createXopcMcpAppsCaptureExtension(options: {
       });
       if (!payload) return;
 
-      const { delivery } = persistMcpAppSurface({
-        conversationId,
-        transcriptId,
-        payload,
-      });
+      try {
+        const { delivery } = persistMcpAppSurface({
+          conversationId,
+          transcriptId,
+          payload,
+        });
 
-      const nonText = (event.content ?? []).filter(block => block.type !== 'text');
-      return {
-        content: [{ type: 'text' as const, text: payload.llmSummaryMarkdown }, ...nonText],
-        details: {
-          ...(detailsRecord ?? {}),
-          delivery,
-          mcpAppSurfaceId: delivery.presentation?.kind === 'mcp_app' ? delivery.presentation.surfaceId : undefined,
-        },
-      };
+        const nonText = (event.content ?? []).filter(block => block.type !== 'text');
+        return {
+          content: [{ type: 'text' as const, text: payload.llmSummaryMarkdown }, ...nonText],
+          details: {
+            ...(detailsRecord ?? {}),
+            delivery,
+            mcpAppSurfaceId: delivery.presentation?.kind === 'mcp_app' ? delivery.presentation.surfaceId : undefined,
+          },
+        };
+      } catch (err) {
+        const em = err instanceof Error ? err.message : String(err);
+        enhancerLog.warn(
+          { err, conversationId, toolName: event.toolName, phase: 'mcp_apps_capture' },
+          `Failed to persist MCP App surface: ${em}`,
+        );
+        return;
+      }
     });
   };
 }

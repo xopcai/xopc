@@ -372,6 +372,7 @@ export {
   listUiSurfacesForConversation,
   appendUiSurfaceDataPatches,
   updateUiSurfaceState,
+  transitionUiSurfaceStatus,
   deleteUiSurface,
   type CreateUiSurfaceInput,
   type PersistedUiSurface,

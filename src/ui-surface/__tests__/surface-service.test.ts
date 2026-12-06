@@ -17,6 +17,7 @@ import { z } from 'zod';
 import {
   CapabilityDispatcher,
   defineAtomicCapability,
+  defineExternalCapability,
   defineReadCapability,
   type CapabilityContext,
 } from '../../capabilities/runtime/dispatcher.js';
@@ -483,6 +484,206 @@ describe('ui-surface service', () => {
     } finally {
       unregister();
     }
+  });
+
+  it('fails closed on direct_capability when scopes are empty or invalid (never falls back to caller scopes)', async () => {
+    setupDb();
+
+    const dispatcher = new CapabilityDispatcher();
+    const readSpy = vi.fn(({ id }: { id: string }) => ({ id }));
+    dispatcher.register(defineReadCapability({
+      id: 'xopc.notes.demo_empty_scope',
+      majorVersion: 1,
+      description: 'Demo read',
+      effect: 'read',
+      surfaces: ['http'],
+      scopes: ['workspace.read'],
+      input: z.object({ id: z.string() }),
+      output: z.object({ id: z.string() }),
+      execute: readSpy,
+    }));
+
+    persistA2uiSurface({
+      surfaceId: 'surface_empty_scopes',
+      conversationId: 'conv-1',
+      transcriptId: 'tr-1',
+      title: 'Scope Hardening',
+      messagesV1: [
+        { version: A2UI_PROTOCOL_V1, createSurface: { surfaceId: 'surface_empty_scopes', catalogId: A2UI_V1_BASIC_CATALOG_ID } },
+      ],
+      actionBindings: {
+        emptyScopesAction: {
+          kind: 'direct_capability',
+          capabilityId: 'xopc.notes.demo_empty_scope',
+          scopes: [],
+          syncToModel: 'none',
+          requiresApproval: false,
+        },
+        invalidScopeAction: {
+          kind: 'direct_capability',
+          capabilityId: 'xopc.notes.demo_empty_scope',
+          scopes: ['not.a.real.scope'],
+          syncToModel: 'none',
+          requiresApproval: false,
+        },
+      },
+      fallbackMarkdown: 'Scope hardening test',
+    });
+
+    const emptyRes = await executeUiSurfaceAction({
+      envelope: makeEnvelope({ name: 'emptyScopesAction', surfaceId: 'surface_empty_scopes', context: { id: 'n-1' } }),
+      capabilities: dispatcher,
+      capabilityContext: makeCapabilityContext(['gateway.admin']),
+    });
+    expect(emptyRes).toMatchObject({ ok: false, code: 'ACTION_NOT_ALLOWED' });
+
+    const invalidRes = await executeUiSurfaceAction({
+      envelope: makeEnvelope({ name: 'invalidScopeAction', surfaceId: 'surface_empty_scopes', context: { id: 'n-1' } }),
+      capabilities: dispatcher,
+      capabilityContext: makeCapabilityContext(['gateway.admin']),
+    });
+    expect(invalidRes).toMatchObject({ ok: false, code: 'ACTION_NOT_ALLOWED' });
+    expect(readSpy).not.toHaveBeenCalled();
+  });
+
+  it('requires approval for local-write and external-write capabilities even when binding.requiresApproval is false', async () => {
+    setupDb();
+
+    const dispatcher = new CapabilityDispatcher();
+    const localWriteSpy = vi.fn(({ id }: { id: string }) => ({ id, done: true }));
+    const externalWriteSpy = vi.fn(async ({ id }: { id: string }) => ({ id, sent: true }));
+
+    dispatcher.register(defineAtomicCapability({
+      id: 'xopc.notes.local_write_unchecked',
+      majorVersion: 1,
+      description: 'Local write',
+      effect: 'local-write',
+      surfaces: ['http'],
+      scopes: ['workspace.write'],
+      input: z.object({ id: z.string() }),
+      output: z.object({ id: z.string(), done: z.boolean() }),
+      execute: localWriteSpy,
+    }));
+
+    dispatcher.register(defineExternalCapability({
+      id: 'xopc.notes.external_write_unchecked',
+      majorVersion: 1,
+      description: 'External write',
+      effect: 'external-write',
+      recovery: 'manual',
+      surfaces: ['http'],
+      scopes: ['workspace.write'],
+      input: z.object({ id: z.string() }),
+      output: z.object({ id: z.string(), sent: z.boolean() }),
+      execute: externalWriteSpy,
+    }));
+
+    persistA2uiSurface({
+      surfaceId: 'surface_write_gate',
+      conversationId: 'conv-1',
+      transcriptId: 'tr-1',
+      title: 'Write Gate',
+      messagesV1: [
+        { version: A2UI_PROTOCOL_V1, createSurface: { surfaceId: 'surface_write_gate', catalogId: A2UI_V1_BASIC_CATALOG_ID } },
+      ],
+      actionBindings: {
+        localWrite: {
+          kind: 'direct_capability',
+          capabilityId: 'xopc.notes.local_write_unchecked',
+          scopes: ['workspace.write'],
+          syncToModel: 'none',
+          requiresApproval: false,
+        },
+        externalWrite: {
+          kind: 'direct_capability',
+          capabilityId: 'xopc.notes.external_write_unchecked',
+          scopes: ['workspace.write'],
+          syncToModel: 'none',
+          requiresApproval: false,
+        },
+      },
+      fallbackMarkdown: 'Write gate test',
+    });
+
+    const localBlocked = await executeUiSurfaceAction({
+      envelope: makeEnvelope({ name: 'localWrite', surfaceId: 'surface_write_gate', context: { id: 'n-1' } }),
+      capabilities: dispatcher,
+      capabilityContext: makeCapabilityContext(['workspace.write']),
+    });
+    expect(localBlocked).toMatchObject({
+      ok: false,
+      code: 'APPROVAL_REQUIRED',
+      effects: [{ kind: 'open_permission_review' }],
+    });
+    expect(localWriteSpy).not.toHaveBeenCalled();
+
+    const externalBlocked = await executeUiSurfaceAction({
+      envelope: makeEnvelope({ name: 'externalWrite', surfaceId: 'surface_write_gate', context: { id: 'n-2' } }),
+      capabilities: dispatcher,
+      capabilityContext: makeCapabilityContext(['workspace.write']),
+    });
+    expect(externalBlocked).toMatchObject({
+      ok: false,
+      code: 'APPROVAL_REQUIRED',
+      effects: [{ kind: 'open_permission_review' }],
+    });
+    expect(externalWriteSpy).not.toHaveBeenCalled();
+
+    // Server-verified approval unlocks execution.
+    const localApproved = await executeUiSurfaceAction({
+      envelope: makeEnvelope({ name: 'localWrite', surfaceId: 'surface_write_gate', context: { id: 'n-1' } }),
+      capabilities: dispatcher,
+      capabilityContext: makeCapabilityContext(['workspace.write']),
+      approved: true,
+    });
+    expect(localApproved.ok).toBe(true);
+    expect(localWriteSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('prevents concurrent/double agent_turn submission atomically when lockOnSubmit is true', async () => {
+    setupDb();
+
+    persistA2uiSurface({
+      surfaceId: 'surface_atomic_lock',
+      conversationId: 'conv-1',
+      transcriptId: 'tr-1',
+      title: 'Confirm Deploy',
+      messagesV1: [
+        { version: A2UI_PROTOCOL_V1, createSurface: { surfaceId: 'surface_atomic_lock', catalogId: A2UI_V1_BASIC_CATALOG_ID } },
+      ],
+      actionBindings: {
+        confirm: {
+          kind: 'agent_turn',
+          intent: 'confirm_deploy',
+          lockOnSubmit: true,
+        },
+      },
+      fallbackMarkdown: 'Confirm deploy',
+    });
+
+    const onTriggerAgentTurn = vi.fn(async () => {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      return 'run-once';
+    });
+
+    const [first, second] = await Promise.all([
+      executeUiSurfaceAction({
+        envelope: makeEnvelope({ name: 'confirm', surfaceId: 'surface_atomic_lock', context: { env: 'prod' } }),
+        onTriggerAgentTurn,
+        now: 6000,
+      }),
+      executeUiSurfaceAction({
+        envelope: makeEnvelope({ name: 'confirm', surfaceId: 'surface_atomic_lock', context: { env: 'prod' } }),
+        onTriggerAgentTurn,
+        now: 6001,
+      }),
+    ]);
+
+    const outcomes = [first, second];
+    expect(outcomes.filter(r => r.ok)).toHaveLength(1);
+    expect(outcomes.filter(r => !r.ok && r.code === 'SURFACE_LOCKED')).toHaveLength(1);
+    expect(onTriggerAgentTurn).toHaveBeenCalledTimes(1);
+    expect(listHiddenContextsForTranscript('conv-1', 'tr-1')).toHaveLength(1);
   });
 
   it('maps PR #51 project comparison cleanly onto the generic A2UI surface service', async () => {
