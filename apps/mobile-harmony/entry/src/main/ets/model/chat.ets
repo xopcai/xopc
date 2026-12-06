@@ -103,11 +103,16 @@ export interface XopcProductPresentation {
   hasBaseline?: boolean;
 }
 export interface XopcA2uiPacketSurface { surfaceId: string; }
+export interface XopcA2uiDataPacketSurface extends XopcA2uiPacketSurface { path: string; }
+export interface XopcA2uiCreatePacketSurface extends XopcA2uiPacketSurface {
+  catalogId: string;
+  sendDataModel?: boolean;
+}
 export interface XopcA2uiPacket {
   version: string;
-  createSurface?: XopcA2uiPacketSurface;
+  createSurface?: XopcA2uiCreatePacketSurface;
   updateComponents?: XopcA2uiPacketSurface;
-  updateDataModel?: XopcA2uiPacketSurface;
+  updateDataModel?: XopcA2uiDataPacketSurface;
   deleteSurface?: XopcA2uiPacketSurface;
 }
 export interface XopcA2uiUpdate {

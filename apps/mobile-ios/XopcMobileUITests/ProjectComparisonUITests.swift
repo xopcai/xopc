@@ -27,6 +27,35 @@ final class ProjectComparisonUITests: XCTestCase {
         capture(app, name: "iOS A2UI reopened from history")
     }
 
+    func testThemedA2uiExamplesThroughGateway() throws {
+        continueAfterFailure = false
+        let environment = ProcessInfo.processInfo.environment
+        guard let conversationID = environment["XOPC_A2UI_CONVERSATION"],
+              environment["XOPC_A2UI_EXAMPLE_PREFIX"] != nil
+        else { throw XCTSkip("Requires the three themed A2UI examples on a Gateway") }
+        let app = XCUIApplication()
+        if let base = environment["XOPC_A2UI_GATEWAY"], let token = environment["XOPC_A2UI_TOKEN"] {
+            app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = base
+            app.launchEnvironment["XOPC_E2E_GATEWAY_TOKEN"] = token
+        }
+        app.launch()
+        try openComparison(app, conversationId: conversationID)
+        let timeline = app.scrollViews["chat-message-timeline"].firstMatch
+        let preview = app.buttons["预览配置"].firstMatch
+        for _ in 0 ..< 5 where !(preview.exists && preview.isHittable) { timeline.swipeUp() }
+        let olderStart = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38))
+        let olderEnd = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+        for (suffix, label) in [("form", "预览配置"), ("progress", "已完成 2 / 3 项"), ("compare", "方案 A · 分阶段验证")] {
+            let control = suffix == "form" ? preview : app.staticTexts[label].firstMatch
+            for _ in 0 ..< 12 where !(control.exists && control.isHittable) {
+                olderStart.press(forDuration: 0.05, thenDragTo: olderEnd, withVelocity: .slow,
+                                 thenHoldForDuration: 0.1)
+            }
+            capture(app, name: "Themed A2UI \(suffix)")
+            XCTAssertTrue(control.exists && control.isHittable, "Missing \(label) in \(suffix) card")
+        }
+    }
+
     func testGenericA2uiCardAppearsLiveAndAfterRelaunch() async throws {
         continueAfterFailure = false
         let environment = ProcessInfo.processInfo.environment

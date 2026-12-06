@@ -2,6 +2,9 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.ChatA2uiSurface
+import ai.xopc.mobile.theme.GeneratedDesignTokens
+import ai.xopc.mobile.theme.LocalChatColors
+import ai.xopc.mobile.theme.themedCorners
 import androidx.a2ui.compose.runtime.A2uiMessageParser
 import androidx.a2ui.compose.ui.A2uiMessageProcessor
 import androidx.a2ui.compose.ui.catalog.A2uiBasicCatalogV1
@@ -11,6 +14,9 @@ import androidx.a2ui.model.protocol.A2uiClientErrorMessage
 import androidx.a2ui.model.protocol.A2uiClientEventMessage
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.a2ui.A2uiSurface
 import androidx.compose.material3.a2ui.catalog.MaterialA2uiBasicCatalogV1Defaults
@@ -28,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -37,6 +44,22 @@ import org.json.JSONObject
 
 internal val LocalChatA2uiRequest = staticCompositionLocalOf<suspend (String, String, String) -> String> {
   { _, _, _ -> error("UNAVAILABLE") }
+}
+
+@Composable
+internal fun ChatA2uiCard(tag: String, content: @Composable () -> Unit) {
+  val chat = LocalChatColors.current
+  val colors = MaterialTheme.colorScheme
+  Surface(
+    modifier = Modifier.fillMaxWidth().testTag(tag),
+    shape = themedCorners(GeneratedDesignTokens.RadiusLg),
+    color = chat.card,
+    contentColor = colors.onSurface,
+  ) {
+    MaterialTheme(colorScheme = colors.copy(primary = chat.action, onPrimary = chat.onAction)) {
+      Column(Modifier.padding(14.dp), content = { content() })
+    }
+  }
 }
 
 @Composable
@@ -104,10 +127,10 @@ internal fun ChatA2uiPanel(surface: ChatA2uiSurface) {
     }
     packets.forEach { processor.processInput(parser, it) }
   }
-  Column(Modifier.fillMaxWidth().testTag("chat-a2ui-${surface.id}")) {
+  ChatA2uiCard("chat-a2ui-${surface.id}") {
     val model = rendered.firstOrNull { it.id == surface.id }
     if (status != "closed" && !renderFailed && model != null) A2uiSurface(surfaceModel = model)
     else if (surface.fallback.isNotBlank()) Text(surface.fallback)
-    if (actionFailed) Text(stringResource(R.string.chat_a2ui_action_failed))
+    if (actionFailed) Text(stringResource(R.string.chat_a2ui_action_failed), color = MaterialTheme.colorScheme.error)
   }
 }

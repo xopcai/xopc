@@ -304,11 +304,13 @@ struct RealtimeRunPayload: Decodable {
     let revision: Int?
     let operation: String?
     let messagesV1: [JSONValue]?
+    let messagesV09: [JSONValue]?
 
     var a2uiSurfaces: [ChatA2uiSurface] {
         if kind == "a2ui_surface", let surfaceId, let revision, revision > 0 {
             let surface = ChatA2uiSurface(
                 surfaceId: surfaceId, messagesV1: operation == "open" ? messagesV1 : nil,
+                messagesV09: operation == "open" ? messagesV09 : nil,
                 revision: revision, status: operation == "close" ? "closed" : status
             )
             return surface.hasValidID ? [surface] : []
