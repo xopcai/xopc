@@ -78,6 +78,43 @@ describe('browser readiness', () => {
     expect(playwrightDoctor).not.toHaveBeenCalled();
   });
 
+  it('allows Electron native desktop browser fallback for disconnected extension when allowElectronFallback is enabled', async () => {
+    process.env.XOPC_SERVICE_MARKER = 'electron';
+    const error = await checkBrowserReadiness(cfg({ kind: 'extension' }), {
+      extensionConnected: false,
+      checkExtensionInstall: false,
+      desktopManagedConnected: true,
+      allowElectronFallback: true,
+    });
+    expect(error).toBeNull();
+    expect(playwrightDoctor).not.toHaveBeenCalled();
+  });
+
+  it('allows Electron Chromium fallback for disconnected extension when desktop endpoint is absent', async () => {
+    process.env.XOPC_SERVICE_MARKER = 'electron';
+    playwrightDoctor.mockResolvedValue({ installed: true, executablePath: '/usr/bin/chromium', source: 'system' });
+    const error = await checkBrowserReadiness(cfg({ kind: 'extension' }), {
+      extensionConnected: false,
+      checkExtensionInstall: false,
+      desktopManagedConnected: false,
+      allowElectronFallback: true,
+    });
+    expect(error).toBeNull();
+    expect(playwrightDoctor).toHaveBeenCalledOnce();
+  });
+
+  it('still reports extension_not_connected when allowElectronFallback is enabled but neither desktop nor Chromium is available', async () => {
+    process.env.XOPC_SERVICE_MARKER = 'electron';
+    playwrightDoctor.mockResolvedValue({ installed: false, reason: 'missing' });
+    const error = await checkBrowserReadiness(cfg({ kind: 'extension' }), {
+      extensionConnected: false,
+      checkExtensionInstall: false,
+      desktopManagedConnected: false,
+      allowElectronFallback: true,
+    });
+    expect(error?.hint).toMatchObject({ driver: 'extension', reason: 'extension_not_connected' });
+  });
+
   it('accepts system Chromium for built-in playwright driver with zero extra install', async () => {
     playwrightDoctor.mockResolvedValue({ installed: true, executablePath: '/usr/bin/chromium', source: 'system' });
     expect(await checkBrowserReadiness(cfg({ kind: 'playwright', headless: true }))).toBeNull();
