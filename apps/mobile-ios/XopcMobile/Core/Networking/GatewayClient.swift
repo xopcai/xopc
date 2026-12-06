@@ -25,6 +25,11 @@ protocol GatewayServing: Sendable {
     func fetchAgentConfiguration(conversationID: String) async throws -> SessionAgentConfiguration
     func updateAgentConfiguration(conversationID: String, model: String, thinkingLevel: String, configVersion: Int?) async throws -> SessionAgentConfiguration
     func updateAgentServiceTier(conversationID: String, serviceTier: String) async throws -> SessionAgentConfiguration
+    func fetchInteractionPolicy(conversationID: String) async throws -> SessionInteractionPolicyPayload
+    func updateInteractionPolicy(conversationID: String, approvalTier: String?, mode: String?) async throws -> SessionInteractionPolicyPayload
+    func revokeSessionApprovalGrant(conversationID: String, grantID: String) async throws -> [SessionApprovalGrant]
+    func fetchTrustPolicy() async throws -> TrustPolicyPayload
+    func updateDefaultApprovalTier(_ tier: String) async throws -> TrustPolicyPayload
     func fetchClarification(conversationID: String) async throws -> ClarificationRequest?
     func respondToClarification(_ clarification: ClarificationRequest, command: ClarificationResponseCommand) async throws
     func fetchSecretRequests(conversationID: String) async throws -> [SecretRequestView]
@@ -82,6 +87,46 @@ extension GatewayServing {
             workingDirectoryLocked: current.workingDirectoryLocked,
             effectiveWorkspacePath: current.effectiveWorkspacePath
         )
+    }
+
+    func fetchInteractionPolicy(conversationID _: String) async throws -> SessionInteractionPolicyPayload {
+        SessionInteractionPolicyPayload(
+            policy: SessionInteractionPolicyDetail(mode: "default", access: "configured", approvalTier: "auto"),
+            approvalTier: "auto",
+            nativeSandboxAvailable: nil,
+            grants: []
+        )
+    }
+
+    func updateInteractionPolicy(
+        conversationID _: String,
+        approvalTier: String?,
+        mode: String?
+    ) async throws -> SessionInteractionPolicyPayload {
+        let tier = approvalTier ?? "auto"
+        let resolvedMode = mode ?? "default"
+        return SessionInteractionPolicyPayload(
+            policy: SessionInteractionPolicyDetail(
+                mode: resolvedMode,
+                access: resolvedMode == "plan" ? "read-only" : "configured",
+                approvalTier: tier
+            ),
+            approvalTier: tier,
+            nativeSandboxAvailable: nil,
+            grants: []
+        )
+    }
+
+    func revokeSessionApprovalGrant(conversationID _: String, grantID _: String) async throws -> [SessionApprovalGrant] {
+        []
+    }
+
+    func fetchTrustPolicy() async throws -> TrustPolicyPayload {
+        TrustPolicyPayload(defaultActionLevel: "confirm", defaultApprovalTier: "auto", nativeSandboxAvailable: nil)
+    }
+
+    func updateDefaultApprovalTier(_ tier: String) async throws -> TrustPolicyPayload {
+        TrustPolicyPayload(defaultActionLevel: "confirm", defaultApprovalTier: tier, nativeSandboxAvailable: nil)
     }
 }
 

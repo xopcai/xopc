@@ -3,6 +3,8 @@ import { ChevronDown, ChevronRight, ChevronUp, Loader2, Pencil, ShieldAlert, X }
 import {
   CLARIFICATION_ANSWER_LIMIT,
   normalizeClarificationSubmission,
+  readApprovalRemovalTargets,
+  type ApprovalCommand,
   type ClarificationPresentation,
   type ClarificationSubmission,
 } from '@xopcai/gateway-contract';
@@ -38,7 +40,10 @@ export type ClarifyPromptCopy = Pick<ChatMessages,
   | 'clarifyAgentDecide' | 'clarifyCancel'
   | 'clarifyTimeRemaining' | 'clarifyQuickHint' | 'clarifyCompose' | 'clarifySupplement'
   | 'clarifyRecommended' | 'clarifyClearChoice' | 'clarifyKeyboardHint' | 'clarifyApprovalTitle'
-  | 'clarifyApprove' | 'clarifyDeny' | 'clarifyOperation' | 'clarifyTarget' | 'clarifyImpact'
+  | 'clarifyApprove' | 'clarifyApproveForSession' | 'clarifyDeny' | 'clarifyOperation' | 'clarifyTarget' | 'clarifyImpact'
+  | 'clarifyRunCommand' | 'clarifyRemoveFiles' | 'clarifyRemoveImpact' | 'clarifyCommand'
+  | 'clarifyWorkingDirectory' | 'clarifyRemovalTargets' | 'clarifyPreviewTruncated'
+  | 'clarifyNetworkImpact' | 'clarifyOutsideWorkspace' | 'clarifySessionScope'
   | 'clarifyDetails' | 'clarifyOnce' | 'clarifyExpired' | 'clarifyAnswerTooLong' | 'clarifySubmitting'
   | 'clarifyCollapse' | 'clarifyExpand' | 'clarifyPendingLabel' | 'clarifyParamsCount'>;
 
@@ -77,6 +82,8 @@ function ClarifyPromptBody({
   const [editing, setEditing] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [paramsOpen, setParamsOpen] = useState(false);
+  const [denyGuidanceOpen, setDenyGuidanceOpen] = useState(false);
+  const [denyGuidance, setDenyGuidance] = useState('');
   const [now, setNow] = useState(Date.now);
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState('');
@@ -186,13 +193,34 @@ function ClarifyPromptBody({
   }
 
   if (approval) {
-    const paramEntries = prompt.approval?.argumentsPreview
-      ? Object.keys(prompt.approval.argumentsPreview)
-      : [];
+    const presentation = prompt.approval;
+    const params = presentation?.argumentsPreview;
+    const legacyCommand = params?.cmd ?? params?.command;
+    const command: ApprovalCommand | undefined = presentation?.command ?? (typeof legacyCommand === 'string' && legacyCommand.trim() ? {
+      text: legacyCommand,
+      workingDirectory: typeof params?.cwd === 'string' ? params.cwd : undefined,
+      removalTargets: readApprovalRemovalTargets(legacyCommand),
+    } : undefined);
+    const extraParams = Object.fromEntries(Object.entries(params ?? {}).filter(([key]) =>
+      !command || !['cmd', 'command', 'cwd'].includes(key)));
+    const paramCount = Object.keys(extraParams).length;
+    const removesFiles = command?.removalTargets !== undefined;
+    const title = command
+      ? removesFiles ? labels.clarifyRemoveFiles : labels.clarifyRunCommand
+      : presentation?.operation || prompt.question;
     const detailRows = ([
-      [labels.clarifyTarget, prompt.approval?.target],
-      [labels.clarifyImpact, prompt.approval?.impact],
+      [labels.clarifyRemovalTargets, command?.removalTargets?.join('\n')],
+      [labels.clarifyTarget, !command ? presentation?.target : undefined],
+      [labels.clarifyWorkingDirectory, command?.workingDirectory],
+      [labels.clarifyImpact, removesFiles ? labels.clarifyRemoveImpact : !command ? presentation?.impact : undefined],
     ] as const).filter(([, value]) => Boolean(value));
+    const rememberScope = prompt.approval?.rememberScope;
+    const canApproveSession = Boolean(
+      rememberScope
+      && prompt.approval?.riskTier !== 'tier3'
+      && (!prompt.approval?.allowedDecisions || prompt.approval.allowedDecisions.includes('approve_session')),
+    );
+    const isHighRisk = removesFiles || presentation?.riskTier === 'tier3';
 
     return (
       <section
@@ -202,24 +230,29 @@ function ClarifyPromptBody({
         aria-label={labels.clarifyApprovalTitle}
         aria-busy={submitting || busy}
         className={cn(
-          'mb-3 overflow-hidden rounded-2xl border border-edge bg-surface-overlay text-sm text-fg shadow-elevated outline-none',
+          'mb-3 flex max-h-[min(32rem,62dvh)] min-h-0 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay text-sm text-fg outline-none',
           interaction.focusRingPanel,
         )}
       >
-        <div className="space-y-3 p-4">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5 sm:p-4">
           <div className="flex items-start justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex min-w-0 items-start gap-2.5">
               <span
                 aria-hidden="true"
-                className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-warning-soft text-amber-700 dark:text-amber-400"
+                className={cn(
+                  'flex size-8 shrink-0 items-center justify-center rounded-xl',
+                  isHighRisk
+                    ? 'bg-danger-soft text-danger'
+                    : 'bg-warning-soft text-amber-700 dark:text-amber-400',
+                )}
               >
                 <ShieldAlert className="size-4" />
               </span>
               <div className="min-w-0">
                 <p className="text-xs font-medium text-fg-muted">{labels.clarifyApprovalTitle}</p>
-                <p className="truncate text-[15px] font-semibold leading-snug text-fg">
-                  {prompt.approval?.operation || prompt.question}
-                </p>
+                <h3 className="break-words text-[15px] font-semibold leading-snug text-fg">
+                  {title}
+                </h3>
               </div>
             </div>
             {formattedRemaining !== null ? (
@@ -239,42 +272,80 @@ function ClarifyPromptBody({
             ) : null}
           </div>
 
-          {prompt.approval?.operation && prompt.question && prompt.question.trim() !== prompt.approval.operation.trim() ? (
+          {!command && presentation?.rationale ? (
+            <p className="text-sm leading-relaxed text-fg-muted">{presentation.rationale}</p>
+          ) : !command && presentation?.operation && prompt.question.trim() !== presentation.operation.trim() ? (
             <MarkdownView content={prompt.question} compact className="text-sm text-fg-muted" />
           ) : null}
 
-          {detailRows.length > 0 || paramEntries.length > 0 ? (
-            <div className="overflow-hidden rounded-xl bg-surface-inset divide-y divide-edge-subtle">
+          {detailRows.length > 0 ? (
+            <dl className="space-y-2">
               {detailRows.map(([label, value]) => (
-                <div key={label} className="flex items-baseline gap-3 px-3.5 py-2.5 text-xs">
-                  <span className="w-12 shrink-0 text-fg-subtle">{label}</span>
-                  <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-fg">{value}</span>
+                <div key={label} className="grid min-w-0 gap-0.5 sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-3">
+                  <dt className="text-xs font-medium leading-5 text-fg-muted">{label}</dt>
+                  <dd className={cn('min-w-0 whitespace-pre-wrap text-[13px] leading-5 [overflow-wrap:anywhere]',
+                    label === labels.clarifyRemovalTargets && 'font-medium text-fg')}>{value}</dd>
                 </div>
               ))}
-              {paramEntries.length > 0 ? (
-                <div>
-                  <button
-                    type="button"
-                    aria-expanded={paramsOpen}
-                    onClick={() => setParamsOpen(prev => !prev)}
-                    className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-surface-hover/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-                  >
-                    <span className="w-12 shrink-0 text-fg-subtle">{labels.clarifyDetails}</span>
-                    <span className="min-w-0 flex-1 text-fg-muted">
-                      {labels.clarifyParamsCount.replace('{{count}}', String(paramEntries.length))}
-                    </span>
-                    <ChevronRight
-                      aria-hidden="true"
-                      className={cn('size-3.5 shrink-0 text-fg-subtle transition-transform duration-150', paramsOpen && 'rotate-90')}
-                    />
-                  </button>
-                  {paramsOpen ? (
-                    <pre className="max-h-40 overflow-auto border-t border-edge-subtle bg-surface-panel/60 px-3.5 py-2.5 font-mono text-[11px] leading-relaxed text-fg-muted whitespace-pre-wrap break-all">
-                      {JSON.stringify(prompt.approval?.argumentsPreview, null, 2)}
-                    </pre>
-                  ) : null}
-                </div>
+            </dl>
+          ) : null}
+
+          {command ? (
+            <div className="overflow-hidden rounded-xl border border-edge-subtle bg-surface-inset">
+              <div className="border-b border-edge-subtle px-3 py-1.5 text-xs font-medium text-fg-muted">{labels.clarifyCommand}</div>
+              <pre tabIndex={0} aria-label={labels.clarifyCommand} className="max-h-32 overflow-auto whitespace-pre-wrap px-3 py-2.5 font-mono text-[13px] leading-relaxed text-fg [overflow-wrap:anywhere] focus-visible:outline-accent">
+                {command.text}
+              </pre>
+              {command.truncated ? <p className="border-t border-edge-subtle px-3 py-2 text-xs text-warning">{labels.clarifyPreviewTruncated}</p> : null}
+            </div>
+          ) : null}
+          {command?.outsideWorkspace ? <p className="text-xs text-fg-muted">{labels.clarifyOutsideWorkspace}</p> : null}
+          {command?.mayAccessNetwork ? <p className="text-xs text-fg-muted">{labels.clarifyNetworkImpact}</p> : null}
+
+          {paramCount > 0 ? (
+            <div>
+              <button type="button" aria-expanded={paramsOpen} onClick={() => setParamsOpen(prev => !prev)}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-xs font-medium text-fg-muted hover:text-fg focus-visible:outline-accent">
+                <ChevronRight aria-hidden="true" className={cn('size-3.5', paramsOpen && 'rotate-90')} />
+                {labels.clarifyDetails}
+                <span className="font-normal text-fg-subtle">{labels.clarifyParamsCount.replace('{{count}}', String(paramCount))}</span>
+              </button>
+              {paramsOpen ? (
+                <pre className="max-h-32 overflow-auto whitespace-pre-wrap rounded-lg bg-surface-inset p-3 font-mono text-xs text-fg-muted [overflow-wrap:anywhere]">
+                  {JSON.stringify(extraParams, null, 2)}
+                </pre>
               ) : null}
+            </div>
+          ) : null}
+
+          {denyGuidanceOpen ? (
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={denyGuidance}
+                disabled={disabled}
+                onChange={(event) => setDenyGuidance(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    const text = denyGuidance.trim();
+                    void submit({ decision: 'deny', ...(text ? { response: { text } } : {}) });
+                  }
+                }}
+                placeholder={labels.clarifyPlaceholder}
+                className="h-9 min-w-0 flex-1 rounded-xl border border-edge bg-surface-panel px-3 text-xs text-fg outline-none focus:border-accent"
+              />
+              <Button
+                variant="tonal"
+                className="h-9 shrink-0 rounded-xl px-3 text-xs"
+                disabled={disabled}
+                onClick={() => {
+                  const text = denyGuidance.trim();
+                  void submit({ decision: 'deny', ...(text ? { response: { text } } : {}) });
+                }}
+              >
+                {labels.clarifyDeny}
+              </Button>
             </div>
           ) : null}
 
@@ -284,21 +355,39 @@ function ClarifyPromptBody({
             </div>
           ) : null}
 
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <span className="text-xs text-fg-subtle">{labels.clarifyOnce}</span>
-            <div className="flex items-center gap-2">
-              <Button variant="tonal" className="h-9 min-w-20 rounded-xl px-4 text-sm" disabled={disabled} onClick={() => void submit({ decision: 'deny' })}>
-                {labels.clarifyDeny}
+        </div>
+        <div className="shrink-0 space-y-2 border-t border-edge-subtle px-3.5 py-3 sm:px-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <span className="text-xs text-fg-muted">
+              {command && canApproveSession ? labels.clarifySessionScope : labels.clarifyOnce}
+            </span>
+            {!denyGuidanceOpen ? (
+              <button type="button" disabled={disabled} onClick={() => setDenyGuidanceOpen(true)}
+                className="min-h-8 text-xs text-fg-muted underline decoration-edge underline-offset-2 hover:text-fg disabled:opacity-50">
+                {labels.clarifyCompose}
+              </button>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap justify-end gap-2">
+            {canApproveSession && rememberScope ? (
+              <Button variant="tonal" className="min-h-11 basis-full rounded-xl sm:order-1 sm:basis-auto"
+                disabled={disabled} title={rememberScope.label} onClick={() => void submit({ decision: 'approve_session' })}>
+                {labels.clarifyApproveForSession}
               </Button>
-              <Button variant="primary" className="h-9 min-w-20 rounded-xl px-4 text-sm" disabled={disabled} onClick={() => void submit({ decision: 'approve' })}>
-                {submitting || busy ? (
-                  <>
-                    <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
-                    {labels.clarifySubmitting}
-                  </>
-                ) : labels.clarifyApprove}
-              </Button>
-            </div>
+            ) : null}
+            <Button variant="tonal" className="min-h-11 flex-1 rounded-xl px-4 sm:flex-none"
+              disabled={disabled} onClick={() => {
+                const text = denyGuidance.trim();
+                void submit({ decision: 'deny', ...(text ? { response: { text } } : {}) });
+              }}>
+              {labels.clarifyDeny}
+            </Button>
+            <Button variant="primary" className="min-h-11 flex-1 rounded-xl px-4 sm:order-2 sm:flex-none"
+              disabled={disabled} onClick={() => void submit({ decision: 'approve' })}>
+              {submitting || busy ? (
+                <><Loader2 aria-hidden="true" className="size-3.5 animate-spin" />{labels.clarifySubmitting}</>
+              ) : labels.clarifyApprove}
+            </Button>
           </div>
         </div>
       </section>

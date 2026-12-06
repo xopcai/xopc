@@ -40,7 +40,7 @@ describe('browser config API', () => {
       security: {
         privateNetworks: 'deny',
         allowedPrivateHosts: ['localhost'],
-        crossDomainNavigation: 'allow',
+        crossDomainNavigation: 'ask',
         uploads: 'deny',
         consequentialActions: 'allow',
       },

@@ -571,6 +571,9 @@ export class GatewayAgentRunner {
     const result = resolveClarification(input);
     if (result.ok) {
       this.opts.emit('clarification.updated', result.clarification);
+      if (result.clarification.kind === 'approval' && result.clarification.decision === 'approve_session') {
+        this.opts.emit('session.approvals.updated', { conversationId: result.clarification.conversationId });
+      }
       if (result.queued) void this.inputs.drain(result.clarification.conversationId);
     }
     return result;

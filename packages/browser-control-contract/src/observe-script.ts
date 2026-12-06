@@ -244,6 +244,8 @@ export function runEmbeddedDomOperation(input: EmbeddedDomOperation): unknown {
     } else if (tag === 'BUTTON' && !el.hasAttribute('type') && el.closest('form')) {
       states.push('submit');
     }
+    if (states.includes('submit') && inputEl.form
+      && (el.getAttribute('formmethod') || inputEl.form.method).toLowerCase() === 'get') states.push('get-form');
     return states;
   };
 

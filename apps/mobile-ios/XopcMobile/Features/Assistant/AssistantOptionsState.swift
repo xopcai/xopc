@@ -190,6 +190,11 @@ final class AssistantOptionsState {
     var selectedModelID = ""
     var thinkingLevel = "off"
     var serviceTier = "default"
+    private(set) var approvalTier: ApprovalTier = .auto
+    private(set) var interactionMode = "default"
+    private(set) var approvalGrants: [SessionApprovalGrant] = []
+    private(set) var isSavingApprovalPolicy = false
+    private(set) var approvalErrorMessage: String?
 
     init(cache: ChatModelOptionsCache = .shared) {
         self.cache = cache
@@ -243,6 +248,10 @@ final class AssistantOptionsState {
             selectedModelID = firstNonEmpty(cached?.selectedModelID, conversation.model) ?? ""
             thinkingLevel = firstNonEmpty(cached?.thinkingLevel, conversation.thinkingLevel) ?? "off"
             serviceTier = firstNonEmpty(cached?.serviceTier, conversation.serviceTier) ?? "default"
+            approvalTier = .auto
+            interactionMode = "default"
+            approvalGrants = []
+            approvalErrorMessage = nil
             return
         }
         if models.isEmpty, let cachedModels = cached?.models, !cachedModels.isEmpty {
@@ -267,11 +276,15 @@ final class AssistantOptionsState {
         defer { isLoading = false }
         do {
             if conversation.isDraft {
-                let catalog = try await gateway.fetchModels(agentID: conversation.agentId)
+                async let catalogRequest = gateway.fetchModels(agentID: conversation.agentId)
+                async let policyTask: Void = loadInteractionPolicy(for: conversation, using: gateway)
+                let catalog = try await catalogRequest
+                await policyTask
                 let catalogFallback = updateCatalog(catalog, for: conversation, cacheScope: cacheScope)
                 applyDraftPreferences(conversation, catalogFallback: catalogFallback)
             } else {
                 async let catalogRequest = gateway.fetchModels(agentID: conversation.agentId)
+                async let policyTask: Void = loadInteractionPolicy(for: conversation, using: gateway)
                 async let configurationRequest: Result<SessionAgentConfiguration, Error> = {
                     do {
                         return try await .success(gateway.fetchAgentConfiguration(conversationID: conversation.id))
@@ -280,6 +293,7 @@ final class AssistantOptionsState {
                     }
                 }()
                 let catalog = try await catalogRequest
+                await policyTask
                 let catalogFallback = updateCatalog(catalog, for: conversation, cacheScope: cacheScope)
                 switch await configurationRequest {
                 case let .success(configuration):
@@ -466,6 +480,153 @@ extension AssistantOptionsState {
             thinkingLevel = preferred
         } else {
             thinkingLevel = selectedModel?.thinking?.initialValue ?? options.first ?? "off"
+        }
+    }
+
+    var isPlanMode: Bool {
+        interactionMode == "plan"
+    }
+
+    var approvalSymbol: String {
+        if isPlanMode { return "eye" }
+        return switch approvalTier {
+        case .ask: "hand.raised"
+        case .auto: "checkmark.shield"
+        case .full: "exclamationmark.shield"
+        }
+    }
+
+    func approvalTierTitle(_ tier: ApprovalTier, locale: Locale) -> String {
+        let isZh = locale.language.languageCode?.identifier == "zh"
+        return switch tier {
+        case .ask: isZh ? "谨慎确认" : "Ask for approval"
+        case .auto: isZh ? "替我审批" : "Approve for me"
+        case .full: isZh ? "完全放行" : "Full access"
+        }
+    }
+
+    func approvalTierSubtitle(_ tier: ApprovalTier, locale: Locale) -> String {
+        let isZh = locale.language.languageCode?.identifier == "zh"
+        return switch tier {
+        case .ask:
+            isZh ? "执行较高风险命令或修改工作区外的内容前询问"
+                : "Ask before higher-risk commands or changes outside the workspace"
+        case .auto:
+            isZh ? "常规操作自动放行，仅在检测到高风险或外部写入时询问"
+                : "Only ask for actions detected as potentially unsafe or external writes"
+        case .full:
+            isZh ? "工具策略允许时跳过会话审批提示"
+                : "Skip session approval prompts where tool policies permit"
+        }
+    }
+
+    func approvalSummary(locale: Locale) -> String {
+        let isZh = locale.language.languageCode?.identifier == "zh"
+        let base = isPlanMode
+            ? (isZh ? "只读规划" : "Plan")
+            : approvalTierTitle(approvalTier, locale: locale)
+        guard !approvalGrants.isEmpty else { return base }
+        return isZh ? "\(base) · \(approvalGrants.count) 项已记住" : "\(base) · \(approvalGrants.count) remembered"
+    }
+
+    func loadInteractionPolicy(
+        for conversation: ConversationSelection,
+        using gateway: any GatewayServing
+    ) async {
+        if loadedConversationID == nil {
+            loadedConversationID = conversation.id
+        }
+        do {
+            let payload = try await gateway.fetchInteractionPolicy(conversationID: conversation.id)
+            guard loadedConversationID == conversation.id else { return }
+            approvalTier = ApprovalTier(rawValue: payload.approvalTier) ?? .auto
+            interactionMode = payload.policy?.mode == "plan" ? "plan" : "default"
+            approvalGrants = payload.grants ?? []
+        } catch {
+            // Keep existing approval state if Gateway is older or unreachable.
+        }
+    }
+
+    @discardableResult
+    func selectApprovalTier(
+        _ tier: ApprovalTier,
+        for conversation: ConversationSelection,
+        using gateway: any GatewayServing
+    ) async -> Bool {
+        guard !isSavingApprovalPolicy else { return false }
+        let previous = approvalTier
+        approvalTier = tier
+        isSavingApprovalPolicy = true
+        approvalErrorMessage = nil
+        defer { isSavingApprovalPolicy = false }
+        do {
+            let saved = try await gateway.updateInteractionPolicy(
+                conversationID: conversation.id,
+                approvalTier: tier.rawValue,
+                mode: nil
+            )
+            guard loadedConversationID == conversation.id else { return false }
+            approvalTier = ApprovalTier(rawValue: saved.approvalTier) ?? tier
+            interactionMode = saved.policy?.mode == "plan" ? "plan" : "default"
+            approvalGrants = saved.grants ?? []
+            return true
+        } catch {
+            guard loadedConversationID == conversation.id else { return false }
+            approvalTier = previous
+            approvalErrorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    func setPlanMode(
+        _ enabled: Bool,
+        for conversation: ConversationSelection,
+        using gateway: any GatewayServing
+    ) async -> Bool {
+        guard !conversation.isDraft, !isSavingApprovalPolicy else { return false }
+        let previous = interactionMode
+        let nextMode = enabled ? "plan" : "default"
+        interactionMode = nextMode
+        isSavingApprovalPolicy = true
+        approvalErrorMessage = nil
+        defer { isSavingApprovalPolicy = false }
+        do {
+            let saved = try await gateway.updateInteractionPolicy(
+                conversationID: conversation.id,
+                approvalTier: nil,
+                mode: nextMode
+            )
+            interactionMode = saved.policy?.mode == "plan" ? "plan" : "default"
+            approvalTier = ApprovalTier(rawValue: saved.approvalTier) ?? approvalTier
+            approvalGrants = saved.grants ?? approvalGrants
+            return true
+        } catch {
+            interactionMode = previous
+            approvalErrorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    func revokeApprovalGrant(
+        _ grantID: String,
+        for conversation: ConversationSelection,
+        using gateway: any GatewayServing
+    ) async -> Bool {
+        guard !conversation.isDraft, !isSavingApprovalPolicy else { return false }
+        isSavingApprovalPolicy = true
+        approvalErrorMessage = nil
+        defer { isSavingApprovalPolicy = false }
+        do {
+            approvalGrants = try await gateway.revokeSessionApprovalGrant(
+                conversationID: conversation.id,
+                grantID: grantID
+            )
+            return true
+        } catch {
+            approvalErrorMessage = error.localizedDescription
+            return false
         }
     }
 }

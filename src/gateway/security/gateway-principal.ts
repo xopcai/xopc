@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
 
-import type { GatewayScope } from './gateway-scopes.js';
+import { hasGatewayScope, type GatewayScope } from './gateway-scopes.js';
 import { getDevice } from '../../storage/sqlite/device-access-repository.js';
 
 export type GatewayPrincipal = {
@@ -30,4 +30,11 @@ export function getAssistantOwnerId(c: Context): string | null {
   if (principal.kind !== 'device' || !principal.deviceId) return null;
   const platform = getDevice(principal.deviceId)?.platform;
   return platform === 'harmonyos' || platform === 'ios' || platform === 'android' ? 'local-owner' : null;
+}
+
+export function canSetSessionFullAccess(c: Context): boolean {
+  const { scopes } = getGatewayPrincipal(c);
+  return hasGatewayScope(scopes, 'gateway.admin')
+    || (hasGatewayScope(scopes, 'agents.run') && hasGatewayScope(scopes, 'workspace.write')
+      && getAssistantOwnerId(c) === 'local-owner');
 }

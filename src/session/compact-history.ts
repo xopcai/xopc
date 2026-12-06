@@ -1,6 +1,6 @@
 import { parseProductDeliveryEnvelope, parseProductDeliveryText, type ProductDeliveryEnvelope } from '@xopcai/gateway-contract';
 import { stripLeadingAssistantReasoning } from './assistant-reasoning-text.js';
-import { extractGeneratedMediaId, type ClientHistoryMessage } from './client-history.js';
+import { extractGeneratedMediaId, projectToolWaitDetails, type ClientHistoryMessage } from './client-history.js';
 
 export function conciseProgress(text: string): string {
   const plain = text.replace(/\s+/g, ' ').trim();
@@ -78,9 +78,13 @@ export function compactHistory(messages: ClientHistoryMessage[], personal = fals
     const mediaAndReview = raw.filter(block => block && typeof block === 'object'
       && ['image', 'audio', 'tts_audio', 'review'].includes(String((block as Record<string, unknown>).type)));
     const deliveries = (message.toolCalls ?? []).filter(call => !call.isError).flatMap(productDeliveries);
-    const activities = (message.toolCalls ?? []).map((call, index) => ({ type: 'tool_use',
-      id: call.id ?? `${message.id ?? message.turnId ?? message.timestamp ?? 'activity'}:tool:${index}`,
-      name: call.name, status: call.isError ? 'error' : 'done' }));
+    const activities = (message.toolCalls ?? []).map((call, index) => {
+      const waiting = projectToolWaitDetails(call.details);
+      return { type: 'tool_use',
+        id: call.id ?? `${message.id ?? message.turnId ?? message.timestamp ?? 'activity'}:tool:${index}`,
+        name: call.name, status: call.isError ? 'error' : 'done',
+        ...(waiting ? { details: waiting } : {}) };
+    });
     const outcome = message.metadata?.turnOutcome;
     if (!content && !mediaAndReview.length && !message.media?.length && !outcome && !deliveries.length && !activities.length) return [];
     return [{ id: message.id, ...(!narration && message.transcriptEntryId ? { transcriptEntryId: message.transcriptEntryId } : {}), turnId: message.turnId, startsNewBubble: message.startsNewBubble,

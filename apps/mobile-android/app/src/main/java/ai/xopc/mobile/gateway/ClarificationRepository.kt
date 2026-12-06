@@ -54,7 +54,7 @@ data class ClarificationCommand(val action: String = "answer", val choiceId: Str
       return result
     }
     if (action == "answer") {
-      if (decision != null) { require(decision in setOf("approve", "deny")); result.put("decision", decision) }
+      if (decision != null) { require(decision in setOf("approve", "approve_session", "deny")); result.put("decision", decision) }
       else {
         val trimmed = text?.trim().orEmpty()
         require(choiceId != null || trimmed.isNotEmpty()) { "ANSWER_REQUIRED" }

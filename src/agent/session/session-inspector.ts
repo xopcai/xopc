@@ -47,7 +47,7 @@ import {
   resolveExternalContextWindow,
   resolveValidExternalSessionModel,
 } from '../external/index.js';
-import { getSessionInteractionPolicy } from './interaction-policy.js';
+import { getSessionInteractionPolicy, resolveEffectiveApprovalTier, type ApprovalTier } from './interaction-policy.js';
 import type { SessionHydrator } from './session-hydrator.js';
 import { resolveModel } from '../../providers/index.js';
 import { getLocalModelThinkingValue } from '../../providers/model-thinking.js';
@@ -93,6 +93,7 @@ export interface SessionAgentConfigView {
   workspaceSource: 'execution_environment' | 'project' | 'session_override' | 'agent_default_root' | 'agent_workspace';
   userContextMode: 'enabled' | 'off' | 'temporary';
   interactionMode: 'default' | 'plan';
+  approvalTier: ApprovalTier;
 }
 
 export class SessionInspector {
@@ -310,6 +311,7 @@ export class SessionInspector {
       workingDirectoryLocked: Boolean(environment || projectWorkspace || hasSessionWorkspaceOverride),
       userContextMode: sc?.userContextMode ?? 'enabled',
       interactionMode: getSessionInteractionPolicy(conversationId).mode,
+      approvalTier: resolveEffectiveApprovalTier(getSessionInteractionPolicy(conversationId)),
       workspaceSource: environment
         ? 'execution_environment'
         : projectWorkspace

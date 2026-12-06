@@ -5,6 +5,7 @@ import { validateConversationId, validateTranscriptId } from '@xopcai/gateway-co
 import type { DatabaseSync } from 'node:sqlite';
 
 import { notifyUserContextChange } from '../../user-context/changes.js';
+import { initializeSessionApprovalTier } from '../../agent/session/interaction-policy-state.js';
 import type { SessionListQuery, SessionMetadata, PaginatedResult } from '../../session/types.js';
 import { buildDefaultSessionMetadata, type SessionMetadataSeed } from './session-metadata.js';
 import { readCurrentTranscriptId } from './session-instance-repository.js';
@@ -72,6 +73,7 @@ function insertSessionAndTranscript(
     `INSERT INTO transcripts (transcript_id, conversation_id, status, created_at, cwd)
      VALUES (?, ?, 'active', ?, ?)`,
   ).run(transcriptId, conversationId, now, cwd);
+  initializeSessionApprovalTier(conversationId);
 }
 
 export function ensureSessionInTransaction(

@@ -14,6 +14,7 @@ import { traceTools } from '../observability/runtime.js';
 
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { readApprovalRemovalTargets, type ApprovalCommand } from '@xopcai/gateway-contract';
 
 import {
   Agent,
@@ -34,7 +35,7 @@ import {
 } from '../config/agent-profile.js';
 import { expandWorkspacePathString } from '../config/workspace-path.js';
 import type { ModelManager } from './models/manager.js';
-import { createLogger } from '../utils/logger.js';
+import { createLogger, redactSensitiveOutput } from '../utils/logger.js';
 import { resolveProviderApiKeySync } from '../auth/sync-provider-auth.js';
 import { resolveModel, getDefaultModelSync, getApiKeySync } from '../providers/index.js';
 import { createExtensionAwareStreamFn } from '../providers/extension-stream-bridge.js';
@@ -96,6 +97,26 @@ import { getSessionConfig } from '../storage/sqlite/config-repository.js';
 import { createRecallQueryPlanner } from './context/deep-recall.js';
 import { ExecutionContextCoordinator, type ExecutionContextPlan } from './context/coordinator.js';
 import { resolveUserContextSessionAccess } from '../user-context/access-policy.js';
+import {
+  looksLikeReviewerDirective,
+  resolveFastReviewerModel,
+  runAutoReview,
+  shouldInvokeAutoReview,
+} from './authorization/auto-reviewer.js';
+import {
+  isSessionApprovalRemembered,
+  rememberSessionApproval,
+} from './authorization/approval-memory.js';
+import {
+  classifyToolAction,
+  evaluateAuthorizationDecision,
+  readShellAction,
+  type RiskClassification,
+} from './authorization/risk-classifier.js';
+import {
+  getSessionInteractionPolicy,
+  resolveEffectiveApprovalTier,
+} from './session/interaction-policy-state.js';
 import { evaluateToolGate } from './context/execution-context.js';
 import { WorkspaceRuntimeRegistry, type WorkspaceRuntime } from './workspace-runtime/registry.js';
 import { maybeRequestChannelExecApproval } from '../channels/exec-approval-runtime.js';
@@ -1539,7 +1560,8 @@ export class AgentManager implements AgentInstanceGateway {
       },
       authorizeToolCall: async ({ toolCall, args }) => {
         const toolName = toolCall.name;
-        const operation = ({
+        const shell = readShellAction(toolName, args);
+        const operation = shell ? 'command_execute' : ({
           message: 'external_send',
           send_media: 'external_send',
           exec_command: 'command_execute',
@@ -1554,28 +1576,86 @@ export class AgentManager implements AgentInstanceGateway {
             return { block: true, terminate: true, reason: decision.reason ?? 'Blocked by collaboration rule.' };
           }
         }
-        const policy = this.resolveToolPolicy(currentProfile(), toolName, args);
-        const detail = JSON.stringify(args ?? {});
-        if (policy?.mode === 'deny') return { block: true, reason: `${policy.id} is denied by tool policy.` };
-        if (policy?.mode === 'ask') {
-          const approved = await this.requestToolConfirmation(
+        const activeProfile = currentProfile();
+        const policy = this.resolveToolPolicy(activeProfile, toolName, args);
+        const workspaceRoot = this.getResolvedWorkspaceForSession(conversationId);
+        const interaction = getSessionInteractionPolicy(conversationId);
+        const approvalTier = resolveEffectiveApprovalTier(interaction);
+        const classification = classifyToolAction({
+          toolName,
+          args,
+          workspaceRoot,
+        });
+        const remembered = Boolean(
+          classification.rememberScope
+          && isSessionApprovalRemembered({
             conversationId,
-            policy?.id ?? toolName,
-            detail,
+            signature: classification.rememberScope.signature,
+          }),
+        );
+        const decision = evaluateAuthorizationDecision({
+          approvalTier,
+          mode: interaction.mode,
+          classification,
+          explicitToolMode: policy?.mode,
+          remembered,
+        });
+        if (decision.outcome === 'deny') {
+          return { block: true, reason: decision.reason ?? `${policy?.id ?? toolName} is denied by policy.` };
+        }
+        const detail = JSON.stringify(args ?? {});
+        const approvalToolId = policy?.id ?? toolName;
+        const approvalKey = createHash('sha256').update(`${approvalToolId}\0${detail}`).digest('hex');
+        const priorDecision = consumeClarificationApproval(conversationId, approvalKey);
+        if (priorDecision === 'denied') {
+          return { block: true, terminate: true, reason: `User did not approve ${approvalToolId}.` };
+        }
+
+        let confirmation = classification;
+        let allowedDecisions = decision.allowedDecisions;
+        if (priorDecision !== 'approved' && decision.outcome === 'allow'
+          && approvalTier === 'auto' && !remembered && shell && shouldInvokeAutoReview(classification, toolName, args)) {
+          const reviewerModel = resolveFastReviewerModel([
+            activeProfile.config.models.intents.fast?.primary,
+            activeProfile.config.models.background?.primary,
+          ]);
+          const reviewerApiKey = reviewerModel && this.resolveApiKeyWithCache(reviewerModel.provider);
+          const review = looksLikeReviewerDirective(shell.command)
+            ? { decision: 'deny', risk: 'high', rationale: 'Action contains instructions targeting the safety reviewer.' } as const
+            : reviewerModel && reviewerApiKey
+              ? await runAutoReview(
+                { toolName, command: shell.command, cwd: shell.cwd ?? workspaceRoot, workspaceRoot },
+                { model: reviewerModel, apiKey: reviewerApiKey },
+              )
+              : { decision: 'ask', risk: 'unknown', rationale: 'Automatic safety check unavailable; please confirm before running.' } as const;
+          if (review.decision === 'deny') {
+            return { block: true, reason: `Safety review blocked command (${review.risk} risk): ${review.rationale}` };
+          }
+          if (review.decision === 'ask') {
+            const canRemember = (review.risk === 'low' || review.risk === 'medium') && Boolean(classification.rememberScope);
+            allowedDecisions = canRemember ? ['approve', 'approve_session', 'deny'] : ['approve', 'deny'];
+            confirmation = {
+              ...classification,
+              tier: review.risk === 'high' ? 'tier3_high_risk' : classification.tier,
+              rationale: review.rationale,
+            };
+          }
+        }
+        if (priorDecision !== 'approved' && allowedDecisions) {
+          const approved = await this.requestToolConfirmation(
+            conversationId, approvalKey, approvalToolId, detail, confirmation, allowedDecisions,
+            shell, workspaceRoot,
           );
           if (!approved) {
-            return { block: true, terminate: true, reason: `User did not approve ${policy?.id ?? toolName}.` };
+            return { block: true, terminate: true, reason: `User did not approve ${approvalToolId}.` };
           }
         }
 
-        if (toolName === 'exec_command') {
+        if (shell) {
           const ctx = this.config.getCurrentContext();
           const cfg = this.mergedConfig();
           if (ctx && cfg) {
-            const command =
-              typeof (args as { cmd?: unknown })?.cmd === 'string'
-                ? (args as { cmd: string }).cmd
-                : JSON.stringify(args ?? {});
+            const command = shell.command;
             const accountId =
               typeof ctx.metadata?.accountId === 'string' ? ctx.metadata.accountId : undefined;
             const approval = await maybeRequestChannelExecApproval({
@@ -1635,22 +1715,66 @@ export class AgentManager implements AgentInstanceGateway {
     return externalPolicy ? { id: toolRef, ...externalPolicy } : gatewayPolicy ? { id: toolName, ...gatewayPolicy } : undefined;
   }
 
-  private async requestToolConfirmation(conversationId: string, toolName: string, detail: string): Promise<boolean> {
+  private async requestToolConfirmation(
+    conversationId: string,
+    approvalKey: string,
+    toolName: string,
+    detail: string,
+    classification: RiskClassification,
+    allowedDecisions: ReadonlyArray<'approve' | 'approve_session' | 'deny'>,
+    shell: ReturnType<typeof readShellAction>,
+    workspaceRoot: string,
+  ): Promise<boolean> {
     const request = this.config.gatewayClarify?.requestClarification;
     if (!request) return false;
-    const approvalKey = createHash('sha256').update(`${toolName}\0${detail}`).digest('hex');
-    const existing = consumeClarificationApproval(conversationId, approvalKey);
-    if (existing) return existing === 'approved';
     const runId = getEmbeddedExecutionRunId();
     if (!runId) return false;
     const argumentsPreview = connectorArgumentsPreview(JSON.parse(detail));
+    const operation = redactSensitiveOutput(classification.summary || toolName).slice(0, 1_000);
+    const target = classification.target && redactSensitiveOutput(classification.target).slice(0, 2_000);
+    const rationale = classification.rationale && redactSensitiveOutput(classification.rationale).slice(0, 1_000);
+    const rememberScope = classification.rememberScope;
+    let command: ApprovalCommand | undefined;
+    if (shell?.command.trim()) {
+      const text = redactSensitiveOutput(shell.command.trim());
+      const directory = redactSensitiveOutput(resolve(workspaceRoot, shell.cwd ?? '.'));
+      command = {
+        text: text.slice(0, 8_000),
+        workingDirectory: directory.length <= 2_000 ? directory : undefined,
+        truncated: text.length > 8_000,
+        removalTargets: readApprovalRemovalTargets(text),
+        ...(classification.reason === 'sandbox_network' ? { mayAccessNetwork: true } : {}),
+        ...(classification.reason === 'sandbox_outside_workspace' ? { outsideWorkspace: true } : {}),
+      };
+    }
+    const canRemember = allowedDecisions.includes('approve_session') && Boolean(rememberScope);
     const result = await request({ conversationId, runId, toolCallId: `approval:${approvalKey}` }, {
       kind: 'approval',
-      approval: { operation: toolName, argumentsPreview },
-      question: `Allow ${toolName} to run once?\n${JSON.stringify(argumentsPreview)}`,
+      approval: {
+        operation,
+        ...(target ? { target } : {}),
+        ...(classification.impact ? { impact: classification.impact } : {}),
+        argumentsPreview,
+        ...(command ? { command } : {}),
+        riskTier: classification.tier === 'tier3_high_risk' ? 'tier3' : 'tier2',
+        ...(rationale ? { rationale } : {}),
+        allowedDecisions: canRemember ? ['approve', 'approve_session', 'deny'] : ['approve', 'deny'],
+        ...(canRemember && rememberScope ? { rememberScope } : {}),
+      },
+      question: rationale ? `${operation}\n${rationale}` : `Allow ${operation}?`,
       approvalKey,
     }).catch(() => ({ status: 'answered' as const, answer: 'deny' }));
-    return result.status === 'answered' && result.answer === 'approve';
+    if (result.status !== 'answered') return false;
+    if (result.answer === 'approve_session' && canRemember && rememberScope) {
+      rememberSessionApproval({
+        conversationId,
+        signature: rememberScope.signature,
+        label: rememberScope.label,
+        toolName,
+      });
+      return true;
+    }
+    return result.answer === 'approve';
   }
 
   private refreshDynamicContextIfChanged(instance: AgentInstance, force = false): void {

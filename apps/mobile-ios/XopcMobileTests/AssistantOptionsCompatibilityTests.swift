@@ -131,4 +131,25 @@ struct AssistantOptionsCompatibilityTests {
         await optionsBareModelID.load(conversation, using: gateway)
         #expect(optionsBareModelID.selectedModel?.id == "anthropic/claude-sonnet-4-6")
     }
+
+    @Test func approvalPolicyUpdatesTierPlanModeAndSummary() async {
+        let conversation = ConversationSelection.existing(id: "conv-approval", title: "Approval", agentId: "main")
+        let options = AssistantOptionsState()
+        let gateway = GatewayStub()
+        await options.loadInteractionPolicy(for: conversation, using: gateway)
+        #expect(options.approvalTier == .auto)
+        #expect(!options.isPlanMode)
+        #expect(options.approvalSummary(locale: Locale(identifier: "zh-Hans")) == "替我审批")
+        #expect(options.approvalSummary(locale: Locale(identifier: "en_US")) == "Approve for me")
+
+        let tierSaved = await options.selectApprovalTier(.full, for: conversation, using: gateway)
+        #expect(tierSaved)
+        #expect(options.approvalTier == .full)
+        #expect(options.approvalSummary(locale: Locale(identifier: "zh-Hans")) == "完全放行")
+
+        let planSaved = await options.setPlanMode(true, for: conversation, using: gateway)
+        #expect(planSaved)
+        #expect(options.isPlanMode)
+        #expect(options.approvalSummary(locale: Locale(identifier: "zh-Hans")) == "只读规划")
+    }
 }
