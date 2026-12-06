@@ -1,6 +1,7 @@
 import { Type } from '@sinclair/typebox';
 import { z } from 'zod';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
+import { getSessionInteractionPolicy } from '../session/interaction-policy-state.js';
 import { ComputerUseInputSchema, type ComputerPublicResult, type ComputerRuntime } from '../../computer/runtime.js';
 import { computerDiagnostic, computerRecovery, computerRecoveryDirective } from '../../computer/errors.js';
 import { buildSetupRecoveryHint } from '../../self-config/recovery.js';
@@ -76,6 +77,11 @@ export function createComputerUseTool(deps: {
       };
       let input: z.infer<typeof ComputerUseInputSchema>;
       try { input = ComputerUseInputSchema.parse(raw); } catch (error) { return fail(error); }
+      const interaction = getSessionInteractionPolicy(context.conversationId);
+      const readOnlySession = interaction.mode === 'plan' || interaction.access === 'read-only';
+      if (readOnlySession && ((input.op === 'open' && input.mode === 'control') || input.op === 'step' || input.op === 'run' || input.op === 'exec')) {
+        return fail(new Error('COMPUTER_READ_ONLY'));
+      }
       let result = await invoke(input);
       if (result.status === 'pending_authorization' || result.status === 'pending_action') {
         const deadline = Date.now() + 60_000;

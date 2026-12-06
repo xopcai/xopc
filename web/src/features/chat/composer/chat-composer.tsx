@@ -1045,6 +1045,14 @@ export const ChatComposer = memo(function ChatComposer({
           onServiceTierChange={onServiceTierChange}
           scheduleAvailable={Boolean(scheduleAvailable && conversationId)}
           schedule={schedule}
+          conversationId={conversationId ?? undefined}
+          onApprovePlan={conversationId && !sendDisabled ? async () => {
+            await onSend(
+              language === 'zh'
+                ? '已批准计划，请按计划开始执行。'
+                : 'Plan approved. Please proceed with execution.',
+            );
+          } : undefined}
           onOpenSchedule={conversationId ? () => {
             const draftText = editor.value.trim();
             dispatchOpenChatScheduleDialog({

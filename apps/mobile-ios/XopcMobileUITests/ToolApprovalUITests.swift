@@ -28,7 +28,7 @@ import XCTest
             }
             let field = app.descendants(matching: .any)["gateway-pairing-link"]
             XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap(); field.typeText(link)
-            app.buttons["连接 Gateway"].tap()
+            app.buttons["gateway-pairing-submit"].tap()
             XCTAssertTrue(app.buttons["chat-header-sidebar"].waitForExistence(timeout: 35), "Real device pairing must complete before testing approvals")
         }
     }
@@ -46,7 +46,8 @@ import XCTest
     }
 
     private func openConversation(_ phase: String) {
-        app.openHomeDestination("search")
+        XCTAssertTrue(app.openHomeSidebar(), "Could not open chat navigation")
+        app.buttons["chat-sidebar-search"].tap()
         let search = app.textFields["conversations-search-field"]
         XCTAssertTrue(search.waitForExistence(timeout: 10)); search.tap()
         if let value = search.value as? String, value != search.placeholderValue {
@@ -69,9 +70,14 @@ import XCTest
         }
         composer.typeText("APPROVAL_MOBILE_\(key): run the command.")
         app.buttons["assistant-chat-send"].tap()
-        let approve = app.buttons["允许"]
+        let approve = app.buttons["clarification-approve"]
+        if phase == "deny" {
+            XCTAssertTrue(app.staticTexts["运行含文件删除的命令"].waitForExistence(timeout: 30))
+            XCTAssertTrue(app.staticTexts["审批示例 2026.md"].exists)
+            XCTAssertTrue(app.staticTexts["命令会直接删除文件，可能无法恢复。"].exists)
+        }
         XCTAssertTrue(approve.waitForExistence(timeout: 30), "Actual tool request must show the native approval card")
-        XCTAssertTrue(app.buttons["拒绝"].exists)
+        XCTAssertTrue(app.buttons["clarification-deny"].exists)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "Approval must dismiss the composer keyboard")
         XCTAssertTrue(approve.isHittable, "Approval actions must be visible")
         XCTAssertTrue(app.staticTexts["确认操作"].firstMatch.isHittable, "Approval title must not be clipped above the viewport")
@@ -82,7 +88,7 @@ import XCTest
         if phase == "expire" {
             try await verifyExpiry(key, phase: phase, approve: approve)
         } else {
-            app.buttons[phase == "approve" ? "允许" : "拒绝"].tap()
+            app.buttons[phase == "approve" ? "clarification-approve" : "clarification-deny"].tap()
             let deadline = Date().addingTimeInterval(35)
             var completed = false
             while Date() < deadline {
@@ -97,6 +103,7 @@ import XCTest
         try await Task.sleep(for: .seconds(1))
         let final = try await state(key)
         XCTAssertEqual(final["count"] as? Int, phase == "approve" ? 1 : 0)
+        if phase == "deny" { XCTAssertEqual(final["preserved"] as? Bool, true) }
         XCTAssertEqual((final["receipts"] as? [Any])?.count, phase == "approve" ? 1 : 0)
         capture("\(key)-completed")
     }

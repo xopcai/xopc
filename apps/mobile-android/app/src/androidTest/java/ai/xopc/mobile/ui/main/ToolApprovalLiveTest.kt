@@ -63,7 +63,12 @@ class ToolApprovalLiveTest {
         })
       }
     }
-    compose.onNodeWithText(label(R.string.clarify_approve)).performScrollTo().assertIsEnabled()
+    if (phase == "deny") {
+      compose.onNodeWithText(label(R.string.clarify_remove_files)).assertIsDisplayed()
+      compose.onNodeWithText("审批示例 2026.md").assertIsDisplayed()
+      compose.onNodeWithText(label(R.string.clarify_remove_impact)).assertIsDisplayed()
+    }
+    compose.onNodeWithText(label(R.string.clarify_approve)).assertIsDisplayed().assertIsEnabled()
     Thread.sleep(1000)
     assertEquals(0, state(key).getInt("count"))
     screenshot("$key-pending")
@@ -79,7 +84,7 @@ class ToolApprovalLiveTest {
         .put("expectedVersion", pending.value.version).put("idempotencyKey", UUID.randomUUID().toString())
       assertTrue(request(gateway, "/api/clarifications/${pending.value.id}/responses", "POST", late).first in setOf(409, 410))
     } else {
-      compose.onNodeWithText(label(if (phase == "approve") R.string.clarify_approve else R.string.clarify_deny)).performScrollTo().performClick()
+      compose.onNodeWithText(label(if (phase == "approve") R.string.clarify_approve else R.string.clarify_deny)).performClick()
       poll { val current = state(key)
         if (phase == "approve") current.getInt("count") == 1
         else current.getJSONObject("wait").has("approvalConsumedAt") }
@@ -88,6 +93,7 @@ class ToolApprovalLiveTest {
     Thread.sleep(1000)
     val final = state(key)
     assertEquals(if (phase == "approve") 1 else 0, final.getInt("count"))
+    if (phase == "deny") assertTrue(final.getBoolean("preserved"))
     assertEquals(if (phase == "approve") 1 else 0, final.getJSONArray("receipts").length())
     screenshot("$key-completed")
   }
@@ -113,7 +119,8 @@ class ToolApprovalLiveTest {
       socket.soTimeout = 30000
       val header = "$method $path HTTP/1.1\r\nHost: 127.0.0.1:${uri.port}\r\nAuthorization: Bearer ${config.getString("token")}\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
       socket.getOutputStream().write(header.toByteArray(Charsets.UTF_8) + bytes)
-      val raw = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
+      // Chunk sizes count bytes. Preserve byte offsets until framing is removed.
+      val raw = socket.getInputStream().readBytes().toString(Charsets.ISO_8859_1)
       val split = raw.indexOf("\r\n\r\n"); require(split >= 0)
       val headers = raw.substring(0, split)
       var data = raw.substring(split + 4)
@@ -126,7 +133,8 @@ class ToolApprovalLiveTest {
         }
         data = decoded.toString()
       }
-      return headers.substringBefore("\r\n").split(' ')[1].toInt() to JSONObject(data)
+      val json = data.toByteArray(Charsets.ISO_8859_1).toString(Charsets.UTF_8)
+      return headers.substringBefore("\r\n").split(' ')[1].toInt() to JSONObject(json)
     }
   }
 }

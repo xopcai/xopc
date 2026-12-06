@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -56,6 +57,16 @@ internal fun ClarificationCardSurface(
     contentColor = palette.primaryText,
     content = content,
   )
+}
+
+@Composable
+private fun ApprovalCommandField(label: String, value: String, palette: ClarificationPalette) {
+  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Text(label, style = MaterialTheme.typography.labelMedium, color = palette.secondaryText)
+    SelectionContainer {
+      Text(value, style = MaterialTheme.typography.bodySmall, color = palette.primaryText)
+    }
+  }
 }
 
 @Composable
@@ -386,23 +397,38 @@ internal fun ClarificationCard(
 
   if (request.kind == "approval") {
     val approval = request.approval
-    val operation = approval?.optString("operation")?.takeIf(String::isNotBlank) ?: request.question
+    val argsPreview = approval?.optJSONObject("argumentsPreview")
+    val command = approval?.optJSONObject("command")
+    val commandText = command?.optString("text")?.takeIf(String::isNotBlank)
+      ?: (argsPreview?.opt("cmd") as? String ?: argsPreview?.opt("command") as? String)?.takeIf(String::isNotBlank)
+    val directory = command?.optString("workingDirectory")?.takeIf(String::isNotBlank)
+      ?: (argsPreview?.opt("cwd") as? String)?.takeIf(String::isNotBlank)
+    val removal = command?.optJSONArray("removalTargets")
+    val targets = removal?.let { entries -> (0 until entries.length()).joinToString("\n") { entries.getString(it) } }
+    val operation = when {
+      removal != null -> stringResource(R.string.clarify_remove_files)
+      commandText != null -> stringResource(R.string.clarify_run_command)
+      else -> approval?.optString("operation")?.takeIf(String::isNotBlank) ?: request.question
+    }
     val target = approval?.optString("target")?.takeIf(String::isNotBlank)
     val impact = approval?.optString("impact")?.takeIf(String::isNotBlank)
-    val argsPreview = if (approval?.has("argumentsPreview") == true) approval.optJSONObject("argumentsPreview") else null
+    val caution = removal != null || approval?.optString("riskTier") == "tier3"
+    val allowed = approval?.optJSONArray("allowedDecisions")
+    val canRemember = approval?.optString("riskTier") != "tier3" && approval?.optJSONObject("rememberScope") != null
+      && (allowed == null || (0 until allowed.length()).any { allowed.optString(it) == "approve_session" })
     val urgent = remainingSeconds != null && remainingSeconds in 1..60
 
     ClarificationCardSurface(palette, modifier) {
       Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           Box(
-            Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(palette.badgeAmberFill),
+            Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(if (caution) palette.danger.copy(alpha = 0.12f) else palette.badgeAmberFill),
             contentAlignment = Alignment.Center,
           ) {
             Icon(
               painterResource(R.drawable.action_check_circle),
               contentDescription = null,
-              tint = palette.badgeAmberTint,
+              tint = if (caution) palette.danger else palette.badgeAmberTint,
               modifier = Modifier.size(18.dp),
             )
           }
@@ -434,11 +460,40 @@ internal fun ClarificationCard(
           }
         }
 
-        if (request.question.isNotBlank() && request.question.trim() != operation.trim()) {
+        if (commandText == null && request.question.isNotBlank() && request.question.trim() != operation.trim()) {
           Text(request.question, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
         }
 
-        if (target != null || impact != null || argsPreview != null) {
+        if (commandText != null) {
+          if (!targets.isNullOrBlank()) {
+            ApprovalCommandField(stringResource(R.string.clarify_removal_targets), targets, palette)
+          }
+          if (removal != null) {
+            Text(stringResource(R.string.clarify_remove_impact), style = MaterialTheme.typography.bodySmall, color = palette.danger)
+          }
+          if (directory != null) {
+            ApprovalCommandField(stringResource(R.string.clarify_working_directory), directory, palette)
+          }
+          Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.grouped).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(R.string.clarify_command), style = MaterialTheme.typography.labelMedium, color = palette.secondaryText)
+            Box(Modifier.heightIn(max = 104.dp).verticalScroll(rememberScrollState())) {
+              SelectionContainer {
+                Text(commandText, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                  color = palette.primaryText)
+              }
+            }
+            if (command?.optBoolean("truncated") == true) {
+              Text(stringResource(R.string.clarify_preview_truncated), style = MaterialTheme.typography.labelSmall, color = palette.secondaryText)
+            }
+          }
+          if (command?.optBoolean("outsideWorkspace") == true) {
+            Text(stringResource(R.string.clarify_outside_workspace), style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
+          }
+          if (command?.optBoolean("mayAccessNetwork") == true) {
+            Text(stringResource(R.string.clarify_network_impact), style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
+          }
+        } else if (target != null || impact != null || argsPreview != null) {
           Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.grouped)) {
             var hasRow = false
             if (target != null) {
@@ -476,13 +531,22 @@ internal fun ClarificationCard(
         }
 
         error?.let { Text(it, color = palette.danger, style = MaterialTheme.typography.bodySmall) }
-        Text(stringResource(R.string.clarify_once), style = MaterialTheme.typography.labelSmall, color = palette.tertiaryText)
+        HorizontalDivider(color = palette.divider)
+        Text(stringResource(if (canRemember && commandText != null) R.string.clarify_session_scope else R.string.clarify_once),
+          style = MaterialTheme.typography.labelSmall, color = palette.secondaryText)
+        if (canRemember) {
+          FilledTonalButton(
+            onClick = { onCommand(ClarificationCommand(decision = "approve_session")) },
+            enabled = !disabled,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+          ) { Text(stringResource(R.string.clarify_approve_session)) }
+        }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           Button(
             onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onCommand(ClarificationCommand(decision = "deny")) },
             enabled = !disabled,
-            modifier = Modifier.weight(1f).height(44.dp),
+            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(containerColor = palette.tonalFill, contentColor = palette.tonalText),
             elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
@@ -490,7 +554,7 @@ internal fun ClarificationCard(
           Button(
             onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onCommand(ClarificationCommand(decision = "approve")) },
             enabled = !disabled,
-            modifier = Modifier.weight(1f).height(44.dp),
+            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
             elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),

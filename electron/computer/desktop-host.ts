@@ -17,6 +17,7 @@ import {
   type DesktopManagedBrowserRequest,
   type EmbeddedBrowserCommand,
 } from '@xopcai/browser-control-contract/embedded';
+import { assessComputerActionRisk } from '../../src/computer/action-safety.js';
 import { ComputerBroker, type ComputerApproval } from '../../src/computer/broker.js';
 import type { EmbeddedBrowserService } from '../browser/browser-host.js';
 import { DesktopEmbeddedBrowserControlBridge, type DesktopEmbeddedBrowserSessionInfo } from '../browser/desktop-control-bridge.js';
@@ -162,9 +163,35 @@ export class DesktopEndpointHost {
     if (!this.visible() || signal.aborted) return false;
     const appId = request.kind === 'session' ? request.appId : request.target.appId;
     if (!await this.accessPolicy.allows(appId)) throw new Error('COMPUTER_APP_NOT_AUTHORIZED');
+    const window = this.options.window();
     if (request.kind === 'session' && !signal.aborted) {
-      const window = this.options.window();
       if (window && !window.isDestroyed()) await this.workspaceVisibility.begin(window, signal);
+    }
+    if (request.kind === 'action' && !signal.aborted) {
+      const risk = assessComputerActionRisk(request.action, request.observationSummary);
+      if (risk.highRisk) {
+        if (!window || window.isDestroyed()) return false;
+        const zh = getElectronShellLanguage().startsWith('zh');
+        const label = risk.controlLabel ?? appId;
+        try {
+          const confirmation = await dialog.showMessageBox(window, {
+            type: 'warning',
+            title: zh ? '高风险桌面操作确认' : 'Confirm high-risk desktop action',
+            message: zh
+              ? `允许智能体在「${appId}」中触发「${label}」？`
+              : `Allow the agent to trigger "${label}" in ${appId}?`,
+            detail: risk.reason,
+            buttons: zh ? ['取消', '允许本次'] : ['Cancel', 'Allow once'],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+            signal,
+          });
+          if (confirmation.response !== 1) return false;
+        } catch {
+          return false;
+        }
+      }
     }
     return !signal.aborted && this.visible();
   }

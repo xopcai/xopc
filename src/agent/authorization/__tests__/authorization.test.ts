@@ -1,0 +1,284 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { initializeTestAgentCatalog } from '../../../agent-catalog/test-support.js';
+import { closeXopcDatabase } from '../../../storage/sqlite/index.js';
+import {
+  buildCommandRememberScope,
+  clearSessionApprovalGrants,
+  isDangerousCommand,
+  isSessionApprovalRemembered,
+  listSessionApprovalGrants,
+  rememberSessionApproval,
+  revokeSessionApprovalGrant,
+} from '../approval-memory.js';
+import {
+  classifyToolAction,
+  evaluateAuthorizationDecision,
+} from '../risk-classifier.js';
+import {
+  getSessionInteractionPolicy,
+  setSessionApprovalTier,
+  setSessionInteractionPolicy,
+} from '../../session/interaction-policy.js';
+import { resetApprovalTierPreferenceForTest } from '../../session/interaction-policy-state.js';
+
+beforeEach(() => {
+  initializeTestAgentCatalog();
+  resetApprovalTierPreferenceForTest();
+});
+
+afterEach(() => {
+  closeXopcDatabase();
+  resetApprovalTierPreferenceForTest();
+});
+
+describe('approval memory security invariants', () => {
+  it('never generates remember scopes for dangerous, compound, redirected, or env-injected shell commands', () => {
+    for (const cmd of [
+      'git push --force origin main',
+      'git reset --hard HEAD~1',
+      'git clean -fd',
+      'rm -rf src',
+      'rm -f -r src',
+      'rm --force --recursive src',
+      '/bin/rm -rf src',
+      'rm -rf dist/../../important',
+      'rm -rf dist/*',
+      'rm -rf /',
+      'sudo apt update',
+      'pnpm test && curl https://example.com',
+      'pnpm test | tee out.log',
+      'echo $(whoami)',
+      'pnpm test > /tmp/out.txt',
+      'LD_PRELOAD=/tmp/evil.so pnpm test',
+      'NODE_OPTIONS=--require=/tmp/evil.js pnpm install',
+    ]) {
+      expect(buildCommandRememberScope(cmd), cmd).toBeUndefined();
+    }
+    expect(isDangerousCommand('rm -rf dist')).toBe(false);
+    expect(isDangerousCommand('rm -rf dist/../../important')).toBe(true);
+    expect(isDangerousCommand('rm -f -r src')).toBe(true);
+    expect(isDangerousCommand('/bin/rm -rf src')).toBe(true);
+    const install = buildCommandRememberScope('pnpm install', '/tmp/project');
+    expect(install?.label).toContain('pnpm install');
+    expect(buildCommandRememberScope('pnpm install', '/tmp/project')).toEqual(install);
+    expect(buildCommandRememberScope('pnpm install', '/tmp/other')?.signature).not.toBe(install?.signature);
+    expect(buildCommandRememberScope('pnpm install --ignore-scripts', '/tmp/project')?.signature).not.toBe(install?.signature);
+    expect(buildCommandRememberScope('pnpm install', '/tmp/project', 'managed_job')?.signature).not.toBe(install?.signature);
+  });
+
+  it('persists, checks, revokes, and clears grants on tier downgrade', () => {
+    const conv = 'conv-approval-grants';
+    const grant = rememberSessionApproval({
+      conversationId: conv,
+      signature: 'exec:pnpm:install',
+      label: 'Allow `pnpm install *` this session',
+      toolName: 'exec_command',
+    });
+    expect(isSessionApprovalRemembered({ conversationId: conv, signature: 'exec:pnpm:install' })).toBe(true);
+    expect(listSessionApprovalGrants(conv)).toHaveLength(1);
+
+    expect(revokeSessionApprovalGrant(conv, grant.id)).toBe(true);
+    expect(isSessionApprovalRemembered({ conversationId: conv, signature: 'exec:pnpm:install' })).toBe(false);
+
+    rememberSessionApproval({
+      conversationId: conv,
+      signature: 'exec:pnpm:install',
+      label: 'Allow `pnpm install *` this session',
+    });
+    setSessionApprovalTier(conv, 'full');
+    expect(listSessionApprovalGrants(conv)).toHaveLength(1);
+
+    // Downgrading clears all remembered session approvals.
+    setSessionApprovalTier(conv, 'ask');
+    expect(listSessionApprovalGrants(conv)).toHaveLength(0);
+    clearSessionApprovalGrants(conv);
+  });
+});
+
+describe('sticky approval tier inheritance', () => {
+  it('inherits the last selected tier for newly opened sessions', () => {
+    expect(getSessionInteractionPolicy('session-new-1').approvalTier).toBe('auto');
+
+    setSessionApprovalTier('session-new-1', 'full');
+    expect(getSessionInteractionPolicy('session-new-2').approvalTier).toBe('full');
+
+    setSessionApprovalTier('session-new-2', 'ask');
+    expect(getSessionInteractionPolicy('session-new-3').approvalTier).toBe('ask');
+    // Existing session retains its own explicit tier.
+    expect(getSessionInteractionPolicy('session-new-1').approvalTier).toBe('full');
+  });
+
+  it('clears session grants when entering Plan mode', () => {
+    rememberSessionApproval({
+      conversationId: 'session-plan-1',
+      signature: 'tool:message',
+      label: 'Allow message',
+    });
+    setSessionInteractionPolicy('session-plan-1', { mode: 'plan', access: 'read-only' });
+    expect(listSessionApprovalGrants('session-plan-1')).toHaveLength(0);
+  });
+});
+
+describe('risk classifier and authorization decision matrix', () => {
+  const workspace = '/tmp/xopc-test-workspace';
+
+  it('applies shell authorization to managed jobs and allows read-only job status', () => {
+    const cmd = { cmd: 'node -e "console.log(1)"', cwd: workspace };
+    const exec = classifyToolAction({ toolName: 'exec_command', args: cmd, workspaceRoot: workspace });
+    const job = classifyToolAction({
+      toolName: 'managed_job',
+      args: { action: 'start', command: cmd.cmd, cwd: cmd.cwd },
+      workspaceRoot: workspace,
+    });
+    expect(job.tier).toBe(exec.tier);
+    expect(job.rememberScope?.signature).not.toBe(exec.rememberScope?.signature);
+    expect(classifyToolAction({ toolName: 'managed_job', args: { action: 'status' } }).tier).toBe('tier0_read');
+  });
+
+  it('allows routine dev commands smoothly in auto tier while gating high-risk and external writes', () => {
+    const install = classifyToolAction({
+      toolName: 'exec_command',
+      args: { cmd: 'pnpm install' },
+      workspaceRoot: workspace,
+    });
+    expect(install.tier).toBe('tier2_local_command');
+    expect(evaluateAuthorizationDecision({
+      approvalTier: 'auto',
+      mode: 'default',
+      classification: install,
+      remembered: false,
+    })).toEqual({ outcome: 'allow' });
+    expect(evaluateAuthorizationDecision({
+      approvalTier: 'ask',
+      mode: 'default',
+      classification: install,
+      remembered: false,
+    })).toMatchObject({
+      outcome: 'ask',
+      allowedDecisions: ['approve', 'approve_session', 'deny'],
+    });
+
+    const forcePush = classifyToolAction({
+      toolName: 'exec_command',
+      args: { cmd: 'git push --force origin main' },
+      workspaceRoot: workspace,
+    });
+    expect(forcePush.tier).toBe('tier3_high_risk');
+    expect(forcePush.rememberScope).toBeUndefined();
+    expect(evaluateAuthorizationDecision({
+      approvalTier: 'auto',
+      mode: 'default',
+      classification: forcePush,
+      remembered: false,
+    })).toMatchObject({
+      outcome: 'ask',
+      allowedDecisions: ['approve', 'deny'],
+    });
+
+    const sendMsg = classifyToolAction({
+      toolName: 'message',
+      args: { channel: 'telegram', chatId: '12345', text: 'hi' },
+      workspaceRoot: workspace,
+    });
+    expect(sendMsg.tier).toBe('tier2_external');
+    expect(evaluateAuthorizationDecision({
+      approvalTier: 'auto',
+      mode: 'default',
+      classification: sendMsg,
+      remembered: false,
+    })).toMatchObject({
+      outcome: 'ask',
+      allowedDecisions: ['approve', 'approve_session', 'deny'],
+    });
+    expect(evaluateAuthorizationDecision({
+      approvalTier: 'auto',
+      mode: 'default',
+      classification: sendMsg,
+      remembered: true,
+    })).toEqual({ outcome: 'allow' });
+  });
+
+  it('always hard-denies sandbox-blocked commands even in full access mode', () => {
+    for (const cmd of ['rm -rf /', 'sudo apt update', 'crontab -e', 'chmod 777 /tmp/app']) {
+      const result = classifyToolAction({
+        toolName: 'exec_command',
+        args: { cmd },
+        workspaceRoot: workspace,
+      });
+      expect(result.tier, cmd).toBe('hard_deny');
+      expect(evaluateAuthorizationDecision({
+        approvalTier: 'full',
+        mode: 'default',
+        classification: result,
+        remembered: false,
+      })).toMatchObject({ outcome: 'deny' });
+    }
+  });
+
+  it('inspects apply_patch target paths for sensitive and outside-workspace writes', () => {
+    const insidePatch = classifyToolAction({
+      toolName: 'apply_patch',
+      args: {
+        patch: '*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch',
+      },
+      workspaceRoot: workspace,
+    });
+    expect(insidePatch.tier).toBe('tier1_safe');
+
+    const outsideSingleDir = classifyToolAction({
+      toolName: 'apply_patch',
+      args: {
+        patch: '*** Begin Patch\n*** Update File: /tmp/external-dir/a.ts\n@@\n-a\n+b\n*** End Patch',
+      },
+      workspaceRoot: workspace,
+    });
+    expect(outsideSingleDir.tier).toBe('tier2_external');
+    expect(outsideSingleDir.rememberScope).toMatchObject({
+      signature: 'write_dir:/tmp/external-dir',
+    });
+
+    const outsideMultiDir = classifyToolAction({
+      toolName: 'apply_patch',
+      args: {
+        patch: '*** Begin Patch\n*** Update File: /tmp/dir-a/a.ts\n*** Add File: /tmp/dir-b/b.ts\n*** End Patch',
+      },
+      workspaceRoot: workspace,
+    });
+    expect(outsideMultiDir.tier).toBe('tier2_external');
+    expect(outsideMultiDir.rememberScope).toBeUndefined();
+
+    const sensitivePatch = classifyToolAction({
+      toolName: 'apply_patch',
+      args: {
+        patch: '*** Begin Patch\n*** Update File: /etc/hosts\n@@\n+1.2.3.4 evil\n*** End Patch',
+      },
+      workspaceRoot: workspace,
+    });
+    expect(sensitivePatch.tier).toBe('hard_deny');
+  });
+
+  it('gates writes outside the workspace in ask and auto, and allows them in full', () => {
+    const outsideWrite = classifyToolAction({
+      toolName: 'write_file',
+      args: { path: '/tmp/other-project/notes.txt', content: 'hi' },
+      workspaceRoot: workspace,
+    });
+    expect(outsideWrite.tier).toBe('tier2_external');
+    expect(evaluateAuthorizationDecision({
+      approvalTier: 'auto',
+      mode: 'default',
+      classification: outsideWrite,
+      remembered: false,
+    })).toMatchObject({
+      outcome: 'ask',
+      allowedDecisions: ['approve', 'approve_session', 'deny'],
+    });
+    expect(evaluateAuthorizationDecision({
+      approvalTier: 'full',
+      mode: 'default',
+      classification: outsideWrite,
+      remembered: false,
+    })).toEqual({ outcome: 'allow' });
+  });
+});

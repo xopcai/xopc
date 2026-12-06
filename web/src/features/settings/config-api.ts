@@ -19,9 +19,9 @@ export interface BrowserSettingsState {
   sessionTimeoutMs: number;
   maxSequenceLength: number;
   allowedPrivateHosts: string;
-  crossDomainNavigation: 'allow' | 'deny';
-  uploads: 'allow' | 'deny';
-  consequentialActions: 'allow' | 'deny';
+  crossDomainNavigation: 'allow' | 'ask' | 'deny';
+  uploads: 'allow' | 'ask' | 'deny';
+  consequentialActions: 'allow' | 'ask' | 'deny';
 }
 
 const defaults: BrowserSettingsState = {
@@ -42,8 +42,8 @@ const defaults: BrowserSettingsState = {
   maxSequenceLength: 5,
   allowedPrivateHosts: '',
   crossDomainNavigation: 'allow',
-  uploads: 'allow',
-  consequentialActions: 'allow',
+  uploads: 'ask',
+  consequentialActions: 'ask',
 };
 
 export function parseBrowserSettings(config: unknown): BrowserSettingsState {
@@ -72,9 +72,9 @@ export function parseBrowserSettings(config: unknown): BrowserSettingsState {
     sessionTimeoutMs: numberValue(limits.sessionTimeoutMs, defaults.sessionTimeoutMs),
     maxSequenceLength: numberValue(limits.maxSequenceLength, defaults.maxSequenceLength),
     allowedPrivateHosts: Array.isArray(security.allowedPrivateHosts) ? security.allowedPrivateHosts.filter((value): value is string => typeof value === 'string').join('\n') : '',
-    crossDomainNavigation: policy(security.crossDomainNavigation),
-    uploads: policy(security.uploads),
-    consequentialActions: policy(security.consequentialActions),
+    crossDomainNavigation: policy(security.crossDomainNavigation, defaults.crossDomainNavigation),
+    uploads: policy(security.uploads, defaults.uploads),
+    consequentialActions: policy(security.consequentialActions, defaults.consequentialActions),
   };
 }
 
@@ -128,4 +128,6 @@ export async function patchBrowserSettings(state: BrowserSettingsState): Promise
 function record(value: unknown): Record<string, unknown> { return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}; }
 function stringValue(value: unknown, fallback: string): string { return typeof value === 'string' ? value : fallback; }
 function numberValue(value: unknown, fallback: number): number { return typeof value === 'number' && Number.isFinite(value) ? value : fallback; }
-function policy(value: unknown): 'allow' | 'deny' { return value === 'deny' ? 'deny' : 'allow'; }
+function policy(value: unknown, fallback: 'allow' | 'ask' | 'deny'): 'allow' | 'ask' | 'deny' {
+  return value === 'allow' || value === 'ask' || value === 'deny' ? value : fallback;
+}

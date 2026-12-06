@@ -180,6 +180,13 @@ export interface XopcChatAgent { override?: XopcChatAgentOverride; execution?: X
 export interface XopcChatAgents { defaultId: string; agents: XopcChatAgent[]; }
 export interface XopcActivityDetail { default: string; override: string | null; effective: string; source: string; }
 export interface XopcAgentConfig { model?: string; thinkingLevel?: string; serviceTier?: string; activityDetail?: XopcActivityDetail; effectiveWorkspacePath?: string; workingDirectoryLocked?: boolean; configVersion?: number; }
+export interface XopcSessionApprovalGrant { id: string; signature: string; label: string; grantedAt?: number; toolName?: string; }
+export interface XopcSessionInteractionPolicyDetail { mode: string; access: string; approvalTier?: string; }
+export interface XopcSessionInteractionPolicyPayload { policy?: XopcSessionInteractionPolicyDetail; approvalTier: string; nativeSandboxAvailable?: boolean; grants?: XopcSessionApprovalGrant[]; }
+export interface XopcSessionInteractionPolicyPatch { approvalTier?: string; mode?: string; }
+export interface XopcSessionApprovalRevokePayload { revoked: boolean; grants?: XopcSessionApprovalGrant[]; }
+export interface XopcTrustPolicyPayload { defaultActionLevel?: string; defaultApprovalTier?: string; nativeSandboxAvailable?: boolean; }
+export interface XopcTrustPolicyPatch { defaultApprovalTier?: string; }
 export interface XopcSessionPreparation { operationId: string; revision: number; state: string; lastError?: string; executionMode?: string; }
 export interface XopcContextRef { kind: string; sourceId: string; expectedVersion: string; title?: string; }
 export interface XopcContextWorkItem { id: string; title: string; phase?: string; }

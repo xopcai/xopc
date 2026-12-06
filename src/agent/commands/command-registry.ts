@@ -7,8 +7,8 @@ import { resolveStateDir } from '../../config/paths.js';
 import { resolveGlobalSingleton } from '../../utils/global-singleton.js';
 import { redactSensitiveOutput } from '../../utils/logger.js';
 import { startCommandTransport, type CommandTransport } from './command-transport.js';
-import { sandboxCommand } from '../sandbox/native-command.js';
-import { getSessionInteractionPolicy } from '../session/interaction-policy-state.js';
+import { isNativeSandboxAvailable, sandboxCommand } from '../sandbox/native-command.js';
+import { getSessionInteractionPolicy, resolveEffectiveApprovalTier } from '../session/interaction-policy-state.js';
 import { isolatedCommand, removeCommandContainer, type CommandIsolation } from './command-isolation.js';
 import { readWorkspaceRevision } from '../coding/workspace-revision.js';
 
@@ -88,12 +88,20 @@ export class CommandRegistry {
     let launch = await isolatedCommand({ id, command: input.command, cwd: input.cwd, workspace: input.workspace ?? input.cwd, isolation: input.isolation });
     const policy = getSessionInteractionPolicy(input.owner);
     const readOnly = policy.mode === 'plan' || policy.access === 'read-only';
-    if (readOnly || policy.sandbox === 'workspace-write') {
+    const approvalTier = resolveEffectiveApprovalTier(policy);
+    const explicitWorkspaceSandbox = policy.sandbox === 'workspace-write';
+    const implicitAskSandbox = !readOnly && !explicitWorkspaceSandbox && approvalTier === 'ask' && policy.sandbox !== 'unrestricted';
+    let appliedSandbox: 'read-only' | 'workspace-write' | undefined;
+    if (readOnly || explicitWorkspaceSandbox) {
       if (launch.containerName) throw new Error('Select one execution isolation boundary; native sandbox and Docker cannot be combined.');
       launch = await sandboxCommand(launch, { workspace: input.workspace ?? input.cwd, access: readOnly ? 'read-only' : 'workspace-write', network: policy.network === true });
+      appliedSandbox = readOnly ? 'read-only' : 'workspace-write';
+    } else if (implicitAskSandbox && !launch.containerName && await isNativeSandboxAvailable()) {
+      launch = await sandboxCommand(launch, { workspace: input.workspace ?? input.cwd, access: 'workspace-write', network: policy.network === true });
+      appliedSandbox = 'workspace-write';
     }
     const result: CommandResult = {
-      sandbox: readOnly ? 'read-only' : policy.sandbox === 'workspace-write' ? 'workspace-write' : undefined, network: policy.network === true, isolation: input.isolation?.mode ?? 'host', tty: input.tty === true, cols: input.cols ?? 100, rows: input.rows ?? 30,
+      sandbox: appliedSandbox, network: policy.network === true, isolation: input.isolation?.mode ?? 'host', tty: input.tty === true, cols: input.cols ?? 100, rows: input.rows ?? 30,
       ...(launch.containerName ? { containerName: launch.containerName } : {}),
       id, command: redactSensitiveOutput(input.command), cwd: input.cwd, status: 'running', exitCode: null,
       createdAtMs: Date.now(), durationMs: 0, timedOut: false, stdout: '', stderr: '', aggregatedOutput: '',

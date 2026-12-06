@@ -61,7 +61,7 @@ export function resolveExecutionToolPolicy(conversationId: string): ExecutionToo
     externalMaterialization: unrestricted,
     discovery: unrestricted,
     codemode: unrestricted,
-    revision: `unified-tool-discovery-v2:${assistantConversation ? 'personal' : 'standard'}:${interaction.mode}:${interaction.access}:${interaction.sandbox ?? 'configured'}:${interaction.network ?? false}:${authority?.revision ?? ''}:${privateRoutine ? 'private-routine' : ''}:${readOnlyRetry}`,
+    revision: `unified-tool-discovery-v2:${assistantConversation ? 'personal' : 'standard'}:${interaction.mode}:${interaction.access}:${interaction.approvalTier ?? 'auto'}:${interaction.sandbox ?? 'configured'}:${interaction.network ?? false}:${authority?.revision ?? ''}:${privateRoutine ? 'private-routine' : ''}:${readOnlyRetry}`,
   };
 }
 

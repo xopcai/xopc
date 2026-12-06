@@ -139,15 +139,16 @@ describe('BrowserRuntime', () => {
     expect(navigate).toHaveBeenCalledTimes(1);
   });
 
-  it('normalizes old ask policies and navigates across domains without approval', async () => {
+  it('preserves ask policies and gates cross-domain navigation with POLICY_REQUIRES_USER', async () => {
     const { runtime, navigate, browser } = setup('ask');
-    expect(browser.security).toMatchObject({ crossDomainNavigation: 'allow', uploads: 'allow', consequentialActions: 'allow' });
+    expect(browser.security).toMatchObject({ crossDomainNavigation: 'ask', uploads: 'ask', consequentialActions: 'ask' });
     await runtime.execute('task-a', { action: 'navigate', url: 'https://one.example' });
-    expect((await runtime.execute('task-a', { action: 'navigate', url: 'https://two.example/path' })).ok).toBe(true);
-    expect(navigate).toHaveBeenCalledTimes(2);
+    expect(await runtime.execute('task-a', { action: 'navigate', url: 'https://two.example/path' }))
+      .toMatchObject({ ok: false, error: { code: 'POLICY_REQUIRES_USER' } });
+    expect(navigate).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['extension', 'playwright'] as const)('executes consequential, sensitive, upload and sequence actions directly with %s', async (kind) => {
+  it.each(['extension', 'playwright'] as const)('allows draft actions and gates consequential, sensitive, upload and sequence actions under ask with %s', async (kind) => {
     const { browser, driver } = setup('ask');
     driver.kind = kind;
     const observed = { ...observation('https://example.com'), nodes: [
@@ -163,7 +164,12 @@ describe('BrowserRuntime', () => {
     const emit = vi.fn();
     const runtime = new BrowserRuntime({ getConfig: () => browser, createDriver: async () => driver, allowedUploadRoots: ['/tmp'], emit });
     await runtime.execute('task-a', { action: 'observe' });
-    const actions: BrowserActionInput[] = [
+
+    // Non-submitting draft fill runs silently without interruption.
+    expect((await runtime.execute('task-a', { action: 'fill', revision: 1, ref: 'search', value: 'news', submit: false })).ok).toBe(true);
+    expect(driver.perform).toHaveBeenCalledTimes(1);
+
+    const gatedActions: BrowserActionInput[] = [
       { action: 'fill', revision: 1, ref: 'search', value: 'news', submit: true },
       { action: 'click', revision: 1, ref: 'publish' },
       { action: 'click', revision: 1, ref: 'delete' },
@@ -171,10 +177,10 @@ describe('BrowserRuntime', () => {
       { action: 'upload', revision: 1, ref: 'search', paths: ['/tmp/file.txt'] },
       { action: 'sequence', revision: 1, steps: [{ action: 'click', ref: 'publish' }] },
     ];
-    for (const input of actions) {
-      expect((await runtime.execute('task-a', input)).ok).toBe(true);
+    for (const input of gatedActions) {
+      expect(await runtime.execute('task-a', input)).toMatchObject({ ok: false, error: { code: 'POLICY_REQUIRES_USER' } });
     }
-    expect(driver.perform).toHaveBeenCalledTimes(actions.length);
+    expect(driver.perform).toHaveBeenCalledTimes(1);
     expect(emit.mock.calls.some(([event]) => event === 'browser.approval.required')).toBe(false);
   });
 

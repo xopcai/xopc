@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  normalizeClarificationQuestion, normalizeClarificationSubmission,
+  normalizeClarificationQuestion, normalizeClarificationSubmission, readApprovalRemovalTargets, readClarificationPresentation,
 } from '../src/clarifications.js';
 
 const question = normalizeClarificationQuestion({
@@ -34,12 +34,47 @@ describe('clarification compatibility and normalization', () => {
     expect(() => normalizeClarificationQuestion({ ...question, recommendedChoiceId: 'missing' })).toThrow();
     expect(() => normalizeClarificationQuestion({ choiceDetails: [{ id: 'x', label: 'A' }, { id: 'x', label: 'B' }] })).toThrow();
   });
+  it('presents literal removal targets without claiming what expansions will delete', () => {
+    const text = 'rm -v "审批示例 2026.md" && ls -1';
+    expect(readApprovalRemovalTargets(text)).toEqual(['审批示例 2026.md']);
+    expect(readApprovalRemovalTargets("rm -- '-draft.md'")).toEqual(['-draft.md']);
+    expect(readApprovalRemovalTargets('rm "$selected"')).toEqual([]);
+    expect(readApprovalRemovalTargets('rm *.txt')).toEqual([]);
+    expect(readApprovalRemovalTargets('rm draft.md\nls')).toEqual(['draft.md']);
+    expect(readApprovalRemovalTargets('ls')).toBeUndefined();
+    const approval = { operation: 'Run command', command: { text, workingDirectory: '/tmp/fixture', removalTargets: ['审批示例 2026.md'] } };
+    expect(readClarificationPresentation({ approval }).approval).toEqual(approval);
+  });
+
   it('requires explicit approval decisions without text mappings', () => {
     const approval = { kind: 'approval' as const, approval: { operation: 'Run tool' } };
     expect(normalizeClarificationSubmission(approval, { decision: 'approve' })).toEqual({ answer: 'approve', decision: 'approve' });
     expect(normalizeClarificationSubmission(approval, { decision: 'deny' })).toEqual({ answer: 'deny', decision: 'deny' });
-    for (const input of [{ answer: 'Allow once' }, { response: { text: 'approve' } }, {}]) {
+    expect(normalizeClarificationSubmission(approval, { decision: 'deny', response: { text: 'Use staging instead' } })).toEqual({
+      answer: 'deny\nUser guidance: Use staging instead',
+      decision: 'deny',
+      response: { text: 'Use staging instead' },
+    });
+    for (const input of [
+      { answer: 'Allow once' },
+      { response: { text: 'approve' } },
+      { decision: 'approve', response: { text: 'extra' } },
+      { decision: 'approve_session' },
+      {},
+    ]) {
       expect(() => normalizeClarificationSubmission(approval, input)).toThrow();
     }
+    const rememberable = {
+      kind: 'approval' as const,
+      approval: {
+        operation: 'Run pnpm install',
+        allowedDecisions: ['approve', 'approve_session', 'deny'] as ('approve' | 'approve_session' | 'deny')[],
+        rememberScope: { signature: 'exec:pnpm:install', label: 'Allow pnpm install this session' },
+      },
+    };
+    expect(normalizeClarificationSubmission(rememberable, { decision: 'approve_session' })).toEqual({
+      answer: 'approve_session',
+      decision: 'approve_session',
+    });
   });
 });

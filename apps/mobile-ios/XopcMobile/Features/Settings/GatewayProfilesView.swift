@@ -422,6 +422,7 @@ struct GatewayProfileEditor: View {
                             .background(Color.secondary.opacity(0.1), in: .rect(cornerRadius: 14))
                             .accessibilityIdentifier("gateway-pairing-link")
                         Button("连接 Gateway") { connect() }
+                            .accessibilityIdentifier("gateway-pairing-submit")
                             .buttonStyle(.borderedProminent)
                             .frame(maxWidth: .infinity)
                             .disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

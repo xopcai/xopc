@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
+import ai.xopc.mobile.ui.main.ApprovalPolicyActions
 import ai.xopc.mobile.ui.main.MainScreen
 import ai.xopc.mobile.ui.main.GatewayViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -99,6 +100,12 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onRetryPendingInput = gateway::retryPendingInput, onStopRun = gateway::stopRun,
             onReloadModels = gateway::loadModels, onSelectModel = gateway::selectModel,
             onSelectThinking = gateway::selectThinking, onSelectServiceTier = gateway::selectServiceTier,
+            approvalPolicyActions = ApprovalPolicyActions(
+              onReload = gateway::loadInteractionPolicy,
+              onSelectTier = gateway::selectApprovalTier,
+              onSetPlanMode = gateway::setPlanMode,
+              onRevokeGrant = gateway::revokeApprovalGrant,
+            ),
             onReloadAgents = gateway::loadAgents, onSwitchAgent = gateway::switchAgent,
             onSwitchAgentInProject = gateway::switchAgentInProject,
             onHandoffAgent = gateway::handoffAgent,

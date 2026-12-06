@@ -197,6 +197,12 @@ function safeJsonParseArguments(raw: string): unknown {
 
 type HistoryToolResult = { text: string; isError?: boolean; details?: unknown };
 
+export function projectToolWaitDetails(value: unknown): { status: 'waiting'; kind: 'approval' | 'input' } | undefined {
+  const details = value as { status?: unknown; kind?: unknown } | undefined;
+  if (details?.status !== 'waiting' || (details.kind !== 'approval' && details.kind !== 'input')) return undefined;
+  return { status: 'waiting', kind: details.kind };
+}
+
 function collectToolResults(messages: Message[]): Map<string, HistoryToolResult> {
   const map = new Map<string, HistoryToolResult>();
   for (const m of messages) {
@@ -279,6 +285,7 @@ function toolCallsWithResults(
   for (const call of toolCalls) {
     const res = call.id ? results.get(call.id) : undefined;
     if (!includeToolDetails) {
+      const waiting = projectToolWaitDetails(res?.details);
       out.push({
         id: call.id,
         name: call.name,
@@ -286,6 +293,7 @@ function toolCallsWithResults(
         ...(res
           ? {
               hasResult: true,
+              ...(waiting ? { details: waiting } : {}),
               ...(res.isError !== undefined ? { isError: res.isError } : {}),
             }
           : {}),
@@ -363,11 +371,13 @@ export function stripToolDetailsFromClientHistory(
       ...(mediaIds.size ? { generatedMediaIds: [...mediaIds] } : {}),
       toolCalls: message.toolCalls.map((call) => {
         const hasResult = call.hasResult === true || call.result !== undefined || call.isError !== undefined;
+        const waiting = projectToolWaitDetails(call.details);
         return {
           ...(call.id !== undefined ? { id: call.id } : {}),
           name: call.name,
           ...(call.args !== undefined ? { args: call.args } : {}),
           ...(hasResult ? { hasResult: true } : {}),
+          ...(waiting ? { details: waiting } : {}),
           ...(call.isError !== undefined ? { isError: call.isError } : {}),
         };
       }),
