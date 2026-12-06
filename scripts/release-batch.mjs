@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { candidateMarker, loadCandidateRun, readCandidateMarker } from './release-candidate.mjs';
 import { resolveNpmTag } from './npm-release-preflight.mjs';
-import { approveCandidateStage } from './npm-release-stage.mjs';
 import { collectReleaseReport, listWorkflowRuns, printReleaseReport } from './release-batch-report.mjs';
 
 const command = (bin, ...args) => execFileSync(bin, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).trim();
@@ -24,7 +23,7 @@ const { values: args } = parseArgs({
 
 process.chdir(git('rev-parse', '--show-toplevel'));
 const sha = git('rev-parse', 'HEAD');
-const { name: npmName, version: npmVersion } = JSON.parse(readFileSync('package.json', 'utf8'));
+const { version: npmVersion } = JSON.parse(readFileSync('package.json', 'utf8'));
 resolveNpmTag(npmVersion);
 const mobileVersion = command(process.execPath, 'scripts/apps/mobile-native/bump-patch-version.mjs', '--print-current');
 const { app: harmony } = JSON.parse(readFileSync('apps/mobile-harmony/AppScope/app.json5', 'utf8'));
@@ -91,14 +90,13 @@ if (!args.execute) {
     if (main !== sha) throw new Error('Prepare a candidate at the current origin/main before starting a new batch');
     const { artifacts } = JSON.parse(gh('api', `repos/${repo}/actions/runs/${candidate}/artifacts?per_page=100`));
     const names = new Set(artifacts.filter((artifact) => !artifact.expired).map((artifact) => artifact.name));
-    for (const name of [`npm-package-${sha}`, `npm-stage-${sha}`, `xopc-native-ios-${sha}`, `xopc-harmony-signed-${sha}`, ...['macos-x64-arm64', 'windows-x64', 'windows-arm64', 'linux-x64', 'linux-arm64'].map((target) => `xopc-electron-${target}`)]) {
+    for (const name of [`npm-package-${sha}`, `xopc-native-ios-${sha}`, `xopc-harmony-signed-${sha}`, ...['macos-x64-arm64', 'windows-x64', 'windows-arm64', 'linux-x64', 'linux-arm64'].map((target) => `xopc-electron-${target}`)]) {
       if (!names.has(name)) throw new Error(`Candidate artifact missing or expired: ${name}`);
     }
     const localRefs = git('for-each-ref', '--format=%(refname)', ...refs).split('\n');
     for (const ref of refs) {
       if (localRefs.includes(ref)) verifyTag(ref, ref);
     }
-    await approveCandidateStage({ repo, candidate, name: npmName, version: npmVersion, sha });
     for (const [index, ref] of refs.entries()) {
       if (!localRefs.includes(ref)) git('tag', '-a', tags[index], '-m', tags[index], '-m', annotation, sha);
     }
