@@ -9,6 +9,7 @@ import {
 import {
   McpAppResourceValidationError,
   buildMcpAppCspHeader,
+  injectMcpAppCspMeta,
   isValidMcpUiResourceUri,
   parseMcpAppCspConfig,
   validateMcpAppResourcePayload,
@@ -79,7 +80,6 @@ export interface McpAppRuntimeBridge {
     args: Record<string, unknown>;
     conversationId: string;
     surfaceId: string;
-    approved: boolean;
     destructiveHint?: boolean;
   }): Promise<boolean> | boolean;
 
@@ -95,7 +95,6 @@ export interface McpAppRuntimeBridge {
 const McpAppToolCallBodySchema = z.strictObject({
   name: z.string().trim().min(1).max(256),
   arguments: z.record(z.string(), z.unknown()).default({}),
-  approved: z.boolean().optional(),
 });
 
 const McpAppContextBodySchema = z.discriminatedUnion('kind', [
@@ -344,7 +343,7 @@ export function registerMcpAppRoutes(
 
     let validated;
     try {
-      validated = validateMcpAppResourcePayload(rawResource);
+      validated = validateMcpAppResourcePayload(rawResource, { expectedUri: resourceUri });
     } catch (err) {
       if (err instanceof McpAppResourceValidationError) {
         log.warn(
@@ -362,9 +361,10 @@ export function registerMcpAppRoutes(
       throw err;
     }
 
-    const cspHeader = buildMcpAppCspHeader(declaredCsp);
+    const cspHeader = buildMcpAppCspHeader(declaredCsp, { mode: 'http' });
+    const htmlWithCsp = injectMcpAppCspMeta(validated.html, declaredCsp);
 
-    return c.body(validated.html, 200, {
+    return c.body(htmlWithCsp, 200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Content-Security-Policy': cspHeader,
       'X-Content-Type-Options': 'nosniff',
@@ -450,11 +450,10 @@ export function registerMcpAppRoutes(
             args: parsedBody.data.arguments,
             conversationId: surface.conversationId,
             surfaceId: surface.surfaceId,
-            approved: parsedBody.data.approved === true,
             destructiveHint: descriptor?.destructiveHint,
           }),
         )
-        : parsedBody.data.approved === true;
+        : false;
 
       if (!hostApproved) {
         log.info(
