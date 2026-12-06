@@ -813,13 +813,6 @@
 			path = Notes;
 			sourceTree = "<group>";
 		};
-		3A1C94FD31F21BE63A7A3AEE /* Math */ = {
-			isa = PBXGroup;
-			children = (
-			);
-			path = Math;
-			sourceTree = "<group>";
-		};
 		3F5A9D488A7AD574272C9721 /* ShareExtension */ = {
 			isa = PBXGroup;
 			children = (
@@ -871,13 +864,6 @@
 				2F40686B6F16566758ACD236 /* RealtimeVoiceTransport.swift */,
 			);
 			path = Networking;
-			sourceTree = "<group>";
-		};
-		4BC26813FD270D5B73419925 /* Charts */ = {
-			isa = PBXGroup;
-			children = (
-			);
-			path = Charts;
 			sourceTree = "<group>";
 		};
 		515B638F6516FAFD0CD30B93 /* XopcMobileTests */ = {
@@ -978,9 +964,7 @@
 				08B6383B58F71CBE8AC1F918 /* Info.plist */,
 				2E483924E1299ADE5E857534 /* LaunchScreen.storyboard */,
 				522631A59FE71F4BD8629CB2 /* PrivacyInfo.xcprivacy */,
-				4BC26813FD270D5B73419925 /* Charts */,
 				71C0ADACAAFD4164DA744926 /* Localizable.strings */,
-				3A1C94FD31F21BE63A7A3AEE /* Math */,
 			);
 			path = Resources;
 			sourceTree = "<group>";

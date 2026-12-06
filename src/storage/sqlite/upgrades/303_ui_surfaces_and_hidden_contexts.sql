@@ -1,4 +1,4 @@
-CREATE TABLE conversation_ui_surfaces (
+CREATE TABLE IF NOT EXISTS conversation_ui_surfaces (
   surface_id TEXT PRIMARY KEY,
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
   transcript_id TEXT NOT NULL,
@@ -21,13 +21,13 @@ CREATE TABLE conversation_ui_surfaces (
   updated_at_ms INTEGER NOT NULL
 );
 
-CREATE INDEX idx_ui_surfaces_conv_transcript
+CREATE INDEX IF NOT EXISTS idx_ui_surfaces_conv_transcript
   ON conversation_ui_surfaces(conversation_id, transcript_id, created_at_ms ASC);
 
-CREATE INDEX idx_ui_surfaces_conversation_updated
+CREATE INDEX IF NOT EXISTS idx_ui_surfaces_conversation_updated
   ON conversation_ui_surfaces(conversation_id, updated_at_ms DESC);
 
-CREATE TABLE conversation_hidden_contexts (
+CREATE TABLE IF NOT EXISTS conversation_hidden_contexts (
   id TEXT PRIMARY KEY,
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
   transcript_id TEXT NOT NULL,
@@ -40,9 +40,9 @@ CREATE TABLE conversation_hidden_contexts (
   created_at_ms INTEGER NOT NULL
 );
 
-CREATE INDEX idx_hidden_contexts_pending
+CREATE INDEX IF NOT EXISTS idx_hidden_contexts_pending
   ON conversation_hidden_contexts(conversation_id, transcript_id, created_at_ms ASC)
   WHERE consumed_by_run_id IS NULL;
 
-CREATE INDEX idx_hidden_contexts_conv_transcript
+CREATE INDEX IF NOT EXISTS idx_hidden_contexts_conv_transcript
   ON conversation_hidden_contexts(conversation_id, transcript_id, created_at_ms ASC);
