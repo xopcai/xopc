@@ -1,0 +1,17 @@
+export {
+  dispatchHostEffect,
+  dispatchHostEffects,
+  UI_SURFACE_PERMISSION_REVIEW_EVENT,
+  UI_SURFACE_TOAST_EVENT,
+  type HostEffectDispatchContext,
+} from './host-effects';
+export { UiSurfaceHostEffectsLayer } from './ui-surface-host-effects-layer';
+export { UiSurfaceSidepaneHost } from './ui-surface-sidepane-host';
+export {
+  getUiSurfaceSidepaneRenderer,
+  registerUiSurfaceSidepaneRenderer,
+  useUiSurfaceStore,
+  type ModalSurfaceState,
+  type UiSurfaceHostKind,
+  type UiSurfaceSidepaneRenderer,
+} from './ui-surface-store';

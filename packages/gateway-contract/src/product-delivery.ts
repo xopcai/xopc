@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { ChatPreviewSourceHashSchema } from './chat-previews.js';
 import { ChatScheduleModeSchema, ChatScheduleRuleSchema } from './chat-schedules.js';
 import { LocalAppSourceHashSchema } from './local-apps.js';
+import { projectComparisonSchema } from './project-comparison.js';
+import { A2uiSurfacePresentationSchema, McpAppPresentationSchema } from './ui-surface.js';
 
 export const PRODUCT_DELIVERY_VERSION = 2 as const;
 
@@ -125,6 +127,8 @@ export const ProductDeliveryPresentationSchema = z.discriminatedUnion('kind', [
     /** Whether a read-only initial baseline cursor was captured before proposing this watch. */
     hasBaseline: z.boolean().optional(),
   }),
+  A2uiSurfacePresentationSchema,
+  McpAppPresentationSchema,
 ]);
 
 export const ProductDeliveryEnvelopeSchema = z.object({
@@ -133,6 +137,7 @@ export const ProductDeliveryEnvelopeSchema = z.object({
   primary: ProductReferenceSchema.optional(),
   related: z.array(ProductReferenceSchema).optional(),
   presentation: ProductDeliveryPresentationSchema.optional(),
+  projectComparison: projectComparisonSchema.optional(),
 });
 
 export type ProductDeliveryEnvelope = z.infer<typeof ProductDeliveryEnvelopeSchema>;
@@ -152,7 +157,7 @@ export function appendProductDeliveryText(
   const table = delivery.presentation?.kind === 'table' ? delivery.presentation : undefined;
   const openableItems = table
     ? table.items.filter(item => productReferenceRoute(item) !== null)
-    : [];
+    : (delivery.projectComparison ? delivery.related ?? [] : []).filter(item => productReferenceRoute(item) !== null);
   const accessLink = delivery.primary && productReferenceRoute(delivery.primary) !== null
     ? `\nOpen in xopc: [Open](${productReferenceDeepLink(delivery.primary)})`
     : openableItems.length

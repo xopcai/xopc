@@ -147,6 +147,12 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (path === '/api/knowledge-memory' || path.startsWith('/api/knowledge-memory/')) {
     return methodScope(method, 'workspace.read', 'workspace.write');
   }
+  if (method === 'POST' && path === '/api/project-comparison/action') return 'workspace.read';
+  if (/^\/api\/ui-surfaces\/[^/]+$/.test(path) && method === 'GET') return 'sessions.read';
+  if (/^\/api\/conversations\/[^/]+\/ui-surfaces$/.test(path) && method === 'GET') return 'sessions.read';
+  if (/^\/api\/ui-surfaces\/[^/]+\/actions$/.test(path) && method === 'POST') return 'sessions.write';
+  if (/^\/api\/mcp-apps\/[^/]+\/resource$/.test(path) && method === 'GET') return 'sessions.read';
+  if (/^\/api\/mcp-apps\/[^/]+\/(?:tools\/call|context)$/.test(path) && method === 'POST') return 'sessions.write';
   if (
     path === '/api/spaces/layout'
   ) {

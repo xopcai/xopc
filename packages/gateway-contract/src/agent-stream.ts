@@ -4,6 +4,7 @@ import type { ProductDeliveryEnvelope } from './product-delivery.js';
 import type { SecretRequestView } from './secrets.js';
 import type { ToolActivity } from './tool-activity.js';
 import type { TurnOutcome } from './turn-outcome.js';
+import type { AgentStreamClientEffectPayload, AgentStreamUiSurfacePayload } from './ui-surface.js';
 
 export type ChatStreamStatus = 'success' | 'error' | 'cancelled' | 'suspended';
 export type AgentStreamRunStatus = ChatStreamStatus;
@@ -360,6 +361,8 @@ export type SecretRequestEvent = ChatStreamEnvelope<
   'secret_request',
   SecretRequestView & { petFeedback: PetFeedback }
 >;
+export type UiSurfaceEvent = ChatStreamEnvelope<'ui_surface', AgentStreamUiSurfacePayload>;
+export type ClientEffectEvent = ChatStreamEnvelope<'client_effect', AgentStreamClientEffectPayload>;
 export type RunEndEvent = ChatStreamEnvelope<'run_end', {
   status: ChatStreamStatus;
   summary?: string;
@@ -402,6 +405,8 @@ export type ChatStreamEvent =
   | TtsAudioEvent
   | ClarifyRequestEvent
   | SecretRequestEvent
+  | UiSurfaceEvent
+  | ClientEffectEvent
   | RunEndEvent
   | StreamErrorEvent;
 
@@ -437,6 +442,8 @@ export const CHAT_STREAM_EVENT_TYPES: readonly ChatStreamEventType[] = [
   'tts_audio',
   'clarify_request',
   'secret_request',
+  'ui_surface',
+  'client_effect',
   'run_end',
   'error',
 ] as const;
