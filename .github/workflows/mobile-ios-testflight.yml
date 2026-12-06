@@ -229,11 +229,11 @@ jobs:
             -archivePath "$archive_path" \
             "MARKETING_VERSION=$IOS_VERSION" \
             "CURRENT_PROJECT_VERSION=$IOS_BUILD_NUMBER" \
-            "DEVELOPMENT_TEAM=$APPLE_TEAM_ID" \
-            CODE_SIGN_STYLE=Manual \
+            "XOPC_IOS_DEVELOPMENT_TEAM=$APPLE_TEAM_ID" \
+            XOPC_IOS_CODE_SIGN_STYLE=Manual \
             "XOPC_MAIN_PROFILE_UUID=$PROFILE_UUID" \
             "XOPC_SHARE_PROFILE_UUID=$SHARE_PROFILE_UUID" \
-            'CODE_SIGN_IDENTITY=Apple Distribution' \
+            'XOPC_IOS_CODE_SIGN_IDENTITY=Apple Distribution' \
             archive
 
           python3 -c 'import os, plistlib, sys; plistlib.dump({"method": "app-store-connect", "signingStyle": "manual", "teamID": os.environ["APPLE_TEAM_ID"], "signingCertificate": "Apple Distribution", "provisioningProfiles": {"ai.xopc.xopc": os.environ["PROFILE_UUID"], "ai.xopc.xopc.share": os.environ["SHARE_PROFILE_UUID"]}, "stripSwiftSymbols": True, "manageAppVersionAndBuildNumber": False}, open(sys.argv[1], "wb"))' "$options_path"

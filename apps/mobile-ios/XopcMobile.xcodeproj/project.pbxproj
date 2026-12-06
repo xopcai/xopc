@@ -1787,6 +1787,8 @@
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 6.0;
+				XOPC_IOS_CODE_SIGN_IDENTITY = "iPhone Developer";
+				XOPC_IOS_CODE_SIGN_STYLE = Automatic;
 			};
 			name = Release;
 		};
@@ -1831,7 +1833,10 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = "$(XOPC_APP_ENTITLEMENTS)";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "$(XOPC_IOS_CODE_SIGN_IDENTITY)";
+				"CODE_SIGN_STYLE[sdk=iphoneos*]" = "$(XOPC_IOS_CODE_SIGN_STYLE)";
 				CURRENT_PROJECT_VERSION = 1;
+				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = "$(XOPC_IOS_DEVELOPMENT_TEAM)";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = XopcMobile/Resources/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = xopc;
@@ -1868,7 +1873,10 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements;
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "$(XOPC_IOS_CODE_SIGN_IDENTITY)";
+				"CODE_SIGN_STYLE[sdk=iphoneos*]" = "$(XOPC_IOS_CODE_SIGN_STYLE)";
 				CURRENT_PROJECT_VERSION = 1;
+				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = "$(XOPC_IOS_DEVELOPMENT_TEAM)";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ShareExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
