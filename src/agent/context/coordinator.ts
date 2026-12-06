@@ -8,7 +8,7 @@ import { assembleTaskContext } from '../../tasks/task-context-assembler.js';
 import { extractProfileAgentId } from '../../config/agent-profile.js';
 import { recordExecutionContext } from './audit.js';
 import { forgottenHistoryEntries, projectUnadmittedForgottenFields } from '../../memory-learning/forgotten-history.js';
-import { stripRuntimeContextFromUserMessage } from '../../session/user-message-display.js';
+import { stripUserMessageForDisplay } from '@xopcai/gateway-contract';
 import { extractAgentUserPlainText } from '../memory/user-message-text.js';
 import {
   buildExecutionContext,
@@ -79,7 +79,7 @@ export class ExecutionContextCoordinator {
       (userMessage as { metadata?: { hiddenFromClient?: unknown } }).metadata?.hiddenFromClient === true,
     );
     const disableDeepRecall = Boolean(options?.disableDeepRecall) || hiddenFromClient;
-    const query = stripRuntimeContextFromUserMessage(extractAgentUserPlainText(userMessage));
+    const query = stripUserMessageForDisplay(extractAgentUserPlainText(userMessage));
     const agentId = extractProfileAgentId(conversationId);
     const workspaceId = this.options.getWorkspaceIdForSession(conversationId);
     const projectId = this.options.getProjectIdForSession(conversationId);
