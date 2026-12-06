@@ -33,6 +33,7 @@ class RealtimeClientStateMachineTest {
     @Volatile var closed = false
     @Volatile var closeCode: Int? = null
     @Volatile var closeReason: String? = null
+    private var peerClose: Pair<Int, String>? = null
 
     override fun request(): Request = request
     override fun queueSize(): Long = 0L
@@ -47,7 +48,8 @@ class RealtimeClientStateMachineTest {
       closed = true
       closeCode = code
       closeReason = reason
-      listener.onClosed(this, code, reason ?: "")
+      val (peerCode, peerReason) = peerClose ?: (code to reason.orEmpty())
+      listener.onClosed(this, peerCode, peerReason)
       return true
     }
     override fun cancel() {
@@ -159,6 +161,11 @@ class RealtimeClientStateMachineTest {
     fun simulateDrop(code: Int = 1006, reason: String = "drop") {
       closed = true
       listener.onClosed(this, code, reason)
+    }
+
+    fun emitClosing(code: Int, reason: String) {
+      peerClose = code to reason
+      listener.onClosing(this, code, reason)
     }
 
     fun simulateFailure(t: Throwable = IOException("reset")) {
@@ -279,6 +286,32 @@ class RealtimeClientStateMachineTest {
     }
 
     fun latestSocket(): FakeWebSocket = sockets.last()
+  }
+
+  @Test
+  fun acknowledgesGatewayCloseDuringHandshakeAndRecoversAfterRetry() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this)
+    runCurrent()
+
+    val first = h.latestSocket()
+    first.emitOpen()
+    first.emitClosing(4401, "Realtime authentication failed")
+    runCurrent()
+
+    assertTrue(first.closed)
+    assertEquals(BlockedReason.AUTHENTICATION, h.client.transportState().blockedReason)
+
+    h.client.retryNow()
+    runCurrent()
+    val replacement = h.latestSocket()
+    replacement.emitOpen()
+    replacement.emitReady()
+    runCurrent()
+
+    assertEquals(2, h.sockets.size)
+    assertEquals("connected", h.statusLog.last())
+    job.cancel()
   }
 
   @Test

@@ -4,6 +4,7 @@ import ai.xopc.mobile.R
 import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalStatusColors
 import ai.xopc.mobile.theme.themedCorners
+import ai.xopc.mobile.theme.themedGroupItemCorners
 import android.content.Context
 import android.widget.Toast
 import androidx.annotation.DrawableRes
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -315,6 +317,27 @@ internal fun XopcBottomSheet(
     } else {
       content()
     }
+  }
+}
+
+/** Full-width drawer with a fixed share of the window height. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun XopcBottomSheet(
+  drawerHeightFraction: Float,
+  onDismissRequest: () -> Unit,
+  content: @Composable ColumnScope.() -> Unit,
+) {
+  ModalBottomSheet(
+    onDismissRequest = onDismissRequest,
+    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    sheetMaxWidth = Dp.Unspecified,
+    shape = themedGroupItemCorners(XopcDesignTokens.RadiusComposer, isFirst = true, isLast = false),
+    dragHandle = null,
+    contentWindowInsets = { WindowInsets(0) },
+  ) {
+    // Size the content so Material can calculate its bottom anchor from the full window.
+    Column(Modifier.fillMaxWidth().fillMaxHeight(drawerHeightFraction), content = content)
   }
 }
 
