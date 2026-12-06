@@ -3,12 +3,23 @@ package ai.xopc.mobile.gateway
 import androidx.test.core.app.ApplicationProvider
 import android.content.Context
 import java.util.Base64
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class GatewaySecurityTest {
+  @Test fun realtimeEndpointSigningMatchesGatewayJsonForSlashAndBackslash() {
+    val endpoint = JSONObject().put("tools", JSONObject()
+      .put("pattern", "^artifact://sha256/\\d+$")
+      .put("input/name", "file/path"))
+    assertEquals(
+      """{"tools":{"input/name":"file/path","pattern":"^artifact://sha256/\\d+$"}}""",
+      canonicalEndpointJson(endpoint),
+    )
+  }
+
   @Test fun credentialRoundTripSurvivesStoreRecreation() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val first = AndroidSecureStore(context, "gateway_credentials_test_v1", "xopc.gateway.credentials.test.v1")
