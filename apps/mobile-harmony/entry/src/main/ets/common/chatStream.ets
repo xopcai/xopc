@@ -1,10 +1,12 @@
 import { XopcChatRow, XopcChatBlock, XopcStreamPayload, XopcTurnOutcome, XopcProductDelivery, XopcLiveActivityTool } from '../model/chat';
 import { chatOutcome, chatReview, refreshChatRow } from './chatRichContent';
 import { reduceChatLiveActivity } from './chatLiveActivity';
+import { chatA2uiUpdate, mergeChatA2uiUpdates } from './chatA2ui';
 
 /** Compact events reuse the existing run topic, replay cursor and lifecycle. */
 export function reduceChatStream(previous: XopcChatRow | undefined, event: string, payload: XopcStreamPayload, runId: string): XopcChatRow {
   const row: XopcChatRow = previous ? { id: previous.id, role: previous.role, text: previous.text,
+    a2uiUpdates: previous.a2uiUpdates,
     timestampMs: previous.timestampMs,
     refs: previous.refs, outcome: previous.outcome, turnId: previous.turnId, live: previous.live,
     progress: previous.progress, sourceIds: previous.sourceIds, deliveries: previous.deliveries, generatedMediaIds: previous.generatedMediaIds, runStatus: previous.runStatus,
@@ -52,6 +54,9 @@ export function reduceChatStream(previous: XopcChatRow | undefined, event: strin
         }
       }
     });
+  } else if (event === 'ui_surface') {
+    const update = chatA2uiUpdate(payload);
+    if (update) row.a2uiUpdates = mergeChatA2uiUpdates(row.a2uiUpdates, [update]);
   } else if (event === 'tool_end' && payload.deliveries?.length) {
     const deliveries = new Map<string, XopcProductDelivery>();
     for (const delivery of (row.deliveries || []).concat(payload.deliveries)) deliveries.set(JSON.stringify(delivery), delivery);

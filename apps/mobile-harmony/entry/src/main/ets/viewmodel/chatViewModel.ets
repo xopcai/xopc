@@ -17,6 +17,7 @@ import { XopcChatStreamBuffer } from '../common/chatStreamBuffer';
 import { reduceChatSnapshotActivity } from '../common/chatLiveActivity';
 import { XopcInputAttachment } from '../model/sessionCommand';
 import { classifyUserError } from '../common/userErrorClassifier';
+import { chatA2uiDeliveries, chatA2uiSurfaces, chatA2uiUpdate, mergeChatA2uiUpdates } from '../common/chatA2ui';
 
 const CONNECTION_NOTICE_DELAY_MS = 1500;
 const CONNECTION_RETRY_DELAY_MS = 8000;
@@ -552,7 +553,10 @@ export class XopcChatViewModel {
           || !!saved?.blocks?.some((block): boolean => block.kind === 'review');
         const mediaSaved = (this.liveRow?.generatedMediaIds ?? []).every((id: string): boolean =>
           saved?.generatedMediaIds?.includes(id) === true);
-        if (saved && hasCompletion && !partial && mediaSaved) {
+        const savedSurfaces = saved ? chatA2uiSurfaces(saved) : [];
+        const surfacesSaved = !this.liveRow || chatA2uiSurfaces(this.liveRow).every(surface =>
+          savedSurfaces.some(item => item.surfaceId === surface.surfaceId));
+        if (saved && hasCompletion && !partial && mediaSaved && surfacesSaved) {
           saved.executionActivity = true;
           this.executionAssistantIds.add(saved.id);
           this.completedActivityRunId = '';
@@ -970,6 +974,21 @@ export class XopcChatViewModel {
     }
     if (event.event === 'assistant_delta' && payload.delta?.trim()) this.firstAnswerRun = this.runId;
     if (event.event !== 'assistant_delta') this.flushStream();
+    if (event.event === 'ui_surface') {
+      const update = chatA2uiUpdate(payload);
+      if (!update) return true;
+      const saved = this.rows.find((row: XopcChatRow): boolean =>
+        chatA2uiDeliveries(row.deliveries).some(delivery => delivery.presentation?.surfaceId === update.surfaceId));
+      if (saved) {
+        saved.a2uiUpdates = mergeChatA2uiUpdates(saved.a2uiUpdates, [update]);
+        this.rows = this.rows.slice();
+        return true;
+      }
+      if (update.operation === 'open' || (this.liveRow && chatA2uiSurfaces(this.liveRow).some(surface => surface.surfaceId === update.surfaceId))) {
+        this.liveRow = reduceChatStream(this.liveRow, event.event, payload, this.runId);
+      }
+      return true;
+    }
     if (event.event === 'secret_request') {
       const secretPayload = payload as XopcSecretStreamPayload;
       if (secretPayload.requestId && secretPayload.status && secretPayload.label && secretPayload.reason && secretPayload.delivery) {
@@ -1023,6 +1042,14 @@ export class XopcChatViewModel {
       }
       if (hasMediaReceipt && this.liveRow) {
         this.liveRow = reduceChatStream(this.liveRow, event.event, payload, this.runId);
+      }
+      if (event.event === 'tool_end') {
+        const deliveries = chatA2uiDeliveries(payload.deliveries).filter(delivery =>
+          !this.rows.some((row: XopcChatRow): boolean => chatA2uiDeliveries(row.deliveries).some(
+            item => item.presentation?.surfaceId === delivery.presentation?.surfaceId)));
+        if (deliveries.length) {
+          this.liveRow = reduceChatStream(this.liveRow, event.event, { deliveries }, this.runId);
+        }
       }
       if (this.refreshTimer === -1) this.refreshTimer = setTimeout((): void => {
         this.refreshTimer = -1; this.loadHistory(false);

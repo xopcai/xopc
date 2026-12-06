@@ -1,5 +1,7 @@
 import {
+  A2UI_PROTOCOL_V09,
   A2uiClientActionEnvelopeSchema,
+  A2uiServerMessageSchema,
   UI_SURFACE_ACTION_ROUTE_PREFIX,
   UiSurfaceIdSchema,
 } from '@xopcai/gateway-contract';
@@ -18,6 +20,7 @@ import {
   listUiSurfacesForTranscript,
   type PersistedUiSurface,
 } from '../../../storage/sqlite/ui-surface-repository.js';
+import { projectA2uiDataPatchVersion } from '../../../ui-surface/a2ui-projection.js';
 import {
   executeUiSurfaceAction,
   type UiSurfaceActionErrorCode,
@@ -192,6 +195,23 @@ export function registerUiSurfaceRoutes(
     const surface = getUiSurface(surfaceId.data);
     if (!surface) {
       return c.json({ ok: false, code: 'NOT_FOUND', error: `UI surface "${surfaceId.data}" not found` }, 404);
+    }
+
+    if (c.req.query('version') === A2UI_PROTOCOL_V09 && surface.kind === 'a2ui_surface') {
+      const messages = z.array(A2uiServerMessageSchema).safeParse([
+        ...(Array.isArray(surface.spec) ? surface.spec : []),
+        ...surface.dataPatches,
+      ]);
+      return c.json({
+        ok: true,
+        surface: {
+          surfaceId: surface.surfaceId,
+          conversationId: surface.conversationId,
+          status: surface.status,
+          revision: surface.revision,
+          messagesV09: messages.success ? projectA2uiDataPatchVersion(messages.data, A2UI_PROTOCOL_V09) : [],
+        },
+      });
     }
 
     return c.json({

@@ -43,6 +43,7 @@ import ai.xopc.mobile.gateway.ChatAttachment
 import ai.xopc.mobile.gateway.CameraCaptureStore
 import ai.xopc.mobile.gateway.LocalConversationDraft
 import ai.xopc.mobile.gateway.ConversationMessage
+import ai.xopc.mobile.gateway.mergeChatA2uiSurfaces
 import ai.xopc.mobile.gateway.ConversationMedia
 import ai.xopc.mobile.gateway.ExecutionDetail
 import ai.xopc.mobile.gateway.PendingInput
@@ -1027,6 +1028,10 @@ class GatewayViewModel internal constructor(application: Application, private va
       val cid = data.optString("conversationId")
       if (cid.isBlank()) return
       val active = eventName == "run.started"
+      val current = mutableState.value
+      if (cid == current.selectedConversationId && current.activeRunId == null && !current.sending) {
+        if (active) refreshRunState(cid) else refreshSelectedHistory(cid)
+      }
       val adaCid = mutableState.value.me.agent?.conversationId
       if (cid == adaCid) {
         mutableState.update { it.copy(adaActiveRun = active) }
@@ -3412,8 +3417,21 @@ class GatewayViewModel internal constructor(application: Application, private va
         musicJobsRevision = state.musicJobsRevision + musicBump,
       )
     }
+    if (event.a2uiSurfaces.isNotEmpty()) mutableState.update { state ->
+      fun applySurfaces(rows: List<ConversationMessage>) = rows.map { row ->
+        val matches = event.a2uiSurfaces.filter { surface -> row.a2uiSurfaces.any { it.id == surface.id } }
+        if (matches.isEmpty()) row else row.copy(a2uiSurfaces = mergeChatA2uiSurfaces(row.a2uiSurfaces, matches))
+      }
+      val saved = applySurfaces(state.messages)
+      val live = applySurfaces(state.liveMessages)
+      val existingIds = (saved + live).flatMap { it.a2uiSurfaces }.mapTo(hashSetOf()) { it.id }
+      val added = event.a2uiSurfaces.filter { it.id !in existingIds && (it.messages.isNotEmpty() || it.fallback.isNotEmpty()) }
+        .map { ConversationMessage("a2ui:${it.id}", "assistant", "", turnId = event.runId,
+          hasNonTextContent = true, a2uiSurfaces = listOf(it)) }
+      state.copy(messages = saved, liveMessages = live + added)
+    }
     when (event.type) {
-      "run_start", "tool_start", "tool_end", "progress" -> return true
+      "run_start", "tool_start", "tool_end", "progress", "ui_surface" -> return true
       "assistant_delta" -> {
         val delta = event.delta ?: return false
         val id = event.messageId ?: "live:${event.runId}"
@@ -4311,6 +4329,13 @@ class GatewayViewModel internal constructor(application: Application, private va
     val gatewayId = checkNotNull(session.currentProfile()?.gatewayId)
     return withContext(Dispatchers.IO) {
       session.request("/api/project-comparison/action", "POST", action, expectedGatewayId = gatewayId)
+    }
+  }
+
+  internal suspend fun requestA2uiSurface(path: String, method: String, body: String): String {
+    val gatewayId = checkNotNull(session.currentProfile()?.gatewayId)
+    return withContext(Dispatchers.IO) {
+      session.request(path, method, body, expectedGatewayId = gatewayId)
     }
   }
 
@@ -5225,7 +5250,10 @@ class GatewayViewModel internal constructor(application: Application, private va
               retainOlder -> state.messages.take(overlap) + history.messages
               else -> history.messages
             }
-          val nextMessages = rawMessages.map { message ->
+          val previousSurfaces = (state.messages + state.liveMessages).flatMap { it.a2uiSurfaces }.associateBy { it.id }
+          val nextMessages = rawMessages.map { original ->
+            val surfaces = original.a2uiSurfaces.map { surface -> surface.merge(previousSurfaces[surface.id] ?: surface) }
+            val message = if (surfaces == original.a2uiSurfaces) original else original.copy(a2uiSurfaces = surfaces)
             val retained = state.messages.firstOrNull { old -> old.sourceIds.any { it in message.sourceIds } }
               ?: state.liveMessages.firstOrNull { it.id in message.sourceIds }
             if (retained == null) message else message.copy(renderId = retained.renderId).let {
@@ -5236,7 +5264,11 @@ class GatewayViewModel internal constructor(application: Application, private va
           val optimisticConfirmed = state.optimisticText.isNotBlank() && latestUser != null &&
             (latestUser.renderId == state.chatSendMessageId || latestUser.renderId == latestUser.id &&
               latestUser.id != state.optimisticPreviousUserId && latestUser.text == state.optimisticText)
-          val retainedLive = state.liveMessages.filterNot { live -> nextMessages.any { live.id in it.sourceIds } }
+          val savedSurfaceIds = nextMessages.flatMap { it.a2uiSurfaces }.mapTo(hashSetOf()) { it.id }
+          val retainedLive = state.liveMessages.filterNot { live ->
+            nextMessages.any { live.id in it.sourceIds } ||
+              live.a2uiSurfaces.isNotEmpty() && live.a2uiSurfaces.all { it.id in savedSurfaceIds }
+          }
           val updated = state.copy(messages = nextMessages, pendingInput = pending,
             handoffFrom = history?.handoffFrom ?: state.handoffFrom,
             handoffs = history?.handoffs ?: state.handoffs,

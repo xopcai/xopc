@@ -4,6 +4,33 @@ import XCTest
 @testable import XopcMobile
 
 struct RealtimeRunReuseTests {
+    @Test func runLifecycleReachesOnlyGlobalAndMatchingSessionObservers() async throws {
+        var subscriptions = DeviceRunSubscriptions()
+        let global = AsyncThrowingStream<RunStreamEvent, Error>.makeStream()
+        let selected = AsyncThrowingStream<RunStreamEvent, Error>.makeStream()
+        let unrelated = AsyncThrowingStream<RunStreamEvent, Error>.makeStream()
+        _ = subscriptions.add("sessions", id: UUID(), after: 0, continuation: global.continuation)
+        _ = subscriptions.add("sessions", id: UUID(), after: 0, conversationID: "selected", continuation: selected.continuation)
+        _ = subscriptions.add("sessions", id: UUID(), after: 0, conversationID: "other", continuation: unrelated.continuation)
+        for (index, name) in ["run.started", "run.completed"].enumerated() {
+            let frame: [String: Any] = ["kind": "realtime.event", "payload": [
+                "topic": "sessions", "seq": index + 1, "event": name, "data": ["conversationId": "selected"],
+            ]]
+            _ = try subscriptions.receive(frame, data: JSONSerialization.data(withJSONObject: frame))
+        }
+        global.continuation.finish()
+        selected.continuation.finish()
+        unrelated.continuation.finish()
+        var globalEvents: [String] = []
+        var selectedEvents: [String] = []
+        for try await value in global.stream { globalEvents.append(value.name) }
+        for try await value in selected.stream { selectedEvents.append(value.name) }
+        var otherEvents = unrelated.stream.makeAsyncIterator()
+        #expect(globalEvents == ["run.started", "run.completed"])
+        #expect(selectedEvents == globalEvents)
+        #expect(try await otherEvents.next() == nil)
+    }
+
     @Test func multiplexesObserversAndDropsReplayedSequences() async throws {
         var subscriptions = DeviceRunSubscriptions()
         let topic = "run:test"
@@ -55,6 +82,18 @@ struct RealtimeRunReuseTests {
 }
 
 @MainActor final class RealtimeRunFRPTests: XCTestCase {
+    func testPairAcceptanceDevice() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let invitation = environment["XOPC_A2UI_PAIRING_LINK"] else {
+            throw XCTSkip("Requires a one-time mobile pairing invitation")
+        }
+        let state = AppState()
+        try await state.pairGateway(link: invitation) { _ in }
+        XCTAssertEqual(state.gatewayConfiguration.baseURL.scheme, "https")
+        let client = GatewayClient(configuration: state.gatewayConfiguration)
+        let _: IgnoredResponse = try await client.request(path: "/api/status")
+    }
+
     private final class NetworkErrors: NSObject, URLSessionTaskDelegate {
         func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
             guard let error = error as NSError? else { return }
