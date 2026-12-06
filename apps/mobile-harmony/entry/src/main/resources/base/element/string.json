@@ -354,6 +354,7 @@
     { "name": "chat_product_started", "value": "Started" },
     { "name": "chat_product_ready", "value": "Ready" },
     { "name": "chat_project_comparison_failed", "value": "Could not update the project comparison. Try again." },
+    { "name": "chat_a2ui_action_failed", "value": "Could not submit the card action. Try again." },
     { "name": "chat_product_inbox", "value": "Inbox" },
     { "name": "chat_more_results", "value": "%d more results — refine your query to narrow them" },
     { "name": "chat_continue", "value": "Continue in chat" },

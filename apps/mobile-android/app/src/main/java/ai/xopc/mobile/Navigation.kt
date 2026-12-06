@@ -16,6 +16,7 @@ import ai.xopc.mobile.ui.main.ApprovalPolicyActions
 import ai.xopc.mobile.ui.main.MainScreen
 import ai.xopc.mobile.ui.main.GatewayViewModel
 import ai.xopc.mobile.ui.main.LocalProjectComparisonAction
+import ai.xopc.mobile.ui.main.LocalChatA2uiRequest
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.getValue
@@ -40,7 +41,10 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
           val catalogLocale = LocalConfiguration.current.locales[0].toLanguageTag()
           LaunchedEffect(gateway) { gateway.restore() }
           GatewayForegroundRecovery(onForeground = gateway::onForeground, onBackground = gateway::onBackground)
-          CompositionLocalProvider(LocalProjectComparisonAction provides gateway::inspectProjectComparison) {
+          CompositionLocalProvider(
+            LocalProjectComparisonAction provides gateway::inspectProjectComparison,
+            LocalChatA2uiRequest provides gateway::requestA2uiSurface,
+          ) {
           MainScreen(browserPreviewAccess = gateway.browserPreview, mobilePush = gateway.mobilePush, connection = connection, onPair = gateway::pair,
             onCancelPairing = gateway::cancelPairing,
             onSearchExternalConversations = gateway::searchExternalConversations,

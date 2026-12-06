@@ -32,6 +32,7 @@ export function mergeHistoryToolResults(rows: XopcChatRow[]): XopcChatRow[] {
     if (!owner || !target) { output.push(row); continue; }
     target.result = row.text; target.isError = row.toolResultError === true; target.status = target.isError ? 'error' : 'done';
     target.details = row.toolResultDetails ?? target.details;
+    if (row.deliveries?.length) owner.deliveries = (owner.deliveries ?? []).concat(row.deliveries);
     owner.tools = (owner.toolCalls ?? []).map((call: XopcChatTool): string => toolText(call.name, call.input, call.result)).join('').trim();
     const media = owner.media ?? [];
     owner.media = media.concat((row.media ?? []).filter((file): boolean => !media.some((old): boolean => old.id === file.id || old.uri === file.uri)));

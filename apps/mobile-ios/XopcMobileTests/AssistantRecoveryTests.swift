@@ -4,6 +4,39 @@ import Testing
 
 @MainActor
 struct AssistantRecoveryTests {
+    @Test func aGenericA2uiCardSurvivesCompletionAndReopening() async throws {
+        let state = AssistantState()
+        let conversation = ConversationSelection.existing(id: "history", title: "A2UI", agentId: "main")
+        let packet = """
+            {"version":"1.0","createSurface":{"surfaceId":"card","catalogId":"https://a2ui.org/basic"}}
+            """
+        let realtime = """
+            {"kind":"realtime.event","payload":{"seq":1,"event":"ui_surface","data":{"payload":{
+              "kind":"a2ui_surface","surfaceId":"card","operation":"open","revision":1,"messagesV1":[\(packet)]
+            }}}}
+            """
+        let event = try #require(JSONDecoder().decode(RealtimeServerFrame.self, from: Data(realtime.utf8)).runEvent)
+        state.apply(event, runID: "run")
+        #expect(state.messages.filter(\.isVisibleInTimeline).first?.a2uiSurfaces.first?.id == "card")
+        state.apply(.init(name: "run_end", sequence: 2, messageId: nil, delta: nil, offset: nil,
+                          status: "success", errorMessage: nil, toolName: nil, stage: nil), runID: "run")
+        #expect(state.messages.first?.a2uiSurfaces.first?.revision == 1)
+
+        let history = """
+            {"id":"saved","role":"assistant","turnId":"run","content":"","deliveries":[
+              {"operation":"created","presentation":{"kind":"a2ui_surface","surfaceId":"card",
+              "fallbackMarkdown":"Card fallback","messagesV1":[\(packet)]}}]}
+            """
+        var gateway = GatewayStub()
+        gateway.historyMessages = [try JSONDecoder().decode(WireMessage.self, from: Data(history.utf8))]
+        let reopened = AssistantState()
+        await reopened.loadConversation(conversation, using: gateway)
+        let card = try #require(reopened.messages.first?.a2uiSurfaces.first)
+        #expect(card.id == "card")
+        #expect(card.fallbackMarkdown == "Card fallback")
+        #expect(card.messagesV1 == event.a2uiSurfaces.first?.messagesV1)
+    }
+
     @Test func aSuccessfulMusicToolInvalidatesJobsWithoutWaitingForTheRunToEnd() {
         let state = AssistantState()
         func applyTool(_ tool: String, status: String, sequence: Int) {
