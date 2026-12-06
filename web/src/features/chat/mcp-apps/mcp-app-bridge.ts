@@ -1,4 +1,8 @@
-import type { HostEffectSpec, UiSurfaceDisplayMode } from '@xopcai/gateway-contract';
+import {
+  HostEffectSpecSchema,
+  type HostEffectSpec,
+  type UiSurfaceDisplayMode,
+} from '@xopcai/gateway-contract';
 
 import { dispatchHostEffect } from '@/features/chat/ui-surface/host-effects';
 
@@ -290,7 +294,8 @@ function extractApprovalErrorFromThrown(err: unknown): {
     const code = typeof body?.code === 'string' ? body.code : typeof err.code === 'string' ? err.code : undefined;
     const isApprovalRequired = status === 403 && code === 'APPROVAL_REQUIRED';
     const requestId = typeof body?.requestId === 'string' ? body.requestId : undefined;
-    const effect = isRecord(body?.effect) ? (body.effect as HostEffectSpec) : undefined;
+    const parsedEffect = body?.effect !== undefined ? HostEffectSpecSchema.safeParse(body.effect) : null;
+    const effect = parsedEffect?.success ? parsedEffect.data : undefined;
     const message =
       err instanceof Error
         ? err.message
@@ -424,6 +429,9 @@ export function attachMcpAppBridge(options: McpAppBridgeOptions): McpAppBridgeHa
   const handleMessage = (event: MessageEvent): void => {
     if (detached) return;
     if (!iframe.contentWindow || event.source !== iframe.contentWindow) return;
+    // Sandboxed srcDoc iframes without allow-same-origin always emit opaque origin `'null'`.
+    // Synthetic MessageEvent instances in jsdom default `origin` to `''`.
+    if (event.origin !== 'null' && event.origin !== '') return;
 
     const msg = parseIncomingMessage(event.data);
     if (!msg) return;

@@ -11,6 +11,7 @@ import {
   applyA2uiMessages,
   createA2uiSurfaceState,
   getA2uiDataPointer,
+  MAX_A2UI_ARRAY_LENGTH,
   resolveA2uiActionContext,
   resolveA2uiValue,
   setA2uiDataPointer,
@@ -127,6 +128,35 @@ describe('A2UI processor', () => {
     const safeResult = setA2uiDataPointer(initial, '/__proto__/polluted', 'yes');
     expect(safeResult).toBe(initial);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it('bounds numeric array writes and rejects out-of-bounds indices without creating sparse arrays', () => {
+    const initial: A2uiJsonValue = { items: ['a', 'b'] };
+
+    const hugeIndex = setA2uiDataPointer(initial, '/items/99999999', 'boom');
+    const hugeItems = getA2uiDataPointer(hugeIndex, '/items') as A2uiJsonValue[];
+    expect(hugeItems).toEqual(['a', 'b']);
+    expect(hugeItems.length).toBe(2);
+
+    // Rejects sparse hole just past current length
+    const sparseIndex = setA2uiDataPointer(initial, '/items/5', 'hole');
+    expect(getA2uiDataPointer(sparseIndex, '/items')).toEqual(['a', 'b']);
+
+    // Allows contiguous append at current.length when under MAX_A2UI_ARRAY_LENGTH
+    const contiguous = setA2uiDataPointer(initial, '/items/2', 'c');
+    expect(getA2uiDataPointer(contiguous, '/items')).toEqual(['a', 'b', 'c']);
+
+    // Rejects writes at or beyond MAX_A2UI_ARRAY_LENGTH
+    const fullItems = Array.from({ length: MAX_A2UI_ARRAY_LENGTH }, (_, idx) => idx);
+    const fullModel: A2uiJsonValue = { items: fullItems };
+    const overIndex = setA2uiDataPointer(fullModel, `/items/${MAX_A2UI_ARRAY_LENGTH}`, 'overflow');
+    expect((getA2uiDataPointer(overIndex, '/items') as A2uiJsonValue[]).length).toBe(
+      MAX_A2UI_ARRAY_LENGTH,
+    );
+    const overDash = setA2uiDataPointer(fullModel, '/items/-', 'overflow');
+    expect((getA2uiDataPointer(overDash, '/items') as A2uiJsonValue[]).length).toBe(
+      MAX_A2UI_ARRAY_LENGTH,
+    );
   });
 
   it('applies incremental updateComponents, updateDataModel, and deleteSurface while ignoring mismatched surfaceId', () => {

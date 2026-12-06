@@ -10,7 +10,7 @@ import {
   UI_SURFACE_PERMISSION_REVIEW_EVENT,
   UI_SURFACE_TOAST_EVENT,
 } from '../host-effects';
-import { useUiSurfaceStore } from '../ui-surface-store';
+import { registerUiSurfaceSidepaneRenderer, useUiSurfaceStore } from '../ui-surface-store';
 
 afterEach(() => {
   useRightWorkspaceStore.getState().reset();
@@ -102,5 +102,36 @@ describe('HostEffectDispatcher', () => {
 
   it('rejects malformed host effect payloads safely', () => {
     expect(dispatchHostEffect({ kind: 'fill_composer', text: '', replace: false } as never)).toBe(false);
+  });
+
+  it('resets surface displayMode back to inline when the sidepane tab is removed directly', () => {
+    const scope = 'conv-remove';
+
+    expect(
+      dispatchHostEffect(
+        {
+          kind: 'set_display_mode',
+          surfaceId: 'surface_plan',
+          mode: 'sidepane',
+          title: 'Trip Planner',
+          surfaceKind: 'a2ui_surface',
+        },
+        { scope, conversationId: scope },
+      ),
+    ).toBe(true);
+
+    expect(useUiSurfaceStore.getState().displayModes.surface_plan).toBe('sidepane');
+
+    useRightWorkspaceStore.getState().remove('ui-surface:surface_plan', scope);
+
+    expect(useUiSurfaceStore.getState().displayModes.surface_plan).toBe('inline');
+  });
+
+  it('increments sidepaneRendererVersion reactively when renderers register and unregister', () => {
+    const before = useUiSurfaceStore.getState().sidepaneRendererVersion;
+    const unregister = registerUiSurfaceSidepaneRenderer('chat_preview', () => null);
+    expect(useUiSurfaceStore.getState().sidepaneRendererVersion).toBe(before + 1);
+    unregister();
+    expect(useUiSurfaceStore.getState().sidepaneRendererVersion).toBe(before + 2);
   });
 });

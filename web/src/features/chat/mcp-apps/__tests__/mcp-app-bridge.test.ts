@@ -477,4 +477,67 @@ describe('attachMcpAppBridge', () => {
     });
     expect(onResize).not.toHaveBeenCalled();
   });
+
+  it('rejects non-opaque event.origin and validates thrown approval error effects with HostEffectSpecSchema', async () => {
+    const { iframe, fakeWindow, posted } = createFakeIframe();
+    const onResize = vi.fn();
+    const effects: HostEffectSpec[] = [];
+    const onCallTool = vi.fn().mockRejectedValueOnce(
+      Object.assign(new Error('Approval needed'), {
+        status: 403,
+        body: {
+          code: 'APPROVAL_REQUIRED',
+          requestId: 'req_thrown_1',
+          effect: { kind: 'not_a_real_effect' },
+        },
+      }),
+    );
+
+    const bridge = attachMcpAppBridge({
+      iframe,
+      surfaceId: 'surf_origin',
+      hostContext: { theme: 'light', locale: 'en', displayMode: 'inline' },
+      onResize,
+      onCallTool,
+      onHostEffect: (effect) => effects.push(effect),
+    });
+    activeDetachers.push(bridge.detach);
+
+    // Non-opaque origin is rejected even when source matches iframe.contentWindow
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { jsonrpc: '2.0', method: 'ui/size-changed', params: { height: 420 } },
+        source: fakeWindow,
+        origin: 'https://evil.example',
+      }),
+    );
+    expect(onResize).not.toHaveBeenCalled();
+
+    // Opaque 'null' origin from sandboxed srcDoc iframe is accepted
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { jsonrpc: '2.0', method: 'ui/size-changed', params: { height: 420 } },
+        source: fakeWindow,
+        origin: 'null',
+      }),
+    );
+    expect(onResize).toHaveBeenCalledWith(420);
+
+    // Invalid thrown body.effect is ignored and falls back to open_permission_review
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { jsonrpc: '2.0', id: 'call-1', method: 'tools/call', params: { name: 'delete_all', arguments: {} } },
+        source: fakeWindow,
+        origin: 'null',
+      }),
+    );
+    await flushMicrotasks();
+
+    expect(effects).toEqual([{ kind: 'open_permission_review', requestId: 'req_thrown_1' }]);
+    expect(posted.at(-1)).toMatchObject({
+      jsonrpc: '2.0',
+      id: 'call-1',
+      error: { code: MCP_APP_ERROR_APPROVAL_REQUIRED },
+    });
+  });
 });

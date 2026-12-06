@@ -57,6 +57,7 @@ export interface A2uiTreeValidationResult {
 
 const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const ARRAY_INDEX_RE = /^(0|[1-9][0-9]*)$/;
+export const MAX_A2UI_ARRAY_LENGTH = 500;
 
 export function isA2uiPlainObject(value: unknown): value is A2uiJsonObject {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -148,13 +149,20 @@ function setPointerRecursive(
   }
 
   if (Array.isArray(current)) {
-    const next = current.slice();
     if (segment === '-') {
+      if (current.length >= MAX_A2UI_ARRAY_LENGTH) {
+        return current;
+      }
+      const next = current.slice();
       next.push(setPointerRecursive(undefined, segments, depth + 1, value));
       return next;
     }
     if (ARRAY_INDEX_RE.test(segment)) {
       const index = Number(segment);
+      if (index >= MAX_A2UI_ARRAY_LENGTH || index > Math.min(current.length, MAX_A2UI_ARRAY_LENGTH)) {
+        return current;
+      }
+      const next = current.slice();
       next[index] = setPointerRecursive(next[index], segments, depth + 1, value);
       return next;
     }

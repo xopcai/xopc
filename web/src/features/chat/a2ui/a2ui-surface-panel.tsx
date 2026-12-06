@@ -2,6 +2,7 @@ import {
   A2UI_PROTOCOL_V1,
   A2UI_V1_BASIC_CATALOG_ID,
   A2uiV1ServerMessageSchema,
+  HostEffectSpecSchema,
   UI_SURFACE_ACTION_ROUTE_PREFIX,
   UiSurfaceActionResponseSchema,
   UiSurfaceStatusSchema,
@@ -13,7 +14,7 @@ import {
   type UiSurfaceStatus,
 } from '@xopcai/gateway-contract';
 import { ArrowDownLeft, PanelRightOpen } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 
 import { Button } from '@/components/ui/button';
@@ -27,7 +28,7 @@ import {
   useUiSurfaceStore,
 } from '@/features/chat/ui-surface/ui-surface-store';
 import { cn } from '@/lib/cn';
-import { fetchJson } from '@/lib/fetch';
+import { apiFetch, fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import type { UiSurfaceTab } from '@/stores/right-workspace-store';
 
@@ -56,6 +57,7 @@ interface RegisteredA2uiPresentation {
 interface CachedSurfaceRuntime {
   state: A2uiSurfaceState;
   status: UiSurfaceStatus;
+  serverRevision: number;
 }
 
 const MAX_REGISTRY_ENTRIES = 100;
@@ -74,6 +76,14 @@ const HydratedUiSurfaceResponseSchema = z.object({
     fallbackMarkdown: z.string().optional(),
     revision: z.number().int().nonnegative().optional(),
   }),
+});
+
+const UiSurfaceActionErrorResponseSchema = z.object({
+  ok: z.literal(false).optional(),
+  code: z.string().optional(),
+  error: z.string().optional(),
+  status: UiSurfaceStatusSchema.optional(),
+  effects: z.array(HostEffectSpecSchema).optional(),
 });
 
 function trimMap<K, V>(map: Map<K, V>): void {
@@ -105,9 +115,14 @@ export function __resetA2uiSurfaceRegistryForTests(): void {
   surfaceRuntimeCache.clear();
 }
 
-function cacheSurfaceRuntime(surfaceId: string, state: A2uiSurfaceState, status: UiSurfaceStatus): void {
+function cacheSurfaceRuntime(
+  surfaceId: string,
+  state: A2uiSurfaceState,
+  status: UiSurfaceStatus,
+  serverRevision: number,
+): void {
   surfaceRuntimeCache.delete(surfaceId);
-  surfaceRuntimeCache.set(surfaceId, { state, status });
+  surfaceRuntimeCache.set(surfaceId, { state, status, serverRevision });
   trimMap(surfaceRuntimeCache);
 }
 
@@ -193,6 +208,9 @@ function A2uiSurfacePanelInner({
   const [status, setStatus] = useState<UiSurfaceStatus>(
     () => surfaceRuntimeCache.get(surfaceId)?.status ?? presentation.status,
   );
+  const [serverRevision, setServerRevision] = useState<number>(
+    () => surfaceRuntimeCache.get(surfaceId)?.serverRevision ?? -1,
+  );
   const [hydrating, setHydrating] = useState<boolean>(() => !hasInitialMessages);
   const [pending, setPending] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -202,14 +220,23 @@ function A2uiSurfacePanelInner({
 
   const appliedStreamCountRef = useRef(0);
   const actionControllerRef = useRef<AbortController | null>(null);
+  const serverRevisionRef = useRef<number>(serverRevision);
+  const presentationRef = useRef<A2uiSurfacePresentation>(presentation);
+
+  const validation = useMemo(
+    () => validateA2uiTree(surfaceState.components),
+    [surfaceState.components],
+  );
 
   useEffect(() => {
+    presentationRef.current = presentation;
     registerA2uiSurfacePresentation(presentation, conversationId);
   }, [presentation, conversationId]);
 
   useEffect(() => {
-    cacheSurfaceRuntime(surfaceId, surfaceState, status);
-  }, [surfaceId, surfaceState, status]);
+    serverRevisionRef.current = serverRevision;
+    cacheSurfaceRuntime(surfaceId, surfaceState, status, serverRevision);
+  }, [surfaceId, surfaceState, status, serverRevision]);
 
   useEffect(() => {
     return () => {
@@ -230,23 +257,35 @@ function A2uiSurfacePanelInner({
         if (!parsed.success) return;
 
         const hydrated = parsed.data.surface;
-        const specMessages = Array.isArray(hydrated.spec) ? hydrated.spec : [];
-        const patchMessages = hydrated.dataPatches ?? [];
+        const hydratedRevision = hydrated.revision ?? 0;
+        const currentServerRevision = Math.max(
+          serverRevisionRef.current,
+          surfaceRuntimeCache.get(surfaceId)?.serverRevision ?? -1,
+        );
 
-        if (specMessages.length > 0 || patchMessages.length > 0) {
-          setSurfaceState((prev) => {
-            let next = prev;
-            if (prev.components.size === 0 && specMessages.length > 0) {
-              next = applyA2uiMessages(next, specMessages);
-            }
-            if (patchMessages.length > 0) {
-              next = applyA2uiMessages(next, patchMessages);
-            }
-            return next;
-          });
+        if (hydratedRevision > currentServerRevision) {
+          const specMessages = Array.isArray(hydrated.spec) ? hydrated.spec : [];
+          const patchMessages = hydrated.dataPatches ?? [];
+
+          if (specMessages.length > 0 || patchMessages.length > 0) {
+            const currentPresentation = presentationRef.current;
+            const baseMessages =
+              specMessages.length > 0
+                ? specMessages
+                : initialMessagesForPresentation(currentPresentation);
+            const rebuilt = createA2uiSurfaceState({
+              surfaceId,
+              protocolVersion: currentPresentation.protocolVersion,
+              catalogId: currentPresentation.catalogId,
+              messages: [...baseMessages, ...patchMessages],
+            });
+            setSurfaceState(rebuilt);
+          }
+
+          serverRevisionRef.current = hydratedRevision;
+          setServerRevision(hydratedRevision);
+          setStatus(hydrated.status);
         }
-
-        setStatus(hydrated.status);
       } catch {
         // Initial messages remain usable if hydration endpoint is unavailable or 404.
       } finally {
@@ -268,6 +307,7 @@ function A2uiSurfacePanelInner({
     const patchBatch: A2uiServerMessage[] = [];
     let nextStatus: UiSurfaceStatus | undefined;
     let shouldClose = false;
+    let maxRevision = serverRevisionRef.current;
 
     for (const payload of incoming) {
       const msgs = payload.messagesV1 ?? payload.messagesV09;
@@ -281,6 +321,9 @@ function A2uiSurfacePanelInner({
         shouldClose = true;
         nextStatus = 'closed';
       }
+      if (typeof payload.revision === 'number' && payload.revision > maxRevision) {
+        maxRevision = payload.revision;
+      }
     }
 
     if (patchBatch.length > 0 || shouldClose) {
@@ -291,6 +334,11 @@ function A2uiSurfacePanelInner({
         }
         return next;
       });
+    }
+
+    if (maxRevision > serverRevisionRef.current) {
+      serverRevisionRef.current = maxRevision;
+      setServerRevision(maxRevision);
     }
 
     if (nextStatus) {
@@ -353,17 +401,47 @@ function A2uiSurfacePanelInner({
     };
 
     try {
-      const raw = await fetchJson<unknown>(apiUrl(uiSurfaceActionPath(surfaceId)), {
+      const res = await apiFetch(apiUrl(uiSurfaceActionPath(surfaceId)), {
         method: 'POST',
         body: JSON.stringify(envelope),
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
 
+      const raw: unknown = await res.json().catch(() => null);
+      if (controller.signal.aborted) return;
+
+      if (!res.ok) {
+        const parsedError = UiSurfaceActionErrorResponseSchema.safeParse(raw);
+        const errorEffects = parsedError.success ? (parsedError.data.effects ?? []) : [];
+        if (errorEffects.length > 0) {
+          dispatchHostEffects(errorEffects, {
+            conversationId,
+            defaultSurfaceKind: 'a2ui_surface',
+            defaultTitle: presentation.title,
+          });
+        }
+        if (parsedError.success && parsedError.data.status) {
+          setStatus(parsedError.data.status);
+        }
+        setErrorMessage(
+          parsedError.success && parsedError.data.error
+            ? parsedError.data.error
+            : language === 'zh'
+              ? '操作提交失败，请稍后重试。'
+              : 'Could not submit action. Please try again.',
+        );
+        return;
+      }
+
       const response = UiSurfaceActionResponseSchema.parse(raw);
 
       if (response.messages.length > 0) {
         setSurfaceState((prev) => applyA2uiMessages(prev, response.messages));
+      }
+      if (response.revision > serverRevisionRef.current) {
+        serverRevisionRef.current = response.revision;
+        setServerRevision(response.revision);
       }
       setStatus(response.status);
 
@@ -431,7 +509,6 @@ function A2uiSurfacePanelInner({
 
   const effectiveStatus: UiSurfaceStatus = surfaceState.closed ? 'closed' : status;
   const locked = effectiveStatus !== 'active';
-  const validation = validateA2uiTree(surfaceState.components);
 
   return (
     <section

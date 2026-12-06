@@ -161,9 +161,19 @@ function toStringArray(value: unknown): string[] | undefined {
   return items.length > 0 ? items : undefined;
 }
 
+function hasDotDotPathSegment(rawPath: string): boolean {
+  for (const segment of rawPath.split('/')) {
+    if (segment.replace(/%2e/gi, '.') === '..') {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Strictly validate an MCP App resource URI.
- * Only `ui://` URIs with a non-empty host, no credentials, no whitespace/control chars,
+ * Only `ui://` URIs with a non-empty host, no credentials, no backslashes,
+ * no `..` / percent-encoded `%2e%2e` path segments, no whitespace/control chars,
  * and length <= 1024 are accepted.
  */
 export function isValidMcpUiResourceUri(value: unknown): value is string {
@@ -172,13 +182,22 @@ export function isValidMcpUiResourceUri(value: unknown): value is string {
   if (trimmed !== value || trimmed.length === 0 || trimmed.length > MCP_APP_MAX_RESOURCE_URI_LENGTH) {
     return false;
   }
-  if (!trimmed.startsWith('ui://') || CONTROL_OR_SPACE_RE.test(trimmed)) {
+  if (!trimmed.startsWith('ui://') || CONTROL_OR_SPACE_RE.test(trimmed) || trimmed.includes('\\')) {
     return false;
+  }
+  const authorityAndRest = trimmed.slice('ui://'.length);
+  const pathStart = authorityAndRest.indexOf('/');
+  if (pathStart !== -1) {
+    const rawPath = authorityAndRest.slice(pathStart).split(/[?#]/, 1)[0] ?? '';
+    if (hasDotDotPathSegment(rawPath)) {
+      return false;
+    }
   }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'ui:') return false;
     if (!parsed.hostname || parsed.username || parsed.password) return false;
+    if (hasDotDotPathSegment(parsed.pathname)) return false;
     return true;
   } catch {
     return false;
@@ -468,14 +487,33 @@ function sanitizeCspDomainList(rawDomains: readonly string[] | undefined): strin
   return accepted;
 }
 
+export interface BuildMcpAppCspOptions {
+  mode?: 'http' | 'meta';
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 /**
- * Build a fail-closed Content-Security-Policy header for sandboxed MCP App iframes.
+ * Build a fail-closed Content-Security-Policy header or meta policy for sandboxed MCP App iframes.
  *
- * - Defaults to `default-src 'none'`, denying all remote network/script/frame/object access.
+ * - Defaults to `default-src 'none'`, denying all remote network/script/frame/worker/object access.
  * - Only validated public `https://` origins (max 10 per list, zero wildcards, zero
  *   loopback/private/internal/metadata hosts) are admitted from `declaredCsp`.
+ * - In `'http'` mode (default), adds `frame-ancestors 'self'` and `sandbox allow-scripts`.
+ * - In `'meta'` mode, omits `frame-ancestors` and `sandbox` (ignored in `<meta>` tags).
  */
-export function buildMcpAppCspHeader(declaredCsp?: McpAppCspConfig): string {
+export function buildMcpAppCspHeader(
+  declaredCsp?: McpAppCspConfig,
+  options?: BuildMcpAppCspOptions,
+): string {
+  const mode = options?.mode ?? 'http';
   const resourceOrigins = sanitizeCspDomainList(declaredCsp?.resourceDomains);
   const connectOrigins = sanitizeCspDomainList(declaredCsp?.connectDomains);
 
@@ -494,12 +532,36 @@ export function buildMcpAppCspHeader(declaredCsp?: McpAppCspConfig): string {
     `font-src ${withResources(['data:'])}`,
     `media-src ${withResources(['data:', 'blob:'])}`,
     connectDirective,
+    "worker-src 'none'",
     "frame-src 'none'",
-    "frame-ancestors 'self'",
+    ...(mode === 'http' ? ["frame-ancestors 'self'", 'sandbox allow-scripts'] : []),
     "base-uri 'none'",
     "form-action 'none'",
     "object-src 'none'",
   ].join('; ');
+}
+
+/**
+ * Inject a fail-closed `<meta http-equiv="Content-Security-Policy">` tag into an MCP App HTML
+ * document so `<iframe srcDoc>` strictly enforces the MCP App CSP.
+ */
+export function injectMcpAppCspMeta(html: string, declaredCsp?: McpAppCspConfig): string {
+  const csp = buildMcpAppCspHeader(declaredCsp, { mode: 'meta' });
+  const metaTag = `<meta http-equiv="Content-Security-Policy" content="${escapeHtmlAttr(csp)}">`;
+
+  const headMatch = /<head(?:\s[^>]*)?>/i.exec(html);
+  if (headMatch) {
+    const insertAt = headMatch.index + headMatch[0].length;
+    return `${html.slice(0, insertAt)}${metaTag}${html.slice(insertAt)}`;
+  }
+
+  const doctypeMatch = /^\s*<!doctype\b[^>]*>/i.exec(html);
+  if (doctypeMatch) {
+    const insertAt = doctypeMatch.index + doctypeMatch[0].length;
+    return `${html.slice(0, insertAt)}<head>${metaTag}</head>${html.slice(insertAt)}`;
+  }
+
+  return `<head>${metaTag}</head>${html}`;
 }
 
 function normalizeAllowedHtmlMimeType(rawMimeType: string | undefined): string | null {
@@ -532,12 +594,19 @@ function normalizeAllowedHtmlMimeType(rawMimeType: string | undefined): string |
   return profileMcpApp ? 'text/html;profile=mcp-app' : 'text/html';
 }
 
+export interface ValidateMcpAppResourceOptions {
+  expectedUri?: string;
+}
+
 /**
  * Validate an MCP `resources/read` payload for an MCP App HTML bundle.
  * Enforces `text/html` or `text/html;profile=mcp-app`, UTF-8 text without binary NUL bytes,
- * and total size <= 2 MiB.
+ * optional exact URI match against `options.expectedUri`, and total size <= 2 MiB.
  */
-export function validateMcpAppResourcePayload(result: McpAppResourcePayloadInput): ValidatedMcpAppResource {
+export function validateMcpAppResourcePayload(
+  result: McpAppResourcePayloadInput,
+  options?: ValidateMcpAppResourceOptions,
+): ValidatedMcpAppResource {
   if (!result || !Array.isArray(result.contents) || result.contents.length === 0) {
     throw new McpAppResourceValidationError(
       'EMPTY_RESOURCE',
@@ -551,6 +620,14 @@ export function validateMcpAppResourcePayload(result: McpAppResourcePayloadInput
     throw new McpAppResourceValidationError(
       'INVALID_URI',
       'MCP App resource item must carry a valid ui:// URI',
+      502,
+    );
+  }
+
+  if (options?.expectedUri !== undefined && item.uri !== options.expectedUri) {
+    throw new McpAppResourceValidationError(
+      'INVALID_URI',
+      `MCP App resource item URI "${item.uri}" does not match expected URI "${options.expectedUri}"`,
       502,
     );
   }
