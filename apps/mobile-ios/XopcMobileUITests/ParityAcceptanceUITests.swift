@@ -806,7 +806,7 @@ final class ParityAcceptanceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["没有匹配的自动化"].waitForExistence(timeout: 5))
         app.buttons["清除搜索"].tap()
         XCTAssertFalse(app.staticTexts["没有匹配的自动化"].exists)
-        app.selectPageOption("automation-filter-paused", from: "automation-filter-menu")
+        app.buttons["automation-filter-paused"].tap()
         XCTAssertTrue(app.buttons["automation-filter-enabled"].exists)
         all.tap()
         capture("22-automations-search-filters")
@@ -1202,7 +1202,7 @@ final class ParityAcceptanceUITests: XCTestCase {
 
         tapIfExists("自动化")
         capture("22-automations-list")
-        XCTAssertTrue(app.buttons["automation-filter-menu"].exists)
+        XCTAssertTrue(app.buttons["automation-filter-all"].exists)
         checkAutomationCreation()
         let automationRow = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND NOT identifier BEGINSWITH %@ AND identifier != %@",
@@ -2150,7 +2150,7 @@ final class MobileLayoutParityUITests: XCTestCase {
     }
 
     func testNotesSearchUpdatesResultsAndRestoresList() {
-        tab("notes")
+        openSecondaryPage("notes")
         let note = app.buttons["note-row-note-1"]
         XCTAssertTrue(note.waitForExistence(timeout: 6))
         app.buttons["notes-open-search"].tap()
@@ -2159,7 +2159,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         search.tap()
         search.typeText("no matching note")
         XCTAssertTrue(app.staticTexts["没有匹配的笔记"].waitForExistence(timeout: 6))
-        XCTAssertFalse(note.exists)
+        XCTAssertFalse(app.buttons.matching(identifier: "note-row-note-1").allElementsBoundByIndex.contains(where: \.isHittable))
         app.buttons["notes-open-search-close"].tap()
         XCTAssertTrue(note.waitForExistence(timeout: 6))
         capture("notes-search-restored")
@@ -2294,24 +2294,80 @@ final class MobileLayoutParityUITests: XCTestCase {
     }
 
     func testAutomationAndLibraryFiltersRestoreIndependently() {
-        tab("automations")
-        XCTAssertFalse(app.buttons["work-page-menu"].exists)
-        XCTAssertTrue(app.buttons["automation-filter-menu"].waitForExistence(timeout: 6))
-        app.selectPageOption("automation-filter-paused", from: "automation-filter-menu")
-
-        tab("library")
-        app.selectPageOption("library-scope-favorites", from: "space-scope-menu")
-        tab("automations")
-        let filter = app.buttons["automation-filter-menu"]
-        XCTAssertTrue(filter.waitForExistence(timeout: 6))
-        filter.tap()
-        XCTAssertTrue(app.buttons["automation-filter-paused"].isSelected)
+        openSecondaryPage("automations")
+        XCTAssertTrue(app.buttons["automation-filter-all"].waitForExistence(timeout: 6))
         app.buttons["automation-filter-paused"].tap()
 
-        tab("library")
-        let scope = app.buttons["space-scope-menu"]
-        XCTAssertTrue(scope.waitForExistence(timeout: 6))
-        XCTAssertTrue(scope.label.contains("收藏"))
+        openSecondaryPage("library")
+        XCTAssertTrue(app.buttons["library-scope-favorites"].waitForExistence(timeout: 5))
+        app.buttons["library-scope-favorites"].tap()
+        openSecondaryPage("automations")
+        let paused = app.buttons["automation-filter-paused"]
+        XCTAssertTrue(paused.waitForExistence(timeout: 6))
+        XCTAssertTrue(paused.isSelected)
+        app.buttons["automation-filter-all"].tap()
+
+        openSecondaryPage("library")
+        let favorites = app.buttons["library-scope-favorites"]
+        XCTAssertTrue(favorites.waitForExistence(timeout: 6))
+        XCTAssertTrue(favorites.isSelected)
+        app.buttons["library-scope-all"].tap()
+    }
+
+    func testSecondaryLibrarySearchKeepsQueryAcrossScopes() {
+        openSecondaryPage("library")
+        let row = app.buttons["space-item-55555555-5555-4555-8555-555555555555"]
+        let all = app.buttons["library-scope-all"]
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        all.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        app.buttons["space-open-search"].tap()
+        let field = app.textFields["space-search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.tap()
+        field.typeText("unlikely-file-2049")
+        XCTAssertEqual(field.value as? String, "unlikely-file-2049")
+        XCTAssertTrue(app.staticTexts["没有匹配的资料"].waitForExistence(timeout: 5))
+        XCTAssertFalse(row.isHittable)
+        app.buttons["library-scope-trash"].tap()
+        XCTAssertEqual(field.value as? String, "unlikely-file-2049")
+        app.buttons["secondary-search-back"].tap()
+        XCTAssertFalse(field.exists)
+        XCTAssertTrue(app.buttons["library-scope-trash"].isSelected)
+        all.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        capture("library-secondary-scopes")
+    }
+
+    private func openSecondaryPage(_ id: String) {
+        let more = app.buttons["bottom-tab-more"]
+        let settings = app.buttons["more-settings"]
+        if !settings.isHittable {
+            if !more.isHittable {
+                let back = app.navigationBars.buttons.matching(identifier: "BackButton")
+                    .allElementsBoundByIndex.first(where: \.isHittable)
+                back?.tap()
+            }
+            if !settings.isHittable {
+                if more.isHittable {
+                    more.tap()
+                    XCTAssertTrue(more.isSelected)
+                } else {
+                    XCTAssertTrue(app.openHomeSidebar())
+                    app.buttons["chat-sidebar-more"].tap()
+                }
+            }
+        }
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        XCTAssertTrue(settings.isHittable, "The More page must be in the foreground")
+        XCTAssertTrue(app.tapMoreEntry("more-\(id)"))
+        let searchID = ["projects": "projects-open-search", "automations": "automation-open-search",
+                        "notes": "notes-open-search", "library": "space-open-search"][id]
+        if let searchID {
+            let search = app.buttons[searchID]
+            XCTAssertTrue(search.waitForExistence(timeout: 5))
+            XCTAssertTrue(search.isHittable)
+        }
     }
 
     func testNextTurnSuggestionFillsDraftWithoutSending() {
@@ -2379,11 +2435,11 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(item.waitForNonExistence(timeout: 5))
         app.buttons["撤销"].tap()
         XCTAssertTrue(item.waitForExistence(timeout: 5))
-        app.selectPageOption("library-scope-favorites", from: "space-scope-menu")
+        app.buttons["library-scope-favorites"].tap()
         XCTAssertTrue(item.waitForExistence(timeout: 5))
-        app.selectPageOption("library-scope-trash", from: "space-scope-menu")
+        app.buttons["library-scope-trash"].tap()
         XCTAssertTrue(app.staticTexts["回收站为空"].waitForExistence(timeout: 5))
-        app.selectPageOption("library-scope-all", from: "space-scope-menu")
+        app.buttons["library-scope-all"].tap()
         XCTAssertTrue(item.waitForExistence(timeout: 5))
         item.tap()
         app.buttons["在对话中使用"].tap()
@@ -3776,18 +3832,39 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(automation.waitForExistence(timeout: 5))
     }
 
-    func testProjectDetailReturnsToProjectList() {
-        tab("projects")
-        let project = app.descendants(matching: .any)["project-fixture-project"].firstMatch
+    func testProjectDetailReturnsToProjectList() throws {
+        openSecondaryPage("projects")
+        let projects = app.buttons.matching(identifier: "project-fixture-project")
+        let project = projects.firstMatch
         XCTAssertTrue(project.waitForExistence(timeout: 5))
+        XCTAssertTrue(projects.allElementsBoundByIndex.contains(where: \.isHittable))
         XCTAssertFalse(app.navigationBars["项目"].buttons["刷新"].exists)
-        project.tap()
+        app.buttons["projects-filter-archived"].tap()
+        let empty = app.staticTexts["没有匹配的项目"]
+        XCTAssertTrue(empty.waitForExistence(timeout: 5))
+        XCTAssertFalse(projects.allElementsBoundByIndex.contains(where: \.isHittable))
+        app.buttons["projects-filter-all"].tap()
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        XCTAssertTrue(projects.allElementsBoundByIndex.contains(where: \.isHittable))
+        app.buttons["projects-open-search"].tap()
+        let query = app.textFields["projects-search"]
+        XCTAssertTrue(query.waitForExistence(timeout: 5))
+        query.tap()
+        query.typeText("unlikely-project-2049")
+        XCTAssertEqual(query.value as? String, "unlikely-project-2049")
+        XCTAssertTrue(empty.waitForExistence(timeout: 5))
+        XCTAssertFalse(projects.allElementsBoundByIndex.contains(where: \.isHittable))
+        app.buttons["projects-open-search-close"].tap()
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        XCTAssertTrue(projects.allElementsBoundByIndex.contains(where: \.isHittable))
+        try XCTUnwrap(projects.allElementsBoundByIndex.first(where: \.isHittable)).tap()
         let detail = app.navigationBars["项目详情"]
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
         XCTAssertFalse(detail.buttons["刷新"].exists)
         XCTAssertTrue(app.staticTexts["资料测试项目"].firstMatch.waitForExistence(timeout: 5))
         detail.buttons.firstMatch.tap()
         XCTAssertTrue(project.waitForExistence(timeout: 5))
+        XCTAssertTrue(projects.allElementsBoundByIndex.contains(where: \.isHittable))
     }
 
     func testLibraryResultMatchesProgressAndProjectAndReturnsToResults() {
@@ -4200,7 +4277,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(active.label.contains(target))
     }
 
-    func testHistoryLibraryUseHeaderMenuAndProjectTitlesFollowHorizontalSwipes() {
+    func testHistoryAndLibraryKeepScopeWhileProjectTitlesFollowHorizontalSwipes() {
         func assertTitle(_ id: String, contains title: String) {
             let menu = app.buttons.matching(identifier: id)
                 .matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
@@ -4222,17 +4299,20 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.selectPageOption("sessions-mode-recent", from: "sessions-mode-menu")
         assertTitle("sessions-mode-menu", contains: "最近")
 
-        tab("library")
-        assertTitle("space-scope-menu", contains: "全部资料")
+        openSecondaryPage("library")
+        let all = app.buttons["library-scope-all"]
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        all.tap()
         let item = app.buttons["space-item-55555555-5555-4555-8555-555555555555"]
         XCTAssertTrue(item.waitForExistence(timeout: 6))
         item.swipeLeft()
-        assertTitle("space-scope-menu", contains: "全部资料")
+        XCTAssertTrue(all.isSelected)
         XCTAssertFalse(app.buttons["preview-actions"].exists)
-        app.selectPageOption("library-scope-favorites", from: "space-scope-menu")
-        assertTitle("space-scope-menu", contains: "收藏")
-        app.selectPageOption("library-scope-all", from: "space-scope-menu")
-        assertTitle("space-scope-menu", contains: "全部资料")
+        let favorites = app.buttons["library-scope-favorites"]
+        favorites.tap()
+        XCTAssertTrue(favorites.isSelected)
+        all.tap()
+        XCTAssertTrue(all.isSelected)
 
         tab("progress")
         app.selectPageOption("work-page-projects", from: "work-page-menu")
@@ -4347,7 +4427,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         }
         XCTAssertTrue(library.isHittable)
         library.tap()
-        XCTAssertTrue(app.buttons["space-scope-menu"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["space-file-type"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["space-item-55555555-5555-4555-8555-555555555555"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["布局检查笔记"].exists)
         capture("library-layout")
@@ -4376,16 +4456,17 @@ final class MobileLayoutParityUITests: XCTestCase {
     }
 
     func testAutomationFilterAndMenusStayOnTheirPages() {
-        tab("automations")
+        openSecondaryPage("automations")
+        XCTAssertTrue(app.buttons["automation-filter-all"].waitForExistence(timeout: 5))
+        app.buttons["automation-filter-all"].tap()
         let card = app.descendants(matching: .any)["automation-fixture-automation"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["每周一 09:00"].exists || card.label.contains("每周一 09:00"))
         XCTAssertFalse(app.staticTexts["0 9 * * 1"].exists)
-        app.buttons["automation-filter-menu"].tap()
         XCTAssertTrue(app.buttons["automation-filter-all"].isSelected)
         app.buttons["automation-filter-paused"].tap()
         XCTAssertTrue(card.waitForNonExistence(timeout: 5))
-        app.selectPageOption("automation-filter-all", from: "automation-filter-menu")
+        app.buttons["automation-filter-all"].tap()
 
         let more = app.buttons["automation-card-menu-fixture-automation"]
         XCTAssertTrue(more.waitForExistence(timeout: 5))
@@ -4444,7 +4525,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(app.buttons["work-page-progress"].isSelected)
         app.buttons["work-page-progress"].tap()
         tab("automations")
-        XCTAssertTrue(app.buttons["automation-filter-menu"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["automation-filter-all"].waitForExistence(timeout: 5))
         XCTAssertFalse(menu.exists)
     }
 }

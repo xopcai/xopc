@@ -46,14 +46,14 @@ internal fun AutomationConfigurationWelcome(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun AutomationIdeas(projectScoped: Boolean = false, showIntro: Boolean = false, onSelect: (String) -> Unit) {
+internal fun AutomationIdeas(projectScoped: Boolean = false, showIntro: Boolean = false, showHeading: Boolean = true, onSelect: (String) -> Unit) {
   Column(Modifier.fillMaxWidth().testTag("automation-ideas"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     if (showIntro) {
       Icon(painterResource(R.drawable.action_clock), null, Modifier.align(Alignment.CenterHorizontally).size(28.dp),
         tint = MaterialTheme.colorScheme.onSurfaceVariant)
       AutomationConfigurationWelcome(Modifier.padding(bottom = 12.dp))
     }
-    Text(stringResource(R.string.automation_ideas_title), Modifier.padding(horizontal = 8.dp),
+    if (showHeading) Text(stringResource(R.string.automation_ideas_title), Modifier.padding(horizontal = 8.dp),
       style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     automationIdeas.forEach { idea ->
       val prompt = stringResource(if (projectScoped && idea.id == "project")
