@@ -103,7 +103,9 @@ import XCTest
         try await Task.sleep(for: .seconds(1))
         let final = try await state(key)
         XCTAssertEqual(final["count"] as? Int, phase == "approve" ? 1 : 0)
-        if phase == "deny" { XCTAssertEqual(final["preserved"] as? Bool, true) }
+        if phase == "deny" {
+            XCTAssertEqual(final["preserved"] as? Bool, true)
+        }
         XCTAssertEqual((final["receipts"] as? [Any])?.count, phase == "approve" ? 1 : 0)
         capture("\(key)-completed")
     }
