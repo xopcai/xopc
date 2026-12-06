@@ -277,12 +277,12 @@ class NotesScreenTest {
     composeTestRule.onNodeWithTag("note-delete").performClick()
     composeTestRule.onNodeWithTag("note-cancel-delete").performClick()
     assertEquals(0, deletes)
-    composeTestRule.onNodeWithTag("note-detail-title").assertExists()
+    composeTestRule.onNodeWithTag("note-detail-title", useUnmergedTree = true).assertExists()
     composeTestRule.onNodeWithTag("note-detail-more").performClick()
     composeTestRule.onNodeWithTag("note-delete").performClick()
     composeTestRule.onNodeWithTag("note-confirm-delete").performClick()
     assertEquals(1, deletes)
-    composeTestRule.onNodeWithTag("note-detail-title").assertExists()
+    composeTestRule.onNodeWithTag("note-detail-title", useUnmergedTree = true).assertExists()
     composeTestRule.runOnIdle { state = state.copy(deleteBusy = true) }
     composeTestRule.onNodeWithTag("note-delete-busy").assertExists()
     composeTestRule.onNodeWithTag("note-detail-edit").assertIsNotEnabled()
@@ -311,7 +311,7 @@ class NotesScreenTest {
     composeTestRule.onNodeWithTag("notes-draft-body").assertExists().assertIsEnabled()
     androidx.test.espresso.Espresso.closeSoftKeyboard()
     androidx.test.espresso.Espresso.pressBack()
-    composeTestRule.onNodeWithTag("note-detail-title").assertExists()
+    composeTestRule.onNodeWithTag("note-detail-title", useUnmergedTree = true).assertExists()
   }
 
   @Test fun dirtyBackRequestsSaveAndWaitsForAcknowledgement() {
