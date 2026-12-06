@@ -210,7 +210,9 @@ struct FloatingTabBar: View {
         case .ada:
             unreadBadge(assistantUnread, working: assistantWorking)
         case .conversations:
-            unreadBadge(conversationsUnread, working: conversationsWorking)
+            if conversationsUnread > 0 {
+                countBadge(conversationsUnread, fill: mobileTheme.action, foreground: mobileTheme.onAction)
+            }
         case .workbench:
             if pendingAttention > 0 {
                 countBadge(pendingAttention, fill: mobileTheme.onAttention, foreground: mobileTheme.panel)

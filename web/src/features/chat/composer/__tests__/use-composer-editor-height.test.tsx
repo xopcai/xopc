@@ -3,6 +3,8 @@ import { act, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { dispatchHostEffect } from '@/features/chat/ui-surface/host-effects';
+import { dispatchFillChatComposer } from '../fill-composer-dispatch';
 import { useComposerEditor } from '../use-composer-editor';
 
 vi.mock('@/features/chat/palette/use-skill-label', () => {
@@ -20,10 +22,10 @@ describe('composer height scheduling', () => {
   let height: number;
   let width: number;
   let rendering = false;
-  function Harness({ seed, onReplace }: { seed?: { id: number; text: string }; onReplace?: () => void }) {
+  function Harness({ seed, onReplace, conversationId }: { seed?: { id: number; text: string }; onReplace?: () => void; conversationId?: string }) {
     rendering = true;
     const selection = useRef(false);
-    editor = useComposerEditor({ disabled: false, shouldSyncSelectionRef: selection, welcomeDraftSeed: seed, onExternalTextReplace: onReplace });
+    editor = useComposerEditor({ disabled: false, shouldSyncSelectionRef: selection, welcomeDraftSeed: seed, onExternalTextReplace: onReplace, conversationId });
     rendering = false;
     return <div ref={editor.editorRef} contentEditable suppressContentEditableWarning />;
   }
@@ -97,6 +99,31 @@ describe('composer height scheduling', () => {
     expect(callbackPhases).toEqual([false]);
     act(() => root.render(<Harness seed={{ id: 1, text: 'Discuss the report evidence' }} onReplace={replace} />));
     expect(callbackPhases).toEqual([false]);
+  });
+
+  it('appends a Rich UI handoff to the originating draft and ignores it after switching conversations', () => {
+    const onReplace = vi.fn();
+    const handoff = { kind: 'fill_composer', text: 'Summarize the results', replace: false } as const;
+    act(() => root.render(<Harness conversationId="source" onReplace={onReplace} />));
+    act(() => editor.resetEditor({ nextText: 'Draft with attachments' }));
+    act(() => { dispatchHostEffect(handoff, { conversationId: 'source' }); });
+    expect(editor.value).toBe('Draft with attachments\n\nSummarize the results');
+    expect(onReplace).not.toHaveBeenCalled();
+
+    act(() => root.render(<Harness conversationId="other" onReplace={onReplace} />));
+    act(() => editor.resetEditor({ nextText: 'Other conversation draft' }));
+    act(() => { dispatchHostEffect(handoff, { conversationId: 'source' }); });
+    expect(editor.value).toBe('Other conversation draft');
+    expect(onReplace).not.toHaveBeenCalled();
+
+    expect(dispatchHostEffect(handoff)).toBe(false);
+    act(() => { dispatchHostEffect({ ...handoff, replace: true }, { conversationId: 'other' }); });
+    expect(editor.value).toBe('Summarize the results');
+    expect(onReplace).toHaveBeenCalledTimes(1);
+
+    act(() => dispatchFillChatComposer('Legacy replacement'));
+    expect(editor.value).toBe('Legacy replacement');
+    expect(onReplace).toHaveBeenCalledTimes(2);
   });
 
 });
