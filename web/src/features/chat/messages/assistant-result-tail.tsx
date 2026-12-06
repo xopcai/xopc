@@ -1,4 +1,4 @@
-import { useContext } from 'react';
+import { lazy, Suspense, useContext } from 'react';
 import { AutomationConfigurationContext } from '@/features/automations/automation-configuration-context';
 import type { TurnOutcome } from '@xopcai/gateway-contract';
 import {
@@ -24,9 +24,11 @@ import { useAttachmentImageSrc } from '@/features/chat/attachments/use-attachmen
 import { useAttachmentPreview } from '@/features/chat/attachments/use-attachment-preview';
 import type { MessageAttachment } from '@/features/chat/messages/messages.types';
 import {
+  productDeliveryA2uiSurfaces,
   productDeliveryDiffPresentations,
   productDeliveryInlineApps,
   productDeliveryInlinePreviews,
+  productDeliveryMcpApps,
   isProductDeliveryVisibleResult,
   productDeliveryQueryState,
   productDeliveryReferences,
@@ -36,12 +38,21 @@ import { ProductDeliveryDiffPreview } from '@/features/chat/product-delivery/pro
 import { InlineLocalApp } from '@/features/chat/product-delivery/inline-local-app';
 import { InlineChatPreview } from '@/features/chat/product-delivery/inline-chat-preview';
 import { TurnTail } from '@/features/chat/product-delivery/turn-tail';
+import { PartErrorBoundary } from '@/features/chat/rendering/part-error-boundary';
+import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/cn';
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
 
 import { AssistantCapsuleContent, assistantCapsuleClassName, assistantCapsuleDetailClassName, assistantCapsuleListClassName } from './assistant-capsule';
 import type { AssistantTurnViewModel } from './assistant-turn-view-model';
+
+const ProjectComparisonPanel = lazy(() => import('@/features/chat/product-delivery/project-comparison-panel')
+  .then(module => ({ default: module.ProjectComparisonPanel })));
+const A2uiSurfacePanel = lazy(() => import('@/features/chat/a2ui/a2ui-surface-panel')
+  .then(module => ({ default: module.A2uiSurfacePanel })));
+const InlineMcpApp = lazy(() => import('@/features/chat/mcp-apps/inline-mcp-app')
+  .then(module => ({ default: module.InlineMcpApp })));
 
 type ResultAttachment = {
   key: string;
@@ -254,6 +265,9 @@ export function AssistantResultTail({
   const diffPresentations = productDeliveryDiffPresentations(visibleDeliveries);
   const inlineApps = productDeliveryInlineApps(visibleDeliveries);
   const inlinePreviews = productDeliveryInlinePreviews(visibleDeliveries);
+  const a2uiSurfaces = productDeliveryA2uiSurfaces(visibleDeliveries);
+  const mcpApps = productDeliveryMcpApps(visibleDeliveries);
+  const hasProjectComparison = visibleDeliveries.some(({ delivery }) => Boolean(delivery.projectComparison));
   const queryState = productDeliveryQueryState(visibleDeliveries);
   const inAutomationConfiguration = useContext(AutomationConfigurationContext);
   const supersededFileReferences = new Set(outcomeFileReferenceKeys(view.outcome));
@@ -277,7 +291,16 @@ export function AssistantResultTail({
   const attachments = allAttachments.filter(item => !images.includes(item));
   const hasTail = productCount > 0 || attachments.length > 0;
 
-  if (diffPresentations.length === 0 && inlineApps.length === 0 && inlinePreviews.length === 0 && !hasTail && !images.length) return null;
+  if (
+    diffPresentations.length === 0
+    && inlineApps.length === 0
+    && inlinePreviews.length === 0
+    && a2uiSurfaces.length === 0
+    && mcpApps.length === 0
+    && !hasProjectComparison
+    && !hasTail
+    && !images.length
+  ) return null;
 
   return (
     <>
@@ -287,6 +310,38 @@ export function AssistantResultTail({
       ) : null}
       {diffPresentations.map(({ key, presentation }) => (
         <ProductDeliveryDiffPreview key={key} presentation={presentation} />
+      ))}
+      {visibleDeliveries.map(({ delivery }) => delivery.projectComparison && (
+        <PartErrorBoundary key={delivery.projectComparison.surfaceId} content={language === 'zh'
+          ? '无法显示项目对比。' : 'Could not display the project comparison.'}>
+          <Suspense fallback={<Skeleton className="h-32 w-full" />}>
+            <ProjectComparisonPanel comparison={delivery.projectComparison} language={language} />
+          </Suspense>
+        </PartErrorBoundary>
+      ))}
+      {a2uiSurfaces.map(({ presentation }) => (
+        <PartErrorBoundary key={presentation.surfaceId} content={presentation.fallbackMarkdown}>
+          <Suspense fallback={<Skeleton className="h-32 w-full" />}>
+            <A2uiSurfacePanel
+              presentation={presentation}
+              conversationId={conversationId ?? undefined}
+              language={language}
+              mode="inline"
+            />
+          </Suspense>
+        </PartErrorBoundary>
+      ))}
+      {mcpApps.map(({ presentation }) => (
+        <PartErrorBoundary key={presentation.surfaceId} content={presentation.fallbackMarkdown}>
+          <Suspense fallback={<Skeleton className="mt-3 h-48 w-full rounded-2xl" />}>
+            <InlineMcpApp
+              presentation={presentation}
+              conversationId={conversationId ?? undefined}
+              language={language}
+              mode="inline"
+            />
+          </Suspense>
+        </PartErrorBoundary>
       ))}
       {inlineApps.map(({ key, presentation }) => (
         <InlineLocalApp

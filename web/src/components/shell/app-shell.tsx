@@ -38,6 +38,7 @@ import { GlobalVoiceInputShortcutHost } from '@/features/voice/global-voice-inpu
 import { closeTaskDetailModalHref, TASK_DETAIL_MODAL_PARAM } from '@/features/tasks/task-detail-route';
 import { useTaskDetailQuery } from '@/features/tasks/use-task-detail';
 import { OnboardingDialog } from '@/components/shell/onboarding-dialog';
+import { UiSurfaceHostEffectsLayer } from '@/features/chat/ui-surface/ui-surface-host-effects-layer';
 import { DesktopHabitToast } from '@/features/onboarding/desktop-habit-toast';
 import { TopBannerStack } from '@/components/shell/top-banner-stack';
 import { UnderstandingActivityCoordinator } from '@/features/work-discovery/understanding-activity-coordinator';
@@ -264,6 +265,7 @@ function AppShellContent() {
       <TokenDialog />
       {!pathname.startsWith('/mcp-setup/') && !pathname.startsWith('/configuration/') ? <OnboardingDialog /> : null}
       <DesktopHabitToast />
+      <UiSurfaceHostEffectsLayer />
       {productPreviewTarget ? (
         <Suspense fallback={null}>
           <ProductPreviewModal target={productPreviewTarget} backgroundPath={productPreviewBackgroundPath} onClose={() => navigate(productPreviewBackgroundPath, { replace: true })} />
