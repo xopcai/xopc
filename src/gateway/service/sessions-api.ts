@@ -261,9 +261,11 @@ export class GatewaySessionsApi {
       responseLanguage?: string | null;
       userContextMode?: 'enabled' | 'off' | 'temporary';
       interactionMode?: 'default' | 'plan';
+      approvalTier?: 'ask' | 'auto' | 'full';
     },
+    options?: { updateDefaultTier?: boolean },
   ) {
-    return this.opts.getAgentService().sessionConfig.patch(conversationId, body);
+    return this.opts.getAgentService().sessionConfig.patch(conversationId, body, options);
   }
 
   // ── Append-only compaction boundaries ────────────────────────────────

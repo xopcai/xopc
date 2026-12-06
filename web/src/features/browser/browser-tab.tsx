@@ -47,7 +47,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   const [error, setError] = useState('');
   const [engine, setEngine] = useState<BrowserSearchEngine>();
   const [chooseSearch, setChooseSearch] = useState(false);
-  const [grantMode, setGrantMode] = useState<'act' | 'read'>('act');
+  const [grantMode, setGrantMode] = useState<'act' | 'read'>('read');
   const [busyAction, setBusyAction] = useState(false);
   const [availability, setAvailability] = useState<EmbeddedBrowserAvailability | null>(null);
   const api = window.electronAPI?.browser;

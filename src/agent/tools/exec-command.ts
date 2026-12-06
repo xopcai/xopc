@@ -1,4 +1,4 @@
-import { getSessionInteractionPolicy } from '../session/interaction-policy.js';
+import { getSessionInteractionPolicy, resolveEffectiveApprovalTier } from '../session/interaction-policy.js';
 import { Type } from '@sinclair/typebox';
 import type {
   AgentTool,
@@ -219,11 +219,12 @@ export function createExecCommandTool(
         : workspaceCwd;
       const passthroughNames = options?.getSkillPassthroughEnvVarNames?.() ?? [];
       const isolation = options?.getCommandIsolation?.();
+      const approvalTier = resolveEffectiveApprovalTier(interaction);
       const policy = evaluateExecPolicy({
         command,
         cwd: requestedCwd,
         workspaceRoot: workspaceCwd,
-        allowOutsideWorkspace: options?.allowOutsideWorkspace && isolation?.mode !== 'docker'
+        allowOutsideWorkspace: (options?.allowOutsideWorkspace || approvalTier === 'full') && isolation?.mode !== 'docker'
           && interaction.mode !== 'plan' && interaction.access !== 'read-only' && interaction.sandbox !== 'workspace-write',
         allowedEnvVars: passthroughNames,
       });

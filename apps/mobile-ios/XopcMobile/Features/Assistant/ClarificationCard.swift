@@ -207,49 +207,116 @@ struct ClarificationCard: View {
 
     private func approvalBody(remaining: Int?, expired: Bool, disabled: Bool) -> some View {
         let approval = clarification.approval
+        let command = approval?.commandPreview
+        let removesFiles = command?.removalTargets != nil
+        let title = command.map { _ in AppLocalization.resolve(removesFiles ? "运行含文件删除的命令" : "运行终端命令") }
+            ?? approval?.operation ?? clarification.question
         return ClarificationCardShell(palette: palette, cornerRadius: mobileTheme.corner(20)) {
-            VStack(alignment: .leading, spacing: 14) {
-                approvalHeader(operation: approval?.operation ?? clarification.question, remaining: remaining, expired: expired)
-                if let operation = approval?.operation, !clarification.question.isEmpty,
-                   clarification.question.trimmingCharacters(in: .whitespacesAndNewlines) != operation.trimmingCharacters(in: .whitespacesAndNewlines)
-                {
-                    Text(clarification.question).font(.footnote).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
-                }
-                if let approval, approval.target != nil || approval.impact != nil || approval.preview != nil {
-                    approvalDetails(approval)
+            VStack(alignment: .leading, spacing: 12) {
+                approvalHeader(operation: title, remaining: remaining, expired: expired,
+                               caution: removesFiles || approval?.riskTier == "tier3")
+                if let command {
+                    approvalCommandDetails(command)
+                } else {
+                    if let operation = approval?.operation, !clarification.question.isEmpty,
+                       clarification.question.trimmingCharacters(in: .whitespacesAndNewlines) != operation.trimmingCharacters(in: .whitespacesAndNewlines)
+                    {
+                        Text(clarification.question).font(.footnote).foregroundStyle(palette.secondaryText)
+                    }
+                    if let approval, approval.target != nil || approval.impact != nil || approval.preview != nil {
+                        approvalDetails(approval)
+                    }
                 }
                 if let errorMessage, !errorMessage.isEmpty {
                     Text(errorMessage).font(.caption).foregroundStyle(palette.danger)
                 }
-                Text("仅本次生效").font(.caption).foregroundStyle(palette.tertiaryText)
-                HStack(spacing: 10) {
-                    Button { clarificationHaptic(); onRespond("answer", .approval("deny")) } label: {
-                        Text("拒绝").font(.subheadline.weight(.medium)).foregroundStyle(palette.tonalText)
-                            .frame(maxWidth: .infinity, minHeight: 44).background(palette.tonalFill, in: .rect(cornerRadius: 12))
-                    }.buttonStyle(.plain).disabled(disabled)
-                    Button { clarificationHaptic(); onRespond("answer", .approval("approve")) } label: {
-                        Group {
-                            if isSubmitting {
-                                ProgressView().tint(palette.onAccent)
-                            } else {
-                                Text("允许").font(.subheadline.weight(.semibold))
-                            }
-                        }
-                        .foregroundStyle(palette.onAccent).frame(maxWidth: .infinity, minHeight: 44)
-                        .background(palette.accent.opacity(disabled ? 0.45 : 1), in: .rect(cornerRadius: 12))
-                    }.buttonStyle(.plain).disabled(disabled)
+                Rectangle().fill(palette.divider).frame(height: 1).accessibilityHidden(true)
+                Text(command != nil && approval?.canApproveForSession == true
+                     ? "会话授权仅适用于相同命令和运行目录。" : "仅本次生效")
+                    .font(.caption).foregroundStyle(palette.secondaryText)
+                if let approval, approval.canApproveForSession {
+                    approvalButton("本会话内允许", decision: "approve_session", disabled: disabled)
+                        .accessibilityIdentifier("clarification-approve-session")
+                }
+                HStack(spacing: 8) {
+                    approvalButton("拒绝", decision: "deny", disabled: disabled)
+                        .accessibilityIdentifier("clarification-deny")
+                    approvalButton("仅允许本次", decision: "approve", disabled: disabled)
+                        .accessibilityIdentifier("clarification-approve")
                 }
             }.padding(16)
         }
     }
 
-    private func approvalHeader(operation: String, remaining: Int?, expired: Bool) -> some View {
+    private func approvalButton(_ title: LocalizedStringKey, decision: String, disabled: Bool) -> some View {
+        let primary = decision == "approve"
+        return Button {
+            clarificationHaptic()
+            onRespond("answer", .approval(decision))
+        } label: {
+            Group {
+                if primary && isSubmitting {
+                    ProgressView().tint(palette.onAccent)
+                } else {
+                    Text(title).font(.subheadline.weight(primary ? .semibold : .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 8)
+            .foregroundStyle(primary ? palette.onAccent : palette.tonalText)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(primary ? palette.accent.opacity(disabled ? 0.45 : 1) : palette.tonalFill,
+                        in: .rect(cornerRadius: 12))
+        }.buttonStyle(.plain).disabled(disabled)
+    }
+
+    private func approvalCommandDetails(_ command: ClarificationApprovalCommand) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let targets = command.removalTargets {
+                if !targets.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("删除对象").font(.caption).foregroundStyle(palette.secondaryText)
+                        Text(targets.joined(separator: "\n")).font(.subheadline.weight(.medium))
+                            .textSelection(.enabled)
+                    }
+                }
+                Text("命令会直接删除文件，可能无法恢复。").font(.footnote).foregroundStyle(palette.danger)
+            }
+            if let directory = command.workingDirectory {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("运行目录").font(.caption).foregroundStyle(palette.secondaryText)
+                    Text(directory).font(.footnote).textSelection(.enabled)
+                }
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text("命令").font(.caption.weight(.medium)).foregroundStyle(palette.secondaryText)
+                ScrollView {
+                    Text(command.text).font(.footnote.monospaced()).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(maxHeight: 100)
+                if command.truncated == true {
+                    Text("命令预览已截断。").font(.caption).foregroundStyle(palette.secondaryText)
+                }
+            }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.grouped, in: .rect(cornerRadius: 12))
+            if command.outsideWorkspace == true {
+                Text("此命令将在工作区外运行。").font(.caption).foregroundStyle(palette.secondaryText)
+            }
+            if command.mayAccessNetwork == true {
+                Text("此命令可能访问网络。").font(.caption).foregroundStyle(palette.secondaryText)
+            }
+        }
+    }
+
+    private func approvalHeader(operation: String, remaining: Int?, expired: Bool, caution: Bool) -> some View {
         let urgent = (remaining ?? 999) > 0 && (remaining ?? 999) <= 60
         let countdown = remaining.map { $0 == 0 ? AppLocalization.resolve("已过期") : String(format: "%d:%02d", $0 / 60, $0 % 60) }
         return HStack(spacing: 10) {
             ZStack {
-                RoundedRectangle(cornerRadius: 10).fill(palette.badgeAmberFill).frame(width: 34, height: 34)
-                Image(systemName: "checkmark.shield.fill").font(.callout.weight(.semibold)).foregroundStyle(palette.badgeAmberTint)
+                RoundedRectangle(cornerRadius: 10).fill(caution ? palette.danger.opacity(0.12) : palette.badgeAmberFill)
+                    .frame(width: 34, height: 34)
+                Image(systemName: "exclamationmark.shield").font(.callout.weight(.semibold))
+                    .foregroundStyle(caution ? palette.danger : palette.badgeAmberTint)
             }.accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("确认操作").font(.caption.weight(.medium)).foregroundStyle(palette.secondaryText)

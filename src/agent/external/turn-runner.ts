@@ -10,13 +10,14 @@ import type { AssistantMessage } from '@earendil-works/pi-ai';
 
 import type { UserTurnAttachment } from '../../gateway/user-turn-input.js';
 import { getProjectForSession } from '../../projects/workspace.js';
+import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import { getExternalTurnReplacement } from '../../storage/sqlite/session-turn-replace-repository.js';
 import { loadTranscriptRowsForSession } from '../../storage/sqlite/transcript-repository.js';
 import {
   isTranscriptSideChatOriginEntry,
   type TranscriptStoredRow,
 } from '../../session/session-context-for-llm.js';
-import { getSessionInteractionPolicy } from '../session/interaction-policy-state.js';
+import { getSessionInteractionPolicy, sessionInteractionPolicies } from '../session/interaction-policy-state.js';
 import { injectSourceContextsIntoUserMessage } from '../source-context/injector.js';
 import { summarizeSourceContext, type AgentSourceContext } from '../source-context/types.js';
 import { AsyncQueue } from '../service/async-queue.js';
@@ -206,10 +207,20 @@ export async function* runExternalProjectTurn(
   if (getExternalTurnReplacement(conversationId)) throw new Error('External turn replacement is pending recovery.');
 
   const sessionPolicy = getSessionInteractionPolicy(conversationId);
+  const explicitSessionTier = isXopcDatabaseOpen()
+    ? sessionInteractionPolicies().get(conversationId)?.approvalTier
+    : undefined;
+  const mappedTierPermissionMode = explicitSessionTier === 'ask'
+    ? 'ask'
+    : explicitSessionTier === 'auto'
+      ? 'auto_edit'
+      : explicitSessionTier === 'full'
+        ? 'full_access'
+        : undefined;
   const permissionMode =
     sessionPolicy.mode === 'plan' || sessionPolicy.access === 'read-only'
       ? 'ask'
-      : (execution.permissionMode ?? 'full_access');
+      : (mappedTierPermissionMode ?? execution.permissionMode ?? 'full_access');
 
   const identity = { conversationId, transcriptId, runtimeKind, agentId, cwd };
   let attemptSeq = 0;

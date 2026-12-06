@@ -526,6 +526,7 @@ internal fun MainScreen(
   onSelectModel: (String) -> Unit = {},
   onSelectThinking: (String) -> Unit = {},
   onSelectServiceTier: (String) -> Unit = {},
+  approvalPolicyActions: ApprovalPolicyActions = ApprovalPolicyActions(),
   onReloadAgents: () -> Unit = {},
   onSwitchAgent: (String, Boolean) -> Unit = { _, _ -> },
   onSwitchAgentInProject: (String, String, Boolean) -> Unit = { _, _, _ -> },
@@ -914,6 +915,7 @@ internal fun MainScreen(
     onRetryPendingInput = onRetryPendingInput, onStopRun = onStopRun,
     onReloadModels = onReloadModels, onSelectModel = onSelectModel,
     onSelectThinking = onSelectThinking, onSelectServiceTier = onSelectServiceTier,
+    approvalPolicyActions = approvalPolicyActions,
     onReloadAgents = onReloadAgents, onSwitchAgent = onSwitchAgent,
     onSwitchAgentInProject = onSwitchAgentInProject,
     onHandoffAgent = onHandoffAgent, onClearHandoffError = onClearHandoffError,
@@ -1139,6 +1141,7 @@ internal fun MainContent(
   onSelectModel: (String) -> Unit = {},
   onSelectThinking: (String) -> Unit = {},
   onSelectServiceTier: (String) -> Unit = {},
+  approvalPolicyActions: ApprovalPolicyActions = ApprovalPolicyActions(),
   onReloadAgents: () -> Unit = {},
   onSwitchAgent: (String, Boolean) -> Unit = { _, _ -> },
   onSwitchAgentInProject: (String, String, Boolean) -> Unit = { _, _, _ -> },
@@ -2643,6 +2646,7 @@ internal fun MainContent(
                 onSelectModel = onSelectModel,
                 onSelectThinking = onSelectThinking,
                 onSelectServiceTier = onSelectServiceTier,
+                approvalPolicyActions = approvalPolicyActions,
                 onReloadAgents = onReloadAgents,
                 onSwitchAgent = onSwitchAgent,
                 onSwitchAgentInProject = onSwitchAgentInProject,
@@ -4354,6 +4358,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   onRetryPendingInput: () -> Unit,
   onReloadModels: () -> Unit, onSelectModel: (String) -> Unit,
   onSelectThinking: (String) -> Unit, onSelectServiceTier: (String) -> Unit,
+  approvalPolicyActions: ApprovalPolicyActions = ApprovalPolicyActions(),
   onReloadAgents: () -> Unit, onSwitchAgent: (String, Boolean) -> Unit,
   onSwitchAgentInProject: (String, String, Boolean) -> Unit,
   onHandoffAgent: (String) -> Unit = {},
@@ -4442,6 +4447,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val selected = connection.conversationSummary(connection.selectedConversationId)
   var modelPickerOpen by remember(connection.selectedConversationId) { mutableStateOf(false) }
   var thinkingPickerOpen by remember(connection.selectedConversationId) { mutableStateOf(false) }
+  var approvalPickerOpen by remember(connection.selectedConversationId) { mutableStateOf(false) }
   var pendingModelChoice by remember(connection.selectedConversationId) { mutableStateOf<String?>(null) }
   var pendingThinkingChoice by remember(connection.selectedConversationId) { mutableStateOf<String?>(null) }
   LaunchedEffect(connection.modelSaving, connection.modelError, connection.selectedModelId, connection.thinkingLevel,
@@ -5640,13 +5646,16 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   var pendingExternalProject by remember { mutableStateOf<Pair<String, String>?>(null) }
   val closeOptions: () -> Unit = {
     optionsOpen = false; contextOpen = false; modelPickerOpen = false
-    thinkingPickerOpen = false; externalProjectAgentId = null; onAgentPickerOpenChange(false)
+    thinkingPickerOpen = false; approvalPickerOpen = false; externalProjectAgentId = null; onAgentPickerOpenChange(false)
     pendingModelChoice = null; pendingThinkingChoice = null
+  }
+  LaunchedEffect(optionsOpen, approvalPickerOpen) {
+    if (optionsOpen || approvalPickerOpen) approvalPolicyActions.onReload()
   }
   if (messageSearchOpen) ChatMessageSearch(connection.messages, connection.historyBefore != null,
     connection.historyLoadingOlder, onLoadOlderHistory, onClose = { onMessageSearchOpenChange(false) },
     onSelect = { id -> onMessageSearchOpenChange(false); messageDetailId = id })
-  if (optionsOpen || contextOpen || modelPickerOpen || thinkingPickerOpen || agentPickerOpen)
+  if (optionsOpen || contextOpen || modelPickerOpen || thinkingPickerOpen || agentPickerOpen || approvalPickerOpen)
     XopcBottomSheet(XopcSheetPreset.Large, onDismissRequest = closeOptions) {
     if (modelPickerOpen) {
       val currentModel = connection.models.firstOrNull { it.id == connection.selectedModelId }
@@ -5758,6 +5767,14 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp)) }
         }
       }
+    } else if (approvalPickerOpen) {
+      ChatApprovalPolicyPanel(
+        connection = connection,
+        isLocalDraft = selected?.isLocalDraft == true,
+        isZh = modelLanguage == "zh",
+        actions = approvalPolicyActions,
+        onClose = closeOptions,
+      )
     } else if (agentPickerOpen) {
       val pickingProjectAgent = externalProjectAgentId?.let { id -> connection.agents.firstOrNull { it.id == id } }
       if (pickingProjectAgent != null) {
@@ -5993,6 +6010,22 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                 },
               )
             }
+          }
+          ContextRow(
+            if (modelLanguage == "zh") "操作审批" else "Approval mode",
+            formatApprovalPolicySummary(
+              approvalTier = connection.approvalTier,
+              interactionMode = connection.interactionMode,
+              grantsCount = connection.approvalGrants.size,
+              isZh = modelLanguage == "zh",
+            ),
+            "assistant-approval-policy",
+            compact = true,
+            flat = true,
+          ) {
+            optionsOpen = false
+            approvalPickerOpen = true
+            approvalPolicyActions.onReload()
           }
         }
         ContextRow(stringResource(R.string.assistant_action_new_chat), "", "assistant-new",

@@ -14,6 +14,7 @@ import type { GatewayPrincipal } from '../../gateway/security/gateway-principal.
 import { deviceExecutionPrincipalId, recordDeviceExecutionActor } from '../../endpoint-tools/execution-actor.js';
 
 import { appendTranscriptEntry } from './transcript-repository.js';
+import { rememberSessionApproval } from '../../agent/authorization/approval-memory.js';
 import { estimateTextTokens } from '../../agent/memory/context-budget.js';
 import { TaskRunRepository } from '../../tasks/task-run-repository.js';
 import { isXopcDatabaseOpen } from './connection.js';
@@ -375,6 +376,16 @@ export function resolveClarification(input: ResolveClarificationInput): ResolveC
     const answer = input.action === 'agent_decide'
       ? 'Use your best judgment and continue without additional user input.'
       : normalized!.answer;
+    if (wait.kind === 'approval' && normalized?.decision === 'approve_session' && wait.approval?.rememberScope) {
+      rememberSessionApproval({
+        conversationId: wait.conversationId,
+        transcriptId: wait.transcriptId,
+        principalId: wait.principalId,
+        signature: wait.approval.rememberScope.signature,
+        label: wait.approval.rememberScope.label,
+        toolName: wait.approval.operation,
+      });
+    }
     if (input.skipResume) {
       const resolved = writeWait({
         ...wait,
@@ -413,7 +424,7 @@ export function resolveClarification(input: ResolveClarificationInput): ResolveC
     const deviceGrantGuidance = wait.deviceGrantRequest
       ? wait.deviceGrantRequest.waitForForeground
         ? `The target device is now open in the foreground. Call ${wait.deviceGrantRequest.toolName} on endpoint ${wait.deviceGrantRequest.targetEndpointId} with exact arguments ${JSON.stringify(wait.deviceGrantRequest.arguments)} now.`
-        : normalized?.decision === 'approve'
+        : (normalized?.decision === 'approve' || normalized?.decision === 'approve_session')
           ? `The owner approved one-time access to ${wait.deviceGrantRequest.toolName} on endpoint ${wait.deviceGrantRequest.targetEndpointId} with exact arguments ${JSON.stringify(wait.deviceGrantRequest.arguments)}. Call that tool now with those exact arguments.`
           : 'The owner denied cross-device location access for this request. Inform the user briefly without retrying.'
       : '';
@@ -544,6 +555,7 @@ export function consumeClarificationApproval(
   conversationId: string,
   approvalKey: string,
 ): 'approved' | 'denied' | undefined {
+  if (!isXopcDatabaseOpen()) return undefined;
   return runSqliteWriteTransaction(() => {
     const state = getSessionInputState(conversationId);
     if (!state.activeInputId) return undefined;
@@ -554,7 +566,7 @@ export function consumeClarificationApproval(
       return undefined;
     }
     const approved = (wait.expiresAt === undefined || wait.expiresAt > Date.now())
-      && wait.decision === 'approve';
+      && (wait.decision === 'approve' || wait.decision === 'approve_session');
     writeWait({ ...wait, approvalConsumedAt: Date.now(), updatedAt: Date.now() }, wait.version);
     return approved ? 'approved' : 'denied';
   });

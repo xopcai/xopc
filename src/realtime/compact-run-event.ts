@@ -1,6 +1,7 @@
 import type { RealtimeDelivery } from './broker.js';
 import type { ChatStreamEvent } from '../gateway/chat-stream/protocol.js';
 import { conciseProgress } from '../session/compact-history.js';
+import { projectToolWaitDetails } from '../session/client-history.js';
 
 /** Keep the original sequence watermark, including across omitted diagnostic events. */
 export function compactRunEvent(message: RealtimeDelivery): RealtimeDelivery | null {
@@ -15,6 +16,7 @@ export function compactRunEvent(message: RealtimeDelivery): RealtimeDelivery | n
       break;
     case 'tool_end': {
       const details = event.payload.result?.details as { id?: unknown } | undefined;
+      const waiting = projectToolWaitDetails(details);
       const id = details?.id;
       const generatedMediaId = event.payload.status === 'success' && typeof id === 'string' && (
         ((event.payload.toolName === 'music_generation' || event.payload.toolName === 'image_generation') && /^[a-f0-9]{64}$/.test(id))
@@ -22,6 +24,7 @@ export function compactRunEvent(message: RealtimeDelivery): RealtimeDelivery | n
       ) ? id : undefined;
       payload = { toolCallId: event.payload.toolCallId, messageId: event.payload.messageId,
         toolName: event.payload.toolName, status: event.payload.status, activity: event.payload.activity,
+        ...(waiting ? { result: { details: waiting } } : {}),
         ...(generatedMediaId ? { generatedMediaId } : {}),
         ...(event.payload.status === 'success' && event.payload.deliveries?.length
           ? { deliveries: event.payload.deliveries } : {}) };

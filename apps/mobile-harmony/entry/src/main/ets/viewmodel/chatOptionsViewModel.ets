@@ -1,5 +1,8 @@
 import { agentDisplayName } from '../common/agentPresentation';
-import { XopcAgentConfig, XopcChatModel, XopcChatAgent, XopcModelServiceTier, XopcSessionPreparation } from '../model/chat';
+import {
+  XopcAgentConfig, XopcChatModel, XopcChatAgent, XopcModelServiceTier,
+  XopcSessionApprovalGrant, XopcSessionInteractionPolicyPatch, XopcSessionPreparation,
+} from '../model/chat';
 import { XopcLocalSession } from '../model/sessionCommand';
 import { XopcProject, XopcProjectList } from '../model/workspace';
 import { XopcChatRepository } from '../repository/chatRepository';
@@ -35,6 +38,12 @@ export class XopcChatOptionsViewModel {
   private timer: number = -1;
   @Trace thinkingLevel: string = 'off';
   @Trace serviceTier: string = 'default';
+  @Trace approvalTier: string = 'auto';
+  @Trace interactionMode: string = 'default';
+  @Trace approvalGrants: XopcSessionApprovalGrant[] = [];
+  @Trace approvalSaving: boolean = false;
+  @Trace approvalError: string = '';
+  @Trace isDraftConversation: boolean = false;
 
   dispose(): void { this.generation++; this.preparationRequest++; clearInterval(this.timer); this.timer = -1; }
   pause(): void { this.preparationRequest++; clearInterval(this.timer); this.timer = -1; }
@@ -98,6 +107,8 @@ export class XopcChatOptionsViewModel {
       this.preparation = undefined; this.preparationError = ''; this.preparationBusy = false;
       this.configVersion = undefined;
       this.models = []; this.agents = []; this.modelId = ''; this.thinkingLevel = 'off'; this.serviceTier = 'default';
+      this.approvalTier = 'auto'; this.interactionMode = 'default'; this.approvalGrants = [];
+      this.approvalSaving = false; this.approvalError = ''; this.isDraftConversation = false;
     }
     const profile = this.currentProfile();
     if (profile?.gatewayId && profile.deviceId) {
@@ -120,6 +131,8 @@ export class XopcChatOptionsViewModel {
       // materialize the draft while those requests are in flight.
       const draft: XopcLocalSession | undefined = await this.repository.draft(id);
       if (generation !== this.generation) return;
+      this.isDraftConversation = !!draft;
+      void this.refreshInteractionPolicy();
       if (draft?.creation.model?.trim() && !this.modelId.trim()) {
         this.modelId = draft.creation.model.trim();
       }
@@ -329,5 +342,117 @@ export class XopcChatOptionsViewModel {
       if (generation === this.generation) await this.refreshPreparation();
     } catch (error) { if (generation === this.generation) this.preparationError = (error as Error).message; }
     finally { if (generation === this.generation) this.preparationBusy = false; }
+  }
+  approvalSummary(language: string): string {
+    const isZh = language.startsWith('zh');
+    let base: string;
+    if (this.interactionMode === 'plan') {
+      base = isZh ? '只读规划' : 'Plan';
+    } else if (this.approvalTier === 'ask') {
+      base = isZh ? '谨慎确认' : 'Ask for approval';
+    } else if (this.approvalTier === 'full') {
+      base = isZh ? '完全放行' : 'Full access';
+    } else {
+      base = isZh ? '替我审批' : 'Approve for me';
+    }
+    if (this.approvalGrants.length > 0) {
+      return isZh ? base + ' · ' + this.approvalGrants.length + ' 项已记住' : base + ' · ' + this.approvalGrants.length + ' remembered';
+    }
+    return base;
+  }
+  async refreshInteractionPolicy(): Promise<void> {
+    const id = this.conversationId;
+    if (!id || typeof this.repository.interactionPolicy !== 'function') return;
+    const generation = this.generation;
+    try {
+      const payload = await this.repository.interactionPolicy(id);
+      if (generation !== this.generation || this.conversationId !== id) return;
+      this.approvalTier = payload.approvalTier || 'auto';
+      this.interactionMode = payload.policy?.mode === 'plan' ? 'plan' : 'default';
+      this.approvalGrants = Array.isArray(payload.grants) ? payload.grants : [];
+      this.approvalError = '';
+    } catch (_error) {
+      // Keep last known approval policy when Gateway is older or unreachable.
+    }
+  }
+  async selectApprovalTier(tier: string): Promise<boolean> {
+    if (this.approvalSaving || !this.conversationId || tier === this.approvalTier) return false;
+    const previous = this.approvalTier;
+    this.approvalTier = tier;
+    this.approvalSaving = true;
+    this.approvalError = '';
+    const id = this.conversationId;
+    const generation = this.generation;
+    try {
+      const patch: XopcSessionInteractionPolicyPatch = { approvalTier: tier };
+      const updated = await this.repository.updateInteractionPolicy(id, patch);
+      if (generation !== this.generation || this.conversationId !== id) return false;
+      this.approvalTier = updated.approvalTier || tier;
+      this.interactionMode = updated.policy?.mode === 'plan' ? 'plan' : this.interactionMode;
+      if (Array.isArray(updated.grants)) this.approvalGrants = updated.grants;
+      return true;
+    } catch (error) {
+      if (generation === this.generation && this.conversationId === id) {
+        this.approvalTier = previous;
+        this.approvalError = (error as Error).message;
+      }
+      return false;
+    } finally {
+      if (generation === this.generation && this.conversationId === id) {
+        this.approvalSaving = false;
+      }
+    }
+  }
+  async setPlanMode(enabled: boolean): Promise<boolean> {
+    if (this.approvalSaving || !this.conversationId || this.isDraftConversation) return false;
+    const nextMode = enabled ? 'plan' : 'default';
+    if (nextMode === this.interactionMode) return true;
+    const previous = this.interactionMode;
+    this.interactionMode = nextMode;
+    this.approvalSaving = true;
+    this.approvalError = '';
+    const id = this.conversationId;
+    const generation = this.generation;
+    try {
+      const patch: XopcSessionInteractionPolicyPatch = { mode: nextMode };
+      const updated = await this.repository.updateInteractionPolicy(id, patch);
+      if (generation !== this.generation || this.conversationId !== id) return false;
+      this.interactionMode = updated.policy?.mode === 'plan' ? 'plan' : 'default';
+      this.approvalTier = updated.approvalTier || this.approvalTier;
+      if (Array.isArray(updated.grants)) this.approvalGrants = updated.grants;
+      return true;
+    } catch (error) {
+      if (generation === this.generation && this.conversationId === id) {
+        this.interactionMode = previous;
+        this.approvalError = (error as Error).message;
+      }
+      return false;
+    } finally {
+      if (generation === this.generation && this.conversationId === id) {
+        this.approvalSaving = false;
+      }
+    }
+  }
+  async revokeApprovalGrant(grantId: string): Promise<boolean> {
+    if (this.approvalSaving || !this.conversationId || this.isDraftConversation) return false;
+    this.approvalSaving = true;
+    this.approvalError = '';
+    const id = this.conversationId;
+    const generation = this.generation;
+    try {
+      const remaining = await this.repository.revokeApprovalGrant(id, grantId);
+      if (generation !== this.generation || this.conversationId !== id) return false;
+      this.approvalGrants = remaining;
+      return true;
+    } catch (error) {
+      if (generation === this.generation && this.conversationId === id) {
+        this.approvalError = (error as Error).message;
+      }
+      return false;
+    } finally {
+      if (generation === this.generation && this.conversationId === id) {
+        this.approvalSaving = false;
+      }
+    }
   }
 }

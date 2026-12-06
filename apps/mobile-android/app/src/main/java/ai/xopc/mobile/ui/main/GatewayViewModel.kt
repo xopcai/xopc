@@ -29,6 +29,7 @@ import ai.xopc.mobile.gateway.ClarificationCommand
 import ai.xopc.mobile.gateway.SecretRequestSubmitException
 import ai.xopc.mobile.gateway.SecretRequestView
 import ai.xopc.mobile.gateway.SecretSubmission
+import ai.xopc.mobile.gateway.SessionApprovalGrant
 import ai.xopc.mobile.gateway.ConversationRepository
 import ai.xopc.mobile.gateway.NextTurnSuggestion
 import ai.xopc.mobile.gateway.ConversationSummary
@@ -455,6 +456,11 @@ data class ConnectionUiState(
   val modelsLoading: Boolean = false,
   val modelSaving: Boolean = false,
   val modelError: Boolean = false,
+  val approvalTier: String = "auto",
+  val interactionMode: String = "default",
+  val approvalGrants: List<SessionApprovalGrant> = emptyList(),
+  val approvalSaving: Boolean = false,
+  val approvalError: String? = null,
   val agents: List<ConversationAgent> = emptyList(),
   val agentAvatars: Map<String, Bitmap> = emptyMap(),
   val selectedAgentId: String = "",
@@ -698,6 +704,7 @@ class GatewayViewModel internal constructor(application: Application, private va
   private var executionRevision = 0
   private var runStateJob: Job? = null
   private var modelJob: Job? = null
+  private var interactionPolicyJob: Job? = null
   private var agentJob: Job? = null
   private var contextJob: Job? = null
   private var contextPanelJob: Job? = null
@@ -4047,6 +4054,8 @@ class GatewayViewModel internal constructor(application: Application, private va
     val cached = cachedChatSnapshots[id]
     val hasCachedContent = cached != null && (cached.messages.isNotEmpty() || cached.historyTranscriptId != null)
     mutableState.update { it.copy(selectedConversationId = id, desktopChatTarget = cached?.desktopChatTarget,
+      approvalTier = "auto", interactionMode = "default", approvalGrants = emptyList(),
+      approvalSaving = false, approvalError = null,
       taskConversationTaskId = taskId, restoringHomeChat = false,
       automationConfigurationChat = automationConfiguration,
       projectChatOriginId = projectChatOriginId ?: it.projectChatOriginId.takeIf { taskId != null || automationConfiguration },
@@ -4944,9 +4953,39 @@ class GatewayViewModel internal constructor(application: Application, private va
     loadModels(id)
   }
 
+  fun loadInteractionPolicy() {
+    val id = mutableState.value.selectedConversationId ?: return
+    loadInteractionPolicy(id)
+  }
+
+  private fun loadInteractionPolicy(id: String) {
+    if (mutableState.value.selectedConversationId != id) return
+    interactionPolicyJob?.cancel()
+    interactionPolicyJob = viewModelScope.launch {
+      try {
+        val policy = runInterruptible(Dispatchers.IO) { conversations.interactionPolicy(id) }
+        if (mutableState.value.selectedConversationId == id) {
+          mutableState.update {
+            it.copy(
+              approvalTier = policy.approvalTier,
+              interactionMode = policy.mode,
+              approvalGrants = policy.grants,
+              approvalError = null,
+            )
+          }
+        }
+      } catch (error: CancellationException) {
+        throw error
+      } catch (_: Exception) {
+        // Keep last known approval policy when Gateway is older or temporarily unreachable.
+      }
+    }
+  }
+
   private fun loadModels(id: String) {
     if (mutableState.value.selectedConversationId != id) return
     modelJob?.cancel()
+    loadInteractionPolicy(id)
     mutableState.update { it.copy(modelsLoading = true, modelError = false) }
     modelJob = viewModelScope.launch {
       try {
@@ -5038,6 +5077,117 @@ class GatewayViewModel internal constructor(application: Application, private va
       catch (_: Exception) {
         if (mutableState.value.selectedConversationId == id) mutableState.update {
           it.copy(serviceTier = previous, modelSaving = false, modelError = true)
+        }
+      }
+    }
+  }
+
+  fun selectApprovalTier(tier: String) {
+    val current = mutableState.value
+    val id = current.selectedConversationId ?: return
+    if (current.approvalSaving || current.sending || current.activeRunId != null || tier == current.approvalTier) return
+    val previous = current.approvalTier
+    mutableState.update { it.copy(approvalTier = tier, approvalSaving = true, approvalError = null) }
+    viewModelScope.launch {
+      try {
+        val updated = runInterruptible(Dispatchers.IO) {
+          conversations.updateInteractionPolicy(id, approvalTier = tier)
+        }
+        if (mutableState.value.selectedConversationId == id) {
+          mutableState.update {
+            it.copy(
+              approvalTier = updated.approvalTier,
+              interactionMode = updated.mode,
+              approvalGrants = updated.grants,
+              approvalSaving = false,
+              approvalError = null,
+            )
+          }
+        }
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        if (mutableState.value.selectedConversationId == id) {
+          mutableState.update {
+            it.copy(
+              approvalTier = previous,
+              approvalSaving = false,
+              approvalError = error.message ?: "UPDATE_FAILED",
+            )
+          }
+        }
+      }
+    }
+  }
+
+  fun setPlanMode(enabled: Boolean) {
+    val current = mutableState.value
+    val id = current.selectedConversationId ?: return
+    val nextMode = if (enabled) "plan" else "default"
+    if (current.approvalSaving || current.sending || current.activeRunId != null || nextMode == current.interactionMode) return
+    val previous = current.interactionMode
+    mutableState.update { it.copy(interactionMode = nextMode, approvalSaving = true, approvalError = null) }
+    viewModelScope.launch {
+      try {
+        val updated = runInterruptible(Dispatchers.IO) {
+          conversations.updateInteractionPolicy(id, mode = nextMode)
+        }
+        if (mutableState.value.selectedConversationId == id) {
+          mutableState.update {
+            it.copy(
+              approvalTier = updated.approvalTier,
+              interactionMode = updated.mode,
+              approvalGrants = updated.grants,
+              approvalSaving = false,
+              approvalError = null,
+            )
+          }
+        }
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        if (mutableState.value.selectedConversationId == id) {
+          mutableState.update {
+            it.copy(
+              interactionMode = previous,
+              approvalSaving = false,
+              approvalError = error.message ?: "UPDATE_FAILED",
+            )
+          }
+        }
+      }
+    }
+  }
+
+  fun revokeApprovalGrant(grantId: String) {
+    val current = mutableState.value
+    val id = current.selectedConversationId ?: return
+    if (current.approvalSaving) return
+    mutableState.update { it.copy(approvalSaving = true, approvalError = null) }
+    viewModelScope.launch {
+      try {
+        val remaining = runInterruptible(Dispatchers.IO) {
+          conversations.revokeApprovalGrant(id, grantId)
+        }
+        if (mutableState.value.selectedConversationId == id) {
+          mutableState.update {
+            it.copy(
+              approvalGrants = remaining,
+              approvalSaving = false,
+              approvalError = null,
+            )
+          }
+        }
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        if (mutableState.value.selectedConversationId == id) {
+          mutableState.update {
+            it.copy(
+              approvalSaving = false,
+              approvalError = error.message ?: "REVOKE_FAILED",
+            )
+          }
         }
       }
     }

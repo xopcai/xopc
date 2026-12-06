@@ -3,6 +3,7 @@ import { AudioLines, Plus, Send, Square } from 'lucide-react';
 import { memo, useMemo, type HTMLAttributes, type ReactNode } from 'react';
 
 import { ComposerAddMenu, type ComposerAddActions } from './composer-add-menu';
+import { ComposerApprovalTierControl } from './composer-approval-tier-control';
 import { ComposerModelConfigControl } from '@/features/chat/model/composer-model-config-control';
 import { ComposerVoiceInputButton } from '@/features/chat/composer/composer-voice-input-button';
 import { interpolate } from '@/features/chat/composer/composer.types';
@@ -51,6 +52,8 @@ export interface ComposerToolbarProps {
   scheduleAvailable?: boolean;
   schedule?: Pick<ChatSchedule, 'mode' | 'status'>;
   onOpenSchedule?: () => void;
+  conversationId?: string;
+  onApprovePlan?: () => void | Promise<void>;
 }
 
 export function ComposerAttachButton({
@@ -198,6 +201,8 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   scheduleAvailable = false,
   schedule,
   onOpenSchedule,
+  conversationId,
+  onApprovePlan,
 }: ComposerToolbarProps) {
   const scheduleStatus = schedule?.status ?? 'idle';
   const scheduleLabel = m.scheduleButton[
@@ -225,6 +230,14 @@ export const ComposerToolbar = memo(function ComposerToolbar({
           onPickFiles={onPickFiles}
           addActions={mergedAddActions}
         />
+        {conversationId ? (
+          <ComposerApprovalTierControl
+            conversationId={conversationId}
+            disabled={disabled}
+            runBusy={runBusy}
+            onApprovePlan={onApprovePlan}
+          />
+        ) : null}
       </div>
 
       <div className="ml-auto flex min-w-0 items-center gap-1.5">

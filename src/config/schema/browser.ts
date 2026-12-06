@@ -69,9 +69,9 @@ export const BrowserConfigSchema = z
         denylist: z.array(BrowserDomainRuleSchema).default([]),
         protectedPaymentPatterns: z.boolean().default(true),
       }).strict().prefault({}),
-      crossDomainNavigation: z.enum(['allow', 'ask', 'deny']).default('allow').transform((policy) => (policy === 'ask' ? 'allow' : policy)),
-      uploads: z.enum(['allow', 'ask', 'deny']).default('allow').transform((policy) => (policy === 'ask' ? 'allow' : policy)),
-      consequentialActions: z.enum(['allow', 'ask', 'deny']).default('allow').transform((policy) => (policy === 'ask' ? 'allow' : policy)),
+      crossDomainNavigation: z.enum(['allow', 'ask', 'deny']).default('allow'),
+      uploads: z.enum(['allow', 'ask', 'deny']).default('ask'),
+      consequentialActions: z.enum(['allow', 'ask', 'deny']).default('ask'),
     }).strict().prefault({}),
   })
   .strict()
