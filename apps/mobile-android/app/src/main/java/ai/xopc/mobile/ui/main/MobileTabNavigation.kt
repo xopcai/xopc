@@ -577,7 +577,8 @@ internal data class MobileNavSnapshot(
     var changed = false
     val cleaned = stacks.mapValues { (_, stack) ->
       val filtered = stack.filterNot { route ->
-        route is MobileRoute.SessionChat && route.effectiveConversationId == conversationId
+        (route is MobileRoute.SessionChat && route.effectiveConversationId == conversationId) ||
+          (route is MobileRoute.ProjectChat && route.conversationId == conversationId)
       }
       if (filtered.size != stack.size) changed = true
       filtered

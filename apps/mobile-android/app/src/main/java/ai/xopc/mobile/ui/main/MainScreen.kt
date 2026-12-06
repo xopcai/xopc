@@ -235,8 +235,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -1729,17 +1731,6 @@ internal fun MainContent(
     }
   }
 
-  // Automatically pop deleted / 404 ordinary conversation back to Conversations root.
-  var handledUnavailableRevision by remember(gatewayId) { mutableIntStateOf(connection.unavailableConversationRevision) }
-  LaunchedEffect(connection.unavailableConversationRevision) {
-    if (connection.unavailableConversationRevision > handledUnavailableRevision) {
-      handledUnavailableRevision = connection.unavailableConversationRevision
-      connection.unavailableConversationId?.let { missingId ->
-        navState.onConversationDeletedOrMissing(missingId)
-      }
-    }
-  }
-
   fun openConversationRoute(id: String) {
     if (id == assistantConversationId) {
       navState.openPushTarget(PushNavTarget.AdaHome)
@@ -1774,6 +1765,24 @@ internal fun MainContent(
         if (sourceIsCurrent() && !fromRoot) xopcShowToast(voiceContext, R.string.chat_create_error)
       } finally {
         openingOrdinaryDraft = false
+      }
+    }
+  }
+
+  // Automatically replace a deleted / 404 active conversation with a fresh draft, and clean stale routes.
+  var handledUnavailableRevision by remember(gatewayId) { mutableIntStateOf(connection.unavailableConversationRevision) }
+  LaunchedEffect(connection.unavailableConversationRevision) {
+    if (connection.unavailableConversationRevision > handledUnavailableRevision) {
+      handledUnavailableRevision = connection.unavailableConversationRevision
+      connection.unavailableConversationId?.let { missingId ->
+        val wasCurrentVisible = conversationId == missingId ||
+          (topRoute is MobileRoute.SessionChat && topRoute.effectiveConversationId == missingId) ||
+          (topRoute is MobileRoute.ProjectChat && topRoute.conversationId == missingId)
+        navState.onConversationDeletedOrMissing(missingId)
+        if (wasCurrentVisible) {
+          setSidebarOpen(false)
+          openNewOrdinaryDraft(fromRoot = true)
+        }
       }
     }
   }
@@ -3547,7 +3556,18 @@ internal fun MainContent(
             SidebarConversationAction.Rename -> onBeginRename(row.id)
             SidebarConversationAction.Share -> onBeginConversationShare(row.id)
             SidebarConversationAction.Archive -> onToggleArchive(row.id)
-            SidebarConversationAction.Delete -> onBatchConversations(listOf(row.id), "delete")
+            SidebarConversationAction.Delete -> {
+              val deletingCurrent = (topRoute is MobileRoute.SessionChat && topRoute.effectiveConversationId == row.id) ||
+                (topRoute is MobileRoute.ProjectChat && topRoute.conversationId == row.id)
+              onBatchConversations(listOf(row.id), "delete")
+              if (row.id != connection.selectedConversationId) {
+                navState.onConversationDeletedOrMissing(row.id)
+                if (deletingCurrent) {
+                  setSidebarOpen(false)
+                  openNewOrdinaryDraft(fromRoot = true)
+                }
+              }
+            }
           }
         },
         actionError = when {
@@ -4621,9 +4641,12 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
     (connection.runProgress.runningTool != null ||
       !connection.liveMessages.any { it.isVisibleInTimeline() && it.text.isNotBlank() })
   val hasUnanchoredMedia = generatedCards.containsKey("")
-  val leadingRows = if (connection.historyBefore != null) 1 else 0
+  val hasHandoffIncoming = !isAssistantChat && connection.handoffFrom != null
+  val hasHandoffOutgoing = !isAssistantChat && connection.handoffs.isNotEmpty()
+  val leadingRows = (if (hasHandoffIncoming) 1 else 0) + (if (connection.historyBefore != null) 1 else 0)
   val latestRowIndex = leadingRows + displayMessages.size + (if (hasUnanchoredMedia) 1 else 0) +
-    (if (showStagedProgress || showAssistantWaiting) 1 else 0) + answeredSecrets.size
+    (if (showStagedProgress || showAssistantWaiting) 1 else 0) + answeredSecrets.size +
+    (if (hasHandoffOutgoing) 1 else 0)
   var lastTranscript by readingPosition.transcriptId
   LaunchedEffect(connection.historyTranscriptId) {
     val transcript = connection.historyTranscriptId ?: return@LaunchedEffect
@@ -4691,14 +4714,31 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
     if (index >= 0) messageListState.requestScrollToItem(leadingRows + index, -saved.second)
     olderAnchor = null
   }
-  fun scrollMessagesToBottom(force: Boolean = false) {
+  fun isSettledAtBottom(): Boolean {
+    val layout = messageListState.layoutInfo
+    if (layout.viewportSize.height <= 0 || layout.totalItemsCount == 0) return false
+    return latestIsVisible(1) || (!messageListState.canScrollForward && layout.visibleItemsInfo.isNotEmpty())
+  }
+  suspend fun scrollMessagesToBottom(force: Boolean = false) {
     if (jumpJob != null || waitingForUserScrollEnd || olderAnchor != null ||
       (positionedAtLatest && !followBottom && !force)) return
     val layout = messageListState.layoutInfo
-    if (latestRowIndex >= layout.totalItemsCount) return
+    if (layout.viewportSize.height <= 0 || latestRowIndex >= layout.totalItemsCount) return
     if (!latestIsVisible(1) || force) {
       val bottomOffset = (layout.viewportEndOffset - bottomChromePx - latestMarkerPx).coerceAtLeast(0)
-      messageListState.requestScrollToItem(latestRowIndex, -bottomOffset)
+      if (!positionedAtLatest) {
+        // Commit the initial jump before revealing the timeline so frame 1 at index 0 never flashes.
+        messageListState.scrollToItem(latestRowIndex, -bottomOffset)
+        if (!isSettledAtBottom()) {
+          val updated = messageListState.layoutInfo
+          val retryOffset = (updated.viewportEndOffset - bottomChromePx - latestMarkerPx).coerceAtLeast(0)
+          if (latestRowIndex < updated.totalItemsCount) {
+            messageListState.scrollToItem(latestRowIndex, -retryOffset)
+          }
+        }
+      } else {
+        messageListState.requestScrollToItem(latestRowIndex, -bottomOffset)
+      }
     }
     positionedAtLatest = true
     followBottom = true
@@ -4714,9 +4754,10 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         timelineTailHeight, followBottom, waitingForUserScrollEnd)
     }.conflate().collect {
       val latest = latestConnection
-      if (!latest.historyLoading && !latest.historyLoadingOlder &&
-        (latest.messages.isNotEmpty() || latest.liveMessages.isNotEmpty() || latest.optimisticText.isNotBlank() ||
-          generatedMedia.items.isNotEmpty())) scrollMessagesToBottom()
+      val layout = messageListState.layoutInfo
+      if (!latest.historyLoading && !latest.historyLoadingOlder && layout.totalItemsCount > 0) {
+        scrollMessagesToBottom()
+      }
     }
   }
   LaunchedEffect(scrollToTopRevision) {
@@ -4951,11 +4992,27 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             }
           }
         }
-      } else LazyColumn(modifier = Modifier.weight(1f).testTag("assistant-message-list")
-        .nestedScroll(messageScrollDirection),
-        state = messageListState,
-        contentPadding = ChatMessagePadding(bottomChromeInsets, timelineHeaderClearance, bottomGap),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Top)) {
+      } else {
+        val timelineMotionAllowed = rememberMotionAllowed()
+        val timelineRevealed = positionedAtLatest || connection.messages.isEmpty()
+        val timelineAlpha by animateFloatAsState(
+          targetValue = if (timelineRevealed) 1f else 0f,
+          animationSpec = if (timelineRevealed) {
+            tween(
+              durationMillis = xopcMotionDuration(XopcMotionTokens.MicroMs, timelineMotionAllowed),
+              easing = XopcMotionTokens.StandardEasing,
+            )
+          } else {
+            snap()
+          },
+          label = "chat-timeline-reveal",
+        )
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+          LazyColumn(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = timelineAlpha }.testTag("assistant-message-list")
+            .nestedScroll(messageScrollDirection),
+            state = messageListState,
+            contentPadding = ChatMessagePadding(bottomChromeInsets, timelineHeaderClearance, bottomGap),
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Top)) {
         if (!isAssistantChat && connection.handoffFrom != null) {
           val handoffFrom = connection.handoffFrom
           item(key = "assistant-handoff-incoming") {
@@ -5225,6 +5282,13 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
           }
         }
         item(key = "assistant-latest") { Spacer(Modifier.height(1.dp)) }
+      }
+          if (timelineAlpha < 1f) {
+            Box(modifier = Modifier.fillMaxSize().padding(top = headerClearance).graphicsLayer { alpha = 1f - timelineAlpha }) {
+              AssistantHistorySkeleton()
+            }
+          }
+        }
       }
       connection.pendingInput?.let { pending ->
         Card(modifier = Modifier.fillMaxWidth().padding(bottom = bottomChromeHeight).testTag("assistant-pending")) {

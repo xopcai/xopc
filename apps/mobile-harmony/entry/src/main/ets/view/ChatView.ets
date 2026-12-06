@@ -3,7 +3,7 @@ import { loadDesktopChatTarget, reselectDesktopChatTarget, XopcDesktopChatTarget
 import { XopcConversationShare } from './ConversationShare';
 import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import { xopcConfirmDialog, xopcHandoffDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
-import { xopcWithMotion } from '../common/motionTokens';
+import { XOPC_MOTION_MICRO_MS, xopcMotionDuration, xopcWithMotion } from '../common/motionTokens';
 import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcSegmentedTabs } from './SegmentedTabs';
 import { XopcTaskChatHeader } from './TaskChatHeader';
 import { XopcChatRenderKeys } from '../common/chatRenderKeys';
@@ -149,7 +149,7 @@ export struct XopcChatView {
       if (index < 0) return;
       this.locatedMusicRevision = revision;
       this.pauseAutomaticScroll();
-      this.messagesScroller.scrollToIndex(index + (this.chat.hasOlder ? 1 : 0), false, row ? ScrollAlign.START : ScrollAlign.END);
+      this.messagesScroller.scrollToIndex(index + this.leadingListItems(), false, row ? ScrollAlign.START : ScrollAlign.END);
       return;
     }
   }
@@ -443,6 +443,7 @@ export struct XopcChatView {
   @Local olderFailed: boolean = false;
   private initialScrollPending: boolean = true;
   private initialScrollAttempts: number = 0;
+  @Local timelineConcealed: boolean = true;
   private olderGeneration: number = 0;
   private readAloudOwner: number = ++readAloudOwnerSequence;
   private assistantAudioState?: XopcAssistantAudioState;
@@ -543,7 +544,7 @@ export struct XopcChatView {
     const scope = JSON.stringify([profile?.gatewayId || '', profile?.deviceId || '', this.chat.selectedId]);
     if (!this.chat.selectedId || scope === this.draftScope) return;
     clearTimeout(this.draftTimer); this.saveDraft();
-    this.resetMessagePosition(); this.palette.close();
+    this.resetMessagePosition(true); this.palette.close();
     this.olderGeneration++; this.loadingOlder = false; this.olderFailed = false; this.firstVisible = 0;
     const generation = ++this.draftGeneration;
     this.restoringDraft = true; this.draftScope = scope; this.intakeReceipts = []; this.draftComposing = false; this.draft = ''; this.refs = []; this.attachments = [];
@@ -584,6 +585,7 @@ export struct XopcChatView {
       || this.loadingOlder || (this.chat.loading && !this.chat.cachedHistory)) return;
     if (this.scrollTimer !== -1) return;
     const conversationId = this.chat.selectedId;
+    const delayMs = this.initialScrollPending && this.initialScrollAttempts === 0 ? 0 : 16;
     this.scrollTimer = setTimeout((): void => {
       this.scrollTimer = -1;
       if (this.visible && this.activePage && conversationId === this.chat.selectedId && !this.loadingOlder && !this.messageScrollFromUser) {
@@ -592,23 +594,34 @@ export struct XopcChatView {
           const index = saved ? this.messageIndex(saved.rowId) : -1;
           if (saved && index >= 0) {
             this.initialScrollPending = false;
+            this.timelineConcealed = false;
             this.atBottom = false;
             this.messagesScroller.scrollToIndex(index, false, ScrollAlign.START, { extraOffset: LengthMetrics.vp(-saved.offset) });
             return;
           }
           // Virtual rows above the viewport need an explicit index before edge alignment is reliable.
-          const last = this.presentationRows.length + (this.chat.hasOlder ? 1 : 0);
+          const last = this.presentationRows.length + this.leadingListItems();
           this.messagesScroller.scrollToIndex(last, false, ScrollAlign.END);
           this.initialScrollAttempts++;
           this.initialScrollPending = !this.messagesScroller.isAtEnd() && this.initialScrollAttempts < 4;
           if (this.initialScrollPending) this.onMessageChange();
+          else this.timelineConcealed = false;
         } else if (this.atBottom) this.messagesScroller.scrollEdge(Edge.Bottom);
       }
-    }, 16);
+    }, delayMs);
+  }
+  private leadingListItems(): number {
+    return ((!this.assistantConversation && this.chat.handoffFrom) ? 1 : 0) + (this.chat.hasOlder ? 1 : 0);
+  }
+  private initialListIndex(): number {
+    const saved = chatReadingAnchors.get(this.readingScope());
+    const index = saved ? this.messageIndex(saved.rowId) : -1;
+    if (saved && index >= 0) return index;
+    return this.presentationRows.length + this.leadingListItems();
   }
   private messageIndex(id: string): number {
     const index = this.presentationRows.findIndex((row: XopcChatRow): boolean => row.id === id || row.sourceIds?.includes(id) === true);
-    return index < 0 ? index : index + (this.chat.hasOlder ? 1 : 0);
+    return index < 0 ? index : index + this.leadingListItems();
   }
   private readingScope(): string {
     return this.chat.transcriptId ? JSON.stringify([this.draftScope, this.chat.transcriptId]) : '';
@@ -617,7 +630,7 @@ export struct XopcChatView {
     const scope = this.readingScope();
     if (!scope) return;
     if (this.atBottom) { chatReadingAnchors.delete(scope); return; }
-    const header = this.chat.hasOlder ? 1 : 0;
+    const header = this.leadingListItems();
     const index = Math.max(this.firstVisible, header);
     const row = this.presentationRows[index - header];
     if (!row) return;
@@ -630,7 +643,7 @@ export struct XopcChatView {
   }
   private isLatestVisible(): boolean {
     if (this.messagesScroller.isAtEnd()) return true;
-    const footer = this.messagesScroller.getItemRect(this.presentationRows.length + (this.chat.hasOlder ? 1 : 0));
+    const footer = this.messagesScroller.getItemRect(this.presentationRows.length + this.leadingListItems());
     return footer.height > 0 && footer.y + footer.height <= this.messageViewportHeight + 24;
   }
   private updateJumpButton(): void {
@@ -645,13 +658,15 @@ export struct XopcChatView {
   private pauseAutomaticScroll(): void {
     this.atBottom = false;
     this.initialScrollPending = false;
+    this.timelineConcealed = false;
     clearTimeout(this.scrollTimer);
     this.scrollTimer = -1;
   }
-  private resetMessagePosition(): void {
+  private resetMessagePosition(conceal: boolean = false): void {
     clearTimeout(this.scrollTimer); this.scrollTimer = -1; this.messageScrollFromUser = false;
     this.jumpingToBottom = false;
     this.initialScrollPending = true; this.initialScrollAttempts = 0;
+    this.timelineConcealed = conceal;
     this.atBottom = true; this.scrolledTowardLatest = false; this.showJumpBottom = false;
     // A pending prepend may still update rows, but must not restore an obsolete reading anchor.
     this.olderGeneration++; this.loadingOlder = false; this.olderFailed = false;
@@ -667,7 +682,7 @@ export struct XopcChatView {
       this.scrollTimer = -1;
       if (!this.visible || !this.atBottom || this.loadingOlder || conversationId !== this.chat.selectedId) return;
       if (this.messagesScroller.isAtEnd()) return;
-      const last = this.presentationRows.length + (this.chat.hasOlder ? 1 : 0);
+      const last = this.presentationRows.length + this.leadingListItems();
       // Keyboard avoidance already animates the viewport; do not launch a competing scroll animation.
       this.messagesScroller.scrollToIndex(last, false, ScrollAlign.END);
     }, 0);
@@ -717,7 +732,7 @@ export struct XopcChatView {
     let anchorOffset = 0;
     const previousRows = this.chat.rows;
     await this.chat.loadHistory(true, (): void => {
-      const headerCount = this.chat.hasOlder ? 1 : 0;
+      const headerCount = ((!this.assistantConversation && this.chat.handoffFrom) ? 1 : 0) + (this.chat.hasOlder ? 1 : 0);
       const anchorIndex = Math.max(headerCount, this.firstVisible);
       anchor = this.presentationRows[anchorIndex - headerCount]?.id;
       try { anchorOffset = this.messagesScroller.getItemRect(anchorIndex).y - this.messageHeaderClearance; } catch (_) {}
@@ -729,7 +744,8 @@ export struct XopcChatView {
       setTimeout((): void => {
         if (generation !== this.olderGeneration) return;
         if (this.visible && conversationId === this.chat.selectedId && index >= 0) {
-          this.messagesScroller.scrollToIndex(index + (this.chat.hasOlder ? 1 : 0), false, ScrollAlign.START,
+          const headerCount = ((!this.assistantConversation && this.chat.handoffFrom) ? 1 : 0) + (this.chat.hasOlder ? 1 : 0);
+          this.messagesScroller.scrollToIndex(index + headerCount, false, ScrollAlign.START,
             { extraOffset: LengthMetrics.vp(-anchorOffset) });
         }
         this.loadingOlder = false;
@@ -1173,7 +1189,7 @@ export struct XopcChatView {
     if (this.requestedId === this.chat.selectedId) return;
     this.chat.taskId = this.taskId;
     this.dismissComposer(); this.sheetOpen = false; this.scheduleSheetOpen = false; this.scheduleSheetPrefill = undefined;
-    this.resetMessagePosition();
+    this.resetMessagePosition(true);
     this.saveDraft(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.showVoice = false;
     this.options.dispose(); this.context.dispose(); this.prompt.dispose(); this.scheduleVm.dispose();
     this.options = new XopcChatOptionsViewModel(); this.context = new XopcChatContextViewModel();
@@ -1887,7 +1903,7 @@ export struct XopcChatView {
     Stack({ alignContent: Alignment.Bottom }) {
     Column() {
     if (this.chat.loading && !this.chat.rows.length && !this.generatedMediaGroups.size) { this.skeleton() }
-    if (!this.chat.loading && !this.chat.rows.length && !this.chat.liveRow && !this.chat.runId && !this.generatedMediaGroups.size && !this.chat.answeredSecretRequests.length && this.automationSetup) {
+    else if (!this.chat.loading && !this.chat.rows.length && !this.chat.liveRow && !this.chat.runId && !this.generatedMediaGroups.size && !this.chat.answeredSecretRequests.length && this.automationSetup) {
       Column({ space: 8 }) {
         Text($r('app.string.automation_setup_heading')).fontSize(22).fontWeight(FontWeight.Bold)
           .fontColor(this.colors.foreground).textAlign(TextAlign.Center)
@@ -1925,7 +1941,7 @@ export struct XopcChatView {
       }.layoutWeight(1).width('100%')
     } else {
     Stack({ alignContent: Alignment.Bottom }) {
-    List({ space: 16, scroller: this.messagesScroller }) {
+    List({ space: 16, initialIndex: this.initialListIndex(), scroller: this.messagesScroller }) {
       if (!this.assistantConversation && this.chat.handoffFrom) {
         ListItem() {
           this.handoffIncomingBanner()
@@ -2092,6 +2108,14 @@ export struct XopcChatView {
     }.id('chat-message-list').height('100%').width('100%').padding({ left: 16, right: 16 }).cachedCount(3)
       .stackFromEnd(false)
       .contentStartOffset(this.messageHeaderClearance)
+      .opacity(this.timelineConcealed ? 0 : 1)
+      .animation({
+        duration: this.timelineConcealed ? 0 : xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion),
+        curve: Curve.EaseOut,
+      })
+      .onAppear((): void => {
+        if (this.initialScrollPending) this.onMessageChange();
+      })
       .onAreaChange((previous: Area, current: Area): void => { this.onMessageViewportChange(previous, current); })
       .onScrollIndex((start: number, end: number): void => {
         this.firstVisible = start;
@@ -2139,9 +2163,14 @@ export struct XopcChatView {
           this.jumpingToBottom = true;
           this.scrolledTowardLatest = false;
           this.showJumpBottom = false;
-          const last = this.presentationRows.length + (this.chat.hasOlder ? 1 : 0);
+          const last = this.presentationRows.length + this.leadingListItems();
           this.messagesScroller.scrollToIndex(last, true, ScrollAlign.END);
         })
+    }
+    if (this.timelineConcealed) {
+      Column() {
+        this.skeleton()
+      }.width('100%').height('100%').hitTestBehavior(HitTestMode.None)
     }
     }.id('chat-message-viewport').layoutWeight(1).width('100%').backgroundColor(Color.Transparent)
     }

@@ -28,6 +28,32 @@ extension AppState {
         openOrdinaryConversation(.existing(id: id, title: title, agentId: agentId))
     }
 
+    func updateConversationTitle(id: String, title: String) {
+        for (slotID, existing) in sessionConversations where existing.id == id {
+            var updated = existing
+            updated.title = title
+            sessionConversations[slotID] = updated
+        }
+        if var assistant = assistantConversation, assistant.id == id {
+            assistant.title = title
+            assistantConversation = assistant
+        }
+    }
+
+    func replaceDeletedConversationWithNewDraft(_ id: String, defaultAgentId: String) {
+        guard id != assistantConversation?.id else { return }
+        let wasActive = activeConversation?.id == id
+        let fallbackAgent = activeConversation?.agentId
+            ?? sessionConversations[ordinaryRootRoute.slotID]?.agentId
+            ?? defaultAgentId
+        conversationUnavailable(id)
+        if wasActive,
+           selectedTab != .conversations || !path(for: .conversations).isEmpty || activeSessionConversation?.isDraft != true
+        {
+            openOrdinaryConversation(.draft(agentId: fallbackAgent))
+        }
+    }
+
     func conversationUnavailable(_ id: String) {
         guard id != assistantConversation?.id else { return }
         let draftScope = ComposerDraftStore.scope(gatewayConfiguration, conversationID: id)
