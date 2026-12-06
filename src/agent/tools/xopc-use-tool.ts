@@ -34,7 +34,7 @@ const XopcUseToolSchema = Type.Object({
   command: Type.String({
     description:
       'Subcommand for mode: ' +
-      'project (list|get|create|update|pin|unpin|delete|resolve_workspace|list_milestones|create_milestone|update_milestone|delete_milestone|list_updates|create_update|list_context|save_context|remove_context), ' +
+      'project (list|get|compare|create|update|pin|unpin|delete|resolve_workspace|list_milestones|create_milestone|update_milestone|delete_milestone|list_updates|create_update|list_context|save_context|remove_context), ' +
       'automation (list|get|create|update|delete|run|rerun|pause|resume|history|draft|repair_draft|simulate|cancel|read|read_all), ' +
       'note (list|get|project_summaries|history|snapshot|create|append|update|preview_edit|delete), ' +
       'calendar (agenda|list|search|get|create|upsert|batch_upsert|update|delete|check_conflicts|find_free_slots), ' +
@@ -75,6 +75,7 @@ export function createXopcUseTool(deps: XopcUseToolDeps): AgentTool<typeof XopcU
       'To delegate immediate work: mode task, command create, args {title, objective, body, createMode:"start", agentId:"researcher"}; omitting createMode creates a backlog task. ' +
       'To start an existing Task: mode task, command command, args {taskId, type:"start", expectedVersion, commandArgs:{executor:{kind:"agent",agentId:"main"}}}. ' +
       'Use task delegated_tasks / collaboration / collaboration_post for delegated coordination. ' +
+      'Use project compare with args {projectIds:[id1,id2]} to show a project comparison panel in chat. ' +
       'Use project save_context / list_context to record or look up high-value links (GitHub PR/review, Slack threads, docs), key code entry files, or concise decisions so the user can open them quickly from Session Info. ' +
       'Use chat_preview for lightweight UI mockups in the current conversation; create a Local App only when asked for a durable app. ' +
       'For browser_setup, setup, or non-trivial object mutations, load tool_manual({ tool: "xopc_use" }) or configure-xopc first.',
