@@ -64,7 +64,7 @@ describe('chat message layout parity', () => {
     expect(chat).toContain('Repeat<XopcChatRow>(this.presentationRows)');
     expect(chat).not.toContain(".id('chat-assistant-live-card')");
     expect(chat).not.toContain(".id('chat-assistant-running-card')");
-    expect(chat).toContain("List({ space: 16, scroller: this.messagesScroller })");
+    expect(chat).toContain("List({ space: 16, initialIndex: this.initialListIndex(), scroller: this.messagesScroller })");
     expect(chat).toContain(".padding({ left: 16, right: 16 }).cachedCount(3)");
   });
 
