@@ -18,7 +18,7 @@ import {
 	type Model,
 } from '@earendil-works/pi-ai/compat';
 import { existsSync, readFileSync } from 'fs';
-import { resolveConfigValue, resolveHeaders } from '../config/resolve-config-value.js';
+import { resolveHeaders } from '../config/resolve-config-value.js';
 import { getModelsJsonPath } from '../config/models-json.js';
 import type {
 	ModelsJsonConfig,
@@ -26,10 +26,12 @@ import type {
 } from '../config/models-json.js';
 import { validateModelsConfig, getDefaultModelValues } from '../config/models-json.js';
 import { createLogger } from '../utils/logger.js';
-import { getApiKeyFromEnv } from './env-keys.js';
+import { getApiKeyFromEnv, resolveModelApiKeyConfig } from './env-keys.js';
 import { getModelCatalogStore, type CatalogSource, type ModelCatalogStore } from './model-catalog-store.js';
 import { splitProviderModelRef } from './model-ref.js';
 import { isRetiredModelProvider } from './provider-policy.js';
+import { DOMESTIC_PROVIDER_PRESETS, providerConfigFromDomesticPreset } from './domestic-presets.js';
+import { isProviderApiDiscoverable } from './model-discovery.js';
 
 const log = createLogger('ModelRegistry');
 
@@ -43,6 +45,7 @@ interface ProviderOverride {
 /** Result of loading custom models from models.json */
 interface CustomModelsResult {
 	models: Model<Api>[];
+	providers: ModelsJsonConfig['providers'];
 	/** Providers with baseUrl/headers/apiKey overrides for built-in models */
 	overrides: Map<string, ProviderOverride>;
 	/** Per-model overrides: provider -> modelId -> override */
@@ -55,6 +58,7 @@ interface CustomModelsResult {
 function emptyCustomModelsResult(error?: string): CustomModelsResult {
 	return {
 		models: [],
+		providers: {},
 		overrides: new Map(),
 		modelOverrides: new Map(),
 		apiKeyConfigs: new Map(),
@@ -268,7 +272,7 @@ export class ModelRegistry {
 		// First check custom provider configs
 		const keyConfig = this.customProviderApiKeys.get(provider);
 		if (keyConfig) {
-			return resolveConfigValue(keyConfig);
+			return resolveModelApiKeyConfig(provider, keyConfig);
 		}
 		return undefined;
 	}
@@ -312,6 +316,7 @@ export class ModelRegistry {
 		// Load custom models and overrides from models.json
 		const {
 			models: customModels,
+			providers,
 			overrides,
 			modelOverrides,
 			apiKeyConfigs,
@@ -329,10 +334,18 @@ export class ModelRegistry {
 		// Load built-in models with overrides applied
 		const builtInModels = this.loadBuiltInModels(overrides, modelOverrides);
 
-		// Merge custom models
-		const remoteModels = this.loadRemoteModels();
+		const explicitProviders = new Set(customModels.map(model => model.provider));
+		const presetProviders = Object.fromEntries(DOMESTIC_PROVIDER_PRESETS
+			.filter(preset => !explicitProviders.has(preset.id))
+			.map(preset => [preset.id, providerConfigFromDomesticPreset(preset)]));
+		const presetModels = this.parseModels({ providers: presetProviders }).map(model =>
+			this.applyOverrides(model, overrides.get(model.provider), modelOverrides.get(model.provider)?.get(model.id)),
+		);
+		const remoteModels = this.loadRemoteModels(providers).map(model =>
+			this.applyOverrides(model, overrides.get(model.provider), modelOverrides.get(model.provider)?.get(model.id)),
+		);
 		this.models = this.mergeCustomModels(
-			this.mergeCustomModels(builtInModels, remoteModels),
+			this.mergeCustomModels([...builtInModels, ...presetModels], remoteModels),
 			customModels,
 		);
 
@@ -342,7 +355,7 @@ export class ModelRegistry {
 		);
 	}
 
-	private loadRemoteModels(): Model<Api>[] {
+	private loadRemoteModels(providers: ModelsJsonConfig['providers']): Model<Api>[] {
 		let sources: Record<string, CatalogSource>;
 		try {
 			sources = this.catalogStore.load().sources;
@@ -351,7 +364,13 @@ export class ModelRegistry {
 			return [];
 		}
 
-		return Object.values(sources).filter((source) => !isRetiredModelProvider(source.providerId)).flatMap((source) => source.models
+		return Object.entries(sources).filter(([id, source]) => {
+			if (isRetiredModelProvider(source.providerId)) return false;
+			if (!id.startsWith('provider:')) return true;
+			const config = providers[source.providerId];
+			return config?.modelDiscovery?.enabled === true && config.baseUrl === source.baseUrl
+				&& isProviderApiDiscoverable(config.api) && (config.api ?? 'openai-completions') === source.api;
+		}).flatMap(([, source]) => source.models
 			.filter((model) => model.availability === 'available' && model.kind === 'language')
 			.map((model) => ({
 				id: model.id,
@@ -382,27 +401,7 @@ export class ModelRegistry {
 				const providerOverride = overrides.get(provider);
 				const perModelOverrides = modelOverrides.get(provider);
 
-				return models.map((m) => {
-					let model = m;
-
-					// Apply provider-level baseUrl/headers override
-					if (providerOverride) {
-						const resolvedHeaders = resolveHeaders(providerOverride.headers);
-						model = {
-							...model,
-							baseUrl: providerOverride.baseUrl ?? model.baseUrl,
-							headers: resolvedHeaders ? { ...model.headers, ...resolvedHeaders } : model.headers,
-						};
-					}
-
-					// Apply per-model override
-					const modelOverride = perModelOverrides?.get(m.id);
-					if (modelOverride) {
-						model = applyModelOverride(model, modelOverride);
-					}
-
-					return model;
-				});
+				return models.map(model => this.applyOverrides(model, providerOverride, perModelOverrides?.get(model.id)));
 			} catch (err) {
 				const errorMsg = err instanceof Error ? err.message : String(err);
 				log.error({ provider, error: errorMsg }, 'Failed to load built-in models for provider');
@@ -411,9 +410,19 @@ export class ModelRegistry {
 		});
 	}
 
-	/**
-	 * Merge custom models into built-in list (custom wins on conflicts)
-	 */
+	private applyOverrides(model: Model<Api>, provider?: ProviderOverride, override?: ModelOverride): Model<Api> {
+		if (provider) {
+			const headers = resolveHeaders(provider.headers);
+			model = {
+				...model,
+				baseUrl: provider.baseUrl ?? model.baseUrl,
+				headers: headers ? { ...model.headers, ...headers } : model.headers,
+			};
+		}
+		return override ? applyModelOverride(model, override) : model;
+	}
+
+	/** Merge custom models into the catalog (custom wins on conflicts). */
 	private mergeCustomModels(builtInModels: Model<Api>[], customModels: Model<Api>[]): Model<Api>[] {
 		const merged = [...builtInModels];
 		for (const customModel of customModels) {
@@ -482,6 +491,7 @@ export class ModelRegistry {
 
 			return {
 				models: this.parseModels({ ...config, providers: activeProviders }),
+				providers: activeProviders,
 				overrides,
 				modelOverrides,
 				apiKeyConfigs,
@@ -511,6 +521,8 @@ export class ModelRegistry {
 			if (modelDefs.length === 0) continue;
 
 			for (const modelDef of modelDefs) {
+				// Older Ark presets saved an endpoint ID placeholder as a model.
+				if (providerName === 'volcengine-ark' && modelDef.id === 'ep-your-endpoint-id') continue;
 				const api = modelDef.api || providerConfig.api;
 				if (!api) continue;
 
@@ -523,7 +535,7 @@ export class ModelRegistry {
 
 				// If authHeader is true, add Authorization header with resolved API key
 				if (providerConfig.authHeader && providerConfig.apiKey) {
-					const resolvedKey = resolveConfigValue(providerConfig.apiKey);
+					const resolvedKey = resolveModelApiKeyConfig(providerName, providerConfig.apiKey);
 					if (resolvedKey) {
 						headers = { ...headers, Authorization: `Bearer ${resolvedKey}` };
 					}

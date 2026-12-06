@@ -129,6 +129,14 @@ describe('embedded model runtime', () => {
     loadOAuthToken.mockImplementation(getOAuthToken);
   });
 
+  it('registers a BYOK preset with the embedded runtime and uses the saved key', async () => {
+    resolveApiKey.mockImplementationOnce(async () => 'preset-key');
+    const runtime = await createEmbeddedModelRuntime('dashscope-intl');
+
+    expect(runtime.getModel('dashscope-intl', 'qwen3.7-plus')).toMatchObject({ input: ['text', 'image'] });
+    await expect(runtime.getAuth('dashscope-intl')).resolves.toMatchObject({ auth: { apiKey: 'preset-key' } });
+  });
+
   it('loads OpenAI subscription tokens as OAuth credentials', async () => {
     const runtime = await createEmbeddedModelRuntime('openai');
 
