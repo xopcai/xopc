@@ -214,8 +214,9 @@ class UiArchitectureGuardTest {
     val chrome = File(uiMainDir(), "MobileChrome.kt").readText()
     assertTrue("MobileChrome must provide XopcFloatingHeaderScaffold", chrome.contains("fun XopcFloatingHeaderScaffold("))
     assertTrue("MobileChrome must provide XopcHeaderIconButton", chrome.contains("fun XopcHeaderIconButton("))
-    assertTrue("MobileChrome must render static XopcPageHeader title in a CircleShape capsule",
-      chrome.contains("shape = CircleShape,\n            color = floatingPillSurfaceColor"))
+    assertTrue("XopcPageHeader must use a capsule by default", chrome.contains("plainTitle: Boolean = false"))
+    assertTrue("XopcPageHeader must use the floating CircleShape capsule unless a plain title is requested",
+      Regex("""shape = CircleShape,\s*color = if \(plainTitle\) Color\.Transparent else floatingPillSurfaceColor\(""").containsMatchIn(chrome))
 
     val pageSearch = File(uiMainDir(), "PageSearch.kt").readText()
     assertTrue("PageTitleMenu must render in a CircleShape capsule", pageSearch.contains("shape = CircleShape"))
