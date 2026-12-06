@@ -1,5 +1,8 @@
 import { CatalogFactory, SurfaceController, SurfaceControllerFactory, SurfaceErrorCode,
-  UIRendererComponent } from '@arkui-genius/genui';
+  ThemeMode, UIRendererComponent } from '@arkui-genius/genui';
+import { themedChatA2uiPacket } from '../common/chatA2ui';
+import { XOPC_GENERATED_RADIUS_LG } from '../common/generatedTokens';
+import { appThemeColors, XopcThemeColors, xopcThemePreview } from '../common/themePalette';
 import { XopcProjectComparison } from '../model/chat';
 import { gatewaySession } from '../service/gatewaySession';
 
@@ -16,6 +19,7 @@ export struct ProjectComparisonPanel {
   @Param comparison: XopcProjectComparison = { surfaceId: '', messages: [] };
   @Local private controller: SurfaceController | null = null;
   @Local private failed: boolean = false;
+  @Local private colors: XopcThemeColors = appThemeColors;
   private pending: boolean = false;
 
   aboutToAppear(): void {
@@ -29,7 +33,12 @@ export struct ProjectComparisonPanel {
     });
     controller.registerActionReceiver((raw: string): void => { this.inspect(raw); });
     this.controller = controller;
-    for (const packet of this.comparison.messages) controller.handleMessage(JSON.stringify(packet));
+    this.onColorModeChange();
+    const manager = this.getUIContext().getHostContext()?.resourceManager;
+    const light = manager?.getColorSync(xopcThemePreview(this.colors.scheme, false).accent.id);
+    const dark = manager?.getColorSync(xopcThemePreview(this.colors.scheme, true).accent.id);
+    for (const packet of this.comparison.messages) controller.handleMessage(light !== undefined && dark !== undefined
+      ? themedChatA2uiPacket(packet, light, dark) : JSON.stringify(packet));
     const patches = comparisonPatches.get(this.comparison.surfaceId);
     if (patches) {
       for (const packet of patches.values()) controller.handleMessage(JSON.stringify(packet));
@@ -39,6 +48,11 @@ export struct ProjectComparisonPanel {
   aboutToDisappear(): void {
     this.controller?.destroy();
     this.controller = null;
+  }
+
+  @Monitor('colors.light')
+  onColorModeChange(): void {
+    this.controller?.updateThemeMode(this.colors.light ? ThemeMode.LIGHT : ThemeMode.DARK);
   }
 
   private async inspect(raw: string): Promise<void> {
@@ -78,7 +92,8 @@ export struct ProjectComparisonPanel {
       if (this.controller) {
         UIRendererComponent({ surfaceController: this.controller })
       }
-      if (this.failed) Text($r('app.string.chat_project_comparison_failed'))
+      if (this.failed) Text($r('app.string.chat_project_comparison_failed')).fontColor(this.colors.danger)
     }.id('project-comparison-' + this.comparison.surfaceId).width('100%').alignItems(HorizontalAlign.Start)
+      .padding(14).backgroundColor(this.colors.chat.card).borderRadius(this.colors.corner(XOPC_GENERATED_RADIUS_LG))
   }
 }

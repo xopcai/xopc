@@ -268,11 +268,12 @@ struct ChatA2uiSurface: Decodable, Equatable, Identifiable, Sendable {
     let surfaceId: String
     var fallbackMarkdown: String?
     var messagesV1: [JSONValue]?
+    var messagesV09: [JSONValue]?
     var revision: Int?
     var status: String?
 
     var id: String { surfaceId }
-    var canOpen: Bool { messagesV1?.isEmpty == false || fallbackMarkdown?.isEmpty == false }
+    var canOpen: Bool { messagesV1?.isEmpty == false || messagesV09?.isEmpty == false || fallbackMarkdown?.isEmpty == false }
     var hasValidID: Bool {
         surfaceId.range(of: #"^[a-zA-Z0-9._:-]{1,128}$"#, options: .regularExpression) != nil
     }
@@ -284,6 +285,11 @@ struct ChatA2uiSurface: Decodable, Equatable, Identifiable, Sendable {
             result.messagesV1 = messagesV1
         } else {
             result.messagesV1 = incoming.messagesV1
+        }
+        if incoming.messagesV09 == nil || (incoming.revision == nil && messagesV09 != nil) {
+            result.messagesV09 = messagesV09
+        } else {
+            result.messagesV09 = incoming.messagesV09
         }
         result.status = result.status ?? status ?? incoming.status
         return result

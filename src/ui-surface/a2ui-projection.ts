@@ -3,6 +3,7 @@ import {
   A2UI_PROTOCOL_V1,
   A2UI_V09_BASIC_CATALOG_ID,
   A2UI_V1_BASIC_CATALOG_ID,
+  UI_SURFACE_MAX_COMPONENTS,
   type A2uiProtocolVersion,
   type A2uiServerMessage,
   type A2uiV09ServerMessage,
@@ -115,6 +116,63 @@ function projectComponentToV09(component: JsonObject): JsonObject {
   return projected;
 }
 
+function projectComponentsToV09(components: readonly JsonObject[]): JsonObject[] {
+  const projected = components.map(projectComponentToV09);
+  const ids = new Set(projected.map(component => component.id));
+  for (const component of projected.slice()) {
+    if (component.component === 'ChoicePicker' || component.component === 'MultipleChoice') {
+      const multiple = component.variant === 'multiple' || component.variant === 'multipleSelection'
+        || component.multiple === true
+        || (typeof component.maxAllowedSelections === 'number' && component.maxAllowedSelections > 1)
+        || (component.component === 'MultipleChoice' && component.maxAllowedSelections !== 1
+          && component.variant !== 'single' && component.variant !== 'mutuallyExclusive');
+      component.component = 'ChoicePicker';
+      component.variant = multiple ? 'multipleSelection' : 'mutuallyExclusive';
+      component.value ??= component.selections ?? [];
+      if (typeof component.value === 'string') component.value = component.value ? [component.value] : [];
+      delete component.selections;
+      delete component.multiple;
+      delete component.maxAllowedSelections;
+    } else if (component.component === 'Button') {
+      const label = component.label ?? component.text;
+      if (typeof component.child !== 'string' && typeof component.id === 'string'
+        && (typeof label === 'string' || isPlainObject(label)) && projected.length < UI_SURFACE_MAX_COMPONENTS) {
+        const labelId = `${component.id.slice(0, 106)}:button-label`;
+        let childId = labelId;
+        for (let suffix = 1; ids.has(childId); suffix += 1) childId = `${labelId}-${suffix}`;
+        ids.add(childId);
+        component.child = childId;
+        projected.push({ id: childId, component: 'Text', text: label });
+      }
+      delete component.label;
+      delete component.text;
+      if (component.variant === 'secondary') component.variant = 'default';
+    } else if (component.component === 'TextField') {
+      delete component.placeholder;
+    }
+  }
+  return projected;
+}
+
+function projectInitialDataModelToV09(dataModel: JsonObject, components: readonly JsonObject[]): JsonObject {
+  const projected = cloneJsonValue(dataModel);
+  for (const component of components) {
+    if (component.component !== 'ChoicePicker' || !isPlainObject(component.value)) continue;
+    const path = component.value.path;
+    if (typeof path !== 'string' || !path.startsWith('/')) continue;
+    const segments = path.slice(1).split('/').map(segment => segment.replace(/~1/g, '/').replace(/~0/g, '~'));
+    const key = segments.pop() ?? '';
+    let parent: JsonValue | undefined = projected;
+    for (const segment of segments) {
+      parent = isPlainObject(parent) && Object.hasOwn(parent, segment) ? parent[segment] : undefined;
+    }
+    if (isPlainObject(parent) && Object.hasOwn(parent, key) && typeof parent[key] === 'string') {
+      parent[key] = parent[key] ? [parent[key]] : [];
+    }
+  }
+  return projected;
+}
+
 function projectComponentToV1(component: JsonObject): JsonObject {
   const projected = convertBindingsToV1(component) as JsonObject;
   if (projected.component === 'Text' && typeof projected.text === 'string') {
@@ -144,6 +202,7 @@ export function projectA2uiV1MessagesToV09(messagesV1: readonly A2uiV1ServerMess
   for (const message of messagesV1) {
     if ('createSurface' in message) {
       const { surfaceId, catalogId, components, dataModel } = message.createSurface;
+      const projectedComponents = components && projectComponentsToV09(components);
       projected.push({
         version: A2UI_PROTOCOL_V09,
         createSurface: {
@@ -151,12 +210,12 @@ export function projectA2uiV1MessagesToV09(messagesV1: readonly A2uiV1ServerMess
           catalogId: rewriteCatalogIdToV09(catalogId),
         },
       });
-      if (components !== undefined) {
+      if (projectedComponents !== undefined) {
         projected.push({
           version: A2UI_PROTOCOL_V09,
           updateComponents: {
             surfaceId,
-            components: components.map(component => projectComponentToV09(component as JsonObject)),
+            components: projectedComponents,
           },
         });
       }
@@ -166,7 +225,7 @@ export function projectA2uiV1MessagesToV09(messagesV1: readonly A2uiV1ServerMess
           updateDataModel: {
             surfaceId,
             path: '/',
-            value: cloneJsonValue(dataModel as JsonObject),
+            value: projectInitialDataModelToV09(dataModel, projectedComponents ?? []),
           },
         });
       }
@@ -178,9 +237,7 @@ export function projectA2uiV1MessagesToV09(messagesV1: readonly A2uiV1ServerMess
         version: A2UI_PROTOCOL_V09,
         updateComponents: {
           surfaceId: message.updateComponents.surfaceId,
-          components: message.updateComponents.components.map(component =>
-            projectComponentToV09(component as JsonObject),
-          ),
+          components: projectComponentsToV09(message.updateComponents.components),
         },
       });
       continue;
