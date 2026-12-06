@@ -112,6 +112,7 @@ interface RenderContext {
 }
 
 const MAX_RENDER_DEPTH = 32;
+const MAX_LIST_TEMPLATE_ITEMS = 200;
 
 const SAFE_ICON_ALLOWLIST: Record<string, LucideIcon> = {
   activity: Activity,
@@ -200,7 +201,11 @@ export function isSafeImageUrl(rawUrl: string): boolean {
   if (!trimmed) return false;
   if (/[\u0000-\u001F\u007F]/.test(trimmed)) return false;
 
-  if (trimmed.startsWith('//')) return false;
+  const queryOrHashIndex = trimmed.search(/[?#]/);
+  const pathPrefix = queryOrHashIndex === -1 ? trimmed : trimmed.slice(0, queryOrHashIndex);
+  if (trimmed.startsWith('//') || trimmed.startsWith('/\\') || pathPrefix.includes('\\')) {
+    return false;
+  }
   if (trimmed.startsWith('/') || trimmed.startsWith('./') || trimmed.startsWith('../')) {
     return true;
   }
@@ -411,7 +416,7 @@ function A2uiTabsNode({
           const selected = idx === safeIndex;
           return (
             <button
-              key={tab.key}
+              key={`${tab.key}:${idx}`}
               id={`${tabListId}-tab-${idx}`}
               type="button"
               role="tab"
@@ -437,7 +442,7 @@ function A2uiTabsNode({
         aria-labelledby={`${tabListId}-tab-${safeIndex}`}
         className="min-w-0"
       >
-        <A2uiNode id={current.child} scopePath={scopePath} depth={depth + 1} ctx={ctx} />
+        <A2uiNode key={`${current.key}:${safeIndex}`} id={current.child} scopePath={scopePath} depth={depth + 1} ctx={ctx} />
       </div>
     </div>
   );
@@ -664,8 +669,8 @@ function A2uiChoicePickerNode({
           triggerClassName="h-9"
           onChange={(event) => handleSingleChange(event.target.value)}
         >
-          {options.map((opt) => (
-            <SelectOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+          {options.map((opt, idx) => (
+            <SelectOption key={`${opt.value}:${idx}`} value={opt.value} disabled={opt.disabled}>
               {opt.label}
             </SelectOption>
           ))}
@@ -704,14 +709,14 @@ function A2uiChoicePickerNode({
     <fieldset className="flex min-w-0 flex-col gap-1.5" data-a2ui-component={node.component}>
       {label ? <legend className="mb-0.5 text-xs font-medium text-fg-muted">{label}</legend> : null}
       <div className="flex flex-wrap gap-1.5">
-        {options.map((opt) => {
+        {options.map((opt, idx) => {
           const selected = currentValues.includes(opt.value);
           const atLimit =
             !selected && maxAllowed !== undefined && currentValues.length >= maxAllowed;
           const optDisabled = fieldDisabled || opt.disabled || atLimit;
           return (
             <label
-              key={opt.value}
+              key={`${opt.value}:${idx}`}
               className={cn(
                 'inline-flex min-h-8 items-center gap-2 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors',
                 selected
@@ -994,7 +999,7 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
           className={cn(
             'flex min-w-0 flex-1 flex-col',
             gapClass(node.gap ?? node.spacing, 'gap-2.5'),
-            alignClass(node.alignment),
+            alignClass(node.alignment ?? node.align),
             justifyClass(node.distribution ?? node.justify),
           )}
           data-a2ui-component="Column"
@@ -1020,7 +1025,7 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
             'flex min-w-0 items-center',
             node.wrap === false ? 'flex-nowrap' : 'flex-wrap',
             gapClass(node.gap ?? node.spacing, 'gap-2.5'),
-            alignClass(node.alignment),
+            alignClass(node.alignment ?? node.align),
             justifyClass(node.distribution ?? node.justify),
           )}
           data-a2ui-component="Row"
@@ -1101,11 +1106,13 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
         const collection = resolveA2uiValue({ '@path': targetPath }, ctx.state.dataModel);
         const itemScopes: string[] = [];
         if (Array.isArray(collection)) {
-          for (let i = 0; i < collection.length; i += 1) {
+          const limit = Math.min(collection.length, MAX_LIST_TEMPLATE_ITEMS);
+          for (let i = 0; i < limit; i += 1) {
             itemScopes.push(`${targetPath === '/' ? '' : targetPath}/${i}`);
           }
         } else if (isA2uiPlainObject(collection)) {
           for (const key of Object.keys(collection)) {
+            if (itemScopes.length >= MAX_LIST_TEMPLATE_ITEMS) break;
             itemScopes.push(
               `${targetPath === '/' ? '' : targetPath}/${escapeJsonPointerSegment(key)}`,
             );
@@ -1191,7 +1198,7 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
 
       return (
         <img
-          src={url}
+          src={url.trim()}
           alt={alt}
           loading="lazy"
           referrerPolicy="no-referrer"
@@ -1205,7 +1212,10 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
       const rawName = asDisplayString(
         resolveA2uiValue(node.name ?? node.icon, ctx.state.dataModel, scopePath),
       );
-      const IconComponent = SAFE_ICON_ALLOWLIST[normalizeIconName(rawName)];
+      const normalizedName = normalizeIconName(rawName);
+      const IconComponent = Object.hasOwn(SAFE_ICON_ALLOWLIST, normalizedName)
+        ? SAFE_ICON_ALLOWLIST[normalizedName]
+        : undefined;
       if (!IconComponent) return null;
       const sizeRaw = asDisplayString(resolveA2uiValue(node.size, ctx.state.dataModel, scopePath));
       const sizeClass = sizeRaw === 'sm' ? 'size-3.5' : sizeRaw === 'lg' ? 'size-5' : 'size-4';
@@ -1225,12 +1235,15 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
       const tone =
         asDisplayString(resolveA2uiValue(node.tone ?? node.variant, ctx.state.dataModel, scopePath)) ||
         'neutral';
+      const toneClass = Object.hasOwn(TONE_BADGE_CLASS, tone)
+        ? TONE_BADGE_CLASS[tone]
+        : TONE_BADGE_CLASS.neutral;
       return (
         <span
           data-a2ui-component="XopcBadge"
           className={cn(
             'inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium',
-            TONE_BADGE_CLASS[tone] ?? TONE_BADGE_CLASS.neutral,
+            toneClass,
           )}
         >
           {label}
@@ -1287,6 +1300,9 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
       const tone =
         asDisplayString(resolveA2uiValue(node.tone ?? node.variant, ctx.state.dataModel, scopePath)) ||
         'accent';
+      const progressToneClass = Object.hasOwn(TONE_PROGRESS_CLASS, tone)
+        ? TONE_PROGRESS_CLASS[tone]
+        : TONE_PROGRESS_CLASS.accent;
       const showPercent = node.showPercent !== false;
 
       return (
@@ -1308,7 +1324,7 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
             <div
               className={cn(
                 'h-full rounded-full transition-[width] duration-200',
-                TONE_PROGRESS_CLASS[tone] ?? TONE_PROGRESS_CLASS.accent,
+                progressToneClass,
               )}
               style={{ width: `${percent}%` }}
             />
@@ -1323,7 +1339,7 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
         ? resolveA2uiValue(node.locator, ctx.state.dataModel, scopePath)
         : {
             kind: resolveA2uiValue(node.resourceKind ?? node.kind, ctx.state.dataModel, scopePath),
-            id: resolveA2uiValue(node.resourceId ?? node.targetId ?? node.id, ctx.state.dataModel, scopePath),
+            id: resolveA2uiValue(node.resourceId ?? node.targetId, ctx.state.dataModel, scopePath),
             ...(node.runId !== undefined
               ? { runId: resolveA2uiValue(node.runId, ctx.state.dataModel, scopePath) }
               : {}),

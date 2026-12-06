@@ -308,4 +308,45 @@ describe('InlineMcpApp', () => {
       presentation.fallbackMarkdown,
     );
   });
+
+  it('does not re-fetch or reload iframe when UI language toggles', async () => {
+    const html = '<!doctype html><html><body><h1>Locale Stable</h1></body></html>';
+    mock.apiFetch.mockResolvedValue(makeHtmlResponse(html));
+    mock.fetchJson.mockResolvedValue({
+      ok: true,
+      surface: { surfaceId: 'surf_mcp_lang', status: 'active', uiMeta: {} },
+    });
+
+    const presentation = buildPresentation('surf_mcp_lang');
+    await act(async () => {
+      root.render(
+        <InlineMcpApp
+          presentation={presentation}
+          conversationId="conv_lang"
+          language="en"
+          mode="inline"
+        />,
+      );
+    });
+    await flushUi();
+
+    expect(mock.apiFetch).toHaveBeenCalledTimes(1);
+    const iframeBefore = container.querySelector('iframe');
+    expect(iframeBefore).not.toBeNull();
+
+    await act(async () => {
+      root.render(
+        <InlineMcpApp
+          presentation={presentation}
+          conversationId="conv_lang"
+          language="zh"
+          mode="inline"
+        />,
+      );
+    });
+    await flushUi();
+
+    expect(mock.apiFetch).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('iframe')).toBe(iframeBefore);
+  });
 });

@@ -306,6 +306,28 @@ describe('emit_a2ui_surface tool', () => {
       ok: false,
       error: expect.stringContaining('Invalid actionBindings'),
     });
+
+    // LLM-emitted surfaces must not bind direct_capability
+    const directCapAttempt = await tool.execute('call-direct-cap', {
+      surfaceId: 'surface_no_direct_cap',
+      title: 'Attempted Direct Capability',
+      components: [{ id: 'root', component: 'Text', text: 'Hello' }],
+      actionBindings: {
+        archiveNote: {
+          kind: 'direct_capability',
+          capabilityId: 'xopc.notes.archive',
+          scopes: ['workspace.write'],
+          syncToModel: 'none',
+          requiresApproval: false,
+        },
+      },
+      fallbackMarkdown: 'Hello',
+    });
+    expect(parseToolText(directCapAttempt)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('direct_capability'),
+    });
+    expect(getUiSurface('surface_no_direct_cap')).toBeUndefined();
   });
 });
 
@@ -460,6 +482,69 @@ describe('update_a2ui_surface tool', () => {
       error: expect.stringContaining('JSON Pointer'),
     });
     expect(emitStreamEvent).not.toHaveBeenCalled();
+  });
+
+  it('rejects component updates that introduce cycles across existing spec, prior patches, and incoming components', async () => {
+    setupDb();
+    const emitStreamEvent = vi.fn();
+
+    const emitTool = createEmitA2uiSurfaceTool({
+      getConversationId: () => 'conv-1',
+      getTranscriptId: () => 'tr-1',
+    });
+    const updateTool = createUpdateA2uiSurfaceTool({
+      getConversationId: () => 'conv-1',
+      getTranscriptId: () => 'tr-1',
+      emitStreamEvent,
+    });
+
+    await emitTool.execute('call-emit-tree', {
+      surfaceId: 'cycle_guard_surface',
+      title: 'Tree Surface',
+      components: [
+        { id: 'root', component: 'Column', children: ['node_a'] },
+        { id: 'node_a', component: 'Text', text: 'Leaf A' },
+      ],
+      fallbackMarkdown: 'Tree',
+    });
+
+    // 1. Cycle pointing back to existing spec node ("root") must be rejected.
+    const backToRoot = await updateTool.execute('call-cycle-root', {
+      surfaceId: 'cycle_guard_surface',
+      components: [
+        { id: 'node_a', component: 'Column', children: ['root'] },
+      ],
+    });
+    expect(parseToolText(backToRoot)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('Cycle'),
+    });
+    expect(getUiSurface('cycle_guard_surface')?.revision).toBe(1);
+    expect(emitStreamEvent).not.toHaveBeenCalled();
+
+    // 2. Valid update adds node_a -> node_b (persisted in dataPatches).
+    const validExpand = await updateTool.execute('call-valid-expand', {
+      surfaceId: 'cycle_guard_surface',
+      components: [
+        { id: 'node_a', component: 'Column', children: ['node_b'] },
+        { id: 'node_b', component: 'Text', text: 'Leaf B' },
+      ],
+    });
+    expect(parseToolText(validExpand)).toMatchObject({ ok: true, revision: 2 });
+
+    // 3. Subsequent update making node_b -> node_a (cycle across prior patch + incoming update) must be rejected.
+    const crossPatchCycle = await updateTool.execute('call-cross-patch-cycle', {
+      surfaceId: 'cycle_guard_surface',
+      components: [
+        { id: 'node_b', component: 'Column', children: ['node_a'] },
+      ],
+    });
+    expect(parseToolText(crossPatchCycle)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('Cycle'),
+    });
+    expect(getUiSurface('cycle_guard_surface')?.revision).toBe(2);
+    expect(emitStreamEvent).toHaveBeenCalledTimes(1);
   });
 });
 

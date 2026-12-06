@@ -9,11 +9,14 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mock = vi.hoisted(() => ({ fetchJson: vi.fn() }));
-vi.mock('@/lib/fetch', () => ({ fetchJson: mock.fetchJson }));
+const mock = vi.hoisted(() => ({ apiFetch: vi.fn(), fetchJson: vi.fn() }));
+vi.mock('@/lib/fetch', () => ({ apiFetch: mock.apiFetch, fetchJson: mock.fetchJson }));
 vi.mock('@/lib/url', () => ({ apiUrl: (path: string) => path }));
 
-import { UI_SURFACE_TOAST_EVENT } from '@/features/chat/ui-surface/host-effects';
+import {
+  UI_SURFACE_PERMISSION_REVIEW_EVENT,
+  UI_SURFACE_TOAST_EVENT,
+} from '@/features/chat/ui-surface/host-effects';
 import { UiSurfaceSidepaneHost } from '@/features/chat/ui-surface/ui-surface-sidepane-host';
 import { useUiSurfaceStore } from '@/features/chat/ui-surface/ui-surface-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
@@ -29,6 +32,15 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
+
+function makeJsonResponse(body: unknown, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    statusText: status === 200 ? 'OK' : 'Forbidden',
+    json: async () => body,
+  } as unknown as Response;
+}
 
 function setNativeInputValue(element: HTMLInputElement | HTMLTextAreaElement, value: string): void {
   const proto =
@@ -261,15 +273,18 @@ describe('A2uiSurfacePanel', () => {
     expect(isSafeImageUrl('data:image/svg+xml,<svg/>')).toBe(false);
     expect(isSafeImageUrl('http://insecure.example.com/a.png')).toBe(false);
     expect(isSafeImageUrl('//protocol-relative.example.com/a.png')).toBe(false);
+    expect(isSafeImageUrl('/\\evil.com/x.png')).toBe(false);
+    expect(isSafeImageUrl('/assets\\evil.png')).toBe(false);
+    expect(isSafeImageUrl('https://example.com/img.png?q=a\\b')).toBe(true);
   });
 
   it('renders a form, updates two-way bound inputs, submits action, applies patches, dispatches effects, and locks on submitted', async () => {
     const toastListener = vi.fn();
     window.addEventListener(UI_SURFACE_TOAST_EVENT, toastListener);
 
-    mock.fetchJson.mockImplementation(async (url: string, init?: RequestInit) => {
+    mock.apiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
       if (init?.method === 'POST' && url === '/api/ui-surfaces/surf_form_1/actions') {
-        return {
+        return makeJsonResponse({
           ok: true,
           surfaceId: 'surf_form_1',
           status: 'submitted',
@@ -287,9 +302,9 @@ describe('A2uiSurfacePanel', () => {
           effects: [
             { kind: 'toast', level: 'success', title: 'Submitted', message: 'Launch confirmed' },
           ],
-        };
+        });
       }
-      throw new Error('no persisted hydration');
+      throw new Error('unexpected apiFetch call');
     });
 
     try {
@@ -345,7 +360,7 @@ describe('A2uiSurfacePanel', () => {
       });
 
       // Verify POST payload contains updated reactive values
-      const postCall = mock.fetchJson.mock.calls.find(
+      const postCall = mock.apiFetch.mock.calls.find(
         ([url, init]) => url === '/api/ui-surfaces/surf_form_1/actions' && (init as RequestInit)?.method === 'POST',
       );
       expect(postCall).toBeDefined();
@@ -378,9 +393,9 @@ describe('A2uiSurfacePanel', () => {
 
   it('renders a comparison card, supports sidepane expansion, and renders inside UiSurfaceSidepaneHost', async () => {
     const presentation = buildComparisonPresentation('surf_cmp_1');
-    mock.fetchJson.mockImplementation(async (url: string, init?: RequestInit) => {
+    mock.apiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
       if (init?.method === 'POST' && url === '/api/ui-surfaces/surf_cmp_1/actions') {
-        return {
+        return makeJsonResponse({
           ok: true,
           surfaceId: 'surf_cmp_1',
           status: 'active',
@@ -396,9 +411,9 @@ describe('A2uiSurfacePanel', () => {
             },
           ],
           effects: [],
-        };
+        });
       }
-      throw new Error('no hydration');
+      throw new Error('unexpected apiFetch call');
     });
 
     await act(async () =>
@@ -620,5 +635,176 @@ describe('A2uiSurfacePanel', () => {
     } finally {
       window.removeEventListener('navigate-to-chat', navListener);
     }
+  });
+
+  it('guards prototype keys in Icon/XopcBadge/XopcProgress and blocks backslash-prefixed image URLs', async () => {
+    const surfaceId = 'surf_sec_proto';
+    const presentation: A2uiSurfacePresentation = {
+      kind: 'a2ui_surface',
+      surfaceId,
+      protocolVersion: A2UI_PROTOCOL_V1,
+      catalogId: A2UI_XOPC_CATALOG_ID,
+      title: 'Security Guard Test',
+      preferredDisplayMode: 'inline',
+      status: 'active',
+      messagesV1: [
+        {
+          version: A2UI_PROTOCOL_V1,
+          createSurface: {
+            surfaceId,
+            catalogId: A2UI_XOPC_CATALOG_ID,
+            components: [
+              { id: 'root', component: 'Column', children: ['proto_icon', 'proto_badge', 'proto_progress', 'evil_img'] },
+              { id: 'proto_icon', component: 'Icon', name: 'constructor' },
+              { id: 'proto_badge', component: 'XopcBadge', label: 'Safe Badge', tone: 'constructor' },
+              { id: 'proto_progress', component: 'XopcProgress', label: 'Safe Progress', value: 40, tone: 'toString' },
+              { id: 'evil_img', component: 'Image', url: '/\\evil.com/x.png', alt: 'Backslash URL' },
+            ],
+            dataModel: {},
+          },
+        },
+      ],
+      fallbackMarkdown: 'Security Guard Test',
+    };
+
+    await act(async () =>
+      root.render(
+        <A2uiSurfacePanel
+          presentation={presentation}
+          conversationId="conv-sec"
+          language="en"
+          mode="inline"
+        />,
+      ),
+    );
+
+    expect(container.querySelector('[data-a2ui-component="Icon"]')).toBeNull();
+    const badge = container.querySelector('[data-a2ui-component="XopcBadge"]');
+    expect(badge?.textContent).toBe('Safe Badge');
+    expect(badge?.className).toContain('bg-surface-inset');
+    expect(container.querySelector('[data-a2ui-component="XopcProgress"]')).not.toBeNull();
+    expect(container.querySelector('[data-a2ui-blocked-url="true"]')).not.toBeNull();
+    expect(container.querySelector('img')).toBeNull();
+  });
+
+  it('dispatches open_permission_review host effect on 403 APPROVAL_REQUIRED action response', async () => {
+    const reviewListener = vi.fn();
+    window.addEventListener(UI_SURFACE_PERMISSION_REVIEW_EVENT, reviewListener);
+
+    const presentation = buildComparisonPresentation('surf_approval_1');
+    mock.apiFetch.mockResolvedValueOnce(
+      makeJsonResponse(
+        {
+          ok: false,
+          code: 'APPROVAL_REQUIRED',
+          error: 'Action "inspectProject" requires user approval',
+          effects: [{ kind: 'open_permission_review', requestId: 'req_approve_7' }],
+        },
+        403,
+      ),
+    );
+
+    try {
+      await act(async () =>
+        root.render(
+          <A2uiSurfacePanel
+            presentation={presentation}
+            conversationId="conv-approval"
+            language="en"
+            mode="inline"
+          />,
+        ),
+      );
+
+      const inspectBtn = container.querySelector('button[data-a2ui-action="inspectProject"]') as HTMLButtonElement;
+      await act(async () => {
+        inspectBtn.click();
+      });
+
+      expect(reviewListener).toHaveBeenCalledTimes(1);
+      const detail = (reviewListener.mock.calls[0]?.[0] as CustomEvent<{ requestId?: string }>).detail;
+      expect(detail).toEqual({ requestId: 'req_approve_7' });
+    } finally {
+      window.removeEventListener(UI_SURFACE_PERMISSION_REVIEW_EVENT, reviewListener);
+    }
+  });
+
+  it('does not double-apply array append patches across remounts when serverRevision is unchanged', async () => {
+    const surfaceId = 'surf_append_once';
+    const presentation: A2uiSurfacePresentation = {
+      kind: 'a2ui_surface',
+      surfaceId,
+      protocolVersion: A2UI_PROTOCOL_V1,
+      catalogId: A2UI_V1_BASIC_CATALOG_ID,
+      title: 'Append Test',
+      preferredDisplayMode: 'inline',
+      status: 'active',
+      messagesV1: [
+        {
+          version: A2UI_PROTOCOL_V1,
+          createSurface: {
+            surfaceId,
+            catalogId: A2UI_V1_BASIC_CATALOG_ID,
+            components: [
+              {
+                id: 'root',
+                component: 'List',
+                children: { template: { componentId: 'item_text', dataBinding: '/items' } },
+              },
+              { id: 'item_text', component: 'Text', text: { '@path': 'label' } },
+            ],
+            dataModel: { items: [{ label: 'Initial' }] },
+          },
+        },
+      ],
+      fallbackMarkdown: 'Append Test',
+    };
+
+    const hydratedPayload = {
+      ok: true,
+      surface: {
+        surfaceId,
+        status: 'active',
+        revision: 2,
+        spec: presentation.messagesV1,
+        dataPatches: [
+          {
+            version: A2UI_PROTOCOL_V1,
+            updateDataModel: {
+              surfaceId,
+              path: '/items/-',
+              value: { label: 'AppendedOnce' },
+            },
+          },
+        ],
+      },
+    };
+    mock.fetchJson.mockResolvedValue(hydratedPayload);
+
+    await act(async () =>
+      root.render(
+        <A2uiSurfacePanel
+          presentation={presentation}
+          conversationId="conv-append"
+          language="en"
+          mode="inline"
+        />,
+      ),
+    );
+    expect(container.textContent?.match(/AppendedOnce/g)).toHaveLength(1);
+
+    // Unmount and remount in sidepane mode — hydration returns the same revision 2.
+    await act(async () => root.render(<div />));
+    await act(async () =>
+      root.render(
+        <A2uiSurfacePanel
+          presentation={presentation}
+          conversationId="conv-append"
+          language="en"
+          mode="sidepane"
+        />,
+      ),
+    );
+    expect(container.textContent?.match(/AppendedOnce/g)).toHaveLength(1);
   });
 });
