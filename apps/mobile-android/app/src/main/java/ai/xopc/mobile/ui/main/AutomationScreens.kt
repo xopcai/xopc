@@ -6,7 +6,6 @@ import ai.xopc.mobile.gateway.AutomationSummary
 import ai.xopc.mobile.theme.themedCorners
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,7 +21,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -37,11 +35,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,39 +49,15 @@ import java.util.Date
 import java.util.UUID
 
 @Composable
-internal fun AutomationFilterButton(filter: String, onSelect: (String) -> Unit) {
-  var menuOpen by rememberSaveable { mutableStateOf(false) }
-  Box {
-    XopcHeaderIconButton(onClick = { menuOpen = true }, accent = filter != "all",
-      modifier = Modifier.testTag("automation-filter-menu")) {
-      ActionIcon(R.drawable.action_filter, contentDescription = stringResource(R.string.automation_filter),
-        color = if (filter == "all") MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary)
-    }
-    DropdownMenu(menuOpen, { menuOpen = false }, shape = themedCorners(18)) {
-      listOf(
-        "all" to R.string.progress_filter_all, "enabled" to R.string.automation_enabled,
-        "paused" to R.string.automation_paused, "attention" to R.string.automation_attention,
-      ).forEach { (key, label) ->
-        val current = filter == key
-        DropdownMenuItem(text = { Text(stringResource(label)) },
-          trailingIcon = if (current) ({ Text("✓") }) else null,
-          modifier = Modifier.testTag("automation-filter-$key").semantics { selected = current },
-          onClick = { menuOpen = false; onSelect(key) })
-      }
-    }
-  }
-}
-
-@Composable
 internal fun AutomationListContent(state: AutomationUiState, gatewayId: String?,
-  onRefresh: () -> Unit, onOpen: (String) -> Unit, searchOpen: Boolean, filter: String = "all",
+  onRefresh: () -> Unit, onOpen: (String) -> Unit, searchOpen: Boolean, filter: String = "all", onFilter: (String) -> Unit = {},
   onEdit: (String) -> Unit = {}, onToggle: (String, String) -> Unit = { _, _ -> },
   onDelete: (String, String) -> Unit = { _, _ -> }, onSchedule: (String) -> Unit = {}) {
   var search by rememberSaveable(gatewayId, searchOpen) { mutableStateOf("") }
   val query = search.trim()
+  var ideasOpen by rememberSaveable(gatewayId) { mutableStateOf(false) }
   val shown = state.items.filter { item ->
-    (item.name.contains(query, ignoreCase = true) || item.description.contains(query, ignoreCase = true)
-      || item.instruction.contains(query, ignoreCase = true)) && when (filter) {
+    item.name.contains(query, ignoreCase = true) && when (filter) {
       "enabled" -> item.enabled
       "paused" -> !item.enabled
       "attention" -> item.lastRunStatus in setOf("failed", "timeout", "timed_out")
@@ -92,7 +66,8 @@ internal fun AutomationListContent(state: AutomationUiState, gatewayId: String?,
   }
   val motionAllowed = rememberMotionAllowed()
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
-  Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+  Column(modifier = Modifier.fillMaxSize().padding(top = headerTopPadding),
+    verticalArrangement = Arrangement.spacedBy(8.dp)) {
     androidx.compose.animation.AnimatedVisibility(
       visible = searchOpen,
       enter = xopcExpandPanelEnter(motionAllowed, Alignment.Top),
@@ -101,14 +76,20 @@ internal fun AutomationListContent(state: AutomationUiState, gatewayId: String?,
       XopcPageSearchField(
         query = search,
         onQueryChange = { search = it },
-        placeholder = stringResource(R.string.progress_search),
+        placeholder = stringResource(R.string.automation_search),
         tag = "automation-search",
         autoFocus = true,
-        modifier = Modifier.padding(top = headerTopPadding),
       )
     }
-    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp),
-      contentPadding = PaddingValues(top = if (searchOpen) 0.dp else headerTopPadding, bottom = 12.dp)) {
+    SegmentedTabs(
+      listOf(
+        "all" to R.string.progress_filter_all, "enabled" to R.string.automation_enabled,
+        "paused" to R.string.automation_paused, "attention" to R.string.automation_attention,
+      ).map { (key, label) -> SegmentOption(key, stringResource(label), "automation-filter-$key") },
+      filter, onFilter, minimumSegmentWidth = 56.dp, swipeToSelect = true,
+    )
+    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp),
+      contentPadding = PaddingValues(bottom = 12.dp)) {
       if (state.listLoading && state.items.isEmpty()) item {
         XopcListSkeleton(modifier = Modifier.testTag("automation-list-loading"), rows = 4)
       }
@@ -131,13 +112,18 @@ internal fun AutomationListContent(state: AutomationUiState, gatewayId: String?,
       }
       if (state.listLoaded && !state.listError) {
         if (filter == "all" && query.isBlank()) item {
-          AutomationIdeas(showIntro = state.items.isEmpty(), onSelect = onSchedule)
-        } else if (shown.isEmpty()) item { XopcEmptyState(message = stringResource(R.string.progress_no_matches)) }
+          if (state.items.isNotEmpty()) {
+            TextButton(onClick = { ideasOpen = !ideasOpen }, modifier = Modifier.testTag("automation-ideas-toggle")) {
+              Text(stringResource(R.string.automation_ideas_title))
+              ActionIcon(R.drawable.action_chevron_down, modifier = Modifier.rotate(if (ideasOpen) 180f else 0f), size = 14.dp)
+            }
+          }
+          if (state.items.isEmpty() || ideasOpen) AutomationIdeas(showIntro = state.items.isEmpty(), showHeading = state.items.isEmpty(), onSelect = onSchedule)
+        } else if (shown.isEmpty()) item {
+          XopcEmptyState(message = stringResource(R.string.progress_no_matches),
+            actionLabel = stringResource(R.string.clear_filters), onAction = { search = ""; onFilter("all") })
+        }
       }
-    }
-    Button(onClick = { onSchedule("") }, modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
-      .testTag("automation-create")) {
-      Text(stringResource(R.string.automation_new))
     }
   }
 }
@@ -231,22 +217,20 @@ private fun AutomationCard(item: AutomationSummary, onOpen: (String) -> Unit, on
     Card(onClick = { onOpen(item.id) }, shape = themedCorners(18),
       colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
       modifier = Modifier.fillMaxWidth().testTag("automation-${item.id}")) {
-      Column(modifier = Modifier.padding(start = 16.dp, end = 52.dp, top = 14.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(stringResource(if (item.enabled) R.string.automation_enabled else R.string.automation_paused),
-          style = MaterialTheme.typography.labelMedium, color = if (item.enabled) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-          maxLines = 2, overflow = TextOverflow.Ellipsis)
-        val summary = item.description.ifBlank { item.instruction }
-        if (summary.isNotBlank()) Text(summary, maxLines = 3, overflow = TextOverflow.Ellipsis,
-          style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-          Text(automationScheduleLabel(item), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+      Row(Modifier.padding(start = 14.dp, end = 48.dp, top = 12.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+        XopcListGlyph(R.drawable.action_clock)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+          Text(automationScheduleLabel(item), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Text(stringResource(if (item.enabled) R.string.automation_enabled else R.string.automation_paused),
+            style = MaterialTheme.typography.labelMedium, color = if (item.enabled) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.onSurfaceVariant)
           item.nextRunAtMs?.takeIf { item.enabled }?.let {
-            Text(formatAutomationTime(it), style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.automation_next_run, formatAutomationTime(it)),
+              style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
           }
         }
       }

@@ -397,6 +397,67 @@ export function resetBottomTabsLayout(layout: XopcSpacesLayout): XopcSpacesLayou
   return cloneLayoutWith(layout, [], [], []);
 }
 
+export type XopcModernBottomTabEdit = 'insert' | 'replace' | 'move' | 'remove';
+
+function configuredPinId(tab: XopcMobileTab, pinOrigins: Record<string, string>): string {
+  const id = pinnedSpaceIdFromTab(tab);
+  return id ? pinOrigins[id] ?? id : '';
+}
+
+export function editModernBottomTabs(
+  layout: XopcSpacesLayout,
+  visibleTabs: XopcMobileTab[],
+  tab: XopcMobileTab,
+  targetIndex: number,
+  edit: XopcModernBottomTabEdit,
+  pinOrigins: Record<string, string> = {},
+): XopcSpacesLayout | null {
+  if (!visibleTabs.includes('more') || tab === 'ada' || tab === 'more') return null;
+  const shortcuts = visibleTabs.filter((item: XopcMobileTab): boolean => item !== 'ada' && item !== 'more');
+  const from = shortcuts.indexOf(tab);
+  const target = shortcuts.indexOf(visibleTabs[targetIndex]);
+  const inserting = edit === 'insert';
+  const replacing = edit === 'replace';
+  if (inserting ? visibleTabs.length >= MAX_MOBILE_BOTTOM_TABS || from >= 0
+    : replacing ? from >= 0 || target < 0
+    : from < 0 || (edit === 'move' && (target < 0 || target === from))) return null;
+
+  const omitted = edit === 'remove' ? tab : replacing ? shortcuts[target] : '';
+  const added = inserting || replacing ? tab : '';
+  if (inserting) {
+    const insertion = visibleTabs.slice(0, targetIndex)
+      .filter((item: XopcMobileTab): boolean => item !== 'ada' && item !== 'more').length;
+    shortcuts.splice(insertion, 0, tab);
+  } else if (replacing) {
+    shortcuts[target] = tab;
+  } else {
+    shortcuts.splice(from, 1);
+    if (edit === 'move') shortcuts.splice(target, 0, tab);
+  }
+
+  const removedPinId = configuredPinId(omitted, pinOrigins);
+  const addedPinId = configuredPinId(added, pinOrigins);
+  const removedPin = layout.mobilePins.find((entry: XopcSpaceMobilePinEntry): boolean => entry.extensionId === removedPinId);
+  const pins = layout.mobilePins.filter(
+    (entry: XopcSpaceMobilePinEntry): boolean => !removedPinId || entry.extensionId !== removedPinId,
+  );
+  if (addedPinId && !pins.some((entry: XopcSpaceMobilePinEntry): boolean => entry.extensionId === addedPinId)) {
+    if (pins.length >= MAX_MOBILE_PINNED_SPACES) return null;
+    const slot = removedPin?.slot ?? (pins.some((entry: XopcSpaceMobilePinEntry): boolean => entry.slot === 0) ? 1 : 0);
+    pins.push({ slot, extensionId: addedPinId, mode: 'fixed' });
+  }
+
+  const order: string[] = shortcuts.map((item: XopcMobileTab): string => {
+    const id = configuredPinId(item, pinOrigins);
+    return id ? pinnedSpaceTabId(id) : item;
+  });
+  order.push('more');
+  const replaced = DEFAULT_MOBILE_REPLACEMENT_ORDER.filter(
+    (native: XopcReplaceableMobileTab): boolean => !shortcuts.includes(native),
+  );
+  return cloneLayoutWith(layout, pins, replaced, order);
+}
+
 export function reorderVisibleTabInLayout(
   layout: XopcSpacesLayout,
   draggedTab: XopcMobileTab,

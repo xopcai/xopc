@@ -1409,4 +1409,6 @@
     <string name="dock_search_page">在此页查找</string>
     <string name="dock_search_no_results">没有匹配的结果</string>
     <string name="dock_search_hint">搜索功能</string>
+    <string name="automation_search">搜索自动化</string>
+    <string name="clear_filters">清除筛选</string>
 </resources>

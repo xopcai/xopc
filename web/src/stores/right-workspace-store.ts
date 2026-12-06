@@ -89,6 +89,7 @@ type State = Stored & {
   openAssistantTasks: (scope: string) => void;
   closeAssistantTasks: (scope: string) => void;
   openBrowserPreview: (scope: string, mode?: 'extension' | 'managed') => void;
+  openManagedBrowserTab: (workspaceTabId: string, scope: string, title?: string, initialUrl?: string) => void;
   openBrowser: (url?: string, scope?: string, returnTo?: string) => string;
   updateBrowserTitle: (id: string, title: string) => void;
   setScope: (scope: string) => void;
@@ -160,6 +161,24 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
           ? pane.tabs.map(tab => tab.id === id && tab.kind === 'browser-preview' ? { ...tab, ...(mode ? { mode } : {}) } : tab)
           : [...pane.tabs, { id, kind: 'browser-preview', ...(mode ? { mode } : {}), title: 'Browser preview', visitedAt: Date.now() }],
       }));
+    },
+    openManagedBrowserTab: (workspaceTabId, scope, title = 'Browser', initialUrl) => {
+      commit(scope, (pane) => {
+        const filtered = pane.tabs.filter((tab) => !(tab.kind === 'browser-preview' && tab.id === `browser-preview:${scope}`));
+        const exists = filtered.some((tab) => tab.id === workspaceTabId);
+        const tabs = exists
+          ? filtered.map((tab) => (tab.id === workspaceTabId && tab.kind === 'browser'
+              ? { ...tab, title: title || tab.title, ...(initialUrl && !tab.initialUrl ? { initialUrl } : {}), visitedAt: Date.now() }
+              : tab))
+          : [...filtered, { id: workspaceTabId, kind: 'browser' as const, title, initialUrl, visitedAt: Date.now() }];
+        return {
+          ...pane,
+          open: true,
+          activeId: workspaceTabId,
+          tabs,
+          ...(pane.open && pane.activeId === ASSISTANT_TASKS_TAB_ID ? { assistantDetailsOpen: true } : {}),
+        };
+      });
     },
     openBrowser: (initialUrl, scope = get().scope, returnTo) => {
       const pane = get().panes[scope] ?? EMPTY_WORKSPACE_PANE;

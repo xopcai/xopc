@@ -152,6 +152,7 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
       toolNames,
       currentChannel: runtime?.channel,
       toolSummaries,
+      promptRole,
     }),
     ...(normalizedTools.size ? [buildOverridablePromptSection({
       override: sectionOverrides.tool_call_style,
@@ -209,7 +210,10 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
       stableSections.push(buildProblemSolvingSection(toolNames));
     }
     if (includeToneSection) {
-      stableSections.push(buildAestheticSection(), buildHumanCollaborationSection(true));
+      if (!isPersonal) {
+        stableSections.push(buildAestheticSection());
+      }
+      stableSections.push(buildHumanCollaborationSection(true));
     }
     if (normalizedTools.has('xopc_use') || normalizedTools.has('automation')) {
       stableSections.push(buildWorkContinuitySection());

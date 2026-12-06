@@ -6,6 +6,8 @@ import { BrowserUseProvider } from '../providers/browser-use.js';
 import { RealtimeExtensionBrowserProvider } from '../providers/realtime-extension.js';
 import { loadPlaywrightCoreModule, playwrightChromiumDoctor } from '../providers/playwright-doctor.js';
 import { assertBrowserUrlAllowed, evaluateDomainPolicy } from '../url-policy.js';
+import { isElectronEmbeddedGateway } from '../readiness.js';
+import { DesktopManagedBrowserDriver, findDesktopManagedBrowserEndpoint } from './desktop-managed-driver.js';
 import { ExtensionDriver } from './extension-driver.js';
 import type { BrowserDriver } from './browser-driver.js';
 import { PlaywrightDriver, type PlaywrightConnection } from './playwright-driver.js';
@@ -15,7 +17,13 @@ const log = createLogger('BrowserDriverFactory');
 export async function createBrowserDriver(
   config: Config['browser'],
   endpointTools: EndpointToolRuntime,
-  options?: { downloadsDir?: string; storageStatePath?: string; navigationOrigin?: string },
+  options?: {
+    downloadsDir?: string;
+    storageStatePath?: string;
+    navigationOrigin?: string;
+    preferDesktopNative?: boolean;
+    getConversationId?: (sessionId: string) => string | undefined;
+  },
 ): Promise<BrowserDriver> {
   const limits = config.limits;
   const driver = config.driver;
@@ -25,6 +33,19 @@ export async function createBrowserDriver(
       commandTimeout: limits.actionTimeoutMs,
     });
     return new ExtensionDriver(provider, limits.actionTimeoutMs, config.observation.visualFallback, () => provider.shutdown());
+  }
+
+  if (driver.kind === 'playwright' && options?.preferDesktopNative !== false && isElectronEmbeddedGateway()) {
+    const desktopEndpointId = findDesktopManagedBrowserEndpoint(endpointTools);
+    if (desktopEndpointId) {
+      log.info({ endpointId: desktopEndpointId }, 'Using Electron native WebContentsView built-in browser driver');
+      return new DesktopManagedBrowserDriver({
+        endpointTools,
+        endpointId: desktopEndpointId,
+        getConfig: () => config,
+        getConversationId: options?.getConversationId,
+      });
+    }
   }
 
   return new PlaywrightDriver({

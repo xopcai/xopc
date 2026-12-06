@@ -32,7 +32,7 @@ import { resolvePromptCachePolicy } from '../../providers/prompt-cache-plan.js';
 import { AgentRunSupervisor } from '../orchestration/agent-run-supervisor.js';
 import { projectTurnOutcome } from '../../session/turn-outcome-projector.js';
 import { getExternalAgentDriver, getExternalConversationAgent } from '../external/index.js';
-import { appendDynamicPromptSection } from '../prompt/cache-boundary.js';
+import { appendDynamicPromptSection, appendStablePromptSection } from '../prompt/cache-boundary.js';
 import { buildMediaGenerationContextPrompt } from '../../media/generation-prompt-context.js';
 import { prepareNativeMcpConfig } from '../mcp/native-mcp.js';
 import { materializeNativeExternalTools } from './external-tool-discovery.js';
@@ -48,6 +48,7 @@ export type RunEmbeddedForSessionParams = {
   gatewayRunStartedMonotonic?: number;
   preparationTimings?: Record<string, number>;
   userMessage: AgentMessage;
+  stableSystemContext?: string;
   dynamicSystemContext?: string;
   llmImages?: import('@earendil-works/pi-ai').ImageContent[];
   sessionStore: SessionStore;
@@ -235,7 +236,9 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
     const tools = source ? [] : filterExecutionTools(executionToolPolicy, agent.state.tools);
     const turnPolicy = agentManager.createAgentTurnPolicy(conversationId);
     const thinkingLevel = (params.thinkingOverride as ThinkingLevel | undefined) ?? agent.state.thinkingLevel;
-    const baseSystemPrompt = agent.state.systemPrompt ?? '';
+    const baseSystemPrompt = params.stableSystemContext
+      ? appendStablePromptSection(agent.state.systemPrompt ?? '', params.stableSystemContext)
+      : (agent.state.systemPrompt ?? '');
     const systemPrompt = appendDynamicPromptSection(baseSystemPrompt,
       [
         params.dynamicSystemContext,

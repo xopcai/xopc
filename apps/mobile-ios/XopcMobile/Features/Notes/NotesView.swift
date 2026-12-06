@@ -38,14 +38,20 @@ extension NotesView {
                 {
                     Task { await load() }
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 8)
+                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                .padding(.bottom, 8)
+            }
+            if onOpenSidebar == nil {
+                SegmentedTabs(options: statusOptions, selected: status, label: "筛选", minimumSegmentWidth: 56) { status = $0 }
+                    .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                    .padding(.bottom, 8)
             }
             ScrollViewReader { scroller in
                 List {
                     Color.clear
                         .frame(height: 0)
                         .id("notes-list-top")
+                        .accessibilityHidden(true)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -139,13 +145,14 @@ extension NotesView {
                     if loadedQuery == currentQuery, nextOffset != nil {
                         Button("加载更多") { Task { await loadMore() } }
                             .disabled(isLoading || isLoadingMore)
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                             .accessibilityIdentifier("notes-load-more")
                     }
                 }
                 .listStyle(.plain)
+                .environment(\.defaultMinListRowHeight, 0)
                 .scrollContentBackground(.hidden)
                 .contentMargins(.top, 0, for: .scrollContent)
                 .refreshable { await load(); await refreshPendingVoiceNote() }
@@ -167,12 +174,17 @@ extension NotesView {
                 pushedDestination = .create
             })
         }
-        .mobilePageTitle(Text(selectedStatusTitle)) {
-            MobilePageTitleMenu(
-                options: statusOptions,
-                selected: status,
-                identifier: "notes-page-menu"
-            ) { status = $0 }
+        .mobilePageTitle(Text(onOpenSidebar == nil ? LocalizedStringResource("笔记") : selectedStatusTitle)) {
+            if onOpenSidebar == nil {
+                Text("笔记").font(.system(.headline, weight: .medium)).accessibilityAddTraits(.isHeader)
+            } else {
+                MobilePageTitleMenu(options: statusOptions, selected: status, identifier: "notes-page-menu") { status = $0 }
+            }
+        }
+        .mobileSearchBack(onOpenSidebar == nil && searchOpen) {
+            isSearchFocused = false
+            searchOpen = false
+            search = ""
         }
         .toolbar {
             if let onOpenSidebar {

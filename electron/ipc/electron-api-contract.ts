@@ -81,6 +81,14 @@ export type EmbeddedBrowserAvailability = {
   detail?: string;
 };
 
+export type EmbeddedBrowserManagedState = {
+  sessionId: string;
+  conversationId: string;
+  status: 'running' | 'needs_user' | 'idle';
+  actionLabel?: string;
+  reason?: string;
+};
+
 export type EmbeddedBrowserState = {
   id: string;
   workspaceTabId: string;
@@ -94,13 +102,15 @@ export type EmbeddedBrowserState = {
   notice?: string;
   crashed?: boolean;
   control?: EmbeddedBrowserControlState;
+  managed?: EmbeddedBrowserManagedState;
   handoff?: EmbeddedBrowserHandoffView;
 };
 
 export type EmbeddedBrowserEvent =
   | { kind: 'state'; state: EmbeddedBrowserState }
   | { kind: 'focus-address'; workspaceTabId: string }
-  | { kind: 'popup'; url: string; scope: string; sourceTabId: string };
+  | { kind: 'popup'; url: string; scope: string; sourceTabId: string }
+  | { kind: 'open-managed-tab'; workspaceTabId: string; scope: string; title: string; url?: string };
 
 export type EmbeddedBrowserGrantResult =
   | { ok: true; grantId: string; tabId: string; origin: string; mode: 'read' | 'act'; conversationId: string; expiresAt: number }
