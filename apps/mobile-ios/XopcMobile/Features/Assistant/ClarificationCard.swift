@@ -232,7 +232,7 @@ struct ClarificationCard: View {
                 }
                 Rectangle().fill(palette.divider).frame(height: 1).accessibilityHidden(true)
                 Text(command != nil && approval?.canApproveForSession == true
-                     ? "会话授权仅适用于相同命令和运行目录。" : "仅本次生效")
+                    ? "会话授权仅适用于相同命令和运行目录。" : "仅本次生效")
                     .font(.caption).foregroundStyle(palette.secondaryText)
                 if let approval, approval.canApproveForSession {
                     approvalButton("本会话内允许", decision: "approve_session", disabled: disabled)
@@ -255,7 +255,7 @@ struct ClarificationCard: View {
             onRespond("answer", .approval(decision))
         } label: {
             Group {
-                if primary && isSubmitting {
+                if primary, isSubmitting {
                     ProgressView().tint(palette.onAccent)
                 } else {
                     Text(title).font(.subheadline.weight(primary ? .semibold : .medium))
@@ -268,44 +268,6 @@ struct ClarificationCard: View {
             .background(primary ? palette.accent.opacity(disabled ? 0.45 : 1) : palette.tonalFill,
                         in: .rect(cornerRadius: 12))
         }.buttonStyle(.plain).disabled(disabled)
-    }
-
-    private func approvalCommandDetails(_ command: ClarificationApprovalCommand) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let targets = command.removalTargets {
-                if !targets.isEmpty {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("删除对象").font(.caption).foregroundStyle(palette.secondaryText)
-                        Text(targets.joined(separator: "\n")).font(.subheadline.weight(.medium))
-                            .textSelection(.enabled)
-                    }
-                }
-                Text("命令会直接删除文件，可能无法恢复。").font(.footnote).foregroundStyle(palette.danger)
-            }
-            if let directory = command.workingDirectory {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("运行目录").font(.caption).foregroundStyle(palette.secondaryText)
-                    Text(directory).font(.footnote).textSelection(.enabled)
-                }
-            }
-            VStack(alignment: .leading, spacing: 5) {
-                Text("命令").font(.caption.weight(.medium)).foregroundStyle(palette.secondaryText)
-                ScrollView {
-                    Text(command.text).font(.footnote.monospaced()).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(maxHeight: 100)
-                if command.truncated == true {
-                    Text("命令预览已截断。").font(.caption).foregroundStyle(palette.secondaryText)
-                }
-            }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.grouped, in: .rect(cornerRadius: 12))
-            if command.outsideWorkspace == true {
-                Text("此命令将在工作区外运行。").font(.caption).foregroundStyle(palette.secondaryText)
-            }
-            if command.mayAccessNetwork == true {
-                Text("此命令可能访问网络。").font(.caption).foregroundStyle(palette.secondaryText)
-            }
-        }
     }
 
     private func approvalHeader(operation: String, remaining: Int?, expired: Bool, caution: Bool) -> some View {
@@ -441,5 +403,45 @@ struct ClarificationCard: View {
                 .background(palette.accent.opacity(canSend ? 1 : 0.4), in: Capsule())
             }.buttonStyle(.plain).disabled(!canSend)
         }.padding(.horizontal, 16).padding(.vertical, 10)
+    }
+}
+
+private extension ClarificationCard {
+    func approvalCommandDetails(_ command: ClarificationApprovalCommand) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let targets = command.removalTargets {
+                if !targets.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("删除对象").font(.caption).foregroundStyle(palette.secondaryText)
+                        Text(targets.joined(separator: "\n")).font(.subheadline.weight(.medium))
+                            .textSelection(.enabled)
+                    }
+                }
+                Text("命令会直接删除文件，可能无法恢复。").font(.footnote).foregroundStyle(palette.danger)
+            }
+            if let directory = command.workingDirectory {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("运行目录").font(.caption).foregroundStyle(palette.secondaryText)
+                    Text(directory).font(.footnote).textSelection(.enabled)
+                }
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text("命令").font(.caption.weight(.medium)).foregroundStyle(palette.secondaryText)
+                ScrollView {
+                    Text(command.text).font(.footnote.monospaced()).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(maxHeight: 100)
+                if command.truncated == true {
+                    Text("命令预览已截断。").font(.caption).foregroundStyle(palette.secondaryText)
+                }
+            }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.grouped, in: .rect(cornerRadius: 12))
+            if command.outsideWorkspace == true {
+                Text("此命令将在工作区外运行。").font(.caption).foregroundStyle(palette.secondaryText)
+            }
+            if command.mayAccessNetwork == true {
+                Text("此命令可能访问网络。").font(.caption).foregroundStyle(palette.secondaryText)
+            }
+        }
     }
 }
