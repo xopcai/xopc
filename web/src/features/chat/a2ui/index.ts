@@ -1,0 +1,37 @@
+export {
+  __resetA2uiSurfaceRegistryForTests,
+  A2uiSurfacePanel,
+  ensureA2uiSidepaneRendererRegistered,
+  getRegisteredA2uiSurfacePresentation,
+  registerA2uiSurfacePresentation,
+  type A2uiSurfacePanelProps,
+} from './a2ui-surface-panel';
+export {
+  A2uiCatalogRenderer,
+  isSafeImageUrl,
+  type A2uiActionEvent,
+  type A2uiCatalogRendererProps,
+} from './basic-catalog';
+export {
+  applyA2uiMessages,
+  cloneA2uiJson,
+  createA2uiSurfaceState,
+  escapeJsonPointerSegment,
+  extractA2uiBindingPath,
+  extractA2uiChildIds,
+  getA2uiDataPointer,
+  isA2uiPlainObject,
+  parseJsonPointer,
+  resolveA2uiActionContext,
+  resolveA2uiValue,
+  resolvePointerWithScope,
+  setA2uiDataPointer,
+  validateA2uiTree,
+  type A2uiComponentRecord,
+  type A2uiJsonObject,
+  type A2uiJsonValue,
+  type A2uiSurfaceState,
+  type A2uiTreeValidationOptions,
+  type A2uiTreeValidationResult,
+  type CreateA2uiSurfaceStateOptions,
+} from './processor';
