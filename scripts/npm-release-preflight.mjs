@@ -18,7 +18,7 @@ export async function checkNpmRelease(pkg, { eventName, refName, fetchImpl = fet
   }
   const response = await fetchImpl(
     `https://registry.npmjs.org/${encodeURIComponent(name)}/${encodeURIComponent(version)}`,
-    { signal: AbortSignal.timeout(30_000) },
+    { signal: AbortSignal.timeout(30_000), headers: { 'Cache-Control': 'no-cache' } },
   );
   if (response.status === 404) return { version, tag, exists: false };
   if (!response.ok) throw new Error(`npm registry check failed: HTTP ${response.status}`);

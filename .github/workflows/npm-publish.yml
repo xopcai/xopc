@@ -146,8 +146,18 @@ jobs:
           read -r digest name < SHA256SUMS
           [[ "$digest" =~ ^[0-9a-f]{64}$ && "$name" == xopc.tgz ]]
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        if: needs.preflight.outputs.exists != 'true'
+        with:
+          persist-credentials: false
+          path: release-source
+      - name: Recheck npm before writing on a retry
+        id: registry
+        if: needs.preflight.outputs.exists != 'true'
+        working-directory: release-source
+        run: node scripts/npm-release-preflight.mjs
       - name: Publish the verified tarball
-        if: needs.preflight.outputs.candidate == '' && needs.preflight.outputs.exists != 'true'
+        if: needs.preflight.outputs.exists != 'true' && steps.registry.outputs.exists == 'false'
         env:
           NPM_TAG: ${{ needs.preflight.outputs.tag }}
         run: pnpm publish release-package/xopc.tgz --ignore-scripts --no-git-checks --tag "$NPM_TAG" --access public
