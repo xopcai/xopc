@@ -1,9 +1,32 @@
 import { describe, expect, it } from 'vitest';
+import { A2UI_PROTOCOL_V1, A2UI_V1_BASIC_CATALOG_ID } from '@xopcai/gateway-contract';
 
+import { reconcileSessionSnapshot, sessionWireToUiMessages } from '@/features/chat/messages/agent-messages';
 import { buildAssistantTurnViewModel } from '@/features/chat/messages/assistant-turn-view-model';
 import type { Message, ReasoningLevel } from '@/features/chat/messages/messages.types';
 
 describe('buildAssistantTurnViewModel', () => {
+  it('keeps the same Rich UI surface when history reconciles a completed live turn', () => {
+    const surfaceId = 'live-then-history';
+    const delivery = { version: 2, operation: 'created', presentation: {
+      kind: 'a2ui_surface', surfaceId, title: 'Preferences', fallbackMarkdown: 'Select your preference.',
+      messagesV1: [{ version: A2UI_PROTOCOL_V1, createSurface: { surfaceId, catalogId: A2UI_V1_BASIC_CATALOG_ID } }],
+    } };
+    const details = { delivery };
+    const tool = { id: 'form-call', name: 'emit_a2ui_surface', hasResult: true, isError: false };
+    const live: Message = { role: 'assistant', content: [{ type: 'tool_use', id: tool.id, name: tool.name,
+      status: 'done', result: JSON.stringify({ details }) }] };
+    const rawAssistant = { role: 'assistant', content: '' };
+    const loaded = sessionWireToUiMessages([{ ...rawAssistant, toolCalls: [{ ...tool, details }] }]);
+    const cachedWithoutCard = sessionWireToUiMessages([{ ...rawAssistant, toolCalls: [tool] }]);
+
+    for (const previous of [[live], cachedWithoutCard]) {
+      const [reconciled] = reconcileSessionSnapshot(previous, loaded);
+      const view = buildAssistantTurnViewModel({ message: reconciled, isStreaming: false, reasoningLevel: 'off' });
+      expect(view.deliveries).toMatchObject([{ key: tool.id, delivery: { presentation: { surfaceId } } }]);
+    }
+  });
+
   it('recovers the exact execution from historical tool output for old cards and message links', () => {
     const delivery = { version: 2, operation: 'started', primary: { kind: 'automation', id: 'a1', title: 'Progress', capabilities: ['open'] } };
     const result = JSON.stringify({ run: { id: 'original-run', automationId: 'a1' } }) + '\nOpen in xopc: [Open](xopc://open?kind=automation&id=a1)\nxopc-product-delivery:' + encodeURIComponent(JSON.stringify(delivery));

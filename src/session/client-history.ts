@@ -1,4 +1,4 @@
-import { PROACTIVE_MESSAGE_TYPE, ProactiveProvenanceSchema, parseProactiveMessage, type ProactiveProvenance } from '@xopcai/gateway-contract';
+import { PROACTIVE_MESSAGE_TYPE, ProactiveProvenanceSchema, parseProactiveMessage, readRichUiDelivery, type ProactiveProvenance } from '@xopcai/gateway-contract';
 import { clarificationChoiceReceiptSchema, isUserTurnDocument, parseTurnOutcome, parseTaskResultDelivery, stripUserMessageForDisplay, TASK_RESULT_DELIVERY_TYPE,
   type ClarificationChoiceReceipt, type TaskResultDelivery, type TurnOutcome, type UserTurnDocument } from '@xopcai/gateway-contract';
 
@@ -203,6 +203,12 @@ export function projectToolWaitDetails(value: unknown): { status: 'waiting'; kin
   return { status: 'waiting', kind: details.kind };
 }
 
+function projectToolHistoryDetails(details: unknown, isError?: boolean) {
+  const waiting = projectToolWaitDetails(details);
+  const delivery = isError ? null : readRichUiDelivery(details);
+  return delivery ? { ...waiting, delivery } : waiting;
+}
+
 function collectToolResults(messages: Message[]): Map<string, HistoryToolResult> {
   const map = new Map<string, HistoryToolResult>();
   for (const m of messages) {
@@ -285,7 +291,7 @@ function toolCallsWithResults(
   for (const call of toolCalls) {
     const res = call.id ? results.get(call.id) : undefined;
     if (!includeToolDetails) {
-      const waiting = projectToolWaitDetails(res?.details);
+      const details = projectToolHistoryDetails(res?.details, res?.isError);
       out.push({
         id: call.id,
         name: call.name,
@@ -293,7 +299,7 @@ function toolCallsWithResults(
         ...(res
           ? {
               hasResult: true,
-              ...(waiting ? { details: waiting } : {}),
+              ...(details ? { details } : {}),
               ...(res.isError !== undefined ? { isError: res.isError } : {}),
             }
           : {}),
@@ -354,7 +360,7 @@ function collectGeneratedMediaIds(
 
 /**
  * Strips inline tool call result bodies and details from already-projected client history messages,
- * preserving completion status (`hasResult`, `isError`) and generated media IDs for UI rendering.
+ * preserving completion status, generated media IDs and validated Rich UI deliveries for rendering.
  */
 export function stripToolDetailsFromClientHistory(
   messages: ClientHistoryMessage[],
@@ -371,13 +377,13 @@ export function stripToolDetailsFromClientHistory(
       ...(mediaIds.size ? { generatedMediaIds: [...mediaIds] } : {}),
       toolCalls: message.toolCalls.map((call) => {
         const hasResult = call.hasResult === true || call.result !== undefined || call.isError !== undefined;
-        const waiting = projectToolWaitDetails(call.details);
+        const details = projectToolHistoryDetails(call.details, call.isError);
         return {
           ...(call.id !== undefined ? { id: call.id } : {}),
           name: call.name,
           ...(call.args !== undefined ? { args: call.args } : {}),
           ...(hasResult ? { hasResult: true } : {}),
-          ...(waiting ? { details: waiting } : {}),
+          ...(details ? { details } : {}),
           ...(call.isError !== undefined ? { isError: call.isError } : {}),
         };
       }),
@@ -388,7 +394,7 @@ export function stripToolDetailsFromClientHistory(
 /**
  * Maps gateway/session API messages into a linear chat history for clients.
  * Tool / toolResult rows are merged into assistant `toolCalls` when ids match; otherwise skipped.
- * Tool call `result` and `details` are omitted by default unless `includeToolDetails: true`.
+ * Default responses keep presentation metadata and omit the remaining tool results and details.
  */
 export function messagesToClientHistory(
   messages: Message[],

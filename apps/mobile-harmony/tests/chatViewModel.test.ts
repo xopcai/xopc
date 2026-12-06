@@ -31,6 +31,7 @@ vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({ gatewaySess
 import { XopcChatViewModel } from '../entry/src/main/ets/viewmodel/chatViewModel.ets';
 import { realtimeClient } from '../entry/src/main/ets/service/realtimeClient.ets';
 import { chatPresentationRows } from '../entry/src/main/ets/common/chatPresentation.ets';
+import { chatA2uiSurfaces } from '../entry/src/main/ets/common/chatA2ui.ets';
 
 const page = (id: string, text: string, before = '') => ({
   session: { key: id, name: id, transcriptId: id + '-transcript', messages: [{ role: 'assistant', content: text }] },
@@ -769,6 +770,58 @@ describe('chat history isolation', () => {
       expect(presented()).toMatchObject([{ id: 'answer', generatedMediaIds: ['song'] }]);
     } finally { chat.dispose(); vi.useRealTimers(); }
   });
+  it.each([false, true])('keeps the same generic A2UI card through completion and reopening (snapshot=%s)', async snapshotMode => {
+    vi.useFakeTimers();
+    const chat = new XopcChatViewModel();
+    const reopened = new XopcChatViewModel();
+    try {
+      chat.activate(); chat.selectedId = 'one'; chat.runId = 'run';
+      const surfaceId = 'native-card';
+      const messagesV09 = [{ version: 'v0.9', createSurface: { surfaceId, catalogId: 'https://example.com/basic' } },
+        { version: 'v0.9', updateComponents: { surfaceId, components: [{ id: 'root', component: 'Text', text: 'A2UI' }] } }];
+      const deliveries = [{ version: 1, operation: 'create', presentation: {
+        kind: 'a2ui_surface', surfaceId, title: 'Native card', fallbackMarkdown: 'Read the card', messagesV09,
+      } }];
+      const snapshot = (saved: boolean) => ({
+        session: { key: 'one', transcriptId: 't', messages: [
+          ...(saved ? [
+            { id: 'call', role: 'assistant', turnId: 'run', content: '', toolCalls: [{ id: 'emit', name: 'emit_a2ui_surface' }] },
+            { id: 'tool', role: 'toolResult', turnId: 'run', content: '', toolCallId: 'emit', deliveries },
+          ] : []),
+          { id: 'answer', role: 'assistant', turnId: 'run', content: 'Answer' },
+        ] },
+        pagination: { hasMore: false },
+      });
+      mocks.activeRun.mockResolvedValue({ active: true, runId: 'run' });
+      mocks.history.mockResolvedValue(snapshot(false));
+      if (snapshotMode) {
+        realtimeClient.onGap('run:run');
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      const emit = (event: string, payload: object) => realtimeClient.onEvent({ topic: 'run:run', seq: 1, event,
+        data: { conversationId: 'one', runId: 'run', payload } });
+      const present = (vm: XopcChatViewModel) => chatPresentationRows(vm.rows, vm.liveRow || vm.liveActivityRow, vm.runId)
+        .flatMap(chatA2uiSurfaces);
+      emit('ui_surface', { surfaceId, kind: 'a2ui_surface', operation: 'open', revision: 1, messagesV09 });
+      expect(present(chat)).toMatchObject([{ surfaceId, messages: messagesV09 }]);
+      emit('tool_end', { deliveries });
+      expect(present(chat)).toMatchObject([{ surfaceId, fallbackMarkdown: 'Read the card' }]);
+      emit('ui_surface', { surfaceId, kind: 'a2ui_surface', operation: 'status', revision: 2, status: 'submitted' });
+      emit('run_end', { status: 'success' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(present(chat)).toMatchObject([{ surfaceId, update: { revision: 2, status: 'submitted' } }]);
+
+      mocks.history.mockResolvedValue(snapshot(true));
+      await vi.advanceTimersByTimeAsync(250);
+      expect(chat.liveRow).toBeUndefined();
+      expect(present(chat)).toMatchObject([{ surfaceId, messages: messagesV09 }]);
+      mocks.activeRun.mockResolvedValue({ active: false });
+      reopened.selectedId = 'one';
+      await reopened.loadHistory(false);
+      expect(present(reopened)).toMatchObject([{ surfaceId, messages: messagesV09 }]);
+    } finally { chat.dispose(); reopened.dispose(); vi.useRealTimers(); }
+  });
+
   it('keeps the partial rich projection visible when reconnect history is unavailable', async () => {
     const chat = new XopcChatViewModel(); chat.activate(); chat.selectedId = 'one'; chat.runId = 'run';
     realtimeClient.onEvent({ topic: 'run:run', seq: 1, event: 'assistant_delta',

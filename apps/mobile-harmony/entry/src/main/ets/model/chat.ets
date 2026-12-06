@@ -80,6 +80,11 @@ export interface XopcTurnOutcome { version: number; outcomeId: string; runId: st
 export interface XopcProductReference { kind: string; id: string; title: string; summary?: string; status?: string; capabilities?: string[]; projectTitle?: string; }
 export interface XopcProductPresentation {
   kind: string;
+  surfaceId?: string;
+  title?: string;
+  status?: string;
+  messagesV09?: XopcA2uiPacket[];
+  fallbackMarkdown?: string;
   items?: XopcProductReference[];
   truncated?: boolean;
   query?: string;
@@ -96,6 +101,28 @@ export interface XopcProductPresentation {
   expiresInHours?: number | null;
   missingDetails?: string[];
   hasBaseline?: boolean;
+}
+export interface XopcA2uiPacketSurface { surfaceId: string; }
+export interface XopcA2uiPacket {
+  version: string;
+  createSurface?: XopcA2uiPacketSurface;
+  updateComponents?: XopcA2uiPacketSurface;
+  updateDataModel?: XopcA2uiPacketSurface;
+  deleteSurface?: XopcA2uiPacketSurface;
+}
+export interface XopcA2uiUpdate {
+  surfaceId: string;
+  operation: string;
+  revision: number;
+  status?: string;
+  messagesV09?: XopcA2uiPacket[];
+}
+export interface XopcA2uiSurface {
+  surfaceId: string;
+  fallbackMarkdown: string;
+  status: string;
+  messages: XopcA2uiPacket[];
+  update?: XopcA2uiUpdate;
 }
 export interface XopcProjectComparison { surfaceId: string; messages: Object[]; }
 export interface XopcProductDelivery { version: number; operation: string; primary?: XopcProductReference; related?: XopcProductReference[]; presentation?: XopcProductPresentation; projectComparison?: XopcProjectComparison; searchResult?: boolean; }
@@ -144,6 +171,7 @@ export interface XopcAbort { runId: string; }
 export interface XopcRename { name: string; }
 export interface XopcStreamToolActivity { id?: string; category?: string; action?: string; status?: string; }
 export interface XopcStreamPayload { delta?: string; messageId?: string; message?: string; toolName?: string; status?: string;
+  kind?: string; surfaceId?: string; operation?: string; revision?: number; messagesV09?: XopcA2uiPacket[];
   stage?: string; toolCallId?: string; activity?: XopcStreamToolActivity; textSurface?: string;
   offset?: number; deliveries?: XopcProductDelivery[]; generatedMediaId?: string;
   args?: Object; result?: Object; details?: Object; textDelta?: string; presentation?: string;
@@ -156,6 +184,7 @@ export interface XopcExecutionStep { id: string; kind: string; category?: string
 export interface XopcExecutionDetail { turnId: string; steps: XopcExecutionStep[]; }
 export interface XopcLiveActivityTool { id: string; kind: string; status: string; toolName?: string; category?: string; action?: string; }
 export interface XopcChatRow { id: string; role: string; text: string; thinking?: string; tools?: string; media?: XopcHistoryMedia[]; refs?: XopcContextRef[];
+  a2uiUpdates?: XopcA2uiUpdate[];
   timestampMs?: number;
   transcriptEntryId?: string; agentReaction?: XopcAgentReaction;
   deliveries?: XopcProductDelivery[];
