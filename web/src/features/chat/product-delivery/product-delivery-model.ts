@@ -27,12 +27,15 @@ function normalizedTaskTitle(title: string): string {
 
 export function isProductDeliveryVisibleResult(delivery: ProductDeliveryEnvelope): boolean {
   if (delivery.operation !== 'opened') return true;
-  return (delivery.presentation?.kind === 'table' && Boolean(delivery.presentation.query))
+  return Boolean(delivery.projectComparison)
+    || (delivery.presentation?.kind === 'table' && Boolean(delivery.presentation.query))
     || delivery.presentation?.kind === 'diff'
     || delivery.presentation?.kind === 'inline_app'
     || delivery.presentation?.kind === 'inline_preview'
     || delivery.presentation?.kind === 'config_change'
-    || delivery.presentation?.kind === 'chat_schedule_proposal';
+    || delivery.presentation?.kind === 'chat_schedule_proposal'
+    || delivery.presentation?.kind === 'a2ui_surface'
+    || delivery.presentation?.kind === 'mcp_app';
 }
 
 export function productDeliveryConfigChanges(deliveries: ProductDeliveryEntry[]) {
@@ -85,6 +88,28 @@ export function productDeliveryInlinePreviews(deliveries: ProductDeliveryEntry[]
   ));
   return [...new Map(previews.map((item) => (
     [`${item.presentation.reference.id}:${item.presentation.sourceHash}`, item] as const
+  ))).values()];
+}
+
+export function productDeliveryA2uiSurfaces(deliveries: ProductDeliveryEntry[]) {
+  const surfaces = deliveries.flatMap(({ key, delivery }) => (
+    delivery.presentation?.kind === 'a2ui_surface'
+      ? [{ key, delivery, presentation: delivery.presentation }]
+      : []
+  ));
+  return [...new Map(surfaces.map((item) => (
+    [item.presentation.surfaceId, item] as const
+  ))).values()];
+}
+
+export function productDeliveryMcpApps(deliveries: ProductDeliveryEntry[]) {
+  const apps = deliveries.flatMap(({ key, delivery }) => (
+    delivery.presentation?.kind === 'mcp_app'
+      ? [{ key, delivery, presentation: delivery.presentation }]
+      : []
+  ));
+  return [...new Map(apps.map((item) => (
+    [item.presentation.surfaceId, item] as const
   ))).values()];
 }
 

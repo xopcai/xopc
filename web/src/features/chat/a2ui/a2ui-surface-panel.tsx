@@ -1,0 +1,703 @@
+import {
+  A2UI_PROTOCOL_V1,
+  A2UI_V1_BASIC_CATALOG_ID,
+  A2uiV1ServerMessageSchema,
+  HostEffectSpecSchema,
+  UI_SURFACE_ACTION_ROUTE_PREFIX,
+  UiSurfaceActionResponseSchema,
+  UiSurfaceStatusSchema,
+  uiSurfaceActionPath,
+  type A2uiClientActionEnvelope,
+  type A2uiServerMessage,
+  type A2uiSurfacePresentation,
+  type HostEffectSpec,
+  type UiSurfaceStatus,
+} from '@xopcai/gateway-contract';
+import { ArrowDownLeft, PanelRightOpen } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { z } from 'zod';
+
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  dispatchHostEffect,
+  dispatchHostEffects,
+} from '@/features/chat/ui-surface/host-effects';
+import {
+  registerUiSurfaceSidepaneRenderer,
+  useUiSurfaceStore,
+} from '@/features/chat/ui-surface/ui-surface-store';
+import { cn } from '@/lib/cn';
+import { apiFetch, fetchJson } from '@/lib/fetch';
+import { apiUrl } from '@/lib/url';
+import type { UiSurfaceTab } from '@/stores/right-workspace-store';
+
+import { A2uiCatalogRenderer, type A2uiActionEvent } from './basic-catalog';
+import {
+  applyA2uiMessages,
+  createA2uiSurfaceState,
+  setA2uiDataPointer,
+  validateA2uiTree,
+  type A2uiJsonValue,
+  type A2uiSurfaceState,
+} from './processor';
+
+export interface A2uiSurfacePanelProps {
+  presentation: A2uiSurfacePresentation;
+  conversationId?: string;
+  language: 'en' | 'zh';
+  mode?: 'inline' | 'sidepane';
+}
+
+interface RegisteredA2uiPresentation {
+  presentation: A2uiSurfacePresentation;
+  conversationId?: string;
+}
+
+interface CachedSurfaceRuntime {
+  state: A2uiSurfaceState;
+  status: UiSurfaceStatus;
+  serverRevision: number;
+}
+
+const MAX_REGISTRY_ENTRIES = 100;
+const presentationRegistry = new Map<string, RegisteredA2uiPresentation>();
+const surfaceRuntimeCache = new Map<string, CachedSurfaceRuntime>();
+
+const HydratedUiSurfaceResponseSchema = z.object({
+  ok: z.literal(true),
+  surface: z.object({
+    surfaceId: z.string(),
+    status: UiSurfaceStatusSchema,
+    title: z.string().optional(),
+    catalogOrServer: z.string().optional(),
+    spec: z.unknown().optional(),
+    dataPatches: z.array(z.unknown()).optional(),
+    fallbackMarkdown: z.string().optional(),
+    revision: z.number().int().nonnegative().optional(),
+  }),
+});
+
+const UiSurfaceActionErrorResponseSchema = z.object({
+  ok: z.literal(false).optional(),
+  code: z.string().optional(),
+  error: z.string().optional(),
+  status: UiSurfaceStatusSchema.optional(),
+  effects: z.array(HostEffectSpecSchema).optional(),
+});
+
+function trimMap<K, V>(map: Map<K, V>): void {
+  while (map.size > MAX_REGISTRY_ENTRIES) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
+
+export function registerA2uiSurfacePresentation(
+  presentation: A2uiSurfacePresentation,
+  conversationId?: string,
+): void {
+  presentationRegistry.delete(presentation.surfaceId);
+  presentationRegistry.set(presentation.surfaceId, { presentation, conversationId });
+  trimMap(presentationRegistry);
+}
+
+export function getRegisteredA2uiSurfacePresentation(
+  surfaceId: string,
+): RegisteredA2uiPresentation | undefined {
+  return presentationRegistry.get(surfaceId);
+}
+
+/** Test-only helper to clear cached surface presentations and runtime states between test runs. */
+export function __resetA2uiSurfaceRegistryForTests(): void {
+  presentationRegistry.clear();
+  surfaceRuntimeCache.clear();
+}
+
+function cacheSurfaceRuntime(
+  surfaceId: string,
+  state: A2uiSurfaceState,
+  status: UiSurfaceStatus,
+  serverRevision: number,
+): void {
+  surfaceRuntimeCache.delete(surfaceId);
+  surfaceRuntimeCache.set(surfaceId, { state, status, serverRevision });
+  trimMap(surfaceRuntimeCache);
+}
+
+function initialMessagesForPresentation(presentation: A2uiSurfacePresentation): readonly A2uiServerMessage[] {
+  if (presentation.messagesV1.length > 0) {
+    return presentation.messagesV1;
+  }
+  return presentation.messagesV09 ?? [];
+}
+
+function buildInitialSurfaceState(presentation: A2uiSurfacePresentation): A2uiSurfaceState {
+  const cached = surfaceRuntimeCache.get(presentation.surfaceId);
+  if (cached) {
+    return cached.state;
+  }
+  return createA2uiSurfaceState({
+    surfaceId: presentation.surfaceId,
+    protocolVersion: presentation.protocolVersion,
+    catalogId: presentation.catalogId,
+    messages: initialMessagesForPresentation(presentation),
+  });
+}
+
+function statusBadgeLabel(status: UiSurfaceStatus, language: 'en' | 'zh'): string | null {
+  if (status === 'submitted') {
+    return language === 'zh' ? '已提交' : 'Submitted';
+  }
+  if (status === 'closed') {
+    return language === 'zh' ? '已关闭' : 'Closed';
+  }
+  return null;
+}
+
+function StatusBadge({ status, language }: { status: UiSurfaceStatus; language: 'en' | 'zh' }) {
+  const label = statusBadgeLabel(status, language);
+  if (!label) return null;
+  return (
+    <span
+      data-a2ui-status={status}
+      className={cn(
+        'inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium',
+        status === 'submitted'
+          ? 'border-success/25 bg-success-soft text-success-fg'
+          : 'border-edge bg-surface-inset text-fg-muted',
+      )}
+    >
+      {label}
+    </span>
+  );
+}
+
+function SurfaceLoadingSkeleton() {
+  return (
+    <div
+      data-a2ui-loading="true"
+      aria-busy="true"
+      className="flex flex-col gap-2.5 rounded-xl border border-edge bg-surface-panel p-4"
+    >
+      <Skeleton className="h-4 w-1/3" />
+      <Skeleton className="h-9 w-full" />
+      <Skeleton className="h-9 w-2/3" />
+    </div>
+  );
+}
+
+export function A2uiSurfacePanel(props: A2uiSurfacePanelProps) {
+  return <A2uiSurfacePanelInner key={props.presentation.surfaceId} {...props} />;
+}
+
+function A2uiSurfacePanelInner({
+  presentation,
+  conversationId,
+  language,
+  mode = 'inline',
+}: A2uiSurfacePanelProps) {
+  const surfaceId = presentation.surfaceId;
+  const initialMessages = initialMessagesForPresentation(presentation);
+  const hasInitialMessages = initialMessages.length > 0;
+
+  const [surfaceState, setSurfaceState] = useState<A2uiSurfaceState>(() =>
+    buildInitialSurfaceState(presentation),
+  );
+  const [status, setStatus] = useState<UiSurfaceStatus>(
+    () => surfaceRuntimeCache.get(surfaceId)?.status ?? presentation.status,
+  );
+  const [serverRevision, setServerRevision] = useState<number>(
+    () => surfaceRuntimeCache.get(surfaceId)?.serverRevision ?? -1,
+  );
+  const [hydrating, setHydrating] = useState<boolean>(() => !hasInitialMessages);
+  const [pending, setPending] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const activeDisplayMode = useUiSurfaceStore((s) => s.displayModes[surfaceId] ?? 'inline');
+  const streamUpdates = useUiSurfaceStore((s) => s.streamUpdates[surfaceId]);
+
+  const appliedStreamCountRef = useRef(0);
+  const actionControllerRef = useRef<AbortController | null>(null);
+  const serverRevisionRef = useRef<number>(serverRevision);
+  const presentationRef = useRef<A2uiSurfacePresentation>(presentation);
+
+  const validation = useMemo(
+    () => validateA2uiTree(surfaceState.components),
+    [surfaceState.components],
+  );
+
+  useEffect(() => {
+    presentationRef.current = presentation;
+    registerA2uiSurfacePresentation(presentation, conversationId);
+  }, [presentation, conversationId]);
+
+  useEffect(() => {
+    serverRevisionRef.current = serverRevision;
+    cacheSurfaceRuntime(surfaceId, surfaceState, status, serverRevision);
+  }, [surfaceId, surfaceState, status, serverRevision]);
+
+  useEffect(() => {
+    return () => {
+      actionControllerRef.current?.abort();
+    };
+  }, []);
+
+  // Hydrate persisted patches & status from GET /api/ui-surfaces/:surfaceId on mount.
+  useEffect(() => {
+    const controller = new AbortController();
+    const url = apiUrl(`${UI_SURFACE_ACTION_ROUTE_PREFIX}/${encodeURIComponent(surfaceId)}`);
+
+    void (async () => {
+      try {
+        const raw = await fetchJson<unknown>(url, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        const parsed = HydratedUiSurfaceResponseSchema.safeParse(raw);
+        if (!parsed.success) return;
+
+        const hydrated = parsed.data.surface;
+        const hydratedRevision = hydrated.revision ?? 0;
+        const currentServerRevision = Math.max(
+          serverRevisionRef.current,
+          surfaceRuntimeCache.get(surfaceId)?.serverRevision ?? -1,
+        );
+
+        if (hydratedRevision > currentServerRevision) {
+          const specMessages = Array.isArray(hydrated.spec) ? hydrated.spec : [];
+          const patchMessages = hydrated.dataPatches ?? [];
+
+          if (specMessages.length > 0 || patchMessages.length > 0) {
+            const currentPresentation = presentationRef.current;
+            const baseMessages =
+              specMessages.length > 0
+                ? specMessages
+                : initialMessagesForPresentation(currentPresentation);
+            const rebuilt = createA2uiSurfaceState({
+              surfaceId,
+              protocolVersion: currentPresentation.protocolVersion,
+              catalogId: currentPresentation.catalogId,
+              messages: [...baseMessages, ...patchMessages],
+            });
+            setSurfaceState(rebuilt);
+          }
+
+          serverRevisionRef.current = hydratedRevision;
+          setServerRevision(hydratedRevision);
+          setStatus(hydrated.status);
+        }
+      } catch {
+        // Initial messages remain usable if hydration endpoint is unavailable or 404.
+      } finally {
+        if (!controller.signal.aborted) {
+          setHydrating(false);
+        }
+      }
+    })();
+
+    return () => controller.abort();
+  }, [surfaceId]);
+
+  // Apply live agent-stream updates pushed into useUiSurfaceStore.
+  useEffect(() => {
+    if (!streamUpdates || streamUpdates.length <= appliedStreamCountRef.current) return;
+    const incoming = streamUpdates.slice(appliedStreamCountRef.current);
+    appliedStreamCountRef.current = streamUpdates.length;
+
+    const patchBatch: A2uiServerMessage[] = [];
+    let nextStatus: UiSurfaceStatus | undefined;
+    let shouldClose = false;
+    let maxRevision = serverRevisionRef.current;
+
+    for (const payload of incoming) {
+      const msgs = payload.messagesV1 ?? payload.messagesV09;
+      if (msgs && msgs.length > 0) {
+        patchBatch.push(...msgs);
+      }
+      if (payload.status) {
+        nextStatus = payload.status;
+      }
+      if (payload.operation === 'close') {
+        shouldClose = true;
+        nextStatus = 'closed';
+      }
+      if (typeof payload.revision === 'number' && payload.revision > maxRevision) {
+        maxRevision = payload.revision;
+      }
+    }
+
+    if (patchBatch.length > 0 || shouldClose) {
+      setSurfaceState((prev) => {
+        let next = patchBatch.length > 0 ? applyA2uiMessages(prev, patchBatch) : prev;
+        if (shouldClose && !next.closed) {
+          next = { ...next, closed: true };
+        }
+        return next;
+      });
+    }
+
+    if (maxRevision > serverRevisionRef.current) {
+      serverRevisionRef.current = maxRevision;
+      setServerRevision(maxRevision);
+    }
+
+    if (nextStatus) {
+      setStatus(nextStatus);
+    }
+  }, [streamUpdates]);
+
+  const handleHostEffect = (effect: HostEffectSpec) => {
+    dispatchHostEffect(effect, {
+      conversationId,
+      defaultSurfaceKind: 'a2ui_surface',
+      defaultTitle: presentation.title,
+    });
+  };
+
+  const handleOpenSidepane = () => {
+    handleHostEffect({
+      kind: 'set_display_mode',
+      surfaceId,
+      mode: 'sidepane',
+      title: presentation.title,
+      surfaceKind: 'a2ui_surface',
+    });
+  };
+
+  const handleReturnInline = () => {
+    handleHostEffect({
+      kind: 'set_display_mode',
+      surfaceId,
+      mode: 'inline',
+      title: presentation.title,
+      surfaceKind: 'a2ui_surface',
+    });
+  };
+
+  const handleDataChange = (pointer: string, value: A2uiJsonValue) => {
+    if (status !== 'active' || surfaceState.closed || pending) return;
+    setSurfaceState((prev) => ({
+      ...prev,
+      dataModel: setA2uiDataPointer(prev.dataModel, pointer, value),
+    }));
+  };
+
+  const handleAction = async (event: A2uiActionEvent) => {
+    if (actionControllerRef.current || status !== 'active' || surfaceState.closed) return;
+    const controller = new AbortController();
+    actionControllerRef.current = controller;
+    setPending(true);
+    setErrorMessage(null);
+
+    const envelope: A2uiClientActionEnvelope = {
+      version: surfaceState.protocolVersion,
+      action: {
+        name: event.name,
+        surfaceId,
+        sourceComponentId: event.sourceComponentId,
+        timestamp: new Date().toISOString(),
+        context: event.context,
+      },
+    };
+
+    try {
+      const res = await apiFetch(apiUrl(uiSurfaceActionPath(surfaceId)), {
+        method: 'POST',
+        body: JSON.stringify(envelope),
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+
+      const raw: unknown = await res.json().catch(() => null);
+      if (controller.signal.aborted) return;
+
+      if (!res.ok) {
+        const parsedError = UiSurfaceActionErrorResponseSchema.safeParse(raw);
+        const errorEffects = parsedError.success ? (parsedError.data.effects ?? []) : [];
+        if (errorEffects.length > 0) {
+          dispatchHostEffects(errorEffects, {
+            conversationId,
+            defaultSurfaceKind: 'a2ui_surface',
+            defaultTitle: presentation.title,
+          });
+        }
+        if (parsedError.success && parsedError.data.status) {
+          setStatus(parsedError.data.status);
+        }
+        setErrorMessage(
+          parsedError.success && parsedError.data.error
+            ? parsedError.data.error
+            : language === 'zh'
+              ? '操作提交失败，请稍后重试。'
+              : 'Could not submit action. Please try again.',
+        );
+        return;
+      }
+
+      const response = UiSurfaceActionResponseSchema.parse(raw);
+
+      if (response.messages.length > 0) {
+        setSurfaceState((prev) => applyA2uiMessages(prev, response.messages));
+      }
+      if (response.revision > serverRevisionRef.current) {
+        serverRevisionRef.current = response.revision;
+        setServerRevision(response.revision);
+      }
+      setStatus(response.status);
+
+      if (response.effects.length > 0) {
+        dispatchHostEffects(response.effects, {
+          conversationId,
+          defaultSurfaceKind: 'a2ui_surface',
+          defaultTitle: presentation.title,
+        });
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        setErrorMessage(
+          language === 'zh'
+            ? '操作提交失败，请稍后重试。'
+            : 'Could not submit action. Please try again.',
+        );
+      }
+    } finally {
+      if (actionControllerRef.current === controller) {
+        actionControllerRef.current = null;
+      }
+      if (!controller.signal.aborted) {
+        setPending(false);
+      }
+    }
+  };
+
+  // Compact placeholder bar when opened in the side workspace or modal dialog and rendered inline.
+  if (mode === 'inline' && (activeDisplayMode === 'sidepane' || activeDisplayMode === 'modal')) {
+    const isModal = activeDisplayMode === 'modal';
+    const handleFocusExpanded = () => {
+      if (isModal) {
+        handleHostEffect({
+          kind: 'set_display_mode',
+          surfaceId,
+          mode: 'modal',
+          title: presentation.title,
+          surfaceKind: 'a2ui_surface',
+        });
+      } else {
+        handleOpenSidepane();
+      }
+    };
+    return (
+      <section
+        data-a2ui-surface={surfaceId}
+        data-a2ui-sidepane-placeholder={surfaceId}
+        className="flex w-full max-w-xl min-w-0 items-center justify-between gap-3 rounded-xl border border-edge bg-surface-panel px-3.5 py-2.5"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <PanelRightOpen className="size-4 shrink-0 text-accent-fg" aria-hidden="true" />
+          <div className="flex min-w-0 flex-col">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-sm font-medium text-fg">{presentation.title}</span>
+              <StatusBadge status={status} language={language} />
+            </div>
+            <span className="text-xs text-fg-muted">
+              {isModal
+                ? language === 'zh'
+                  ? '已在弹窗中打开'
+                  : 'Opened in modal dialog'
+                : language === 'zh'
+                  ? '已在侧边工作区打开'
+                  : 'Opened in side workspace'}
+            </span>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button variant="secondary" className="min-h-8 px-2.5 py-1 text-xs" onClick={handleFocusExpanded}>
+            {language === 'zh' ? '聚焦' : 'Focus'}
+          </Button>
+          <Button variant="ghost" className="min-h-8 px-2.5 py-1 text-xs" onClick={handleReturnInline}>
+            <ArrowDownLeft className="size-3.5" aria-hidden="true" />
+            {language === 'zh' ? '收回到对话' : 'Return inline'}
+          </Button>
+        </div>
+      </section>
+    );
+  }
+
+  if (hydrating && !hasInitialMessages) {
+    return <SurfaceLoadingSkeleton />;
+  }
+
+  const effectiveStatus: UiSurfaceStatus = surfaceState.closed ? 'closed' : status;
+  const locked = effectiveStatus !== 'active';
+
+  return (
+    <section
+      data-a2ui-surface={surfaceId}
+      data-a2ui-mode={mode}
+      data-a2ui-status={effectiveStatus}
+      aria-busy={pending}
+      className={cn(
+        'flex min-w-0 flex-col overflow-hidden rounded-xl border border-edge bg-surface-panel',
+        mode === 'inline' ? 'w-full max-w-xl' : 'w-full',
+      )}
+    >
+      {mode === 'inline' ? (
+        <header className="flex items-center justify-between gap-2 border-b border-edge-subtle px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <h3 className="min-w-0 truncate text-sm font-semibold text-fg" title={presentation.title}>
+              {presentation.title}
+            </h3>
+            <StatusBadge status={effectiveStatus} language={language} />
+          </div>
+          <Button
+            variant="ghost"
+            className="size-8 shrink-0 px-0"
+            onClick={handleOpenSidepane}
+            title={language === 'zh' ? '在侧边工作区打开' : 'Open in side workspace'}
+            aria-label={language === 'zh' ? '在侧边工作区打开' : 'Open in side workspace'}
+          >
+            <PanelRightOpen className="size-4" aria-hidden="true" />
+          </Button>
+        </header>
+      ) : effectiveStatus !== 'active' ? (
+        <div className="flex items-center justify-between gap-2 border-b border-edge-subtle px-4 py-2">
+          <span className="text-xs text-fg-muted">
+            {effectiveStatus === 'submitted'
+              ? language === 'zh'
+                ? '此面板已完成提交'
+                : 'This panel has been submitted'
+              : language === 'zh'
+                ? '此面板已关闭'
+                : 'This panel is closed'}
+          </span>
+          <StatusBadge status={effectiveStatus} language={language} />
+        </div>
+      ) : null}
+
+      <div className="flex min-w-0 flex-col gap-3 px-4 py-3.5">
+        {validation.valid && validation.rootId ? (
+          <A2uiCatalogRenderer
+            state={surfaceState}
+            rootId={validation.rootId}
+            language={language}
+            disabled={pending || locked}
+            onDataChange={handleDataChange}
+            onAction={(event) => {
+              void handleAction(event);
+            }}
+            onHostEffect={handleHostEffect}
+          />
+        ) : (
+          <div
+            data-a2ui-fallback="true"
+            className="whitespace-pre-wrap rounded-lg border border-edge bg-surface-inset px-3 py-2.5 text-sm text-fg-muted"
+          >
+            {presentation.fallbackMarkdown ||
+              (language === 'zh' ? '无法渲染此交互面板。' : 'Unable to render this interactive panel.')}
+          </div>
+        )}
+
+        {errorMessage ? (
+          <p role="status" className="text-xs font-medium text-danger-fg">
+            {errorMessage}
+          </p>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+function A2uiSidepaneSurface({
+  tab,
+  language,
+}: {
+  tab: UiSurfaceTab;
+  language: 'en' | 'zh';
+}) {
+  const registered = getRegisteredA2uiSurfacePresentation(tab.surfaceId);
+  const [hydratedPresentation, setHydratedPresentation] = useState<A2uiSurfacePresentation | null>(
+    () => registered?.presentation ?? null,
+  );
+  const [loading, setLoading] = useState<boolean>(() => !registered);
+
+  useEffect(() => {
+    if (registered) {
+      setHydratedPresentation(registered.presentation);
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const url = apiUrl(`${UI_SURFACE_ACTION_ROUTE_PREFIX}/${encodeURIComponent(tab.surfaceId)}`);
+
+    void (async () => {
+      try {
+        const raw = await fetchJson<unknown>(url, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        const parsed = HydratedUiSurfaceResponseSchema.safeParse(raw);
+        if (!parsed.success) return;
+
+        const { surface } = parsed.data;
+        const rawSpec = Array.isArray(surface.spec) ? surface.spec : [];
+        const messagesV1 = rawSpec
+          .map((item) => A2uiV1ServerMessageSchema.safeParse(item))
+          .filter((res): res is { success: true; data: z.infer<typeof A2uiV1ServerMessageSchema> } => res.success)
+          .map((res) => res.data);
+
+        if (messagesV1.length === 0) return;
+
+        const rebuilt: A2uiSurfacePresentation = {
+          kind: 'a2ui_surface',
+          surfaceId: surface.surfaceId,
+          protocolVersion: A2UI_PROTOCOL_V1,
+          catalogId: surface.catalogOrServer || A2UI_V1_BASIC_CATALOG_ID,
+          title: surface.title || tab.title,
+          preferredDisplayMode: 'sidepane',
+          status: surface.status,
+          messagesV1,
+          fallbackMarkdown: surface.fallbackMarkdown || tab.title,
+        };
+        registerA2uiSurfacePresentation(rebuilt, tab.conversationId);
+        setHydratedPresentation(rebuilt);
+      } catch {
+        // Fall through to unavailable card.
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => controller.abort();
+  }, [registered, tab.conversationId, tab.surfaceId, tab.title]);
+
+  if (loading) {
+    return <SurfaceLoadingSkeleton />;
+  }
+
+  if (!hydratedPresentation) {
+    return (
+      <div className="rounded-xl border border-edge bg-surface-panel p-4 text-sm text-fg-muted">
+        {language === 'zh' ? '无法加载此交互面板。' : 'Could not load this interactive panel.'}
+      </div>
+    );
+  }
+
+  return (
+    <A2uiSurfacePanel
+      presentation={hydratedPresentation}
+      conversationId={registered?.conversationId ?? tab.conversationId}
+      language={language}
+      mode="sidepane"
+    />
+  );
+}
+
+/** Registers the A2UI sidepane renderer with `UiSurfaceSidepaneHost`. */
+export function ensureA2uiSidepaneRendererRegistered(): () => void {
+  return registerUiSurfaceSidepaneRenderer('a2ui_surface', ({ tab, zh }) => (
+    <A2uiSidepaneSurface tab={tab} language={zh ? 'zh' : 'en'} />
+  ));
+}
+
+ensureA2uiSidepaneRendererRegistered();
