@@ -400,6 +400,8 @@ const OBSERVE_PAGE_FN = `((opts) => {
     } else if (tag === 'BUTTON' && !el.hasAttribute('type') && el.closest && el.closest('form')) {
       states.push('submit');
     }
+    if (states.includes('submit') && el.form
+      && (el.getAttribute('formmethod') || el.form.method).toLowerCase() === 'get') states.push('get-form');
 
     const description = el.getAttribute('aria-description') || (tableField ? 'Table column: ' + tableField : undefined);
     const size = name.length + (value ? value.length : 0) + (description ? description.length : 0);

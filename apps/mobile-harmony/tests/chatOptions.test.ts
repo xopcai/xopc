@@ -1,12 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mock = vi.hoisted(() => {
   Object.assign(globalThis, { ObservedV2: (value: unknown) => value, Trace: () => undefined });
-  return { agents: vi.fn(), models: vi.fn(), config: vi.fn(), draft: vi.fn(), setModel: vi.fn(), inputState: vi.fn(), retryPreparation: vi.fn(), rememberModel: vi.fn(), request: vi.fn() };
+  return {
+    agents: vi.fn(), models: vi.fn(), config: vi.fn(), draft: vi.fn(), setModel: vi.fn(),
+    inputState: vi.fn(), retryPreparation: vi.fn(), rememberModel: vi.fn(), request: vi.fn(),
+    interactionPolicy: vi.fn(), updateInteractionPolicy: vi.fn(), revokeApprovalGrant: vi.fn(),
+  };
 });
 vi.mock('../entry/src/main/ets/repository/chatRepository.ets', () => ({ XopcChatRepository: class {
   agents = mock.agents; models = mock.models; config = mock.config; draft = mock.draft; setModel = mock.setModel; inputState = mock.inputState;
   retryPreparation = mock.retryPreparation;
   rememberModel = mock.rememberModel;
+  interactionPolicy = mock.interactionPolicy;
+  updateInteractionPolicy = mock.updateInteractionPolicy;
+  revokeApprovalGrant = mock.revokeApprovalGrant;
 } }));
 vi.mock('../entry/src/main/ets/service/secureStore.ets', () => ({
   XopcSecureStore: class {
@@ -26,6 +33,7 @@ describe('chat options and preparation', () => {
     mock.models.mockResolvedValue({ models: [{ id: 'p/a', name: 'A' }, { id: 'p/b', name: 'B' }] });
     mock.config.mockResolvedValue({ model: 'p/a' }); mock.draft.mockResolvedValue(undefined);
     mock.inputState.mockImplementation(async (id) => ({ conversationId: id }));
+    mock.interactionPolicy.mockResolvedValue({ policy: { mode: 'default', access: 'configured', approvalTier: 'auto' }, approvalTier: 'auto', grants: [] });
   });
   afterEach(() => vi.useRealTimers());
   it('loads scoped models and does not change the displayed model after a failed save', async () => {
@@ -153,5 +161,49 @@ describe('chat options and preparation', () => {
 
     // Different gateway stays isolated.
     expect(await cache2.read('gw-2', 'dev-1', 'conv-a', 'main')).toBeUndefined();
+  });
+
+  it('loads and updates approval tier, plan mode, and remembered session grants', async () => {
+    mock.interactionPolicy.mockResolvedValueOnce({
+      policy: { mode: 'default', access: 'configured', approvalTier: 'auto' },
+      approvalTier: 'auto',
+      grants: [{ id: 'g1', signature: 'exec:pnpm:install', label: 'Allow `pnpm install *` this session' }],
+    });
+    const model = new XopcChatOptionsViewModel();
+    await model.load('conv-approval', 'main');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(model.approvalTier).toBe('auto');
+    expect(model.approvalGrants).toHaveLength(1);
+    expect(model.approvalSummary('zh')).toBe('替我审批 · 1 项已记住');
+    expect(model.approvalSummary('en')).toBe('Approve for me · 1 remembered');
+
+    mock.updateInteractionPolicy.mockResolvedValueOnce({
+      policy: { mode: 'default', access: 'configured', approvalTier: 'full' },
+      approvalTier: 'full',
+      grants: [{ id: 'g1', signature: 'exec:pnpm:install', label: 'Allow `pnpm install *` this session' }],
+    });
+    expect(await model.selectApprovalTier('full')).toBe(true);
+    expect(mock.updateInteractionPolicy).toHaveBeenCalledWith('conv-approval', { approvalTier: 'full' });
+    expect(model.approvalTier).toBe('full');
+
+    mock.updateInteractionPolicy.mockResolvedValueOnce({
+      policy: { mode: 'plan', access: 'read-only', approvalTier: 'full' },
+      approvalTier: 'full',
+      grants: [],
+    });
+    expect(await model.setPlanMode(true)).toBe(true);
+    expect(model.interactionMode).toBe('plan');
+    expect(model.approvalSummary('zh')).toBe('只读规划');
+
+    mock.revokeApprovalGrant.mockResolvedValueOnce([]);
+    expect(await model.revokeApprovalGrant('all')).toBe(true);
+    expect(mock.revokeApprovalGrant).toHaveBeenCalledWith('conv-approval', 'all');
+
+    // Roll back on failure
+    mock.updateInteractionPolicy.mockRejectedValueOnce(new Error('RUN_ACTIVE'));
+    expect(await model.selectApprovalTier('ask')).toBe(false);
+    expect(model.approvalTier).toBe('full');
+    expect(model.approvalError).toBe('RUN_ACTIVE');
+    model.dispose();
   });
 });

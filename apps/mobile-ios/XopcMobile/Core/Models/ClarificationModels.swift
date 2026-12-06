@@ -46,11 +46,39 @@ indirect enum ClarificationJSON: Codable, Equatable, Sendable {
     }
 }
 
+struct ClarificationApprovalCommand: Codable, Equatable, Sendable {
+    let text: String
+    let workingDirectory: String?
+    let removalTargets: [String]?
+    let mayAccessNetwork: Bool?
+    let outsideWorkspace: Bool?
+    let truncated: Bool?
+}
+
 struct ClarificationApproval: Codable, Equatable, Sendable {
     let operation: String
     let target: String?
     let impact: String?
     let argumentsPreview: [String: ClarificationJSON]?
+    let command: ClarificationApprovalCommand?
+    let riskTier: String?
+    let allowedDecisions: [String]?
+    let rememberScope: RememberScope?
+
+    struct RememberScope: Codable, Equatable, Sendable { let label: String }
+
+    var canApproveForSession: Bool {
+        riskTier != "tier3" && rememberScope != nil && (allowedDecisions?.contains("approve_session") ?? true)
+    }
+
+    var commandPreview: ClarificationApprovalCommand? {
+        if let command { return command }
+        guard case let .string(text)? = argumentsPreview?["cmd"] ?? argumentsPreview?["command"] else { return nil }
+        let directory: String?
+        if case let .string(path)? = argumentsPreview?["cwd"] { directory = path } else { directory = nil }
+        return ClarificationApprovalCommand(text: text, workingDirectory: directory, removalTargets: nil,
+            mayAccessNetwork: nil, outsideWorkspace: nil, truncated: nil)
+    }
     var preview: String? {
         guard let argumentsPreview else { return nil }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

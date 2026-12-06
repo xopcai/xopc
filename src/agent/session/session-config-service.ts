@@ -39,7 +39,12 @@ import {
   getExternalConversationAgent,
   hasExternalSessionBinding,
 } from '../external/index.js';
-import { getSessionInteractionPolicy, setSessionInteractionPolicy } from './interaction-policy.js';
+import {
+  ApprovalTierSchema,
+  getSessionInteractionPolicy,
+  setSessionInteractionPolicy,
+  type ApprovalTier,
+} from './interaction-policy.js';
 
 const log = createLogger('SessionConfigService');
 
@@ -65,6 +70,7 @@ export interface PatchSessionAgentConfigInput {
   responseLanguage?: string | null;
   userContextMode?: 'enabled' | 'off' | 'temporary';
   interactionMode?: 'default' | 'plan';
+  approvalTier?: ApprovalTier;
 }
 
 export interface PatchSessionAgentConfigResult {
@@ -88,7 +94,11 @@ export class SessionConfigService {
   async patch(
     conversationId: string,
     partial: PatchSessionAgentConfigInput,
+    options: { updateDefaultTier?: boolean } = {},
   ): Promise<PatchSessionAgentConfigResult> {
+    if (partial.approvalTier !== undefined && !ApprovalTierSchema.safeParse(partial.approvalTier).success) {
+      return { ok: false, error: 'Invalid approval tier' };
+    }
     const configuredThinking = resolveEffectiveAgentConfigForSession(conversationId).config.runtime.thinkingLevel;
     if (configuredThinking && partial.thinkingLevel !== undefined && partial.thinkingLevel !== configuredThinking) {
       return { ok: false, code: 'INVALID_THINKING', error: `This agent uses thinking ${configuredThinking}` };
@@ -203,17 +213,20 @@ export class SessionConfigService {
       }
     }
 
-    if (partial.interactionMode !== undefined) {
-      if (partial.interactionMode !== 'default' && partial.interactionMode !== 'plan') {
+    if (partial.interactionMode !== undefined || partial.approvalTier !== undefined) {
+      if (partial.interactionMode !== undefined && partial.interactionMode !== 'default' && partial.interactionMode !== 'plan') {
         return { ok: false, error: 'Invalid interaction mode' };
       }
       try {
         const current = getSessionInteractionPolicy(conversationId);
         setSessionInteractionPolicy(conversationId, {
           ...current,
-          mode: partial.interactionMode,
-          access: partial.interactionMode === 'plan' ? 'read-only' : 'configured',
-        });
+          approvalTier: partial.approvalTier,
+          ...(partial.interactionMode !== undefined ? {
+            mode: partial.interactionMode,
+            access: partial.interactionMode === 'plan' ? 'read-only' : 'configured',
+          } : {}),
+        }, options);
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }

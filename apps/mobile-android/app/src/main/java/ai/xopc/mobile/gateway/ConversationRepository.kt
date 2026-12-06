@@ -152,6 +152,18 @@ data class ConversationAgent(val id: String, val name: String, val description: 
 }
 data class AgentCatalog(val agents: List<ConversationAgent>, val defaultId: String)
 data class ConversationServiceTier(val id: String, val label: String, val description: String = "")
+data class SessionApprovalGrant(
+  val id: String,
+  val signature: String,
+  val label: String,
+  val grantedAt: Long? = null,
+  val toolName: String? = null,
+)
+data class SessionInteractionPolicy(
+  val approvalTier: String = "auto",
+  val mode: String = "default",
+  val grants: List<SessionApprovalGrant> = emptyList(),
+)
 data class ConversationModel(val id: String, val name: String, val initialThinkingLevel: String,
   val thinkingMode: String = "none", val thinkingOptions: List<String> = emptyList(),
   val displayNames: Map<String, String> = emptyMap(),
@@ -1161,6 +1173,68 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     }
     return ModelSelection(emptyList(), selectedModel, payload.getLong("configVersion"),
       selectedThinking, selectedTier)
+  }
+
+  private fun parseApprovalGrants(array: JSONArray?): List<SessionApprovalGrant> {
+    if (array == null) return emptyList()
+    return buildList {
+      for (i in 0 until array.length()) {
+        val item = array.optJSONObject(i) ?: continue
+        val id = item.optString("id").trim()
+        val label = item.optString("label").trim()
+        if (id.isNotEmpty() && label.isNotEmpty()) {
+          add(
+            SessionApprovalGrant(
+              id = id,
+              signature = item.optString("signature"),
+              label = label,
+              grantedAt = if (item.has("grantedAt") && !item.isNull("grantedAt")) item.optLong("grantedAt") else null,
+              toolName = item.optString("toolName").takeIf(String::isNotBlank),
+            ),
+          )
+        }
+      }
+    }
+  }
+
+  private fun parseInteractionPolicyPayload(payload: JSONObject): SessionInteractionPolicy {
+    val tier = payload.optString("approvalTier").ifBlank { "auto" }
+    val mode = payload.optJSONObject("policy")?.optString("mode")?.ifBlank { "default" } ?: "default"
+    val grants = parseApprovalGrants(payload.optJSONArray("grants"))
+    return SessionInteractionPolicy(approvalTier = tier, mode = mode, grants = grants)
+  }
+
+  fun interactionPolicy(conversationId: String): SessionInteractionPolicy {
+    val response = JSONObject(gateway.request("/api/sessions/${encode(conversationId)}/interaction-policy"))
+    require(response.optBoolean("ok")) { "INTERACTION_POLICY_LOAD_FAILED" }
+    val payload = response.getJSONObject("payload")
+    return parseInteractionPolicyPayload(payload)
+  }
+
+  fun updateInteractionPolicy(
+    conversationId: String,
+    approvalTier: String? = null,
+    mode: String? = null,
+  ): SessionInteractionPolicy {
+    val body = JSONObject()
+    if (approvalTier != null) body.put("approvalTier", approvalTier)
+    if (mode != null) body.put("mode", mode)
+    val response = JSONObject(
+      gateway.request("/api/sessions/${encode(conversationId)}/interaction-policy", "PATCH", body.toString()),
+    )
+    require(response.optBoolean("ok")) { "INTERACTION_POLICY_UPDATE_FAILED" }
+    val payload = response.getJSONObject("payload")
+    return parseInteractionPolicyPayload(payload)
+  }
+
+  fun revokeApprovalGrant(conversationId: String, grantId: String): List<SessionApprovalGrant> {
+    if (draft(conversationId) != null) return emptyList()
+    val response = JSONObject(
+      gateway.request("/api/sessions/${encode(conversationId)}/approvals/${encode(grantId)}", "DELETE"),
+    )
+    require(response.optBoolean("ok")) { "APPROVAL_REVOKE_FAILED" }
+    val payload = response.optJSONObject("payload") ?: JSONObject()
+    return parseApprovalGrants(payload.optJSONArray("grants"))
   }
 
   fun nextTurnSuggestion(conversationId: String, locale: String): Pair<String, NextTurnSuggestion?> {

@@ -42,7 +42,7 @@ export interface ComputerDriver {
 }
 export type ComputerApproval =
   | { kind: 'session'; id: string; appId: string; appName: string; mode: 'observe' | 'control'; prepare: boolean; model: ComputerModelBinding }
-  | { kind: 'action'; id: string; target: ComputerTarget; action: ComputerAction };
+  | { kind: 'action'; id: string; target: ComputerTarget; action: ComputerAction; observationSummary?: string };
 export interface ComputerBrokerHost {
   /** Hosts exposing a separate approval UI may opt into the legacy held-action protocol. */
   deferApproval?: boolean;
@@ -56,6 +56,7 @@ interface Session {
   appRef: string; mode: 'observe' | 'control'; prepare: boolean; windowRef?: string;
   grantId: string; generation: number; status: Status; createdAt: number; touchedAt: number;
   controller: AbortController; target?: ComputerTarget; observation?: ComputerObservation;
+  fullObservationSummary?: string;
   receipts: Map<string, { digest: string; receipt: ComputerReceipt }>;
   preparation?: Promise<void>;
   pending?: { envelope: import('@xopcai/computer-control-contract').ActionEnvelope; digest: string; approved?: boolean; decision?: Promise<void> };
@@ -259,6 +260,7 @@ export class ComputerBroker {
     }
     validateFrame();
     s.target = activeFrame.target;
+    s.fullObservationSummary = activeFrame.summary;
     s.observation = { id: randomUUID(), sessionId: s.id, brokerEpoch: this.epoch, generation: s.generation,
       target: activeFrame.target, capturedAt: this.now(), imageWidth: activeFrame.imageWidth, imageHeight: activeFrame.imageHeight,
       summary: activeFrame.summary.slice(0, 12_000), focusedEditableRef: activeFrame.focusedEditableRef, stateDigest: activeFrame.stateDigest };
@@ -296,7 +298,7 @@ export class ComputerBroker {
     if (e.action.kind !== 'wait') {
       if (!s.pending) {
         s.pending = { envelope: e, digest }; s.status = 'pending_action';
-        const decision = this.host.requestApproval({ kind: 'action', id: e.actionId, target: observed.target, action: e.action }, s.controller.signal).then((approved) => {
+        const decision = this.host.requestApproval({ kind: 'action', id: e.actionId, target: observed.target, action: e.action, observationSummary: s.fullObservationSummary }, s.controller.signal).then((approved) => {
           this.active(s);
           if (s.pending?.digest === digest) s.pending.approved = approved;
         }).catch(async error => {
