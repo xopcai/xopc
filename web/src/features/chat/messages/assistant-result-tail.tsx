@@ -24,9 +24,11 @@ import { useAttachmentImageSrc } from '@/features/chat/attachments/use-attachmen
 import { useAttachmentPreview } from '@/features/chat/attachments/use-attachment-preview';
 import type { MessageAttachment } from '@/features/chat/messages/messages.types';
 import {
+  productDeliveryA2uiSurfaces,
   productDeliveryDiffPresentations,
   productDeliveryInlineApps,
   productDeliveryInlinePreviews,
+  productDeliveryMcpApps,
   isProductDeliveryVisibleResult,
   productDeliveryQueryState,
   productDeliveryReferences,
@@ -47,6 +49,8 @@ import type { AssistantTurnViewModel } from './assistant-turn-view-model';
 
 const ProjectComparisonPanel = lazy(() => import('@/features/chat/product-delivery/project-comparison-panel')
   .then(module => ({ default: module.ProjectComparisonPanel })));
+const A2uiSurfacePanel = lazy(() => import('@/features/chat/a2ui/a2ui-surface-panel')
+  .then(module => ({ default: module.A2uiSurfacePanel })));
 
 type ResultAttachment = {
   key: string;
@@ -259,6 +263,9 @@ export function AssistantResultTail({
   const diffPresentations = productDeliveryDiffPresentations(visibleDeliveries);
   const inlineApps = productDeliveryInlineApps(visibleDeliveries);
   const inlinePreviews = productDeliveryInlinePreviews(visibleDeliveries);
+  const a2uiSurfaces = productDeliveryA2uiSurfaces(visibleDeliveries);
+  const mcpApps = productDeliveryMcpApps(visibleDeliveries);
+  const hasProjectComparison = visibleDeliveries.some(({ delivery }) => Boolean(delivery.projectComparison));
   const queryState = productDeliveryQueryState(visibleDeliveries);
   const inAutomationConfiguration = useContext(AutomationConfigurationContext);
   const supersededFileReferences = new Set(outcomeFileReferenceKeys(view.outcome));
@@ -282,7 +289,16 @@ export function AssistantResultTail({
   const attachments = allAttachments.filter(item => !images.includes(item));
   const hasTail = productCount > 0 || attachments.length > 0;
 
-  if (diffPresentations.length === 0 && inlineApps.length === 0 && inlinePreviews.length === 0 && !hasTail && !images.length) return null;
+  if (
+    diffPresentations.length === 0
+    && inlineApps.length === 0
+    && inlinePreviews.length === 0
+    && a2uiSurfaces.length === 0
+    && mcpApps.length === 0
+    && !hasProjectComparison
+    && !hasTail
+    && !images.length
+  ) return null;
 
   return (
     <>
@@ -300,6 +316,33 @@ export function AssistantResultTail({
             <ProjectComparisonPanel comparison={delivery.projectComparison} language={language} />
           </Suspense>
         </PartErrorBoundary>
+      ))}
+      {a2uiSurfaces.map(({ presentation }) => (
+        <PartErrorBoundary key={presentation.surfaceId} content={presentation.fallbackMarkdown}>
+          <Suspense fallback={<Skeleton className="h-32 w-full" />}>
+            <A2uiSurfacePanel
+              presentation={presentation}
+              conversationId={conversationId ?? undefined}
+              language={language}
+              mode="inline"
+            />
+          </Suspense>
+        </PartErrorBoundary>
+      ))}
+      {mcpApps.map(({ presentation }) => (
+        <section
+          key={presentation.surfaceId}
+          data-mcp-app-surface={presentation.surfaceId}
+          className="mt-3 rounded-xl border border-edge bg-surface-panel px-4 py-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="truncate text-sm font-semibold text-fg">{presentation.title}</h4>
+            <span className="rounded-md border border-edge bg-surface-inset px-1.5 py-0.5 text-[11px] text-fg-muted">
+              MCP · {presentation.serverName}
+            </span>
+          </div>
+          <p className="mt-1.5 text-sm text-fg-muted">{presentation.fallbackMarkdown}</p>
+        </section>
       ))}
       {inlineApps.map(({ key, presentation }) => (
         <InlineLocalApp
