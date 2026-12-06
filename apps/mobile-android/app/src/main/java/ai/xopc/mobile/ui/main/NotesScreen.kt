@@ -72,7 +72,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -208,7 +207,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   }
   LaunchedEffect(query, state.gatewayId) {
     if (query.trim() != state.search) {
-      delay(350)
+      delay(250)
       onSearch(query.trim(), state.status)
     }
   }
@@ -529,6 +528,14 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     },
     dismissButton = { TextButton(enabled = !uploadBusy, onClick = { conflictUri = null }) { Text(stringResource(R.string.progress_cancel)) } })
   val isNotesRoot = onOpenSidebar != null && !fileBrowserOpen && !editorOpen && selectedId == null
+  val noteStatusOptions = listOf(
+    "" to R.string.notes_all,
+    "inbox" to R.string.notes_inbox,
+    "processed" to R.string.notes_processed,
+    "archived" to R.string.notes_archived,
+  ).map { (statusValue, labelRes) ->
+    SegmentOption(statusValue, stringResource(labelRes), "notes-filter-${statusValue.ifEmpty { "all" }}")
+  }
   XopcFloatingHeaderScaffold(
     modifier = Modifier.fillMaxSize().then(if (isNotesRoot) sidebarGesture else Modifier).padding(insets),
     header = {
@@ -536,28 +543,22 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
         fileBrowserOpen -> closeFile
         editorOpen -> closeEditor
         selectedId != null -> closeNote
+        searchOpen -> ::toggleSearch
         else -> onExit ?: {}
       }
       val showingNotesList = !fileBrowserOpen && !editorOpen && selectedId == null
-      val noteStatusOptions = listOf(
-        "" to R.string.notes_all,
-        "inbox" to R.string.notes_inbox,
-        "processed" to R.string.notes_processed,
-        "archived" to R.string.notes_archived,
-      ).map { (statusValue, labelRes) ->
-        SegmentOption(statusValue, stringResource(labelRes), "notes-filter-${statusValue.ifEmpty { "all" }}")
-      }
       XopcPageHeader(
         backTag = "notes-back",
         onBack = back,
         showBack = !isNotesRoot && (onExit != null || fileBrowserOpen || editorOpen || selectedId != null),
-        leadingContent = if (isNotesRoot) ({ PageSidebarButton("notes-sidebar", onOpenSidebar!!) }) else null,
+        leadingContent = if (isNotesRoot) ({ PageSidebarButton("notes-sidebar", onOpenSidebar) }) else null,
         title = when {
           fileBrowserOpen -> stringResource(R.string.notes_files)
           showingNotesList -> stringResource(R.string.tab_notes)
           else -> null
         },
-        titleContent = if (showingNotesList) ({
+        plainTitle = showingNotesList && !isNotesRoot,
+        titleContent = if (showingNotesList && isNotesRoot) ({
           PageTitleMenu(noteStatusOptions, state.status, "notes-page-menu") { next ->
             onSearch(query.trim(), next)
           }
@@ -786,6 +787,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
               editorOpen = true; onOpenDraft(id)
             }
           }, searchOpen = searchOpen,
+          statusOptions = if (isNotesRoot) emptyList() else noteStatusOptions,
           listState = notesListState, bottomContentPadding = 76.dp + effectiveBottomInset,
           pendingVoiceCount = pendingVoiceCount, onRecoverVoice = {
             focusManager.clearFocus(force = true)
@@ -1463,11 +1465,11 @@ internal fun NotesListContent(state: NotesUiState, search: String, onSearchChang
   onSubmit: () -> Unit, onStatus: (String) -> Unit, onOpen: (String) -> Unit,
   onLoadMore: () -> Unit, modifier: Modifier = Modifier, onOpenDraft: (String) -> Unit = {},
   searchOpen: Boolean = false, listState: LazyListState = rememberLazyListState(),
-  filtersOpen: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
+  statusOptions: List<SegmentOption<String>> = emptyList(),
   bottomContentPadding: Dp = 20.dp, pendingVoiceCount: Int = 0, onRecoverVoice: () -> Unit = {}) {
   val motionAllowed = rememberMotionAllowed()
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
-  Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+  Column(modifier = modifier.padding(top = headerTopPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     androidx.compose.animation.AnimatedVisibility(
       visible = searchOpen,
       enter = xopcExpandPanelEnter(motionAllowed, Alignment.Top),
@@ -1480,14 +1482,11 @@ internal fun NotesListContent(state: NotesUiState, search: String, onSearchChang
         tag = "notes-search",
         maxLength = 4096,
         onSearch = onSubmit,
-        modifier = Modifier.padding(top = headerTopPadding),
-        trailingAction = {
-          IconButton(onClick = onSubmit, enabled = !state.loading,
-            modifier = Modifier.size(48.dp).testTag("notes-refresh")) {
-            Icon(painterResource(R.drawable.action_search), stringResource(R.string.notes_search))
-          }
-        },
+
       )
+    }
+    if (statusOptions.isNotEmpty()) {
+      SegmentedTabs(statusOptions, state.status, onStatus, minimumSegmentWidth = 56.dp)
     }
     XopcPullToRefreshBox(
       isRefreshing = state.loading && state.items.isNotEmpty(),
@@ -1496,7 +1495,7 @@ internal fun NotesListContent(state: NotesUiState, search: String, onSearchChang
     ) {
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("notes-list"),
       verticalArrangement = Arrangement.spacedBy(8.dp),
-      contentPadding = PaddingValues(top = if (searchOpen) 0.dp else headerTopPadding, bottom = bottomContentPadding)) {
+      contentPadding = PaddingValues(bottom = bottomContentPadding)) {
       if (pendingVoiceCount > 0) item(key = "voice-recovery") {
         Surface(onClick = onRecoverVoice, modifier = Modifier.fillMaxWidth().testTag("notes-recover-voice"),
           shape = themedCorners(14), color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -1530,7 +1529,7 @@ internal fun NotesListContent(state: NotesUiState, search: String, onSearchChang
       }
       if (!state.loading && !state.listError && state.items.isEmpty() && state.drafts.isEmpty()) item {
         XopcEmptyState(
-          message = stringResource(R.string.notes_empty),
+          message = stringResource(if (search.isBlank()) R.string.notes_empty else R.string.notes_no_matches),
           modifier = Modifier.testTag("notes-empty"),
         )
       }
@@ -1688,17 +1687,12 @@ private fun NoteSheetActionRow(iconRes: Int, label: String, enabled: Boolean = t
 @Composable
 private fun NoteCard(note: NoteSummary, onOpen: (String) -> Unit) {
   val voice = note.kind == "voice"
-  Card(onClick = { onOpen(note.id) }, modifier = Modifier.fillMaxWidth().heightIn(min = if (voice) 72.dp else 84.dp)
+  Card(onClick = { onOpen(note.id) }, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)
     .testTag("note-${note.id}"), shape = themedCorners(16),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-      if (voice) Surface(shape = themedCorners(10), color = MaterialTheme.colorScheme.primaryContainer) {
-        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-          Icon(painterResource(R.drawable.action_microphone), contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-        }
-      }
+      XopcListGlyph(if (voice) R.drawable.action_waveform else R.drawable.tab_notes)
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         val title = if (voice) voiceRecordingTitle(note.title) else note.title.ifBlank { stringResource(R.string.notes_untitled) }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1711,12 +1705,9 @@ private fun NoteCard(note: NoteSummary, onOpen: (String) -> Unit) {
         if (note.snippet.isNotBlank()) Text(note.snippet, maxLines = 2,
           overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
           color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val statusLabel = noteStatusLabel(note.status)
         val date = if (voice) recordingDate(note.updatedAt) else DateFormat.getDateInstance().format(Date(note.updatedAt))
         val meta = buildString {
           append(date)
-          append(" · ")
-          append(statusLabel)
           if (note.projectNames.isNotEmpty()) {
             append(" · ")
             append(note.projectNames.joinToString(" · "))

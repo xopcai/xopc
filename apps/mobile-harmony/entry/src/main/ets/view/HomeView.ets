@@ -246,6 +246,7 @@ export struct XopcHomeView {
   @Local spaceLabels: Record<string, string> = {};
   @Local pinnedSpacesForKeepAlive: XopcSpaceSummary[] = [];
   @Local tabEditorRequest: XopcBottomTabEditorRequest | null = null;
+  private tabEditorSaving: boolean = false;
   private tabEditorTokenCounter: number = 1;
   @Local tabTopEntries: Map<XopcMobileTab, number> = new Map<XopcMobileTab, number>();
   private nextStackEntryId: number = 0;
@@ -801,6 +802,7 @@ export struct XopcHomeView {
     this.pinnedSpaceTopRoute = '';
     this.spaces = [];
     this.spacesLayout = createEmptySpacesLayout();
+    this.tabEditorRequest = null;
     this.visibleBottomTabs = PRIMARY_MOBILE_TABS.slice();
     this.activeScheduledSpaceIds = [];
     this.spaceLabels = {};
@@ -880,6 +882,10 @@ export struct XopcHomeView {
   }
 
   private handleBackPress(): boolean {
+    if (this.tabEditorRequest) {
+      if (!this.tabEditorSaving) this.tabEditorRequest = null;
+      return true;
+    }
     if (this.sidebarMenuOpen) {
       this.sidebarDismissMenuRevision++;
       return true;
@@ -2454,10 +2460,17 @@ export struct XopcHomeView {
         XopcBottomTabEditorSheet({
           spaces: this.spaces,
           spacesLayout: this.spacesLayout,
-          assistantName: this.assistant.record?.displayName ?? 'Ada',
+          assistant: this.assistant.record,
           request: this.tabEditorRequest,
           onClose: (): void => { this.tabEditorRequest = null; },
-          onApplyLayout: (nextLayout: XopcSpacesLayout): Promise<void> => this.applySpacesLayout(nextLayout),
+          onApplyLayout: async (nextLayout: XopcSpacesLayout): Promise<void> => {
+            this.tabEditorSaving = true;
+            try {
+              await this.applySpacesLayout(nextLayout);
+            } finally {
+              this.tabEditorSaving = false;
+            }
+          },
         })
           .zIndex(60)
       }

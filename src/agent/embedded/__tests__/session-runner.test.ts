@@ -82,6 +82,92 @@ describe('EmbeddedSessionRunner fingerprint', () => {
     expect(buildEmbeddedRunnerFingerprint(inputA)).toBe(buildEmbeddedRunnerFingerprint(inputB));
   });
 
+  it('ignores dynamic suffix changes after PROMPT_CACHE_BOUNDARY while invalidating on stable prefix changes', () => {
+    const base = {
+      transcriptId: 'aaa2f53e-7cc1-43bf-8581-84f4254cb335',
+      workspaceDir: '/tmp/ws',
+      modelRef: 'openai/gpt-4o',
+      toolNames: ['read'],
+      toolContracts: ['read-v1'],
+      thinkingLevel: 'medium',
+      credentialRevision: 'current-credential',
+    };
+    const turn1 = buildEmbeddedRunnerFingerprint({
+      ...base,
+      systemPrompt: `Stable prefix${PROMPT_CACHE_BOUNDARY}Dynamic memory turn 1`,
+    });
+    const turn2 = buildEmbeddedRunnerFingerprint({
+      ...base,
+      systemPrompt: `Stable prefix${PROMPT_CACHE_BOUNDARY}Dynamic memory turn 2`,
+    });
+    const stableChanged = buildEmbeddedRunnerFingerprint({
+      ...base,
+      systemPrompt: `Updated stable prefix${PROMPT_CACHE_BOUNDARY}Dynamic memory turn 2`,
+    });
+    expect(turn2).toBe(turn1);
+    expect(stableChanged).not.toBe(turn1);
+  });
+
+  it('reuses a pooled runner across dynamic suffix updates and delivers the latest suffix via before_agent_start', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'xopc-runner-dynamic-'));
+    vi.stubEnv('XOPC_STATE_DIR', cwd);
+    const transcriptRuntime = new InMemoryTranscriptRuntime({ runtimeId: 'dynamic-runner', cwd });
+    const model = getModel('openai', 'gpt-6.2-sol');
+    const baseParams = {
+      runtimeId: transcriptRuntime.runtimeId,
+      transcriptId: transcriptRuntime.transcriptId,
+      workspaceDir: cwd,
+      model,
+      modelRef: 'openai/gpt-6.2-sol',
+      tools: [],
+      thinkingLevel: 'off' as const,
+      transcriptRuntime,
+    };
+    try {
+      openXopcDatabase({ path: join(cwd, 'xopc.db') });
+      seedTestAgentCatalog({ agents: [{ id: 'main', enabled: true, workspace: cwd }] });
+
+      const first = await acquireEmbeddedSessionRunner({
+        ...baseParams,
+        systemPrompt: `Stable prefix${PROMPT_CACHE_BOUNDARY}dynamic-turn-1`,
+      });
+      expect(first.reused).toBe(false);
+      first.release();
+
+      const second = await acquireEmbeddedSessionRunner({
+        ...baseParams,
+        systemPrompt: `Stable prefix${PROMPT_CACHE_BOUNDARY}dynamic-turn-2`,
+      });
+      expect(second.reused).toBe(true);
+      const beforeStart = await second.session.extensionRunner!.emitBeforeAgentStart(
+        { prompt: 'hi', images: [] } as never,
+        {
+          customPrompt: 'stale',
+          selectedTools: [],
+          hiddenTools: [],
+          toolSnippets: {},
+          toolGuidelines: {},
+          promptGuidelines: [],
+          appendSystemPrompt: '',
+          sections: {},
+          cwd,
+          contextFiles: [],
+          skills: [],
+        },
+      );
+      expect(beforeStart.systemPromptOptions.customPrompt).toContain('dynamic-turn-2');
+      expect(beforeStart.systemPromptOptions.customPrompt).not.toContain('dynamic-turn-1');
+      second.release();
+    } finally {
+      evictEmbeddedSessionRunner(transcriptRuntime.runtimeId);
+      await drainEmbeddedSessionRunnerShutdowns();
+      closeXopcDatabase();
+      resetXopcDatabaseSingletonForTest();
+      vi.unstubAllEnvs();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('respects XOPC_SESSION_RUNNER disable flag', () => {
     expect(isEmbeddedSessionRunnerEnabled()).toBe(true);
     process.env.XOPC_SESSION_RUNNER = '0';

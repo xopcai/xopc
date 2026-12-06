@@ -14,7 +14,7 @@ import type { Skill, SkillsConfig } from './types.js';
 
 export const DEFAULT_MAX_SKILLS_IN_PROMPT = 50;
 export const DEFAULT_MAX_SKILLS_PROMPT_CHARS = 12_000;
-export const DEFAULT_MAX_DESCRIPTION_CHARS_IN_PROMPT = 180;
+export const DEFAULT_MAX_DESCRIPTION_CHARS_IN_PROMPT = 140;
 
 const MAX_MORE_SKILLS_CATEGORIES = 12;
 
@@ -99,17 +99,12 @@ function formatSkillXmlFull(skill: Skill, maxDescriptionChars: number): string {
   const emojiStr = emoji ? `${emoji} ` : '';
   const desc = truncateDescription(skill.description, maxDescriptionChars);
 
-  return [
-    '  <skill>',
-    `    <name>${escapeXml(skill.name)}</name>`,
-    `    <description>${emojiStr}${escapeXml(desc)}</description>`,
-    '  </skill>',
-  ].join('\n');
+  return `<skill><name>${escapeXml(skill.name)}</name><description>${emojiStr}${escapeXml(desc)}</description></skill>`;
 }
 
 function formatSkillXmlCompact(skill: Skill): string {
   const categoryAttr = skill.category ? ` category="${escapeXml(skill.category)}"` : '';
-  return `  <skill name="${escapeXml(skill.name)}"${categoryAttr}/>`;
+  return `<skill name="${escapeXml(skill.name)}"${categoryAttr}/>`;
 }
 
 function summarizeCategories(skills: Skill[]): string {
@@ -140,19 +135,15 @@ function buildMoreSkillsXml(omittedSkills: Skill[], listTool?: string, compact =
 
   if (compact) {
     const hint = listTool ? ` Use ${escapeXml(listTool)}(query) to search.` : '';
-    return `  <more_skills omitted="${count}">${count} more skills omitted.${hint}</more_skills>`;
+    return `<more_skills omitted="${count}">${count} more skills omitted.${hint}</more_skills>`;
   }
 
   const categories = summarizeCategories(omittedSkills);
   const guidance = listTool
-    ? `${count} additional skills are not expanded here. Use ${escapeXml(listTool)}(query="...") or ${escapeXml(listTool)}(category="...") to discover them before assuming a skill is unavailable.`
-    : `${count} additional skills are omitted due to prompt budget.`;
+    ? `${count} additional skills omitted. Use ${escapeXml(listTool)}(query="...") or ${escapeXml(listTool)}(category="...") to discover them.`
+    : `${count} additional skills omitted due to prompt budget.`;
 
-  return [
-    `  <more_skills omitted="${count}" categories="${escapeXml(categories)}">`,
-    `    ${guidance}`,
-    '  </more_skills>',
-  ].join('\n');
+  return `<more_skills omitted="${count}" categories="${escapeXml(categories)}">${guidance}</more_skills>`;
 }
 
 function assemblePrompt(

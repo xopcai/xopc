@@ -36,6 +36,7 @@ import { executeWithSecretProtection } from '../tools/executor.js';
 import { filterExecutionTools, resolveExecutionToolPolicy, type ExecutionToolPolicy } from './execution-tool-policy.js';
 import { createAutomationMcpSourceGuard } from '../../automations/mcp-source.js';
 import { AGENT_PROFILE_CONTEXT_STATE, createAgentProfileContextExtension } from './agent-profile-context.js';
+import { splitPromptCacheBoundary } from '../prompt/cache-boundary.js';
 
 const toolContract = (tool: AgentTool) => {
   const registry = getExternalToolRegistry([tool]);
@@ -93,13 +94,16 @@ function providerCredentialRevision(providerId: string): string {
 
 export function buildEmbeddedRunnerFingerprint(input: EmbeddedRunnerFingerprintInput): string {
   const tools = [...input.toolNames].sort().join('\0');
+  // Hash only the stable cache prefix when a cache boundary is present so per-turn dynamic context
+  // (memory recall, task snapshots) refreshes in-place without tearing down pooled runners & MCP.
+  const stableSystemPrompt = splitPromptCacheBoundary(input.systemPrompt)?.stablePrefix ?? input.systemPrompt;
   return createHash('sha256').update([
     input.transcriptId,
     input.workspaceDir,
     input.modelRef,
     tools,
     [...input.toolContracts].sort().join('\0'),
-    input.systemPrompt,
+    stableSystemPrompt,
     input.thinkingLevel,
     input.credentialRevision,
     JSON.stringify(input.codemode ?? null),
@@ -116,6 +120,7 @@ type PooledRunner = {
   piSm: GuardedPiTranscriptManager;
   settingsManager: SettingsManager;
   baseStreamFn: AgentSession['agent']['streamFunction'];
+  setSystemPrompt: (next: string) => void;
   lastUsedAt: number;
   idleTimer: ReturnType<typeof setTimeout> | null;
   releaseInvalidations: Array<() => void>;
@@ -263,6 +268,7 @@ export class EmbeddedSessionRunnerPool {
     if (reuseEnabled && existing && !existing.invalidated && existing.fingerprint === fingerprint) {
       this.clearIdleTimer(existing);
       entry = existing;
+      entry.setSystemPrompt(params.systemPrompt);
       entry.lastUsedAt = Date.now();
       reused = true;
       this.stats.reuses += 1;
@@ -413,6 +419,7 @@ export class EmbeddedSessionRunnerPool {
 
     const modelRuntime = await createEmbeddedModelRuntime(model.provider);
 
+    let currentSystemPrompt = systemPrompt;
     const resourceLoader = new DefaultResourceLoader({
       cwd: workspaceDir,
       agentDir,
@@ -421,6 +428,15 @@ export class EmbeddedSessionRunnerPool {
       noContextFiles: true,
       noExtensions: true,
       extensionFactories: [
+        (pi: ExtensionAPI) => {
+          pi.on('before_agent_start', event => {
+            event.systemPromptOptions.customPrompt = currentSystemPrompt;
+          });
+          pi.on('context_with_system', (_event, ctx) => {
+            const baseOpts = (ctx as { getSystemPromptOptions?: () => { customPrompt?: string } }).getSystemPromptOptions?.();
+            if (baseOpts) baseOpts.customPrompt = currentSystemPrompt;
+          });
+        },
         createMcpSetupContinuationGuard(runtimeId, tools.some(tool => tool.name === 'mcp_setup')),
         ...(mcp?.automationSourceRunId ? [createAutomationMcpSourceGuard(mcp.automationSourceRunId)] : []),
         ...(codemode ? [createXopcCodemodeExtension(codemode, tools, () => boundSession)] : []),
@@ -548,6 +564,9 @@ export class EmbeddedSessionRunnerPool {
       piSm,
       settingsManager,
       baseStreamFn,
+      setSystemPrompt: (next: string) => {
+        currentSystemPrompt = next;
+      },
       lastUsedAt: Date.now(),
       idleTimer: null,
       activeLeases: 0,

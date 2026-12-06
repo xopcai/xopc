@@ -1309,15 +1309,13 @@ struct AppRootView: View {
                 appState.switchTab(.library)
             }
         case .projects:
-            WorkPagesView(
+            ProjectsView(
                 configuration: configuration,
-                initialPage: .projects,
-                isTabActive: appState.selectedTab == tab && appState.path(for: tab).last == .projects,
-                onNavigate: { appState.push($0, in: tab) },
-                onOpenConversation: appState.openConversation
-            ) {
-                appState.switchTab(.library)
-            }
+                onOpenConversation: appState.openConversation,
+                isActive: appState.selectedTab == tab && appState.path(for: tab).last == .projects,
+                onNavigate: { appState.push($0, in: tab) }
+            )
+            .mobilePlainPageTitle(Text("projects_tab"))
         case .automations:
             AutomationsView(configuration: configuration, onOpenConversation: appState.openConversation)
         case .notes:

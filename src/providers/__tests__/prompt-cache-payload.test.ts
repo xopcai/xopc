@@ -309,14 +309,14 @@ describe('prompt cache payload adaptation', () => {
     expect(payload).toEqual({ input, prompt_cache_options: undefined, prompt_cache_key: buildPromptCacheKey(openai, { systemPrompt: prompt }) });
   });
 
-  it('adds an Anthropic history breakpoint before the current user message', () => {
+  it('adds an Anthropic history breakpoint before the current user message and relocates dynamic context after cached history', () => {
     const anthropic = model('anthropic-messages');
     const plan = {
       policy: { mode: 'auto' as const, lifetime: 'long' as const },
       providerMode: 'explicit' as const,
     };
-    const payload = transformPromptCachePayload(anthropic, {
-      system: [{ type: 'text', text: prompt, cache_control: { type: 'ephemeral' } }],
+    const makeTurn = (dynamic: string) => transformPromptCachePayload(anthropic, {
+      system: [{ type: 'text', text: `stable${PROMPT_CACHE_BOUNDARY}${dynamic}`, cache_control: { type: 'ephemeral' } }],
       messages: [
         { role: 'user', content: [{ type: 'text', text: 'old' }] },
         { role: 'assistant', content: [{ type: 'text', text: 'answer' }] },
@@ -324,7 +324,65 @@ describe('prompt cache payload adaptation', () => {
       ],
     }, plan) as Record<string, any>;
 
-    expect(payload.messages[0].content[0].cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
-    expect(payload.messages[2].content[0].cache_control).toBeUndefined();
+    const turnA = makeTurn('dynamic turn A');
+    const turnB = makeTurn('dynamic turn B');
+
+    // System and prior history remain byte-for-byte identical across dynamic suffix changes.
+    expect(turnA.system).toEqual([{ type: 'text', text: 'stable', cache_control: { type: 'ephemeral', ttl: '1h' } }]);
+    expect(turnB.system).toEqual(turnA.system);
+    expect(turnA.messages.slice(0, 2)).toEqual(turnB.messages.slice(0, 2));
+    expect(turnA.messages[0].content[0].cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
+    expect(turnA.messages[2].content[0]).toEqual({ type: 'text', text: '<runtime_context>\ndynamic turn A\n</runtime_context>' });
+    expect(turnA.messages[2].content[1]).toEqual({ type: 'text', text: 'current' });
+    expect(turnB.messages[2].content[0]).toEqual({ type: 'text', text: '<runtime_context>\ndynamic turn B\n</runtime_context>' });
+    expect(turnA.messages[2].content[0].cache_control).toBeUndefined();
+  });
+
+  it('appends Anthropic runtime context after a tool_result history breakpoint on continuation rounds', () => {
+    const anthropic = model('anthropic-messages');
+    const plan = {
+      policy: { mode: 'auto' as const, lifetime: 'short' as const },
+      providerMode: 'explicit' as const,
+    };
+    const payload = transformPromptCachePayload(anthropic, {
+      system: [{ type: 'text', text: prompt, cache_control: { type: 'ephemeral' } }],
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'check file' }] },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'read_file', input: {} }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] },
+      ],
+    }, plan) as Record<string, any>;
+
+    expect(payload.system).toEqual([{ type: 'text', text: 'stable', cache_control: { type: 'ephemeral' } }]);
+    expect(payload.messages[2].content[0]).toEqual({
+      type: 'tool_result',
+      tool_use_id: 't1',
+      content: 'ok',
+      cache_control: { type: 'ephemeral' },
+    });
+    expect(payload.messages[2].content[1]).toEqual({
+      type: 'text',
+      text: '<runtime_context>\ndynamic\n</runtime_context>',
+    });
+  });
+
+  it('keeps Bedrock system and prior history stable when dynamic context changes across turns', () => {
+    const bedrock = model('bedrock-converse-stream');
+    const makeTurn = (dynamic: string) => transformPromptCachePayload(bedrock, {
+      system: [{ text: `stable${PROMPT_CACHE_BOUNDARY}${dynamic}` }, { cachePoint: { type: 'default' } }],
+      messages: [
+        { role: 'user', content: [{ text: 'old' }] },
+        { role: 'assistant', content: [{ text: 'answer' }] },
+        { role: 'user', content: [{ text: 'current' }] },
+      ],
+    }) as Record<string, any>;
+
+    const turnA = makeTurn('dynamic A');
+    const turnB = makeTurn('dynamic B');
+    expect(turnA.system).toEqual([{ text: 'stable' }, { cachePoint: { type: 'default' } }]);
+    expect(turnB.system).toEqual(turnA.system);
+    expect(turnA.messages.slice(0, 2)).toEqual(turnB.messages.slice(0, 2));
+    expect(turnA.messages[2].content[0]).toEqual({ text: '<runtime_context>\ndynamic A\n</runtime_context>' });
+    expect(turnA.messages[2].content[1]).toEqual({ text: 'current' });
   });
 });
