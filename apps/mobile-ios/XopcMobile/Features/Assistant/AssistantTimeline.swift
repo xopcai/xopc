@@ -63,8 +63,10 @@ extension AssistantState {
                 else { return nil }
                 return presentation.chatScheduleProposal
             }
+            let comparisons = (message.deliveries ?? []).compactMap(\.projectComparison)
+            var seenComparisons = Set<String>()
             guard !text.isEmpty || !attachments.isEmpty || !references.isEmpty || !receipts.isEmpty || !productResults.isEmpty
-                || !scheduleProposals.isEmpty || !resultLinks.isEmpty || !unavailableOutputs.isEmpty
+                || !scheduleProposals.isEmpty || !comparisons.isEmpty || !resultLinks.isEmpty || !unavailableOutputs.isEmpty
                 || message.generatedMediaIds?.isEmpty == false,
                 message.role == "user" || message.role == "assistant"
             else {
@@ -98,6 +100,7 @@ extension AssistantState {
                 taskReceipts: receipts,
                 productResults: productResults,
                 scheduleProposals: scheduleProposals,
+                projectComparisons: comparisons.filter { seenComparisons.insert($0.id).inserted },
                 generatedMediaIds: message.generatedMediaIds ?? [],
                 agentReaction: message.role == "user" ? message.agentReaction : nil,
                 clientMessageID: message.role == "user" ? message.metadata?.clientMessageId : nil,
