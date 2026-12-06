@@ -365,3 +365,22 @@ export {
   finishResearchCheckpoint,
   type StoredResearchCheckpoint,
 } from './research-checkpoint-repository.js';
+export {
+  createUiSurface,
+  getUiSurface,
+  listUiSurfacesForTranscript,
+  listUiSurfacesForConversation,
+  appendUiSurfaceDataPatches,
+  updateUiSurfaceState,
+  deleteUiSurface,
+  type CreateUiSurfaceInput,
+  type PersistedUiSurface,
+} from './ui-surface-repository.js';
+export {
+  insertHiddenContext,
+  listPendingHiddenContexts,
+  listHiddenContextsForTranscript,
+  markHiddenContextsConsumed,
+  formatHiddenContextsForPrompt,
+  type InsertHiddenContextInput,
+} from './hidden-context-repository.js';
