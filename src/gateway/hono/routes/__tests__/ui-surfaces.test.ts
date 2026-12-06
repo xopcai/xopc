@@ -434,4 +434,203 @@ describe('ui-surfaces HTTP routes', () => {
     expect(locked.status).toBe(409);
     expect(await locked.json()).toMatchObject({ ok: false, code: 'SURFACE_LOCKED' });
   });
+
+  it('automatically triggers a continuation turn via service.submitSessionInput for agent_turn bindings', async () => {
+    setupDb();
+
+    persistA2uiSurface({
+      surfaceId: 'surf_auto_turn',
+      conversationId: 'conv-1',
+      transcriptId: 'tr-1',
+      title: 'Deploy Confirmation',
+      messagesV1: [
+        { version: A2UI_PROTOCOL_V1, createSurface: { surfaceId: 'surf_auto_turn', catalogId: A2UI_V1_BASIC_CATALOG_ID } },
+      ],
+      actionBindings: {
+        confirmDeploy: {
+          kind: 'agent_turn',
+          intent: 'deploy_release',
+          lockOnSubmit: true,
+          summaryTemplate: 'Approved release {{version}}',
+        },
+      },
+      fallbackMarkdown: 'Confirm deploy',
+    });
+
+    const submitSessionInput = vi.fn(async (input: { clientMessageId: string }) => ({
+      ok: true as const,
+      effectiveDelivery: 'next' as const,
+      state: {
+        conversationId: 'conv-1',
+        activeRunId: 'run-auto-1',
+        control: { paused: false, phase: 'idle' as const, version: 1 },
+        inputs: [
+          {
+            id: 'input-1',
+            conversationId: 'conv-1',
+            clientMessageId: input.clientMessageId,
+            status: 'running' as const,
+            runId: 'run-auto-1',
+          },
+        ],
+      },
+    }));
+
+    const app = createApp({
+      service: {
+        submitSessionInput: submitSessionInput as unknown as GatewayService['submitSessionInput'],
+      },
+    });
+
+    const res = await app.request('/api/ui-surfaces/surf_auto_turn/actions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        version: A2UI_PROTOCOL_V1,
+        action: {
+          name: 'confirmDeploy',
+          surfaceId: 'surf_auto_turn',
+          sourceComponentId: 'btn_confirm',
+          timestamp: '2026-12-06T15:15:00.000Z',
+          context: { version: 'v2.1.0' },
+        },
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      ok: true;
+      status: string;
+      hiddenContextId?: string;
+      triggeredRunId?: string;
+    };
+    expect(body.ok).toBe(true);
+    expect(body.status).toBe('submitted');
+    expect(body.hiddenContextId).toBeTruthy();
+    expect(body.triggeredRunId).toBe('run-auto-1');
+
+    expect(submitSessionInput).toHaveBeenCalledTimes(1);
+    expect(submitSessionInput).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        expectedTranscriptId: 'tr-1',
+        delivery: 'next',
+        origin: { type: 'system', source: 'internal' },
+        clientMessageId: `ui-surface:surf_auto_turn:${body.hiddenContextId}`,
+        content: expect.stringContaining('Approved release v2.1.0'),
+      }),
+    );
+  });
+
+  it('does not leak an unrelated activeRunId when a continuation turn is queued behind another run', async () => {
+    setupDb();
+
+    persistA2uiSurface({
+      surfaceId: 'surf_queued_turn',
+      conversationId: 'conv-1',
+      transcriptId: 'tr-1',
+      title: 'Follow-up Form',
+      messagesV1: [
+        { version: A2UI_PROTOCOL_V1, createSurface: { surfaceId: 'surf_queued_turn', catalogId: A2UI_V1_BASIC_CATALOG_ID } },
+      ],
+      actionBindings: {
+        submit: { kind: 'agent_turn', intent: 'followup', lockOnSubmit: false },
+      },
+      fallbackMarkdown: 'Follow-up',
+    });
+
+    const submitSessionInput = vi.fn(async (input: { clientMessageId: string }) => ({
+      ok: true as const,
+      effectiveDelivery: 'next' as const,
+      state: {
+        conversationId: 'conv-1',
+        activeRunId: 'run-unrelated-99',
+        control: { paused: false, phase: 'idle' as const, version: 1 },
+        inputs: [
+          {
+            id: 'input-queued',
+            conversationId: 'conv-1',
+            clientMessageId: input.clientMessageId,
+            status: 'queued' as const,
+          },
+        ],
+      },
+    }));
+
+    const app = createApp({
+      service: {
+        submitSessionInput: submitSessionInput as unknown as GatewayService['submitSessionInput'],
+      },
+    });
+
+    const res = await app.request('/api/ui-surfaces/surf_queued_turn/actions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        version: A2UI_PROTOCOL_V1,
+        action: {
+          name: 'submit',
+          surfaceId: 'surf_queued_turn',
+          sourceComponentId: 'btn',
+          timestamp: '2026-12-06T15:16:00.000Z',
+          context: { note: 'later' },
+        },
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: true; hiddenContextId?: string; triggeredRunId?: string };
+    expect(body.hiddenContextId).toBeTruthy();
+    expect(body.triggeredRunId).toBeUndefined();
+  });
+
+  it('keeps hidden context persisted and returns 200 when automatic continuation submission rejects', async () => {
+    setupDb();
+
+    persistA2uiSurface({
+      surfaceId: 'surf_rejected_turn',
+      conversationId: 'conv-1',
+      transcriptId: 'tr-1',
+      title: 'Preference Form',
+      messagesV1: [
+        { version: A2UI_PROTOCOL_V1, createSurface: { surfaceId: 'surf_rejected_turn', catalogId: A2UI_V1_BASIC_CATALOG_ID } },
+      ],
+      actionBindings: {
+        save: { kind: 'agent_turn', intent: 'save_pref', lockOnSubmit: true },
+      },
+      fallbackMarkdown: 'Preference',
+    });
+
+    const submitSessionInput = vi.fn(async () => ({
+      ok: false as const,
+      code: 'QUEUE_FULL' as const,
+    }));
+
+    const app = createApp({
+      service: {
+        submitSessionInput: submitSessionInput as unknown as GatewayService['submitSessionInput'],
+      },
+    });
+
+    const res = await app.request('/api/ui-surfaces/surf_rejected_turn/actions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        version: A2UI_PROTOCOL_V1,
+        action: {
+          name: 'save',
+          surfaceId: 'surf_rejected_turn',
+          sourceComponentId: 'btn',
+          timestamp: '2026-12-06T15:17:00.000Z',
+          context: { mode: 'dark' },
+        },
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: true; status: string; hiddenContextId?: string; triggeredRunId?: string };
+    expect(body.status).toBe('submitted');
+    expect(body.hiddenContextId).toBeTruthy();
+    expect(body.triggeredRunId).toBeUndefined();
+  });
 });

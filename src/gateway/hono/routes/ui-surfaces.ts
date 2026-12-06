@@ -3,10 +3,11 @@ import {
   UI_SURFACE_ACTION_ROUTE_PREFIX,
   UiSurfaceIdSchema,
 } from '@xopcai/gateway-contract';
-import type { Hono } from 'hono';
+import type { Hono, MiddlewareHandler } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { z } from 'zod';
 
+import { getExternalConversationAgent } from '../../../agent/external/index.js';
 import { capabilityHttpContext, capabilityHttpError } from '../../../capabilities/adapters/http.js';
 import { CapabilityError, type CapabilityDispatcher } from '../../../capabilities/runtime/dispatcher.js';
 import { createProductDispatcher } from '../../../capabilities/runtime/product.js';
@@ -22,6 +23,8 @@ import {
   type UiSurfaceAgentTurnTriggerContext,
 } from '../../../ui-surface/surface-service.js';
 import { createLogger } from '../../../utils/logger.js';
+import { externalAgentAccessError } from '../../security/external-agent-access.js';
+import { getGatewayPrincipal, type GatewayPrincipal } from '../../security/gateway-principal.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 const log = createLogger('Hono:UiSurfaces');
@@ -53,6 +56,89 @@ function defaultProductDispatcher(deps: Pick<AuthenticatedRouteDeps, 'service'>)
       },
     },
   );
+}
+
+function createDefaultAgentTurnTrigger(
+  deps: Pick<AuthenticatedRouteDeps, 'service'>,
+  principal: GatewayPrincipal,
+): (ctx: UiSurfaceAgentTurnTriggerContext) => Promise<string | undefined> {
+  return async ({ surface, envelope, binding, hiddenContext }) => {
+    const submitSessionInput = deps.service?.submitSessionInput?.bind(deps.service);
+    if (!submitSessionInput) return undefined;
+
+    const externalForbidden = externalAgentAccessError(
+      getExternalConversationAgent(surface.conversationId),
+      principal,
+    );
+    if (externalForbidden) {
+      log.warn(
+        {
+          surfaceId: surface.surfaceId,
+          conversationId: surface.conversationId,
+          actionName: envelope.action.name,
+          phase: 'trigger_agent_turn',
+        },
+        `Skipped UI surface continuation turn: ${externalForbidden}`,
+      );
+      return undefined;
+    }
+
+    const clientMessageId = `ui-surface:${surface.surfaceId}:${hiddenContext.id}`.slice(0, 128);
+    const content = [
+      `[UI Surface Action — ${surface.title}]`,
+      `Surface: ${surface.surfaceId} · Action: ${envelope.action.name} · Intent: ${binding.intent}`,
+      hiddenContext.summaryText,
+    ].join('\n');
+
+    try {
+      const submitted = await submitSessionInput({
+        conversationId: surface.conversationId,
+        expectedTranscriptId: surface.transcriptId,
+        clientMessageId,
+        delivery: 'next',
+        origin: { type: 'system', source: 'internal' },
+        content,
+      });
+
+      if (!submitted || typeof submitted !== 'object' || submitted.ok === false) {
+        const code = submitted && typeof submitted === 'object' && 'code' in submitted
+          ? String(submitted.code)
+          : 'UNKNOWN';
+        log.warn(
+          {
+            surfaceId: surface.surfaceId,
+            conversationId: surface.conversationId,
+            actionName: envelope.action.name,
+            code,
+            phase: 'trigger_agent_turn',
+          },
+          `UI surface continuation turn was not accepted (${code}); hidden context remains persisted`,
+        );
+        return undefined;
+      }
+
+      const latestState = deps.service?.getSessionInputState?.(surface.conversationId) ?? submitted.state;
+      const matched = latestState?.inputs?.find((item) => item.clientMessageId === clientMessageId);
+      const matchedRunId = matched?.runId?.trim();
+      if (matchedRunId) return matchedRunId;
+      if (matched?.status === 'running' && latestState?.activeRunId?.trim()) {
+        return latestState.activeRunId.trim();
+      }
+      return undefined;
+    } catch (error) {
+      log.warn(
+        {
+          err: error,
+          surfaceId: surface.surfaceId,
+          conversationId: surface.conversationId,
+          actionName: envelope.action.name,
+          phase: 'trigger_agent_turn',
+        },
+        'Failed to trigger automatic UI surface continuation turn; hidden context remains persisted',
+      );
+      return undefined;
+    }
+  };
 }
 
 function uiSurfaceErrorStatus(code: UiSurfaceActionErrorCode): ContentfulStatusCode {
@@ -154,7 +240,10 @@ export function registerUiSurfaceRoutes(
     });
   });
 
-  authenticated.post(`${UI_SURFACE_ACTION_ROUTE_PREFIX}/:surfaceId/actions`, async (c) => {
+  const postActionRateLimit: MiddlewareHandler =
+    deps.chatRateLimitMiddleware ?? (async (_c, next) => { await next(); });
+
+  authenticated.post(`${UI_SURFACE_ACTION_ROUTE_PREFIX}/:surfaceId/actions`, postActionRateLimit, async (c) => {
     const surfaceId = UiSurfaceIdSchema.safeParse(c.req.param('surfaceId'));
     if (!surfaceId.success) {
       return c.json({ ok: false, code: 'INVALID_INPUT', error: 'Invalid surfaceId' }, 400);
@@ -185,12 +274,14 @@ export function registerUiSurfaceRoutes(
     }
 
     try {
+      const triggerAgentTurn =
+        options?.onTriggerAgentTurn ?? createDefaultAgentTurnTrigger(deps, getGatewayPrincipal(c));
       const result = await executeUiSurfaceAction({
         surfaceId: surfaceId.data,
         envelope: parsedEnvelope.data,
         capabilities: buildDispatcher(deps),
         capabilityContext: capabilityHttpContext(c),
-        onTriggerAgentTurn: options?.onTriggerAgentTurn,
+        onTriggerAgentTurn: triggerAgentTurn,
       });
 
       if (!result.ok) {
