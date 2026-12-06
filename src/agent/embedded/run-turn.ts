@@ -379,7 +379,9 @@ export async function runXopcEmbeddedTurn(params: RunXopcEmbeddedTurnParams): Pr
   return withCloudCreditBudget({ conversationId: params.conversationId, runId: params.runId, limitCreditMicro }, async () => {
     try {
       const result = await traceRun('agent.run', { conversationId: params.conversationId, runId: params.runId },
-        () => runWithEmbeddedExecutionSession(params.conversationId, () => runXopcEmbeddedTurnInner(params), params.runId), params.userMessage);
+        () => runWithEmbeddedExecutionSession(params.conversationId, () => runXopcEmbeddedTurnInner(params), params.runId, {
+          onUiSurfaceUpdate: payload => params.onEvent?.({ type: 'ui_surface', runId: params.runId, payload }),
+        }), params.userMessage);
       if (result.errorMessage?.includes('provider_usage_scope_denied')) return { ...result, ok: false, retryable: false };
       const stopped = cloudCreditBudgetStopMessage();
       if (stopped) return { ...result, ok: false, retryable: false, errorMessage: stopped };

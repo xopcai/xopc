@@ -20,7 +20,6 @@ import {
   type A2uiSurfacePresentation,
   type A2uiV1ServerMessage,
   type GatewayScope,
-  type HiddenContextItem,
   type HostEffectSpec,
   type ProductDeliveryEnvelope,
   type ProjectRecordSchema,
@@ -36,11 +35,12 @@ import {
   type CapabilityDispatcher,
 } from '../capabilities/runtime/dispatcher.js';
 import { insertHiddenContext } from '../storage/sqlite/hidden-context-repository.js';
-import { transitionUiSurfaceStatus } from '../storage/sqlite/index.js';
+import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import {
   appendUiSurfaceDataPatches,
   createUiSurface,
   getUiSurface,
+  transitionUiSurfaceStatus,
   type PersistedUiSurface,
 } from '../storage/sqlite/ui-surface-repository.js';
 import { createLogger } from '../utils/logger.js';
@@ -58,6 +58,7 @@ export type UiSurfaceActionErrorCode =
   | 'SURFACE_LOCKED'
   | 'ACTION_NOT_ALLOWED'
   | 'INVALID_INPUT'
+  | 'TURN_NOT_ACCEPTED'
   | 'APPROVAL_REQUIRED';
 
 export interface UiSurfaceActionErrorResult {
@@ -114,8 +115,15 @@ export interface UiSurfaceAgentTurnTriggerContext {
   surface: PersistedUiSurface;
   envelope: A2uiClientActionEnvelope;
   binding: Extract<UiSurfaceActionBinding, { kind: 'agent_turn' }>;
-  hiddenContext: HiddenContextItem;
+  hiddenContextId: string;
+  summaryText: string;
+  commitAcceptedAction: () => void;
 }
+
+export type UiSurfaceAgentTurnSubmission = { accepted: true; runId?: string } | { accepted: false };
+export type UiSurfaceAgentTurnTrigger = (ctx: UiSurfaceAgentTurnTriggerContext) => Promise<UiSurfaceAgentTurnSubmission>;
+
+class UiSurfaceSubmissionConflict extends Error {}
 
 export interface ExecuteUiSurfaceActionInput {
   surfaceId?: string;
@@ -128,7 +136,7 @@ export interface ExecuteUiSurfaceActionInput {
   idempotencyKey?: string;
   mapCapabilityInput?: UiSurfaceCapabilityInputMapper;
   buildPatches?: UiSurfacePatchBuilder;
-  onTriggerAgentTurn?: (ctx: UiSurfaceAgentTurnTriggerContext) => string | undefined | Promise<string | undefined>;
+  onTriggerAgentTurn?: UiSurfaceAgentTurnTrigger;
   now?: number;
 }
 
@@ -479,53 +487,64 @@ export async function executeUiSurfaceAction(
   const now = input.now ?? Date.now();
 
   if (binding.kind === 'agent_turn') {
-    let nextSurface = surface;
-    if (binding.lockOnSubmit) {
-      const transitioned = transitionUiSurfaceStatus({
-        surfaceId: surface.surfaceId,
-        fromStatus: 'active',
-        toStatus: 'submitted',
+    const notAccepted = {
+      ok: false,
+      code: 'TURN_NOT_ACCEPTED',
+      error: 'The assistant did not accept this action. Please try again.',
+    } as const;
+    if (!input.onTriggerAgentTurn) return notAccepted;
+
+    const hiddenContextId = `hc_${randomUUID()}`;
+    const summaryText = buildAgentTurnHiddenSummary(surface, envelope, binding);
+    let submittedSurface: PersistedUiSurface | undefined;
+    const commitAcceptedAction = () => runSqliteWriteTransaction(() => {
+      const active = binding.lockOnSubmit
+        ? transitionUiSurfaceStatus({ surfaceId: surface.surfaceId, fromStatus: 'active', toStatus: 'submitted', now })
+        : getUiSurface(surface.surfaceId);
+      if (!active || active.status !== (binding.lockOnSubmit ? 'submitted' : 'active')) {
+        throw new UiSurfaceSubmissionConflict();
+      }
+      insertHiddenContext({
+        id: hiddenContextId,
+        conversationId: surface.conversationId,
+        transcriptId: surface.transcriptId,
+        sourceSurfaceId: surface.surfaceId,
+        sourceKind: 'a2ui_action',
+        summaryText,
+        payload: {
+          intent: binding.intent,
+          actionName,
+          sourceComponentId: envelope.action.sourceComponentId,
+          context: envelope.action.context,
+        },
         now,
       });
-      if (!transitioned) {
-        return {
-          ok: false,
-          code: 'SURFACE_LOCKED',
-          error: `UI surface "${surface.surfaceId}" is locked against further actions`,
-        };
-      }
-      nextSurface = transitioned;
-    }
-
-    const summaryText = buildAgentTurnHiddenSummary(nextSurface, envelope, binding);
-    const hiddenContext = insertHiddenContext({
-      conversationId: surface.conversationId,
-      transcriptId: surface.transcriptId,
-      sourceSurfaceId: surface.surfaceId,
-      sourceKind: 'a2ui_action',
-      summaryText,
-      payload: {
-        intent: binding.intent,
-        actionName,
-        sourceComponentId: envelope.action.sourceComponentId,
-        context: envelope.action.context,
-      },
-      now,
+      submittedSurface = active;
     });
 
-    const triggeredRunId = input.onTriggerAgentTurn
-      ? await input.onTriggerAgentTurn({ surface: nextSurface, envelope, binding, hiddenContext })
-      : undefined;
+    let submission: UiSurfaceAgentTurnSubmission;
+    try {
+      submission = await input.onTriggerAgentTurn({ surface, envelope, binding, hiddenContextId, summaryText, commitAcceptedAction });
+    } catch (err) {
+      if (err instanceof UiSurfaceSubmissionConflict) {
+        return { ok: false, code: 'SURFACE_LOCKED', error: `UI surface "${surface.surfaceId}" is locked against further actions` };
+      }
+      log.warn({ err, actionName, surfaceId: surface.surfaceId }, 'UI surface continuation submission failed');
+      return notAccepted;
+    }
+    if (!submission.accepted || !submittedSurface) return notAccepted;
 
+    const triggeredRunId = submission.runId?.trim();
     return UiSurfaceActionResponseSchema.parse({
       ok: true,
       surfaceId: surface.surfaceId,
-      status: nextSurface.status,
-      revision: nextSurface.revision,
+      status: submittedSurface.status,
+      revision: submittedSurface.revision,
       messages: [],
       effects: [],
-      hiddenContextId: hiddenContext.id,
-      ...(triggeredRunId?.trim() ? { triggeredRunId: triggeredRunId.trim() } : {}),
+      hiddenContextId,
+      continuation: triggeredRunId ? 'started' : 'queued',
+      ...(triggeredRunId ? { triggeredRunId } : {}),
     });
   }
 

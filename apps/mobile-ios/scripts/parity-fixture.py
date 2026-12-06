@@ -77,6 +77,7 @@ def sidebar_action_rows():
   for i in range(1,4)
  }
 sidebar_actions = sidebar_action_rows()
+sidebar_unread_count = 0
 record={'agentId':'assistant','conversationId':assistant,'state':'ready','displayName':'Ada','appearance':'loopi','revision':1,'preferences':{},'voiceCallPreferences':{'openingGreetingEnabled':True}}
 assistant_unread_count = 0
 model={'id':'test/model','name':'Fixture Model','provider':'test','reasoning':True,'vision':False,'thinking':{'mode':'levels','options':['off','low','medium','high'],'initialValue':'medium'}}
@@ -159,6 +160,7 @@ class Handler(BaseHTTPRequestHandler):
  def do_GET(self):
   global live_music_state, space_item, capability_skill_enabled, global_model_revision, device_file_allowed, sidebar_actions
   global assistant_unread_count
+  global sidebar_unread_count
   path=urlparse(self.path).path; query=parse_qs(urlparse(self.path).query)
   shortcut_fixture = ''
   if path.startswith('/more-shortcuts/'):
@@ -189,6 +191,7 @@ class Handler(BaseHTTPRequestHandler):
   table_fixture = path.startswith('/sidebar-table/')
   sidebar_fixture = path.startswith('/sidebar-pagination/')
   sidebar_actions_fixture = path.startswith('/sidebar-actions/')
+  sidebar_unread_fixture = path.startswith('/sidebar-unread/')
   assistant_unread_fixture = path.startswith('/assistant-unread/')
   music_fixture = path.startswith('/music/')
   slow_capabilities = path.startswith('/slow-capabilities/')
@@ -205,6 +208,7 @@ class Handler(BaseHTTPRequestHandler):
   if table_fixture: path = path.removeprefix('/sidebar-table')
   if sidebar_fixture: path = path.removeprefix('/sidebar-pagination')
   if sidebar_actions_fixture: path = path.removeprefix('/sidebar-actions')
+  if sidebar_unread_fixture: path = path.removeprefix('/sidebar-unread')
   if assistant_unread_fixture: path = path.removeprefix('/assistant-unread')
   if music_fixture: path = path.removeprefix('/music')
   if slow_capabilities: path = path.removeprefix('/slow-capabilities')
@@ -448,6 +452,22 @@ class Handler(BaseHTTPRequestHandler):
    data=global_model_payload()
   elif sidebar_actions_fixture and path=='/fixture/reset' and self.command=='POST':
    sidebar_actions=sidebar_action_rows(); data={'ok':True}
+  elif sidebar_unread_fixture and path=='/fixture/reset' and self.command=='POST':
+   sidebar_unread_count=2; data={'ok':True}
+  elif sidebar_unread_fixture and path=='/api/sessions/unread-summary':
+   unread={'conversationId':parent,'transcriptId':f'transcript-{parent}','lastSeq':12,
+    'unreadCount':sidebar_unread_count,'hasActiveRun':False}
+   data=envelope({'assistant':None,'conversations':{'totalUnreadCount':sidebar_unread_count,
+    'unreadConversationCount':int(sidebar_unread_count>0),'activeRunCount':0,
+    'byConversation':[unread] if sidebar_unread_count else []}})
+  elif sidebar_unread_fixture and path==f'/api/sessions/{parent}/read' and self.command=='POST':
+   if json.loads(body)=={'transcriptId':f'transcript-{parent}','lastSeq':12}:
+    sidebar_unread_count=0
+    data=envelope({'conversationId':parent,'transcriptId':f'transcript-{parent}','lastSeq':12,'unreadCount':0})
+   else: status=400; data={'ok':False,'error':'Wrong read snapshot'}
+  elif sidebar_unread_fixture and path=='/api/sessions':
+   data={'items':[dict(row,status='pinned',unreadCount=2),dict(row,key=child,name='已读对话')],
+    'total':2,'hasMore':False}
   elif sidebar_actions_fixture and path=='/api/sessions':
    items=list(sidebar_actions.values())
    if query.get('status')==['pinned']: items=[item for item in items if item['status']=='pinned']

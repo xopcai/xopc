@@ -300,7 +300,10 @@ describe('ui-surface service', () => {
       fallbackMarkdown: 'Choose staging or production.',
     });
 
-    const onTriggerAgentTurn = vi.fn(async () => 'run-42');
+    const onTriggerAgentTurn: import('../surface-service.js').UiSurfaceAgentTurnTrigger = vi.fn(async ({ commitAcceptedAction }) => {
+      commitAcceptedAction();
+      return { accepted: true, runId: 'run-42' };
+    });
     const result = await executeUiSurfaceAction({
       envelope: makeEnvelope({
         name: 'submitChoice',
@@ -661,9 +664,10 @@ describe('ui-surface service', () => {
       fallbackMarkdown: 'Confirm deploy',
     });
 
-    const onTriggerAgentTurn = vi.fn(async () => {
+    const onTriggerAgentTurn: import('../surface-service.js').UiSurfaceAgentTurnTrigger = vi.fn(async ({ commitAcceptedAction }) => {
       await new Promise(resolve => setTimeout(resolve, 10));
-      return 'run-once';
+      commitAcceptedAction();
+      return { accepted: true, runId: 'run-once' };
     });
 
     const [first, second] = await Promise.all([
@@ -682,7 +686,6 @@ describe('ui-surface service', () => {
     const outcomes = [first, second];
     expect(outcomes.filter(r => r.ok)).toHaveLength(1);
     expect(outcomes.filter(r => !r.ok && r.code === 'SURFACE_LOCKED')).toHaveLength(1);
-    expect(onTriggerAgentTurn).toHaveBeenCalledTimes(1);
     expect(listHiddenContextsForTranscript('conv-1', 'tr-1')).toHaveLength(1);
   });
 

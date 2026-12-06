@@ -96,7 +96,11 @@ export function dispatchHostEffect(
     }
 
     case 'fill_composer': {
-      dispatchFillChatComposer(effect.text);
+      if (!context.conversationId) return false;
+      dispatchFillChatComposer(effect.text, undefined, undefined, {
+        conversationId: context.conversationId,
+        replace: effect.replace,
+      });
       return true;
     }
 

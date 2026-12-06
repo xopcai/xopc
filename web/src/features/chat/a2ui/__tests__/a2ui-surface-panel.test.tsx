@@ -477,9 +477,32 @@ describe('A2uiSurfacePanel', () => {
     expect(useUiSurfaceStore.getState().displayModes.surf_cmp_1).toBe('inline');
   });
 
+  it('keeps edited form values after a rejected continuation and locks only after the retry queues', async () => {
+    const surfaceId = 'surf_retry';
+    mock.apiFetch
+      .mockResolvedValueOnce(makeJsonResponse({ ok: false, code: 'TURN_NOT_ACCEPTED', error: 'Please try again.' }, 503))
+      .mockResolvedValueOnce(makeJsonResponse({ ok: true, surfaceId, revision: 2, status: 'submitted', continuation: 'queued' }));
+    await act(async () => root.render(<A2uiSurfacePanel presentation={buildFormPresentation(surfaceId)} language="en" />));
+    const input = container.querySelector<HTMLInputElement>('input[type="text"]')!;
+    const submit = container.querySelector<HTMLButtonElement>('[data-a2ui-action="submitLaunch"]')!;
+    await act(async () => setNativeInputValue(input, 'Keep this draft'));
+    await act(async () => submit.click());
+
+    expect(container.textContent).toContain('Please try again.');
+    expect(input.value).toBe('Keep this draft');
+    expect(input.disabled).toBe(false);
+    expect(submit.disabled).toBe(false);
+
+    await act(async () => submit.click());
+    expect(mock.apiFetch.mock.calls.map(([, init]) => JSON.parse(init.body).action.context.name))
+      .toEqual(['Keep this draft', 'Keep this draft']);
+    expect(container.textContent).toContain('Queued for the assistant.');
+    expect(submit.disabled).toBe(true);
+  });
+
   it('hydrates persisted patches on mount and applies live useUiSurfaceStore stream updates', async () => {
     const presentation = buildComparisonPresentation('surf_hydrate_1');
-    mock.fetchJson.mockResolvedValueOnce({
+    mock.fetchJson.mockResolvedValue({
       ok: true,
       surface: {
         surfaceId: 'surf_hydrate_1',
@@ -500,12 +523,10 @@ describe('A2uiSurfacePanel', () => {
 
     await act(async () =>
       root.render(
-        <A2uiSurfacePanel
-          presentation={presentation}
-          conversationId="conv-hydrate"
-          language="en"
-          mode="inline"
-        />,
+        <>
+          <A2uiSurfacePanel presentation={presentation} conversationId="conv-hydrate" language="en" mode="inline" />
+          <A2uiSurfacePanel presentation={presentation} conversationId="conv-hydrate" language="en" mode="sidepane" />
+        </>,
       ),
     );
 
@@ -534,6 +555,35 @@ describe('A2uiSurfacePanel', () => {
 
     expect(container.textContent).toContain('Finalized via live stream');
     expect(container.textContent).toContain('Closed');
+    await act(async () => {
+      useUiSurfaceStore.getState().pushStreamUpdate({
+        surfaceId: 'surf_hydrate_1', kind: 'a2ui_surface', operation: 'patch_data', revision: 3, status: 'active',
+        messagesV1: [{
+          version: A2UI_PROTOCOL_V1,
+          updateDataModel: { surfaceId: 'surf_hydrate_1', path: '/selection', value: 'Stale replay' },
+        }],
+      });
+    });
+    const views = [...container.querySelectorAll('[data-a2ui-surface="surf_hydrate_1"]')];
+    expect(views).toHaveLength(2);
+    for (const view of views) {
+      expect(view.textContent).toContain('Finalized via live stream');
+      expect(view.getAttribute('data-a2ui-status')).toBe('closed');
+    }
+  });
+
+  it('rehydrates missed revisions before applying updates to an already mounted surface', async () => {
+    const surfaceId = 'surf_reconnect';
+    const patch = (value: string) => ({ version: A2UI_PROTOCOL_V1, updateDataModel: { surfaceId, path: '/selection', value } });
+    mock.fetchJson.mockResolvedValueOnce({ ok: true, surface: { surfaceId, status: 'active', revision: 1 } })
+      .mockResolvedValueOnce({ ok: true, surface: { surfaceId, status: 'active', revision: 4, dataPatches: [patch('Recovered from snapshot')] } });
+    await act(async () => root.render(<A2uiSurfacePanel presentation={buildComparisonPresentation(surfaceId)} language="en" />));
+
+    await act(async () => {
+      useUiSurfaceStore.getState().pushStreamUpdate({ surfaceId, kind: 'a2ui_surface', operation: 'status', revision: 4, status: 'active' });
+    });
+    expect(mock.fetchJson).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain('Recovered from snapshot');
   });
 
   it('renders Tabs, List templates, single-select ChoicePicker, and dispatches open_product from XopcResourceChip', async () => {

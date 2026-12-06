@@ -85,12 +85,13 @@ describe('HostEffectDispatcher', () => {
           { kind: 'toast', level: 'success', title: 'Updated', message: 'Selection saved' },
           { kind: 'open_permission_review', requestId: 'req-9' },
         ],
-        { navigate },
+        { navigate, conversationId: 'conv-1' },
       );
 
       expect(handled).toBe(4);
       expect(navigate).toHaveBeenCalledWith(expect.stringContaining('proj-42'));
       expect(fillListener).toHaveBeenCalledTimes(1);
+      expect(fillListener.mock.calls[0][0].detail).toMatchObject({ conversationId: 'conv-1', replace: false });
       expect(toastListener).toHaveBeenCalledTimes(1);
       expect(reviewListener).toHaveBeenCalledTimes(1);
     } finally {

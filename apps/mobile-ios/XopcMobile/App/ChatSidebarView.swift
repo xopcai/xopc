@@ -24,6 +24,8 @@ struct ChatSidebarView: View {
     let onNavigate: (HomeDestination) -> Void
     let onNew: () -> Void
     var recentConversations: [ConversationSummary] = []
+    var unreadByConversation: [String: ConversationUnreadItem] = [:]
+    var hasUnreadSummary = false
     var selectedConversationID: String?
     var nextOffset: Int?
     var isLoading = false
@@ -31,7 +33,6 @@ struct ChatSidebarView: View {
     var onOpenRecent: (ConversationSummary) -> Void = { _ in }
     var onLoadMore: () -> Void = {}
     var onRetry: () -> Void = {}
-    var canMarkRead: (ConversationSummary) -> Bool = { _ in false }
     var canDelete: (ConversationSummary) -> Bool = { _ in true }
     var onConversationAction: (SidebarConversationAction, ConversationSummary) -> Void = { _, _ in }
 
@@ -165,17 +166,27 @@ struct ChatSidebarView: View {
     private func historyRow(_ conversation: ConversationSummary) -> some View {
         let selected = selectedConversationID == conversation.key
         let menuTarget = menuConversationID == conversation.key
+        let count = unreadCount(for: conversation)
         return Button {
             onOpenRecent(conversation)
         } label: {
-            Text(verbatim: conversation.displayName)
-                .font(.subheadline.weight(selected ? .semibold : .regular))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .padding(.horizontal, 12)
-                .contentShape(.rect)
-                .background(menuTarget ? mobileTheme.active : selected ? mobileTheme.accentSoft : .clear,
-                            in: .rect(cornerRadius: mobileTheme.corner(12)))
+            HStack(spacing: 8) {
+                Text(verbatim: conversation.displayName)
+                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if count > 0 {
+                    Circle()
+                        .fill(mobileTheme.action)
+                        .frame(width: 7, height: 7)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(minHeight: 44)
+            .padding(.horizontal, 12)
+            .contentShape(.rect)
+            .background(menuTarget ? mobileTheme.active : selected ? mobileTheme.accentSoft : .clear,
+                        in: .rect(cornerRadius: mobileTheme.corner(12)))
         }
         .buttonStyle(SidebarConversationButtonStyle {
             openConversationMenu(conversation, haptic: true)
@@ -187,8 +198,22 @@ struct ChatSidebarView: View {
         }
         .anchorPreference(key: SidebarConversationMenuAnchor.self, value: .bounds) { menuTarget ? $0 : nil }
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(count > 0 ? Text("\(count) 条未读消息") : Text(verbatim: ""))
         .accessibilityAction(named: Text("会话操作")) { openConversationMenu(conversation, haptic: false) }
         .accessibilityIdentifier("chat-sidebar-conversation-\(conversation.key)")
+    }
+
+    private func unreadCount(for conversation: ConversationSummary) -> Int {
+        ConversationRowPresentation.resolvedUnreadCount(
+            live: unreadByConversation[conversation.key],
+            fallback: conversation.unreadCount,
+            hasUnreadSummary: hasUnreadSummary
+        )
+    }
+
+    private func canMarkRead(_ conversation: ConversationSummary) -> Bool {
+        let transcriptID = unreadByConversation[conversation.key]?.transcriptId ?? conversation.transcriptId ?? ""
+        return unreadCount(for: conversation) > 0 && !transcriptID.isEmpty
     }
 
     private func heading(_ title: LocalizedStringKey) -> some View {

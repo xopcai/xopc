@@ -26,7 +26,6 @@ export struct XopcFloatingTabBar {
   @Param assistantUnread: number = 0;
   @Param assistantActive: boolean = false;
   @Param conversationsUnread: number = 0;
-  @Param conversationsActive: boolean = false;
   @Param pendingAttention: number = 0;
   @Param recordingAvailable: boolean = false;
   @Param recordingActive: boolean = false;
@@ -164,7 +163,6 @@ export struct XopcFloatingTabBar {
     badgeCount: number = 0,
     showRecordingDot: boolean = false,
     attentionBadge: boolean = true,
-    showActiveDot: boolean = false,
   ) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Stack() {
@@ -183,8 +181,6 @@ export struct XopcFloatingTabBar {
           }
           if (badgeCount > 0) {
             this.tabBadge(badgeCount, attentionBadge)
-          } else if (showActiveDot) {
-            this.tabActiveDot(this.colors.accent)
           } else if (showRecordingDot) {
             this.tabActiveDot(this.recordingActive ? this.colors.danger : this.colors.accent)
           }
@@ -271,16 +267,16 @@ export struct XopcFloatingTabBar {
               this.adaTab()
             } else if (tab === 'conversations') {
               this.iconTab('conversations', $r('app.string.sessions'), $r('app.media.chat_dock_conversations'),
-                this.conversationsUnread, false, false, this.conversationsActive)
+                this.conversationsUnread, false, false)
             } else if (tab === 'workbench') {
               this.iconTab('workbench', $r('app.string.progress'), $r('app.media.chat_dock_progress'),
-                this.pendingAttention, false, true, false)
+                this.pendingAttention)
             } else if (tab === 'notes') {
-              this.iconTab('notes', $r('app.string.notes'), $r('sys.symbol.doc_text'), 0, this.recordingAvailable, true, false)
+              this.iconTab('notes', $r('app.string.notes'), $r('sys.symbol.doc_text'), 0, this.recordingAvailable)
             } else if (tab === 'more') {
-              this.iconTab('more', $r('app.string.more'), $r('app.media.chat_dock_more'), 0, false, false, false)
+              this.iconTab('more', $r('app.string.more'), $r('app.media.chat_dock_more'))
             } else if (tab === 'library') {
-              this.iconTab('library', $r('app.string.library_title'), $r('sys.symbol.doc'), 0, false, true, false)
+              this.iconTab('library', $r('app.string.library_title'), $r('sys.symbol.doc'))
             } else if (isPinnedSpaceTab(tab)) {
               this.pinnedSpaceTab(tab, pinnedSpaceIdFromTab(tab))
             }
