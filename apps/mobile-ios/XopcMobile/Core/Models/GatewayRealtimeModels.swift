@@ -21,6 +21,7 @@ struct RunStreamEvent: Equatable, Sendable {
     var toolCallId: String?
     var toolActivity: RunToolActivity?
     var textSurface: String?
+    var a2uiSurfaces: [ChatA2uiSurface] = []
 
     var isTerminal: Bool {
         name == "run_end" || name == "error"

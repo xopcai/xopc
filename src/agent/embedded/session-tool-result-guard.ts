@@ -20,6 +20,7 @@
 
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { SessionManager } from '@earendil-works/pi-coding-agent';
+import { A2UI_PROTOCOL_V1, readRichUiDelivery, type ProductDeliveryEnvelope } from '@xopcai/gateway-contract';
 
 import type { Config } from '../../config/schema.js';
 import { sanitizeSearchInfo } from '../tools/search/search-info.js';
@@ -281,14 +282,44 @@ function buildPersistedDetailsFallback(
   return fallback;
 }
 
+function compactPersistedRichUiDelivery(delivery: ProductDeliveryEnvelope): ProductDeliveryEnvelope {
+  const { version, operation, presentation, projectComparison } = delivery;
+  if (presentation?.kind === 'a2ui_surface') {
+    const { surfaceId, catalogId, fallbackMarkdown } = presentation;
+    return { version, operation, presentation: {
+      ...presentation,
+      fallbackMarkdown: fallbackMarkdown.slice(0, 400),
+      // Web hydrates this surface from the authoritative persisted spec.
+      messagesV1: [{ version: A2UI_PROTOCOL_V1, createSurface: { surfaceId, catalogId } }],
+      messagesV09: undefined,
+    } };
+  }
+  if (presentation?.kind === 'mcp_app') {
+    return { version, operation, presentation: { ...presentation, fallbackMarkdown: presentation.fallbackMarkdown.slice(0, 400) } };
+  }
+  return projectComparison
+    ? { version, operation, projectComparison: { surfaceId: projectComparison.surfaceId, messages: projectComparison.messages } }
+    : delivery;
+}
+
 function enforcePersistedDetailsByteCap(
   value: Record<string, unknown>,
   src: Record<string, unknown> | undefined,
   originalSize: BoundedJsonUtf8Bytes,
 ): Record<string, unknown> {
-  const sanitizedBytes = jsonUtf8BytesOrInfinity(value);
+  const delivery = readRichUiDelivery(src);
+  const projected = delivery ? { ...value, delivery } : value;
+  const sanitizedBytes = jsonUtf8BytesOrInfinity(projected);
   if (sanitizedBytes <= MAX_PERSISTED_TOOL_RESULT_DETAILS_BYTES) {
-    return value;
+    return projected;
+  }
+  if (delivery) {
+    const compact = {
+      persistedDetailsTruncated: true,
+      ...originalDetailsSizeFields(originalSize),
+      delivery: compactPersistedRichUiDelivery(delivery),
+    };
+    if (jsonUtf8BytesOrInfinity(compact) <= MAX_PERSISTED_TOOL_RESULT_DETAILS_BYTES) return compact;
   }
   const fallback = buildPersistedDetailsFallback(src, originalSize, sanitizedBytes);
   if (jsonUtf8BytesOrInfinity(fallback) <= MAX_PERSISTED_TOOL_RESULT_DETAILS_BYTES) {
