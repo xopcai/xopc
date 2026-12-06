@@ -521,7 +521,7 @@ describe('A2uiSurfacePanel', () => {
     expect(container.textContent).toContain('Ready for preview');
     const submit = container.querySelector<HTMLButtonElement>('[data-a2ui-action="submitLaunch"]')!;
     await act(async () => submit.click());
-    expect(JSON.parse(mock.apiFetch.mock.calls[0]![1].body).action.context.name).toBe('v2.1-demo');
+    expect(JSON.parse(mock.apiFetch.mock.calls[0][1].body).action.context.name).toBe('v2.1-demo');
   });
 
   it('hydrates persisted patches on mount and applies live useUiSurfaceStore stream updates', async () => {
