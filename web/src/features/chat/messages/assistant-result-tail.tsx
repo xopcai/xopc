@@ -51,6 +51,8 @@ const ProjectComparisonPanel = lazy(() => import('@/features/chat/product-delive
   .then(module => ({ default: module.ProjectComparisonPanel })));
 const A2uiSurfacePanel = lazy(() => import('@/features/chat/a2ui/a2ui-surface-panel')
   .then(module => ({ default: module.A2uiSurfacePanel })));
+const InlineMcpApp = lazy(() => import('@/features/chat/mcp-apps/inline-mcp-app')
+  .then(module => ({ default: module.InlineMcpApp })));
 
 type ResultAttachment = {
   key: string;
@@ -330,19 +332,16 @@ export function AssistantResultTail({
         </PartErrorBoundary>
       ))}
       {mcpApps.map(({ presentation }) => (
-        <section
-          key={presentation.surfaceId}
-          data-mcp-app-surface={presentation.surfaceId}
-          className="mt-3 rounded-xl border border-edge bg-surface-panel px-4 py-3"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h4 className="truncate text-sm font-semibold text-fg">{presentation.title}</h4>
-            <span className="rounded-md border border-edge bg-surface-inset px-1.5 py-0.5 text-[11px] text-fg-muted">
-              MCP · {presentation.serverName}
-            </span>
-          </div>
-          <p className="mt-1.5 text-sm text-fg-muted">{presentation.fallbackMarkdown}</p>
-        </section>
+        <PartErrorBoundary key={presentation.surfaceId} content={presentation.fallbackMarkdown}>
+          <Suspense fallback={<Skeleton className="mt-3 h-48 w-full rounded-2xl" />}>
+            <InlineMcpApp
+              presentation={presentation}
+              conversationId={conversationId ?? undefined}
+              language={language}
+              mode="inline"
+            />
+          </Suspense>
+        </PartErrorBoundary>
       ))}
       {inlineApps.map(({ key, presentation }) => (
         <InlineLocalApp
