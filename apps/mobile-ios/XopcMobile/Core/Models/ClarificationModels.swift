@@ -72,13 +72,19 @@ struct ClarificationApproval: Codable, Equatable, Sendable {
     }
 
     var commandPreview: ClarificationApprovalCommand? {
-        if let command { return command }
+        if let command {
+            return command
+        }
         guard case let .string(text)? = argumentsPreview?["cmd"] ?? argumentsPreview?["command"] else { return nil }
-        let directory: String?
-        if case let .string(path)? = argumentsPreview?["cwd"] { directory = path } else { directory = nil }
+        let directory: String? = if case let .string(path)? = argumentsPreview?["cwd"] {
+            path
+        } else {
+            nil
+        }
         return ClarificationApprovalCommand(text: text, workingDirectory: directory, removalTargets: nil,
-            mayAccessNetwork: nil, outsideWorkspace: nil, truncated: nil)
+                                            mayAccessNetwork: nil, outsideWorkspace: nil, truncated: nil)
     }
+
     var preview: String? {
         guard let argumentsPreview else { return nil }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
