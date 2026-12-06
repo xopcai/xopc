@@ -6,10 +6,10 @@ const workspace = readFileSync(new URL('../entry/src/main/ets/view/WorkspaceView
 describe('workspace mobile information architecture', () => {
   it('offers section-aware filters including automation attention', () => {
     expect(workspace).toContain('XopcSegmentedTabs({ options: this.filterOptions()');
-    expect(workspace).toContain("key: 'all', label:");
-    expect(workspace).toContain("key: 'primary', label:");
-    expect(workspace).toContain("key: 'secondary', label:");
-    expect(workspace).toContain("key: 'attention', label:");
+    expect(workspace).toMatch(/key: 'all', (?:testId: [^,]+, )?label:/);
+    expect(workspace).toMatch(/key: 'primary', (?:testId: [^,]+, )?label:/);
+    expect(workspace).toMatch(/key: 'secondary', (?:testId: [^,]+, )?label:/);
+    expect(workspace).toMatch(/key: 'attention', (?:testId: [^,]+, )?label:/);
   });
 
   it('uses dedicated cards with status, summaries, and type-specific metadata', () => {

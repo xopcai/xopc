@@ -88,6 +88,7 @@ import {
 } from '../../providers/prompt-cache-lifecycle.js';
 import { resolvePromptCachePolicy } from '../../providers/prompt-cache-plan.js';
 import { RepositoryInstructions } from '../coding/repository-instructions.js';
+import { appendStablePromptSection } from '../prompt/cache-boundary.js';
 import { RunVerification } from '../coding/run-verification.js';
 import { projectWorkEvidence } from '../coding/projectEvidence.js';
 import { withDelegationScope } from '../orchestration/delegation-scope.js';
@@ -468,6 +469,13 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     const instructions = await RepositoryInstructions.open(workspaceDir, { isWorkspaceTrusted: params.isWorkspaceTrusted });
     const rootInstructions = await instructions.load('.', true);
     preparationTimings.workspaceInstructionsMs = performance.now() - instructionsStartedAt;
+    const stableTurnAddendum = [
+      rootInstructions,
+      getSessionInteractionPolicy(toolPolicyConversationId).mode === 'plan' ? PLAN_MODE_INSTRUCTIONS : '',
+    ].filter(Boolean).join('\n\n');
+    const effectiveTurnSystemPrompt = stableTurnAddendum
+      ? appendStablePromptSection(systemPrompt, stableTurnAddendum)
+      : systemPrompt;
     const runnerStartedAt = performance.now();
     runner = await acquireEmbeddedSessionRunner({
       runtimeId: transcriptRuntime.runtimeId,
@@ -479,7 +487,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       executionToolPolicy,
       codemode: params.codemode,
       mcp: params.mcp,
-      systemPrompt: [systemPrompt, rootInstructions, getSessionInteractionPolicy(toolPolicyConversationId).mode === 'plan' ? PLAN_MODE_INSTRUCTIONS : ''].filter(Boolean).join('\n\n'),
+      systemPrompt: effectiveTurnSystemPrompt,
       thinkingLevel: configuredThinking ?? thinkingLevel ?? 'medium',
       transcriptRuntime,
       promptCachePolicy,
@@ -522,7 +530,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           conversationId,
           transcriptRuntime,
           policy: compactionPolicy,
-          systemPrompt: [systemPrompt, rootInstructions, getSessionInteractionPolicy(toolPolicyConversationId).mode === 'plan' ? PLAN_MODE_INSTRUCTIONS : ''].filter(Boolean).join('\n\n'),
+          systemPrompt: effectiveTurnSystemPrompt,
           abortSignal: signal ?? runAbortSignal,
           onEvent,
           providerRejected: recoverableLength,

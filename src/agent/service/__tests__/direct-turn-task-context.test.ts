@@ -7,6 +7,7 @@ vi.mock('../../../storage/sqlite/clarification-wait-repository.js', () => ({ get
 vi.mock('../../inbound/attachment-pipeline.js', () => ({ hydrateUserTurnForLlm: async () => ({ images: [] }) }));
 vi.mock('../../image/vision-detection.js', () => ({ resolveImageHandlingStrategy: () => 'native' }));
 vi.mock('../../../tasks/task-context-assembler.js', () => ({
+  buildTaskExecutionStaticGuidance: () => '',
   buildTaskExecutionDirective: () => 'Task answer id=answer-1 delivery=delivered: Use CNY. Acknowledge answer-1.',
   buildDelegatedTaskDirective: () => 'Owner question id=question-1: Which label?',
 }));
