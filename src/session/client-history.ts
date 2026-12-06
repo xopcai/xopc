@@ -119,6 +119,11 @@ function taskTriggerFromMetadata(metadata: unknown): TaskUpdateTrigger | undefin
     kind: trigger.kind as TaskUpdateTrigger['kind'] };
 }
 
+function isUiSurfaceContinuation(metadata: unknown): boolean {
+  const clientMessageId = (metadata as { clientMessageId?: unknown } | null)?.clientMessageId;
+  return typeof clientMessageId === 'string' && /^ui-surface:hc_[0-9a-f-]{36}$/i.test(clientMessageId);
+}
+
 function sourceContextDisplayMetadata(metadata: unknown): ClientHistoryMessage['metadata'] {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return undefined;
   const record = metadata as Record<string, unknown>;
@@ -409,7 +414,8 @@ export function messagesToClientHistory(
   const results = collectToolResults(slice);
   const out: ClientHistoryMessage[] = [];
   const hiddenTurnIds = new Set(slice.flatMap((message) =>
-    (message.metadata as { hiddenFromClient?: boolean } | undefined)?.hiddenFromClient === true
+    ((message.metadata as { hiddenFromClient?: boolean } | undefined)?.hiddenFromClient === true
+      || isUiSurfaceContinuation(message.metadata))
       && typeof (message as unknown as { turnId?: unknown }).turnId === 'string'
       ? [(message as unknown as { turnId: string }).turnId] : []));
   const assistantTurnIds = new Set(slice.filter((message) => message.role === 'assistant')
@@ -423,7 +429,8 @@ export function messagesToClientHistory(
     }
 
     if (m.role === 'user' || m.role === 'system') {
-      if ((m.metadata as { hiddenFromClient?: boolean } | undefined)?.hiddenFromClient === true) {
+      if ((m.metadata as { hiddenFromClient?: boolean } | undefined)?.hiddenFromClient === true
+        || isUiSurfaceContinuation(m.metadata)) {
         const turnId = (m as { turnId?: string }).turnId;
         const trigger = turnId && assistantTurnIds.has(turnId)
           ? taskTriggerFromMetadata(m.metadata) : undefined;
@@ -843,6 +850,11 @@ export function transcriptRowsToClientHistory(
   const results = collectHistoryToolResults(messages);
   const assistantTurnIds = new Set(messages.filter((message) => message.role === 'assistant')
     .map((message) => message.turnId).filter((turnId): turnId is string => Boolean(turnId)));
+  const uiSurfaceTurnIds = new Set(rows.flatMap((row) => {
+    const message = asHistoryMessageRow(row);
+    return message?.role === 'user' && message.turnId && isUiSurfaceContinuation(message.metadata)
+      ? [message.turnId] : [];
+  }));
   const out: ClientHistoryMessage[] = [];
   const voiceTurnIds = new Set(rows.filter(isVoiceConversationMessage).map(row => (row as { turnId?: string }).turnId).filter(Boolean));
   const reviewTraceToolById = new Map<string, NonNullable<ClientHistoryMessage['toolCalls']>[number]>();
@@ -971,7 +983,8 @@ export function transcriptRowsToClientHistory(
     }
 
     if (messageRow.role === 'user' || messageRow.role === 'system') {
-      if ((messageRow.metadata as { hiddenFromClient?: boolean } | undefined)?.hiddenFromClient === true) {
+      if ((messageRow.metadata as { hiddenFromClient?: boolean } | undefined)?.hiddenFromClient === true
+        || isUiSurfaceContinuation(messageRow.metadata)) {
         const trigger = messageRow.turnId && assistantTurnIds.has(messageRow.turnId)
           ? taskTriggerFromMetadata(messageRow.metadata)
             ?? opts?.taskUpdateTriggers?.get(messageRow.turnId) : undefined;
@@ -1017,7 +1030,7 @@ export function transcriptRowsToClientHistory(
       ...(messageRow.turnId ? { turnId: messageRow.turnId } : {}),
       ...(ProactiveProvenanceSchema.safeParse((messageRow.metadata as Record<string, unknown> | undefined)?.personalProvenance).success
         ? { startsNewBubble: true, metadata: { personalProvenance: ProactiveProvenanceSchema.parse((messageRow.metadata as Record<string, unknown>).personalProvenance) } } : {}),
-      ...(messageRow.turnId && opts?.startsNewBubbleTurnIds?.has(messageRow.turnId)
+      ...(messageRow.turnId && (opts?.startsNewBubbleTurnIds?.has(messageRow.turnId) || uiSurfaceTurnIds.has(messageRow.turnId))
         ? { startsNewBubble: true } : {}),
       role: 'assistant',
       kind: 'message',

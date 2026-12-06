@@ -959,12 +959,16 @@ function renderButtonNode(
   const labelFallback = asDisplayString(
     resolveA2uiValue(node.label ?? node.text, ctx.state.dataModel, scopePath),
   );
+  const child = typeof node.child === 'string' ? ctx.state.components.get(node.child) : undefined;
+  const textLabel = child?.component === 'Text'
+    ? asDisplayString(resolveA2uiValue(child.text, ctx.state.dataModel, scopePath))
+    : undefined;
 
   return (
     <Button
       variant={variant}
       disabled={buttonDisabled || !actionName}
-      className={cn('min-h-9 shrink-0', extraClass)}
+      className={cn('min-h-10 shrink-0 shadow-none sm:shadow-none', extraClass)}
       data-a2ui-component="Button"
       data-a2ui-action={actionName || undefined}
       onClick={() => {
@@ -977,11 +981,11 @@ function renderButtonNode(
         });
       }}
     >
-      {typeof node.child === 'string' && node.child.length > 0 ? (
+      {textLabel ?? (typeof node.child === 'string' && node.child.length > 0 ? (
         <A2uiNode id={node.child} scopePath={scopePath} depth={depth + 1} ctx={ctx} />
       ) : (
         labelFallback
-      )}
+      ))}
     </Button>
   );
 }
@@ -1049,7 +1053,7 @@ function A2uiNode({ id, scopePath, depth, ctx }: A2uiNodeProps) {
       const subtitle = asDisplayString(resolveA2uiValue(node.subtitle, ctx.state.dataModel, scopePath));
       return (
         <div
-          className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-edge bg-surface-panel p-3.5"
+          className="flex min-w-0 flex-col gap-2.5 rounded-xl bg-surface-grouped p-3.5"
           data-a2ui-component="Card"
         >
           {title || subtitle ? (

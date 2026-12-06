@@ -1,5 +1,27 @@
 import { XopcA2uiPacket, XopcA2uiSurface, XopcA2uiUpdate, XopcChatRow, XopcProductDelivery, XopcStreamPayload } from '../model/chat';
 
+interface ChatA2uiTheme { primaryColor: string; darkPrimaryColor: string; }
+interface ThemedChatA2uiCreate {
+  surfaceId: string;
+  catalogId: string;
+  sendDataModel?: boolean;
+  theme: ChatA2uiTheme;
+}
+interface ThemedChatA2uiCreatePacket { version: string; createSurface: ThemedChatA2uiCreate; }
+
+export function themedChatA2uiPacket(raw: Object, light: number, dark: number): string {
+  const packet = raw as XopcA2uiPacket;
+  const create = packet.createSurface;
+  if (!create) return JSON.stringify(raw);
+  const primaryColor = '#' + (light & 0xFFFFFF).toString(16).padStart(6, '0');
+  const darkPrimaryColor = '#' + (dark & 0xFFFFFF).toString(16).padStart(6, '0');
+  const themed: ThemedChatA2uiCreatePacket = { version: packet.version, createSurface: {
+    surfaceId: create.surfaceId, catalogId: create.catalogId, sendDataModel: create.sendDataModel,
+    theme: { primaryColor: primaryColor, darkPrimaryColor: darkPrimaryColor },
+  } };
+  return JSON.stringify(themed);
+}
+
 export function chatA2uiUpdate(payload: XopcStreamPayload): XopcA2uiUpdate | undefined {
   if (payload.kind !== 'a2ui_surface' || !payload.surfaceId || !payload.operation || !payload.revision) return undefined;
   return { surfaceId: payload.surfaceId, operation: payload.operation, revision: payload.revision,

@@ -191,7 +191,7 @@ export async function *runGatewayAgent(
   }
   const mapper = new ChatStreamMapper({ runId, conversationId: streamConversationId, channel,
     ...(isAssistantConversation(streamConversationId) ? { textSurface: 'conversation' as const } : {}),
-    startsNewBubble: origin.type === 'system' && origin.source === 'task_update',
+    startsNewBubble: origin.type === 'system' && (origin.source === 'task_update' || origin.source === 'ui_surface'),
     ...(origin.type === 'system' && origin.source === 'task_update' && webchatConversationId
       ? { taskTrigger: listTaskUpdateTriggers(webchatConversationId).get(runId) } : {}) });
   const externalAgent = webchatMetadata && getExternalAgent(webchatMetadata.agentId);
