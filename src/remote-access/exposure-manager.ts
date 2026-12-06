@@ -9,7 +9,7 @@ import {
 } from '../gateway/tailscale-lifecycle.js';
 import { maybeAutoStartTunnelFromConfig } from '../tunnel/gateway-lifecycle.js';
 import type { GatewayTailscaleMode } from '../gateway/server-tailscale.js';
-import { isTailscaleInstalled } from '../infra/tailscale.js';
+import { getTailscaleConnectionStatus, type TailscaleConnectionStatus } from '../infra/tailscale.js';
 import { collectExposureConflicts } from './exposure-guards.js';
 import { createLogger } from '../utils/logger.js';
 
@@ -17,7 +17,7 @@ const log = createLogger('ExposureManager');
 
 export type ExposureStatus = {
   bindMode: string;
-  tailscale: ReturnType<typeof getTailscaleExposureState> & { cliAvailable: boolean };
+  tailscale: ReturnType<typeof getTailscaleExposureState> & TailscaleConnectionStatus;
   tunnel: ReturnType<ReturnType<typeof getTunnelService>['getStatus']> & {
     consentRequired: boolean;
     canAutoStart: boolean;
@@ -30,10 +30,10 @@ export class ExposureManager {
     const tunnelStatus = getTunnelService().getStatus();
     const consent = getTunnelConsentState(config);
     const ts = getTailscaleExposureState();
-    const cliAvailable = await isTailscaleInstalled();
+    const connectionStatus = await getTailscaleConnectionStatus();
     return {
       bindMode: resolveGatewayBindMode(config),
-      tailscale: { ...ts, cliAvailable },
+      tailscale: { ...ts, ...connectionStatus },
       tunnel: {
         ...tunnelStatus,
         consentRequired: consent.consentRequired,
