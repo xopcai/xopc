@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BROWSER_CONTROL_ENDPOINT_DESCRIPTOR } from '@xopcai/browser-control-contract';
-import { EMBEDDED_BROWSER_DESCRIPTOR } from '@xopcai/browser-control-contract/embedded';
+import { DESKTOP_MANAGED_BROWSER_DESCRIPTOR, EMBEDDED_BROWSER_DESCRIPTOR } from '@xopcai/browser-control-contract/embedded';
 import { REMOTE_BROWSER_DESCRIPTOR } from '@xopcai/browser-control-contract/remote';
 import { COMPUTER_DESCRIPTOR, REMOTE_COMPUTER_DESCRIPTOR } from '@xopcai/computer-control-contract';
 
@@ -50,7 +50,7 @@ describe('EndpointToolPolicy', () => {
       connectionInstanceId: '11111111-1111-4111-8111-111111111111',
       displayName: 'xopc Desktop', kind: 'desktop', platform: 'darwin', appVersion: 'test',
       availability: 'foreground', nonce: 'test-nonce', signedAt: Date.now(), signature: 'test-signature-placeholder',
-      tools: [COMPUTER_DESCRIPTOR, EMBEDDED_BROWSER_DESCRIPTOR],
+      tools: [COMPUTER_DESCRIPTOR, EMBEDDED_BROWSER_DESCRIPTOR, DESKTOP_MANAGED_BROWSER_DESCRIPTOR],
     });
     const registered = registry.register(hello, 'connection', { readyState: 1, send: () => {}, close: () => {} });
     expect(registry.verifyTurnClaim(hello.endpointId, registered.turnToken)).toBe(true);
@@ -65,6 +65,21 @@ describe('EndpointToolPolicy', () => {
     ]) {
       const modified = endpointToolDescriptorSchema.parse({ ...descriptor, ...patch });
       expect(() => policy.validateDescriptor('desktop', modified)).toThrow('violates its trusted policy');
+    }
+  });
+
+  it('accepts only the trusted desktop managed browser contract', () => {
+    const descriptor = endpointToolDescriptorSchema.parse(DESKTOP_MANAGED_BROWSER_DESCRIPTOR);
+    expect(() => policy.validateDescriptor('desktop', descriptor)).not.toThrow();
+    for (const patch of [
+      { sensitivity: 'public' }, { effect: 'read' }, { confirmation: 'always' },
+      { requiresForeground: true }, { timeoutMs: 60_000 }, { maxConcurrency: 2 },
+      { supportsCancellation: false }, { idempotent: true },
+      { requiredPermissions: [] }, { inputSchema: { type: 'object' } },
+      { outputSchema: { type: 'object' } }, { resultKinds: ['text'] },
+    ]) {
+      const modified = endpointToolDescriptorSchema.parse({ ...descriptor, ...patch });
+      expect(() => policy.validateDescriptor('desktop', modified)).toThrow(/trusted (?:server )?(policy|contract)/);
     }
   });
 
