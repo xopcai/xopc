@@ -67,6 +67,8 @@ import {
   createAutomationTool,
   createChatScheduleTool,
   createXopcUseTool,
+  createEmitA2uiSurfaceTool,
+  createUpdateA2uiSurfaceTool,
   createMcpSetupTool,
   createDesktopPetTool,
   createSkillInstallTool,
@@ -1161,6 +1163,20 @@ export class AgentToolsFactory {
         || this.deps.dispatchTaskRuns
         ? [
             createXopcUseTool(productToolDeps),
+            createEmitA2uiSurfaceTool({
+              getConversationId: currentConversationId,
+              getTranscriptId: () => {
+                const cid = currentConversationId();
+                return cid && isXopcDatabaseOpen() ? getSessionMetadata(cid)?.transcriptId : undefined;
+              },
+            }),
+            createUpdateA2uiSurfaceTool({
+              getConversationId: currentConversationId,
+              getTranscriptId: () => {
+                const cid = currentConversationId();
+                return cid && isXopcDatabaseOpen() ? getSessionMetadata(cid)?.transcriptId : undefined;
+              },
+            }),
             ...(this.deps.getMcpSetupService ? [createMcpSetupTool(productToolDeps)] : []),
             ...(executionToolPolicy.assistantConversation ? [
               createDelegateTaskTool(productToolDeps),
