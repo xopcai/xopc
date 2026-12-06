@@ -105,6 +105,25 @@ describe('SessionHydrator execution environment safety', () => {
     expect(restoreSessionModel).toHaveBeenCalledWith(builtInConv.key, 'openai/gpt-6-sol', true);
   });
 
+  it('uses a supported default when a local session saved an unsupported thinking level', async () => {
+    const conversation = createConversation({ agentId: 'main' }, stateDir!);
+    const setThinkingLevel = vi.fn();
+    const hydrator = new SessionHydrator({
+      sessionConfigStore: {
+        get: vi.fn(async () => ({ modelOverride: 'local/qwen', fixedModel: true, thinkingLevel: 'minimal' })),
+      } as never,
+      agentManager: { setThinkingLevel } as never,
+      modelManager: { getResolvedModelForSession: () => ({
+        id: 'qwen', provider: 'local', api: 'openai-completions', baseUrl: 'http://127.0.0.1:8686/v1', reasoning: true,
+        thinkingLevelMap: { off: null, minimal: null, low: 'low', medium: null, high: 'high', xhigh: 'xhigh', max: null },
+      }) } as never,
+      getConfig: () => config,
+    });
+
+    await hydrator.thinking(conversation.key);
+    expect(setThinkingLevel).toHaveBeenCalledWith(conversation.key, 'low');
+  });
+
   it('skips built-in model thinking validation for external agent sessions', async () => {
     seedTestAgentCatalog({
       agents: [

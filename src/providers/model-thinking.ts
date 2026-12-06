@@ -1,5 +1,13 @@
 import { getSupportedThinkingLevels, type Api, type Model } from '@earendil-works/pi-ai';
-import type { ModelThinkingCapabilities } from '@xopcai/gateway-contract';
+import { chooseModelThinking, type ModelThinkingCapabilities, type ModelThinkingValue } from '@xopcai/gateway-contract';
+
+import { isLocalCompletionsProvider } from './local-model.js';
+
+/** Resolve stale session choices against the current local model capabilities. */
+export function getLocalModelThinkingValue(model: Model<Api> | undefined, current: string): ModelThinkingValue | undefined {
+  if (!model || !isLocalCompletionsProvider(model.baseUrl, model.api)) return undefined;
+  return chooseModelThinking(getModelThinking(model), current);
+}
 
 const TOGGLE_THINKING_FORMATS = new Set([
   'zai',
