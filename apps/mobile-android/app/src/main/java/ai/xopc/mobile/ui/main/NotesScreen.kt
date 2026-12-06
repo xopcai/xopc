@@ -1486,12 +1486,13 @@ internal fun NotesListContent(state: NotesUiState, search: String, onSearchChang
       )
     }
     if (statusOptions.isNotEmpty()) {
-      SegmentedTabs(statusOptions, state.status, onStatus, minimumSegmentWidth = 56.dp)
+      SegmentedTabs(statusOptions, state.status, onStatus, minimumSegmentWidth = 56.dp, swipeToSelect = true)
     }
     XopcPullToRefreshBox(
       isRefreshing = state.loading && state.items.isNotEmpty(),
       onRefresh = onSubmit,
-      modifier = Modifier.weight(1f).fillMaxWidth(),
+      modifier = Modifier.weight(1f).fillMaxWidth()
+        .then(if (statusOptions.isNotEmpty()) Modifier.swipePageSelection(statusOptions.map { it.value }, state.status, onSelect = onStatus) else Modifier),
     ) {
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("notes-list"),
       verticalArrangement = Arrangement.spacedBy(8.dp),

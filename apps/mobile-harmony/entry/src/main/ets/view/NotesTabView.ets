@@ -1,7 +1,7 @@
 import { XOPC_PAGE_PADDING_X, xopcMoreIcon } from '../common/designTokens';
 import { xopcConfirmDialog } from '../common/dialogActions';
 import { xopcClickEffect, xopcPagerAnimated, xopcPagerDuration, xopcRevealTransition } from '../common/motionTokens';
-import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcSegmentedTabs, XopcSegmentOption } from './SegmentedTabs';
+import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcPagerProgress, XopcSegmentedTabs, XopcSegmentOption } from './SegmentedTabs';
 import { generatedMusicPlayback, XopcGeneratedMusicPlayback } from '../service/generatedMusicPlayback';
 import { XopcMusicMiniPlayer } from './MusicPlaybackView';
 import { XopcLocalRecording } from '../service/discussionRecordingStore';
@@ -77,6 +77,7 @@ export struct XopcNotesTabView {
   }
   private listScroller: Scroller = new Scroller();
   private pager: SwiperController = new SwiperController();
+  private pagerProgress: XopcPagerProgress = new XopcPagerProgress();
   private readonly statusOptions: XopcPageTitleOption[] = [
     { key: '', label: $r('app.string.note_all'), id: 'notes-status-all' },
     { key: 'inbox', label: $r('app.string.inbox'), id: 'notes-status-inbox' },
@@ -491,7 +492,8 @@ export struct XopcNotesTabView {
           XopcSegmentedTabs({
             options: this.statusOptions.map((option: XopcPageTitleOption): XopcSegmentOption =>
               ({ key: option.key, label: option.label, testId: option.id })),
-            selectedKey: this.model.status, onSelect: (key: string): void => { this.selectStatus(key); },
+            selectedKey: this.model.status, pagerProgress: this.pagerProgress, swipeToSelect: true,
+            onSelect: (key: string): void => { this.selectStatus(key); },
           })
         }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 6 })
       }
@@ -535,7 +537,11 @@ export struct XopcNotesTabView {
                 .accessibilityLevel(option.key === this.model.status ? 'auto' : 'no-hide-descendants')
             }, (option: XopcPageTitleOption): string => option.key || 'all')
           }.id('notes-tab-pager').index(this.statusIndex()).loop(false).indicator(false).cachedCount(1)
-            .duration(xopcPagerDuration(this.layout.reduceMotion)).disableSwipe(true)
+            .duration(xopcPagerDuration(this.layout.reduceMotion)).disableSwipe(this.rootTab || this.model.selecting)
+            .onContentDidScroll((_selected: number, index: number, position: number, length: number): void => {
+              this.pagerProgress.update(index, position, length);
+            })
+            .onAnimationEnd((): void => { this.pagerProgress.reset(); })
             .onChange((index: number): void => { this.commitStatus(index); })
             .width('100%').height('100%')
           if (!this.model.selecting || this.recordingAvailable) this.captureActions()

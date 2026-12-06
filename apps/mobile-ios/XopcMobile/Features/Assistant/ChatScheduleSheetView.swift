@@ -13,6 +13,7 @@ struct ChatScheduleSheetView: View {
     let presentation: ChatScheduleSheetPresentation
 
     @State private var selectedTab: ChatScheduleSheetPresentation.Tab = .setup
+    @State private var pagerProgress = PageScrollProgress()
     @State private var mode: ChatScheduleMode = .watch
     @State private var isCronMode = false
     @State private var intervalValueText = "15"
@@ -116,20 +117,29 @@ struct ChatScheduleSheetView: View {
                         )
                     ],
                     selected: selectedTab,
-                    label: "chat_schedule_sheet_title"
+                    label: "chat_schedule_sheet_title",
+                    swipeToSelect: true,
+                    pagerProgress: pagerProgress
                 ) { next in
-                    MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                    MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) {
                         selectedTab = next
                     }
                 }
                 .padding(.horizontal, MobileDesignTokens.sheetPaddingX)
                 .padding(.bottom, 8)
 
-                if selectedTab == .setup {
-                    setupTabContent
-                } else {
-                    ChatScheduleLogTabView(schedule: activeSchedule, runs: runs)
+                MobilePagePager(
+                    pages: [ChatScheduleSheetPresentation.Tab.setup, .log],
+                    selection: $selectedTab,
+                    progress: pagerProgress
+                ) { page in
+                    if page == .setup {
+                        setupTabContent
+                    } else {
+                        ChatScheduleLogTabView(schedule: activeSchedule, runs: runs)
+                    }
                 }
+                .accessibilityIdentifier("chat-schedule-pager")
             }
             .background(mobileTheme.panel)
             .toolbar(.hidden, for: .navigationBar)
