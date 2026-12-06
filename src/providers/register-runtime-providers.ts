@@ -3,6 +3,7 @@ import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 
 import { getOAuthProviderDefinition } from '../auth/oauth/registry.js';
 import { isRetiredModelProvider } from './provider-policy.js';
+import { getModelRegistry } from './model-registry.js';
 import {
   getModelCatalogStore,
   type CatalogSource,
@@ -53,8 +54,12 @@ export function registerRuntimeProviders(
   modelRuntime: RuntimeProviderRegistrar,
   catalog: ModelCatalogSnapshot = getModelCatalogStore().load(),
 ): void {
-  for (const source of Object.values(catalog.sources)) {
+  for (const [sourceId, source] of Object.entries(catalog.sources)) {
     if (isRetiredModelProvider(source.providerId)) continue;
+    if (sourceId.startsWith('provider:')) {
+      registerRuntimeModelProvider(modelRuntime, source.providerId);
+      continue;
+    }
     registerRuntimeProvider(modelRuntime, source);
   }
 
@@ -69,4 +74,13 @@ export function registerRuntimeProviders(
       models: [],
     });
   }
+}
+
+/** Register the same models, endpoints and overrides exposed by the Gateway. */
+export function registerRuntimeModelProvider(modelRuntime: RuntimeProviderRegistrar, providerId: string): void {
+  const models = getModelRegistry().getAll().filter(model => model.provider === providerId).map(model => ({
+    ...model,
+    input: model.input.filter((value): value is 'text' | 'image' => value === 'text' || value === 'image'),
+  }));
+  if (models.length) modelRuntime.registerProvider(providerId, { models });
 }

@@ -24,6 +24,10 @@ export interface AppEventMap {
     token?: string;
   } | undefined;
   'config-reload': unknown;
+  'models-json-updated': unknown;
+  'models-json-reloaded': unknown;
+  'model-catalog-updated': unknown;
+  'provider-auth-changed': unknown;
   'realtime-gap': {
     topic?: string;
     requestedSeq?: number;

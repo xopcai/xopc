@@ -1,7 +1,8 @@
 import type { ProviderConfig } from '../config/models-json.js';
-import { resolveConfigValue, resolveHeaders } from '../config/resolve-config-value.js';
+import { resolveHeaders } from '../config/resolve-config-value.js';
 
 import type { DomesticProviderModelPreset } from './domestic-presets.js';
+import { resolveModelApiKeyConfig } from './env-keys.js';
 
 export type DiscoverableProviderApi = Extract<
   NonNullable<ProviderConfig['api']>,
@@ -12,6 +13,7 @@ export interface DiscoverProviderModelsParams {
   providerId: string;
   baseUrl: string;
   apiKey?: string;
+  resolvedApiKey?: string;
   api?: ProviderConfig['api'];
   headers?: Record<string, string>;
   timeoutMs?: number;
@@ -65,7 +67,7 @@ export async function discoverProviderModels(
     throw new Error(`Invalid Base URL for ${params.providerId}`);
   }
 
-  const resolvedApiKey = params.apiKey ? resolveConfigValue(params.apiKey) : undefined;
+  const resolvedApiKey = params.resolvedApiKey ?? (params.apiKey ? resolveModelApiKeyConfig(params.providerId, params.apiKey) : undefined);
   const headers: Record<string, string> = {
     accept: 'application/json',
     ...(resolveHeaders(params.headers) ?? {}),
