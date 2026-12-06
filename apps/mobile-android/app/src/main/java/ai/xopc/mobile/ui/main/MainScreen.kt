@@ -4343,16 +4343,18 @@ private fun AssistantComposerButtons(connection: ConnectionUiState,
   if (hasPayload) {
     val sendLabel = stringResource(R.string.assistant_send)
     IconButton(onClick = onSendMessage, modifier = Modifier.size(48.dp)
-      .semantics { contentDescription = sendLabel }.testTag("assistant-send")
-      .background(if (connection.sending) MaterialTheme.colorScheme.surfaceContainerHigh
-        else LocalChatColors.current.action, CircleShape),
+      .semantics { contentDescription = sendLabel }.testTag("assistant-send"),
       enabled = !voiceBusy && !connection.sending && !connection.taskScopeLoading &&
         !connection.attachmentLoading &&
         connection.draftModelReady && connection.realtimeStatus == "connected" &&
         connection.pendingInput == null && connection.pendingDeleteId != connection.selectedConversationId) {
-      if (connection.sending) BrandLoadingIndicator(extent = 24.dp)
-      else Text("↑", style = MaterialTheme.typography.titleLarge,
-        color = LocalChatColors.current.onAction)
+      Box(Modifier.size(36.dp).background(
+        if (connection.sending) MaterialTheme.colorScheme.surfaceContainerHigh else LocalChatColors.current.action,
+        CircleShape), contentAlignment = Alignment.Center) {
+        if (connection.sending) BrandLoadingIndicator(extent = 24.dp)
+        else Text("↑", style = MaterialTheme.typography.titleLarge,
+          color = LocalChatColors.current.onAction)
+      }
     }
   }
   if (connection.activeRunId != null) {

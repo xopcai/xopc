@@ -831,6 +831,10 @@ internal class RealtimeClient internal constructor(
         }
       }
 
+      override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+        webSocket.close(1000, null)
+      }
+
       override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
         if (attemptGen != currentGeneration) return
         wsCloseCode.set(code)
@@ -1566,12 +1570,12 @@ internal class RealtimeClient internal constructor(
     .toString()
 }
 
-private fun canonicalEndpointJson(value: Any?): String = when (value) {
+internal fun canonicalEndpointJson(value: Any?): String = when (value) {
   is JSONObject -> value.keys().asSequence().toList().sorted().joinToString(",", "{", "}") {
-    JSONObject.quote(it) + ":" + canonicalEndpointJson(value.get(it))
+    quoteCanonicalJsonString(it) + ":" + canonicalEndpointJson(value.get(it))
   }
   is JSONArray -> (0 until value.length()).joinToString(",", "[", "]") { canonicalEndpointJson(value.get(it)) }
-  is String -> JSONObject.quote(value)
+  is String -> quoteCanonicalJsonString(value)
   null, JSONObject.NULL -> "null"
   else -> value.toString()
 }
