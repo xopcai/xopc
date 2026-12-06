@@ -239,8 +239,9 @@ describe('personal delivery benchmark v1', () => {
 
   it('H03-policy: concise delivery guidance and artifact fallback preserve explicit detail requests', async () => {
     const instructions = buildAssistantPromptSection(['delegate_task', 'read_task_result']);
-    expect(instructions).toContain('deliver requested content in the ongoing conversation’s style without repeating delivered attachments');
-    expect(instructions).toContain('rely on delivered artifact cards');
+    expect(instructions).toContain('honor explicit requests for full inline detail, code, or exact text');
+    expect(instructions).toContain('only status=delivered with availableFileCount>0 confirms file cards in chat');
+    expect(instructions).toContain('rely on delivered cards rather than bare paths');
     const { main, coordinator, outcome } = execution();
     const file = await saveMediaBuffer(Buffer.from('# 完整报告'), { bucket: 'outbound', contentType: 'text/markdown' });
     outcome.deliverables = [{ artifactId: file.id, title: 'report.md', kind: 'document', availability: 'available',
