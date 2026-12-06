@@ -8,13 +8,13 @@ struct AssistantRecoveryTests {
         let state = AssistantState()
         let conversation = ConversationSelection.existing(id: "history", title: "A2UI", agentId: "main")
         let packet = """
-            {"version":"1.0","createSurface":{"surfaceId":"card","catalogId":"https://a2ui.org/basic"}}
-            """
+        {"version":"1.0","createSurface":{"surfaceId":"card","catalogId":"https://a2ui.org/basic"}}
+        """
         let realtime = """
-            {"kind":"realtime.event","payload":{"seq":1,"event":"ui_surface","data":{"payload":{
-              "kind":"a2ui_surface","surfaceId":"card","operation":"open","revision":1,"messagesV1":[\(packet)]
-            }}}}
-            """
+        {"kind":"realtime.event","payload":{"seq":1,"event":"ui_surface","data":{"payload":{
+          "kind":"a2ui_surface","surfaceId":"card","operation":"open","revision":1,"messagesV1":[\(packet)]
+        }}}}
+        """
         let event = try #require(JSONDecoder().decode(RealtimeServerFrame.self, from: Data(realtime.utf8)).runEvent)
         state.apply(event, runID: "run")
         #expect(state.messages.filter(\.isVisibleInTimeline).first?.a2uiSurfaces.first?.id == "card")
@@ -23,12 +23,12 @@ struct AssistantRecoveryTests {
         #expect(state.messages.first?.a2uiSurfaces.first?.revision == 1)
 
         let history = """
-            {"id":"saved","role":"assistant","turnId":"run","content":"","deliveries":[
-              {"operation":"created","presentation":{"kind":"a2ui_surface","surfaceId":"card",
-              "fallbackMarkdown":"Card fallback","messagesV1":[\(packet)]}}]}
-            """
+        {"id":"saved","role":"assistant","turnId":"run","content":"","deliveries":[
+          {"operation":"created","presentation":{"kind":"a2ui_surface","surfaceId":"card",
+          "fallbackMarkdown":"Card fallback","messagesV1":[\(packet)]}}]}
+        """
         var gateway = GatewayStub()
-        gateway.historyMessages = [try JSONDecoder().decode(WireMessage.self, from: Data(history.utf8))]
+        gateway.historyMessages = try [JSONDecoder().decode(WireMessage.self, from: Data(history.utf8))]
         let reopened = AssistantState()
         await reopened.loadConversation(conversation, using: gateway)
         let card = try #require(reopened.messages.first?.a2uiSurfaces.first)

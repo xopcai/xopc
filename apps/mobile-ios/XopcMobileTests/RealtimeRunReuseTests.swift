@@ -14,7 +14,7 @@ struct RealtimeRunReuseTests {
         _ = subscriptions.add("sessions", id: UUID(), after: 0, conversationID: "other", continuation: unrelated.continuation)
         for (index, name) in ["run.started", "run.completed"].enumerated() {
             let frame: [String: Any] = ["kind": "realtime.event", "payload": [
-                "topic": "sessions", "seq": index + 1, "event": name, "data": ["conversationId": "selected"],
+                "topic": "sessions", "seq": index + 1, "event": name, "data": ["conversationId": "selected"]
             ]]
             _ = try subscriptions.receive(frame, data: JSONSerialization.data(withJSONObject: frame))
         }
@@ -23,8 +23,12 @@ struct RealtimeRunReuseTests {
         unrelated.continuation.finish()
         var globalEvents: [String] = []
         var selectedEvents: [String] = []
-        for try await value in global.stream { globalEvents.append(value.name) }
-        for try await value in selected.stream { selectedEvents.append(value.name) }
+        for try await value in global.stream {
+            globalEvents.append(value.name)
+        }
+        for try await value in selected.stream {
+            selectedEvents.append(value.name)
+        }
         var otherEvents = unrelated.stream.makeAsyncIterator()
         #expect(globalEvents == ["run.started", "run.completed"])
         #expect(selectedEvents == globalEvents)
