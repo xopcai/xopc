@@ -7,9 +7,11 @@ import * as NodeHttp from 'node:http';
 import * as NodeZlib from 'node:zlib';
 
 import { serve } from '@hono/node-server';
+import { A2UI_PROTOCOL_V1, A2UI_V1_BASIC_CATALOG_ID, A2uiSurfacePresentationSchema, McpAppPresentationSchema, PRODUCT_DELIVERY_VERSION } from '@xopcai/gateway-contract';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ConfigSchema } from '../../../../config/schema.js';
+import { buildProjectComparison } from '../../../../projects/project-comparison.js';
 import { SessionIndex } from '../../../../session/index.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../../../storage/sqlite/connection.js';
 import { createDevice, issueDeviceTokenPair } from '../../../../storage/sqlite/device-access-repository.js';
@@ -58,6 +60,63 @@ async function httpGet(url: string, headers: Record<string, string> = {}) {
 }
 
 describe('sessions stripped snapshots & lazy tool call detail endpoint', () => {
+  it('keeps Rich UI deliveries after the live tool result is replaced with the default history snapshot', async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'xopc-history-rich-ui-'));
+    openXopcDatabase({ path: join(tempDir, 'xopc.db') });
+    const auth = { mode: 'token' as const, token: 'rich-ui-history-token' };
+    const cfg = ConfigSchema.parse({ gateway: { auth } });
+    const sessionIndex = new SessionIndex({ config: cfg });
+    const conversationId = '33333333-3333-4333-8333-333333333333';
+    const presentations = [
+      A2uiSurfacePresentationSchema.parse({
+        kind: 'a2ui_surface', surfaceId: 'history-form', title: 'Preferences', fallbackMarkdown: 'Choose a preference.',
+        messagesV1: [{ version: A2UI_PROTOCOL_V1, createSurface: {
+          surfaceId: 'history-form', catalogId: A2UI_V1_BASIC_CATALOG_ID,
+          components: [{ id: 'root', component: 'Text', text: 'Choose a preference.' }],
+        } }],
+      }),
+      McpAppPresentationSchema.parse({
+        kind: 'mcp_app', surfaceId: 'history-app', title: 'Dashboard', fallbackMarkdown: 'Dashboard summary.',
+        serverName: 'fixture', toolName: 'lookup', resourceUri: 'ui://fixture/dashboard.html',
+      }),
+    ];
+    const deliveries = [
+      ...presentations.map(presentation => ({ version: PRODUCT_DELIVERY_VERSION, operation: 'created', presentation })),
+      buildProjectComparison(['Alpha', 'Beta'].map((name, index) => ({
+        id: `project-${index}`, slug: name.toLowerCase(), name, status: 'active', executionMode: 'local_checkout',
+        successCriteria: [], nonGoals: [], scope: {}, health: 'on_track', version: 1, createdAt: 1000, updatedAt: 1000,
+      }))),
+    ];
+    const toolNames = ['emit_a2ui_surface', 'mcp__fixture__lookup', 'xopc_use'];
+    await sessionIndex.createSessionFromRows({
+      targetKey: conversationId, cwd: tempDir, metadata: { agentId: 'main', sourceChannel: 'webchat', sessionType: 'chat' },
+      rows: [{ role: 'assistant', content: toolNames.map((name, index) => ({ type: 'tool_use', id: `card-${index}`, name, input: {} })) },
+        ...deliveries.map((delivery, index) => ({ role: 'toolResult', toolCallId: `card-${index}`, toolName: toolNames[index],
+          content: [{ type: 'text', text: 'Private tool result' }], details: { delivery, trace: 'Private trace' }, isError: false,
+        }))] as never[],
+    });
+    const sessions = new GatewaySessionsApi({
+      sessionIndex, getAgentService: () => ({}) as never, getActiveWebchatRunId: () => undefined,
+      listActiveWebchatRuns: () => [], listActiveExecutions: () => [],
+    });
+    const service = { currentConfig: cfg, getResolvedAuth: () => auth, isGatewayReady: () => true, sessions } as unknown as GatewayService;
+    const app = createHonoApp({ service });
+    const path = `/api/sessions/${conversationId}/history`;
+    const headers = { Authorization: `Bearer ${auth.token}` };
+    const full = await app.request(path, { headers });
+    expect(full.status).toBe(200);
+    const fullMessages = (await full.json()).session.messages;
+    expect(fullMessages.flatMap((message: { toolCalls?: unknown[] }) => message.toolCalls ?? [])).toEqual(toolNames.map((name, index) => ({
+      id: `card-${index}`, name, args: {}, hasResult: true, isError: false, details: { delivery: deliveries[index] },
+    })));
+    expect(JSON.stringify(fullMessages)).not.toContain('Private');
+
+    const compact = await app.request(`${path}?view=compact`, { headers });
+    expect(compact.status).toBe(200);
+    const compactMessages = (await compact.json()).session.messages;
+    expect(compactMessages.flatMap((message: { deliveries?: unknown[] }) => message.deliveries ?? [])).toEqual(deliveries);
+  });
+
   it('enforces auth/scopes, strips /messages and /history by default, supports weak-ETag 304 + gzip, and lazy-loads tool details', async () => {
     tempDir = mkdtempSync(join(tmpdir(), 'xopc-sessions-tool-calls-'));
     openXopcDatabase({ path: join(tempDir, 'xopc.db') });

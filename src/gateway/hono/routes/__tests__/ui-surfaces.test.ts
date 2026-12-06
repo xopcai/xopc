@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   A2UI_PROTOCOL_V09,
   A2UI_PROTOCOL_V1,
+  A2UI_V09_BASIC_CATALOG_ID,
   A2UI_V1_BASIC_CATALOG_ID,
   type GatewayScope,
   type ProjectRecordSchema,
@@ -16,7 +17,7 @@ import type { z } from 'zod';
 import { closeXopcDatabase, openXopcDatabase } from '../../../../storage/sqlite/connection.js';
 import { getSqliteDatabase } from '../../../../storage/sqlite/transaction.js';
 import { listPendingHiddenContexts } from '../../../../storage/sqlite/hidden-context-repository.js';
-import { getUiSurface } from '../../../../storage/sqlite/ui-surface-repository.js';
+import { appendUiSurfaceDataPatches, getUiSurface } from '../../../../storage/sqlite/ui-surface-repository.js';
 import {
   buildProjectComparisonSurface,
   persistA2uiSurface,
@@ -141,6 +142,37 @@ describe('ui-surfaces HTTP routes', () => {
     const invalid = await app.request('/api/ui-surfaces/bad%20id');
     expect(invalid.status).toBe(400);
     expect(await invalid.json()).toMatchObject({ ok: false, code: 'INVALID_INPUT' });
+  });
+
+  it('projects the saved spec and subsequent data updates for a v0.9 client', async () => {
+    setupDb();
+    const surfaceId = 'surf_harmony';
+    persistA2uiSurface({
+      surfaceId, conversationId: 'conv-1', transcriptId: 'tr-1', title: 'Native card',
+      messagesV1: [{
+        version: A2UI_PROTOCOL_V1,
+        createSurface: { surfaceId, catalogId: A2UI_V1_BASIC_CATALOG_ID,
+          components: [{ id: 'root', component: 'Text', text: { '@path': '/label' } }],
+          dataModel: { label: 'Before' },
+        },
+      }],
+      actionBindings: {}, fallbackMarkdown: 'Native card',
+    });
+    const update = { surfaceId, path: '/label', value: 'After' };
+    appendUiSurfaceDataPatches({ surfaceId, patches: [{ version: A2UI_PROTOCOL_V1, updateDataModel: update }] });
+
+    const response = await createApp().request(`/api/ui-surfaces/${surfaceId}?version=v0.9`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, surface: {
+      surfaceId, conversationId: 'conv-1', status: 'active', revision: 2,
+      messagesV09: [
+        { version: A2UI_PROTOCOL_V09, createSurface: { surfaceId, catalogId: A2UI_V09_BASIC_CATALOG_ID } },
+        { version: A2UI_PROTOCOL_V09, updateComponents: { surfaceId,
+          components: [{ id: 'root', component: 'Text', text: { path: '/label' } }] } },
+        { version: A2UI_PROTOCOL_V09, updateDataModel: { surfaceId, path: '/', value: { label: 'Before' } } },
+        { version: A2UI_PROTOCOL_V09, updateDataModel: update },
+      ],
+    } });
   });
 
   it('lists persisted surfaces for a conversation and filters by transcriptId', async () => {
