@@ -6,6 +6,7 @@ import { hasActiveExternalTurn } from '../external/turn-runner.js';
 import { commandRegistry } from '../commands/command-registry.js';
 import { listChildRuns } from '../orchestration/child-run-monitor.js';
 import { getActiveClarification } from '../../storage/sqlite/clarification-wait-repository.js';
+import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import {
   getLastSelectedApprovalTier,
   getSessionInteractionPolicy,
@@ -84,6 +85,46 @@ export function setSessionApprovalTier(conversationId: string, tier: ApprovalTie
     ...current,
     approvalTier: tier,
   });
+}
+
+export type AutomationSafetyMode = 'suggest_only' | 'ask_before_apply' | 'auto_apply';
+
+/** Map an automation's safety mode onto a session interaction policy. */
+export function resolveAutomationInteractionPolicy(safetyMode: AutomationSafetyMode): SessionInteractionPolicy {
+  switch (safetyMode) {
+    case 'suggest_only':
+      return { mode: 'default', access: 'read-only', approvalTier: 'ask' };
+    case 'ask_before_apply':
+      return { mode: 'default', access: 'configured', approvalTier: 'ask' };
+    case 'auto_apply':
+      return { mode: 'default', access: 'configured', approvalTier: 'full' };
+  }
+}
+
+/**
+ * Apply an automation run's committed safety mode to its execution conversation without
+ * mutating the user's sticky interactive default approval tier.
+ */
+export function applyAutomationInteractionPolicy(
+  conversationId: string,
+  safetyMode: AutomationSafetyMode,
+): SessionInteractionPolicy {
+  const next = resolveAutomationInteractionPolicy(safetyMode);
+  if (!isXopcDatabaseOpen()) {
+    return next;
+  }
+  const stored = sessionInteractionPolicies().get(conversationId);
+  if (
+    stored
+    && stored.mode === next.mode
+    && stored.access === next.access
+    && stored.approvalTier === next.approvalTier
+    && stored.sandbox === next.sandbox
+    && stored.network === next.network
+  ) {
+    return stored;
+  }
+  return setSessionInteractionPolicy(conversationId, next, { updateDefaultTier: false });
 }
 
 /** Read-only commands use the native OS boundary; discovery and delegation remain disabled. */

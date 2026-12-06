@@ -3,6 +3,7 @@ import { getAutomationRunRequest, listAutomationRuns } from '../storage/index.js
 import { withDeviceDelegation } from '../../endpoint-tools/delegation.js';
 import { withModelUsageOrigin } from '../../providers/model-usage.js';
 import { DEFAULT_AGENT_ID, normalizeAgentId } from '../../agent/agent-scope.js';
+import { applyAutomationInteractionPolicy } from '../../agent/session/interaction-policy.js';
 import { resolveConversationId } from '../../routing/session-key.js';
 import type {
   Automation,
@@ -323,6 +324,7 @@ export class AutomationActionExecutor {
       automationId: automation.id,
       runId: run.id,
     });
+    applyAutomationInteractionPolicy(conversationId, automation.safety?.mode ?? 'auto_apply');
 
     await agentService.sessionConfig?.applyAutomationWorkingDirectory?.(
       conversationId,
