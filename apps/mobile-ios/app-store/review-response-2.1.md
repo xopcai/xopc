@@ -2,13 +2,15 @@
 
 Use this response for submission `18e7913c-f7f8-498b-92ac-057341c5925f` after attaching a screen recording captured on a physical iPhone running the latest available iOS. Add the same information to **App Review Information → Notes**. Keep the dedicated password only in App Store Connect.
 
+Before recording, confirm the review gateway is reachable and complete a fresh pairing on the exact build intended for submission. Verify the UI labels and features below against that build and list the actual AI and other services configured on the review gateway. Submit the reply after confirming that the recording is attached and the reviewer can reproduce the steps.
+
 ## Recording checklist
 
 Record one continuous video on a physical iPhone. Do not edit the recording in a way that hides transitions or failures.
 
 1. Begin on the Home Screen and launch xopc from a terminated state. This must be the first demonstrated action.
 2. Open the pre-pairing privacy and data-sharing information, then return to pairing.
-3. In Safari, open `https://tf.xopc.io`, enter the dedicated review password, and choose **Connect phone**.
+3. In Safari, open `https://tf.xopc.io` and choose **Connect phone**. Sign in to the review console before starting the recording so the review password stays out of the video.
 4. Copy the fresh pairing link. Return to xopc and use **Other options → Paste pairing link**.
 5. Show the six-digit confirmation code in xopc, return to Safari, confirm the same code, and approve the device.
 6. Return to xopc and show the connected workspace with synthetic data.
