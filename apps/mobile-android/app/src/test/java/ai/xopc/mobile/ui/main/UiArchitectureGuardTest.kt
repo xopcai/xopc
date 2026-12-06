@@ -150,12 +150,22 @@ class UiArchitectureGuardTest {
     for (file in listOf("MainScreen.kt", "SpaceLibraryScreen.kt")) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must not use swipePageSelection", !text.contains("swipePageSelection("))
-      assertTrue("$file must disable horizontal swipe switching on its bottom-tab pager", text.contains("userScrollEnabled = false"))
     }
     val mainScreen = File(uiMainDir(), "MainScreen.kt").readText()
+    assertTrue("MainScreen sessions pager must disable horizontal swipe switching", mainScreen.contains("userScrollEnabled = false"))
+    assertTrue("MainScreen reference picker must support horizontal swipe tab switching", mainScreen.contains("assistant-reference-pager"))
     assertTrue("Conversations top filter must not expose experts", !mainScreen.contains("sessions-mode-experts"))
+    val spaceLibrary = File(uiMainDir(), "SpaceLibraryScreen.kt").readText()
+    assertTrue("SpaceLibraryScreen must disable horizontal swipe switching on root tab and enable it on top-tab subpage",
+      spaceLibrary.contains("userScrollEnabled = !isLibraryRoot"))
     val progress = File(uiMainDir(), "ProgressScreen.kt").readText()
     assertTrue("ProgressScreen workbench pager must disable horizontal swipe switching", progress.contains("userScrollEnabled = false"))
+    assertTrue("ProgressScreen projects must support horizontal swipe tab switching", progress.contains("progress-projects-pager"))
+    assertTrue("ProgressScreen tasks must support horizontal swipe tab switching", progress.contains("progress-tasks-pager"))
+    val automations = File(uiMainDir(), "AutomationScreens.kt").readText()
+    assertTrue("AutomationScreens must support horizontal swipe tab switching", automations.contains("automations-pager"))
+    val schedule = File(uiMainDir(), "ChatScheduleSheet.kt").readText()
+    assertTrue("ChatScheduleSheet must support horizontal swipe tab switching", schedule.contains("chat-schedule-pager"))
     assertTrue("ProgressScreen tasks must use PageSearchButton in header",
       progress.contains("PageSearchButton(taskSearchOpen, R.string.progress_search, \"progress-open-search\")"))
     assertTrue("ProgressScreen tasks must use unified XopcPageSearchField",

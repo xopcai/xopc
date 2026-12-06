@@ -221,7 +221,8 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
           if (isLibraryRoot) {
             Box(Modifier.weight(1f))
           } else {
-            SegmentedTabs(scopes, view, ::selectScope, modifier = Modifier.weight(1f), minimumSegmentWidth = 40.dp)
+            SegmentedTabs(scopes, view, ::selectScope, modifier = Modifier.weight(1f), minimumSegmentWidth = 40.dp,
+              swipeToSelect = true, pager = scopePager)
           }
           fileTypeFilter()
         }
@@ -232,7 +233,7 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
       state = scopePager,
       modifier = Modifier.fillMaxSize(),
       key = { scopes[it].value },
-      userScrollEnabled = false,
+      userScrollEnabled = !isLibraryRoot,
       flingBehavior = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(scopePager, snapPositionalThreshold = 0.33f),
     ) { pageIndex ->
       val pageScope = scopes[pageIndex].value

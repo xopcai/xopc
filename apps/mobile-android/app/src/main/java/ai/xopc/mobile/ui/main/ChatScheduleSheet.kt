@@ -36,6 +36,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -59,6 +62,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -453,27 +457,65 @@ internal fun ChatScheduleSheet(
             closeTag = "chat-schedule-close",
           )
 
+          val scheduleTabs = listOf(
+            SegmentOption("setup", stringResource(R.string.chat_schedule_tab_setup), "schedule-tab-setup"),
+            SegmentOption(
+              "runs",
+              stringResource(R.string.chat_schedule_tab_runs),
+              "schedule-tab-runs",
+              count = runs.size.takeIf { it > 0 },
+            ),
+          )
+          val motionAllowed = rememberMotionAllowed()
+          val schedulePager = rememberPagerState(
+            initialPage = if (activeTab == "runs") 1 else 0,
+            pageCount = { scheduleTabs.size },
+          )
+          LaunchedEffect(schedulePager) {
+            snapshotFlow { schedulePager.settledPage }.collect { index ->
+              val target = scheduleTabs.getOrNull(index)?.value ?: return@collect
+              if (target != activeTab) activeTab = target
+            }
+          }
+          LaunchedEffect(activeTab) {
+            val target = scheduleTabs.indexOfFirst { it.value == activeTab }
+            if (target >= 0 && schedulePager.currentPage != target) {
+              if (xopcPagerAnimated(motionAllowed, target - schedulePager.currentPage)) schedulePager.animateScrollToPage(target)
+              else schedulePager.scrollToPage(target)
+            }
+          }
+
           Box(
             modifier = Modifier
               .fillMaxWidth()
               .padding(horizontal = XopcDesignTokens.SheetPaddingX, vertical = 4.dp),
           ) {
             SegmentedTabs(
-              options = listOf(
-                SegmentOption("setup", stringResource(R.string.chat_schedule_tab_setup), "schedule-tab-setup"),
-                SegmentOption(
-                  "runs",
-                  stringResource(R.string.chat_schedule_tab_runs),
-                  "schedule-tab-runs",
-                  count = runs.size.takeIf { it > 0 },
-                ),
-              ),
+              options = scheduleTabs,
               selected = activeTab,
-              onSelect = { activeTab = it },
+              onSelect = { next ->
+                activeTab = next
+                val target = scheduleTabs.indexOfFirst { it.value == next }
+                if (target >= 0 && schedulePager.currentPage != target) {
+                  scope.launch {
+                    if (xopcPagerAnimated(motionAllowed, target - schedulePager.currentPage)) schedulePager.animateScrollToPage(target)
+                    else schedulePager.scrollToPage(target)
+                  }
+                }
+              },
+              swipeToSelect = true,
+              pager = schedulePager,
             )
           }
 
-          if (activeTab == "setup") {
+          HorizontalPager(
+            state = schedulePager,
+            modifier = Modifier.weight(1f).fillMaxWidth().testTag("chat-schedule-pager"),
+            key = { scheduleTabs[it].value },
+            flingBehavior = PagerDefaults.flingBehavior(schedulePager, snapPositionalThreshold = 0.33f),
+          ) { pageIndex ->
+          if (scheduleTabs[pageIndex].value == "setup") {
+            Column(modifier = Modifier.fillMaxHeight().fillMaxWidth()) {
             Column(
               modifier = Modifier
                 .weight(1f)
@@ -879,14 +921,16 @@ internal fun ChatScheduleSheet(
                 )
               }
             }
+            }
           } else {
             // Runs / Log Tab
             ScheduleRunsTab(
               schedule = schedule,
               runs = runs,
               isZh = isZh,
-              modifier = Modifier.weight(1f).fillMaxWidth(),
+              modifier = Modifier.fillMaxHeight().fillMaxWidth(),
             )
+          }
           }
         }
       }

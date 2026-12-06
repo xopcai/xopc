@@ -526,7 +526,9 @@ internal fun VoiceNoteResult(
 
   Box(modifier = modifier.fillMaxWidth()) {
     LazyColumn(
-      modifier = Modifier.fillMaxSize().testTag("voice-note-detail"),
+      modifier = Modifier.fillMaxSize()
+        .swipePageSelection(listOf("summary", "transcript", "note"), tab, onSelect = { tab = it })
+        .testTag("voice-note-detail"),
       contentPadding = PaddingValues(
         top = headerTopPadding + 8.dp,
         bottom = if (sessionActive) 88.dp else 28.dp,

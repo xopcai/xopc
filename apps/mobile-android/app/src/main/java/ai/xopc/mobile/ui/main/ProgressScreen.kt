@@ -837,12 +837,40 @@ private fun ProgressProjects(state: ProgressUiState, onRefresh: () -> Unit,
       project.name.contains(query, ignoreCase = true)
     }
   }
-  val shown = matching.filter { project -> when (filter) {
-    "active" -> project.status != "archived"
-    "archived" -> project.status == "archived"
-    else -> true
-  } }
+  val filterOptions = listOf(
+    SegmentOption("all", stringResource(R.string.progress_filter_all), "progress-project-filter-all", count = matching.size),
+    SegmentOption("active", stringResource(R.string.progress_project_filter_active), "progress-project-filter-active", count = matching.count { it.status != "archived" }),
+    SegmentOption("archived", stringResource(R.string.progress_project_filter_archived), "progress-project-filter-archived", count = matching.count { it.status == "archived" }),
+  )
   val motionAllowed = rememberMotionAllowed()
+  val scope = rememberCoroutineScope()
+  val pager = rememberPagerState(
+    initialPage = filterOptions.indexOfFirst { it.value == filter }.coerceAtLeast(0),
+    pageCount = { filterOptions.size },
+  )
+  fun selectFilter(value: String) {
+    val target = filterOptions.indexOfFirst { it.value == value }
+    filter = value
+    if (target >= 0 && pager.currentPage != target) {
+      scope.launch {
+        if (xopcPagerAnimated(motionAllowed, target - pager.currentPage)) pager.animateScrollToPage(target)
+        else pager.scrollToPage(target)
+      }
+    }
+  }
+  LaunchedEffect(pager) {
+    snapshotFlow { pager.settledPage }.collect { index ->
+      val target = filterOptions.getOrNull(index)?.value ?: return@collect
+      if (target != filter) filter = target
+    }
+  }
+  LaunchedEffect(filter) {
+    val target = filterOptions.indexOfFirst { it.value == filter }
+    if (target >= 0 && pager.currentPage != target) {
+      if (xopcPagerAnimated(motionAllowed, target - pager.currentPage)) pager.animateScrollToPage(target)
+      else pager.scrollToPage(target)
+    }
+  }
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
   Column(modifier = Modifier.fillMaxSize().padding(top = headerTopPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
     androidx.compose.animation.AnimatedVisibility(
@@ -858,48 +886,59 @@ private fun ProgressProjects(state: ProgressUiState, onRefresh: () -> Unit,
         autoFocus = active,
       )
     }
-    SegmentedTabs(
-      listOf(
-        SegmentOption("all", stringResource(R.string.progress_filter_all), "progress-project-filter-all", count = matching.size),
-        SegmentOption("active", stringResource(R.string.progress_project_filter_active), "progress-project-filter-active", count = matching.count { it.status != "archived" }),
-        SegmentOption("archived", stringResource(R.string.progress_project_filter_archived), "progress-project-filter-archived", count = matching.count { it.status == "archived" }),
-      ), filter, { filter = it }, swipeToSelect = true,
-    )
-    LazyColumn(
-      modifier = Modifier.fillMaxSize(),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-      contentPadding = PaddingValues(bottom = bottomContentPadding),
-    ) {
-      if (state.projectsLoading && state.projects.isEmpty()) item {
-        XopcListSkeleton(modifier = Modifier.testTag("progress-projects-loading"), rows = 4)
-      }
-      if (state.projectsError) item {
-        XopcErrorState(
-          message = stringResource(R.string.progress_load_failed),
-          retryLabel = stringResource(R.string.progress_refresh),
-          onRetry = onRefresh,
-          retryEnabled = !state.projectsLoading,
-          retryTag = "progress-project-retry",
-        )
-      }
-      if (!state.projectsLoading && !state.projectsError && shown.isEmpty()) item {
-        val filtered = query.isNotEmpty() || filter != "all"
-        val canClear = dockSearchQuery == null || filter != "all"
-        XopcEmptyState(
-          message = stringResource(if (filtered) R.string.progress_no_matches else R.string.progress_no_projects),
-          actionLabel = when {
-            !filtered -> stringResource(R.string.project_new)
-            canClear -> stringResource(R.string.clear_filters)
-            else -> null
-          },
-          onAction = if (!filtered) onCreate else ({ filter = "all"; search = "" }),
-        )
-      }
-      items(shown, key = { it.id }) { project ->
-        WorkspaceListCard(project.name, projectStatusLabel(project.status),
-          project.brief.ifBlank { project.description }, R.drawable.action_folder,
-          tag = "progress-project-${project.id}", statusTag = "progress-project-status-${project.id}",
-          active = project.status != "archived", onOpen = { onOpenProject(project.id) })
+    SegmentedTabs(filterOptions, filter, ::selectFilter, swipeToSelect = true, pager = pager)
+    HorizontalPager(
+      state = pager,
+      modifier = Modifier.weight(1f).fillMaxWidth()
+        .claimSidebarRightSwipe(active && (pager.currentPage > 0 || pager.currentPageOffsetFraction > 0f))
+        .testTag("progress-projects-pager"),
+      key = { filterOptions[it].value },
+      flingBehavior = PagerDefaults.flingBehavior(pager, snapPositionalThreshold = 0.33f),
+    ) { pageIndex ->
+      val pageFilter = filterOptions[pageIndex].value
+      val shown = matching.filter { project -> when (pageFilter) {
+        "active" -> project.status != "archived"
+        "archived" -> project.status == "archived"
+        else -> true
+      } }
+      val accessibility = if (pageIndex == pager.settledPage) Modifier
+        else Modifier.clearAndSetSemantics { hideFromAccessibility() }
+      LazyColumn(
+        modifier = accessibility.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = bottomContentPadding),
+      ) {
+        if (state.projectsLoading && state.projects.isEmpty()) item {
+          XopcListSkeleton(modifier = Modifier.testTag("progress-projects-loading"), rows = 4)
+        }
+        if (state.projectsError) item {
+          XopcErrorState(
+            message = stringResource(R.string.progress_load_failed),
+            retryLabel = stringResource(R.string.progress_refresh),
+            onRetry = onRefresh,
+            retryEnabled = !state.projectsLoading,
+            retryTag = "progress-project-retry",
+          )
+        }
+        if (!state.projectsLoading && !state.projectsError && shown.isEmpty()) item {
+          val filtered = query.isNotEmpty() || pageFilter != "all"
+          val canClear = dockSearchQuery == null || pageFilter != "all"
+          XopcEmptyState(
+            message = stringResource(if (filtered) R.string.progress_no_matches else R.string.progress_no_projects),
+            actionLabel = when {
+              !filtered -> stringResource(R.string.project_new)
+              canClear -> stringResource(R.string.clear_filters)
+              else -> null
+            },
+            onAction = if (!filtered) onCreate else ({ selectFilter("all"); search = "" }),
+          )
+        }
+        items(shown, key = { it.id }) { project ->
+          WorkspaceListCard(project.name, projectStatusLabel(project.status),
+            project.brief.ifBlank { project.description }, R.drawable.action_folder,
+            tag = "progress-project-${project.id}", statusTag = "progress-project-status-${project.id}",
+            active = project.status != "archived", onOpen = { onOpenProject(project.id) })
+        }
       }
     }
   }
@@ -1096,13 +1135,43 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
   searchOpen: Boolean, active: Boolean, onCreateTaskWithChat: () -> Unit,
   bottomContentPadding: Dp = 20.dp, onClearSearch: (() -> Unit)?, onCreate: () -> Unit,
   onOpenTask: (ProgressTask) -> Unit) {
-  val shown = remember(state.tasks, filter) { state.tasks.filter { task -> when (filter) {
-    "open" -> task.phase != "closed"
-    "attention" -> task.phase != "closed" && task.needsUserAttention
-    "closed" -> task.phase == "closed"
-    else -> true
-  } } }
+  val filterOptions = listOf(
+    SegmentOption("all", stringResource(R.string.progress_filter_all), "progress-filter-all"),
+    SegmentOption("open", stringResource(R.string.progress_filter_open), "progress-filter-open"),
+    SegmentOption("attention", stringResource(R.string.assistant_overview_attention), "progress-filter-attention"),
+    SegmentOption("closed", stringResource(R.string.progress_filter_closed), "progress-filter-closed"),
+  )
   val motionAllowed = rememberMotionAllowed()
+  val scope = rememberCoroutineScope()
+  val pager = rememberPagerState(
+    initialPage = filterOptions.indexOfFirst { it.value == filter }.coerceAtLeast(0),
+    pageCount = { filterOptions.size },
+  )
+  val latestFilter by rememberUpdatedState(filter)
+  val latestOnFilterChange by rememberUpdatedState(onFilterChange)
+  fun selectFilter(value: String) {
+    val target = filterOptions.indexOfFirst { it.value == value }
+    onFilterChange(value)
+    if (target >= 0 && pager.currentPage != target) {
+      scope.launch {
+        if (xopcPagerAnimated(motionAllowed, target - pager.currentPage)) pager.animateScrollToPage(target)
+        else pager.scrollToPage(target)
+      }
+    }
+  }
+  LaunchedEffect(pager) {
+    snapshotFlow { pager.settledPage }.collect { index ->
+      val target = filterOptions.getOrNull(index)?.value ?: return@collect
+      if (target != latestFilter) latestOnFilterChange(target)
+    }
+  }
+  LaunchedEffect(filter) {
+    val target = filterOptions.indexOfFirst { it.value == filter }
+    if (target >= 0 && pager.currentPage != target) {
+      if (xopcPagerAnimated(motionAllowed, target - pager.currentPage)) pager.animateScrollToPage(target)
+      else pager.scrollToPage(target)
+    }
+  }
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
   Column(modifier = Modifier.fillMaxSize().padding(top = headerTopPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
     androidx.compose.animation.AnimatedVisibility(
@@ -1120,57 +1189,71 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
       )
     }
     SegmentedTabs(
-      listOf(
-        SegmentOption("all", stringResource(R.string.progress_filter_all), "progress-filter-all"),
-        SegmentOption("open", stringResource(R.string.progress_filter_open), "progress-filter-open"),
-        SegmentOption("attention", stringResource(R.string.assistant_overview_attention), "progress-filter-attention"),
-        SegmentOption("closed", stringResource(R.string.progress_filter_closed), "progress-filter-closed"),
-      ), filter, onFilterChange, modifier = Modifier.testTag("progress-task-filter-strip"), swipeToSelect = true,
+      filterOptions, filter, ::selectFilter,
+      modifier = Modifier.testTag("progress-task-filter-strip"), swipeToSelect = true, pager = pager,
     )
-    LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp),
-    contentPadding = PaddingValues(bottom = bottomContentPadding)) {
-    if (state.tasksError) item {
-      XopcErrorState(
-        message = stringResource(R.string.progress_load_failed),
-        retryLabel = stringResource(R.string.progress_refresh),
-        onRetry = onRefresh,
-      )
-    }
-    if (state.loading && state.tasks.isEmpty()) item { XopcListSkeleton(rows = 4) }
-    if (!state.loading && !state.tasksError && shown.isEmpty()) item {
-      val filtered = state.taskSearch.isNotEmpty() || filter != "all"
-      XopcEmptyState(
-        message = stringResource(if (filtered) R.string.progress_no_matches else R.string.progress_no_tasks),
-        actionLabel = when {
-          !filtered -> stringResource(R.string.progress_new_task)
-          onClearSearch != null || filter != "all" -> stringResource(R.string.clear_filters)
-          else -> null
-        },
-        onAction = if (!filtered) onCreate else ({ onFilterChange("all"); onClearSearch?.invoke(); Unit }),
-      )
-    }
-    items(shown, key = { it.id }) { task ->
-      WorkspaceListCard(task.title, taskPresentationLabel(task.displayStatus),
-        task.presentationReason?.takeIf { it.isNotBlank() } ?: task.body,
-        R.drawable.action_check_circle, tag = "progress-task-${task.id}",
-        active = task.displayStatus in setOf("ready", "active", "running", "in_progress"), priority = task.priority,
-        onOpen = { onOpenTask(task) })
-    }
-    if (state.tasks.size < state.taskTotal) item {
-      OutlinedButton(onClick = onLoadMore, enabled = !state.loadingMore,
-        modifier = Modifier.fillMaxWidth().testTag("progress-load-more")) {
-        if (state.loadingMore) BrandLoadingIndicator(extent = 20.dp)
-        Text(stringResource(if (state.loadingMore) R.string.progress_loading_more else R.string.progress_load_more))
+    HorizontalPager(
+      state = pager,
+      modifier = Modifier.weight(1f).fillMaxWidth()
+        .claimSidebarRightSwipe(active && (pager.currentPage > 0 || pager.currentPageOffsetFraction > 0f))
+        .testTag("progress-tasks-pager"),
+      key = { filterOptions[it].value },
+      flingBehavior = PagerDefaults.flingBehavior(pager, snapPositionalThreshold = 0.33f),
+    ) { pageIndex ->
+      val pageFilter = filterOptions[pageIndex].value
+      val shown = remember(state.tasks, pageFilter) { state.tasks.filter { task -> when (pageFilter) {
+        "open" -> task.phase != "closed"
+        "attention" -> task.phase != "closed" && task.needsUserAttention
+        "closed" -> task.phase == "closed"
+        else -> true
+      } } }
+      val accessibility = if (pageIndex == pager.settledPage) Modifier
+        else Modifier.clearAndSetSemantics { hideFromAccessibility() }
+      LazyColumn(modifier = accessibility.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(bottom = bottomContentPadding)) {
+        if (state.tasksError) item {
+          XopcErrorState(
+            message = stringResource(R.string.progress_load_failed),
+            retryLabel = stringResource(R.string.progress_refresh),
+            onRetry = onRefresh,
+          )
+        }
+        if (state.loading && state.tasks.isEmpty()) item { XopcListSkeleton(rows = 4) }
+        if (!state.loading && !state.tasksError && shown.isEmpty()) item {
+          val filtered = state.taskSearch.isNotEmpty() || pageFilter != "all"
+          XopcEmptyState(
+            message = stringResource(if (filtered) R.string.progress_no_matches else R.string.progress_no_tasks),
+            actionLabel = when {
+              !filtered -> stringResource(R.string.progress_new_task)
+              onClearSearch != null || pageFilter != "all" -> stringResource(R.string.clear_filters)
+              else -> null
+            },
+            onAction = if (!filtered) onCreate else ({ selectFilter("all"); onClearSearch?.invoke(); Unit }),
+          )
+        }
+        items(shown, key = { it.id }) { task ->
+          WorkspaceListCard(task.title, taskPresentationLabel(task.displayStatus),
+            task.presentationReason?.takeIf { it.isNotBlank() } ?: task.body,
+            R.drawable.action_check_circle, tag = "progress-task-${task.id}",
+            active = task.displayStatus in setOf("ready", "active", "running", "in_progress"), priority = task.priority,
+            onOpen = { onOpenTask(task) })
+        }
+        if (state.tasks.size < state.taskTotal) item {
+          OutlinedButton(onClick = onLoadMore, enabled = !state.loadingMore,
+            modifier = Modifier.fillMaxWidth().testTag("progress-load-more")) {
+            if (state.loadingMore) BrandLoadingIndicator(extent = 20.dp)
+            Text(stringResource(if (state.loadingMore) R.string.progress_loading_more else R.string.progress_load_more))
+          }
+          if (state.moreError) Text(stringResource(R.string.progress_more_error), color = MaterialTheme.colorScheme.error)
+        }
+        item {
+          TextButton(onClick = onCreateTaskWithChat, enabled = !state.creatingTaskChat,
+            modifier = Modifier.testTag("progress-create-task-chat")) {
+            Text(stringResource(R.string.progress_create_task_in_chat))
+          }
+        }
       }
-      if (state.moreError) Text(stringResource(R.string.progress_more_error), color = MaterialTheme.colorScheme.error)
     }
-    item {
-      TextButton(onClick = onCreateTaskWithChat, enabled = !state.creatingTaskChat,
-        modifier = Modifier.testTag("progress-create-task-chat")) {
-        Text(stringResource(R.string.progress_create_task_in_chat))
-      }
-    }
-  }
   }
 }
 
