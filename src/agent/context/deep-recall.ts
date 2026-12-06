@@ -1,4 +1,5 @@
 import type { Api, Model } from '@earendil-works/pi-ai/compat';
+import { stripUserMessageForDisplay } from '@xopcai/gateway-contract';
 
 import { canonicalWorkspacePath } from '../../projects/workspace-project.js';
 import { escapeSqlLike, sessionSearchTerms } from '../../storage/sqlite/fts.js';
@@ -9,7 +10,6 @@ import { resolveUserContextSessionAccess } from '../../user-context/access-polic
 import { forgottenHistoryEntries, projectUnadmittedForgottenFields } from '../../memory-learning/forgotten-history.js';
 import { retrievalLexicalSimilarity } from '../../retrieval/textFeatures.js';
 import { canRecallConversation, canRecallHistoryEntry } from '../../session/history-recall-policy.js';
-import { stripRuntimeContextFromUserMessage } from '../../session/user-message-display.js';
 import type { UserModelScope } from '../../user-model/domain.js';
 import type { SessionStore } from '../../session/store.js';
 import { buildExecutionContext } from './execution-context.js';
@@ -38,13 +38,15 @@ export type RecallQueryPlanner = (query: string, recent: string[], signal: Abort
 
 /** A cheap gate keeps ordinary turns and explicit mutations off the model-assisted path. */
 export function deepRecallReason(query: string, context: ExecutionContext): DeepRecallResult['reason'] | undefined {
-  if (/(?:请|帮我|麻烦).{0,25}(?:记住|记下)|^(?:请|帮我|麻烦)?\s*(?:长期)?(?:记住|记下|忘记|忘掉|纠正|更正|修改|把.+(?:范围|偏好).*(?:改|修改))|\b(?:remember|forget|correct|save this)\b/iu.test(query)) return;
-  if (/之前|上次|那次|当时|后来|最初|此前|原来|回忆|记得|曾经|截至|为什么.{0,30}(?:改|换)|\b(?:previous|last time|originally|back then|used to|history|historical)\b/iu.test(query)) return 'historical_question';
-  const asksMemory = /(?:什么|哪些|怎么|如何|吗|？|\?|\b(?:what|which|how)\b)/iu.test(query)
-    && /约定|约束|限制|偏好|规则|发布|流程|决定|方案|入口|检查|习惯|项目|交付|代码线|批准|拍板|我们|我的|\b(?:my|our|preference|agreed|decision)\b/iu.test(query);
+  const effectiveQuery = query.replace(/^\s*\/skill:[^\s]+\s*/u, '').trim();
+  if (!effectiveQuery) return;
+  if (/(?:请|帮我|麻烦).{0,25}(?:记住|记下)|^(?:请|帮我|麻烦)?\s*(?:长期)?(?:记住|记下|忘记|忘掉|纠正|更正|修改|把.+(?:范围|偏好).*(?:改|修改))|\b(?:remember|forget|correct|save this)\b/iu.test(effectiveQuery)) return;
+  if (/之前|上次|那次|当时|后来|最初|此前|原来|回忆|记得|曾经|截至|为什么.{0,30}(?:改|换)|\b(?:previous|last time|originally|back then|used to|history|historical)\b/iu.test(effectiveQuery)) return 'historical_question';
+  const asksMemory = /(?:什么|哪些|怎么|如何|吗|？|\?|\b(?:what|which|how)\b)/iu.test(effectiveQuery)
+    && /约定|约束|限制|偏好|规则|发布|流程|决定|方案|入口|检查|习惯|项目|交付|代码线|批准|拍板|我们|我的|\b(?:my|our|preference|agreed|decision)\b/iu.test(effectiveQuery);
   if (!asksMemory) return;
-  const best = Math.max(0, ...context.knowledge.map(item => retrievalLexicalSimilarity(query, item.content)),
-    ...context.assertions.map(item => retrievalLexicalSimilarity(query, item.assertion.statement)));
+  const best = Math.max(0, ...context.knowledge.map(item => retrievalLexicalSimilarity(effectiveQuery, item.content)),
+    ...context.assertions.map(item => retrievalLexicalSimilarity(effectiveQuery, item.assertion.statement)));
   return best < 0.35 ? 'weak_match' : undefined;
 }
 
@@ -177,7 +179,15 @@ export async function deepenExecutionContext(input: {
       if (blocked.has(`${id}:*`) || !canRecallConversation(config, request, id)) continue;
       recall.searchedSessions++;
       for (const query of recall.queries) {
-        const hits = store.recallSession(id, query, { limit: 6, matchMode: 'keyword' });
+        const queryTerms = sessionSearchTerms(query);
+        const rawHits = store.recallSession(id, query, { limit: 6, matchMode: 'keyword' });
+        // FTS indexes raw envelopes (<source_contexts>, <task_brief>, expanded skills);
+        // keep only direct hits whose user-authored text actually matches a query term.
+        const hits = rawHits.filter(hit => {
+          if (hit.role !== 'user') return false;
+          const stripped = stripUserMessageForDisplay(hit.content).normalize('NFKC').toLowerCase();
+          return queryTerms.length > 0 && queryTerms.some(term => stripped.includes(term));
+        });
         const neighbors = hits.flatMap(hit => db.prepare(`SELECT e.entry_id AS entryId, e.seq, e.role, e.created_at AS createdAt, f.content
           FROM transcript_entries e JOIN transcript_fts f ON f.entry_id = e.entry_id AND f.transcript_id = e.transcript_id
           WHERE e.transcript_id = ? AND e.role = 'user' AND e.seq > ? AND e.seq <= ? ORDER BY e.seq LIMIT 1`)
@@ -185,13 +195,16 @@ export async function deepenExecutionContext(input: {
         for (const match of [...hits, ...neighbors]) {
           if (match.role !== 'user' || blocked.has(`${id}:${match.entryId}`) || seen.has(match.entryId)
             || !canRecallHistoryEntry(request, id, match.entryId, match.content)) continue;
+          const stripped = stripUserMessageForDisplay(match.content);
           // The current user question is a query, never supporting historical evidence.
-          if (id === request.conversationId && (match.seq === latest.seq || match.content.trim() === request.query.trim())) continue;
-          const text = projectUnadmittedForgottenFields(stripRuntimeContextFromUserMessage(match.content), request, request.query);
+          if (id === request.conversationId && (match.seq === latest.seq || stripped.trim() === request.query.trim())) continue;
+          const text = projectUnadmittedForgottenFields(stripped, request, request.query);
+          if (!text.trim()) continue;
           if (/(?:什么|为什么|怎么|哪[条个天日]|由谁|\?|？)/u.test(text)
             && !/(?:记住|记下|纠正|更正|改为|原因(?:是|为)|因为|决定(?:从|使用|采用|由))/u.test(text)) continue;
+          const lowerText = text.toLowerCase();
           const terms = query.split(/\s+/u).filter(Boolean);
-          const at = Math.max(0, ...terms.map(term => text.indexOf(term)).filter(index => index >= 0).slice(0, 1));
+          const at = Math.max(0, ...terms.map(term => lowerText.indexOf(term.toLowerCase())).filter(index => index >= 0).slice(0, 1));
           const start = Math.max(0, at - 180);
           const quote = text.slice(start, start + 850);
           seen.add(match.entryId);
