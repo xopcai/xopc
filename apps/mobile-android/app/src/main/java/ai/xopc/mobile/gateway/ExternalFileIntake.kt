@@ -1,5 +1,6 @@
 package ai.xopc.mobile.gateway
 
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -46,7 +47,9 @@ class ExternalFileIntake private constructor(context: Context) {
   fun capture(intent: Intent) {
     if (intent.action !in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE, Intent.ACTION_VIEW)) return
     val uris = linkedSetOf<Uri>()
-    if (intent.action == Intent.ACTION_VIEW) intent.data?.let(uris::add)
+    if (intent.action == Intent.ACTION_VIEW) {
+      intent.data?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }?.let(uris::add)
+    }
     if (intent.action == Intent.ACTION_SEND) IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let(uris::add)
     if (intent.action == Intent.ACTION_SEND_MULTIPLE) IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let(uris::addAll)
     intent.clipData?.let { clip -> for (index in 0 until clip.itemCount) clip.getItemAt(index).uri?.let(uris::add) }

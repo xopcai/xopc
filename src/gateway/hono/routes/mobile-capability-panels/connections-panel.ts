@@ -174,6 +174,8 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
   }>();
 
   return async function connection(c: Context, id: string, t: Translator, command?: Command): Promise<Panel> {
+    const callbackTarget = c.req.query('callbackTarget') === 'android-beta' ? 'android-beta' : 'standard';
+
     async function setupInstalledMcp(
       serverId: string,
       name: string,
@@ -189,7 +191,7 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
         server,
         method: oauth ? 'oauth' : 'auto',
         guide,
-      });
+      }, callbackTarget);
       return command.action === 'edit' && !panel.flow ? await connection(c, id, t) : panel;
     }
 
@@ -229,7 +231,7 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
             values: Record<string, string> | undefined,
             version: number | undefined,
           ) => relayOrigin
-            ? service.mcpSetup.interact(flow, nextAction, values, version, owner, { mobileCallbackOrigin: relayOrigin })
+            ? service.mcpSetup.interact(flow, nextAction, values, version, owner, { mobileCallbackOrigin: relayOrigin, mobileCallbackTarget: callbackTarget })
             : service.mcpSetup.interact(flow, nextAction, values, version, owner);
           if (action === 'advance' || action === 'token' || action === 'approve') {
             if (conversationChecks.size >= 128) throw new McpDraftError(429, t('连接验证繁忙，请稍后重试。', 'Connection checks are busy. Try again shortly.'));
@@ -476,7 +478,7 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
     }
 
     if (id === 'mcp:setup') {
-      return mobileMcpSetup(getGatewayPrincipal(c).principalId, t, command);
+      return mobileMcpSetup(getGatewayPrincipal(c).principalId, t, command, undefined, callbackTarget);
     }
 
     if (id.startsWith('mcp:')) {
@@ -731,7 +733,7 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
               server: installedServer,
               method: isOAuth ? 'oauth' : 'auto',
               guide: connectorSetupGuide(installedDef, t),
-            });
+            }, callbackTarget);
             return chained;
           }
           const installed = await connection(c, id, t);

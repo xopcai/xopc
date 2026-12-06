@@ -61,40 +61,50 @@ jobs:
           ORG_GRADLE_PROJECT_XOPC_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PRODUCTION_KEY_PASSWORD }}
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
 
-      - name: Build signed native APK and AAB
+      - name: Build signed Production APK and AAB and Beta APK
         working-directory: apps/mobile-android
         env:
           ORG_GRADLE_PROJECT_XOPC_UPLOAD_STORE_FILE: ${{ runner.temp }}/xopc-production.jks
           ORG_GRADLE_PROJECT_XOPC_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_PRODUCTION_KEYSTORE_PASSWORD }}
           ORG_GRADLE_PROJECT_XOPC_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_PRODUCTION_KEY_ALIAS }}
           ORG_GRADLE_PROJECT_XOPC_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PRODUCTION_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease :app:bundleRelease
+        run: ./gradlew :app:assembleRelease :app:bundleRelease :app:assembleBeta
 
-      - name: Verify package and existing Production signing certificate
+      - name: Verify package IDs, versions and signing certificate
         shell: bash
         run: |
           set -euo pipefail
           apk=apps/mobile-android/app/build/outputs/apk/release/app-release.apk
           aab=apps/mobile-android/app/build/outputs/bundle/release/app-release.aab
+          beta_apk=apps/mobile-android/app/build/outputs/apk/beta/app-beta.apk
+          build_tools="$ANDROID_HOME/build-tools/36.0.0"
           expected=5F749E9195465B637D4C64D92F871B7CD0B5C5E92D205E0086F181AFA80D7495
-          actual_apk="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          actual_apk="$("$build_tools/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          actual_beta="$("$build_tools/apksigner" verify --print-certs "$beta_apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
           actual_aab="$(keytool -printcert -jarfile "$aab" | sed -n 's/^[[:space:]]*SHA256: //p' | head -1 | tr -d ':')"
           actual_apk="${actual_apk^^}"
           actual_aab="${actual_aab^^}"
+          actual_beta="${actual_beta^^}"
           echo "Expected certificate SHA-256: $expected"
           echo "APK certificate SHA-256: ${actual_apk:-<missing>}"
           echo "AAB certificate SHA-256: ${actual_aab:-<missing>}"
-          if [[ "$actual_apk" != "$expected" || "$actual_aab" != "$expected" ]]; then
+          echo "Beta APK certificate SHA-256: ${actual_beta:-<missing>}"
+          if [[ "$actual_apk" != "$expected" || "$actual_aab" != "$expected" || "$actual_beta" != "$expected" ]]; then
             echo "::error::Native Android artifacts are not signed by the pinned Production certificate"
             exit 1
           fi
-          package_line="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep '^package:')"
+          package_line="$("$build_tools/aapt" dump badging "$apk" | grep '^package:')"
           echo "$package_line"
           [[ "$package_line" == *"name='ai.xopc.xopc'"* ]]
           version_code="$(sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" <<< "$package_line")"
           test -n "$version_code" && test "$version_code" -gt 78
+          version_name="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$package_line")"
+          test -n "$version_name"
+          beta_package_line="$("$build_tools/aapt" dump badging "$beta_apk" | grep '^package:')"
+          echo "$beta_package_line"
+          [[ "$beta_package_line" == *"name='ai.xopc.xopc.beta'"* && "$beta_package_line" == *"versionCode='$version_code'"* ]]
+          [[ "$beta_package_line" == *"versionName='$version_name-beta'"* ]]
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            version_name="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$package_line")"
             if [[ ! "$GITHUB_REF_NAME" =~ ^mobile-android-v([0-9]+\.[0-9]+\.[0-9]+)(-retry\.[1-9][0-9]*)?$ ]]; then
               echo "::error::Invalid Android release tag: $GITHUB_REF_NAME"
               exit 1
@@ -106,11 +116,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p release-assets
+          mkdir -p release-assets beta-assets
           cp apps/mobile-android/app/build/outputs/apk/release/app-release.apk release-assets/xopc-android.apk
           cp apps/mobile-android/app/build/outputs/bundle/release/app-release.aab release-assets/xopc-android.aab
-          cd release-assets
-          sha256sum xopc-android.apk xopc-android.aab > SHA256SUMS
+          cp apps/mobile-android/app/build/outputs/apk/beta/app-beta.apk beta-assets/xopc-android-beta.apk
+          (cd release-assets && sha256sum xopc-android.apk xopc-android.aab > SHA256SUMS)
+          (cd beta-assets && sha256sum xopc-android-beta.apk > SHA256SUMS)
 
       - uses: actions/upload-artifact@v7
         with:
@@ -119,6 +130,12 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: xopc-native-android-beta
+          path: beta-assets/*
+          if-no-files-found: error
+          retention-days: 30
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/mobile-android-v')

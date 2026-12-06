@@ -6,7 +6,15 @@ const DEFAULT_RELAY_TTL_MS = 10 * 60_000;
 const MAX_ACTIVE_RELAYS = 200;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
 
+const callbackUrls = {
+  standard: 'xopc://mcp-callback',
+  'android-beta': 'xopc-beta://mcp-callback',
+} as const;
+
+export type MobileMcpCallbackTarget = keyof typeof callbackUrls;
+
 interface MobileOAuthRelayEntry {
+  target: MobileMcpCallbackTarget;
   origin: string;
   pathname: string;
   onRedirect: (callbackUrl: string) => void;
@@ -30,7 +38,7 @@ export function resolveMobileMcpCallbackOrigin(publicUrl?: string): string | und
 export function registerMobileMcpCallbackRelay(
   origin: string,
   onRedirect: (callbackUrl: string) => void,
-  ttlMs = DEFAULT_RELAY_TTL_MS,
+  { target = 'standard', ttlMs = DEFAULT_RELAY_TTL_MS }: { target?: MobileMcpCallbackTarget; ttlMs?: number } = {},
 ): { token: string; callbackRelayUrl: string; dispose: () => void } {
   const normalizedOrigin = resolveMobileMcpCallbackOrigin(origin);
   if (!normalizedOrigin) {
@@ -58,6 +66,7 @@ export function registerMobileMcpCallbackRelay(
   }, Math.max(1000, ttlMs));
   timer.unref();
   activeRelays.set(token, {
+    target,
     origin: normalizedOrigin,
     pathname,
     onRedirect,
@@ -77,36 +86,43 @@ export function registerMobileMcpCallbackRelay(
   };
 }
 
-export function consumeMobileMcpCallbackRelay(token: string, callbackUrl: string): boolean {
-  if (!TOKEN_PATTERN.test(token)) return false;
+export function consumeMobileMcpCallbackRelay(
+  token: string,
+  callbackUrl: string,
+): { accepted: boolean; target: MobileMcpCallbackTarget } | undefined {
+  if (!TOKEN_PATTERN.test(token)) return undefined;
   const entry = activeRelays.get(token);
   if (!entry || entry.expiresAt <= Date.now()) {
     if (entry) {
       clearTimeout(entry.timer);
       activeRelays.delete(token);
     }
-    return false;
+    return undefined;
   }
   let parsed: URL;
   try {
     parsed = new URL(callbackUrl);
   } catch {
-    return false;
+    return undefined;
   }
-  if (parsed.origin !== entry.origin || parsed.pathname !== entry.pathname) return false;
+  if (parsed.origin !== entry.origin || parsed.pathname !== entry.pathname) return undefined;
   clearTimeout(entry.timer);
   activeRelays.delete(token);
-  entry.onRedirect(parsed.href);
-  return true;
+  try {
+    entry.onRedirect(parsed.href);
+    return { accepted: true, target: entry.target };
+  } catch {
+    return { accepted: false, target: entry.target };
+  }
 }
 
-export function renderMobileMcpCallbackHtml(ok: boolean): string {
+export function renderMobileMcpCallbackHtml(ok: boolean, target?: MobileMcpCallbackTarget): string {
   const title = ok ? 'Authorization Complete — XOPC' : 'Authorization Could Not Be Completed — XOPC';
   const heading = ok ? '授权已完成' : '授权链接已失效';
   const body = ok
     ? '正在返回 XOPC 完成连接。如果没有自动跳转，请点击下方按钮或手动切回 XOPC。'
     : '请返回 XOPC 重新发起授权。';
-  const actionHref = ok ? 'xopc://mcp-callback?status=ok' : 'xopc://mcp-callback?status=error';
+  const actionHref = target ? `${callbackUrls[target]}?status=${ok ? 'ok' : 'error'}` : undefined;
   const actionLabel = ok ? '返回 XOPC' : '返回 XOPC 重试';
   return `<!doctype html>
 <html lang="zh-CN">
@@ -152,9 +168,9 @@ export function renderMobileMcpCallbackHtml(ok: boolean): string {
     <div class="icon">${ok ? '✓' : '!'}</div>
     <h1>${heading}</h1>
     <p class="desc">${body}</p>
-    <a class="btn" href="${actionHref}">${actionLabel}</a>
+    ${actionHref ? `<a class="btn" href="${actionHref}">${actionLabel}</a>` : ''}
   </div>
-  ${ok ? `<script>setTimeout(function(){window.location.replace(${JSON.stringify(actionHref)});},120);</script>` : ''}
+  ${ok && actionHref ? `<script>setTimeout(function(){window.location.replace(${JSON.stringify(actionHref)});},120);</script>` : ''}
 </body>
 </html>`;
 }
