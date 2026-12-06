@@ -42,7 +42,9 @@ final class ProjectComparisonUITests: XCTestCase {
         try openComparison(app, conversationId: conversationID)
         let timeline = app.scrollViews["chat-message-timeline"].firstMatch
         let preview = app.buttons["预览配置"].firstMatch
-        for _ in 0 ..< 5 where !(preview.exists && preview.isHittable) { timeline.swipeUp() }
+        for _ in 0 ..< 5 where !(preview.exists && preview.isHittable) {
+            timeline.swipeUp()
+        }
         let olderStart = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38))
         let olderEnd = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
         for (suffix, label) in [("form", "预览配置"), ("progress", "已完成 2 / 3 项"), ("compare", "方案 A · 分阶段验证")] {
