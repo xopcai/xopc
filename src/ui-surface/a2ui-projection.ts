@@ -1,0 +1,286 @@
+import {
+  A2UI_PROTOCOL_V09,
+  A2UI_PROTOCOL_V1,
+  A2UI_V09_BASIC_CATALOG_ID,
+  A2UI_V1_BASIC_CATALOG_ID,
+  type A2uiProtocolVersion,
+  type A2uiServerMessage,
+  type A2uiV09ServerMessage,
+  type A2uiV1ServerMessage,
+} from '@xopcai/gateway-contract';
+
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+type JsonObject = { [key: string]: JsonValue };
+
+function isPlainObject(value: unknown): value is JsonObject {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function rewriteCatalogIdToV09(catalogId: string): string {
+  return catalogId === A2UI_V1_BASIC_CATALOG_ID ? A2UI_V09_BASIC_CATALOG_ID : catalogId;
+}
+
+function rewriteCatalogIdToV1(catalogId: string): string {
+  return catalogId === A2UI_V09_BASIC_CATALOG_ID ? A2UI_V1_BASIC_CATALOG_ID : catalogId;
+}
+
+/**
+ * Recursively clones a JSON value while converting v1.0 data binding objects
+ * (`{ '@path': string }`) into v0.9 `{ path: string }` bindings.
+ */
+function convertBindingsToV09(value: JsonValue): JsonValue {
+  if (Array.isArray(value)) {
+    return value.map(convertBindingsToV09);
+  }
+  if (!isPlainObject(value)) {
+    return value;
+  }
+
+  const keys = Object.keys(value);
+  if (keys.length === 1 && keys[0] === '@path' && typeof value['@path'] === 'string') {
+    return { path: value['@path'] };
+  }
+
+  const next: JsonObject = {};
+  for (const key of keys) {
+    const child = value[key];
+    if (key === '@path' && typeof child === 'string' && !Object.hasOwn(value, 'path')) {
+      next.path = child;
+    } else {
+      next[key] = convertBindingsToV09(child);
+    }
+  }
+  return next;
+}
+
+/**
+ * Recursively clones a JSON value while converting v0.9 data binding objects
+ * (`{ path: string }`) into v1.0 `{ '@path': string }` bindings.
+ */
+function convertBindingsToV1(value: JsonValue): JsonValue {
+  if (Array.isArray(value)) {
+    return value.map(convertBindingsToV1);
+  }
+  if (!isPlainObject(value)) {
+    return value;
+  }
+
+  const keys = Object.keys(value);
+  if (keys.length === 1 && keys[0] === 'path' && typeof value.path === 'string') {
+    return { '@path': value.path };
+  }
+
+  const next: JsonObject = {};
+  for (const key of keys) {
+    next[key] = convertBindingsToV1(value[key]);
+  }
+  return next;
+}
+
+function cloneJsonValue<T extends JsonValue>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map(cloneJsonValue) as T;
+  }
+  if (isPlainObject(value)) {
+    const next: JsonObject = {};
+    for (const [key, entry] of Object.entries(value)) {
+      next[key] = cloneJsonValue(entry);
+    }
+    return next as T;
+  }
+  return value;
+}
+
+/**
+ * Projects a single A2UI v1.0 component record into its v0.9 representation:
+ * - Converts `{ '@path': string }` data bindings into `{ path: string }` recursively.
+ * - Maps Markdown heading `Text` (`variant: 'body'` with `#### ` / `##### ` prefix)
+ *   to v0.9 `variant: 'h4'` / `'h5'` with the Markdown prefix stripped.
+ */
+function projectComponentToV09(component: JsonObject): JsonObject {
+  const projected = convertBindingsToV09(component) as JsonObject;
+  if (
+    projected.component === 'Text'
+    && projected.variant === 'body'
+    && typeof projected.text === 'string'
+  ) {
+    if (projected.text.startsWith('##### ')) {
+      projected.variant = 'h5';
+      projected.text = projected.text.slice('##### '.length);
+    } else if (projected.text.startsWith('#### ')) {
+      projected.variant = 'h4';
+      projected.text = projected.text.slice('#### '.length);
+    }
+  }
+  return projected;
+}
+
+function projectComponentToV1(component: JsonObject): JsonObject {
+  const projected = convertBindingsToV1(component) as JsonObject;
+  if (projected.component === 'Text' && typeof projected.text === 'string') {
+    if (projected.variant === 'h5') {
+      projected.variant = 'body';
+      projected.text = `##### ${projected.text}`;
+    } else if (projected.variant === 'h4') {
+      projected.variant = 'body';
+      projected.text = `#### ${projected.text}`;
+    }
+  }
+  return projected;
+}
+
+/**
+ * Projects an array of A2UI v1.0 server messages into the equivalent v0.9 sequence.
+ *
+ * - Expands a v1.0 `createSurface` containing inline `components` and/or `dataModel`
+ *   into `[createSurface, updateComponents?, updateDataModel?]`.
+ * - Rewrites the v1.0 basic catalog URI to the v0.9 basic catalog URI.
+ * - Recursively converts `{ '@path': string }` bindings to `{ path: string }`.
+ * - Maps v1.0 Markdown heading `Text` (`#### ` / `##### `) to v0.9 `h4` / `h5`.
+ */
+export function projectA2uiV1MessagesToV09(messagesV1: readonly A2uiV1ServerMessage[]): A2uiV09ServerMessage[] {
+  const projected: A2uiV09ServerMessage[] = [];
+
+  for (const message of messagesV1) {
+    if ('createSurface' in message) {
+      const { surfaceId, catalogId, components, dataModel } = message.createSurface;
+      projected.push({
+        version: A2UI_PROTOCOL_V09,
+        createSurface: {
+          surfaceId,
+          catalogId: rewriteCatalogIdToV09(catalogId),
+        },
+      });
+      if (components !== undefined) {
+        projected.push({
+          version: A2UI_PROTOCOL_V09,
+          updateComponents: {
+            surfaceId,
+            components: components.map(component => projectComponentToV09(component as JsonObject)),
+          },
+        });
+      }
+      if (dataModel !== undefined) {
+        projected.push({
+          version: A2UI_PROTOCOL_V09,
+          updateDataModel: {
+            surfaceId,
+            path: '/',
+            value: cloneJsonValue(dataModel as JsonObject),
+          },
+        });
+      }
+      continue;
+    }
+
+    if ('updateComponents' in message) {
+      projected.push({
+        version: A2UI_PROTOCOL_V09,
+        updateComponents: {
+          surfaceId: message.updateComponents.surfaceId,
+          components: message.updateComponents.components.map(component =>
+            projectComponentToV09(component as JsonObject),
+          ),
+        },
+      });
+      continue;
+    }
+
+    if ('updateDataModel' in message) {
+      projected.push({
+        version: A2UI_PROTOCOL_V09,
+        updateDataModel: {
+          surfaceId: message.updateDataModel.surfaceId,
+          path: message.updateDataModel.path,
+          value: cloneJsonValue(message.updateDataModel.value as JsonValue),
+        },
+      });
+      continue;
+    }
+
+    projected.push({
+      version: A2UI_PROTOCOL_V09,
+      deleteSurface: {
+        surfaceId: message.deleteSurface.surfaceId,
+      },
+    });
+  }
+
+  return projected;
+}
+
+/**
+ * Aligns A2UI server response messages (primarily `updateDataModel` patches)
+ * to the requesting client's protocol version (`1.0` or `v0.9`).
+ */
+export function projectA2uiDataPatchVersion(
+  messages: readonly A2uiServerMessage[],
+  targetVersion: A2uiProtocolVersion,
+): A2uiServerMessage[] {
+  const result: A2uiServerMessage[] = [];
+
+  for (const message of messages) {
+    if (targetVersion === A2UI_PROTOCOL_V09) {
+      if (message.version === A2UI_PROTOCOL_V09) {
+        result.push(cloneServerMessage(message));
+      } else {
+        result.push(...projectA2uiV1MessagesToV09([message]));
+      }
+      continue;
+    }
+
+    if (message.version === A2UI_PROTOCOL_V1) {
+      result.push(cloneServerMessage(message));
+      continue;
+    }
+
+    if ('updateDataModel' in message) {
+      result.push({
+        version: A2UI_PROTOCOL_V1,
+        updateDataModel: {
+          surfaceId: message.updateDataModel.surfaceId,
+          path: message.updateDataModel.path,
+          value: cloneJsonValue(message.updateDataModel.value as JsonValue),
+        },
+      });
+      continue;
+    }
+
+    if ('createSurface' in message) {
+      result.push({
+        version: A2UI_PROTOCOL_V1,
+        createSurface: {
+          surfaceId: message.createSurface.surfaceId,
+          catalogId: rewriteCatalogIdToV1(message.createSurface.catalogId),
+        },
+      });
+      continue;
+    }
+
+    if ('updateComponents' in message) {
+      result.push({
+        version: A2UI_PROTOCOL_V1,
+        updateComponents: {
+          surfaceId: message.updateComponents.surfaceId,
+          components: message.updateComponents.components.map(component =>
+            projectComponentToV1(component as JsonObject),
+          ),
+        },
+      });
+      continue;
+    }
+
+    result.push({
+      version: A2UI_PROTOCOL_V1,
+      deleteSurface: {
+        surfaceId: message.deleteSurface.surfaceId,
+      },
+    });
+  }
+
+  return result;
+}
+
+function cloneServerMessage<T extends A2uiServerMessage>(message: T): T {
+  return cloneJsonValue(message as unknown as JsonValue) as unknown as T;
+}

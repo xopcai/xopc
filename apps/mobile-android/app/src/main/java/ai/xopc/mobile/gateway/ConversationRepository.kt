@@ -86,6 +86,7 @@ data class ConversationArtifact(val artifactId: String, val title: String, val k
 data class ConversationOutcome(val status: String, val summary: String?,
   val artifacts: List<ConversationArtifact>)
 data class AgentMessageReaction(val emoji: String, val actorName: String)
+data class ChatProjectComparison(val surfaceId: String, val messages: List<String>)
 data class ConversationMessage(val id: String, val role: String, val text: String, val turnId: String? = null,
   val hasNonTextContent: Boolean = false, val media: List<ConversationMedia> = emptyList(),
   val references: List<ConversationReference> = emptyList(),
@@ -94,7 +95,8 @@ data class ConversationMessage(val id: String, val role: String, val text: Strin
   val narrations: List<ConversationNarration> = emptyList(), val generatedMediaIds: List<String> = emptyList(),
   val agentReaction: AgentMessageReaction? = null, val timestampMs: Long? = null,
   val conversationSurface: Boolean = false, val executionStepCount: Int = 0,
-  val scheduleProposals: List<ChatScheduleProposal> = emptyList()) {
+  val scheduleProposals: List<ChatScheduleProposal> = emptyList(),
+  val projectComparisons: List<ChatProjectComparison> = emptyList()) {
   fun isVisibleInTimeline(streaming: Boolean = !answerConfirmed): Boolean {
     if (role != "assistant") return true
     if (answerConfirmed) return true
@@ -1856,11 +1858,12 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         val deliveries = item.optJSONArray("deliveries")
         val targets = parseMessageTargets(deliveries)
         val scheduleProposals = ChatScheduleRepository.parseScheduleProposals(deliveries)
+        val comparisons = parseProjectComparisons(deliveries)
         val ids = item.optJSONArray("generatedMediaIds")
         val generatedMediaIds = (0 until (ids?.length() ?: 0)).mapNotNull { part -> ids?.optString(part)?.takeIf(String::isNotBlank) }
         val hasNonTextContent = narration || hasToolCall || generatedMediaIds.isNotEmpty() || media.isNotEmpty() || (item.optJSONArray("media")?.length() ?: 0) > 0 ||
           (metadata?.optJSONArray("sourceContexts")?.length() ?: 0) > 0 ||
-          outcome != null || targets.isNotEmpty() || scheduleProposals.isNotEmpty() ||
+          outcome != null || targets.isNotEmpty() || scheduleProposals.isNotEmpty() || comparisons.isNotEmpty() ||
           (raw != null && (0 until raw.length()).any { part ->
             raw.optJSONObject(part)?.optString("type")?.let { it != "text" } == true
           })
@@ -1876,6 +1879,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
             item.optString("turnId").takeIf(String::isNotBlank), hasNonTextContent, media, references, targets, outcome,
             renderId = metadata?.optString("clientMessageId")?.takeIf { role == "user" && it.isNotBlank() } ?: messageId,
             narrations = narrations, generatedMediaIds = generatedMediaIds,
+            projectComparisons = comparisons,
             agentReaction = item.optJSONObject("agentReaction")?.takeIf { role == "user" &&
               it.optString("entryId") == item.optString("transcriptEntryId") }?.let {
               val emoji = it.optString("emoji")
@@ -1902,6 +1906,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
             media = (previous.media + message.media).distinctBy { it.id to it.uri },
             references = (previous.references + message.references).distinctBy { it.kind to it.sourceId },
             targets = (previous.targets + message.targets).distinctBy { it.kind to it.id },
+            projectComparisons = (previous.projectComparisons + message.projectComparisons).distinctBy { it.surfaceId },
             outcome = message.outcome ?: previous.outcome,
             narrations = (previous.narrations + message.narrations).distinctBy { it.id },
             generatedMediaIds = (previous.generatedMediaIds + message.generatedMediaIds).distinct(),
@@ -1967,6 +1972,15 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
           row.optString("url").takeIf { it.startsWith("https://") }?.take(4_096))
       }.distinctBy { "${it.kind}:${it.sourceId}" }
     }
+
+    private fun parseProjectComparisons(deliveries: JSONArray?): List<ChatProjectComparison> =
+      (0 until minOf(deliveries?.length() ?: 0, 20)).mapNotNull { index ->
+        val panel = deliveries?.optJSONObject(index)?.optJSONObject("projectComparison") ?: return@mapNotNull null
+        val surfaceId = panel.optString("surfaceId").takeIf { it.matches(Regex("comparison_[a-f0-9-]{36}")) } ?: return@mapNotNull null
+        val payloads = panel.optJSONArray("messages")?.takeIf { it.length() == 3 } ?: return@mapNotNull null
+        val messages = (0 until payloads.length()).mapNotNull { payloads.optJSONObject(it)?.toString() }
+        ChatProjectComparison(surfaceId, messages).takeIf { messages.size == 3 }
+      }.distinctBy { it.surfaceId }
 
     private fun parseMessageTargets(deliveries: JSONArray?): List<ConversationTarget> {
       if (deliveries == null) return emptyList()

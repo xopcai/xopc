@@ -217,6 +217,49 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'project-comparison',
+    samplePaths: ['/api/project-comparison/action'],
+    match: routeTemplates('/api/project-comparison/action'),
+    load: async () => {
+      const { registerProjectComparisonRoutes } = await import('./project-comparison.js');
+      return { register: registerProjectComparisonRoutes };
+    },
+  },
+  {
+    id: 'ui-surfaces',
+    samplePaths: [
+      '/api/ui-surfaces/surface-1',
+      '/api/ui-surfaces/surface-1/actions',
+      '/api/conversations/session-1/ui-surfaces',
+    ],
+    match: routeTemplates(
+      '/api/ui-surfaces/:surfaceId',
+      '/api/ui-surfaces/:surfaceId/actions',
+      '/api/conversations/:conversationId/ui-surfaces',
+    ),
+    load: async () => {
+      const { registerUiSurfaceRoutes } = await import('./ui-surfaces.js');
+      return { register: registerUiSurfaceRoutes };
+    },
+  },
+  {
+    id: 'mcp-apps',
+    samplePaths: [
+      '/api/mcp-apps/surface-1/resource',
+      '/api/mcp-apps/surface-1/tools/call',
+      '/api/mcp-apps/surface-1/context',
+    ],
+    match: routeTemplates(
+      '/api/mcp-apps/:surfaceId/resource',
+      '/api/mcp-apps/:surfaceId/tools/call',
+      '/api/mcp-apps/:surfaceId/context',
+    ),
+    load: async () => {
+      const { registerMcpAppRoutes } = await import('./mcp-apps.js');
+      return { register: registerMcpAppRoutes };
+    },
+  },
+  {
     id: 'session-input-control',
     samplePaths: ['/api/sessions/session-1/input-control'],
     match: resourceSubpaths('/api/sessions', ['input-control']),
