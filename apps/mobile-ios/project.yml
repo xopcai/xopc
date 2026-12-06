@@ -12,6 +12,10 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
     ENABLE_USER_SCRIPT_SANDBOXING: true
+  configs:
+    Release:
+      XOPC_IOS_CODE_SIGN_STYLE: Automatic
+      XOPC_IOS_CODE_SIGN_IDENTITY: iPhone Developer
 
 packages:
   A2UI:
@@ -77,6 +81,10 @@ targets:
       configs:
         Debug:
           XOPC_APNS_ENTITLEMENT: development
+        Release:
+          "CODE_SIGN_STYLE[sdk=iphoneos*]": $(XOPC_IOS_CODE_SIGN_STYLE)
+          "CODE_SIGN_IDENTITY[sdk=iphoneos*]": $(XOPC_IOS_CODE_SIGN_IDENTITY)
+          "DEVELOPMENT_TEAM[sdk=iphoneos*]": $(XOPC_IOS_DEVELOPMENT_TEAM)
   XopcShareExtension:
     type: app-extension
     platform: iOS
@@ -94,6 +102,11 @@ targets:
         SKIP_INSTALL: true
         MARKETING_VERSION: 0.0.181
         CURRENT_PROJECT_VERSION: 1
+      configs:
+        Release:
+          "CODE_SIGN_STYLE[sdk=iphoneos*]": $(XOPC_IOS_CODE_SIGN_STYLE)
+          "CODE_SIGN_IDENTITY[sdk=iphoneos*]": $(XOPC_IOS_CODE_SIGN_IDENTITY)
+          "DEVELOPMENT_TEAM[sdk=iphoneos*]": $(XOPC_IOS_DEVELOPMENT_TEAM)
   XopcMobileTests:
     type: bundle.unit-test
     platform: iOS
