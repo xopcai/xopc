@@ -1,6 +1,7 @@
 <resources>
     <string name="brand_loading">Loading…</string>
     <string name="app_name">xopc</string>
+    <string name="app_name_beta">xopc Beta</string>
     <string name="p0_tab_assistant">Assistant</string>
     <string name="tab_assistant">Assistant</string>
     <string name="tab_conversations">Chats</string>
