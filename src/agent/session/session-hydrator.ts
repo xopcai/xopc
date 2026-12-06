@@ -16,7 +16,7 @@
 import { mkdir, stat } from 'node:fs/promises';
 
 import type { Config } from '../../config/schema.js';
-import { getModelThinking } from '../../providers/model-thinking.js';
+import { getLocalModelThinkingValue, getModelThinking } from '../../providers/model-thinking.js';
 import {
   effectiveWorkspacePathForSession,
   normalizeWorkingDirectoryInput,
@@ -107,7 +107,7 @@ export class SessionHydrator {
     if (getExternalConversationAgent(conversationId)) {
       return;
     }
-    const level = await resolveEffectiveThinkingLevel(
+    let level = await resolveEffectiveThinkingLevel(
       this.opts.sessionConfigStore,
       conversationId,
       requestOverride,
@@ -116,7 +116,10 @@ export class SessionHydrator {
     const stored = await this.opts.sessionConfigStore.get(conversationId);
     if (stored?.fixedModel) {
       const model = this.opts.modelManager.getResolvedModelForSession(conversationId);
-      if (!getModelThinking(model).options.includes(level)) {
+      const localLevel = getLocalModelThinkingValue(model, level);
+      if (localLevel !== undefined) {
+        level = localLevel;
+      } else if (!getModelThinking(model).options.includes(level)) {
         throw new Error(`Thinking level ${level} is not supported by ${model.provider}/${model.id}`);
       }
     }
