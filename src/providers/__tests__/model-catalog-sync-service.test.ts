@@ -90,4 +90,40 @@ describe('ModelCatalogSyncService', () => {
     expect(onUpdated).toHaveBeenCalledWith(0);
     expect(service.getStatus().lastError).toBe('revoked');
   });
+
+  it('uses the stored BYOK credential and discards a discovery result from a replaced endpoint', async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const store = new ModelCatalogStore();
+    const onUpdated = vi.fn();
+    let baseUrl = 'https://old.example/v1';
+    const discoverModels = vi.fn<typeof import('../model-discovery.js').discoverProviderModels>()
+      .mockImplementationOnce(async () => {
+        started.resolve();
+        await release.promise;
+        return [{ id: 'old/model', source: 'live' }];
+      })
+      .mockResolvedValueOnce([{ id: 'org/model', source: 'live' }]);
+    const service = new ModelCatalogSyncService({
+      catalogStore: store,
+      loadProviders: () => ({ custom: { baseUrl, modelDiscovery: { enabled: true } } }),
+      resolveStoredApiKey: async () => 'fixture-key',
+      discoverModels,
+      refreshModels: vi.fn(),
+      getModelCount: () => 1,
+      onUpdated,
+    });
+
+    const oldRefresh = service.refreshProviders();
+    await started.promise;
+    baseUrl = 'https://new.example/v1';
+    const newRefresh = service.refreshProviders();
+    release.resolve();
+
+    await expect(oldRefresh).resolves.toEqual([]);
+    await expect(newRefresh).resolves.toEqual(['custom']);
+    expect(discoverModels).toHaveBeenLastCalledWith(expect.objectContaining({ baseUrl, resolvedApiKey: 'fixture-key' }));
+    expect(store.getSource('provider:custom')).toMatchObject({ baseUrl, models: [{ id: 'org/model', availability: 'available' }] });
+    expect(onUpdated).toHaveBeenCalledExactlyOnceWith(1);
+  });
 });

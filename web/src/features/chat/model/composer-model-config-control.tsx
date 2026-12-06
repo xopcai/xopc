@@ -18,6 +18,7 @@ import {
 import type { ThinkingLevel } from '@/features/chat/composer/composer.types';
 import { ThinkingEffortSlider } from '@/features/chat/model/thinking-effort-slider';
 import { ModelPickerList } from '@/features/chat/model/model-selector';
+import { buildPickerModels } from '@/features/chat/model/model-selector.utils';
 import type { MessageBundle } from '@/i18n/messages';
 import { modelDisplayName } from '@/lib/model-display-name';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -227,7 +228,7 @@ export function ComposerModelConfigControl({ chat: m, sessionModel, modelDisable
             <button ref={backButtonRef} type="button" onClick={() => setView('config')} className={cn('mb-2 flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-2 text-sm text-fg hover:bg-surface-hover', interaction.focusRingPanel)}>
               <ArrowLeft className="size-4" aria-hidden />{m.modelBack}
             </button>
-            <ModelPickerList models={models} value={activeModelId} disabled={busy} groupByProvider={!externalAgentId}
+            <ModelPickerList models={externalAgentId ? models : buildPickerModels(models, undefined, activeModelId)} value={activeModelId} disabled={busy} groupByProvider={!externalAgentId} showSearch={!externalAgentId || models.length > 10}
               searchPlaceholder={m.modelSearchPlaceholder} noMatches={m.modelNoMatches}
               onChange={(id) => {
                 const nextModel = models.find((model) => model.id === id);
