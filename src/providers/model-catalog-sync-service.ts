@@ -1,9 +1,10 @@
 import { createLogger } from '../utils/logger.js';
 import type { Config } from '../config/schema.js';
-import { loadModelsJson, type ModelsJsonConfig } from '../config/models-json.js';
+import { loadModelsJson, type ModelsJsonConfig, type ProviderConfig } from '../config/models-json.js';
 import { CredentialResolver } from '../auth/credentials.js';
 import { getApiKeyFromEnv } from './env-keys.js';
 import { getModelCatalogStore, type ModelCatalogStore } from './model-catalog-store.js';
+import { isLocalCompletionsProvider } from './local-model.js';
 import { discoverProviderModels, isProviderApiDiscoverable } from './model-discovery.js';
 import { getModelRegistry } from './model-registry.js';
 import { isRetiredModelProvider } from './provider-policy.js';
@@ -15,6 +16,13 @@ import {
 
 const log = createLogger('ModelCatalogSync');
 const DEFAULT_INTERVAL_MS = 6 * 60 * 60_000;
+
+function localThinkingModelIds(provider: ProviderConfig): string[] {
+  if (!provider.baseUrl || !isLocalCompletionsProvider(provider.baseUrl, provider.api)) return [];
+  return (provider.models ?? [])
+    .filter(model => model.reasoning !== false && !model.thinkingLevelMap && (!model.api || model.api === 'openai-completions'))
+    .map(model => model.id);
+}
 
 export interface ModelCatalogSyncStatus {
   running: boolean;
@@ -154,9 +162,11 @@ export class ModelCatalogSyncService {
     if (lastCloudError) sourceErrors['xopc-cloud'] = lastCloudError;
     const discoverable = Object.entries(providers).filter(([providerId, provider]) =>
       !isRetiredModelProvider(providerId) &&
-      provider.modelDiscovery?.enabled === true &&
       typeof provider.baseUrl === 'string' &&
-      isProviderApiDiscoverable(provider.api),
+      isProviderApiDiscoverable(provider.api) && (
+        provider.modelDiscovery?.enabled === true ||
+        localThinkingModelIds(provider).length > 0
+      ),
     );
     const catalogStore = this.options.catalogStore ?? getModelCatalogStore();
     const endpoints = new Map(discoverable);
@@ -172,6 +182,8 @@ export class ModelCatalogSyncService {
     const results = await Promise.all(discoverable.map(async ([providerId, provider]) => {
       try {
         const resolvedApiKey = await readStoredKey(providerId) || getApiKeyFromEnv(providerId);
+        // Capability refresh can enrich explicitly configured local models without enabling catalog sync.
+        const thinkingModelIds = provider.modelDiscovery?.enabled ? undefined : new Set(localThinkingModelIds(provider));
         const models = await (this.options.discoverModels ?? discoverProviderModels)({
           providerId,
           baseUrl: provider.baseUrl!,
@@ -179,6 +191,7 @@ export class ModelCatalogSyncService {
           resolvedApiKey,
           api: provider.api,
           headers: provider.headers,
+          thinkingModelIds,
         });
         if (JSON.stringify(loadProviders()[providerId]) !== JSON.stringify(provider)) return null;
         catalogStore.replaceSourceModels(`provider:${providerId}`, {
@@ -196,6 +209,7 @@ export class ModelCatalogSyncService {
           output: ['text'],
           operations: provider.api === 'openai-responses' ? ['responses'] : ['chat.completions'],
           reasoning: model.reasoning ?? false,
+          ...(model.thinkingLevelMap ? { thinkingLevelMap: model.thinkingLevelMap } : {}),
           contextWindow: model.contextWindow ?? 128_000,
           maxOutputTokens: model.maxTokens ?? null,
         })));
