@@ -613,7 +613,9 @@ export class SessionStore {
       if (ok) {
         deleteVideoDraft(key);
         deleteVideoJobPlacements(key);
-        await Promise.allSettled([...videoJobs.map(deleteVideoArtifact), ...musicJobs.map(deleteMusicArtifact)]);
+        if (videoJobs.length > 0 || musicJobs.length > 0) {
+          void Promise.allSettled([...videoJobs.map(deleteVideoArtifact), ...musicJobs.map(deleteMusicArtifact)]);
+        }
         this.clearCompactionCheckpoint(key);
         log.info({ key }, 'Session deleted');
       }

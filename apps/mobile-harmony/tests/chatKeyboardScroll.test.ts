@@ -234,4 +234,25 @@ describe('chat keyboard viewport following', () => {
     view.onMessageLayoutChange(); vi.runAllTimers();
     expect(view.messagesScroller.scrollToIndex).toHaveBeenCalledWith(2, false, 'end');
   });
+
+  it('conceals the timeline during conversation switch until bottom alignment settles, without concealing on send', () => {
+    const view = setup();
+    view.chat.hasOlder = true;
+    view.presentationRows = Array.from({ length: 40 }, (_, index) => ({ id: String(index) }));
+    view.resetMessagePosition(true);
+    expect(view.timelineConcealed).toBe(true);
+    view.onMessageChange();
+    vi.advanceTimersByTime(0);
+    expect(view.messagesScroller.scrollToIndex).toHaveBeenLastCalledWith(41, false, 'end');
+    expect(view.timelineConcealed).toBe(true);
+    view.messagesScroller.isAtEnd.mockReturnValue(true);
+    vi.advanceTimersByTime(16);
+    expect(view.initialScrollPending).toBe(false);
+    expect(view.timelineConcealed).toBe(false);
+
+    view.followAfterSend();
+    expect(view.timelineConcealed).toBe(false);
+    expect(source).toContain('List({ space: 16, initialIndex: this.initialListIndex(), scroller: this.messagesScroller })');
+    expect(source).toContain('if (this.chat.loading && !this.chat.rows.length && !this.generatedMediaGroups.size) { this.skeleton() }\n    else if');
+  });
 });

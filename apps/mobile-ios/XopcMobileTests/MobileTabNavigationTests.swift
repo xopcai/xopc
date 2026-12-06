@@ -412,4 +412,28 @@ extension MobileTabNavigationTests {
         #expect(segmented.contains("shouldRequireFailureOf other: UIGestureRecognizer"))
         #expect(segmented.contains("isExcludedInteractiveControl"))
     }
+
+    @Test func deletingCurrentConversationSwitchesToFreshDraftAndRenameUpdatesOpenTitle() {
+        let state = makeAppState()
+        state.openConversation(id: "conv-root", title: "Old Title", agentId: "coder")
+        state.updateConversationTitle(id: "conv-root", title: "New Title")
+        #expect(state.activeSessionConversation?.title == "New Title")
+
+        state.replaceDeletedConversationWithNewDraft("conv-root", defaultAgentId: "main")
+        #expect(state.selectedTab == .conversations)
+        #expect(state.path(for: .conversations).isEmpty)
+        #expect(state.activeSessionConversation?.isDraft == true)
+        #expect(state.activeSessionConversation?.id != "conv-root")
+        #expect(state.activeSessionConversation?.agentId == "coder")
+
+        // Deleting a currently active pushed session on another tab also switches to a fresh ordinary draft.
+        state.switchTab(.notes)
+        state.pushLinkedConversation(.existing(id: "conv-pushed", title: "Pushed", agentId: "main"))
+        #expect(state.activeConversation?.id == "conv-pushed")
+        state.replaceDeletedConversationWithNewDraft("conv-pushed", defaultAgentId: "main")
+        #expect(state.selectedTab == .conversations)
+        #expect(state.path(for: .notes).isEmpty)
+        #expect(state.activeSessionConversation?.isDraft == true)
+        #expect(state.activeSessionConversation?.id != "conv-pushed")
+    }
 }

@@ -31,7 +31,7 @@ struct AppRootView: View {
     @State private var sidebarRenameText = ""
     @State private var sidebarDeleteTarget: ConversationSummary?
     @State private var sidebarShareTarget: ConversationSummary?
-    @State private var sidebarActionBusy = false
+    @State private var sidebarMutatingIDs: Set<String> = []
     @State private var sidebarActionError: String?
     @State private var moreCapabilitiesExpanded = false
     @State private var dockSearchOpen = false
@@ -550,6 +550,7 @@ struct AppRootView: View {
             sidebarRenameTarget = nil
             sidebarDeleteTarget = nil
             sidebarShareTarget = nil
+            sidebarMutatingIDs = []
             sidebarNextOffset = nil
             sidebarRequest = nil
             sidebarHistoryError = false
@@ -1695,13 +1696,14 @@ struct AppRootView: View {
     }
 
     private func canDeleteSidebarConversation(_ conversation: ConversationSummary) -> Bool {
+        guard !sidebarMutatingIDs.contains(conversation.id) else { return false }
         let configuration = appState.gatewayConfiguration
         let item = unreadState.itemsByConversation(using: configuration)[conversation.id]
         return !(item?.hasActiveRun ?? (unreadState.hasSummary(using: configuration) ? false : conversation.hasActiveRun ?? false))
     }
 
     private func handleSidebarConversationAction(_ action: SidebarConversationAction, _ conversation: ConversationSummary) {
-        guard sidebarPresented, !sidebarActionBusy else { return }
+        guard sidebarPresented, !sidebarMutatingIDs.contains(conversation.id) else { return }
         switch action {
         case .markRead:
             let configuration = appState.gatewayConfiguration
@@ -1728,24 +1730,32 @@ struct AppRootView: View {
     private func mutateSidebarConversation(
         _ conversation: ConversationSummary, action: SidebarConversationAction, title: String = ""
     ) async {
-        guard !sidebarActionBusy else { return }
-        sidebarActionBusy = true
-        defer { sidebarActionBusy = false }
+        guard !sidebarMutatingIDs.contains(conversation.id) else { return }
+        sidebarMutatingIDs.insert(conversation.id)
+        defer { sidebarMutatingIDs.remove(conversation.id) }
         let configuration = appState.gatewayConfiguration
         let gateway = GatewayClient(configuration: configuration)
+        let originalIndex = sidebarRecents.firstIndex(where: { $0.id == conversation.id })
+        let originalConversation = originalIndex.map { sidebarRecents[$0] } ?? conversation
+        let deletingCurrent = action == .delete && appState.activeConversation?.id == conversation.id
+        // Cancel any in-flight sidebar list fetch so it cannot overwrite the optimistic mutation.
+        sidebarRequest = nil
+        applySidebarMutation(action, conversation: conversation, title: title, deletingCurrent: deletingCurrent)
+        if deletingCurrent {
+            setSidebar(false)
+        }
         do {
-            guard try await sendSidebarMutation(action, conversation: conversation, title: title, gateway: gateway), configuration == appState.gatewayConfiguration else { return }
-            // Invalidate any page fetched before the mutation.
-            sidebarRequest = nil
-            applySidebarMutation(action, conversation: conversation, title: title)
+            guard try await sendSidebarMutation(action, conversation: conversation, title: title, gateway: gateway),
+                  configuration == appState.gatewayConfiguration else { return }
             let scope = ComposerDraftStore.accountScope(configuration)
             MobileListCache.shared.remove(.conversations, scope: scope)
-            await RecentConversationsStore.shared.remove(scope: scope)
-            if configuration == appState.gatewayConfiguration {
-                await loadSidebarHistory(refresh: true, minimumCount: sidebarRecents.count)
+            Task { await RecentConversationsStore.shared.remove(scope: scope) }
+            if sidebarPresented, sidebarRecents.count < 20, sidebarNextOffset != nil {
+                Task { await loadSidebarHistory(refresh: false) }
             }
         } catch {
             if configuration == appState.gatewayConfiguration {
+                rollbackSidebarMutation(action, original: originalConversation, originalIndex: originalIndex)
                 sidebarActionError = error.localizedDescription
             }
         }
@@ -1765,18 +1775,42 @@ struct AppRootView: View {
         return true
     }
 
-    private func applySidebarMutation(_ action: SidebarConversationAction, conversation: ConversationSummary, title: String) {
+    private func applySidebarMutation(
+        _ action: SidebarConversationAction, conversation: ConversationSummary, title: String, deletingCurrent: Bool
+    ) {
         if action == .delete || action == .archive {
             sidebarRecents.removeAll { $0.id == conversation.id }
             if action == .delete {
-                appState.conversationUnavailable(conversation.id)
+                if deletingCurrent {
+                    appState.replaceDeletedConversationWithNewDraft(conversation.id, defaultAgentId: defaultAgentID)
+                } else {
+                    appState.conversationUnavailable(conversation.id)
+                }
             }
         } else if let index = sidebarRecents.firstIndex(where: { $0.id == conversation.id }) {
             switch action {
             case .pin: sidebarRecents[index].status = "pinned"
             case .unpin: sidebarRecents[index].status = "active"
-            case .rename: sidebarRecents[index].name = title
+            case .rename:
+                sidebarRecents[index].name = title
+                appState.updateConversationTitle(id: conversation.id, title: title)
             default: break
+            }
+        }
+    }
+
+    private func rollbackSidebarMutation(
+        _ action: SidebarConversationAction, original: ConversationSummary, originalIndex: Int?
+    ) {
+        if action == .delete || action == .archive {
+            if !sidebarRecents.contains(where: { $0.id == original.id }) {
+                let targetIndex = min(originalIndex ?? sidebarRecents.count, sidebarRecents.count)
+                sidebarRecents.insert(original, at: targetIndex)
+            }
+        } else if let index = sidebarRecents.firstIndex(where: { $0.id == original.id }) {
+            sidebarRecents[index] = original
+            if action == .rename {
+                appState.updateConversationTitle(id: original.id, title: original.displayName)
             }
         }
     }

@@ -405,7 +405,8 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
     if (result.deleted) {
       service.publishConversationUnread?.(key, 'deleted', domainBeforeDelete ?? 'conversations');
       deleteBrowserTabBinding(key);
-      await environments.release(key).catch((error) => {
+      // Session record is already removed; release worktrees/environments in the background so DELETE responds immediately.
+      void environments.release(key).catch((error) => {
         sessionsRouteLog.warn({ err: error, conversationId: key }, 'Session deleted but execution environment cleanup failed');
       });
     }
