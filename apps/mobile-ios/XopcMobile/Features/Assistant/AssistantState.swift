@@ -509,13 +509,22 @@ final class AssistantState {
                     saved[index].isPending = true
                 }
             }
+            let previousSurfaces = Dictionary(messages.flatMap(\.a2uiSurfaces).map { ($0.id, $0) }, uniquingKeysWith: { $0.merging($1) })
+            for index in saved.indices where !saved[index].a2uiSurfaces.isEmpty {
+                saved[index].a2uiSurfaces = saved[index].a2uiSurfaces.map {
+                    previousSurfaces[$0.id].map($0.merging) ?? $0
+                }
+            }
+            let savedSurfaces = Set(saved.flatMap(\.a2uiSurfaces).map(\.id))
             let savedIDs = Set(saved.flatMap { [$0.id, $0.scrollID] })
             if let runID {
                 runProgress.begin(runID)
             }
             runProgress.restore(history.session.messages)
             let live = messages.filter { message in
-                (streamBuffer.containsLive(message.id) || (retainLive && message.isPending)) && !savedIDs.contains(message.id)
+                let pendingSurface = message.id.hasPrefix("a2ui:") && message.a2uiSurfaces.contains { !savedSurfaces.contains($0.id) }
+                return (pendingSurface || streamBuffer.containsLive(message.id) || (retainLive && message.isPending))
+                    && !savedIDs.contains(message.id)
             }
             streamBuffer.confirm(Set(saved.filter { !$0.isPending }.map(\.id)))
             messages = saved + live
@@ -544,6 +553,18 @@ final class AssistantState {
         runProgress.apply(event)
         if event.name != "assistant_delta" {
             flushStream()
+        }
+        for surface in event.a2uiSurfaces {
+            if let index = messages.firstIndex(where: { $0.a2uiSurfaces.contains { $0.id == surface.id } }) {
+                messages[index].a2uiSurfaces = messages[index].a2uiSurfaces.map {
+                    $0.id == surface.id ? $0.merging(surface) : $0
+                }
+            } else if surface.canOpen {
+                messages.append(TimelineMessage(
+                    id: "a2ui:\(surface.id)", role: "assistant", text: "", isPending: false,
+                    turnId: runID, a2uiSurfaces: [surface]
+                ))
+            }
         }
         if event.isTerminal {
             runProgress.status = event.name == "error" ? "error" : event.status ?? "success"
