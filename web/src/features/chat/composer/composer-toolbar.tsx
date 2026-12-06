@@ -1,6 +1,6 @@
-import type { ChatSchedule, ChatScheduleStatus } from '@xopcai/gateway-contract';
-import { AudioLines, CircleAlert, CircleCheck, CirclePause, CircleStop, Eye, Plus, Send, Square, TimerOff, type LucideIcon } from 'lucide-react';
-import { memo, type HTMLAttributes, type ReactNode } from 'react';
+import type { ChatSchedule } from '@xopcai/gateway-contract';
+import { AudioLines, Plus, Send, Square } from 'lucide-react';
+import { memo, useMemo, type HTMLAttributes, type ReactNode } from 'react';
 
 import { ComposerAddMenu, type ComposerAddActions } from './composer-add-menu';
 import { ComposerModelConfigControl } from '@/features/chat/model/composer-model-config-control';
@@ -52,17 +52,6 @@ export interface ComposerToolbarProps {
   schedule?: Pick<ChatSchedule, 'mode' | 'status'>;
   onOpenSchedule?: () => void;
 }
-
-const scheduleButtonAppearance: Record<ChatScheduleStatus | 'idle', { icon: LucideIcon; tone?: string }> = {
-  idle: { icon: Eye },
-  draft: { icon: Eye },
-  active: { icon: Eye, tone: 'bg-accent-soft text-accent-fg' },
-  paused: { icon: CirclePause },
-  completed: { icon: CircleCheck, tone: 'bg-success-soft text-success' },
-  expired: { icon: TimerOff },
-  failed: { icon: CircleAlert, tone: 'text-danger' },
-  cancelled: { icon: CircleStop },
-};
 
 export function ComposerAttachButton({
   disabled,
@@ -210,12 +199,20 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   schedule,
   onOpenSchedule,
 }: ComposerToolbarProps) {
-  if (voiceActive) return null;
   const scheduleStatus = schedule?.status ?? 'idle';
-  const { icon: ScheduleIcon, tone: scheduleTone } = scheduleButtonAppearance[scheduleStatus];
   const scheduleLabel = m.scheduleButton[
     scheduleStatus === 'active' && schedule?.mode === 'direct' ? 'directActive' : scheduleStatus
   ];
+  const mergedAddActions = useMemo<ComposerAddActions | undefined>(() => {
+    if (!scheduleAvailable || !onOpenSchedule) return addActions;
+    const scheduleItem = { kind: 'schedule' as const, label: scheduleLabel, onSelect: onOpenSchedule };
+    if (!addActions) {
+      return { label: m.attachFile, items: [scheduleItem] };
+    }
+    return { ...addActions, items: [...addActions.items, scheduleItem] };
+  }, [addActions, m.attachFile, onOpenSchedule, scheduleAvailable, scheduleLabel]);
+
+  if (voiceActive) return null;
   return (
     <ComposerToolbarRow>
       <div className="flex shrink-0 items-center gap-1">
@@ -226,27 +223,8 @@ export const ComposerToolbar = memo(function ComposerToolbar({
           maxAttachments={maxAttachments}
           chat={m}
           onPickFiles={onPickFiles}
-          addActions={addActions}
+          addActions={mergedAddActions}
         />
-        {scheduleAvailable && onOpenSchedule ? (
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={onOpenSchedule}
-            title={scheduleLabel}
-            aria-label={scheduleLabel}
-            className={cn(
-              'inline-flex size-8 shrink-0 items-center justify-center rounded-lg hover:bg-surface-hover',
-              scheduleTone ?? 'text-fg-muted hover:text-fg',
-              interaction.transition,
-              interaction.press,
-              interaction.focusRingPanel,
-              'disabled:cursor-not-allowed disabled:opacity-50',
-            )}
-          >
-            <ScheduleIcon className="size-4" aria-hidden />
-          </button>
-        ) : null}
       </div>
 
       <div className="ml-auto flex min-w-0 items-center gap-1.5">

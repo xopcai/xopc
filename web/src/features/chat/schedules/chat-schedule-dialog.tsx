@@ -63,6 +63,76 @@ const STOP_CHIPS_EN = [
   { label: '3× unchanged', value: '3 consecutive checks with no changes' },
 ];
 
+interface ScheduleStarterTemplate {
+  id: string;
+  label: string;
+  mode: ChatScheduleMode;
+  intervalMinutes: number;
+  watchPrompt: string;
+  prompt: string;
+  stopCondition: string;
+}
+
+const STARTER_TEMPLATES_ZH: readonly ScheduleStarterTemplate[] = [
+  {
+    id: 'pr',
+    label: '盯 PR 评论与合并',
+    mode: 'watch',
+    intervalMinutes: 15,
+    watchPrompt: '检查当前 PR 是否有新的未解决 Review 评论或 CI 失败；若已获批、CI 全绿且无未解决评论则准备合并',
+    prompt: '如有新评论请修复并回复；如满足合并条件请确认后合并',
+    stopCondition: 'PR 已合并（merged）或关闭（closed）',
+  },
+  {
+    id: 'build',
+    label: '盯构建 / 测试结果',
+    mode: 'watch',
+    intervalMinutes: 5,
+    watchPrompt: '检查当前构建或测试任务的最新状态，仅在状态变化、失败或完成时触发',
+    prompt: '汇总最新构建/测试结果；若失败请定位原因并给出修复方案',
+    stopCondition: '构建或测试已完成并汇报结果',
+  },
+  {
+    id: 'digest',
+    label: '定时整理进展',
+    mode: 'direct',
+    intervalMinutes: 60,
+    watchPrompt: '',
+    prompt: '结合当前对话上下文，简要汇总最新进展与待办事项',
+    stopCondition: '',
+  },
+];
+
+const STARTER_TEMPLATES_EN: readonly ScheduleStarterTemplate[] = [
+  {
+    id: 'pr',
+    label: 'Watch PR & CI',
+    mode: 'watch',
+    intervalMinutes: 15,
+    watchPrompt: 'Check the current PR for new unresolved review comments or CI failures; also notify when approved with green CI and no unresolved comments',
+    prompt: 'Fix and reply to any new review comments; if merge criteria are met, proceed to merge',
+    stopCondition: 'PR is merged or closed',
+  },
+  {
+    id: 'build',
+    label: 'Watch build / tests',
+    mode: 'watch',
+    intervalMinutes: 5,
+    watchPrompt: 'Check the latest status of the running build or test suite and trigger only when status changes, fails, or finishes',
+    prompt: 'Summarize the build/test result; if it failed, diagnose the cause and propose a fix',
+    stopCondition: 'Build or test run finished and reported',
+  },
+  {
+    id: 'digest',
+    label: 'Recurring check-in',
+    mode: 'direct',
+    intervalMinutes: 60,
+    watchPrompt: '',
+    prompt: 'Summarize the latest progress and open action items from this conversation',
+    stopCondition: '',
+  },
+];
+
 function formatWatcherStateSummary(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed.startsWith('{')) return trimmed;
@@ -123,7 +193,7 @@ export function ChatScheduleDialog({
   const [intervalUnit, setIntervalUnit] = useState<'minutes' | 'hours'>('minutes');
   const [cronExpr, setCronExpr] = useState('*/15 * * * *');
   const [stopCondition, setStopCondition] = useState('');
-  const [showGuardrails, setShowGuardrails] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [maxRuns, setMaxRuns] = useState(String(DEFAULT_CHAT_SCHEDULE_MAX_RUNS));
   const [expiresHours, setExpiresHours] = useState(String(DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS));
   const [maxFailures, setMaxFailures] = useState(String(DEFAULT_CHAT_SCHEDULE_MAX_FAILURES));
@@ -179,13 +249,22 @@ export function ChatScheduleDialog({
         setIntervalValue(String(mins));
       }
     }
-    setMaxRuns(sourceMaxRuns === null ? '' : String(sourceMaxRuns ?? DEFAULT_CHAT_SCHEDULE_MAX_RUNS));
-    setExpiresHours(
-      prefill?.expiresInHours === null
-        ? ''
-        : String(prefill?.expiresInHours ?? DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS),
+    const nextMaxRuns = sourceMaxRuns === null ? '' : String(sourceMaxRuns ?? DEFAULT_CHAT_SCHEDULE_MAX_RUNS);
+    const nextExpires = prefill?.expiresInHours === null
+      ? ''
+      : String(prefill?.expiresInHours ?? DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS);
+    const nextFailures = String(schedule?.maxConsecutiveFailures ?? DEFAULT_CHAT_SCHEDULE_MAX_FAILURES);
+    setMaxRuns(nextMaxRuns);
+    setExpiresHours(nextExpires);
+    setMaxFailures(nextFailures);
+    const hasCustomAdvanced = Boolean(
+      sourceAgent.trim()
+      || sourceModel.trim()
+      || nextMaxRuns !== String(DEFAULT_CHAT_SCHEDULE_MAX_RUNS)
+      || nextExpires !== String(DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS)
+      || nextFailures !== String(DEFAULT_CHAT_SCHEDULE_MAX_FAILURES),
     );
-    setMaxFailures(String(schedule?.maxConsecutiveFailures ?? DEFAULT_CHAT_SCHEDULE_MAX_FAILURES));
+    setShowAdvanced(hasCustomAdvanced);
   }, [open, initialTab, prefill, schedule]);
 
   const buildRule = (): ChatScheduleRule | null => {
@@ -334,8 +413,26 @@ export function ChatScheduleDialog({
   };
 
   const chips = zh ? STOP_CHIPS_ZH : STOP_CHIPS_EN;
+  const templates = zh ? STARTER_TEMPLATES_ZH : STARTER_TEMPLATES_EN;
   const activeMinutes = cadenceMode === 'interval' && intervalUnit === 'minutes' ? Number(intervalValue) : null;
   const isWatch = scheduleMode === 'watch';
+  const showStarterTemplates = !schedule && !prefill?.scheduleId && !watchPrompt.trim() && !prompt.trim();
+
+  const applyStarterTemplate = (tpl: ScheduleStarterTemplate) => {
+    setScheduleMode(tpl.mode);
+    setCadenceMode('interval');
+    if (tpl.intervalMinutes >= 60 && tpl.intervalMinutes % 60 === 0) {
+      setIntervalUnit('hours');
+      setIntervalValue(String(tpl.intervalMinutes / 60));
+    } else {
+      setIntervalUnit('minutes');
+      setIntervalValue(String(tpl.intervalMinutes));
+    }
+    setWatchPrompt(tpl.watchPrompt);
+    setPrompt(tpl.prompt);
+    setStopCondition(tpl.stopCondition);
+    setError(null);
+  };
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -402,6 +499,30 @@ export function ChatScheduleDialog({
             <div className="min-h-0 flex-1 overflow-y-auto md:flex md:overflow-hidden">
               {/* Left Main Canvas: Stepper Workflow */}
               <div className="min-w-0 flex-1 px-6 py-5 md:overflow-y-auto">
+                {showStarterTemplates ? (
+                  <div className="mb-4 rounded-xl border border-edge-subtle bg-surface-grouped/40 px-3.5 py-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-fg-muted">
+                        {zh ? '快速套用模板' : 'Start from a template'}
+                      </span>
+                      <span className="text-[11px] text-fg-subtle">
+                        {zh ? '也可直接对话或输入 /watch 自动生成' : 'Or ask in chat / type /watch to auto-fill'}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {templates.map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => applyStarterTemplate(tpl)}
+                          className="rounded-lg border border-edge bg-surface-panel px-2.5 py-1 text-xs font-medium text-fg-muted transition-colors hover:border-edge-strong hover:bg-surface-hover hover:text-fg"
+                        >
+                          {tpl.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
                 <div className="space-y-0">
                   {isWatch ? (
                     <div className="flex gap-3">
@@ -642,68 +763,16 @@ export function ChatScheduleDialog({
                   )}
                 </div>
 
-                {/* Watcher Agent & Model */}
-                {isWatch ? (
-                  <div className="space-y-3 border-t border-edge-subtle pt-4">
-                    <div>
-                      <span className="mb-1.5 block text-xs font-medium text-fg">
-                        {zh ? '监听 Agent' : 'Watcher Agent'}
-                      </span>
-                      {agentsLoading && nativeAgents.length === 0 ? (
-                        <Skeleton className="h-9 w-full rounded-lg" />
-                      ) : (
-                        <Select
-                          value={watcherAgentId}
-                          onChange={(e) => setWatcherAgentId(e.target.value)}
-                          aria-label={zh ? '监听 Agent' : 'Watcher Agent'}
-                        >
-                          <SelectOption value="">{zh ? '默认' : 'Default'}</SelectOption>
-                          {nativeAgents.map((agent) => (
-                            <SelectOption key={agent.id} value={agent.id}>
-                              {agentListDisplayName(agent, agentsMessages)}
-                            </SelectOption>
-                          ))}
-                        </Select>
-                      )}
-                    </div>
-                    <div>
-                      <span className="mb-1.5 block text-xs font-medium text-fg">
-                        {zh ? '监听模型' : 'Watcher Model'}
-                      </span>
-                      {modelsLoading && (!modelsList || modelsList.length === 0) ? (
-                        <Skeleton className="h-9 w-full rounded-lg" />
-                      ) : (
-                        <Select
-                          value={watcherModel}
-                          onChange={(e) => setWatcherModel(e.target.value)}
-                          aria-label={zh ? '监听模型' : 'Watcher Model'}
-                        >
-                          <SelectOption value="">{zh ? '默认后台模型' : 'Default background'}</SelectOption>
-                          {(modelsList ?? []).map((model) => {
-                            const ref = model.id.includes('/') ? model.id : `${model.provider}/${model.id}`;
-                            const label = modelDisplayName(model, language) || model.id;
-                            return (
-                              <SelectOption key={ref} value={ref}>
-                                {label}
-                              </SelectOption>
-                            );
-                          })}
-                        </Select>
-                      )}
-                    </div>
-                  </div>
-                ) : null}
-
-                {/* Guardrails Disclosure */}
+                {/* Advanced Settings Disclosure (Watcher Agent/Model + Guardrails) */}
                 <div className="border-t border-edge-subtle pt-4">
                   <button
                     type="button"
-                    onClick={() => setShowGuardrails((v) => !v)}
+                    onClick={() => setShowAdvanced((v) => !v)}
                     className="flex w-full items-center justify-between text-xs text-fg-muted hover:text-fg"
                   >
                     <span className="inline-flex items-center gap-1 font-medium text-fg">
-                      {showGuardrails ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                      {zh ? '保护限制' : 'Limits'}
+                      {showAdvanced ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                      {zh ? '高级设置' : 'Advanced'}
                     </span>
                   </button>
                   <p className="mt-1 pl-4 text-[11px] text-fg-subtle">
@@ -711,8 +780,58 @@ export function ChatScheduleDialog({
                       ? `忙碌跳过 · ${maxRuns || '不限'} 次 · ${expiresHours ? `${expiresHours}h` : '不过期'}`
                       : `Skip busy · ${maxRuns || '∞'}× · ${expiresHours ? `${expiresHours}h` : 'No TTL'}`}
                   </p>
-                  {showGuardrails ? (
-                    <div className="mt-3 space-y-2.5 pl-1">
+                  {showAdvanced ? (
+                    <div className="mt-3 space-y-3 pl-1">
+                      {isWatch ? (
+                        <div className="space-y-2.5">
+                          <div>
+                            <span className="mb-1 block text-[11px] text-fg-subtle">
+                              {zh ? '监听 Agent' : 'Watcher Agent'}
+                            </span>
+                            {agentsLoading && nativeAgents.length === 0 ? (
+                              <Skeleton className="h-9 w-full rounded-lg" />
+                            ) : (
+                              <Select
+                                value={watcherAgentId}
+                                onChange={(e) => setWatcherAgentId(e.target.value)}
+                                aria-label={zh ? '监听 Agent' : 'Watcher Agent'}
+                              >
+                                <SelectOption value="">{zh ? '默认' : 'Default'}</SelectOption>
+                                {nativeAgents.map((agent) => (
+                                  <SelectOption key={agent.id} value={agent.id}>
+                                    {agentListDisplayName(agent, agentsMessages)}
+                                  </SelectOption>
+                                ))}
+                              </Select>
+                            )}
+                          </div>
+                          <div>
+                            <span className="mb-1 block text-[11px] text-fg-subtle">
+                              {zh ? '监听模型' : 'Watcher Model'}
+                            </span>
+                            {modelsLoading && (!modelsList || modelsList.length === 0) ? (
+                              <Skeleton className="h-9 w-full rounded-lg" />
+                            ) : (
+                              <Select
+                                value={watcherModel}
+                                onChange={(e) => setWatcherModel(e.target.value)}
+                                aria-label={zh ? '监听模型' : 'Watcher Model'}
+                              >
+                                <SelectOption value="">{zh ? '默认后台模型' : 'Default background'}</SelectOption>
+                                {(modelsList ?? []).map((model) => {
+                                  const ref = model.id.includes('/') ? model.id : `${model.provider}/${model.id}`;
+                                  const label = modelDisplayName(model, language) || model.id;
+                                  return (
+                                    <SelectOption key={ref} value={ref}>
+                                      {label}
+                                    </SelectOption>
+                                  );
+                                })}
+                              </Select>
+                            )}
+                          </div>
+                        </div>
+                      ) : null}
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <label className="mb-1 block text-[11px] text-fg-subtle">
