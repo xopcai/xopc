@@ -17,11 +17,13 @@ import { createLogger } from '../../utils/logger.js';
 import { checkUrlSafety } from '../tools/url-safety.js';
 import { McpConnectionDrafts, McpDraftError, mcpConfigRevision } from './connection-drafts.js';
 import { classifyMcpConnectionError } from './connection-errors.js';
-import { registerMobileMcpCallbackRelay } from './mobile-oauth-relay.js';
+import { registerMobileMcpCallbackRelay, type MobileMcpCallbackTarget } from './mobile-oauth-relay.js';
 import { McpDiscovery, createMcpResearch, type McpResearch } from './discovery.js';
 import { localExecutionSchema, secretFieldsSchema, type SetupSecretField, type LocalExecution } from './setup-plan.js';
 import { findManagedMcpIntegrations } from './managed-discovery.js';
 import type { McpConnectionProbe } from './connection-setup.js';
+
+type MobileMcpCallbackOptions = { mobileCallbackOrigin?: string; mobileCallbackTarget?: MobileMcpCallbackTarget };
 
 const identity = z.string().min(1).max(200);
 const log = createLogger('McpConversationSetup');
@@ -457,12 +459,12 @@ export class McpConversationSetup {
     return this.advance(goal, showSetupCard);
   }
 
-  private startDraftAuthorization(goal: Goal, draftId: string, mobileCallbackOrigin?: string) {
+  private startDraftAuthorization(goal: Goal, draftId: string, options?: MobileMcpCallbackOptions) {
     let callbackRelayUrl = goal.channel ? `${goal.channel.origin}/mcp-setup/callback/${goal.id}` : undefined;
-    if (!callbackRelayUrl && mobileCallbackOrigin) {
-      callbackRelayUrl = registerMobileMcpCallbackRelay(mobileCallbackOrigin, callbackUrl => {
+    if (!callbackRelayUrl && options?.mobileCallbackOrigin) {
+      callbackRelayUrl = registerMobileMcpCallbackRelay(options.mobileCallbackOrigin, callbackUrl => {
         this.drafts.redirect('local-owner', draftId, callbackUrl);
-      }).callbackRelayUrl;
+      }, { target: options.mobileCallbackTarget }).callbackRelayUrl;
     }
     this.drafts.authorize('local-owner', draftId, callbackRelayUrl ? { callbackRelayUrl } : undefined);
     goal.phase = 'authorizing';
@@ -471,7 +473,7 @@ export class McpConversationSetup {
     return this.view(goal);
   }
 
-  private async advance(goal: Goal, showSetupCard = false, options?: { mobileCallbackOrigin?: string }) {
+  private async advance(goal: Goal, showSetupCard = false, options?: MobileMcpCallbackOptions) {
     this.current(goal);
     if (goal.phase === 'approval_required') return this.view(goal, showSetupCard);
     if (goal.channel && !goal.approvedBy) throw new McpDraftError(409, 'Owner approval is required.');
@@ -536,7 +538,7 @@ export class McpConversationSetup {
         if (goal.phase === 'authorizing') { goal.phase = 'planned'; this.save(goal); }
       }
       if (goal.useOAuth && goal.phase !== 'authorizing') {
-        return this.startDraftAuthorization(goal, draftId, options?.mobileCallbackOrigin);
+        return this.startDraftAuthorization(goal, draftId, options);
       }
       const missingDocumentedCredential = !goal.reauth && ((goal.authentication === 'bearer' && !goal.secretFields?.length && !goal.tokenProvider && !goal.secretProviders?.token)
         || goal.secretFields?.some(field => !goal.secretProviders?.[field.id]));
@@ -606,7 +608,7 @@ export class McpConversationSetup {
     value?: string | Record<string, string>,
     expectedVersion?: number,
     ownerPrincipalId = 'local-owner',
-    options?: { mobileCallbackOrigin?: string },
+    options?: MobileMcpCallbackOptions,
   ) {
     const goal = this.get(id);
     if (!goal.channel && !connectorPrincipalForSession(goal.conversationId).isLocalOwner) throw new McpDraftError(404, 'Owner conversation required.');
@@ -711,7 +713,7 @@ export class McpConversationSetup {
       if (goal.phase !== 'oauth_required') throw new McpDraftError(409, 'Recheck the server before authorization.');
       const draftId = this.draftIds.get(id);
       if (!draftId) { goal.phase = 'planned'; this.save(goal); return this.advance(goal, false, options); }
-      return this.startDraftAuthorization(goal, draftId, options?.mobileCallbackOrigin);
+      return this.startDraftAuthorization(goal, draftId, options);
     }
     return this.advance(goal, false, options);
   }

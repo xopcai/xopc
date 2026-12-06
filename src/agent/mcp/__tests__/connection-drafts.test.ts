@@ -10,6 +10,7 @@ import { McpConnectionDrafts } from '../connection-drafts.js';
 import * as credentialStores from '../credential-store.js';
 import { createNativeMcpCredentials } from '../credential-store.js';
 import { prepareNativeMcpConfig } from '../native-mcp.js';
+import { consumeMobileMcpCallbackRelay } from '../mobile-oauth-relay.js';
 
 const catalog = vi.hoisted(() => ({ discoverMcpTools: vi.fn() }));
 vi.mock('../tool-catalog.js', () => catalog);
@@ -274,4 +275,32 @@ it('verifies installed private-network MCP servers without leaking their URL on 
   };
   await expect(drafts.createInstalled(owner, 'managed', live.mcp!.servers!.managed, {}))
     .rejects.toMatchObject({ status: 400 });
+});
+
+it.each(['standard', 'android-beta'] as const)('binds the %s app to the MCP authorization attempt', async (callbackTarget) => {
+  const origin = 'https://gateway.example.com';
+  const setup = createMobileMcpSetup(drafts, () => ({ allowStdio: false, workspace: '/fixture-workspace', publicOrigin: origin }),
+    (principal, draftId, enable) => drafts.commit(principal, draftId, enable));
+  const server = { url: 'https://example.com/mcp', oauth: {} };
+  live.mcp!.servers!.docs = server;
+  connection.startMcpAuthorization.mockReturnValueOnce({
+    id: 'fixture-authorization',
+    state: 'authorizing',
+    authorizationUrl: 'https://example.com/authorize',
+  });
+  connection.submitMcpRedirect.mockReturnValueOnce(true);
+
+  const panel = await setup(owner, (_zh, en) => en, { action: 'configure-mcp', values: {} }, {
+    id: 'mcp:docs', serverId: 'docs', name: 'Docs', server, method: 'oauth',
+  }, callbackTarget);
+
+  expect(panel.pollAction).toBe('status');
+  const options = connection.startMcpAuthorization.mock.lastCall?.[4];
+  const callback = new URL(options.callbackRelayUrl);
+  expect(callback.origin).toBe(origin);
+  callback.searchParams.set('state', 'fixture-state');
+  callback.searchParams.set('code', 'fixture-code');
+  const token = callback.pathname.split('/').at(-1)!;
+  expect(consumeMobileMcpCallbackRelay(token, callback.href)).toEqual({ accepted: true, target: callbackTarget });
+  expect(connection.submitMcpRedirect).toHaveBeenLastCalledWith('fixture-authorization', owner, callback.href, expect.anything());
 });
