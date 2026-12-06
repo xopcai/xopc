@@ -227,6 +227,7 @@ function A2uiSurfacePanelInner({
   const streamUpdates = useUiSurfaceStore((s) => s.streamUpdates[surfaceId]);
 
   const actionControllerRef = useRef<AbortController | null>(null);
+  const hydrationEditsRef = useRef<Map<string, A2uiJsonValue> | null>(null);
   const serverRevisionRef = useRef<number>(serverRevision);
   const presentationRef = useRef<A2uiSurfacePresentation>(presentation);
 
@@ -255,6 +256,8 @@ function A2uiSurfacePanelInner({
   useEffect(() => {
     const controller = new AbortController();
     const url = apiUrl(`${UI_SURFACE_ACTION_ROUTE_PREFIX}/${encodeURIComponent(surfaceId)}`);
+    const edits = new Map<string, A2uiJsonValue>();
+    hydrationEditsRef.current = edits;
 
     void (async () => {
       try {
@@ -281,6 +284,9 @@ function A2uiSurfacePanelInner({
               catalogId: currentPresentation.catalogId,
               messages: [...baseMessages, ...patchMessages],
             });
+            for (const [pointer, value] of edits) {
+              rebuilt.dataModel = setA2uiDataPointer(rebuilt.dataModel, pointer, value);
+            }
             setSurfaceState(rebuilt);
           }
 
@@ -291,6 +297,7 @@ function A2uiSurfacePanelInner({
       } catch {
         // Initial messages remain usable if hydration endpoint is unavailable or 404.
       } finally {
+        if (hydrationEditsRef.current === edits) hydrationEditsRef.current = null;
         if (!controller.signal.aborted) {
           setHydrating(false);
         }
@@ -377,6 +384,7 @@ function A2uiSurfacePanelInner({
 
   const handleDataChange = (pointer: string, value: A2uiJsonValue) => {
     if (status !== 'active' || surfaceState.closed || pending) return;
+    hydrationEditsRef.current?.set(pointer, value);
     setSurfaceState((prev) => ({
       ...prev,
       dataModel: setA2uiDataPointer(prev.dataModel, pointer, value),

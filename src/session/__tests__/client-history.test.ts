@@ -87,6 +87,20 @@ describe('messagesToClientHistory', () => {
     expect(out).toHaveLength(1);
     expect(out[0]?.content).toBe('The worker is halfway done.');
   });
+  it('shows only the reply to a card action, including cards submitted before visibility was set', () => {
+    const rows = [
+      { role: 'assistant', content: 'Previous card', turnId: 'card' },
+      { role: 'user', content: 'Internal preview context', turnId: 'preview',
+        metadata: { clientMessageId: 'ui-surface:hc_67dcf5c9-bcce-43c5-bc42-56b3e6ccff83' } },
+      { role: 'assistant', content: 'Environment: staging', turnId: 'preview' },
+    ] as const;
+    for (const project of [messagesToClientHistory, transcriptRowsToClientHistory]) {
+      expect(project([...rows])).toMatchObject([
+        { role: 'assistant', content: 'Previous card' },
+        { role: 'assistant', content: 'Environment: staging', startsNewBubble: true },
+      ]);
+    }
+  });
   it('marks a task update turn as a new bubble even when its trigger is hidden', () => {
     const rows = [
       { role: 'assistant', content: 'Reply to the user', turnId: 'user-run' },

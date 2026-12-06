@@ -292,6 +292,7 @@ async function* runProcessDirectStreamingInner(
     || Boolean(input.runId && input.origin.type === 'system' && input.origin.source === 'internal' && getMcpSetupResumeInput(conversationId, input.runId))
     || Boolean(input.runId && getTaskContinuation(conversationId, input.runId));
   const isTaskUpdate = input.origin.type === 'system' && input.origin.source === 'task_update';
+  const isUiSurfaceAction = input.origin.type === 'system' && input.origin.source === 'ui_surface';
   const { channel, chatId } = await deps.resolveSessionEndpoint(conversationId);
   const context = deps.initDirectStreamingSession(conversationId, channel, chatId, input.origin);
 
@@ -551,8 +552,8 @@ async function* runProcessDirectStreamingInner(
             },
           } as unknown as TranscriptUserMessage
         : builtUserMessage;
-      if (isTaskUpdate) {
-        const taskTrigger = input.runId
+      if (isTaskUpdate || isUiSurfaceAction) {
+        const taskTrigger = isTaskUpdate && input.runId
           ? listTaskUpdateTriggers(conversationId).get(input.runId) : undefined;
         userMessage = {
           ...userMessage,
@@ -564,7 +565,7 @@ async function* runProcessDirectStreamingInner(
         } as unknown as TranscriptUserMessage;
       }
 
-      if (channel === 'webchat' && !isInternalResume && !isTaskUpdate) {
+      if (channel === 'webchat' && !isInternalResume && !isTaskUpdate && !isUiSurfaceAction) {
         pushVisible({
           type: 'user_message',
           timestamp: userMessage.timestamp ?? Date.now(),
@@ -607,8 +608,9 @@ async function* runProcessDirectStreamingInner(
                 abortSignal: signal,
                 sourceContexts,
                 presentation: input.presentation,
-                requireVisibleReply: input.origin.type === 'endpoint' || (input.origin.type === 'system' && input.origin.source === 'cli'),
-                disableDeepRecall: isTaskUpdate || isInternalResume,
+                requireVisibleReply: isUiSurfaceAction || input.origin.type === 'endpoint'
+                  || (input.origin.type === 'system' && input.origin.source === 'cli'),
+                disableDeepRecall: isTaskUpdate || isInternalResume || isUiSurfaceAction,
                 gatewayRunStartedMonotonic: input.gatewayRunStartedMonotonic,
                 runId: input.runId,
                 onEvent: (embeddedEvent) => {
