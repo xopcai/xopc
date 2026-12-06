@@ -319,5 +319,19 @@ extension UIArchitectureGuardTests {
         )
         #expect(progress.contains("accessibilityID: \"tasks-open-search\""), "TasksView must collapse search into top-right PageSearchButton")
         #expect(!progress.contains("accessibilityID: \"tasks-search\", autoFocus: false"), "TasksView must not keep search field permanently expanded")
+        #expect(progress.contains("accessibilityIdentifier(\"tasks-pager\")"), "TasksView must support horizontal swipe tab switching")
+        #expect(progress.contains("accessibilityIdentifier(\"projects-pager\")"), "ProjectsView must support horizontal swipe tab switching")
+
+        let automations = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Progress/AutomationsView.swift"),
+            encoding: .utf8
+        )
+        #expect(automations.contains("accessibilityIdentifier(\"automations-pager\")"), "AutomationsView must support horizontal swipe tab switching")
+
+        let schedule = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/ChatScheduleSheetView.swift"),
+            encoding: .utf8
+        )
+        #expect(schedule.contains("accessibilityIdentifier(\"chat-schedule-pager\")"), "ChatScheduleSheetView must support horizontal swipe tab switching")
     }
 }

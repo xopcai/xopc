@@ -1,6 +1,7 @@
 export const CHAT_SIDEBAR_PAN_TAG: string = 'chat-sidebar-open';
 export const ROOT_TAB_SIDEBAR_PAN_TAG: string = 'root-tab-sidebar-open';
 export const SEGMENTED_PAGE_RIGHT_PAN_TAG: string = 'segmented-page-swipe-right';
+export const SEGMENTED_PAGER_ID_PREFIX: string = 'segmented-pager-';
 export const CHAT_SIDEBAR_BACK_EDGE: number = 24;
 export const CHAT_SIDEBAR_PAN_DISTANCE_VP: number = 10;
 // The sidebar pan runs in parallel, so message/row taps must fail before it can start.
@@ -14,6 +15,10 @@ export function canStartChatSidebarPan(startX: number, width: number, offsetX: n
 
 export function shouldYieldSidebarPanToTag(tag: string): boolean {
   return tag === SEGMENTED_PAGE_RIGHT_PAN_TAG;
+}
+
+export function shouldYieldSidebarPanToPager(id: string, isBegin: boolean): boolean {
+  return id.startsWith(SEGMENTED_PAGER_ID_PREFIX) && !isBegin;
 }
 
 export function isSidebarGestureSuppressed(dragging: boolean, suppressedUntilMs: number, nowMs: number): boolean {

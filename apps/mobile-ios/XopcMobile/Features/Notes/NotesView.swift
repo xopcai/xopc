@@ -42,7 +42,7 @@ extension NotesView {
                 .padding(.bottom, 8)
             }
             if onOpenSidebar == nil {
-                SegmentedTabs(options: statusOptions, selected: status, label: "筛选", minimumSegmentWidth: 56) { status = $0 }
+                SegmentedTabs(options: statusOptions, selected: status, label: "筛选", minimumSegmentWidth: 56, swipeToSelect: true) { status = $0 }
                     .padding(.horizontal, MobileDesignTokens.pagePaddingX)
                     .padding(.bottom, 8)
             }
