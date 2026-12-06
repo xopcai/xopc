@@ -96,7 +96,8 @@ data class ConversationMessage(val id: String, val role: String, val text: Strin
   val agentReaction: AgentMessageReaction? = null, val timestampMs: Long? = null,
   val conversationSurface: Boolean = false, val executionStepCount: Int = 0,
   val scheduleProposals: List<ChatScheduleProposal> = emptyList(),
-  val projectComparisons: List<ChatProjectComparison> = emptyList()) {
+  val projectComparisons: List<ChatProjectComparison> = emptyList(),
+  val a2uiSurfaces: List<ChatA2uiSurface> = emptyList()) {
   fun isVisibleInTimeline(streaming: Boolean = !answerConfirmed): Boolean {
     if (role != "assistant") return true
     if (answerConfirmed) return true
@@ -1859,11 +1860,12 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         val targets = parseMessageTargets(deliveries)
         val scheduleProposals = ChatScheduleRepository.parseScheduleProposals(deliveries)
         val comparisons = parseProjectComparisons(deliveries)
+        val surfaces = ChatA2uiSurface.deliveries(deliveries)
         val ids = item.optJSONArray("generatedMediaIds")
         val generatedMediaIds = (0 until (ids?.length() ?: 0)).mapNotNull { part -> ids?.optString(part)?.takeIf(String::isNotBlank) }
         val hasNonTextContent = narration || hasToolCall || generatedMediaIds.isNotEmpty() || media.isNotEmpty() || (item.optJSONArray("media")?.length() ?: 0) > 0 ||
           (metadata?.optJSONArray("sourceContexts")?.length() ?: 0) > 0 ||
-          outcome != null || targets.isNotEmpty() || scheduleProposals.isNotEmpty() || comparisons.isNotEmpty() ||
+          outcome != null || targets.isNotEmpty() || scheduleProposals.isNotEmpty() || comparisons.isNotEmpty() || surfaces.isNotEmpty() ||
           (raw != null && (0 until raw.length()).any { part ->
             raw.optJSONObject(part)?.optString("type")?.let { it != "text" } == true
           })
@@ -1880,6 +1882,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
             renderId = metadata?.optString("clientMessageId")?.takeIf { role == "user" && it.isNotBlank() } ?: messageId,
             narrations = narrations, generatedMediaIds = generatedMediaIds,
             projectComparisons = comparisons,
+            a2uiSurfaces = surfaces,
             agentReaction = item.optJSONObject("agentReaction")?.takeIf { role == "user" &&
               it.optString("entryId") == item.optString("transcriptEntryId") }?.let {
               val emoji = it.optString("emoji")
@@ -1907,6 +1910,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
             references = (previous.references + message.references).distinctBy { it.kind to it.sourceId },
             targets = (previous.targets + message.targets).distinctBy { it.kind to it.id },
             projectComparisons = (previous.projectComparisons + message.projectComparisons).distinctBy { it.surfaceId },
+            a2uiSurfaces = mergeChatA2uiSurfaces(previous.a2uiSurfaces, message.a2uiSurfaces),
             outcome = message.outcome ?: previous.outcome,
             narrations = (previous.narrations + message.narrations).distinctBy { it.id },
             generatedMediaIds = (previous.generatedMediaIds + message.generatedMediaIds).distinct(),

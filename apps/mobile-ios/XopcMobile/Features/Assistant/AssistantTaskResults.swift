@@ -23,6 +23,14 @@ extension AssistantState {
                         }
                     } else if event.name == "session.schedule.updated" {
                         await refreshChatSchedule(for: conversation, using: gateway)
+                    } else if event.name == "run.started" || event.name == "run.completed" {
+                        // A turn submitted by another client has no local send receipt to start its subscription.
+                        guard isCurrentConversation(conversation.id), !isSending, runID == nil else { continue }
+                        if event.name == "run.started" {
+                            await synchronizeAfterConnection(conversation, using: gateway)
+                        } else {
+                            await refreshUnreadHistory(conversation, using: gateway)
+                        }
                     } else {
                         await refreshTaskResults(in: conversation, using: gateway)
                         await refreshSecretRequests(for: conversation, using: gateway)
