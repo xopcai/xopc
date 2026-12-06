@@ -28,6 +28,19 @@ describe('recall provenance checks', () => {
     expect(recallAnswerCorrection(prompt, '当前使用stable。')).toBeUndefined();
   });
 
+  it('accepts adjacent citation brackets when any cited source contains the verbatim quote', () => {
+    const multi = [
+      'On-demand recall: completed; reason=historical_question',
+      '[H1] recordedAt=2026-11-03 conversationId=id1 entryId=e1 seq=1 owner said: "查询泉州天气预报"',
+      '[H4] recordedAt=2026-12-04 conversationId=id4 entryId=e4 seq=1 owner said: "生成一张图片介绍下你认识的我"',
+      '[H5] recordedAt=2026-12-04 conversationId=id5 entryId=e5 seq=1 owner said: "生成一张图片介绍下你认识的我"',
+    ].join('\n');
+    expect(recallAnswerCorrection(multi, 'H1 是天气，H4 和 H5 都是「生成一张图片介绍下你认识的我」[H1][H4][H5]。')).toBeUndefined();
+    expect(recallAnswerCorrection(multi, 'H4 和 H5 都是「生成一张图片介绍下你认识的我」[H1]、[H4]。')).toBeUndefined();
+    expect(recallAnswerCorrection(multi, '「不存在的虚构摘录内容」[H1][H4][H5]。')).toContain('not a verbatim excerpt');
+    expect(recallAnswerCorrection(multi, '「生成一张图片介绍下你认识的我」[H9][H4]。')).toContain('Unknown citation H9');
+  });
+
   it('rejects H citations when recall did not return supporting excerpts', () => {
     expect(recallAnswerCorrection('On-demand recall: empty', '这条规则见[H1]。')).toContain('Unknown citation H1');
   });
