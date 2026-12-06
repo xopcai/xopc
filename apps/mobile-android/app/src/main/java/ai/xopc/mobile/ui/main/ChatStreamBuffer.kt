@@ -231,6 +231,13 @@ internal fun chatPresentationMessages(history: List<ConversationMessage>, live: 
   live.filter { it.isVisibleInTimeline() }.filterNot { it.id in saved }.forEach { part ->
     val previous = rows.lastOrNull()
     if (previous?.role == "assistant" && part.turnId != null && part.turnId == previous.turnId) {
+      // Gateway history uses transcript row IDs while realtime uses generated message IDs.
+      if (part.answerConfirmed && part.text.isNotBlank() && previous.text.trim() == part.text.trim() &&
+        previous.sourceIds.all { it in saved }) {
+        rows[rows.lastIndex] = previous.copy(sourceIds = previous.sourceIds + part.sourceIds,
+          executionStepCount = maxOf(previous.executionStepCount, part.executionStepCount))
+        return@forEach
+      }
       rows[rows.lastIndex] = previous.copy(id = part.id, renderId = previous.renderId,
         text = listOf(previous.text, part.text).filter(String::isNotBlank).joinToString("\n"),
         sourceIds = previous.sourceIds + part.sourceIds,

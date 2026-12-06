@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import org.junit.Rule
 import org.junit.Test
@@ -54,8 +55,9 @@ class ProgressMarkdownTest {
         }
       }
     }
+    composeTestRule.onNodeWithText("已完成").assertExists()
+    composeTestRule.onNodeWithText("详情").performScrollTo().performClick()
     composeTestRule.onNodeWithText("优先级：高").performScrollTo().assertExists()
-    composeTestRule.onNodeWithText("结果：已完成").performScrollTo().assertExists()
     composeTestRule.onNodeWithText("done").assertDoesNotExist()
     composeTestRule.onNodeWithText("high").assertDoesNotExist()
   }

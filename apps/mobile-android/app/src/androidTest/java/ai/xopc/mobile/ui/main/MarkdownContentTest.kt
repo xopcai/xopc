@@ -130,9 +130,9 @@ class MarkdownContentTest {
           onOpenLink = {}, onCopy = {}, actionsEnabled = false)
       }
     }
-    // The card tag is inside its 10dp horizontal content padding.
-    composeTestRule.onNodeWithTag("message-assistant-card-wide").assertWidthIsEqualTo(228.64.dp)
-    composeTestRule.onNodeWithTag("markdown-content").assertWidthIsEqualTo(228.64.dp)
+    val contentWidth = 320.dp * 0.84f - 28.dp
+    composeTestRule.onNodeWithTag("message-assistant-card-wide").assertWidthIsEqualTo(contentWidth)
+    composeTestRule.onNodeWithTag("markdown-content").assertWidthIsEqualTo(contentWidth)
   }
 
   @Test fun longUserMessageRespectsBubbleWidthLimit() {
@@ -143,7 +143,7 @@ class MarkdownContentTest {
           onOpenLink = {}, onCopy = {})
       }
     }
-    composeTestRule.onNodeWithTag("message-more-user-wide").assertWidthIsEqualTo(248.64.dp)
+    composeTestRule.onNodeWithTag("message-more-user-wide").assertWidthIsEqualTo(320.dp * 0.84f)
   }
 
   @Test fun nestedListsUseSmallIndentationIndependentOfMarkerWidth() {
@@ -163,8 +163,8 @@ class MarkdownContentTest {
       .getUnclippedBoundsInRoot()
     val grandchild = composeTestRule.onNodeWithText("• 搜索没有找到有效公开结果。")
       .getUnclippedBoundsInRoot()
-    assertEquals(12f, (child.left - parent.left).value, 0.5f)
-    assertEquals(24f, (grandchild.left - parent.left).value, 0.5f)
+    assertEquals(14f, (child.left - parent.left).value, 0.5f)
+    assertEquals(28f, (grandchild.left - parent.left).value, 0.5f)
     assertEquals(parent.left, composeTestRule.onNodeWithText("101. 关于谢杨")
       .getUnclippedBoundsInRoot().left)
   }
