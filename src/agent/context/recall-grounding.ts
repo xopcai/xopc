@@ -19,14 +19,14 @@ export function recallAnswerCorrection(systemPrompt: string, answer: string | un
   for (const id of citations) {
     if (!sources.has(id)) issues.push(`Unknown citation ${id}`);
   }
-  const normalize = (text: string) => text.normalize('NFKC').replace(/\s+/gu, '');
+  const normalize = (text: string) => text.normalize('NFKC').replace(/\s+/gu, '').toLowerCase();
   const checkQuote = (quote: string, reference: string) => {
     const ids = recallCitationIds(reference);
     if (ids.length && !ids.some(id => sources.has(id) && normalize(sources.get(id)!).includes(normalize(quote)))) {
       issues.push(`The quoted text attached to ${ids.join(', ')} is not a verbatim excerpt`);
     }
   };
-  for (const match of answer.matchAll(/[“「"]([^”」"\n]{6,})[”」"]\s*(\[[^\]\n]{1,300}\])/gu)) checkQuote(match[1], match[2]);
+  for (const match of answer.matchAll(/[“「"]([^”」"\n]{6,})[”」"]\s*(\[[^\]\n]{1,300}\](?:[\s,，、]*\[H\d+(?:[,，、\s]+H\d+)*\])*)/gu)) checkQuote(match[1], match[2]);
   for (const match of answer.matchAll(/\[(H\d+(?:[,，、 ]+H\d+)*)[:：]\s*[“「"]([^”」"\n]{6,})[”」"]\]/gu)) checkQuote(match[2], `[${match[1]}]`);
   if (!issues.length) return;
   return `The draft's historical citations failed host provenance checks: ${[...new Set(issues)].join('; ')}. Revise the answer now. Use only these current source IDs: ${[...sources.keys()].join(', ') || '(none)'}. Copy short quoted excerpts exactly from their source; describe paraphrases as paraphrases without quotation marks. Distinguish historical and current facts. Do not invent evidence; disclose what is missing. Return the corrected final answer in the user's language.`;
