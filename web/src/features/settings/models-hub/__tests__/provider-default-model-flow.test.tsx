@@ -7,9 +7,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CustomModel } from '@/features/settings/models-json-api';
 import { messages } from '@/i18n/messages';
 
-const mocks = vi.hoisted((): { save: ReturnType<typeof vi.fn>; model: CustomModel } => ({ save: vi.fn(), model: { id: 'new-model', input: ['text'] } }));
+const mocks = vi.hoisted((): { save: ReturnType<typeof vi.fn>; discover: ReturnType<typeof vi.fn>; model: CustomModel } => ({
+  save: vi.fn(), discover: vi.fn(), model: { id: 'new-model', input: ['text'] },
+}));
 vi.mock('@/features/settings/models-json-api', async importOriginal => ({
-  ...await importOriginal<typeof import('@/features/settings/models-json-api')>(), saveModelsJson: mocks.save,
+  ...await importOriginal<typeof import('@/features/settings/models-json-api')>(), saveModelsJson: mocks.save, discoverModels: mocks.discover,
 }));
 vi.mock('@/features/settings/provider-api-key-field', () => ({ ProviderApiKeyField: () => null }));
 vi.mock('@/features/settings/models/models-model-edit-dialog', () => ({ ModelEditDialogContent: ({ open, onSave, onOpenChange }: {
@@ -87,7 +89,7 @@ it('does not show success when saving the model fails', async () => {
 });
 
 
-it('keeps the add-provider dialog open and offers only the models added in that save', async () => {
+it('keeps the add-provider dialog open and offers namespaced models discovered in that save', async () => {
   const labels = messages('en').capabilitiesSettings.addProviderDialog;
   await act(async () => root.render(<MemoryRouter><AddProviderDialog open onOpenChange={vi.fn()}
     builtinRows={[]} customConfig={{ providers: {} }} labels={labels} language="en" onSaved={onSaved}
@@ -110,10 +112,13 @@ it('keeps the add-provider dialog open and offers only the models added in that 
     expect(document.activeElement).toBe(modelInput);
     expect(modelInput.isConnected).toBe(true);
   }
+  mocks.discover.mockResolvedValue([{ id: 'org/chat' }]);
+  await click(labels.discoverModels);
+  expect(document.querySelector<HTMLInputElement>(`input[placeholder="${labels.modelIdPlaceholder}"]`)?.value).toBe('org/chat');
   await click(labels.save);
-  expect(mocks.save).toHaveBeenCalledOnce();
+  expect(mocks.save).toHaveBeenCalledExactlyOnceWith({ providers: { custom: expect.objectContaining({ models: [{ id: 'org/chat' }] }) } });
   expect(document.querySelector('[role="dialog"]')).toBe(dialog);
-  expect(document.querySelector('[data-testid="success"]')?.textContent).toBe('chat');
+  expect(document.querySelector('[data-testid="success"]')?.textContent).toBe('org/chat');
   expect(onSaved).not.toHaveBeenCalled();
 });
 
