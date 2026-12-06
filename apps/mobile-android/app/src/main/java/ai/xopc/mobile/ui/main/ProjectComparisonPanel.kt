@@ -9,8 +9,7 @@ import androidx.a2ui.model.catalog.functions.A2uiLocaleProvider
 import androidx.a2ui.model.processor.processInput
 import androidx.a2ui.model.protocol.A2uiClientErrorMessage
 import androidx.a2ui.model.protocol.A2uiClientEventMessage
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.a2ui.A2uiSurface
 import androidx.compose.material3.a2ui.catalog.MaterialA2uiBasicCatalogV1Defaults
@@ -24,9 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
@@ -96,8 +93,8 @@ internal fun ProjectComparisonPanel(comparison: ChatProjectComparison) {
     comparison.messages.forEach { processor.processInput(parser, it) }
     patchesBySurface[comparison.surfaceId]?.values?.forEach { processor.processInput(parser, it.toString()) }
   }
-  Column(Modifier.fillMaxWidth().testTag("project-comparison-${comparison.surfaceId}")) {
+  ChatA2uiCard("project-comparison-${comparison.surfaceId}") {
     surfaces.firstOrNull { it.id == comparison.surfaceId }?.let { A2uiSurface(surfaceModel = it) }
-    if (failed) Text(stringResource(R.string.chat_project_comparison_failed))
+    if (failed) Text(stringResource(R.string.chat_project_comparison_failed), color = MaterialTheme.colorScheme.error)
   }
 }
