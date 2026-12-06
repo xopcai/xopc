@@ -271,8 +271,14 @@ struct ChatA2uiSurface: Decodable, Equatable, Identifiable, Sendable {
     var revision: Int?
     var status: String?
 
-    var id: String { surfaceId }
-    var canOpen: Bool { messagesV1?.isEmpty == false || fallbackMarkdown?.isEmpty == false }
+    var id: String {
+        surfaceId
+    }
+
+    var canOpen: Bool {
+        messagesV1?.isEmpty == false || fallbackMarkdown?.isEmpty == false
+    }
+
     var hasValidID: Bool {
         surfaceId.range(of: #"^[a-zA-Z0-9._:-]{1,128}$"#, options: .regularExpression) != nil
     }
