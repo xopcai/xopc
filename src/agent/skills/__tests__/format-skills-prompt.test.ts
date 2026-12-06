@@ -174,10 +174,10 @@ describe('formatSkillsForPrompt', () => {
     }));
 
     const xml = formatSkillsForPrompt(skills, {
-      limits: { maxSkillsInPrompt: 12, maxSkillsPromptChars: 1200 },
+      limits: { maxSkillsInPrompt: 12, maxSkillsPromptChars: 1100 },
     });
 
-    expect(xml.length).toBeLessThanOrEqual(1200);
+    expect(xml.length).toBeLessThanOrEqual(1100);
     expect(xml).toContain('<name>skill-00</name>');
     expect(xml).toMatch(/<skill name="skill-\d+" category="ops"\/>/);
   });

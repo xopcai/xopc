@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Bot, ExternalLink, Globe, Hand, KeyRound, Play, RotateCw, ShieldAlert, Square, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bot, ExternalLink, Globe, Hand, Info, KeyRound, Lock, Play, RotateCw, ShieldAlert, Square, X } from 'lucide-react';
 import { useContext, useEffect, useRef, useState } from 'react';
 
 import { WorkspaceTreeControlContext } from '@/features/right-workspace/workspace-context';
@@ -18,6 +18,17 @@ function safeHostname(rawUrl?: string): string {
   if (!rawUrl) return '';
   try {
     return new URL(rawUrl).hostname;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function formatCompactAddress(rawUrl?: string): string {
+  if (!rawUrl) return '';
+  try {
+    const parsed = new URL(rawUrl);
+    const path = parsed.pathname === '/' ? '' : parsed.pathname;
+    return `${parsed.host}${path}${parsed.search}`.slice(0, 140);
   } catch {
     return rawUrl;
   }
@@ -246,11 +257,16 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
     }
   }
 
-  const control = 'inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-30';
+  const control = 'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-30';
   const controlState = state?.control;
+  const managedState = state?.managed;
+  const isManagedTab = Boolean(managedState || tab.id.startsWith('managed-browser:'));
   const handoffState = state?.handoff;
+  const isSecureUrl = Boolean(state?.url?.startsWith('https://'));
+  const displayAddress = editing ? address : (formatCompactAddress(state?.url || address) || address);
   const canGrant = Boolean(
-    api?.requestGrant
+    !isManagedTab
+    && api?.requestGrant
     && state?.url
     && !state.error
     && !state.crashed
@@ -263,19 +279,22 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   if (!active) return <div ref={content} hidden />;
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-browser-tab>
-      <form data-workspace-toolbar className="flex h-14 shrink-0 items-center gap-1 bg-surface-inset px-2" onSubmit={(event) => { event.preventDefault(); void navigate(); }}>
-        <button type="button" className={control} aria-label={zh ? '网页后退' : 'Browser back'} disabled={!state?.canGoBack} onClick={() => command('back')}><ArrowLeft className="size-4" /></button>
-        <button type="button" className={control} aria-label={zh ? '网页前进' : 'Browser forward'} disabled={!state?.canGoForward} onClick={() => command('forward')}><ArrowRight className="size-4" /></button>
-        <button type="button" className={control} aria-label={state?.loading ? (zh ? '停止加载网页' : 'Stop loading page') : (zh ? '刷新网页' : 'Reload page')} disabled={!state?.url && !state?.loading} onClick={() => command(state?.loading ? 'stop' : 'reload')}>{state?.loading ? <X className="size-4" /> : <RotateCw className="size-4" />}</button>
-        <input ref={input} aria-label={zh ? '搜索或输入网址' : 'Search or enter a URL'} autoComplete="off" spellCheck={false} value={address} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} onChange={(event) => setAddress(event.target.value)} placeholder={zh ? '搜索或输入网址' : 'Search or enter a URL'} className="h-9 min-w-0 flex-1 rounded-full border border-edge-subtle bg-surface-base px-3 text-sm text-fg outline-none focus:border-accent" />
-        {api?.requestGrant && state?.url && (!controlState || controlState.status === 'idle') ? (
+      <form data-workspace-toolbar className="flex h-10 shrink-0 items-center gap-1 border-b border-edge-subtle bg-surface-inset px-2" onSubmit={(event) => { event.preventDefault(); void navigate(); }}>
+        <button type="button" className={control} aria-label={zh ? '网页后退' : 'Browser back'} disabled={!state?.canGoBack} onClick={() => command('back')}><ArrowLeft className="size-3.5" /></button>
+        <button type="button" className={control} aria-label={zh ? '网页前进' : 'Browser forward'} disabled={!state?.canGoForward} onClick={() => command('forward')}><ArrowRight className="size-3.5" /></button>
+        <button type="button" className={control} aria-label={state?.loading ? (zh ? '停止加载网页' : 'Stop loading page') : (zh ? '刷新网页' : 'Reload page')} disabled={!state?.url && !state?.loading} onClick={() => command(state?.loading ? 'stop' : 'reload')}>{state?.loading ? <X className="size-3.5" /> : <RotateCw className="size-3.5" />}</button>
+        <div className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-full border border-edge-subtle bg-surface-base px-2.5 focus-within:border-accent">
+          {isSecureUrl ? <Lock className="size-3 shrink-0 text-fg-subtle" aria-hidden /> : <Info className="size-3 shrink-0 text-fg-subtle" aria-hidden />}
+          <input ref={input} aria-label={zh ? '搜索或输入网址' : 'Search or enter a URL'} autoComplete="off" spellCheck={false} value={displayAddress} onFocus={() => { setEditing(true); if (state?.url) setAddress(state.url); }} onBlur={() => setEditing(false)} onChange={(event) => setAddress(event.target.value)} placeholder={zh ? '搜索或输入网址' : 'Search or enter a URL'} className="h-full min-w-0 flex-1 bg-transparent text-xs text-fg outline-none placeholder:text-fg-subtle" />
+        </div>
+        {!isManagedTab && api?.requestGrant && state?.url && (!controlState || controlState.status === 'idle') ? (
           <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               onClick={() => setGrantMode((m) => (m === 'act' ? 'read' : 'act'))}
               disabled={busyAction}
               title={zh ? '切换 Agent 权限模式' : 'Toggle Agent permission mode'}
-              className="inline-flex h-8 items-center rounded-lg border border-edge-subtle bg-surface-base px-2 text-xs text-fg-muted hover:bg-surface-hover"
+              className="inline-flex h-7 items-center rounded-md border border-edge-subtle bg-surface-base px-2 text-xs text-fg-muted hover:bg-surface-hover"
             >
               {grantMode === 'act' ? (zh ? '允许操作' : 'Act') : (zh ? '只读' : 'Read')}
             </button>
@@ -284,9 +303,9 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
               onClick={() => void handleHandToAgent()}
               disabled={!canGrant || busyAction}
               title={unavailableDetail ?? (zh ? '授权当前标签给本轮 Agent' : 'Hand current tab to Agent for this turn')}
-              className="inline-flex h-8 items-center gap-1 rounded-lg bg-accent px-2.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+              className="inline-flex h-7 items-center gap-1 rounded-md bg-accent px-2 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
             >
-              <Bot className="size-3.5" />
+              <Bot className="size-3" />
               <span>{zh ? '交给 Agent' : 'Hand to Agent'}</span>
             </button>
           </div>
@@ -297,15 +316,23 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
             onClick={() => void handleStartHandoff()}
             disabled={busyAction}
             title={zh ? '在系统浏览器确认已有登录' : 'Use existing login from system browser'}
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-edge-subtle bg-surface-base px-2 text-xs text-fg hover:bg-surface-hover disabled:opacity-40"
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-edge-subtle bg-surface-base px-2 text-xs text-fg hover:bg-surface-hover disabled:opacity-40"
           >
-            <KeyRound className="size-3.5" />
+            <KeyRound className="size-3" />
             <span>{zh ? '使用已有登录' : 'Use existing login'}</span>
           </button>
         ) : null}
         {treeControl?.button}
-        <button type="button" className={control} aria-label={zh ? '在系统浏览器打开' : 'Open in system browser'} disabled={!state?.url} onClick={() => { if (state?.url) void window.electronAPI?.shell?.openExternalUrl(state.url).catch((e) => setError(e instanceof Error ? e.message : String(e))); }}><ExternalLink className="size-4" /></button>
+        <button type="button" className={control} aria-label={zh ? '在系统浏览器打开' : 'Open in system browser'} disabled={!state?.url} onClick={() => { if (state?.url) void window.electronAPI?.shell?.openExternalUrl(state.url).catch((e) => setError(e instanceof Error ? e.message : String(e))); }}><ExternalLink className="size-3.5" /></button>
       </form>
+
+      {managedState?.status === 'needs_user' ? (
+        <div role="status" className="flex items-center justify-between gap-2 border-b border-edge bg-surface-inset px-3 py-1.5 text-xs text-fg">
+          <span className="min-w-0 truncate">
+            {managedState.reason || (zh ? '请直接在下方网页完成登录或验证，完成后在聊天中回复继续。' : 'Complete login or verification directly in the page below, then reply in chat to continue.')}
+          </span>
+        </div>
+      ) : null}
 
       {controlState && controlState.status !== 'idle' ? (
         <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-surface-inset px-3 py-2 text-xs text-fg">
@@ -401,6 +428,8 @@ export function useBrowserEvents() {
       useRightWorkspaceStore.getState().updateBrowserTitle(event.state.workspaceTabId, event.state.title);
     } else if (event.kind === 'focus-address') {
       window.dispatchEvent(new CustomEvent('browser-focus-address', { detail: event.workspaceTabId }));
+    } else if (event.kind === 'open-managed-tab') {
+      useRightWorkspaceStore.getState().openManagedBrowserTab(event.workspaceTabId, event.scope, event.title, event.url);
     } else {
       const store = useRightWorkspaceStore.getState();
       const count = Object.values(store.panes).flatMap((p) => p.tabs).filter((t) => t.kind === 'browser').length;
