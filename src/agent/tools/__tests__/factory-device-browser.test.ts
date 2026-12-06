@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
 import { DEFAULT_BROWSER_EXTENSION_SCOPES } from '@xopcai/gateway-contract';
 import { REMOTE_BROWSER_DESCRIPTOR } from '@xopcai/browser-control-contract/remote';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
@@ -145,5 +146,92 @@ it('routes an explicitly attached Chrome tab to the extension driver even when d
   expect(vi.mocked(createBrowserDriver).mock.calls.map(([cfg]) => cfg.driver.kind)).toEqual(['playwright', 'extension']);
 
   deleteBrowserTabBinding(attachedConv);
+  await factory.shutdownBrowser();
+});
+
+it('enables Electron fallback on default extension runtime and switches back to extension when Chrome connects while idle', async () => {
+  vi.mocked(createBrowserDriver).mockReset();
+  vi.mocked(checkBrowserReadiness).mockReset();
+  vi.mocked(checkBrowserReadiness).mockResolvedValue(null);
+
+  const convId = randomUUID();
+  let chromeConnected = false;
+  const chromeEndpoint = {
+    endpointId: randomUUID(),
+    kind: 'browser' as const,
+    lastHeartbeatAt: Date.now(),
+    tools: [{ descriptor: { name: BROWSER_CONTROL_ENDPOINT_TOOL_NAME }, revision: 'rev-1' }],
+  };
+  const registry = {
+    get: (id: string) => (chromeConnected && id === chromeEndpoint.endpointId ? chromeEndpoint : undefined),
+    list: () => (chromeConnected ? [chromeEndpoint] : []),
+    getTool: () => undefined,
+  };
+  const endpoints = { registry, targets: new EndpointTaskTargetService(registry as never) };
+
+  const makeMockDriver = (kind: 'desktop' | 'extension') => ({
+    kind,
+    connect: vi.fn(async () => {}),
+    disconnect: vi.fn(async () => {}),
+    createSession: vi.fn(async () => {}),
+    closeSession: vi.fn(async () => {}),
+    navigate: vi.fn(),
+    observe: vi.fn(async () => ({
+      sessionId: 'sess',
+      tabId: 'tab-1',
+      revision: 1,
+      documentId: 'doc',
+      url: 'https://example.com/',
+      title: `via-${kind}`,
+      nodes: [],
+      changes: { added: [], changed: [], removed: [] },
+    })),
+    perform: vi.fn(),
+    tabs: vi.fn(),
+  });
+  vi.mocked(createBrowserDriver).mockImplementation(async (_cfg, _endpoints, options) => (
+    makeMockDriver(options?.extensionConnected ? 'extension' : 'desktop') as never
+  ));
+
+  const extensionConfig = ConfigSchema.parse({ browser: { enabled: true, driver: { kind: 'extension' } } });
+  const factory = new AgentToolsFactory({
+    workspace: '/tmp/xopc-extension-fallback-factory',
+    bus: {} as never,
+    endpointTools: endpoints as never,
+    getCurrentContext: () => ({ conversationId: convId, origin: { type: 'gateway' } }) as never,
+    getConfig: () => extensionConfig,
+  });
+
+  const tool = factory.createCoreTools({ conversationId: convId }).find((t) => t.name === 'browser_use')!;
+  const r1 = await tool.execute('call-fallback', { action: 'observe', visual: 'never' });
+  expect(r1.details).toMatchObject({ ok: true, receipt: { observation: { title: 'via-desktop' } } });
+  expect(checkBrowserReadiness).toHaveBeenCalledWith(extensionConfig, expect.objectContaining({
+    extensionConnected: false,
+    allowElectronFallback: true,
+  }));
+  expect(createBrowserDriver).toHaveBeenLastCalledWith(
+    extensionConfig.browser,
+    endpoints,
+    expect.objectContaining({
+      allowElectronFallback: true,
+      extensionConnected: false,
+    }),
+  );
+
+  // Close the idle fallback session, then connect Chrome extension; the next turn should switch to ExtensionDriver.
+  await factory.closeBrowserPageForSession(convId);
+  chromeConnected = true;
+
+  const r2 = await tool.execute('call-extension', { action: 'observe', visual: 'never' });
+  expect(r2.details).toMatchObject({ ok: true, receipt: { observation: { title: 'via-extension' } } });
+  expect(createBrowserDriver).toHaveBeenLastCalledWith(
+    extensionConfig.browser,
+    endpoints,
+    expect.objectContaining({
+      allowElectronFallback: true,
+      extensionConnected: true,
+    }),
+  );
+
   await factory.shutdownBrowser();
 });

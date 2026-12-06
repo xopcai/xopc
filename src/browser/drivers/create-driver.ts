@@ -1,3 +1,5 @@
+import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
+
 import type { Config } from '../../config/schema.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
 import { createLogger } from '../../utils/logger.js';
@@ -14,6 +16,11 @@ import { PlaywrightDriver, type PlaywrightConnection } from './playwright-driver
 
 const log = createLogger('BrowserDriverFactory');
 
+function hasConnectedExtensionEndpoint(endpointTools: EndpointToolRuntime | undefined): boolean {
+  return endpointTools?.registry.list().some((endpoint) => endpoint.kind === 'browser'
+    && endpoint.tools.some((tool) => tool.descriptor.name === BROWSER_CONTROL_ENDPOINT_TOOL_NAME)) ?? false;
+}
+
 export async function createBrowserDriver(
   config: Config['browser'],
   endpointTools: EndpointToolRuntime,
@@ -22,11 +29,51 @@ export async function createBrowserDriver(
     storageStatePath?: string;
     navigationOrigin?: string;
     preferDesktopNative?: boolean;
+    allowElectronFallback?: boolean;
+    extensionConnected?: boolean;
     getConversationId?: (sessionId: string) => string | undefined;
   },
 ): Promise<BrowserDriver> {
   const limits = config.limits;
-  const driver = config.driver;
+  let driver = config.driver;
+
+  if (driver.kind === 'extension' && options?.allowElectronFallback && isElectronEmbeddedGateway()) {
+    const extensionConnected = options.extensionConnected ?? hasConnectedExtensionEndpoint(endpointTools);
+    if (!extensionConnected) {
+      if (options.preferDesktopNative !== false) {
+        const desktopEndpointId = findDesktopManagedBrowserEndpoint(endpointTools);
+        if (desktopEndpointId) {
+          log.info(
+            { endpointId: desktopEndpointId },
+            'Chrome extension is not connected; falling back to Electron native WebContentsView built-in browser driver',
+          );
+          return new DesktopManagedBrowserDriver({
+            endpointTools,
+            endpointId: desktopEndpointId,
+            getConfig: () => config,
+            getConversationId: options.getConversationId,
+          });
+        }
+      }
+      const doctor = await playwrightChromiumDoctor().catch(() => ({
+        installed: false as const,
+        source: undefined as 'playwright' | 'system' | undefined,
+        executablePath: undefined as string | undefined,
+      }));
+      if (doctor.installed) {
+        log.info(
+          { source: doctor.source ?? 'playwright' },
+          'Chrome extension is not connected; falling back to Electron built-in managed Chromium driver',
+        );
+        driver = {
+          kind: 'playwright',
+          headless: true,
+          ...(doctor.source === 'system' && doctor.executablePath ? { executablePath: doctor.executablePath } : {}),
+        };
+      }
+    }
+  }
+
   if (driver.kind === 'extension') {
     const provider = new RealtimeExtensionBrowserProvider(endpointTools, {
       connectionTimeout: limits.actionTimeoutMs,

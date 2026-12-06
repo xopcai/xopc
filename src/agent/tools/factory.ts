@@ -400,6 +400,7 @@ export class AgentToolsFactory {
       extensionConnected: this.hasBrowserEndpoint(),
       checkExtensionInstall: false,
       desktopManagedConnected: Boolean(this.desktopManagedBrowserEndpointId()),
+      allowElectronFallback: true,
     });
     this.browserReadinessCache = { key, expiresAt: now + 30_000, inflight };
     try {
@@ -486,6 +487,7 @@ export class AgentToolsFactory {
         },
         getDriverKey: () => JSON.stringify({
           driver: this.deps.getConfig?.()?.browser.driver ?? null,
+          extensionConnected: this.hasBrowserEndpoint(),
           desktopManagedEndpointId: this.desktopManagedBrowserEndpointId() ?? null,
         }),
         createDriver: async () => {
@@ -498,6 +500,8 @@ export class AgentToolsFactory {
             downloadsDir: join(resolveStateDir(), 'runtime', 'browser-staging', 'downloads'),
             storageStatePath: join(resolveStateDir(), 'runtime', 'browser-profile', 'storage-state.json'),
             getConversationId: (sessionId) => this.browserRuntime?.getTaskKeyForSession(sessionId),
+            allowElectronFallback: true,
+            extensionConnected: this.hasBrowserEndpoint(),
           });
         },
         allowedUploadRoots: [this.deps.workspace],
@@ -1230,7 +1234,7 @@ export class AgentToolsFactory {
                 if (this.embeddedBrowserGrantForCurrentRun(currentConversationId())) return null;
                 await this.reconcileStoppedDeviceBrowsers(currentConversationId());
                 if (this.deviceBrowserTarget(currentConversationId())) return null;
-                if (this.hasExplicitExtensionBinding(currentConversationId())) {
+                if (this.hasExplicitExtensionBinding(this.deps.sharedBrowserRuntime?.taskKey ?? currentConversationId())) {
                   const cfg = this.deps.getConfig?.();
                   return checkBrowserReadiness(
                     cfg ? { ...cfg, browser: { ...cfg.browser, driver: { kind: 'extension' } } } : cfg,

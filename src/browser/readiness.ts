@@ -38,7 +38,12 @@ export function isElectronEmbeddedGateway(): boolean {
 
 export async function checkBrowserReadiness(
   cfg: Config | undefined,
-  options: { extensionConnected?: boolean; checkExtensionInstall?: boolean; desktopManagedConnected?: boolean } = {},
+  options: {
+    extensionConnected?: boolean;
+    checkExtensionInstall?: boolean;
+    desktopManagedConnected?: boolean;
+    allowElectronFallback?: boolean;
+  } = {},
 ): Promise<BrowserNotReadyError | null> {
   if (!cfg?.browser.enabled) return null;
   const driver = cfg.browser.driver;
@@ -47,6 +52,16 @@ export async function checkBrowserReadiness(
   try {
     if (driver.kind === 'extension') {
       if (options.extensionConnected) return null;
+      if (options.allowElectronFallback && isElectronEmbeddedGateway()) {
+        if (options.desktopManagedConnected) {
+          return null;
+        }
+        const { playwrightChromiumDoctor } = await import('./providers/playwright-doctor.js');
+        const doctor = await playwrightChromiumDoctor().catch(() => ({ installed: false }));
+        if (doctor.installed) {
+          return null;
+        }
+      }
       if (options.checkExtensionInstall === false) {
         reason = 'extension_not_connected';
         detail = 'No authenticated Chrome extension endpoint is connected.';
