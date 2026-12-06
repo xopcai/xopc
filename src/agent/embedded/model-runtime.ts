@@ -7,7 +7,8 @@ import { resolveProviderApiKeySync } from '../../auth/sync-provider-auth.js';
 import { resolveModelsJsonPath } from '../../config/paths.js';
 import { getApiKeySync } from '../../providers/index.js';
 import { registerBundledOAuthFlows } from '../../providers/register-bundled-oauth-flows.js';
-import { registerRuntimeProviders } from '../../providers/register-runtime-providers.js';
+import { registerRuntimeModelProvider, registerRuntimeProviders } from '../../providers/register-runtime-providers.js';
+import { getDomesticProviderPreset } from '../../providers/domestic-presets.js';
 import { assertCurrentModelProvider } from '../../providers/provider-policy.js';
 
 export function resolveEmbeddedProviderApiKeySync(providerId: string): string | undefined {
@@ -28,6 +29,9 @@ export async function createEmbeddedModelRuntime(providerId: string): Promise<Mo
   });
 
   registerRuntimeProviders(modelRuntime);
+  if (getDomesticProviderPreset(providerId)) {
+    registerRuntimeModelProvider(modelRuntime, providerId);
+  }
 
   const runtimeProvider = modelRuntime.getProvider(providerId);
   const storedCredential = await credentials.read(providerId);

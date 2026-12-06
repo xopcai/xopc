@@ -30,7 +30,7 @@ export function CapabilityServiceConnections({ use, data, language, labels, onSa
   const [busy, setBusy] = useState(false);
   const setPending = useCallback((pending: boolean) => { setBusy(pending); onPendingChange?.(pending); }, [onPendingChange]);
   const voiceKind = use === 'transcription' ? 'stt' : use === 'speech' ? 'tts' : undefined;
-  const configuredIds = new Set(data.cards.filter(card => !modelsJsonPresetKeyForProviderId(card.id) || Boolean(data.customConfig?.providers?.[card.id])).map(card => card.id));
+  const configuredIds = new Set(data.cards.filter(card => card.modelCount > 0 || Boolean(data.customConfig?.providers?.[card.id])).map(card => card.id));
   const ids = [...new Set([...data.builtinRows.map(row => row.id), ...configuredIds])]
     .filter(id => !modelsJsonPresetKeyForProviderId(id) || configuredIds.has(id)).sort();
   const { data: catalog, error, isLoading, mutate } = useSWR(data.loading ? null : ['capability-service-connections', use, ids.join(',')], async () => {
