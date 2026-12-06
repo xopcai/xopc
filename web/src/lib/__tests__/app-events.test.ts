@@ -6,9 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const bridgeMocks = vi.hoisted(() => ({
   mutate: vi.fn((_matcher?: (key: unknown) => boolean) => Promise.resolve()),
+  invalidateConfiguredModelsCache: vi.fn(async () => {}),
   fetchJson: vi.fn(),
   topicListeners: new Map<string, { onEvent: (event: { topic: string; event: string; data: unknown }) => void; onGap?: () => void }>(),
 }));
+
+vi.mock('@/features/chat/api/registry-api', () => ({ invalidateConfiguredModelsCache: bridgeMocks.invalidateConfiguredModelsCache }));
 
 vi.mock('swr', async () => {
   const actual = await vi.importActual<typeof import('swr')>('swr');
@@ -47,6 +50,7 @@ vi.mock('@/lib/fetch', () => ({
 }));
 
 import { GatewayRealtimeBridge } from '@/features/gateway/gateway-realtime-bridge';
+import { dispatchGatewayRealtimeEvent } from '@/features/gateway/dispatch-realtime-event';
 import { dispatchAppEvent, subscribeAppEvent } from '@/lib/app-events';
 import { useGatewayStore } from '@/stores/gateway-store';
 
@@ -54,6 +58,7 @@ describe('app-events and GatewayRealtimeBridge coalescing', () => {
   beforeEach(() => {
     (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
     bridgeMocks.mutate.mockClear();
+    bridgeMocks.invalidateConfiguredModelsCache.mockClear();
     bridgeMocks.fetchJson.mockReset();
     bridgeMocks.topicListeners.clear();
     useGatewayStore.setState({ conversationId: undefined });
@@ -84,6 +89,16 @@ describe('app-events and GatewayRealtimeBridge coalescing', () => {
 
     expect(received).toEqual(['conv-1', 'conv-2']);
     expect(rawReceived).toEqual(['conv-1', 'conv-2', 'conv-3']);
+  });
+
+  it('revalidates open model pickers after model discovery or credential changes', async () => {
+    const root = createRoot(document.createElement('div'));
+    await act(async () => root.render(createElement(GatewayRealtimeBridge)));
+    for (const event of ['model-catalog.updated', 'models-json.updated', 'models-json.reloaded', 'provider.auth.changed']) {
+      dispatchGatewayRealtimeEvent(event, {});
+    }
+    expect(bridgeMocks.invalidateConfiguredModelsCache).toHaveBeenCalledTimes(4);
+    await act(async () => root.unmount());
   });
 
   it('coalesces initial discovery and burst resource.changed refreshes into one SWR mutate per microtask', async () => {

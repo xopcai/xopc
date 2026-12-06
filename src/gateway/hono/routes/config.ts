@@ -3,6 +3,7 @@ import type { Context, Hono } from 'hono';
 import { withGatewayConfigWriteLock } from '../lib/config-write-lock.js';
 
 import type { Config } from '../../../config/schema.js';
+import { loadModelsJson } from '../../../config/models-json.js';
 import { getTunnelService } from '../../../tunnel/tunnel-service.js';
 import { enumerateLanGatewayCandidates } from '../../host.js';
 import { buildSafeWebConfigPayload } from '../lib/config-payload.js';
@@ -92,6 +93,13 @@ export function registerConfigRoutes(authenticated: Hono, deps: AuthenticatedRou
     const result = await service.saveConfig(config, expectedConfig);
     if (!result.saved) {
       return c.json({ ok: false, error: result.error }, result.conflict ? 409 : 500);
+    }
+    if (body.providers) {
+      service.emit('provider.auth.changed', {});
+      const { config: models } = loadModelsJson();
+      if (Object.keys(body.providers).some(id => models.providers?.[id]?.modelDiscovery?.enabled)) {
+        void service.getModelCatalogSync().refreshProviders().catch(() => {});
+      }
     }
     const safeConfig = await buildSafeWebConfigPayload(service, { locale: localeFromRequest(c) });
     return c.json({ ok: true, payload: { config: safeConfig } });
