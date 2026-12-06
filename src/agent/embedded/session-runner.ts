@@ -27,6 +27,7 @@ import { createMcpSetupContinuationGuard } from '../mcp/continuation-guard.js';
 import { createXopcMcpDirectoryExtension } from '../mcp/server-directory.js';
 import {
   compactLargeMcpJsonResult,
+  createXopcMcpAppsCaptureExtension,
   createXopcMcpErrorRecoveryExtension,
   enhanceMcpToolError,
 } from '../mcp/tool-execution-enhancer.js';
@@ -522,7 +523,10 @@ export class EmbeddedSessionRunnerPool {
               },
             });
           },
-        }), createXopcMcpDirectoryExtension(mcp), createXopcMcpErrorRecoveryExtension()] : []),
+        }), createXopcMcpDirectoryExtension(mcp), createXopcMcpErrorRecoveryExtension(), createXopcMcpAppsCaptureExtension({
+          getConversationId: () => runtimeId,
+          getTranscriptId: () => transcriptId,
+        })] : []),
         createAgentProfileContextExtension(runtimeId),
       ],
     });

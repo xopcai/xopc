@@ -26,6 +26,8 @@ import {
   ProjectContextSaveOutputSchema,
   ProjectContextRemoveInputSchema,
   ProjectContextRemoveOutputSchema,
+  ProductReadContracts,
+  projectComparisonIdsSchema,
 } from '@xopcai/gateway-contract';
 
 import type { CapabilityContext, CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
@@ -254,6 +256,28 @@ export async function handleDirectWorkspaceCommand(
       ...details,
       result: { ok: true, ...result, ...(command === 'list' && projectId ? { projectId } : {}) },
       delivery: deliveryForXopcResult(mode, command, result, dryRun),
+    });
+  }
+
+  if (mode === 'project' && command === 'compare') {
+    const ids = projectComparisonIdsSchema.safeParse(args.projectIds);
+    if (!ids.success) return errorText('projectIds must contain two to four distinct project IDs', details);
+    const context: CapabilityContext = {
+      principalId: `agent:${deps.getCurrentAgentId?.() ?? 'main'}`,
+      surface: 'agent',
+      scopes: ['workspace.read'],
+      authorize: deps.authorizeCapability ?? (() => true),
+      signal,
+    };
+    const projects = await Promise.all(ids.data.map(async id => {
+      const result = await capabilities.call('xopc.projects.get', { id }, context);
+      return ProductReadContracts['xopc.projects.get'].output.parse(result).project;
+    }));
+    const { buildProjectComparison } = await import('../../projects/project-comparison.js');
+    return okText({
+      ...details,
+      result: { ok: true, projects },
+      delivery: dryRun ? undefined : buildProjectComparison(projects),
     });
   }
 
