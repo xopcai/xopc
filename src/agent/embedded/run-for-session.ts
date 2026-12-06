@@ -5,7 +5,13 @@ import { connectionObjectiveContext } from '../context/connection-objective-cont
 import { traceRun, startObservation, traceOperation, setTraceIdentity } from '../../observability/runtime.js';
 import { publishVoiceChatMessage } from '../../voice/realtime/chat-publication.js';
 import { isNaturalVoiceDelegation } from '../../session/voice-transcript.js';
-import { isXopcDatabaseOpen, getSessionMetadata } from '../../storage/sqlite/index.js';
+import {
+  formatHiddenContextsForPrompt,
+  isXopcDatabaseOpen,
+  getSessionMetadata,
+  listPendingHiddenContexts,
+  markHiddenContextsConsumed,
+} from '../../storage/sqlite/index.js';
 import { findSessionInputByRunId } from '../../storage/sqlite/session-input-repository.js';
 import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
 import { parseTurnOutcome } from '@xopcai/gateway-contract';
@@ -92,7 +98,9 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
   let idleJob: Parameters<typeof idleScheduler.endTurn>[2];
   let turnCompleted = false;
   const runId = params.runId ?? crypto.randomUUID();
-  const voiceTranscriptId = params.presentation === 'voice' && isXopcDatabaseOpen() ? getSessionMetadata(conversationId)?.transcriptId : undefined;
+  const runTranscriptId = isXopcDatabaseOpen() ? getSessionMetadata(conversationId)?.transcriptId : undefined;
+  const voiceTranscriptId = params.presentation === 'voice' ? runTranscriptId : undefined;
+  let injectedHiddenContextIds: string[] = [];
   const taskContinuation = getTaskContinuation(conversationId, runId);
   const config = params.getConfig?.();
   if (config) setTraceIdentity({ agentId: resolveEffectiveAgentProfileForSession(conversationId).agentId });
@@ -115,6 +123,13 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
       deadlineAtMs: supervisor.deadlineAtMs,
     }, result.ok ? 'Agent run completed' : `Agent run ended: ${result.errorMessage ?? 'unknown failure'}`);
     turnCompleted = result.ok && result.stopReason !== 'connection_required' && result.stopReason !== 'clarification_required' && result.stopReason !== 'secret_request_required' && result.stopReason !== 'browser_assistance_required';
+    if (turnCompleted && injectedHiddenContextIds.length > 0 && isXopcDatabaseOpen()) {
+      try {
+        markHiddenContextsConsumed(injectedHiddenContextIds, runId);
+      } catch (err) {
+        log.warn({ err, conversationId, runId, phase: 'consume_hidden_contexts' }, 'Failed to mark UI hidden contexts consumed');
+      }
+    }
     if (voiceTranscriptId && isNaturalVoiceDelegation(findSessionInputByRunId(conversationId, runId))) {
       const text = result.ok ? result.lastAssistantText
         : result.terminationReason === 'user_cancelled' || result.terminationReason === 'parent_cancelled'
@@ -239,9 +254,15 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
     const baseSystemPrompt = params.stableSystemContext
       ? appendStablePromptSection(agent.state.systemPrompt ?? '', params.stableSystemContext)
       : (agent.state.systemPrompt ?? '');
+    const pendingHiddenContexts = runTranscriptId && isXopcDatabaseOpen()
+      ? listPendingHiddenContexts(conversationId, runTranscriptId)
+      : [];
+    injectedHiddenContextIds = pendingHiddenContexts.map(item => item.id);
+    const hiddenContextPrompt = formatHiddenContextsForPrompt(pendingHiddenContexts) ?? '';
     const systemPrompt = appendDynamicPromptSection(baseSystemPrompt,
       [
         params.dynamicSystemContext,
+        hiddenContextPrompt,
         connectionObjectiveContext(conversationId),
         buildMediaGenerationContextPrompt(conversationId),
         source
