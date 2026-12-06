@@ -1411,4 +1411,6 @@
     <string name="dock_search_page">Find on page</string>
     <string name="dock_search_no_results">No matching results</string>
     <string name="dock_search_hint">Search features</string>
+    <string name="automation_search">Search automations</string>
+    <string name="clear_filters">Clear filters</string>
 </resources>

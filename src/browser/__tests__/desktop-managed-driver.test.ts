@@ -1,0 +1,137 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  DESKTOP_MANAGED_BROWSER_DESCRIPTOR,
+  DESKTOP_MANAGED_BROWSER_TOOL,
+  EMBEDDED_BROWSER_PROTOCOL_VERSION,
+} from '@xopcai/browser-control-contract/embedded';
+
+import { BrowserConfigSchema } from '../../config/schema.js';
+import { createBrowserDriver } from '../drivers/create-driver.js';
+import { DesktopManagedBrowserDriver, findDesktopManagedBrowserEndpoint } from '../drivers/desktop-managed-driver.js';
+import { checkBrowserReadiness } from '../readiness.js';
+
+describe('DesktopManagedBrowserDriver & Electron native WebContentsView routing', () => {
+  afterEach(() => {
+    delete process.env.XOPC_SERVICE_MARKER;
+  });
+
+  function makeEndpointTools(invokeImpl = vi.fn()) {
+    const endpoint = {
+      endpointId: 'ep-electron-local',
+      kind: 'desktop' as const,
+      localTransport: true,
+      lastHeartbeatAt: Date.now(),
+      tools: [{ descriptor: DESKTOP_MANAGED_BROWSER_DESCRIPTOR, revision: 'rev-1' }],
+    };
+    return {
+      registry: {
+        list: () => [endpoint],
+        get: (id: string) => (id === endpoint.endpointId ? endpoint : undefined),
+        getTool: (id: string, name: string) => (id === endpoint.endpointId && name === DESKTOP_MANAGED_BROWSER_TOOL ? endpoint.tools[0] : undefined),
+      },
+      invocations: {
+        invoke: invokeImpl,
+      },
+    } as any;
+  }
+
+  it('selects native DesktopManagedBrowserDriver automatically inside Electron for default built-in browser', async () => {
+    process.env.XOPC_SERVICE_MARKER = 'electron';
+    const endpoints = makeEndpointTools();
+    const cfg = BrowserConfigSchema.parse(undefined);
+    expect(cfg.driver).toEqual({ kind: 'playwright', headless: true });
+    expect(findDesktopManagedBrowserEndpoint(endpoints)).toBe('ep-electron-local');
+
+    const driver = await createBrowserDriver(cfg, endpoints, {
+      getConversationId: () => 'conv-electron-1',
+    });
+    expect(driver).toBeInstanceOf(DesktopManagedBrowserDriver);
+    expect(driver.kind).toBe('desktop');
+
+    expect(await checkBrowserReadiness({ browser: cfg } as any, { desktopManagedConnected: true })).toBeNull();
+  });
+
+  it('forwards session lifecycle, navigate/extract actions, and Mobile/Web live screencast handle over desktop endpoint', async () => {
+    const invoke = vi.fn(async ({ arguments: req }: { arguments: Record<string, unknown> }) => {
+      if (req.op === 'createSession' || req.op === 'closeSession' || req.op === 'dispatchInput') {
+        return { content: [{ type: 'json', value: { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true } }] };
+      }
+      if (req.op === 'action') {
+        return {
+          content: [{
+            type: 'json',
+            value: {
+              version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+              ok: true,
+              result: {
+                ok: true,
+                receipt: {
+                  action: 'navigate',
+                  risk: 'read',
+                  durationMs: 12,
+                  verified: true,
+                  observation: {
+                    sessionId: String(req.sessionId),
+                    tabId: 'tab-native-1',
+                    revision: 1,
+                    documentId: 'doc-1',
+                    url: 'http://localhost:3100/zh',
+                    title: 'xopc · AI 助理',
+                    nodes: [],
+                    changes: { added: [], changed: [], removed: [] },
+                  },
+                },
+              },
+            },
+          }],
+        };
+      }
+      if (req.op === 'captureFrame') {
+        return {
+          content: [{
+            type: 'json',
+            value: {
+              version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+              ok: true,
+              frame: {
+                data: Buffer.from('jpeg-bytes').toString('base64'),
+                mimeType: 'image/jpeg',
+                width: 1440,
+                height: 900,
+                url: 'http://localhost:3100/zh',
+                title: 'xopc · AI 助理',
+              },
+            },
+          }],
+        };
+      }
+      throw new Error(`Unexpected op ${String(req.op)}`);
+    });
+
+    const endpoints = makeEndpointTools(invoke);
+    const driver = new DesktopManagedBrowserDriver({
+      endpointTools: endpoints,
+      endpointId: 'ep-electron-local',
+      getConfig: () => BrowserConfigSchema.parse(undefined),
+      getConversationId: () => 'conv-42',
+    });
+
+    await driver.createSession('sess-1');
+    const nav = await driver.navigate('sess-1', { action: 'navigate', url: 'http://localhost:3100/zh' });
+    expect(nav.ok).toBe(true);
+
+    const liveHandle = driver.getLiveHandle('sess-1');
+    expect(liveHandle).toBeDefined();
+    expect(liveHandle?.getUrl()).toBe('http://localhost:3100/zh');
+    await liveHandle?.dispatchInput({ kind: 'key', key: 'Enter' });
+
+    await driver.closeSession('sess-1');
+    expect(invoke.mock.calls.map(([c]) => c.arguments.op)).toEqual([
+      'createSession',
+      'action',
+      'dispatchInput',
+      'closeSession',
+    ]);
+    expect(invoke.mock.calls[0]?.[0].arguments.conversationId).toBe('conv-42');
+  });
+});

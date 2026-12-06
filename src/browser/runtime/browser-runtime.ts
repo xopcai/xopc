@@ -49,6 +49,7 @@ export class BrowserRuntime {
   private driverKey: string | null = null;
   private connecting?: Promise<BrowserDriver>;
   private readonly opening = new Map<string, Promise<RuntimeSession>>();
+  private readonly pendingSessionTaskKeys = new Map<string, string>();
   private sessionsByTask = new Map<string, RuntimeSession>();
   private readonly activeActions = new Map<string, Promise<unknown>>();
   private readonly pinnedTasks = new Set<string>();
@@ -88,6 +89,15 @@ export class BrowserRuntime {
 
   getSessionId(taskKey: string): string | undefined {
     return this.sessionsByTask.get(taskKey)?.id;
+  }
+
+  getTaskKeyForSession(sessionId: string): string | undefined {
+    const pending = this.pendingSessionTaskKeys.get(sessionId);
+    if (pending) return pending;
+    for (const [taskKey, session] of this.sessionsByTask) {
+      if (session.id === sessionId) return taskKey;
+    }
+    return undefined;
   }
 
   getLastObservationForTask(taskKey: string): BrowserObservation | undefined {
@@ -525,7 +535,12 @@ export class BrowserRuntime {
   private async openSession(taskKey: string): Promise<RuntimeSession> {
     const session = { id: randomUUID(), taskKey, lastUsedAt: Date.now() };
     const driver = await this.getDriver();
-    await driver.createSession(session.id);
+    this.pendingSessionTaskKeys.set(session.id, taskKey);
+    try {
+      await driver.createSession(session.id);
+    } finally {
+      this.pendingSessionTaskKeys.delete(session.id);
+    }
     this.sessionsByTask.set(taskKey, session);
     this.options.emit?.('browser.session.started', { sessionId: session.id, taskKey, driver: driver.kind });
     return session;

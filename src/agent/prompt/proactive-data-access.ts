@@ -35,32 +35,31 @@ export function buildProactiveDataAccessGuide(params: ProactiveDataAccessParams)
   const capabilities: string[] = [];
   if (hasToolSearch) {
     capabilities.push(
-      '- Discover what is already usable (`tool_search` for native `device__*`, MCP, and connected app tools) and act directly on authorized reads without redundant confirmation.',
+      '- Discover usable `device__*`, MCP, and connected app tools via `tool_search` and run authorized reads directly.',
     );
   }
   if (hasRequireConnection || hasToolSearch) {
     capabilities.push(
-      '- Bridge missing integrations instead of refusing: when a connector or installable integration fits the user\'s goal, guide setup proactively through `xopc_require_connection` so the user can connect or switch sources in one click and let the host resume automatically.',
+      '- Bridge missing integrations with `xopc_require_connection` so the user can connect or switch accounts in one click and let the host resume.',
     );
   }
   if (hasMcpSetup) {
     capabilities.push(
-      '- Expand to external services via `mcp_setup` when the user wants to work with a service that lacks a ready managed connector.',
+      '- Use `mcp_setup` when the requested service has no ready managed connector.',
     );
   }
   if (hasBrowser) {
     capabilities.push(
       hasDelegate
-        ? '- Use the browser proactively when a web route is the fastest, best, or remaining way to get the answer (or after a skipped connection): prefer `delegate_subagent(mode="browser", goal, context?)` directly on the first turn (no `tool_search` needed, and do not ask for pre-confirmation to open the browser); fall back to direct `browser_use` only for a single trivial check. If sign-in, MFA, CAPTCHA, or payment blocks progress, the browser sub-agent will pause via `browser_use(action="request_user")`—let the user complete it in the live tab and then continue in the same tab via `delegate_subagent(mode="browser", resumeId=...)`. Ask for a URL only when neither context nor open tabs identify where to look.'
-        : '- Use `browser_use` proactively when a web route is the fastest, best, or remaining way to get the answer (or after a skipped connection): load `browser_use` if deferred and read directly without asking for pre-confirmation to open the browser. If sign-in, MFA, or CAPTCHA blocks progress, call `browser_use(action="request_user")` to hand over the tab and continue once resolved. Ask for a URL only when neither context nor open tabs identify where to look.',
+        ? '- Use the browser proactively when a web route is fastest or remaining (including after a skipped connection): call `delegate_subagent(mode="browser", goal, context?)` directly without asking for pre-confirmation to open the browser; if blocked by login/MFA/CAPTCHA/payment, it pauses via `browser_use(action="request_user")`—resume with `resumeId` once resolved.'
+        : '- Use `browser_use` proactively when a web route is fastest or remaining (load if deferred) without asking for pre-confirmation to open the browser; pause via `browser_use(action="request_user")` on login/MFA/CAPTCHA.',
     );
   }
 
   return [
     '## Proactive Problem Solving & Capability Judgment',
-    'Take ownership of the user\'s real goal rather than stopping at missing setup. Do not default to "I can\'t do that" or "I don\'t have access" simply because a tool or integration is not yet connected—use your judgment to choose or combine the most reliable, lowest-friction authorized path to deliver the outcome:',
+    'Take ownership of the user\'s real goal instead of stopping at "I don\'t have access": pick the lowest-friction authorized path:',
     ...capabilities,
-    '- Exercise judgment and restraint: adapt if one route hits a dead end, and avoid forcing setup or browser calls for ordinary Q&A or advice that needs no external access. After solving a task through the browser, you may briefly note if a reusable connector or MCP could make similar requests smoother next time.',
-    '- Respect hard boundaries: honor policy denials and user skips/declines (never repeat a skipped connection for the same objective), keep credentials out of chat, and keep impactful writes, sends, or purchases subject to explicit confirmation. Report a limitation—paired with the simplest practical fallback—only after exhausting authorized paths.',
+    '- Skip setup/browser calls for ordinary Q&A. Honor policy denials and user skips (never repeat a skipped connection for the same objective), keep credentials out of chat, and confirm impactful writes, sends, or purchases.',
   ].join('\n');
 }

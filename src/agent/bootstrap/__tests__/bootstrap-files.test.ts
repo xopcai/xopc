@@ -69,6 +69,23 @@ describe('bootstrap-files', () => {
     expect(context[0]?.content).toContain('truncated');
   });
 
+  it('omits unmodified stock TOOLS.md placeholders while keeping customized notes', () => {
+    const legacyStock = [
+      '# TOOLS.md - Local Notes',
+      '- home-server → 192.168.1.100, user: admin',
+      '- Preferred voice: "Nova" (warm, slightly British)',
+      'Add whatever helps you do your job. This is your cheat sheet.',
+    ].join('\n');
+    const currentStock = '# TOOLS.md - Local Notes\n\nRecord environment-specific notes here (SSH aliases, device nicknames, local endpoints, preferred TTS voices).';
+    const customized = '# TOOLS.md - Local Notes\n\n- prod-box → 10.0.0.42';
+
+    expect(buildBootstrapContextFiles([{ name: 'TOOLS.md', path: '/p/TOOLS.md', content: legacyStock, missing: false }])).toEqual([]);
+    expect(buildBootstrapContextFiles([{ name: 'TOOLS.md', path: '/p/TOOLS.md', content: currentStock, missing: false }])).toEqual([]);
+    const kept = buildBootstrapContextFiles([{ name: 'TOOLS.md', path: '/p/TOOLS.md', content: customized, missing: false }]);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]?.content).toContain('10.0.0.42');
+  });
+
   it('resolveBootstrapContextSync returns contextFiles', () => {
     seedConversationFixtures();
     const profileDir = fixtureProfileDir('xopc-bootstrap-sync-');
