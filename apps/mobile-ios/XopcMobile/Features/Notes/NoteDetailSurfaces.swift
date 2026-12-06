@@ -77,19 +77,29 @@ extension NoteDetailView {
         }
     }
 
-    @ViewBuilder
     private func voiceReadingContent(_ note: NoteDetail) -> some View {
-        SegmentedTabs(
-            options: VoiceNoteTab.allCases.map {
-                SegmentOption(id: $0, title: $0.title, accessibilityID: "voice-note-tab-\($0.rawValue)")
-            },
-            selected: voiceTab,
-            label: "语音笔记视图"
-        ) { nextTab in
+        VStack(alignment: .leading, spacing: 14) {
+            SegmentedTabs(
+                options: VoiceNoteTab.allCases.map {
+                    SegmentOption(id: $0, title: $0.title, accessibilityID: "voice-note-tab-\($0.rawValue)")
+                },
+                selected: voiceTab,
+                label: "语音笔记视图",
+                swipeToSelect: true
+            ) { nextTab in
+                voiceTab = nextTab
+            }
+            .padding(.top, 2)
+
+            voiceTabBody(note)
+        }
+        .pageSelectionSwipe(VoiceNoteTab.allCases, selected: voiceTab) { nextTab in
             voiceTab = nextTab
         }
-        .padding(.top, 2)
+    }
 
+    @ViewBuilder
+    private func voiceTabBody(_ note: NoteDetail) -> some View {
         switch voiceTab {
         case .summary:
             if let discussion {

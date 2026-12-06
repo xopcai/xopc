@@ -4,11 +4,13 @@ import SwiftUI
 
 struct AutomationsView: View {
     @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let configuration: GatewayConfiguration
     let onOpenConversation: (String, String, String) -> Void
 
     @State private var items: [AutomationRecord] = []
     @AppStorage("navigation.automation-filter") private var filter = "all"
+    @State private var pagerProgress = PageScrollProgress()
     @State private var searchText = ""
     @State private var searchOpen = false
     @State private var examplesOpen = false
@@ -21,67 +23,10 @@ struct AutomationsView: View {
     @FocusState private var isSearchFocused: Bool
 
     var body: some View {
-        let visible = visibleItems
-        return List {
-            if isLoading, items.isEmpty {
-                ProgressListSkeleton()
-            } else if visible.isEmpty, filter != "all" || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                VStack(spacing: 8) {
-                    Text("没有匹配的自动化").foregroundStyle(mobileTheme.secondary)
-                    Button("清除筛选") { filter = "all"; searchText = "" }
-                }
-                .frame(maxWidth: .infinity).padding(.vertical, 24)
-                .listRowBackground(Color.clear).listRowSeparator(.hidden)
-            } else {
-                ForEach(visible) { automation in
-                    ZStack(alignment: .topTrailing) {
-                        Button {
-                            selectedAutomationID = automation.id
-                        } label: {
-                            AutomationListRow(automation: automation)
-                                .padding(.trailing, 38)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("automation-\(automation.id)")
-
-                        AutomationActionsMenu(automation: automation, inList: true, busy: workingID != nil,
-                                              onEdit: { editingAutomation = automation },
-                                              onToggle: { Task { await toggle(automation) } },
-                                              onDelete: { Task { await delete(automation) } })
-                            .padding(2)
-                    }
-                    .listRowSeparator(.hidden)
-                    .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(18)))
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: MobileDesignTokens.pagePaddingX, bottom: 4,
-                                              trailing: MobileDesignTokens.pagePaddingX))
-                }
-            }
-            if !isLoading, error == nil, filter == "all", searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                if items.isEmpty {
-                    Text("你想安排什么？")
-                        .foregroundStyle(mobileTheme.secondary)
-                        .frame(maxWidth: .infinity).padding(.vertical, 16)
-                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                } else {
-                    Button {
-                        examplesOpen.toggle()
-                    } label: {
-                        Label("从这里开始", systemImage: examplesOpen ? "chevron.up" : "chevron.down")
-                            .font(.subheadline).foregroundStyle(mobileTheme.secondary)
-                            .frame(minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("automation-ideas-toggle")
-                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                }
-                if items.isEmpty || examplesOpen {
-                    AutomationExamples(scope: .workspace) { setupPrompt = $0 }
-                }
-            }
+        MobilePagePager(pages: filterOptions.map(\.id), selection: $filter, progress: pagerProgress) { page in
+            automationsList(for: page)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
+        .accessibilityIdentifier("automations-pager")
         .background(mobileTheme.canvas)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 8) {
@@ -90,13 +35,15 @@ struct AutomationsView: View {
                                     accessibilityID: "automation-search")
                 }
                 SegmentedTabs(options: filterOptions, selected: filter, label: "筛选", minimumSegmentWidth: 56,
-                              swipeToSelect: true) { filter = $0 }
-                    .accessibilityIdentifier("automation-filter-tabs")
+                              swipeToSelect: true, pagerProgress: pagerProgress)
+                { next in
+                    MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = next }
+                }
+                .accessibilityIdentifier("automation-filter-tabs")
             }
             .padding(.horizontal, MobileDesignTokens.pagePaddingX).padding(.bottom, 8)
             .background(mobileTheme.canvas)
         }
-        .refreshable { await load() }
         .task { await load() }
         .mobilePlainPageTitle(Text("自动化"))
         .mobileSearchBack(searchOpen) {
@@ -131,6 +78,83 @@ struct AutomationsView: View {
         .alert("无法读取自动化", isPresented: errorBinding) { Button("好", role: .cancel) {} } message: { Text(error ?? "未知错误") }
     }
 
+    private func automationsList(for pageFilter: String) -> some View {
+        let visible = visibleItems(for: pageFilter)
+        return List {
+            if isLoading, items.isEmpty {
+                ProgressListSkeleton()
+            } else if visible.isEmpty, pageFilter != "all" || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                VStack(spacing: 8) {
+                    Text("没有匹配的自动化").foregroundStyle(mobileTheme.secondary)
+                    Button("清除筛选") {
+                        MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = "all" }
+                        searchText = ""
+                    }
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 24)
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+            } else {
+                ForEach(visible) { automation in
+                    automationRow(automation)
+                }
+            }
+            if !isLoading, error == nil, pageFilter == "all", searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                automationExamplesRows
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .refreshable { await load() }
+    }
+
+    private func automationRow(_ automation: AutomationRecord) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Button {
+                selectedAutomationID = automation.id
+            } label: {
+                AutomationListRow(automation: automation)
+                    .padding(.trailing, 38)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("automation-\(automation.id)")
+
+            AutomationActionsMenu(automation: automation, inList: true, busy: workingID != nil,
+                                  onEdit: { editingAutomation = automation },
+                                  onToggle: { Task { await toggle(automation) } },
+                                  onDelete: { Task { await delete(automation) } })
+                .padding(2)
+        }
+        .listRowSeparator(.hidden)
+        .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(18)))
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 4, leading: MobileDesignTokens.pagePaddingX, bottom: 4,
+                                  trailing: MobileDesignTokens.pagePaddingX))
+    }
+
+    @ViewBuilder
+    private var automationExamplesRows: some View {
+        if items.isEmpty {
+            Text("你想安排什么？")
+                .foregroundStyle(mobileTheme.secondary)
+                .frame(maxWidth: .infinity).padding(.vertical, 16)
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+        } else {
+            Button {
+                examplesOpen.toggle()
+            } label: {
+                Label("从这里开始", systemImage: examplesOpen ? "chevron.up" : "chevron.down")
+                    .font(.subheadline).foregroundStyle(mobileTheme.secondary)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("automation-ideas-toggle")
+            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+        }
+        if items.isEmpty || examplesOpen {
+            AutomationExamples(scope: .workspace) { setupPrompt = $0 }
+        }
+    }
+
     private var filterOptions: [SegmentOption<String>] {
         [
             SegmentOption(id: "all", title: "全部", accessibilityID: "automation-filter-all"),
@@ -140,9 +164,9 @@ struct AutomationsView: View {
         ]
     }
 
-    private var visibleItems: [AutomationRecord] {
+    private func visibleItems(for pageFilter: String) -> [AutomationRecord] {
         searchedItems.filter { item in
-            switch filter {
+            switch pageFilter {
             case "enabled": item.enabled
             case "paused": !item.enabled
             case "attention": ["failed", "timeout", "timed_out"].contains(item.state?.lastRunStatus ?? "")

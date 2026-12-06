@@ -7,7 +7,9 @@ import {
   chatSidebarDragProgress,
   isSidebarGestureSuppressed,
   SEGMENTED_PAGE_RIGHT_PAN_TAG,
+  SEGMENTED_PAGER_ID_PREFIX,
   shouldOpenChatSidebar,
+  shouldYieldSidebarPanToPager,
   shouldYieldSidebarPanToTag,
 } from '../entry/src/main/ets/common/chatSidebarGesture.ets';
 
@@ -40,6 +42,9 @@ describe('chat sidebar swipe', () => {
     expect(CHAT_MESSAGE_TAP_SLOP_VP).toBeLessThan(CHAT_SIDEBAR_PAN_DISTANCE_VP);
     expect(shouldYieldSidebarPanToTag(SEGMENTED_PAGE_RIGHT_PAN_TAG)).toBe(true);
     expect(shouldYieldSidebarPanToTag('other-gesture')).toBe(false);
+    expect(shouldYieldSidebarPanToPager(`${SEGMENTED_PAGER_ID_PREFIX}tasks`, false)).toBe(true);
+    expect(shouldYieldSidebarPanToPager(`${SEGMENTED_PAGER_ID_PREFIX}tasks`, true)).toBe(false);
+    expect(shouldYieldSidebarPanToPager('other-list', false)).toBe(false);
 
     expect(isSidebarGestureSuppressed(true, 0, 1000)).toBe(true);
     expect(isSidebarGestureSuppressed(false, 1180, 1100)).toBe(true);
@@ -65,6 +70,7 @@ describe('chat sidebar swipe', () => {
     expect(library).toContain('.onClick((): void => { void this.open(item.id, item); }, SEGMENTED_PAGE_TAP_SLOP_VP)');
     expect(segmented).toContain('handler.tag(SEGMENTED_PAGE_RIGHT_PAN_TAG)');
     expect(home).toContain('shouldYieldSidebarPanToTag(recognizer.getTag())');
+    expect(home).toContain('shouldYieldSidebarPanToPager(target.getId(), target.isBegin())');
     expect(home).toContain('isRootTabClickSuppressed()');
   });
 

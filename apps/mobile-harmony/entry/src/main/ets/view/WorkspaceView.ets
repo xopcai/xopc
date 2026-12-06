@@ -1,8 +1,10 @@
 import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, xopcBackIcon } from '../common/designTokens';
+import { SEGMENTED_PAGER_ID_PREFIX } from '../common/chatSidebarGesture';
 import { xopcConfirmDialog, xopcSheetOptions } from '../common/dialogActions';
-import { xopcClickEffect } from '../common/motionTokens';
+import { xopcClickEffect, xopcPagerAnimated, xopcPagerDuration } from '../common/motionTokens';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { appSettings } from '../service/settings';
-import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcSegmentedTabs, XopcSegmentOption } from './SegmentedTabs';
+import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcPagerProgress, XopcSegmentedTabs, XopcSegmentOption } from './SegmentedTabs';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import {
   XopcSection, XopcWorkspaceItem, XopcAutomationRun, XopcMobileTaskDetail,
@@ -89,6 +91,7 @@ struct XopcAutomationActionMenu {
 @ComponentV2
 export struct XopcWorkspaceView {
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
   @Param section: XopcSection = 'tasks';
   @Param heading: ResourceStr = '';
   @Param initialId: string = '';
@@ -102,11 +105,14 @@ export struct XopcWorkspaceView {
   @Event onExit: () => void = (): void => {};
   @Event onCreated: (page: string, id: string) => void = (_page: string, _id: string): void => {};
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
+  @Event onFilterSwipeRightChanged: (canSwipeRight: boolean) => void = (_canSwipeRight: boolean): void => {};
   @Local model: XopcWorkspaceViewModel = new XopcWorkspaceViewModel();
   @Local search: string = '';
   @Local searchOpen: boolean = false;
   @Local automationIdeasOpen: boolean = false;
   @Local filter: string = 'all';
+  private filterPager: SwiperController = new SwiperController();
+  private pagerProgress: XopcPagerProgress = new XopcPagerProgress();
   @Local agentId: string = '';
   @Local agents: XopcChatAgent[] = [];
   @Local defaultAgent: string = '';
@@ -133,6 +139,7 @@ export struct XopcWorkspaceView {
     if (this.section === 'automations') {
       this.filter = appSettings.pageSelection('automation-filter', ['all', 'primary', 'secondary', 'attention'], 'all');
     }
+    this.notifyFilterSwipeRight();
     if (this.initialTaskAction) void this.openTaskAction();
     else this.model.start(this.section, this.initialId, this.createOnAppear, this.projectId);
     if (this.section === 'tasks') this.loadAgents();
@@ -383,8 +390,16 @@ export struct XopcWorkspaceView {
     return filter === 'primary' ? item.enabled === true : item.enabled !== true;
   }
 
-  private filteredItems(): XopcWorkspaceItem[] {
-    return this.model.items.filter((item: XopcWorkspaceItem): boolean => this.matchesFilter(item));
+  private filteredItems(filter: string = this.filter): XopcWorkspaceItem[] {
+    return this.model.items.filter((item: XopcWorkspaceItem): boolean => this.matchesFilter(item, filter));
+  }
+
+  private filterIndex(key: string = this.filter): number {
+    return Math.max(0, this.filterOptions().findIndex((option: XopcSegmentOption): boolean => option.key === key));
+  }
+
+  private notifyFilterSwipeRight(): void {
+    this.onFilterSwipeRightChanged(this.filterIndex() > 0);
   }
 
   private filterCount(filter: string): number {
@@ -420,8 +435,23 @@ export struct XopcWorkspaceView {
   }
 
   private selectFilter(key: string): void {
+    const previous = this.filterIndex();
+    const target = this.filterOptions().findIndex((option: XopcSegmentOption): boolean => option.key === key);
     this.filter = key;
     if (this.section === 'automations') appSettings.rememberPageSelection('automation-filter', key);
+    this.notifyFilterSwipeRight();
+    if (target >= 0 && target !== previous) {
+      this.filterPager.changeIndex(target, xopcPagerAnimated(this.layout.reduceMotion, target - previous));
+    }
+  }
+
+  private commitFilterIndex(index: number): void {
+    const options = this.filterOptions();
+    const next = options[index]?.key;
+    if (!next || next === this.filter) return;
+    this.filter = next;
+    if (this.section === 'automations') appSettings.rememberPageSelection('automation-filter', next);
+    this.notifyFilterSwipeRight();
   }
 
   private clearListFilters(): void {
@@ -953,18 +983,36 @@ export struct XopcWorkspaceView {
           },
         })
       }
-      XopcSegmentedTabs({ options: this.filterOptions(), selectedKey: this.filter, segmentMin: 56, swipeToSelect: true,
+      XopcSegmentedTabs({ options: this.filterOptions(), selectedKey: this.filter, pagerProgress: this.pagerProgress,
+        segmentMin: 56, swipeToSelect: true,
         onSelect: (key: string): void => { this.selectFilter(key); } })
     }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 }).alignItems(HorizontalAlign.Start)
+    Swiper(this.filterPager) {
+      ForEach(this.filterOptions(), (option: XopcSegmentOption) => {
+        this.filterPage(option.key)
+      }, (option: XopcSegmentOption): string => option.key)
+    }.id(SEGMENTED_PAGER_ID_PREFIX + this.section).index(this.filterIndex())
+      .loop(false).indicator(false).cachedCount(1)
+      .duration(xopcPagerDuration(this.layout.reduceMotion))
+      .onContentDidScroll((_selected: number, index: number, position: number, length: number): void => {
+        this.pagerProgress.update(index, position, length);
+      })
+      .onAnimationEnd((): void => { this.pagerProgress.reset(); })
+      .onChange((index: number): void => { this.commitFilterIndex(index); })
+      .layoutWeight(1).width('100%').clip(true)
+  }
+
+  @Builder
+  filterPage(pageFilter: string) {
     List({ space: 8 }) {
       if (this.model.busy && !this.model.items.length) {
         ListItem() { XopcListSkeleton() }
       }
-      ForEach(this.filteredItems(), (item: XopcWorkspaceItem) => {
+      ForEach(this.filteredItems(pageFilter), (item: XopcWorkspaceItem) => {
         ListItem() { if (this.section === 'automations') this.automationCard(item); else this.workspaceCard(item); }
       }, (item: XopcWorkspaceItem): string => item.id + ':' + item.version + ':' + item.title + ':' + (item.displayStatus || item.status))
       if (!this.model.busy && this.section === 'automations' && !this.model.error && !this.model.hasMore
-        && this.filter === 'all' && !this.search.trim() && !this.model.loadedSearch) {
+        && pageFilter === 'all' && !this.search.trim() && !this.model.loadedSearch) {
         ListItem() {
           Column({ space: 14 }) {
             if (!this.model.items.length) {
@@ -987,11 +1035,11 @@ export struct XopcWorkspaceView {
             }
           }.width('100%')
         }
-      } else if (!this.model.busy && !this.model.hasMore && this.filteredItems().length === 0) {
+      } else if (!this.model.busy && !this.model.hasMore && this.filteredItems(pageFilter).length === 0) {
         ListItem() {
-          if (this.filter !== 'all' || this.search.trim() || this.model.loadedSearch) {
+          if (pageFilter !== 'all' || this.search.trim() || this.model.loadedSearch) {
             XopcEmptyHint({ message: $r('app.string.workspace_no_matches'), centered: true,
-              actionLabel: !this.embeddedInWorkbench || this.filter !== 'all' ? $r('app.string.clear_filters') : '', onAction: (): void => { this.clearListFilters(); } })
+              actionLabel: !this.embeddedInWorkbench || pageFilter !== 'all' ? $r('app.string.clear_filters') : '', onAction: (): void => { this.clearListFilters(); } })
           } else {
             XopcEmptyHint({ message: this.section === 'projects' ? $r('app.string.projects_empty') : $r('app.string.tasks_empty'),
               centered: true, actionLabel: this.createLabel(), onAction: (): void => { this.openCreate(); } })
@@ -1004,7 +1052,8 @@ export struct XopcWorkspaceView {
             onLoad: (): void => { void this.model.list(this.model.loadedSearch, true); } })
         }
       }
-    }.layoutWeight(1).padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X }).contentEndOffset(this.bottomChromeInset + 20).width('100%').scrollBar(BarState.Off)
+    }.height('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X }).contentEndOffset(this.bottomChromeInset + 20).width('100%').scrollBar(BarState.Off)
+      .accessibilityLevel(pageFilter === this.filter ? 'auto' : 'no-hide-descendants')
   }
 
   private async editAutomation(item: XopcWorkspaceItem, fromList: boolean): Promise<void> {
