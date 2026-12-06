@@ -131,6 +131,7 @@ jobs:
           fi
           xcrun simctl bootstatus "$simulator_id" -b
           xcodebuild \
+            -skipPackagePluginValidation \
             -project XopcMobile.xcodeproj \
             -scheme XopcMobile \
             -destination "platform=iOS Simulator,id=$simulator_id" \
@@ -220,6 +221,7 @@ jobs:
           export_path="$RUNNER_TEMP/xopc-native-ios-export"
           options_path="$RUNNER_TEMP/ExportOptions.plist"
           xcodebuild \
+            -skipPackagePluginValidation \
             -project XopcMobile.xcodeproj \
             -scheme XopcMobile \
             -configuration Release \
