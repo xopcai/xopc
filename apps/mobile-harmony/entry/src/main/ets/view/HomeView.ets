@@ -1212,6 +1212,7 @@ export struct XopcHomeView {
       const id = await this.chatRepository.create();
       if (!this.disposed && gatewaySession.connectionRevision() === connection && !this.ordinaryRootId) {
         this.ordinaryRootId = id;
+        this.sessionChatRequestRevision++;
       }
     } catch (error) {
       if (!this.disposed && gatewaySession.connectionRevision() === connection) {
@@ -1357,15 +1358,32 @@ export struct XopcHomeView {
   private onSessionChatUnavailable(id: string): void {
     if (this.disposed || !id) return;
     if (id === (this.assistant.record?.conversationId || this.adaConversationId)) return;
+    const wasCurrentVisible = this.visibleConversationId === id;
     if (this.ordinaryRootId === id) {
       this.ordinaryRootId = '';
-      void this.ensureOrdinaryRoot();
+      this.sessionChatRequestRevision++;
     }
     const result = this.tabNav.handleSessionUnavailable(id);
     if (result.popped && result.tab) {
       const stack = this.stackFor(result.tab);
       if (stack.size() > 0) stack.pop();
       if (this.sessionChatId === id) this.sessionChatId = '';
+    }
+    if (this.detailRoute === 'project-chat' && this.projectConversationId === id) {
+      this.popActiveStack();
+      this.projectConversationId = '';
+    }
+    if (wasCurrentVisible) {
+      this.closeSidebar();
+      this.tabNav.selectedTab = 'conversations';
+      this.selectedTab = 'conversations';
+      this.tabNav.clearTab('conversations');
+      this.conversationsStack.clear(false);
+      this.ordinaryRootId = '';
+      this.sessionChatRequestRevision++;
+      void this.ensureOrdinaryRoot();
+    } else if (!this.ordinaryRootId) {
+      void this.ensureOrdinaryRoot();
     }
   }
 
