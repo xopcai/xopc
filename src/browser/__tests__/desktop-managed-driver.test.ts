@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
 import {
   DESKTOP_MANAGED_BROWSER_DESCRIPTOR,
   DESKTOP_MANAGED_BROWSER_TOOL,
@@ -8,6 +9,7 @@ import {
 import { BrowserConfigSchema } from '../../config/schema.js';
 import { createBrowserDriver } from '../drivers/create-driver.js';
 import { DesktopManagedBrowserDriver, findDesktopManagedBrowserEndpoint } from '../drivers/desktop-managed-driver.js';
+import { ExtensionDriver } from '../drivers/extension-driver.js';
 import { checkBrowserReadiness } from '../readiness.js';
 
 describe('DesktopManagedBrowserDriver & Electron native WebContentsView routing', () => {
@@ -133,5 +135,57 @@ describe('DesktopManagedBrowserDriver & Electron native WebContentsView routing'
       'closeSession',
     ]);
     expect(invoke.mock.calls[0]?.[0].arguments.conversationId).toBe('conv-42');
+  });
+
+  it('falls back from disconnected extension driver to DesktopManagedBrowserDriver inside Electron when allowElectronFallback is enabled', async () => {
+    process.env.XOPC_SERVICE_MARKER = 'electron';
+    const endpoints = makeEndpointTools();
+    const cfg = BrowserConfigSchema.parse({ driver: { kind: 'extension' } });
+
+    const fallbackDriver = await createBrowserDriver(cfg, endpoints, {
+      allowElectronFallback: true,
+      getConversationId: () => 'conv-fallback-1',
+    });
+    expect(fallbackDriver).toBeInstanceOf(DesktopManagedBrowserDriver);
+    expect(fallbackDriver.kind).toBe('desktop');
+
+    // Without allowElectronFallback (e.g. explicit Chrome tab binding or connection test), stays on ExtensionDriver.
+    const strictDriver = await createBrowserDriver(cfg, endpoints);
+    expect(strictDriver).toBeInstanceOf(ExtensionDriver);
+    expect(strictDriver.kind).toBe('extension');
+  });
+
+  it('keeps ExtensionDriver inside Electron when Chrome extension is connected even if allowElectronFallback is enabled', async () => {
+    process.env.XOPC_SERVICE_MARKER = 'electron';
+    const desktopEndpoint = {
+      endpointId: 'ep-electron-local',
+      kind: 'desktop' as const,
+      localTransport: true,
+      lastHeartbeatAt: Date.now(),
+      tools: [{ descriptor: DESKTOP_MANAGED_BROWSER_DESCRIPTOR, revision: 'rev-1' }],
+    };
+    const chromeEndpoint = {
+      endpointId: 'ep-chrome-1',
+      kind: 'browser' as const,
+      lastHeartbeatAt: Date.now(),
+      tools: [{ descriptor: { name: BROWSER_CONTROL_ENDPOINT_TOOL_NAME }, revision: 'rev-chrome' }],
+    };
+    const endpoints = {
+      registry: {
+        list: () => [desktopEndpoint, chromeEndpoint],
+        get: (id: string) => [desktopEndpoint, chromeEndpoint].find((ep) => ep.endpointId === id),
+        getTool: (id: string, name: string) => [desktopEndpoint, chromeEndpoint]
+          .find((ep) => ep.endpointId === id)
+          ?.tools.find((tool) => tool.descriptor.name === name),
+      },
+      invocations: { invoke: vi.fn() },
+    } as any;
+    const cfg = BrowserConfigSchema.parse({ driver: { kind: 'extension' } });
+
+    const driver = await createBrowserDriver(cfg, endpoints, {
+      allowElectronFallback: true,
+    });
+    expect(driver).toBeInstanceOf(ExtensionDriver);
+    expect(driver.kind).toBe('extension');
   });
 });

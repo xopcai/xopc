@@ -8,6 +8,7 @@ import { BROWSER_EXTENSION_PROTOCOL_VERSION, BROWSER_CONTROL_ENDPOINT_TOOL_NAME 
 
 import { ManagedBrowserLiveError } from '../../../browser/managed-live-runtime.js';
 import { createBrowserDriver } from '../../../browser/drivers/create-driver.js';
+import { findDesktopManagedBrowserEndpoint } from '../../../browser/drivers/desktop-managed-driver.js';
 import { checkBrowserReadiness } from '../../../browser/readiness.js';
 import { isLoopbackClientIp } from '../../security/loopback.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
@@ -443,6 +444,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     const readiness = await checkBrowserReadiness(service.currentConfig, {
       extensionConnected,
       checkExtensionInstall: localManagementAvailable,
+      desktopManagedConnected: Boolean(findDesktopManagedBrowserEndpoint(service.endpointTools)),
     });
     const extensionProtocolDetail = config.driver.kind === 'extension'
       && driverStatus
