@@ -5,6 +5,7 @@ export {
   UI_SURFACE_TOAST_EVENT,
   type HostEffectDispatchContext,
 } from './host-effects';
+export { UiSurfaceHostEffectsLayer } from './ui-surface-host-effects-layer';
 export { UiSurfaceSidepaneHost } from './ui-surface-sidepane-host';
 export {
   getUiSurfaceSidepaneRenderer,
