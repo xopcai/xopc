@@ -53,6 +53,8 @@ const secureGateway = `https://127.0.0.1:${tlsAddress.port}`;
 const phases = ['ios_approve', 'ios_deny', 'ios_expire', 'android_approve', 'android_deny', 'android_expire'];
 const conversations = Object.fromEntries(phases.map(phase => [phase, randomUUID()]));
 const requestedExecutions: string[] = [];
+const removalSample = '审批示例 2026.md';
+await writeFile(join(root, removalSample), 'Test fixture to preserve.\n');
 async function count(phase: string) {
   try { return (await readFile(join(root, `${phase}.executed`), 'utf8')).split('\n').filter(Boolean).length; }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0; throw error; }
@@ -98,6 +100,7 @@ const lab = createServer(async (req, res) => {
       const receipts = db.prepare("SELECT payload FROM durable_state WHERE namespace = 'command-receipts' AND scope = ?")
         .all(conversations[phase]).map(row => JSON.parse(row.payload as string)); db.close();
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ count: await count(phase), wait, receipts,
+        preserved: await readFile(join(root, removalSample), 'utf8').then(() => true, () => false),
         requestedExecutions: requestedExecutions.filter(value => value === phase).length }));
       return;
     }
@@ -109,7 +112,9 @@ const lab = createServer(async (req, res) => {
       if (await count(phase)) content = `APPROVAL_COMPLETE_${phase}`;
       else {
         assert(body.tools.some((tool: { function?: { name: string }; name?: string }) => (tool.function?.name ?? tool.name) === 'exec_command'));
-        const cmd = `node -e "require('node:fs').appendFileSync('${phase}.executed','EXECUTED\\n')"`;
+        const cmd = phase.endsWith('_deny')
+          ? `rm -v "${removalSample}" && ls -1`
+          : `node -e "require('node:fs').appendFileSync('${phase}.executed','EXECUTED\\n')"`;
         calls = [{ index: 0, id: 'call_' + randomUUID().replaceAll('-', ''), type: 'function', function: { name: 'exec_command', arguments: JSON.stringify({ cmd }) } }];
         requestedExecutions.push(phase);
       }

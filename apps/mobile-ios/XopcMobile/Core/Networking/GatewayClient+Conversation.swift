@@ -143,6 +143,75 @@ extension GatewayClient {
         return saved
     }
 
+    func fetchInteractionPolicy(conversationID: String) async throws -> SessionInteractionPolicyPayload {
+        let envelope: GatewayEnvelope<SessionInteractionPolicyPayload> = try await request(
+            path: "/api/sessions/\(conversationID)/interaction-policy"
+        )
+        guard envelope.isSuccessful, let payload = envelope.payload else {
+            throw GatewayClientError.server(envelope.error?.message ?? "无法读取审批策略")
+        }
+        return payload
+    }
+
+    func updateInteractionPolicy(
+        conversationID: String,
+        approvalTier: String?,
+        mode: String?
+    ) async throws -> SessionInteractionPolicyPayload {
+        struct PatchBody: Encodable {
+            let approvalTier: String?
+            let mode: String?
+        }
+        let body = try encoder.encode(PatchBody(approvalTier: approvalTier, mode: mode))
+        let envelope: GatewayEnvelope<SessionInteractionPolicyPayload> = try await request(
+            path: "/api/sessions/\(conversationID)/interaction-policy",
+            method: "PATCH",
+            body: body
+        )
+        guard envelope.isSuccessful, let payload = envelope.payload else {
+            throw GatewayClientError.server(envelope.error?.message ?? "无法更新审批策略")
+        }
+        return payload
+    }
+
+    func revokeSessionApprovalGrant(conversationID: String, grantID: String) async throws -> [SessionApprovalGrant] {
+        let escaped = grantID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? grantID
+        let envelope: GatewayEnvelope<SessionApprovalRevokePayload> = try await request(
+            path: "/api/sessions/\(conversationID)/approvals/\(escaped)",
+            method: "DELETE"
+        )
+        guard envelope.isSuccessful, let payload = envelope.payload else {
+            throw GatewayClientError.server(envelope.error?.message ?? "无法撤销授权")
+        }
+        return payload.grants ?? []
+    }
+
+    func fetchTrustPolicy() async throws -> TrustPolicyPayload {
+        let envelope: GatewayEnvelope<TrustPolicyPayload> = try await request(
+            path: "/api/settings/trust-policy"
+        )
+        guard envelope.isSuccessful, let payload = envelope.payload else {
+            throw GatewayClientError.server(envelope.error?.message ?? "无法读取默认审批策略")
+        }
+        return payload
+    }
+
+    func updateDefaultApprovalTier(_ tier: String) async throws -> TrustPolicyPayload {
+        struct PatchBody: Encodable {
+            let defaultApprovalTier: String
+        }
+        let body = try encoder.encode(PatchBody(defaultApprovalTier: tier))
+        let envelope: GatewayEnvelope<TrustPolicyPayload> = try await request(
+            path: "/api/settings/trust-policy",
+            method: "PATCH",
+            body: body
+        )
+        guard envelope.isSuccessful, let payload = envelope.payload else {
+            throw GatewayClientError.server(envelope.error?.message ?? "无法保存默认审批策略")
+        }
+        return payload
+    }
+
     func fetchProjectEnvironmentOptions(projectID: String) async throws -> ProjectEnvironmentOptions {
         let response: ProjectEnvironmentOptionsResponse = try await request(
             path: "/api/projects/\(projectID)/environment-options"

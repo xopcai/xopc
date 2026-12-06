@@ -226,6 +226,24 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'session-authorization',
+    samplePaths: [
+      '/api/sessions/session-1/interaction-policy',
+      '/api/sessions/session-1/approvals',
+      '/api/sessions/session-1/approvals/grant-1',
+      '/api/settings/trust-policy',
+    ],
+    match: anyOfMatchers(
+      resourceSubpaths('/api/sessions', ['interaction-policy', 'approvals']),
+      routeTemplates('/api/sessions/:conversationId/approvals/:grantId'),
+      exactPaths('/api/settings/trust-policy'),
+    ),
+    load: async () => {
+      const { registerSessionAuthorizationRoutes } = await import('./session-authorization.js');
+      return { register: registerSessionAuthorizationRoutes };
+    },
+  },
+  {
     id: 'session-handoff',
     samplePaths: ['/api/sessions/session-1/handoff'],
     match: resourceSubpaths('/api/sessions', ['handoff']),

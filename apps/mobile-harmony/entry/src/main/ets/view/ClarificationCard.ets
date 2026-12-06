@@ -1,7 +1,7 @@
 import { xopcMoreIcon } from '../common/designTokens';
 import { xopcClickEffect, xopcRevealTransition } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
-import { XopcClarification, XopcClarificationChoice, XopcClarificationCommand } from '../model/clarification';
+import { XopcApprovalCommand, XopcApprovalCommandArguments, XopcClarification, XopcClarificationChoice, XopcClarificationCommand } from '../model/clarification';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { XopcClarificationWizard } from './ClarificationWizard';
 
@@ -170,17 +170,76 @@ export struct XopcClarificationCard {
       .backgroundColor(p.surface).borderRadius(this.colors.corner(18))
   }
 
+  private approvalCommand(): XopcApprovalCommand | undefined {
+    if (this.prompt.approval?.command) return this.prompt.approval.command;
+    const args = this.prompt.approval?.argumentsPreview as XopcApprovalCommandArguments | undefined;
+    const text = args?.cmd ?? args?.command;
+    if (!text || typeof text !== 'string') return undefined;
+    return { text, workingDirectory: typeof args?.cwd === 'string' ? args.cwd : undefined };
+  }
+
+  private approvalTitle(): ResourceStr {
+    const command = this.approvalCommand();
+    if (command?.removalTargets !== undefined) return $r('app.string.clarify_remove_files');
+    if (command) return $r('app.string.clarify_run_command');
+    return this.prompt.approval?.operation || this.prompt.question;
+  }
+
+  private approvalCaution(): boolean {
+    return this.approvalCommand()?.removalTargets !== undefined || this.prompt.approval?.riskTier === 'tier3';
+  }
+
+  private canApproveForSession(): boolean {
+    const approval = this.prompt.approval;
+    return approval?.rememberScope !== undefined && approval.riskTier !== 'tier3'
+      && (approval.allowedDecisions === undefined || approval.allowedDecisions.includes('approve_session'));
+  }
+
+  @Builder
+  approvalCommandDetails(command: XopcApprovalCommand, p: ClarifyPalette) {
+    Column({ space: 8 }) {
+      if (command.removalTargets !== undefined) {
+        if (command.removalTargets.length > 0) {
+          this.approvalCommandField($r('app.string.clarify_removal_targets'), command.removalTargets.join('\n'), p)
+        }
+        Text($r('app.string.clarify_remove_impact')).fontSize(13).fontColor(p.danger).width('100%')
+      }
+      if (command.workingDirectory) {
+        this.approvalCommandField($r('app.string.clarify_working_directory'), command.workingDirectory, p)
+      }
+      Column({ space: 5 }) {
+        Text($r('app.string.clarify_command')).fontSize(12).fontWeight(FontWeight.Medium).fontColor(p.secondaryText)
+        Scroll() {
+          Text(command.text).fontSize(13).fontFamily('monospace').fontColor(p.primaryText).width('100%')
+        }.width('100%').constraintSize({ maxHeight: 104 })
+        if (command.truncated) {
+          Text($r('app.string.clarify_preview_truncated')).fontSize(12).fontColor(p.secondaryText)
+        }
+      }.width('100%').alignItems(HorizontalAlign.Start).padding(10).borderRadius(12).backgroundColor(p.grouped)
+      if (command.outsideWorkspace) { Text($r('app.string.clarify_outside_workspace')).fontSize(12).fontColor(p.secondaryText) }
+      if (command.mayAccessNetwork) { Text($r('app.string.clarify_network_impact')).fontSize(12).fontColor(p.secondaryText) }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  approvalCommandField(label: ResourceStr, value: string, p: ClarifyPalette) {
+    Column({ space: 3 }) {
+      Text(label).fontSize(12).fontWeight(FontWeight.Medium).fontColor(p.secondaryText)
+      Text(value).fontSize(13).fontColor(p.primaryText).width('100%')
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
   @Builder
   approvalCard(p: ClarifyPalette) {
     Column({ space: 12 }) {
       Row({ space: 10 }) {
         Column() {
-          SymbolGlyph($r('sys.symbol.checkmark_shield_fill')).fontSize(16).fontColor([p.badgeAmberTint])
-        }.width(34).height(34).borderRadius(10).backgroundColor(p.badgeAmberFill)
+          SymbolGlyph($r('sys.symbol.checkmark_shield_fill')).fontSize(16).fontColor([this.approvalCaution() ? p.danger : p.badgeAmberTint])
+        }.width(34).height(34).borderRadius(10).backgroundColor(this.approvalCaution() ? p.dangerSoft : p.badgeAmberFill)
           .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
         Column({ space: 2 }) {
           Text($r('app.string.clarify_approval_title')).fontSize(12).fontColor(p.secondaryText).width('100%')
-          Text(this.prompt.approval?.operation || this.prompt.question)
+          Text(this.approvalTitle())
             .fontSize(15).fontWeight(FontWeight.Medium).fontColor(p.primaryText).width('100%')
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         if (this.remainingSeconds() !== undefined) {
@@ -192,11 +251,13 @@ export struct XopcClarificationCard {
         }
       }.width('100%').alignItems(VerticalAlign.Center)
 
-      if (this.prompt.approval?.operation && this.prompt.question && this.prompt.question.trim() !== this.prompt.approval.operation.trim()) {
+      if (!this.approvalCommand() && this.prompt.approval?.operation && this.prompt.question && this.prompt.question.trim() !== this.prompt.approval.operation.trim()) {
         Text(this.prompt.question).fontSize(13).fontColor(p.secondaryText).width('100%')
       }
 
-      if (this.prompt.approval && (this.prompt.approval.target || this.prompt.approval.impact || this.prompt.approval.argumentsPreview)) {
+      if (this.approvalCommand()) {
+        this.approvalCommandDetails(this.approvalCommand()!, p)
+      } else if (this.prompt.approval && (this.prompt.approval.target || this.prompt.approval.impact || this.prompt.approval.argumentsPreview)) {
         Column() {
           if (this.prompt.approval.target) {
             Row({ space: 10 }) {
@@ -233,18 +294,28 @@ export struct XopcClarificationCard {
       }
 
       if (this.errorMessage) { Text(this.errorMessage).fontSize(12).fontColor(p.danger).width('100%') }
-      Text($r('app.string.clarify_once')).fontSize(12).fontColor(p.tertiaryText).width('100%')
+      Divider().color(p.grouped)
+      Text(this.canApproveForSession() && this.approvalCommand()
+        ? $r('app.string.clarify_session_scope') : $r('app.string.clarify_once'))
+        .fontSize(12).fontColor(p.secondaryText).width('100%')
+      if (this.canApproveForSession()) {
+        Button({ type: ButtonType.Normal }) {
+          Text($r('app.string.clarify_approve_session')).fontSize(14).fontWeight(FontWeight.Medium).fontColor(p.tonalText)
+        }.width('100%').constraintSize({ minHeight: 44 }).borderRadius(12)
+          .backgroundColor(p.tonalFill).enabled(!this.disabled())
+          .onClick((): void => { this.send('answer', '', '', 'approve_session'); })
+      }
 
       Row({ space: 10 }) {
         Button({ type: ButtonType.Normal }) {
           Text($r('app.string.clarify_deny')).fontSize(14).fontWeight(FontWeight.Medium).fontColor(p.tonalText)
-        }.layoutWeight(1).height(44).borderRadius(12).backgroundColor(p.tonalFill).enabled(!this.disabled())
+        }.layoutWeight(1).constraintSize({ minHeight: 44 }).borderRadius(12).backgroundColor(p.tonalFill).enabled(!this.disabled())
           .opacity(this.disabled() ? 0.45 : 1)
           .onClick((): void => { this.send('answer', '', '', 'deny'); })
         Button({ type: ButtonType.Normal }) {
           Text(this.submitting ? $r('app.string.clarify_submitting') : $r('app.string.clarify_approve'))
             .fontSize(14).fontWeight(FontWeight.Medium).fontColor(p.onAccent)
-        }.layoutWeight(1).height(44).borderRadius(12).backgroundColor(p.accent).enabled(!this.disabled())
+        }.layoutWeight(1).constraintSize({ minHeight: 44 }).borderRadius(12).backgroundColor(p.accent).enabled(!this.disabled())
           .opacity(this.disabled() ? 0.45 : 1)
           .onClick((): void => { this.send('answer', '', '', 'approve'); })
       }.width('100%')

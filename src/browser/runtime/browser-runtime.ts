@@ -317,6 +317,9 @@ export class BrowserRuntime {
       if (blocked) return failure(blocked.code, blocked.reason);
       const crossDomainPolicy = this.crossDomainPolicy(session.observation?.url, input.url);
       if (crossDomainPolicy === 'deny') return failure('BLOCKED_URL', 'Cross-domain navigation is denied by policy.');
+      if (crossDomainPolicy === 'ask') {
+        return failure('POLICY_REQUIRES_USER', 'Cross-domain navigation requires user confirmation. Call request_user so the user can confirm switching sites.');
+      }
       const result = await driver.navigate(session.id, input, signal);
       return this.validateRedirect(input.url, result, session.taskKey);
     }
@@ -326,6 +329,9 @@ export class BrowserRuntime {
         if (blocked) return failure(blocked.code, blocked.reason);
         const crossDomainPolicy = this.crossDomainPolicy(session.observation?.url, input.url);
         if (crossDomainPolicy === 'deny') return failure('BLOCKED_URL', 'Cross-domain navigation is denied by policy.');
+        if (crossDomainPolicy === 'ask') {
+          return failure('POLICY_REQUIRES_USER', 'Cross-domain navigation requires user confirmation. Call request_user so the user can confirm switching sites.');
+        }
       }
       const result = await driver.tabs(session.id, input, signal);
       if (!input.url || !result.ok) return result;
@@ -338,13 +344,23 @@ export class BrowserRuntime {
     if (input.action === 'sequence') return this.executeSequence(driver, session, input, signal);
 
     if (input.action === 'resolve') return driver.perform(session.id, input, signal);
+    if ('revision' in input && input.revision !== undefined && session.observation && input.revision !== session.observation.revision) {
+      return failure('STALE_OBSERVATION', 'Observation revision is stale; call observe before retrying.', session.observation);
+    }
     const target = findActionTarget(input, session.observation);
     const risk = classifyBrowserRisk(input, target);
     if (input.action === 'upload') {
       const invalidPath = this.invalidUploadPath(session.taskKey, input.paths);
       if (invalidPath) return failure('INVALID_INPUT', invalidPath);
     }
-    if (this.actionDenied(input, risk)) {
+    const actionPolicy = this.evaluateActionPolicy(input, risk);
+    if (actionPolicy === 'ask') {
+      return failure(
+        'POLICY_REQUIRES_USER',
+        `Browser action requires user review (${risk}). Call request_user so the user can review and complete this step manually.`,
+      );
+    }
+    if (actionPolicy === 'deny') {
       if (input.target?.kind === 'embedded_tab') {
         return failure(
           'POLICY_REQUIRES_USER',
@@ -356,7 +372,11 @@ export class BrowserRuntime {
     if (input.action === 'click' && target?.href) {
       const blocked = this.validateUrl(target.href, session.taskKey);
       if (blocked) return failure(blocked.code, blocked.reason);
-      if (this.crossDomainPolicy(session.observation?.url, target.href) === 'deny') return failure('BLOCKED_URL', 'Cross-domain navigation is denied by policy.');
+      const crossDomainPolicy = this.crossDomainPolicy(session.observation?.url, target.href);
+      if (crossDomainPolicy === 'deny') return failure('BLOCKED_URL', 'Cross-domain navigation is denied by policy.');
+      if (crossDomainPolicy === 'ask') {
+        return failure('POLICY_REQUIRES_USER', 'Cross-domain navigation requires user confirmation. Call request_user so the user can confirm switching sites.');
+      }
     }
     const result = await driver.perform(session.id, input, signal);
     return withRisk(this.validateRedirect(session.observation?.url ?? '', result, session.taskKey), risk);
@@ -382,7 +402,22 @@ export class BrowserRuntime {
       const risk = classifyBrowserRisk(step as BrowserActionInput, target);
       if (riskRank(risk) > riskRank(highestRisk)) highestRisk = risk;
     }
-    if (this.actionDenied(input, highestRisk)) return failure('INVALID_INPUT', `Browser action is denied by policy (${highestRisk}).`);
+    const sequencePolicy = this.evaluateActionPolicy(input, highestRisk);
+    if (sequencePolicy === 'ask') {
+      return failure(
+        'POLICY_REQUIRES_USER',
+        `Browser action requires user review (${highestRisk}). Call request_user so the user can review and complete this step manually.`,
+      );
+    }
+    if (sequencePolicy === 'deny') {
+      if (input.target?.kind === 'embedded_tab') {
+        return failure(
+          'POLICY_REQUIRES_USER',
+          `Browser action is denied by embedded tab safety policy (${highestRisk}). Call request_user so the user can review and complete this step manually.`,
+        );
+      }
+      return failure('INVALID_INPUT', `Browser action is denied by policy (${highestRisk}).`);
+    }
 
     for (const [index, step] of input.steps.entries()) {
       const expect = step.expect ?? (index === input.steps.length - 1 ? input.expect : undefined);
@@ -412,10 +447,10 @@ export class BrowserRuntime {
     };
   }
 
-  private actionDenied(input: BrowserActionInput, risk: BrowserRiskLevel): boolean {
+  private evaluateActionPolicy(input: BrowserActionInput, risk: BrowserRiskLevel): 'allow' | 'ask' | 'deny' {
+    if (!['external_effect', 'destructive', 'sensitive'].includes(risk)) return 'allow';
     const security = this.options.getConfig().security;
-    const policy = input.action === 'upload' ? security.uploads : security.consequentialActions;
-    return policy === 'deny' && ['external_effect', 'destructive', 'sensitive'].includes(risk);
+    return input.action === 'upload' ? security.uploads : security.consequentialActions;
   }
 
   private validateUrl(
@@ -478,7 +513,7 @@ export class BrowserRuntime {
     }
   }
 
-  private crossDomainPolicy(currentUrl: string | undefined, nextUrl: string): 'allow' | 'deny' {
+  private crossDomainPolicy(currentUrl: string | undefined, nextUrl: string): 'allow' | 'ask' | 'deny' {
     if (!currentUrl || currentUrl === 'about:blank') return 'allow';
     try {
       if (new URL(currentUrl).hostname === new URL(nextUrl).hostname) return 'allow';
