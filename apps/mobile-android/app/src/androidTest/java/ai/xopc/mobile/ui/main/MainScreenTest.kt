@@ -1562,7 +1562,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("chat-sidebar").assertIsDisplayed()
   }
 
-  @Test fun notesTabLoadsAndOpensVerifiedDetailWithoutLeavingTab() {
+  @Test fun notesFromMoreLoadsDetailAndReturnsToTheList() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     val note = NoteSummary("note-1", "Idea", "Preview", "inbox", "thought", 2000L,
       false, emptyList())
@@ -1579,9 +1579,10 @@ class MainScreenTest {
               false, emptyList(), 3L)))
         })
     }
-    composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
-    composeTestRule.onNodeWithTag("chat-sidebar-notes").performClick()
+    composeTestRule.onNodeWithTag("floating-tab-more").performClick()
+    composeTestRule.onNodeWithTag("more-notes").performClick()
     composeTestRule.onNodeWithTag("notes-open-search").assertIsDisplayed()
+    composeTestRule.runOnIdle { assertEquals(1, loads) }
     composeTestRule.onNodeWithTag("note-note-1").performClick()
     assert(opened == "note-1")
     composeTestRule.onNodeWithTag("note-detail-body").assertExists()
@@ -1593,12 +1594,11 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("note-note-1").assertExists()
     composeTestRule.onNodeWithTag("secondary-bottom-surface").assertDoesNotExist()
     composeTestRule.onNodeWithTag("main-tab-dock").assertDoesNotExist()
-    assertEquals(1, loads)
     Espresso.pressBack()
-    composeTestRule.onNodeWithTag("chat-header-sidebar").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("more-notes").assertIsDisplayed()
   }
 
-  @Test fun workbenchMenuAndSwipesStayInSync() {
+  @Test fun workbenchMenuSwitchesPagesAndTaskFiltersStillSwipe() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     val selectedTab = mutableStateOf(HomeTab.Progress)
     composeTestRule.setContent {
@@ -1624,15 +1624,15 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("progress-filter-attention").assertIsDisplayed().assertIsSelected()
     taskFilters.performTouchInput { swipeRight() }
     openTasks.assertIsDisplayed().assertIsSelected()
-    composeTestRule.onNodeWithTag("projects-open-search").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("work-page-pager").performTouchInput { swipeLeft() }
-    composeTestRule.onNodeWithTag("projects-open-search").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("project-create").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("work-page-menu").performClick()
+    composeTestRule.onNodeWithTag("work-page-projects").performClick()
+    composeTestRule.waitUntil(5_000) { composeTestRule.onNodeWithTag("project-create").isDisplayed() }
+    composeTestRule.onNodeWithTag("dock-search-open")
+      .assertTextContains(composeTestRule.activity.getString(R.string.progress_search_projects))
     composeTestRule.onNodeWithTag("work-page-menu").performClick()
     composeTestRule.onNodeWithTag("work-page-projects").assertIsSelected()
     composeTestRule.onNodeWithTag("work-page-progress").performClick()
-    composeTestRule.onNodeWithTag("progress-back").performClick()
-    composeTestRule.runOnIdle { assertEquals(HomeTab.Assistant, selectedTab.value) }
+    composeTestRule.waitUntil(5_000) { composeTestRule.onNodeWithTag("progress-overview-list").isDisplayed() }
   }
 
   @Test fun automationEditKeepsDraftAndRequiresDiscardConfirmation() {
@@ -2258,16 +2258,19 @@ class MainScreenTest {
   fun selectingConversationRoutesToSharedAssistantState() {
     val id = "11111111-2222-3333-4444-555555555555"
     var selected = ""
-    var destination = HomeTab.Conversations
+    val navigation = MobileTabNavState(MobileNavSnapshot(selectedTab = MobileTab.Conversations))
     composeTestRule.setContent {
-      MainContent(selectedTab = HomeTab.Conversations, onSelectTab = { destination = it },
+      MainContent(navState = navigation,
         connection = ConnectionUiState(profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), ""),
           conversations = listOf(ConversationSummary(id, "A chat", "2026-10-04", 2, "main"))),
         onSelectConversation = { selected = it })
     }
+    openConversationHistory()
     composeTestRule.onNodeWithText("A chat").performClick()
-    assert(selected == id)
-    assert(destination == HomeTab.Assistant)
+    composeTestRule.runOnIdle {
+      assertEquals(id, selected)
+      assertEquals(id, (navigation.topRoute as? MobileRoute.SessionChat)?.effectiveConversationId)
+    }
   }
 
   @Test fun conversationsLoadMoreIsStateDrivenAndRetryable() {
@@ -2278,6 +2281,7 @@ class MainScreenTest {
         connection = ConnectionUiState(profile = profile, conversationsHasMore = true,
           conversationsMoreError = true), onLoadMoreConversations = { loads++ })
     }
+    openConversationHistory()
     composeTestRule.onNodeWithTag("conversations-load-more").assertIsEnabled().performClick()
     assert(loads == 1)
     composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.conversations_more_error)).assertExists()
@@ -2290,6 +2294,7 @@ class MainScreenTest {
         connection = ConnectionUiState(profile = profile, conversationsHasMore = true,
           conversationsLoadingMore = true))
     }
+    openConversationHistory()
     composeTestRule.onNodeWithTag("conversations-load-more").assertIsNotEnabled()
   }
 
@@ -2304,6 +2309,7 @@ class MainScreenTest {
           conversations = listOf(ConversationSummary(id, "New conversation", Instant.now().toString(), 0, "main", true))),
         onSelectConversation = { selected = it }, onDiscardDraft = { discarded = it })
     }
+    openConversationHistory()
     composeTestRule.onNodeWithTag("discard-draft-$id").assertDoesNotExist()
     composeTestRule.onNodeWithTag("conversation-row-$id").assertDoesNotExist()
     composeTestRule.runOnIdle { assertEquals(null, discarded); assertEquals(null, selected) }
@@ -2317,8 +2323,11 @@ class MainScreenTest {
       MainContent(selectedTab = HomeTab.Conversations, onSelectTab = {},
         connection = ConnectionUiState(profile = profile, conversations = listOf(entry)))
     }
+    openConversationHistory()
     composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.conversations_today)).assertExists()
-    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.conversations_now)).assertExists()
+    val locale = composeTestRule.activity.resources.configuration.locales[0]
+    val label = if (locale.language == "zh") "刚刚" else "Now"
+    composeTestRule.onNodeWithText(label).assertExists()
   }
 
   @Test fun conversationSearchChangesWithoutSubmitAndCanBeCleared() {
@@ -2340,6 +2349,11 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("conversations-clear").assertDoesNotExist()
     composeTestRule.onNodeWithTag("conversations-open-search").performClick()
     composeTestRule.onNodeWithTag("conversations-search").assertExists()
+  }
+
+  private fun openConversationHistory() {
+    composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
+    composeTestRule.onNodeWithTag("chat-sidebar-history").performClick()
   }
 
   private fun selectCapability(category: String) {
@@ -2792,18 +2806,20 @@ class MainScreenTest {
     composeTestRule.runOnIdle { assertEquals("first", opened) }
   }
 
-  @Test fun sidebarSearchSwipesAcrossHistoryModesWithSearchStillOpen() {
+  @Test fun sidebarSearchKeepsSearchOpenWhenHistoryModeChanges() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     composeTestRule.setContent { MainScreen(connection = ConnectionUiState(profile = profile)) }
     composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
     composeTestRule.onNodeWithTag("chat-sidebar-search").performClick()
     val search = composeTestRule.onNodeWithTag("conversations-search")
-    val pager = composeTestRule.onNodeWithTag("sessions-mode-pager")
+    val mode = composeTestRule.onNodeWithTag("sessions-mode-menu")
     val context = composeTestRule.activity
     search.assertIsDisplayed()
-    pager.performTouchInput { swipeLeft() }
+    mode.performClick()
+    composeTestRule.onNodeWithTag("sessions-mode-projects").performClick()
     search.assertTextContains(context.getString(R.string.conversations_search_projects))
-    pager.performTouchInput { swipeRight() }
+    mode.performClick()
+    composeTestRule.onNodeWithTag("sessions-mode-recent").performClick()
     search.assertTextContains(context.getString(R.string.conversations_search))
   }
 
@@ -3044,6 +3060,7 @@ class MainScreenTest {
       MainContent(selectedTab = HomeTab.Conversations, onSelectTab = {},
         connection = ConnectionUiState(profile = profile))
     }
+    openConversationHistory()
     composeTestRule.onNodeWithTag("conversations-open-search").assertIsDisplayed()
     composeTestRule.onNodeWithTag("conversations-capture-actions").assertIsDisplayed()
     composeTestRule.onNodeWithTag("conversations-choose-expert").assertIsDisplayed()
@@ -3064,6 +3081,7 @@ class MainScreenTest {
           conversationsHasMore = true, conversationsLoadingMore = loadingMore.value),
         onLoadMoreConversations = { requests++; loadingMore.value = true })
     }
+    openConversationHistory()
     composeTestRule.runOnIdle { assert(requests == 0) }
     composeTestRule.onNodeWithTag("conversations-list").performScrollToIndex(40)
     composeTestRule.waitUntil(5_000) { requests == 1 }
@@ -3083,6 +3101,7 @@ class MainScreenTest {
           state.value = state.value.copy(conversationsLoading = true)
         })
     }
+    openConversationHistory()
     composeTestRule.onNodeWithTag("conversations-list").performTouchInput { swipeDown() }
     composeTestRule.waitUntil(5_000) { refreshes == 1 }
     composeTestRule.onNodeWithText("Keep this chat").assertExists()
@@ -3148,6 +3167,7 @@ class MainScreenTest {
         onRenameDraftChange = { ui.value = ui.value.copy(renameDraftText = it) },
         onSaveRename = { saved++ })
     }
+    openConversationHistory()
     composeTestRule.onNodeWithTag("conversation-row-$id").performTouchInput { longClick() }
     composeTestRule.onNodeWithTag("rename-conversation-$id").performClick()
     composeTestRule.onNodeWithTag("conversations-rename-input").performTextClearance()
@@ -3226,6 +3246,7 @@ class MainScreenTest {
         onSelectConversation = { opened++ },
         onBatchConversations = { ids, action -> batchIds = ids; batchAction = action })
     }
+    openConversationHistory()
     composeTestRule.onNodeWithTag("conversation-row-$first").performTouchInput { longClick() }
     composeTestRule.onNodeWithTag("select-conversation-$first").performClick()
     composeTestRule.onNodeWithTag("conversation-row-$second").performClick()
@@ -3248,10 +3269,12 @@ class MainScreenTest {
           conversations = listOf(ConversationSummary(id, "Long press chat", Instant.now().toString(), 2, "main"))),
         onSelectConversation = { opened++ })
     }
+    openConversationHistory()
     composeTestRule.onNodeWithText("Long press chat").performTouchInput { longClick() }
     composeTestRule.onNodeWithTag("pin-conversation-$id").assertExists()
     assert(opened == 0)
-    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.conversations_cancel)).performClick()
+    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.conversations_cancel))
+      .performScrollTo().performTouchInput { click() }
     composeTestRule.onNodeWithTag("pin-conversation-$id").assertDoesNotExist()
   }
 
@@ -3269,6 +3292,7 @@ class MainScreenTest {
           item.value = item.value.copy(status = if (item.value.status == "pinned") "active" else "pinned")
         })
     }
+    openConversationHistory()
     composeTestRule.onNodeWithTag("conversation-row-$id").performTouchInput { longClick() }
     composeTestRule.onNodeWithTag("pin-conversation-$id").performClick()
     assert(toggles == 1)
@@ -3293,6 +3317,7 @@ class MainScreenTest {
           item.value = item.value.copy(status = if (item.value.status == "archived") "active" else "archived")
         })
     }
+    openConversationHistory()
     composeTestRule.onNodeWithTag("conversation-row-$id").performTouchInput { longClick() }
     composeTestRule.onNodeWithTag("archive-conversation-$id").performClick()
     assert(toggles == 1)
@@ -3314,6 +3339,7 @@ class MainScreenTest {
         onScheduleDelete = { ui.value = ui.value.copy(pendingDeleteId = it) },
         onUndoDelete = { ui.value = ui.value.copy(pendingDeleteId = null) })
     }
+    openConversationHistory()
     composeTestRule.onNodeWithTag("conversation-row-$id").performTouchInput { longClick() }
     composeTestRule.onNodeWithTag("delete-conversation-$id").performClick()
     assert(ui.value.pendingDeleteId == id)
@@ -3686,6 +3712,7 @@ class MainScreenTest {
         connection = ConnectionUiState(profile = profile, selectedConversationId = id, activeRunId = "run-1",
           conversations = listOf(ConversationSummary(id, "Running chat", Instant.now().toString(), 2, "main"))))
     }
+    openConversationHistory()
     composeTestRule.onNodeWithTag("conversation-row-$id").performTouchInput { longClick() }
     composeTestRule.onNodeWithTag("delete-conversation-$id").assertIsNotEnabled()
   }
