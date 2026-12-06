@@ -11,9 +11,12 @@ struct ProgressRow: View {
     var active = false
     var priority: String?
 
-    @ViewBuilder
     var body: some View {
-        if workspaceStyle { workspaceRow } else { detailRow }
+        if workspaceStyle {
+            workspaceRow
+        } else {
+            detailRow
+        }
     }
 
     private var workspaceRow: some View {

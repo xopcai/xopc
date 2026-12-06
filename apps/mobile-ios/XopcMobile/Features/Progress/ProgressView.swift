@@ -697,7 +697,7 @@ private struct TasksView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("task-\(item.id)")
                 .listRowInsets(EdgeInsets(top: 4, leading: MobileDesignTokens.pagePaddingX, bottom: 4,
-                                         trailing: MobileDesignTokens.pagePaddingX))
+                                          trailing: MobileDesignTokens.pagePaddingX))
                 .listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
             if loadedSearch == query, let offset = nextOffset {
@@ -719,10 +719,9 @@ private struct TasksView: View {
         .background(theme.canvas)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 8) {
-                if dockSearchQuery == nil && searchOpen {
+                if dockSearchQuery == nil, searchOpen {
                     PageSearchField("搜索任务", text: $searchText, focused: $searchFocused,
                                     accessibilityID: "tasks-search")
-
                 }
                 SegmentedTabs(options: [
                     SegmentOption(id: "all", title: "全部", accessibilityID: "tasks-filter-all"),
@@ -853,7 +852,7 @@ struct ProjectsView: View {
         let visible = visibleItems
         return VStack(spacing: 0) {
             VStack(spacing: 8) {
-                if dockSearchQuery == nil && searchOpen {
+                if dockSearchQuery == nil, searchOpen {
                     PageSearchField("搜索项目", text: $searchText, focused: $isSearchFocused,
                                     accessibilityID: "projects-search")
                 }
@@ -894,7 +893,7 @@ struct ProjectsView: View {
                         }
                         .accessibilityIdentifier("project-\(project.id)")
                         .listRowInsets(EdgeInsets(top: 4, leading: MobileDesignTokens.pagePaddingX, bottom: 4,
-                                                 trailing: MobileDesignTokens.pagePaddingX))
+                                                  trailing: MobileDesignTokens.pagePaddingX))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                     }
