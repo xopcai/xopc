@@ -1,6 +1,12 @@
 name: Mobile HarmonyOS CI
+run-name: ${{ inputs.batch_candidate && format('HarmonyOS batch {0}', inputs.batch_candidate) || '' }}
 
 on:
+  workflow_call:
+    inputs:
+      prepare_only:
+        type: boolean
+        required: true
   workflow_dispatch:
     inputs:
       sign_test_hap:
@@ -14,6 +20,12 @@ on:
         options: [none, verify, internal, external]
       expected_version:
         description: Exact AppScope versionName for verify or release
+        type: string
+      expected_sha:
+        description: Exact main commit required by the release batch
+        type: string
+      batch_candidate:
+        description: Release candidate Actions run ID
         type: string
       external_group:
         description: Existing external AppTest group name (external only)
@@ -51,29 +63,60 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && inputs.release_channel != 'none' && 'mobile-harmony-release' || format('mobile-harmony-ci-{0}', github.event.pull_request.number || github.ref) }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' || inputs.release_channel == 'none' }}
+  group: ${{ inputs.prepare_only && 'mobile-harmony-candidate' || (github.event_name == 'workflow_dispatch' && inputs.release_channel != 'none' && 'mobile-harmony-release') || format('mobile-harmony-ci-{0}', github.event.pull_request.number || github.ref) }}
+  cancel-in-progress: ${{ !inputs.prepare_only && (github.event_name != 'workflow_dispatch' || inputs.release_channel == 'none') }}
 
 jobs:
   host-checks:
     name: Contracts, tests and types
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.12.1
+      - name: Resolve trusted HarmonyOS source
+        id: source
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          BATCH_CANDIDATE: ${{ inputs.batch_candidate }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -z "$EXPECTED_SHA" && -z "$BATCH_CANDIDATE" ]]; then
+            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          else
+            test "$GITHUB_REF" = refs/heads/main
+            node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs';
+          import { loadCandidateRun } from './scripts/release-candidate.mjs';
+          const { BATCH_CANDIDATE, EXPECTED_SHA, GITHUB_REPOSITORY, GITHUB_OUTPUT } = process.env;
+          if (!/^[0-9a-f]{40}$/.test(EXPECTED_SHA)) throw new Error('A batch requires the exact candidate SHA');
+          loadCandidateRun(GITHUB_REPOSITORY, BATCH_CANDIDATE, EXPECTED_SHA);
+          appendFileSync(GITHUB_OUTPUT, `sha=${EXPECTED_SHA}\n`);
+          NODE
+          fi
+      - uses: actions/checkout@v6
+        if: steps.source.outputs.sha != github.sha
+        with:
+          ref: ${{ steps.source.outputs.sha }}
       - uses: pnpm/action-setup@v5
       - uses: actions/setup-node@v6
         with:
           node-version: 26.12.1
           cache: pnpm
       - name: Check release inputs
-        if: github.event_name == 'workflow_dispatch' && inputs.release_channel != 'none'
+        if: github.event_name == 'workflow_dispatch' && !inputs.prepare_only && inputs.release_channel != 'none'
         env:
           RELEASE_REF: ${{ github.ref }}
           EXPECTED_VERSION: ${{ inputs.expected_version }}
           RELEASE_CHANNEL: ${{ inputs.release_channel }}
+          BATCH_CANDIDATE: ${{ inputs.batch_candidate }}
           EXTERNAL_GROUP: ${{ inputs.external_group }}
         run: |
           node --input-type=commonjs <<'NODE'
@@ -81,22 +124,28 @@ jobs:
           if (process.env.RELEASE_REF !== 'refs/heads/main' || app.versionName !== process.env.EXPECTED_VERSION) {
             throw new Error('Select main and set expected_version to the exact AppScope versionName.');
           }
+          if (process.env.BATCH_CANDIDATE && process.env.RELEASE_CHANNEL !== 'internal') {
+            throw new Error('Batch candidates can only go to the internal AppTest group.');
+          }
           if (process.env.RELEASE_CHANNEL === 'external' && !process.env.EXTERNAL_GROUP.trim()) {
             throw new Error('Specify the existing external AppTest group.');
           }
           NODE
       - run: pnpm install --frozen-lockfile
+        if: inputs.batch_candidate == ''
       - name: Check AppTest retry and audience safeguards
+        if: inputs.batch_candidate == ''
         env:
           HUAWEI_AGC_ACCESS_TOKEN: mock-token
         run: node --test apps/mobile-harmony/tests/releaseAgcTest.test.mjs
       - run: pnpm run harmony:verify --host-only
+        if: inputs.batch_candidate == ''
 
   native-build:
     name: API 23+ HAP and APP (SDK 26)
     needs: host-checks
     # Vendor download credentials must never be exposed to pull-request code.
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.batch_candidate == ''
     runs-on: macos-15
     environment: harmony-testing
     timeout-minutes: 45
@@ -104,28 +153,61 @@ jobs:
       HARMONY_TOOLS_SHA256: d53802c52d3d0a6a0836333c9e8f2bb73d9f6753d1658185539e2659c46df1ad
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.host-checks.outputs.sha }}
       - uses: actions/setup-node@v6
         with:
           node-version: 26.12.1
       - uses: pnpm/action-setup@v5
       - run: pnpm install --frozen-lockfile
-      - name: Download verified Huawei command-line tools 26.0.0.821 (macOS ARM64)
+      - name: Select the encrypted Huawei cache
+        id: sdk-cache
+        env:
+          HARMONY_TOOLS_CACHE_KEY: ${{ secrets.HARMONY_TOOLS_CACHE_KEY }}
+        run: |
+          if [[ "$HARMONY_TOOLS_CACHE_KEY" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            fingerprint="$(printf '%s' "$HARMONY_TOOLS_CACHE_KEY" | shasum -a 256 | cut -c1-16)"
+            echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Cache the encrypted Huawei tools archive
+        if: steps.sdk-cache.outputs.fingerprint != ''
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/harmony-tools.zip.enc
+          key: harmony-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.HARMONY_TOOLS_SHA256 }}-${{ steps.sdk-cache.outputs.fingerprint }}
+      - name: Restore and verify Huawei command-line tools 26.0.0.821 (macOS ARM64)
         env:
           HARMONY_TOOLS_URL: ${{ secrets.HARMONY_TOOLS_URL }}
           HARMONY_TOOLS_DIR: ${{ runner.temp }}/command-line-tools
+          HARMONY_TOOLS_CACHE_KEY: ${{ steps.sdk-cache.outputs.fingerprint != '' && secrets.HARMONY_TOOLS_CACHE_KEY || '' }}
         shell: bash
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
-          if [ -z "$HARMONY_TOOLS_URL" ]; then
-            echo '::error::Set the HARMONY_TOOLS_URL repository secret to the official Huawei download URL.'
-            exit 1
+          archive="$RUNNER_TEMP/harmony-tools.zip"
+          checksum="$HARMONY_TOOLS_SHA256  $archive"
+          trap 'rm -f "$archive"' EXIT
+          cache_script=scripts/encrypted-release-file.mjs
+          export XOPC_RELEASE_FILE_KEY="$HARMONY_TOOLS_CACHE_KEY"
+          verified_cache=false
+          if [[ -n "$HARMONY_TOOLS_CACHE_KEY" && -s "$archive.enc" ]]; then
+            if node "$cache_script" decrypt "$archive.enc" "$archive" && shasum -a 256 --check <<< "$checksum"; then
+              verified_cache=true
+            fi
           fi
-          curl --fail --location --retry 3 --connect-timeout 30 --max-time 1800 --silent --show-error \
-            "$HARMONY_TOOLS_URL" --output "$RUNNER_TEMP/harmony-tools.zip"
-          echo "$HARMONY_TOOLS_SHA256  $RUNNER_TEMP/harmony-tools.zip" | shasum -a 256 --check
-          unzip -q "$RUNNER_TEMP/harmony-tools.zip" -d "$RUNNER_TEMP"
-          rm -- "$RUNNER_TEMP/harmony-tools.zip"
+          if [[ "$verified_cache" == false ]]; then
+            if [ -z "$HARMONY_TOOLS_URL" ]; then
+              echo '::error::Set the HARMONY_TOOLS_URL repository secret to the official Huawei download URL.'
+              exit 1
+            fi
+            curl --fail --location --retry 3 --connect-timeout 30 --max-time 1800 --silent --show-error \
+              "$HARMONY_TOOLS_URL" --output "$archive"
+            shasum -a 256 --check <<< "$checksum"
+            if [[ -n "$HARMONY_TOOLS_CACHE_KEY" ]] && ! node "$cache_script" encrypt "$archive" "$archive.enc"; then
+              echo '::warning::Could not encrypt the Huawei tools cache. Using the verified download.'
+            fi
+          fi
+          unzip -q "$archive" -d "$RUNNER_TEMP"
           "$HARMONY_TOOLS_DIR/bin/ohpm" --version
           "$HARMONY_TOOLS_DIR/bin/hvigorw" --version
           echo "HARMONY_TOOLS_DIR=$HARMONY_TOOLS_DIR" >> "$GITHUB_ENV"
@@ -137,7 +219,7 @@ jobs:
       - name: Build and lint native preview
         run: node apps/mobile-harmony/scripts/build-ci.mjs
       - uses: actions/setup-java@v5
-        if: github.event_name == 'workflow_dispatch' && (inputs.sign_test_hap || inputs.release_channel != 'none')
+        if: inputs.prepare_only || (github.event_name == 'workflow_dispatch' && (inputs.sign_test_hap || inputs.release_channel != 'none'))
         with:
           distribution: temurin
           java-version: '17'
@@ -181,12 +263,32 @@ jobs:
           echo 'Minimum HarmonyOS 6.1 / API 23; target and compile SDK 26. Unsigned Debug/Release HAP and Release APP; build evidence, not phone-install links.' >> "$GITHUB_STEP_SUMMARY"
           echo 'Physical-device installation requires an appropriate Huawei signing profile. Phone-only distribution uses the Huawei testing channel after signing and its checks.' >> "$GITHUB_STEP_SUMMARY"
       - name: Sign and verify the release APP
-        if: github.event_name == 'workflow_dispatch' && inputs.release_channel != 'none'
+        if: inputs.prepare_only || (github.event_name == 'workflow_dispatch' && inputs.release_channel != 'none')
         env:
           HARMONY_RELEASE_SIGNING_JSON: ${{ secrets.HARMONY_RELEASE_SIGNING_JSON }}
         run: node apps/mobile-harmony/scripts/sign-release-app.mjs apps/mobile-harmony/.test/ci "$RUNNER_TEMP/xopc-harmony-test-release.app"
+      - name: Seal the verified HarmonyOS candidate
+        if: inputs.prepare_only
+        env:
+          XOPC_RELEASE_FILE_KEY: ${{ secrets.HARMONY_RELEASE_ARTIFACT_KEY }}
+        run: |
+          candidate="$RUNNER_TEMP/harmony-candidate"
+          mkdir -p "$candidate"
+          node scripts/encrypted-release-file.mjs encrypt "$RUNNER_TEMP/xopc-harmony-test-release.app" "$candidate/xopc-harmony.app.enc"
+          cp apps/mobile-harmony/.test/ci/build-info.json "$candidate/build-info.json"
+          cd "$candidate"
+          shasum -a 256 xopc-harmony.app.enc build-info.json > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        if: inputs.prepare_only
+        with:
+          name: xopc-harmony-signed-${{ github.sha }}
+          path: ${{ runner.temp }}/harmony-candidate/
+          overwrite: true
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
       - name: Verify or submit the Huawei AppTest release
-        if: github.event_name == 'workflow_dispatch' && inputs.release_channel != 'none'
+        if: github.event_name == 'workflow_dispatch' && !inputs.prepare_only && inputs.release_channel != 'none'
         env:
           HUAWEI_AGC_SERVICE_ACCOUNT_JSON: ${{ secrets.HUAWEI_AGC_SERVICE_ACCOUNT_JSON }}
           HARMONY_RELEASE_CHANNEL: ${{ inputs.release_channel }}
@@ -196,5 +298,58 @@ jobs:
           HARMONY_RESUME_VERSION_ID: ${{ inputs.resume_version_id }}
         run: node apps/mobile-harmony/scripts/release-agc-test.mjs apps/mobile-harmony/.test/ci/build-info.json "$RUNNER_TEMP/xopc-harmony-test-release.app"
       - name: Remove the temporary signed APP
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.release_channel != 'none'
+        if: always() && (inputs.prepare_only || (github.event_name == 'workflow_dispatch' && inputs.release_channel != 'none'))
+        run: rm -f -- "$RUNNER_TEMP/xopc-harmony-test-release.app"
+
+  batch-submit:
+    name: Submit verified HarmonyOS candidate
+    needs: host-checks
+    if: github.event_name == 'workflow_dispatch' && inputs.batch_candidate != '' && inputs.release_channel == 'internal'
+    runs-on: ubuntu-latest
+    environment: harmony-testing
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.host-checks.outputs.sha }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.12.1
+      - uses: actions/download-artifact@v8
+        with:
+          name: xopc-harmony-signed-${{ needs.host-checks.outputs.sha }}
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.batch_candidate }}
+          path: harmony-candidate
+      - name: Verify and open the previously signed candidate
+        env:
+          EXPECTED_SHA: ${{ needs.host-checks.outputs.sha }}
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+          XOPC_RELEASE_FILE_KEY: ${{ secrets.HARMONY_RELEASE_ARTIFACT_KEY }}
+        run: |
+          (cd harmony-candidate && sha256sum --strict --check SHA256SUMS)
+          code="$(jq -er '.app.versionCode' apps/mobile-harmony/AppScope/app.json5)"
+          jq -e --arg sha "$EXPECTED_SHA" --arg version "$EXPECTED_VERSION" --argjson code "$code" \
+            '.commit == $sha and .versionName == $version and .versionCode == $code' harmony-candidate/build-info.json
+          node scripts/encrypted-release-file.mjs decrypt harmony-candidate/xopc-harmony.app.enc "$RUNNER_TEMP/xopc-harmony-test-release.app"
+      - name: Submit to Huawei AppTest
+        env:
+          HUAWEI_AGC_SERVICE_ACCOUNT_JSON: ${{ secrets.HUAWEI_AGC_SERVICE_ACCOUNT_JSON }}
+          HARMONY_RELEASE_CHANNEL: internal
+          HARMONY_RELEASE_EXPECTED_VERSION: ${{ inputs.expected_version }}
+          HARMONY_RESUME_PACKAGE_ID: ${{ inputs.resume_package_id }}
+          HARMONY_RESUME_VERSION_ID: ${{ inputs.resume_version_id }}
+          HARMONY_RELEASE_RESULT: ${{ runner.temp }}/harmony-result.json
+        run: node apps/mobile-harmony/scripts/release-agc-test.mjs harmony-candidate/build-info.json "$RUNNER_TEMP/xopc-harmony-test-release.app"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          name: harmony-result-${{ needs.host-checks.outputs.sha }}
+          path: ${{ runner.temp }}/harmony-result.json
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Remove the temporary signed APP
+        if: always()
         run: rm -f -- "$RUNNER_TEMP/xopc-harmony-test-release.app"

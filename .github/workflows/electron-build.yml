@@ -41,6 +41,11 @@
 name: Electron Build
 
 on:
+  workflow_call:
+    inputs:
+      prepare_only:
+        type: boolean
+        required: true
   workflow_dispatch:
     inputs:
       release_tag:
@@ -57,13 +62,32 @@ env:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: electron-build-${{ inputs.release_tag || github.ref }}
-  cancel-in-progress: true
+  group: electron-build-${{ inputs.prepare_only && 'candidate-' || '' }}${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.resolve.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Resolve verified candidate for release tag
+        id: resolve
+        if: ${{ !inputs.prepare_only && (startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          export RELEASE_VERSION="$(node -p 'require("./package.json").version')"
+          node scripts/release-candidate.mjs
+
   package:
+    needs: candidate
+    if: needs.candidate.outputs.run_id == ''
     name: ${{ matrix.artifact_name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -195,6 +219,8 @@ jobs:
           fi
 
       - name: Verify artifacts
+        env:
+          VERIFY_RELEASE: ${{ inputs.prepare_only || startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -216,7 +242,7 @@ jobs:
           echo "✅ Found ${artifact_count} publishable artifact(s):"
           echo "$artifacts"
 
-          if [[ "${{ github.ref }}" == refs/tags/v* && "${{ matrix.os }}" == "macos-latest" ]]; then
+          if [[ "$VERIFY_RELEASE" == true && "${{ matrix.os }}" == "macos-latest" ]]; then
             app_path="$(find dist/release -name 'xopc.app' -type d | head -n 1)"
             if [ -z "$app_path" ]; then
               echo "❌ macOS .app bundle not found for signature verification"
@@ -225,7 +251,7 @@ jobs:
             codesign --verify --deep --strict "$app_path"
           fi
 
-          if [[ "${{ github.ref }}" == refs/tags/v* && "${{ matrix.os }}" == windows* ]]; then
+          if [[ "$VERIFY_RELEASE" == true && "${{ matrix.os }}" == windows* ]]; then
             exe_path="$(find dist/release -maxdepth 1 -name 'xopc-*.exe' -type f | head -n 1)"
             if [ -z "$exe_path" ]; then
               echo "❌ Windows installer not found for signature verification"
@@ -283,6 +309,7 @@ jobs:
           path: dist/release-upload
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
           # Installers are already compressed; recompressing them saves almost no space.
           compression-level: 0
 
@@ -290,11 +317,15 @@ jobs:
   # (no partial GitHub Release).
   release:
     name: Publish GitHub Release
-    needs: package
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(inputs.release_tag, 'v'))
+    needs: [candidate, package]
+    if: >-
+      ${{ !cancelled() && !inputs.prepare_only && needs.candidate.result == 'success' &&
+          (needs.candidate.outputs.run_id != '' || needs.package.result == 'success') &&
+          (startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.release_tag, 'v')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -307,84 +338,23 @@ jobs:
           pattern: xopc-electron-*
           path: release-assets
           merge-multiple: false
+          github-token: ${{ needs.candidate.outputs.run_id != '' && github.token || '' }}
+          run-id: ${{ needs.candidate.outputs.run_id || github.run_id }}
 
-      # Windows x64 and arm64 each emit `latest.yml`; upload basename collision would leave
-      # only one manifest on the release and break electron-updater for the other arch.
+      - name: Require verified artifacts from every target
+        run: |
+          for target in macos-x64-arm64 windows-x64 windows-arm64 linux-x64 linux-arm64; do
+            dir="release-assets/xopc-electron-$target"
+            test -d "$dir"
+            test -n "$(bash scripts/list-electron-release-upload-files.sh "$dir")"
+          done
+
+      # Windows x64 and arm64 each emit latest.yml. Preserve both updater targets.
       - name: Merge Windows Electron latest.yml
         run: ruby scripts/merge-windows-electron-latest-yml.rb release-assets
 
-      - name: Publish release assets
+      - name: Publish and verify release assets
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
-        run: |
-          set -euo pipefail
-          TAG="$RELEASE_TAG"
-          REPO="${{ github.repository }}"
-          # See scripts/list-electron-release-upload-files.sh (excludes win-unpacked/xopc.exe).
-          # Use process substitution + readarray fallback for bash < 4 (macOS uses bash 3.2).
-          mapfile -t FILES < <(bash scripts/list-electron-release-upload-files.sh release-assets) 2>/dev/null || {
-            mapfile_exit=$?
-            if [ "$mapfile_exit" -eq 127 ]; then
-              while IFS= read -r f; do
-                FILES+=("$f")
-              done < <(bash scripts/list-electron-release-upload-files.sh release-assets)
-            else
-              exit "$mapfile_exit"
-            fi
-          }
-          if [ ${#FILES[@]} -eq 0 ]; then
-            echo "No installable artifacts found under release-assets"
-            exit 1
-          fi
-          echo "Publishing ${#FILES[@]} file(s) to release ${TAG}"
-
-          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            for attempt in $(seq 1 8); do
-              if gh release create "$TAG" --generate-notes --title "$TAG" --repo "$REPO"; then
-                break
-              fi
-              echo "gh release create failed (attempt ${attempt})"
-              if [ "$attempt" -eq 8 ]; then
-                exit 1
-              fi
-              sleep $((45 + attempt * 15))
-            done
-          fi
-
-          REMOTE_ASSETS="$(
-            gh release view "$TAG" --repo "$REPO" --json assets \
-              --jq '.assets[] | [.name, .size] | @tsv'
-          )" || REMOTE_ASSETS=""
-
-          for f in "${FILES[@]}"; do
-            asset_name="$(basename "$f")"
-            local_size="$(stat --format='%s' "$f")"
-            remote_size="$(awk -F '\t' -v name="$asset_name" '$1 == name { print $2; exit }' <<< "$REMOTE_ASSETS")"
-            if [ -n "$remote_size" ] && [ "$remote_size" = "$local_size" ]; then
-              echo "Already uploaded: $f"
-              continue
-            fi
-
-            for attempt in $(seq 1 8); do
-              if gh release upload "$TAG" "$f" --clobber --repo "$REPO"; then
-                echo "Uploaded: $f"
-                break
-              fi
-              echo "Upload failed for $f (attempt ${attempt})"
-              if [ "$attempt" -eq 8 ]; then
-                exit 1
-              fi
-              sleep $((20 + attempt * 10))
-            done
-            sleep 12
-          done
-
-          # Older workflows uploaded helper/unpacked executables as standalone assets. Only
-          # electron-builder's versioned xopc-*.exe files are installable Windows packages.
-          while IFS= read -r asset_name; do
-            if [[ "$asset_name" == *.exe && "$asset_name" != xopc-*.exe ]]; then
-              echo "Removing non-installer release asset ${asset_name}"
-              gh release delete-asset "$TAG" "$asset_name" --repo "$REPO" -y || true
-            fi
-          done < <(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name')
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: bash scripts/upload-electron-release-assets.sh "$GITHUB_REPOSITORY" "$RELEASE_TAG" release-assets
