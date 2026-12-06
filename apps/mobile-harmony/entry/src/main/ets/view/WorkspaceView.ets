@@ -19,11 +19,12 @@ import { XopcMarkdownView } from './MarkdownView';
 import {
   XOPC_PAGE_HEADER_HEIGHT_VP,
   XopcBrandLoading,
+  XopcEmptyHint,
   XopcErrorState,
   XopcHubRow,
   XopcInlineBanner,
   XopcListSkeleton,
-  XopcPageSearchButton,
+  XopcPageHeader,
   XopcPageSearchField,
   XopcPaginationFooter,
 } from './MobileComponents';
@@ -104,6 +105,7 @@ export struct XopcWorkspaceView {
   @Local model: XopcWorkspaceViewModel = new XopcWorkspaceViewModel();
   @Local search: string = '';
   @Local searchOpen: boolean = false;
+  @Local automationIdeasOpen: boolean = false;
   @Local filter: string = 'all';
   @Local agentId: string = '';
   @Local agents: XopcChatAgent[] = [];
@@ -391,15 +393,15 @@ export struct XopcWorkspaceView {
 
   private filterOptions(): XopcSegmentOption[] {
     const options: XopcSegmentOption[] = [
-      { key: 'all', label: $r('app.string.filter_all'), count: this.filterCount('all') },
-      { key: 'primary', label: this.firstFilterLabel(), count: this.filterCount('primary') },
+      { key: 'all', testId: this.section + '-filter-all', label: $r('app.string.filter_all'), count: this.section !== 'automations' && !this.model.hasMore ? this.filterCount('all') : undefined },
+      { key: 'primary', testId: this.section + '-filter-primary', label: this.firstFilterLabel(), count: this.section !== 'automations' && !this.model.hasMore ? this.filterCount('primary') : undefined },
     ];
     if (this.section === 'tasks') {
-      options.push({ key: 'attention', label: $r('app.string.filter_attention'), count: this.filterCount('attention') });
+      options.push({ key: 'attention', testId: this.section + '-filter-attention', label: $r('app.string.filter_attention'), count: this.model.hasMore ? undefined : this.filterCount('attention') });
     }
-    options.push({ key: 'secondary', label: this.secondFilterLabel(), count: this.filterCount('secondary') });
+    options.push({ key: 'secondary', testId: this.section + '-filter-secondary', label: this.secondFilterLabel(), count: this.section !== 'automations' && !this.model.hasMore ? this.filterCount('secondary') : undefined });
     if (this.section === 'automations') {
-      options.push({ key: 'attention', label: $r('app.string.progress_action_required'), count: this.filterCount('attention') });
+      options.push({ key: 'attention', label: $r('app.string.progress_action_required') });
     }
     return options;
   }
@@ -409,6 +411,24 @@ export struct XopcWorkspaceView {
     const date = new Date(timestamp);
     const pad = (part: number): string => part.toString().padStart(2, '0');
     return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  private searchLabel(): Resource {
+    if (this.section === 'projects') return $r('app.string.search_projects');
+    if (this.section === 'automations') return $r('app.string.search_automations');
+    return $r('app.string.search_tasks');
+  }
+
+  private selectFilter(key: string): void {
+    this.filter = key;
+    if (this.section === 'automations') appSettings.rememberPageSelection('automation-filter', key);
+  }
+
+  private clearListFilters(): void {
+    this.selectFilter('all');
+    if (this.embeddedInWorkbench) return;
+    if (this.searchOpen) this.toggleSearch();
+    else this.resetSearchOnClose();
   }
 
   private itemSummary(item: XopcWorkspaceItem): string {
@@ -839,42 +859,28 @@ export struct XopcWorkspaceView {
   }
 
   @Builder
-  automationFilterMenu() {
-    Menu() {
-      ForEach(this.filterOptions(), (option: XopcSegmentOption) => {
-        MenuItem({ content: option.label }).id('automation-filter-' + option.key)
-          .selected(this.filter === option.key).selectIcon(true).contentFontColor(this.colors.foreground)
-          .onChange((): void => {
-            this.filter = option.key;
-            appSettings.rememberPageSelection('automation-filter', option.key);
-          })
-      }, (option: XopcSegmentOption): string => option.key)
-    }.width(196).borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
-  }
-
-  @Builder
   automationCard(item: XopcWorkspaceItem) {
     Stack({ alignContent: Alignment.TopEnd }) {
       Button({ type: ButtonType.Normal }) {
-        Column({ space: 8 }) {
-          Text(this.statusLabel(item.status)).fontSize(12).fontWeight(FontWeight.Medium)
-            .fontColor(item.enabled ? this.colors.accent : this.colors.secondary).width('100%')
-          Text(item.title || $r('app.string.untitled')).fontSize(17).fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.foreground).width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (item.body.trim()) {
-            Text(item.body).fontSize(14).fontColor(this.colors.secondary).width('100%')
-              .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          Row({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.clock')).fontSize(14).fontColor([this.colors.secondary]).accessibilityLevel('no')
-            Text(this.automationScheduleLabel(item))
-              .fontSize(12).fontColor(this.colors.secondary).layoutWeight(1)
+        Row({ space: 12 }) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.clock')).fontSize(19).fontColor([this.colors.secondary]).accessibilityLevel('no')
+          }.width(36).height(36).justifyContent(FlexAlign.Center)
+            .borderRadius(this.colors.corner(10)).backgroundColor(this.colors.input)
+          Column({ space: 4 }) {
+            Text(item.title || $r('app.string.untitled')).fontSize(16).lineHeight(22).fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.foreground).width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(this.automationScheduleLabel(item)).fontSize(13).fontColor(this.colors.secondary).width('100%')
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(this.statusLabel(item.status)).fontSize(12).fontWeight(FontWeight.Medium)
+              .fontColor(item.enabled ? this.colors.accent : this.colors.secondary).width('100%')
             if (item.enabled && item.automation?.state?.nextRunAtMs) {
-              Text(this.formatTime(item.automation?.state?.nextRunAtMs)).fontSize(12).fontColor(this.colors.secondary)
+              Text($r('app.string.automation_next_run_list', this.formatTime(item.automation?.state?.nextRunAtMs)))
+                .fontSize(12).fontColor(this.colors.secondary).width('100%')
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             }
-          }.width('100%').padding({ top: 5 })
-        }.width('100%').padding({ left: 16, right: 55, top: 14, bottom: 16 }).alignItems(HorizontalAlign.Start)
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        }.width('100%').padding({ left: 14, right: 48, top: 12, bottom: 12 }).alignItems(VerticalAlign.Top)
       }.id('automation-' + item.id).width('100%').padding(0)
         .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(18)).clipShape(this.colors.cornerClip(18))
         .onClick((): void => { void this.model.open(item.id); }, SEGMENTED_PAGE_TAP_SLOP_VP)
@@ -891,9 +897,10 @@ export struct XopcWorkspaceView {
         Row({ space: 10 }) {
           Row() {
             SymbolGlyph(this.section === 'projects' ? $r('sys.symbol.folder')
-              : $r('sys.symbol.doc_text'))
-              .fontSize(21).fontColor([this.colors.accent])
-          }.width(40).height(40).justifyContent(FlexAlign.Center).borderRadius(20).backgroundColor(this.colors.accentSoft)
+              : $r('sys.symbol.checkmark_circle'))
+              .fontSize(19).fontColor([this.colors.secondary]).accessibilityLevel('no')
+          }.width(36).height(36).justifyContent(FlexAlign.Center)
+            .borderRadius(this.colors.corner(10)).backgroundColor(this.colors.input)
           Column({ space: 4 }) {
             Text(item.title || $r('app.string.untitled')).fontSize(16).lineHeight(22).fontWeight(FontWeight.Medium)
               .fontColor(this.colors.foreground).width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -909,27 +916,15 @@ export struct XopcWorkspaceView {
           Text(item.statusReason || this.itemSummary(item)).fontSize(14).lineHeight(20).fontColor(this.colors.secondary)
             .width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
-        if ((this.section === 'tasks' && !!(item.projectId || item.priority))
-          || (this.section === 'projects' && !!item.outcome)) {
-          Row({ space: 8 }) {
-            if (this.section === 'tasks' && item.projectId) {
-              SymbolGlyph($r('sys.symbol.folder')).fontSize(13).fontColor([this.colors.tertiary])
-              Text(item.projectId).fontSize(12).fontColor(this.colors.tertiary).maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-            }
-            if (this.section === 'tasks' && item.priority) {
-              Text(item.priority).fontSize(11).fontColor(this.colors.secondary).backgroundColor(this.colors.input)
-                .borderRadius(this.colors.corner(9)).padding({ left: 8, right: 8, top: 2, bottom: 2 })
-            }
-            if (this.section === 'projects' && item.outcome) {
-              SymbolGlyph($r('sys.symbol.checkmark_circle')).fontSize(13).fontColor([this.colors.tertiary])
-              Text(item.outcome).fontSize(12).fontColor(this.colors.tertiary).maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-            }
-          }.width('100%')
+        if (this.section === 'tasks' && (item.priority === 'high' || item.priority === 'critical')) {
+          Text(item.priority === 'critical' ? $r('app.string.task_priority_critical') : $r('app.string.task_priority_high'))
+            .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.attentionForeground)
+            .backgroundColor(this.colors.attentionFill).borderRadius(this.colors.corner(9))
+            .padding({ left: 8, right: 8, top: 2, bottom: 2 })
         }
-      }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
-    }.width('100%').padding(0).backgroundColor(this.colors.panel).borderRadius(this.colors.corner(18)).clipShape(this.colors.cornerClip(18))
+      }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 }).alignItems(HorizontalAlign.Start)
+    }.id(this.section + '-item-' + item.id).width('100%').padding(0).backgroundColor(this.colors.panel)
+      .borderRadius(this.colors.corner(18)).clipShape(this.colors.cornerClip(18))
       .onClick((): void => {
         if (this.section === 'projects') this.onNavigate({ page: 'project-detail', itemId: item.id });
         else if (this.section === 'tasks') this.onNavigate({ page: 'task-chat', itemId: item.id });
@@ -944,7 +939,7 @@ export struct XopcWorkspaceView {
         XopcPageSearchField({
           searchId: this.section + '-search',
           text: this.search,
-          placeholder: this.section === 'tasks' ? $r('app.string.search_tasks') : $r('app.string.search'),
+          placeholder: this.searchLabel(),
           onChange: (text: string): void => {
             this.search = text;
             if (this.section === 'tasks') this.scheduleTaskSearch(text);
@@ -958,12 +953,10 @@ export struct XopcWorkspaceView {
           },
         })
       }
-      if (this.section !== 'automations') {
-        XopcSegmentedTabs({ options: this.filterOptions(), selectedKey: this.filter, swipeToSelect: true,
-          onSelect: (key: string): void => { this.filter = key; } })
-      }
-    }.width('100%').padding({ left: 20, right: 20, bottom: 8 }).alignItems(HorizontalAlign.Start)
-    List({ space: 12 }) {
+      XopcSegmentedTabs({ options: this.filterOptions(), selectedKey: this.filter, segmentMin: 56, swipeToSelect: true,
+        onSelect: (key: string): void => { this.selectFilter(key); } })
+    }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 }).alignItems(HorizontalAlign.Start)
+    List({ space: 8 }) {
       if (this.model.busy && !this.model.items.length) {
         ListItem() { XopcListSkeleton() }
       }
@@ -975,25 +968,34 @@ export struct XopcWorkspaceView {
         ListItem() {
           Column({ space: 14 }) {
             if (!this.model.items.length) {
-              Column({ space: 7 }) {
-                SymbolGlyph($r('sys.symbol.clock')).fontSize(30).fontColor([this.colors.secondary])
-              Text($r('app.string.automation_setup_heading')).fontSize(20).fontWeight(FontWeight.Bold)
-                .fontColor(this.colors.foreground).textAlign(TextAlign.Center)
-              Text($r('app.string.automation_setup_hint')).fontSize(14).lineHeight(20)
-                .fontColor(this.colors.secondary).textAlign(TextAlign.Center)
-              }.width('100%').padding({ top: 20, bottom: 10 })
+              XopcEmptyHint({ message: $r('app.string.automation_setup_heading'),
+                detail: $r('app.string.automation_setup_hint'), centered: true })
+            } else {
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: 8 }) {
+                  Text($r('app.string.automation_ideas_title')).fontSize(14).fontColor(this.colors.secondary)
+                  SymbolGlyph(this.automationIdeasOpen ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
+                    .fontSize(12).fontColor([this.colors.secondary]).accessibilityLevel('no')
+                }.padding({ left: 14, right: 14 })
+              }.id('automation-ideas-toggle').height(44).padding(0).alignSelf(ItemAlign.Start)
+                .backgroundColor(Color.Transparent).accessibilitySelected(this.automationIdeasOpen)
+                .clickEffect(xopcClickEffect()).onClick((): void => { this.automationIdeasOpen = !this.automationIdeasOpen; })
             }
-            XopcAutomationIdeas({ projectScoped: !!this.projectId, onChoose: (prompt: string): void => { this.openCreate(prompt); } })
+            if (!this.model.items.length || this.automationIdeasOpen) {
+              XopcAutomationIdeas({ projectScoped: !!this.projectId, showHeading: !this.model.items.length,
+                onChoose: (prompt: string): void => { this.openCreate(prompt); } })
+            }
           }.width('100%')
         }
       } else if (!this.model.busy && !this.model.hasMore && this.filteredItems().length === 0) {
         ListItem() {
-          Column({ space: 10 }) {
-            SymbolGlyph($r('sys.symbol.list_bullet')).fontSize(30).fontColor([this.colors.tertiary])
-            Text(this.model.items.length > 0 || this.search.trim().length > 0 || this.model.loadedSearch.length > 0
-              ? $r('app.string.workspace_no_matches') : $r('app.string.empty_list'))
-              .fontSize(14).fontColor(this.colors.secondary).textAlign(TextAlign.Center)
-          }.width('100%').padding({ top: 32, bottom: 32 })
+          if (this.filter !== 'all' || this.search.trim() || this.model.loadedSearch) {
+            XopcEmptyHint({ message: $r('app.string.workspace_no_matches'), centered: true,
+              actionLabel: !this.embeddedInWorkbench || this.filter !== 'all' ? $r('app.string.clear_filters') : '', onAction: (): void => { this.clearListFilters(); } })
+          } else {
+            XopcEmptyHint({ message: this.section === 'projects' ? $r('app.string.projects_empty') : $r('app.string.tasks_empty'),
+              centered: true, actionLabel: this.createLabel(), onAction: (): void => { this.openCreate(); } })
+          }
         }
       }
       if (this.model.hasMore) {
@@ -1002,7 +1004,7 @@ export struct XopcWorkspaceView {
             onLoad: (): void => { void this.model.list(this.model.loadedSearch, true); } })
         }
       }
-    }.layoutWeight(1).padding({ left: 20, right: 20 }).contentEndOffset(this.bottomChromeInset + 20).width('100%').scrollBar(BarState.Off)
+    }.layoutWeight(1).padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X }).contentEndOffset(this.bottomChromeInset + 20).width('100%').scrollBar(BarState.Off)
   }
 
   private async editAutomation(item: XopcWorkspaceItem, fromList: boolean): Promise<void> {
@@ -1740,57 +1742,32 @@ export struct XopcWorkspaceView {
 
   @Builder
   header() {
-    Stack({ alignContent: Alignment.Center }) {
-      Row({ space: 8 }) {
+    if (!this.model.selected && !this.model.openingId && !(this.section === 'tasks' && this.initialId)) {
+      XopcPageHeader({
+        heading: this.heading, showStaticTitle: true, plainTitle: true,
+        backVisible: true, backEnabled: !this.model.busy || this.searchOpen,
+        onBack: (): void => { this.goBack(); },
+        searchId: this.section + '-open-search', searchOpen: this.searchOpen, searchLabel: this.searchLabel(),
+        onSearch: (): void => { this.toggleSearch(); },
+        actionId: this.section === 'automations' ? 'automation-create' : this.section + '-create',
+        actionLabel: this.createLabel(), actionIcon: $r('sys.symbol.plus'), actionTone: 'accent',
+        actionEnabled: !this.model.busy, onAction: (): void => { this.openCreate(); },
+      })
+    } else {
+      Row() {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph(xopcBackIcon()).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
         }.width(44).height(44).padding(0).backgroundColor(this.colors.panel).clickEffect(xopcClickEffect())
-          .hitTestBehavior(HitTestMode.Default)
-          .accessibilityText($r('app.string.back')).enabled(!this.model.busy || !!this.model.openingId || (!this.model.selected && this.searchOpen))
-          .onClick((): void => { this.goBack(); })
+          .hitTestBehavior(HitTestMode.Default).accessibilityText($r('app.string.back'))
+          .enabled(!this.model.busy || !!this.model.openingId).onClick((): void => { this.goBack(); })
         Blank().layoutWeight(1)
-        if (!this.model.selected && !this.model.openingId && !(this.section === 'tasks' && this.initialId)) {
-          XopcPageSearchButton({
-            searchId: this.section + '-open-search',
-            open: this.searchOpen,
-            label: this.section === 'tasks' ? $r('app.string.search_tasks') : $r('app.string.search'),
-            onToggle: (): void => { this.toggleSearch(); },
-          })
-          if (this.section === 'automations') {
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.funnel')).fontSize(21)
-                .fontColor([this.filter === 'all' ? this.colors.foreground : this.colors.accent])
-            }.id('automation-filter-menu').width(44).height(44).padding(0)
-              .backgroundColor(this.filter === 'all' ? this.colors.panel : this.colors.accentSoft)
-              .hitTestBehavior(HitTestMode.Default)
-              .accessibilityText($r('app.string.automation_filter_title'))
-              .bindMenu(this.automationFilterMenu, { placement: Placement.BottomRight })
-          } else {
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.plus')).fontSize(21).fontColor([this.colors.accent])
-            }.width(44).height(44).padding(0).backgroundColor(this.colors.accentSoft)
-              .hitTestBehavior(HitTestMode.Default)
-              .accessibilityText(this.createLabel()).enabled(!this.model.busy)
-              .onClick((): void => { this.openCreate(); })
-          }
-        }
         if (this.section === 'automations' && !this.model.editing && this.model.selected &&
           (this.model.selected.editable || this.model.selected.actions.includes('delete'))) {
           this.automationMore(this.model.selected, false)
         }
-      }.width('100%').height(44).hitTestBehavior(HitTestMode.None)
-      if (!this.model.selected && !this.model.openingId) {
-        Row() {
-          Text(this.heading).fontSize(17).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        }.height(44).padding({ left: 16, right: 16 }).borderRadius(22).backgroundColor(this.colors.panel)
-          .alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center)
-          .constraintSize({ maxWidth: '54%' })
-          .accessibilityGroup(true).hitTestBehavior(HitTestMode.None)
-      }
-    }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 8 })
-      .backgroundColor(Color.Transparent)
-      .hitTestBehavior(HitTestMode.None)
+      }.width('100%').height(XOPC_PAGE_HEADER_HEIGHT_VP)
+        .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X }).hitTestBehavior(HitTestMode.None)
+    }
   }
 
   @Builder
@@ -1829,17 +1806,7 @@ export struct XopcWorkspaceView {
           Button($r('app.string.retry')).height(44).enabled(!this.model.busy).clickEffect(xopcClickEffect())
             .onClick((): void => { void this.openTaskAction(); })
         }
-        else {
-          this.list()
-          if (this.section === 'automations') {
-            Column() {
-              Button(this.createLabel()).id('automation-create').width('100%').height(48)
-                .borderRadius(this.colors.corner(24)).clipShape(this.colors.cornerClip(24)).backgroundColor(this.colors.chat.action).fontColor(this.colors.chat.onAction)
-                .clickEffect(xopcClickEffect())
-                .enabled(!this.model.busy).onClick((): void => { this.openCreate(); })
-            }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: 4, bottom: 10 })
-          }
-        }
+        else { this.list() }
       }.height('100%').width('100%').padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })
       if (!this.embeddedInWorkbench) { this.header() }
     }.height('100%').width('100%').backgroundColor(this.colors.surface)

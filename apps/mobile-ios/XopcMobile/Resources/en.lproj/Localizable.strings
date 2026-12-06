@@ -1595,3 +1595,10 @@
 "在此页查找" = "Find on page";
 "关闭搜索" = "Close search";
 "没有匹配的结果" = "No matching results";
+
+"搜索自动化" = "Search automations";
+"清除筛选" = "Clear filters";
+"你想安排什么？" = "What would you like to schedule?";
+"下次运行 · %@" = "Next run · %@";
+"高优先级" = "High priority";
+"资料范围" = "File scope";

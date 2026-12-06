@@ -116,6 +116,7 @@ export struct XopcPageHeader {
   @Local colors: XopcThemeColors = appThemeColors;
   @Param heading: ResourceStr = '';
   @Param showStaticTitle: boolean = false;
+  @Param plainTitle: boolean = false;
   @Param selectionTitle: ResourceStr = '';
   @Param titleOptions: XopcPageTitleOption[] = [];
   @Param selectedTitle: string = '';
@@ -220,9 +221,10 @@ export struct XopcPageHeader {
         Row() {
           Text(this.heading).fontSize(17).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        }.height(44).padding({ left: 16, right: 16 }).borderRadius(22).backgroundColor(this.colors.panel)
+        }.height(44).padding({ left: this.plainTitle ? 0 : 16, right: this.plainTitle ? 0 : 16 })
+          .borderRadius(22).backgroundColor(this.plainTitle ? Color.Transparent : this.colors.panel)
           .alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center)
-          .constraintSize({ maxWidth: '57%' })
+          .constraintSize({ maxWidth: this.plainTitle && this.searchId && this.actionLabel !== '' ? '42%' : '57%' })
           .accessibilityGroup(true).hitTestBehavior(HitTestMode.None)
       }
     }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: 8, bottom: 8 })

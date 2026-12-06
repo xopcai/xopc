@@ -5,6 +5,7 @@ import { XopcHubRow } from './MobileComponents';
 export struct XopcAutomationIdeas {
   @Local colors: XopcThemeColors = appThemeColors;
   @Param projectScoped: boolean = false;
+  @Param showHeading: boolean = true;
   @Event onChoose: (prompt: string) => void = (_prompt: string): void => {};
 
   @Builder
@@ -18,8 +19,10 @@ export struct XopcAutomationIdeas {
 
   build() {
     Column({ space: 8 }) {
-      Text($r('app.string.automation_ideas_title')).fontSize(13).fontWeight(FontWeight.Medium)
-        .fontColor(this.colors.secondary).width('100%').padding({ left: 8, right: 8 })
+      if (this.showHeading) {
+        Text($r('app.string.automation_ideas_title')).fontSize(13).fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.secondary).width('100%').padding({ left: 8, right: 8 })
+      }
       this.idea('morning', $r('app.string.automation_idea_morning'), $r('app.string.automation_idea_morning_summary'),
         $r('app.string.automation_idea_morning_prompt'), $r('sys.symbol.sun_max'))
       this.idea('weekly', $r('app.string.automation_idea_weekly'), $r('app.string.automation_idea_weekly_summary'),

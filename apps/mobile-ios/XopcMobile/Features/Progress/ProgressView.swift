@@ -661,19 +661,20 @@ private struct TasksView: View {
     var body: some View {
         let visible = visibleItems
         List {
-            SegmentedTabs(options: [
-                SegmentOption(id: "all", title: "全部", accessibilityID: "tasks-filter-all"),
-                SegmentOption(id: "open", title: "进行中", accessibilityID: "tasks-filter-open"),
-                SegmentOption(id: "attention", title: "需处理", accessibilityID: "tasks-filter-attention"),
-                SegmentOption(id: "closed", title: "已关闭", accessibilityID: "tasks-filter-closed")
-            ], selected: filter, label: "筛选", swipeToSelect: true) { filter = $0 }
-                .accessibilityIdentifier("tasks-filter-tabs")
-                .listRowBackground(Color.clear)
             if visible.isEmpty, isLoading || loadedSearch != query, error == nil {
                 ProgressListSkeleton()
             } else if visible.isEmpty, nextOffset == nil, error == nil {
-                ContentUnavailableView(query.isEmpty ? "暂无任务" : "没有匹配的任务", systemImage: "checklist")
-                    .listRowBackground(Color.clear)
+                let filtered = !query.isEmpty || filter != "all"
+                VStack(spacing: 8) {
+                    Text(filtered ? "没有匹配的任务" : "暂无任务").foregroundStyle(theme.secondary)
+                    if !filtered {
+                        Button("新建任务") { creating = true }
+                    } else if dockSearchQuery == nil || filter != "all" {
+                        Button("清除筛选") { filter = "all"; searchText = "" }
+                    }
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 24)
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
             ForEach(visible) { item in
                 Button {
@@ -688,11 +689,16 @@ private struct TasksView: View {
                         subtitle: item.presentation?.reason ?? item.task.contract?.objective ?? item.task.body,
                         state: taskPresentationLabel(item.displayStatus),
                         date: item.task.updatedAt.millisecondsDate,
-                        symbol: "checklist"
+                        symbol: "checkmark.circle", workspaceStyle: true,
+                        active: ["ready", "active", "running", "in_progress"].contains(item.displayStatus),
+                        priority: item.task.priority
                     )
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("task-\(item.id)")
+                .listRowInsets(EdgeInsets(top: 4, leading: MobileDesignTokens.pagePaddingX, bottom: 4,
+                                         trailing: MobileDesignTokens.pagePaddingX))
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
             if loadedSearch == query, let offset = nextOffset {
                 Button("加载更多") { Task { await load(search: query, offset: offset) } }
@@ -708,13 +714,32 @@ private struct TasksView: View {
                 Button("重试") { Task { await load(search: query) } }
             }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(theme.canvas)
         .safeAreaInset(edge: .top, spacing: 0) {
-            if dockSearchQuery == nil && searchOpen {
-                PageSearchField("搜索任务", text: $searchText, focused: $searchFocused,
-                                accessibilityID: "tasks-search")
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 8)
+            VStack(spacing: 8) {
+                if dockSearchQuery == nil && searchOpen {
+                    PageSearchField("搜索任务", text: $searchText, focused: $searchFocused,
+                                    accessibilityID: "tasks-search")
+
+                }
+                SegmentedTabs(options: [
+                    SegmentOption(id: "all", title: "全部", accessibilityID: "tasks-filter-all"),
+                    SegmentOption(id: "open", title: "进行中", accessibilityID: "tasks-filter-open"),
+                    SegmentOption(id: "attention", title: "需处理", accessibilityID: "tasks-filter-attention"),
+                    SegmentOption(id: "closed", title: "已关闭", accessibilityID: "tasks-filter-closed")
+                ], selected: filter, label: "筛选", swipeToSelect: true) { filter = $0 }
+                    .accessibilityIdentifier("tasks-filter-tabs")
             }
+            .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+            .padding(.bottom, 8)
+            .background(theme.canvas)
+        }
+        .mobileSearchBack(isActive && dockSearchQuery == nil && searchOpen) {
+            searchFocused = false
+            searchOpen = false
+            searchText = ""
         }
         .onChange(of: isActive) {
             if !isActive {
@@ -738,7 +763,7 @@ private struct TasksView: View {
                             PageSearchButton("搜索任务", isOpen: $searchOpen, query: $searchText,
                                              accessibilityID: "tasks-open-search")
                         }
-                        MobileHeaderIconButton("新建任务", systemImage: "plus") {
+                        MobileHeaderIconButton("新建任务", systemImage: "plus", tone: .accent) {
                             searchFocused = false
                             creating = true
                         }
@@ -815,86 +840,76 @@ struct ProjectsView: View {
     var dockSearchQuery: String?
 
     @State private var items: [ProjectRecord] = []
-    @State private var filter = "active"
+    @State private var filter = "all"
     @State private var searchText = ""
     @State private var searchOpen = false
     @FocusState private var isSearchFocused: Bool
     @State private var isLoading = true
     @State private var error: String?
     @State private var creating = false
+    @State private var selectedProject: String?
 
     var body: some View {
         let visible = visibleItems
-        return List {
-            SegmentedTabs(options: [
-                SegmentOption(id: "active", title: "活跃", accessibilityID: "projects-filter-active"),
-                SegmentOption(id: "archived", title: "已归档", accessibilityID: "projects-filter-archived"),
-                SegmentOption(id: "all", title: "全部", accessibilityID: "projects-filter-all")
-            ], selected: filter, label: "筛选", swipeToSelect: true) { filter = $0 }
-                .accessibilityIdentifier("projects-filter-tabs")
-                .listRowBackground(Color.clear)
-            if isLoading, items.isEmpty {
-                ProgressListSkeleton()
-            } else if visible.isEmpty {
-                ContentUnavailableView((dockSearchQuery ?? searchText).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? "暂无项目" : "没有匹配的项目", systemImage: "folder")
-                    .listRowBackground(Color.clear)
-            } else {
-                ForEach(visible) { project in
-                    if let onNavigate {
-                        Button { onNavigate(.projectDetail(project.id)) } label: {
-                            HStack(spacing: 8) {
-                                ProgressRow(
-                                    title: project.name,
-                                    subtitle: project.brief ?? project.description,
-                                    state: "project_status_" + project.status,
-                                    date: project.updatedAt.millisecondsDate,
-                                    symbol: "folder"
-                                )
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                                    .accessibilityHidden(true)
+        return VStack(spacing: 0) {
+            VStack(spacing: 8) {
+                if dockSearchQuery == nil && searchOpen {
+                    PageSearchField("搜索项目", text: $searchText, focused: $isSearchFocused,
+                                    accessibilityID: "projects-search")
+                }
+                SegmentedTabs(options: [
+                    SegmentOption(id: "all", title: "全部", accessibilityID: "projects-filter-all"),
+                    SegmentOption(id: "active", title: "活跃", accessibilityID: "projects-filter-active"),
+                    SegmentOption(id: "archived", title: "已归档", accessibilityID: "projects-filter-archived")
+                ], selected: filter, label: "筛选", swipeToSelect: true) { filter = $0 }
+                    .accessibilityIdentifier("projects-filter-tabs")
+            }
+            .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+            .padding(.bottom, 8)
+            List {
+                if isLoading, items.isEmpty {
+                    ProgressListSkeleton()
+                } else if visible.isEmpty {
+                    let filtered = filter != "all" || !(dockSearchQuery ?? searchText).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    VStack(spacing: 8) {
+                        Text(filtered ? "没有匹配的项目" : "暂无项目").foregroundStyle(mobileTheme.secondary)
+                        if !filtered {
+                            Button("新建项目") { creating = true }
+                        } else if dockSearchQuery == nil || filter != "all" {
+                            Button("清除筛选") { filter = "all"; searchText = "" }
+                        }
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 24)
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                } else {
+                    ForEach(visible) { project in
+                        Group {
+                            if let onNavigate {
+                                Button { onNavigate(.projectDetail(project.id)) } label: { projectRow(project) }
+                                    .buttonStyle(.plain)
+                            } else {
+                                Button { selectedProject = project.id } label: { projectRow(project) }
+                                    .buttonStyle(.plain)
                             }
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("project-\(project.id)")
-                    } else {
-                        NavigationLink {
-                            ProjectDetailView(
-                                configuration: configuration,
-                                projectID: project.id,
-                                onOpenConversation: onOpenConversation,
-                                onProjectUpdated: { updated in
-                                    if let index = items.firstIndex(where: { $0.id == updated.id }) {
-                                        items[index] = updated
-                                    }
-                                }
-                            )
-                        } label: {
-                            ProgressRow(
-                                title: project.name,
-                                subtitle: project.brief ?? project.description,
-                                state: "project_status_" + project.status,
-                                date: project.updatedAt.millisecondsDate,
-                                symbol: "folder"
-                            )
                         }
                         .accessibilityIdentifier("project-\(project.id)")
+                        .listRowInsets(EdgeInsets(top: 4, leading: MobileDesignTokens.pagePaddingX, bottom: 4,
+                                                 trailing: MobileDesignTokens.pagePaddingX))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
                 }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .refreshable { await load() }
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if dockSearchQuery == nil && searchOpen {
-                PageSearchField("搜索项目", text: $searchText, focused: $isSearchFocused,
-                                accessibilityID: "projects-search")
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 8)
-            }
+        .background(mobileTheme.canvas)
+        .mobileSearchBack(isActive && dockSearchQuery == nil && searchOpen) {
+            isSearchFocused = false
+            searchOpen = false
+            searchText = ""
         }
-        .refreshable { await load() }
         .task { await load() }
         .toolbar {
             if isActive {
@@ -904,7 +919,7 @@ struct ProjectsView: View {
                             PageSearchButton("搜索项目", isOpen: $searchOpen, query: $searchText,
                                              accessibilityID: "projects-open-search")
                         }
-                        MobileHeaderIconButton("新建项目", systemImage: "plus") { creating = true }
+                        MobileHeaderIconButton("新建项目", systemImage: "plus", tone: .accent) { creating = true }
                             .accessibilityIdentifier("project-create")
                     }
                 }
@@ -916,22 +931,33 @@ struct ProjectsView: View {
                 isSearchFocused = false
             }
         }
+        .navigationDestination(item: $selectedProject) { id in
+            ProjectDetailView(configuration: configuration, projectID: id, onOpenConversation: onOpenConversation) { updated in
+                if let index = items.firstIndex(where: { $0.id == updated.id }) {
+                    items[index] = updated
+                }
+            }
+        }
         .sheet(isPresented: $creating) {
             ProjectManageView(configuration: configuration) { project in
-                filter = "active"
+                filter = "all"
                 items.insert(project, at: 0)
             }
         }
         .alert("无法读取项目", isPresented: errorBinding) { Button("好", role: .cancel) {} } message: { Text(error ?? "未知错误") }
     }
 
+    private func projectRow(_ project: ProjectRecord) -> some View {
+        ProgressRow(title: project.name, subtitle: project.brief ?? project.description,
+                    state: "project_status_" + project.status, date: project.updatedAt.millisecondsDate,
+                    symbol: "folder", workspaceStyle: true, active: project.status != "archived")
+    }
+
     private var visibleItems: [ProjectRecord] {
         let query = (dockSearchQuery ?? searchText).trimmingCharacters(in: .whitespacesAndNewlines)
         return items.filter { project in
             (filter == "all" || (filter == "archived") == (project.status == "archived")) &&
-                (query.isEmpty || project.name.localizedCaseInsensitiveContains(query)
-                    || project.description?.localizedCaseInsensitiveContains(query) == true
-                    || project.brief?.localizedCaseInsensitiveContains(query) == true)
+                (query.isEmpty || project.name.localizedCaseInsensitiveContains(query))
         }
         .sorted { lhs, rhs in
             if (lhs.pinnedAt != nil) != (rhs.pinnedAt != nil) {

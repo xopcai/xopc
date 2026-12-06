@@ -8,14 +8,7 @@ struct NoteRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            if note.kind == "voice" {
-                Image(systemName: "waveform")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(mobileTheme.action)
-                    .frame(width: 36, height: 36)
-                    .background(mobileTheme.active, in: .rect(cornerRadius: mobileTheme.corner(10)))
-                    .accessibilityHidden(true)
-            }
+            MobileListGlyph(systemImage: note.kind == "voice" ? "waveform" : "doc.text")
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     if note.pinned == true {
@@ -48,7 +41,7 @@ struct NoteRow: View {
                 .mobileTextStyle(.caption)
                 .foregroundStyle(mobileTheme.secondary)
                 if let tags = note.tags, !tags.isEmpty {
-                    Text(tags.prefix(3).map { "#\($0)" }.joined(separator: "  "))
+                    Text(tags.prefix(2).map { "#\($0)" }.joined(separator: "  "))
                         .mobileTextStyle(.caption)
                         .foregroundStyle(mobileTheme.action)
                         .lineLimit(1)
@@ -59,8 +52,9 @@ struct NoteRow: View {
                 .foregroundStyle(.tertiary)
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(minHeight: 64)
         .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd)))
         .accessibilityElement(children: .combine)
     }
@@ -72,8 +66,6 @@ struct NoteRow: View {
             Text("·")
             Text(voiceNoteTime(duration)).monospacedDigit()
         }
-        Text("·")
-        Text(note.status.noteStatusLabel)
         if let projects = note.projects, !projects.isEmpty {
             Text("·")
             Text(projects.map(\.name).joined(separator: " · "))

@@ -323,6 +323,11 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
     onLoadAutomations()
   }
   fun goBack() {
+    when {
+      page == "tasks" && taskSearchOpen -> { closeTaskSearch(); return }
+      page == "projects" && projectSearchOpen -> { projectSearchOpen = false; return }
+      page == "automations" && automationSearchOpen -> { automationSearchOpen = false; return }
+    }
     if (projectWriteBusy || state.commandBusy || state.editBusy || state.createBusy ||
       state.automations.editBusy || state.automations.deleteBusy) return
     when (page) {
@@ -525,10 +530,11 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   @Composable
   fun WorkPageContent(target: String) {
     when (target) {
-      "projects" -> ProgressProjects(state, onLoadProjects, ::openProject, projectSearchOpen, page == target, workbenchBottomPadding, dockSearchQuery)
+      "projects" -> ProgressProjects(state, onLoadProjects, ::openProject, projectSearchOpen, page == target, workbenchBottomPadding, dockSearchQuery, onCreate = { openProjectEditor("create") })
       "tasks" -> ProgressTaskList(state, taskFilter, { taskFilter = it }, onRefreshTasks,
         onLoadMore, onSearchChange, onSubmitSearch, taskSearchOpen, page == target,
-        onCreateTaskWithChat, workbenchBottomPadding) { task -> onOpenTaskChat(task.id) }
+        onCreateTaskWithChat, workbenchBottomPadding, onClearSearch = if (dockSearchQuery == null) ::closeTaskSearch else null,
+        onCreate = { createTask(null) }) { task -> onOpenTaskChat(task.id) }
       "overview" -> ProgressOverview(state, onRefreshHome, onOpenChat, ::openAutomationsFromOverview,
         ::openAutomation, onOpenTaskChat,
         { action ->
@@ -547,10 +553,16 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
         onBack = ::goBack,
         backEnabled = !state.commandBusy && !state.editBusy,
         showBack = !isWorkbenchRoot && (page != "overview" || onExit != null),
-        leadingContent = if (isWorkbenchRoot) ({ PageSidebarButton("workbench-sidebar", onOpenSidebar!!) }) else null,
-        title = if (page == "automations" || page == "automation") (automationName ?: stringResource(R.string.progress_automations)) else null,
+        leadingContent = if (isWorkbenchRoot) ({ PageSidebarButton("workbench-sidebar", onOpenSidebar) }) else null,
+        title = when {
+          page == "automations" || page == "automation" -> automationName ?: stringResource(R.string.progress_automations)
+          page == "projects" -> stringResource(R.string.progress_projects)
+          page == "tasks" -> stringResource(R.string.progress_tasks)
+          else -> null
+        },
+        plainTitle = page == "automations" || (!isWorkbenchRoot && page in setOf("projects", "tasks")),
         titleContent = when {
-          workPageIndex >= 0 -> ({ PageTitleMenu(workPages, page, "work-page-menu", Modifier.fillMaxWidth(), ::scrollToWorkPage) })
+          workPageIndex >= 0 && (isWorkbenchRoot || page == "overview") -> ({ PageTitleMenu(workPages, page, "work-page-menu", Modifier.fillMaxWidth(), ::scrollToWorkPage) })
           page == "project" && selectedProjectId != null -> ({
             PageTitleMenu(projectSections, projectSection, "progress-project-tabs", Modifier.fillMaxWidth()) { target ->
               val index = projectSections.indexOfFirst { it.value == target }
@@ -566,12 +578,13 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
         modifier = Modifier.testTag("progress-header"),
       ) {
         if (page == "automations") {
-          PageSearchButton(automationSearchOpen, R.string.progress_search, "automation-open-search") {
+          PageSearchButton(automationSearchOpen, R.string.automation_search, "automation-open-search") {
             automationSearchOpen = !automationSearchOpen
           }
-          AutomationFilterButton(automationFilter) {
-            automationFilter = it
-            navigation.rememberSelection("automation-filter", it)
+          XopcHeaderIconButton(onClick = { onArrangeAutomation(null, "") }, accent = true,
+            modifier = Modifier.testTag("automation-create")) {
+            ActionIcon(R.drawable.action_add, contentDescription = stringResource(R.string.automation_new),
+              color = MaterialTheme.colorScheme.primary, size = XopcDesignTokens.IconHeader)
           }
         } else if (page == "projects") {
           if (dockSearchQuery == null) PageSearchButton(projectSearchOpen, R.string.progress_search_projects, "projects-open-search") {
@@ -701,6 +714,10 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
       }
       "automations" -> AutomationListContent(state.automations, state.gatewayId, onLoadAutomations,
         ::openAutomation, automationSearchOpen, filter = automationFilter,
+        onFilter = { filter ->
+          automationFilter = filter
+          navigation.rememberSelection("automation-filter", filter)
+        },
         onEdit = { id -> openAutomation(id); pendingAutomationEditId = id },
         onToggle = onAutomationAction, onDelete = onDeleteAutomation) { prompt -> onArrangeAutomation(null, prompt) }
       "automation" -> AutomationDetailContent(state.automations.takeIf { it.selectedId == selectedAutomationId }
@@ -808,7 +825,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
 @Composable
 private fun ProgressProjects(state: ProgressUiState, onRefresh: () -> Unit,
   onOpenProject: (String) -> Unit, searchOpen: Boolean, active: Boolean,
-  bottomContentPadding: Dp = 20.dp, dockSearchQuery: String? = null) {
+  bottomContentPadding: Dp = 20.dp, dockSearchQuery: String? = null, onCreate: () -> Unit) {
   var search by rememberSaveable(state.gatewayId, searchOpen) { mutableStateOf("") }
   var filter by rememberSaveable(state.gatewayId) { mutableStateOf("all") }
   val query = (dockSearchQuery ?: search).trim()
@@ -817,9 +834,7 @@ private fun ProgressProjects(state: ProgressUiState, onRefresh: () -> Unit,
       compareByDescending<ProgressProject> { it.pinnedAt != null }
         .thenByDescending { it.pinnedAt ?: Long.MIN_VALUE }
     ).filter { project ->
-      query.isEmpty() || project.name.contains(query, ignoreCase = true) ||
-        project.brief.contains(query, ignoreCase = true) ||
-        project.description.contains(query, ignoreCase = true)
+      project.name.contains(query, ignoreCase = true)
     }
   }
   val shown = matching.filter { project -> when (filter) {
@@ -868,20 +883,23 @@ private fun ProgressProjects(state: ProgressUiState, onRefresh: () -> Unit,
         )
       }
       if (!state.projectsLoading && !state.projectsError && shown.isEmpty()) item {
-        XopcEmptyState(message = stringResource(R.string.progress_no_projects))
+        val filtered = query.isNotEmpty() || filter != "all"
+        val canClear = dockSearchQuery == null || filter != "all"
+        XopcEmptyState(
+          message = stringResource(if (filtered) R.string.progress_no_matches else R.string.progress_no_projects),
+          actionLabel = when {
+            !filtered -> stringResource(R.string.project_new)
+            canClear -> stringResource(R.string.clear_filters)
+            else -> null
+          },
+          onAction = if (!filtered) onCreate else ({ filter = "all"; search = "" }),
+        )
       }
       items(shown, key = { it.id }) { project ->
-        Card(onClick = { onOpenProject(project.id) },
-          modifier = Modifier.fillMaxWidth().testTag("progress-project-${project.id}")) {
-          Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(project.name, style = MaterialTheme.typography.titleMedium)
-            Text(projectStatusLabel(project.status), modifier = Modifier.testTag("progress-project-status-${project.id}"),
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val summary = project.brief.ifBlank { project.description }
-            if (summary.isNotBlank()) Text(summary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-          }
-        }
+        WorkspaceListCard(project.name, projectStatusLabel(project.status),
+          project.brief.ifBlank { project.description }, R.drawable.action_folder,
+          tag = "progress-project-${project.id}", statusTag = "progress-project-status-${project.id}",
+          active = project.status != "archived", onOpen = { onOpenProject(project.id) })
       }
     }
   }
@@ -1046,11 +1064,37 @@ private fun ProgressProjectDetail(project: ProgressProject, section: String, tas
 }
 
 @Composable
+private fun WorkspaceListCard(title: String, status: String, summary: String, icon: Int, tag: String,
+  statusTag: String = "", active: Boolean = false, priority: String? = null, onOpen: () -> Unit) {
+  Card(onClick = onOpen, shape = themedCorners(18), modifier = Modifier.fillMaxWidth().testTag(tag),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        XopcListGlyph(icon)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+          Text(status, style = MaterialTheme.typography.labelMedium,
+            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = if (statusTag.isEmpty()) Modifier else Modifier.testTag(statusTag))
+        }
+        ActionIcon(R.drawable.action_chevron_right, color = MaterialTheme.colorScheme.onSurfaceVariant, size = 14.dp)
+      }
+      if (summary.isNotBlank()) MarkdownContent(summary, maxLines = 2)
+      if (priority == "critical" || priority == "high") {
+        Text(taskPriorityLabel(priority), style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.error)
+      }
+    }
+  }
+}
+
+@Composable
 private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterChange: (String) -> Unit,
   onRefresh: () -> Unit,
   onLoadMore: () -> Unit, onSearchChange: (String) -> Unit, onSubmitSearch: () -> Unit,
   searchOpen: Boolean, active: Boolean, onCreateTaskWithChat: () -> Unit,
-  bottomContentPadding: Dp = 20.dp,
+  bottomContentPadding: Dp = 20.dp, onClearSearch: (() -> Unit)?, onCreate: () -> Unit,
   onOpenTask: (ProgressTask) -> Unit) {
   val shown = remember(state.tasks, filter) { state.tasks.filter { task -> when (filter) {
     "open" -> task.phase != "closed"
@@ -1085,21 +1129,6 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
     )
     LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp),
     contentPadding = PaddingValues(bottom = bottomContentPadding)) {
-    item {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(stringResource(R.string.progress_loaded_count, state.tasks.size),
-          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        TextButton(onClick = onCreateTaskWithChat, enabled = !state.creatingTaskChat,
-          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-          modifier = Modifier.testTag("progress-create-task-chat")) {
-          Text(stringResource(R.string.progress_create_task_in_chat))
-        }
-      }
-    }
     if (state.tasksError) item {
       XopcErrorState(
         message = stringResource(R.string.progress_load_failed),
@@ -1109,21 +1138,23 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
     }
     if (state.loading && state.tasks.isEmpty()) item { XopcListSkeleton(rows = 4) }
     if (!state.loading && !state.tasksError && shown.isEmpty()) item {
+      val filtered = state.taskSearch.isNotEmpty() || filter != "all"
       XopcEmptyState(
-        message = stringResource(if (state.tasks.isEmpty()) R.string.progress_no_tasks else R.string.progress_no_matches),
+        message = stringResource(if (filtered) R.string.progress_no_matches else R.string.progress_no_tasks),
+        actionLabel = when {
+          !filtered -> stringResource(R.string.progress_new_task)
+          onClearSearch != null || filter != "all" -> stringResource(R.string.clear_filters)
+          else -> null
+        },
+        onAction = if (!filtered) onCreate else ({ onFilterChange("all"); onClearSearch?.invoke(); Unit }),
       )
     }
     items(shown, key = { it.id }) { task ->
-      Card(onClick = { onOpenTask(task) }, modifier = Modifier.fillMaxWidth().testTag("progress-task-${task.id}")) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text(task.title, style = MaterialTheme.typography.titleMedium, maxLines = 2,
-            overflow = TextOverflow.Ellipsis)
-          Text(taskPresentationLabel(task.displayStatus), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-          val preview = task.presentationReason?.takeIf { it.isNotBlank() } ?: task.body
-          if (preview.isNotBlank()) MarkdownContent(preview, maxLines = 2)
-        }
-      }
+      WorkspaceListCard(task.title, taskPresentationLabel(task.displayStatus),
+        task.presentationReason?.takeIf { it.isNotBlank() } ?: task.body,
+        R.drawable.action_check_circle, tag = "progress-task-${task.id}",
+        active = task.displayStatus in setOf("ready", "active", "running", "in_progress"), priority = task.priority,
+        onOpen = { onOpenTask(task) })
     }
     if (state.tasks.size < state.taskTotal) item {
       OutlinedButton(onClick = onLoadMore, enabled = !state.loadingMore,
@@ -1132,6 +1163,12 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
         Text(stringResource(if (state.loadingMore) R.string.progress_loading_more else R.string.progress_load_more))
       }
       if (state.moreError) Text(stringResource(R.string.progress_more_error), color = MaterialTheme.colorScheme.error)
+    }
+    item {
+      TextButton(onClick = onCreateTaskWithChat, enabled = !state.creatingTaskChat,
+        modifier = Modifier.testTag("progress-create-task-chat")) {
+        Text(stringResource(R.string.progress_create_task_in_chat))
+      }
     }
   }
   }

@@ -1,7 +1,7 @@
 import { XOPC_PAGE_PADDING_X, xopcMoreIcon } from '../common/designTokens';
 import { xopcConfirmDialog } from '../common/dialogActions';
 import { xopcClickEffect, xopcPagerAnimated, xopcPagerDuration, xopcRevealTransition } from '../common/motionTokens';
-import { SEGMENTED_PAGE_TAP_SLOP_VP } from './SegmentedTabs';
+import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcSegmentedTabs, XopcSegmentOption } from './SegmentedTabs';
 import { generatedMusicPlayback, XopcGeneratedMusicPlayback } from '../service/generatedMusicPlayback';
 import { XopcMusicMiniPlayer } from './MusicPlaybackView';
 import { XopcLocalRecording } from '../service/discussionRecordingStore';
@@ -55,18 +55,25 @@ export struct XopcNotesTabView {
   @Local selectedId: string = '';
   @Local recoveriesOpen: boolean = false;
   private initialized: boolean = false;
-  private dockSearchTimer: number = -1;
+  private searchTimer: number = -1;
 
   @Monitor('dockSearchQuery')
   onDockSearchChanged(): void {
-    if (this.dockSearchQuery === undefined) return;
-    clearTimeout(this.dockSearchTimer);
-    const query = this.dockSearchQuery.trim();
+    if (this.dockSearchQuery !== undefined) this.scheduleSearch(this.dockSearchQuery);
+  }
+
+  private scheduleSearch(text: string): void {
+    clearTimeout(this.searchTimer);
+    const query = text.trim();
     if (query === this.model.search) return;
-    this.dockSearchTimer = setTimeout((): void => {
-      this.model.search = query;
-      void this.model.list(false, true);
-    }, query ? 250 : 0);
+    this.searchTimer = setTimeout((): void => { this.applySearch(query); }, query ? 250 : 0);
+  }
+
+  private applySearch(query: string): void {
+    clearTimeout(this.searchTimer);
+    if (this.model.search === query) return;
+    this.model.search = query;
+    void this.model.list(false, true);
   }
   private listScroller: Scroller = new Scroller();
   private pager: SwiperController = new SwiperController();
@@ -103,7 +110,7 @@ export struct XopcNotesTabView {
     this.updateActivity();
   }
   aboutToDisappear(): void {
-    clearTimeout(this.dockSearchTimer);
+    clearTimeout(this.searchTimer);
     this.onBackHandler();
     this.model.dispose();
     this.initialized = false;
@@ -132,17 +139,12 @@ export struct XopcNotesTabView {
     return remoteCount > 0;
   }
 
-  private searchAll(): void {
-    this.model.search = this.searchText.trim();
-    void this.model.list(false, true);
-  }
-
   private toggleSearch(): void {
     this.searchOpen = !this.searchOpen;
     if (!this.searchOpen) {
       this.getUIContext().getFocusController().clearFocus();
       this.searchText = '';
-      if (this.model.search) this.searchAll();
+      this.applySearch('');
     }
   }
 
@@ -345,18 +347,20 @@ export struct XopcNotesTabView {
               onAction: (): void => { void this.model.list(); } })
           }
         } else if (!this.model.items.length) {
-          ListItem() { XopcEmptyHint({ message: $r('app.string.no_notes'), centered: true }) }
+          ListItem() {
+            XopcEmptyHint({ message: this.model.search ? $r('app.string.notes_no_results') : $r('app.string.no_notes'),
+              centered: true })
+          }
         }
         ForEach(this.model.items, (item: XopcNoteIndexEntry) => {
           ListItem() {
             Button({ type: ButtonType.Normal }) {
               Row({ space: 12 }) {
-                if (item.kind === 'voice') {
-                  Row() {
-                    SymbolGlyph($r('sys.symbol.waveform')).fontSize(17).fontColor([this.colors.accent])
-                  }.width(36).height(36).justifyContent(FlexAlign.Center)
-                    .borderRadius(this.colors.corner(10)).backgroundColor(this.colors.accentSoft)
-                }
+                Row() {
+                  SymbolGlyph(item.kind === 'voice' ? $r('sys.symbol.waveform') : $r('sys.symbol.doc_text'))
+                    .fontSize(19).fontColor([this.colors.secondary]).accessibilityLevel('no')
+                }.width(36).height(36).justifyContent(FlexAlign.Center)
+                  .borderRadius(this.colors.corner(10)).backgroundColor(this.colors.input)
                 Column({ space: 5 }) {
                   Row({ space: 6 }) {
                     if (item.pinned) { SymbolGlyph($r('sys.symbol.pin')).fontSize(13).fontColor([this.colors.accent]) }
@@ -386,8 +390,8 @@ export struct XopcNotesTabView {
                 } else {
                   SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
                 }
-              }.width('100%').padding({ left: 16, right: 14, top: 14, bottom: 14 })
-            }.width('100%').constraintSize({ minHeight: item.kind === 'voice' ? 72 : 84 }).padding(0)
+              }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 })
+            }.id('notes-item-' + item.id).width('100%').constraintSize({ minHeight: 64 }).padding(0)
               .backgroundColor(this.model.selecting && this.model.selectedIds.includes(item.id) ? this.colors.active : this.colors.panel)
               .borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
               .accessibilitySelected(this.model.selecting && this.model.selectedIds.includes(item.id))
@@ -454,11 +458,57 @@ export struct XopcNotesTabView {
   }
 
   private headerClearance(): number {
-    return XOPC_PAGE_HEADER_HEIGHT_VP + (this.searchOpen && !this.model.selecting ? 58 : 0);
+    return this.rootTab ? XOPC_PAGE_HEADER_HEIGHT_VP + (this.searchOpen && !this.model.selecting ? 58 : 0) : 0;
+  }
+
+  @Builder
+  listHeader() {
+    Column() {
+      XopcPageHeader({ heading: this.rootTab ? this.currentStatusLabel() : $r('app.string.notes'),
+        showStaticTitle: !this.rootTab, plainTitle: !this.rootTab,
+        selectionTitle: this.model.selecting ? $r('app.string.sessions_selected', this.model.selectedIds.length) : '',
+        titleOptions: this.rootTab ? this.statusOptions : [],
+        selectedTitle: this.model.status, titleMenuId: 'notes-page-menu',
+        onSelectTitle: (key: string): void => { this.selectStatus(key); },
+        backVisible: !this.rootTab || this.model.selecting, backId: 'notes-back',
+        onBack: (): void => { if (!this.back()) this.onExit(); },
+        drawerVisible: this.rootTab && !this.model.selecting, drawerId: 'notes-header-sidebar', onOpenDrawer: this.onOpenSidebar,
+        searchId: this.dockSearchQuery === undefined ? 'notes-open-search' : '', searchOpen: this.searchOpen, searchLabel: $r('app.string.search_notes'),
+        onSearch: (): void => { this.toggleSearch(); } })
+      if (this.searchOpen && !this.model.selecting) {
+        Column() {
+          XopcPageSearchField({ searchId: 'notes-search', text: this.searchText, placeholder: $r('app.string.search_notes'),
+            onChange: (value: string): void => { this.searchText = value; this.scheduleSearch(value); },
+            onSubmit: (): void => {
+              this.getUIContext().getFocusController().clearFocus();
+              this.applySearch(this.searchText.trim());
+            } })
+        }.padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 12 })
+          .hitTestBehavior(HitTestMode.Default)
+      }
+      if (!this.rootTab && !this.model.selecting) {
+        Column() {
+          XopcSegmentedTabs({
+            options: this.statusOptions.map((option: XopcPageTitleOption): XopcSegmentOption =>
+              ({ key: option.key, label: option.label, testId: option.id })),
+            selectedKey: this.model.status, onSelect: (key: string): void => { this.selectStatus(key); },
+          })
+        }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 6 })
+      }
+    }.width('100%').hitTestBehavior(HitTestMode.None)
   }
 
   @Builder
   listPane() {
+    Column() {
+      if (!this.rootTab) this.listHeader()
+      this.listContent()
+    }.id('notes-tab-list-pane').width(this.contentWidth >= 840 ? 400 : '100%').height('100%')
+      .backgroundColor(this.contentWidth >= 840 ? this.colors.grouped : Color.Transparent)
+  }
+
+  @Builder
+  listContent() {
     Stack({ alignContent: Alignment.Top }) {
       Column() {
         if (this.model.error && this.model.items.length > 0) {
@@ -499,27 +549,8 @@ export struct XopcNotesTabView {
             .padding({ top: 4, bottom: this.bottomChromeInset > 0 ? this.bottomChromeInset + 8 : 4 })
         }
       }.width('100%').height('100%')
-      Column() {
-        XopcPageHeader({ heading: this.currentStatusLabel(),
-          selectionTitle: this.model.selecting ? $r('app.string.sessions_selected', this.model.selectedIds.length) : '',
-          titleOptions: this.statusOptions,
-          selectedTitle: this.model.status, titleMenuId: 'notes-page-menu',
-          onSelectTitle: (key: string): void => { this.selectStatus(key); },
-          backVisible: !this.rootTab || this.model.selecting, backId: 'notes-back',
-          onBack: (): void => { if (!this.back()) this.onExit(); },
-          drawerVisible: this.rootTab && !this.model.selecting, drawerId: 'notes-header-sidebar', onOpenDrawer: this.onOpenSidebar,
-          searchId: this.dockSearchQuery === undefined ? 'notes-open-search' : '', searchOpen: this.searchOpen, searchLabel: $r('app.string.search_notes'),
-          onSearch: (): void => { this.toggleSearch(); } })
-        if (this.searchOpen && !this.model.selecting) {
-          Column() {
-            XopcPageSearchField({ searchId: 'notes-search', text: this.searchText, placeholder: $r('app.string.search_notes'),
-              onChange: (value: string): void => { this.searchText = value; }, onSubmit: (): void => { this.searchAll(); } })
-          }.padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 12 })
-            .hitTestBehavior(HitTestMode.Default)
-        }
-      }.width('100%').backgroundColor(Color.Transparent).hitTestBehavior(HitTestMode.None)
-    }.id('notes-tab-list-pane').width(this.contentWidth >= 840 ? 400 : '100%').height('100%')
-      .backgroundColor(this.contentWidth >= 840 ? this.colors.grouped : Color.Transparent)
+      if (this.rootTab) this.listHeader()
+    }.width('100%').layoutWeight(1)
   }
 
   build() {
