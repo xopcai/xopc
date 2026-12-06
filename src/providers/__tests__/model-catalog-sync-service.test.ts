@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -6,9 +6,60 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ModelCatalogStore } from '../model-catalog-store.js';
 import { ModelCatalogSyncService } from '../model-catalog-sync-service.js';
+import { ModelRegistry } from '../model-registry.js';
+import { getLocalModelThinkingValue, getModelThinking } from '../model-thinking.js';
 import type { XopcCloudCatalogCoordinator } from '../xopc-cloud-catalog-coordinator.js';
 
 describe('ModelCatalogSyncService', () => {
+  it('applies discovered thinking levels to configured local models without importing the full catalog', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xopc-local-thinking-'));
+    try {
+      const providers = { locmodel: {
+        baseUrl: 'http://127.0.0.1:8686/v1',
+        api: 'openai-completions' as const,
+        modelDiscovery: { enabled: false },
+        models: [
+          { id: 'local-qwen', name: 'My Qwen', input: ['text', 'image'] as ('text' | 'image')[] },
+          { id: 'unknown', reasoning: true },
+          { id: 'manual', reasoning: true, thinkingLevelMap: { minimal: null } },
+          { id: 'thinking-disabled', reasoning: false },
+        ],
+      } };
+      const store = new ModelCatalogStore();
+      const path = join(dir, 'models.json');
+      writeFileSync(path, JSON.stringify({ providers }));
+      const registry = new ModelRegistry(path, store);
+      const thinkingLevelMap = { off: null, minimal: null, low: 'low', medium: null, high: 'high', xhigh: 'xhigh', max: null };
+      const discoverModels = vi.fn(async () => ['local-qwen', 'manual', 'thinking-disabled', 'other'].map(id => ({
+        id, source: 'live' as const, reasoning: true, thinkingLevelMap,
+      })));
+      const service = new ModelCatalogSyncService({
+        catalogStore: store,
+        loadProviders: () => providers,
+        resolveStoredApiKey: async () => null,
+        discoverModels,
+        refreshModels: () => registry.refresh(),
+        getModelCount: () => registry.getAll().length,
+      });
+
+      const getLocalModel = (id: string) => registry.getAll().find(model => model.provider === 'locmodel' && model.id === id);
+      await expect(service.refreshProviders()).resolves.toEqual(['locmodel']);
+      expect(discoverModels).toHaveBeenCalledWith(expect.objectContaining({ thinkingModelIds: new Set(['local-qwen', 'unknown']) }));
+      const qwen = getLocalModel('local-qwen')!;
+      expect(qwen).toMatchObject({ name: 'My Qwen', reasoning: true, input: ['text', 'image'] });
+      expect(getModelThinking(qwen)).toMatchObject({ options: ['low', 'high', 'xhigh'], initialValue: 'low' });
+      expect(getLocalModelThinkingValue(qwen, 'minimal')).toBe('low');
+      expect(getLocalModelThinkingValue(qwen, 'xhigh')).toBe('xhigh');
+      expect(getLocalModel('unknown')?.compat).toMatchObject({ supportsReasoningEffort: false });
+      expect(getModelThinking(getLocalModel('unknown')!).mode).toBe('fixed');
+      expect(getLocalModel('manual')?.thinkingLevelMap).toEqual({ minimal: null });
+      expect(getModelThinking(getLocalModel('thinking-disabled')!).mode).toBe('none');
+      expect(getLocalModel('other')).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('coalesces concurrent refreshes and reports success', async () => {
     let release!: () => void;
     const wait = new Promise<void>((resolve) => { release = resolve; });

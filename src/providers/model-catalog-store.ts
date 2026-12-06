@@ -90,6 +90,7 @@ export class ModelCatalogStore {
         input: [...model.input],
         output: [...model.output],
         operations: [...model.operations],
+        ...(model.thinkingLevelMap ? { thinkingLevelMap: { ...model.thinkingLevelMap } } : {}),
         ...(model.imageGeneration ? { imageGeneration: structuredClone(model.imageGeneration) } : {}),
         ...(model.voice ? { voice: structuredClone(model.voice) } : {}),
         ...(model.stt ? { stt: { ...model.stt, inputFormats: [...model.stt.inputFormats], languages: [...model.stt.languages], timestamps: [...model.stt.timestamps] } } : {}),
