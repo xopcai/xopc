@@ -294,7 +294,6 @@ export struct XopcClarificationCard {
       }
 
       if (this.errorMessage) { Text(this.errorMessage).fontSize(12).fontColor(p.danger).width('100%') }
-      Divider().color(p.grouped)
       Text(this.canApproveForSession() && this.approvalCommand()
         ? $r('app.string.clarify_session_scope') : $r('app.string.clarify_once'))
         .fontSize(12).fontColor(p.secondaryText).width('100%')
