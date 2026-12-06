@@ -635,6 +635,7 @@ enum HomeOpenRoute: Equatable {
 
 private struct TasksView: View {
     @Environment(\.mobileTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let configuration: GatewayConfiguration
     let isActive: Bool
     var onNavigate: ((HomeDestination) -> Void)?
@@ -642,6 +643,7 @@ private struct TasksView: View {
 
     @State private var items: [TaskListItem] = []
     @State private var filter = "all"
+    @State private var pagerProgress = PageScrollProgress()
     @State private var searchText = ""
     @State private var searchOpen = false
     @FocusState private var searchFocused: Bool
@@ -654,68 +656,22 @@ private struct TasksView: View {
     @State private var createdTaskID: String?
     @State private var selectedTaskID: String?
 
+    private static let filterOptions: [SegmentOption<String>] = [
+        SegmentOption(id: "all", title: "全部", accessibilityID: "tasks-filter-all"),
+        SegmentOption(id: "open", title: "进行中", accessibilityID: "tasks-filter-open"),
+        SegmentOption(id: "attention", title: "需处理", accessibilityID: "tasks-filter-attention"),
+        SegmentOption(id: "closed", title: "已关闭", accessibilityID: "tasks-filter-closed")
+    ]
+
     private var query: String {
         (dockSearchQuery ?? searchText).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var body: some View {
-        let visible = visibleItems
-        List {
-            if visible.isEmpty, isLoading || loadedSearch != query, error == nil {
-                ProgressListSkeleton()
-            } else if visible.isEmpty, nextOffset == nil, error == nil {
-                let filtered = !query.isEmpty || filter != "all"
-                VStack(spacing: 8) {
-                    Text(filtered ? "没有匹配的任务" : "暂无任务").foregroundStyle(theme.secondary)
-                    if !filtered {
-                        Button("新建任务") { creating = true }
-                    } else if dockSearchQuery == nil || filter != "all" {
-                        Button("清除筛选") { filter = "all"; searchText = "" }
-                    }
-                }
-                .frame(maxWidth: .infinity).padding(.vertical, 24)
-                .listRowBackground(Color.clear).listRowSeparator(.hidden)
-            }
-            ForEach(visible) { item in
-                Button {
-                    if let onNavigate {
-                        onNavigate(.taskChat(item.id))
-                    } else {
-                        selectedTaskID = item.id
-                    }
-                } label: {
-                    ProgressRow(
-                        title: item.task.title,
-                        subtitle: item.presentation?.reason ?? item.task.contract?.objective ?? item.task.body,
-                        state: taskPresentationLabel(item.displayStatus),
-                        date: item.task.updatedAt.millisecondsDate,
-                        symbol: "checkmark.circle", workspaceStyle: true,
-                        active: ["ready", "active", "running", "in_progress"].contains(item.displayStatus),
-                        priority: item.task.priority
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("task-\(item.id)")
-                .listRowInsets(EdgeInsets(top: 4, leading: MobileDesignTokens.pagePaddingX, bottom: 4,
-                                          trailing: MobileDesignTokens.pagePaddingX))
-                .listRowBackground(Color.clear).listRowSeparator(.hidden)
-            }
-            if loadedSearch == query, let offset = nextOffset {
-                Button("加载更多") { Task { await load(search: query, offset: offset) } }
-                    .disabled(isLoading)
-                    .accessibilityIdentifier("tasks-load-more")
-                    .task(id: offset) {
-                        guard isActive, nextOffset == offset, !isLoading else { return }
-                        await load(search: query, offset: offset)
-                    }
-            }
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
-                Button("重试") { Task { await load(search: query) } }
-            }
+        MobilePagePager(pages: Self.filterOptions.map(\.id), selection: $filter, progress: pagerProgress) { page in
+            tasksList(for: page)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
+        .accessibilityIdentifier("tasks-pager")
         .background(theme.canvas)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 8) {
@@ -723,13 +679,12 @@ private struct TasksView: View {
                     PageSearchField("搜索任务", text: $searchText, focused: $searchFocused,
                                     accessibilityID: "tasks-search")
                 }
-                SegmentedTabs(options: [
-                    SegmentOption(id: "all", title: "全部", accessibilityID: "tasks-filter-all"),
-                    SegmentOption(id: "open", title: "进行中", accessibilityID: "tasks-filter-open"),
-                    SegmentOption(id: "attention", title: "需处理", accessibilityID: "tasks-filter-attention"),
-                    SegmentOption(id: "closed", title: "已关闭", accessibilityID: "tasks-filter-closed")
-                ], selected: filter, label: "筛选", swipeToSelect: true) { filter = $0 }
-                    .accessibilityIdentifier("tasks-filter-tabs")
+                SegmentedTabs(options: Self.filterOptions, selected: filter, label: "筛选",
+                              swipeToSelect: true, pagerProgress: pagerProgress)
+                { next in
+                    MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = next }
+                }
+                .accessibilityIdentifier("tasks-filter-tabs")
             }
             .padding(.horizontal, MobileDesignTokens.pagePaddingX)
             .padding(.bottom, 8)
@@ -745,7 +700,6 @@ private struct TasksView: View {
                 searchFocused = false
             }
         }
-        .refreshable { await load(search: query) }
         .task(id: isActive ? query : nil) {
             guard isActive, loadedSearch != query else { return }
             error = nil
@@ -789,10 +743,78 @@ private struct TasksView: View {
         }
     }
 
-    private var visibleItems: [TaskListItem] {
+    private func tasksList(for pageFilter: String) -> some View {
+        let visible = visibleItems(for: pageFilter)
+        return List {
+            if visible.isEmpty, isLoading || loadedSearch != query, error == nil {
+                ProgressListSkeleton()
+            } else if visible.isEmpty, nextOffset == nil, error == nil {
+                let filtered = !query.isEmpty || pageFilter != "all"
+                VStack(spacing: 8) {
+                    Text(filtered ? "没有匹配的任务" : "暂无任务").foregroundStyle(theme.secondary)
+                    if !filtered {
+                        Button("新建任务") { creating = true }
+                    } else if dockSearchQuery == nil || pageFilter != "all" {
+                        Button("清除筛选") {
+                            MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = "all" }
+                            searchText = ""
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 24)
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+            }
+            ForEach(visible) { item in
+                taskListRow(item)
+            }
+            if loadedSearch == query, let offset = nextOffset {
+                Button("加载更多") { Task { await load(search: query, offset: offset) } }
+                    .disabled(isLoading)
+                    .accessibilityIdentifier("tasks-load-more")
+                    .task(id: pageFilter == filter ? offset : nil) {
+                        guard isActive, pageFilter == filter, nextOffset == offset, !isLoading else { return }
+                        await load(search: query, offset: offset)
+                    }
+            }
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                Button("重试") { Task { await load(search: query) } }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .refreshable { await load(search: query) }
+    }
+
+    private func taskListRow(_ item: TaskListItem) -> some View {
+        Button {
+            if let onNavigate {
+                onNavigate(.taskChat(item.id))
+            } else {
+                selectedTaskID = item.id
+            }
+        } label: {
+            ProgressRow(
+                title: item.task.title,
+                subtitle: item.presentation?.reason ?? item.task.contract?.objective ?? item.task.body,
+                state: taskPresentationLabel(item.displayStatus),
+                date: item.task.updatedAt.millisecondsDate,
+                symbol: "checkmark.circle", workspaceStyle: true,
+                active: ["ready", "active", "running", "in_progress"].contains(item.displayStatus),
+                priority: item.task.priority
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("task-\(item.id)")
+        .listRowInsets(EdgeInsets(top: 4, leading: MobileDesignTokens.pagePaddingX, bottom: 4,
+                                  trailing: MobileDesignTokens.pagePaddingX))
+        .listRowBackground(Color.clear).listRowSeparator(.hidden)
+    }
+
+    private func visibleItems(for pageFilter: String) -> [TaskListItem] {
         guard loadedSearch == query else { return [] }
         return items.filter { item in
-            switch filter {
+            switch pageFilter {
             case "all": true
             case "closed": item.task.phase == "closed"
             case "attention": item.task.phase != "closed" && item.needsUserAttention
@@ -831,6 +853,7 @@ private struct TasksView: View {
 
 struct ProjectsView: View {
     @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let configuration: GatewayConfiguration
     let onOpenConversation: (String, String, String) -> Void
 
@@ -840,6 +863,7 @@ struct ProjectsView: View {
 
     @State private var items: [ProjectRecord] = []
     @State private var filter = "all"
+    @State private var pagerProgress = PageScrollProgress()
     @State private var searchText = ""
     @State private var searchOpen = false
     @FocusState private var isSearchFocused: Bool
@@ -848,60 +872,32 @@ struct ProjectsView: View {
     @State private var creating = false
     @State private var selectedProject: String?
 
+    private static let filterOptions: [SegmentOption<String>] = [
+        SegmentOption(id: "all", title: "全部", accessibilityID: "projects-filter-all"),
+        SegmentOption(id: "active", title: "活跃", accessibilityID: "projects-filter-active"),
+        SegmentOption(id: "archived", title: "已归档", accessibilityID: "projects-filter-archived")
+    ]
+
     var body: some View {
-        let visible = visibleItems
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             VStack(spacing: 8) {
                 if dockSearchQuery == nil, searchOpen {
                     PageSearchField("搜索项目", text: $searchText, focused: $isSearchFocused,
                                     accessibilityID: "projects-search")
                 }
-                SegmentedTabs(options: [
-                    SegmentOption(id: "all", title: "全部", accessibilityID: "projects-filter-all"),
-                    SegmentOption(id: "active", title: "活跃", accessibilityID: "projects-filter-active"),
-                    SegmentOption(id: "archived", title: "已归档", accessibilityID: "projects-filter-archived")
-                ], selected: filter, label: "筛选", swipeToSelect: true) { filter = $0 }
-                    .accessibilityIdentifier("projects-filter-tabs")
+                SegmentedTabs(options: Self.filterOptions, selected: filter, label: "筛选",
+                              swipeToSelect: true, pagerProgress: pagerProgress)
+                { next in
+                    MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = next }
+                }
+                .accessibilityIdentifier("projects-filter-tabs")
             }
             .padding(.horizontal, MobileDesignTokens.pagePaddingX)
             .padding(.bottom, 8)
-            List {
-                if isLoading, items.isEmpty {
-                    ProgressListSkeleton()
-                } else if visible.isEmpty {
-                    let filtered = filter != "all" || !(dockSearchQuery ?? searchText).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    VStack(spacing: 8) {
-                        Text(filtered ? "没有匹配的项目" : "暂无项目").foregroundStyle(mobileTheme.secondary)
-                        if !filtered {
-                            Button("新建项目") { creating = true }
-                        } else if dockSearchQuery == nil || filter != "all" {
-                            Button("清除筛选") { filter = "all"; searchText = "" }
-                        }
-                    }
-                    .frame(maxWidth: .infinity).padding(.vertical, 24)
-                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                } else {
-                    ForEach(visible) { project in
-                        Group {
-                            if let onNavigate {
-                                Button { onNavigate(.projectDetail(project.id)) } label: { projectRow(project) }
-                                    .buttonStyle(.plain)
-                            } else {
-                                Button { selectedProject = project.id } label: { projectRow(project) }
-                                    .buttonStyle(.plain)
-                            }
-                        }
-                        .accessibilityIdentifier("project-\(project.id)")
-                        .listRowInsets(EdgeInsets(top: 4, leading: MobileDesignTokens.pagePaddingX, bottom: 4,
-                                                  trailing: MobileDesignTokens.pagePaddingX))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                    }
-                }
+            MobilePagePager(pages: Self.filterOptions.map(\.id), selection: $filter, progress: pagerProgress) { page in
+                projectsList(for: page)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .refreshable { await load() }
+            .accessibilityIdentifier("projects-pager")
         }
         .background(mobileTheme.canvas)
         .mobileSearchBack(isActive && dockSearchQuery == nil && searchOpen) {
@@ -946,16 +942,60 @@ struct ProjectsView: View {
         .alert("无法读取项目", isPresented: errorBinding) { Button("好", role: .cancel) {} } message: { Text(error ?? "未知错误") }
     }
 
+    private func projectsList(for pageFilter: String) -> some View {
+        let visible = visibleItems(for: pageFilter)
+        return List {
+            if isLoading, items.isEmpty {
+                ProgressListSkeleton()
+            } else if visible.isEmpty {
+                let filtered = pageFilter != "all" || !(dockSearchQuery ?? searchText).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                VStack(spacing: 8) {
+                    Text(filtered ? "没有匹配的项目" : "暂无项目").foregroundStyle(mobileTheme.secondary)
+                    if !filtered {
+                        Button("新建项目") { creating = true }
+                    } else if dockSearchQuery == nil || pageFilter != "all" {
+                        Button("清除筛选") {
+                            MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = "all" }
+                            searchText = ""
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 24)
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+            } else {
+                ForEach(visible) { project in
+                    Group {
+                        if let onNavigate {
+                            Button { onNavigate(.projectDetail(project.id)) } label: { projectRow(project) }
+                                .buttonStyle(.plain)
+                        } else {
+                            Button { selectedProject = project.id } label: { projectRow(project) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                    .accessibilityIdentifier("project-\(project.id)")
+                    .listRowInsets(EdgeInsets(top: 4, leading: MobileDesignTokens.pagePaddingX, bottom: 4,
+                                              trailing: MobileDesignTokens.pagePaddingX))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .refreshable { await load() }
+    }
+
     private func projectRow(_ project: ProjectRecord) -> some View {
         ProgressRow(title: project.name, subtitle: project.brief ?? project.description,
                     state: "project_status_" + project.status, date: project.updatedAt.millisecondsDate,
                     symbol: "folder", workspaceStyle: true, active: project.status != "archived")
     }
 
-    private var visibleItems: [ProjectRecord] {
+    private func visibleItems(for pageFilter: String) -> [ProjectRecord] {
         let query = (dockSearchQuery ?? searchText).trimmingCharacters(in: .whitespacesAndNewlines)
         return items.filter { project in
-            (filter == "all" || (filter == "archived") == (project.status == "archived")) &&
+            (pageFilter == "all" || (pageFilter == "archived") == (project.status == "archived")) &&
                 (query.isEmpty || project.name.localizedCaseInsensitiveContains(query))
         }
         .sorted { lhs, rhs in

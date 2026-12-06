@@ -16,6 +16,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -29,21 +32,28 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
@@ -56,15 +66,41 @@ internal fun AutomationListContent(state: AutomationUiState, gatewayId: String?,
   var search by rememberSaveable(gatewayId, searchOpen) { mutableStateOf("") }
   val query = search.trim()
   var ideasOpen by rememberSaveable(gatewayId) { mutableStateOf(false) }
-  val shown = state.items.filter { item ->
-    item.name.contains(query, ignoreCase = true) && when (filter) {
-      "enabled" -> item.enabled
-      "paused" -> !item.enabled
-      "attention" -> item.lastRunStatus in setOf("failed", "timeout", "timed_out")
-      else -> true
+  val filterOptions = listOf(
+    "all" to R.string.progress_filter_all, "enabled" to R.string.automation_enabled,
+    "paused" to R.string.automation_paused, "attention" to R.string.automation_attention,
+  ).map { (key, label) -> SegmentOption(key, stringResource(label), "automation-filter-$key") }
+  val motionAllowed = rememberMotionAllowed()
+  val scope = rememberCoroutineScope()
+  val pager = rememberPagerState(
+    initialPage = filterOptions.indexOfFirst { it.value == filter }.coerceAtLeast(0),
+    pageCount = { filterOptions.size },
+  )
+  val latestFilter by rememberUpdatedState(filter)
+  val latestOnFilter by rememberUpdatedState(onFilter)
+  fun selectFilter(value: String) {
+    val target = filterOptions.indexOfFirst { it.value == value }
+    onFilter(value)
+    if (target >= 0 && pager.currentPage != target) {
+      scope.launch {
+        if (xopcPagerAnimated(motionAllowed, target - pager.currentPage)) pager.animateScrollToPage(target)
+        else pager.scrollToPage(target)
+      }
     }
   }
-  val motionAllowed = rememberMotionAllowed()
+  LaunchedEffect(pager) {
+    snapshotFlow { pager.settledPage }.collect { index ->
+      val target = filterOptions.getOrNull(index)?.value ?: return@collect
+      if (target != latestFilter) latestOnFilter(target)
+    }
+  }
+  LaunchedEffect(filter) {
+    val target = filterOptions.indexOfFirst { it.value == filter }
+    if (target >= 0 && pager.currentPage != target) {
+      if (xopcPagerAnimated(motionAllowed, target - pager.currentPage)) pager.animateScrollToPage(target)
+      else pager.scrollToPage(target)
+    }
+  }
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
   Column(modifier = Modifier.fillMaxSize().padding(top = headerTopPadding),
     verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -82,46 +118,60 @@ internal fun AutomationListContent(state: AutomationUiState, gatewayId: String?,
       )
     }
     SegmentedTabs(
-      listOf(
-        "all" to R.string.progress_filter_all, "enabled" to R.string.automation_enabled,
-        "paused" to R.string.automation_paused, "attention" to R.string.automation_attention,
-      ).map { (key, label) -> SegmentOption(key, stringResource(label), "automation-filter-$key") },
-      filter, onFilter, minimumSegmentWidth = 56.dp, swipeToSelect = true,
+      filterOptions, filter, ::selectFilter, minimumSegmentWidth = 56.dp, swipeToSelect = true, pager = pager,
     )
-    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp),
-      contentPadding = PaddingValues(bottom = 12.dp)) {
-      if (state.listLoading && state.items.isEmpty()) item {
-        XopcListSkeleton(modifier = Modifier.testTag("automation-list-loading"), rows = 4)
+    HorizontalPager(
+      state = pager,
+      modifier = Modifier.weight(1f).fillMaxWidth().testTag("automations-pager"),
+      key = { filterOptions[it].value },
+      flingBehavior = PagerDefaults.flingBehavior(pager, snapPositionalThreshold = 0.33f),
+    ) { pageIndex ->
+      val pageFilter = filterOptions[pageIndex].value
+      val shown = state.items.filter { item ->
+        item.name.contains(query, ignoreCase = true) && when (pageFilter) {
+          "enabled" -> item.enabled
+          "paused" -> !item.enabled
+          "attention" -> item.lastRunStatus in setOf("failed", "timeout", "timed_out")
+          else -> true
+        }
       }
-      if (state.listError) item {
-        XopcErrorState(
-          message = stringResource(R.string.progress_load_failed),
-          retryLabel = stringResource(R.string.progress_refresh),
-          onRetry = onRefresh,
-          retryTag = "automation-list-retry",
-        )
-      }
-      if (state.actionError || state.deleteError) item {
-        XopcInlineBanner(
-          message = stringResource(if (state.deleteError) R.string.automation_delete_error else R.string.automation_action_error),
-          tone = XopcBannerTone.Danger,
-        )
-      }
-      items(shown, key = { it.id }) { item ->
-        AutomationCard(item, onOpen, onEdit, onToggle, onDelete, state.actionBusy || state.deleteBusy)
-      }
-      if (state.listLoaded && !state.listError) {
-        if (filter == "all" && query.isBlank()) item {
-          if (state.items.isNotEmpty()) {
-            TextButton(onClick = { ideasOpen = !ideasOpen }, modifier = Modifier.testTag("automation-ideas-toggle")) {
-              Text(stringResource(R.string.automation_ideas_title))
-              ActionIcon(R.drawable.action_chevron_down, modifier = Modifier.rotate(if (ideasOpen) 180f else 0f), size = 14.dp)
+      val accessibility = if (pageIndex == pager.settledPage) Modifier
+        else Modifier.clearAndSetSemantics { hideFromAccessibility() }
+      LazyColumn(modifier = accessibility.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(bottom = 12.dp)) {
+        if (state.listLoading && state.items.isEmpty()) item {
+          XopcListSkeleton(modifier = Modifier.testTag("automation-list-loading"), rows = 4)
+        }
+        if (state.listError) item {
+          XopcErrorState(
+            message = stringResource(R.string.progress_load_failed),
+            retryLabel = stringResource(R.string.progress_refresh),
+            onRetry = onRefresh,
+            retryTag = "automation-list-retry",
+          )
+        }
+        if (state.actionError || state.deleteError) item {
+          XopcInlineBanner(
+            message = stringResource(if (state.deleteError) R.string.automation_delete_error else R.string.automation_action_error),
+            tone = XopcBannerTone.Danger,
+          )
+        }
+        items(shown, key = { it.id }) { item ->
+          AutomationCard(item, onOpen, onEdit, onToggle, onDelete, state.actionBusy || state.deleteBusy)
+        }
+        if (state.listLoaded && !state.listError) {
+          if (pageFilter == "all" && query.isBlank()) item {
+            if (state.items.isNotEmpty()) {
+              TextButton(onClick = { ideasOpen = !ideasOpen }, modifier = Modifier.testTag("automation-ideas-toggle")) {
+                Text(stringResource(R.string.automation_ideas_title))
+                ActionIcon(R.drawable.action_chevron_down, modifier = Modifier.rotate(if (ideasOpen) 180f else 0f), size = 14.dp)
+              }
             }
+            if (state.items.isEmpty() || ideasOpen) AutomationIdeas(showIntro = state.items.isEmpty(), showHeading = state.items.isEmpty(), onSelect = onSchedule)
+          } else if (shown.isEmpty()) item {
+            XopcEmptyState(message = stringResource(R.string.progress_no_matches),
+              actionLabel = stringResource(R.string.clear_filters), onAction = { search = ""; selectFilter("all") })
           }
-          if (state.items.isEmpty() || ideasOpen) AutomationIdeas(showIntro = state.items.isEmpty(), showHeading = state.items.isEmpty(), onSelect = onSchedule)
-        } else if (shown.isEmpty()) item {
-          XopcEmptyState(message = stringResource(R.string.progress_no_matches),
-            actionLabel = stringResource(R.string.clear_filters), onAction = { search = ""; onFilter("all") })
         }
       }
     }

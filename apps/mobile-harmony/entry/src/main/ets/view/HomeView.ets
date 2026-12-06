@@ -66,6 +66,7 @@ import {
   isSidebarGestureSuppressed,
   ROOT_TAB_SIDEBAR_PAN_TAG,
   shouldOpenChatSidebar,
+  shouldYieldSidebarPanToPager,
   shouldYieldSidebarPanToTag,
   SIDEBAR_GESTURE_SUPPRESS_MS,
 } from '../common/chatSidebarGesture';
@@ -220,6 +221,7 @@ export struct XopcHomeView {
   @Local dockSearchQuery: string = '';
   @Local dockHeight: number = 0;
   @Local dockWorkbenchPage: number = 0;
+  @Local workbenchFilterCanSwipeRight: boolean = false;
   @Local moreMenuCardKey: string = '';
   private moreMenuAction?: () => void;
   @Local moreEditing: boolean = false;
@@ -1724,9 +1726,19 @@ export struct XopcHomeView {
     if (!canStartChatSidebarPan(startX, this.recordingViewportWidth, event.offsetX, event.offsetY)) {
       return GestureJudgeResult.REJECT;
     }
+    if (this.selectedTab === 'workbench' && this.workbenchFilterCanSwipeRight) {
+      return GestureJudgeResult.REJECT;
+    }
     for (const recognizer of recognizers) {
-      if (recognizer.isValid() && shouldYieldSidebarPanToTag(recognizer.getTag())) {
+      if (!recognizer.isValid()) continue;
+      if (shouldYieldSidebarPanToTag(recognizer.getTag())) {
         return GestureJudgeResult.REJECT;
+      }
+      if (recognizer.isBuiltIn() && recognizer.getType() === GestureControl.GestureType.PAN_GESTURE) {
+        const target = recognizer.getEventTargetInfo();
+        if (target instanceof ScrollableTargetInfo && shouldYieldSidebarPanToPager(target.getId(), target.isBegin())) {
+          return GestureJudgeResult.REJECT;
+        }
       }
     }
     return GestureJudgeResult.CONTINUE;
@@ -1861,6 +1873,7 @@ export struct XopcHomeView {
         resetRevision: this.workbenchResetRevision,
         dockSearchQuery: this.selectedTab === 'workbench' ? this.dockSearchQuery : '',
         onDockSearchPage: (page: number): void => { this.dockWorkbenchPage = page; },
+        onFilterSwipeRightChanged: (canSwipeRight: boolean): void => { this.workbenchFilterCanSwipeRight = canSwipeRight; },
         onOpenSidebar: (): void => { this.openSidebar(); },
         onNavigate: (route: XopcMobileRoute): void => { if (!this.isRootTabClickSuppressed()) this.navigate(route); },
       })
@@ -2552,10 +2565,19 @@ struct XopcWorkbenchView {
   @Local selectedIndex: number = 0;
   @Param dockSearchQuery: string = '';
   @Event onDockSearchPage: (page: number) => void = (_page: number): void => {};
+  @Event onFilterSwipeRightChanged: (canSwipeRight: boolean) => void = (_canSwipeRight: boolean): void => {};
   @Local refreshRevision: number = 0;
   @Local progressScrollTopRevision: number = 0;
+  private tasksFilterCanSwipeRight: boolean = false;
+  private projectsFilterCanSwipeRight: boolean = false;
   private pager: SwiperController = new SwiperController();
   private shown: boolean = false;
+
+  private reportFilterSwipeRight(): void {
+    const active = this.selectedIndex === 1 ? this.tasksFilterCanSwipeRight
+      : this.selectedIndex === 2 ? this.projectsFilterCanSwipeRight : false;
+    this.onFilterSwipeRightChanged(active);
+  }
 
   @Monitor('activePage')
   onActiveChange(): void {
@@ -2602,6 +2624,10 @@ struct XopcWorkbenchView {
           workbenchRefresh: this.refreshRevision,
           dockSearchQuery: this.selectedIndex === 1 ? this.dockSearchQuery : '',
           bottomChromeInset: this.bottomChromeInset,
+          onFilterSwipeRightChanged: (canSwipeRight: boolean): void => {
+            this.tasksFilterCanSwipeRight = canSwipeRight;
+            this.reportFilterSwipeRight();
+          },
           onNavigate: this.onNavigate,
         })
         XopcWorkspaceView({
@@ -2611,6 +2637,10 @@ struct XopcWorkbenchView {
           workbenchRefresh: this.refreshRevision,
           dockSearchQuery: this.selectedIndex === 2 ? this.dockSearchQuery : '',
           bottomChromeInset: this.bottomChromeInset,
+          onFilterSwipeRightChanged: (canSwipeRight: boolean): void => {
+            this.projectsFilterCanSwipeRight = canSwipeRight;
+            this.reportFilterSwipeRight();
+          },
           onNavigate: this.onNavigate,
         })
       }.id('work-page-pager').index(this.selectedIndex).loop(false).indicator(false).cachedCount(2)
@@ -2619,6 +2649,7 @@ struct XopcWorkbenchView {
         .onChange((index: number): void => {
           this.selectedIndex = index;
           this.onDockSearchPage(index);
+          this.reportFilterSwipeRight();
         })
       XopcPageHeader({
         heading: WORK_PAGE_OPTIONS[this.selectedIndex].label,
