@@ -77,6 +77,7 @@ export type EmbeddedRunnerFingerprintInput = {
   transcriptId: string;
   workspaceDir: string;
   modelRef: string;
+  model: Model<Api>;
   toolNames: readonly string[];
   toolContracts: readonly string[];
   systemPrompt: string;
@@ -101,6 +102,7 @@ export function buildEmbeddedRunnerFingerprint(input: EmbeddedRunnerFingerprintI
     input.transcriptId,
     input.workspaceDir,
     input.modelRef,
+    JSON.stringify(input.model),
     tools,
     [...input.toolContracts].sort().join('\0'),
     stableSystemPrompt,
@@ -249,6 +251,7 @@ export class EmbeddedSessionRunnerPool {
       transcriptId: params.transcriptId,
       workspaceDir: params.workspaceDir,
       modelRef: params.modelRef,
+      model: params.model,
       toolNames: params.tools.map((t) => t.name),
       toolContracts: params.tools.map(toolContract),
       systemPrompt: params.systemPrompt,
@@ -547,6 +550,7 @@ export class EmbeddedSessionRunnerPool {
       transcriptId,
       workspaceDir,
       modelRef: params.modelRef,
+      model: params.model,
       toolNames: tools.map(tool => tool.name),
       toolContracts: tools.map(toolContract),
       systemPrompt,
