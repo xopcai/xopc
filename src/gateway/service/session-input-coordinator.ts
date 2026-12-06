@@ -142,6 +142,11 @@ export type SubmitSessionInput = {
   origin: TurnOrigin;
 };
 
+export interface SubmitSessionInputOptions {
+  /** Persist related state in the same transaction as a new input. Throw to roll both back. */
+  commitWithInput?: () => void;
+}
+
 type ReplaceTurnFailure = {
   ok: false;
   code: 'BAD_REQUEST' | 'TARGET_NOT_FOUND' | 'NOT_LATEST' | 'SESSION_BUSY' | 'CONTEXT_UNAVAILABLE' | 'ROLLBACK_FAILED';
@@ -385,7 +390,7 @@ export class SessionInputCoordinator {
     }
   }
 
-  async submit(input: SubmitSessionInput): Promise<
+  async submit(input: SubmitSessionInput, options?: SubmitSessionInputOptions): Promise<
     | { ok: true; effectiveDelivery: SessionInputDelivery; state: SessionInputState }
     | { ok: false; code: 'BAD_REQUEST' | 'QUEUE_FULL' | 'CONTEXT_UNAVAILABLE' | 'SESSION_CHANGED' }
   > {
@@ -393,7 +398,7 @@ export class SessionInputCoordinator {
     const conversationId = input.conversationId.trim();
     try {
       return await this.withSubmission(conversationId, () =>
-        this.runSubmissionExclusive(conversationId, () => this.submitLocked({ ...input, conversationId })));
+        this.runSubmissionExclusive(conversationId, () => this.submitLocked({ ...input, conversationId }, options)));
     } catch (error) {
       if (error instanceof SessionInstanceChangedError) return { ok: false, code: 'SESSION_CHANGED' };
       throw error;
@@ -609,7 +614,7 @@ export class SessionInputCoordinator {
     }
   }
 
-  private async submitLocked(input: SubmitSessionInput): Promise<
+  private async submitLocked(input: SubmitSessionInput, options?: SubmitSessionInputOptions): Promise<
     | { ok: true; effectiveDelivery: SessionInputDelivery; state: SessionInputState }
     | { ok: false; code: 'BAD_REQUEST' | 'QUEUE_FULL' | 'CONTEXT_UNAVAILABLE' | 'SESSION_CHANGED' }
   > {
@@ -669,6 +674,7 @@ export class SessionInputCoordinator {
         targetRunId: canSteer ? runtime.activeRunId : undefined,
         ...(payload ? { payload } : {}),
       });
+      options?.commitWithInput?.();
       if (control === 'cancel') cancelConnectionObjective(conversationId, wait?.id, wait?.objectiveRevision);
       return row;
     });

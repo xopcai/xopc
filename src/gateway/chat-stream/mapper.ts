@@ -1,4 +1,4 @@
-import { readClarificationPresentation, secretRequestViewSchema } from '@xopcai/gateway-contract';
+import { AgentStreamUiSurfacePayloadSchema, readClarificationPresentation, secretRequestViewSchema } from '@xopcai/gateway-contract';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { isUserTurnDocument, parseTurnOutcome, resolveToolActivity } from '@xopcai/gateway-contract';
 
@@ -182,6 +182,10 @@ export class ChatStreamMapper {
       case 'turn_outcome': {
         const outcome = parseTurnOutcome(event.outcome);
         return outcome ? [this.make('turn_outcome', outcome)] : [];
+      }
+      case 'ui_surface': {
+        const payload = AgentStreamUiSurfacePayloadSchema.safeParse(event.payload);
+        return payload.success ? [this.make('ui_surface', payload.data)] : [];
       }
       case 'session_config_updated':
         return [this.make('session_config_updated', {})];

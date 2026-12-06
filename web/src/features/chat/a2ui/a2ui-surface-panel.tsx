@@ -1,5 +1,6 @@
 import {
   A2UI_PROTOCOL_V1,
+  A2UI_PROTOCOL_V09,
   A2UI_V1_BASIC_CATALOG_ID,
   A2uiV1ServerMessageSchema,
   HostEffectSpecSchema,
@@ -63,6 +64,10 @@ interface CachedSurfaceRuntime {
 const MAX_REGISTRY_ENTRIES = 100;
 const presentationRegistry = new Map<string, RegisteredA2uiPresentation>();
 const surfaceRuntimeCache = new Map<string, CachedSurfaceRuntime>();
+const continuationLabels = {
+  en: { queued: 'Queued for the assistant.', started: 'The assistant started processing this action.' },
+  zh: { queued: '已加入助手队列。', started: '助手已开始处理。' },
+};
 
 const HydratedUiSurfaceResponseSchema = z.object({
   ok: z.literal(true),
@@ -121,6 +126,7 @@ function cacheSurfaceRuntime(
   status: UiSurfaceStatus,
   serverRevision: number,
 ): void {
+  if ((surfaceRuntimeCache.get(surfaceId)?.serverRevision ?? -1) > serverRevision) return;
   surfaceRuntimeCache.delete(surfaceId);
   surfaceRuntimeCache.set(surfaceId, { state, status, serverRevision });
   trimMap(surfaceRuntimeCache);
@@ -212,13 +218,14 @@ function A2uiSurfacePanelInner({
     () => surfaceRuntimeCache.get(surfaceId)?.serverRevision ?? -1,
   );
   const [hydrating, setHydrating] = useState<boolean>(() => !hasInitialMessages);
+  const [syncRevision, setSyncRevision] = useState(0);
   const [pending, setPending] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [continuation, setContinuation] = useState<'queued' | 'started'>();
 
   const activeDisplayMode = useUiSurfaceStore((s) => s.displayModes[surfaceId] ?? 'inline');
   const streamUpdates = useUiSurfaceStore((s) => s.streamUpdates[surfaceId]);
 
-  const appliedStreamCountRef = useRef(0);
   const actionControllerRef = useRef<AbortController | null>(null);
   const serverRevisionRef = useRef<number>(serverRevision);
   const presentationRef = useRef<A2uiSurfacePresentation>(presentation);
@@ -258,12 +265,7 @@ function A2uiSurfacePanelInner({
 
         const hydrated = parsed.data.surface;
         const hydratedRevision = hydrated.revision ?? 0;
-        const currentServerRevision = Math.max(
-          serverRevisionRef.current,
-          surfaceRuntimeCache.get(surfaceId)?.serverRevision ?? -1,
-        );
-
-        if (hydratedRevision > currentServerRevision) {
+        if (hydratedRevision > serverRevisionRef.current) {
           const specMessages = Array.isArray(hydrated.spec) ? hydrated.spec : [];
           const patchMessages = hydrated.dataPatches ?? [];
 
@@ -296,36 +298,35 @@ function A2uiSurfacePanelInner({
     })();
 
     return () => controller.abort();
-  }, [surfaceId]);
+  }, [surfaceId, syncRevision]);
 
   // Apply live agent-stream updates pushed into useUiSurfaceStore.
   useEffect(() => {
-    if (!streamUpdates || streamUpdates.length <= appliedStreamCountRef.current) return;
-    const incoming = streamUpdates.slice(appliedStreamCountRef.current);
-    appliedStreamCountRef.current = streamUpdates.length;
+    if (!streamUpdates) return;
+    const incoming = [...streamUpdates].sort((a, b) => a.revision - b.revision);
 
     const patchBatch: A2uiServerMessage[] = [];
     let nextStatus: UiSurfaceStatus | undefined;
-    let shouldClose = false;
     let maxRevision = serverRevisionRef.current;
 
     for (const payload of incoming) {
-      const msgs = payload.messagesV1 ?? payload.messagesV09;
+      if (payload.revision <= maxRevision) continue;
+      if (payload.revision > Math.max(maxRevision, 1) + 1) {
+        setSyncRevision(incoming[incoming.length - 1].revision);
+        break;
+      }
+      maxRevision = payload.revision;
+      const msgs = payload.messagesV1?.length ? payload.messagesV1 : payload.messagesV09;
       if (msgs && msgs.length > 0) {
         patchBatch.push(...msgs);
       }
       if (payload.status) {
         nextStatus = payload.status;
       }
-      if (payload.operation === 'close') {
-        shouldClose = true;
-        nextStatus = 'closed';
-      }
-      if (typeof payload.revision === 'number' && payload.revision > maxRevision) {
-        maxRevision = payload.revision;
-      }
+      if (payload.operation === 'close') nextStatus = 'closed';
     }
 
+    const shouldClose = nextStatus === 'closed';
     if (patchBatch.length > 0 || shouldClose) {
       setSurfaceState((prev) => {
         let next = patchBatch.length > 0 ? applyA2uiMessages(prev, patchBatch) : prev;
@@ -344,7 +345,7 @@ function A2uiSurfacePanelInner({
     if (nextStatus) {
       setStatus(nextStatus);
     }
-  }, [streamUpdates]);
+  }, [serverRevision, streamUpdates]);
 
   const handleHostEffect = (effect: HostEffectSpec) => {
     dispatchHostEffect(effect, {
@@ -388,6 +389,7 @@ function A2uiSurfacePanelInner({
     actionControllerRef.current = controller;
     setPending(true);
     setErrorMessage(null);
+    setContinuation(undefined);
 
     const envelope: A2uiClientActionEnvelope = {
       version: surfaceState.protocolVersion,
@@ -425,7 +427,7 @@ function A2uiSurfacePanelInner({
           setStatus(parsedError.data.status);
         }
         setErrorMessage(
-          parsedError.success && parsedError.data.error
+          parsedError.success && parsedError.data.error && (parsedError.data.code !== 'TURN_NOT_ACCEPTED' || language !== 'zh')
             ? parsedError.data.error
             : language === 'zh'
               ? '操作提交失败，请稍后重试。'
@@ -435,15 +437,19 @@ function A2uiSurfacePanelInner({
       }
 
       const response = UiSurfaceActionResponseSchema.parse(raw);
+      setContinuation(response.continuation);
 
-      if (response.messages.length > 0) {
-        setSurfaceState((prev) => applyA2uiMessages(prev, response.messages));
+      if (response.messages.length > 0 || response.status !== status) {
+        useUiSurfaceStore.getState().pushStreamUpdate({
+          surfaceId,
+          kind: 'a2ui_surface',
+          operation: response.messages.length > 0 ? 'patch_data' : 'status',
+          revision: response.revision,
+          status: response.status,
+          messagesV1: response.messages.filter(message => message.version === A2UI_PROTOCOL_V1),
+          messagesV09: response.messages.filter(message => message.version === A2UI_PROTOCOL_V09),
+        });
       }
-      if (response.revision > serverRevisionRef.current) {
-        serverRevisionRef.current = response.revision;
-        setServerRevision(response.revision);
-      }
-      setStatus(response.status);
 
       if (response.effects.length > 0) {
         dispatchHostEffects(response.effects, {
@@ -600,6 +606,11 @@ function A2uiSurfacePanelInner({
         {errorMessage ? (
           <p role="status" className="text-xs font-medium text-danger-fg">
             {errorMessage}
+          </p>
+        ) : null}
+        {continuation ? (
+          <p role="status" className="text-xs text-fg-muted">
+            {continuationLabels[language][continuation]}
           </p>
         ) : null}
       </div>

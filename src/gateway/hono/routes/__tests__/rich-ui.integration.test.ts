@@ -27,6 +27,7 @@ import {
 } from '../../../../storage/sqlite/index.js';
 import { buckets } from '../../../rate-limit/index.js';
 import type { GatewayService } from '../../../service.js';
+import { SessionInputCoordinator } from '../../../service/session-input-coordinator.js';
 import { createHonoApp } from '../../app.js';
 
 describe('Rich UI authenticated listening Gateway E2E (lazy-bundles + SQLite)', () => {
@@ -37,12 +38,21 @@ describe('Rich UI authenticated listening Gateway E2E (lazy-bundles + SQLite)', 
     buckets.resetAllForTests();
 
     const auth = { mode: 'token' as const, token: 'rich-ui-e2e-token' };
+    const inputs = new SessionInputCoordinator({
+      sessionExists: async () => true,
+      prepareAttachments: async (_key, attachments) => attachments,
+      prepareContexts: async () => [],
+      execute: async () => ({ status: 'ok', summary: 'Continued' }),
+      steer: async () => false,
+      emit: () => {},
+    });
     const service = {
       currentConfig: ConfigSchema.parse({ gateway: { auth } }),
       getResolvedAuth: () => auth,
       getEffectiveListenPort: () => 18791,
       isGatewayReady: () => true,
       getHealth: () => ({ status: 'healthy' }),
+      submitSessionInput: inputs.submit.bind(inputs),
     } as unknown as GatewayService;
 
     const app = createHonoApp({ service });
@@ -167,6 +177,7 @@ describe('Rich UI authenticated listening Gateway E2E (lazy-bundles + SQLite)', 
       expect(submitRes.status).toBe(200);
       expect(submitRes.data.status).toBe('submitted');
       expect(typeof submitRes.data.hiddenContextId).toBe('string');
+      await inputs.waitForCompletion(conversationId, `ui-surface:${submitRes.data.hiddenContextId}`);
 
       // Reopen SQLite to confirm state & hidden context survive Gateway restart.
       closeXopcDatabase();

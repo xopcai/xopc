@@ -2419,7 +2419,6 @@ export struct XopcHomeView {
                 assistantUnread: this.assistant.unreadSnapshot?.unreadCount ?? 0,
                 assistantActive: this.assistant.assistantActiveRun,
                 conversationsUnread: this.assistant.conversationsTotalUnread,
-                conversationsActive: this.assistant.conversationsActiveRunCount > 0,
                 pendingAttention: this.pendingAttention,
                 recordingAvailable: this.recordingAvailable,
                 recordingActive: this.capture.phase === 'recording',

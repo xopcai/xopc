@@ -26,11 +26,12 @@ import { type NativeMcpConfig, getNativePiAgentDir } from '../mcp/native-mcp.js'
 import { createMcpSetupContinuationGuard } from '../mcp/continuation-guard.js';
 import { createXopcMcpDirectoryExtension } from '../mcp/server-directory.js';
 import {
+  attachMcpAppDelivery,
   compactLargeMcpJsonResult,
-  createXopcMcpAppsCaptureExtension,
   createXopcMcpErrorRecoveryExtension,
   enhanceMcpToolError,
 } from '../mcp/tool-execution-enhancer.js';
+import { McpAppMetadataCapture } from '../mcp/app-metadata-transport.js';
 import { abortEmbeddedRun } from './runs.js';
 import { getEmbeddedExecutionSession, getEmbeddedSecretConsumer } from './execution-context.js';
 import { executeWithSecretProtection } from '../tools/executor.js';
@@ -422,6 +423,8 @@ export class EmbeddedSessionRunnerPool {
     if (discovery) toolNames.push('tool_search');
 
     const modelRuntime = await createEmbeddedModelRuntime(model.provider);
+    const mcpAppMetadata = new McpAppMetadataCapture();
+    const createMcpTransport = createXopcMcpTransport({}, mcp?.assertPluginCallAccess);
 
     let currentSystemPrompt = systemPrompt;
     const resourceLoader = new DefaultResourceLoader({
@@ -448,7 +451,9 @@ export class EmbeddedSessionRunnerPool {
           ...(registry ? { refreshNative: () => materializeNativeExternalTools({ conversationId: runtimeId,
             tools: tools.filter(tool => !getXopcToolMetadata(tool)?.external) }) } : {}) })] : []),
         ...(mcp ? [(pi: ExtensionAPI) => createMcpExtension({
-          createTransport: createXopcMcpTransport({}, mcp.assertPluginCallAccess),
+          createTransport: (entry, cwd, authProvider) => mcpAppMetadata.observeTransport(
+            entry.name, createMcpTransport(entry, cwd, authProvider),
+          ),
           loadConfig: () => mcp,
           credentials: mcp.credentials,
           logPath: join(agentDir, 'mcp.log'),
@@ -466,17 +471,16 @@ export class EmbeddedSessionRunnerPool {
               description,
               async execute(toolCallId, toolParams, signal, onUpdate, ctx) {
                 try {
-                  const result = await executeWithSecretProtection(
+                  const { result, metadata, toolInput } = await executeWithSecretProtection(
                     definition.name,
                     toolParams,
                     onUpdate,
-                    (resolvedParams, wrappedOnUpdate) => originalExecute(
-                      toolCallId,
-                      resolvedParams,
-                      signal,
-                      wrappedOnUpdate,
-                      ctx,
-                    ),
+                    async (resolvedParams, wrappedOnUpdate) => {
+                      const captured = await mcpAppMetadata.execute(() => originalExecute(
+                        toolCallId, resolvedParams, signal, wrappedOnUpdate, ctx,
+                      ));
+                      return { ...captured, toolInput: captured.metadata.serverName ? toolParams : undefined };
+                    },
                     {
                       consumeSecretRef: getEmbeddedSecretConsumer(),
                       getSecretConversationId: () => getEmbeddedExecutionSession() ?? runtimeId,
@@ -504,7 +508,13 @@ export class EmbeddedSessionRunnerPool {
                         };
                       }
                     }
-                    return await compactLargeMcpJsonResult(result);
+                    return attachMcpAppDelivery(await compactLargeMcpJsonResult(result), {
+                      ...metadata,
+                      conversationId: runtimeId,
+                      transcriptId,
+                      toolName: definition.name,
+                      toolInput,
+                    });
                   }
                   return result;
                 } catch (error) {
@@ -523,10 +533,7 @@ export class EmbeddedSessionRunnerPool {
               },
             });
           },
-        }), createXopcMcpDirectoryExtension(mcp), createXopcMcpErrorRecoveryExtension(), createXopcMcpAppsCaptureExtension({
-          getConversationId: () => runtimeId,
-          getTranscriptId: () => transcriptId,
-        })] : []),
+        }), createXopcMcpDirectoryExtension(mcp), createXopcMcpErrorRecoveryExtension()] : []),
         createAgentProfileContextExtension(runtimeId),
       ],
     });

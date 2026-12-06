@@ -15,6 +15,8 @@ import type { z } from 'zod';
 
 import { closeXopcDatabase, openXopcDatabase } from '../../../../storage/sqlite/connection.js';
 import { getSqliteDatabase } from '../../../../storage/sqlite/transaction.js';
+import { listPendingHiddenContexts } from '../../../../storage/sqlite/hidden-context-repository.js';
+import { getUiSurface } from '../../../../storage/sqlite/ui-surface-repository.js';
 import {
   buildProjectComparisonSurface,
   persistA2uiSurface,
@@ -293,7 +295,6 @@ describe('ui-surfaces HTTP routes', () => {
       fallbackMarkdown: 'Error test',
     });
 
-    const onTriggerAgentTurn = vi.fn(async () => 'run-77');
     const app = createApp({
       scopes: ['workspace.read'],
       service: {
@@ -303,7 +304,10 @@ describe('ui-surfaces HTTP routes', () => {
           },
         } as unknown as GatewayService['projects'],
       },
-      options: { onTriggerAgentTurn },
+      options: { onTriggerAgentTurn: async ({ commitAcceptedAction }) => {
+        commitAcceptedAction();
+        return { accepted: true, runId: 'run-77' };
+      } },
     });
 
     const postAction = (surfaceId: string, body: unknown) =>
@@ -457,7 +461,9 @@ describe('ui-surfaces HTTP routes', () => {
       fallbackMarkdown: 'Confirm deploy',
     });
 
-    const submitSessionInput = vi.fn(async (input: { clientMessageId: string }) => ({
+    const submitSessionInput = vi.fn(async (input: { clientMessageId: string }, options: { commitWithInput: () => void }) => {
+      options.commitWithInput();
+      return {
       ok: true as const,
       effectiveDelivery: 'next' as const,
       state: {
@@ -474,7 +480,8 @@ describe('ui-surfaces HTTP routes', () => {
           },
         ],
       },
-    }));
+      };
+    });
 
     const app = createApp({
       service: {
@@ -516,9 +523,10 @@ describe('ui-surfaces HTTP routes', () => {
         expectedTranscriptId: 'tr-1',
         delivery: 'next',
         origin: { type: 'system', source: 'internal' },
-        clientMessageId: `ui-surface:surf_auto_turn:${body.hiddenContextId}`,
+        clientMessageId: `ui-surface:${body.hiddenContextId}`,
         content: expect.stringContaining('Approved release v2.1.0'),
       }),
+      expect.objectContaining({ commitWithInput: expect.any(Function) }),
     );
   });
 
@@ -539,7 +547,9 @@ describe('ui-surfaces HTTP routes', () => {
       fallbackMarkdown: 'Follow-up',
     });
 
-    const submitSessionInput = vi.fn(async (input: { clientMessageId: string }) => ({
+    const submitSessionInput = vi.fn(async (input: { clientMessageId: string }, options: { commitWithInput: () => void }) => {
+      options.commitWithInput();
+      return {
       ok: true as const,
       effectiveDelivery: 'next' as const,
       state: {
@@ -555,7 +565,8 @@ describe('ui-surfaces HTTP routes', () => {
           },
         ],
       },
-    }));
+      };
+    });
 
     const app = createApp({
       service: {
@@ -579,12 +590,13 @@ describe('ui-surfaces HTTP routes', () => {
     });
 
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { ok: true; hiddenContextId?: string; triggeredRunId?: string };
+    const body = await res.json();
     expect(body.hiddenContextId).toBeTruthy();
     expect(body.triggeredRunId).toBeUndefined();
+    expect(body.continuation).toBe('queued');
   });
 
-  it('keeps hidden context persisted and returns 200 when automatic continuation submission rejects', async () => {
+  it('leaves the form active and accepts a retry after the continuation queue rejects the first submission', async () => {
     setupDb();
 
     persistA2uiSurface({
@@ -601,18 +613,22 @@ describe('ui-surfaces HTTP routes', () => {
       fallbackMarkdown: 'Preference',
     });
 
-    const submitSessionInput = vi.fn(async () => ({
-      ok: false as const,
-      code: 'QUEUE_FULL' as const,
-    }));
+    const submitSessionInput = vi.fn<GatewayService['submitSessionInput']>()
+      .mockResolvedValueOnce({ ok: false, code: 'QUEUE_FULL' })
+      .mockImplementationOnce(async (_input, options) => {
+        options?.commitWithInput?.();
+        return { ok: true, effectiveDelivery: 'next', state: {
+          conversationId: 'conv-1', control: { paused: false, phase: 'idle', version: 1 }, inputs: [],
+        } };
+      });
 
     const app = createApp({
       service: {
-        submitSessionInput: submitSessionInput as unknown as GatewayService['submitSessionInput'],
+        submitSessionInput,
       },
     });
 
-    const res = await app.request('/api/ui-surfaces/surf_rejected_turn/actions', {
+    const submit = () => app.request('/api/ui-surfaces/surf_rejected_turn/actions', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -627,10 +643,15 @@ describe('ui-surfaces HTTP routes', () => {
       }),
     });
 
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { ok: true; status: string; hiddenContextId?: string; triggeredRunId?: string };
-    expect(body.status).toBe('submitted');
-    expect(body.hiddenContextId).toBeTruthy();
-    expect(body.triggeredRunId).toBeUndefined();
+    const rejected = await submit();
+    expect(rejected.status).toBe(503);
+    expect(await rejected.json()).toMatchObject({ ok: false, code: 'TURN_NOT_ACCEPTED' });
+    expect(getUiSurface('surf_rejected_turn')).toMatchObject({ status: 'active', revision: 1 });
+    expect(listPendingHiddenContexts('conv-1', 'tr-1')).toEqual([]);
+
+    const retried = await submit();
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toMatchObject({ ok: true, status: 'submitted', continuation: 'queued' });
+    expect(listPendingHiddenContexts('conv-1', 'tr-1')).toMatchObject([{ payload: { context: { mode: 'dark' } } }]);
   });
 });

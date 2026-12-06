@@ -2,6 +2,7 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.ConversationSummary
+import ai.xopc.mobile.gateway.ConversationUnreadItem
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.core.Animatable
@@ -43,12 +44,14 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -207,6 +210,8 @@ internal fun ChatSidebar(
   onClose: () -> Unit,
   onSearch: () -> Unit,
   recentConversations: List<ConversationSummary>,
+  unreadByConversation: Map<String, ConversationUnreadItem>,
+  hasUnreadSummary: Boolean,
   selectedConversationId: String?,
   nextOffset: Int?,
   loading: Boolean,
@@ -218,7 +223,6 @@ internal fun ChatSidebar(
   onSettings: () -> Unit,
   onMore: () -> Unit,
   onNew: () -> Unit,
-  canMarkRead: (ConversationSummary) -> Boolean,
   canDelete: (ConversationSummary) -> Boolean,
   onConversationAction: (SidebarConversationAction, ConversationSummary) -> Unit,
   actionError: String? = null,
@@ -373,7 +377,8 @@ internal fun ChatSidebar(
           item("pinned-heading") { SidebarSectionHeader(R.string.conversations_pinned) }
           items(pinned, key = { it.id }) { row ->
             SidebarConversationRow(
-              row, row.id == selectedConversationId, menuId == row.id, canMarkRead(row), canDelete(row),
+              row, row.id == selectedConversationId, menuId == row.id,
+              unreadByConversation[row.id], hasUnreadSummary, canDelete(row),
               onOpen = onRecent, onMenuChange = { if (it) menuId = row.id else if (menuId == row.id) menuId = null },
               onAction = { if (it == SidebarConversationAction.Delete) deleteTarget = row else onConversationAction(it, row) },
             )
@@ -382,7 +387,8 @@ internal fun ChatSidebar(
         item("recent-heading") { SidebarSectionHeader(R.string.conversations_recent) }
         items(recentConversations.filterNot { it.status == "pinned" }, key = { it.id }) { row ->
           SidebarConversationRow(
-            row, row.id == selectedConversationId, menuId == row.id, canMarkRead(row), canDelete(row),
+            row, row.id == selectedConversationId, menuId == row.id,
+            unreadByConversation[row.id], hasUnreadSummary, canDelete(row),
             onOpen = onRecent, onMenuChange = { if (it) menuId = row.id else if (menuId == row.id) menuId = null },
             onAction = { if (it == SidebarConversationAction.Delete) deleteTarget = row else onConversationAction(it, row) },
           )
@@ -518,13 +524,19 @@ private fun SidebarConversationRow(
   conversation: ConversationSummary,
   isSelected: Boolean,
   menuOpen: Boolean,
-  canMarkRead: Boolean,
+  unreadItem: ConversationUnreadItem?,
+  hasUnreadSummary: Boolean,
   canDelete: Boolean,
   onOpen: (String) -> Unit,
   onMenuChange: (Boolean) -> Unit,
   onAction: (SidebarConversationAction) -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val unreadCount = resolveConversationRowUnreadCount(unreadItem, conversation.unreadCount, hasUnreadSummary)
+  val unreadDescription = if (unreadCount > 0) {
+    pluralStringResource(R.plurals.conversations_unread_messages, unreadCount, unreadCount)
+  } else null
+  val canMarkRead = unreadCount > 0 && !(unreadItem?.transcriptId ?: conversation.transcriptId).isNullOrEmpty()
   val haptic = LocalHapticFeedback.current
   val viewConfiguration = LocalViewConfiguration.current
   val sidebarConfiguration = remember(viewConfiguration) {
@@ -547,11 +559,9 @@ private fun SidebarConversationRow(
   }
   Box(Modifier.fillMaxWidth()) {
     CompositionLocalProvider(LocalViewConfiguration provides sidebarConfiguration) {
-      Text(
-        conversation.title.ifBlank { stringResource(R.string.assistant_action_new_chat) },
-        style = MaterialTheme.typography.bodyMedium,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
           .clip(MaterialTheme.shapes.small)
           .background(when {
@@ -577,10 +587,24 @@ private fun SidebarConversationRow(
             onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); openMenu() },
             hapticFeedbackEnabled = false,
           )
-          .semantics { selected = isSelected }
+          .semantics {
+            selected = isSelected
+            if (unreadDescription != null) stateDescription = unreadDescription
+          }
           .padding(horizontal = 12.dp, vertical = 12.dp)
           .testTag("chat-sidebar-conversation-${conversation.id}"),
-      )
+      ) {
+        Text(
+          conversation.title.ifBlank { stringResource(R.string.assistant_action_new_chat) },
+          style = MaterialTheme.typography.bodyMedium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        if (unreadCount > 0) {
+          Box(Modifier.size(7.dp).background(scheme.primary, CircleShape))
+        }
+      }
     }
     MoreCardMenu(visible, { onMenuChange(false) }, alignToStart = true, menuWidth = 220.dp, bottomClearance = 72.dp) {
       val selectAction: (SidebarConversationAction) -> Unit = {

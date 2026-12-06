@@ -71,7 +71,6 @@ import { mcpDelegatedRunPrincipal, TaskRunRepository } from '../../tasks/task-ru
 import {
   SessionInputCoordinator,
   type ReplaceLatestTurnInput,
-  type SubmitSessionInput,
 } from './session-input-coordinator.js';
 
 /**
@@ -424,8 +423,8 @@ export class GatewayAgentRunner {
     }
   }
 
-  submitSessionInput(input: SubmitSessionInput) {
-    return this.inputs.submit(input);
+  submitSessionInput(...args: Parameters<SessionInputCoordinator['submit']>) {
+    return this.inputs.submit(...args);
   }
 
   replaceLatestSessionTurn(input: ReplaceLatestTurnInput, actor?: GatewayPrincipal) {

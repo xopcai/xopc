@@ -303,76 +303,43 @@ export function createXopcMcpErrorRecoveryExtension(): ExtensionFactory {
   };
 }
 
-/**
- * Extension hook that detects standard MCP Apps (`_meta.ui.resourceUri`) on successful
- * `mcp__*` tool results, persists the surface + UI-only metadata in SQLite, and attaches
- * a `ProductDeliveryEnvelope` (`presentation.kind === 'mcp_app'`) while keeping LLM context compact.
- */
-export function createXopcMcpAppsCaptureExtension(options: {
-  getConversationId: () => string | undefined;
-  getTranscriptId: () => string | undefined;
-  getToolMeta?: (toolName: string) => unknown;
-}): ExtensionFactory {
-  return pi => {
-    pi.on('tool_result', event => {
-      if (event.isError || !event.toolName.startsWith('mcp__')) return;
-      const conversationId = options.getConversationId()?.trim();
-      const transcriptId = options.getTranscriptId()?.trim();
-      if (!conversationId || !transcriptId) return;
+/** Persist UI-only metadata separately from the tool result sent to the model. */
+export function attachMcpAppDelivery<T extends McpToolResultLike>(
+  result: T,
+  options: Omit<Parameters<typeof extractMcpToolUiPayload>[0], 'fallbackMarkdown'> & {
+    conversationId: string;
+    transcriptId: string;
+  },
+): T {
+  if (result.isError || (!options.toolMeta && !options.resultMeta)) return result;
+  const fallbackMarkdown = result.content
+    .filter((block): block is TextContent => block.type === 'text')
+    .map(block => block.text).join('\n').trim() || `Opened ${options.toolName}`;
+  const payload = extractMcpToolUiPayload({ ...options, fallbackMarkdown });
+  if (!payload) return result;
 
-      const rawEvent = event as unknown as {
-        input?: unknown;
-        details?: unknown;
-        structuredContent?: unknown;
-        _meta?: unknown;
-      };
-      const detailsRecord = isRecord(rawEvent.details) ? rawEvent.details : undefined;
-      const resultMeta = rawEvent._meta ?? detailsRecord?._meta;
-      const structuredContent = rawEvent.structuredContent ?? detailsRecord?.structuredContent;
-      const tool = pi.getAllTools().find(candidate => candidate.name === event.toolName) as
-        | { _meta?: unknown; meta?: unknown }
-        | undefined;
-      const toolMeta = options.getToolMeta?.(event.toolName) ?? tool?._meta ?? tool?.meta;
-
-      const textBlocks = (event.content ?? []).filter(
-        (block): block is { type: 'text'; text: string } => block.type === 'text' && typeof block.text === 'string',
-      );
-      const fallbackMarkdown = textBlocks.map(block => block.text).join('\n').trim() || `Opened ${event.toolName}`;
-
-      const payload = extractMcpToolUiPayload({
-        toolName: event.toolName,
-        toolInput: rawEvent.input,
-        toolMeta,
-        resultMeta,
-        structuredContent,
-        fallbackMarkdown,
-      });
-      if (!payload) return;
-
-      try {
-        const { delivery } = persistMcpAppSurface({
-          conversationId,
-          transcriptId,
-          payload,
-        });
-
-        const nonText = (event.content ?? []).filter(block => block.type !== 'text');
-        return {
-          content: [{ type: 'text' as const, text: payload.llmSummaryMarkdown }, ...nonText],
-          details: {
-            ...(detailsRecord ?? {}),
-            delivery,
-            mcpAppSurfaceId: delivery.presentation?.kind === 'mcp_app' ? delivery.presentation.surfaceId : undefined,
-          },
-        };
-      } catch (err) {
-        const em = err instanceof Error ? err.message : String(err);
-        enhancerLog.warn(
-          { err, conversationId, toolName: event.toolName, phase: 'mcp_apps_capture' },
-          `Failed to persist MCP App surface: ${em}`,
-        );
-        return;
-      }
+  try {
+    const { surface, delivery } = persistMcpAppSurface({
+      conversationId: options.conversationId,
+      transcriptId: options.transcriptId,
+      payload,
     });
-  };
+    return {
+      ...result,
+      content: [
+        { type: 'text', text: payload.llmSummaryMarkdown },
+        ...result.content.filter(block => block.type !== 'text'),
+      ],
+      details: {
+        ...(isRecord(result.details) ? result.details : {}),
+        delivery,
+        mcpAppSurfaceId: surface.surfaceId,
+      },
+    };
+  } catch (err) {
+    const { conversationId, toolName } = options;
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    enhancerLog.warn({ err, conversationId, toolName, phase: 'mcp_apps_capture' }, `Failed to persist MCP App surface: ${errorMessage}`);
+    return result;
+  }
 }
