@@ -1,5 +1,6 @@
 <resources>
     <string name="chat_project_comparison_failed">无法更新项目对比，请重试。</string>
+    <string name="chat_a2ui_action_failed">无法提交卡片操作，请重试。</string>
     <string name="brand_loading">加载中…</string>
     <string name="app_name">xopc</string>
     <string name="p0_tab_assistant">助理</string>
