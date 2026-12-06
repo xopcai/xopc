@@ -102,7 +102,7 @@ import { isNaturalVoiceDelegation, VOICE_AGENT_INSTRUCTION_TYPE } from '../../se
 import { projectForgottenHistoryMessages, projectSuppressedMemoryBlocks, originalReadAuthorizationNotice } from '../../memory-learning/forgotten-history.js';
 import { getActiveTranscriptUserText } from '../inbound/attachment-pipeline.js';
 import { resolveEffectiveAgentConfigForSession } from '../../config/agent-profile.js';
-import { getModelThinking } from '../../providers/model-thinking.js';
+import { getLocalModelThinkingValue, getModelThinking } from '../../providers/model-thinking.js';
 import { NO_REPLY } from '../messaging/no-reply.js';
 import { ACCEPTANCE_REPAIR_READ_TOOLS, canResumeAfterModelFailure, completedRecoveryToolResult, RECOVERY_READ_TOOLS as RESUMABLE_MISSING_READ_TOOLS } from '../orchestration/turn-recovery.js';
 import { withCloudCreditBudget, reportCloudCreditError, isCloudCreditBudgetExhausted, cloudCreditBudgetStopMessage } from '../../providers/xopc-cloud-credit-budget.js';
@@ -434,6 +434,8 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
   if (configuredThinking && !getModelThinking(resolvedModel).options.includes(configuredThinking)) {
     throw new Error(`Agent requires a model that supports thinking ${configuredThinking}`);
   }
+  const requestedThinking = thinkingLevel ?? 'medium';
+  const effectiveThinking = configuredThinking ?? getLocalModelThinkingValue(resolvedModel, requestedThinking) ?? requestedThinking;
   const promptCachePolicy = resolvePromptCachePolicy(params.promptCachePolicy);
   const compactionPolicy = params.compactionPolicy ?? resolveCompactionPolicy();
   const transcriptRuntime = params.transcriptRuntime ?? (
@@ -488,7 +490,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       codemode: params.codemode,
       mcp: params.mcp,
       systemPrompt: effectiveTurnSystemPrompt,
-      thinkingLevel: configuredThinking ?? thinkingLevel ?? 'medium',
+      thinkingLevel: effectiveThinking,
       transcriptRuntime,
       promptCachePolicy,
     });

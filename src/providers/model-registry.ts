@@ -31,6 +31,7 @@ import { getModelCatalogStore, type CatalogSource, type ModelCatalogStore } from
 import { splitProviderModelRef } from './model-ref.js';
 import { isRetiredModelProvider } from './provider-policy.js';
 import { DOMESTIC_PROVIDER_PRESETS, providerConfigFromDomesticPreset } from './domestic-presets.js';
+import { isLocalCompletionsProvider } from './local-model.js';
 import { isProviderApiDiscoverable } from './model-discovery.js';
 
 const log = createLogger('ModelRegistry');
@@ -344,9 +345,21 @@ export class ModelRegistry {
 		const remoteModels = this.loadRemoteModels(providers).map(model =>
 			this.applyOverrides(model, overrides.get(model.provider), modelOverrides.get(model.provider)?.get(model.id)),
 		);
+		const discoveredThinking = new Map(remoteModels.map(model => [`${model.provider}/${model.id}`, model.thinkingLevelMap]));
+		const enrichedCustomModels = customModels.map(model => {
+			if (!isLocalCompletionsProvider(model.baseUrl, model.api) || model.thinkingLevelMap) return model;
+			const definition = providers[model.provider]?.models?.find(({ id }) => id === model.id);
+			const compat = model.compat as { supportsReasoningEffort?: boolean; thinkingFormat?: string } | undefined;
+			if (definition?.reasoning === false || compat?.supportsReasoningEffort === false
+				|| (compat?.thinkingFormat && compat.thinkingFormat !== 'openai')) return model;
+			const thinkingLevelMap = discoveredThinking.get(`${model.provider}/${model.id}`);
+			if (thinkingLevelMap) return { ...model, reasoning: true, thinkingLevelMap };
+			if (compat?.supportsReasoningEffort === true) return model;
+			return { ...model, compat: { ...model.compat, supportsReasoningEffort: false } };
+		});
 		this.models = this.mergeCustomModels(
 			this.mergeCustomModels([...builtInModels, ...presetModels], remoteModels),
-			customModels,
+			enrichedCustomModels,
 		);
 
 		log.debug(
@@ -368,24 +381,32 @@ export class ModelRegistry {
 			if (isRetiredModelProvider(source.providerId)) return false;
 			if (!id.startsWith('provider:')) return true;
 			const config = providers[source.providerId];
-			return config?.modelDiscovery?.enabled === true && config.baseUrl === source.baseUrl
+			return config?.baseUrl === source.baseUrl
+				&& (config.modelDiscovery?.enabled === true || isLocalCompletionsProvider(source.baseUrl, config.api))
 				&& isProviderApiDiscoverable(config.api) && (config.api ?? 'openai-completions') === source.api;
-		}).flatMap(([, source]) => source.models
-			.filter((model) => model.availability === 'available' && model.kind === 'language')
-			.map((model) => ({
-				id: model.id,
-				computerUse: model.computerUse,
-				name: model.name,
-				api: source.api as Api,
-				provider: source.providerId,
-				baseUrl: source.baseUrl,
-				reasoning: model.reasoning,
-      ...cloudThinkingOverrides(source.providerId, model.id),
-				input: model.input.filter((value): value is 'text' | 'image' => value === 'text' || value === 'image'),
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				contextWindow: model.contextWindow,
-				maxTokens: model.maxOutputTokens ?? 16_384,
-			})));
+		}).flatMap(([sourceId, source]) => {
+			const config = providers[source.providerId];
+			const restrictToConfigured = sourceId.startsWith('provider:') && !config?.modelDiscovery?.enabled;
+			const configuredIds = restrictToConfigured ? new Set(config?.models?.map(({ id }) => id)) : undefined;
+			return source.models
+				.filter((model) => model.availability === 'available' && model.kind === 'language'
+					&& (!configuredIds || (model.thinkingLevelMap && configuredIds.has(model.id))))
+				.map((model) => ({
+					id: model.id,
+					computerUse: model.computerUse,
+					name: model.name,
+					api: source.api as Api,
+					provider: source.providerId,
+					baseUrl: source.baseUrl,
+					reasoning: model.reasoning,
+					thinkingLevelMap: model.thinkingLevelMap,
+					...cloudThinkingOverrides(source.providerId, model.id),
+					input: model.input.filter((value): value is 'text' | 'image' => value === 'text' || value === 'image'),
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					contextWindow: model.contextWindow,
+					maxTokens: model.maxOutputTokens ?? 16_384,
+				}));
+		});
 	}
 
 	/**
