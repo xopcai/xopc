@@ -43,7 +43,7 @@ describe('domestic provider presets', () => {
       baseUrl: 'https://api.z.ai/api/paas/v4', api: 'openai-completions',
     });
 
-    expect(ark?.defaultModel).toBe('ep-your-endpoint-id');
+    expect(ark?.defaultModel).toBe('doubao-seed-2-1-pro-260915');
   });
 
   it('rejects configuring the OAuth-managed XOPC provider in models.json', () => {

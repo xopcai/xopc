@@ -105,9 +105,7 @@ export function useConnectedProviders(): ConnectedProvidersData {
     for (const row of builtinRows) {
       if (!metaConfigured.has(row.id)) continue;
       const isCustom = customProviderIds.has(row.id);
-      const modelCount = isCustom
-        ? (customConfig!.providers[row.id]?.models?.length ?? 0)
-        : models.filter((m) => m.provider === row.id).length;
+      const modelCount = models.filter((m) => m.provider === row.id).length;
       result.push({
         id: row.id,
         name: row.name,
@@ -119,14 +117,14 @@ export function useConnectedProviders(): ConnectedProvidersData {
 
     // Custom providers from models.json not already covered by meta
     if (customConfig) {
-      for (const [providerId, providerConfig] of Object.entries(customConfig.providers)) {
+      for (const providerId of Object.keys(customConfig.providers)) {
         if (result.some((c) => c.id === providerId)) continue;
         result.push({
           id: providerId,
           name: providerId,
           configured: true,
           isCustom: true,
-          modelCount: providerConfig.models?.length ?? 0,
+          modelCount: models.filter(model => model.provider === providerId).length,
         });
       }
     }

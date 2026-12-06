@@ -122,7 +122,7 @@ export class CredentialResolver {
     }
 
     // 2. Try global credentials
-    const globalKey = await this.loadFromGlobalCredentials(normalizedProvider);
+    const globalKey = await this.resolveGatewayStoredApiKey(normalizedProvider);
     if (globalKey) {
       log.debug({ provider, source: 'global' }, 'Resolved API key from global credentials');
       return globalKey;
@@ -172,7 +172,7 @@ export class CredentialResolver {
       if (agentKey) return 'agent';
     }
 
-    const globalKey = await this.loadFromGlobalCredentials(normalizedProvider);
+    const globalKey = await this.resolveGatewayStoredApiKey(normalizedProvider);
     if (globalKey) return 'global';
 
     const oauthToken = await this.hasUsableOAuthTokenRecord(normalizedProvider);
@@ -216,6 +216,14 @@ export class CredentialResolver {
     const profile = this.findProfileForProvider(profiles, normalizedProvider);
     const key = profile?.key?.trim();
     return key || null;
+  }
+
+  /** Resolve a stored API-key profile, including its environment reference. */
+  async resolveGatewayStoredApiKey(provider: string): Promise<string | null> {
+    const profiles = await this.loadAuthProfilesFile();
+    const profile = this.findProfileForProvider(profiles, provider);
+    if (!profile) return null;
+    return (profile.envVar ? this.loadFromEnv(profile.envVar) : null) ?? profile.key;
   }
 
   /**
@@ -454,15 +462,6 @@ export class CredentialResolver {
     if (!this.agentId) return null;
 
     const profiles = await this.loadAgentAuthProfilesFile();
-    const profile = this.findProfileForProvider(profiles, provider);
-
-    if (!profile) return null;
-    if (profile.envVar) return this.loadFromEnv(profile.envVar) ?? profile.key;
-    return profile.key;
-  }
-
-  private async loadFromGlobalCredentials(provider: string): Promise<string | null> {
-    const profiles = await this.loadAuthProfilesFile();
     const profile = this.findProfileForProvider(profiles, provider);
 
     if (!profile) return null;
