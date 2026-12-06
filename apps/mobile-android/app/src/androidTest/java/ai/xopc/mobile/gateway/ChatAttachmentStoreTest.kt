@@ -33,22 +33,47 @@ class ChatAttachmentStoreTest {
     assertEquals(before, intake.batches.value)
   }
 
+  @Test fun restoringIntakeDiscardsOldMcpHandoffButPreservesOtherShareErrors() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val intake = ExternalFileIntake.get(context)
+    val stale = UUID.randomUUID().toString()
+    val other = UUID.randomUUID().toString()
+    val directory = File(context.filesDir, "external-intake")
+    try {
+      for ((id, error) in listOf(stale to "File: Only shared content URIs are supported", other to "document.pdf: ATTACHMENT_UNAVAILABLE")) {
+        val batch = org.json.JSONObject().put("id", id).put("createdAt", System.currentTimeMillis())
+          .put("errors", org.json.JSONArray().put(error))
+        File(directory, "$id.json").writeText(batch.toString())
+      }
+
+      intake.refresh()
+
+      assertTrue(intake.batches.value.none { it.id == stale })
+      assertTrue(!File(directory, "$stale.json").exists())
+      assertTrue(intake.batches.value.any { it.id == other })
+    } finally {
+      intake.dismiss(stale)
+      intake.dismiss(other)
+    }
+  }
+
   @Test fun externalFilesPreserveExistingAttachmentsAndReceiptSurvivesRetryAfterSend() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val intake = ExternalFileIntake.get(context)
-    val uri = CameraCaptureStore.create(context)
+    val uri = createSharedImage(context, byteArrayOf(0, 1, 2, 3))
     val gateway = UUID.randomUUID().toString()
     val conversation = UUID.randomUUID().toString()
     val store = ChatAttachmentStore(context)
     var batch: ExternalFileBatch? = null
+    var sourceDeleted = false
     try {
-      context.contentResolver.openOutputStream(uri)!!.use { it.write(byteArrayOf(0, 1, 2, 3)) }
       intake.refresh()
       val before = intake.batches.value.map { it.id }.toSet()
       intake.capture(Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, uri))
       batch = intake.batches.value.single { it.id !in before }
       val captured = batch
-      CameraCaptureStore.discard(context, uri)
+      context.contentResolver.delete(uri, null, null)
+      sourceDeleted = true
       val existing = store.addBytes(gateway, conversation, "existing.txt", "text/plain", byteArrayOf(9))
       intake.bind(captured, gateway, "device", conversation)
       val files = intake.commit(captured, gateway, conversation)
@@ -63,18 +88,19 @@ class ChatAttachmentStoreTest {
     } finally {
       batch?.let { intake.dismiss(it.id) }
       store.removeGateway(gateway)
-      CameraCaptureStore.discard(context, uri)
+      if (!sourceDeleted) context.contentResolver.delete(uri, null, null)
     }
   }
 
   @Test fun externalMultiShareKeepsOneBatchAndRegistersSystemOpenTargets() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val intake = ExternalFileIntake.get(context)
-    val first = CameraCaptureStore.create(context)
-    val second = CameraCaptureStore.create(context)
+    val first = createSharedImage(context, byteArrayOf(1, 2, 3))
+    var second: Uri? = null
     var batch: ExternalFileBatch? = null
     try {
-      for (uri in listOf(first, second)) context.contentResolver.openOutputStream(uri)!!.use { it.write(byteArrayOf(1, 2, 3)) }
+      val other = createSharedImage(context, byteArrayOf(4, 5, 6))
+      second = other
       for (action in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE, Intent.ACTION_VIEW)) {
         val probe = Intent(action).setDataAndType(first, "image/jpeg").setPackage(context.packageName)
         assertTrue(context.packageManager.queryIntentActivities(probe, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
@@ -82,7 +108,7 @@ class ChatAttachmentStoreTest {
       }
       intake.refresh(); val before = intake.batches.value.map { it.id }.toSet()
       val intent = Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/jpeg")
-        .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(first, second)).apply {
+        .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(first, other)).apply {
           clipData = android.content.ClipData.newUri(context.contentResolver, "image", first)
         }
       intake.capture(intent)
@@ -94,7 +120,25 @@ class ChatAttachmentStoreTest {
       assertThrows(IllegalArgumentException::class.java) { intake.bind(captured, gateway, "other-device", conversation) }
     } finally {
       batch?.let { intake.dismiss(it.id) }
-      CameraCaptureStore.discard(context, first); CameraCaptureStore.discard(context, second)
+      context.contentResolver.delete(first, null, null)
+      second?.let { context.contentResolver.delete(it, null, null) }
+    }
+  }
+
+  private fun createSharedImage(context: Context, content: ByteArray): Uri {
+    val resolver = context.contentResolver
+    val uri = requireNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+      put(MediaStore.MediaColumns.DISPLAY_NAME, "xopc-share-test-${UUID.randomUUID()}.jpg")
+      put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+      put(MediaStore.MediaColumns.IS_PENDING, 1)
+    }))
+    try {
+      requireNotNull(resolver.openOutputStream(uri)).use { it.write(content) }
+      resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+      return uri
+    } catch (error: Exception) {
+      resolver.delete(uri, null, null)
+      throw error
     }
   }
 
