@@ -76,6 +76,9 @@ import { respondStartupUnavailable } from '../lib/startup-unavailable.js';
 import { buildCapabilityPlansForConfig } from '../../../capabilities/readiness/index.js';
 import { getXopcCloudCatalogCoordinator } from '../../../providers/xopc-cloud-catalog-coordinator.js';
 import { dismissXopcCloudOnboarding, getXopcCloudOnboardingStatus } from '../../xopc-cloud-onboarding.js';
+import { createLogger } from '../../../utils/logger.js';
+
+const log = createLogger('Hono:Models');
 
 function catalogDisplayNames(providerId: string, modelId: string): { displayNames?: Partial<Record<'zh-CN' | 'en', string>> } {
   const model = getModelCatalogStore().getSource(providerId)?.models.find(item => item.id === modelId);
@@ -133,6 +136,12 @@ export function registerModelsRoutes(authenticated: Hono, deps: AuthenticatedRou
   const { service, strictRateLimitMiddleware } = deps;
   const catalogSync = service.getModelCatalogSync();
   const xopcCloudAccount = new XopcCloudAccountService();
+  const refreshDiscoveredModels = () => {
+    void catalogSync.refreshProviders().catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      log.warn({ err }, `Failed to refresh discovered models: ${message}`);
+    });
+  };
 
   authenticated.get('/api/models/cloud-onboarding', async (c) => {
     const [status, auth] = await Promise.all([
@@ -284,6 +293,7 @@ export function registerModelsRoutes(authenticated: Hono, deps: AuthenticatedRou
     service.emit('models-json.updated', { 
       modelCount: registry.getAll().length,
     });
+    refreshDiscoveredModels();
     
     return c.json({ 
       ok: true, 
@@ -307,6 +317,7 @@ export function registerModelsRoutes(authenticated: Hono, deps: AuthenticatedRou
       modelCount: models.length,
       error: error || undefined,
     });
+    if (!error) refreshDiscoveredModels();
     
     return c.json({
       ok: true,
@@ -1006,6 +1017,8 @@ export function registerModelsRoutes(authenticated: Hono, deps: AuthenticatedRou
 
     try {
       await resolver.deleteProviderCredential(normalizedProvider);
+      service.emit('provider.auth.changed', { provider: normalizedProvider, connected: false });
+      if (loadModelsJson().config.providers?.[normalizedProvider]?.modelDiscovery?.enabled) refreshDiscoveredModels();
       return c.json({ ok: true, payload: { deleted: normalizedProvider } });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);

@@ -3,6 +3,8 @@
  * Keys align with pi-ai KnownProvider + @earendil-works/pi-ai getEnvApiKey where applicable.
  */
 
+import { resolveConfigValue } from '../config/resolve-config-value.js';
+
 export const PROVIDER_ENV_MAP: Record<string, string[]> = {
 	openai: ['OPENAI_API_KEY'],
 	anthropic: ['ANTHROPIC_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'],
@@ -70,7 +72,7 @@ export const PROVIDER_ENV_MAP: Record<string, string[]> = {
  * Get API key from environment variables for a provider
  */
 export function getApiKeyFromEnv(provider: string): string | undefined {
-	const envVar = provider.toUpperCase().replace(/-/g, '_') + '_API_KEY';
+	const envVar = providerApiKeyEnvName(provider);
 	const envKey = process.env[envVar];
 	if (envKey) return envKey;
 
@@ -80,4 +82,16 @@ export function getApiKeyFromEnv(provider: string): string | undefined {
 	}
 
 	return undefined;
+}
+
+function providerApiKeyEnvName(provider: string): string {
+	return provider.toUpperCase().replace(/-/g, '_') + '_API_KEY';
+}
+
+/** Resolve models.json credentials without treating an unset provider variable as a key. */
+export function resolveModelApiKeyConfig(provider: string, value: string): string | undefined {
+	if (value === providerApiKeyEnvName(provider) || PROVIDER_ENV_MAP[provider]?.includes(value)) {
+		return process.env[value] || getApiKeyFromEnv(provider);
+	}
+	return resolveConfigValue(value);
 }
