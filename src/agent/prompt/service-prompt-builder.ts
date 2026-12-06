@@ -78,6 +78,9 @@ export class SystemPromptBuilder {
       ? getInteractionState(options.conversationId)
       : undefined;
     const interactionPrompt = interactionState ? buildInteractionStatePrompt(interactionState) : '';
+    const sessionMeta = options.conversationId && isXopcDatabaseOpen()
+      ? getSessionMetadata(options.conversationId)
+      : undefined;
     const userTimezone = isXopcDatabaseOpen() ? getUserTimezone() : undefined;
     const userLocale = isXopcDatabaseOpen() ? getUserProfileSnapshot().locale : undefined;
 
@@ -91,8 +94,7 @@ export class SystemPromptBuilder {
       textToSpeechTool: ttsMerged.enabled && reg.includes('text_to_speech'),
     });
     const responseLanguage = resolveResponseLanguageForSession(this.config, options.conversationId);
-    const agentSetup = options.conversationId && isXopcDatabaseOpen()
-      && getSessionMetadata(options.conversationId)?.customData?.agentSetup === true;
+    const agentSetup = sessionMeta?.customData?.agentSetup === true;
 
     const configGuide = getConversationalConfigurationGuide(reg);
     const resolved = resolveSystemPromptBuildParams(this.config, {

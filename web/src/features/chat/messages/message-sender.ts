@@ -4,7 +4,10 @@ import { readClarificationPresentation } from '@xopcai/gateway-contract';
 import { captureTurnEnvironment } from '@/features/endpoint-tools/turn-environment';
 import { useChatSessionStore } from '../session/chat-session-store';
 import { useEmbeddedBrowserStore } from '@/features/browser/browser-store';
+import { dispatchHostEffect, useUiSurfaceStore } from '@/features/chat/ui-surface';
 import {
+  AgentStreamClientEffectPayloadSchema,
+  AgentStreamUiSurfacePayloadSchema,
   SESSION_INPUT_REQUEST_TIMEOUT_MS,
   SESSION_INPUT_RETRY_DELAYS_MS,
   appendStreamTextWithOverlap,
@@ -1160,6 +1163,23 @@ export class MessageSender {
         const parsedSecret = secretRequestViewSchema.safeParse(candidate);
         if (parsedSecret.success) {
           cb.onSecretRequest(parsedSecret.data);
+        }
+        break;
+      }
+      case 'ui_surface': {
+        const parsedSurface = AgentStreamUiSurfacePayloadSchema.safeParse(payload);
+        if (parsedSurface.success) {
+          useUiSurfaceStore.getState().pushStreamUpdate(parsedSurface.data);
+        }
+        break;
+      }
+      case 'client_effect': {
+        const parsedEffect = AgentStreamClientEffectPayloadSchema.safeParse(payload);
+        if (parsedEffect.success) {
+          dispatchHostEffect(parsedEffect.data.effect, {
+            conversationId: typeof parsed.conversationId === 'string' ? parsed.conversationId : undefined,
+            scope: typeof parsed.conversationId === 'string' ? parsed.conversationId : undefined,
+          });
         }
         break;
       }

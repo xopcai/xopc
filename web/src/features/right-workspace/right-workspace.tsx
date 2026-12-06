@@ -18,6 +18,9 @@ const SideChatColumn = lazy(() =>
 const BrowserPreviewPanel = lazy(() =>
   import('@/features/browser-preview/browser-preview-panel').then((m) => ({ default: m.BrowserPreviewPanel })),
 );
+const UiSurfaceSidepaneHost = lazy(() =>
+  import('@/features/chat/ui-surface/ui-surface-sidepane-host').then((m) => ({ default: m.UiSurfaceSidepaneHost })),
+);
 const BrowserTabView = lazy(() =>
   import('@/features/browser/browser-tab').then((m) => ({ default: m.BrowserTabView })),
 );
@@ -293,7 +296,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     else if (active.kind === 'browser') setBrowserTreeOpen(!browserTreeOpen);
     else store.setTreeOpen(active.kind === 'sidechat' ? 'sidechat' : 'file', !treePreference);
   }
-  const treeControl = active && !treeHome && active.kind !== 'home' && !personalTasks ? <button type="button" className={cn(buttonClass, 'rounded-full border border-edge-subtle', treeShown && 'border-accent/20 bg-accent-soft text-accent-fg')} aria-label={zh ? '切换文件树' : 'Toggle file tree'} aria-pressed={treeShown} onClick={toggleTree}><Folders className="size-4" strokeWidth={1.75} aria-hidden /></button> : null;
+  const treeControl = active && !treeHome && active.kind !== 'home' && active.kind !== 'ui-surface' && !personalTasks ? <button type="button" className={cn(buttonClass, 'rounded-full border border-edge-subtle', treeShown && 'border-accent/20 bg-accent-soft text-accent-fg')} aria-label={zh ? '切换文件树' : 'Toggle file tree'} aria-pressed={treeShown} onClick={toggleTree}><Folders className="size-4" strokeWidth={1.75} aria-hidden /></button> : null;
   function drag(event: ReactPointerEvent<HTMLDivElement>, tree = false) {
     if (event.button !== 0 || dragCleanup.current) return;
     event.preventDefault();
@@ -451,6 +454,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
             onNavigate={floatingPersonalTasks ? () => closeFloatingTasks(false) : undefined} /></Suspense>, taskPanelHost)}
         </div> : null}
         {visible && active?.kind === 'browser-preview' ? <Suspense fallback={null}><BrowserPreviewPanel key={active.id} conversationId={scope} mode={active.mode} /></Suspense> : null}
+        {visible && active?.kind === 'ui-surface' ? <Suspense fallback={null}><UiSurfaceSidepaneHost key={active.id} tab={active} scope={scope} zh={zh} onClose={() => store.remove(active.id, scope)} /></Suspense> : null}
         {treeHome && !treeOnly ? <div data-workspace-file-placeholder className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <FileText className="size-9 text-fg-muted" strokeWidth={1.25} aria-hidden />
           <p className="text-sm font-medium text-fg">{zh ? '选择文件预览' : 'Select a file to preview'}</p>

@@ -70,6 +70,7 @@ jobs:
           fi
           xcrun simctl bootstatus "$simulator_id" -b
           xcodebuild \
+            -skipPackagePluginValidation \
             -project XopcMobile.xcodeproj \
             -scheme XopcMobile \
             -destination "platform=iOS Simulator,id=$simulator_id" \
