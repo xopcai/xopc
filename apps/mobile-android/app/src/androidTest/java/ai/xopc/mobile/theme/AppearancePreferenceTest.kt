@@ -25,11 +25,11 @@ class AppearancePreferenceTest {
   }
 
   @Test fun harmonyPaletteValuesCoverLightAndDarkVariants() {
-    assertEquals(Color(0xFFF6F0E7), xopcPalette("porcelain", false).surface)
+    assertEquals(Color(0xFFF5EFE6), xopcPalette("porcelain", false).surface)
     assertEquals(Color(0xFF211C19), xopcPalette("porcelain", true).surface)
-    assertEquals(Color(0xFF059669), xopcPalette("emerald", false).accent)
+    assertEquals(Color(0xFF087446), xopcPalette("emerald", false).accent)
     assertEquals(Color(0xFFFFB084), xopcPalette("clay", true).accent)
-    assertEquals(Color(0xFF3A6BFF), xopcPalette("default", false).accent)
+    assertEquals(Color(0xFF2F5EF6), xopcPalette("default", false).accent)
     assertEquals(xopcPalette("default", true), xopcPalette("unknown", true))
   }
 }

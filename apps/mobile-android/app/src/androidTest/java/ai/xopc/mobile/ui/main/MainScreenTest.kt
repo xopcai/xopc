@@ -1415,7 +1415,8 @@ class MainScreenTest {
     }
     composeTestRule.onNodeWithTag("assistant-input").performTextInput("A longer draft")
     Espresso.closeSoftKeyboard()
-    composeTestRule.onNodeWithTag("assistant-voice-toggle").performClick()
+    composeTestRule.onNodeWithTag("assistant-actions-toggle").performClick()
+    composeTestRule.onNodeWithTag("assistant-action-voice").performClick()
     composeTestRule.onNodeWithTag("assistant-voice-record").assertExists()
     composeTestRule.runOnIdle { tab = HomeTab.Notes }
     composeTestRule.onNodeWithTag("assistant-voice-record").assertDoesNotExist()
@@ -2330,7 +2331,8 @@ class MainScreenTest {
         onConversationSearchChange = { text -> query.value = text; changes += text })
     }
     composeTestRule.onNodeWithTag("conversations-search").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("conversations-open-search").performClick()
+    composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
+    composeTestRule.onNodeWithTag("chat-sidebar-search").performClick()
     composeTestRule.onNodeWithTag("conversations-search").assertIsFocused().performTextInput("alpha")
     assert(changes.last() == "alpha")
     composeTestRule.onNodeWithTag("conversations-clear").performClick()
@@ -3185,6 +3187,9 @@ class MainScreenTest {
             conversationShareResult = null)
         })
     }
+    composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
+    composeTestRule.onNodeWithTag("chat-sidebar-search").performClick()
+    Espresso.closeSoftKeyboard()
     composeTestRule.onNodeWithTag("conversation-row-$id").performTouchInput { longClick() }
     composeTestRule.onNodeWithTag("share-conversation-$id").performClick()
     composeTestRule.runOnIdle { assert(begins == 1 && confirms == 0) }

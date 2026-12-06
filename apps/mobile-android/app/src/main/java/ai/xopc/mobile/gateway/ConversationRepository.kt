@@ -1816,10 +1816,13 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       val parsed = (0 until messages.length()).mapNotNull { index ->
         val item = messages.getJSONObject(index)
         if (item.optBoolean("display", true) == false || item.optJSONObject("metadata")?.optBoolean("hiddenFromClient") == true) return@mapNotNull null
-        val role = item.optString("role")
+        val role = when (val wireRole = item.optString("role")) {
+          "user-with-attachments" -> "user"
+          else -> wireRole
+        }
         if (role !in setOf("user", "assistant")) return@mapNotNull null
         val content = item.opt("content")
-        val raw = item.optJSONArray("rawContent")
+        val raw = item.optJSONArray("rawContent")?.takeIf { it.length() > 0 }
         val textContent = raw ?: (content as? JSONArray)
         val directToolCount = item.optJSONArray("toolCalls")?.length() ?: 0
         val blockToolCount = (0 until (textContent?.length() ?: 0)).count { part ->
@@ -1833,7 +1836,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         val text = when {
           role == "assistant" && textContent != null -> (0 until textContent.length()).mapNotNull { part ->
             textContent.optJSONObject(part)?.takeIf { block ->
-              block.optString("type") == "text" && (block.optString("presentation") == "answer" ||
+              val presentation = block.optString("presentation")
+              block.optString("type") == "text" && (presentation == "answer" || presentation == "final" ||
                 (block.isNull("presentation") && !hasToolCall))
             }?.optString("text")
           }.joinToString("\n")
@@ -1844,7 +1848,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
           }.joinToString("\n")
           else -> ""
         }
-        val media = parseMessageMedia(item.optJSONArray("media"))
+        val media = (parseMessageMedia(item.optJSONArray("media")) + parseMessageMedia(item.optJSONArray("attachments")))
+          .distinctBy { it.id to it.uri }.take(20)
         val metadata = item.optJSONObject("metadata")
         val references = parseMessageReferences(metadata?.optJSONArray("sourceContexts"))
         val outcome = parseMessageOutcome(metadata?.optJSONObject("turnOutcome"))
@@ -1853,7 +1858,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         val scheduleProposals = ChatScheduleRepository.parseScheduleProposals(deliveries)
         val ids = item.optJSONArray("generatedMediaIds")
         val generatedMediaIds = (0 until (ids?.length() ?: 0)).mapNotNull { part -> ids?.optString(part)?.takeIf(String::isNotBlank) }
-        val hasNonTextContent = narration || hasToolCall || generatedMediaIds.isNotEmpty() || (item.optJSONArray("media")?.length() ?: 0) > 0 ||
+        val hasNonTextContent = narration || hasToolCall || generatedMediaIds.isNotEmpty() || media.isNotEmpty() || (item.optJSONArray("media")?.length() ?: 0) > 0 ||
           (metadata?.optJSONArray("sourceContexts")?.length() ?: 0) > 0 ||
           outcome != null || targets.isNotEmpty() || scheduleProposals.isNotEmpty() ||
           (raw != null && (0 until raw.length()).any { part ->

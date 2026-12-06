@@ -164,6 +164,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -3656,21 +3657,36 @@ internal fun MainContent(
       openConversationRoute(activeMusic.conversationId)
     }, onDownload = { downloadMusic(activeMusic) })
   LaunchedEffect(activeMusic) { if (activeMusic == null) musicPlayerOpen = false }
+  VoiceCallOverlay(
+    voiceCall, voiceScope, voiceExpanded, { voiceExpanded = it },
+    activeVoiceConversationId, voicePermissionDenied,
+  )
+}
+
+@Composable
+private fun VoiceCallOverlay(
+  voiceCall: RealtimeVoiceController,
+  voiceScope: kotlinx.coroutines.CoroutineScope,
+  voiceExpanded: Boolean,
+  onExpandedChange: (Boolean) -> Unit,
+  activeVoiceConversationId: String?,
+  voicePermissionDenied: Boolean,
+) {
   var voiceMiniX by remember(voiceCall) { mutableStateOf(0f) }
   var voiceMiniY by remember(voiceCall) { mutableStateOf(0f) }
   val miniDensity = LocalDensity.current
   val miniConfiguration = LocalConfiguration.current
   val voiceMiniMaxX = with(miniDensity) { miniConfiguration.screenWidthDp.dp.toPx() * 0.05f }
   val voiceMiniMaxY = with(miniDensity) { miniConfiguration.screenHeightDp.dp.toPx() * 0.75f }
-  LaunchedEffect(voiceCall.phase) { if (voiceCall.phase == "idle") voiceExpanded = true }
+  LaunchedEffect(voiceCall.phase) { if (voiceCall.phase == "idle") onExpandedChange(true) }
   if (voiceCall.phase != "idle" && voiceExpanded) AlertDialog(
-    onDismissRequest = { voiceExpanded = false },
+    onDismissRequest = { onExpandedChange(false) },
     modifier = Modifier.testTag("voice-call-dialog"),
     title = { Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically) {
       Text(stringResource(if (voiceCall.mode == "natural")
         R.string.assistant_action_voice_natural else R.string.assistant_action_voice_assistant))
-      TextButton(onClick = { voiceExpanded = false }, modifier = Modifier.testTag("voice-minimize")) {
+      TextButton(onClick = { onExpandedChange(false) }, modifier = Modifier.testTag("voice-minimize")) {
         Text(stringResource(R.string.voice_minimize))
       }
     } },
@@ -3753,7 +3769,7 @@ internal fun MainContent(
     alignment = Alignment.BottomCenter,
     offset = IntOffset(voiceMiniX.roundToInt(), voiceMiniY.roundToInt() - 110),
     properties = PopupProperties(focusable = false)) {
-    Card(onClick = { voiceExpanded = true },
+    Card(onClick = { onExpandedChange(true) },
       modifier = Modifier.fillMaxWidth(0.9f).navigationBarsPadding()
         .pointerInput(voiceCall) { detectDragGestures { change, drag ->
           change.consume()
@@ -3775,8 +3791,8 @@ internal fun MainContent(
             else -> if (voiceCall.speaking) R.string.voice_speaking else R.string.voice_listening
           }), style = MaterialTheme.typography.bodySmall)
         }
-    TextButton(onClick = { voiceScope.launch { voiceCall.stop() } },
-      modifier = Modifier.testTag("voice-mini-end")) { Text(stringResource(R.string.voice_end)) }
+        TextButton(onClick = { voiceScope.launch { voiceCall.stop() } },
+          modifier = Modifier.testTag("voice-mini-end")) { Text(stringResource(R.string.voice_end)) }
       }
     }
   }
@@ -3957,6 +3973,7 @@ private fun DraftAttachmentStrip(items: List<ChatAttachment>, scopeKey: String?,
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AssistantComposer(connection: ConnectionUiState, composerValue: TextFieldValue,
   onComposerValueChange: (TextFieldValue) -> Unit, composerFocus: FocusRequester,
@@ -3979,7 +3996,7 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
   val showVoicePad = voiceMode || voicePhase != "idle"
   val hasPayload = composerValue.text.isNotBlank() || connection.draftRefs.isNotEmpty() ||
     connection.draftAttachments.isNotEmpty()
-  val expandedComposer = (rootChat && composerFocused && !showVoicePad) ||
+  val expandedComposer = (rootChat && composerFocused && WindowInsets.isImeVisible && !showVoicePad) ||
     composerValue.text.isNotEmpty() || connection.draftRefs.isNotEmpty() || connection.draftAttachments.isNotEmpty()
   val showRootVoiceToggle = showVoicePad || (!hasPayload && connection.activeRunId == null)
   val voiceToggleDisabled = voiceBusy || voicePhase != "idle" || connection.sending
@@ -4248,21 +4265,27 @@ private fun AssistantActionPanel(canRecord: Boolean, canReference: Boolean, onOp
   canSwitchAgent: Boolean, onOpenAgentPicker: () -> Unit,
   showsSchedule: Boolean = false, onOpenSchedule: () -> Unit = {},
   showsVoiceCall: Boolean = false, canStartVoiceCall: Boolean = false, onStartVoiceCall: () -> Unit = {}) {
-  val actions = listOfNotNull(
-    Triple(R.string.assistant_action_photos, R.drawable.action_photo, "photos"),
-    Triple(R.string.assistant_action_camera, R.drawable.action_camera, "camera"),
-    Triple(R.string.assistant_action_local_files, R.drawable.action_folder, "local-files"),
-    Triple(R.string.assistant_action_voice, R.drawable.action_microphone, "voice"),
-    Triple(R.string.assistant_action_reference_note, R.drawable.tab_notes, "reference-note"),
-    Triple(R.string.assistant_action_reference_task, R.drawable.tab_progress, "reference-task"),
-    Triple(R.string.assistant_action_reference_file, R.drawable.action_folder, "reference-file"),
-    Triple(R.string.chat_schedule_action_label, R.drawable.action_clock, "chat-schedule").takeIf { showsSchedule },
-    Triple(R.string.assistant_action_switch_agent, R.drawable.tab_assistant, "switch-agent").takeIf { canSwitchAgent },
-    Triple(R.string.assistant_action_voice_natural, R.drawable.action_call, "voice-call").takeIf { showsVoiceCall },
+  val actionRows = listOf(
+    listOf(
+      Triple(R.string.assistant_action_photos, R.drawable.action_photo, "photos"),
+      Triple(R.string.assistant_action_camera, R.drawable.action_camera, "camera"),
+      Triple(R.string.assistant_action_local_files, R.drawable.action_folder, "local-files"),
+      Triple(R.string.assistant_action_voice, R.drawable.action_microphone, "voice"),
+    ),
+    listOfNotNull(
+      Triple(R.string.assistant_action_reference_note, R.drawable.tab_notes, "reference-note"),
+      Triple(R.string.assistant_action_reference_task, R.drawable.tab_progress, "reference-task"),
+      Triple(R.string.assistant_action_reference_file, R.drawable.action_folder, "reference-file"),
+      Triple(R.string.assistant_action_switch_agent, R.drawable.tab_assistant, "switch-agent").takeIf { canSwitchAgent },
+    ),
+    listOfNotNull(
+      Triple(R.string.assistant_action_voice_natural, R.drawable.action_call, "voice-call").takeIf { showsVoiceCall },
+      Triple(R.string.chat_schedule_action_label, R.drawable.action_clock, "chat-schedule").takeIf { showsSchedule },
+    ),
   )
   Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp).padding(top = 2.dp, bottom = 10.dp)
     .testTag("assistant-action-panel"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    actions.chunked(4).forEach { row ->
+    actionRows.filter { it.isNotEmpty() }.forEach { row ->
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         row.forEach { (label, icon, id) ->
           val enabled = when (id) {
@@ -4759,6 +4782,8 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         layout.totalItemsCount, layout.viewportSize.height, layout.beforeContentPadding,
         timelineTailHeight, followBottom, waitingForUserScrollEnd)
     }.conflate().collect {
+      // Layout info can change during a LazyColumn measure. Only the initial scroll forces a remeasure.
+      if (!positionedAtLatest) withFrameNanos { }
       val latest = latestConnection
       val layout = messageListState.layoutInfo
       if (!latest.historyLoading && !latest.historyLoadingOlder && layout.totalItemsCount > 0) {
