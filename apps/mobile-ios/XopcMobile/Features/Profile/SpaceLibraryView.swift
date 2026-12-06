@@ -98,6 +98,7 @@ struct SpaceLibraryView: View {
     @Environment(\.mobileTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("navigation.library-scope") private var scope = LibraryScope.all
+    @State private var pagerProgress = PageScrollProgress()
     @State private var query = ""
     @State private var searchOpen = false
     @FocusState private var searchFocused: Bool
@@ -130,7 +131,7 @@ struct SpaceLibraryView: View {
     }
 
     var body: some View {
-        libraryList
+        libraryContent
             .sensoryFeedback(.selection, trigger: scope)
             .sheet(item: $selectedItem) { item in
                 SpaceLibraryDetail(configuration: configuration, item: item, searchHit: item.hit, onOpenSource: onOpenSource,
@@ -180,7 +181,11 @@ struct SpaceLibraryView: View {
                     }
                     HStack(spacing: 8) {
                         if onOpenSidebar == nil {
-                            SegmentedTabs(options: scopeOptions, selected: scope, label: "资料范围", minimumSegmentWidth: 40) { scope = $0 }
+                            SegmentedTabs(options: scopeOptions, selected: scope, label: "资料范围", minimumSegmentWidth: 40,
+                                          swipeToSelect: true, pagerProgress: pagerProgress)
+                            { next in
+                                MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { scope = next }
+                            }
                         } else {
                             Spacer()
                         }
@@ -340,6 +345,28 @@ struct SpaceLibraryView: View {
 }
 
 private extension SpaceLibraryView {
+    @ViewBuilder
+    var libraryContent: some View {
+        if onOpenSidebar == nil {
+            MobilePagePager(pages: scopeOptions.map(\.id), selection: $scope, progress: pagerProgress) { page in
+                if page == scope {
+                    libraryList
+                } else {
+                    List {
+                        MobileListSkeleton(rows: 5)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                }
+            }
+            .accessibilityIdentifier("space-library-pager")
+        } else {
+            libraryList
+        }
+    }
+
     var fileTypeMenu: some View {
         Menu {
             Picker(label("资料类型", "File type"), selection: $kind) {

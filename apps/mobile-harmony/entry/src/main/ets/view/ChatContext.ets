@@ -5,9 +5,10 @@ import {
   XOPC_RADIUS_SM,
   XOPC_SHEET_PADDING_X,
 } from '../common/designTokens';
-import { xopcClickEffect } from '../common/motionTokens';
-import { XopcSegmentedTabs } from './SegmentedTabs';
+import { xopcClickEffect, xopcPagerAnimated, xopcPagerDuration } from '../common/motionTokens';
+import { XopcPagerProgress, XopcSegmentedTabs } from './SegmentedTabs';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { XopcChatContextViewModel } from '../viewmodel/chatContextViewModel';
 import { XopcContextRef, XopcContextSource, XopcHostDirectory, XopcReferenceItem } from '../model/chat';
 import { XopcProject } from '../model/workspace';
@@ -100,6 +101,7 @@ struct XopcContextCardRow {
 @ComponentV2
 export struct XopcChatContext {
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
   @Param model: XopcChatContextViewModel = new XopcChatContextViewModel();
   @Param initialMode: string = 'context';
   @Param initialReferenceKind: string = 'note';
@@ -114,6 +116,13 @@ export struct XopcChatContext {
   @Local search: string = '';
   @Local path: string = '';
   private searchTimer: number = -1;
+  private readonly referenceKinds: string[] = ['note', 'task', 'file'];
+  private referencePager: SwiperController = new SwiperController();
+  private pagerProgress: XopcPagerProgress = new XopcPagerProgress();
+
+  private referenceKindIndex(kind: string = this.kind): number {
+    return Math.max(0, this.referenceKinds.indexOf(kind));
+  }
 
   aboutToAppear(): void {
     this.kind = this.initialReferenceKind;
@@ -136,12 +145,17 @@ export struct XopcChatContext {
     else if (mode === 'references') void this.model.searchReferences(this.kind, this.search, this.path);
   }
 
-  private selectKind(kind: string): void {
+  private selectKind(kind: string, syncPager: boolean = true): void {
+    const previous = this.referenceKindIndex();
+    const target = this.referenceKinds.indexOf(kind);
     clearTimeout(this.searchTimer);
     this.kind = kind;
     this.search = '';
     this.path = '';
     void this.model.searchReferences(kind, '', '');
+    if (syncPager && target >= 0 && target !== previous) {
+      this.referencePager.changeIndex(target, xopcPagerAnimated(this.layout.reduceMotion, target - previous));
+    }
   }
 
   private selectScope(projectId: string | null, mode?: string): void {
@@ -227,6 +241,7 @@ export struct XopcChatContext {
               { key: 'file', label: $r('app.string.files'), testId: 'assistant-reference-tab-file' },
             ],
             selectedKey: this.kind,
+            pagerProgress: this.pagerProgress,
             swipeToSelect: true,
             onSelect: (key: string): void => { this.selectKind(key); },
           })
@@ -290,7 +305,71 @@ export struct XopcChatContext {
           }
         }
 
-        if (this.model.loading) {
+        if (this.mode === 'references') {
+          Swiper(this.referencePager) {
+            ForEach(this.referenceKinds, (pageKind: string) => {
+              Column() {
+                if (pageKind !== this.kind || this.model.loading) {
+                  XopcListSkeleton()
+                } else if (this.model.error) {
+                  Column() {
+                    XopcErrorState({
+                      error: this.model.error,
+                      context: 'collection',
+                      compact: true,
+                      actionLabel: $r('app.string.refresh'),
+                      onAction: (): void => { this.retryCurrentMode(); },
+                    })
+                  }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
+                } else {
+                  List({ space: 8 }) {
+                    if (!this.model.references.length) {
+                      ListItem() {
+                        XopcEmptyHint({ message: $r('app.string.ms_no_match'), centered: true })
+                      }
+                    } else {
+                      ForEach(this.model.references, (item: XopcReferenceItem) => {
+                        ListItem() {
+                          XopcContextCardRow({
+                            heading: item.title || $r('app.string.untitled'),
+                            summary: item.description,
+                            symbol: this.referenceSymbol(item),
+                            navigable: !!item.directory,
+                            selected: this.isReferenceSelected(item),
+                            cardEnabled: !this.model.loading
+                              && !this.isReferenceSelected(item)
+                              && (item.kind === 'file' || this.refs.length < 5),
+                            onOpen: (): void => {
+                              if (item.directory) {
+                                this.path = item.relativePath || '';
+                                this.search = '';
+                                void this.model.searchReferences('file', '', this.path);
+                              } else {
+                                this.onReference(item);
+                              }
+                            },
+                          })
+                        }
+                      }, (item: XopcReferenceItem): string => item.kind + ':' + item.id)
+                    }
+                  }.height('100%').width('100%').scrollBar(BarState.Off)
+                }
+              }.width('100%').height('100%')
+                .accessibilityLevel(pageKind === this.kind ? 'auto' : 'no-hide-descendants')
+            }, (pageKind: string): string => pageKind)
+          }.id('assistant-reference-pager').index(this.referenceKindIndex())
+            .loop(false).indicator(false).cachedCount(1)
+            .duration(xopcPagerDuration(this.layout.reduceMotion))
+            .onContentDidScroll((_selected: number, index: number, position: number, length: number): void => {
+              this.pagerProgress.update(index, position, length);
+            })
+            .onAnimationEnd((): void => { this.pagerProgress.reset(); })
+            .onChange((index: number): void => {
+              const next = this.referenceKinds[index];
+              if (next && next !== this.kind) this.selectKind(next, false);
+            })
+            .layoutWeight(1).width('100%').clip(true)
+        } else if (this.model.loading) {
           Column() {
             XopcListSkeleton()
           }.layoutWeight(1).width('100%')
@@ -408,36 +487,6 @@ export struct XopcChatContext {
                   },
                   (item: XopcHostDirectory): string => item.absolutePath,
                 )
-              }
-            } else if (this.mode === 'references') {
-              if (!this.model.references.length) {
-                ListItem() {
-                  XopcEmptyHint({ message: $r('app.string.ms_no_match'), centered: true })
-                }
-              } else {
-                ForEach(this.model.references, (item: XopcReferenceItem) => {
-                  ListItem() {
-                    XopcContextCardRow({
-                      heading: item.title || $r('app.string.untitled'),
-                      summary: item.description,
-                      symbol: this.referenceSymbol(item),
-                      navigable: !!item.directory,
-                      selected: this.isReferenceSelected(item),
-                      cardEnabled: !this.model.loading
-                        && !this.isReferenceSelected(item)
-                        && (item.kind === 'file' || this.refs.length < 5),
-                      onOpen: (): void => {
-                        if (item.directory) {
-                          this.path = item.relativePath || '';
-                          this.search = '';
-                          void this.model.searchReferences('file', '', this.path);
-                        } else {
-                          this.onReference(item);
-                        }
-                      },
-                    })
-                  }
-                }, (item: XopcReferenceItem): string => item.kind + ':' + item.id)
               }
             } else if (this.model.summary) {
               ListItem() {

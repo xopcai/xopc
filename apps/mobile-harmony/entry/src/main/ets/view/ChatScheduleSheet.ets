@@ -13,8 +13,9 @@ import {
 } from '../common/chatScheduleHelpers';
 import { XopcPaletteItem } from '../common/composerTokens';
 import { xopcConfirmDialog, xopcToast } from '../common/dialogActions';
-import { xopcClickEffect } from '../common/motionTokens';
+import { xopcClickEffect, xopcPagerAnimated, xopcPagerDuration } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { XopcChatAgent, XopcChatModel } from '../model/chat';
 import {
   XopcChatSchedule,
@@ -29,7 +30,7 @@ import { XopcChatOptionsViewModel } from '../viewmodel/chatOptionsViewModel';
 import { XopcChatPaletteViewModel } from '../viewmodel/chatPaletteViewModel';
 import { XopcChatScheduleViewModel } from '../viewmodel/chatScheduleViewModel';
 import { XopcSheetHeader } from './MobileComponents';
-import { XopcSegmentedTabs, XopcSegmentOption } from './SegmentedTabs';
+import { XopcPagerProgress, XopcSegmentedTabs, XopcSegmentOption } from './SegmentedTabs';
 
 interface XopcCadencePreset {
   minutes: number;
@@ -48,6 +49,7 @@ const CADENCE_PRESETS: XopcCadencePreset[] = [
 @ComponentV2
 export struct XopcChatScheduleSheet {
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
   @Param model: XopcChatScheduleViewModel = new XopcChatScheduleViewModel();
   @Param options: XopcChatOptionsViewModel = new XopcChatOptionsViewModel();
   @Param conversationId: string = '';
@@ -57,6 +59,8 @@ export struct XopcChatScheduleSheet {
   @Event onClose: () => void = (): void => {};
 
   @Local selectedTab: string = 'config';
+  private pager: SwiperController = new SwiperController();
+  private pagerProgress: XopcPagerProgress = new XopcPagerProgress();
   @Local subView: string = 'main';
   @Local editingScheduleId: string = '';
   @Local editingIsDraft: boolean = false;
@@ -1423,18 +1427,40 @@ export struct XopcChatScheduleSheet {
           XopcSegmentedTabs({
             options: this.tabOptions,
             selectedKey: this.selectedTab,
+            pagerProgress: this.pagerProgress,
+            swipeToSelect: true,
             onSelect: (key: string): void => {
+              const previous = this.selectedTab === 'runs' ? 1 : 0;
+              const target = key === 'runs' ? 1 : 0;
               this.selectedTab = key;
               if (key === 'runs') void this.model.refresh();
+              if (target !== previous) {
+                this.pager.changeIndex(target, xopcPagerAnimated(this.layout.reduceMotion, target - previous));
+              }
             },
           })
         }.width('100%').padding({ left: 20, right: 20, bottom: 8 })
 
-        if (this.selectedTab === 'runs') {
-          this.logsTab()
-        } else {
-          this.setupTab()
-        }
+        Swiper(this.pager) {
+          Column() { this.setupTab() }.width('100%').height('100%')
+            .accessibilityLevel(this.selectedTab === 'config' ? 'auto' : 'no-hide-descendants')
+          Column() { this.logsTab() }.width('100%').height('100%')
+            .accessibilityLevel(this.selectedTab === 'runs' ? 'auto' : 'no-hide-descendants')
+        }.id('chat-schedule-pager').index(this.selectedTab === 'runs' ? 1 : 0)
+          .loop(false).indicator(false).cachedCount(1)
+          .duration(xopcPagerDuration(this.layout.reduceMotion))
+          .onContentDidScroll((_selected: number, index: number, position: number, length: number): void => {
+            this.pagerProgress.update(index, position, length);
+          })
+          .onAnimationEnd((): void => { this.pagerProgress.reset(); })
+          .onChange((index: number): void => {
+            const next = index === 1 ? 'runs' : 'config';
+            if (next !== this.selectedTab) {
+              this.selectedTab = next;
+              if (next === 'runs') void this.model.refresh();
+            }
+          })
+          .layoutWeight(1).width('100%').clip(true)
       }.id('chat-schedule-sheet').width('100%').height('100%').backgroundColor(this.colors.panel)
     }
   }

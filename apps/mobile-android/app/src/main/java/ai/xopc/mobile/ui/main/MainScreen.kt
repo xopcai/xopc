@@ -5561,110 +5561,17 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
     onDismissRequest = { if (!referenceFileSaving) onReferenceKindChange(null) },
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true,
       confirmValueChange = { it != androidx.compose.material3.SheetValue.Hidden || !referenceFileSaving })) {
-    var filePath by remember(connection.selectedConversationId) { mutableStateOf("") }
-    var fileAttachmentCount by remember { mutableIntStateOf(-1) }
-    val panel = connection.contextPanel
-    LaunchedEffect(referenceKind, referenceQuery, filePath) {
-      if (referenceKind == "file") {
-        if (referenceQuery.isNotEmpty()) delay(250)
-        onLoadContextPanel("files", filePath, referenceQuery)
-      }
-    }
-    LaunchedEffect(connection.draftAttachments.size, panel.saving) {
-      if (fileAttachmentCount >= 0 && !panel.saving &&
-        connection.draftAttachments.size > fileAttachmentCount) onReferenceKindChange(null)
-    }
-    Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(horizontal = 20.dp, vertical = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.assistant_reference_title), style = MaterialTheme.typography.titleMedium,
-          modifier = Modifier.weight(1f))
-        TextButton(onClick = { onReferenceKindChange(null) }, enabled = !panel.saving) { Text(stringResource(R.string.assistant_close)) }
-      }
-      SegmentedTabs(
-        listOf("note" to R.string.assistant_action_reference_note,
-          "task" to R.string.assistant_action_reference_task, "file" to R.string.assistant_action_reference_file)
-          .map { (kind, label) -> SegmentOption(kind, stringResource(label), "assistant-reference-tab-$kind") },
-        referenceKind, { kind -> filePath = ""; onReferenceQueryChange(""); onReferenceKindChange(kind) },
-        enabled = !panel.saving, swipeToSelect = true,
-      )
-      OutlinedTextField(value = referenceQuery, onValueChange = { if (it.length <= 4096) onReferenceQueryChange(it) },
-        label = { Text(stringResource(R.string.assistant_reference_search)) },
-        modifier = Modifier.fillMaxWidth().testTag("assistant-reference-search"), singleLine = true, enabled = !panel.saving)
-      if (referenceKind != "file" && connection.draftRefs.size >= 5) Text(stringResource(R.string.assistant_reference_limit),
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      if (referenceKind == "file") {
-        if (filePath.isNotBlank()) TextButton(onClick = {
-          filePath = filePath.substringBeforeLast('/', "")
-          onReferenceQueryChange("")
-        }, enabled = !panel.saving, modifier = Modifier.testTag("assistant-reference-file-parent")) {
-          Text("‹ $filePath", maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        val matchingFiles = panel.gatewayId == connection.profile?.gatewayId &&
-          panel.conversationId == connection.selectedConversationId && panel.mode == "files" &&
-          panel.filePath == filePath && panel.fileQuery == referenceQuery
-        if (!matchingFiles || panel.loading) BrandLoadingPanel(minHeight = 120.dp)
-        else {
-          if (panel.error) {
-            Text(stringResource(R.string.assistant_reference_error), color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { onLoadContextPanel("files", filePath, referenceQuery) }, enabled = !panel.saving,
-              modifier = Modifier.testTag("assistant-reference-retry")) {
-              Text(stringResource(R.string.assistant_context_retry))
-            }
-          }
-          if (!panel.error && panel.files.isEmpty()) Text(stringResource(R.string.assistant_reference_empty),
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-          if (panel.saving) BrandLoadingPanel(minHeight = 48.dp)
-          LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-            items(panel.files, key = { it.id }) { file ->
-              val directory = file.kind == "directory"
-              val added = connection.draftAttachments.any { it.workspaceRelativePath == file.relativePath }
-              ContextRow(file.name, file.relativePath, "assistant-reference-file-${file.id}",
-                iconRes = if (directory) R.drawable.action_folder else R.drawable.tab_notes,
-                enabled = !panel.saving && !connection.sending && !connection.attachmentLoading &&
-                  connection.pendingInput == null && (directory || (!added && connection.draftAttachments.size < 10))) {
-                if (directory) { filePath = file.relativePath; onReferenceQueryChange("") }
-                else { fileAttachmentCount = connection.draftAttachments.size; onAddContextFile(file) }
-              }
-            }
-          }
-        }
-      } else {
-        val picker = connection.referencePicker
-        val matching = picker.gatewayId == connection.profile?.gatewayId &&
-          picker.conversationId == connection.selectedConversationId &&
-          picker.kind == referenceKind && picker.query == referenceQuery.trim()
-        if (!matching || picker.loading) BrandLoadingPanel(minHeight = 120.dp)
-        else if (picker.error) {
-          Text(stringResource(R.string.assistant_reference_error), color = MaterialTheme.colorScheme.error)
-          TextButton(onClick = { onLoadReferences(referenceKind, referenceQuery) },
-            modifier = Modifier.testTag("assistant-reference-retry")) {
-            Text(stringResource(R.string.assistant_context_retry))
-          }
-        } else if (picker.items.isEmpty()) {
-          Text(stringResource(R.string.assistant_reference_empty),
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
-          items(picker.items, key = { it.kind + ":" + it.id }) { item ->
-            val alreadyAdded = connection.draftRefs.any { it.kind == item.kind && it.sourceId == item.id }
-            TextButton(onClick = { if (onAddDraftRef(item)) onReferenceKindChange(null) },
-              enabled = !alreadyAdded && connection.draftRefs.size < 5 && !connection.sending &&
-                connection.pendingInput == null,
-              modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                .testTag("assistant-reference-${item.kind}-${item.id}")) {
-              Column(modifier = Modifier.fillMaxWidth()) {
-                Text(item.title.ifBlank { stringResource(R.string.notes_untitled) }, maxLines = 1,
-                  overflow = TextOverflow.Ellipsis)
-                if (item.description.isNotBlank()) Text(item.description,
-                  style = MaterialTheme.typography.bodySmall, maxLines = 2,
-                  overflow = TextOverflow.Ellipsis,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant)
-              }
-            }
-          }
-        }
-      }
-    }
+    ReferencePickerSheetContent(
+      connection = connection,
+      referenceKind = referenceKind,
+      referenceQuery = referenceQuery,
+      onReferenceKindChange = onReferenceKindChange,
+      onReferenceQueryChange = onReferenceQueryChange,
+      onLoadContextPanel = onLoadContextPanel,
+      onAddContextFile = onAddContextFile,
+      onLoadReferences = onLoadReferences,
+      onAddDraftRef = onAddDraftRef,
+    )
   }
 
   var externalProjectAgentId by remember { mutableStateOf<String?>(null) }
@@ -8153,5 +8060,176 @@ private fun MoreLink(@androidx.annotation.StringRes label: Int, tag: String, onC
     Text(stringResource(label), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
     Icon(painterResource(R.drawable.action_chevron_right), null, Modifier.size(16.dp),
       tint = MaterialTheme.colorScheme.onSurfaceVariant)
+  }
+}
+
+@Composable
+private fun ReferencePickerSheetContent(
+  connection: ConnectionUiState,
+  referenceKind: String,
+  referenceQuery: String,
+  onReferenceKindChange: (String?) -> Unit,
+  onReferenceQueryChange: (String) -> Unit,
+  onLoadContextPanel: (String, String, String) -> Unit,
+  onAddContextFile: (ManagedFile) -> Unit,
+  onLoadReferences: (String, String) -> Unit,
+  onAddDraftRef: (ReferencePickerItem) -> Boolean,
+) {
+  var filePath by remember(connection.selectedConversationId) { mutableStateOf("") }
+  var fileAttachmentCount by remember { mutableIntStateOf(-1) }
+  val panel = connection.contextPanel
+  LaunchedEffect(referenceKind, referenceQuery, filePath) {
+    if (referenceKind == "file") {
+      if (referenceQuery.isNotEmpty()) delay(250)
+      onLoadContextPanel("files", filePath, referenceQuery)
+    }
+  }
+  LaunchedEffect(connection.draftAttachments.size, panel.saving) {
+    if (fileAttachmentCount >= 0 && !panel.saving &&
+      connection.draftAttachments.size > fileAttachmentCount) onReferenceKindChange(null)
+  }
+  val referenceOptions = listOf(
+    "note" to R.string.assistant_action_reference_note,
+    "task" to R.string.assistant_action_reference_task,
+    "file" to R.string.assistant_action_reference_file,
+  ).map { (kind, label) -> SegmentOption(kind, stringResource(label), "assistant-reference-tab-$kind") }
+  val referenceMotionAllowed = rememberMotionAllowed()
+  val referenceScope = rememberCoroutineScope()
+  val referencePager = androidx.compose.foundation.pager.rememberPagerState(
+    initialPage = referenceOptions.indexOfFirst { it.value == referenceKind }.coerceAtLeast(0),
+    pageCount = { referenceOptions.size },
+  )
+  val latestReferenceKind by rememberUpdatedState(referenceKind)
+  fun selectReferenceKind(kind: String) {
+    if (kind == referenceKind) return
+    filePath = ""
+    onReferenceQueryChange("")
+    onReferenceKindChange(kind)
+    val target = referenceOptions.indexOfFirst { it.value == kind }
+    if (target >= 0 && referencePager.currentPage != target) {
+      referenceScope.launch {
+        if (xopcPagerAnimated(referenceMotionAllowed, target - referencePager.currentPage)) referencePager.animateScrollToPage(target)
+        else referencePager.scrollToPage(target)
+      }
+    }
+  }
+  LaunchedEffect(referencePager) {
+    androidx.compose.runtime.snapshotFlow { referencePager.settledPage }.collect { index ->
+      val target = referenceOptions.getOrNull(index)?.value ?: return@collect
+      if (target != latestReferenceKind) {
+        filePath = ""
+        onReferenceQueryChange("")
+        onReferenceKindChange(target)
+      }
+    }
+  }
+  LaunchedEffect(referenceKind) {
+    val target = referenceOptions.indexOfFirst { it.value == referenceKind }
+    if (target >= 0 && referencePager.currentPage != target) {
+      if (xopcPagerAnimated(referenceMotionAllowed, target - referencePager.currentPage)) referencePager.animateScrollToPage(target)
+      else referencePager.scrollToPage(target)
+    }
+  }
+  Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(horizontal = 20.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+      Text(stringResource(R.string.assistant_reference_title), style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.weight(1f))
+      TextButton(onClick = { onReferenceKindChange(null) }, enabled = !panel.saving) { Text(stringResource(R.string.assistant_close)) }
+    }
+    SegmentedTabs(
+      referenceOptions,
+      referenceKind, ::selectReferenceKind,
+      enabled = !panel.saving, swipeToSelect = true, pager = referencePager,
+    )
+    OutlinedTextField(value = referenceQuery, onValueChange = { if (it.length <= 4096) onReferenceQueryChange(it) },
+      label = { Text(stringResource(R.string.assistant_reference_search)) },
+      modifier = Modifier.fillMaxWidth().testTag("assistant-reference-search"), singleLine = true, enabled = !panel.saving)
+    if (referenceKind != "file" && connection.draftRefs.size >= 5) Text(stringResource(R.string.assistant_reference_limit),
+      style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    androidx.compose.foundation.pager.HorizontalPager(
+      state = referencePager,
+      modifier = Modifier.weight(1f).fillMaxWidth().testTag("assistant-reference-pager"),
+      key = { referenceOptions[it].value },
+      userScrollEnabled = !panel.saving,
+      flingBehavior = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(referencePager, snapPositionalThreshold = 0.33f),
+    ) { pageIndex ->
+      val pageKind = referenceOptions[pageIndex].value
+      if (pageKind != referenceKind) {
+        Box(Modifier.fillMaxSize()) { BrandLoadingPanel(minHeight = 120.dp) }
+      } else Column(Modifier.fillMaxSize()) {
+        if (pageKind == "file") {
+          if (filePath.isNotBlank()) TextButton(onClick = {
+            filePath = filePath.substringBeforeLast('/', "")
+            onReferenceQueryChange("")
+          }, enabled = !panel.saving, modifier = Modifier.testTag("assistant-reference-file-parent")) {
+            Text("‹ $filePath", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          val matchingFiles = panel.gatewayId == connection.profile?.gatewayId &&
+            panel.conversationId == connection.selectedConversationId && panel.mode == "files" &&
+            panel.filePath == filePath && panel.fileQuery == referenceQuery
+          if (!matchingFiles || panel.loading) BrandLoadingPanel(minHeight = 120.dp)
+          else {
+            if (panel.error) {
+              Text(stringResource(R.string.assistant_reference_error), color = MaterialTheme.colorScheme.error)
+              TextButton(onClick = { onLoadContextPanel("files", filePath, referenceQuery) }, enabled = !panel.saving,
+                modifier = Modifier.testTag("assistant-reference-retry")) {
+                Text(stringResource(R.string.assistant_context_retry))
+              }
+            }
+            if (!panel.error && panel.files.isEmpty()) Text(stringResource(R.string.assistant_reference_empty),
+              color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (panel.saving) BrandLoadingPanel(minHeight = 48.dp)
+            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+              items(panel.files, key = { it.id }) { file ->
+                val directory = file.kind == "directory"
+                val added = connection.draftAttachments.any { it.workspaceRelativePath == file.relativePath }
+                ContextRow(file.name, file.relativePath, "assistant-reference-file-${file.id}",
+                  iconRes = if (directory) R.drawable.action_folder else R.drawable.tab_notes,
+                  enabled = !panel.saving && !connection.sending && !connection.attachmentLoading &&
+                    connection.pendingInput == null && (directory || (!added && connection.draftAttachments.size < 10))) {
+                  if (directory) { filePath = file.relativePath; onReferenceQueryChange("") }
+                  else { fileAttachmentCount = connection.draftAttachments.size; onAddContextFile(file) }
+                }
+              }
+            }
+          }
+        } else {
+          val picker = connection.referencePicker
+          val matching = picker.gatewayId == connection.profile?.gatewayId &&
+            picker.conversationId == connection.selectedConversationId &&
+            picker.kind == pageKind && picker.query == referenceQuery.trim()
+          if (!matching || picker.loading) BrandLoadingPanel(minHeight = 120.dp)
+          else if (picker.error) {
+            Text(stringResource(R.string.assistant_reference_error), color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = { onLoadReferences(pageKind, referenceQuery) },
+              modifier = Modifier.testTag("assistant-reference-retry")) {
+              Text(stringResource(R.string.assistant_context_retry))
+            }
+          } else if (picker.items.isEmpty()) {
+            Text(stringResource(R.string.assistant_reference_empty),
+              color = MaterialTheme.colorScheme.onSurfaceVariant)
+          } else LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            items(picker.items, key = { it.kind + ":" + it.id }) { item ->
+              val alreadyAdded = connection.draftRefs.any { it.kind == item.kind && it.sourceId == item.id }
+              TextButton(onClick = { if (onAddDraftRef(item)) onReferenceKindChange(null) },
+                enabled = !alreadyAdded && connection.draftRefs.size < 5 && !connection.sending &&
+                  connection.pendingInput == null,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                  .testTag("assistant-reference-${item.kind}-${item.id}")) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                  Text(item.title.ifBlank { stringResource(R.string.notes_untitled) }, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                  if (item.description.isNotBlank()) Text(item.description,
+                    style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

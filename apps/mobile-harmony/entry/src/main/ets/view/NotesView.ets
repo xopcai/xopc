@@ -22,7 +22,7 @@ import {
   XopcSheetHeader,
 } from './MobileComponents';
 import { XopcNativeNoteEditor } from './NativeNoteEditor';
-import { XopcSegmentedTabs } from './SegmentedTabs';
+import { XopcPageSwipe, XopcSegmentedTabs } from './SegmentedTabs';
 import { XopcShareResultView } from './ShareResultView';
 import { XopcVoiceCapture } from '../service/voiceCapture';
 import { XopcChatMediaView } from './ChatMediaView';
@@ -522,13 +522,21 @@ export struct XopcNotesView {
                 }).width('100%')
 
                 if (this.voiceTab === 'note') {
-                  this.noteBodyReadingSurface(this.model.selected, true)
+                  Column() {
+                    this.noteBodyReadingSurface(this.model.selected, true)
+                  }.width('100%')
+                    .gestureModifier(new XopcPageSwipe(['summary', 'transcript', 'note'], this.voiceTab,
+                      (key: string): void => { this.voiceTab = key; }, true))
                 } else {
-                  XopcDiscussionNoteView({
-                    noteId: this.model.selected.id,
-                    externalTab: this.voiceTab,
-                    onNoteUpdated: (): void => { void this.model.refreshSelected(); },
-                  })
+                  Column() {
+                    XopcDiscussionNoteView({
+                      noteId: this.model.selected.id,
+                      externalTab: this.voiceTab,
+                      onNoteUpdated: (): void => { void this.model.refreshSelected(); },
+                    })
+                  }.width('100%')
+                    .gestureModifier(new XopcPageSwipe(['summary', 'transcript', 'note'], this.voiceTab,
+                      (key: string): void => { this.voiceTab = key; }, true))
                 }
               } else {
                 this.noteBodyReadingSurface(this.model.selected, false)

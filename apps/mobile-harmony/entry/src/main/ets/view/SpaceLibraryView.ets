@@ -30,7 +30,7 @@ import {
   XopcPaginationFooter,
   XopcUndoBar,
 } from './MobileComponents';
-import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcSegmentedTabs } from './SegmentedTabs';
+import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcPagerProgress, XopcSegmentedTabs } from './SegmentedTabs';
 
 interface XopcLibraryVersion {
   id: string;
@@ -135,6 +135,7 @@ export struct XopcSpaceLibraryView {
   private leavingForSource: boolean = false;
   private searchTimer: number = -1;
   private pager: SwiperController = new SwiperController();
+  private pagerProgress: XopcPagerProgress = new XopcPagerProgress();
   private listScrollers: Scroller[] = LIBRARY_SCOPES.map((): Scroller => new Scroller());
   private initialized: boolean = false;
   private pages: XopcLibraryScopeState[] = LIBRARY_SCOPES.map((scope: string): XopcLibraryScopeState => new XopcLibraryScopeState(scope));
@@ -456,7 +457,8 @@ export struct XopcSpaceLibraryView {
               { key: 'favorites', label: this.t('收藏', 'Favorites'), testId: 'space-tab-favorites' },
               { key: 'trash', label: this.t('回收站', 'Trash'), testId: 'space-tab-trash' },
             ],
-            segmentMin: 40, selectedKey: this.scope, onSelect: (key: string): void => { this.selectScope(key); },
+            segmentMin: 40, selectedKey: this.scope, pagerProgress: this.pagerProgress, swipeToSelect: true,
+            onSelect: (key: string): void => { this.selectScope(key); },
           })
         }.layoutWeight(1)
       } else if (this.dockSearchQuery === undefined) {
@@ -676,7 +678,11 @@ export struct XopcSpaceLibraryView {
             }.width('100%').height('100%').accessibilityLevel(page.scope === this.scope ? 'auto' : 'no-hide-descendants')
           }, (page: XopcLibraryScopeState): string => page.scope)
         }.id('space-library-pager').index(this.scopeIndex).loop(false).indicator(false).cachedCount(2)
-          .duration(xopcPagerDuration(this.layout.reduceMotion)).disableSwipe(true)
+          .duration(xopcPagerDuration(this.layout.reduceMotion)).disableSwipe(this.rootTab)
+          .onContentDidScroll((_selected: number, index: number, position: number, length: number): void => {
+            this.pagerProgress.update(index, position, length);
+          })
+          .onAnimationEnd((): void => { this.pagerProgress.reset(); })
           .onChange((index: number): void => { this.commitScope(index); })
           .width('100%').layoutWeight(1).clip(true)
         if (this.undo) {

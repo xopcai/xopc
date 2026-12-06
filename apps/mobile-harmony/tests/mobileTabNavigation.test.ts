@@ -357,12 +357,22 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(sessions).toContain("drawerId: 'sessions-header-sidebar'");
     expect(sessions).not.toContain('sessions-mode-experts');
 
-    // Bottom tabs (Conversations, Workbench, Notes, Library) switch via top header menu only (no horizontal swipe)
+    // Bottom tabs (Conversations, Workbench, Notes, Library) switch via top header menu only (no horizontal swipe),
+    // while pushed sub-pages with top SegmentedTabs enable horizontal swipe switching.
     expect(sessions).toContain('.disableSwipe(true)');
     expect(home).toContain('.disableSwipe(true)');
-    expect(notes).toContain('.disableSwipe(true)');
-    expect(library).toContain('.disableSwipe(true)');
+    expect(notes).toContain('.disableSwipe(this.rootTab || this.model.selecting)');
+    expect(library).toContain('.disableSwipe(this.rootTab)');
     expect(library).toContain("titleMenuId: 'space-scope-menu'");
+
+    // Top-tabbed workspace, schedule, and reference views support horizontal swipe tab switching
+    const workspace = readFileSync(new URL('../entry/src/main/ets/view/WorkspaceView.ets', import.meta.url), 'utf8');
+    const schedule = readFileSync(new URL('../entry/src/main/ets/view/ChatScheduleSheet.ets', import.meta.url), 'utf8');
+    const chatContext = readFileSync(new URL('../entry/src/main/ets/view/ChatContext.ets', import.meta.url), 'utf8');
+    expect(workspace).toContain('Swiper(this.filterPager)');
+    expect(workspace).toContain('pagerProgress: this.pagerProgress');
+    expect(schedule).toContain("id('chat-schedule-pager')");
+    expect(chatContext).toContain("id('assistant-reference-pager')");
 
     // CapabilitiesView opens a single category directly with static title and no pager/header switching
     expect(capabilities).toContain("@Param initialCategory: string = '';");
