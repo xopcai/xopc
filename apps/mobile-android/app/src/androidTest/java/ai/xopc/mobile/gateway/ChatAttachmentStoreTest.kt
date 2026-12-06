@@ -20,6 +20,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatAttachmentStoreTest {
+  @Test fun mcpAuthorizationLinksDoNotCreateAttachmentBatches() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val intake = ExternalFileIntake.get(context)
+    intake.refresh()
+    val before = intake.batches.value
+
+    for (scheme in listOf("xopc", "xopc-beta")) {
+      intake.capture(Intent(Intent.ACTION_VIEW, Uri.parse("$scheme://mcp-callback?status=ok")))
+    }
+
+    assertEquals(before, intake.batches.value)
+  }
+
   @Test fun externalFilesPreserveExistingAttachmentsAndReceiptSurvivesRetryAfterSend() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val intake = ExternalFileIntake.get(context)
