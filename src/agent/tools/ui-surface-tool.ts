@@ -87,9 +87,8 @@ const EmitA2uiSurfaceToolSchema = Type.Object({
   actionBindings: Type.Optional(Type.Record(Type.String(), Type.Unknown(), {
     description:
       'Optional allowlisted action bindings keyed by Button action name. Each entry must be ' +
-      '{ kind: "agent_turn", intent, lockOnSubmit?, summaryTemplate? }, ' +
-      '{ kind: "host_effect", effect }, or ' +
-      '{ kind: "direct_capability", capabilityId, scopes?, syncToModel?, requiresApproval? }.',
+      '{ kind: "agent_turn", intent, lockOnSubmit?, summaryTemplate? } or ' +
+      '{ kind: "host_effect", effect }.',
   })),
   fallbackMarkdown: Type.String({
     minLength: 1,
@@ -244,6 +243,67 @@ function extractChildIds(node: JsonObject): string[] {
   }
 
   return ids;
+}
+
+function detectComponentGraphCycle(byId: ReadonlyMap<string, JsonObject>): string | undefined {
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  let cycleError: string | undefined;
+
+  const visit = (id: string): boolean => {
+    if (visiting.has(id)) {
+      cycleError = `Cycle detected involving component "${id}"`;
+      return false;
+    }
+    const node = byId.get(id);
+    if (!node || visited.has(id)) {
+      return true;
+    }
+    visiting.add(id);
+    for (const childId of extractChildIds(node)) {
+      if (!visit(childId)) {
+        return false;
+      }
+    }
+    visiting.delete(id);
+    visited.add(id);
+    return true;
+  };
+
+  if (byId.has('root')) {
+    visit('root');
+  }
+  if (!cycleError) {
+    for (const id of byId.keys()) {
+      if (!visited.has(id) && !visit(id)) {
+        break;
+      }
+    }
+  }
+
+  return cycleError;
+}
+
+function collectComponentsFromMessages(
+  messages: unknown,
+  byId: Map<string, JsonObject>,
+): void {
+  if (!Array.isArray(messages)) return;
+  for (const msg of messages) {
+    if (!isPlainObject(msg)) continue;
+    let components: unknown;
+    if (isPlainObject(msg.createSurface) && Array.isArray(msg.createSurface.components)) {
+      components = msg.createSurface.components;
+    } else if (isPlainObject(msg.updateComponents) && Array.isArray(msg.updateComponents.components)) {
+      components = msg.updateComponents.components;
+    }
+    if (!Array.isArray(components)) continue;
+    for (const comp of components) {
+      if (isPlainObject(comp) && typeof comp.id === 'string' && comp.id.length > 0) {
+        byId.set(comp.id, comp as JsonObject);
+      }
+    }
+  }
 }
 
 function validateComponents(
@@ -461,6 +521,14 @@ export function createEmitA2uiSurfaceTool(
         return errorResult(`Invalid actionBindings: ${path}${issue?.message ?? 'malformed binding'}`);
       }
 
+      for (const [actionName, binding] of Object.entries(parsedBindings.data)) {
+        if (binding.kind === 'direct_capability') {
+          return errorResult(
+            `Action "${actionName}" cannot use direct_capability in LLM-emitted surfaces; only "agent_turn" and "host_effect" bindings are allowed`,
+          );
+        }
+      }
+
       const messagesV1: A2uiV1ServerMessage[] = [
         {
           version: A2UI_PROTOCOL_V1,
@@ -598,12 +666,14 @@ export function createUpdateA2uiSurfaceTool(
       }
 
       const patchesV1: A2uiV1ServerMessage[] = [];
+      let incomingComponents: JsonObject[] | undefined;
 
       if (hasComponents) {
         const componentCheck = validateComponents(params.components, { requireRoot: false });
         if (!componentCheck.ok) {
           return errorResult(componentCheck.error);
         }
+        incomingComponents = componentCheck.components;
         patchesV1.push({
           version: A2UI_PROTOCOL_V1,
           updateComponents: {
@@ -668,6 +738,19 @@ export function createUpdateA2uiSurfaceTool(
         }
         if (existing.kind !== 'a2ui_surface') {
           return errorResult(`UI surface "${surfaceId}" is not an A2UI surface`);
+        }
+
+        if (incomingComponents) {
+          const mergedComponents = new Map<string, JsonObject>();
+          collectComponentsFromMessages(existing.spec, mergedComponents);
+          collectComponentsFromMessages(existing.dataPatches, mergedComponents);
+          for (const comp of incomingComponents) {
+            mergedComponents.set(comp.id as string, comp);
+          }
+          const cycleError = detectComponentGraphCycle(mergedComponents);
+          if (cycleError) {
+            return errorResult(cycleError);
+          }
         }
 
         let updated = existing;

@@ -36,11 +36,11 @@ import {
   type CapabilityDispatcher,
 } from '../capabilities/runtime/dispatcher.js';
 import { insertHiddenContext } from '../storage/sqlite/hidden-context-repository.js';
+import { transitionUiSurfaceStatus } from '../storage/sqlite/index.js';
 import {
   appendUiSurfaceDataPatches,
   createUiSurface,
   getUiSurface,
-  updateUiSurfaceState,
   type PersistedUiSurface,
 } from '../storage/sqlite/ui-surface-repository.js';
 import { createLogger } from '../utils/logger.js';
@@ -337,7 +337,8 @@ function hasRequiredBindingScopes(
   callerScopes: readonly GatewayScope[],
   requiredScopes: readonly string[],
 ): boolean {
-  if (requiredScopes.length === 0) return true;
+  if (requiredScopes.length === 0) return false;
+  if (!requiredScopes.every(isGatewayScope)) return false;
   if (callerScopes.includes('gateway.admin')) return true;
   return requiredScopes.every(scope => (callerScopes as readonly string[]).includes(scope));
 }
@@ -346,13 +347,20 @@ function resolveScopedCapabilityContext(
   base: CapabilityContext,
   surface: PersistedUiSurface,
   binding: Extract<UiSurfaceActionBinding, { kind: 'direct_capability' }>,
-): CapabilityContext {
+): CapabilityContext | null {
+  if (binding.scopes.length === 0) {
+    return null;
+  }
   const validBindingScopes = binding.scopes.filter(isGatewayScope);
-  const narrowedScopes: readonly GatewayScope[] = validBindingScopes.length > 0 && validBindingScopes.length === binding.scopes.length
-    ? (base.scopes.includes('gateway.admin')
-        ? validBindingScopes
-        : validBindingScopes.filter(scope => base.scopes.includes(scope)))
-    : base.scopes;
+  if (validBindingScopes.length !== binding.scopes.length) {
+    return null;
+  }
+  const narrowedScopes: readonly GatewayScope[] = base.scopes.includes('gateway.admin')
+    ? validBindingScopes
+    : validBindingScopes.filter(scope => base.scopes.includes(scope));
+  if (narrowedScopes.length !== validBindingScopes.length) {
+    return null;
+  }
 
   return {
     ...base,
@@ -471,7 +479,25 @@ export async function executeUiSurfaceAction(
   const now = input.now ?? Date.now();
 
   if (binding.kind === 'agent_turn') {
-    const summaryText = buildAgentTurnHiddenSummary(surface, envelope, binding);
+    let nextSurface = surface;
+    if (binding.lockOnSubmit) {
+      const transitioned = transitionUiSurfaceStatus({
+        surfaceId: surface.surfaceId,
+        fromStatus: 'active',
+        toStatus: 'submitted',
+        now,
+      });
+      if (!transitioned) {
+        return {
+          ok: false,
+          code: 'SURFACE_LOCKED',
+          error: `UI surface "${surface.surfaceId}" is locked against further actions`,
+        };
+      }
+      nextSurface = transitioned;
+    }
+
+    const summaryText = buildAgentTurnHiddenSummary(nextSurface, envelope, binding);
     const hiddenContext = insertHiddenContext({
       conversationId: surface.conversationId,
       transcriptId: surface.transcriptId,
@@ -486,14 +512,6 @@ export async function executeUiSurfaceAction(
       },
       now,
     });
-
-    const nextSurface = binding.lockOnSubmit
-      ? (updateUiSurfaceState({
-          surfaceId: surface.surfaceId,
-          status: 'submitted',
-          now,
-        }) ?? surface)
-      : surface;
 
     const triggeredRunId = input.onTriggerAgentTurn
       ? await input.onTriggerAgentTurn({ surface: nextSurface, envelope, binding, hiddenContext })
@@ -512,20 +530,6 @@ export async function executeUiSurfaceAction(
   }
 
   // binding.kind === 'direct_capability'
-  if (binding.requiresApproval && !input.approved) {
-    return {
-      ok: false,
-      code: 'APPROVAL_REQUIRED',
-      error: `Action "${actionName}" requires user approval before executing "${binding.capabilityId}"`,
-      effects: [
-        {
-          kind: 'open_permission_review',
-          ...(input.approvalRequestId ? { requestId: input.approvalRequestId } : {}),
-        },
-      ],
-    };
-  }
-
   if (!input.capabilities || !input.capabilityContext) {
     return {
       ok: false,
@@ -543,16 +547,64 @@ export async function executeUiSurfaceAction(
         requiredScopes: binding.scopes,
         phase: 'executeUiSurfaceAction',
       },
-      `Denied A2UI action "${actionName}" due to missing scope`,
+      `Denied A2UI action "${actionName}" due to missing or invalid scope`,
     );
     return {
       ok: false,
       code: 'ACTION_NOT_ALLOWED',
-      error: `Missing required scope for action "${actionName}"`,
+      error: `Missing or invalid required scope for action "${actionName}"`,
     };
   }
 
   const scopedContext = resolveScopedCapabilityContext(input.capabilityContext, surface, binding);
+  if (!scopedContext) {
+    log.warn(
+      {
+        surfaceId: surface.surfaceId,
+        actionName,
+        capabilityId: binding.capabilityId,
+        requiredScopes: binding.scopes,
+        phase: 'executeUiSurfaceAction',
+      },
+      `Denied A2UI action "${actionName}" because binding scopes could not be narrowed`,
+    );
+    return {
+      ok: false,
+      code: 'ACTION_NOT_ALLOWED',
+      error: `Action "${actionName}" does not declare valid narrowed scopes`,
+    };
+  }
+
+  let descriptor: ReturnType<CapabilityDispatcher['describe']>;
+  try {
+    descriptor = input.capabilities.describe(binding.capabilityId, scopedContext);
+  } catch (error) {
+    if (error instanceof CapabilityError) {
+      if (error.code === 'FORBIDDEN') {
+        return { ok: false, code: 'ACTION_NOT_ALLOWED', error: error.message };
+      }
+      if (error.code === 'NOT_FOUND') {
+        return { ok: false, code: 'NOT_FOUND', error: error.message };
+      }
+    }
+    throw error;
+  }
+
+  const isWriteCapability = descriptor.effect === 'local-write' || descriptor.effect === 'external-write';
+  if ((binding.requiresApproval || isWriteCapability) && input.approved !== true) {
+    return {
+      ok: false,
+      code: 'APPROVAL_REQUIRED',
+      error: `Action "${actionName}" requires user approval before executing "${binding.capabilityId}"`,
+      effects: [
+        {
+          kind: 'open_permission_review',
+          ...(input.approvalRequestId ? { requestId: input.approvalRequestId } : {}),
+        },
+      ],
+    };
+  }
+
   const directCtx: UiSurfaceDirectCapabilityContext = { surface, envelope, binding };
   const inputMapper = input.mapCapabilityInput
     ?? capabilityInputMapperRegistry.get(actionName)
@@ -561,8 +613,7 @@ export async function executeUiSurfaceAction(
 
   let capabilityResult: unknown;
   try {
-    const descriptor = input.capabilities.describe(binding.capabilityId, scopedContext);
-    if (descriptor.effect === 'local-write' || descriptor.effect === 'external-write') {
+    if (isWriteCapability) {
       capabilityResult = await input.capabilities.call(binding.capabilityId, capabilityInput, scopedContext, {
         majorVersion: descriptor.majorVersion,
         descriptorDigest: descriptor.descriptorDigest,

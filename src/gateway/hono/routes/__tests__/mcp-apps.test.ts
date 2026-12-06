@@ -115,10 +115,18 @@ describe('MCP App Gateway routes', () => {
   });
 
   describe('GET /api/mcp-apps/:surfaceId/resource', () => {
-    it('serves validated HTML with strict fail-closed CSP and security headers', async () => {
+    it('serves validated HTML with strict fail-closed HTTP sandbox CSP, injected meta CSP, and security headers', async () => {
       const res = await app.request('/api/mcp-apps/mcp_board_1/resource');
       expect(res.status).toBe(200);
-      expect(await res.text()).toContain('<h1>Sprint Board</h1>');
+      const html = await res.text();
+      expect(html).toContain('<h1>Sprint Board</h1>');
+      expect(html).toMatch(/<meta http-equiv="Content-Security-Policy" content="[^"]+">/);
+      expect(html).toContain('default-src &#39;none&#39;');
+      expect(html).toContain('worker-src &#39;none&#39;');
+      expect(html).toContain('connect-src https://api.linear.app');
+      const metaMatch = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/);
+      expect(metaMatch?.[1]).not.toContain('frame-ancestors');
+      expect(metaMatch?.[1]).not.toContain('sandbox');
 
       expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
       expect(res.headers.get('x-content-type-options')).toBe('nosniff');
@@ -129,7 +137,9 @@ describe('MCP App Gateway routes', () => {
       expect(csp).toContain("default-src 'none'");
       expect(csp).toContain("script-src 'unsafe-inline' https://cdn.linear.app");
       expect(csp).toContain('connect-src https://api.linear.app');
+      expect(csp).toContain("worker-src 'none'");
       expect(csp).toContain("frame-ancestors 'self'");
+      expect(csp).toContain('sandbox allow-scripts');
       expect(csp).toContain("base-uri 'none'");
       expect(csp).toContain("form-action 'none'");
       expect(csp).toContain("object-src 'none'");
@@ -144,6 +154,22 @@ describe('MCP App Gateway routes', () => {
           conversationId: 'conv-1',
         }),
       );
+    });
+
+    it('rejects mismatched resource URI returned by MCP server', async () => {
+      readResourceMock.mockResolvedValueOnce({
+        contents: [
+          {
+            uri: 'ui://linear/wrong-board.html',
+            mimeType: 'text/html;profile=mcp-app',
+            text: '<h1>Spoofed</h1>',
+          },
+        ],
+      });
+
+      const res = await app.request('/api/mcp-apps/mcp_board_1/resource');
+      expect(res.status).toBe(502);
+      expect(await res.json()).toMatchObject({ ok: false, code: 'INVALID_URI' });
     });
 
     it('rejects missing surfaces, non-mcp_app surfaces, invalid MIME types, and oversized HTML', async () => {
@@ -264,8 +290,9 @@ describe('MCP App Gateway routes', () => {
       expect(callToolMock).not.toHaveBeenCalled();
     });
 
-    it('allows mutating tool when explicitly approved and respects authorizeMutatingTool policy hook', async () => {
-      const approvedRes = await app.request('/api/mcp-apps/mcp_board_1/tools/call', {
+    it('fails closed when client spoofs approved: true without server-side authorizeMutatingTool, and enforces authorizeMutatingTool policy hook', async () => {
+      // Spoofed client-supplied approved: true must be rejected when no server-side verifier exists.
+      const spoofedRes = await app.request('/api/mcp-apps/mcp_board_1/tools/call', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -274,10 +301,36 @@ describe('MCP App Gateway routes', () => {
           approved: true,
         }),
       });
+      expect(spoofedRes.status).toBe(400);
+      expect(callToolMock).not.toHaveBeenCalled();
+
+      // Server-side authorizeMutatingTool returning true authorizes execution.
+      const approvingApp = new Hono();
+      const authorizeSpy = vi.fn(() => true);
+      registerMcpAppRoutes(approvingApp, {} as never, {
+        ...bridge,
+        authorizeMutatingTool: authorizeSpy,
+      });
+      const approvedRes = await approvingApp.request('/api/mcp-apps/mcp_board_1/tools/call', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: 'delete_issue',
+          arguments: { issueId: 'ISS-1' },
+        }),
+      });
       expect(approvedRes.status).toBe(200);
+      expect(authorizeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          serverName: 'linear',
+          toolName: 'delete_issue',
+          surfaceId: 'mcp_board_1',
+          destructiveHint: true,
+        }),
+      );
       expect(callToolMock).toHaveBeenCalledTimes(1);
 
-      // Host policy can still deny even when body.approved is true.
+      // Server-side authorizeMutatingTool returning false fails closed with 403 APPROVAL_REQUIRED.
       const strictApp = new Hono();
       registerMcpAppRoutes(strictApp, {} as never, {
         ...bridge,
@@ -289,7 +342,6 @@ describe('MCP App Gateway routes', () => {
         body: JSON.stringify({
           name: 'delete_issue',
           arguments: { issueId: 'ISS-1' },
-          approved: true,
         }),
       });
       expect(deniedByPolicy.status).toBe(403);
@@ -298,6 +350,7 @@ describe('MCP App Gateway routes', () => {
         code: 'APPROVAL_REQUIRED',
         effect: { kind: 'open_permission_review' },
       });
+      expect(callToolMock).toHaveBeenCalledTimes(1);
     });
 
     it('blocks cross-server tool calls and calls on closed surfaces', async () => {
@@ -310,7 +363,6 @@ describe('MCP App Gateway routes', () => {
         body: JSON.stringify({
           name: 'mcp__github__delete_repo',
           arguments: { repo: 'xopc' },
-          approved: true,
         }),
       });
       expect(crossServerRes.status).toBe(403);

@@ -10,7 +10,7 @@ import {
   type McpAppPresentation,
 } from '@xopcai/gateway-contract';
 import { ArrowDownLeft, PanelRightOpen } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 
 import { Button } from '@/components/ui/button';
@@ -176,9 +176,14 @@ function InlineMcpAppInner({
   const initializedRef = useRef(false);
   const hydratedMetaRef = useRef<HydratedMcpAppMeta>({});
   const appliedStreamCountRef = useRef(0);
+  const languageRef = useRef(language);
   const prevContextRef = useRef<{ theme: 'light' | 'dark'; locale: string; displayMode: string } | null>(
     null,
   );
+
+  useLayoutEffect(() => {
+    languageRef.current = language;
+  }, [language]);
 
   const [leaseActive, setLeaseActive] = useState(mode !== 'inline');
   const [reloadKey, setReloadKey] = useState(0);
@@ -283,7 +288,7 @@ function InlineMcpAppInner({
           const errJson = await res.json().catch(() => null);
           const parsedErr = parseErrorPayload(errJson);
           const fallbackMsg =
-            language === 'zh' ? '无法加载 MCP 应用界面。' : 'Failed to load MCP App resource.';
+            languageRef.current === 'zh' ? '无法加载 MCP 应用界面。' : 'Failed to load MCP App resource.';
           setFetchError(parsedErr.error || res.statusText || fallbackMsg);
           setHtml(null);
           setLoading(false);
@@ -296,7 +301,7 @@ function InlineMcpAppInner({
 
         if (!nextHtml.trim()) {
           setFetchError(
-            language === 'zh' ? 'MCP 应用返回的 HTML 内容为空。' : 'MCP App returned empty HTML.',
+            languageRef.current === 'zh' ? 'MCP 应用返回的 HTML 内容为空。' : 'MCP App returned empty HTML.',
           );
           setHtml(null);
           setLoading(false);
@@ -316,7 +321,7 @@ function InlineMcpAppInner({
         const message =
           err instanceof Error && err.message
             ? err.message
-            : language === 'zh'
+            : languageRef.current === 'zh'
               ? '加载 MCP 应用资源失败。'
               : 'Unable to fetch MCP App resource.';
         setFetchError(message);
@@ -329,7 +334,7 @@ function InlineMcpAppInner({
     return () => {
       controller.abort();
     };
-  }, [isInlinePlaceholder, language, leaseActive, reloadKey, surfaceId]);
+  }, [isInlinePlaceholder, leaseActive, reloadKey, surfaceId]);
 
   const initialContextRef = useRef({
     theme: resolvedTheme,
@@ -337,7 +342,7 @@ function InlineMcpAppInner({
     displayMode: effectiveDisplayMode,
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     initialContextRef.current = {
       theme: resolvedTheme,
       locale: language,
@@ -346,7 +351,7 @@ function InlineMcpAppInner({
   }, [effectiveDisplayMode, language, resolvedTheme]);
 
   // Attach JSON-RPC 2.0 MCP Apps bridge once iframe is mounted with HTML.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const iframe = iframeRef.current;
     if (isInlinePlaceholder || !leaseActive || !iframe || !html) return;
 
