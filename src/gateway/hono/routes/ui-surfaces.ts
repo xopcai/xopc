@@ -98,7 +98,7 @@ function createDefaultAgentTurnTrigger(
         expectedTranscriptId: surface.transcriptId,
         clientMessageId,
         delivery: 'next',
-        origin: { type: 'system', source: 'internal' },
+        origin: { type: 'system', source: 'ui_surface' },
         content,
       }, { commitWithInput: commitAcceptedAction });
 

@@ -17,6 +17,42 @@ import {
 } from '../a2ui-projection.js';
 
 describe('a2ui-projection', () => {
+  it('projects a Web-authored interactive release form to native v0.9 components', () => {
+    const v1: A2uiV1ServerMessage = {
+      version: A2UI_PROTOCOL_V1,
+      createSurface: {
+        surfaceId: 'release-config', catalogId: A2UI_V1_BASIC_CATALOG_ID,
+        components: [
+          { id: 'root', component: 'Column', children: ['env', 'version', 'date', 'preview'] },
+          { id: 'env', component: 'ChoicePicker', variant: 'single', value: { '@path': '/form/target~1env' },
+            options: [{ label: 'Staging', value: 'staging' }, { label: 'Production', value: 'production' }] },
+          { id: 'version', component: 'TextField', label: 'Version', placeholder: '1.2.3', value: { '@path': '/form/version' } },
+          { id: 'date', component: 'DateTimeInput', enableDate: true, enableTime: true, value: { '@path': '/form/time' } },
+          { id: 'preview', component: 'Button', label: { '@path': '/preview' }, variant: 'primary',
+            action: { event: { name: 'preview', context: { version: { '@path': '/form/version' } } } } },
+          { id: 'preview:button-label', component: 'Text', text: 'Existing label' },
+        ],
+        dataModel: { form: { 'target/env': 'staging', version: '', time: '' }, preview: 'Preview' },
+      },
+    };
+    const messages = projectA2uiDataPatchVersion([v1], A2UI_PROTOCOL_V09);
+    expect(messages.every(message => A2uiV09ServerMessageSchema.safeParse(message).success)).toBe(true);
+    expect(messages[1]).toMatchObject({ updateComponents: { components: [
+      { id: 'root' },
+      { id: 'env', variant: 'mutuallyExclusive', value: { path: '/form/target~1env' } },
+      { id: 'version', value: { path: '/form/version' } },
+      { id: 'date', enableDate: true, enableTime: true },
+      { id: 'preview', child: 'preview:button-label-1', action: { event: { name: 'preview', context: { version: { path: '/form/version' } } } } },
+      { id: 'preview:button-label', text: 'Existing label' },
+      { id: 'preview:button-label-1', component: 'Text', text: { path: '/preview' } },
+    ] } });
+    if (!('updateComponents' in messages[1]!)) throw new Error('Missing projected components');
+    expect(messages[1].updateComponents.components[2]).not.toHaveProperty('placeholder');
+    expect(messages[1].updateComponents.components[4]).not.toHaveProperty('label');
+    expect(messages[2]).toMatchObject({ updateDataModel: { value: { form: { 'target/env': ['staging'] } } } });
+    expect(v1.createSurface.dataModel?.form).toEqual({ 'target/env': 'staging', version: '', time: '' });
+  });
+
   it('expands v1.0 createSurface with inline components and dataModel into v0.9 3-message sequence', () => {
     const v1: A2uiV1ServerMessage[] = [
       {
