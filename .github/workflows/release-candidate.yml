@@ -2,10 +2,6 @@ name: xopc Release Candidate
 
 on:
   workflow_dispatch:
-    inputs:
-      resume_npm_stage_id:
-        description: Existing stage ID if npm accepted this candidate before the receipt was recorded
-        type: string
 
 permissions:
   contents: read
@@ -31,37 +27,6 @@ jobs:
       contents: read
       id-token: write
       packages: write
-
-  npm-stage:
-    name: Stage verified npm package
-    needs: npm
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 26.12.1
-          registry-url: https://registry.npmjs.org
-          package-manager-cache: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: npm-package-${{ github.sha }}
-          path: release-package
-      - name: Send tested tarball to npm scanning
-        env:
-          RESUME_STAGE_ID: ${{ inputs.resume_npm_stage_id }}
-        run: node scripts/npm-release-stage.mjs release-package
-      - uses: actions/upload-artifact@v7
-        with:
-          name: npm-stage-${{ github.sha }}
-          path: release-package/stage.json
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 7
 
   ios:
     needs: source
