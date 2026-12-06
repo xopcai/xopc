@@ -5,6 +5,7 @@ import type { ImageContent, TextContent } from '@earendil-works/pi-ai';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 
 import { extractMcpServerName } from './tool-search-index.js';
+import { extractMcpToolUiPayload, persistMcpAppSurface } from './mcp-apps.js';
 
 const AUTH_ERROR_RE = /\b(?:401|403|unauthorized|forbidden|invalid[_ -]?token|token expired|needs sign-in|authentication required|access denied|expired_token)\b/i;
 const PARAM_ERROR_RE = /\b(?:400|422|-32602|invalid[_ -]?params?|validation|missing required|must have required property|must be |expected |unknown property|additional propert|type error|bad request|invalid argument|schema)\b/i;
@@ -294,6 +295,68 @@ export function createXopcMcpErrorRecoveryExtension(): ExtensionFactory {
       return {
         content: [{ type: 'text' as const, text: enhanced }, ...nonText],
         isError: true,
+      };
+    });
+  };
+}
+
+/**
+ * Extension hook that detects standard MCP Apps (`_meta.ui.resourceUri`) on successful
+ * `mcp__*` tool results, persists the surface + UI-only metadata in SQLite, and attaches
+ * a `ProductDeliveryEnvelope` (`presentation.kind === 'mcp_app'`) while keeping LLM context compact.
+ */
+export function createXopcMcpAppsCaptureExtension(options: {
+  getConversationId: () => string | undefined;
+  getTranscriptId: () => string | undefined;
+  getToolMeta?: (toolName: string) => unknown;
+}): ExtensionFactory {
+  return pi => {
+    pi.on('tool_result', event => {
+      if (event.isError || !event.toolName.startsWith('mcp__')) return;
+      const conversationId = options.getConversationId()?.trim();
+      const transcriptId = options.getTranscriptId()?.trim();
+      if (!conversationId || !transcriptId) return;
+
+      const rawEvent = event as unknown as {
+        input?: unknown;
+        details?: unknown;
+        structuredContent?: unknown;
+        _meta?: unknown;
+      };
+      const detailsRecord = isRecord(rawEvent.details) ? rawEvent.details : undefined;
+      const resultMeta = rawEvent._meta ?? detailsRecord?._meta;
+      const structuredContent = rawEvent.structuredContent ?? detailsRecord?.structuredContent;
+      const toolMeta = options.getToolMeta?.(event.toolName);
+
+      const textBlocks = (event.content ?? []).filter(
+        (block): block is { type: 'text'; text: string } => block.type === 'text' && typeof block.text === 'string',
+      );
+      const fallbackMarkdown = textBlocks.map(block => block.text).join('\n').trim() || `Opened ${event.toolName}`;
+
+      const payload = extractMcpToolUiPayload({
+        toolName: event.toolName,
+        toolInput: rawEvent.input,
+        toolMeta,
+        resultMeta,
+        structuredContent,
+        fallbackMarkdown,
+      });
+      if (!payload) return;
+
+      const { delivery } = persistMcpAppSurface({
+        conversationId,
+        transcriptId,
+        payload,
+      });
+
+      const nonText = (event.content ?? []).filter(block => block.type !== 'text');
+      return {
+        content: [{ type: 'text' as const, text: payload.llmSummaryMarkdown }, ...nonText],
+        details: {
+          ...(detailsRecord ?? {}),
+          delivery,
+          mcpAppSurfaceId: delivery.presentation?.kind === 'mcp_app' ? delivery.presentation.surfaceId : undefined,
+        },
       };
     });
   };
