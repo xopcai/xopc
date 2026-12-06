@@ -2,5 +2,7 @@
   "name": "entry",
   "version": "0.1.0",
   "description": "xopc mobile",
-  "dependencies": {}
+  "dependencies": {
+    "@arkui-genius/genui": "1.1.0"
+  }
 }
