@@ -470,8 +470,22 @@ function A2uiSurfacePanelInner({
     }
   };
 
-  // Compact placeholder bar when opened in the side workspace and rendered inline.
-  if (mode === 'inline' && activeDisplayMode === 'sidepane') {
+  // Compact placeholder bar when opened in the side workspace or modal dialog and rendered inline.
+  if (mode === 'inline' && (activeDisplayMode === 'sidepane' || activeDisplayMode === 'modal')) {
+    const isModal = activeDisplayMode === 'modal';
+    const handleFocusExpanded = () => {
+      if (isModal) {
+        handleHostEffect({
+          kind: 'set_display_mode',
+          surfaceId,
+          mode: 'modal',
+          title: presentation.title,
+          surfaceKind: 'a2ui_surface',
+        });
+      } else {
+        handleOpenSidepane();
+      }
+    };
     return (
       <section
         data-a2ui-surface={surfaceId}
@@ -486,12 +500,18 @@ function A2uiSurfacePanelInner({
               <StatusBadge status={status} language={language} />
             </div>
             <span className="text-xs text-fg-muted">
-              {language === 'zh' ? '已在侧边工作区打开' : 'Opened in side workspace'}
+              {isModal
+                ? language === 'zh'
+                  ? '已在弹窗中打开'
+                  : 'Opened in modal dialog'
+                : language === 'zh'
+                  ? '已在侧边工作区打开'
+                  : 'Opened in side workspace'}
             </span>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          <Button variant="secondary" className="min-h-8 px-2.5 py-1 text-xs" onClick={handleOpenSidepane}>
+          <Button variant="secondary" className="min-h-8 px-2.5 py-1 text-xs" onClick={handleFocusExpanded}>
             {language === 'zh' ? '聚焦' : 'Focus'}
           </Button>
           <Button variant="ghost" className="min-h-8 px-2.5 py-1 text-xs" onClick={handleReturnInline}>
