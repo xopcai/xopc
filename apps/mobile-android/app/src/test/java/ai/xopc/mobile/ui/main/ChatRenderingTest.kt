@@ -116,6 +116,20 @@ class ChatRenderingTest {
     assertEquals(setOf("a", "b"), rows.single().sourceIds)
     assertEquals(listOf(saved), chatPresentationMessages(listOf(saved), listOf(saved)))
   }
+
+  @Test fun publishedReplyWithDifferentHistoryIdAppearsOnce() {
+    val saved = ConversationMessage("row-4", "assistant", "Ready", "r")
+    val published = ConversationMessage("msg_r_1", "assistant", "Ready\n", "r")
+    val separateTurn = ConversationMessage("msg_other_1", "assistant", "Ready", "other")
+
+    val rows = chatPresentationMessages(listOf(saved), listOf(published, separateTurn))
+
+    assertEquals(listOf("Ready", "Ready"), rows.map { it.text })
+    assertEquals(saved.id, rows.first().id)
+    assertEquals(saved.renderId, rows.first().renderId)
+    assertEquals(setOf(saved.id, published.id), rows.first().sourceIds)
+  }
+
   @Test fun aReplayedPacketCanExtendAnIncompleteReceivedPrefix() {
     val buffer = ChatStreamBuffer()
     val visible = listOf(ConversationMessage("m", "assistant", "Hello wor", "r"))
