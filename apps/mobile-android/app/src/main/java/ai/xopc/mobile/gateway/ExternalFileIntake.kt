@@ -37,10 +37,15 @@ class ExternalFileIntake private constructor(context: Context) {
           data.optString("conversation").ifBlank { null })
       }.getOrNull()
     }
-    pending.filter { it.targetConversation == null && System.currentTimeMillis() - it.createdAt > 86_400_000 }.forEach { batch ->
+    val now = System.currentTimeMillis()
+    val (discarded, valid) = pending.partition { batch ->
+      batch.targetConversation == null && (now - batch.createdAt > 86_400_000 ||
+        (batch.files.isEmpty() && batch.errors == listOf("File: $UNSUPPORTED_CONTENT_URI")))
+    }
+    discarded.forEach { batch ->
       attachments.removeConversation(STAGING_GATEWAY, batch.id); manifest(batch.id).delete()
     }
-    mutableBatches.value = pending.filter { it.targetConversation != null || System.currentTimeMillis() - it.createdAt <= 86_400_000 }.sortedBy { it.createdAt }
+    mutableBatches.value = valid.sortedBy { it.createdAt }
   }
 
   @Synchronized
@@ -60,7 +65,7 @@ class ExternalFileIntake private constructor(context: Context) {
     save(ExternalFileBatch(id, createdAt, emptyList(), listOf("File import was interrupted. Share any missing files again.")))
     uris.forEach { uri ->
       try {
-        require(uri.scheme == "content") { "Only shared content URIs are supported" }
+        require(uri.scheme == ContentResolver.SCHEME_CONTENT) { UNSUPPORTED_CONTENT_URI }
         val authority = uri.authority.orEmpty()
         val provider = app.packageManager.resolveContentProvider(authority, 0)
         require(provider != null && provider.applicationInfo.uid != android.os.Process.myUid() &&
@@ -119,6 +124,7 @@ class ExternalFileIntake private constructor(context: Context) {
 
   companion object {
     const val STAGING_GATEWAY = "00000000-0000-4000-8000-000000000001"
+    private const val UNSUPPORTED_CONTENT_URI = "Only shared content URIs are supported"
     @Volatile private var instance: ExternalFileIntake? = null
     fun get(context: Context): ExternalFileIntake = instance ?: synchronized(this) {
       instance ?: ExternalFileIntake(context).also { instance = it }

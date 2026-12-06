@@ -27,7 +27,7 @@ class ClarificationCardTest {
     compose.onNodeWithText("Prod").performClick()
     compose.runOnIdle { assertNull(submitted) }
     compose.onNode(hasSetTextAction()).performTextInput("After 22:00\nVerify first")
-    compose.onNodeWithText(label(R.string.voice_answer_send)).performScrollTo().performClick()
+    compose.onNodeWithText(label(R.string.voice_answer_send)).performClick()
     compose.runOnIdle {
       assertEquals("prod", submitted?.choiceId)
       assertEquals("After 22:00\nVerify first", submitted?.text)
@@ -49,7 +49,7 @@ class ClarificationCardTest {
     compose.onNode(hasSetTextAction()).assertDoesNotExist()
     compose.onNodeWithText(label(R.string.voice_agent_decide)).assertDoesNotExist()
     compose.runOnIdle { assertNull(submitted) }
-    compose.onNodeWithText(label(R.string.clarify_deny)).performScrollTo().performClick()
+    compose.onNodeWithText(label(R.string.clarify_deny)).performClick()
     compose.runOnIdle {
       assertEquals("deny", submitted?.decision)
       assertFalse(submitted!!.body(3, "decision").has("response"))
