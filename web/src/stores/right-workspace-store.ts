@@ -27,8 +27,18 @@ export type FileTab = {
   visitedAt: number;
 };
 export type BrowserTab = { id: string; kind: 'browser'; title: string; initialUrl?: string; visitedAt: number; returnTo?: string };
+export type UiSurfaceTab = {
+  id: string;
+  kind: 'ui-surface';
+  surfaceId: string;
+  surfaceKind: 'a2ui_surface' | 'mcp_app' | 'chat_preview' | 'local_app';
+  title: string;
+  conversationId?: string;
+  visitedAt: number;
+  returnTo?: string;
+};
 export const ASSISTANT_TASKS_TAB_ID = 'personal-tasks';
-export type WorkspaceTab = BrowserTab | { id: string; kind: 'browser-preview'; mode?: 'extension' | 'managed'; title: string; visitedAt: number; returnTo?: string } | { id: string; kind: 'home' | 'files' | 'personal-tasks'; title: string; visitedAt: number; returnTo?: string } | FileTab | { id: string; kind: 'sidechat'; sideChatId: string; title: string; visitedAt: number; returnTo?: string };
+export type WorkspaceTab = BrowserTab | UiSurfaceTab | { id: string; kind: 'browser-preview'; mode?: 'extension' | 'managed'; title: string; visitedAt: number; returnTo?: string } | { id: string; kind: 'home' | 'files' | 'personal-tasks'; title: string; visitedAt: number; returnTo?: string } | FileTab | { id: string; kind: 'sidechat'; sideChatId: string; title: string; visitedAt: number; returnTo?: string };
 export type WorkspacePane = { open: boolean; tabs: WorkspaceTab[]; activeId: string | null; assistantDetailsOpen?: boolean };
 export const EMPTY_WORKSPACE_PANE: WorkspacePane = { open: false, tabs: [], activeId: null };
 
@@ -55,7 +65,7 @@ function layoutRead(key: string, fallback: number): number {
 function persist(state: Stored) {
   try {
     const panes = Object.fromEntries(Object.entries(state.panes).map(([key, p]) => [key, {
-      ...p, tabs: p.tabs.filter((t) => t.kind !== 'browser' && t.kind !== 'browser-preview' && (t.kind !== 'file' || (!t.attachment && !t.reference))).map((t) => ({ ...t })),
+      ...p, tabs: p.tabs.filter((t) => t.kind !== 'browser' && t.kind !== 'browser-preview' && t.kind !== 'ui-surface' && (t.kind !== 'file' || (!t.attachment && !t.reference))).map((t) => ({ ...t })),
     }]));
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, identity: useGatewayStore.getState().conversationId, gateway: useGatewayStore.getState().baseUrl, panes }));
   } catch { /* Storage can be unavailable or full. */ }
@@ -89,6 +99,8 @@ type State = Stored & {
   openAssistantTasks: (scope: string) => void;
   closeAssistantTasks: (scope: string) => void;
   openBrowserPreview: (scope: string, mode?: 'extension' | 'managed') => void;
+  openUiSurface: (input: { surfaceId: string; surfaceKind: UiSurfaceTab['surfaceKind']; title: string; conversationId?: string }, scope?: string) => string;
+  closeUiSurface: (surfaceId: string, scope?: string) => void;
   openManagedBrowserTab: (workspaceTabId: string, scope: string, title?: string, initialUrl?: string) => void;
   openBrowser: (url?: string, scope?: string, returnTo?: string) => string;
   updateBrowserTitle: (id: string, title: string) => void;
@@ -161,6 +173,34 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
           ? pane.tabs.map(tab => tab.id === id && tab.kind === 'browser-preview' ? { ...tab, ...(mode ? { mode } : {}) } : tab)
           : [...pane.tabs, { id, kind: 'browser-preview', ...(mode ? { mode } : {}), title: 'Browser preview', visitedAt: Date.now() }],
       }));
+    },
+    openUiSurface: ({ surfaceId, surfaceKind, title, conversationId }, scope = get().scope) => {
+      const id = `ui-surface:${surfaceId}`;
+      const tab: UiSurfaceTab = {
+        id,
+        kind: 'ui-surface',
+        surfaceId,
+        surfaceKind,
+        title: title.slice(0, 120),
+        ...(conversationId ? { conversationId } : {}),
+        visitedAt: Date.now(),
+      };
+      commit(scope, pane => ({
+        ...pane,
+        open: true,
+        activeId: id,
+        tabs: pane.tabs.some(existing => existing.id === id)
+          ? pane.tabs.map(existing => existing.id === id ? { ...tab, returnTo: existing.returnTo } : existing)
+          : [...pane.tabs, { ...tab, returnTo: pane.activeId ?? undefined }],
+        ...(pane.open && pane.activeId === ASSISTANT_TASKS_TAB_ID ? { assistantDetailsOpen: true } : {}),
+      }));
+      return id;
+    },
+    closeUiSurface: (surfaceId, scope = get().scope) => {
+      const id = `ui-surface:${surfaceId}`;
+      const pane = get().panes[scope];
+      if (!pane || !pane.tabs.some(tab => tab.id === id)) return;
+      get().remove(id, scope);
     },
     openManagedBrowserTab: (workspaceTabId, scope, title = 'Browser', initialUrl) => {
       commit(scope, (pane) => {
