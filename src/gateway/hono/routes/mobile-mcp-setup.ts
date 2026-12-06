@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { hasMcpAuthorizationHeader } from '../../../agent/mcp/authentication.js';
 import { McpDraftError, type McpConnectionDrafts } from '../../../agent/mcp/connection-drafts.js';
 import type { McpAuthorization, McpConnectionProbe } from '../../../agent/mcp/connection-setup.js';
-import { registerMobileMcpCallbackRelay } from '../../../agent/mcp/mobile-oauth-relay.js';
+import { registerMobileMcpCallbackRelay, type MobileMcpCallbackTarget } from '../../../agent/mcp/mobile-oauth-relay.js';
 import { isPrivateMcpTarget, isPublicMcpTarget, suggestsPrivateMcpHostname } from '../../../agent/mcp/network-policy.js';
 import { McpServerSchema, type McpServerConfig } from '../../../config/schema.js';
 import { isManagedConnectorServer } from '../../../connectors/materialize.js';
@@ -86,6 +86,7 @@ type Phase = 'preview' | 'review' | 'auth' | 'retry' | 'oauth' | 'oauth-settings
 type Flow = {
   id: string;
   owner: string;
+  callbackTarget: MobileMcpCallbackTarget;
   phase: Phase;
   revision: number;
   busy: boolean;
@@ -393,7 +394,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
     flow.timer.unref();
   }
 
-  function newFlow(owner: string, t: Translator): Flow {
+  function newFlow(owner: string, t: Translator, callbackTarget: MobileMcpCallbackTarget): Flow {
     const owned = [...flows.values()].filter(flow => flow.owner === owner);
     if (owned.filter(flow => flow.phase !== 'saved').length >= 8) {
       const idle = owned.find(flow => !flow.busy && flow.phase !== 'authorizing' && flow.phase !== 'saved');
@@ -407,7 +408,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
       throw new McpDraftError(429, t('未完成的配置过多，请稍后重试。', 'Too many unfinished configurations. Try again shortly.'));
     }
     const id = randomUUID();
-    const flow: Flow = { id, owner, phase: 'preview', revision: 1, busy: false };
+    const flow: Flow = { id, owner, callbackTarget, phase: 'preview', revision: 1, busy: false };
     flows.set(id, flow);
     renew(flow);
     return flow;
@@ -583,7 +584,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
       const draftId = flow.draftId;
       const relay = registerMobileMcpCallbackRelay(publicOrigin, callbackUrl => {
         drafts.redirect(flow.owner, draftId, callbackUrl);
-      });
+      }, { target: flow.callbackTarget });
       flow.relayDispose = relay.dispose;
       flow.hasCallbackRelay = true;
       callbackRelayUrl = relay.callbackRelayUrl;
@@ -716,7 +717,10 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
     };
   }
 
-  return async function mobileMcpSetup(owner: string, t: Translator, command?: Command, installed?: InstalledTarget): Promise<Panel> {
+  return async function mobileMcpSetup(
+    owner: string, t: Translator, command?: Command, installed?: InstalledTarget,
+    callbackTarget: MobileMcpCallbackTarget = 'standard',
+  ): Promise<Panel> {
     if (!command) return entry(t, { allowStdio: readHost().allowStdio });
     const { action, values } = command;
     if (installed && !command.flow && action === 'edit-auth') {
@@ -726,7 +730,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
           'Authentication for this connection is managed by its connector definition.',
         ));
       }
-      const flow = newFlow(owner, t);
+      const flow = newFlow(owner, t, callbackTarget);
       flow.installed = installed;
       flow.reviewed = true;
       flow.candidate = { id: installed.serverId, name: installed.name,
@@ -738,7 +742,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
       };
     }
     if (installed && !command.flow && action === 'configure-mcp') {
-      const flow = newFlow(owner, t);
+      const flow = newFlow(owner, t, callbackTarget);
       flow.installed = installed;
       flow.reviewed = true;
       flow.candidate = { id: installed.serverId, name: installed.name,
@@ -756,7 +760,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
     }
     if (!command.flow && action === 'preview') {
       const imported = importCandidates(values['mcp-json'] ?? values.target, readHost(), t);
-      const flow = newFlow(owner, t);
+      const flow = newFlow(owner, t, callbackTarget);
       flow.candidates = imported.candidates;
       flow.unsupported = imported.unsupported;
       return { ...preview(flow, t), revision: flow.revision };
@@ -766,7 +770,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
       const isJsonInput = action === 'connect' && rawTarget.startsWith('{');
       if (isJsonInput) {
         const imported = importCandidates(rawTarget, readHost(), t);
-        const flow = newFlow(owner, t);
+        const flow = newFlow(owner, t, callbackTarget);
         flow.candidates = imported.candidates;
         flow.unsupported = imported.unsupported;
         if (imported.candidates.length === 1 && imported.unsupported === 0) {
@@ -814,7 +818,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
         candidate = linkCandidate(address, name.data, { type: transport.data, headers,
           ...(method.data === 'oauth' ? { oauth: {} } : {}) });
       }
-      const flow = newFlow(owner, t);
+      const flow = newFlow(owner, t, callbackTarget);
       flow.busy = true;
       try {
         return { ...await start(flow, candidate, method.data, t), revision: flow.revision };

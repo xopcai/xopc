@@ -25,6 +25,8 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "ai.xopc.xopc"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
+        manifestPlaceholders["mcpCallbackScheme"] = "xopc"
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -47,6 +49,14 @@ android {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+        create("beta") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".beta"
+            versionNameSuffix = "-beta"
+            manifestPlaceholders["appLabel"] = "@string/app_name_beta"
+            manifestPlaceholders["mcpCallbackScheme"] = "xopc-beta"
+            signingConfig = releaseSigning ?: signingConfigs.getByName("debug")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -55,7 +65,7 @@ android {
     buildFeatures {
       compose = true
       aidl = false
-      buildConfig = false
+      buildConfig = true
       shaders = false
     }
 
