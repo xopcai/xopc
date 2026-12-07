@@ -1,5 +1,43 @@
 import { apiFetch } from '@/lib/fetch';
 
+export type P2pLinkPeerPathKind = 'direct_lan' | 'direct_ipv6' | 'direct_ipv4' | 'relay' | 'unknown';
+
+export type P2pLinkPeerPathEntry = {
+  kind: P2pLinkPeerPathKind;
+  selected: boolean;
+  remote_addr: string;
+  rtt_ms: number;
+};
+
+export type P2pLinkPeerPathSnapshot = {
+  remote_endpoint_id: string;
+  selected_kind: P2pLinkPeerPathKind;
+  selected_remote_addr: string | null;
+  rtt_ms: number | null;
+  paths: P2pLinkPeerPathEntry[];
+};
+
+export type P2pLinkStatusResponse = {
+  enabled: boolean;
+  state: 'stopped' | 'starting' | 'running' | 'reconnecting' | 'error';
+  endpointId: string | null;
+  relayUrls: string[];
+  discoveryUrl: string | null;
+  disableRelays: boolean;
+  pid: number | null;
+  startedAt: string | null;
+  lastError: string | null;
+  allowedPeerCount: number;
+  activePeers: P2pLinkPeerPathSnapshot[];
+  binaryAvailable: boolean;
+  config: {
+    autoStart: boolean;
+    relayUrls: string[];
+    discoveryUrl: string;
+    disableRelays: boolean;
+  };
+};
+
 export type ExposureStatusResponse = {
   bindMode: string;
   tailscale: {
@@ -12,6 +50,7 @@ export type ExposureStatusResponse = {
     connectionState?: 'missing' | 'needs-login' | 'stopped' | 'connected' | 'unavailable';
   };
   tunnel: Record<string, unknown>;
+  p2pLink?: P2pLinkStatusResponse;
   conflicts: Array<{ code: string; message: string }>;
 };
 
@@ -56,4 +95,46 @@ export async function stopTailscaleExposure(): Promise<ExposureStatusResponse> {
     throw new Error(body.error ?? `Stop failed (${res.status})`);
   }
   return (await res.json()) as ExposureStatusResponse;
+}
+
+export async function fetchP2pLinkStatus(): Promise<P2pLinkStatusResponse> {
+  const res = await apiFetch('/api/p2p-link/status');
+  if (!res.ok) {
+    throw new Error(`Failed to load P2P link status (${res.status})`);
+  }
+  return (await res.json()) as P2pLinkStatusResponse;
+}
+
+export async function startP2pLink(options?: {
+  autoStart?: boolean;
+  relayUrls?: string[];
+  discoveryUrl?: string;
+}): Promise<P2pLinkStatusResponse> {
+  const res = await apiFetch('/api/p2p-link/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options ?? {}),
+  });
+  const body = (await res.json().catch(() => ({}))) as { error?: string; status?: P2pLinkStatusResponse };
+  if (!res.ok || !body.status) {
+    throw new Error(body.error ?? `Failed to start P2P link (${res.status})`);
+  }
+  return body.status;
+}
+
+export async function stopP2pLink(): Promise<P2pLinkStatusResponse> {
+  const res = await apiFetch('/api/p2p-link/stop', { method: 'POST' });
+  const body = (await res.json().catch(() => ({}))) as { error?: string; status?: P2pLinkStatusResponse };
+  if (!res.ok || !body.status) {
+    throw new Error(body.error ?? `Failed to stop P2P link (${res.status})`);
+  }
+  return body.status;
+}
+
+export async function triggerP2pLinkNetworkRefresh(): Promise<void> {
+  await apiFetch('/api/p2p-link/network-changed', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason: 'web-ui-refresh' }),
+  });
 }

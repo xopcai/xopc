@@ -149,6 +149,7 @@
 		7A4B6E5C2E4EB691FCC872B0 /* MarkdownPartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96CDD7D605E3CFFC78F9EE7A /* MarkdownPartView.swift */; };
 		7BF5B89A25FC0E33F680B136 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 71C0ADACAAFD4164DA744926 /* Localizable.strings */; };
 		7C7214C47BBA13238A32385E /* SpaceCreatorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4058BA418680C00343603F /* SpaceCreatorSheet.swift */; };
+		7D9DFEAE88DB4047FF89EA01 /* XopcLinkTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B17F2D565ED6C449313330A5 /* XopcLinkTransport.swift */; };
 		7DB3140276496CCA772B4C1B /* ChatSidebarPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40B64904884D1814F97B730F /* ChatSidebarPresentation.swift */; };
 		7DF617CE484D3966AA84AE6D /* SpacesAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B90E87E89858B919861655C4 /* SpacesAPIClient.swift */; };
 		7E1CC8A93454D7792460D252 /* RealtimeVoiceAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E0EBB6C3755BDF0256201CB /* RealtimeVoiceAudio.swift */; };
@@ -167,6 +168,7 @@
 		87C8CCA9DAE73A536AD35997 /* TaskAcceptanceStatusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5B8C4F2388D483AFC6D550B /* TaskAcceptanceStatusTests.swift */; };
 		89CA9F4A07F760665A7EA923 /* ProjectDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E8108DF863EB6495DB8D4F7 /* ProjectDetailView.swift */; };
 		8C6995CDAAC59764CAE6ACD3 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C51D60DE900F36685B391F3C /* AppState.swift */; };
+		8CC40BD833BCE276626FED1F /* XopcLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DEF80CFDB07250F0F0C2B44 /* XopcLinkTests.swift */; };
 		8DF6BCEE61CB87E56A8DBDEF /* AssistantComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 534B8A85AE51F975E4104C07 /* AssistantComposer.swift */; };
 		902E984753F08AE804E83524 /* MathMarkdownTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1C2E2D33B81F4E2E94A29FA /* MathMarkdownTests.swift */; };
 		904FDBF023AF38E7197F5EC6 /* SpaceURLSchemeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B55544E335F10B2EB5523B /* SpaceURLSchemeHandler.swift */; };
@@ -461,6 +463,7 @@
 		4A00E1D7A3CD5CE70DDE6C47 /* BottomTabEditorSheet+Rows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BottomTabEditorSheet+Rows.swift"; sourceTree = "<group>"; };
 		4C4058BA418680C00343603F /* SpaceCreatorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceCreatorSheet.swift; sourceTree = "<group>"; };
 		4DCA230B1EC5EF582311498C /* ChatReadAloud.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatReadAloud.swift; sourceTree = "<group>"; };
+		4DEF80CFDB07250F0F0C2B44 /* XopcLinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XopcLinkTests.swift; sourceTree = "<group>"; };
 		4FC6AB7BABB570B42A433499 /* SecretRequestModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretRequestModels.swift; sourceTree = "<group>"; };
 		50DC46D7F1A312BC60BE8438 /* ChatHeaderChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatHeaderChrome.swift; sourceTree = "<group>"; };
 		50E398C828EE423F4B907D7B /* ExternalIntakeModifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalIntakeModifier.swift; sourceTree = "<group>"; };
@@ -573,6 +576,7 @@
 		AE4CE38B075CBA09D8C5B8D4 /* XopcMobilePush.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = XopcMobilePush.entitlements; sourceTree = "<group>"; };
 		AEB920FED2A16F7355F4EA76 /* AssistantAudioAutoplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantAudioAutoplay.swift; sourceTree = "<group>"; };
 		B03B537ACAD48F8A319C83D9 /* BottomTabLayoutEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BottomTabLayoutEditor.swift; sourceTree = "<group>"; };
+		B17F2D565ED6C449313330A5 /* XopcLinkTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XopcLinkTransport.swift; sourceTree = "<group>"; };
 		B1BAC3B4F53556FD5305510A /* XopcMobileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XopcMobileApp.swift; sourceTree = "<group>"; };
 		B3A989628A0B383E59C7ED1E /* MarkdownImageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownImageView.swift; sourceTree = "<group>"; };
 		B3F79A71F6515C80E04C569F /* GeneratedTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneratedTokens.swift; sourceTree = "<group>"; };
@@ -862,6 +866,7 @@
 				5E5F7ECF0D5276CA41446DC4 /* RealtimeRunSocket.swift */,
 				7F2CD24074A4CECF834AE1E5 /* RealtimeVoiceProtocol.swift */,
 				2F40686B6F16566758ACD236 /* RealtimeVoiceTransport.swift */,
+				B17F2D565ED6C449313330A5 /* XopcLinkTransport.swift */,
 			);
 			path = Networking;
 			sourceTree = "<group>";
@@ -911,6 +916,7 @@
 				1A70995A952387C4A3D91A23 /* TaskConversationCommandTests.swift */,
 				9F5FD7365B0BBD37C7E7A261 /* TestFixtures.swift */,
 				DF8D8F502A6E34E6EC3849BE /* UIArchitectureGuardTests.swift */,
+				4DEF80CFDB07250F0F0C2B44 /* XopcLinkTests.swift */,
 			);
 			path = XopcMobileTests;
 			sourceTree = "<group>";
@@ -1559,6 +1565,7 @@
 				A7CFEC867F093436CF828A56 /* VoiceNoteFlowView.swift in Sources */,
 				583C391F9A424C0309F8DB45 /* VoiceNoteSubmission.swift in Sources */,
 				5BD2D42F0885AB43C8CED30F /* VoiceRecorder.swift in Sources */,
+				7D9DFEAE88DB4047FF89EA01 /* XopcLinkTransport.swift in Sources */,
 				F326396C31D71504BB2D4B3E /* XopcMobileApp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1623,6 +1630,7 @@
 				FEBFD502ABB07520200FF6F2 /* TaskConversationCommandTests.swift in Sources */,
 				4416BED8B387A95EF294F516 /* TestFixtures.swift in Sources */,
 				34EC48C13A11B1773B1D4140 /* UIArchitectureGuardTests.swift in Sources */,
+				8CC40BD833BCE276626FED1F /* XopcLinkTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

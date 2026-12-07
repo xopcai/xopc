@@ -8,6 +8,12 @@ import {
   stopTailscaleExposure,
 } from '../gateway/tailscale-lifecycle.js';
 import { maybeAutoStartTunnelFromConfig } from '../tunnel/gateway-lifecycle.js';
+import {
+  configureP2pLinkFromGatewayConfig,
+  getP2pLinkService,
+  maybeAutoStartP2pLinkFromConfig,
+  type P2pLinkStatus,
+} from '../p2p-link/index.js';
 import type { GatewayTailscaleMode } from '../gateway/server-tailscale.js';
 import { getTailscaleConnectionStatus, type TailscaleConnectionStatus } from '../infra/tailscale.js';
 import { collectExposureConflicts } from './exposure-guards.js';
@@ -22,12 +28,15 @@ export type ExposureStatus = {
     consentRequired: boolean;
     canAutoStart: boolean;
   };
+  p2pLink: P2pLinkStatus;
   conflicts: ReturnType<typeof collectExposureConflicts>;
 };
 
 export class ExposureManager {
   async getStatus(config: Config): Promise<ExposureStatus> {
     const tunnelStatus = getTunnelService().getStatus();
+    configureP2pLinkFromGatewayConfig(config);
+    const p2pLinkStatus = getP2pLinkService().getStatus();
     const consent = getTunnelConsentState(config);
     const ts = getTailscaleExposureState();
     const connectionStatus = await getTailscaleConnectionStatus();
@@ -39,6 +48,7 @@ export class ExposureManager {
         consentRequired: consent.consentRequired,
         canAutoStart: consent.canAutoStart,
       },
+      p2pLink: p2pLinkStatus,
       conflicts: collectExposureConflicts(config),
     };
   }
@@ -50,7 +60,10 @@ export class ExposureManager {
       const em = err instanceof Error ? err.message : String(err);
       log.warn({ err, errorMessage: em, phase: 'tailscale_autostart' }, `Tailscale auto-start skipped: ${em}`);
     }
-    await maybeAutoStartTunnelFromConfig(config, gatewayToken);
+    await Promise.all([
+      maybeAutoStartTunnelFromConfig(config, gatewayToken),
+      maybeAutoStartP2pLinkFromConfig(config, port),
+    ]);
   }
 
   async startTailscale(config: Config, port: number, mode: GatewayTailscaleMode): Promise<void> {
