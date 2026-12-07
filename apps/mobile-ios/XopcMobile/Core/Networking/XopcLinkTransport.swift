@@ -68,9 +68,9 @@ actor XopcLinkTransport {
 
     var isNativeAvailable: Bool {
         #if canImport(XopcLinkFFI)
-            return true
+            true
         #else
-            return false
+            false
         #endif
     }
 
