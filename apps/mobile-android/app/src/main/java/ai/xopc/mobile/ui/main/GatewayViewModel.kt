@@ -379,6 +379,7 @@ data class ConnectionUiState(
   val recentConversationsNextOffset: Int? = null,
   val recentConversationsLoading: Boolean = false,
   val recentConversationsError: Boolean = false,
+  val sidebarDisplay: SidebarDisplayState = SidebarDisplayState(),
   val conversationsLoading: Boolean = false,
   val conversationsError: Boolean = false,
   val conversationResultsQuery: String = "",
@@ -489,7 +490,12 @@ data class ConnectionUiState(
   val liveText: String = liveMessages.joinToString("\n\n") { it.text }
 
   internal fun conversationSummary(id: String?): ConversationSummary? =
-    conversations.firstOrNull { it.id == id } ?: recentConversations?.firstOrNull { it.id == id }
+    conversations.firstOrNull { it.id == id }
+      ?: recentConversations?.firstOrNull { it.id == id }
+      ?: sidebarDisplay.pinnedSessions.firstOrNull { it.id == id }
+      ?: sidebarDisplay.inboxSessions.firstOrNull { it.id == id }
+      ?: sidebarDisplay.archivedConversations.firstOrNull { it.id == id }
+      ?: sidebarDisplay.projectGroups.firstNotNullOfOrNull { g -> g.sessions.firstOrNull { it.id == id } }
 
   internal fun snapshotCurrentChat(): ChatSessionSnapshot? {
     val id = selectedConversationId ?: return null
@@ -694,6 +700,8 @@ class GatewayViewModel internal constructor(application: Application, private va
   private var conversationHistoryScope: ConversationHistoryScope? = null
   private var searchJob: Job? = null
   private var recentConversationsJob: Job? = null
+  private var sidebarProjectsJob: Job? = null
+  private var sidebarArchivedJob: Job? = null
   private var remoteConversationOffset = 0
   private var historyRevision = 0
   private val importingDraftAttachments = mutableSetOf<Pair<String, String>>()
@@ -3875,6 +3883,10 @@ class GatewayViewModel internal constructor(application: Application, private va
     if (current.gatewayBusy || current.pairing || recentConversationsJob?.isActive == true) return
     val offset = if (more) current.recentConversationsNextOffset ?: return else 0
     if (!more && current.agents.isEmpty() && agentJob?.isActive != true) loadAgents(current.selectedConversationId)
+    if (!more) {
+      ensureSidebarDisplayPreferences(profile.gatewayId)
+      refreshSidebarModeData()
+    }
     val requestedAt = System.currentTimeMillis()
     mutableState.update { it.copy(recentConversationsLoading = true, recentConversationsError = false,
       recentConversationsNextOffset = offset.takeIf { more }) }
@@ -3904,6 +3916,275 @@ class GatewayViewModel internal constructor(application: Application, private va
     val rows = current.recentConversations ?: return
     val changedAt = System.currentTimeMillis()
     viewModelScope.launch(Dispatchers.IO) { conversations.cacheRecent(profile, rows, changedAt) }
+  }
+
+  private fun ensureSidebarDisplayPreferences(gatewayId: String) {
+    val app = getApplication<Application>()
+    val groupBy = SidebarPreferencesStore.readGroupBy(app)
+    val sortBy = SidebarPreferencesStore.readSortBy(app)
+    val collapseState = SidebarPreferencesStore.readCollapseState(app, gatewayId)
+    mutableState.update { state ->
+      state.copy(sidebarDisplay = state.sidebarDisplay.copy(
+        groupBy = groupBy, sortBy = sortBy, collapseState = collapseState,
+      ))
+    }
+  }
+
+  internal fun setSidebarGroupBy(groupBy: SidebarGroupBy) {
+    SidebarPreferencesStore.writeGroupBy(getApplication(), groupBy)
+    mutableState.update { state ->
+      state.copy(sidebarDisplay = state.sidebarDisplay.copy(groupBy = groupBy, archivedOnly = false))
+    }
+    refreshSidebarModeData()
+  }
+
+  internal fun setSidebarSortBy(sortBy: SidebarSortBy) {
+    SidebarPreferencesStore.writeSortBy(getApplication(), sortBy)
+    mutableState.update { state ->
+      val display = state.sidebarDisplay
+      val orderedGroups = SidebarOrdering.orderProjectGroups(display.projectGroups, sortBy, display.layouts)
+      val orderedInbox = if (sortBy == SidebarSortBy.Recent) {
+        display.inboxSessions.sortedByDescending { SidebarOrdering.parseTimestampMs(it.updatedAt) }
+      } else {
+        SidebarOrdering.orderItems(
+          display.inboxSessions.sortedByDescending { SidebarOrdering.parseTimestampMs(it.updatedAt) },
+          display.layouts["inbox"],
+        ) { it.id }
+      }
+      state.copy(sidebarDisplay = display.copy(
+        sortBy = sortBy, projectGroups = orderedGroups, inboxSessions = orderedInbox,
+      ))
+    }
+  }
+
+  internal fun setSidebarArchivedOnly(archivedOnly: Boolean) {
+    mutableState.update { state ->
+      state.copy(sidebarDisplay = state.sidebarDisplay.copy(archivedOnly = archivedOnly))
+    }
+    refreshSidebarModeData()
+  }
+
+  internal fun toggleSidebarProjectCollapsed(projectId: String, index: Int, activeProjectId: String?) {
+    val gatewayId = mutableState.value.profile?.gatewayId ?: "default"
+    mutableState.update { state ->
+      val display = state.sidebarDisplay
+      val currentlyCollapsed = SidebarPreferencesStore.isProjectCollapsed(projectId, index, activeProjectId, display.collapseState)
+      val nextCollapsed = display.collapseState.collapsed.toMutableSet()
+      val nextExpanded = display.collapseState.expanded.toMutableSet()
+      val nextExpandedProjects = display.expandedProjectIds.toMutableSet()
+      if (currentlyCollapsed) {
+        nextCollapsed.remove(projectId)
+        nextExpanded.add(projectId)
+      } else {
+        nextExpanded.remove(projectId)
+        nextCollapsed.add(projectId)
+        nextExpandedProjects.remove(projectId)
+      }
+      val nextState = SidebarProjectCollapseState(nextCollapsed, nextExpanded)
+      SidebarPreferencesStore.writeCollapseState(getApplication(), gatewayId, nextState)
+      state.copy(sidebarDisplay = display.copy(collapseState = nextState, expandedProjectIds = nextExpandedProjects))
+    }
+  }
+
+  internal fun toggleAllSidebarProjectsCollapsed(activeProjectId: String?) {
+    val gatewayId = mutableState.value.profile?.gatewayId ?: "default"
+    mutableState.update { state ->
+      val display = state.sidebarDisplay
+      val allIds = display.projectGroups.map { it.project.id }.toSet()
+      val allCollapsed = display.projectGroups.isNotEmpty() && display.projectGroups.withIndex().all { (idx, group) ->
+        SidebarPreferencesStore.isProjectCollapsed(group.project.id, idx, activeProjectId, display.collapseState)
+      }
+      val nextState = if (allCollapsed) {
+        SidebarProjectCollapseState(collapsed = emptySet(), expanded = allIds)
+      } else {
+        SidebarProjectCollapseState(collapsed = allIds, expanded = emptySet())
+      }
+      SidebarPreferencesStore.writeCollapseState(getApplication(), gatewayId, nextState)
+      state.copy(sidebarDisplay = display.copy(
+        collapseState = nextState,
+        expandedProjectIds = if (allCollapsed) display.expandedProjectIds else emptySet(),
+      ))
+    }
+  }
+
+  internal fun toggleSidebarProjectExpanded(projectId: String) {
+    val display = mutableState.value.sidebarDisplay
+    if (projectId in display.expandedProjectIds) {
+      mutableState.update { state ->
+        state.copy(sidebarDisplay = state.sidebarDisplay.copy(
+          expandedProjectIds = state.sidebarDisplay.expandedProjectIds - projectId,
+        ))
+      }
+      return
+    }
+    val group = display.projectGroups.firstOrNull { it.project.id == projectId } ?: return
+    if (!group.sessionHasMore) {
+      mutableState.update { state ->
+        state.copy(sidebarDisplay = state.sidebarDisplay.copy(
+          expandedProjectIds = state.sidebarDisplay.expandedProjectIds + projectId,
+        ))
+      }
+      return
+    }
+    if (projectId in display.loadingProjectIds) return
+    val gatewayId = mutableState.value.profile?.gatewayId ?: return
+    val assistantId = mutableState.value.me.agent?.conversationId
+    mutableState.update { state ->
+      state.copy(sidebarDisplay = state.sidebarDisplay.copy(
+        loadingProjectIds = state.sidebarDisplay.loadingProjectIds + projectId,
+      ))
+    }
+    viewModelScope.launch {
+      try {
+        val fetched = runInterruptible(Dispatchers.IO) { conversations.projectConversations(projectId) }
+          .filter { it.id != assistantId && it.status != "archived" }
+        if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
+        mutableState.update { state ->
+          val currentDisplay = state.sidebarDisplay
+          val ordered = if (currentDisplay.sortBy == SidebarSortBy.Recent) {
+            fetched.sortedByDescending { SidebarOrdering.parseTimestampMs(it.updatedAt) }
+          } else {
+            SidebarOrdering.orderItems(fetched, currentDisplay.layouts["project:$projectId"]) { it.id }
+          }
+          state.copy(sidebarDisplay = currentDisplay.copy(
+            projectGroups = currentDisplay.projectGroups.map { entry ->
+              if (entry.project.id == projectId) entry.copy(sessions = ordered, sessionTotal = ordered.size, sessionHasMore = false)
+              else entry
+            },
+            expandedProjectIds = currentDisplay.expandedProjectIds + projectId,
+            loadingProjectIds = currentDisplay.loadingProjectIds - projectId,
+          ))
+        }
+      } catch (error: CancellationException) {
+        throw error
+      } catch (_: Exception) {
+        mutableState.update { state ->
+          state.copy(sidebarDisplay = state.sidebarDisplay.copy(
+            expandedProjectIds = state.sidebarDisplay.expandedProjectIds + projectId,
+            loadingProjectIds = state.sidebarDisplay.loadingProjectIds - projectId,
+          ))
+        }
+      }
+    }
+  }
+
+  internal fun refreshSidebarModeData() {
+    val current = mutableState.value
+    if (current.profile == null || current.gatewayBusy || current.pairing) return
+    when {
+      current.sidebarDisplay.archivedOnly -> loadSidebarArchived(more = false)
+      current.sidebarDisplay.groupBy == SidebarGroupBy.Projects -> loadSidebarProjects()
+      else -> loadSidebarProjectNamesIfNeeded()
+    }
+  }
+
+  internal fun loadSidebarProjects() {
+    val current = mutableState.value
+    val gatewayId = current.profile?.gatewayId ?: return
+    if (current.gatewayBusy || current.pairing) return
+    val assistantId = current.me.agent?.conversationId
+    val selectedId = current.selectedConversationId
+    sidebarProjectsJob?.cancel()
+    mutableState.update { state ->
+      state.copy(sidebarDisplay = state.sidebarDisplay.copy(projectsLoading = true, projectsError = false))
+    }
+    sidebarProjectsJob = viewModelScope.launch {
+      try {
+        val payload = runInterruptible(Dispatchers.IO) { conversations.sidebarChatList(selectedId) }
+        if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
+        mutableState.update { state ->
+          val display = state.sidebarDisplay
+          val filteredGroups = payload.projects.map { group ->
+            val sessions = group.sessions.filter { it.id != assistantId && it.status != "archived" }
+            group.copy(sessions = sessions, sessionTotal = maxOf(group.sessionTotal, sessions.size))
+          }
+          val orderedGroups = SidebarOrdering.orderProjectGroups(filteredGroups, display.sortBy, payload.layouts)
+          val filteredPinned = payload.pinned.filter { it.id != assistantId && it.status != "archived" }
+          val orderedPinned = SidebarOrdering.orderItems(filteredPinned, payload.layouts["pinned"]) { it.id }
+          val filteredInbox = payload.inbox.filter { it.id != assistantId && it.status != "archived" }
+            .sortedByDescending { SidebarOrdering.parseTimestampMs(it.updatedAt) }
+          val orderedInbox = if (display.sortBy == SidebarSortBy.Recent) filteredInbox
+          else SidebarOrdering.orderItems(filteredInbox, payload.layouts["inbox"]) { it.id }
+          val names = display.projectNames.toMutableMap()
+          orderedGroups.forEach { names[it.project.id] = it.project.name }
+          state.copy(sidebarDisplay = display.copy(
+            projectGroups = orderedGroups,
+            inboxSessions = orderedInbox,
+            pinnedSessions = orderedPinned,
+            projectNames = names,
+            layouts = payload.layouts,
+            projectsLoading = false,
+            projectsError = false,
+          ))
+        }
+      } catch (error: CancellationException) {
+        throw error
+      } catch (_: Exception) {
+        if (mutableState.value.profile?.gatewayId == gatewayId) {
+          mutableState.update { state ->
+            state.copy(sidebarDisplay = state.sidebarDisplay.copy(projectsLoading = false, projectsError = true))
+          }
+        }
+      }
+    }
+  }
+
+  internal fun loadSidebarArchived(more: Boolean) {
+    val current = mutableState.value
+    val gatewayId = current.profile?.gatewayId ?: return
+    if (current.gatewayBusy || current.pairing) return
+    val offset = if (more) current.sidebarDisplay.archivedNextOffset ?: return else 0
+    val assistantId = current.me.agent?.conversationId
+    sidebarArchivedJob?.cancel()
+    mutableState.update { state ->
+      state.copy(sidebarDisplay = state.sidebarDisplay.copy(archivedLoading = true, archivedError = false))
+    }
+    sidebarArchivedJob = viewModelScope.launch {
+      try {
+        val page = runInterruptible(Dispatchers.IO) { conversations.archivedConversations(offset = offset) }
+        if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
+        val filtered = page.items.filter { it.id != assistantId }
+        mutableState.update { state ->
+          val display = state.sidebarDisplay
+          val retained = if (more) display.archivedConversations else emptyList()
+          val seen = retained.mapTo(mutableSetOf()) { it.id }
+          state.copy(sidebarDisplay = display.copy(
+            archivedConversations = retained + filtered.filter { seen.add(it.id) },
+            archivedNextOffset = if (page.hasMore && page.items.isNotEmpty()) offset + page.items.size else null,
+            archivedLoading = false,
+            archivedError = false,
+          ))
+        }
+        loadSidebarProjectNamesIfNeeded()
+      } catch (error: CancellationException) {
+        throw error
+      } catch (_: Exception) {
+        if (mutableState.value.profile?.gatewayId == gatewayId) {
+          mutableState.update { state ->
+            state.copy(sidebarDisplay = state.sidebarDisplay.copy(archivedLoading = false, archivedError = true))
+          }
+        }
+      }
+    }
+  }
+
+  private fun loadSidebarProjectNamesIfNeeded() {
+    val current = mutableState.value
+    val gatewayId = current.profile?.gatewayId ?: return
+    if (current.sidebarDisplay.projectNames.isNotEmpty()) return
+    viewModelScope.launch {
+      try {
+        val list = runInterruptible(Dispatchers.IO) { progressRepository.projects() }
+        if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
+        mutableState.update { state ->
+          val names = state.sidebarDisplay.projectNames.toMutableMap()
+          list.forEach { names[it.id] = it.name }
+          state.copy(sidebarDisplay = state.sidebarDisplay.copy(projectNames = names))
+        }
+      } catch (_: Exception) {
+        // Optional subtitle metadata.
+      }
+    }
   }
 
   fun updateConversationSearch(text: String) {
@@ -6138,10 +6419,28 @@ class GatewayViewModel internal constructor(application: Application, private va
       try {
         runInterruptible(Dispatchers.IO) { conversations.setArchived(id, archived) }
         if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
-        mutableState.update { it.copy(archivingConversationId = null) }
+        mutableState.update { state ->
+          val display = state.sidebarDisplay
+          val updatedDisplay = if (archived) {
+            display.copy(
+              pinnedSessions = display.pinnedSessions.filterNot { it.id == id },
+              inboxSessions = display.inboxSessions.filterNot { it.id == id },
+              projectGroups = display.projectGroups.map { group ->
+                val remaining = group.sessions.filterNot { it.id == id }
+                val removed = group.sessions.size - remaining.size
+                group.copy(sessions = remaining, sessionTotal = maxOf(remaining.size, group.sessionTotal - removed))
+              },
+            )
+          } else {
+            display.copy(archivedConversations = display.archivedConversations.filterNot { it.id == id })
+          }
+          state.copy(archivingConversationId = null, sidebarDisplay = updatedDisplay)
+        }
         persistRecentConversations()
         val recents = mutableState.value.recentConversations
-        if (recents != null && recents.size < 20 && mutableState.value.recentConversationsNextOffset != null) {
+        if (!archived) {
+          loadRecentConversations()
+        } else if (recents != null && recents.size < 20 && mutableState.value.recentConversationsNextOffset != null) {
           loadRecentConversations()
         }
         loadConversations()

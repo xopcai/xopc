@@ -1933,6 +1933,27 @@
     {"name": "chat_schedule_watch_prompt_label", "value": "Background check"},
     {"name": "chat_schedule_watcher_agent_label", "value": "Watcher agent"},
     {"name": "chat_schedule_watcher_model_label", "value": "Watcher model"},
-    {"name": "chat_schedule_watcher_section", "value": "Watcher runtime"}
+    {"name": "chat_schedule_watcher_section", "value": "Watcher runtime"},
+    {"name": "sidebar_display_options", "value": "Display options"},
+    {"name": "sidebar_group_by", "value": "Group By"},
+    {"name": "sidebar_group_project", "value": "Project"},
+    {"name": "sidebar_group_recent", "value": "Recent"},
+    {"name": "sidebar_sort_by", "value": "Sort By"},
+    {"name": "sidebar_sort_manual", "value": "Manual Order"},
+    {"name": "sidebar_sort_recent", "value": "Recent Activity"},
+    {"name": "sidebar_archived_only", "value": "Archived Only"},
+    {"name": "sidebar_archived_empty", "value": "No archived chats"},
+    {"name": "sidebar_projects_heading", "value": "Projects"},
+    {"name": "sidebar_new_project", "value": "New project"},
+    {"name": "sidebar_standalone_heading", "value": "Standalone conversations"},
+    {"name": "sidebar_collapse_all", "value": "Collapse all projects"},
+    {"name": "sidebar_expand_all", "value": "Expand all projects"},
+    {"name": "sidebar_show_more", "value": "Show more"},
+    {"name": "sidebar_show_more_count", "value": "Show %d more"},
+    {"name": "sidebar_show_less", "value": "Collapse"},
+    {"name": "sidebar_period_today", "value": "Today"},
+    {"name": "sidebar_period_yesterday", "value": "Yesterday"},
+    {"name": "sidebar_period_older", "value": "Older"},
+    {"name": "sidebar_time_just_now", "value": "now"}
   ]
 }

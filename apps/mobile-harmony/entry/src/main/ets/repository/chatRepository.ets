@@ -21,6 +21,11 @@ import {
   XopcSecretRequestResponseResult
 } from '../model/chat';
 import { XopcProjectResult } from '../model/workspace';
+import {
+  XopcSidebarChatListPayload,
+  XopcSidebarProjectGroup,
+  XopcSidebarProjectInfo,
+} from '../common/sidebarPreferences';
 
 interface XopcSuggestionFeedback { suggestionId: string; impressionId: string; event: string; edited?: boolean; }
 interface XopcPreparationRetry { operationId: string; expectedRevision: number; idempotencyKey: string; executionMode?: string; }
@@ -38,6 +43,40 @@ interface XopcTaskInputPayload { conversationId?: string; state?: XopcTaskInputS
 interface XopcTaskInputResponse { ok: boolean; payload?: XopcTaskInputPayload; }
 interface XopcAbortResult { aborted?: boolean; idle?: boolean; }
 interface XopcRecentConversationPage extends XopcSessionList { nextOffset: number | null; }
+interface XopcSidebarProjectWire {
+  id?: string;
+  name?: string;
+  status?: string;
+  updatedAt?: number;
+  pinnedAt?: number;
+}
+interface XopcSidebarProjectGroupWire {
+  project?: XopcSidebarProjectWire;
+  sessions?: XopcSessionItem[];
+  sessionTotal?: number;
+  sessionHasMore?: boolean;
+}
+interface XopcSidebarProjectsPageWire {
+  items?: XopcSidebarProjectGroupWire[];
+}
+interface XopcSidebarInboxPageWire {
+  items?: XopcSessionItem[];
+}
+interface XopcSidebarLayoutBucketWire {
+  itemIds?: string[];
+}
+interface XopcSidebarChatListResponse {
+  ok?: boolean;
+  projects?: XopcSidebarProjectsPageWire;
+  inbox?: XopcSidebarInboxPageWire;
+  pinned?: XopcSessionItem[];
+  layouts?: Record<string, XopcSidebarLayoutBucketWire>;
+}
+interface XopcProjectSessionsResponse {
+  ok?: boolean;
+  sessions?: XopcSessionItem[];
+  items?: XopcSessionItem[];
+}
 
 let recentLoad: Promise<XopcRecentConversationPage> | undefined;
 let recentConnection: number = -1;
@@ -222,6 +261,66 @@ export class XopcChatRepository {
     if (result.items.some((item: XopcSessionItem): boolean => !item || typeof item.key !== 'string' || !item.key
       || typeof item.updatedAt !== 'string' || typeof item.messageCount !== 'number')) throw new Error('INVALID_SESSION_LIST');
     return result;
+  }
+
+  async sidebarChatList(includeConversationId: string = ''): Promise<XopcSidebarChatListPayload> {
+    const connection = gatewaySession.connectionRevision();
+    let path = '/api/sidebar/chat-list?projectLimit=12&projectOffset=0&sessionPreviewLimit=5&inboxLimit=20&inboxOffset=0&staleDays=60';
+    if (includeConversationId.trim()) {
+      path += '&includeConversationId=' + encodeURIComponent(includeConversationId.trim());
+    }
+    const raw = JSON.parse(await gatewaySession.request(path)) as XopcSidebarChatListResponse;
+    gatewaySession.assertConnection(connection);
+    const projects: XopcSidebarProjectGroup[] = [];
+    const rawGroups = Array.isArray(raw.projects?.items) ? raw.projects!.items! : [];
+    for (const entry of rawGroups) {
+      const p = entry.project;
+      if (!p || typeof p.id !== 'string' || !p.id) continue;
+      const info: XopcSidebarProjectInfo = {
+        id: p.id,
+        name: typeof p.name === 'string' && p.name.trim() ? p.name.trim() : p.id,
+        status: typeof p.status === 'string' ? p.status : 'active',
+        updatedAt: typeof p.updatedAt === 'number' ? p.updatedAt : 0,
+        pinnedAt: typeof p.pinnedAt === 'number' && p.pinnedAt > 0 ? p.pinnedAt : undefined,
+      };
+      const sessions = Array.isArray(entry.sessions)
+        ? entry.sessions.filter((item: XopcSessionItem): boolean => !!item && typeof item.key === 'string' && item.key.length > 0)
+        : [];
+      const sessionTotal = typeof entry.sessionTotal === 'number' ? entry.sessionTotal : sessions.length;
+      const sessionHasMore = typeof entry.sessionHasMore === 'boolean' ? entry.sessionHasMore : sessionTotal > sessions.length;
+      projects.push({ project: info, sessions, sessionTotal, sessionHasMore });
+    }
+    const inbox = Array.isArray(raw.inbox?.items)
+      ? raw.inbox!.items!.filter((item: XopcSessionItem): boolean => !!item && typeof item.key === 'string' && item.key.length > 0)
+      : [];
+    const pinned = Array.isArray(raw.pinned)
+      ? raw.pinned.filter((item: XopcSessionItem): boolean => !!item && typeof item.key === 'string' && item.key.length > 0)
+      : [];
+    const layouts: Record<string, string[]> = {};
+    if (raw.layouts) {
+      for (const key of Object.keys(raw.layouts)) {
+        const bucket = raw.layouts[key];
+        if (bucket && Array.isArray(bucket.itemIds)) {
+          layouts[key] = bucket.itemIds.filter((id: string): boolean => typeof id === 'string' && id.length > 0);
+        }
+      }
+    }
+    return { projects, inbox, pinned, layouts };
+  }
+
+  async archivedList(offset: number = 0, limit: number = 20): Promise<XopcSessionList> {
+    return this.list('', offset, limit, '', true, '&excludeAutomationRuns=true&status=archived');
+  }
+
+  async projectSessions(projectId: string): Promise<XopcSessionItem[]> {
+    const connection = gatewaySession.connectionRevision();
+    const raw = JSON.parse(await gatewaySession.request(
+      '/api/projects/' + encodeURIComponent(projectId) + '/sessions?limit=100',
+    )) as XopcProjectSessionsResponse;
+    gatewaySession.assertConnection(connection);
+    const list = Array.isArray(raw.sessions) ? raw.sessions : Array.isArray(raw.items) ? raw.items : [];
+    return list.filter((item: XopcSessionItem): boolean =>
+      !!item && typeof item.key === 'string' && item.key.length > 0 && item.status !== 'archived');
   }
   async create(projectId?: string | null, agentId?: string, executionMode?: string, agentSetupLanguage?: string): Promise<string> {
     const scope = localSessionStore.scope();
@@ -669,7 +768,7 @@ export class XopcChatRepository {
     try {
       await gatewaySession.request(action === 'delete' ? path : path + '/' + action, action === 'delete' ? 'DELETE' : 'POST', '{}');
       gatewaySession.assertConnection(connection);
-      if (action === 'pin' || action === 'unpin' || action === 'delete') recentLoad = undefined;
+      if (action === 'pin' || action === 'unpin' || action === 'delete' || action === 'unarchive') recentLoad = undefined;
       if (action === 'delete' || action === 'archive' || action === 'reset') this.removeCachedRecent(id);
     } finally {
       if (gatewayId && (action === 'delete' || action === 'reset')) await chatHistoryCache.remove(gatewayId, id);

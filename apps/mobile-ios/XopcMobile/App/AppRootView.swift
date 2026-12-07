@@ -22,6 +22,8 @@ struct AppRootView: View {
     @State private var settingsPresented = false
     @State private var tabEditorRequest: BottomTabEditorRequest?
     @State private var sidebarOpen = false
+    @StateObject private var sidebarStore = ChatSidebarStore()
+    @State private var sidebarCreateProjectOpen = false
     @State private var sidebarRecents: [ConversationSummary] = []
     @State private var sidebarNextOffset: Int?
     @State private var sidebarRequest: UUID?
@@ -539,15 +541,18 @@ struct AppRootView: View {
         .task(id: sidebarPresented) {
             guard sidebarPresented else { return }
             let configuration = appState.gatewayConfiguration
+            sidebarStore.configure(scope: ComposerDraftStore.accountScope(configuration))
             async let agents: Void = loadDefaultAgent(using: configuration)
             async let attention: Void = loadAttention(using: configuration)
             await loadSidebarHistory(refresh: true)
+            await refreshSidebarModeData(using: configuration)
             await agents
             await attention
         }
         .onChange(of: ComposerDraftStore.accountScope(appState.gatewayConfiguration)) {
             sidebarMenuConversationID = nil
             setSidebar(false)
+            sidebarStore.configure(scope: ComposerDraftStore.accountScope(appState.gatewayConfiguration))
             sidebarRecents = []
             sidebarRenameTarget = nil
             sidebarDeleteTarget = nil
@@ -1618,6 +1623,7 @@ struct AppRootView: View {
     private var sidebar: some View {
         let configuration = appState.gatewayConfiguration
         return ChatSidebarView(
+            store: sidebarStore,
             menuConversationID: $sidebarMenuConversationID,
             onClose: { setSidebar(false) },
             onNavigate: { route in
@@ -1628,6 +1634,7 @@ struct AppRootView: View {
                 leaveLinkedProject()
                 startNew()
             },
+            onCreateProject: { sidebarCreateProjectOpen = true },
             recentConversations: sidebarRecents.filter { $0.key != appState.assistantConversation?.id },
             unreadByConversation: unreadState.itemsByConversation(using: configuration),
             hasUnreadSummary: unreadState.hasSummary(using: configuration),
@@ -1645,12 +1652,47 @@ struct AppRootView: View {
                 Task { await loadSidebarHistory(refresh: false) }
             },
             onRetry: { Task { await loadSidebarHistory(refresh: sidebarNextOffset == nil) } },
+            onReloadProjects: {
+                Task { await refreshSidebarModeData(using: configuration) }
+            },
+            onToggleProjectExpanded: { projectID in
+                Task {
+                    await sidebarStore.toggleProjectExpanded(
+                        projectID, gateway: GatewayClient(configuration: configuration),
+                        assistantID: appState.assistantConversation?.id
+                    )
+                }
+            },
+            onLoadMoreArchived: {
+                Task {
+                    await sidebarStore.loadArchived(
+                        gateway: GatewayClient(configuration: configuration), refresh: false,
+                        assistantID: appState.assistantConversation?.id
+                    )
+                }
+            },
+            onRetryArchived: {
+                Task {
+                    await sidebarStore.loadArchived(
+                        gateway: GatewayClient(configuration: configuration), refresh: sidebarStore.archivedNextOffset == nil,
+                        assistantID: appState.assistantConversation?.id
+                    )
+                }
+            },
+            onDisplayOptionsChanged: {
+                Task { await refreshSidebarModeData(using: configuration) }
+            },
             canDelete: canDeleteSidebarConversation,
             onConversationAction: handleSidebarConversationAction
         )
         .background { sidebarConversationPrompts }
         .sheet(item: $sidebarShareTarget) { conversation in
             ConversationShareView(configuration: appState.gatewayConfiguration, conversationID: conversation.id)
+        }
+        .sheet(isPresented: $sidebarCreateProjectOpen) {
+            ProjectManageView(configuration: configuration) { _ in
+                Task { await refreshSidebarModeData(using: configuration) }
+            }
         }
     }
 
@@ -1721,7 +1763,7 @@ struct AppRootView: View {
             if canDeleteSidebarConversation(conversation) {
                 sidebarDeleteTarget = conversation
             }
-        case .pin, .unpin, .archive:
+        case .pin, .unpin, .archive, .unarchive:
             Task { await mutateSidebarConversation(conversation, action: action) }
         }
     }
@@ -1752,6 +1794,12 @@ struct AppRootView: View {
             if sidebarPresented, sidebarRecents.count < 20, sidebarNextOffset != nil {
                 Task { await loadSidebarHistory(refresh: false) }
             }
+            if sidebarPresented, action == .unarchive {
+                Task {
+                    await loadSidebarHistory(refresh: true)
+                    await refreshSidebarModeData(using: configuration)
+                }
+            }
         } catch {
             if configuration == appState.gatewayConfiguration {
                 rollbackSidebarMutation(action, original: originalConversation, originalIndex: originalIndex)
@@ -1767,6 +1815,7 @@ struct AppRootView: View {
         case .pin: try await gateway.mutateConversation(id: conversation.id, action: .pin)
         case .unpin: try await gateway.mutateConversation(id: conversation.id, action: .unpin)
         case .archive: try await gateway.mutateConversation(id: conversation.id, action: .archive)
+        case .unarchive: try await gateway.mutateConversation(id: conversation.id, action: .unarchive)
         case .delete: try await gateway.deleteConversation(id: conversation.id)
         case .rename: try await gateway.renameConversation(id: conversation.id, name: title)
         case .markRead, .share: return false
@@ -1777,6 +1826,7 @@ struct AppRootView: View {
     private func applySidebarMutation(
         _ action: SidebarConversationAction, conversation: ConversationSummary, title: String, deletingCurrent: Bool
     ) {
+        sidebarStore.applyLocalMutation(action, conversation: conversation, title: title)
         if action == .delete || action == .archive {
             sidebarRecents.removeAll { $0.id == conversation.id }
             if action == .delete {
@@ -1811,6 +1861,24 @@ struct AppRootView: View {
             if action == .rename {
                 appState.updateConversationTitle(id: original.id, title: original.displayName)
             }
+        }
+    }
+
+    private func refreshSidebarModeData(using configuration: GatewayConfiguration) async {
+        guard sidebarPresented, configuration == appState.gatewayConfiguration else { return }
+        let gateway = GatewayClient(configuration: configuration)
+        let assistantID = appState.assistantConversation?.id
+        if sidebarStore.archivedOnly {
+            await sidebarStore.loadArchived(gateway: gateway, refresh: true, assistantID: assistantID)
+        } else if sidebarStore.groupBy == .projects {
+            await sidebarStore.loadProjects(
+                gateway: gateway,
+                includeConversationID: appState.activeConversation?.id,
+                assistantID: assistantID,
+                recentFallback: sidebarRecents
+            )
+        } else {
+            await sidebarStore.loadProjectNamesIfNeeded(gateway: gateway)
         }
     }
 
