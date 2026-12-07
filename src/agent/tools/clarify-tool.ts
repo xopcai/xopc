@@ -91,18 +91,22 @@ export function createClarifyTool(deps: ClarifyToolDeps): AgentTool {
       'WHEN TO USE:\n' +
       '- Ambiguous instructions with multiple valid interpretations\n' +
       '- Missing critical information (which file, which approach, etc.)\n' +
+      '- Tailored, high-impact deliverables (e.g. executive deck, vendor/tool selection, architecture plan) where missing key premises (team size, budget, deployment, business domain, audience priority) would force you to guess or fill the answer with generic "[ ]" placeholders — even if the user casually says "help me decide" without explicitly opting out of questions\n' +
       '- Confirming destructive or irreversible actions\n\n' +
       'WHEN NOT TO USE:\n' +
       '- When you can reasonably infer the answer from context\n' +
       '- For trivial decisions that do not affect the task\n' +
-      '- When the user explicitly said "just do it" or "your choice"\n\n' +
+      '- When the user explicitly opted out of questions (e.g. "don\'t ask me", "pick the style yourself") on a low-stakes drafting or creative task where reasonable defaults are harmless\n' +
+      '- When the user explicitly asks for an interactive comparison card, preference form, chart, or HTML preview — render the requested UI directly (marking estimated/illustrative fields clearly if needed) instead of blocking with clarify\n\n' +
       'WRITING & STRUCTURE RULES (strictly follow to minimize user reading effort):\n' +
       '- Keep each question to one crisp sentence (aim for <= 35 Chinese chars or <= 18 words); never repeat options inside the question\n' +
-      '- Use 2–4 distinct, scannable choices whenever possible; keep labels short (2–10 chars / 1–4 words)\n' +
+      '- Use 2–4 distinct, mutually exclusive decision choices whenever possible (strategy, scope, tone, confirm/cancel); keep labels short (2–10 chars / 1–4 words)\n' +
+      '- Never fabricate pseudo-choices that merely ask the user to type information (e.g. "Provide path" vs "Share scope"); when free-form input is needed, use a schemaVersion=2 `text` question and pair it with a separate `single_choice` question for real decision branches\n' +
       '- Add choice descriptions only when the label alone is ambiguous (<= 1 short phrase)\n' +
       '- Never include an "Other / Custom" choice — the UI natively provides custom input\n' +
       '- Set recommendedChoiceId when one option is clearly the best default\n' +
-      '- Combine into 1 question whenever possible; use multi-question (v2) only for 2–3 genuinely independent decisions',
+      '- Use 1 question when one decision suffices; use multi-question (schemaVersion=2, 2–3 questions) whenever there are 2–3 genuinely independent blocking decisions (e.g. missing context + compatibility strategy/tone) instead of cramming multiple blanks into one question\n' +
+      '- Keep any accompanying assistant prose to at most 1 short sentence; never repeat the card question or choices in prose',
     parameters: ClarifySchema,
     supportsParallel: false,
     executionMode: 'sequential',
