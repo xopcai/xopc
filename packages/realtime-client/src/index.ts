@@ -47,8 +47,8 @@ export type SubscriptionSyncStatus = 'empty' | 'cached' | 'synchronizing' | 'liv
 
 export interface SubscriptionState {
   readonly status: SubscriptionSyncStatus;
-  readonly cursor?: number;
-  readonly error?: string;
+  readonly cursor?: number | undefined;
+  readonly error?: string | undefined;
   readonly hasData: boolean;
 }
 
@@ -58,8 +58,8 @@ export interface TransportState {
   readonly attempt: number;
   readonly generation: number;
   readonly retryAt: number | null;
-  readonly error?: string;
-  readonly blockedReason?: TransportBlockedReason;
+  readonly error?: string | undefined;
+  readonly blockedReason?: TransportBlockedReason | undefined;
   readonly network: NetworkStatus;
 }
 

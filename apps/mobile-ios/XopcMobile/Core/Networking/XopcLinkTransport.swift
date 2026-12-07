@@ -3,15 +3,15 @@ import Network
 import Security
 
 #if canImport(XopcLinkFFI)
-import XopcLinkFFI
+    import XopcLinkFFI
 #endif
 
 enum XopcLinkPathKind: String, Codable, Sendable {
     case directLan = "direct_lan"
     case directIpv6 = "direct_ipv6"
     case directIpv4 = "direct_ipv4"
-    case relay = "relay"
-    case unknown = "unknown"
+    case relay
+    case unknown
 }
 
 struct XopcLinkPathSnapshot: Codable, Sendable {
@@ -59,7 +59,7 @@ actor XopcLinkTransport {
     private static let keychainAccount = "iroh-client-secret-key"
 
     #if canImport(XopcLinkFFI)
-    private var handle: OpaquePointer?
+        private var handle: OpaquePointer?
     #endif
     private var clientEndpointId: String?
     private var localGuardToken: String?
@@ -68,9 +68,9 @@ actor XopcLinkTransport {
 
     var isNativeAvailable: Bool {
         #if canImport(XopcLinkFFI)
-        return true
+            return true
         #else
-        return false
+            return false
         #endif
     }
 
@@ -82,98 +82,104 @@ actor XopcLinkTransport {
             return (id, token)
         }
         #if canImport(XopcLinkFFI)
-        let secretKeyHex = try loadOrCreateSecretKeyHex()
-        let configObject: [String: Any] = [
-            "secretKeyHex": secretKeyHex,
-            "relayUrls": relayURLs,
-            "discoveryUrl": discoveryURL,
-            "disableRelays": false
-        ]
-        let configData = try JSONSerialization.data(withJSONObject: configObject)
-        let configJSON = String(bytes: configData, encoding: .utf8) ?? "{}"
-        var outPtr: UnsafeMutablePointer<CChar>?
-        let rawHandle = configJSON.withCString { cStr in
-            xopc_link_client_start(cStr, &outPtr)
-        }
-        defer {
-            if let outPtr { xopc_link_string_free(outPtr) }
-        }
-        let responseText = outPtr.map { String(cString: $0) } ?? "{}"
-        guard let rawHandle,
-              let respData = responseText.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
-              json["ok"] as? Bool == true,
-              let endpointId = json["clientEndpointId"] as? String,
-              let guardToken = json["localGuardToken"] as? String
-        else {
-            throw XopcLinkTransportError.runtimeFailed(responseText)
-        }
-        self.handle = rawHandle
-        self.clientEndpointId = endpointId
-        self.localGuardToken = guardToken
-        startNetworkMonitor()
-        return (endpointId, guardToken)
+            let secretKeyHex = try loadOrCreateSecretKeyHex()
+            let configObject: [String: Any] = [
+                "secretKeyHex": secretKeyHex,
+                "relayUrls": relayURLs,
+                "discoveryUrl": discoveryURL,
+                "disableRelays": false
+            ]
+            let configData = try JSONSerialization.data(withJSONObject: configObject)
+            let configJSON = String(bytes: configData, encoding: .utf8) ?? "{}"
+            var outPtr: UnsafeMutablePointer<CChar>?
+            let rawHandle = configJSON.withCString { cStr in
+                xopc_link_client_start(cStr, &outPtr)
+            }
+            defer {
+                if let outPtr {
+                    xopc_link_string_free(outPtr)
+                }
+            }
+            let responseText = outPtr.map { String(cString: $0) } ?? "{}"
+            guard let rawHandle,
+                  let respData = responseText.data(using: .utf8),
+                  let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
+                  json["ok"] as? Bool == true,
+                  let endpointId = json["clientEndpointId"] as? String,
+                  let guardToken = json["localGuardToken"] as? String
+            else {
+                throw XopcLinkTransportError.runtimeFailed(responseText)
+            }
+            handle = rawHandle
+            clientEndpointId = endpointId
+            localGuardToken = guardToken
+            startNetworkMonitor()
+            return (endpointId, guardToken)
         #else
-        throw XopcLinkTransportError.nativeLibraryUnavailable
+            throw XopcLinkTransportError.nativeLibraryUnavailable
         #endif
     }
 
     func ensurePeerProxy(for peer: P2pLinkInvitation) throws -> XopcLinkPeerProxy {
         #if canImport(XopcLinkFFI)
-        guard let handle, let guardToken = localGuardToken else {
-            throw XopcLinkTransportError.runtimeFailed("XopcLinkTransport not started")
-        }
-        let payload: [String: Any] = [
-            "endpointId": peer.endpointId,
-            "relayUrl": peer.relayUrl.absoluteString
-        ]
-        let data = try JSONSerialization.data(withJSONObject: payload)
-        let jsonStr = String(bytes: data, encoding: .utf8) ?? "{}"
-        let resultPtr = jsonStr.withCString { xopc_link_client_ensure_peer_proxy(handle, $0) }
-        defer {
-            if let resultPtr { xopc_link_string_free(resultPtr) }
-        }
-        let text = resultPtr.map { String(cString: $0) } ?? "{}"
-        guard let respData = text.data(using: .utf8),
-              let parsed = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
-              parsed["ok"] as? Bool == true,
-              let baseStr = parsed["localBaseUrl"] as? String,
-              let wsStr = parsed["localWsUrl"] as? String,
-              let baseURL = URL(string: baseStr),
-              let wsURL = URL(string: wsStr)
-        else {
-            throw XopcLinkTransportError.runtimeFailed(text)
-        }
-        return XopcLinkPeerProxy(localBaseURL: baseURL, localWsURL: wsURL, localGuardToken: guardToken)
+            guard let handle, let guardToken = localGuardToken else {
+                throw XopcLinkTransportError.runtimeFailed("XopcLinkTransport not started")
+            }
+            let payload: [String: Any] = [
+                "endpointId": peer.endpointId,
+                "relayUrl": peer.relayUrl.absoluteString
+            ]
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            let jsonStr = String(bytes: data, encoding: .utf8) ?? "{}"
+            let resultPtr = jsonStr.withCString { xopc_link_client_ensure_peer_proxy(handle, $0) }
+            defer {
+                if let resultPtr {
+                    xopc_link_string_free(resultPtr)
+                }
+            }
+            let text = resultPtr.map { String(cString: $0) } ?? "{}"
+            guard let respData = text.data(using: .utf8),
+                  let parsed = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
+                  parsed["ok"] as? Bool == true,
+                  let baseStr = parsed["localBaseUrl"] as? String,
+                  let wsStr = parsed["localWsUrl"] as? String,
+                  let baseURL = URL(string: baseStr),
+                  let wsURL = URL(string: wsStr)
+            else {
+                throw XopcLinkTransportError.runtimeFailed(text)
+            }
+            return XopcLinkPeerProxy(localBaseURL: baseURL, localWsURL: wsURL, localGuardToken: guardToken)
         #else
-        throw XopcLinkTransportError.nativeLibraryUnavailable
+            throw XopcLinkTransportError.nativeLibraryUnavailable
         #endif
     }
 
     func notifyNetworkChanged() {
         #if canImport(XopcLinkFFI)
-        guard let handle else { return }
-        if let ptr = xopc_link_client_network_changed(handle) {
-            xopc_link_string_free(ptr)
-        }
+            guard let handle else { return }
+            if let ptr = xopc_link_client_network_changed(handle) {
+                xopc_link_string_free(ptr)
+            }
         #endif
     }
 
     func peerPathSnapshot(endpointId: String) -> XopcLinkPathSnapshot? {
         #if canImport(XopcLinkFFI)
-        guard let handle else { return nil }
-        let ptr = endpointId.withCString { xopc_link_client_peer_path(handle, $0) }
-        defer {
-            if let ptr { xopc_link_string_free(ptr) }
-        }
-        guard let ptr,
-              let data = String(cString: ptr).data(using: .utf8),
-              let envelope = try? JSONDecoder().decode(PathEnvelope.self, from: data),
-              envelope.ok
-        else { return nil }
-        return envelope.path
+            guard let handle else { return nil }
+            let ptr = endpointId.withCString { xopc_link_client_peer_path(handle, $0) }
+            defer {
+                if let ptr {
+                    xopc_link_string_free(ptr)
+                }
+            }
+            guard let ptr,
+                  let data = String(cString: ptr).data(using: .utf8),
+                  let envelope = try? JSONDecoder().decode(PathEnvelope.self, from: data),
+                  envelope.ok
+            else { return nil }
+            return envelope.path
         #else
-        return nil
+            return nil
         #endif
     }
 
@@ -190,10 +196,10 @@ actor XopcLinkTransport {
         pathMonitor?.cancel()
         pathMonitor = nil
         #if canImport(XopcLinkFFI)
-        if let handle {
-            xopc_link_client_close(handle)
-            self.handle = nil
-        }
+            if let handle {
+                xopc_link_client_close(handle)
+                self.handle = nil
+            }
         #endif
         localGuardToken = nil
     }

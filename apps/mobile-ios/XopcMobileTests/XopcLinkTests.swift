@@ -17,10 +17,10 @@ struct XopcLinkTests {
         #expect(p2pOnly.p2pLink?.discoveryUrl == nil)
     }
 
-    @Test func transportApplyLocalGuardOnlyTargetsLoopback() async {
+    @Test func transportApplyLocalGuardOnlyTargetsLoopback() async throws {
         let transport = XopcLinkTransport()
         #expect(await transport.isNativeAvailable == false)
-        var remote = URLRequest(url: URL(string: "https://gateway.example.com/api/health")!)
+        var remote = try URLRequest(url: #require(URL(string: "https://gateway.example.com/api/health")))
         await transport.applyLocalGuard(to: &remote)
         #expect(remote.value(forHTTPHeaderField: XopcLinkTransport.localGuardHeader) == nil)
     }
@@ -33,13 +33,13 @@ struct XopcLinkTests {
         bytes.append(contentsOf: [UInt8](repeating: 0x09, count: 32))
         let expiry: UInt32 = 1_893_456_000
         bytes.append(contentsOf: [
-            UInt8((expiry >> 24) & 0xff),
-            UInt8((expiry >> 16) & 0xff),
-            UInt8((expiry >> 8) & 0xff),
-            UInt8(expiry & 0xff)
+            UInt8((expiry >> 24) & 0xFF),
+            UInt8((expiry >> 16) & 0xFF),
+            UInt8((expiry >> 8) & 0xFF),
+            UInt8(expiry & 0xFF)
         ])
         bytes.append(includeDiscovery ? 0b0000_0011 : 0b0000_0001)
-        bytes.append(contentsOf: [UInt8](repeating: 0xab, count: 32))
+        bytes.append(contentsOf: [UInt8](repeating: 0xAB, count: 32))
         appendAscii(to: &bytes, "https://relay.xopc.ai/")
         if includeDiscovery {
             appendAscii(to: &bytes, "https://discovery.xopc.ai/pkarr")
@@ -59,7 +59,7 @@ struct XopcLinkTests {
 
     private func appendAscii(to bytes: inout [UInt8], _ value: String) {
         let utf8 = Array(value.utf8)
-        bytes.append(contentsOf: [UInt8((utf8.count >> 8) & 0xff), UInt8(utf8.count & 0xff)])
+        bytes.append(contentsOf: [UInt8((utf8.count >> 8) & 0xFF), UInt8(utf8.count & 0xFF)])
         bytes.append(contentsOf: utf8)
     }
 }
