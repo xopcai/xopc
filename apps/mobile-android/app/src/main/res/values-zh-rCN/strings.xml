@@ -64,6 +64,12 @@
     <string name="gateways_check_all">检查全部连接</string>
     <string name="gateways_check">重新检查连接</string>
     <string name="gateways_switch">切换到此网关</string>
+    <string name="gateways_routes">连接线路</string>
+    <string name="gateways_route_current">当前线路</string>
+    <string name="gateways_route_tailscale">Tailscale</string>
+    <string name="gateways_route_public">公网隧道（FRP）</string>
+    <string name="gateways_route_https">自定义 HTTPS</string>
+    <string name="gateways_route_failed">无法连接所选线路，仍使用当前线路。</string>
     <string name="gateways_checking">正在检查连接…</string>
     <string name="gateways_online">连接正常</string>
     <string name="gateways_degraded">可连接 · 需要留意</string>

@@ -257,6 +257,18 @@
       "routeSetupReturnHint": "When the secure connection is ready, a one-time invitation is created automatically.",
       "mobileScan": "Scan with your phone",
       "mobileScanHint": "Open xopc on your phone, choose “Add Gateway”, then scan the QR code.",
+      "mobileRoutes": {
+        "title": "Connection route",
+        "first": "Tries first",
+        "fallbacks": "View fallback routes",
+        "fallbackHint": "If the first route is unreachable, the mobile app tries these addresses in order.",
+        "tailscaleHint": "Connect your phone to the same Tailscale network to use this route.",
+        "kind": {
+          "xopc-secure-link": "XOPC Secure Link (public tunnel)",
+          "tailscale": "Tailscale",
+          "custom-https": "Custom HTTPS"
+        }
+      },
       "browserConnect": "Connect browser extension",
       "browserConnectHint": "Copy the invitation and paste it into the unified connection field in the xopc Chrome extension.",
       "mobilePrepareTitle": "Prepare your phone first",
