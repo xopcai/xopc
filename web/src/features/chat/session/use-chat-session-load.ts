@@ -1,6 +1,7 @@
 import { beginJourney } from '@/lib/performance/diagnostics';
 import { SessionLoadQueue } from './session-load-queue';
 
+import { hydrateConversationUiSurfaces } from '@/features/chat/ui-surface/ui-surface-store';
 import { fetchAgentRuntimeModelsCached, fetchConfiguredModelsCached } from '../api/registry-api';
 import { patchSessionAgentConfigView } from './patch-session-agent-config-view';
 import { useCallback, useRef, type RefObject } from 'react';
@@ -187,6 +188,9 @@ export function useChatSessionLoad(deps: {
           initialLoad && shouldShowHistoryLoading(store().sessions[k]?.historyStatus);
         if (markHistoryLoading) {
           store().setSessionHistoryStatus(k, 'loading');
+        }
+        if (initialLoad) {
+          void hydrateConversationUiSurfaces(k);
         }
         // Observe rejection immediately: history can fail or become obsolete before config settles.
         const configRequest = initialLoad
