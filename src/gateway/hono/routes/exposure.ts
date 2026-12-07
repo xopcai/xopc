@@ -1,11 +1,11 @@
 import type { Hono, MiddlewareHandler } from 'hono';
 
-import type { Config } from '../../../config/schema.js';
 import { TailscaleServeSetupRequiredError } from '../../../infra/tailscale.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { getExposureManager } from '../../../remote-access/exposure-manager.js';
 import type { GatewayTailscaleMode } from '../../server-tailscale.js';
 import { consumeTunnelMutationLimit } from '../../../tunnel/tunnel-rate-limit.js';
+import { resolveGatewayServiceListenPort } from '../../host.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 function createExposureMutationRateLimitMiddleware(): MiddlewareHandler {
@@ -24,10 +24,6 @@ function createExposureMutationRateLimitMiddleware(): MiddlewareHandler {
   };
 }
 
-function resolveGatewayPort(config: Config): number {
-  return config.gateway?.port ?? 18790;
-}
-
 export function registerExposureRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const manager = getExposureManager();
 
@@ -42,7 +38,7 @@ export function registerExposureRoutes(authenticated: Hono, deps: AuthenticatedR
     const body = (await c.req.json().catch(() => ({}))) as { mode?: GatewayTailscaleMode };
     const mode = body.mode === 'funnel' ? 'funnel' : 'serve';
     const config = deps.service.currentConfig;
-    const port = resolveGatewayPort(config);
+    const port = deps.gatewayListener?.port ?? resolveGatewayServiceListenPort(deps.service);
     try {
       await manager.startTailscale(config, port, mode);
     } catch (err) {

@@ -836,14 +836,16 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     id: 'config',
     samplePaths: [
       '/api/config',
+      '/api/gateway/cors-origin-candidates',
       '/api/gateway/reveal-auth-secret',
       '/api/tools/web/reveal-search-api-key',
     ],
     match: prefixPaths(
       '/api/config',
-      // Secret reveal handlers live in config routes but use /api/gateway and
+      // Some config handlers use /api/gateway and
       // /api/tools paths; without these prefixes the extension-gateway bundle
       // matches first and returns 404 (no handler for multi-segment paths).
+      '/api/gateway/cors-origin-candidates',
       '/api/gateway/reveal-auth-secret',
       '/api/tools/web/reveal-search-api-key',
     ),

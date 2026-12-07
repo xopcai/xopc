@@ -1,12 +1,12 @@
 import { useShowAdvancedSettings } from '@/stores/settings-mode-store';
-import { ArrowRight, Smartphone } from 'lucide-react';
+import { ArrowRight, Laptop, Smartphone } from 'lucide-react';
 import { useCallback } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 
 import { Button } from '@/components/ui/button';
 import { PageTabs, type PageTabItem } from '@/components/ui/page-tabs';
-import { fetchDevicePairingReadiness } from '@/features/endpoint-tools/device-access-api';
+import { DEVICE_PAIRING_READINESS_KEY, fetchDevicePairingReadiness } from '@/features/endpoint-tools/device-access-api';
 import { RemoteAccessDocsLink } from '@/features/remote-access/remote-access-docs-link';
 import { RemoteAccessGuideTab } from '@/features/remote-access/remote-access-guide-tab';
 import { RemoteAccessLanTab } from '@/features/remote-access/remote-access-lan-tab';
@@ -31,10 +31,6 @@ import { useLocaleStore } from '@/stores/locale-store';
 
 function tabLabel(ra: ReturnType<typeof messages>['remoteAccess'], tab: RemoteAccessTabId): string {
   return ra.tabs[tab];
-}
-
-function tabIntro(ra: ReturnType<typeof messages>['remoteAccess'], tab: RemoteAccessTabId): string {
-  return ra.tabIntro[tab];
 }
 
 function tabDocsSection(tab: RemoteAccessTabId): RemoteAccessDocsSection | undefined {
@@ -65,11 +61,11 @@ function RemoteAccessTabPanel({
     case 'guide':
       return <RemoteAccessGuideTab onOpenTab={onOpenTab} />;
     case 'tailscale':
-      return <TailscaleServeSection embedded />;
+      return <TailscaleServeSection embedded showConnectionGuide />;
     case 'public':
       return <TunnelSettingsPanel embedded />;
     case 'reverse-proxy':
-      return <ReverseProxySection />;
+      return <ReverseProxySection showConnectionGuide />;
     case 'ssh':
       return <RemoteAccessSshTab />;
     case 'lan':
@@ -87,8 +83,9 @@ export function RemoteAccessHub() {
   const showAdvanced = useShowAdvancedSettings();
   const activeTab = parseRemoteAccessTab(searchParams.get('tab'));
   const pairingIntent = searchParams.get('intent') === 'mobile-pairing';
+  const hasPairingGuide = activeTab === 'tailscale' || activeTab === 'public' || activeTab === 'reverse-proxy';
   const pairingReadiness = useSWR(
-    pairingIntent ? 'device-pairing-readiness' : null,
+    hasToken && pairingIntent && !hasPairingGuide ? DEVICE_PAIRING_READINESS_KEY : null,
     fetchDevicePairingReadiness,
     { refreshInterval: 2_000 },
   );
@@ -108,8 +105,7 @@ export function RemoteAccessHub() {
     [setSearchParams],
   );
 
-  const intro = tabIntro(ra, activeTab);
-  const tabItems: PageTabItem<RemoteAccessTabId>[] = REMOTE_ACCESS_TABS.filter((tab) => showAdvanced || (tab !== "ssh" && tab !== "reverse-proxy") || tab === activeTab).map((tab) => ({
+  const tabItems: PageTabItem<RemoteAccessTabId>[] = REMOTE_ACCESS_TABS.filter((tab) => showAdvanced || (tab !== 'ssh' && tab !== 'reverse-proxy') || tab === activeTab).map((tab) => ({
     id: tab,
     label: tabLabel(ra, tab),
   }));
@@ -118,6 +114,7 @@ export function RemoteAccessHub() {
     <SettingsPageFrame>
       <SettingsPageHeader
         title={ra.pageTitle}
+        subtitle={ra.pageSubtitle}
         meta={
           <RemoteAccessDocsLink
             language={language}
@@ -126,13 +123,18 @@ export function RemoteAccessHub() {
             className="mt-1"
           />
         }
+        actions={hasToken ? (
+          <Button asChild>
+            <Link to="/settings/devices"><Laptop className="size-4" aria-hidden />{ra.connection.manageDevices}</Link>
+          </Button>
+        ) : undefined}
       />
 
       {!hasToken ? (
         <p className="text-sm text-fg-muted">{ra.guide.needToken}</p>
       ) : (
         <>
-          {pairingIntent ? (
+          {pairingIntent && !hasPairingGuide ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-accent-soft px-4 py-3">
               <div className="flex min-w-0 items-start gap-3">
                 <Smartphone className="mt-0.5 size-5 shrink-0 text-accent" aria-hidden />
@@ -164,6 +166,7 @@ export function RemoteAccessHub() {
             ariaLabel={ra.tabsAria}
             tabIdPrefix="remote-access-tab"
             panelIdPrefix="remote-access-panel"
+            scrollActiveIntoView
           />
 
           <SettingsTabPanel
@@ -172,7 +175,6 @@ export function RemoteAccessHub() {
             tabIdPrefix="remote-access-tab"
             panelIdPrefix="remote-access-panel"
             title={tabLabel(ra, activeTab)}
-            hint={activeTab !== 'public' ? intro : undefined}
             showHeading={false}
             framed={false}
           >

@@ -10,6 +10,7 @@ import {
   SettingsFormSectionHeader,
 } from '@/features/settings/settings-form-section';
 import { RemoteAccessDocsLink } from '@/features/remote-access/remote-access-docs-link';
+import { RemoteAccessConnectionGuide } from '@/features/remote-access/remote-access-connection-guide';
 import {
   fetchExposureStatus,
   startTailscaleExposure,
@@ -35,7 +36,10 @@ function TailscaleDownloadLink({ label }: { label: string }) {
   );
 }
 
-export function TailscaleServeSection({ embedded = false }: { embedded?: boolean }) {
+export function TailscaleServeSection({ embedded = false, showConnectionGuide = false }: {
+  embedded?: boolean;
+  showConnectionGuide?: boolean;
+}) {
   const language = useLocaleStore((s) => s.language);
   const t = messages(language).remoteAccess.tailscale;
   const copyLabels = useMemo(
@@ -62,7 +66,7 @@ export function TailscaleServeSection({ embedded = false }: { embedded?: boolean
   const cliAvailable = data?.tailscale.cliAvailable !== false;
   const connectionState = data?.tailscale.connectionState;
   const ready = Boolean(data) && cliAvailable && (!connectionState || connectionState === 'connected');
-  const publicUrl = active && hostname ? `https://${hostname}/` : null;
+  const publicUrl = active && hostname && !statusError ? `https://${hostname}/` : null;
   const statusText = statusError ? t.statusFailed
     : !cliAvailable ? t.cliMissingIntro
     : connectionState === 'needs-login' ? t.statusLogin
@@ -84,8 +88,8 @@ export function TailscaleServeSection({ embedded = false }: { embedded?: boolean
     setError(null);
     setSetupUrl(null);
     try {
-      await startTailscaleExposure('serve');
-      await mutate();
+      const status = await startTailscaleExposure('serve');
+      await mutate(status, { revalidate: false });
     } catch (err) {
       if (err instanceof TailscaleServeSetupRequiredError) {
         setSetupUrl(err.setupUrl);
@@ -102,8 +106,8 @@ export function TailscaleServeSection({ embedded = false }: { embedded?: boolean
     setBusy(true);
     setError(null);
     try {
-      await stopTailscaleExposure();
-      await mutate();
+      const status = await stopTailscaleExposure();
+      await mutate(status, { revalidate: false });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -117,29 +121,6 @@ export function TailscaleServeSection({ embedded = false }: { embedded?: boolean
 
   const body = (
     <div className={embedded ? 'space-y-4' : 'mt-4 space-y-3'}>
-      <ol className="space-y-3 text-sm text-fg-muted">
-          <li className="flex gap-2">
-            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-hover text-xs font-semibold text-fg">
-              1
-            </span>
-            <span>
-              {t.stepConnect}
-            </span>
-          </li>
-          <li className="flex gap-2">
-            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-hover text-xs font-semibold text-fg">
-              2
-            </span>
-            <span>{t.stepEnable}</span>
-          </li>
-          <li className="flex gap-2">
-            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-surface-hover text-xs font-semibold text-fg">
-              3
-            </span>
-            <span>{t.stepCopy}</span>
-          </li>
-      </ol>
-
       {isLoading && !data ? (
         <div className="grid gap-3" aria-busy="true">
           <Skeleton className="h-20 rounded-lg" />
@@ -150,6 +131,7 @@ export function TailscaleServeSection({ embedded = false }: { embedded?: boolean
           <SettingsFormSection>
             <p className="text-sm font-medium text-fg">{t.statusLabel}</p>
             <p className="mt-1 text-sm text-fg-muted" role="status">{statusText}</p>
+            {active ? <p className="mt-2 text-xs text-fg-subtle">{t.sessionHint}</p> : null}
             {!cliAvailable ? (
               <div className="mt-3 space-y-2 text-sm text-fg-muted">
                 <p>{t.alreadyInstalled}</p>
@@ -165,7 +147,7 @@ export function TailscaleServeSection({ embedded = false }: { embedded?: boolean
               </div>
             ) : null}
             {error ? <p className="mt-2 text-sm text-fg-muted">{t.serveRecovery}</p> : null}
-            {publicUrl ? (
+            {publicUrl && !showConnectionGuide ? (
               <div className="mt-3">
                 <CopyTextRow text={publicUrl} labels={copyLabels} />
                 <a href={publicUrl} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-sm text-accent hover:underline">
@@ -198,9 +180,10 @@ export function TailscaleServeSection({ embedded = false }: { embedded?: boolean
               </Button>
             </div>
           </SettingsFormSection>
-          <p className="text-xs text-fg-subtle">{t.hint}</p>
-          <p className="text-xs text-fg-subtle">{t.sessionHint}</p>
-          <RemoteAccessDocsLink language={language} label={t.docsLink} section="tailscale-serve" className="mt-2" />
+          {showConnectionGuide && publicUrl && !busy ? (
+            <RemoteAccessConnectionGuide method="tailscale" addresses={[{ url: publicUrl }]} />
+          ) : null}
+          {!showConnectionGuide ? <RemoteAccessDocsLink language={language} label={t.docsLink} section="tailscale-serve" /> : null}
         </>
       )}
     </div>
