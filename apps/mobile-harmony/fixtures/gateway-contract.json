@@ -166,6 +166,10 @@
             "extensionId": {
               "type": "string",
               "pattern": "^[a-p]{32}$"
+            },
+            "p2pEndpointId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
             }
           },
           "required": [
