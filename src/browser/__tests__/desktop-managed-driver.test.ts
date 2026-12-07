@@ -1,3 +1,4 @@
+import Ajv2020 from 'ajv/dist/2020.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
 import {
@@ -5,6 +6,7 @@ import {
   DESKTOP_MANAGED_BROWSER_TOOL,
   EMBEDDED_BROWSER_PROTOCOL_VERSION,
 } from '@xopcai/browser-control-contract/embedded';
+import { canonicalJson } from '@xopcai/endpoint-tools-protocol';
 
 import { BrowserConfigSchema } from '../../config/schema.js';
 import { createBrowserDriver } from '../drivers/create-driver.js';
@@ -187,5 +189,53 @@ describe('DesktopManagedBrowserDriver & Electron native WebContentsView routing'
     });
     expect(driver).toBeInstanceOf(ExtensionDriver);
     expect(driver.kind).toBe('extension');
+  });
+
+  it('matches the endpoint tool outputSchema content-array contract and omits undefined arguments for canonicalJson', async () => {
+    const ajv = new Ajv2020({ strict: false, validateFormats: false });
+    const validateInput = ajv.compile(DESKTOP_MANAGED_BROWSER_DESCRIPTOR.inputSchema);
+    const validateOutput = ajv.compile(DESKTOP_MANAGED_BROWSER_DESCRIPTOR.outputSchema);
+
+    const invoke = vi.fn(async ({ arguments: req }: { arguments: Record<string, unknown> }) => {
+      expect(() => canonicalJson(req)).not.toThrow();
+      expect(validateInput(req)).toBe(true);
+      const content = [{
+        type: 'json' as const,
+        value: {
+          version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+          ok: true,
+          ...(req.op === 'action' ? {
+            result: {
+              ok: true,
+              receipt: {
+                action: 'scroll',
+                risk: 'read',
+                durationMs: 5,
+                verified: true,
+              },
+            },
+          } : {}),
+        },
+      }];
+      expect(validateOutput(content)).toBe(true);
+      return { content };
+    });
+
+    const endpoints = makeEndpointTools(invoke);
+    const driver = new DesktopManagedBrowserDriver({
+      endpointTools: endpoints,
+      endpointId: 'ep-electron-local',
+      getConfig: () => BrowserConfigSchema.parse(undefined),
+      getConversationId: () => undefined,
+    });
+
+    await driver.createSession('sess-no-conv');
+    const scrolled = await driver.perform('sess-no-conv', {
+      action: 'scroll',
+      revision: 1,
+      deltaY: 500,
+      ref: undefined,
+    });
+    expect(scrolled.ok).toBe(true);
   });
 });

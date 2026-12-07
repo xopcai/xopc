@@ -55,10 +55,14 @@ export class RealtimeExtensionBrowserProvider {
     if (!tool) throw new Error('Connected browser extension does not support authenticated Realtime browser control. Reload or update the extension.');
     const id = crypto.randomUUID();
     const controller = new AbortController();
+    let timedOut = false;
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) controller.abort();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
     try {
       const response = await this.runtime.invocations.invoke({
         endpointId: endpoint.endpointId,
@@ -73,6 +77,11 @@ export class RealtimeExtensionBrowserProvider {
         throw new Error('Browser extension returned an invalid Realtime result');
       }
       return { id, connectionId: endpoint.endpointId, result: value.value as BrowserWireResult['result'] };
+    } catch (error) {
+      if (timedOut && !signal?.aborted) {
+        throw new Error(`Browser extension timed out after ${timeoutMs}ms while executing ${input.action}.`);
+      }
+      throw error;
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
