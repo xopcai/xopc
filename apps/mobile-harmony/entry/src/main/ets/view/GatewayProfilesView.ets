@@ -1,7 +1,7 @@
 import { xopcConfirmDialog } from '../common/dialogActions';
 import { xopcClickEffect, xopcRevealTransition } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
-import { XopcProfile } from '../model/gateway';
+import { XopcProfile, XopcRoute } from '../model/gateway';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { connectionModel, XopcConnectionViewModel, XopcGatewayProbeState } from '../viewmodel/connectionViewModel';
 import { XOPC_PAGE_HEADER_HEIGHT_VP, XopcPageHeader } from './MobileComponents';
@@ -20,7 +20,17 @@ export struct XopcGatewayProfilesView {
   }
 
   private preferredRoute(profile: XopcProfile): string {
-    return profile.routes.find((route): boolean => route.id === profile.activeRouteId)?.url ?? '';
+    return profile.routes.find((route: XopcRoute): boolean => route.id === this.selectedRouteId(profile))?.url ?? '';
+  }
+
+  private selectedRouteId(profile: XopcProfile): string {
+    return profile.gatewayId === this.connection.activeGatewayId ? this.connection.activeRouteId : profile.activeRouteId;
+  }
+
+  private routeLabel(kind: string): Resource {
+    if (kind === 'tailscale') return $r('app.string.gateways_route_tailscale');
+    if (kind === 'xopc-secure-link') return $r('app.string.gateways_route_public');
+    return $r('app.string.gateways_route_https');
   }
 
   private statusText(state: XopcGatewayProbeState | undefined): Resource {
@@ -151,6 +161,28 @@ export struct XopcGatewayProfilesView {
           }
         }.width('100%').padding(12).backgroundColor(this.colors.input).borderRadius(this.colors.corner(12))
       }
+      if (profile.gatewayId === this.connection.activeGatewayId && profile.routes.length > 1) {
+        Text($r('app.string.gateways_routes')).width('100%').fontSize(14).fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.foreground)
+        ForEach(profile.routes, (item: XopcRoute) => {
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 8 }) {
+              Column({ space: 3 }) {
+                Text(this.routeLabel(item.kind)).fontSize(14).fontColor(this.colors.foreground)
+                Text(item.url).fontSize(12).fontColor(this.colors.secondary)
+                  .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              if (item.id === this.selectedRouteId(profile)) {
+                Text($r('app.string.gateways_route_current')).fontSize(12).fontColor(this.colors.accent)
+              }
+            }.width('100%').padding(10)
+          }.id('gateway-route-' + item.id).width('100%').constraintSize({ minHeight: 44 })
+            .backgroundColor(this.colors.input).borderRadius(this.colors.corner(12))
+            .accessibilitySelected(item.id === this.selectedRouteId(profile))
+            .enabled(!this.connection.busy && item.id !== this.selectedRouteId(profile))
+            .onClick((): void => { void this.connection.selectRoute(profile.gatewayId, item.id); })
+        }, (item: XopcRoute): string => item.id)
+      }
       Row({ space: 8 }) {
         if (profile.gatewayId !== this.connection.activeGatewayId) {
           Button($r('app.string.gateways_switch')).id('gateway-switch-' + profile.gatewayId)
@@ -221,7 +253,10 @@ export struct XopcGatewayProfilesView {
           ListItem() { Text($r('app.string.gateways_working')).fontColor(this.colors.secondary).padding(12) }
         }
         if (this.connection.errorMessage) {
-          ListItem() { Text($r('app.string.gateways_failed')).id('gateways-error').fontColor(this.colors.danger).padding(12) }
+          ListItem() {
+            Text(this.connection.errorMessage === 'ROUTE_SWITCH_FAILED' ? $r('app.string.gateways_route_failed') : $r('app.string.gateways_failed'))
+              .id('gateways-error').fontColor(this.colors.danger).padding(12)
+          }
         }
       }.id('gateways-list').width('100%').height('100%')
         .padding({ left: 16, right: 16, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: 24 }).scrollBar(BarState.Off)

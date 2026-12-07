@@ -134,7 +134,21 @@ final class AppState {
     }
 
     func refreshGatewayProfile(id: String) async throws -> GatewayConfiguration {
-        guard let connection = try await GatewayPairingService.shared.refresh(profileID: id) else {
+        try await refreshGatewayProfile(id: id, requiredOrigin: nil)
+    }
+
+    func gatewayRoutes(id: String) -> [GatewayConnectionRoute] {
+        GatewayPairingService.shared.routes(profileID: id)
+    }
+
+    func selectGatewayRoute(id: String, origin: URL) async throws {
+        guard id == activeGatewayProfileID else { throw GatewayConfigurationStoreError.profileNotFound }
+        _ = try await refreshGatewayProfile(id: id, requiredOrigin: origin)
+    }
+
+    private func refreshGatewayProfile(id: String, requiredOrigin: URL?) async throws -> GatewayConfiguration {
+        guard let connection = try await GatewayPairingService.shared.refresh(profileID: id, requiredOrigin: requiredOrigin) else {
+            if requiredOrigin != nil { throw GatewayPairingError.missingCredentials }
             guard let configuration = configurationStore.configuration(profileID: id) else {
                 throw GatewayConfigurationStoreError.profileNotFound
             }
@@ -148,6 +162,7 @@ final class AppState {
         gatewayTokenExpiries[id] = connection.accessTokenExpiresAt
         if id == activeGatewayProfileID {
             gatewayConfiguration = configurationStore.load()
+            if requiredOrigin != nil { connectionStorageError = nil }
             scheduleGatewayRefresh(expiry: connection.accessTokenExpiresAt)
         }
         return GatewayConfiguration(baseURL: connection.baseURL, token: connection.accessToken, localIdentity: id)

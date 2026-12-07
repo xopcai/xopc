@@ -1,4 +1,4 @@
-import { XopcProfile } from '../model/gateway';
+import { XopcProfile, XopcRoute } from '../model/gateway';
 import { validateRoutes } from '../common/protocol';
 import { XopcSecureStore } from './secureStore';
 
@@ -64,6 +64,19 @@ export class XopcGatewayProfiles {
   async activate(gatewayId: string): Promise<void> {
     if (!this.catalog.profiles.some((item: XopcProfile): boolean => item.gatewayId === gatewayId)) throw new Error('NOT_PAIRED');
     await this.commit({ profiles: this.catalog.profiles, activeGatewayId: gatewayId });
+  }
+
+  async setActiveRoute(gatewayId: string, routeId: string): Promise<XopcProfile> {
+    const current = this.active();
+    if (!current || current.gatewayId !== gatewayId) throw new Error('GATEWAY_CHANGED');
+    if (!current.routes.some((route: XopcRoute): boolean => route.id === routeId)) throw new Error('NO_VERIFIED_ROUTE');
+    const selected: XopcProfile = {
+      gatewayId: current.gatewayId, name: current.name, gatewayPublicKey: current.gatewayPublicKey,
+      deviceId: current.deviceId, routes: current.routes, activeRouteId: routeId
+    };
+    await this.commit({ profiles: this.catalog.profiles.map((profile: XopcProfile): XopcProfile =>
+      profile.gatewayId === gatewayId ? selected : profile), activeGatewayId: gatewayId });
+    return selected;
   }
 
   async rename(gatewayId: string, name: string): Promise<void> {

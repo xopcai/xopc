@@ -39,8 +39,8 @@
       "lanCardDesc": "通过网关绑定地址在同一局域网内访问。",
       "lanCardStatus": "本地",
       "conflictsTitle": "配置冲突",
-      "conflictsHint": "同一时间只应启用一种暴露方式。切换前请先关闭另一种。",
-      "oneAtATimeHint": "Tailscale Serve 与公网隧道不能同时运行。切换前请在概览页查看状态。",
+      "conflictsHint": "处理以下配置冲突后再启用远程访问。",
+      "routePriorityHint": "两条线路都就绪时，手机配对优先尝试 Tailscale，公网隧道作为备用。网关启动时只配置一种自动开启方式。",
       "needToken": "请先使用有效的网关访问令牌登录后再管理远程访问。",
       "docsLink": "查看完整文档"
     },

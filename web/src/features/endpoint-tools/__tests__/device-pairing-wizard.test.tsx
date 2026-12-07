@@ -12,6 +12,7 @@ import {
   cancelDevicePairingSetup,
   createDevicePairingSetup,
   fetchDevicePairingReadiness,
+  fetchDevicePairingSetup,
   type DevicePairingReadiness,
 } from '../device-access-api';
 import {
@@ -24,6 +25,7 @@ import { DevicePairingWizard } from '../device-pairing-wizard';
 vi.mock('../device-access-api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../device-access-api')>(),
   fetchDevicePairingReadiness: vi.fn(),
+  fetchDevicePairingSetup: vi.fn().mockResolvedValue({ request: null, serverTime: Date.now() }),
   createDevicePairingSetup: vi.fn(),
   cancelDevicePairingSetup: vi.fn().mockResolvedValue(undefined),
 }));
@@ -46,7 +48,7 @@ vi.mock('@/features/tunnel/mobile-pair-qr', () => ({
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
-async function renderWizard(readiness: DevicePairingReadiness) {
+async function renderWizard(readiness: DevicePairingReadiness, targetKind?: 'mobile') {
   vi.mocked(fetchDevicePairingReadiness).mockResolvedValue(readiness);
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -55,7 +57,7 @@ async function renderWizard(readiness: DevicePairingReadiness) {
     root.render(
       <MemoryRouter>
         <SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false }}>
-          <DevicePairingWizard open onOpenChange={() => {}} />
+          <DevicePairingWizard open onOpenChange={() => {}} targetKind={targetKind} />
         </SWRConfig>
       </MemoryRouter>,
     );
@@ -72,6 +74,50 @@ afterEach(() => {
 });
 
 describe('DevicePairingWizard chooser & state awareness', () => {
+  it('describes the routes encoded in the mobile invitation in their attempted order', async () => {
+    const copy = messages(useLocaleStore.getState().language).endpointToolsSettings.deviceAccess;
+    const routes: DevicePairingReadiness['routes'] = [
+      { id: 'public', kind: 'xopc-secure-link', url: 'https://gateway.frp.xopc.ai' },
+      { id: 'tailnet', kind: 'tailscale', url: 'https://gateway.example.ts.net' },
+      { id: 'proxy', kind: 'custom-https', url: 'https://proxy.example.com' },
+    ];
+    vi.mocked(createDevicePairingSetup).mockResolvedValueOnce({
+      kind: 'ready',
+      setup: { id: 'setup-mobile', targetKind: 'mobile', universalLink: 'https://link.xopc.ai/c#test', expiresAt: Date.now() + 600_000, routes },
+    });
+
+    await renderWizard({ protocolVersion: 3, ready: true, routes: [routes[2]] }, 'mobile');
+
+    expect(fetchDevicePairingSetup).toHaveBeenCalledWith('setup-mobile');
+    const routeSection = document.body.querySelector(`section[aria-label="${copy.mobileRoutes.title}"]`);
+    expect(routeSection?.querySelector('p')?.textContent).toContain(copy.mobileRoutes.kind['xopc-secure-link']);
+    expect(routeSection?.textContent).toContain(copy.mobileRoutes.first);
+    expect(routeSection?.textContent).toContain(routes[0].url);
+    const fallbackRows = [...routeSection?.querySelectorAll('li') ?? []];
+    expect(fallbackRows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining(routes[1].url),
+      expect.stringContaining(routes[2].url),
+    ]);
+    expect(routeSection?.querySelector('details')?.textContent).toContain(copy.mobileRoutes.tailscaleHint);
+    expect(document.body.querySelector(`img[alt="${copy.qrAlt}"]`)).not.toBeNull();
+  });
+
+  it('shows the same-network instruction when Tailscale is the only mobile pairing route', async () => {
+    const copy = messages(useLocaleStore.getState().language).endpointToolsSettings.deviceAccess;
+    const routes: DevicePairingReadiness['routes'] = [{ id: 'tailnet', kind: 'tailscale', url: 'https://gateway.example.ts.net' }];
+    vi.mocked(createDevicePairingSetup).mockResolvedValueOnce({
+      kind: 'ready',
+      setup: { id: 'tailnet-setup', targetKind: 'mobile', universalLink: 'https://link.xopc.ai/c#test', expiresAt: Date.now() + 600_000, routes },
+    });
+
+    await renderWizard({ protocolVersion: 3, ready: true, routes }, 'mobile');
+
+    const routeSection = document.body.querySelector(`section[aria-label="${copy.mobileRoutes.title}"]`);
+    expect(routeSection?.textContent).toContain(copy.mobileRoutes.tailscaleHint);
+    expect(routeSection?.textContent).toContain(routes[0].url);
+    expect(routeSection?.querySelector('details')).toBeNull();
+  });
+
   it('prioritizes Phone, shows local Chrome second, and demotes remote Chrome when local Chrome is not connected', async () => {
     const copy = messages(useLocaleStore.getState().language).endpointToolsSettings.deviceAccess;
     await renderWizard({
