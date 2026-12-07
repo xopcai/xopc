@@ -19,12 +19,54 @@ export const UiSurfaceIdSchema = z.string().trim().min(1).max(128).regex(/^[a-zA
 export const UiSurfaceKindSchema = z.enum(['a2ui_surface', 'mcp_app']);
 export const UiSurfaceDisplayModeSchema = z.enum(['inline', 'sidepane', 'modal']);
 export const UiSurfaceStatusSchema = z.enum(['active', 'submitted', 'closed']);
+export const UiSurfaceCloseReasonSchema = z.enum(['superseded', 'agent_closed']);
+export const UiSurfaceSubmissionPolicySchema = z.enum([
+  'once_per_surface',
+  'repeatable',
+]);
 export const A2uiProtocolVersionSchema = z.enum([A2UI_PROTOCOL_V1, A2UI_PROTOCOL_V09]);
 
 export type UiSurfaceKind = z.infer<typeof UiSurfaceKindSchema>;
 export type UiSurfaceDisplayMode = z.infer<typeof UiSurfaceDisplayModeSchema>;
 export type UiSurfaceStatus = z.infer<typeof UiSurfaceStatusSchema>;
+export type UiSurfaceCloseReason = z.infer<typeof UiSurfaceCloseReasonSchema>;
+export type UiSurfaceSubmissionPolicy = z.infer<typeof UiSurfaceSubmissionPolicySchema>;
 export type A2uiProtocolVersion = z.infer<typeof A2uiProtocolVersionSchema>;
+
+/** Summary receipt persisted on a UI surface after a state-changing action succeeds. */
+export const UiSurfaceSubmissionReceiptSchema = z.strictObject({
+  actionId: z.string().trim().min(1).max(128),
+  actionName: z.string().trim().min(1).max(128),
+  sourceComponentId: z.string().trim().min(1).max(128),
+  summaryText: z.string().trim().min(1).max(1_000).optional(),
+  submittedAtMs: z.number().int().nonnegative(),
+  triggeredRunId: z.string().trim().min(1).max(128).optional(),
+});
+
+export type UiSurfaceSubmissionReceipt = z.infer<typeof UiSurfaceSubmissionReceiptSchema>;
+
+/** Client-safe metadata describing an allowlisted action without leaking capability IDs or scopes. */
+export const UiSurfaceActionDescriptorSchema = z.strictObject({
+  kind: z.enum(['agent_turn', 'direct_capability', 'host_effect']),
+  submissionPolicy: UiSurfaceSubmissionPolicySchema,
+});
+
+export type UiSurfaceActionDescriptor = z.infer<typeof UiSurfaceActionDescriptorSchema>;
+
+/** Compact state snapshot attached to 409 lock conflicts and realtime `ui_surface.updated` events. */
+export const UiSurfaceStateSnapshotSchema = z.strictObject({
+  surfaceId: UiSurfaceIdSchema,
+  conversationId: z.string().trim().min(1).max(128).optional(),
+  transcriptId: z.string().trim().min(1).max(128).optional(),
+  title: z.string().trim().min(1).max(120).optional(),
+  status: UiSurfaceStatusSchema,
+  closeReason: UiSurfaceCloseReasonSchema.nullable().optional(),
+  revision: z.number().int().positive(),
+  dataPatches: z.array(z.unknown()).max(500).optional(),
+  lastSubmission: UiSurfaceSubmissionReceiptSchema.nullable().optional(),
+});
+
+export type UiSurfaceStateSnapshot = z.infer<typeof UiSurfaceStateSnapshotSchema>;
 
 /** Client-reported UI rendering capabilities for capability negotiation and graceful degradation. */
 export const ClientUiCapabilitiesSchema = z.strictObject({
@@ -168,6 +210,7 @@ export type A2uiServerMessage = z.infer<typeof A2uiServerMessageSchema>;
 /** Standard A2UI client-to-server action envelope. */
 export const A2uiClientActionEnvelopeSchema = z.strictObject({
   version: A2uiProtocolVersionSchema,
+  clientActionId: z.string().trim().min(1).max(128).optional(),
   action: z.strictObject({
     name: z.string().trim().min(1).max(128),
     surfaceId: UiSurfaceIdSchema,
@@ -223,11 +266,14 @@ export const UiSurfaceActionBindingSchema = z.discriminatedUnion('kind', [
     scopes: z.array(z.string().trim().min(1).max(80)).max(16).default([]),
     syncToModel: z.enum(['none', 'hidden_context']).default('none'),
     requiresApproval: z.boolean().default(false),
+    submissionPolicy: UiSurfaceSubmissionPolicySchema.optional(),
   }),
   z.strictObject({
     kind: z.literal('agent_turn'),
     intent: z.string().trim().min(1).max(160),
     lockOnSubmit: z.boolean().default(true),
+    submissionPolicy: UiSurfaceSubmissionPolicySchema.optional(),
+    supersedeOnUserMessage: z.boolean().optional(),
     summaryTemplate: z.string().trim().max(500).optional(),
   }),
   z.strictObject({
@@ -237,6 +283,18 @@ export const UiSurfaceActionBindingSchema = z.discriminatedUnion('kind', [
 ]);
 
 export type UiSurfaceActionBinding = z.infer<typeof UiSurfaceActionBindingSchema>;
+
+/** Resolves the effective submission policy for an action binding, preserving `lockOnSubmit` defaults. */
+export function resolveUiSurfaceSubmissionPolicy(
+  binding: UiSurfaceActionBinding,
+): UiSurfaceSubmissionPolicy {
+  if (binding.kind === 'host_effect') return 'repeatable';
+  if (binding.submissionPolicy) return binding.submissionPolicy;
+  if (binding.kind === 'agent_turn') {
+    return binding.lockOnSubmit ? 'once_per_surface' : 'repeatable';
+  }
+  return 'repeatable';
+}
 
 export const UiSurfaceActionBindingsMapSchema = z.record(
   z.string().trim().min(1).max(128),
@@ -250,12 +308,15 @@ export const UiSurfaceActionResponseSchema = z.strictObject({
   ok: z.literal(true),
   surfaceId: UiSurfaceIdSchema,
   status: UiSurfaceStatusSchema,
+  closeReason: UiSurfaceCloseReasonSchema.nullable().optional(),
   revision: z.number().int().positive(),
   messages: z.array(A2uiServerMessageSchema).max(UI_SURFACE_MAX_MESSAGES).default([]),
   effects: z.array(HostEffectSpecSchema).max(8).default([]),
   hiddenContextId: z.string().trim().min(1).max(128).optional(),
   triggeredRunId: z.string().trim().min(1).max(128).optional(),
   continuation: z.enum(['queued', 'started']).optional(),
+  lastSubmission: UiSurfaceSubmissionReceiptSchema.optional(),
+  idempotentReplay: z.boolean().optional(),
 });
 
 export type UiSurfaceActionResponse = z.infer<typeof UiSurfaceActionResponseSchema>;
@@ -288,7 +349,9 @@ export const AgentStreamUiSurfacePayloadSchema = z.strictObject({
   kind: UiSurfaceKindSchema,
   operation: z.enum(['open', 'patch_components', 'patch_data', 'status', 'close']),
   revision: z.number().int().positive(),
+  title: z.string().trim().min(1).max(120).optional(),
   status: UiSurfaceStatusSchema.optional(),
+  closeReason: UiSurfaceCloseReasonSchema.nullable().optional(),
   messagesV1: z.array(A2uiV1ServerMessageSchema).max(UI_SURFACE_MAX_MESSAGES).optional(),
   messagesV09: z.array(A2uiV09ServerMessageSchema).max(UI_SURFACE_MAX_MESSAGES).optional(),
   mcpAppState: z.record(z.string(), z.json()).optional(),
