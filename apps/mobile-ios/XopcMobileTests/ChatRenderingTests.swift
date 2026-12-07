@@ -86,6 +86,25 @@ struct ChatRenderingTests {
         ])
     }
 
+    @MainActor @Test func generatedImageJobsDecodeArtifactsAndAnchorToReply() throws {
+        let jobId = String(repeating: "b", count: 64)
+        let payload = try JSONDecoder().decode(GeneratedMediaPayload.self, from: Data(#"""
+        {"id":"\#(jobId)","title":"Sunset Cat","versionNumber":1,"state":"completed","count":2,"aspectRatio":"1:1",
+         "images":[{"index":0,"mediaUri":"media://outbound/image-\#(jobId)-0.png","mimeType":"image/png"},
+                   {"index":1,"mediaUri":"media://outbound/image-\#(jobId)-1.png","mimeType":"image/png"}],
+         "createdAt":10}
+        """#.utf8))
+        let card = GeneratedMediaCard(kind: .image, item: payload)
+        #expect(card.completed)
+        #expect(card.item.images?.count == 2)
+        #expect(card.imagePath("chat-1", index: 1) == "/api/image-generation/sessions/chat-1/jobs/\(jobId)/images/1")
+        let messages = try JSONDecoder().decode([WireMessage].self, from: Data(#"""
+        [{"id":"img-reply","role":"assistant","content":"Done","generatedMediaIds":["\#(jobId)"]}]
+        """#.utf8))
+        let grouped = GeneratedMediaState.cardsByReply([card], messages: AssistantState.timeline(from: messages))
+        #expect(grouped["img-reply"]?.map(\.id) == [jobId])
+    }
+
     @Test func publicStagesRemainOrderedUntilTheAnswerStarts() {
         var progress = AssistantRunProgress(runID: "run")
         for index in 1 ... 4 {

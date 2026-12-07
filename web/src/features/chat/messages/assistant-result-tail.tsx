@@ -287,7 +287,9 @@ export function AssistantResultTail({
   const openResult = (attachment: MessageAttachment) => {
     preview.openAttachment(attachment, isVersionedResult(attachment) ? view.resultRevision : undefined);
   };
-  const images = allAttachments.filter(item => !item.failed && item.attachment.mimeType?.startsWith('image/'));
+  const images = allAttachments.filter(
+    item => !item.failed && (item.attachment.type === 'image' || item.attachment.mimeType?.startsWith('image/')),
+  );
   const attachments = allAttachments.filter(item => !images.includes(item));
   const hasTail = productCount > 0 || attachments.length > 0;
 

@@ -28,6 +28,7 @@ import { createChatBlockParser, parseChatMarkdownBlocks } from './chat-math-bloc
 import { MathElement } from '@/components/markdown/math-element';
 import { ChatCodeBlock } from './chat-code-block';
 import { ChatChartBlock } from './chat-chart-block';
+import { parseGatewayChatImageSource } from './chat-media-image';
 import { isChartFenceClosed } from './chart-fence';
 import { rehypeChatFileMentions, rehypeChatFragments, rehypeChatLinks, remarkChatContent } from './chat-markdown-plugins';
 import { createRevealPlugin, REVEAL_DURATION_MS, RevealBudgetContext, RevealLedgerContext, RevealSpan, type RevealLedger } from './chat-text-reveal';
@@ -39,6 +40,7 @@ type Environment = {
   copy: boolean; renderMermaid: boolean; mermaidActions: boolean;
   openFile?: (target: WorkspaceFileLinkTarget) => void;
   loadImage?: (target: WorkspaceFileLinkTarget) => Promise<Blob>;
+  loadMediaImage?: (source: string) => Promise<Blob>;
 };
 const EnvironmentContext = createContext<Environment | null>(null);
 const BlockSourceContext = createContext('');
@@ -100,15 +102,20 @@ function ChatLink({ node, href = '', children, className, ...props }: ComponentP
 
 function ChatImage({ node: _node, src = '', alt, ...props }: ComponentProps<'img'> & { node?: Element }) {
   const environment = useContext(EnvironmentContext)!;
-  const target = parseWorkspaceFileLinkTarget(src);
+  const mediaSource = parseGatewayChatImageSource(src);
+  const target = mediaSource ? null : parseWorkspaceFileLinkTarget(src);
   const path = target?.path;
   const line = target?.line;
   const kind = target?.kind;
   const load = useCallback(() => {
+    if (mediaSource) {
+      if (!environment.loadMediaImage) return Promise.reject(new Error('Image unavailable'));
+      return environment.loadMediaImage(mediaSource);
+    }
     if (!path || !kind || !environment.loadImage) return Promise.reject(new Error('Image unavailable'));
     return environment.loadImage({ path, line, kind });
-  }, [environment.loadImage, path, line, kind]);
-  return <ChatImageThumbnail {...props} source={src} alt={alt} load={target ? load : undefined} />;
+  }, [environment.loadMediaImage, environment.loadImage, mediaSource, path, line, kind]);
+  return <ChatImageThumbnail {...props} source={src} alt={alt} load={mediaSource || target ? load : undefined} />;
 }
 
 function ChatParagraph({ node, ...props }: ComponentProps<'p'> & { node?: Element }) {
@@ -231,7 +238,7 @@ const ChatBlock = memo(function ChatBlock(props: BlockProps) {
 
 export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   content, compact = false, breaks = false, className, codeCopy = true,
-  onWorkspaceFileOpen, onWorkspaceImageLoad, renderMermaid = true, mermaidActions = false,
+  onWorkspaceFileOpen, onWorkspaceImageLoad, onMediaImageLoad, renderMermaid = true, mermaidActions = false,
   streamingMetricsKey, responseRunId, streaming = false,
 }: MarkdownViewProps & { streaming?: boolean; responseRunId?: string }) {
   const id = useId();
@@ -269,8 +276,8 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   const [trackImageLink] = useState(createDuplicateImageLinkTracker);
   const mathRemaining = useMemo(() => mathBudget(chatBlocks(content)), [content, chatBlocks, mathBudget]);
   const environment = useMemo<Environment>(() => ({ openLink, linkError, streaming, initialBlocks, mathRemaining, metricsKey: streamingMetricsKey,
-    trackImageLink, copy: codeCopy, renderMermaid, mermaidActions, openFile: onWorkspaceFileOpen, loadImage: onWorkspaceImageLoad,
-  }), [openLink, linkError, streaming, initialBlocks, mathRemaining, streamingMetricsKey, trackImageLink, codeCopy, renderMermaid, mermaidActions, onWorkspaceFileOpen, onWorkspaceImageLoad]);
+    trackImageLink, copy: codeCopy, renderMermaid, mermaidActions, openFile: onWorkspaceFileOpen, loadImage: onWorkspaceImageLoad, loadMediaImage: onMediaImageLoad,
+  }), [openLink, linkError, streaming, initialBlocks, mathRemaining, streamingMetricsKey, trackImageLink, codeCopy, renderMermaid, mermaidActions, onWorkspaceFileOpen, onWorkspaceImageLoad, onMediaImageLoad]);
   const remarkPlugins = useMemo(() => [...Object.values(defaultRemarkPlugins), [remarkChatContent, { breaks }]] as NonNullable<BlockProps['remarkPlugins']>, [breaks]);
   const rehypePlugins = useMemo(() => [...baseRehype,
     ...(onWorkspaceFileOpen ? [rehypeChatFileMentions] : []),
