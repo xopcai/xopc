@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "noEmit": true },
+  "include": ["../evaluate-conversational-ui.mts", "./*.ts"],
+  "exclude": ["../../node_modules", "../../dist"]
+}
