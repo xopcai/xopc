@@ -104,6 +104,26 @@ describe('CDP AXTree & DOM piercing contract helpers', () => {
     expect(pierced[1]?.node.value).toBe('[REDACTED]');
     expect(pierced[2]?.node.href).not.toContain('secret123');
   });
+
+  it('extracts cross-origin status/alert live regions using descendant StaticText childIds', () => {
+    const domIndex = indexCdpDomTree({ backendNodeId: 1, localName: 'html', children: [] }, 'http://127.0.0.1:9999/frame');
+    const axNodes: CdpAxNode[] = [
+      { nodeId: '10', backendDOMNodeId: 100, role: { value: 'status' }, childIds: ['11'] },
+      { nodeId: '11', role: { value: 'StaticText' }, name: { value: 'Confirmed: PARTNER-2026 (REGISTERED)' } },
+    ];
+    const pierced = extractPiercedAxNodes({
+      axNodes,
+      domIndex,
+      onlyUnstamped: false,
+      frameTag: 'iframe',
+      startRefIndex: 1,
+      maxNodes: 20,
+    });
+    expect(pierced).toHaveLength(1);
+    expect(pierced[0]?.node.role).toBe('status');
+    expect(pierced[0]?.node.name).toBe('Confirmed: PARTNER-2026 (REGISTERED)');
+    expect(pierced[0]?.node.states).toContain('iframe');
+  });
 });
 
 describe('Real-Chromium E2E: CDP AXTree piercing for Closed Shadow DOM & Cross-Origin OOPIFs', () => {
