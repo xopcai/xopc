@@ -1,7 +1,12 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { BrowserActionInput, BrowserControlResult, BrowserExtractedText, BrowserObservation } from '@xopcai/browser-control-contract';
 import { requireBrowserAssistance } from '../../../../browser/assistance.js';
-import { formatBrowserExtractedText, formatBrowserObservation } from '../../../../browser/observation/format.js';
+import {
+  formatBrowserDomQuery,
+  formatBrowserExtractedText,
+  formatBrowserObservation,
+  formatBrowserScriptResult,
+} from '../../../../browser/observation/format.js';
 import type { BrowserNotReadyError } from '../../../../browser/readiness.js';
 import type { BrowserRuntime } from '../../../../browser/runtime/browser-runtime.js';
 import { getEmbeddedExecutionRunId } from '../../../embedded/execution-context.js';
@@ -32,7 +37,7 @@ export function createBrowserUseTool(
     name: 'browser_use',
     label: '🌐 Browser',
     description:
-      'Control a persistent browser through typed semantic actions. Start with observe or navigate. Every click, fill, select, press, scroll, wait, upload, and sequence requires the numeric revision from the latest observation, even without an element ref. Use refs from that same observation. When a page requires manual login, CAPTCHA, MFA, or explicit user confirmation in the managed browser, call action="request_user" with a short reason to pause and let the user take over the live browser tab. Read visible data from the latest observation, including labeled textbox values. Once the requested result is visible, report it and finish. Keep any verification in this browser session. Screenshots are attached only when requested or semantic observation is insufficient.',
+      'Control a persistent browser through typed semantic actions, structured DOM queries (query_dom), or sandboxed stateful JS scripts (run_script). Start with observe, navigate, or run_script. Every single click, fill, select, press, scroll, wait, upload, and sequence requires the numeric revision from the latest observation (run_script tracks revisions automatically). Use query_dom for fast structured list/table extraction and run_script for multi-step scroll/filter/compare/extract loops with persistent `state` across turns. When a page requires manual login, CAPTCHA, MFA, or explicit user confirmation in the managed browser, call action="request_user" with a short reason to pause and let the user take over the live browser tab. Once the requested result is verified, report it and finish.',
     parameters: BrowserUseSchema,
 
     async execute(toolCallId, rawParams, signal) {
@@ -144,17 +149,21 @@ async function readPages(
 
 function presentResult(result: BrowserControlResult, requestedExtraction: boolean) {
   if (result.ok) {
-    const { observation, extracted } = result.receipt;
-    const text = extracted
-      ? formatBrowserExtractedText(extracted, { controls: extracted.stoppedBeforeHeading ? undefined : observation?.nodes })
-      : observation
-        ? formatBrowserObservation(observation)
-        : result.receipt.tabs
-          ? formatTabs(result.receipt.tabs)
-          : `${result.receipt.action} completed and verified.`;
+    const { observation, extracted, domQuery, scriptResult } = result.receipt;
+    const text = scriptResult
+      ? formatBrowserScriptResult(scriptResult, observation)
+      : domQuery
+        ? formatBrowserDomQuery(domQuery)
+        : extracted
+          ? formatBrowserExtractedText(extracted, { controls: extracted.stoppedBeforeHeading ? undefined : observation?.nodes })
+          : observation
+            ? formatBrowserObservation(observation)
+            : result.receipt.tabs
+              ? formatTabs(result.receipt.tabs)
+              : `${result.receipt.action} completed and verified.`;
     return {
       content: contentWithVisual(requestedExtraction && !extracted
-        ? `${text}\nStructured extraction is unavailable on this browser. Use the page observation above.` : text, extracted ? undefined : observation),
+        ? `${text}\nStructured extraction is unavailable on this browser. Use the page observation above.` : text, (extracted || domQuery || scriptResult) ? undefined : observation),
       details: { ok: true, receipt: stripVisual(result.receipt) },
     };
   }

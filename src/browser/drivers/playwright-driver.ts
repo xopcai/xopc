@@ -1,4 +1,11 @@
-import { browserDom, redactBrowserUrl } from '@xopcai/browser-control-contract';
+import {
+  browserDom,
+  buildQueryDomScript,
+  normalizeQueryDomOptions,
+  redactBrowserUrl,
+  sanitizeQueryDomItems,
+  type RawQueryDomEvalResult,
+} from '@xopcai/browser-control-contract';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -1160,6 +1167,41 @@ export class PlaywrightDriver implements BrowserDriver {
             durationMs: Date.now() - startedAt,
             verified: true,
             extracted,
+          },
+        };
+      }
+      if (input.action === 'query_dom') {
+        const normalized = normalizeQueryDomOptions(input);
+        if ('error' in normalized) {
+          return { ok: false, error: { code: 'INVALID_INPUT', message: normalized.error } };
+        }
+        const raw = await this.evaluateWithNavRetry(
+          state.page,
+          buildQueryDomScript(normalized),
+          signal,
+        ) as RawQueryDomEvalResult;
+        if (raw.error) {
+          return { ok: false, error: { code: 'INVALID_INPUT', message: raw.error } };
+        }
+        const items = sanitizeQueryDomItems(raw.items ?? []);
+        return {
+          ok: true,
+          receipt: {
+            action: 'query_dom',
+            risk: 'read',
+            durationMs: Date.now() - startedAt,
+            verified: true,
+            domQuery: {
+              sessionId,
+              tabId: state.id,
+              revision: state.revision,
+              url: redactBrowserUrl(raw.url || state.page.url()),
+              title: raw.title || (await state.page.title().catch(() => '')),
+              selector: normalized.selector,
+              totalMatched: raw.totalMatched ?? items.length,
+              returnedCount: items.length,
+              items,
+            },
           },
         };
       }
