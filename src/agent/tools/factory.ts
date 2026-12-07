@@ -438,6 +438,16 @@ export class AgentToolsFactory {
     return endpoint?.kind === 'browser';
   }
 
+  private resolveBrowserEndpointTarget(conversationId: string): { kind: 'attached_tab'; bindingId: string } | { kind: 'endpoint'; endpointId: string } | undefined {
+    const binding = getBrowserTabBinding(conversationId);
+    if (binding) return { kind: 'attached_tab', bindingId: binding.id };
+    const endpointBinding = this.deps.endpointTools?.targets.get(conversationId);
+    if (!endpointBinding || endpointBinding.capabilityTool) return undefined;
+    const endpoint = this.deps.endpointTools?.registry.get(endpointBinding.endpointId);
+    if (endpoint && endpoint.kind !== 'browser') return undefined;
+    return { kind: 'endpoint', endpointId: endpointBinding.endpointId };
+  }
+
   private ensureAttachedExtensionRuntime(): BrowserRuntime {
     if (!this.attachedExtensionRuntime) {
       this.attachedExtensionRuntime = new BrowserRuntime({
@@ -467,14 +477,7 @@ export class AgentToolsFactory {
             this.deps.emitBrowserEvent?.('browser.preview.target', { conversationId, runId, source });
           }
         },
-        resolveTarget: (conversationId) => {
-          const binding = getBrowserTabBinding(conversationId);
-          if (binding) return { kind: 'attached_tab', bindingId: binding.id };
-          const endpointBinding = this.deps.endpointTools?.targets.get(conversationId);
-          return endpointBinding
-            ? { kind: 'endpoint', endpointId: endpointBinding.endpointId }
-            : undefined;
-        },
+        resolveTarget: (conversationId) => this.resolveBrowserEndpointTarget(conversationId),
       });
     }
     return this.attachedExtensionRuntime;
@@ -525,14 +528,7 @@ export class AgentToolsFactory {
             runtime: this.browserRuntime,
           });
         },
-        resolveTarget: (conversationId) => {
-          const binding = getBrowserTabBinding(conversationId);
-          if (binding) return { kind: 'attached_tab', bindingId: binding.id };
-          const endpointBinding = this.deps.endpointTools?.targets.get(conversationId);
-          return endpointBinding
-            ? { kind: 'endpoint', endpointId: endpointBinding.endpointId }
-            : undefined;
-        },
+        resolveTarget: (conversationId) => this.resolveBrowserEndpointTarget(conversationId),
       });
     }
     return this.browserRuntime;

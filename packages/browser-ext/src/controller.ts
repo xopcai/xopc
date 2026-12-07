@@ -110,7 +110,7 @@ export async function executeBrowserCommand(command: BrowserWireCommand, signal?
       result: {
         ok: false,
         error: {
-          code: signal?.aborted ? 'ABORTED' : /timeout/i.test(String(error)) ? 'TIMEOUT' : 'DRIVER_UNAVAILABLE',
+          code: signal?.aborted ? 'ABORTED' : /timeout|timed out/i.test(String(error)) ? 'TIMEOUT' : 'DRIVER_UNAVAILABLE',
           message: error instanceof Error ? error.message : String(error),
         },
       },
@@ -213,10 +213,33 @@ async function execute(
     if (input.ref) await evaluateRef(tabId, input.ref, '(element) => { element.focus(); return true; }');
     await pressKey(tabId, input.key);
   } else if (input.action === 'scroll') {
+    const dy = Number.isFinite(input.deltaY) ? input.deltaY : 0;
     if (input.ref) {
-      await evaluateRef(tabId, input.ref, '(element, deltaY) => { element.scrollBy({ top: deltaY }); return true; }', input.deltaY);
+      const scrolled = await evaluateRef(tabId, input.ref, '(element, deltaY) => { element.scrollBy({ top: deltaY }); return true; }', dy);
+      if (!scrolled) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not found.`);
     } else {
-      await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseWheel', x: 640, y: 360, deltaX: 0, deltaY: input.deltaY });
+      await cdp.evaluate(tabId, `((deltaY) => {
+        const before = globalThis.scrollY || (document.documentElement && document.documentElement.scrollTop) || 0;
+        globalThis.scrollBy(0, deltaY);
+        const after = globalThis.scrollY || (document.documentElement && document.documentElement.scrollTop) || 0;
+        if (after !== before || deltaY === 0) return true;
+        let scroller = document.querySelector('[role="feed"]');
+        if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 40) {
+          scroller = null;
+          let bestArea = 0;
+          for (const cand of Array.from(document.querySelectorAll('main, [role="main"], section, div'))) {
+            if (cand.scrollHeight <= cand.clientHeight + 80) continue;
+            const r = cand.getBoundingClientRect();
+            if (r.width < 180 || r.height < 200) continue;
+            const s = globalThis.getComputedStyle ? globalThis.getComputedStyle(cand) : null;
+            if (!s || !/(auto|scroll)/.test(s.overflowY)) continue;
+            const area = r.width * r.height;
+            if (area > bestArea) { bestArea = area; scroller = cand; }
+          }
+        }
+        if (scroller) scroller.scrollBy({ top: deltaY });
+        return true;
+      })(${JSON.stringify(dy)})`);
     }
   } else if (input.action === 'wait') {
     await wait(tabId, input, timeoutMs, signal);
