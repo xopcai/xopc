@@ -249,4 +249,18 @@ describe('BrowserRuntime', () => {
     expect(drivers[0]!.disconnect).toHaveBeenCalledOnce();
     expect(drivers[1]!.kind).toBe('extension');
   });
+
+  it('classifies thrown timeout and abort errors as TIMEOUT/ABORTED rather than DRIVER_UNAVAILABLE', async () => {
+    const { runtime, driver } = setup('allow');
+    await runtime.execute('task-err', { action: 'observe' });
+
+    vi.mocked(driver.perform).mockRejectedValueOnce(new Error('Browser extension timed out after 30000ms while executing scroll.'));
+    expect(await runtime.execute('task-err', { action: 'scroll', revision: 1, deltaY: 600 }))
+      .toMatchObject({ ok: false, error: { code: 'TIMEOUT' } });
+
+    const abortError = Object.assign(new Error('Agent cancelled the tool call'), { code: 'TOOL_CANCELLED' });
+    vi.mocked(driver.perform).mockRejectedValueOnce(abortError);
+    expect(await runtime.execute('task-err', { action: 'scroll', revision: 1, deltaY: 600 }))
+      .toMatchObject({ ok: false, error: { code: 'ABORTED' } });
+  });
 });
