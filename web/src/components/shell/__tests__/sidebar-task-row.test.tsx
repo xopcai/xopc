@@ -6,7 +6,8 @@ import { SWRConfig } from 'swr';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SidebarTaskRow } from '@/components/shell/sidebar-task-list/sidebar-task-row';
-import { TaskGroupsContext } from '@/components/shell/sidebar-task-list/sidebar-task-list-shared';
+import { SidebarAgentsContext, TaskGroupsContext } from '@/components/shell/sidebar-task-list/sidebar-task-list-shared';
+import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
 import type { SessionMetadata } from '@/features/sessions/session.types';
 import { messages } from '@/i18n/messages';
 
@@ -47,63 +48,83 @@ function makeSession(overrides: Partial<SessionMetadata> = {}): SessionMetadata 
 
 function renderRow(
   session: SessionMetadata,
-  taskGroups: Record<string, { items: Array<{ taskId: string; title: string; phase: string; activeConversationId?: string }> }> = {},
+  options: {
+    taskGroups?: Record<string, { items: Array<{ taskId: string; title: string; phase: string; activeConversationId?: string }> }>;
+    agents?: { defaultId: string; items: ChatAgentOption[] };
+    projectDefaultAgentId?: string | null;
+    contextLabel?: string;
+    onRequestArchive?: (key: string) => void;
+  } = {},
 ) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
+  const agentsCtx = {
+    defaultAgentId: options.agents?.defaultId ?? 'main',
+    byId: new Map((options.agents?.items ?? []).map((item) => [item.id.trim().toLowerCase(), item] as const)),
+  };
   act(() => {
     root.render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
         <MemoryRouter>
-          <TaskGroupsContext.Provider value={taskGroups as never}>
-            <SidebarTaskRow
-              session={session}
-              isActive={false}
-              onRequestRename={vi.fn()}
-              onRequestDelete={vi.fn()}
-              sb={m.sidebar}
-              sess={m.sessions}
-              clipboard={m.clipboard}
-              defaultUnnamedTitle="Untitled"
-            />
-          </TaskGroupsContext.Provider>
+          <SidebarAgentsContext.Provider value={agentsCtx}>
+            <TaskGroupsContext.Provider value={(options.taskGroups ?? {}) as never}>
+              <SidebarTaskRow
+                session={session}
+                isActive={false}
+                contextLabel={options.contextLabel}
+                projectDefaultAgentId={options.projectDefaultAgentId}
+                onRequestRename={vi.fn()}
+                onRequestArchive={options.onRequestArchive}
+                onRequestDelete={vi.fn()}
+                sb={m.sidebar}
+                sess={m.sessions}
+                clipboard={m.clipboard}
+                defaultUnnamedTitle="Untitled"
+              />
+            </TaskGroupsContext.Provider>
+          </SidebarAgentsContext.Provider>
         </MemoryRouter>
       </SWRConfig>,
     );
   });
 }
 
-describe('SidebarTaskRow leading icon slot', () => {
-  it('places channel icon before the title outside the hover-fade title span', () => {
+describe('SidebarTaskRow Option A layout & trailing metadata', () => {
+  it('places channel icon after the title in the trailing hover-hide meta slot', () => {
     renderRow(makeSession({ sourceChannel: 'wechat', name: 'Hello and Welcome' }));
 
     const link = container.querySelector<HTMLAnchorElement>('a[href="/chat/sess-1"]')!;
     const img = link.querySelector<HTMLImageElement>('img[src="/channel-icons/wechat.svg"]')!;
     const title = link.querySelector<HTMLElement>('.sidebar-hover-fade')!;
+    const trailing = link.querySelector<HTMLElement>('.sidebar-hover-hide')!;
 
     expect(img).not.toBeNull();
     expect(title.textContent).toBe('Hello and Welcome');
     expect(title.contains(img)).toBe(false);
-    expect(img.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(trailing.contains(img)).toBe(true);
+    expect(title.compareDocumentPosition(img) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('keeps an empty leading placeholder for ordinary workbench chats', () => {
+  it('omits empty leading placeholder for ordinary workbench chats and renders relative time', () => {
     renderRow(makeSession({ sourceChannel: 'webchat', name: 'Local chat' }));
 
     const link = container.querySelector<HTMLAnchorElement>('a[href="/chat/sess-1"]')!;
     expect(link.querySelector('img')).toBeNull();
-    expect(link.querySelector('span.w-6')).not.toBeNull();
+    expect(link.querySelector('span.w-6')).toBeNull();
     expect(link.querySelector('.sidebar-hover-fade')?.textContent).toBe('Local chat');
+    expect(link.querySelector('.sidebar-hover-hide')?.textContent).toContain('now');
   });
 
-  it('reuses the leading expand button slot for expandable channel sessions', () => {
+  it('keeps expand button leading and channel badge trailing for expandable channel sessions', () => {
     renderRow(
       makeSession({ key: 'sess-expand', sourceChannel: 'telegram', name: 'Telegram task' }),
       {
-        'sess-expand': {
-          items: [{ taskId: 'task-1', title: 'Child task', phase: 'running', activeConversationId: 'child-conv-1' }],
+        taskGroups: {
+          'sess-expand': {
+            items: [{ taskId: 'task-1', title: 'Child task', phase: 'running', activeConversationId: 'child-conv-1' }],
+          },
         },
       },
     );
@@ -113,14 +134,60 @@ describe('SidebarTaskRow leading icon slot', () => {
 
     expect(expandButton).not.toBeNull();
     expect(expandButton.getAttribute('aria-expanded')).toBe('false');
-    expect(expandButton.querySelector('img[src="/channel-icons/telegram.svg"]')).not.toBeNull();
     expect(expandButton.querySelector('svg')).not.toBeNull();
-    expect(link.querySelector('img')).toBeNull();
+    expect(expandButton.querySelector('img')).toBeNull();
+    expect(link.querySelector('.sidebar-hover-hide img[src="/channel-icons/telegram.svg"]')).not.toBeNull();
     expect(expandButton.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     act(() => {
       expandButton.click();
     });
     expect(expandButton.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('suppresses runtime badge when matching project default agent and shows it muted when different', () => {
+    const agyAgent = { id: 'agy', name: 'Antigravity', execution: 'agy' } as ChatAgentOption;
+    const mainAgent = { id: 'main', name: 'Main' } as ChatAgentOption;
+
+    renderRow(makeSession({ sourceChannel: 'webchat', agentId: 'agy', name: 'Matching default' }), {
+      agents: { defaultId: 'main', items: [mainAgent, agyAgent] },
+      projectDefaultAgentId: 'agy',
+    });
+    expect(container.querySelector('[data-session-runtime="agy"]')).toBeNull();
+
+    act(() => root.unmount());
+    container.remove();
+
+    renderRow(makeSession({ sourceChannel: 'webchat', agentId: 'agy', name: 'Different runtime' }), {
+      agents: { defaultId: 'main', items: [mainAgent, agyAgent] },
+      projectDefaultAgentId: 'main',
+    });
+    const badge = container.querySelector('[data-session-runtime="agy"]');
+    expect(badge).not.toBeNull();
+    expect(badge?.closest('.sidebar-hover-hide')).not.toBeNull();
+  });
+
+  it('renders project context subtitle and triggers archive action from session menu', () => {
+    const onRequestArchive = vi.fn();
+    renderRow(makeSession({ sourceChannel: 'webchat', name: 'Pinned review' }), {
+      contextLabel: 'today-cloud',
+      onRequestArchive,
+    });
+
+    const link = container.querySelector<HTMLAnchorElement>('a[href="/chat/sess-1"]')!;
+    expect(link.textContent).toContain('today-cloud');
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>(`button[aria-label="${m.sidebar.taskSessionMenuAria}"]`)!.click();
+    });
+    const archiveButton = [...document.body.querySelectorAll('button')].find(
+      (btn) => btn.textContent?.trim() === m.sidebar.taskArchive,
+    );
+    expect(archiveButton).toBeDefined();
+
+    act(() => {
+      archiveButton!.click();
+    });
+    expect(onRequestArchive).toHaveBeenCalledWith('sess-1');
   });
 });

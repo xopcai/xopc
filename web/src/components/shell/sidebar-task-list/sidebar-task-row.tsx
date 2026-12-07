@@ -5,6 +5,8 @@ import {
   type SidebarTaskGroup,
 } from '@xopcai/gateway-contract';
 import {
+  Archive,
+  ArchiveRestore,
   ChevronDown,
   ClipboardCopy,
   FolderInput,
@@ -44,6 +46,7 @@ import { useLocaleStore } from '@/stores/locale-store';
 import {
   canMoveSessionToProject,
   chatConversationIdFromPath,
+  formatCompactSessionTime,
   rowShellClass,
   sessionTitle,
   SidebarAgentsContext,
@@ -95,20 +98,26 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
   onNavigate,
   onRequestRename,
   onRequestMoveToProject,
+  onRequestArchive,
+  onRequestUnarchive,
   onRequestDelete,
   sb,
   sess,
   clipboard,
   defaultUnnamedTitle,
   contextLabel,
+  projectDefaultAgentId,
   sort,
 }: {
   session: SessionMetadata;
   isActive: boolean;
   contextLabel?: string;
+  projectDefaultAgentId?: string | null;
   onNavigate?: () => void;
   onRequestRename: (session: SessionMetadata) => void;
   onRequestMoveToProject?: (session: SessionMetadata) => void;
+  onRequestArchive?: (key: string) => void;
+  onRequestUnarchive?: (key: string) => void;
   onRequestDelete: (key: string) => void;
   sb: ReturnType<typeof messages>['sidebar'];
   sess: ReturnType<typeof messages>['sessions'];
@@ -149,6 +158,9 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
   const sessionAgentId = resolveSessionAgentId(session, sidebarAgents.defaultAgentId);
   const sessionAgent = sidebarAgents.byId.get(sessionAgentId);
   const externalRuntime = sessionAgent?.execution;
+  const effectiveDefaultAgentId = (projectDefaultAgentId?.trim() || sidebarAgents.defaultAgentId).toLowerCase();
+  const effectiveDefaultRuntime = sidebarAgents.byId.get(effectiveDefaultAgentId)?.execution;
+  const showRuntimeBadge = Boolean(externalRuntime && externalRuntime !== effectiveDefaultRuntime);
   const runtimeLabel = externalRuntime ? externalRuntimeLabel(externalRuntime, 'full') : undefined;
   const agentName = sessionAgent?.name?.trim();
   const runtimeSummary = runtimeLabel
@@ -171,7 +183,11 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
     .filter(Boolean)
     .join(' — ');
   const isPinned = session.status === 'pinned';
-  const hasRunPresence = agentRunActive || Boolean(runPresence?.unread);
+  const relativeTime = formatCompactSessionTime(
+    session.updatedAt,
+    { justNow: sb.relativeTimeJustNow, yesterday: sb.relativeTimeYesterday },
+    language,
+  );
 
   const handlePinToggle = async () => {
     if (pinBusy) return;
@@ -201,26 +217,28 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
   };
 
   const canMoveToProject = Boolean(onRequestMoveToProject && canMoveSessionToProject(session));
+  const canArchive = Boolean(onRequestArchive && session.status !== 'archived');
+  const canUnarchive = Boolean(onRequestUnarchive && session.status === 'archived');
   const effectiveSort = sort && sort.canMoveToProject && agentRunActive
     ? { ...sort, canMoveToProject: false }
     : sort;
 
-  const leadingBadge = showChannelIcon && externalRuntime ? (
+  const trailingBadge = showChannelIcon && showRuntimeBadge && externalRuntime ? (
     <span
-      className="relative flex size-4 shrink-0 items-center justify-center text-fg-muted"
+      className="relative flex size-3.5 shrink-0 items-center justify-center text-fg-subtle opacity-75"
       title={iconTooltip}
       data-session-runtime={externalRuntime}
     >
       <SessionChannelIcon sourceChannel={session.sourceChannel} session={session} className="size-3.5" />
-      <ExternalRuntimeCornerBadge kind={externalRuntime} size={9} ringClassName="ring-surface-rail" />
+      <ExternalRuntimeCornerBadge kind={externalRuntime} size={8} ringClassName="ring-surface-rail" />
     </span>
   ) : showChannelIcon ? (
-    <span className="flex size-4 shrink-0 items-center justify-center text-fg-muted" title={iconTooltip}>
+    <span className="flex size-3.5 shrink-0 items-center justify-center text-fg-subtle opacity-75" title={iconTooltip}>
       <SessionChannelIcon sourceChannel={session.sourceChannel} session={session} className="size-3.5" />
     </span>
-  ) : externalRuntime ? (
+  ) : showRuntimeBadge && externalRuntime ? (
     <span
-      className="flex size-4 shrink-0 items-center justify-center"
+      className="flex size-3.5 shrink-0 items-center justify-center opacity-70 grayscale-[35%]"
       title={iconTooltip}
       data-session-runtime={externalRuntime}
     >
@@ -229,11 +247,11 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
           agentId={sessionAgentId}
           avatar={sessionAgent.avatar}
           runtimeBadge={externalRuntime}
-          size={16}
-          className="size-4 shrink-0"
+          size={14}
+          className="size-3.5 shrink-0"
         />
       ) : (
-        <ExternalRuntimeAvatar kind={externalRuntime} size={14} />
+        <ExternalRuntimeAvatar kind={externalRuntime} size={13} />
       )}
     </span>
   ) : null;
@@ -243,52 +261,32 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
       <div>
         <div
           data-actions-visible={menuOpen || pinBusy ? 'true' : undefined}
-          className={rowShellClass(isActive)}
+          className={cn(
+            rowShellClass(isActive),
+            (trailingBadge || relativeTime) && '[--sidebar-fade-start:2.5rem] [--sidebar-fade-end:1.25rem]',
+          )}
         >
           {hasExpandableContent ? (
             <button
               type="button"
-              className="group/expand relative flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle hover:bg-surface-active/70 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
+              className="ml-0.5 flex size-5 shrink-0 items-center justify-center rounded-md text-fg-subtle hover:bg-surface-active/70 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
               aria-label={automationId
                 ? (tasksExpanded ? sb.automationRunsCollapse : sb.automationRunsExpand)
                 : (tasksExpanded ? sb.delegatedTasksCollapse : sb.delegatedTasksExpand)}
               aria-expanded={tasksExpanded}
               onClick={() => setTasksExpanded((value) => !value)}
             >
-              {leadingBadge ? (
-                <>
-                  <span
-                    className={cn(
-                      'flex items-center justify-center transition-opacity duration-150',
-                      tasksExpanded
-                        ? 'opacity-0'
-                        : cn(
-                            isActive ? 'opacity-100' : 'opacity-85',
-                            'group-hover:opacity-0 group-focus-visible/expand:opacity-0 [@media(hover:none)]:opacity-0',
-                          ),
-                    )}
-                  >
-                    {leadingBadge}
-                  </span>
-                  <ChevronDown
-                    className={cn(
-                      'absolute size-3.5 motion-safe:transition-[transform,opacity] duration-150',
-                      !tasksExpanded && '-rotate-90 opacity-0 group-hover:opacity-100 group-focus-visible/expand:opacity-100 [@media(hover:none)]:opacity-100',
-                    )}
-                    aria-hidden
-                  />
-                </>
-              ) : (
-                <ChevronDown className={cn('size-3.5 motion-safe:transition-transform', !tasksExpanded && '-rotate-90')} aria-hidden />
-              )}
+              <ChevronDown
+                className={cn('size-3 motion-safe:transition-transform duration-150', !tasksExpanded && '-rotate-90')}
+                aria-hidden
+              />
             </button>
           ) : null}
           <Link
             to={`/chat/${encodeURIComponent(session.key)}`}
             className={cn(
-              'flex min-w-0 flex-1 items-center self-stretch rounded-lg py-1 outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base',
-              !hasExpandableContent && 'gap-1',
-              hasRunPresence ? 'pr-7' : 'pr-2',
+              'flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-lg py-1 outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface-base',
+              hasExpandableContent ? 'pl-0.5 pr-2' : 'px-2',
             )}
             title={rowTooltip}
             aria-label={rowTooltip}
@@ -300,54 +298,56 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
               onRequestRename(session);
             }}
           >
-            {!hasExpandableContent ? (
-              leadingBadge ? (
-                <span
-                  className={cn(
-                    'flex size-6 shrink-0 items-center justify-center transition-opacity duration-150',
-                    isActive ? 'opacity-100' : 'opacity-85 group-hover:opacity-100',
-                  )}
-                >
-                  {leadingBadge}
-                </span>
-              ) : (
-                <span className="w-6 shrink-0" aria-hidden />
-              )
+            {agentRunActive ? (
+              <span
+                className="relative flex size-2 shrink-0 items-center justify-center"
+                title={sb.taskSessionAgentRunning}
+                aria-label={sb.taskSessionAgentRunning}
+              >
+                <span className="absolute size-full animate-ping rounded-full bg-accent/70" aria-hidden />
+                <span className="relative size-1.5 rounded-full bg-accent" aria-hidden />
+              </span>
+            ) : runPresence?.unread ? (
+              <span
+                className={cn(
+                  'size-2 shrink-0 rounded-full',
+                  runPresence.status === 'failed' ? 'bg-red-500' : 'bg-emerald-500',
+                )}
+                title={runPresence.status === 'failed' ? sb.taskSessionAgentFailed : sb.taskSessionAgentCompleted}
+                aria-label={runPresence.status === 'failed' ? sb.taskSessionAgentFailed : sb.taskSessionAgentCompleted}
+              />
             ) : null}
-            <span className="sidebar-hover-fade block min-w-0 flex-1 truncate">{title}</span>
-          </Link>
-          {agentRunActive ? (
-            <span
-              className="pointer-events-none absolute right-2 top-1/2 z-10 flex size-2.5 -translate-y-1/2 items-center justify-center"
-              title={sb.taskSessionAgentRunning}
-              aria-label={sb.taskSessionAgentRunning}
-            >
-              <span className="absolute size-full animate-ping rounded-full bg-accent/70" aria-hidden />
-              <span className="relative size-2 rounded-full bg-accent" aria-hidden />
+            <span className="sidebar-hover-fade flex min-w-0 flex-1 flex-col justify-center">
+              <span className="block truncate">{title}</span>
+              {contextLabel ? (
+                <span className="block truncate text-[11px] font-normal leading-3.5 text-fg-subtle">
+                  {contextLabel}
+                </span>
+              ) : null}
             </span>
-          ) : runPresence?.unread ? (
-            <span
-              className={cn(
-                'pointer-events-none absolute right-2 top-1/2 z-10 size-2.5 -translate-y-1/2 rounded-full',
-                runPresence.status === 'failed' ? 'bg-red-500' : 'bg-emerald-500',
-              )}
-              title={runPresence.status === 'failed' ? sb.taskSessionAgentFailed : sb.taskSessionAgentCompleted}
-              aria-label={runPresence.status === 'failed' ? sb.taskSessionAgentFailed : sb.taskSessionAgentCompleted}
-            />
-          ) : null}
+            {(trailingBadge || relativeTime) ? (
+              <span className="sidebar-hover-hide flex shrink-0 items-center gap-1 transition-opacity duration-150">
+                {trailingBadge}
+                {relativeTime ? (
+                  <span className="text-[11px] font-normal leading-none tabular-nums text-fg-subtle/80">
+                    {relativeTime}
+                  </span>
+                ) : null}
+              </span>
+            ) : null}
+          </Link>
           <div
             className={cn(
-              'pointer-events-none absolute inset-y-0 z-10 flex items-center gap-0.5 opacity-0 transition-opacity duration-150',
+              'pointer-events-none absolute inset-y-0 right-1 z-10 flex items-center gap-0.5 opacity-0 transition-opacity duration-150',
               'group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
               '[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',
-              hasRunPresence ? 'right-7' : 'right-1.5',
               (menuOpen || pinBusy) && 'pointer-events-auto opacity-100',
             )}
           >
             <button
               type="button"
               className={cn(
-                'flex h-7 w-6 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors',
+                'flex size-6 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors',
                 'hover:bg-surface-active/70 hover:text-fg',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface-base',
                 'disabled:cursor-wait',
@@ -374,7 +374,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
                 <button
                   type="button"
                   className={cn(
-                    'flex h-7 w-6 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors',
+                    'flex size-6 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors',
                     'hover:bg-surface-active/70 hover:text-fg',
                     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface-base',
                   )}
@@ -417,6 +417,33 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
                     >
                       <FolderInput className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
                       {sb.taskMoveToProject}
+                    </button>
+                  ) : null}
+                  {canArchive ? (
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-fg transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-fg-subtle disabled:hover:bg-transparent"
+                      disabled={agentRunActive}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onRequestArchive?.(session.key);
+                      }}
+                    >
+                      <Archive className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+                      {sb.taskArchive}
+                    </button>
+                  ) : null}
+                  {canUnarchive ? (
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-fg transition-colors hover:bg-surface-hover"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onRequestUnarchive?.(session.key);
+                      }}
+                    >
+                      <ArchiveRestore className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+                      {sb.taskUnarchive}
                     </button>
                   ) : null}
                   <button
