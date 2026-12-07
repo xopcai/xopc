@@ -82,7 +82,10 @@ struct GatewayPairedConnection: Sendable {
 }
 
 struct GatewayConnectionRoute: Identifiable, Sendable {
-    var id: URL { url }
+    var id: URL {
+        url
+    }
+
     let url: URL
     let kind: String?
 }
@@ -319,15 +322,23 @@ final class GatewayPairingService {
 
     func refresh(profileID: String, requiredOrigin: URL? = nil) async throws -> GatewayPairedConnection? {
         while let previous = refreshTasks[profileID] {
-            if requiredOrigin == nil { return try await previous.task.value }
+            if requiredOrigin == nil {
+                return try await previous.task.value
+            }
             _ = try? await previous.task.value
             try Task.checkCancellation()
-            if refreshTasks[profileID]?.id == previous.id { refreshTasks[profileID] = nil }
+            if refreshTasks[profileID]?.id == previous.id {
+                refreshTasks[profileID] = nil
+            }
         }
         let id = UUID()
         let task = Task { try await refreshStoredProfile(profileID: profileID, requiredOrigin: requiredOrigin) }
         refreshTasks[profileID] = (id, task)
-        defer { if refreshTasks[profileID]?.id == id { refreshTasks[profileID] = nil } }
+        defer {
+            if refreshTasks[profileID]?.id == id {
+                refreshTasks[profileID] = nil
+            }
+        }
         return try await task.value
     }
 
@@ -339,7 +350,9 @@ final class GatewayPairingService {
 
     private func refreshStoredProfile(profileID: String, requiredOrigin: URL?) async throws -> GatewayPairedConnection? {
         guard let stored = storedPairing(profileID: profileID) else { return nil }
-        if let requiredOrigin, !stored.routes.contains(requiredOrigin) { throw GatewayPairingError.noVerifiedRoute }
+        if let requiredOrigin, !stored.routes.contains(requiredOrigin) {
+            throw GatewayPairingError.noVerifiedRoute
+        }
         let attemptKey = "refresh-attempt:\(profileID)"
         let attempt: RefreshAttempt
         if let value = readSecret(attemptKey), let data = Data(base64Encoded: value),
