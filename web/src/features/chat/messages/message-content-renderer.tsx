@@ -10,6 +10,7 @@ import { Loader2 } from 'lucide-react';
 import type { UserTurnDocument } from '@xopcai/gateway-contract';
 
 import { MarkdownView } from '@/features/chat/markdown/markdown-view';
+import { fetchGatewayChatImageBlob } from '@/features/chat/rendering/markdown/chat-media-image';
 import { knownPartRenderKey } from '@/features/chat/rendering/part-identity';
 import { useChatTextRun } from '@/features/chat/rendering/use-chat-render-state';
 import type { WorkspaceFileLinkTarget } from '@/components/markdown/internal-links';
@@ -194,6 +195,11 @@ export function ChatMarkdownView({
     }
   }, [projectId, conversationId, taskRunId]);
 
+  const loadMediaImage = useCallback(
+    (source: string) => fetchGatewayChatImageBlob(source, { conversationId: conversationId?.trim() || undefined }),
+    [conversationId],
+  );
+
   const openFile = useCallback(
     function openReference(target: WorkspaceFileLinkTarget) {
       const workspace = useRightWorkspaceStore.getState();
@@ -249,6 +255,7 @@ export function ChatMarkdownView({
         compact={compact}
         onWorkspaceFileOpen={openFile}
         onWorkspaceImageLoad={loadFileImage}
+        onMediaImageLoad={loadMediaImage}
         renderMermaid
         mermaidActions
         streamingMetricsKey={metricsKey}

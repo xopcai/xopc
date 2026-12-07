@@ -5239,15 +5239,27 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               )
             })
             generatedCards[message.renderId]?.let { cards ->
-              GeneratedMediaRows(cards, generatedMedia.submitting || mediaRunActive, generatedMedia.failedDraftId,
-                playGeneratedMedia, confirmGeneratedMedia, selectedMessageConversationId, activeMusic, openGeneratedMedia) { musicCardBounds = it }
+              GeneratedMediaRows(
+                cards, generatedMedia.submitting || mediaRunActive, generatedMedia.failedDraftId,
+                playGeneratedMedia, confirmGeneratedMedia, selectedMessageConversationId, activeMusic, openGeneratedMedia,
+                loadMedia = { media -> onLoadMessageMedia(selectedMessageConversationId, media) },
+                onOpenImage = { media, gallery ->
+                  previewRequest = MessagePreviewRequest(connection.selectedConversationId, media, gallery)
+                },
+              ) { musicCardBounds = it }
             }
           }
         }
         generatedCards[""]?.let { cards ->
           item(key = "generated-media-unanchored") {
-            GeneratedMediaRows(cards, generatedMedia.submitting || mediaRunActive, generatedMedia.failedDraftId,
-              playGeneratedMedia, confirmGeneratedMedia, selectedMessageConversationId, activeMusic, openGeneratedMedia) { musicCardBounds = it }
+            GeneratedMediaRows(
+              cards, generatedMedia.submitting || mediaRunActive, generatedMedia.failedDraftId,
+              playGeneratedMedia, confirmGeneratedMedia, selectedMessageConversationId, activeMusic, openGeneratedMedia,
+              loadMedia = { media -> onLoadMessageMedia(selectedMessageConversationId, media) },
+              onOpenImage = { media, gallery ->
+                previewRequest = MessagePreviewRequest(connection.selectedConversationId, media, gallery)
+              },
+            ) { musicCardBounds = it }
           }
         }
         if (showStagedProgress) {

@@ -896,6 +896,13 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         require(validConversationId) { "INVALID_CONVERSATION_ID" }
         "/api/media/read?uri=${encode(uri)}&conversationId=${encode(conversationId)}"
       }
+      uri.startsWith("/api/image-generation/sessions/") -> {
+        val match = Regex("^/api/image-generation/sessions/([^/?#]+)/jobs/([a-f0-9]{64})/images/([0-9]+)$")
+          .matchEntire(uri) ?: throw IllegalArgumentException("INVALID_MEDIA")
+        val sessionSegment = Uri.decode(match.groupValues[1]).trim()
+        require(validResourceSegment(sessionSegment) && !sessionSegment.contains('/')) { "INVALID_MEDIA" }
+        "/api/image-generation/sessions/${encode(sessionSegment)}/jobs/${match.groupValues[2]}/images/${match.groupValues[3]}"
+      }
       else -> throw IllegalArgumentException("INVALID_MEDIA")
     }
     return gateway.requestBytes(path)

@@ -69,12 +69,16 @@ import {
   useChatRouteComposerHandoff,
 } from '@/features/chat/use-chat-route-composer-handoff';
 import { useChatTimelineScrollSync } from '@/features/chat/use-chat-timeline-scroll-sync';
+import { useWelcomeIdeas } from '@/features/chat/welcome/use-welcome-ideas';
 import { useWelcomeSuggestionContext } from '@/features/chat/welcome/use-welcome-suggestion-context';
+import type { WelcomeIdeaItem } from '@/features/chat/welcome/welcome-ideas';
+import { WelcomeIdeasList } from '@/features/chat/welcome/welcome-ideas-list';
 import {
   buildWelcomeSpotlight,
   type WelcomeSuggestionSelection,
 } from '@/features/chat/welcome/welcome-suggestions';
 import { useAssistantUnread } from '@/features/assistant/use-assistant-unread';
+import { folderDisplayName } from '@/features/fs/directory-path-utils';
 import { useTaskDetail } from '@/features/tasks/use-task-detail';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
@@ -523,17 +527,54 @@ export function ChatPage({
       }),
     [m.chat.welcomeSpotlight, welcomeContextState.context, welcomeContextState.status],
   );
-  const welcomeSelection = useMemo<WelcomeSuggestionSelection | null>(
-    () =>
-      welcomeSpotlight.recommendation
-        ? {
-            suggestionId: welcomeSpotlight.recommendation.id,
-            contextKind: welcomeSpotlight.contextKind,
-            prompt: welcomeSpotlight.recommendation.prompt,
-          }
-        : null,
-    [welcomeSpotlight],
+
+  const hasCustomWelcomeOverlay = Boolean(
+    (personal && personalWelcome)
+    || automationSetup
+    || agentSetup
+    || skillDiscovery
+    || (!embedded && sessionMetadata?.handoffFrom),
   );
+  const showWelcomeIdeas = Boolean(
+    compactWelcomeLayout
+    && !readOnly
+    && !embedded
+    && !hasCustomWelcomeOverlay
+    && !session.showSessionLoading
+    && !session.sessionRoutePending,
+  );
+  const welcomeWorkspaceName =
+    !scopedProject && session.workspaceSource === 'session_override' && session.effectiveWorkspacePath
+      ? folderDisplayName(session.effectiveWorkspacePath)
+      : null;
+  const welcomeIdeas = useWelcomeIdeas({
+    enabled: showWelcomeIdeas,
+    language,
+    surface: 'chat',
+    recommendation: welcomeSpotlight.recommendation,
+    projectName: scopedProject?.name ?? null,
+    workspaceName: welcomeWorkspaceName,
+    resetKey: chatConversationId ?? scopedProject?.id ?? 'new-chat',
+  });
+  const displayWelcomeSpotlight = useMemo(
+    () => (showWelcomeIdeas ? { ...welcomeSpotlight, recommendation: undefined } : welcomeSpotlight),
+    [showWelcomeIdeas, welcomeSpotlight],
+  );
+  const welcomeSelection = useMemo<WelcomeSuggestionSelection | null>(() => {
+    const recommendation = welcomeSpotlight.recommendation;
+    if (!recommendation) return null;
+    if (
+      showWelcomeIdeas
+      && !welcomeIdeas.items.some((item) => item.suggestionId === recommendation.id)
+    ) {
+      return null;
+    }
+    return {
+      suggestionId: recommendation.id,
+      contextKind: welcomeSpotlight.contextKind,
+      prompt: recommendation.prompt,
+    };
+  }, [showWelcomeIdeas, welcomeIdeas.items, welcomeSpotlight]);
 
   const wasRunning = useRef(false);
   const running = stream.sending || stream.streaming;
@@ -875,7 +916,7 @@ export function ChatPage({
                         registerListContentRef={registerListContentRef}
                         replySpaceRef={replySpaceRef}
                         onPickWelcomePrompt={onPickWelcomePrompt}
-                        welcomeSpotlight={welcomeSpotlight}
+                        welcomeSpotlight={displayWelcomeSpotlight}
                         welcomeOverlay={buildChatWelcomeOverlay({
                           personal,
                           personalWelcome,
@@ -1067,6 +1108,35 @@ export function ChatPage({
                 getDraftHandoffTarget: projectComposer.getDraftHandoffTarget,
                 prepareContextSession: session.projectPreparation ? projectComposer.prepareSession : undefined,
                 welcomeDraftSeed: injectedDraftSeed ?? welcomeDraftSeed,
+                welcomeIdeas: showWelcomeIdeas && welcomeIdeas.items.length > 0 ? (
+                  <WelcomeIdeasList
+                    items={welcomeIdeas.items}
+                    language={language}
+                    testAttr="chat"
+                    disabled={readOnly || isLoadingHistory || projectComposer.busy || updatingContext}
+                    className="mb-2.5 px-1 sm:px-2"
+                    onSelect={(item: WelcomeIdeaItem) => {
+                      const canSendNow = !(
+                        followUp.controlPending
+                        || followUp.control.phase === 'stopping'
+                        || readOnly
+                        || !session.modelConfigReady
+                        || (!session.projectPreparation && isSessionTransitioning)
+                        || Boolean(session.projectPreparation && !projectComposer.allowed)
+                        || session.modelConfigSaving
+                        || projectComposer.busy
+                        || updatingContext
+                        || running
+                      );
+                      if (item.submitMode === 'send' && canSendNow) {
+                        void projectComposer.send(item.prompt, []);
+                        return;
+                      }
+                      pushWelcomeDraftSeed(item.prompt);
+                    }}
+                    onDismiss={welcomeIdeas.dismiss}
+                  />
+                ) : null,
                 welcomeSuggestion: !skillDiscovery && compactWelcomeLayout ? welcomeSelection : null,
                 onAcceptWelcomeSuggestion: onPickWelcomePrompt,
                 thinkingLevel: session.thinkingLevel,

@@ -1,17 +1,20 @@
+import { XopcChatImageGrid } from './ChatImageGrid';
 import { XopcPreviewVideo } from './ChatMediaView';
 import { xopcToast } from '../common/dialogActions';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
-import { generatedMediaTime, isGeneratedMediaInProgress } from '../common/generatedMedia';
+import { generatedImagePath, generatedMediaTime, isGeneratedMediaInProgress } from '../common/generatedMedia';
 import { parseVideoAspectRatio } from '../common/videoPreview';
-import { XopcGeneratedMediaCard, XopcGeneratedMediaKind } from '../model/generatedMedia';
+import { XopcHistoryMedia } from '../model/chat';
+import { XopcGeneratedImageArtifact, XopcGeneratedMediaCard, XopcGeneratedMediaKind } from '../model/generatedMedia';
 import { downloadGeneratedMedia, gatewayMediaPlaybackUrl, generatedMediaContentPath, removeGeneratedMediaFile } from '../service/generatedMediaFile';
 import { XopcGeneratedMusicPlayback } from '../service/generatedMusicPlayback';
 import { XopcMusicPlayButton, XopcPreviewHeader } from './MusicPlaybackView';
 
 function mediaTitle(card: XopcGeneratedMediaCard, zh: boolean): string {
   return card.item.title || card.item.summary || (card.kind === 'music' ? (zh ? '音乐' : 'Music')
-    : card.draft ? (zh ? '视频草稿' : 'Video draft') : (zh ? '视频' : 'Video'));
+    : card.kind === 'image' ? (zh ? '图片' : 'Image')
+      : card.draft ? (zh ? '视频草稿' : 'Video draft') : (zh ? '视频' : 'Video'));
 }
 
 function mediaStatus(card: XopcGeneratedMediaCard, zh: boolean): string {
@@ -23,7 +26,7 @@ function mediaStatus(card: XopcGeneratedMediaCard, zh: boolean): string {
     case 'saving': return zh ? '生成中' : 'Generating';
     case 'failed': return zh ? '生成失败' : 'Generation failed';
     case 'submission_unknown': return zh ? '提交结果待确认' : 'Submission unconfirmed';
-    case 'completed': return zh ? '可播放' : 'Ready to play';
+    case 'completed': return card.kind === 'image' ? (zh ? '已完成' : 'Ready') : (zh ? '可播放' : 'Ready to play');
     default: return zh ? '待确认' : 'Review required';
   }
 }
@@ -86,10 +89,35 @@ export struct XopcGeneratedMediaRow {
     return this.card.kind === 'music' && this.music.matches(this.conversationId, this.card.item.id);
   }
 
+  @Computed get generatedImages(): XopcHistoryMedia[] {
+    if (this.card.kind !== 'image' || this.card.item.state !== 'completed') return [];
+    const assets: XopcGeneratedImageArtifact[] = (this.card.item.images ?? []).slice(0, 4);
+    const title = mediaTitle(this.card, this.zh);
+    return assets.map((asset: XopcGeneratedImageArtifact, position: number): XopcHistoryMedia => {
+      const uri = this.conversationId
+        ? generatedImagePath(this.conversationId, this.card.item.id, asset.index)
+        : asset.mediaUri;
+      return {
+        id: this.card.item.id + '-' + asset.index,
+        name: assets.length > 1 ? title + ' (' + (position + 1) + '/' + assets.length + ')' : title,
+        type: 'image',
+        mimeType: asset.mimeType || 'image/png',
+        size: 0,
+        uri,
+      };
+    });
+  }
+
   private cardSubtitle(): string {
     const status = mediaStatus(this.card, this.zh);
     if (this.card.kind === 'video') return status;
     const item = this.card.item;
+    if (this.card.kind === 'image') {
+      const parts: string[] = [this.zh ? '图片' : 'Image'];
+      if (item.versionNumber) parts.push(this.zh ? '第 ' + item.versionNumber + ' 版' : 'Version ' + item.versionNumber);
+      if (item.state !== 'completed') parts.push(status);
+      return parts.join(' · ');
+    }
     const parts: string[] = [status];
     if (item.versionNumber) parts.push(this.zh ? '第 ' + item.versionNumber + ' 版' : 'Version ' + item.versionNumber);
     const duration = this.music.durationFor(this.conversationId, item.id, item.durationMs);
@@ -103,6 +131,8 @@ export struct XopcGeneratedMediaRow {
       Stack() {
         if (this.card.kind === 'music') {
           Text('♫').fontSize(23).fontColor(this.colors.chat.secondary)
+        } else if (this.card.kind === 'image') {
+          SymbolGlyph($r('sys.symbol.picture')).fontSize(21).fontColor([this.colors.chat.secondary])
         } else {
           SymbolGlyph($r('sys.symbol.film')).fontSize(21).fontColor([this.colors.chat.secondary])
         }
@@ -122,7 +152,7 @@ export struct XopcGeneratedMediaRow {
   build() {
     Column({ space: 8 }) {
       Row({ space: 10 }) {
-        if (this.card.item.state === 'completed') {
+        if (this.card.item.state === 'completed' && this.card.kind !== 'image') {
           Button({ type: ButtonType.Normal }) { this.cardLabel() }
             .id('generated-' + this.card.kind + '-open-' + this.card.item.id).layoutWeight(1)
             .constraintSize({ minHeight: 48 }).padding(0).backgroundColor(Color.Transparent)
@@ -132,7 +162,7 @@ export struct XopcGeneratedMediaRow {
         } else {
           Column() { this.cardLabel() }.layoutWeight(1)
         }
-        if (this.card.item.state === 'completed') {
+        if (this.card.item.state === 'completed' && this.card.kind !== 'image') {
           if (this.musicSelected) {
             XopcMusicPlayButton({ primary: true, buttonId: 'generated-media-toggle-' + this.card.item.id })
           } else {
@@ -149,6 +179,13 @@ export struct XopcGeneratedMediaRow {
             animate: this.animateActivity && !this.card.item.error })
         }
       }.width('100%').alignItems(VerticalAlign.Center)
+      if (this.generatedImages.length > 0) {
+        XopcChatImageGrid({
+          files: this.generatedImages,
+          gallery: this.generatedImages,
+          conversationId: this.conversationId,
+        })
+      }
       if (this.card.draft) {
         if (this.card.item.estimatedCreditMicro !== undefined) {
           Text(this.zh ? '预估 ' + (this.card.item.estimatedCreditMicro / 1000000).toFixed(2) + ' 积分'
