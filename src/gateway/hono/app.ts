@@ -474,6 +474,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
   app.use(REMOTE_MCP_PATH, strictRateLimitMiddleware);
   registerAuthenticatedRoutes(app, authenticated, {
     service,
+    gatewayListener: { host: gatewayBindHost, port: gatewayPort },
     strictRateLimitMiddleware,
     chatRateLimitMiddleware,
     mediaRateLimitMiddleware,

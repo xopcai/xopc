@@ -29,6 +29,8 @@ import { useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
 import { DesktopGatewayConnection } from '@/features/settings/desktop-gateway-connection';
 import {
   fetchGatewayCorsOriginCandidates,
+  fetchGatewayListener,
+  GATEWAY_LISTENER_KEY,
   gatewaySettingsRequireRestart,
   normalizeGatewayFromConfig,
   patchGatewaySettings,
@@ -275,6 +277,8 @@ function GatewayServerSettingsPanel() {
   const setSettingsMode = useSettingsModeStore((s) => s.setMode);
   const showAdvanced = settingsMode === 'advanced';
   const activeTab = parseGatewaySettingsTab(searchParams.get('tab'));
+  const editingListener = activeTab === 'network' && searchParams.get('edit') === 'listener';
+  const showListenerFields = showAdvanced || editingListener;
   const visibleTabs = useMemo(
     () => visibleGatewaySettingsTabs(GATEWAY_SETTINGS_TABS, settingsMode),
     [settingsMode],
@@ -323,8 +327,9 @@ function GatewayServerSettingsPanel() {
   const appliedBaselineInitializedRef = useRef(false);
 
   const { data, error: swrError, isLoading, mutate } = useGatewayConfigSwr(hasToken);
+  const { data: listener } = useSWR(hasToken && editingListener ? GATEWAY_LISTENER_KEY : null, fetchGatewayListener);
   const corsCandidates = useSWR(
-    hasToken && form && showAdvanced ? ['gateway-cors-origin-candidates', form.port] : null,
+    hasToken && form && showListenerFields ? ['gateway-cors-origin-candidates', form.port] : null,
     ([, port]) => fetchGatewayCorsOriginCandidates(port),
     { revalidateOnFocus: false },
   );
@@ -366,9 +371,10 @@ function GatewayServerSettingsPanel() {
   }, [form, baseline]);
 
   const showRestartPrompt = useMemo(() => {
+    if (editingListener && baseline?.bind === 'lan' && listener?.localOnly) return true;
     if (!baseline || !appliedBaseline) return false;
     return gatewaySettingsRequireRestart(appliedBaseline, baseline);
-  }, [appliedBaseline, baseline]);
+  }, [appliedBaseline, baseline, editingListener, listener?.localOnly]);
 
   const patchForm = useCallback((updater: (prev: GatewaySettingsState) => GatewaySettingsState) => {
     dirtyRef.current = true;
@@ -569,10 +575,15 @@ function GatewayServerSettingsPanel() {
             <SettingsFormSectionHeader
               icon={Network}
               title={zh ? '可访问范围与端口' : 'Access scope & port'}
-              subtitle={showAdvanced ? g.listenHint : undefined}
+              subtitle={showListenerFields ? g.listenHint : undefined}
+              trailing={editingListener ? (
+                <Link to="/settings/remote-access?tab=lan" className="inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline">
+                  {m.remoteAccess.lan.backToLan}<ArrowUpRight className="size-3.5" aria-hidden />
+                </Link>
+              ) : undefined}
             />
 
-            {!showAdvanced ? (
+            {!showListenerFields ? (
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                 <div className="min-w-0 flex-1 space-y-1">
                   <p className="text-sm font-medium text-fg">{summarizeBindAccess(form, zh)}</p>
