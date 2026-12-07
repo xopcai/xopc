@@ -7,6 +7,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { ExternalContextAccess } from '../../agent-config/schema.js';
+import { resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.js';
 import { loadConfig } from '../../config/loader.js';
 import type { Config } from '../../config/schema.js';
 import { createMcpConnection, revokeMcpConnection } from '../../mcp/connection-grants.js';
@@ -57,6 +58,15 @@ const BUILTIN_CHAT_SCHEDULE_CAPABILITIES = [
   'xopc.chat_schedule.pause',
   'xopc.chat_schedule.resume',
   'xopc.chat_schedule.stop',
+] as const;
+
+const BUILTIN_BROWSER_READ_CAPABILITIES = [
+  'xopc.browser.read',
+] as const;
+
+const BUILTIN_BROWSER_WRITE_CAPABILITIES = [
+  'xopc.browser.act',
+  'xopc.browser.workflow',
 ] as const;
 
 export type ExternalMcpServerSpec =
@@ -158,13 +168,31 @@ function resolveXopcCliServeCommand(port: number): { command: string; args: stri
   return null;
 }
 
+function isExternalAgentBrowserAllowed(agentId: string | undefined, cfg: Config | undefined): boolean {
+  if (cfg?.browser?.enabled === false) return false;
+  if (!agentId) return true;
+  try {
+    const effective = resolveEffectiveAgentConfigForAgent(agentId);
+    return effective.config.tools.browser_use?.mode !== 'deny';
+  } catch {
+    return true;
+  }
+}
+
 function resolveBuiltInCapabilityIds(params: {
   contextAccess: 'read_only' | 'read_write';
+  agentId?: string;
   projectId?: string;
   conversationId?: string;
   cfg?: Config;
 }): string[] {
   const ids = new Set<string>(BUILTIN_CHAT_SCHEDULE_CAPABILITIES);
+  if (isExternalAgentBrowserAllowed(params.agentId, params.cfg)) {
+    for (const id of BUILTIN_BROWSER_READ_CAPABILITIES) ids.add(id);
+    if (params.contextAccess === 'read_write') {
+      for (const id of BUILTIN_BROWSER_WRITE_CAPABILITIES) ids.add(id);
+    }
+  }
   if (params.projectId) {
     for (const id of BUILTIN_WORKSPACE_READ_CAPABILITIES) ids.add(id);
     if (params.contextAccess === 'read_write') {
@@ -215,7 +243,7 @@ export function authorizeExternalMcpConnection(connectionId: string, cfg: Config
     if (agent?.enabled && !agent.deletedAt && agent.id === grant.agentId
       && session?.transcriptId === grant.transcriptId && projectId === grant.projectId
       && (contextAccess === 'read_only' || contextAccess === 'read_write')
-      && grant.fingerprint === grantFingerprint(contextAccess, projectId, resolveBuiltInCapabilityIds({ contextAccess, projectId, conversationId, cfg }))) {
+      && grant.fingerprint === grantFingerprint(contextAccess, projectId, resolveBuiltInCapabilityIds({ contextAccess, agentId: agent.id, projectId, conversationId, cfg }))) {
       return conversationId;
     }
     revokeExternalSessionMcpGrant(conversationId);
@@ -236,6 +264,7 @@ function getOrCreateBuiltInXopcMcpServer(params: {
 
   const capabilityIds = resolveBuiltInCapabilityIds({
     contextAccess: params.contextAccess,
+    agentId: params.agentId,
     projectId: params.projectId,
     conversationId: params.conversationId,
     cfg: params.cfg,

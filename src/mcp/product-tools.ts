@@ -16,6 +16,7 @@ import {
   LocalAppTaskSchema, LocalAppUpdatesSchema,
 } from '../local-apps/capabilities/projections.js';
 
+import { mcpBrowserTools, registerBrowserTools } from './browser-tools.js';
 import { mcpChatScheduleTools, registerChatScheduleTools } from './chat-schedule-tools.js';
 import { mcpDelegationTools, registerMcpDelegation, type McpDelegationDeps } from './delegation.js';
 import { mcpSessionTools, registerSessionTools } from './session-tools.js';
@@ -81,6 +82,7 @@ const taskRunReceipt = TaskRunReceiptSchema.pick({
 });
 
 const productTools = {
+  ...mcpBrowserTools,
   ...mcpChatScheduleTools,
   ...mcpDelegationTools,
   ...mcpFileTools,
@@ -272,6 +274,15 @@ export const MCP_TOOLSETS: readonly McpToolsetDefinition[] = [
       'xopc.automations.history', 'xopc.automations.simulate', 'xopc.automations.draft',
     ],
   },
+  {
+    id: 'browser',
+    label: 'Built-in Browser Control',
+    description: 'Operate xopc’s built-in browser (read-only browsing, interactive/scripted REPL actions, and deterministic workflow cache) with host SSRF/payment protections.',
+    includesWrite: true,
+    capabilityIds: [
+      'xopc.browser.read', 'xopc.browser.act', 'xopc.browser.workflow',
+    ],
+  },
 ];
 
 export function resolveMcpToolsetCapabilities(toolsetId: string, includeWrites?: boolean): string[] | undefined {
@@ -287,6 +298,11 @@ export function resolveMcpToolsetCapabilities(toolsetId: string, includeWrites?:
 }
 
 export function registerMcpProductTools(dispatcher: CapabilityDispatcher, delegation: McpDelegationDeps): void {
+  registerBrowserTools(dispatcher, {
+    getConfig: delegation.getConfig,
+    getBrowserRuntime: delegation.getBrowserRuntime,
+    getWorkflowStore: delegation.getWorkflowStore,
+  });
   registerChatScheduleTools(dispatcher, delegation.getChatSchedules);
   registerMcpDelegation(dispatcher, delegation);
   registerWorkspaceFiles(dispatcher, delegation.getFiles);
