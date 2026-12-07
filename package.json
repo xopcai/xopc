@@ -58,6 +58,8 @@
     "test:native-tools:gateway": "cross-env XOPC_NATIVE_TOOLS_SMOKE=1 node --import tsx/esm scripts/verify-codemode-gateway.mjs",
     "eval:codemode": "tsx scripts/evaluate-codemode.mts",
     "eval:codemode:check": "tsc -p scripts/codemode-evaluation/tsconfig.json",
+    "eval:ui": "tsx scripts/evaluate-conversational-ui.mts",
+    "eval:ui:check": "tsc -p scripts/conversational-ui-evaluation/tsconfig.json",
     "build:web": "pnpm -C web run build",
     "dev:web": "pnpm -C web run dev",
     "android:mobile": "pnpm run mobile:android:build",
