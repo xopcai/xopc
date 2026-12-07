@@ -449,8 +449,9 @@ export function createEmitA2uiSurfaceTool(
     label: '✨ Interactive UI Surface',
     description:
       'Emit a persistent, interactive A2UI v1.0 surface card in the current conversation (forms, comparison cards, progress boards, KPI + XopcChart dashboards). ' +
-      'Prefer plain Markdown for normal answers; emit at most 1 primary interactive surface per turn, always provide concise fallbackMarkdown, ' +
-      'and bind interactive button actions in actionBindings (e.g. agent_turn or host_effect).',
+      'Prefer plain Markdown for normal answers, and use a lightweight L0 fenced ```chart JSON block (chat-charts) — NOT emit_a2ui_surface — for a standalone line/bar chart without KPI tiles or interactive controls. ' +
+      'Emit at most 1 primary interactive surface per turn, always provide concise fallbackMarkdown, bind interactive button actions in actionBindings (e.g. agent_turn or host_effect), ' +
+      'and keep surrounding chat prose to 1–2 short sentences without repeating card fields, prices, options, or metrics.',
     parameters: EmitA2uiSurfaceToolSchema,
     async execute(_toolCallId, rawParams) {
       const params = rawParams as EmitA2uiSurfaceInput;
