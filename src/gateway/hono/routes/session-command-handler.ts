@@ -23,6 +23,8 @@ import { commandRegistry } from '../../../chat-commands/registry.js';
 import { isVoiceLikeAttachment } from '../../../channels/attachments/voice-stt-webchat.js';
 import { createLogger } from '../../../utils/logger.js';
 import { getSessionInputById } from '../../../storage/sqlite/session-input-repository.js';
+import { supersedeOptInAgentTurnSurfacesForTranscript } from '../../../storage/sqlite/ui-surface-repository.js';
+import { buildUiSurfaceStateSnapshot } from '../../../ui-surface/surface-service.js';
 import { EmbeddedBrowserGrantError } from '../../../browser/embedded/grant-registry.js';
 
 const log = createLogger('Gateway:SessionCommand');
@@ -130,6 +132,15 @@ export async function handleSessionCommand(c: Context, deps: AuthenticatedRouteD
     }, view);
     const receiveMs = performance.now() - receivedAt;
     c.header('Server-Timing', `session_input;dur=${receiveMs.toFixed(3)}`, { append: true });
+    if ('input' in command && command.origin.type !== 'system' && payload.receipt.transcriptId) {
+      const supersededSurfaces = supersedeOptInAgentTurnSurfacesForTranscript(
+        id.data,
+        payload.receipt.transcriptId,
+      );
+      for (const surface of supersededSurfaces) {
+        deps.service.emit('ui_surface.updated', buildUiSurfaceStateSnapshot(surface));
+      }
+    }
     deps.service.emit('session.input-state', payload.inputState);
     if ('kind' in command && command.kind === 'start') deps.service.emit('session.updated', { key: id.data });
     if (payload.receipt.lifecycle === 'preparing') deps.service.sessionPreparations.wake(id.data);
