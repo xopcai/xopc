@@ -881,4 +881,201 @@ describe('A2uiSurfacePanel', () => {
     );
     expect(container.textContent?.match(/AppendedOnce/g)).toHaveLength(1);
   });
+
+  it('reuses clientActionId across 5xx retries, self-heals on 409 SURFACE_LOCKED, and keeps host_effect buttons active', async () => {
+    const surfaceId = 'surf_idempotency_ui';
+    const presentation: A2uiSurfacePresentation = {
+      kind: 'a2ui_surface',
+      surfaceId,
+      protocolVersion: A2UI_PROTOCOL_V1,
+      catalogId: A2UI_V1_BASIC_CATALOG_ID,
+      title: 'Choice Card',
+      preferredDisplayMode: 'inline',
+      status: 'active',
+      messagesV1: [
+        {
+          version: A2UI_PROTOCOL_V1,
+          createSurface: {
+            surfaceId,
+            catalogId: A2UI_V1_BASIC_CATALOG_ID,
+            components: [
+              { id: 'root', component: 'Column', children: ['btn_choose_a', 'btn_open_doc'] },
+              {
+                id: 'btn_choose_a',
+                component: 'Button',
+                variant: 'primary',
+                label: 'Select Option A',
+                action: { event: { name: 'chooseOption', context: { option: 'A' } } },
+              },
+              {
+                id: 'btn_open_doc',
+                component: 'Button',
+                variant: 'secondary',
+                label: 'View Details',
+                action: { event: { name: 'openDoc', context: {} } },
+              },
+            ],
+            dataModel: {},
+          },
+        },
+      ],
+      fallbackMarkdown: 'Choice Card',
+    };
+
+    mock.fetchJson.mockResolvedValue({
+      ok: true,
+      surface: {
+        surfaceId,
+        status: 'active',
+        revision: 1,
+        spec: presentation.messagesV1,
+        dataPatches: [],
+        actionDescriptors: {
+          chooseOption: { kind: 'agent_turn', submissionPolicy: 'once_per_surface' },
+          openDoc: { kind: 'host_effect', submissionPolicy: 'repeatable' },
+        },
+      },
+    });
+
+    const sentActionIds: string[] = [];
+    let attempt = 0;
+    mock.apiFetch.mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse((init?.body as string) ?? '{}') as { clientActionId?: string };
+      if (body.clientActionId) sentActionIds.push(body.clientActionId);
+      attempt += 1;
+      if (attempt === 1) {
+        return makeJsonResponse({ ok: false, code: 'TURN_NOT_ACCEPTED', error: 'Transient' }, 503);
+      }
+      return makeJsonResponse(
+        {
+          ok: false,
+          code: 'SURFACE_LOCKED',
+          error: 'Already submitted elsewhere',
+          status: 'submitted',
+          surfaceSnapshot: {
+            surfaceId,
+            status: 'submitted',
+            closeReason: null,
+            revision: 2,
+            dataPatches: [],
+            lastSubmission: {
+              actionId: 'act_other_tab',
+              actionName: 'chooseOption',
+              sourceComponentId: 'btn_choose_a',
+              summaryText: 'User selected Option A',
+              submittedAtMs: 1_700_000_000_000,
+            },
+          },
+        },
+        409,
+      );
+    });
+
+    await act(async () =>
+      root.render(
+        <A2uiSurfacePanel
+          presentation={presentation}
+          conversationId="conv-idem"
+          language="en"
+          mode="inline"
+        />,
+      ),
+    );
+
+    const chooseBtn = container.querySelector('button[data-a2ui-action="chooseOption"]') as HTMLButtonElement;
+    const openDocBtn = container.querySelector('button[data-a2ui-action="openDoc"]') as HTMLButtonElement;
+
+    // 1st click fails with 503 -> retry keeps same clientActionId.
+    await act(async () => chooseBtn.click());
+    expect(chooseBtn.disabled).toBe(false);
+
+    // 2nd click gets 409 SURFACE_LOCKED -> reuses clientActionId, self-heals to submitted, shows receipt, highlights button.
+    await act(async () => chooseBtn.click());
+    expect(sentActionIds).toHaveLength(2);
+    expect(sentActionIds[0]).toBe(sentActionIds[1]);
+    expect(container.textContent).toContain('Submitted');
+    expect(container.textContent).toContain('User selected Option A');
+    expect(chooseBtn.disabled).toBe(true);
+    expect(chooseBtn.getAttribute('data-a2ui-selected')).toBe('true');
+    // Host effect button stays enabled on a submitted surface!
+    expect(openDocBtn.disabled).toBe(false);
+  });
+
+  it('reacts to realtime superseded snapshots pushed into useUiSurfaceStore', async () => {
+    const surfaceId = 'surf_superseded_rt';
+    const presentation = buildComparisonPresentation(surfaceId);
+
+    await act(async () =>
+      root.render(
+        <A2uiSurfacePanel
+          presentation={presentation}
+          conversationId="conv-sup"
+          language="en"
+          mode="inline"
+        />,
+      ),
+    );
+
+    await act(async () => {
+      useUiSurfaceStore.getState().applyServerSnapshot({
+        surfaceId,
+        status: 'closed',
+        closeReason: 'superseded',
+        revision: 3,
+        hydrated: true,
+      });
+    });
+
+    expect(container.textContent).toContain('Superseded');
+    const inspectBtn = container.querySelector('button[data-a2ui-action="inspectProject"]') as HTMLButtonElement;
+    expect(inspectBtn.disabled).toBe(true);
+  });
+
+  it('updates card title and superseded status live from stream updates without page reload', async () => {
+    const surfaceId = 'surf_stream_title_close';
+    const presentation = buildComparisonPresentation(surfaceId);
+
+    await act(async () =>
+      root.render(
+        <A2uiSurfacePanel
+          presentation={presentation}
+          conversationId="conv-stream-live"
+          language="en"
+          mode="inline"
+        />,
+      ),
+    );
+
+    expect(container.textContent).toContain('Active Projects');
+
+    await act(async () => {
+      useUiSurfaceStore.getState().pushStreamUpdate({
+        surfaceId,
+        kind: 'a2ui_surface',
+        operation: 'status',
+        revision: 2,
+        title: 'Active Projects (Refreshed)',
+        status: 'active',
+      });
+    });
+
+    expect(container.textContent).toContain('Active Projects (Refreshed)');
+
+    await act(async () => {
+      useUiSurfaceStore.getState().pushStreamUpdate({
+        surfaceId,
+        kind: 'a2ui_surface',
+        operation: 'close',
+        revision: 3,
+        title: 'Active Projects (Replaced)',
+        status: 'closed',
+        closeReason: 'superseded',
+      });
+    });
+
+    expect(container.textContent).toContain('Active Projects (Replaced)');
+    expect(container.textContent).toContain('Superseded');
+    const inspectBtn = container.querySelector('button[data-a2ui-action="inspectProject"]') as HTMLButtonElement;
+    expect(inspectBtn.disabled).toBe(true);
+  });
 });

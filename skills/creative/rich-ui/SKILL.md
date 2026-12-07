@@ -1,6 +1,6 @@
 ---
 name: rich-ui
-description: Render an interactive A2UI v1.0 surface card in xopc chat when structured forms, option comparisons, live progress boards, or KPI dashboards help the user decide or act faster than plain text.
+description: Emit an interactive A2UI v1.0 surface card in xopc chat whenever structured inputs, multi-field forms/settings, side-by-side option comparisons with selection buttons, live step progress boards, or KPI + chart dashboards help the user decide or act faster than plain text.
 metadata:
   i18n:
     en:
@@ -34,5 +34,5 @@ Before calling `emit_a2ui_surface`, read [references/examples.md](references/exa
 
 - Pass a flat `components` array (1–120 nodes) containing a root node with `id: "root"` and no cycles or missing child references.
 - Use `{ "@path": "/pointer" }` for reactive data bindings and form inputs.
-- Declare every `Button` action name in `actionBindings` (`agent_turn`, `host_effect`, or `direct_capability`); unbound actions are rejected fail-closed by the server.
+- Declare every `Button` action name in `actionBindings` (`agent_turn`, `host_effect`, or `direct_capability`); unbound actions are rejected fail-closed by the server. Form and decision `agent_turn` bindings lock the surface after one submission by default (`lockOnSubmit: true`); pass `replacesSurfaceId` when issuing a revised replacement card, and set `supersedeOnUserMessage: true` only for single-turn time-sensitive confirmations.
 - Use `catalogId: "https://xopc.ai/a2ui/catalogs/xopc-v1.json"` when including xopc extensions (`XopcBadge`, `XopcMetric`, `XopcProgress`, `XopcResourceChip`, `XopcChart`). For `XopcChart`, `spec` must be a valid ChartSpec v1 object (never invent real data; mark illustrative charts `dataKind: "example"`).
