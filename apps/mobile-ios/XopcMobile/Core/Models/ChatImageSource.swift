@@ -52,15 +52,7 @@ enum ChatImageSource: Equatable, Sendable {
             ])
         }
         if raw.hasPrefix("/api/image-generation/sessions/") {
-            let parts = raw.dropFirst("/api/image-generation/sessions/".count).split(separator: "/", omittingEmptySubsequences: false)
-            guard parts.count == 5,
-                  let sessionSegment = encodedSegment(String(parts[0])),
-                  parts[1] == "jobs",
-                  String(parts[2]).range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
-                  parts[3] == "images",
-                  let index = Int(parts[4]), index >= 0
-            else { return nil }
-            return .gateway(path: "/api/image-generation/sessions/\(sessionSegment)/jobs/\(parts[2])/images/\(index)", query: [])
+            return generatedImage(raw)
         }
         guard raw.hasPrefix("https://"), !raw.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) || $0 == "\\" }),
               let components = URLComponents(string: raw), components.scheme == "https",
@@ -68,6 +60,18 @@ enum ChatImageSource: Equatable, Sendable {
               let url = components.url
         else { return nil }
         return .external(url)
+    }
+
+    private static func generatedImage(_ raw: String) -> ChatImageSource? {
+        let parts = raw.dropFirst("/api/image-generation/sessions/".count).split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 5,
+              let sessionSegment = encodedSegment(String(parts[0])),
+              parts[1] == "jobs",
+              String(parts[2]).range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+              parts[3] == "images",
+              let index = Int(parts[4]), index >= 0
+        else { return nil }
+        return .gateway(path: "/api/image-generation/sessions/\(sessionSegment)/jobs/\(parts[2])/images/\(index)", query: [])
     }
 
     private static func embeddedImage(_ raw: String) -> ChatImageSource? {
