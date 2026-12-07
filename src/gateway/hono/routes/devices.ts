@@ -9,9 +9,12 @@ import {
   browserPairingInvitationPayloadSchema,
   formatBrowserPairingInvitation,
   formatMobilePairingInvitation,
+  formatMobilePairingInvitationV5,
   isMobileDevicePlatform,
+  MOBILE_PAIRING_INVITATION_V5_VERSION,
   MOBILE_PAIRING_INVITATION_VERSION,
 } from '@xopcai/gateway-contract';
+import { getP2pLinkService } from '../../../p2p-link/index.js';
 
 import {
   DeviceRefreshRateLimitError,
@@ -130,6 +133,9 @@ export function registerDeviceRoutes(authenticated: Hono, deps: AuthenticatedRou
   authenticated.get('/api/device-pairing/readiness', (c) => {
     c.header('Cache-Control', 'no-store');
     const routes = resolveSecureDeviceRoutes(deps.service.currentConfig);
+    const p2pStatus = getP2pLinkService().getStatus();
+    const p2pActive = p2pStatus.state === 'running' && Boolean(p2pStatus.endpointId);
+    const hasAnyRoute = routes.length > 0 || p2pActive;
     const activeEndpoints = deps.service.endpointTools?.registry.list() ?? [];
     const browserEndpoints = activeEndpoints.filter((item) => item.kind === 'browser');
     const localBrowserConnected = browserEndpoints.some((item) => item.localTransport === true);
@@ -142,11 +148,17 @@ export function registerDeviceRoutes(authenticated: Hono, deps: AuthenticatedRou
     ).length;
     return c.json({
       ok: true,
-      ready: routes.length > 0,
+      ready: hasAnyRoute,
       routes,
+      p2pLink: {
+        active: p2pActive,
+        endpointId: p2pActive ? p2pStatus.endpointId : null,
+        relayUrls: p2pStatus.relayUrls,
+        discoveryUrl: p2pStatus.discoveryUrl,
+      },
       protocolVersion: 3,
-      routeState: routes.length > 0 ? 'configured' : 'missing',
-      nextAction: routes.length > 0 ? 'scan' : 'configure-route',
+      routeState: hasAnyRoute ? 'configured' : 'missing',
+      nextAction: hasAnyRoute ? 'scan' : 'configure-route',
       serverTime: Date.now(),
       devices: {
         mobileCount: Math.max(pairedMobileCount, onlineMobilePrincipals.size),
@@ -164,33 +176,72 @@ export function registerDeviceRoutes(authenticated: Hono, deps: AuthenticatedRou
       return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Choose a device type' } }, 400);
     }
     const routes = resolveSecureDeviceRoutes(deps.service.currentConfig);
-    if (routes.length === 0) {
+    const p2pStatus = getP2pLinkService().getStatus();
+    const p2pDescriptor =
+      parsed.data.targetKind === 'mobile' &&
+      p2pStatus.state === 'running' &&
+      p2pStatus.endpointId &&
+      p2pStatus.relayUrls[0]
+        ? {
+            endpointId: p2pStatus.endpointId,
+            relayUrl: p2pStatus.relayUrls[0],
+            ...(p2pStatus.discoveryUrl ? { discoveryUrl: p2pStatus.discoveryUrl } : {}),
+          }
+        : undefined;
+
+    if (routes.length === 0 && !p2pDescriptor) {
       return c.json({
         ok: false,
         error: {
           code: 'NO_SECURE_ROUTE',
-          message: 'Configure XOPC Secure Link, Tailscale Serve, or an HTTPS public URL first',
+          message: 'Configure XOPC Link (P2P), XOPC Secure Link, Tailscale Serve, or an HTTPS public URL first',
         },
       }, 409);
     }
-    const setup = createDevicePairingSetup(routes, Date.now(), { targetKind: parsed.data.targetKind });
+    const setup = createDevicePairingSetup(routes, Date.now(), {
+      targetKind: parsed.data.targetKind,
+      allowEmptyRoutes: Boolean(p2pDescriptor),
+    });
+    if (p2pDescriptor) {
+      const ttlSecs = Math.max(60, Math.ceil((setup.expiresAt - Date.now()) / 1_000));
+      await getP2pLinkService().openPairingWindow(ttlSecs);
+    }
     const identity = getOrCreateGatewayIdentity();
+    const gatewayPublicKey = getGatewayIdentityPublicKeyRaw(identity);
+    const universalLinkV5 =
+      setup.targetKind === 'mobile' && p2pDescriptor
+        ? formatMobilePairingInvitationV5({
+            version: MOBILE_PAIRING_INVITATION_V5_VERSION,
+            pairingToken: setup.token,
+            gatewayId: identity.id,
+            gatewayPublicKey,
+            origins: routes.map((route) => route.url),
+            p2pLink: p2pDescriptor,
+            expiresAt: setup.expiresAt,
+          })
+        : undefined;
     const invitation = setup.targetKind === 'mobile'
-      ? { universalLink: formatMobilePairingInvitation({
-          version: MOBILE_PAIRING_INVITATION_VERSION,
-          pairingToken: setup.token,
-          gatewayId: identity.id,
-          gatewayPublicKey: getGatewayIdentityPublicKeyRaw(identity),
-          origins: routes.map(route => route.url),
-          expiresAt: setup.expiresAt,
-        }) }
+      ? {
+          universalLink: routes.length > 0
+            ? formatMobilePairingInvitation({
+                version: MOBILE_PAIRING_INVITATION_VERSION,
+                pairingToken: setup.token,
+                gatewayId: identity.id,
+                gatewayPublicKey,
+                origins: routes.map(route => route.url),
+                expiresAt: setup.expiresAt,
+              })
+            : universalLinkV5!,
+          ...(universalLinkV5 ? { universalLinkV5 } : {}),
+          ...(p2pDescriptor ? { p2pLink: p2pDescriptor } : {}),
+        }
       : { browserInvitation: formatBrowserPairingInvitation(Buffer.from(JSON.stringify(
           browserPairingInvitationPayloadSchema.parse({
             version: 3,
             pairingToken: setup.token,
             gatewayId: identity.id,
             gatewayName: os.hostname(),
-            gatewayPublicKey: getGatewayIdentityPublicKeyRaw(identity),
+            gatewayPublicKey,
             routes,
             targetKind: setup.targetKind,
             expiresAt: setup.expiresAt,
@@ -230,6 +281,7 @@ export function registerDeviceRoutes(authenticated: Hono, deps: AuthenticatedRou
       deps.service.endpointTools.registry.revokePrincipal(principal.deviceId);
       deps.service.realtime.disconnectPrincipal(principal.deviceId);
       deps.service.voiceRealtime.disconnectPrincipal(principal.deviceId);
+      void getP2pLinkService().revokeDevicePeer(principal.deviceId);
     }
     return c.json({ ok: true, revoked });
   });

@@ -3,13 +3,41 @@ import CryptoKit
 import Foundation
 import Security
 
+struct P2pLinkInvitation: Codable, Equatable, Sendable {
+    let endpointId: String
+    let relayUrl: URL
+    let discoveryUrl: URL?
+}
+
 struct GatewayPairingInvitation: Codable, Sendable {
+    let version: Int
     let pairingID: String
     let pairingToken: String
     let gatewayID: String
     let gatewayPublicKey: String
     let origins: [URL]
+    let p2pLink: P2pLinkInvitation?
     let expiresAt: Date
+
+    init(
+        version: Int = 4,
+        pairingID: String,
+        pairingToken: String,
+        gatewayID: String,
+        gatewayPublicKey: String,
+        origins: [URL],
+        p2pLink: P2pLinkInvitation? = nil,
+        expiresAt: Date
+    ) {
+        self.version = version
+        self.pairingID = pairingID
+        self.pairingToken = pairingToken
+        self.gatewayID = gatewayID
+        self.gatewayPublicKey = gatewayPublicKey
+        self.origins = origins
+        self.p2pLink = p2pLink
+        self.expiresAt = expiresAt
+    }
 
     static func parse(_ link: String, allowExpired: Bool = false) throws -> Self {
         let prefix = "https://link.xopc.ai/c#"
@@ -17,49 +45,103 @@ struct GatewayPairingInvitation: Codable, Sendable {
         guard text.hasPrefix(prefix), text.count <= 16384,
               let data = Data(base64URL: String(text.dropFirst(prefix.count))), data.count >= 102
         else { throw GatewayPairingError.invalidInvitation }
-        let bytes = [UInt8](data)
-        var offset = 0
-        func take(_ count: Int) throws -> [UInt8] {
-            guard count >= 0, offset + count <= bytes.count else { throw GatewayPairingError.invalidInvitation }
-            defer { offset += count }
-            return Array(bytes[offset ..< offset + count])
-        }
-        guard try take(1) == [4] else { throw GatewayPairingError.invalidInvitation }
-        let pairingID = try uuid(take(16))
-        let secret = try Data(take(32)).base64URLEncodedString()
-        let gatewayID = try uuid(take(16))
-        let publicKey = try Data(take(32)).base64URLEncodedString()
-        let expiry = try take(4).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
-        let count = try Int(take(1)[0])
-        guard (1 ... 8).contains(count),
-              allowExpired || expiry > UInt64(Date().timeIntervalSince1970)
-        else {
+        var reader = BinaryInvitationReader(bytes: [UInt8](data))
+        let version = try Int(reader.take(1)[0])
+        guard version == 4 || version == 5 else { throw GatewayPairingError.invalidInvitation }
+        let pairingID = try uuid(reader.take(16))
+        let secret = try Data(reader.take(32)).base64URLEncodedString()
+        let gatewayID = try uuid(reader.take(16))
+        let publicKey = try Data(reader.take(32)).base64URLEncodedString()
+        let expiry = try reader.take(4).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+        guard allowExpired || expiry > UInt64(Date().timeIntervalSince1970) else {
             throw GatewayPairingError.invalidInvitation
         }
-        var origins: [URL] = []
-        for _ in 0 ..< count {
-            let length = try take(2).reduce(0) { ($0 << 8) | Int($1) }
-            let raw = try take(length)
-            guard let string = String(bytes: raw, encoding: .ascii),
-                  let url = URL(string: string),
-                  url.scheme == "https", url.host != nil,
-                  url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
-                  url.path.isEmpty || url.path == "/",
-                  url.port.map({ (1 ... 65535).contains($0) }) ?? true,
-                  url.absoluteString == string,
-                  !origins.contains(url)
-            else { throw GatewayPairingError.invalidInvitation }
-            origins.append(url)
-        }
-        guard offset == bytes.count else { throw GatewayPairingError.invalidInvitation }
+        let p2pLink = version == 5 ? try parseP2pLinkSection(&reader) : nil
+        let origins = try parseOriginsSection(&reader, version: version, hasP2p: p2pLink != nil)
+        guard reader.isAtEnd else { throw GatewayPairingError.invalidInvitation }
         return Self(
+            version: version,
             pairingID: pairingID,
             pairingToken: "xopc_pair_\(pairingID)_\(secret)",
             gatewayID: gatewayID,
             gatewayPublicKey: publicKey,
             origins: origins,
+            p2pLink: p2pLink,
             expiresAt: Date(timeIntervalSince1970: TimeInterval(expiry))
         )
+    }
+
+    private static func parseP2pLinkSection(_ reader: inout BinaryInvitationReader) throws -> P2pLinkInvitation? {
+        let flags = try reader.take(1)[0]
+        guard (flags & ~UInt8(0b0000_0011)) == 0 else { throw GatewayPairingError.invalidInvitation }
+        let hasP2p = (flags & 0b0000_0001) != 0
+        let hasDiscovery = (flags & 0b0000_0010) != 0
+        guard hasP2p else {
+            if hasDiscovery { throw GatewayPairingError.invalidInvitation }
+            return nil
+        }
+        let endpointHex = try reader.take(32).map { String(format: "%02x", $0) }.joined()
+        let relayUrl = try parseHttpsURL(reader.takeAsciiString(), requireCanonicalOrigin: false)
+        let discoveryUrl = hasDiscovery
+            ? try parseHttpsURL(reader.takeAsciiString(), requireCanonicalOrigin: false)
+            : nil
+        return P2pLinkInvitation(endpointId: endpointHex, relayUrl: relayUrl, discoveryUrl: discoveryUrl)
+    }
+
+    private static func parseOriginsSection(
+        _ reader: inout BinaryInvitationReader,
+        version: Int,
+        hasP2p: Bool
+    ) throws -> [URL] {
+        let count = try Int(reader.take(1)[0])
+        let validCount = version == 4
+            ? (1 ... 8).contains(count)
+            : (0 ... 8).contains(count) && (count > 0 || hasP2p)
+        guard validCount else { throw GatewayPairingError.invalidInvitation }
+        var origins: [URL] = []
+        for _ in 0 ..< count {
+            let url = try parseHttpsURL(reader.takeAsciiString(), requireCanonicalOrigin: true)
+            guard !origins.contains(url) else { throw GatewayPairingError.invalidInvitation }
+            origins.append(url)
+        }
+        return origins
+    }
+
+    private static func parseHttpsURL(_ string: String, requireCanonicalOrigin: Bool) throws -> URL {
+        guard let url = URL(string: string),
+              url.scheme == "https", url.host != nil,
+              url.user == nil, url.password == nil,
+              url.port.map({ (1 ... 65535).contains($0) }) ?? true
+        else { throw GatewayPairingError.invalidInvitation }
+        if requireCanonicalOrigin {
+            guard url.query == nil, url.fragment == nil,
+                  url.path.isEmpty || url.path == "/",
+                  url.absoluteString == string
+            else { throw GatewayPairingError.invalidInvitation }
+        }
+        return url
+    }
+
+    private struct BinaryInvitationReader {
+        let bytes: [UInt8]
+        var offset = 0
+        var isAtEnd: Bool { offset == bytes.count }
+
+        mutating func take(_ count: Int) throws -> [UInt8] {
+            guard count >= 0, offset + count <= bytes.count else { throw GatewayPairingError.invalidInvitation }
+            defer { offset += count }
+            return Array(bytes[offset ..< offset + count])
+        }
+
+        mutating func takeAsciiString() throws -> String {
+            let length = try take(2).reduce(0) { ($0 << 8) | Int($1) }
+            guard length > 0 else { throw GatewayPairingError.invalidInvitation }
+            let raw = try take(length)
+            guard raw.allSatisfy({ $0 >= 0x21 && $0 <= 0x7e }),
+                  let string = String(bytes: raw, encoding: .ascii)
+            else { throw GatewayPairingError.invalidInvitation }
+            return string
+        }
     }
 
     private static func uuid(_ bytes: [UInt8]) throws -> String {

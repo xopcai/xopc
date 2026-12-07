@@ -141,3 +141,6 @@ diagnosis/
 apps/mobile-harmony/entry/.cxx/
 
 /apps/mobile-android/.kotlin/
+
+# Rust native xopc-link build artifacts
+/native/xopc-link/target/

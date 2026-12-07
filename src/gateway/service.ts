@@ -104,6 +104,7 @@ import type { TaskConversationRepository } from '../tasks/task-conversation-repo
 import { onTaskResultQueued } from '../tasks/task-result-delivery-repository.js';
 import type { TaskRunDispatcher } from '../tasks/task-run-dispatcher.js';
 import { wireTunnelEventsToGateway } from '../tunnel/gateway-lifecycle.js';
+import { stopP2pLinkExposure, wireP2pLinkEventsToGateway } from '../p2p-link/index.js';
 import { sanitizeTunnelConfig } from '../tunnel/tunnel-config.js';
 import { notifyUserContextChange } from '../user-context/changes.js';
 import { createLogger, getLogDir, getRuntimeLogStats } from '../utils/logger.js';
@@ -1093,6 +1094,7 @@ export class GatewayService {
     });
 
     wireTunnelEventsToGateway(this);
+    wireP2pLinkEventsToGateway(this);
 
     void import('../share/share-auto.js')
       .then(({ runStagingSweep }) => runStagingSweep(
@@ -1235,6 +1237,9 @@ export class GatewayService {
 
     await stopTailscaleExposure().catch((err) => {
       log.warn({ err }, 'Tailscale exposure shutdown failed');
+    });
+    await stopP2pLinkExposure().catch((err) => {
+      log.warn({ err }, 'P2P link exposure shutdown failed');
     });
 
     if (this.stopGatewayUpdateCheck) {

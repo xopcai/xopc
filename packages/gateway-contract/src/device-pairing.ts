@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export const DEVICE_PAIRING_VERSION = 3;
 export const MOBILE_PAIRING_INVITATION_VERSION = 4;
+export const MOBILE_PAIRING_INVITATION_V5_VERSION = 5;
 export const MOBILE_PAIRING_INVITATION_PREFIX = 'https://link.xopc.ai/c#';
 export const BROWSER_PAIRING_INVITATION_VERSION = 1;
 export const BROWSER_PAIRING_INVITATION_PREFIX = `XOPC-BROWSER-INVITE-V${BROWSER_PAIRING_INVITATION_VERSION}:`;
@@ -55,6 +56,39 @@ export const mobilePairingInvitationSchema = z.strictObject({
   }
 });
 export type MobilePairingInvitation = z.infer<typeof mobilePairingInvitationSchema>;
+
+const secureHttpsUrlSchema = z.string().url().superRefine((value, context) => {
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password) {
+    context.addIssue({ code: 'custom', message: 'P2P link URL must use HTTPS without credentials' });
+  }
+});
+
+export const p2pLinkInvitationSchema = z.strictObject({
+  endpointId: z.string().regex(/^[0-9a-f]{64}$/i, 'P2P endpointId must be 64 hex characters'),
+  relayUrl: secureHttpsUrlSchema,
+  discoveryUrl: secureHttpsUrlSchema.optional(),
+});
+export type P2pLinkInvitation = z.infer<typeof p2pLinkInvitationSchema>;
+
+export const mobilePairingInvitationV5Schema = z.strictObject({
+  version: z.literal(MOBILE_PAIRING_INVITATION_V5_VERSION),
+  pairingToken: z.string().regex(/^xopc_pair_[0-9a-f-]{36}_[A-Za-z0-9_-]{43}$/i),
+  gatewayId: z.string().uuid(),
+  gatewayPublicKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  origins: z.array(secureMobileOriginSchema).max(8),
+  p2pLink: p2pLinkInvitationSchema.optional(),
+  expiresAt: z.number().int().positive(),
+}).superRefine((payload, context) => {
+  if (payload.origins.length === 0 && !payload.p2pLink) {
+    context.addIssue({ code: 'custom', path: ['origins'], message: 'Mobile pairing v5 requires at least one origin or a p2pLink descriptor' });
+  }
+  if (new Set(payload.origins).size !== payload.origins.length) {
+    context.addIssue({ code: 'custom', path: ['origins'], message: 'Mobile pairing origins must be unique' });
+  }
+});
+export type MobilePairingInvitationV5 = z.infer<typeof mobilePairingInvitationV5Schema>;
+export type AnyMobilePairingInvitation = MobilePairingInvitation | MobilePairingInvitationV5;
 
 const BASE64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const MOBILE_PAIRING_TOKEN = /^xopc_pair_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_([A-Za-z0-9_-]{43})$/i;
@@ -179,6 +213,156 @@ export function readMobilePairingInvitation(value: string): MobilePairingInvitat
     expiresAt,
   });
 }
+function hexToBytes32(hex: string): Uint8Array {
+  if (!/^[0-9a-f]{64}$/i.test(hex)) throw new Error('Mobile pairing P2P endpointId is malformed');
+  return Uint8Array.from({ length: 32 }, (_, index) => Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16));
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+const V5_FLAG_HAS_P2P_LINK = 1 << 0;
+const V5_FLAG_HAS_DISCOVERY_URL = 1 << 1;
+
+export function formatMobilePairingInvitationV5(input: MobilePairingInvitationV5): string {
+  const invitation = mobilePairingInvitationV5Schema.parse(input);
+  const token = MOBILE_PAIRING_TOKEN.exec(invitation.pairingToken);
+  if (!token) throw new Error('Mobile pairing token is malformed');
+  const secret = decodeBase64Url(token[2]);
+  const publicKey = decodeBase64Url(invitation.gatewayPublicKey);
+  if (secret.length !== 32 || publicKey.length !== 32) throw new Error('Mobile pairing key is malformed');
+  const expiresAtSeconds = Math.floor(invitation.expiresAt / 1_000);
+  if (expiresAtSeconds > 0xffff_ffff) throw new Error('Mobile pairing expiry is out of range');
+
+  const origins = invitation.origins.map(asciiBytes);
+  if (origins.some(origin => origin.length > 0xffff)) throw new Error('Mobile pairing origin is too long');
+
+  let flags = 0;
+  let p2pEndpointBytes: Uint8Array | null = null;
+  let p2pRelayBytes: Uint8Array | null = null;
+  let p2pDiscoveryBytes: Uint8Array | null = null;
+  let p2pSize = 0;
+
+  if (invitation.p2pLink) {
+    flags |= V5_FLAG_HAS_P2P_LINK;
+    p2pEndpointBytes = hexToBytes32(invitation.p2pLink.endpointId);
+    p2pRelayBytes = asciiBytes(invitation.p2pLink.relayUrl);
+    if (p2pRelayBytes.length > 0xffff) throw new Error('Mobile pairing relay URL is too long');
+    p2pSize += 32 + 2 + p2pRelayBytes.length;
+    if (invitation.p2pLink.discoveryUrl) {
+      flags |= V5_FLAG_HAS_DISCOVERY_URL;
+      p2pDiscoveryBytes = asciiBytes(invitation.p2pLink.discoveryUrl);
+      if (p2pDiscoveryBytes.length > 0xffff) throw new Error('Mobile pairing discovery URL is too long');
+      p2pSize += 2 + p2pDiscoveryBytes.length;
+    }
+  }
+
+  // Fixed header: version(1) + pairingId(16) + secret(32) + gatewayId(16) + pubkey(32) + expiry(4) + flags(1) + originCount(1)
+  const totalBytes = 1 + 16 + 32 + 16 + 32 + 4 + 1 + p2pSize + 1 + origins.reduce((sum, origin) => sum + 2 + origin.length, 0);
+  const bytes = new Uint8Array(totalBytes);
+  const view = new DataView(bytes.buffer);
+  let offset = 0;
+  bytes[offset++] = MOBILE_PAIRING_INVITATION_V5_VERSION;
+  bytes.set(uuidToBytes(token[1]), offset); offset += 16;
+  bytes.set(secret, offset); offset += 32;
+  bytes.set(uuidToBytes(invitation.gatewayId), offset); offset += 16;
+  bytes.set(publicKey, offset); offset += 32;
+  view.setUint32(offset, expiresAtSeconds); offset += 4;
+  bytes[offset++] = flags;
+  if (p2pEndpointBytes && p2pRelayBytes) {
+    bytes.set(p2pEndpointBytes, offset); offset += 32;
+    view.setUint16(offset, p2pRelayBytes.length); offset += 2;
+    bytes.set(p2pRelayBytes, offset); offset += p2pRelayBytes.length;
+    if (p2pDiscoveryBytes) {
+      view.setUint16(offset, p2pDiscoveryBytes.length); offset += 2;
+      bytes.set(p2pDiscoveryBytes, offset); offset += p2pDiscoveryBytes.length;
+    }
+  }
+  bytes[offset++] = origins.length;
+  for (const origin of origins) {
+    view.setUint16(offset, origin.length); offset += 2;
+    bytes.set(origin, offset); offset += origin.length;
+  }
+  return `${MOBILE_PAIRING_INVITATION_PREFIX}${encodeBase64Url(bytes)}`;
+}
+
+export function readMobilePairingInvitationV5(value: string): MobilePairingInvitationV5 {
+  const link = value.trim();
+  if (!link.startsWith(MOBILE_PAIRING_INVITATION_PREFIX) || link.length > MAX_MOBILE_INVITATION_LENGTH) {
+    throw new Error('Mobile pairing invitation is invalid');
+  }
+  const bytes = decodeBase64Url(link.slice(MOBILE_PAIRING_INVITATION_PREFIX.length));
+  if (bytes.length < MOBILE_INVITATION_FIXED_BYTES + 1) throw new Error('Mobile pairing invitation is truncated');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = 0;
+  if (bytes[offset++] !== MOBILE_PAIRING_INVITATION_V5_VERSION) {
+    throw new Error('Mobile pairing invitation version is not supported');
+  }
+  const pairingId = bytesToUuid(bytes.slice(offset, offset + 16)); offset += 16;
+  const secret = encodeBase64Url(bytes.slice(offset, offset + 32)); offset += 32;
+  const gatewayId = bytesToUuid(bytes.slice(offset, offset + 16)); offset += 16;
+  const gatewayPublicKey = encodeBase64Url(bytes.slice(offset, offset + 32)); offset += 32;
+  const expiresAt = view.getUint32(offset) * 1_000; offset += 4;
+  const flags = bytes[offset++];
+  if ((flags & ~(V5_FLAG_HAS_P2P_LINK | V5_FLAG_HAS_DISCOVERY_URL)) !== 0) {
+    throw new Error('Mobile pairing invitation has unsupported flags');
+  }
+
+  let p2pLink: P2pLinkInvitation | undefined;
+  if ((flags & V5_FLAG_HAS_P2P_LINK) !== 0) {
+    if (offset + 34 > bytes.length) throw new Error('Mobile pairing invitation is truncated');
+    const endpointId = bytesToHex(bytes.slice(offset, offset + 32)); offset += 32;
+    const relayLen = view.getUint16(offset); offset += 2;
+    if (relayLen === 0 || offset + relayLen > bytes.length) throw new Error('Mobile pairing invitation is truncated');
+    const relayUrl = asciiText(bytes.slice(offset, offset + relayLen)); offset += relayLen;
+    let discoveryUrl: string | undefined;
+    if ((flags & V5_FLAG_HAS_DISCOVERY_URL) !== 0) {
+      if (offset + 2 > bytes.length) throw new Error('Mobile pairing invitation is truncated');
+      const discLen = view.getUint16(offset); offset += 2;
+      if (discLen === 0 || offset + discLen > bytes.length) throw new Error('Mobile pairing invitation is truncated');
+      discoveryUrl = asciiText(bytes.slice(offset, offset + discLen)); offset += discLen;
+    }
+    p2pLink = { endpointId, relayUrl, ...(discoveryUrl ? { discoveryUrl } : {}) };
+  } else if ((flags & V5_FLAG_HAS_DISCOVERY_URL) !== 0) {
+    throw new Error('Mobile pairing invitation discovery flag requires p2pLink');
+  }
+
+  if (offset + 1 > bytes.length) throw new Error('Mobile pairing invitation is truncated');
+  const routeCount = bytes[offset++];
+  if (routeCount > 8) throw new Error('Mobile pairing invitation route count is invalid');
+  const origins: string[] = [];
+  for (let index = 0; index < routeCount; index += 1) {
+    if (offset + 2 > bytes.length) throw new Error('Mobile pairing invitation is truncated');
+    const length = view.getUint16(offset); offset += 2;
+    if (length === 0 || offset + length > bytes.length) throw new Error('Mobile pairing invitation is truncated');
+    origins.push(asciiText(bytes.slice(offset, offset + length))); offset += length;
+  }
+  if (offset !== bytes.length) throw new Error('Mobile pairing invitation has trailing data');
+
+  return mobilePairingInvitationV5Schema.parse({
+    version: MOBILE_PAIRING_INVITATION_V5_VERSION,
+    pairingToken: `xopc_pair_${pairingId}_${secret}`,
+    gatewayId,
+    gatewayPublicKey,
+    origins,
+    ...(p2pLink ? { p2pLink } : {}),
+    expiresAt,
+  });
+}
+
+export function parseMobilePairingInvitation(value: string): AnyMobilePairingInvitation {
+  const link = value.trim();
+  if (!link.startsWith(MOBILE_PAIRING_INVITATION_PREFIX) || link.length > MAX_MOBILE_INVITATION_LENGTH) {
+    throw new Error('Mobile pairing invitation is invalid');
+  }
+  const bytes = decodeBase64Url(link.slice(MOBILE_PAIRING_INVITATION_PREFIX.length));
+  if (bytes.length < 1) throw new Error('Mobile pairing invitation is truncated');
+  if (bytes[0] === MOBILE_PAIRING_INVITATION_VERSION) return readMobilePairingInvitation(link);
+  if (bytes[0] === MOBILE_PAIRING_INVITATION_V5_VERSION) return readMobilePairingInvitationV5(link);
+  throw new Error('Mobile pairing invitation version is not supported');
+}
+
 export const devicePairingKeySchema = z.strictObject({
   kty: z.literal('EC'), crv: z.literal('P-256'),
   x: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
@@ -189,6 +373,7 @@ export const devicePairingDeviceSchema = z.strictObject({
   platform: devicePlatformSchema,
   publicKeyJwk: devicePairingKeySchema,
   extensionId: z.string().regex(/^[a-p]{32}$/).optional(),
+  p2pEndpointId: z.string().regex(/^[0-9a-f]{64}$/i).optional(),
 }).superRefine((device, context) => {
   if (device.platform === 'chrome' && !device.extensionId) {
     context.addIssue({ code: 'custom', path: ['extensionId'], message: 'Chrome devices require an extension id' });
