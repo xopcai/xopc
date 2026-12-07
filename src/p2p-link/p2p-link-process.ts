@@ -1,6 +1,6 @@
-import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
+import { spawnStdioProcess } from '../process/run-process.js';
 import { createLogger } from '../utils/logger.js';
 import type { P2pPeerPathSnapshot } from './p2p-link-types.js';
 
@@ -68,10 +68,7 @@ export async function spawnP2pLinkDaemon(
     args.push('--allow-peer', peer);
   }
 
-  const child: ChildProcess = spawn(opts.binaryPath, args, {
-    stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env },
-  });
+  const child = spawnStdioProcess({ program: opts.binaryPath, args });
 
   if (!child.stdin || !child.stdout || !child.stderr) {
     child.kill('SIGKILL');
