@@ -5,16 +5,23 @@ import {
   A2uiV1ServerMessageSchema,
   HostEffectSpecSchema,
   UI_SURFACE_ACTION_ROUTE_PREFIX,
+  UiSurfaceActionDescriptorSchema,
   UiSurfaceActionResponseSchema,
+  UiSurfaceCloseReasonSchema,
+  UiSurfaceStateSnapshotSchema,
   UiSurfaceStatusSchema,
+  UiSurfaceSubmissionReceiptSchema,
   uiSurfaceActionPath,
   type A2uiClientActionEnvelope,
   type A2uiServerMessage,
   type A2uiSurfacePresentation,
   type HostEffectSpec,
+  type UiSurfaceActionDescriptor,
+  type UiSurfaceCloseReason,
   type UiSurfaceStatus,
+  type UiSurfaceSubmissionReceipt,
 } from '@xopcai/gateway-contract';
-import { ArrowDownLeft, PanelRightOpen } from 'lucide-react';
+import { ArrowDownLeft, CheckCircle2, PanelRightOpen } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 
@@ -74,10 +81,13 @@ const HydratedUiSurfaceResponseSchema = z.object({
   surface: z.object({
     surfaceId: z.string(),
     status: UiSurfaceStatusSchema,
+    closeReason: UiSurfaceCloseReasonSchema.nullable().optional(),
     title: z.string().optional(),
     catalogOrServer: z.string().optional(),
     spec: z.unknown().optional(),
     dataPatches: z.array(z.unknown()).optional(),
+    lastSubmission: UiSurfaceSubmissionReceiptSchema.nullable().optional(),
+    actionDescriptors: z.record(z.string(), UiSurfaceActionDescriptorSchema).optional(),
     fallbackMarkdown: z.string().optional(),
     revision: z.number().int().nonnegative().optional(),
   }),
@@ -88,6 +98,7 @@ const UiSurfaceActionErrorResponseSchema = z.object({
   code: z.string().optional(),
   error: z.string().optional(),
   status: UiSurfaceStatusSchema.optional(),
+  surfaceSnapshot: UiSurfaceStateSnapshotSchema.optional(),
   effects: z.array(HostEffectSpecSchema).optional(),
 });
 
@@ -152,9 +163,16 @@ function buildInitialSurfaceState(presentation: A2uiSurfacePresentation): A2uiSu
   });
 }
 
-function statusBadgeLabel(status: UiSurfaceStatus, language: 'en' | 'zh'): string | null {
+function statusBadgeLabel(
+  status: UiSurfaceStatus,
+  closeReason: UiSurfaceCloseReason | null,
+  language: 'en' | 'zh',
+): string | null {
   if (status === 'submitted') {
     return language === 'zh' ? '已提交' : 'Submitted';
+  }
+  if (status === 'closed' && closeReason === 'superseded') {
+    return language === 'zh' ? '已跳过' : 'Superseded';
   }
   if (status === 'closed') {
     return language === 'zh' ? '已关闭' : 'Closed';
@@ -162,12 +180,21 @@ function statusBadgeLabel(status: UiSurfaceStatus, language: 'en' | 'zh'): strin
   return null;
 }
 
-function StatusBadge({ status, language }: { status: UiSurfaceStatus; language: 'en' | 'zh' }) {
-  const label = statusBadgeLabel(status, language);
+function StatusBadge({
+  status,
+  closeReason,
+  language,
+}: {
+  status: UiSurfaceStatus;
+  closeReason: UiSurfaceCloseReason | null;
+  language: 'en' | 'zh';
+}) {
+  const label = statusBadgeLabel(status, closeReason, language);
   if (!label) return null;
   return (
     <span
       data-a2ui-status={status}
+      data-a2ui-close-reason={closeReason ?? undefined}
       className={cn(
         'inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium',
         status === 'submitted'
@@ -178,6 +205,25 @@ function StatusBadge({ status, language }: { status: UiSurfaceStatus; language: 
       {label}
     </span>
   );
+}
+
+function formatReceiptTime(timestampMs: number, language: 'en' | 'zh'): string {
+  try {
+    return new Intl.DateTimeFormat(language === 'zh' ? 'zh-CN' : 'en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(new Date(timestampMs));
+  } catch {
+    return '';
+  }
+}
+
+function createClientActionId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `act_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
 function SurfaceLoadingSkeleton() {
@@ -208,27 +254,44 @@ function A2uiSurfacePanelInner({
   const initialMessages = initialMessagesForPresentation(presentation);
   const hasInitialMessages = initialMessages.length > 0;
 
+  const storeSnapshot = useUiSurfaceStore((s) => s.surfaceSnapshots[surfaceId]);
+
   const [surfaceState, setSurfaceState] = useState<A2uiSurfaceState>(() =>
     buildInitialSurfaceState(presentation),
   );
+  const [title, setTitle] = useState<string>(
+    () => storeSnapshot?.title ?? presentation.title,
+  );
   const [status, setStatus] = useState<UiSurfaceStatus>(
-    () => surfaceRuntimeCache.get(surfaceId)?.status ?? presentation.status,
+    () => storeSnapshot?.status ?? surfaceRuntimeCache.get(surfaceId)?.status ?? presentation.status,
+  );
+  const [closeReason, setCloseReason] = useState<UiSurfaceCloseReason | null>(
+    () => storeSnapshot?.closeReason ?? null,
   );
   const [serverRevision, setServerRevision] = useState<number>(
-    () => surfaceRuntimeCache.get(surfaceId)?.serverRevision ?? -1,
+    () => storeSnapshot?.revision ?? surfaceRuntimeCache.get(surfaceId)?.serverRevision ?? -1,
   );
-  const [hydrating, setHydrating] = useState<boolean>(() => !hasInitialMessages);
+  const [lastSubmission, setLastSubmission] = useState<UiSurfaceSubmissionReceipt | null>(
+    () => storeSnapshot?.lastSubmission ?? null,
+  );
+  const [actionDescriptors, setActionDescriptors] = useState<
+    Record<string, UiSurfaceActionDescriptor> | undefined
+  >(() => storeSnapshot?.actionDescriptors);
+  const [hydrating, setHydrating] = useState<boolean>(() => !hasInitialMessages && !storeSnapshot?.hydrated);
   const [syncRevision, setSyncRevision] = useState(0);
-  const [pending, setPending] = useState(false);
+  const [pendingComponentId, setPendingComponentId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [continuation, setContinuation] = useState<'queued' | 'started'>();
 
+  const pending = pendingComponentId !== null;
   const activeDisplayMode = useUiSurfaceStore((s) => s.displayModes[surfaceId] ?? 'inline');
   const streamUpdates = useUiSurfaceStore((s) => s.streamUpdates[surfaceId]);
 
   const actionControllerRef = useRef<AbortController | null>(null);
+  const retryActionRef = useRef<{ signature: string; clientActionId: string } | null>(null);
   const hydrationEditsRef = useRef<Map<string, A2uiJsonValue> | null>(null);
   const serverRevisionRef = useRef<number>(serverRevision);
+  const appliedStoreRevisionRef = useRef<number>(-1);
   const presentationRef = useRef<A2uiSurfacePresentation>(presentation);
 
   const validation = useMemo(
@@ -252,8 +315,70 @@ function A2uiSurfacePanelInner({
     };
   }, []);
 
-  // Hydrate persisted patches & status from GET /api/ui-surfaces/:surfaceId on mount.
+  // Reconcile reactive server snapshots (batch pre-hydration, realtime broadcasts, 409 self-healing,
+  // and cross-view Inline/Sidepane/Modal updates) from `useUiSurfaceStore`.
   useEffect(() => {
+    if (!storeSnapshot) return;
+    if (storeSnapshot.actionDescriptors) {
+      setActionDescriptors(storeSnapshot.actionDescriptors);
+    }
+    if (storeSnapshot.lastSubmission !== undefined) {
+      setLastSubmission(storeSnapshot.lastSubmission);
+    }
+    if (storeSnapshot.title) {
+      setTitle(storeSnapshot.title);
+    }
+    if (storeSnapshot.closeReason !== undefined) {
+      setCloseReason(storeSnapshot.closeReason);
+    }
+    if (storeSnapshot.hydrated) {
+      setHydrating(false);
+    }
+
+    const isInitialHydratedAdopt =
+      appliedStoreRevisionRef.current < 0 && storeSnapshot.hydrated && storeSnapshot.revision >= serverRevisionRef.current;
+    if (!isInitialHydratedAdopt && storeSnapshot.revision <= serverRevisionRef.current) {
+      return;
+    }
+
+    const specMessages = Array.isArray(storeSnapshot.spec) ? storeSnapshot.spec : [];
+    const patchMessages = storeSnapshot.dataPatches ?? [];
+
+    if (specMessages.length > 0 || patchMessages.length > 0) {
+      const currentPresentation = presentationRef.current;
+      const baseMessages =
+        specMessages.length > 0
+          ? specMessages
+          : initialMessagesForPresentation(currentPresentation);
+      const rebuilt = createA2uiSurfaceState({
+        surfaceId,
+        protocolVersion: currentPresentation.protocolVersion,
+        catalogId: currentPresentation.catalogId,
+        messages: [...baseMessages, ...patchMessages],
+      });
+      if (storeSnapshot.status === 'active' && hydrationEditsRef.current) {
+        for (const [pointer, value] of hydrationEditsRef.current) {
+          rebuilt.dataModel = setA2uiDataPointer(rebuilt.dataModel, pointer, value);
+        }
+      }
+      setSurfaceState(rebuilt);
+    }
+
+    if (storeSnapshot.revision > serverRevisionRef.current) {
+      serverRevisionRef.current = storeSnapshot.revision;
+      setServerRevision(storeSnapshot.revision);
+    }
+    appliedStoreRevisionRef.current = Math.max(appliedStoreRevisionRef.current, storeSnapshot.revision);
+    setStatus(storeSnapshot.status);
+  }, [storeSnapshot, surfaceId]);
+
+  // Hydrate persisted patches & status from GET /api/ui-surfaces/:surfaceId on mount when not already pre-hydrated.
+  useEffect(() => {
+    if (useUiSurfaceStore.getState().surfaceSnapshots[surfaceId]?.hydrated && syncRevision === 0) {
+      setHydrating(false);
+      return;
+    }
+
     const controller = new AbortController();
     const url = apiUrl(`${UI_SURFACE_ACTION_ROUTE_PREFIX}/${encodeURIComponent(surfaceId)}`);
     const edits = new Map<string, A2uiJsonValue>();
@@ -268,6 +393,33 @@ function A2uiSurfacePanelInner({
 
         const hydrated = parsed.data.surface;
         const hydratedRevision = hydrated.revision ?? 0;
+
+        useUiSurfaceStore.getState().applyServerSnapshot({
+          surfaceId,
+          title: hydrated.title,
+          status: hydrated.status,
+          closeReason: hydrated.closeReason ?? null,
+          revision: hydratedRevision,
+          spec: Array.isArray(hydrated.spec) ? hydrated.spec : undefined,
+          dataPatches: hydrated.dataPatches ?? [],
+          lastSubmission: hydrated.lastSubmission ?? null,
+          actionDescriptors: hydrated.actionDescriptors,
+          hydrated: true,
+        });
+
+        if (hydrated.title) {
+          setTitle(hydrated.title);
+        }
+        if (hydrated.actionDescriptors) {
+          setActionDescriptors(hydrated.actionDescriptors);
+        }
+        if (hydrated.lastSubmission !== undefined) {
+          setLastSubmission(hydrated.lastSubmission ?? null);
+        }
+        if (hydrated.closeReason !== undefined) {
+          setCloseReason(hydrated.closeReason ?? null);
+        }
+
         if (hydratedRevision > serverRevisionRef.current) {
           const specMessages = Array.isArray(hydrated.spec) ? hydrated.spec : [];
           const patchMessages = hydrated.dataPatches ?? [];
@@ -284,13 +436,16 @@ function A2uiSurfacePanelInner({
               catalogId: currentPresentation.catalogId,
               messages: [...baseMessages, ...patchMessages],
             });
-            for (const [pointer, value] of edits) {
-              rebuilt.dataModel = setA2uiDataPointer(rebuilt.dataModel, pointer, value);
+            if (hydrated.status === 'active') {
+              for (const [pointer, value] of edits) {
+                rebuilt.dataModel = setA2uiDataPointer(rebuilt.dataModel, pointer, value);
+              }
             }
             setSurfaceState(rebuilt);
           }
 
           serverRevisionRef.current = hydratedRevision;
+          appliedStoreRevisionRef.current = Math.max(appliedStoreRevisionRef.current, hydratedRevision);
           setServerRevision(hydratedRevision);
           setStatus(hydrated.status);
         }
@@ -313,7 +468,9 @@ function A2uiSurfacePanelInner({
     const incoming = [...streamUpdates].sort((a, b) => a.revision - b.revision);
 
     const patchBatch: A2uiServerMessage[] = [];
+    let nextTitle: string | undefined;
     let nextStatus: UiSurfaceStatus | undefined;
+    let nextCloseReason: UiSurfaceCloseReason | null | undefined;
     let maxRevision = serverRevisionRef.current;
 
     for (const payload of incoming) {
@@ -327,8 +484,14 @@ function A2uiSurfacePanelInner({
       if (msgs && msgs.length > 0) {
         patchBatch.push(...msgs);
       }
+      if (payload.title) {
+        nextTitle = payload.title;
+      }
       if (payload.status) {
         nextStatus = payload.status;
+      }
+      if (payload.closeReason !== undefined) {
+        nextCloseReason = payload.closeReason;
       }
       if (payload.operation === 'close') nextStatus = 'closed';
     }
@@ -346,7 +509,16 @@ function A2uiSurfacePanelInner({
 
     if (maxRevision > serverRevisionRef.current) {
       serverRevisionRef.current = maxRevision;
+      appliedStoreRevisionRef.current = Math.max(appliedStoreRevisionRef.current, maxRevision);
       setServerRevision(maxRevision);
+    }
+
+    if (nextTitle) {
+      setTitle(nextTitle);
+    }
+
+    if (nextCloseReason !== undefined) {
+      setCloseReason(nextCloseReason);
     }
 
     if (nextStatus) {
@@ -358,7 +530,7 @@ function A2uiSurfacePanelInner({
     dispatchHostEffect(effect, {
       conversationId,
       defaultSurfaceKind: 'a2ui_surface',
-      defaultTitle: presentation.title,
+      defaultTitle: title,
     });
   };
 
@@ -367,7 +539,7 @@ function A2uiSurfacePanelInner({
       kind: 'set_display_mode',
       surfaceId,
       mode: 'sidepane',
-      title: presentation.title,
+      title,
       surfaceKind: 'a2ui_surface',
     });
   };
@@ -377,7 +549,7 @@ function A2uiSurfacePanelInner({
       kind: 'set_display_mode',
       surfaceId,
       mode: 'inline',
-      title: presentation.title,
+      title,
       surfaceKind: 'a2ui_surface',
     });
   };
@@ -392,15 +564,34 @@ function A2uiSurfacePanelInner({
   };
 
   const handleAction = async (event: A2uiActionEvent) => {
-    if (actionControllerRef.current || status !== 'active' || surfaceState.closed) return;
+    const descriptor = actionDescriptors?.[event.name];
+    const isHostEffect = descriptor?.kind === 'host_effect';
+    const allowedWhileFrozen =
+      isHostEffect && (status === 'submitted' || (status === 'closed' && closeReason === 'superseded'));
+    if (actionControllerRef.current || surfaceState.closed || (status !== 'active' && !allowedWhileFrozen)) {
+      return;
+    }
+
     const controller = new AbortController();
     actionControllerRef.current = controller;
-    setPending(true);
+    setPendingComponentId(event.sourceComponentId);
     setErrorMessage(null);
     setContinuation(undefined);
 
+    const actionSignature = JSON.stringify({
+      name: event.name,
+      sourceComponentId: event.sourceComponentId,
+      context: event.context,
+    });
+    const clientActionId =
+      retryActionRef.current && retryActionRef.current.signature === actionSignature
+        ? retryActionRef.current.clientActionId
+        : createClientActionId();
+    retryActionRef.current = { signature: actionSignature, clientActionId };
+
     const envelope: A2uiClientActionEnvelope = {
       version: surfaceState.protocolVersion,
+      clientActionId,
       action: {
         name: event.name,
         surfaceId,
@@ -422,6 +613,9 @@ function A2uiSurfacePanelInner({
       if (controller.signal.aborted) return;
 
       if (!res.ok) {
+        if (res.status >= 400 && res.status < 500) {
+          retryActionRef.current = null;
+        }
         const parsedError = UiSurfaceActionErrorResponseSchema.safeParse(raw);
         const errorEffects = parsedError.success ? (parsedError.data.effects ?? []) : [];
         if (errorEffects.length > 0) {
@@ -431,9 +625,41 @@ function A2uiSurfacePanelInner({
             defaultTitle: presentation.title,
           });
         }
-        if (parsedError.success && parsedError.data.status) {
+        if (parsedError.success && parsedError.data.surfaceSnapshot) {
+          const snap = parsedError.data.surfaceSnapshot;
+          useUiSurfaceStore.getState().applyServerSnapshot({
+            surfaceId,
+            status: snap.status,
+            closeReason: snap.closeReason ?? null,
+            revision: snap.revision,
+            dataPatches: snap.dataPatches,
+            lastSubmission: snap.lastSubmission,
+            hydrated: true,
+          });
+        } else if (parsedError.success && parsedError.data.status) {
           setStatus(parsedError.data.status);
         }
+
+        if (res.status === 409 && parsedError.success && parsedError.data.code === 'SURFACE_LOCKED') {
+          const nextCloseReason = parsedError.data.surfaceSnapshot?.closeReason ?? null;
+          dispatchHostEffect(
+            {
+              kind: 'toast',
+              level: 'info',
+              title:
+                nextCloseReason === 'superseded'
+                  ? language === 'zh'
+                    ? '此面板已跳过'
+                    : 'This panel was superseded'
+                  : language === 'zh'
+                    ? '该操作已提交'
+                    : 'Already submitted',
+            },
+            { conversationId, defaultSurfaceKind: 'a2ui_surface', defaultTitle: presentation.title },
+          );
+          return;
+        }
+
         setErrorMessage(
           parsedError.success && parsedError.data.error && (parsedError.data.code !== 'TURN_NOT_ACCEPTED' || language !== 'zh')
             ? parsedError.data.error
@@ -444,8 +670,29 @@ function A2uiSurfacePanelInner({
         return;
       }
 
+      retryActionRef.current = null;
       const response = UiSurfaceActionResponseSchema.parse(raw);
       setContinuation(response.continuation);
+
+      if (response.lastSubmission) {
+        setLastSubmission(response.lastSubmission);
+      }
+      if (response.closeReason !== undefined) {
+        setCloseReason(response.closeReason ?? null);
+      }
+
+      if (response.messages.length > 0 || response.status !== status || response.lastSubmission) {
+        const existingPatches = useUiSurfaceStore.getState().surfaceSnapshots[surfaceId]?.dataPatches ?? [];
+        useUiSurfaceStore.getState().applyServerSnapshot({
+          surfaceId,
+          status: response.status,
+          closeReason: response.closeReason ?? null,
+          revision: response.revision,
+          dataPatches: response.messages.length > 0 ? [...existingPatches, ...response.messages] : existingPatches,
+          ...(response.lastSubmission ? { lastSubmission: response.lastSubmission } : {}),
+          hydrated: true,
+        });
+      }
 
       if (response.messages.length > 0 || response.status !== status) {
         useUiSurfaceStore.getState().pushStreamUpdate({
@@ -479,7 +726,7 @@ function A2uiSurfacePanelInner({
         actionControllerRef.current = null;
       }
       if (!controller.signal.aborted) {
-        setPending(false);
+        setPendingComponentId(null);
       }
     }
   };
@@ -510,8 +757,8 @@ function A2uiSurfacePanelInner({
           <PanelRightOpen className="size-4 shrink-0 text-accent-fg" aria-hidden="true" />
           <div className="flex min-w-0 flex-col">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-sm font-medium text-fg">{presentation.title}</span>
-              <StatusBadge status={status} language={language} />
+              <span className="truncate text-sm font-medium text-fg">{title}</span>
+              <StatusBadge status={status} closeReason={closeReason} language={language} />
             </div>
             <span className="text-xs text-fg-muted">
               {isModal
@@ -558,10 +805,10 @@ function A2uiSurfacePanelInner({
       {mode === 'inline' ? (
         <header className="flex items-center justify-between gap-2 border-b border-edge-subtle px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-2">
-            <h3 className="min-w-0 truncate text-sm font-semibold text-fg" title={presentation.title}>
-              {presentation.title}
+            <h3 className="min-w-0 truncate text-sm font-semibold text-fg" title={title}>
+              {title}
             </h3>
-            <StatusBadge status={effectiveStatus} language={language} />
+            <StatusBadge status={effectiveStatus} closeReason={closeReason} language={language} />
           </div>
           <Button
             variant="ghost"
@@ -580,11 +827,15 @@ function A2uiSurfacePanelInner({
               ? language === 'zh'
                 ? '此面板已完成提交'
                 : 'This panel has been submitted'
-              : language === 'zh'
-                ? '此面板已关闭'
-                : 'This panel is closed'}
+              : effectiveStatus === 'closed' && closeReason === 'superseded'
+                ? language === 'zh'
+                  ? '已在新消息中跳过此面板'
+                  : 'This panel was superseded by a newer message'
+                : language === 'zh'
+                  ? '此面板已关闭'
+                  : 'This panel is closed'}
           </span>
-          <StatusBadge status={effectiveStatus} language={language} />
+          <StatusBadge status={effectiveStatus} closeReason={closeReason} language={language} />
         </div>
       ) : null}
 
@@ -595,6 +846,11 @@ function A2uiSurfacePanelInner({
             rootId={validation.rootId}
             language={language}
             disabled={pending || locked}
+            surfaceStatus={effectiveStatus}
+            closeReason={closeReason}
+            pendingComponentId={pendingComponentId}
+            selectedComponentId={effectiveStatus === 'submitted' ? lastSubmission?.sourceComponentId ?? null : null}
+            actionDescriptors={actionDescriptors}
             onDataChange={handleDataChange}
             onAction={(event) => {
               void handleAction(event);
@@ -610,6 +866,27 @@ function A2uiSurfacePanelInner({
               (language === 'zh' ? '无法渲染此交互面板。' : 'Unable to render this interactive panel.')}
           </div>
         )}
+
+        {effectiveStatus === 'submitted' && lastSubmission ? (
+          <div
+            data-a2ui-receipt={lastSubmission.actionId}
+            className="flex items-center gap-2 rounded-lg border border-success/20 bg-success-soft/60 px-3 py-2 text-xs text-success-fg"
+          >
+            <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate">
+              {lastSubmission.summaryText
+                ? lastSubmission.summaryText
+                : language === 'zh'
+                  ? '已提交'
+                  : 'Submitted'}
+            </span>
+            {formatReceiptTime(lastSubmission.submittedAtMs, language) ? (
+              <span className="shrink-0 tabular-nums opacity-80">
+                {formatReceiptTime(lastSubmission.submittedAtMs, language)}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
 
         {errorMessage ? (
           <p role="status" className="text-xs font-medium text-danger-fg">
