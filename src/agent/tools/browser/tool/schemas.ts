@@ -106,6 +106,15 @@ const Extract = action('extract', {
   maxChars: ExtractMaxChars,
   beforeHeading: BeforeHeading,
 });
+const QueryDom = action('query_dom', {
+  selector: Type.String({ minLength: 1, maxLength: 400 }),
+  fields: Type.Optional(Type.Record(Type.String(), Type.String())),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+});
+const RunScript = action('run_script', {
+  code: Type.String({ minLength: 1, maxLength: 16_000 }),
+  timeoutMs: Type.Optional(Type.Integer({ minimum: 1_000, maximum: 90_000 })),
+});
 const Close = action('close', {});
 
 export const BrowserUseActionSchema = Type.Union([
@@ -124,6 +133,8 @@ export const BrowserUseActionSchema = Type.Union([
   Tabs,
   Sequence,
   Extract,
+  QueryDom,
+  RunScript,
   Close,
 ]);
 
@@ -165,6 +176,8 @@ export const BrowserUseSchema = Type.Object({
     Type.Literal('tabs'),
     Type.Literal('sequence'),
     Type.Literal('extract'),
+    Type.Literal('query_dom'),
+    Type.Literal('run_script'),
     Type.Literal('read_pages'),
     Type.Literal('request_user'),
     Type.Literal('close'),
@@ -204,6 +217,10 @@ export const BrowserUseSchema = Type.Object({
   offset: Type.Optional(Type.Integer({ minimum: 0 })),
   maxChars: ExtractMaxChars,
   beforeHeading: BeforeHeading,
+  selector: Type.Optional(Type.String({ minLength: 1, maxLength: 400, description: 'CSS selector for query_dom (e.g. "[role=feed] article", ".product-card").' })),
+  fields: Type.Optional(Type.Record(Type.String(), Type.String(), { description: 'Field extractors for query_dom: "." for element text, "subSel" for child text, "subSel@attr" or "@attr" for attributes.' })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, description: 'Max matched items returned by query_dom (default 50, max 100).' })),
+  code: Type.Optional(Type.String({ minLength: 1, maxLength: 16_000, description: 'Isolated async JS body (NO document/window/fetch). Use browser.* helpers: navigate(url), observe(), extract({query,offset,maxChars})->{text,hasMore,nextOffset}, queryDom(sel,fields?,limit?)->{items,totalMatched}, click(ref), fill(ref,val,{submit}), select(ref,val), scroll(deltaY), wait(cond,opts), history(dir), tabs(op,{tabId,url}); plus persistent `state`, log(...args), sleep(ms), parseUrl(url). Return a JSON value.' })),
   reason: Type.Optional(Type.String({ minLength: 1, maxLength: 400, description: 'Reason for request_user takeover (login, CAPTCHA, MFA, payment).' })),
 }, { additionalProperties: false });
 
@@ -225,6 +242,8 @@ const ACTION_FIELDS = {
   tabs: ['operation', 'tabId', 'url'],
   sequence: ['revision', 'steps', 'expect'],
   extract: ['ref', 'query', 'offset', 'maxChars', 'beforeHeading'],
+  query_dom: ['selector', 'fields', 'limit'],
+  run_script: ['code', 'timeoutMs'],
   close: [],
 } as const;
 

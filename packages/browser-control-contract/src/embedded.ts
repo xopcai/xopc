@@ -21,7 +21,7 @@ type DistributedOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> 
  * unexpanded sequences (expanded step-by-step by EmbeddedTabBrowserRuntime).
  */
 export type EmbeddedBrowserInput = DistributedOmit<
-  Exclude<BrowserActionInput, { action: 'upload' | 'sequence' | 'tabs' }>,
+  Exclude<BrowserActionInput, { action: 'upload' | 'sequence' | 'tabs' | 'query_dom' | 'run_script' }>,
   'target' | 'sessionId'
 >;
 
