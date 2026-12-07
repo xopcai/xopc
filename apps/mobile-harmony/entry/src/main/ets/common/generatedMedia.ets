@@ -5,8 +5,12 @@ export function generatedMediaPath(kind: XopcGeneratedMediaKind, conversationId:
   return '/api/' + kind + '-generation/sessions/' + encodeURIComponent(conversationId) + '/jobs';
 }
 
+export function generatedImagePath(conversationId: string, jobId: string, index: number): string {
+  return generatedMediaPath('image', conversationId) + '/' + encodeURIComponent(jobId) + '/images/' + index;
+}
+
 export function generatedMediaCards(kind: XopcGeneratedMediaKind, response: XopcGeneratedMediaJobs): XopcGeneratedMediaCard[] {
-  const cards = response.jobs.filter(item => kind === 'music' || item.transcriptId === response.transcriptId)
+  const cards = response.jobs.filter(item => kind === 'music' || kind === 'image' || item.transcriptId === response.transcriptId)
     .map((item): XopcGeneratedMediaCard => ({ kind, item, draft: false, canConfirm: false }));
   const draft = response.draft;
   if (kind === 'video' && draft && !cards.some((card: XopcGeneratedMediaCard): boolean => card.item.id === draft.id)) {

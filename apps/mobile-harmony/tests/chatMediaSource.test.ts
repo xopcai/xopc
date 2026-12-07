@@ -8,6 +8,10 @@ describe('chat media source isolation', () => {
     expect(chatMediaSource('xopc-attachment://notes/note%2F1/att%3F2', '')).toEqual({
       external: false, path: '/api/notes/note%2F1/media/att%3F2',
     });
+    const jobId = 'a'.repeat(64);
+    expect(chatMediaSource(`/api/image-generation/sessions/chat-1/jobs/${jobId}/images/0`, 'chat-1')).toEqual({
+      external: false, path: `/api/image-generation/sessions/chat-1/jobs/${jobId}/images/0`,
+    });
   });
   it('decodes image data without accessing the gateway', () => {
     expect(new Uint8Array(chatMediaSource('data:image/png;base64,YWJj', '').data!)).toEqual(new Uint8Array([97, 98, 99]));
@@ -19,7 +23,9 @@ describe('chat media source isolation', () => {
     expect(chatMediaSource('https://example.com/p.png', 'c')).toEqual({ external: true, path: 'https://example.com/p.png' });
   });
   it.each(['file:///etc/passwd', '/api/config', 'http://external.test/a', 'javascript:alert(1)', 'media://a', 'xopc-file:',
-    'xopc-attachment://notes//a', 'xopc-attachment://notes/a/%', 'data:image/png;base64,%%%'])('rejects unsafe or incomplete source %s', uri => {
+    'xopc-attachment://notes//a', 'xopc-attachment://notes/a/%', 'data:image/png;base64,%%%',
+    '/api/image-generation/sessions/../jobs/' + 'a'.repeat(64) + '/images/0',
+    '/api/image-generation/sessions/chat-1/jobs/not-hex/images/0'])('rejects unsafe or incomplete source %s', uri => {
     expect(() => chatMediaSource(uri, '')).toThrow();
   });
   it('rejects oversized embedded media before decoding', () => {

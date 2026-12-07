@@ -33,7 +33,7 @@ export function ChatImageThumbnail({ source, load, onOpen, alt = '', className, 
     return () => { active = false; if (url) URL.revokeObjectURL(url); };
   }, [source, load, attempt]);
   const src = load ? resolved?.source === source && resolved.attempt === attempt ? resolved.url : undefined : source;
-  const error = failed === source;
+  const error = failed === source || (!load && !source.trim());
   const measure = (image: HTMLImageElement) => {
     if (!image.naturalWidth) return;
     setDimensions({ source, width: image.naturalWidth, height: image.naturalHeight });

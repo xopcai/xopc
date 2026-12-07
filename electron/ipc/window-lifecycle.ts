@@ -278,6 +278,27 @@ export async function evaluateAppQuit(deps: {
   }
 }
 
+export type MainWindowFocusTarget = Pick<
+  BrowserWindow,
+  'isDestroyed' | 'isMinimized' | 'restore' | 'show' | 'focus'
+>;
+
+/** Bring an existing (including hidden or minimized) main window forward, or create one if absent. */
+export function focusOrCreateWindow(
+  win: MainWindowFocusTarget | null | undefined,
+  createWindow: () => void,
+): void {
+  if (!win || win.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (win.isMinimized()) {
+    win.restore();
+  }
+  win.show();
+  win.focus();
+}
+
 export function attachMainWindowCloseHandler(
   win: BrowserWindow,
   deps: {

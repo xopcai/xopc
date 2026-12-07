@@ -138,6 +138,7 @@ export const ChatComposer = memo(function ChatComposer({
   onPendingFollowUpSteer, onPendingFollowUpSend,
   steeringFollowUpId,
   welcomeDraftSeed,
+  welcomeIdeas,
   addActions,
   welcomeSuggestion,
   onAcceptWelcomeSuggestion,
@@ -181,6 +182,7 @@ export const ChatComposer = memo(function ChatComposer({
   onDraftAttachmentsChange?: (attachments: ComposerAttachmentSummary[]) => void;
   addActions?: ComposerAddActions;
   welcomeDraftSeed?: ComposerDraftSeed | null;
+  welcomeIdeas?: ReactNode;
   welcomeSuggestion?: WelcomeSuggestionSelection | null;
   onAcceptWelcomeSuggestion?: (selection: WelcomeSuggestionSelection) => void;
   sessionModel: string;
@@ -742,6 +744,7 @@ export const ChatComposer = memo(function ChatComposer({
   return (
     <div className="relative flex min-h-0 w-full flex-col">
       {conversationId ? <ConnectionActionBar key={conversationId} conversationId={conversationId} /> : null}
+      {!hasDraft && !runBusyState && !editingUserTurnId && !editingFollowUpId && !voice.voiceActive && welcomeIdeas ? welcomeIdeas : null}
       {composerContext ? <ComposerContextBar {...composerContext} conversationId={conversationId} disabled={(composerContext.disabled ?? disabled) || sending || streaming} /> : null}
     <ComposerFrame
       className={personal ? 'rounded-[1.65rem]' : undefined}

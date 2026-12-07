@@ -4,6 +4,7 @@ import LinkifyIt from 'linkify-it';
 import { SKIP, visitParents } from 'unist-util-visit-parents';
 
 import { collectFileMentionMatches, parseWorkspaceFileLinkTarget } from '@/components/markdown/internal-links';
+import { normalizeGatewayChatImageSrc } from '@/features/chat/rendering/markdown/chat-media-image';
 import { resolveAppLink } from '@/lib/app-link';
 
 const webLinkifier = new LinkifyIt().tlds(['app', 'cloud', 'dev', 'online', 'site', 'tech', 'xyz'], true);
@@ -42,14 +43,16 @@ function normalizeHref(href: string, appLinks: boolean): string {
   return target ? fileHref(target.path, target.line) : href;
 }
 
-/** Normalize resolved links before sanitization, so reference images keep file semantics. */
+/** Normalize resolved links before sanitization, so reference images keep file/media semantics. */
 export function rehypeChatLinks() {
   return (tree: Root) => {
     visitParents(tree, 'element', (node: Element) => {
       if (node.tagName === 'a' && typeof node.properties.href === 'string') {
-        node.properties.href = normalizeHref(node.properties.href, true);
+        const mediaHref = normalizeGatewayChatImageSrc(node.properties.href);
+        node.properties.href = mediaHref ?? normalizeHref(node.properties.href, true);
       } else if (node.tagName === 'img' && typeof node.properties.src === 'string') {
-        node.properties.src = normalizeHref(node.properties.src, false);
+        const mediaSrc = normalizeGatewayChatImageSrc(node.properties.src);
+        node.properties.src = mediaSrc ?? normalizeHref(node.properties.src, false);
       }
     });
   };

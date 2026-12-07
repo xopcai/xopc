@@ -81,6 +81,7 @@ import {
   attachMainWindowCloseHandler,
   attachMainWindowDiagnostics,
   evaluateAppQuit,
+  focusOrCreateWindow,
 } from './ipc/window-lifecycle.js';
 import {
   redactUrlForLog,
@@ -477,15 +478,7 @@ function markMainWindowNavigationReady(win: BrowserWindow): void {
 }
 
 function focusOrCreateMainWindow(): void {
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    createWindow();
-    return;
-  }
-  if (mainWindow.isMinimized()) {
-    mainWindow.restore();
-  }
-  mainWindow.show();
-  mainWindow.focus();
+  focusOrCreateWindow(mainWindow, createWindow);
 }
 
 function handleVoiceInputSystemHotkey(event: VoiceHotkeyEvent): void {
@@ -933,8 +926,6 @@ app.on('window-all-closed', () => {
 });
 
 app.on('activate', () => {
-  // Auxiliary capture windows do not replace the main user window.
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    createWindow();
-  }
+  // Auxiliary capture windows do not replace the main user window, and closing to tray only hides it.
+  focusOrCreateMainWindow();
 });

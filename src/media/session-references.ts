@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { TASK_RESULT_DELIVERY_TYPE, TurnOutcomeDeliverableSchema, parseTaskResultDelivery } from '@xopcai/gateway-contract';
 
-import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/index.js';
+import { getSqliteDatabase, isXopcDatabaseOpen, runSqliteWriteTransaction } from '../storage/sqlite/index.js';
 import { isAvailableDeliverable } from '../tasks/task-deliverables.js';
 import { resolveMediaBufferPath } from './store.js';
 import { tryParseMediaUri } from './uri.js';
@@ -75,6 +75,27 @@ export function taskOutcomeReferencesMediaUri(taskId: string, uri: string): bool
   return false;
 }
 
+const IMAGE_ARTIFACT_ID_RE = /^image-([a-f0-9]{64})-\d+\.[a-z0-9]+$/i;
+
+export function imageGenerationReferencesMediaUri(conversationId: string, uri: string): boolean {
+  const normalized = uri.trim();
+  const parsed = tryParseMediaUri(normalized);
+  if (parsed?.bucket !== 'outbound') return false;
+  const jobId = IMAGE_ARTIFACT_ID_RE.exec(parsed.id)?.[1];
+  if (!jobId || !isXopcDatabaseOpen()) return false;
+  const row = getSqliteDatabase().prepare(
+    `SELECT artifacts_json FROM image_generation_jobs
+     WHERE conversation_id = ? AND id = ? AND state = 'completed'`,
+  ).get(conversationId, jobId) as { artifacts_json?: string } | undefined;
+  if (!row?.artifacts_json) return false;
+  try {
+    const artifacts = JSON.parse(row.artifacts_json) as Array<{ mediaUri?: unknown }>;
+    return Array.isArray(artifacts) && artifacts.some((item) => item?.mediaUri === normalized);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * A media object remains live while any non-deleted session references it,
  * including archived transcripts retained by a reset of that session key.
@@ -87,8 +108,10 @@ export function isMediaUriReferencedByLiveSession(uri: string): boolean {
     if (db.prepare('SELECT 1 FROM space_versions WHERE media_id = ? LIMIT 1').get(media.id)) return true;
     const musicId = /^music-([a-f0-9-]+)\.mp3$/i.exec(media.id)?.[1];
     const videoId = /^wan-([a-f0-9-]+)\.mp4$/i.exec(media.id)?.[1];
+    const imageId = IMAGE_ARTIFACT_ID_RE.exec(media.id)?.[1];
     if (musicId && db.prepare("SELECT 1 FROM music_generation_jobs WHERE id = ? AND state = 'completed'").get(musicId)) return true;
     if (videoId && db.prepare("SELECT 1 FROM video_generation_jobs WHERE id = ? AND state = 'completed'").get(videoId)) return true;
+    if (imageId && db.prepare("SELECT 1 FROM image_generation_jobs WHERE id = ? AND state = 'completed'").get(imageId)) return true;
   }
   if (!normalized) return false;
   const escaped = JSON.stringify(normalized)

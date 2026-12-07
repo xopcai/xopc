@@ -315,6 +315,8 @@ export interface MarkdownViewProps {
   /** Called when a chat/workspace file link should open in the local preview pane. */
   onWorkspaceFileOpen?: (target: WorkspaceFileLinkTarget) => void;
   onWorkspaceImageLoad?: (target: WorkspaceFileLinkTarget) => Promise<Blob>;
+  /** Called when an authenticated gateway media image (`media://`, `xopc-file:`, `/api/...`) should load. */
+  onMediaImageLoad?: (source: string) => Promise<Blob>;
   /** Convert fenced Mermaid blocks to diagrams. */
   renderMermaid?: boolean;
   /** Add preview and image download actions to rendered Mermaid diagrams. */

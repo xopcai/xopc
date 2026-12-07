@@ -383,6 +383,15 @@ export function HomePage() {
     navigate(href);
   }, [attachments.clearAttachments, attachments.wireAttachmentsPayload, intent, navigate]);
 
+  const startIdeaConversation = useCallback((prompt: string) => {
+    const href = newChatAutoSendHref(prompt, undefined, { projectScope: 'none' });
+    if (!href) return;
+    setConversationOpen(false);
+    setIntent('');
+    attachments.clearAttachments();
+    navigate(href);
+  }, [attachments.clearAttachments, navigate]);
+
   const attachmentsFull = attachments.attachments.length >= MAX_CHAT_ATTACHMENTS;
   const attachTitle = attachmentsFull
     ? interpolate(msg.chat.maxAttachmentsReached, { max: MAX_CHAT_ATTACHMENTS })
@@ -1153,10 +1162,12 @@ export function HomePage() {
                 <>
                   <HomeStarterCapsules
                     language={language}
+                    hidden={Boolean(intent.trim()) || attachments.attachments.length > 0}
                     onSelect={(prompt) => {
                       setIntent(prompt);
                       intentInputRef.current?.focus();
                     }}
+                    onStartConversation={startIdeaConversation}
                   />
                   <div className="mt-3 flex flex-wrap justify-center gap-2">
                     <Button variant="ghost" onClick={() => window.dispatchEvent(new Event('open-command-palette'))}><Search className="size-4" aria-hidden />{work.findWork}</Button>

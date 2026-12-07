@@ -38,6 +38,19 @@ export function chatMediaSource(uri: string, conversationId: string): XopcChatMe
   }
   if (uri.startsWith('media://') && conversationId) return {
     path: '/api/media/read?uri=' + encodeURIComponent(uri) + '&conversationId=' + encodeURIComponent(conversationId), external: false };
+  const generatedImage = uri.match(/^\/api\/image-generation\/sessions\/([^/?#]+)\/jobs\/([a-f0-9]{64})\/images\/([0-9]+)$/);
+  if (generatedImage) {
+    try {
+      const sessionId = decodeURIComponent(generatedImage[1]).trim();
+      if (!sessionId || sessionId === '.' || sessionId === '..' || sessionId.includes('/') || sessionId.includes('\\')) {
+        throw new Error('INVALID_MEDIA');
+      }
+      return {
+        path: '/api/image-generation/sessions/' + encodeURIComponent(sessionId) + '/jobs/' + generatedImage[2] + '/images/' + generatedImage[3],
+        external: false,
+      };
+    } catch (_) { throw new Error('INVALID_MEDIA'); }
+  }
   if (uri.startsWith('https://') && markdownLink(uri)) return { path: uri, external: true };
   // Never pass arbitrary transcript paths to the phone filesystem or authenticated HTTP client.
   throw new Error('INVALID_MEDIA');

@@ -139,7 +139,8 @@ describe('generated media in chat', () => {
     let resolveVideo!: (result: string) => void;
     const pendingVideo = new Promise<string>(resolve => { resolveVideo = resolve; });
     request.mockImplementation((path: string) => path.includes('/video-generation/') ? pendingVideo
-      : Promise.resolve(JSON.stringify({ transcriptId: 'active', jobs: [music] })));
+      : path.includes('/music-generation/') ? Promise.resolve(JSON.stringify({ transcriptId: 'active', jobs: [music] }))
+        : Promise.resolve(JSON.stringify({ transcriptId: 'active', jobs: [] })));
     try {
       model.observe('poll', 'poll:active', 'active', true, false);
       await vi.advanceTimersByTimeAsync(0);
@@ -162,7 +163,7 @@ describe('generated media in chat', () => {
     const job = { id: draft.id, transcriptId: 'active', state: 'queued', createdAt: 3 };
     let confirmed = false;
     request.mockImplementation(async (path: string, method?: string) => {
-      if (path.includes('/music-generation/')) throw new Error('NOT_FOUND');
+      if (path.includes('/music-generation/') || path.includes('/image-generation/')) throw new Error('NOT_FOUND');
       if (method === 'POST') { confirmed = true; return JSON.stringify(job); }
       return JSON.stringify(confirmed ? { ...video, draft: undefined, jobs: [job] } : video);
     });
@@ -198,7 +199,8 @@ describe('generated media in chat', () => {
     const savedVideo = { id: 'saved-video', transcriptId: 'active', state: 'completed', createdAt: 4 };
     request.mockImplementation(async (path: string) =>
       JSON.stringify(path.includes('/video-generation/') ? { ...video, jobs: [savedVideo] }
-        : { transcriptId: 'active', jobs: [queuedSong] }));
+        : path.includes('/music-generation/') ? { transcriptId: 'active', jobs: [queuedSong] }
+          : { transcriptId: 'active', jobs: [] }));
     const model = new XopcGeneratedMediaViewModel();
     try {
       model.observe('revisit', 'gateway:device:revisit:active', 'active', true, false);
@@ -227,6 +229,34 @@ describe('generated media in chat', () => {
       }));
       model.observe('revisit', 'gateway:device:revisit:active', 'active', true, false);
       await vi.waitFor(() => expect(model.cards.map(card => card.item)).toEqual([song, savedVideo]));
+    } finally { model.stop(); }
+  });
+
+  it('loads generated image jobs and anchors completed images to their assistant reply', async () => {
+    const jobId = 'c'.repeat(64);
+    const imageJob = {
+      id: jobId,
+      title: 'Sunset Cat',
+      versionNumber: 1,
+      state: 'completed',
+      count: 1,
+      images: [{ index: 0, mediaUri: `media://outbound/image-${jobId}-0.png`, mimeType: 'image/png' }],
+      createdAt: 10,
+    };
+    request.mockImplementation(async (path: string) => JSON.stringify({
+      transcriptId: 'active',
+      jobs: path === '/api/image-generation/sessions/img-chat/jobs' ? [imageJob] : [],
+    }));
+    const model = new XopcGeneratedMediaViewModel();
+    try {
+      model.observe('img-chat', 'gateway:device:img-chat:active', 'active', true, false);
+      await vi.waitFor(() => expect(model.cards).toEqual([
+        { kind: 'image', item: imageJob, draft: false, canConfirm: false },
+      ]));
+      const grouped = generatedMediaByReply(model.cards, [
+        { id: 'img-reply', role: 'assistant', text: 'Generated image', generatedMediaIds: [jobId] },
+      ]);
+      expect(grouped.get('img-reply')).toEqual(model.cards);
     } finally { model.stop(); }
   });
 });

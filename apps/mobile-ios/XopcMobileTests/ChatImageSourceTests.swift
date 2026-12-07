@@ -42,6 +42,14 @@ struct ChatImageSourceTests {
         #expect(media?.url?.path == "/api/media/read")
         #expect(query?.first(where: { $0.name == "conversationId" })?.value == "chat-1")
         #expect(query?.first(where: { $0.name == "uri" })?.value == "media://messages/image.png")
+
+        let jobId = String(repeating: "a", count: 64)
+        let generatedPath = "/api/image-generation/sessions/chat-1/jobs/\(jobId)/images/0"
+        let generated = ChatImageSource.resolve(generatedPath, conversationID: "chat-1")?.request(configuration: configuration)
+        #expect(generated?.url?.path == generatedPath)
+        #expect(generated?.value(forHTTPHeaderField: "Authorization") == "Bearer secret-token")
+        #expect(ChatImageSource.resolve("/api/image-generation/sessions/../jobs/\(jobId)/images/0", conversationID: "chat-1") == nil)
+        #expect(ChatImageSource.resolve("/api/image-generation/sessions/chat-1/jobs/not-a-job/images/0", conversationID: "chat-1") == nil)
     }
 
     @Test func versionedAttachmentsUseTheirImmutableContentRoute() {
