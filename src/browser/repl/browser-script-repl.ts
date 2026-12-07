@@ -4,11 +4,14 @@ import type {
   BrowserControlError,
   BrowserControlResult,
   BrowserDomQueryResult,
+  BrowserExpectation,
   BrowserExtractedText,
+  BrowserNetworkResult,
   BrowserObservation,
   BrowserRiskLevel,
   BrowserRunScriptInput,
   BrowserScriptResult,
+  BrowserWebMcpCallResult,
 } from '@xopcai/browser-control-contract';
 
 const MAX_CODE_CHARS = 16_000;
@@ -44,6 +47,10 @@ export interface RunBrowserScriptParams {
   input: BrowserRunScriptInput;
   initialObservation?: BrowserObservation;
   executeStep: BrowserScriptStepExecutor;
+  executeClickVisual?: (
+    req: { target: string; expect?: BrowserExpectation; sessionId?: string },
+    signal?: AbortSignal,
+  ) => Promise<BrowserControlResult>;
   signal?: AbortSignal;
 }
 
@@ -92,6 +99,7 @@ function summarizeObservationForScript(obs: BrowserObservation) {
       removed: obs.changes.removed.length,
     },
     ...(obs.dialogs?.length ? { dialogs: obs.dialogs } : {}),
+    ...(obs.webMcpTools?.length ? { webMcpTools: obs.webMcpTools } : {}),
   };
 }
 
@@ -119,6 +127,30 @@ function summarizeDomQueryForScript(domQuery: BrowserDomQueryResult) {
     totalMatched: domQuery.totalMatched,
     returnedCount: domQuery.returnedCount,
     items: domQuery.items,
+  };
+}
+
+function summarizeNetworkForScript(network: BrowserNetworkResult) {
+  return {
+    url: network.url,
+    title: network.title,
+    revision: network.revision,
+    totalBuffered: network.totalBuffered,
+    returnedCount: network.returnedCount,
+    entries: network.entries,
+  };
+}
+
+function summarizeWebMcpForScript(webMcp: BrowserWebMcpCallResult, obs?: BrowserObservation) {
+  return {
+    toolName: webMcp.toolName,
+    source: webMcp.source,
+    url: webMcp.url,
+    title: webMcp.title,
+    ...(webMcp.outputJson !== undefined ? { outputJson: webMcp.outputJson } : {}),
+    ...(webMcp.outputText !== undefined ? { outputText: webMcp.outputText } : {}),
+    ...(webMcp.truncated ? { truncated: true } : {}),
+    ...(obs ? { revision: obs.revision } : {}),
   };
 }
 
@@ -305,8 +337,11 @@ export class BrowserScriptRepl {
           observe(opts) { return callHost('observe', [opts]); },
           extract(opts) { return callHost('extract', [opts]); },
           queryDom(selectorOrSpec, fields, limit) { return callHost('query_dom', [selectorOrSpec, fields, limit]); },
+          network(optsOrUrlIncludes) { return callHost('network', [optsOrUrlIncludes]); },
+          callWebMcp(toolName, args) { return callHost('webmcp_call', [toolName, args]); },
           click(ref, opts) { return callHost('click', [ref, opts]); },
           clickAt(x, y, opts) { return callHost('click_at', [x, y, opts]); },
+          clickVisual(target, opts) { return callHost('click_visual', [target, opts]); },
           hover(ref, opts) { return callHost('hover', [ref, opts]); },
           fill(ref, value, opts) { return callHost('fill', [ref, value, opts]); },
           select(ref, value, opts) { return callHost('select', [ref, value, opts]); },
@@ -484,6 +519,8 @@ export class BrowserScriptRepl {
                   latestRevision = res.receipt.extracted.revision;
                 } else if (res.receipt.domQuery && res.receipt.domQuery.revision > 0) {
                   latestRevision = res.receipt.domQuery.revision;
+                } else if (res.receipt.network && res.receipt.network.revision > 0) {
+                  latestRevision = res.receipt.network.revision;
                 }
               } else if (res.error.observation) {
                 lastObservation = res.error.observation;
@@ -491,6 +528,7 @@ export class BrowserScriptRepl {
               }
             },
             executeStep: params.executeStep,
+            executeClickVisual: params.executeClickVisual,
           });
 
           if (outcome.fatal) {
@@ -601,6 +639,7 @@ export class BrowserScriptRepl {
       getLatestRevision: () => number;
       updateFromResult: (res: BrowserControlResult) => void;
       executeStep: BrowserScriptStepExecutor;
+      executeClickVisual?: RunBrowserScriptParams['executeClickVisual'];
     },
   ): Promise<{ ok: boolean; payloadJson: string; errCode?: string; fatal?: BrowserControlError }> {
     let args: unknown[] = [];
@@ -661,6 +700,35 @@ export class BrowserScriptRepl {
       };
     }
 
+    if (call.op === 'click_visual') {
+      if (!ctx.executeClickVisual) {
+        return { ok: false, payloadJson: 'Visual grounding is unavailable in this runtime.', errCode: 'DRIVER_UNAVAILABLE' };
+      }
+      const firstObj = args[0] && typeof args[0] === 'object' && !Array.isArray(args[0]) ? args[0] as Record<string, unknown> : {};
+      const target = typeof args[0] === 'string' ? args[0].trim() : typeof firstObj.target === 'string' ? firstObj.target.trim() : '';
+      if (!target) {
+        return { ok: false, payloadJson: 'browser.clickVisual(target, opts?) requires a target description string.', errCode: 'INVALID_INPUT' };
+      }
+      const opts = typeof args[0] === 'string' && args[1] && typeof args[1] === 'object' ? args[1] as Record<string, unknown> : firstObj;
+      ctx.incrementSteps();
+      const res = await ctx.executeClickVisual({
+        target,
+        sessionId: ctx.sessionId,
+        ...(opts.expect && typeof opts.expect === 'object' ? { expect: opts.expect as BrowserExpectation } : {}),
+      }, ctx.signal);
+      ctx.updateFromResult(res);
+      if (!res.ok) {
+        if (FATAL_ERROR_CODES.has(res.error.code)) {
+          return { ok: false, payloadJson: res.error.message, errCode: res.error.code, fatal: res.error };
+        }
+        return { ok: false, payloadJson: `[${res.error.code}] ${res.error.message}`, errCode: res.error.code };
+      }
+      return {
+        ok: true,
+        payloadJson: JSON.stringify(res.receipt.observation ? summarizeObservationForScript(res.receipt.observation) : { ok: true }),
+      };
+    }
+
     const built = await this.buildActionInput(call.op, args, ctx);
     if ('error' in built) {
       return { ok: false, payloadJson: built.error, errCode: 'INVALID_INPUT' };
@@ -679,6 +747,12 @@ export class BrowserScriptRepl {
 
     if (res.receipt.domQuery) {
       return { ok: true, payloadJson: JSON.stringify(summarizeDomQueryForScript(res.receipt.domQuery)) };
+    }
+    if (res.receipt.network) {
+      return { ok: true, payloadJson: JSON.stringify(summarizeNetworkForScript(res.receipt.network)) };
+    }
+    if (res.receipt.webMcpResult) {
+      return { ok: true, payloadJson: JSON.stringify(summarizeWebMcpForScript(res.receipt.webMcpResult, res.receipt.observation)) };
     }
     if (res.receipt.extracted) {
       return { ok: true, payloadJson: JSON.stringify(summarizeExtractedForScript(res.receipt.extracted)) };
@@ -726,7 +800,9 @@ export class BrowserScriptRepl {
     const normRef = (v: unknown): string => {
       if (typeof v !== 'string') return '';
       const trimmed = v.trim();
-      return /^e\d+$/i.test(trimmed) ? `xopc-${trimmed.toLowerCase()}` : trimmed;
+      if (/^e\d+$/i.test(trimmed)) return `xopc-${trimmed.toLowerCase()}`;
+      if (/^ax\d+$/i.test(trimmed)) return `xopc-${trimmed.toLowerCase()}`;
+      return trimmed;
     };
 
     switch (op) {
@@ -792,6 +868,40 @@ export class BrowserScriptRepl {
             selector,
             ...(fields ? { fields } : {}),
             ...(limit !== undefined ? { limit } : {}),
+          },
+        };
+      }
+      case 'network': {
+        const opts = typeof args[0] === 'string'
+          ? { urlIncludes: args[0] }
+          : asObj(args[0]);
+        return {
+          input: {
+            ...base,
+            action: 'network',
+            ...(typeof opts.urlIncludes === 'string' && opts.urlIncludes ? { urlIncludes: opts.urlIncludes } : {}),
+            ...(typeof opts.method === 'string' && opts.method ? { method: opts.method } : {}),
+            ...(typeof opts.statusMin === 'number' ? { statusMin: Math.trunc(opts.statusMin) } : {}),
+            ...(typeof opts.statusMax === 'number' ? { statusMax: Math.trunc(opts.statusMax) } : {}),
+            ...(typeof opts.limit === 'number' ? { limit: Math.trunc(opts.limit) } : {}),
+            ...(typeof opts.includeBody === 'boolean' ? { includeBody: opts.includeBody } : {}),
+            ...(typeof opts.maxBodyChars === 'number' ? { maxBodyChars: Math.trunc(opts.maxBodyChars) } : {}),
+          },
+        };
+      }
+      case 'webmcp_call': {
+        const firstObj = asObj(args[0]);
+        const toolName = typeof args[0] === 'string' ? args[0].trim() : typeof firstObj.toolName === 'string' ? firstObj.toolName.trim() : '';
+        if (!toolName) return { error: 'browser.callWebMcp(toolName, args?) requires a non-empty toolName.' };
+        const toolArgs = typeof args[0] === 'string'
+          ? (args[1] && typeof args[1] === 'object' && !Array.isArray(args[1]) ? args[1] as Record<string, unknown> : {})
+          : (firstObj.args && typeof firstObj.args === 'object' && !Array.isArray(firstObj.args) ? firstObj.args as Record<string, unknown> : {});
+        return {
+          input: {
+            ...base,
+            action: 'webmcp_call',
+            toolName,
+            args: toolArgs,
           },
         };
       }
@@ -880,21 +990,19 @@ export class BrowserScriptRepl {
       }
       case 'press': {
         const firstObj = asObj(args[0]);
-        const isPositional = typeof args[0] === 'string';
-        const key = isPositional ? args[0].trim() : typeof firstObj.key === 'string' ? firstObj.key.trim() : '';
+        const key = typeof args[0] === 'string' ? args[0].trim() : typeof firstObj.key === 'string' ? firstObj.key.trim() : '';
         if (!key) return { error: 'browser.press(key, opts?) requires a key name.' };
-        const opts = isPositional ? asObj(args[1]) : firstObj;
-        const ref = isPositional && typeof args[1] === 'string' ? normRef(args[1]) : normRef(opts.ref);
+        const opts = typeof args[0] === 'string' ? asObj(args[1]) : firstObj;
+        const ref = typeof args[0] === 'string' && typeof args[1] === 'string' ? normRef(args[1]) : normRef(opts.ref);
         const revision = typeof opts.revision === 'number' ? opts.revision : await this.ensureRevision(ctx);
         return { input: { ...base, action: 'press', revision, key, ...(ref ? { ref } : {}) } };
       }
       case 'scroll': {
         const firstObj = asObj(args[0]);
-        const isPositional = typeof args[0] === 'number';
-        const deltaY = isPositional ? args[0] : Number(firstObj.deltaY);
+        const deltaY: number = typeof args[0] === 'number' ? args[0] : Number(firstObj.deltaY);
         if (!Number.isFinite(deltaY)) return { error: 'browser.scroll(deltaY, opts?) requires a numeric deltaY.' };
-        const opts = isPositional ? asObj(args[1]) : firstObj;
-        const ref = isPositional && typeof args[1] === 'string' ? normRef(args[1]) : normRef(opts.ref);
+        const opts = typeof args[0] === 'number' ? asObj(args[1]) : firstObj;
+        const ref = typeof args[0] === 'number' && typeof args[1] === 'string' ? normRef(args[1]) : normRef(opts.ref);
         const revision = typeof opts.revision === 'number' ? opts.revision : await this.ensureRevision(ctx);
         return { input: { ...base, action: 'scroll', revision, deltaY, ...(ref ? { ref } : {}) } };
       }

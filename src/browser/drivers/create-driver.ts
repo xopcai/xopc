@@ -104,6 +104,7 @@ export async function createBrowserDriver(
     actionTimeoutMs: limits.actionTimeoutMs,
     downloadsDir: options?.downloadsDir,
     storageStatePath: driver.kind === 'playwright' ? options?.storageStatePath : undefined,
+    environment: config.environment,
     validateNavigationUrl: (url) => {
       try {
         const target = new URL(url);

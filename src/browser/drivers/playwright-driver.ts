@@ -1,10 +1,22 @@
 import {
   browserDom,
   buildQueryDomScript,
+  buildWebMcpExecuteScript,
+  filterNetworkEntries,
+  isCapturableNetworkResponse,
+  MAX_BUFFERED_NETWORK_ENTRIES,
   normalizeQueryDomOptions,
   redactBrowserUrl,
+  resolveBrowserEnvironment,
+  sanitizeNetworkBody,
   sanitizeQueryDomItems,
+  sanitizeWebMcpOutput,
+  WEBMCP_DISCOVER_SCRIPT,
+  type BrowserEnvironmentConfig,
+  type BrowserNetworkEntry,
+  type BrowserWebMcpTool,
   type RawQueryDomEvalResult,
+  type RawWebMcpExecResult,
 } from '@xopcai/browser-control-contract';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
@@ -26,7 +38,7 @@ import type {
   BrowserTab,
   BrowserTabsInput,
 } from '@xopcai/browser-control-contract';
-import type { Browser, BrowserContext, ElementHandle, Page } from 'playwright-core';
+import type { Browser, BrowserContext, CDPSession, ElementHandle, Frame, Page } from 'playwright-core';
 
 import { verifyBrowserExpectation } from '../verification/expectation.js';
 import type {
@@ -37,6 +49,12 @@ import type {
   ManagedBrowserLiveHandle,
   ManagedBrowserViewport,
 } from './browser-driver.js';
+import {
+  normalizeAxRef,
+  observePiercedCdpNodes,
+  performCdpPiercedAction,
+  type CdpPiercedTarget,
+} from './cdp-ax-pierce.js';
 
 export interface PlaywrightConnection {
   browser: Browser;
@@ -54,6 +72,8 @@ export interface PlaywrightDriverOptions {
   downloadsDir?: string;
   /** Optional path to persist cookies/localStorage across isolated built-in Playwright sessions (e.g. after human takeover login). */
   storageStatePath?: string;
+  /** Optional locale, timezone, and Accept-Language fidelity settings for isolated Playwright contexts. */
+  environment?: BrowserEnvironmentConfig;
   /** Optional network-level URL policy hook invoked before every navigation/redirect request. */
   validateNavigationUrl?: (url: string) => { code: 'BLOCKED_URL' | 'POLICY_REQUIRES_USER'; reason: string } | null;
 }
@@ -71,6 +91,12 @@ interface PageState {
   failedRequests: string[];
   dialogs: string[];
   downloads: BrowserObservationDownload[];
+  networkEntries: BrowserNetworkEntry[];
+  networkOrigin?: string;
+  pendingNetworkReads: Set<Promise<void>>;
+  cdpTargets: Map<string, CdpPiercedTarget>;
+  cdpMainSession?: CDPSession;
+  cdpFrameSessions: WeakMap<Frame, CDPSession>;
   blockedNavigation?: { code: 'BLOCKED_URL' | 'POLICY_REQUIRES_USER'; reason: string };
 }
 
@@ -947,9 +973,12 @@ export class PlaywrightDriver implements BrowserDriver {
   }
 
   private async createIsolatedContext(browser: Browser, userAgent?: string): Promise<BrowserContext> {
+    const resolvedEnv = resolveBrowserEnvironment(this.options.environment);
     const baseOptions = {
       viewport: { width: 1280, height: 720 },
-      locale: 'en-US',
+      locale: resolvedEnv.locale,
+      timezoneId: resolvedEnv.timezoneId,
+      extraHTTPHeaders: { 'Accept-Language': resolvedEnv.acceptLanguage },
       ...(userAgent ? { userAgent } : {}),
     };
     const storagePath = this.options.storageStatePath;
@@ -1063,6 +1092,7 @@ export class PlaywrightDriver implements BrowserDriver {
       state.revision = 0;
       state.refs.clear();
       state.knownRefs.clear();
+      state.cdpTargets.clear();
       state.lastNodes = [];
       state.consoleErrors = [];
       state.failedRequests = [];
@@ -1081,6 +1111,26 @@ export class PlaywrightDriver implements BrowserDriver {
     };
 
     const { nodes, interactiveCount, textExcerpt, viewport } = observed;
+    const session = this.sessions.get(sessionId);
+    state.cdpTargets.clear();
+    const maxAdditionalNodes = Math.max(0, this.options.maxNodes - nodes.length);
+    if (session && maxAdditionalNodes > 0) {
+      const pierced = await observePiercedCdpNodes({
+        context: session.context,
+        page: state.page,
+        mainCdp: state.cdpMainSession,
+        frameCdpCache: state.cdpFrameSessions,
+        maxAdditionalNodes,
+        validateNavigationUrl: this.options.validateNavigationUrl,
+      }).catch(() => ({ nodes: [], targets: new Map<string, CdpPiercedTarget>(), mainCdp: undefined }));
+      state.cdpMainSession = pierced.mainCdp;
+      if (pierced.nodes.length > 0) {
+        nodes.push(...pierced.nodes);
+        for (const [ref, target] of pierced.targets) {
+          state.cdpTargets.set(ref, target);
+        }
+      }
+    }
     // A stale ref can match a valid control on another document or tab.
     state.revision = ++this.observationRevision;
     state.refs.clear();
@@ -1088,10 +1138,11 @@ export class PlaywrightDriver implements BrowserDriver {
     const changes = diffNodes(state.lastNodes, nodes);
     state.lastNodes = nodes;
     const focused = nodes.find((node) => node.states.includes('focused'))?.ref;
-    const hasReadableContent = interactiveCount > 0 || (textExcerpt?.length ?? 0) >= 24;
+    const hasReadableContent = interactiveCount > 0 || state.cdpTargets.size > 0 || (textExcerpt?.length ?? 0) >= 24;
     const visual = await this.captureVisual(state.page, visualMode ?? 'auto', hasReadableContent ? 1 : 0, nodes);
     const hasDiagnostics = state.consoleErrors.length > 0 || state.failedRequests.length > 0;
-    const session = this.sessions.get(sessionId);
+    const webMcpTools = await this.evaluateWithNavRetry(state.page, WEBMCP_DISCOVER_SCRIPT, signal)
+      .catch(() => [] as BrowserWebMcpTool[]);
     return {
       sessionId,
       tabId: state.id,
@@ -1114,6 +1165,7 @@ export class PlaywrightDriver implements BrowserDriver {
       } : {}),
       ...(state.dialogs.length > 0 ? { dialogs: [...state.dialogs] } : {}),
       ...(state.downloads.length > 0 ? { downloads: [...state.downloads] } : {}),
+      ...(Array.isArray(webMcpTools) && webMcpTools.length > 0 ? { webMcpTools } : {}),
     };
   }
 
@@ -1205,11 +1257,114 @@ export class PlaywrightDriver implements BrowserDriver {
           },
         };
       }
+      if (input.action === 'network') {
+        if (state.pendingNetworkReads.size > 0) {
+          await Promise.race([
+            Promise.allSettled([...state.pendingNetworkReads]),
+            delay(400, undefined, { signal }).catch(() => {}),
+          ]);
+        }
+        const filtered = filterNetworkEntries(state.networkEntries, input);
+        return {
+          ok: true,
+          receipt: {
+            action: 'network',
+            risk: 'read',
+            durationMs: Date.now() - startedAt,
+            verified: true,
+            network: {
+              sessionId,
+              tabId: state.id,
+              revision: state.revision,
+              url: redactBrowserUrl(state.page.url()),
+              title: await state.page.title().catch(() => ''),
+              totalBuffered: state.networkEntries.length,
+              returnedCount: filtered.length,
+              entries: filtered,
+            },
+          },
+        };
+      }
+      if (input.action === 'webmcp_call') {
+        const toolName = typeof input.toolName === 'string' ? input.toolName.trim() : '';
+        if (!toolName) {
+          return { ok: false, error: { code: 'INVALID_INPUT', message: 'webmcp_call requires a non-empty toolName.' } };
+        }
+        state.blockedNavigation = undefined;
+        const settleWebMcpNetwork = this.startActionNetworkTracker(state.page);
+        const raw = await this.evaluateWithNavRetry(
+          state.page,
+          buildWebMcpExecuteScript(toolName, input.args ?? {}),
+          signal,
+        ) as RawWebMcpExecResult;
+        const blocked = this.consumeBlockedNavigation(state);
+        if (blocked) {
+          await settleWebMcpNetwork(signal, true);
+          return { ok: false, error: { code: blocked.code, message: blocked.reason } };
+        }
+        if (!raw?.ok) {
+          await settleWebMcpNetwork(signal, true);
+          return { ok: false, error: { code: 'TARGET_NOT_FOUND', message: raw?.error || `WebMCP tool "${toolName}" failed.` } };
+        }
+        const sanitized = sanitizeWebMcpOutput(raw.rawOutput);
+        if (raw.source === 'declarative_form') {
+          await delay(150, undefined, { signal }).catch(() => {});
+          await state.page.waitForLoadState?.('domcontentloaded', { timeout: 5_000 }).catch(() => {});
+          await settleWebMcpNetwork(signal);
+        } else {
+          await settleWebMcpNetwork(signal);
+        }
+        const observation = await this.observePage(sessionId, state, 'never', signal);
+        return {
+          ok: true,
+          receipt: {
+            action: 'webmcp_call',
+            risk: 'read',
+            durationMs: Date.now() - startedAt,
+            verified: true,
+            observation,
+            webMcpResult: {
+              toolName,
+              source: raw.source ?? 'imperative',
+              url: redactBrowserUrl(raw.url || observation.url),
+              title: raw.title || observation.title,
+              ...sanitized,
+            },
+          },
+        };
+      }
       if ('revision' in input && input.revision !== state.revision) {
         return stale(await this.observePage(sessionId, state, 'never', signal));
       }
       const handle = 'ref' in input && input.ref ? await this.resolveRefHandle(state, input.ref) : undefined;
-      if ('ref' in input && input.ref && !handle) return targetNotFound(input.ref);
+      const cdpTarget = !handle && 'ref' in input && input.ref
+        ? state.cdpTargets.get(normalizeAxRef(input.ref))
+        : undefined;
+      if ('ref' in input && input.ref && !handle && !cdpTarget) return targetNotFound(input.ref);
+
+      if (cdpTarget) {
+        state.blockedNavigation = undefined;
+        const shouldSettleCdp = input.action === 'click'
+          || input.action === 'select'
+          || input.action === 'check'
+          || input.action === 'press'
+          || (input.action === 'fill' && Boolean(input.submit));
+        const settleCdpNetwork = shouldSettleCdp ? this.startActionNetworkTracker(state.page) : undefined;
+        try {
+          await performCdpPiercedAction(state.page, cdpTarget, input, this.options.actionTimeoutMs, signal);
+        } catch (cdpErr) {
+          await settleCdpNetwork?.(signal, true);
+          throw cdpErr;
+        }
+        const blocked = this.consumeBlockedNavigation(state);
+        if (blocked) {
+          await settleCdpNetwork?.(signal, true);
+          return { ok: false, error: { code: blocked.code, message: blocked.reason } };
+        }
+        await settleCdpNetwork?.(signal);
+        const observation = await this.observeAfterAction(sessionId, state, input, signal);
+        return this.verifiedResult(input, observation, startedAt, 'draft');
+      }
 
       let popupWaiter: Promise<Page | null> | undefined;
       if (input.action === 'click') {
@@ -1222,6 +1377,14 @@ export class PlaywrightDriver implements BrowserDriver {
         }
       }
       state.blockedNavigation = undefined;
+      const shouldSettleNetwork = input.action === 'click'
+        || input.action === 'click_at'
+        || input.action === 'select'
+        || input.action === 'check'
+        || input.action === 'press'
+        || (input.action === 'fill' && Boolean(input.submit));
+      const settleActionNetwork = shouldSettleNetwork ? this.startActionNetworkTracker(state.page) : undefined;
+      try {
       switch (input.action) {
         case 'click':
           try {
@@ -1339,9 +1502,16 @@ export class PlaywrightDriver implements BrowserDriver {
           await handle!.setInputFiles(input.paths);
           break;
       }
+      } catch (actionErr) {
+        await settleActionNetwork?.(signal, true);
+        throw actionErr;
+      }
 
       const blocked = this.consumeBlockedNavigation(state);
-      if (blocked) return { ok: false, error: { code: blocked.code, message: blocked.reason } };
+      if (blocked) {
+        await settleActionNetwork?.(signal, true);
+        return { ok: false, error: { code: blocked.code, message: blocked.reason } };
+      }
 
       if (input.action === 'click') {
         const popup = popupWaiter ? await popupWaiter : null;
@@ -1354,6 +1524,7 @@ export class PlaywrightDriver implements BrowserDriver {
         // If clicking opened a popup tab, observe the newly activated tab instead of the opener.
         const currentState = await this.activeState(sessionId);
         if (currentState !== state) {
+          await settleActionNetwork?.(signal, true);
           if (currentState.page.url() === 'about:blank') {
             await currentState.page.waitForURL((u) => u.href !== 'about:blank', { timeout: Math.min(3_000, this.options.actionTimeoutMs) }).catch(() => {});
           }
@@ -1362,7 +1533,11 @@ export class PlaywrightDriver implements BrowserDriver {
           return this.verifiedResult(input, observation, startedAt, 'draft');
         }
       }
-      if (!this.options.isolateSessions) await state.page.waitForTimeout(200);
+      if (settleActionNetwork) {
+        await settleActionNetwork(signal);
+      } else if (!this.options.isolateSessions) {
+        await state.page.waitForTimeout(200);
+      }
       const observation = await this.observeAfterAction(sessionId, state, input, signal);
       return this.verifiedResult(input, observation, startedAt, 'draft');
     } catch (error) {
@@ -1550,6 +1725,49 @@ export class PlaywrightDriver implements BrowserDriver {
     };
   }
 
+  private startActionNetworkTracker(page: Page): (signal?: AbortSignal, cleanupOnly?: boolean) => Promise<void> {
+    if (typeof page.on !== 'function' || typeof page.off !== 'function') {
+      return async () => {};
+    }
+    const inFlight = new Set<unknown>();
+    let sawAnyRequest = false;
+    const onRequest = (req: any) => {
+      const rt = typeof req?.resourceType === 'function' ? req.resourceType() : '';
+      if (rt === 'fetch' || rt === 'xhr' || rt === 'document') {
+        sawAnyRequest = true;
+        inFlight.add(req);
+      }
+    };
+    const onDone = (req: any) => {
+      inFlight.delete(req);
+    };
+    page.on('request', onRequest);
+    page.on('requestfinished', onDone);
+    page.on('requestfailed', onDone);
+
+    return async (signal?: AbortSignal, cleanupOnly = false) => {
+      try {
+        if (cleanupOnly || signal?.aborted) return;
+        // Brief micro-settle so click/submit handlers can initiate fetch()/XHR or synchronous DOM updates.
+        await delay(45, undefined, { signal }).catch(() => {});
+        if (inFlight.size > 0) {
+          const deadline = Date.now() + Math.min(1_500, this.options.actionTimeoutMs);
+          while (inFlight.size > 0 && Date.now() < deadline && !signal?.aborted) {
+            await delay(30, undefined, { signal }).catch(() => {});
+          }
+        }
+        if (sawAnyRequest && !signal?.aborted) {
+          // Allow async fetch().then() / React render flush to update the DOM before observing.
+          await delay(45, undefined, { signal }).catch(() => {});
+        }
+      } finally {
+        page.off('request', onRequest);
+        page.off('requestfinished', onDone);
+        page.off('requestfailed', onDone);
+      }
+    };
+  }
+
   private async observeAfterAction(
     sessionId: string, state: PageState, input: BrowserActionInput, signal?: AbortSignal,
   ): Promise<BrowserObservation> {
@@ -1704,8 +1922,10 @@ export class PlaywrightDriver implements BrowserDriver {
     try {
       const cdp = await context.newCDPSession(state.page);
       if (uaInfo) {
+        const resolvedEnv = resolveBrowserEnvironment(this.options.environment);
         await cdp.send('Emulation.setUserAgentOverride', {
           userAgent: uaInfo.userAgent,
+          acceptLanguage: resolvedEnv.acceptLanguage,
           userAgentMetadata: {
             brands: [
               { brand: 'Chromium', version: uaInfo.major },
@@ -1729,15 +1949,21 @@ export class PlaywrightDriver implements BrowserDriver {
         await cdp.detach().catch(() => {});
         return;
       }
+      const frameTree = await cdp.send('Page.getFrameTree').catch(() => null) as {
+        frameTree?: { frame?: { id?: string } };
+      } | null;
+      const mainFrameId = frameTree?.frameTree?.frame?.id;
       await cdp.send('Fetch.enable', {
         patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }],
       });
-      cdp.on('Fetch.requestPaused', (event: { requestId: string; request: { url: string } }) => {
+      cdp.on('Fetch.requestPaused', (event: { requestId: string; frameId?: string; request: { url: string } }) => {
         const url = event.request?.url ?? '';
         if (url.startsWith('http://') || url.startsWith('https://')) {
           const blocked = this.options.validateNavigationUrl?.(url);
           if (blocked) {
-            state.blockedNavigation = blocked;
+            if (!event.frameId || !mainFrameId || event.frameId === mainFrameId) {
+              state.blockedNavigation = blocked;
+            }
             void cdp.send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'BlockedByClient' }).catch(() => {});
             return;
           }
@@ -1863,11 +2089,27 @@ export class PlaywrightDriver implements BrowserDriver {
       failedRequests: [],
       dialogs: [],
       downloads: [],
+      networkEntries: [],
+      pendingNetworkReads: new Set(),
+      cdpTargets: new Map(),
+      cdpFrameSessions: new WeakMap(),
     };
     const pushBounded = (list: string[], entry: string, limit = MAX_DIAGNOSTICS) => {
       if (list.length >= limit) list.shift();
       list.push(entry);
     };
+    page.on?.('framenavigated', (frame) => {
+      if (typeof page.mainFrame === 'function' && frame !== page.mainFrame()) return;
+      try {
+        const nextOrigin = new URL(frame.url()).origin;
+        if (state.networkOrigin && state.networkOrigin !== nextOrigin) {
+          state.networkEntries = [];
+        }
+        if (nextOrigin && nextOrigin !== 'null') state.networkOrigin = nextOrigin;
+      } catch {
+        // Ignore non-HTTP URLs (e.g. about:blank).
+      }
+    });
     page.on?.('console', (msg) => {
       if (msg.type() !== 'error') return;
       const text = msg.text().trim().replace(/\s+/g, ' ').slice(0, 300);
@@ -1879,10 +2121,45 @@ export class PlaywrightDriver implements BrowserDriver {
     });
     page.on?.('response', (res) => {
       const status = res.status();
-      if (status < 400) return;
-      const method = res.request?.().method?.() ?? 'GET';
-      const safeUrl = redactBrowserUrl(res.url()).slice(0, 240);
-      pushBounded(state.failedRequests, `${status} ${method} ${safeUrl}`);
+      const rawUrl = res.url();
+      const req = res.request?.();
+      const method = req?.method?.() ?? 'GET';
+      const safeUrl = redactBrowserUrl(rawUrl);
+      if (status >= 400) {
+        pushBounded(state.failedRequests, `${status} ${method} ${safeUrl.slice(0, 240)}`);
+      }
+      const resourceType = req?.resourceType?.();
+      const headers = typeof res.headers === 'function' ? res.headers() : {};
+      const contentType = headers['content-type'] ?? headers['Content-Type'];
+      if (!isCapturableNetworkResponse(rawUrl, resourceType, contentType)) return;
+      const entry: BrowserNetworkEntry = {
+        url: safeUrl,
+        method,
+        status,
+        ...(contentType ? { contentType: contentType.split(';', 1)[0]?.trim() } : {}),
+        ...(resourceType ? { resourceType } : {}),
+        timestamp: Date.now(),
+      };
+      if (state.networkEntries.length >= MAX_BUFFERED_NETWORK_ENTRIES) {
+        state.networkEntries.shift();
+      }
+      state.networkEntries.push(entry);
+      if (typeof res.text === 'function' && status !== 204 && status !== 304) {
+        const readPromise = res.text()
+          .then((bodyText) => {
+            const sanitized = sanitizeNetworkBody(bodyText, contentType);
+            if (sanitized.bodyJson !== undefined) entry.bodyJson = sanitized.bodyJson;
+            if (sanitized.bodyPreview !== undefined) entry.bodyPreview = sanitized.bodyPreview;
+            if (sanitized.bodyTruncated) entry.bodyTruncated = true;
+          })
+          .catch(() => {
+            // Body unavailable (e.g. CORS preflight, redirected, or evicted).
+          })
+          .finally(() => {
+            state.pendingNetworkReads.delete(readPromise);
+          });
+        state.pendingNetworkReads.add(readPromise);
+      }
     });
     page.on?.('dialog', (dialog) => {
       const kind = dialog.type();
