@@ -19,6 +19,7 @@ export class XopcConnectionViewModel {
   @Trace gatewayPage: XopcGatewayPage = 'hidden';
   @Trace profiles: XopcProfile[] = [];
   @Trace activeGatewayId: string = '';
+  @Trace activeRouteId: string = '';
   @Trace probes: XopcGatewayProbeState[] = [];
   private probeGeneration: number = 0;
 
@@ -55,6 +56,7 @@ export class XopcConnectionViewModel {
     this.profiles = gatewaySession.savedProfiles().sort((left: XopcProfile, right: XopcProfile): number =>
       left.gatewayId === profile?.gatewayId ? -1 : right.gatewayId === profile?.gatewayId ? 1 : 0);
     this.activeGatewayId = profile?.gatewayId ?? '';
+    this.activeRouteId = profile?.activeRouteId ?? '';
     this.gatewayName = profile?.name ?? ''; this.connected = !!profile;
   }
 
@@ -88,6 +90,21 @@ export class XopcConnectionViewModel {
       this.errorMessage = (error as Error).message;
       this.setProbe({ gatewayId, phase: 'offline', error: this.errorMessage });
     }
+    finally { this.busy = false; }
+  }
+
+  async selectRoute(gatewayId: string, routeId: string): Promise<void> {
+    if (this.busy || pushNotifications.busy || this.activeGatewayId !== gatewayId) return;
+    this.busy = true; this.errorMessage = '';
+    try {
+      const result = await gatewaySession.selectRoute(gatewayId, routeId);
+      this.probeGeneration++;
+      this.syncProfiles();
+      const phase = result.status === 'ok' || result.status === 'healthy' ? 'online' : 'degraded';
+      this.setProbe({ gatewayId, phase, result, error: '' });
+      realtimeClient.reset();
+      realtimeClient.start();
+    } catch (_) { this.errorMessage = 'ROUTE_SWITCH_FAILED'; }
     finally { this.busy = false; }
   }
 

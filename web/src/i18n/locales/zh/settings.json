@@ -257,6 +257,18 @@
       "routeSetupReturnHint": "安全连接建立后，系统会自动生成一次性连接邀请。",
       "mobileScan": "用手机扫描",
       "mobileScanHint": "打开手机 xopc，选择「添加网关」并扫描二维码。",
+      "mobileRoutes": {
+        "title": "连接线路",
+        "first": "优先尝试",
+        "fallbacks": "查看备用线路",
+        "fallbackHint": "首选线路不可达时，手机 App 会按顺序尝试以下地址。",
+        "tailscaleHint": "使用这条线路时，手机需连接同一个 Tailscale 网络。",
+        "kind": {
+          "xopc-secure-link": "XOPC Secure Link（公网隧道）",
+          "tailscale": "Tailscale",
+          "custom-https": "自定义 HTTPS"
+        }
+      },
       "browserConnect": "连接浏览器扩展",
       "browserConnectHint": "复制邀请，然后粘贴到 xopc Chrome 扩展的统一连接输入框。",
       "mobilePrepareTitle": "先准备好手机",

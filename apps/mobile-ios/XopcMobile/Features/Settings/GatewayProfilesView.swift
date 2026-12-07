@@ -9,6 +9,8 @@ struct GatewayProfilesView: View {
     let onPair: (String, @escaping @MainActor (String) -> Void) async throws -> Void
     let onRefresh: (String) async throws -> GatewayConfiguration
     let onActivate: (String) -> Bool
+    let onRoutes: (String) -> [GatewayConnectionRoute]
+    let onSelectRoute: (String, URL) async throws -> Void
     let onRename: (String, String) -> Void
     let onRemove: (String) -> Void
 
@@ -60,10 +62,12 @@ struct GatewayProfilesView: View {
             .mobilePageTitle(Text("Gateway 管理"))
             .navigationDestination(item: $detailProfile) { profile in
                 GatewayProfileDetailView(
-                    profile: profile,
+                    profile: profiles.first(where: { $0.id == profile.id }) ?? profile,
                     isActive: profile.id == activeProfileID,
                     probe: probeStates[profile.id],
+                    routes: onRoutes(profile.id),
                     onProbe: { Task { _ = await probe(profile) } },
+                    onSelectRoute: { try await onSelectRoute(profile.id, $0) },
                     onRename: {
                         renameText = profile.name
                         renameProfile = profile
@@ -301,8 +305,12 @@ private struct GatewayProfileDetailView: View {
     let profile: GatewayProfile
     let isActive: Bool
     let probe: GatewayProbeState?
+    let routes: [GatewayConnectionRoute]
     let onProbe: () -> Void
+    let onSelectRoute: (URL) async throws -> Void
     let onRename: () -> Void
+    @State private var switchingRoute: URL?
+    @State private var routeSwitchFailed = false
 
     var body: some View {
         List {
@@ -325,6 +333,34 @@ private struct GatewayProfileDetailView: View {
                     }
                 }
                 Button("重新探测", systemImage: "arrow.clockwise", action: onProbe)
+                    .disabled(switchingRoute != nil)
+            }
+            if isActive, routes.count > 1 {
+                Section("连接线路") {
+                    ForEach(routes) { route in
+                        Button {
+                            switchingRoute = route.url
+                            routeSwitchFailed = false
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(routeLabel(route)).foregroundStyle(.primary)
+                                    Text(route.url.absoluteString).mobileTextStyle(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if switchingRoute == route.url {
+                                    ProgressView()
+                                } else if route.url == profile.baseURL {
+                                    Label("当前线路", systemImage: "checkmark").mobileTextStyle(.caption)
+                                }
+                            }
+                        }
+                        .disabled(switchingRoute != nil || route.url == profile.baseURL)
+                    }
+                    if routeSwitchFailed {
+                        Text("无法连接所选线路，仍使用当前线路。").mobileTextStyle(.caption).foregroundStyle(.red)
+                    }
+                }
             }
             Section {
                 Label("连接凭据保存在系统钥匙串中，不会在页面显示。", systemImage: "lock.shield")
@@ -334,6 +370,20 @@ private struct GatewayProfileDetailView: View {
         }
         .mobilePageTitle(Text("Gateway 详情"))
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: switchingRoute) {
+            guard let target = switchingRoute else { return }
+            defer { switchingRoute = nil }
+            do { try await onSelectRoute(target) } catch { routeSwitchFailed = !Task.isCancelled }
+        }
+    }
+
+    private func routeLabel(_ route: GatewayConnectionRoute) -> LocalizedStringResource {
+        switch route.kind {
+        case "tailscale": "Tailscale"
+        case "xopc-secure-link": "公网隧道（FRP）"
+        case "custom-https": "自定义 HTTPS"
+        default: route.url.host?.hasSuffix(".ts.net") == true ? "Tailscale" : "HTTPS"
+        }
     }
 }
 
