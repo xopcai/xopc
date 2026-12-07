@@ -37,16 +37,23 @@ describe('resolveSecureDeviceRoutes', () => {
     expect(resolveSecureDeviceRoutes({} as never)).toEqual([]);
   });
 
-  it('publishes only active secure routes', () => {
+  it('prefers active Tailscale over the public tunnel', () => {
     state.publicUrl = 'https://active.frp.xopc.ai';
     state.tunnelState = 'connected';
     state.reverseProxyUrl = 'https://gateway.example.com';
     state.tailscale = { active: true, hostname: 'gateway.tailnet.ts.net' };
 
     expect(resolveSecureDeviceRoutes({} as never).map(({ kind, url }) => ({ kind, url }))).toEqual([
-      { kind: 'xopc-secure-link', url: 'https://active.frp.xopc.ai' },
       { kind: 'tailscale', url: 'https://gateway.tailnet.ts.net' },
+      { kind: 'xopc-secure-link', url: 'https://active.frp.xopc.ai' },
       { kind: 'custom-https', url: 'https://gateway.example.com' },
     ]);
+  });
+
+  it('starts with the public tunnel if Tailscale Serve has no usable address', () => {
+    state.tailscale = { active: true, hostname: undefined };
+    state.publicUrl = 'https://active.frp.xopc.ai';
+    state.tunnelState = 'connected';
+    expect(resolveSecureDeviceRoutes({} as never).map((route) => route.kind)).toEqual(['xopc-secure-link']);
   });
 });

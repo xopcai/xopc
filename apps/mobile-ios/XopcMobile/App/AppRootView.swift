@@ -114,6 +114,8 @@ struct AppRootView: View {
                 onPair: appState.pairGateway,
                 onRefresh: appState.refreshGatewayProfile,
                 onActivate: appState.activateGatewayProfile,
+                onRoutes: appState.gatewayRoutes,
+                onSelectRoute: appState.selectGatewayRoute,
                 onRename: appState.renameGatewayProfile,
                 onRemove: appState.removeGatewayProfile
             )

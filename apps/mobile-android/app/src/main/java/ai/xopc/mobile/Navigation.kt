@@ -203,6 +203,7 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onOpenGatewayProfiles = gateway::openGatewayProfiles,
             onProbeGateway = gateway::probeGateway,
             onActivateGateway = gateway::activateGateway,
+            onSelectGatewayRoute = gateway::selectGatewayRoute,
             onRenameGateway = gateway::renameGateway,
             onRemoveGateway = gateway::removeGateway,
             onAutomationRunAction = gateway::actOnAutomationRun,

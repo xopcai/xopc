@@ -65,6 +65,12 @@
     <string name="gateways_check_all">Check all connections</string>
     <string name="gateways_check">Check connection</string>
     <string name="gateways_switch">Switch to this Gateway</string>
+    <string name="gateways_routes">Connection routes</string>
+    <string name="gateways_route_current">Current route</string>
+    <string name="gateways_route_tailscale">Tailscale</string>
+    <string name="gateways_route_public">Public tunnel (FRP)</string>
+    <string name="gateways_route_https">Custom HTTPS</string>
+    <string name="gateways_route_failed">That route could not connect. Your current route is still selected.</string>
     <string name="gateways_checking">Checking connection…</string>
     <string name="gateways_online">Connected</string>
     <string name="gateways_degraded">Reachable · needs attention</string>

@@ -147,8 +147,8 @@ class GatewaySession(
         }
         if (route.id != current.activeRouteId) synchronized(this) {
           val active = profile
-          if (active != null && active.gatewayId == current.gatewayId && active.activeRouteId != route.id) {
-            val updated = active.copy(activeRouteId = route.id)
+          if (active === current) {
+            val updated = current.copy(activeRouteId = route.id)
             val catalog = readCatalog()
             writeCatalog(catalog.copy(profiles = catalog.profiles.map {
               if (it.gatewayId == updated.gatewayId) updated else it }))
@@ -395,19 +395,34 @@ class GatewaySession(
     return profile
   }
 
-  private fun statusProbe(): GatewayProbe {
+  @Synchronized
+  fun selectRoute(gatewayId: String, routeId: String): GatewayProbe {
+    val current = profile ?: throw IllegalStateException("NOT_PAIRED")
+    check(current.gatewayId == gatewayId) { "GATEWAY_CHANGED" }
+    val route = current.routes.firstOrNull { it.id == routeId }
+      ?: throw IllegalArgumentException("NO_VERIFIED_ROUTE")
+    val probe = statusProbe(listOf(route))
+    val selected = current.copy(activeRouteId = route.id)
+    val catalog = readCatalog()
+    writeCatalog(catalog.copy(profiles = catalog.profiles.map {
+      if (it.gatewayId == gatewayId) selected else it }))
+    profile = selected
+    return probe
+  }
+
+  private fun statusProbe(allowedRoutes: List<GatewayRoute>? = null): GatewayProbe {
     val current = profile ?: throw IllegalStateException("NOT_PAIRED")
     val started = System.currentTimeMillis()
     val token = token()
     var last: Exception = IllegalStateException("NO_VERIFIED_ROUTE")
-    for (route in current.routes.sortedBy { if (it.id == current.activeRouteId) 0 else 1 }) {
+    for (route in allowedRoutes ?: current.routes.sortedBy { if (it.id == current.activeRouteId) 0 else 1 }) {
       try {
         verifyRoute(current, route)
         val payload = JSONObject(http.request(route.url, "/api/status", "GET", "", token))
         val status = payload.getString("status")
         require(status.isNotBlank()) { "INVALID_GATEWAY_STATUS" }
         val version = (payload.opt("version") as? String)?.trim()?.takeIf { it.isNotEmpty() }
-        profile = current.copy(activeRouteId = route.id)
+        if (allowedRoutes == null) profile = current.copy(activeRouteId = route.id)
         return GatewayProbe(current.gatewayId, status, System.currentTimeMillis() - started,
           route.url, System.currentTimeMillis(), version)
       } catch (error: Exception) { last = error }

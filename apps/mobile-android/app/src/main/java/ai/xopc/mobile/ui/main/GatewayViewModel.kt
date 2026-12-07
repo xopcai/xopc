@@ -3684,6 +3684,39 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
   }
 
+  fun selectGatewayRoute(gatewayId: String, routeId: String) {
+    if (mutableState.value.profile?.gatewayId != gatewayId || mutableState.value.gatewayBusy) return
+    if (gatewayMutationBusy()) {
+      mutableState.update { it.copy(gatewayError = "GATEWAY_OPERATION_BUSY") }
+      return
+    }
+    mutableState.update { it.copy(gatewayBusy = true, gatewayError = null) }
+    viewModelScope.launch {
+      try {
+        val (profile, probe) = runInterruptible(Dispatchers.IO) {
+          val result = session.selectRoute(gatewayId, routeId)
+          checkNotNull(session.currentProfile()) to result
+        }
+        gatewayProbeGeneration++
+        mutableState.update { state -> state.copy(
+          profile = profile,
+          gatewayProfiles = state.gatewayProfiles.map { if (it.gatewayId == gatewayId) profile else it },
+          gatewayProbes = state.gatewayProbes + (gatewayId to GatewayProbeUiState(
+            phase = if (probe.status in setOf("healthy", "ok")) "online" else "degraded", result = probe)),
+        ) }
+        realtime.clearBootstrapCache()
+        realtime.disconnect()
+        connectRealtime()
+      } catch (error: CancellationException) {
+        throw error
+      } catch (_: Exception) {
+        mutableState.update { it.copy(gatewayError = "ROUTE_SWITCH_FAILED") }
+      } finally {
+        mutableState.update { it.copy(gatewayBusy = false) }
+      }
+    }
+  }
+
   fun removeGateway(gatewayId: String) {
     if (mutableState.value.gatewayBusy) return
     if (gatewayMutationBusy() && mutableState.value.profile?.gatewayId == gatewayId) {
