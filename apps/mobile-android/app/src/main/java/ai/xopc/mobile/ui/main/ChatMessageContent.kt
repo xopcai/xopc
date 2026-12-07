@@ -386,7 +386,7 @@ private fun MessageMedia(messageId: String, items: List<ConversationMedia>, isUs
 }
 
 @Composable
-private fun MessageImageGrid(images: List<ConversationMedia>, load: (suspend (ConversationMedia) -> ByteArray)?,
+internal fun MessageImageGrid(images: List<ConversationMedia>, load: (suspend (ConversationMedia) -> ByteArray)?,
   onOpen: (ConversationMedia) -> Unit) {
   if (images.size == 1) {
     MessageReadingImage(images.first(), load) { onOpen(images.first()) }

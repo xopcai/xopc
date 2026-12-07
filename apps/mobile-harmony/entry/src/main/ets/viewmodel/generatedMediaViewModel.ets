@@ -34,6 +34,7 @@ export class XopcGeneratedMediaViewModel {
       this.connectionRevision = gatewaySession.connectionRevision();
       void this.poll('music', id, busy, this.generation);
       void this.poll('video', id, busy, this.generation);
+      void this.poll('image', id, busy, this.generation);
     }
   }
 

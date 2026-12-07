@@ -615,7 +615,12 @@ export class ScreenshotManager {
     }
     win.setAlwaysOnTop(true, 'screen-saver');
     if (process.platform === 'darwin') {
-      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      // Skip TransformProcessType so Electron does not switch the whole app to UIElement
+      // and drop it from the macOS Dock and Command+Tab switcher.
+      win.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      });
     }
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (e) => e.preventDefault());

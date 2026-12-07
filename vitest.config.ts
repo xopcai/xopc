@@ -79,6 +79,7 @@ export default defineConfig({
             'electron/__tests__/tunnel-main.test.ts',
             'electron/__tests__/tunnel-tray-status.test.ts',
             'electron/__tests__/understanding-sources-ipc.test.ts',
+            'electron/__tests__/window-lifecycle.test.ts',
           ],
           setupFiles: [setupFile],
           maxWorkers: 2,

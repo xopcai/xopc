@@ -3,6 +3,8 @@ import { readWorkspaceFile } from '../../sandbox/fileAccess.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const saveMediaBufferMock = vi.fn();
+const readMediaBufferMock = vi.fn();
+const imageGenerationReferencesMediaUriMock = vi.fn();
 
 vi.mock('../../sandbox/fileAccess.js', () => ({ readWorkspaceFile: vi.fn() }));
 
@@ -12,6 +14,11 @@ vi.mock('../../../media/store.js', () => ({
   mimeTypeFromMediaPath: (filePath: string) =>
     filePath.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream',
   saveMediaBuffer: (...args: unknown[]) => saveMediaBufferMock(...args),
+  readMediaBuffer: (...args: unknown[]) => readMediaBufferMock(...args),
+}));
+
+vi.mock('../../../media/session-references.js', () => ({
+  imageGenerationReferencesMediaUri: (...args: unknown[]) => imageGenerationReferencesMediaUriMock(...args),
 }));
 
 import { createSendMediaTool } from '../send-media.js';
@@ -121,5 +128,42 @@ describe('send_media', () => {
 
     expect(result.content[0]?.text).toContain('No active conversation context');
     expect(readFileMock).not.toHaveBeenCalled();
+  });
+
+  it('sends a conversation-scoped generated media:// URI without requiring a workspace path', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+    const id = `image-${'a'.repeat(64)}-0.png`;
+    const uri = `media://outbound/${id}`;
+    imageGenerationReferencesMediaUriMock.mockReturnValue(true);
+    readMediaBufferMock.mockResolvedValue({ buffer: png, path: `/state/media/outbound/${id}` });
+    const publishOutbound = vi.fn();
+    const tool = createSendMediaTool(
+      '/tmp/workspace',
+      { publishOutbound } as any,
+      () => ({ channel: 'webchat', chatId: 'chat-1', conversationId: 'conv-1' }),
+    );
+
+    const result = await tool.execute('call-media-uri', { filePath: uri });
+
+    expect(imageGenerationReferencesMediaUriMock).toHaveBeenCalledWith('conv-1', uri);
+    expect(readFileMock).not.toHaveBeenCalled();
+    expect(result.details).toMatchObject({
+      media: [{ id, bucket: 'outbound', type: 'photo', mimeType: 'image/png', uri }],
+      artifacts: [{ artifactId: id, kind: 'image', mimeType: 'image/png', uri }],
+    });
+  });
+
+  it('rejects a media:// URI that does not belong to the active conversation', async () => {
+    imageGenerationReferencesMediaUriMock.mockReturnValue(false);
+    const tool = createSendMediaTool(
+      '/tmp/workspace',
+      { publishOutbound: vi.fn() } as any,
+      () => ({ channel: 'webchat', chatId: 'chat-1', conversationId: 'conv-1' }),
+    );
+
+    const result = await tool.execute('call-unowned', { filePath: 'media://outbound/other.png' });
+
+    expect(result.content[0]?.text).toContain('not available in this conversation');
+    expect(readMediaBufferMock).not.toHaveBeenCalled();
   });
 });

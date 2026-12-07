@@ -11,7 +11,16 @@ import org.json.JSONObject
 internal enum class GeneratedMediaKind(val path: String, val extension: String) {
   Music("music", ".mp3"),
   Video("video", ".mp4"),
+  Image("image", ".png"),
 }
+
+internal data class GeneratedImageArtifact(
+  val index: Int,
+  val mediaUri: String,
+  val mimeType: String,
+  val width: Int? = null,
+  val height: Int? = null,
+)
 
 internal data class GeneratedMediaItem(
   val id: String,
@@ -30,6 +39,10 @@ internal data class GeneratedMediaItem(
   val canConfirm: Boolean,
   val costFen: Int?,
   val creditMicro: Long?,
+  val aspectRatio: String? = null,
+  val count: Int? = null,
+  val images: List<GeneratedImageArtifact> = emptyList(),
+  val errorCode: String? = null,
 ) {
   val isDraft get() = draftRevision != null
   val active get() = state in listOf("queued", "submitted", "submitting", "running", "saving")
@@ -118,15 +131,36 @@ internal fun parseGeneratedMedia(response: JSONObject, kind: GeneratedMediaKind)
   return result + parseItem(draft, kind, response.optBoolean("configured") && model != null && draft.string("modelRef") == model)
 }
 
-private fun parseItem(item: JSONObject, kind: GeneratedMediaKind, canConfirm: Boolean = false) = GeneratedMediaItem(
-  id = item.getString("id"), kind = kind, order = item.optLong("draftCreatedAt", item.optLong("createdAt")),
-  title = item.string("title") ?: item.string("summary"), prompt = item.string("prompt"), lyrics = item.string("lyrics"),
-  state = item.string("state"), error = item.string("error"),
-  duration = if (kind == GeneratedMediaKind.Music) item.int("durationMs")?.div(1000) else item.int("duration"),
-  resolution = item.string("resolution"), ratio = item.string("ratio"), version = item.int("versionNumber"),
-  draftRevision = item.int("revision"), canConfirm = canConfirm, costFen = item.int("estimatedCostFen"),
-  creditMicro = item.optLong("estimatedCreditMicro", -1).takeIf { it >= 0 },
-)
+private fun parseItem(item: JSONObject, kind: GeneratedMediaKind, canConfirm: Boolean = false): GeneratedMediaItem {
+  val rawImages = item.optJSONArray("images")
+  val images = buildList {
+    for (i in 0 until (rawImages?.length() ?: 0)) {
+      val entry = rawImages?.optJSONObject(i) ?: continue
+      val mediaUri = entry.string("mediaUri") ?: continue
+      val mimeType = entry.string("mimeType") ?: "image/png"
+      add(
+        GeneratedImageArtifact(
+          index = entry.int("index") ?: i,
+          mediaUri = mediaUri,
+          mimeType = mimeType,
+          width = entry.int("width"),
+          height = entry.int("height"),
+        ),
+      )
+    }
+  }
+  return GeneratedMediaItem(
+    id = item.getString("id"), kind = kind, order = item.optLong("draftCreatedAt", item.optLong("createdAt")),
+    title = item.string("title") ?: item.string("summary"), prompt = item.string("prompt"), lyrics = item.string("lyrics"),
+    state = item.string("state"), error = item.string("error"),
+    duration = if (kind == GeneratedMediaKind.Music) item.int("durationMs")?.div(1000) else item.int("duration"),
+    resolution = item.string("resolution"), ratio = item.string("ratio"), version = item.int("versionNumber"),
+    draftRevision = item.int("revision"), canConfirm = canConfirm, costFen = item.int("estimatedCostFen"),
+    creditMicro = item.optLong("estimatedCreditMicro", -1).takeIf { it >= 0 },
+    aspectRatio = item.string("aspectRatio"), count = item.int("count"), images = images,
+    errorCode = item.string("errorCode"),
+  )
+}
 
 private fun JSONObject.string(key: String) = (opt(key) as? String)?.takeIf(String::isNotBlank)
 private fun JSONObject.int(key: String) = (opt(key) as? Number)?.toInt()

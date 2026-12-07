@@ -237,7 +237,11 @@ export class ScreenshotPinManager {
 
     win.setAlwaysOnTop(true, 'floating');
     if (process.platform === 'darwin') {
-      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      // Skip TransformProcessType so pinning a screenshot never removes xopc from the Dock / Cmd+Tab.
+      win.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      });
     }
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (e) => e.preventDefault());

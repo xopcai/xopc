@@ -51,6 +51,17 @@ enum ChatImageSource: Equatable, Sendable {
                 URLQueryItem(name: "conversationId", value: conversationID)
             ])
         }
+        if raw.hasPrefix("/api/image-generation/sessions/") {
+            let parts = raw.dropFirst("/api/image-generation/sessions/".count).split(separator: "/", omittingEmptySubsequences: false)
+            guard parts.count == 5,
+                  let sessionSegment = encodedSegment(String(parts[0])),
+                  parts[1] == "jobs",
+                  String(parts[2]).range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+                  parts[3] == "images",
+                  let index = Int(parts[4]), index >= 0
+            else { return nil }
+            return .gateway(path: "/api/image-generation/sessions/\(sessionSegment)/jobs/\(parts[2])/images/\(index)", query: [])
+        }
         guard raw.hasPrefix("https://"), !raw.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) || $0 == "\\" }),
               let components = URLComponents(string: raw), components.scheme == "https",
               let host = components.host, !host.isEmpty, components.user == nil, components.password == nil,

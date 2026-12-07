@@ -322,4 +322,46 @@ describe('React chat Markdown', () => {
     expect(load).toHaveBeenCalledWith({path: '/projects/report.png', kind: 'absolute', line: undefined});
   });
 
+  it('loads authenticated media://, xopc-file:, and gateway /api image sources in Markdown without breaking', async () => {
+    const urls = ['blob:media-1', 'blob:file-1', 'blob:gen-1', 'blob:read-1'];
+    let urlIdx = 0;
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => urls[urlIdx++] ?? 'blob:extra');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const loadWorkspace = vi.fn(async () => new Blob(['ws'], { type: 'image/png' }));
+    const loadMedia = vi.fn(async () => new Blob(['img'], { type: 'image/png' }));
+    const jobId = 'a'.repeat(64);
+    const md = [
+      `![Generated](media://outbound/image-${jobId}-0.png)`,
+      '![Uploaded](xopc-file:doc-1)',
+      `![JobImage](/api/image-generation/sessions/chat-1/jobs/${jobId}/images/0)`,
+      '![ReadApi](/api/media/read?uri=media://outbound/photo.png&conversationId=chat-1)',
+    ].join('\n\n');
+
+    await act(async () => root.render(<MemoryRouter><ChatMarkdownRenderer
+      content={md}
+      onWorkspaceImageLoad={loadWorkspace}
+      onMediaImageLoad={loadMedia}
+    /></MemoryRouter>));
+
+    expect(loadWorkspace).not.toHaveBeenCalled();
+    expect(loadMedia).toHaveBeenCalledTimes(4);
+    expect(loadMedia).toHaveBeenNthCalledWith(1, `media://outbound/image-${jobId}-0.png`);
+    expect(loadMedia).toHaveBeenNthCalledWith(2, 'xopc-file:doc-1');
+    expect(loadMedia).toHaveBeenNthCalledWith(3, `/api/image-generation/sessions/chat-1/jobs/${jobId}/images/0`);
+    expect(loadMedia).toHaveBeenNthCalledWith(4, '/api/media/read?uri=media://outbound/photo.png&conversationId=chat-1');
+    const imgs = Array.from(container.querySelectorAll<HTMLImageElement>('img'));
+    expect(imgs.map((img) => img.getAttribute('src'))).toEqual(urls);
+  });
+
+  it('shows error state instead of rendering a broken empty-src img for rejected media schemes', async () => {
+    const loadMedia = vi.fn(async () => new Blob(['img'], { type: 'image/png' }));
+    await act(async () => root.render(<MemoryRouter><ChatMarkdownRenderer
+      content="![Bad](media://outbound/../escape.png)"
+      onMediaImageLoad={loadMedia}
+    /></MemoryRouter>));
+    expect(loadMedia).not.toHaveBeenCalled();
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('[role="status"]')).not.toBeNull();
+  });
+
 });

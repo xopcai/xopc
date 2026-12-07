@@ -7,6 +7,7 @@ import java.io.File
 import java.util.Locale
 
 import ai.xopc.mobile.R
+import ai.xopc.mobile.gateway.ConversationMedia
 import ai.xopc.mobile.gateway.GeneratedMediaAccess
 import ai.xopc.mobile.gateway.GeneratedMediaItem
 import ai.xopc.mobile.gateway.GeneratedMediaKind
@@ -96,36 +97,60 @@ internal fun GeneratedMediaCard(
   onConfirm: () -> Unit,
   musicTrack: MusicTrack? = null,
   onOpen: (() -> Unit)? = null,
+  conversationId: String? = null,
+  loadMedia: (suspend (ConversationMedia) -> ByteArray)? = null,
+  onOpenImage: ((ConversationMedia, List<ConversationMedia>) -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val zh = LocalConfiguration.current.locales[0].language == "zh"
-  val kindLabel = if (item.kind == GeneratedMediaKind.Music) label(zh, "音乐", "Music") else label(zh, "视频", "Video")
+  val kindLabel = when (item.kind) {
+    GeneratedMediaKind.Music -> label(zh, "音乐", "Music")
+    GeneratedMediaKind.Video -> label(zh, "视频", "Video")
+    GeneratedMediaKind.Image -> label(zh, "图片", "Image")
+  }
   val status = when (item.state) {
     "queued", "submitted" -> label(zh, "排队中", "Queued")
     "submitting" -> label(zh, "提交中", "Submitting")
     "running", "saving" -> label(zh, "生成中", "Generating")
     "failed" -> label(zh, "生成失败", "Generation failed")
     "submission_unknown" -> label(zh, "提交结果待确认", "Submission unconfirmed")
-    "completed" -> label(zh, "可播放", "Ready to play")
+    "completed" -> if (item.kind == GeneratedMediaKind.Image) label(zh, "已完成", "Ready") else label(zh, "可播放", "Ready to play")
     else -> label(zh, "待确认", "Review required")
   }
-  val subtitle = if (item.kind == GeneratedMediaKind.Video) status else {
-    listOfNotNull(status, item.version?.let { label(zh, "第 $it 版", "Version $it") },
-      item.duration?.let(::mediaTime)).joinToString(" · ")
+  val subtitle = when (item.kind) {
+    GeneratedMediaKind.Video -> status
+    GeneratedMediaKind.Image -> listOfNotNull(
+      kindLabel,
+      item.version?.let { label(zh, "第 $it 版", "Version $it") },
+      if (item.state == "completed") null else status,
+    ).joinToString(" · ")
+    GeneratedMediaKind.Music -> listOfNotNull(
+      status,
+      item.version?.let { label(zh, "第 $it 版", "Version $it") },
+      item.duration?.let(::mediaTime),
+    ).joinToString(" · ")
   }
+  val headerOpen = if (item.kind == GeneratedMediaKind.Image) null else onOpen
   Surface(modifier = modifier.widthIn(max = 440.dp).fillMaxWidth().testTag("generated-media-card-${item.id}"),
     shape = MaterialTheme.shapes.large,
     color = if (item.isDraft && item.canConfirm) LocalAttentionColors.current.fill else LocalChatColors.current.card,
     contentColor = MaterialTheme.colorScheme.onSurface) {
     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).then(if (onOpen == null) Modifier else Modifier
-          .clickable(onClick = onOpen).testTag("generated-${item.kind.path}-open-${item.id}")),
+        Row(Modifier.weight(1f).then(if (headerOpen == null) Modifier else Modifier
+          .clickable(onClick = headerOpen).testTag("generated-${item.kind.path}-open-${item.id}")),
           horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
           Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer) {
             Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
-              Text(if (item.kind == GeneratedMediaKind.Music) "♫" else "▣", color = MaterialTheme.colorScheme.onSecondaryContainer,
-                style = MaterialTheme.typography.titleLarge)
+              Text(
+                when (item.kind) {
+                  GeneratedMediaKind.Music -> "♫"
+                  GeneratedMediaKind.Video -> "▣"
+                  GeneratedMediaKind.Image -> "🖼"
+                },
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                style = MaterialTheme.typography.titleLarge,
+              )
             }
           }
           Column(Modifier.weight(1f)) {
@@ -139,13 +164,39 @@ internal fun GeneratedMediaCard(
           playback?.takeIf { it.track.key == musicTrack.key }?.let {
             MusicToggle(it, tag = "generated-media-play-${item.id}")
           }
-        } else if (item.state == "completed") {
+        } else if (item.state == "completed" && item.kind != GeneratedMediaKind.Image) {
           val play = label(zh, "播放", "Play")
           FilledTonalIconButton(onClick = onPlay,
             colors = IconButtonDefaults.filledTonalIconButtonColors(contentColor = LocalChatColors.current.action), modifier = Modifier.testTag("generated-media-play-${item.id}")
             .semantics { contentDescription = play }) { Text("▶") }
         } else if (item.active) {
           GeneratedMediaActivity(item.kind, item.state == "queued" || item.state == "submitted", item.error != null)
+        }
+      }
+      if (item.kind == GeneratedMediaKind.Image && item.state == "completed" && item.images.isNotEmpty()) {
+        val assets = item.images.take(4)
+        val encodedConversation = conversationId?.let { java.net.URLEncoder.encode(it, Charsets.UTF_8.name()).replace("+", "%20") }
+        val gallery = remember(item.id, assets, encodedConversation) {
+          assets.mapIndexed { position, asset ->
+            val path = if (!encodedConversation.isNullOrBlank()) {
+              "/api/image-generation/sessions/$encodedConversation/jobs/${item.id}/images/${asset.index}"
+            } else {
+              asset.mediaUri
+            }
+            val title = item.title ?: kindLabel
+            val name = if (assets.size > 1) "$title (${position + 1}/${assets.size})" else title
+            ConversationMedia(
+              id = "${item.id}-${asset.index}",
+              name = name,
+              type = "image",
+              mimeType = asset.mimeType,
+              size = 0L,
+              uri = path,
+            )
+          }
+        }
+        MessageImageGrid(gallery, loadMedia) { selected ->
+          onOpenImage?.invoke(selected, gallery)
         }
       }
       if (item.isDraft) {
@@ -524,6 +575,8 @@ internal fun GeneratedMediaRows(items: List<GeneratedMediaItem>, submitting: Boo
   onPlay: (GeneratedMediaItem) -> Unit, onConfirm: (GeneratedMediaItem) -> Unit,
   conversationId: String? = null, activeMusic: MusicTrack? = null,
   onOpen: (GeneratedMediaItem) -> Unit = onPlay,
+  loadMedia: (suspend (ConversationMedia) -> ByteArray)? = null,
+  onOpenImage: ((ConversationMedia, List<ConversationMedia>) -> Unit)? = null,
   onMusicBounds: (Rect?) -> Unit = {}) {
   Column(Modifier.fillMaxWidth().padding(top = 6.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -537,7 +590,10 @@ internal fun GeneratedMediaRows(items: List<GeneratedMediaItem>, submitting: Boo
         Box(Modifier.fillMaxWidth(CHAT_MESSAGE_WIDTH).align(Alignment.Start),
           contentAlignment = Alignment.TopStart) {
           GeneratedMediaCard(item, submitting, failedDraftId == item.id, { onPlay(item) }, { onConfirm(item) }, music,
-            onOpen = if (item.state == "completed") ({ onOpen(item) }) else null,
+            onOpen = if (item.state == "completed" && item.kind != GeneratedMediaKind.Image) ({ onOpen(item) }) else null,
+            conversationId = conversationId,
+            loadMedia = loadMedia,
+            onOpenImage = onOpenImage,
             modifier = trackBounds)
         }
       }
@@ -561,6 +617,7 @@ internal class GeneratedMediaChatState(initialItems: List<GeneratedMediaItem> = 
         val revision = videoRevision
         launch { refresh(access, scope, GeneratedMediaKind.Music, revision) }
         launch { refresh(access, scope, GeneratedMediaKind.Video, revision) }
+        launch { refresh(access, scope, GeneratedMediaKind.Image, revision) }
       }
       delay(if (busy || items.any { it.active }) 3_000L else 20_000L)
     }
