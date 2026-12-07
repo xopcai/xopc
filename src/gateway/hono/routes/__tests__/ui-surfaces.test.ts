@@ -457,7 +457,31 @@ describe('ui-surfaces HTTP routes', () => {
       triggeredRunId: 'run-77',
     });
 
+    // 409: re-submitting submitAndLock after submission returns SURFACE_LOCKED with snapshot
     const locked = await postAction('surf_errors_1', {
+      version: A2UI_PROTOCOL_V1,
+      action: {
+        name: 'submitAndLock',
+        surfaceId: 'surf_errors_1',
+        sourceComponentId: 'btn',
+        timestamp: '2026-12-06T15:10:00.000Z',
+        context: { answer: 'no' },
+      },
+    });
+    expect(locked.status).toBe(409);
+    expect(await locked.json()).toMatchObject({
+      ok: false,
+      code: 'SURFACE_LOCKED',
+      status: 'submitted',
+      surfaceSnapshot: {
+        surfaceId: 'surf_errors_1',
+        status: 'submitted',
+        closeReason: null,
+      },
+    });
+
+    // 200: side-effect-free host_effect stays usable on a submitted surface
+    const hostEffectAfterSubmit = await postAction('surf_errors_1', {
       version: A2UI_PROTOCOL_V1,
       action: {
         name: 'openSettings',
@@ -467,8 +491,24 @@ describe('ui-surfaces HTTP routes', () => {
         context: {},
       },
     });
-    expect(locked.status).toBe(409);
-    expect(await locked.json()).toMatchObject({ ok: false, code: 'SURFACE_LOCKED' });
+    expect(hostEffectAfterSubmit.status).toBe(200);
+
+    // GET exposes lastSubmission, closeReason, and safe actionDescriptors without leaking scopes/capabilityId
+    const hydratedRes = await app.request('/api/ui-surfaces/surf_errors_1');
+    expect(hydratedRes.status).toBe(200);
+    const hydratedBody = (await hydratedRes.json()) as { ok: true; surface: Record<string, unknown> };
+    expect(hydratedBody.surface.closeReason).toBeNull();
+    expect(hydratedBody.surface.lastSubmission).toMatchObject({
+      actionName: 'submitAndLock',
+      sourceComponentId: 'btn',
+      triggeredRunId: 'run-77',
+    });
+    expect(hydratedBody.surface.actionDescriptors).toEqual({
+      needsApproval: { kind: 'direct_capability', submissionPolicy: 'repeatable' },
+      crashAction: { kind: 'direct_capability', submissionPolicy: 'repeatable' },
+      openSettings: { kind: 'host_effect', submissionPolicy: 'repeatable' },
+      submitAndLock: { kind: 'agent_turn', submissionPolicy: 'once_per_surface' },
+    });
   });
 
   it('automatically triggers a continuation turn via service.submitSessionInput for agent_turn bindings', async () => {

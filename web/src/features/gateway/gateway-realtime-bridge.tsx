@@ -1,5 +1,8 @@
 import { useEffect } from 'react';
+import { UiSurfaceStateSnapshotSchema } from '@xopcai/gateway-contract';
 import { useSWRConfig } from 'swr';
+
+import { useUiSurfaceStore } from '@/features/chat/ui-surface/ui-surface-store';
 
 import { clearChatSkillsCache, clearSkillPaletteCaches } from '@/features/chat/palette/command-palette-api';
 import { invalidateConfiguredModelsCache } from '@/features/chat/api/registry-api';
@@ -153,10 +156,25 @@ export function GatewayRealtimeBridge() {
       if (agentId) bumpAgentAvatarCacheRevision(agentId);
       void mutate(isAgentCatalogCacheKey);
     });
+    const stopUiSurface = subscribeAppEvent('ui-surface-updated', detail => {
+      const parsed = UiSurfaceStateSnapshotSchema.safeParse(detail);
+      if (!parsed.success) return;
+      useUiSurfaceStore.getState().applyServerSnapshot({
+        surfaceId: parsed.data.surfaceId,
+        title: parsed.data.title,
+        status: parsed.data.status,
+        closeReason: parsed.data.closeReason,
+        revision: parsed.data.revision,
+        dataPatches: parsed.data.dataPatches,
+        lastSubmission: parsed.data.lastSubmission,
+        hydrated: true,
+      });
+    });
     return () => {
       stopModelUpdates.forEach(stop => stop());
       stopAgentCatalog();
       stopAgentAvatar();
+      stopUiSurface();
       stopConfigReload();
       stopGap();
     };
