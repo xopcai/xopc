@@ -1,0 +1,303 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { SWRConfig } from 'swr';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import { useChatRunPresenceStore } from '@/features/chat/session/chat-run-presence-store';
+import type { Project } from '@/features/projects/api';
+import { archiveSession, fetchSidebarChatList, listSessions, unarchiveSession } from '@/features/sessions/session-api';
+import type { SessionMetadata } from '@/features/sessions/session.types';
+
+import { SidebarTaskList } from '../sidebar-task-list';
+
+vi.mock('@/features/automations/automation-api', () => ({ automationApi: { runs: vi.fn(), getRun: vi.fn() } }));
+vi.mock('@/stores/gateway-store', async () => {
+  const { create } = await import('zustand');
+  return { useGatewayStore: create(() => ({ baseUrl: 'http://test', conversationId: 'token' })) };
+});
+vi.mock('@/stores/locale-store', () => ({ useLocaleStore: (select: (state: unknown) => unknown) => select({ language: 'en' }) }));
+vi.mock('@/features/chat/agent-selection/chat-agents-api', () => ({ fetchChatAgents: async () => ({ items: [], defaultId: 'main' }) }));
+vi.mock('@/features/chat/session/use-sidebar-session-agent-run', () => ({ useSidebarSessionAgentRun: () => false }));
+vi.mock('@/features/chat/composer/composer-notifications', () => ({ showComposerNotification: vi.fn() }));
+vi.mock('@/features/fs/working-directory-picker-modal', () => ({ WorkingDirectoryPickerModal: () => null }));
+vi.mock('@/features/sessions/session-filter-projects', () => ({ allProjectOptions: vi.fn(async () => []) }));
+vi.mock('@/features/sessions/session-api', () => ({
+  archiveSession: vi.fn(),
+  deleteSession: vi.fn(),
+  fetchSidebarChatList: vi.fn(),
+  listSessions: vi.fn(),
+  patchSessionProject: vi.fn(),
+  pinSession: vi.fn(),
+  renameSession: vi.fn(),
+  saveSidebarLayout: vi.fn(),
+  unarchiveSession: vi.fn(),
+  unpinSession: vi.fn(),
+}));
+
+let root: ReturnType<typeof createRoot>;
+let container: HTMLDivElement;
+
+beforeAll(() => {
+  class TestResizeObserver implements ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  globalThis.ResizeObserver = TestResizeObserver;
+});
+
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  container?.remove();
+  localStorage.clear();
+  useChatRunPresenceStore.setState({ runs: {} });
+  vi.clearAllMocks();
+});
+
+function makeSession(key: string, name: string, projectId?: string): SessionMetadata {
+  const now = new Date().toISOString();
+  return {
+    key,
+    name,
+    agentId: 'main',
+    sourceChannel: 'webchat',
+    sourceChatId: key,
+    status: 'active',
+    tags: [],
+    createdAt: now,
+    updatedAt: now,
+    lastAccessedAt: now,
+    messageCount: 1,
+    estimatedTokens: 10,
+    compactedCount: 0,
+    projectId,
+    customData: {},
+  };
+}
+
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname}{location.search}</output>;
+}
+
+describe('sidebar project collapse persistence, status bubbling, and archive', () => {
+  it('defaults to expanding top 2 projects plus active project, persists collapse state, and bubbles unread status', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    localStorage.setItem('xopc-web-sidebar-session-view', 'projects');
+
+    const projects = [
+      { id: 'p1', name: 'Alpha', status: 'active' } as Project,
+      { id: 'p2', name: 'Beta', status: 'active' } as Project,
+      { id: 'p3', name: 'Gamma', status: 'active' } as Project,
+      { id: 'p4', name: 'Delta', status: 'active' } as Project,
+    ];
+    const sessions = [
+      makeSession('s1', 'Alpha chat', 'p1'),
+      makeSession('s2', 'Beta chat', 'p2'),
+      makeSession('s3', 'Gamma chat', 'p3'),
+      makeSession('s4', 'Delta chat', 'p4'),
+    ];
+    useChatRunPresenceStore.getState().markCompleted('s4', true);
+
+    vi.mocked(fetchSidebarChatList).mockResolvedValue({
+      ok: true,
+      projects: {
+        items: projects.map((project, idx) => ({
+          project,
+          sessions: [sessions[idx]],
+          sessionTotal: idx === 3 ? 4 : 1,
+          sessionHasMore: false,
+        })),
+        total: 4,
+        limit: 12,
+        offset: 0,
+        hasMore: false,
+      },
+      inbox: { items: [], total: 0, limit: 20, offset: 0, hasMore: false },
+      pinned: [],
+      layouts: {},
+      childrenByConversationId: {},
+    });
+    vi.mocked(listSessions).mockResolvedValue({ items: sessions, total: 4, limit: 20, offset: 0, hasMore: false });
+
+    const renderList = async () => {
+      container = document.createElement('div');
+      document.body.append(container);
+      root = createRoot(container);
+      await act(async () => {
+        root.render(
+          <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
+            <MemoryRouter initialEntries={['/chat/s3']}>
+              <SidebarTaskList />
+            </MemoryRouter>
+          </SWRConfig>,
+        );
+      });
+    };
+
+    await renderList();
+
+    // Top 2 (Alpha, Beta) + active project (Gamma) are expanded; Delta is collapsed.
+    expect(container.querySelector('section[aria-label="Alpha"] a[href="/chat/s1"]')).not.toBeNull();
+    expect(container.querySelector('section[aria-label="Beta"] a[href="/chat/s2"]')).not.toBeNull();
+    expect(container.querySelector('section[aria-label="Gamma"] a[href="/chat/s3"]')).not.toBeNull();
+    expect(container.querySelector('section[aria-label="Delta"] a[href="/chat/s4"]')).toBeNull();
+
+    // Collapsed Delta header displays session count and bubbled unread completion status dot.
+    const deltaSection = container.querySelector('section[aria-label="Delta"]')!;
+    expect(deltaSection.textContent).toContain('4');
+    expect(deltaSection.querySelector('[aria-label="New response ready"]')).not.toBeNull();
+
+    // Collapse all projects via Display options menu and verify persistence across remount.
+    const displayOptions = container.querySelector<HTMLButtonElement>('button[aria-label="Display options"]')!;
+    expect(displayOptions).not.toBeNull();
+    await act(async () => displayOptions.click());
+    const collapseAll = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent?.trim() === 'Collapse all projects',
+    )!;
+    expect(collapseAll).toBeDefined();
+    await act(async () => collapseAll.click());
+
+    expect(container.querySelector('section[aria-label="Alpha"] a')).toBeNull();
+    expect(container.querySelector('section[aria-label="Gamma"] a')).toBeNull();
+
+    await act(async () => displayOptions.click());
+    expect(
+      [...document.body.querySelectorAll<HTMLButtonElement>('button')].some(
+        (btn) => btn.textContent?.trim() === 'Expand all projects',
+      ),
+    ).toBe(true);
+
+    await act(async () => root.unmount());
+    container.remove();
+    await renderList();
+
+    expect(container.querySelector('section[aria-label="Alpha"] a')).toBeNull();
+    expect(container.querySelector('section[aria-label="Gamma"] a')).toBeNull();
+  });
+
+  it('toggles Archived Only in Display options and restores an archived session', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    localStorage.setItem('xopc-web-sidebar-session-view', 'projects');
+
+    const project = { id: 'p1', name: 'Alpha', status: 'active' } as Project;
+    const activeSession = makeSession('s1', 'Active chat', 'p1');
+    const archivedSession: SessionMetadata = { ...makeSession('s-arch', 'Old archived chat', 'p1'), status: 'archived' };
+
+    vi.mocked(fetchSidebarChatList).mockResolvedValue({
+      ok: true,
+      projects: {
+        items: [{ project, sessions: [activeSession], sessionTotal: 1, sessionHasMore: false }],
+        total: 1,
+        limit: 12,
+        offset: 0,
+        hasMore: false,
+      },
+      inbox: { items: [], total: 0, limit: 20, offset: 0, hasMore: false },
+      pinned: [],
+      layouts: {},
+      childrenByConversationId: {},
+    });
+    vi.mocked(listSessions).mockImplementation(async (query) => {
+      if (query?.status === 'archived') {
+        return { items: [archivedSession], total: 1, limit: 20, offset: 0, hasMore: false };
+      }
+      return { items: [activeSession], total: 1, limit: 20, offset: 0, hasMore: false };
+    });
+    vi.mocked(unarchiveSession).mockResolvedValue(undefined);
+
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
+          <MemoryRouter><SidebarTaskList /></MemoryRouter>
+        </SWRConfig>,
+      );
+    });
+
+    const displayOptions = container.querySelector<HTMLButtonElement>('button[aria-label="Display options"]')!;
+    await act(async () => displayOptions.click());
+    const archivedSwitch = document.body.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Archived Only"]')!;
+    expect(archivedSwitch).not.toBeNull();
+    await act(async () => {
+      archivedSwitch.click();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('a[href="/chat/s-arch"]')).not.toBeNull();
+    expect(container.querySelector('a[href="/chat/s1"]')).toBeNull();
+
+    const row = container.querySelector('a[href="/chat/s-arch"]')!.parentElement!;
+    await act(async () => {
+      row.querySelector<HTMLButtonElement>('button[aria-label="Session actions"]')!.click();
+    });
+    const unarchiveBtn = [...document.body.querySelectorAll('button')].find(
+      (btn) => btn.textContent?.trim() === 'Unarchive chat',
+    );
+    expect(unarchiveBtn).toBeDefined();
+    await act(async () => {
+      unarchiveBtn!.click();
+      await Promise.resolve();
+    });
+    expect(unarchiveSession).toHaveBeenCalledWith('s-arch');
+  });
+
+  it('archives an active session from the row action menu and navigates to a clean new chat', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    localStorage.setItem('xopc-web-sidebar-session-view', 'projects');
+
+    const project = { id: 'p1', name: 'Alpha', status: 'active' } as Project;
+    const session = makeSession('s1', 'Active chat', 'p1');
+    vi.mocked(fetchSidebarChatList).mockResolvedValue({
+      ok: true,
+      projects: {
+        items: [{ project, sessions: [session], sessionTotal: 1, sessionHasMore: false }],
+        total: 1,
+        limit: 12,
+        offset: 0,
+        hasMore: false,
+      },
+      inbox: { items: [], total: 0, limit: 20, offset: 0, hasMore: false },
+      pinned: [],
+      layouts: {},
+      childrenByConversationId: {},
+    });
+    vi.mocked(listSessions).mockResolvedValue({ items: [session], total: 1, limit: 20, offset: 0, hasMore: false });
+    vi.mocked(archiveSession).mockResolvedValue(undefined);
+
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
+          <MemoryRouter initialEntries={['/chat/s1']}>
+            <SidebarTaskList />
+            <LocationProbe />
+          </MemoryRouter>
+        </SWRConfig>,
+      );
+    });
+
+    const row = container.querySelector('a[href="/chat/s1"]')!.parentElement!;
+    await act(async () => {
+      row.querySelector<HTMLButtonElement>('button[aria-label="Session actions"]')!.click();
+    });
+    const archiveButton = [...document.body.querySelectorAll('button')].find(
+      (btn) => btn.textContent?.trim() === 'Archive chat',
+    );
+    expect(archiveButton).toBeDefined();
+
+    await act(async () => {
+      archiveButton!.click();
+      await Promise.resolve();
+    });
+
+    expect(archiveSession).toHaveBeenCalledWith('s1');
+    expect(container.querySelector('[data-testid="location"]')?.textContent).toBe('/chat/new?projectScope=none');
+  });
+});

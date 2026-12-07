@@ -35,6 +35,10 @@
   );
 }
 
+.sidebar-hover-row:is(:hover, :focus-within, [data-actions-visible="true"]) .sidebar-hover-hide {
+  opacity: 0;
+}
+
 @media (hover: none) {
   .sidebar-hover-row .sidebar-hover-fade {
     -webkit-mask-image: linear-gradient(
@@ -49,6 +53,10 @@
       #000 calc(100% - var(--sidebar-fade-start, 4.75rem)),
       transparent calc(100% - var(--sidebar-fade-end, 3.25rem))
     );
+  }
+
+  .sidebar-hover-row .sidebar-hover-hide {
+    opacity: 0;
   }
 }
 
