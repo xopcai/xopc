@@ -77,7 +77,7 @@ export function createXopcUseTool(deps: XopcUseToolDeps): AgentTool<typeof XopcU
       'Use task delegated_tasks / collaboration / collaboration_post for delegated coordination. ' +
       'Use project compare with args {projectIds:[id1,id2]} to show a project comparison panel in chat. ' +
       'Use project save_context / list_context to record or look up high-value links (GitHub PR/review, Slack threads, docs), key code entry files, or concise decisions so the user can open them quickly from Session Info. ' +
-      'Use chat_preview for lightweight UI mockups in the current conversation; create a Local App only when asked for a durable app. ' +
+      'Use chat_preview for lightweight interactive HTML/CSS/JS previews in the current conversation (command create, pass complete {title, markup, styles, script, preferredHeight?: 220..720} in one call; no tool_manual needed; keep surrounding reply to 1-2 short sentences without listing controls, prices, or visual effects already visible in the preview); create a Local App only when asked for a durable app. ' +
       'For browser_setup, setup, or non-trivial object mutations, load tool_manual({ tool: "xopc_use" }) or configure-xopc first.',
     parameters: XopcUseToolSchema,
     mutatesWorkspace: true,
