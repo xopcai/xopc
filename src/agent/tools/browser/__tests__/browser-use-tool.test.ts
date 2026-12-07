@@ -115,6 +115,19 @@ describe('browser_use tool', () => {
     }, undefined);
   });
 
+  it('applies ergonomic defaults when tabs omits operation or wait omits condition', async () => {
+    const { tool, execute } = createTool({
+      ok: true,
+      receipt: { action: 'tabs', risk: 'read', durationMs: 1, verified: true, tabs: [] },
+    });
+
+    await tool.execute('call-tabs-default', { action: 'tabs' }, undefined as never, undefined as never);
+    expect(execute).toHaveBeenCalledWith('task-1', { action: 'tabs', operation: 'list' }, undefined);
+
+    await tool.execute('call-wait-default', { action: 'wait', revision: 4, timeoutMs: 2000 }, undefined as never, undefined as never);
+    expect(execute).toHaveBeenCalledWith('task-1', { action: 'wait', revision: 4, condition: 'page_idle', timeoutMs: 2000 }, undefined);
+  });
+
   it('returns screenshots as image content without copying base64 into details', async () => {
     const { tool } = createTool({
       ok: true,
