@@ -1,0 +1,125 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const cdpMocks = vi.hoisted(() => ({
+  isControlPaused: vi.fn(),
+  evaluate: vi.fn(),
+  dispatchInput: vi.fn(),
+  captureScreenshot: vi.fn(),
+  sendCommand: vi.fn(),
+}));
+
+const sessionMocks = vi.hoisted(() => ({
+  automationSessions: new Map(),
+  addTabToAutomationGroup: vi.fn(),
+  closeSession: vi.fn(),
+  getActiveTabId: vi.fn(),
+  getOrCreateAutomationWindow: vi.fn(),
+  holdAutomationSession: vi.fn(),
+  releaseAutomationSession: vi.fn(),
+  resetWindowIdleTimer: vi.fn(),
+  waitForTabLoad: vi.fn(),
+}));
+
+vi.mock('./cdp', () => cdpMocks);
+vi.mock('./session-manager', () => sessionMocks);
+
+describe('browser-ext controller', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    cdpMocks.isControlPaused.mockResolvedValue(false);
+    sessionMocks.getActiveTabId.mockResolvedValue(42);
+    sessionMocks.waitForTabLoad.mockResolvedValue(undefined);
+    vi.stubGlobal('chrome', {
+      tabs: {
+        update: vi.fn().mockResolvedValue({}),
+        get: vi.fn().mockResolvedValue({
+          id: 42,
+          url: 'https://zh.wikipedia.org/wiki/%E4%B8%8A%E6%B5%B7%E5%B8%82',
+          title: '上海市 - 维基百科',
+          status: 'complete',
+        }),
+      },
+      storage: { session: { get: vi.fn().mockResolvedValue({}) } },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('scrolls the page via cdp.evaluate after navigate instead of fragile CDP mouseWheel dispatch', async () => {
+    cdpMocks.evaluate.mockImplementation(async (_tabId: number, expression: string) => {
+      if (expression.includes('scrollBy')) return true;
+      return {
+        marker: 'https://zh.wikipedia.org/wiki/%E4%B8%8A%E6%B5%B7%E5%B8%82|100',
+        nodes: [{ ref: 'xopc-e1', role: 'link', name: '上海市', states: [] }],
+        hasVisualSurface: false,
+      };
+    });
+
+    const { executeBrowserCommand } = await import('./controller');
+    const { BROWSER_EXTENSION_PROTOCOL_VERSION } = await import('./protocol');
+
+    const nav = await executeBrowserCommand({
+      id: 'cmd-1',
+      protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+      connectionId: 'conn-1',
+      input: {
+        action: 'navigate',
+        sessionId: 'sess-wiki',
+        url: 'https://zh.wikipedia.org/wiki/%E4%B8%8A%E6%B5%B7%E5%B8%82',
+      },
+      timeoutMs: 10_000,
+      visualFallback: true,
+    });
+    expect(nav.result.ok).toBe(true);
+    const revision = nav.result.ok ? nav.result.receipt.observation?.revision : undefined;
+    expect(revision).toBe(1);
+
+    const scrolled = await executeBrowserCommand({
+      id: 'cmd-2',
+      protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+      connectionId: 'conn-1',
+      input: {
+        action: 'scroll',
+        sessionId: 'sess-wiki',
+        revision: revision!,
+        deltaY: 600,
+      },
+      timeoutMs: 10_000,
+      visualFallback: true,
+    });
+
+    expect(scrolled.result.ok).toBe(true);
+    expect(cdpMocks.dispatchInput).not.toHaveBeenCalled();
+    expect(cdpMocks.evaluate).toHaveBeenCalledWith(42, expect.stringContaining('globalThis.scrollBy(0, deltaY)'));
+  });
+
+  it('classifies "Timed out" errors as TIMEOUT instead of DRIVER_UNAVAILABLE', async () => {
+    cdpMocks.evaluate.mockRejectedValueOnce(new Error('Timed out waiting for text'));
+
+    const { executeBrowserCommand } = await import('./controller');
+    const { BROWSER_EXTENSION_PROTOCOL_VERSION } = await import('./protocol');
+
+    const res = await executeBrowserCommand({
+      id: 'cmd-timeout',
+      protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
+      connectionId: 'conn-1',
+      input: {
+        action: 'observe',
+        sessionId: 'sess-timeout',
+      },
+      timeoutMs: 10_000,
+      visualFallback: false,
+    });
+
+    expect(res.result).toMatchObject({
+      ok: false,
+      error: {
+        code: 'TIMEOUT',
+        message: 'Timed out waiting for text',
+      },
+    });
+  });
+});

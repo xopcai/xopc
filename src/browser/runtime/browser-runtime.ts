@@ -135,7 +135,7 @@ export class BrowserRuntime {
       if (!session || session.closing) return failure('SESSION_NOT_FOUND', 'The browser session is unavailable for this task.');
       driver = await this.getDriver();
     } catch (error) {
-      return failure('DRIVER_UNAVAILABLE', error instanceof Error ? error.message : String(error));
+      return failureFromError(error, signal);
     }
     session.lastUsedAt = Date.now();
     const previousOrigin = parseHttpOrigin(session.observation?.url);
@@ -152,7 +152,7 @@ export class BrowserRuntime {
           : await this.dispatch(driver, session, effectiveInput, signal);
         return this.constrainResult(raw);
       } catch (error) {
-        return failure('DRIVER_UNAVAILABLE', error instanceof Error ? error.message : String(error));
+        return failureFromError(error, signal);
       }
     })();
     this.activeActions.set(taskKey, actionPromise);
@@ -671,6 +671,20 @@ function failure(
   observation?: BrowserObservation,
 ): BrowserControlResult {
   return { ok: false, error: { code, message, observation } };
+}
+
+function failureFromError(error: unknown, signal?: AbortSignal): BrowserControlResult {
+  const message = error instanceof Error ? error.message : String(error);
+  const errorCode = error && typeof error === 'object' && 'code' in error
+    ? String((error as { code?: unknown }).code ?? '')
+    : '';
+  const code: Extract<BrowserControlResult, { ok: false }>['error']['code'] =
+    signal?.aborted || errorCode === 'TOOL_CANCELLED' || /\baborted\b/i.test(message)
+      ? 'ABORTED'
+      : errorCode === 'TOOL_TIMEOUT' || /timeout|timed out/i.test(message)
+        ? 'TIMEOUT'
+        : 'DRIVER_UNAVAILABLE';
+  return failure(code, message);
 }
 
 function withRisk(result: BrowserControlResult, risk: BrowserRiskLevel): BrowserControlResult {

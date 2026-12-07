@@ -445,16 +445,29 @@ export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
     additionalProperties: false,
   },
   outputSchema: {
-    type: 'object',
-    properties: {
-      version: { type: 'integer', const: EMBEDDED_BROWSER_PROTOCOL_VERSION },
-      ok: { type: 'boolean' },
-      result: { type: 'object', additionalProperties: true },
-      frame: { type: 'object', additionalProperties: true },
-      error: { type: 'object', additionalProperties: true },
+    type: 'array',
+    minItems: 1,
+    maxItems: 1,
+    items: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['type', 'value'],
+      properties: {
+        type: { const: 'json' },
+        value: {
+          type: 'object',
+          properties: {
+            version: { type: 'integer', const: EMBEDDED_BROWSER_PROTOCOL_VERSION },
+            ok: { type: 'boolean' },
+            result: { type: 'object', additionalProperties: true },
+            frame: { type: 'object', additionalProperties: true },
+            error: { type: 'object', additionalProperties: true },
+          },
+          required: ['version', 'ok'],
+          additionalProperties: false,
+        },
+      },
     },
-    required: ['version', 'ok'],
-    additionalProperties: false,
   },
   policyId: 'browser.desktop-managed',
   sensitivity: 'private',
