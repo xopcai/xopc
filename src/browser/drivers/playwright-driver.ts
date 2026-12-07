@@ -1420,11 +1420,29 @@ export class PlaywrightDriver implements BrowserDriver {
             const ac = String(el?.getAttribute?.('aria-autocomplete') || '').toLowerCase();
             return role === 'combobox' || ac === 'list' || ac === 'both';
           }).catch(() => false);
+          let filledViaPopupCombobox = false;
           try {
             if (isAutocompleteCombobox) {
               await handle!.click({ timeout: Math.min(5_000, this.options.actionTimeoutMs) }).catch(() => {});
+              await delay(140, undefined, { signal });
+              // Sites like Google Flights open an overlay popover and move focus to a separate input inside it.
+              const focusMovedToOtherInput = await handle!.evaluate((el: any) => {
+                const active = el?.ownerDocument?.activeElement;
+                if (!active || active === el) return false;
+                const tag = String(active.tagName || '').toUpperCase();
+                return tag === 'INPUT' || tag === 'TEXTAREA' || active.isContentEditable === true;
+              }).catch(() => false);
+              if (focusMovedToOtherInput) {
+                const selectAllKey = process.platform === 'darwin' ? 'Meta+A' : 'Control+A';
+                await state.page.keyboard.press(selectAllKey).catch(() => {});
+                await state.page.keyboard.press('Backspace').catch(() => {});
+                await state.page.keyboard.type(input.value, { delay: 25 });
+                filledViaPopupCombobox = true;
+              }
             }
-            await handle!.fill(input.value, { timeout: this.options.actionTimeoutMs });
+            if (!filledViaPopupCombobox) {
+              await handle!.fill(input.value, { timeout: this.options.actionTimeoutMs });
+            }
           } catch (fillErr) {
             const fillMsg = fillErr instanceof Error ? fillErr.message : String(fillErr);
             if (/not an <input>|contenteditable|non-editable/i.test(fillMsg)) {
