@@ -277,6 +277,7 @@
 		E520083C01CFF10C282E86AF /* NoteRichCanvasEditing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87571EEC884B9770731C51DC /* NoteRichCanvasEditing.swift */; };
 		E72FA48D14EED3AF5EB65E3F /* AppState+Conversations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95B738448882C125B1C297F2 /* AppState+Conversations.swift */; };
 		E948DEDC7561CA33FF750A31 /* RealtimeVoiceCallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C60A2CB1866CC9F7F23E108 /* RealtimeVoiceCallView.swift */; };
+		E966622E41331CCBFADA0516 /* GeneratedVideoDrawer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C2E5EA8BCA8F24A42A14A64 /* GeneratedVideoDrawer.swift */; };
 		EA4B9F77B5C148B220A26E73 /* LoopiIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 652621B0564862C06CE9301A /* LoopiIcon.swift */; };
 		EA4FC962D9F24BD1723B796D /* ChatHeaderChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50DC46D7F1A312BC60BE8438 /* ChatHeaderChrome.swift */; };
 		EC5894640D61E3F637FEC246 /* SpaceNativeBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69285CF7E1AE830317E3C5DE /* SpaceNativeBridge.swift */; };
@@ -478,6 +479,7 @@
 		59B9D0794B0D4CE399A11BC8 /* ExecutionDetailModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExecutionDetailModels.swift; sourceTree = "<group>"; };
 		5A21ADCB00C6EC5E7859AE32 /* GatewayClient+Conversation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GatewayClient+Conversation.swift"; sourceTree = "<group>"; };
 		5BA6AC49D2D06702EDBBA4CD /* SpaceRefineBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceRefineBar.swift; sourceTree = "<group>"; };
+		5C2E5EA8BCA8F24A42A14A64 /* GeneratedVideoDrawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneratedVideoDrawer.swift; sourceTree = "<group>"; };
 		5CAC1A41887453C464DCB56B /* ModelSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelSettingsView.swift; sourceTree = "<group>"; };
 		5D8446A360C6F405C7881D93 /* ChatRenderingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatRenderingTests.swift; sourceTree = "<group>"; };
 		5E5F7ECF0D5276CA41446DC4 /* RealtimeRunSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealtimeRunSocket.swift; sourceTree = "<group>"; };
@@ -734,6 +736,7 @@
 				BB35E1B9D6D13305AA2E3C0A /* ExternalIntakeSheet.swift */,
 				2229471EE567A3FCE47D36FA /* GeneratedMediaView.swift */,
 				5F98A5ABAB8D61902153BDD6 /* GeneratedMusicPlayback.swift */,
+				5C2E5EA8BCA8F24A42A14A64 /* GeneratedVideoDrawer.swift */,
 				86581CF7946F4A56601345FE /* HoldToSpeakBar.swift */,
 				A1F15C8EFA31B41061F98EDD /* MarkdownBodyView.swift */,
 				B3A989628A0B383E59C7ED1E /* MarkdownImageView.swift */,
@@ -1452,6 +1455,7 @@
 				C336DABCDE4659138006BFE1 /* GeneratedMediaView.swift in Sources */,
 				BCABB4A3B25CCE5A53660118 /* GeneratedMusicPlayback.swift in Sources */,
 				4D529C7C964B8A8BFBD5D7A4 /* GeneratedTokens.swift in Sources */,
+				E966622E41331CCBFADA0516 /* GeneratedVideoDrawer.swift in Sources */,
 				A156A04209B4F21D96CD8361 /* HoldToSpeakBar.swift in Sources */,
 				838D10F7A7DC24C33711BFE0 /* ImageUploadOptimizer.swift in Sources */,
 				EA4B9F77B5C148B220A26E73 /* LoopiIcon.swift in Sources */,
@@ -1695,7 +1699,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.183;
+				MARKETING_VERSION = 0.0.185;
 				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc;
 				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_MAIN_PROFILE_UUID)";
 				SDKROOT = iphoneos;
@@ -1865,7 +1869,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.183;
+				MARKETING_VERSION = 0.0.185;
 				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc;
 				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_MAIN_PROFILE_UUID)";
 				SDKROOT = iphoneos;
@@ -1892,7 +1896,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.0.183;
+				MARKETING_VERSION = 0.0.185;
 				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc.share;
 				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_SHARE_PROFILE_UUID)";
 				SDKROOT = iphoneos;
@@ -1914,7 +1918,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.0.183;
+				MARKETING_VERSION = 0.0.185;
 				PRODUCT_BUNDLE_IDENTIFIER = ai.xopc.xopc.share;
 				PROVISIONING_PROFILE_SPECIFIER = "$(XOPC_SHARE_PROFILE_UUID)";
 				SDKROOT = iphoneos;
