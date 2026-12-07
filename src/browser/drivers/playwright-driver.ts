@@ -1266,7 +1266,7 @@ export class PlaywrightDriver implements BrowserDriver {
           if (handle) {
             await handle.evaluate((element, deltaY) => element.scrollBy({ top: deltaY }), dy);
           } else {
-            await state.page.evaluate(`((deltaY) => {
+            await this.evaluateWithNavRetry(state.page, `((deltaY) => {
               const before = globalThis.scrollY || (document.documentElement && document.documentElement.scrollTop) || 0;
               globalThis.scrollBy(0, deltaY);
               const after = globalThis.scrollY || (document.documentElement && document.documentElement.scrollTop) || 0;
@@ -1286,7 +1286,7 @@ export class PlaywrightDriver implements BrowserDriver {
                 }
               }
               if (scroller) scroller.scrollBy({ top: deltaY });
-            })(${dy})`);
+            })(${dy})`, signal);
           }
           break;
         }
