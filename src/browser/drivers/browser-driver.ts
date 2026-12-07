@@ -10,7 +10,7 @@ import type {
 
 export type BrowserPrimitiveInput = Exclude<
   BrowserActionInput,
-  BrowserNavigateInput | BrowserObserveInput | BrowserTabsInput | { action: 'sequence' } | { action: 'close' }
+  BrowserNavigateInput | BrowserObserveInput | BrowserTabsInput | { action: 'sequence' } | { action: 'run_script' } | { action: 'close' }
 >;
 
 export type BrowserInteractiveKey =
