@@ -134,7 +134,7 @@ export function RemoteAccessGuideTab({ onOpenTab }: { onOpenTab: (tab: RemoteAcc
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 max-w-3xl text-xs text-fg-subtle">
-        <p className="leading-relaxed">{g.oneAtATimeHint}</p>
+        <p className="leading-relaxed">{g.routePriorityHint}</p>
         <RemoteAccessDocsLink language={language} label={ra.advanced.proxyDocs} section="advanced" />
       </div>
     </div>
