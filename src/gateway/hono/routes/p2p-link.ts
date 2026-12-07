@@ -1,0 +1,185 @@
+import type { Hono, MiddlewareHandler } from 'hono';
+import { z } from 'zod';
+
+import { P2pLinkConfigSchema, type Config } from '../../../config/schema.js';
+import {
+  configureP2pLinkFromGatewayConfig,
+  getP2pLinkService,
+  isValidP2pEndpointId,
+} from '../../../p2p-link/index.js';
+import {
+  getOrCreateGatewayIdentity,
+  signGatewayPayload,
+} from '../../../storage/sqlite/gateway-identity-repository.js';
+import { consumeTunnelMutationLimit } from '../../../tunnel/tunnel-rate-limit.js';
+import { createLogger } from '../../../utils/logger.js';
+import { resolveGatewayServiceListenPort } from '../../host.js';
+import { getGatewayPrincipal } from '../../security/gateway-principal.js';
+import type { AuthenticatedRouteDeps } from './deps.js';
+
+const log = createLogger('Gateway:P2pLink');
+
+const startP2pLinkBodySchema = z
+  .strictObject({
+    autoStart: z.boolean().optional(),
+    relayUrls: z.array(z.string().url()).min(1).max(8).optional(),
+    discoveryUrl: z.string().url().optional(),
+    disableRelays: z.boolean().optional(),
+  })
+  .optional();
+
+const registerPeerBodySchema = z.strictObject({
+  endpointId: z.string().refine(isValidP2pEndpointId, 'Expected 64-character hex Iroh EndpointId'),
+});
+
+function createP2pMutationLimitMiddleware(): MiddlewareHandler {
+  return async (c, next) => {
+    const principalId = getGatewayPrincipal(c).principalId;
+    const result = consumeTunnelMutationLimit(principalId);
+    if (!result.allowed) {
+      c.header('Retry-After', String(Math.ceil(result.retryAfterMs / 1000)));
+      return c.json(
+        { error: 'Too many P2P link operations. Try again later.', retryAfterMs: result.retryAfterMs },
+        429,
+      );
+    }
+    return next();
+  };
+}
+
+export function registerP2pLinkRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
+  const p2pLink = getP2pLinkService();
+  const mutationLimit = createP2pMutationLimitMiddleware();
+
+  authenticated.get('/api/p2p-link/status', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    configureP2pLinkFromGatewayConfig(deps.service.currentConfig);
+    const status = await p2pLink.refreshStatus();
+    return c.json(status);
+  });
+
+  authenticated.get('/api/p2p-link/peers', async (c) => {
+    if (getGatewayPrincipal(c).kind !== 'owner') {
+      return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    }
+    c.header('Cache-Control', 'no-store');
+    const status = await p2pLink.refreshStatus();
+    return c.json({
+      ok: true,
+      endpointId: status.endpointId,
+      allowedPeerCount: status.allowedPeerCount,
+      activePeers: status.activePeers,
+    });
+  });
+
+  authenticated.post('/api/p2p-link/start', mutationLimit, async (c) => {
+    if (getGatewayPrincipal(c).kind !== 'owner') {
+      return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    }
+    const rawBody = await c.req.json().catch(() => undefined);
+    const parsed = startP2pLinkBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ ok: false, error: parsed.error.issues.map((i) => i.message).join('; ') }, 400);
+    }
+
+    const config = deps.service.currentConfig as Config;
+    const merged = P2pLinkConfigSchema.safeParse({
+      ...(config.p2pLink ?? {}),
+      ...(parsed.data ?? {}),
+      enabled: true,
+    });
+    if (!merged.success) {
+      return c.json({ ok: false, error: merged.error.issues.map((i) => i.message).join('; ') }, 400);
+    }
+
+    config.p2pLink = merged.data;
+    configureP2pLinkFromGatewayConfig(config);
+    const saved = await deps.service.saveConfig(config);
+    if (!saved.saved) {
+      log.warn({ error: saved.error }, 'Failed to persist p2pLink config before start');
+    }
+
+    const port = deps.gatewayListener?.port ?? resolveGatewayServiceListenPort(deps.service);
+    try {
+      const status = await p2pLink.start(port);
+      return c.json({ ok: true, status });
+    } catch (err) {
+      const em = err instanceof Error ? err.message : String(err);
+      return c.json({ ok: false, error: em, status: p2pLink.getStatus() }, 500);
+    }
+  });
+
+  authenticated.post('/api/p2p-link/stop', mutationLimit, async (c) => {
+    if (getGatewayPrincipal(c).kind !== 'owner') {
+      return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    }
+    await p2pLink.stop();
+    const config = deps.service.currentConfig as Config;
+    if (config.p2pLink) {
+      config.p2pLink = P2pLinkConfigSchema.parse({ ...config.p2pLink, enabled: false });
+      await deps.service.saveConfig(config).catch((err) => {
+        log.warn({ err }, 'Failed to persist p2pLink stop state');
+      });
+    }
+    return c.json({ ok: true, status: p2pLink.getStatus() });
+  });
+
+  authenticated.post('/api/p2p-link/network-changed', async (c) => {
+    if (getGatewayPrincipal(c).kind !== 'owner') {
+      return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    }
+    const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
+    const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : 'electron';
+    const notified = await p2pLink.notifyNetworkChanged(reason);
+    return c.json({ ok: true, notified, state: p2pLink.getStatus().state });
+  });
+
+  /**
+   * Silent upgrade path for already-paired devices (e.g. phones paired via FRP):
+   * an authenticated paired device registers its Iroh `endpointId` and receives a
+   * gateway-signed bootstrap descriptor to connect directly over `xopc-link`.
+   */
+  authenticated.post('/api/p2p-link/peers/register', mutationLimit, async (c) => {
+    const principal = getGatewayPrincipal(c);
+    if (principal.kind !== 'device' || !principal.deviceId) {
+      return c.json({ ok: false, error: { code: 'DEVICE_REQUIRED', message: 'Device access required' } }, 403);
+    }
+    const parsed = registerPeerBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid P2P endpointId' } }, 400);
+    }
+
+    await p2pLink.allowDevicePeer(principal.deviceId, parsed.data.endpointId);
+    const status = p2pLink.getStatus();
+    if (status.state !== 'running' || !status.endpointId) {
+      return c.json({
+        ok: true,
+        bound: true,
+        available: false,
+        state: status.state,
+      });
+    }
+
+    const identity = getOrCreateGatewayIdentity();
+    const signedPayload = Buffer.from(
+      JSON.stringify({
+        purpose: 'p2p-link-bootstrap-v1',
+        gatewayId: identity.id,
+        deviceId: principal.deviceId,
+        gatewayEndpointId: status.endpointId,
+        relayUrls: status.relayUrls,
+        discoveryUrl: status.discoveryUrl,
+        issuedAt: Date.now(),
+      }),
+    ).toString('base64url');
+
+    c.header('Cache-Control', 'no-store');
+    return c.json({
+      ok: true,
+      bound: true,
+      available: true,
+      signedPayload,
+      signature: signGatewayPayload(signedPayload),
+    });
+  });
+}

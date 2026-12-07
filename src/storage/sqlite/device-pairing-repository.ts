@@ -40,9 +40,10 @@ export function createDevicePairingSetup(
     targetKind: DevicePairingTargetKind;
     ttlMs?: number;
     enrollment?: DevicePairingEnrollment;
+    allowEmptyRoutes?: boolean;
   },
 ): DevicePairingSetup {
-  if (routes.length === 0) throw new Error('No secure device route is available');
+  if (routes.length === 0 && !options.allowEmptyRoutes) throw new Error('No secure device route is available');
   const id = crypto.randomUUID();
   const token = `${PAIRING_TOKEN_PREFIX}${id}_${crypto.randomBytes(32).toString('base64url')}`;
   const expiresAt = now + (options?.ttlMs ?? PAIRING_TTL_MS);

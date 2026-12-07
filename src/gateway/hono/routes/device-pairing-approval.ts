@@ -12,6 +12,15 @@ import {
   operateDevicePairingRequest, readDevicePairingSetup, submitDevicePairingRequest,
 } from '../../../storage/sqlite/device-pairing-approval.js';
 import { getOrCreateGatewayIdentity, signGatewayPayload } from '../../../storage/sqlite/gateway-identity-repository.js';
+import { getP2pLinkService } from '../../../p2p-link/index.js';
+
+const pendingPairingP2pEndpoints = new Map<string, { endpointId: string; expiresAt: number }>();
+
+function prunePendingPairingP2pEndpoints(now = Date.now()): void {
+  for (const [key, entry] of pendingPairingP2pEndpoints) {
+    if (entry.expiresAt <= now) pendingPairingP2pEndpoints.delete(key);
+  }
+}
 import { buckets } from '../../rate-limit/index.js';
 import { pairingClientKey, publicDeviceRateLimit, type PairingPublicRouteOptions } from '../middleware/public-device-rate-limit.js';
 
@@ -46,6 +55,24 @@ export function registerPairingApprovalPublicRoutes(app: Hono, options?: Pairing
         const result = action === 'request'
           ? { request: submitDevicePairingRequest(parsed.data) }
           : operateDevicePairingRequest(action, parsed.data);
+        const requestedP2pEndpointId =
+          action === 'request' &&
+          'device' in parsed.data &&
+          parsed.data.device &&
+          typeof parsed.data.device === 'object' &&
+          'p2pEndpointId' in parsed.data.device &&
+          typeof parsed.data.device.p2pEndpointId === 'string'
+            ? parsed.data.device.p2pEndpointId
+            : undefined;
+        if (requestedP2pEndpointId) {
+          prunePendingPairingP2pEndpoints();
+          pendingPairingP2pEndpoints.set(result.request.requestId, {
+            endpointId: requestedP2pEndpointId,
+            expiresAt: result.request.expiresAt,
+          });
+        } else if (action === 'cancel') {
+          pendingPairingP2pEndpoints.delete(parsed.data.requestId);
+        }
         const signedPayload = Buffer.from(JSON.stringify({
           ...result, gateway: { id: getOrCreateGatewayIdentity().id, name: os.hostname() },
           nonce: parsed.data.nonce, issuedAt: Date.now(),
@@ -67,6 +94,7 @@ export function registerPairingApprovalAdminRoutes(app: Hono): void {
   });
   app.delete('/api/device-pairing/setups/:id', (c) => {
     cancelDevicePairingSetup(c.req.param('id'));
+    void getP2pLinkService().closePairingWindow();
     return c.json({ ok: true });
   });
   app.post('/api/device-pairing/requests/:id/decision', async (c) => {
@@ -74,7 +102,14 @@ export function registerPairingApprovalAdminRoutes(app: Hono): void {
       .safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid decision' } }, 400);
     try {
-      return c.json({ ok: true, request: decideDevicePairingRequest(c.req.param('id'), parsed.data.decision, parsed.data.expectedRevision) });
+      const requestId = c.req.param('id');
+      const request = decideDevicePairingRequest(requestId, parsed.data.decision, parsed.data.expectedRevision);
+      const pendingP2p = pendingPairingP2pEndpoints.get(requestId);
+      pendingPairingP2pEndpoints.delete(requestId);
+      if (parsed.data.decision === 'approve' && pendingP2p && request.deviceId) {
+        await getP2pLinkService().allowDevicePeer(request.deviceId, pendingP2p.endpointId);
+      }
+      return c.json({ ok: true, request });
     } catch (error) { return pairingError(c, error); }
   });
 }

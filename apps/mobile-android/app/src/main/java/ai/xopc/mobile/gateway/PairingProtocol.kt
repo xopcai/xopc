@@ -7,6 +7,12 @@ import java.util.UUID
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
 
+data class P2pLinkInvitation(
+  val endpointId: String,
+  val relayUrl: String,
+  val discoveryUrl: String? = null,
+)
+
 data class PairingInvitation(
   val pairingId: UUID,
   val pairingToken: String,
@@ -14,11 +20,14 @@ data class PairingInvitation(
   val gatewayPublicKey: ByteArray,
   val origins: List<String>,
   val expiresAtMs: Long,
+  val version: Int = 4,
+  val p2pLink: P2pLinkInvitation? = null,
 ) {
   override fun equals(other: Any?): Boolean = other is PairingInvitation &&
+    version == other.version &&
     pairingId == other.pairingId && pairingToken == other.pairingToken &&
     gatewayId == other.gatewayId && gatewayPublicKey.contentEquals(other.gatewayPublicKey) &&
-    origins == other.origins && expiresAtMs == other.expiresAtMs
+    origins == other.origins && p2pLink == other.p2pLink && expiresAtMs == other.expiresAtMs
 
   override fun hashCode(): Int = pairingId.hashCode() * 31 + gatewayId.hashCode()
 }
@@ -46,34 +55,84 @@ object PairingProtocol {
     return value.removeSuffix("/")
   }
 
+  private val httpsUrlPattern = Regex("^https://(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\\[[0-9A-Fa-f:]+\\])(?::[0-9]{1,5})?(?:/[^\\s#@]*)?$")
+
+  fun secureHttpsUrl(value: String): String {
+    require(httpsUrlPattern.matches(value) && !value.contains('@')) { "INVALID_SECURE_URL" }
+    val port = Regex("^https://[^/]+:([0-9]+)").find(value)?.groupValues?.get(1)?.toIntOrNull()
+    require(port == null || port in 1..65535) { "INVALID_SECURE_URL" }
+    return value
+  }
+
   fun readInvitation(link: String, nowMs: Long = System.currentTimeMillis()): PairingInvitation {
     val text = link.trim()
     require(text.startsWith(PREFIX) && text.length <= 16384) { "INVALID_INVITATION" }
     val bytes = decodeBase64Url(text.substring(PREFIX.length))
     require(bytes.size >= 102) { "INVALID_INVITATION" }
     val input = ByteBuffer.wrap(bytes)
-    require(input.get().toInt() == 4) { "INVALID_INVITATION" }
+    val version = input.get().toInt() and 0xff
+    require(version == 4 || version == 5) { "INVALID_INVITATION" }
     val pairingId = readUuid(input)
     val secret = ByteArray(32).also(input::get)
     val gatewayId = readUuid(input)
     val publicKey = ByteArray(32).also(input::get)
     val expiresAtMs = (input.int.toLong() and 0xffffffffL) * 1000L
+    require(expiresAtMs > nowMs) { "INVALID_INVITATION" }
+
+    var p2pLink: P2pLinkInvitation? = null
+    if (version == 5) {
+      require(input.remaining() >= 2) { "INVALID_INVITATION" }
+      val flags = input.get().toInt() and 0xff
+      require((flags and 0x03.inv()) == 0) { "INVALID_INVITATION" }
+      val hasP2p = (flags and 0x01) != 0
+      val hasDiscovery = (flags and 0x02) != 0
+      if (hasP2p) {
+        require(input.remaining() >= 34) { "INVALID_INVITATION" }
+        val endpointBytes = ByteArray(32).also(input::get)
+        val endpointId = endpointBytes.joinToString("") { "%02x".format(it) }
+        val relayUrl = secureHttpsUrl(readAsciiString(input))
+        val discoveryUrl = if (hasDiscovery) secureHttpsUrl(readAsciiString(input)) else null
+        p2pLink = P2pLinkInvitation(endpointId, relayUrl, discoveryUrl)
+      } else {
+        require(!hasDiscovery) { "INVALID_INVITATION" }
+      }
+    }
+
+    require(input.remaining() >= 1) { "INVALID_INVITATION" }
     val count = input.get().toInt() and 0xff
-    require(count in 1..8 && expiresAtMs > nowMs) { "INVALID_INVITATION" }
+    if (version == 4) {
+      require(count in 1..8) { "INVALID_INVITATION" }
+    } else {
+      require(count in 0..8 && (count > 0 || p2pLink != null)) { "INVALID_INVITATION" }
+    }
+
     val origins = ArrayList<String>(count)
     repeat(count) {
-      require(input.remaining() >= 2) { "INVALID_INVITATION" }
-      val length = input.short.toInt() and 0xffff
-      require(length > 0 && input.remaining() >= length) { "INVALID_INVITATION" }
-      val raw = ByteArray(length).also(input::get)
-      require(raw.all { byte -> byte.toInt() in 0x21..0x7e }) { "INVALID_INVITATION" }
-      val origin = secureOrigin(String(raw, StandardCharsets.US_ASCII))
+      val origin = secureOrigin(readAsciiString(input))
       require(origin !in origins) { "INVALID_INVITATION" }
       origins += origin
     }
     require(!input.hasRemaining()) { "INVALID_INVITATION" }
     val encodedSecret = Base64.getUrlEncoder().withoutPadding().encodeToString(secret)
-    return PairingInvitation(pairingId, "xopc_pair_${pairingId}_$encodedSecret", gatewayId, publicKey, origins, expiresAtMs)
+    return PairingInvitation(
+      pairingId = pairingId,
+      pairingToken = "xopc_pair_${pairingId}_$encodedSecret",
+      gatewayId = gatewayId,
+      gatewayPublicKey = publicKey,
+      origins = origins,
+      expiresAtMs = expiresAtMs,
+      version = version,
+      p2pLink = p2pLink,
+    )
+  }
+
+  private fun readAsciiString(input: ByteBuffer): String {
+    require(input.remaining() >= 2) { "INVALID_INVITATION" }
+    val length = input.short.toInt() and 0xffff
+    require(length > 0 && input.remaining() >= length) { "INVALID_INVITATION" }
+    val raw = ByteArray(length).also(input::get)
+    require(raw.all { byte -> byte.toInt() in 0x21..0x7e }) { "INVALID_INVITATION" }
+    return String(raw, StandardCharsets.US_ASCII)
   }
 
   /** Signature covers the base64url text, exactly as in the HarmonyOS client. */

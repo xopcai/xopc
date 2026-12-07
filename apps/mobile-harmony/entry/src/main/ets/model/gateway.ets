@@ -1,14 +1,25 @@
 export interface XopcRoute { id: string; kind: string; url: string; }
+export interface XopcP2pLinkInvitation {
+  endpointId: string;
+  relayUrl: string;
+  discoveryUrl?: string;
+}
 export interface XopcInvitation {
   version: number;
   pairingToken: string;
   gatewayId: string;
   gatewayPublicKey: string;
   origins: string[];
+  p2pLink?: XopcP2pLinkInvitation;
   expiresAt: number;
 }
 export interface XopcPublicKey { kty: string; crv: string; x: string; y: string; }
-export interface XopcDevice { displayName: string; platform: string; publicKeyJwk: XopcPublicKey; }
+export interface XopcDevice {
+  displayName: string;
+  platform: string;
+  publicKeyJwk: XopcPublicKey;
+  p2pEndpointId?: string;
+}
 export interface XopcPairingBody {
   gatewayId: string;
   requestId: string;

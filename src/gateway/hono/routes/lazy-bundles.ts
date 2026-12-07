@@ -1122,6 +1122,22 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'p2p-link',
+    samplePaths: [
+      '/api/p2p-link/status',
+      '/api/p2p-link/peers',
+      '/api/p2p-link/start',
+      '/api/p2p-link/stop',
+      '/api/p2p-link/network-changed',
+      '/api/p2p-link/peers/register',
+    ],
+    match: prefixPaths('/api/p2p-link'),
+    load: async () => {
+      const { registerP2pLinkRoutes } = await import('./p2p-link.js');
+      return { register: registerP2pLinkRoutes };
+    },
+  },
+  {
     id: 'exposure',
     samplePaths: ['/api/exposure'],
     match: prefixPaths('/api/exposure'),

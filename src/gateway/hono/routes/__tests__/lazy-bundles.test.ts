@@ -249,6 +249,22 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/capabilities-other/mobile-catalog')).toBeUndefined();
   });
 
+  it('maps p2p-link endpoints cleanly without capturing adjacent prefixes', () => {
+    for (const path of [
+      '/api/p2p-link/status',
+      '/api/p2p-link/peers',
+      '/api/p2p-link/start',
+      '/api/p2p-link/stop',
+      '/api/p2p-link/network-changed',
+      '/api/p2p-link/peers/register',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('p2p-link');
+    }
+    expect(findAuthenticatedLazyRouteBundle('/api/p2p-link-other/status')).toBeUndefined();
+    expect(findAuthenticatedLazyRouteBundle('/api/tunnel/status')?.id).toBe('tunnel');
+    expect(findAuthenticatedLazyRouteBundle('/api/exposure/status')?.id).toBe('exposure');
+  });
+
   it('routes file versions through the authenticated files bundle', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/files/file-id/versions')?.id).toBe('files');
     expect(findAuthenticatedLazyRouteBundle('/api/files/file-id/versions/version-id/content')?.id).toBe('files');
