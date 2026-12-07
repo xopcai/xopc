@@ -510,4 +510,37 @@ describe('Real-Chromium PlaywrightDriver E2E: query_dom redaction + 1-call run_s
     expect(val.bestFiveStar.href).not.toContain('supersecret123');
     expect(res.receipt.scriptResult?.stateKeys).toEqual(['totalSalons']);
   }, 30_000);
+
+  it('normalizes browser.press(ref, key) argument order and validates wait visible ref as INVALID_INPUT', async () => {
+    const driver = makeFakeDriver();
+    const runtime = new BrowserRuntime({
+      getConfig: () => makeBrowserConfig(),
+      createDriver: async () => driver,
+    });
+
+    const pressRes = await runtime.execute('task-ergonomics', {
+      action: 'run_script',
+      code: `
+        await browser.observe();
+        await browser.press('xopc-e1', 'ArrowDown');
+        await browser.tabs();
+        return 'ok';
+      `,
+    });
+    expect(pressRes.ok).toBe(true);
+    expect(driver.calls).toContain('press:xopc-e1');
+    expect(driver.calls).toContain('tabs');
+
+    const badWait = await runtime.execute('task-ergonomics', {
+      action: 'run_script',
+      code: `await browser.wait('visible');`,
+    });
+    expect(badWait.ok).toBe(false);
+    if (!badWait.ok) {
+      expect(badWait.error.code).toBe('INVALID_INPUT');
+      expect(badWait.error.message).toMatch(/requires a ref/i);
+    }
+
+    await runtime.shutdown();
+  });
 });
