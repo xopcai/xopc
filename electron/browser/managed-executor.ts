@@ -1,12 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  BrowserActionInput,
-  BrowserControlResult,
-  BrowserExtractedText,
-  BrowserNode,
-  BrowserObservation,
-  BrowserObservationChanges,
-  BrowserRiskLevel,
+import {
+  buildQueryDomScript,
+  normalizeQueryDomOptions,
+  redactBrowserUrl,
+  sanitizeQueryDomItems,
+  type BrowserActionInput,
+  type BrowserControlResult,
+  type BrowserExtractedText,
+  type BrowserNode,
+  type BrowserObservation,
+  type BrowserObservationChanges,
+  type BrowserRiskLevel,
+  type RawQueryDomEvalResult,
 } from '@xopcai/browser-control-contract';
 import type { DesktopManagedBrowserPolicy } from '@xopcai/browser-control-contract/embedded';
 import {
@@ -158,6 +163,10 @@ function formatActionLabel(input: BrowserActionInput): string {
       return 'Inspecting page';
     case 'extract':
       return input.query ? `Searching page: "${input.query.slice(0, 28)}"` : 'Reading page content';
+    case 'query_dom':
+      return `Querying page (${input.selector.slice(0, 24)})`;
+    case 'run_script':
+      return 'Running browser script';
     case 'click':
       return `Clicking ${input.ref}`;
     case 'click_at':
@@ -682,6 +691,42 @@ export class ElectronManagedBrowserExecutor {
               verified: true,
               observation,
               extracted,
+            },
+          };
+        } finally {
+          await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(true)).catch(() => {});
+        }
+      }
+
+      if (input.action === 'query_dom') {
+        const normalized = normalizeQueryDomOptions(input);
+        if ('error' in normalized) {
+          return fail('INVALID_INPUT', normalized.error);
+        }
+        await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(false)).catch(() => {});
+        try {
+          const raw = await this.runIsolated<RawQueryDomEvalResult>(wc, buildQueryDomScript(normalized));
+          if (raw.error) return fail('INVALID_INPUT', raw.error);
+          const items = sanitizeQueryDomItems(raw.items ?? []);
+          const cached = this.caches.get(target.tabId);
+          return {
+            ok: true,
+            receipt: {
+              action: 'query_dom',
+              risk: 'read',
+              durationMs: Date.now() - startedAt,
+              verified: true,
+              domQuery: {
+                sessionId,
+                tabId: target.tabId,
+                revision: cached?.revision ?? 0,
+                url: redactBrowserUrl(raw.url || wc.getURL()),
+                title: raw.title || wc.getTitle(),
+                selector: normalized.selector,
+                totalMatched: raw.totalMatched ?? items.length,
+                returnedCount: items.length,
+                items,
+              },
             },
           };
         } finally {

@@ -15,6 +15,7 @@ import { checkPostRedirectUrl, assertBrowserUrlAllowed, containsApiKeyPattern, e
 import { BrowserUploadStaging, isPathWithinAllowedRoots, isSensitiveUploadPath } from '../upload-staging.js';
 import type { BrowserDriver, BrowserPrimitiveInput, ManagedBrowserLiveHandle } from '../drivers/browser-driver.js';
 import { classifyBrowserRisk } from '../policy/browser-policy.js';
+import { BrowserScriptRepl } from '../repl/browser-script-repl.js';
 import { verifyBrowserExpectation } from '../verification/expectation.js';
 
 export interface BrowserRuntimeOptions {
@@ -55,6 +56,7 @@ export class BrowserRuntime {
   private readonly pinnedTasks = new Set<string>();
   private readonly humanControlledTasks = new Set<string>();
   private readonly hostFacts = new BrowserHostFactsLedger();
+  private readonly scriptRepl = new BrowserScriptRepl();
 
   constructor(private readonly options: BrowserRuntimeOptions) {}
 
@@ -125,6 +127,35 @@ export class BrowserRuntime {
     if (signal?.aborted) return failure('ABORTED', 'Operation was aborted.');
     if (input.action !== 'close' && (this.humanControlledTasks.has(taskKey) || this.options.isHumanControlled?.(taskKey))) {
       return failure('INVALID_INPUT', 'The user currently controls this browser session. Wait for explicit handback before continuing.');
+    }
+    if (input.action === 'run_script') {
+      const resolvedTarget = input.target ? undefined : this.options.resolveTarget?.(taskKey);
+      const scriptTarget = input.target ?? resolvedTarget;
+      const existingSession = this.sessionsByTask.get(taskKey);
+      const outcome = await this.scriptRepl.run({
+        taskKey,
+        sessionId: input.sessionId ?? existingSession?.id,
+        input,
+        initialObservation: existingSession?.observation,
+        executeStep: (stepInput, stepSignal) => this.execute(
+          taskKey,
+          scriptTarget && !stepInput.target ? { ...stepInput, target: scriptTarget } : stepInput,
+          stepSignal,
+        ),
+        signal,
+      });
+      if (outcome.result.ok && outcome.result.receipt.scriptResult?.stepsExecuted === 0) {
+        const session = this.sessionsByTask.get(taskKey);
+        if (session && this.driver) {
+          this.hostFacts.recordAction(taskKey, {
+            sessionId: session.id,
+            driverKind: this.driver.kind,
+            input,
+            result: outcome.result,
+          });
+        }
+      }
+      return this.constrainResult(outcome.result);
     }
     const resolvedTarget = input.target ? undefined : this.options.resolveTarget?.(taskKey);
     const effectiveInput = input.target || !resolvedTarget ? input : { ...input, target: resolvedTarget };
@@ -245,6 +276,7 @@ export class BrowserRuntime {
     this.pinnedTasks.clear();
     this.humanControlledTasks.clear();
     this.hostFacts.clearAll();
+    this.scriptRepl.clearAll();
   }
 
   async closeTaskSession(taskKey: string, target?: BrowserTarget): Promise<void> {
@@ -260,6 +292,7 @@ export class BrowserRuntime {
       this.options.uploadStaging?.clearTaskUploads(session.taskKey);
       this.pinnedTasks.delete(session.taskKey);
       this.humanControlledTasks.delete(session.taskKey);
+      this.scriptRepl.clearTaskState(session.taskKey);
       await this.driver?.closeSession(session.id, target);
       if (this.sessionsByTask.get(session.taskKey) === session) this.sessionsByTask.delete(session.taskKey);
       this.options.emit?.('browser.session.closed', { sessionId: session.id });
@@ -342,6 +375,9 @@ export class BrowserRuntime {
       return blocked ? failure(blocked.code, blocked.reason) : result;
     }
     if (input.action === 'sequence') return this.executeSequence(driver, session, input, signal);
+    if (input.action === 'run_script') {
+      return failure('INVALID_INPUT', 'Nested run_script calls are not allowed.');
+    }
 
     if (input.action === 'resolve') return driver.perform(session.id, input, signal);
     if ('revision' in input && input.revision !== undefined && session.observation && input.revision !== session.observation.revision) {
@@ -659,6 +695,7 @@ export class BrowserRuntime {
       if (this.pinnedTasks.has(taskKey) || this.options.isSessionPinned?.(taskKey)) continue;
       this.options.publishManagedLive?.(taskKey, undefined);
       this.options.uploadStaging?.clearTaskUploads(taskKey);
+      this.scriptRepl.clearTaskState(taskKey);
       void this.driver?.closeSession(session.id).catch(() => {});
       this.sessionsByTask.delete(taskKey);
     }

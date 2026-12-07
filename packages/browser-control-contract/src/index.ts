@@ -1,5 +1,6 @@
 export type BrowserVisualMode = 'never' | 'auto' | 'always';
 export * from './dom.js';
+export * from './query-dom.js';
 export { redactBrowserUrl, SENSITIVE_URL_PARAM_PATTERN } from './url-redact.js';
 import type { BrowserSemanticTarget } from './dom.js';
 export type BrowserRiskLevel = 'read' | 'draft' | 'external_effect' | 'destructive' | 'sensitive';
@@ -194,6 +195,19 @@ export interface BrowserExtractInput extends BrowserInputBase {
   beforeHeading?: string;
 }
 
+export interface BrowserQueryDomInput extends BrowserInputBase {
+  action: 'query_dom';
+  selector: string;
+  fields?: Record<string, string>;
+  limit?: number;
+}
+
+export interface BrowserRunScriptInput extends BrowserInputBase {
+  action: 'run_script';
+  code: string;
+  timeoutMs?: number;
+}
+
 export interface BrowserCloseInput extends BrowserInputBase {
   action: 'close';
 }
@@ -216,6 +230,8 @@ export type BrowserActionInput =
   | BrowserTabsInput
   | BrowserSequenceInput
   | BrowserExtractInput
+  | BrowserQueryDomInput
+  | BrowserRunScriptInput
   | BrowserCloseInput;
 
 export interface BrowserNode {
@@ -317,6 +333,26 @@ export interface BrowserExtractedText {
   };
 }
 
+export interface BrowserDomQueryResult {
+  sessionId: string;
+  tabId: string;
+  revision: number;
+  url: string;
+  title: string;
+  selector: string;
+  totalMatched: number;
+  returnedCount: number;
+  items: Array<Record<string, string>>;
+}
+
+export interface BrowserScriptResult {
+  value?: unknown;
+  logs: string[];
+  stepsExecuted: number;
+  durationMs: number;
+  stateKeys: string[];
+}
+
 export interface BrowserActionReceipt {
   action: BrowserActionInput['action'];
   risk: BrowserRiskLevel;
@@ -326,6 +362,8 @@ export interface BrowserActionReceipt {
   outputs?: Record<string, string>;
   observation?: BrowserObservation;
   extracted?: BrowserExtractedText;
+  domQuery?: BrowserDomQueryResult;
+  scriptResult?: BrowserScriptResult;
   screenshotPath?: string;
   tabs?: BrowserTab[];
 }

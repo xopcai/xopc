@@ -85,6 +85,15 @@ export class EmbeddedTabBrowserDriver implements BrowserDriver {
         },
       });
     }
+    if (input.action === 'query_dom') {
+      return Promise.resolve({
+        ok: false,
+        error: {
+          code: 'INVALID_INPUT',
+          message: 'Structured query_dom is unavailable on embedded tabs; use observe or extract.',
+        },
+      });
+    }
     const { target: _target, sessionId: _session, ...rest } = input;
     return this.send(rest as EmbeddedBrowserInput, signal);
   }
