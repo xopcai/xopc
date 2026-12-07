@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Popover from '@radix-ui/react-popover';
-import { CheckCircle2, ChevronLeft, ChevronRight, Clock3, Download, ExternalLink, FolderOpen, Laptop, Loader2, PanelRight, RefreshCw, Smartphone, X, type LucideIcon } from 'lucide-react';
+import { CheckCircle2, ChevronLeft, ChevronRight, Clock3, Download, ExternalLink, FolderOpen, Laptop, Loader2, Network, PanelRight, RefreshCw, Smartphone, X, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useSWR, { useSWRConfig } from 'swr';
@@ -451,6 +451,47 @@ function LocalBrowserPairingContent({
   </Dialog.Portal>;
 }
 
+function MobilePairingRoutes({ routes }: { routes: DevicePairingSetup['routes'] }) {
+  const language = useLocaleStore((state) => state.language);
+  const copy = messages(language).endpointToolsSettings.deviceAccess.mobileRoutes;
+  const [first, ...fallbacks] = routes;
+  if (!first) return null;
+
+  return (
+    <section aria-label={copy.title} className="mt-3 rounded-xl bg-surface-grouped px-3 py-2.5">
+      <div className="flex items-start gap-2.5">
+        <Network className="mt-0.5 size-4 shrink-0 text-fg-muted" aria-hidden />
+        <div className="min-w-0 space-y-0.5">
+          <p className="flex flex-wrap items-baseline gap-x-2 text-xs text-fg-muted">
+            {fallbacks.length > 0 ? copy.first : copy.title}
+            <span className="text-sm font-medium text-fg">{copy.kind[first.kind]}</span>
+          </p>
+          <p className="break-all font-mono text-xs text-fg-muted">{first.url}</p>
+          {first.kind === 'tailscale' ? <p className="text-xs leading-relaxed text-fg-muted">{copy.tailscaleHint}</p> : null}
+        </div>
+      </div>
+      {fallbacks.length > 0 ? (
+        <details className="group mt-2 border-t border-edge-subtle pt-1 text-xs text-fg-muted">
+          <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-2 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
+            {copy.fallbacks}
+            <ChevronRight className="size-3.5 shrink-0 group-open:rotate-90" aria-hidden />
+          </summary>
+          <p>{copy.fallbackHint}</p>
+          <ol className="mt-2 space-y-2">
+            {fallbacks.map((route) => (
+              <li key={route.id} className="space-y-0.5">
+                <p className="font-medium text-fg">{copy.kind[route.kind]}</p>
+                <p className="break-all font-mono">{route.url}</p>
+                {route.kind === 'tailscale' ? <p className="leading-relaxed">{copy.tailscaleHint}</p> : null}
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
+    </section>
+  );
+}
+
 function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
   targetKind: DevicePairingTargetKind;
   onBack?: () => void;
@@ -667,16 +708,17 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
             <p className="mt-3 text-xs text-fg-muted">{f.compare}</p>
             <details className="mt-6 text-xs text-fg-muted"><summary className="cursor-pointer py-2">{f.access}</summary><p>{f.accessHint}</p></details>
           </> : setup?.targetKind === 'mobile' ? <>
-            <div className="my-6 flex flex-col items-center">
+            <MobilePairingRoutes routes={setup.routes} />
+            <div className="my-3 flex flex-col items-center">
               <div className="rounded-[1.75rem] border border-edge bg-surface-hover/55 p-2.5 shadow-surface">
                 <div className="rounded-[1.25rem] bg-white p-2 shadow-sm ring-1 ring-black/5">
                   {qr.data
-                    ? <img src={qr.data} alt={copy.qrAlt} width={240} height={240} className="size-[240px] max-w-full rounded-xl bg-white" />
-                    : qr.error ? null : <Skeleton className="size-[240px] rounded-xl" />}
+                    ? <img src={qr.data} alt={copy.qrAlt} width={224} height={224} className="size-[min(224px,54vw)] rounded-xl bg-white" />
+                    : qr.error ? null : <Skeleton className="size-[min(224px,54vw)] rounded-xl" />}
                 </div>
               </div>
               {!qr.error ? <p
-                className={cn('mt-4 inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium', expiresSoon ? 'bg-warning-soft text-warning' : 'bg-surface-hover text-fg-muted')}
+                className={cn('mt-2.5 inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium', expiresSoon ? 'bg-warning-soft text-warning' : 'bg-surface-hover text-fg-muted')}
                 aria-live="polite"
               >
                 <Clock3 className="size-3.5" aria-hidden="true" />

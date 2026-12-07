@@ -466,6 +466,11 @@
 "这个文件夹中没有内容。" = "This folder is empty.";
 "这会永久删除对话及其历史记录。" = "This permanently deletes the chat and its history.";
 "连接" = "Connection";
+"连接线路" = "Connection routes";
+"当前线路" = "Current route";
+"公网隧道（FRP）" = "Public tunnel (FRP)";
+"自定义 HTTPS" = "Custom HTTPS";
+"无法连接所选线路，仍使用当前线路。" = "That route could not connect. Your current route is still selected.";
 "连接设置" = "Connection Settings";
 "选择助手" = "Choose Assistant";
 "部分信息不可用" = "Some information is unavailable";
