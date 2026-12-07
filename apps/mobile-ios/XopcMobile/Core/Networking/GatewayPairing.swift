@@ -77,7 +77,9 @@ struct GatewayPairingInvitation: Codable, Sendable {
         let hasP2p = (flags & 0b0000_0001) != 0
         let hasDiscovery = (flags & 0b0000_0010) != 0
         guard hasP2p else {
-            if hasDiscovery { throw GatewayPairingError.invalidInvitation }
+            if hasDiscovery {
+                throw GatewayPairingError.invalidInvitation
+            }
             return nil
         }
         let endpointHex = try reader.take(32).map { String(format: "%02x", $0) }.joined()
@@ -125,7 +127,9 @@ struct GatewayPairingInvitation: Codable, Sendable {
     private struct BinaryInvitationReader {
         let bytes: [UInt8]
         var offset = 0
-        var isAtEnd: Bool { offset == bytes.count }
+        var isAtEnd: Bool {
+            offset == bytes.count
+        }
 
         mutating func take(_ count: Int) throws -> [UInt8] {
             guard count >= 0, offset + count <= bytes.count else { throw GatewayPairingError.invalidInvitation }
@@ -137,7 +141,7 @@ struct GatewayPairingInvitation: Codable, Sendable {
             let length = try take(2).reduce(0) { ($0 << 8) | Int($1) }
             guard length > 0 else { throw GatewayPairingError.invalidInvitation }
             let raw = try take(length)
-            guard raw.allSatisfy({ $0 >= 0x21 && $0 <= 0x7e }),
+            guard raw.allSatisfy({ $0 >= 0x21 && $0 <= 0x7E }),
                   let string = String(bytes: raw, encoding: .ascii)
             else { throw GatewayPairingError.invalidInvitation }
             return string
@@ -164,7 +168,10 @@ struct GatewayPairedConnection: Sendable {
 }
 
 struct GatewayConnectionRoute: Identifiable, Sendable {
-    var id: URL { url }
+    var id: URL {
+        url
+    }
+
     let url: URL
     let kind: String?
 }
@@ -401,15 +408,23 @@ final class GatewayPairingService {
 
     func refresh(profileID: String, requiredOrigin: URL? = nil) async throws -> GatewayPairedConnection? {
         while let previous = refreshTasks[profileID] {
-            if requiredOrigin == nil { return try await previous.task.value }
+            if requiredOrigin == nil {
+                return try await previous.task.value
+            }
             _ = try? await previous.task.value
             try Task.checkCancellation()
-            if refreshTasks[profileID]?.id == previous.id { refreshTasks[profileID] = nil }
+            if refreshTasks[profileID]?.id == previous.id {
+                refreshTasks[profileID] = nil
+            }
         }
         let id = UUID()
         let task = Task { try await refreshStoredProfile(profileID: profileID, requiredOrigin: requiredOrigin) }
         refreshTasks[profileID] = (id, task)
-        defer { if refreshTasks[profileID]?.id == id { refreshTasks[profileID] = nil } }
+        defer {
+            if refreshTasks[profileID]?.id == id {
+                refreshTasks[profileID] = nil
+            }
+        }
         return try await task.value
     }
 
@@ -421,7 +436,9 @@ final class GatewayPairingService {
 
     private func refreshStoredProfile(profileID: String, requiredOrigin: URL?) async throws -> GatewayPairedConnection? {
         guard let stored = storedPairing(profileID: profileID) else { return nil }
-        if let requiredOrigin, !stored.routes.contains(requiredOrigin) { throw GatewayPairingError.noVerifiedRoute }
+        if let requiredOrigin, !stored.routes.contains(requiredOrigin) {
+            throw GatewayPairingError.noVerifiedRoute
+        }
         let attemptKey = "refresh-attempt:\(profileID)"
         let attempt: RefreshAttempt
         if let value = readSecret(attemptKey), let data = Data(base64Encoded: value),
