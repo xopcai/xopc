@@ -11,6 +11,7 @@ export const MCP_SERVER_INSTRUCTIONS = [
   '2. Every write tool requires a unique idempotencyKey per write intent. If a write returns OUTCOME_UNKNOWN, retry with the exact same arguments and idempotencyKey.',
   '3. On REVISION_CONFLICT, re-read the entity with its get tool to obtain the latest version/revision before retrying with a new idempotencyKey.',
   '4. For agent delegation, call xopc_agent_runs_agents to pick the best specialist, start with xopc_agent_runs_start, monitor with xopc_agent_runs_list/get/events (or MCP Tasks), answer clarifications with xopc_agent_runs_respond, and fetch deliverables via xopc_agent_runs_result and xopc_agent_runs_artifact_read.',
+  '5. When browser tools are granted, use xopc_browser_read for read-only web inspection (navigate, observe, extract, query_dom, network), xopc_browser_act for interactive/scripted browsing (click, fill, select, run_script), and xopc_browser_workflow for deterministic 0-token workflow replay. Never attempt to bypass login/CAPTCHA/payment walls; when needsUser=true, ask the user to complete that step in the live browser window.',
 ].join('\n');
 
 const NON_DESTRUCTIVE_WRITES = new Set([
@@ -36,6 +37,9 @@ const NON_DESTRUCTIVE_WRITES = new Set([
 
 const OPEN_WORLD_TOOLS = new Set([
   'xopc.agent_runs.start',
+  'xopc.browser.read',
+  'xopc.browser.act',
+  'xopc.browser.workflow',
 ]);
 
 export function toolName(id: string): string {
