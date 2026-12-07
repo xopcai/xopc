@@ -123,6 +123,18 @@ export function buildExternalWarmContextBrief(params: {
   }
 
   if (params.builtInMcpMounted && (accessTier === 'read_only' || accessTier === 'read_write')) {
+    const browserEnabled = (() => {
+      try {
+        return (params.cfg ?? loadConfig()).browser.enabled !== false;
+      } catch {
+        return true;
+      }
+    })();
+    const browserHint = browserEnabled
+      ? (accessTier === 'read_write'
+        ? ' For live web browsing/automation, use xopc_browser_read (navigate/observe/extract/query_dom/network), xopc_browser_act (click/fill/select/run_script), and xopc_browser_workflow (cached 0-token replay) — all backed by xopc’s built-in browser and live preview.'
+        : ' For live read-only web inspection, use xopc_browser_read (navigate/observe/extract/query_dom/network) backed by xopc’s built-in browser.')
+      : '';
     const watchHint =
       ' For ongoing follow-ups/watching attached to this chat (e.g. watching PR comments/CI), '
       + 'first probe workspace/PR state read-only, clarify ambiguous high-risk gates (like auto-merge), '
@@ -140,12 +152,14 @@ export function buildExternalWarmContextBrief(params: {
         + 'xopc_sessions_list / xopc_sessions_search / xopc_sessions_read for past conversations, '
         + 'and xopc_notes_* / xopc_tasks_* / xopc_projects_* for workspace notes and tasks.'
         + writeHint
+        + browserHint
         + watchHint,
       );
     } else {
       sections.push(
-        '## xopc Chat Watch Tools\n'
+        '## xopc Built-in MCP Tools\n'
         + 'The built-in "xopc" MCP server exposes conversation-scoped watch tools (xopc_chat_schedule_get, xopc_chat_schedule_propose, xopc_chat_schedule_pause, xopc_chat_schedule_resume, xopc_chat_schedule_stop).'
+        + browserHint
         + watchHint,
       );
     }

@@ -15,6 +15,8 @@ import {
   CapabilityError, defineAtomicCapability, defineReadCapability,
   type CapabilityContext, type CapabilityDispatcher,
 } from '../capabilities/runtime/dispatcher.js';
+import type { BrowserRuntime } from '../browser/runtime/browser-runtime.js';
+import type { BrowserWorkflowStore } from '../browser/workflow/index.js';
 import type { Config } from '../config/schema.js';
 import type { ChatScheduleService } from '../chat-schedules/index.js';
 import type { FileSpaceService } from '../files/file-service.js';
@@ -46,6 +48,8 @@ export interface McpDelegationDeps {
   getProjects: () => ProjectService;
   getFiles: () => FileSpaceService;
   getChatSchedules?: () => ChatScheduleService | undefined;
+  getBrowserRuntime?: () => BrowserRuntime | undefined;
+  getWorkflowStore?: () => BrowserWorkflowStore | undefined;
   wake: () => void;
   stop: (runId: string) => void;
   deliverSteer: (conversationId: string, inputId: string) => Promise<void>;
