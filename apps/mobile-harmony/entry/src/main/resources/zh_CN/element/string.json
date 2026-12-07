@@ -1933,6 +1933,27 @@
     {"name": "chat_schedule_watch_prompt_label", "value": "后台检查"},
     {"name": "chat_schedule_watcher_agent_label", "value": "监听智能体"},
     {"name": "chat_schedule_watcher_model_label", "value": "监听模型"},
-    {"name": "chat_schedule_watcher_section", "value": "后台执行配置"}
+    {"name": "chat_schedule_watcher_section", "value": "后台执行配置"},
+    {"name": "sidebar_display_options", "value": "显示选项"},
+    {"name": "sidebar_group_by", "value": "分组方式"},
+    {"name": "sidebar_group_project", "value": "项目"},
+    {"name": "sidebar_group_recent", "value": "时间"},
+    {"name": "sidebar_sort_by", "value": "排序方式"},
+    {"name": "sidebar_sort_manual", "value": "手动排序"},
+    {"name": "sidebar_sort_recent", "value": "最近活动"},
+    {"name": "sidebar_archived_only", "value": "仅看已归档"},
+    {"name": "sidebar_archived_empty", "value": "暂无已归档对话"},
+    {"name": "sidebar_projects_heading", "value": "项目"},
+    {"name": "sidebar_new_project", "value": "新建项目"},
+    {"name": "sidebar_standalone_heading", "value": "独立会话"},
+    {"name": "sidebar_collapse_all", "value": "全部折叠"},
+    {"name": "sidebar_expand_all", "value": "全部展开"},
+    {"name": "sidebar_show_more", "value": "展开更多"},
+    {"name": "sidebar_show_more_count", "value": "展开其余 %d 条"},
+    {"name": "sidebar_show_less", "value": "收起"},
+    {"name": "sidebar_period_today", "value": "今天"},
+    {"name": "sidebar_period_yesterday", "value": "昨天"},
+    {"name": "sidebar_period_older", "value": "更早"},
+    {"name": "sidebar_time_just_now", "value": "刚刚"}
   ]
 }
