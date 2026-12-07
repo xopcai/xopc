@@ -5,7 +5,8 @@ import { withGatewayConfigWriteLock } from '../lib/config-write-lock.js';
 import type { Config } from '../../../config/schema.js';
 import { loadModelsJson } from '../../../config/models-json.js';
 import { getTunnelService } from '../../../tunnel/tunnel-service.js';
-import { enumerateLanGatewayCandidates } from '../../host.js';
+import { resolveGatewayEffectiveHost } from '../../../config/gateway-bind.js';
+import { enumerateLanGatewayCandidates, isAllInterfacesHost, isLoopbackHost, resolveGatewayServiceListenPort } from '../../host.js';
 import { buildSafeWebConfigPayload } from '../lib/config-payload.js';
 import { voiceSettingsRevisions, VOICE_SETTING_SCOPES, type VoiceSettingScope } from '../lib/voice-settings-revisions.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
@@ -34,13 +35,28 @@ export function registerConfigRoutes(authenticated: Hono, deps: AuthenticatedRou
   });
 
   authenticated.get('/api/gateway/cors-origin-candidates', (c) => {
+    const listenPort = deps.gatewayListener?.port ?? resolveGatewayServiceListenPort(service);
+    const listenHost = deps.gatewayListener?.host ?? resolveGatewayEffectiveHost(service.currentConfig);
     const requestedPort = Number(c.req.query('port'));
     const port = Number.isInteger(requestedPort) && requestedPort >= 1 && requestedPort <= 65535
       ? requestedPort
       : service.currentConfig.gateway?.port ?? 18790;
+    const candidates = enumerateLanGatewayCandidates(port);
+    const listenerCandidates = port === listenPort ? candidates : enumerateLanGatewayCandidates(listenPort);
+    const localOnly = isLoopbackHost(listenHost) || listenHost.startsWith('127.');
     return c.json({
       ok: true,
-      payload: { candidates: enumerateLanGatewayCandidates(port) },
+      payload: {
+        candidates,
+        listener: {
+          port: listenPort,
+          localOnly,
+          configuredForLan: service.currentConfig.gateway?.bind === 'lan',
+          lanCandidates: listenerCandidates.filter((candidate) => (
+            isAllInterfacesHost(listenHost) || candidate.address === listenHost
+          )),
+        },
+      },
     });
   });
 

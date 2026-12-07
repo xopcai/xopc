@@ -67,6 +67,7 @@ type Props = {
   stopping: boolean;
   showConsentExpired: boolean;
   copyLabels: { copy: string; copied: string; copyFailed: string };
+  showPublicUrl?: boolean;
   startDisabled?: boolean;
   startDisabledReason?: string;
   stepLabel?: string;
@@ -83,6 +84,7 @@ export function TunnelControlCard({
   stopping,
   showConsentExpired,
   copyLabels,
+  showPublicUrl = true,
   startDisabled = false,
   startDisabledReason,
   stepLabel,
@@ -175,9 +177,10 @@ export function TunnelControlCard({
         </div>
       ) : (
         <div className="space-y-4">
-          {st.publicUrl ? (
+          {st.publicUrl && showPublicUrl ? (
             <div className="rounded-xl bg-surface-panel/80 p-3 shadow-surface">
               <CopyTextRow label={t.publicUrlLabel} text={st.publicUrl} labels={copyLabels} />
+              {st.state !== 'connected' && !showProgress ? <p className="mt-2 text-xs text-fg-subtle">{t.publicUrlPendingNotice}</p> : null}
             </div>
           ) : null}
 

@@ -692,6 +692,11 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/capabilities/connectors')?.id).toBe('capabilities');
   });
 
+  it('loads the config bundle for listener and CORS candidates without swallowing gateway methods', () => {
+    expect(findAuthenticatedLazyRouteBundle('/api/gateway/cors-origin-candidates')?.id).toBe('config');
+    expect(findAuthenticatedLazyRouteBundle('/api/gateway/cors-origin-candidates-preview')?.id).toBe('extension-gateway');
+  });
+
   it('maps knowledge review routes without swallowing neighboring paths', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/knowledge-memory/item-1/review')?.id).toBe('user-model');
     expect(findAuthenticatedLazyRouteBundle('/api/knowledge-memory-other/item-1/review')).toBeUndefined();

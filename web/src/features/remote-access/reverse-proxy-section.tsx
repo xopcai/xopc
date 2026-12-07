@@ -1,9 +1,10 @@
 import { ArrowUpRight, Globe, Loader2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { revalidateGatewayConfig, useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
+import { RemoteAccessConnectionGuide } from '@/features/remote-access/remote-access-connection-guide';
 import {
   SettingsFormSection,
   SettingsFormSectionHeader,
@@ -37,7 +38,7 @@ function configuredPublicUrl(value: unknown): string | null {
   return typeof publicUrl === 'string' && publicUrl.trim() ? publicUrl.trim() : null;
 }
 
-export function ReverseProxySection() {
+export function ReverseProxySection({ showConnectionGuide = false }: { showConnectionGuide?: boolean }) {
   const language = useLocaleStore((s) => s.language);
   const rp = messages(language).remoteAccess.reverseProxy;
   const token = useGatewayStore((s) => s.conversationId);
@@ -45,44 +46,35 @@ export function ReverseProxySection() {
   const detected = useDetectedReverseProxyOrigin();
   const config = useGatewayConfigSwr(hasToken);
   const configuredUrl = configuredPublicUrl(config.data?.payload?.config);
-  // Prefer an explicit draft, then the saved gateway origin, then the browser-detected origin.
-  const [draftUrl, setDraftUrl] = useState<string>('');
+  const [draftUrl, setDraftUrl] = useState<string | null>(null);
   const [probeState, setProbeState] = useState<{
+    url: string;
     busy: boolean;
     result: ProbeReverseProxyResponse | null;
-  }>({ busy: false, result: null });
+  } | null>(null);
   const [savingState, setSavingState] = useState<{ busy: boolean; error: string | null }>({
     busy: false,
     error: null,
   });
 
-  // Initialize draftUrl from configured value on first load; otherwise auto-detected.
-  useEffect(() => {
-    if (draftUrl) return;
-    if (configuredUrl) {
-      setDraftUrl(configuredUrl);
-    } else if (detected) {
-      setDraftUrl(detected);
-    }
-  }, [configuredUrl, detected, draftUrl]);
-
-  const effectiveUrl = useMemo(() => {
-    const v = draftUrl.trim();
-    if (v) return v;
-    return configuredUrl ?? detected ?? '';
-  }, [configuredUrl, detected, draftUrl]);
-
+  const inputUrl = draftUrl ?? configuredUrl ?? detected ?? '';
+  const effectiveUrl = inputUrl.trim();
   const isAutoDetectedOnly = !configuredUrl && Boolean(detected) && effectiveUrl === detected;
+  const probeResult = probeState?.result;
+  const currentProbe = probeState?.url === effectiveUrl || (probeResult?.ok && probeResult.url === effectiveUrl)
+    ? probeResult
+    : null;
+  const savedUrlFailed = probeState?.url === configuredUrl && probeState.result?.ok === false;
 
   const handleProbe = useCallback(async () => {
-    const url = draftUrl.trim() || effectiveUrl;
-    if (!url) return;
-    setProbeState({ busy: true, result: null });
+    if (!effectiveUrl) return;
+    setProbeState({ url: effectiveUrl, busy: true, result: null });
     try {
-      const result = await probeReverseProxyUrl(url);
-      setProbeState({ busy: false, result });
+      const result = await probeReverseProxyUrl(effectiveUrl);
+      setProbeState({ url: effectiveUrl, busy: false, result });
     } catch (error) {
       setProbeState({
+        url: effectiveUrl,
         busy: false,
         result: {
           ok: false,
@@ -91,7 +83,7 @@ export function ReverseProxySection() {
         },
       });
     }
-  }, [draftUrl, effectiveUrl]);
+  }, [effectiveUrl]);
 
   const handleSaveAsDefault = useCallback(async () => {
     const url = effectiveUrl.trim();
@@ -100,6 +92,7 @@ export function ReverseProxySection() {
     try {
       await patchReverseProxyPublicUrl(url);
       await revalidateGatewayConfig();
+      setDraftUrl(null);
       setSavingState({ busy: false, error: null });
     } catch (error) {
       setSavingState({
@@ -114,8 +107,8 @@ export function ReverseProxySection() {
     try {
       await patchReverseProxyPublicUrl(null);
       await revalidateGatewayConfig();
-      setDraftUrl('');
-      setProbeState({ busy: false, result: null });
+      setDraftUrl(null);
+      setProbeState(null);
       setSavingState({ busy: false, error: null });
     } catch (error) {
       setSavingState({
@@ -159,21 +152,19 @@ export function ReverseProxySection() {
               autoComplete="off"
               spellCheck={false}
               placeholder={rp.urlPlaceholder}
-              value={draftUrl}
-              onChange={(e) => {
-                setDraftUrl(e.target.value);
-                setProbeState({ busy: false, result: null });
-              }}
+              value={inputUrl}
+              disabled={savingState.busy || probeState?.busy}
+              onChange={(e) => setDraftUrl(e.target.value)}
             />
             <Button
               type="button"
               variant="secondary"
               className="shrink-0 whitespace-nowrap"
               onClick={() => void handleProbe()}
-              disabled={probeState.busy || !draftUrl.trim()}
+              disabled={savingState.busy || probeState?.busy || !effectiveUrl}
             >
-              {probeState.busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
-              {probeState.busy ? rp.probing : rp.probeButton}
+              {probeState?.busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              {probeState?.busy ? rp.probing : rp.probeButton}
             </Button>
           </div>
           <p className="text-xs text-fg-subtle">{rp.urlHint}</p>
@@ -181,14 +172,13 @@ export function ReverseProxySection() {
           {isAutoDetectedOnly && detected ? (
             <div className="rounded-lg bg-accent-soft/60 px-3 py-2 text-xs leading-relaxed text-accent-fg">
               <div className="font-medium">{rp.autoDetectedTitle}</div>
-              <div className="mt-1 break-all font-mono text-[11px]">{detected}</div>
               <p className="mt-1">{rp.autoDetectedHint}</p>
             </div>
           ) : null}
 
-          {probeState.result ? (
+          {currentProbe ? (
             <ProbeResultPill
-              result={probeState.result}
+              result={currentProbe}
               labels={rp.probeStatus}
             />
           ) : null}
@@ -198,7 +188,7 @@ export function ReverseProxySection() {
               <Button
                 type="button"
                 onClick={() => void handleSaveAsDefault()}
-                disabled={savingState.busy}
+                disabled={savingState.busy || probeState?.busy}
               >
                 {savingState.busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
                 {savingState.busy ? rp.saving : rp.saveAsDefault}
@@ -209,7 +199,7 @@ export function ReverseProxySection() {
                 type="button"
                 variant="ghost"
                 onClick={() => void handleClear()}
-                disabled={savingState.busy}
+                disabled={savingState.busy || probeState?.busy}
               >
                 {rp.clear}
               </Button>
@@ -226,7 +216,9 @@ export function ReverseProxySection() {
           </div>
         </div>
       </SettingsFormSection>
-
+      {showConnectionGuide && configuredUrl && !savedUrlFailed && !savingState.busy ? (
+        <RemoteAccessConnectionGuide method="reverse-proxy" addresses={[{ url: configuredUrl }]} />
+      ) : null}
     </div>
   );
 }
