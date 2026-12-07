@@ -15,11 +15,11 @@ metadata:
 
 Default to plain Markdown. Escalate to an interactive UI surface only when structured inputs, live status updates, or visual decision cards clearly outperform text.
 
-Before calling `emit_a2ui_surface`, read [references/examples.md](references/examples.md) for the exact A2UI v1.0 schema, supported components, and tested examples. With xopc, load it using `skill_view(name="rich-ui", path="references/examples.md")`.
+Only when you choose **L1 (`emit_a2ui_surface`)**, read [references/examples.md](references/examples.md) for the exact A2UI v1.0 schema, supported components, and tested examples (`skill_view(name="rich-ui", path="references/examples.md")`). If the request clearly requires **L2 (`chat_preview`)** (custom client-side JS math, timers, animations, or visual mockups), skip `references/examples.md` and call `xopc_use(mode="chat_preview", command="create", args={ title, markup, styles, script, preferredHeight })` directly (`preferredHeight` must be `220`–`720`).
 
 ## UI Escalation Policy
 
-- **L0 — Markdown (default):** Use prose, bullet lists, tables, or a standalone `chart` block (`chat-charts`) for explanations, summaries, code, or a single simple question.
+- **L0 — Markdown (default):** Use prose, bullet lists, tables, or a standalone `chart` block (`chat-charts`) for explanations, summaries, code, a single simple question, or any standalone line/bar chart without KPI tiles or interactive controls (never wrap a standalone chart inside `emit_a2ui_surface`).
 - **L1 — A2UI Surface (`emit_a2ui_surface` / `update_a2ui_surface`):** Use when the user needs to fill multiple fields, compare structured options and pick one, monitor live step-by-step progress, or inspect KPI metrics paired with `XopcChart`.
 - **L2 — Sandboxed Preview (`chat_preview`):** Use only for custom interactive HTML/CSS/JS prototypes, calculators, or visual mockups that cannot be expressed with A2UI components.
 
