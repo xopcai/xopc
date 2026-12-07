@@ -42,6 +42,41 @@ extension GatewayClient {
                                       nextOffset: recent.nextOffset)
     }
 
+    func fetchSidebarChatList(
+        projectLimit: Int = 12,
+        projectOffset: Int = 0,
+        sessionPreviewLimit: Int = 5,
+        inboxLimit: Int = 20,
+        staleDays: Int = 60,
+        includeConversationID: String? = nil
+    ) async throws -> SidebarChatListResponse {
+        var query = [
+            URLQueryItem(name: "projectLimit", value: String(projectLimit)),
+            URLQueryItem(name: "projectOffset", value: String(projectOffset)),
+            URLQueryItem(name: "sessionPreviewLimit", value: String(sessionPreviewLimit)),
+            URLQueryItem(name: "inboxLimit", value: String(inboxLimit)),
+            URLQueryItem(name: "inboxOffset", value: "0"),
+            URLQueryItem(name: "staleDays", value: String(staleDays))
+        ]
+        if let includeConversationID, !includeConversationID.isEmpty {
+            query.append(URLQueryItem(name: "includeConversationId", value: includeConversationID))
+        }
+        return try await request(path: "/api/sidebar/chat-list", queryItems: query)
+    }
+
+    func fetchArchivedConversations(offset: Int = 0, limit: Int = 20) async throws -> ConversationPage {
+        try await request(
+            path: "/api/sessions",
+            queryItems: [
+                URLQueryItem(name: "status", value: "archived"),
+                URLQueryItem(name: "limit", value: String(limit)),
+                URLQueryItem(name: "offset", value: String(offset)),
+                URLQueryItem(name: "rootConversationsOnly", value: "true"),
+                URLQueryItem(name: "excludeAutomationRuns", value: "true")
+            ]
+        )
+    }
+
     func ensureTaskConversation(taskID: String) async throws -> String {
         let response: TaskConversationCreation = try await request(
             path: "/api/tasks/\(taskID)/conversation", method: "POST"

@@ -68,7 +68,7 @@ internal enum class HorizontalSwipeMoveDecision {
 }
 
 internal enum class SidebarConversationAction(val key: String) {
-  MarkRead("mark-read"), Pin("pin"), Unpin("unpin"), Rename("rename"), Share("share"), Archive("archive"), Delete("delete"),
+  MarkRead("mark-read"), Pin("pin"), Unpin("unpin"), Rename("rename"), Share("share"), Archive("archive"), Unarchive("unarchive"), Delete("delete"),
 }
 
 internal fun classifyHorizontalSwipeMove(
@@ -226,6 +226,8 @@ internal fun ChatSidebar(
   canDelete: (ConversationSummary) -> Boolean,
   onConversationAction: (SidebarConversationAction, ConversationSummary) -> Unit,
   actionError: String? = null,
+  sidebarDisplay: SidebarDisplayState = SidebarDisplayState(),
+  displayActions: SidebarDisplayActions = SidebarDisplayActions(),
 ) {
   val listState = rememberLazyListState()
   val motionAllowed = rememberMotionAllowed()
@@ -366,54 +368,342 @@ internal fun ChatSidebar(
       }
 
       if (actionError != null) XopcInlineBanner(actionError, tone = XopcBannerTone.Danger)
+      var inboxCollapsed by remember { mutableStateOf(false) }
+      val activeProjectId = remember(selectedConversationId, recentConversations, sidebarDisplay) {
+        selectedConversationId?.let { id ->
+          recentConversations.firstOrNull { it.id == id }?.projectId
+            ?: sidebarDisplay.pinnedSessions.firstOrNull { it.id == id }?.projectId
+            ?: sidebarDisplay.projectGroups.firstNotNullOfOrNull { g -> g.sessions.firstOrNull { it.id == id }?.projectId }
+        }
+      }
       LazyColumn(
         Modifier.weight(1f).fillMaxWidth().testTag("chat-sidebar-list"),
         state = listState,
         verticalArrangement = Arrangement.spacedBy(2.dp),
         contentPadding = PaddingValues(bottom = 12.dp),
       ) {
-        val pinned = recentConversations.filter { it.status == "pinned" }
-        if (pinned.isNotEmpty()) {
-          item("pinned-heading") { SidebarSectionHeader(R.string.conversations_pinned) }
-          items(pinned, key = { it.id }) { row ->
+        if (sidebarDisplay.archivedOnly) {
+          item("archived-heading") {
+            SidebarSectionHeaderRow(
+              title = stringResource(R.string.conversations_archived),
+              trailing = { SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions) },
+            )
+          }
+          items(sidebarDisplay.archivedConversations, key = { "arch:${it.id}" }) { row ->
             SidebarConversationRow(
               row, row.id == selectedConversationId, menuId == row.id,
               unreadByConversation[row.id], hasUnreadSummary, canDelete(row),
+              projectName = row.projectId?.let { sidebarDisplay.projectNames[it] },
               onOpen = onRecent, onMenuChange = { if (it) menuId = row.id else if (menuId == row.id) menuId = null },
               onAction = { if (it == SidebarConversationAction.Delete) deleteTarget = row else onConversationAction(it, row) },
             )
           }
-        }
-        item("recent-heading") { SidebarSectionHeader(R.string.conversations_recent) }
-        items(recentConversations.filterNot { it.status == "pinned" }, key = { it.id }) { row ->
-          SidebarConversationRow(
-            row, row.id == selectedConversationId, menuId == row.id,
-            unreadByConversation[row.id], hasUnreadSummary, canDelete(row),
-            onOpen = onRecent, onMenuChange = { if (it) menuId = row.id else if (menuId == row.id) menuId = null },
-            onAction = { if (it == SidebarConversationAction.Delete) deleteTarget = row else onConversationAction(it, row) },
-          )
-        }
-        when {
-          loading -> item("loading") {
-            Box(Modifier.fillMaxWidth().height(44.dp).testTag("chat-sidebar-loading"),
-              contentAlignment = Alignment.Center) {
-              CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+          when {
+            sidebarDisplay.archivedLoading -> item("arch-loading") {
+              Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+              }
+            }
+            sidebarDisplay.archivedError -> item("arch-retry") {
+              SidebarRow(R.string.conversations_more_error, R.drawable.action_clock,
+                "chat-sidebar-arch-retry", onClick = displayActions.onRetryArchived)
+            }
+            sidebarDisplay.archivedNextOffset != null -> item("arch-more-${sidebarDisplay.archivedNextOffset}") {
+              LaunchedEffect(state.open, sidebarDisplay.archivedNextOffset) {
+                if (state.open) displayActions.onLoadMoreArchived()
+              }
+              SidebarRow(R.string.conversations_load_more, R.drawable.action_clock,
+                "chat-sidebar-arch-more", onClick = displayActions.onLoadMoreArchived)
+            }
+            sidebarDisplay.archivedConversations.isEmpty() -> item("arch-empty") {
+              Text(stringResource(R.string.sidebar_archived_empty),
+                Modifier.padding(horizontal = 10.dp, vertical = 12.dp), color = scheme.onSurfaceVariant)
             }
           }
-          loadError -> item("retry") {
-            SidebarRow(R.string.conversations_more_error, R.drawable.action_clock,
-              "chat-sidebar-retry", onClick = onRetry)
-          }
-          nextOffset != null -> item("load-more-$nextOffset") {
-            LaunchedEffect(state.open, nextOffset) {
-              if (state.open) onLoadMore()
+        } else if (sidebarDisplay.groupBy == SidebarGroupBy.Projects) {
+          val pinned = sidebarDisplay.pinnedSessions
+          val pinnedIds = pinned.mapTo(mutableSetOf()) { it.id }
+          if (pinned.isNotEmpty()) {
+            item("pinned-heading") {
+              SidebarSectionHeaderRow(
+                title = stringResource(R.string.conversations_pinned),
+                trailing = { SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions) },
+              )
             }
-            SidebarRow(R.string.conversations_load_more, R.drawable.action_clock,
-              "chat-sidebar-load-more", onClick = onLoadMore)
+            items(pinned, key = { "pin:${it.id}" }) { row ->
+              SidebarConversationRow(
+                row, row.id == selectedConversationId, menuId == row.id,
+                unreadByConversation[row.id], hasUnreadSummary, canDelete(row),
+                projectName = row.projectId?.let { sidebarDisplay.projectNames[it] },
+                onOpen = onRecent, onMenuChange = { if (it) menuId = row.id else if (menuId == row.id) menuId = null },
+                onAction = { if (it == SidebarConversationAction.Delete) deleteTarget = row else onConversationAction(it, row) },
+              )
+            }
+            item("pinned-divider") { HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) }
           }
-          recentConversations.isEmpty() -> item("empty") {
-            Text(stringResource(R.string.sidebar_no_conversations),
-              Modifier.padding(horizontal = 10.dp, vertical = 12.dp), color = scheme.onSurfaceVariant)
+          item("projects-heading") {
+            SidebarSectionHeaderRow(
+              title = stringResource(R.string.sidebar_projects_heading),
+              trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                  IconButton(
+                    onClick = displayActions.onCreateProject,
+                    modifier = Modifier.size(32.dp).testTag("chat-sidebar-new-project"),
+                  ) {
+                    Icon(
+                      painterResource(R.drawable.action_folder),
+                      contentDescription = stringResource(R.string.sidebar_new_project),
+                      modifier = Modifier.size(16.dp),
+                      tint = scheme.onSurfaceVariant,
+                    )
+                  }
+                  if (pinned.isEmpty()) {
+                    SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions)
+                  }
+                }
+              },
+            )
+          }
+          if (sidebarDisplay.projectsLoading && sidebarDisplay.projectGroups.isEmpty() && sidebarDisplay.inboxSessions.isEmpty()) {
+            item("proj-loading") {
+              Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+              }
+            }
+          } else if (sidebarDisplay.projectsError && sidebarDisplay.projectGroups.isEmpty() && sidebarDisplay.inboxSessions.isEmpty()) {
+            item("proj-retry") {
+              SidebarRow(R.string.conversations_more_error, R.drawable.action_clock,
+                "chat-sidebar-proj-retry", onClick = displayActions.onReloadProjects)
+            }
+          } else {
+            sidebarDisplay.projectGroups.forEachIndexed { idx, group ->
+              val unpinned = group.sessions.filterNot { it.id in pinnedIds }
+              val activeIdx = unpinned.indexOfFirst { it.id == selectedConversationId }
+              val hasActive = activeIdx >= 0
+              val isCollapsed = SidebarPreferencesStore.isProjectCollapsed(
+                group.project.id, idx, activeProjectId, sidebarDisplay.collapseState,
+              )
+              val isExpanded = group.project.id in sidebarDisplay.expandedProjectIds
+              val baseLimit = if (hasActive) SidebarPreferencesStore.ACTIVE_PROJECT_PREVIEW_LIMIT
+              else SidebarPreferencesStore.DEFAULT_PROJECT_PREVIEW_LIMIT
+              val previewLimit = if (activeIdx >= 0) maxOf(baseLimit, activeIdx + 1) else baseLimit
+              val visibleSessions = if (isExpanded) unpinned else unpinned.take(previewLimit)
+              val pinnedInGroup = group.sessions.size - unpinned.size
+              val totalUnpinned = maxOf(unpinned.size, group.sessionTotal - pinnedInGroup)
+              val remaining = (totalUnpinned - visibleSessions.size).coerceAtLeast(0)
+              val canToggleMore = group.sessionHasMore || unpinned.size > visibleSessions.size ||
+                (isExpanded && unpinned.size > previewLimit)
+              val showLess = isExpanded && !group.sessionHasMore && unpinned.size > previewLimit
+              val hasActivityDot = unpinned.any { s ->
+                val live = unreadByConversation[s.id]
+                val running = live?.hasActiveRun ?: (!hasUnreadSummary && s.hasActiveRun)
+                val unread = resolveConversationRowUnreadCount(live, s.unreadCount, hasUnreadSummary) > 0
+                running || unread
+              }
+              item("proj-header:${group.project.id}") {
+                SidebarProjectHeaderRow(
+                  project = group.project,
+                  isCollapsed = isCollapsed,
+                  hasActiveSession = hasActive,
+                  totalCount = totalUnpinned,
+                  hasActivityDot = hasActivityDot,
+                  onToggle = { displayActions.onToggleProjectCollapsed(group.project.id, idx, activeProjectId) },
+                )
+              }
+              if (!isCollapsed && (visibleSessions.isNotEmpty() || canToggleMore)) {
+                item("proj-body:${group.project.id}") {
+                  Box(
+                    Modifier
+                      .fillMaxWidth()
+                      .padding(start = 12.dp, bottom = 8.dp)
+                      .height(IntrinsicSize.Min),
+                  ) {
+                    Box(
+                      Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(scheme.outlineVariant.copy(alpha = 0.6f)),
+                    )
+                    Column(
+                      Modifier.fillMaxWidth().padding(start = 10.dp),
+                      verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                      visibleSessions.forEach { row ->
+                        SidebarConversationRow(
+                          row, row.id == selectedConversationId, menuId == row.id,
+                          unreadByConversation[row.id], hasUnreadSummary, canDelete(row),
+                          projectName = null,
+                          onOpen = onRecent,
+                          onMenuChange = { if (it) menuId = row.id else if (menuId == row.id) menuId = null },
+                          onAction = { if (it == SidebarConversationAction.Delete) deleteTarget = row else onConversationAction(it, row) },
+                        )
+                      }
+                      if (canToggleMore) {
+                        val loadingProject = group.project.id in sidebarDisplay.loadingProjectIds
+                        Row(
+                          Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 34.dp)
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable(enabled = !loadingProject, role = Role.Button) {
+                              displayActions.onToggleProjectExpanded(group.project.id)
+                            }
+                            .padding(horizontal = 10.dp),
+                          verticalAlignment = Alignment.CenterVertically,
+                          horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                          if (loadingProject) {
+                            CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                          } else {
+                            Icon(
+                              painterResource(R.drawable.action_chevron_down),
+                              contentDescription = null,
+                              modifier = Modifier.size(12.dp).graphicsLayer { rotationZ = if (showLess) 180f else 0f },
+                              tint = scheme.onSurfaceVariant,
+                            )
+                          }
+                          Text(
+                            when {
+                              showLess -> stringResource(R.string.sidebar_show_less)
+                              remaining > 0 -> stringResource(R.string.sidebar_show_more_count, remaining)
+                              else -> stringResource(R.string.sidebar_show_more)
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onSurfaceVariant,
+                          )
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            val inbox = sidebarDisplay.inboxSessions.filterNot { it.id in pinnedIds }
+            if (inbox.isNotEmpty()) {
+              if (sidebarDisplay.projectGroups.isNotEmpty()) {
+                item("inbox-divider") { HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) }
+              }
+              item("inbox-heading") {
+                Row(
+                  Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) { inboxCollapsed = !inboxCollapsed }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Text(
+                    stringResource(R.string.sidebar_standalone_heading),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurfaceVariant,
+                  )
+                  Icon(
+                    painterResource(R.drawable.action_chevron_right),
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp).graphicsLayer { rotationZ = if (inboxCollapsed) 0f else 90f },
+                    tint = scheme.onSurfaceVariant,
+                  )
+                }
+              }
+              if (!inboxCollapsed) {
+                items(inbox, key = { "inbox:${it.id}" }) { row ->
+                  SidebarConversationRow(
+                    row, row.id == selectedConversationId, menuId == row.id,
+                    unreadByConversation[row.id], hasUnreadSummary, canDelete(row),
+                    projectName = null,
+                    onOpen = onRecent, onMenuChange = { if (it) menuId = row.id else if (menuId == row.id) menuId = null },
+                    onAction = { if (it == SidebarConversationAction.Delete) deleteTarget = row else onConversationAction(it, row) },
+                  )
+                }
+              }
+            }
+            if (sidebarDisplay.projectGroups.isEmpty() && inbox.isEmpty() && pinned.isEmpty()) {
+              item("proj-empty") {
+                Text(stringResource(R.string.sidebar_no_conversations),
+                  Modifier.padding(horizontal = 10.dp, vertical = 12.dp), color = scheme.onSurfaceVariant)
+              }
+            }
+          }
+        } else {
+          val pinned = recentConversations.filter { it.status == "pinned" }
+          val unpinned = recentConversations.filterNot { it.status == "pinned" }
+          if (pinned.isNotEmpty()) {
+            item("pinned-heading") {
+              SidebarSectionHeaderRow(
+                title = stringResource(R.string.conversations_pinned),
+                trailing = { SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions) },
+              )
+            }
+            items(pinned, key = { it.id }) { row ->
+              SidebarConversationRow(
+                row, row.id == selectedConversationId, menuId == row.id,
+                unreadByConversation[row.id], hasUnreadSummary, canDelete(row),
+                projectName = row.projectId?.let { sidebarDisplay.projectNames[it] },
+                onOpen = onRecent, onMenuChange = { if (it) menuId = row.id else if (menuId == row.id) menuId = null },
+                onAction = { if (it == SidebarConversationAction.Delete) deleteTarget = row else onConversationAction(it, row) },
+              )
+            }
+            item("pinned-divider") { HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) }
+          }
+          val periods = SidebarOrdering.groupRecentByPeriod(unpinned)
+          if (periods.isEmpty()) {
+            item("recent-heading") {
+              SidebarSectionHeaderRow(
+                title = stringResource(R.string.conversations_recent),
+                trailing = if (pinned.isEmpty()) {
+                  { SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions) }
+                } else null,
+              )
+            }
+          } else {
+            periods.forEachIndexed { idx, (period, rows) ->
+              val titleRes = when (period) {
+                SidebarRecentPeriod.Today -> R.string.sidebar_period_today
+                SidebarRecentPeriod.Yesterday -> R.string.sidebar_period_yesterday
+                SidebarRecentPeriod.Older -> R.string.sidebar_period_older
+              }
+              item("period-${period.name}") {
+                SidebarSectionHeaderRow(
+                  title = stringResource(titleRes),
+                  trailing = if (pinned.isEmpty() && idx == 0) {
+                    { SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions) }
+                  } else null,
+                )
+              }
+              items(rows, key = { it.id }) { row ->
+                SidebarConversationRow(
+                  row, row.id == selectedConversationId, menuId == row.id,
+                  unreadByConversation[row.id], hasUnreadSummary, canDelete(row),
+                  projectName = row.projectId?.let { sidebarDisplay.projectNames[it] },
+                  onOpen = onRecent, onMenuChange = { if (it) menuId = row.id else if (menuId == row.id) menuId = null },
+                  onAction = { if (it == SidebarConversationAction.Delete) deleteTarget = row else onConversationAction(it, row) },
+                )
+              }
+            }
+          }
+          when {
+            loading -> item("loading") {
+              Box(Modifier.fillMaxWidth().height(44.dp).testTag("chat-sidebar-loading"),
+                contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+              }
+            }
+            loadError -> item("retry") {
+              SidebarRow(R.string.conversations_more_error, R.drawable.action_clock,
+                "chat-sidebar-retry", onClick = onRetry)
+            }
+            nextOffset != null -> item("load-more-$nextOffset") {
+              LaunchedEffect(state.open, nextOffset) {
+                if (state.open) onLoadMore()
+              }
+              SidebarRow(R.string.conversations_load_more, R.drawable.action_clock,
+                "chat-sidebar-load-more", onClick = onLoadMore)
+            }
+            recentConversations.isEmpty() -> item("empty") {
+              Text(stringResource(R.string.sidebar_no_conversations),
+                Modifier.padding(horizontal = 10.dp, vertical = 12.dp), color = scheme.onSurfaceVariant)
+            }
           }
         }
       }
@@ -471,14 +761,25 @@ private fun SidebarIcon(
 }
 
 @Composable
-private fun SidebarSectionHeader(@StringRes title: Int) {
-  Text(
-    text = stringResource(title),
-    style = MaterialTheme.typography.labelMedium,
-    fontWeight = FontWeight.SemiBold,
-    color = MaterialTheme.colorScheme.onSurfaceVariant,
-    modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 4.dp),
-  )
+private fun SidebarSectionHeaderRow(
+  title: String,
+  trailing: (@Composable () -> Unit)? = null,
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 2.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Text(
+      text = title,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = FontWeight.SemiBold,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    trailing?.invoke()
+  }
 }
 
 @Composable
@@ -527,12 +828,21 @@ private fun SidebarConversationRow(
   unreadItem: ConversationUnreadItem?,
   hasUnreadSummary: Boolean,
   canDelete: Boolean,
+  projectName: String? = null,
   onOpen: (String) -> Unit,
   onMenuChange: (Boolean) -> Unit,
   onAction: (SidebarConversationAction) -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
   val unreadCount = resolveConversationRowUnreadCount(unreadItem, conversation.unreadCount, hasUnreadSummary)
+  val running = unreadItem?.hasActiveRun ?: (!hasUnreadSummary && conversation.hasActiveRun)
+  val isZh = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language.startsWith("zh")
+  val relativeTime = SidebarOrdering.compactRelativeTime(
+    iso = conversation.updatedAt,
+    justNowLabel = stringResource(R.string.sidebar_time_just_now),
+    yesterdayLabel = if (isZh) stringResource(R.string.sidebar_period_yesterday) else "1d",
+    isZh = isZh,
+  )
   val unreadDescription = if (unreadCount > 0) {
     pluralStringResource(R.plurals.conversations_unread_messages, unreadCount, unreadCount)
   } else null
@@ -591,18 +901,36 @@ private fun SidebarConversationRow(
             selected = isSelected
             if (unreadDescription != null) stateDescription = unreadDescription
           }
-          .padding(horizontal = 12.dp, vertical = 12.dp)
+          .padding(horizontal = 10.dp, vertical = if (projectName.isNullOrBlank()) 10.dp else 8.dp)
           .testTag("chat-sidebar-conversation-${conversation.id}"),
       ) {
-        Text(
-          conversation.title.ifBlank { stringResource(R.string.assistant_action_new_chat) },
-          style = MaterialTheme.typography.bodyMedium,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
-        )
-        if (unreadCount > 0) {
+        if (running || unreadCount > 0) {
           Box(Modifier.size(7.dp).background(scheme.primary, CircleShape))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            conversation.title.ifBlank { stringResource(R.string.assistant_action_new_chat) },
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (!projectName.isNullOrBlank()) {
+            Text(
+              projectName,
+              style = MaterialTheme.typography.labelSmall,
+              color = scheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+        if (relativeTime.isNotEmpty()) {
+          Text(
+            relativeTime,
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant.copy(alpha = 0.85f),
+          )
         }
       }
     }
@@ -612,7 +940,8 @@ private fun SidebarConversationRow(
           SidebarConversationAction.MarkRead,
           SidebarConversationAction.Pin,
           SidebarConversationAction.Unpin,
-          SidebarConversationAction.Archive -> {
+          SidebarConversationAction.Archive,
+          SidebarConversationAction.Unarchive -> {
             onMenuChange(false)
             onAction(it)
           }
@@ -624,19 +953,25 @@ private fun SidebarConversationRow(
           }
         }
       }
-      if (canMarkRead) {
-        SidebarMenuItem(SidebarConversationAction.MarkRead, R.string.conversations_mark_read, R.drawable.action_check_circle, selectAction)
-      }
-      if (conversation.status == "pinned") {
-        SidebarMenuItem(SidebarConversationAction.Unpin, R.string.conversations_unpin, R.drawable.action_pin, selectAction)
+      if (conversation.status == "archived") {
+        SidebarMenuItem(SidebarConversationAction.Unarchive, R.string.conversations_unarchive, R.drawable.action_archive, selectAction)
+        HorizontalDivider(Modifier.padding(horizontal = 12.dp))
+        SidebarMenuItem(SidebarConversationAction.Delete, R.string.conversations_delete, R.drawable.action_delete, selectAction, canDelete)
       } else {
-        SidebarMenuItem(SidebarConversationAction.Pin, R.string.conversations_pin, R.drawable.action_pin, selectAction)
+        if (canMarkRead) {
+          SidebarMenuItem(SidebarConversationAction.MarkRead, R.string.conversations_mark_read, R.drawable.action_check_circle, selectAction)
+        }
+        if (conversation.status == "pinned") {
+          SidebarMenuItem(SidebarConversationAction.Unpin, R.string.conversations_unpin, R.drawable.action_pin, selectAction)
+        } else {
+          SidebarMenuItem(SidebarConversationAction.Pin, R.string.conversations_pin, R.drawable.action_pin, selectAction)
+        }
+        SidebarMenuItem(SidebarConversationAction.Rename, R.string.conversations_rename, R.drawable.sidebar_compose, selectAction)
+        SidebarMenuItem(SidebarConversationAction.Share, R.string.sidebar_share_conversation, R.drawable.message_share, selectAction)
+        SidebarMenuItem(SidebarConversationAction.Archive, R.string.conversations_archive, R.drawable.action_archive, selectAction)
+        HorizontalDivider(Modifier.padding(horizontal = 12.dp))
+        SidebarMenuItem(SidebarConversationAction.Delete, R.string.conversations_delete, R.drawable.action_delete, selectAction, canDelete)
       }
-      SidebarMenuItem(SidebarConversationAction.Rename, R.string.conversations_rename, R.drawable.sidebar_compose, selectAction)
-      SidebarMenuItem(SidebarConversationAction.Share, R.string.sidebar_share_conversation, R.drawable.message_share, selectAction)
-      SidebarMenuItem(SidebarConversationAction.Archive, R.string.conversations_archive, R.drawable.action_archive, selectAction)
-      HorizontalDivider(Modifier.padding(horizontal = 12.dp))
-      SidebarMenuItem(SidebarConversationAction.Delete, R.string.conversations_delete, R.drawable.action_delete, selectAction, canDelete)
     }
   }
 }

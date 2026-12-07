@@ -54,6 +54,8 @@ import { XopcChatView } from './ChatView';
 import { XopcSessionsView } from './SessionsView';
 import { XopcChatSidebar } from './ChatSidebar';
 import { XopcSessionsViewModel } from '../viewmodel/SessionsViewModel';
+import { XopcSidebarDisplayViewModel } from '../viewmodel/sidebarDisplayViewModel';
+import { XopcSidebarGroupBy, XopcSidebarSortBy } from '../common/sidebarPreferences';
 import { XopcSessionItem } from '../model/chat';
 import { XopcFloatingTabBar } from './FloatingTabBar';
 import { XopcEvent } from '../model/realtime';
@@ -236,6 +238,7 @@ export struct XopcHomeView {
   private moreWiggleTimer: number = -1;
   private moreCardFrames: Map<string, XopcMoreCardFrame> = new Map<string, XopcMoreCardFrame>();
   @Local sidebarSessions: XopcSessionsViewModel = new XopcSessionsViewModel(true);
+  @Local sidebarDisplay: XopcSidebarDisplayViewModel = new XopcSidebarDisplayViewModel();
   @Local sidebarMenuOpen: boolean = false;
   @Local sidebarDismissMenuRevision: number = 0;
   private sidebarConnectionRevision: number = gatewaySession.connectionRevision();
@@ -743,6 +746,7 @@ export struct XopcHomeView {
       );
     });
     void this.loadSidebarRecents();
+    void this.sidebarDisplay.restorePreferences(this.gatewayId);
     void this.ensureOrdinaryRoot();
     void this.restoreInitialChat();
     void this.refreshSpaces();
@@ -770,6 +774,7 @@ export struct XopcHomeView {
     clearInterval(this.attentionTimer);
     this.attention.dispose();
     this.sidebarSessions.dispose();
+    this.sidebarDisplay.dispose();
     try { accessibility.offAnimationReduceStateChange(this.onMotionChange); } catch (_) {}
   }
 
@@ -1179,11 +1184,26 @@ export struct XopcHomeView {
     }
     void this.attention.refresh();
     void this.loadSidebarRecents();
+    void this.loadSidebarDisplay();
+  }
+
+  private currentAssistantConversationId(): string {
+    return this.assistant.record?.conversationId || this.adaConversationId;
+  }
+
+  private async loadSidebarDisplay(): Promise<void> {
+    if (this.disposed || !gatewaySession.currentProfile()) return;
+    await this.sidebarDisplay.ensureLoaded(
+      this.visibleConversationId,
+      this.currentAssistantConversationId(),
+      this.sidebarSessions.items,
+    );
   }
 
   private resetSidebarSessions(): void {
     this.sidebarSessions.dispose();
     this.sidebarSessions = new XopcSessionsViewModel(true);
+    this.sidebarDisplay.resetForGateway(this.gatewayId || gatewaySession.currentProfile()?.gatewayId || '');
     this.sidebarConnectionRevision = gatewaySession.connectionRevision();
   }
 
@@ -1199,10 +1219,33 @@ export struct XopcHomeView {
 
   private async mutateSidebarConversation(item: XopcSessionItem, action: string): Promise<void> {
     const sessions = this.sidebarSessions;
-    if (!sessions.items.some((row: XopcSessionItem): boolean => row.key === item.key)) return;
+    const inRecent = sessions.items.some((row: XopcSessionItem): boolean => row.key === item.key);
+    if (action === 'unarchive' || !inRecent) {
+      const ok = await this.sidebarDisplay.performDirectAction(item, action);
+      if (!this.disposed && !ok && this.sidebarDisplay.mutationError) {
+        xopcToast(this.getUIContext(), userErrorMessage(this.sidebarDisplay.mutationError, 'save'));
+        return;
+      }
+      if (!this.disposed && ok) {
+        if (action === 'delete') this.onSessionChatUnavailable(item.key);
+        void this.loadSidebarRecents();
+        if (this.sidebarDisplay.groupBy === 'projects' && !this.sidebarDisplay.archivedOnly) {
+          void this.sidebarDisplay.loadProjects(
+            this.visibleConversationId,
+            this.currentAssistantConversationId(),
+            this.sidebarSessions.items,
+          );
+        }
+      }
+      return;
+    }
     await sessions.act([item], action, (id: string): void => { this.onSessionChatUnavailable(id); });
-    if (!this.disposed && this.sidebarSessions === sessions && sessions.actionError) {
-      xopcToast(this.getUIContext(), userErrorMessage(sessions.actionError, 'save'));
+    if (!this.disposed && this.sidebarSessions === sessions) {
+      if (sessions.actionError) {
+        xopcToast(this.getUIContext(), userErrorMessage(sessions.actionError, 'save'));
+      } else {
+        this.sidebarDisplay.applyLocalMutation(item, action);
+      }
     }
   }
 
@@ -2453,20 +2496,63 @@ export struct XopcHomeView {
             recentConversations: this.sidebarSessions.items.filter(
               (item: XopcSessionItem): boolean => item.status !== 'archived' &&
                 item.key !== (this.assistant.record?.conversationId || this.adaConversationId)),
-            actionsBusy: this.sidebarSessions.busy,
-            actionError: this.sidebarSessions.actionError,
+            actionsBusy: this.sidebarSessions.busy || this.sidebarDisplay.mutationBusy,
+            actionError: this.sidebarSessions.actionError || this.sidebarDisplay.mutationError,
             dismissMenuRevision: this.sidebarDismissMenuRevision,
             unreadByConversation: this.assistant.unreadByConversation,
             unreadVersion: this.assistant.unreadVersion,
             unreadSummaryLoaded: this.assistant.unreadSummaryLoaded,
+            display: this.sidebarDisplay,
             onMarkRead: (id: string, transcriptId: string, seq: number): void => {
               void this.assistant.markConversationRead(id, transcriptId, seq);
             },
-            onRename: (id: string, name: string): Promise<boolean> => this.sidebarSessions.rename(id, name),
+            onRename: async (id: string, name: string): Promise<boolean> => {
+              const ok = await this.sidebarSessions.rename(id, name);
+              if (ok) this.sidebarDisplay.applyRename(id, name);
+              return ok;
+            },
             onMutate: (item: XopcSessionItem, action: string): void => {
               void this.mutateSidebarConversation(item, action);
             },
             onMenuVisibilityChange: (open: boolean): void => { this.sidebarMenuOpen = open && this.sidebarOpen; },
+            onSetGroupBy: (next: XopcSidebarGroupBy): void => {
+              this.sidebarDisplay.setGroupBy(
+                next,
+                this.visibleConversationId,
+                this.currentAssistantConversationId(),
+                this.sidebarSessions.items,
+              );
+            },
+            onSetSortBy: (next: XopcSidebarSortBy): void => {
+              this.sidebarDisplay.setSortBy(next);
+            },
+            onSetArchivedOnly: (next: boolean): void => {
+              this.sidebarDisplay.setArchivedOnly(
+                next,
+                this.visibleConversationId,
+                this.currentAssistantConversationId(),
+                this.sidebarSessions.items,
+              );
+            },
+            onToggleProjectExpanded: (projectId: string): void => {
+              void this.sidebarDisplay.toggleProjectExpanded(projectId, this.currentAssistantConversationId());
+            },
+            onRetryProjects: (): void => {
+              void this.sidebarDisplay.loadProjects(
+                this.visibleConversationId,
+                this.currentAssistantConversationId(),
+                this.sidebarSessions.items,
+              );
+            },
+            onLoadMoreArchived: (): void => {
+              void this.sidebarDisplay.loadArchived(true, this.currentAssistantConversationId());
+            },
+            onRetryArchived: (): void => {
+              void this.sidebarDisplay.loadArchived(false, this.currentAssistantConversationId());
+            },
+            onCreateProject: (): void => {
+              this.openSidebarRoute({ page: 'project-create', itemId: '' });
+            },
             onOpenConversation: (id: string): void => { this.openSessionChat(id); },
             onLoadMore: (): void => { void this.loadSidebarRecents(true); },
             onRetry: (): void => { void this.loadSidebarRecents(this.sidebarSessions.hasMore); },
