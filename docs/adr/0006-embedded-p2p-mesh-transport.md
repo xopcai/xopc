@@ -29,7 +29,7 @@ xopc introduces a built-in, userspace peer-to-peer (P2P) remote access transport
    - Because existing mobile builds reject route lists containing unknown `DeviceRoute['kind']` values, `xopc-link` route metadata is emitted only via opt-in capability negotiation and the backward-compatible `v5` pairing invitation format (`https://link.xopc.ai/c#...` carrying `gatewayEndpointId`, `homeRelay`, and optional LAN direct hints alongside standard HTTPS `origins`). Existing paired devices continue working over FRP/Tailscale and can silently bootstrap `xopc-link` after upgrading.
 6. **Self-Hosted Lightweight Infrastructure on `xopc-platform`**:
    - `xopc-platform` hosts two stateless/lightweight supporting services alongside existing Nginx + PM2 + Certbot + systemd infrastructure without disturbing `frps` or shared SQLite services:
-     - **`iroh-relay`** (`relay.xopc.ai`: HTTPS/443 behind existing Nginx + `3478/UDP` STUN + optional `7842/UDP` QUIC address discovery) with platform-issued token gating against public relay abuse;
+     - **`iroh-relay`** (`relay.xopc.ai`: HTTPS/443 behind existing Nginx -> `127.0.0.1:3341` + `7842/UDP` QUIC Address Discovery with CertMode=`Reloading`) with rate limits and optional platform token gating;
      - **`iroh-dns-server`** (`discovery.xopc.ai`: Pkarr HTTPS behind existing Nginx, optional authoritative DNS) so mobile clients can always resolve a desktop's latest relay/address by its persistent `EndpointId` even after router IP changes.
 
 ## Context
@@ -73,7 +73,7 @@ flowchart TB
 
   subgraph Platform["xopc-platform VPS Infrastructure"]
     Nginx["Existing Nginx (:443 TLS / Certbot)"]
-    Relay["iroh-relay (relay.xopc.ai)<br/>127.0.0.1:3340 + 3478/UDP STUN"]
+    Relay["iroh-relay (relay.xopc.ai)<br/>127.0.0.1:3341 + 7842/UDP QUIC Discovery"]
     DNS["iroh-dns-server (discovery.xopc.ai)<br/>127.0.0.1:3350 Pkarr HTTPS"]
     FRP["Existing xopc-broker + frps<br/>(frp.xopc.ai, Unchanged)"]
     Nginx --> Relay

@@ -121,6 +121,23 @@ export const TunnelConfigSchema = z
 
 export type TunnelConfig = z.infer<typeof TunnelConfigSchema>;
 
+export const P2pLinkHttpsUrlSchema = z.string().url().refine((value) => {
+  const url = new URL(value);
+  return url.protocol === 'https:' && !url.username && !url.password;
+}, 'P2P link endpoints require HTTPS without URL credentials');
+
+export const P2pLinkConfigSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    autoStart: z.boolean().default(false),
+    relayUrls: z.array(P2pLinkHttpsUrlSchema).default(['https://relay.xopc.ai/']),
+    discoveryUrl: P2pLinkHttpsUrlSchema.default('https://discovery.xopc.ai/pkarr'),
+    disableRelays: z.boolean().default(false),
+  })
+  .prefault({});
+
+export type P2pLinkConfig = z.infer<typeof P2pLinkConfigSchema>;
+
 export const WorkspaceImportConfigSchema = z.object({
   /** Workspace-relative subdir for imported files. Default `imports`. */
   targetDir: z.string().default('imports'),

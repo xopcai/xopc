@@ -8,6 +8,7 @@ import { UserContextConfigSchema } from '../user-context/config.js';
 import { BrowserConfigSchema } from './schema/browser.js';
 import {
   GatewayConfigSchema,
+  P2pLinkConfigSchema,
   TunnelConfigSchema,
   WorkspaceConfigSchema,
 } from './schema/gateway-and-tunnel.js';
@@ -66,6 +67,7 @@ const BaseConfigSchema = z.object({
   browser: BrowserConfigSchema,
   computer: ComputerConfigSchema.prefault({}),
   tunnel: TunnelConfigSchema.optional(),
+  p2pLink: P2pLinkConfigSchema.optional(),
   workspace: WorkspaceConfigSchema,
   tools: ToolsConfigSchema,
   runtimeTools: RuntimeToolsConfigSchema,

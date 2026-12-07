@@ -1,0 +1,334 @@
+import { ArrowRight, Loader2, Power, Radio, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import useSWR from 'swr';
+
+import { Button } from '@/components/ui/button';
+import { CopyTextRow } from '@/components/ui/copy-text-row';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  fetchP2pLinkStatus,
+  startP2pLink,
+  stopP2pLink,
+  triggerP2pLinkNetworkRefresh,
+  type P2pLinkPeerPathKind,
+  type P2pLinkStatusResponse,
+} from '@/features/remote-access/remote-access-api';
+import {
+  SettingsFormSection,
+  SettingsFormSectionHeader,
+} from '@/features/settings/settings-form-section';
+import { messages } from '@/i18n/messages';
+import { cn } from '@/lib/cn';
+import { useGatewayStore } from '@/stores/gateway-store';
+import { useLocaleStore } from '@/stores/locale-store';
+
+function pathBadgeStyle(kind: P2pLinkPeerPathKind): string {
+  switch (kind) {
+    case 'direct_lan':
+    case 'direct_ipv6':
+    case 'direct_ipv4':
+      return 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300';
+    case 'relay':
+      return 'bg-amber-500/15 text-amber-700 dark:text-amber-300';
+    default:
+      return 'bg-surface-hover text-fg-muted';
+  }
+}
+
+function shortEndpointId(id: string): string {
+  return id.length > 20 ? `${id.slice(0, 10)}…${id.slice(-8)}` : id;
+}
+
+export function P2pLinkSection({ showConnectionGuide = false }: { showConnectionGuide?: boolean }) {
+  const language = useLocaleStore((s) => s.language);
+  const t = messages(language).remoteAccess.p2pLink;
+  const copyLabels = useMemo(
+    () => ({
+      copy: t.copyEndpointId,
+      copied: t.copied,
+      copyFailed: messages(language).clipboard.copyFailed,
+    }),
+    [language, t.copyEndpointId, t.copied],
+  );
+  const hasToken = Boolean(useGatewayStore((s) => s.conversationId));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const { data, error: statusError, mutate, isLoading, isValidating } = useSWR(
+    hasToken ? 'p2p-link-status' : null,
+    fetchP2pLinkStatus,
+    { refreshInterval: 10_000 },
+  );
+
+  useEffect(() => {
+    if (!hasToken) return;
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<P2pLinkStatusResponse>).detail;
+      if (detail && typeof detail.state === 'string') {
+        void mutate(detail, { revalidate: false });
+      }
+    };
+    window.addEventListener('p2p-link-status', handler);
+    return () => window.removeEventListener('p2p-link-status', handler);
+  }, [hasToken, mutate]);
+
+  const running = data?.state === 'running';
+  const connecting = data?.state === 'starting' || data?.state === 'reconnecting';
+  const binaryAvailable = data?.binaryAvailable !== false;
+
+  const pathLabel = useCallback(
+    (kind: P2pLinkPeerPathKind): string => {
+      switch (kind) {
+        case 'direct_lan':
+          return t.pathDirectLan;
+        case 'direct_ipv6':
+          return t.pathDirectIpv6;
+        case 'direct_ipv4':
+          return t.pathDirectIpv4;
+        case 'relay':
+          return t.pathRelay;
+        default:
+          return t.pathUnknown;
+      }
+    },
+    [t],
+  );
+
+  const onToggleStart = useCallback(
+    async (autoStart?: boolean) => {
+      setBusy(true);
+      setError(null);
+      try {
+        const next = await startP2pLink({
+          autoStart: autoStart ?? data?.config.autoStart ?? true,
+        });
+        await mutate(next, { revalidate: false });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [data?.config.autoStart, mutate],
+  );
+
+  const onStop = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await stopP2pLink();
+      await mutate(next, { revalidate: false });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [mutate]);
+
+  const onRefresh = useCallback(async () => {
+    setError(null);
+    try {
+      if (running) await triggerP2pLinkNetworkRefresh();
+      await mutate();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [mutate, running]);
+
+  const onToggleAutoStart = useCallback(async () => {
+    if (!data) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await startP2pLink({ autoStart: !data.config.autoStart });
+      await mutate(next, { revalidate: false });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [data, mutate]);
+
+  if (!hasToken) return null;
+
+  return (
+    <div className="flex max-w-3xl flex-col gap-5">
+      <SettingsFormSection>
+        <SettingsFormSectionHeader
+          icon={Radio}
+          title={t.title}
+          subtitle={t.subtitle}
+        />
+
+        {isLoading && !data ? (
+          <div className="mt-4 flex flex-col gap-3">
+            <Skeleton className="h-12 w-full rounded-lg" />
+            <Skeleton className="h-10 w-2/3 rounded-lg" />
+          </div>
+        ) : (
+          <div className="mt-4 flex flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-edge bg-surface-base/60 px-4 py-3">
+              <div className="flex items-center gap-3">
+                <span
+                  className={cn(
+                    'flex size-9 shrink-0 items-center justify-center rounded-lg',
+                    running
+                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                      : connecting
+                        ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                        : 'bg-surface-hover text-fg-muted',
+                  )}
+                >
+                  <Radio className="size-4" aria-hidden />
+                </span>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-fg">
+                      {running
+                        ? t.stateRunning
+                        : connecting
+                          ? t.stateConnecting
+                          : data?.state === 'error'
+                            ? t.stateError
+                            : t.stateStopped}
+                    </span>
+                    <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[11px] font-medium text-fg-muted">
+                      {t.pairedPeersCount.replace('{count}', String(data?.allowedPeerCount ?? 0))}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-fg-muted">
+                    {!binaryAvailable
+                      ? t.binaryMissing
+                      : running
+                        ? t.coexistHint
+                        : t.readyHint}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  disabled={busy || isValidating}
+                  onClick={() => void onRefresh()}
+                >
+                  <RefreshCw className={cn('size-3.5', isValidating && 'animate-spin')} aria-hidden />
+                  {t.refresh}
+                </Button>
+                {running || connecting ? (
+                  <Button variant="secondary" disabled={busy} onClick={() => void onStop()}>
+                    {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Power className="size-3.5" aria-hidden />}
+                    {t.disable}
+                  </Button>
+                ) : (
+                  <Button
+                    variant="primary"
+                    disabled={busy || !binaryAvailable}
+                    onClick={() => void onToggleStart(true)}
+                  >
+                    {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Power className="size-3.5" aria-hidden />}
+                    {t.enable}
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {error || statusError || data?.lastError ? (
+              <div className="rounded-xl bg-danger-soft px-4 py-3 text-xs text-danger-fg" role="alert">
+                {error ?? data?.lastError ?? (statusError instanceof Error ? statusError.message : t.statusFailed)}
+              </div>
+            ) : null}
+
+            {running && data?.endpointId ? (
+              <div className="flex flex-col gap-3 rounded-xl border border-edge bg-surface-base/40 p-4">
+                <div>
+                  <p className="mb-1.5 text-xs font-medium text-fg-muted">{t.endpointIdLabel}</p>
+                  <CopyTextRow text={data.endpointId} labels={copyLabels} />
+                </div>
+
+                <div className="grid gap-3 text-xs sm:grid-cols-2">
+                  <div className="rounded-lg bg-surface-hover/40 px-3 py-2">
+                    <p className="text-fg-subtle">{t.relayLabel}</p>
+                    <p className="mt-0.5 truncate font-mono text-fg">
+                      {data.disableRelays ? t.relaysDisabled : (data.relayUrls[0] ?? 'https://relay.xopc.ai/')}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-surface-hover/40 px-3 py-2">
+                    <p className="text-fg-subtle">{t.discoveryLabel}</p>
+                    <p className="mt-0.5 truncate font-mono text-fg">
+                      {data.discoveryUrl ?? '—'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-edge pt-3">
+                  <div className="flex items-center gap-2 text-xs text-fg-muted">
+                    <ShieldCheck className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden />
+                    <span>{t.e2eeNote}</span>
+                  </div>
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-fg">
+                    <input
+                      type="checkbox"
+                      className="size-3.5 rounded border-edge accent-accent"
+                      checked={Boolean(data.config.autoStart)}
+                      disabled={busy}
+                      onChange={() => void onToggleAutoStart()}
+                    />
+                    {t.autoStartLabel}
+                  </label>
+                </div>
+              </div>
+            ) : null}
+
+            {running ? (
+              <div className="rounded-xl border border-edge bg-surface-base/40 p-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold text-fg">{t.activePeersTitle}</h3>
+                  <span className="text-xs text-fg-subtle">{data?.activePeers.length ?? 0}</span>
+                </div>
+                {data && data.activePeers.length > 0 ? (
+                  <ul className="mt-3 flex flex-col gap-2">
+                    {data.activePeers.map((peer) => (
+                      <li
+                        key={peer.remote_endpoint_id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-hover/35 px-3 py-2 text-xs"
+                      >
+                        <span className="font-mono text-fg">{shortEndpointId(peer.remote_endpoint_id)}</span>
+                        <div className="flex items-center gap-2">
+                          <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', pathBadgeStyle(peer.selected_kind))}>
+                            {pathLabel(peer.selected_kind)}
+                          </span>
+                          {peer.rtt_ms !== null ? (
+                            <span className="font-mono text-fg-muted">{peer.rtt_ms} ms</span>
+                          ) : null}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-xs text-fg-muted">{t.noActivePeers}</p>
+                )}
+              </div>
+            ) : null}
+          </div>
+        )}
+      </SettingsFormSection>
+
+      {showConnectionGuide && running ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-accent-soft px-4 py-3">
+          <div className="flex items-center gap-2.5 text-sm text-fg">
+            <Smartphone className="size-4 text-accent" aria-hidden />
+            <span>{messages(language).remoteAccess.mobilePairingFlow.ready}</span>
+          </div>
+          <Button asChild variant="primary">
+            <Link to="/settings/devices?startDevicePairing=mobile">
+              {messages(language).remoteAccess.mobilePairingFlow.continue}
+              <ArrowRight className="size-4" aria-hidden />
+            </Link>
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
