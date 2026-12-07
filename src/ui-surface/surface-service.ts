@@ -14,8 +14,10 @@ import {
   UiSurfaceActionResponseSchema,
   UiSurfaceDisplayModeSchema,
   UiSurfaceIdSchema,
+  UiSurfaceStateSnapshotSchema,
   UiSurfaceStatusSchema,
   isGatewayScope,
+  resolveUiSurfaceSubmissionPolicy,
   type A2uiClientActionEnvelope,
   type A2uiSurfacePresentation,
   type A2uiV1ServerMessage,
@@ -26,6 +28,9 @@ import {
   type UiSurfaceActionBinding,
   type UiSurfaceActionBindingsMap,
   type UiSurfaceActionResponse,
+  type UiSurfaceStateSnapshot,
+  type UiSurfaceStatus,
+  type UiSurfaceSubmissionReceipt,
 } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
@@ -40,7 +45,9 @@ import {
   appendUiSurfaceDataPatches,
   createUiSurface,
   getUiSurface,
-  transitionUiSurfaceStatus,
+  getUiSurfaceActionExecution,
+  recordUiSurfaceActionExecution,
+  updateUiSurfaceActionExecutionResponse,
   type PersistedUiSurface,
 } from '../storage/sqlite/ui-surface-repository.js';
 import { createLogger } from '../utils/logger.js';
@@ -65,6 +72,8 @@ export interface UiSurfaceActionErrorResult {
   ok: false;
   code: UiSurfaceActionErrorCode;
   error: string;
+  status?: UiSurfaceStatus;
+  surfaceSnapshot?: UiSurfaceStateSnapshot;
   effects?: HostEffectSpec[];
 }
 
@@ -124,6 +133,141 @@ export type UiSurfaceAgentTurnSubmission = { accepted: true; runId?: string } | 
 export type UiSurfaceAgentTurnTrigger = (ctx: UiSurfaceAgentTurnTriggerContext) => Promise<UiSurfaceAgentTurnSubmission>;
 
 class UiSurfaceSubmissionConflict extends Error {}
+
+class UiSurfaceIdempotentReplay extends Error {
+  constructor(public readonly response: UiSurfaceActionResponse) {
+    super('Idempotent replay');
+  }
+}
+
+const UNSAFE_POINTER_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isSafeJsonPointer(pointer: string): boolean {
+  if (!pointer.startsWith('/') || pointer.length > 512) return false;
+  for (const raw of pointer.slice(1).split('/')) {
+    const decoded = raw.replace(/~1/g, '/').replace(/~0/g, '~');
+    if (UNSAFE_POINTER_SEGMENTS.has(decoded)) return false;
+  }
+  return true;
+}
+
+function extractBindingPointer(expr: unknown): string | null {
+  if (!isPlainRecord(expr)) return null;
+  if (typeof expr['@path'] === 'string' && isSafeJsonPointer(expr['@path'])) {
+    return expr['@path'];
+  }
+  if (typeof expr.path === 'string' && isSafeJsonPointer(expr.path)) {
+    return expr.path;
+  }
+  return null;
+}
+
+/**
+ * Extracts `updateDataModel` patches for submitted form fields by matching the clicked
+ * Button's `{ "@path": "/..." }` context bindings against `envelope.action.context`.
+ * Persisting these patches ensures page refreshes restore the exact values the user submitted.
+ */
+function buildSubmittedFormDataPatches(
+  surface: PersistedUiSurface,
+  envelope: A2uiClientActionEnvelope,
+): A2uiV1ServerMessage[] {
+  const byId = new Map<string, Record<string, unknown>>();
+  const collect = (messages: unknown) => {
+    if (!Array.isArray(messages)) return;
+    for (const msg of messages) {
+      if (!isPlainRecord(msg)) continue;
+      let components: unknown;
+      if (isPlainRecord(msg.createSurface) && Array.isArray(msg.createSurface.components)) {
+        components = msg.createSurface.components;
+      } else if (isPlainRecord(msg.updateComponents) && Array.isArray(msg.updateComponents.components)) {
+        components = msg.updateComponents.components;
+      }
+      if (!Array.isArray(components)) continue;
+      for (const comp of components) {
+        if (isPlainRecord(comp) && typeof comp.id === 'string' && comp.id.length > 0) {
+          byId.set(comp.id, comp);
+        }
+      }
+    }
+  };
+
+  collect(surface.spec);
+  collect(surface.dataPatches);
+
+  const buttonNode = byId.get(envelope.action.sourceComponentId);
+  if (!buttonNode || !isPlainRecord(buttonNode.action)) return [];
+
+  const actionObj = buttonNode.action;
+  const rawContextSpec = isPlainRecord(actionObj.event)
+    ? actionObj.event.context
+    : actionObj.context;
+  if (!isPlainRecord(rawContextSpec)) return [];
+
+  const patches: A2uiV1ServerMessage[] = [];
+  for (const [key, bindingExpr] of Object.entries(rawContextSpec)) {
+    if (patches.length >= UI_SURFACE_MAX_MESSAGES) break;
+    if (!Object.hasOwn(envelope.action.context, key)) continue;
+    const pointer = extractBindingPointer(bindingExpr);
+    if (!pointer) continue;
+    const parsedVal = z.json().safeParse(envelope.action.context[key]);
+    if (!parsedVal.success) continue;
+    patches.push({
+      version: A2UI_PROTOCOL_V1,
+      updateDataModel: {
+        surfaceId: surface.surfaceId,
+        path: pointer,
+        value: parsedVal.data,
+      },
+    });
+  }
+
+  return patches;
+}
+
+/** Builds a compact, client-safe state snapshot for 409 lock conflicts and realtime broadcasts. */
+export function buildUiSurfaceStateSnapshot(surface: PersistedUiSurface): UiSurfaceStateSnapshot {
+  return UiSurfaceStateSnapshotSchema.parse({
+    surfaceId: surface.surfaceId,
+    conversationId: surface.conversationId,
+    transcriptId: surface.transcriptId,
+    title: surface.title,
+    status: surface.status,
+    closeReason: surface.closeReason,
+    revision: surface.revision,
+    dataPatches: surface.dataPatches,
+    lastSubmission: surface.lastSubmission,
+  });
+}
+
+function buildSurfaceLockedError(surface: PersistedUiSurface, reason?: string): UiSurfaceActionErrorResult {
+  const latest = getUiSurface(surface.surfaceId) ?? surface;
+  return {
+    ok: false,
+    code: 'SURFACE_LOCKED',
+    error: reason ?? `UI surface "${latest.surfaceId}" is ${latest.status} and locked against further actions`,
+    status: latest.status,
+    surfaceSnapshot: buildUiSurfaceStateSnapshot(latest),
+  };
+}
+
+function replayStoredActionExecution(
+  surfaceId: string,
+  clientActionId: string | undefined,
+): UiSurfaceActionResponse | undefined {
+  if (!clientActionId) return undefined;
+  const existing = getUiSurfaceActionExecution(surfaceId, clientActionId);
+  if (!existing) return undefined;
+  const parsed = UiSurfaceActionResponseSchema.safeParse(existing.response);
+  if (!parsed.success) return undefined;
+  return UiSurfaceActionResponseSchema.parse({
+    ...parsed.data,
+    idempotentReplay: true,
+  });
+}
 
 export interface ExecuteUiSurfaceActionInput {
   surfaceId?: string;
@@ -443,12 +587,11 @@ export async function executeUiSurfaceAction(
     };
   }
 
-  if (surface.status !== 'active') {
-    return {
-      ok: false,
-      code: 'SURFACE_LOCKED',
-      error: `UI surface "${targetSurfaceId}" is ${surface.status} and locked against further actions`,
-    };
+  // True idempotency: if this clientActionId already succeeded, replay its cached 200 response
+  // even if the surface is now `submitted` or the component is locked.
+  const replayed = replayStoredActionExecution(surface.surfaceId, envelope.clientActionId);
+  if (replayed) {
+    return replayed;
   }
 
   const actionName = envelope.action.name;
@@ -457,6 +600,9 @@ export async function executeUiSurfaceAction(
     : undefined;
 
   if (!binding) {
+    if (surface.status !== 'active') {
+      return buildSurfaceLockedError(surface);
+    }
     log.warn(
       {
         surfaceId: surface.surfaceId,
@@ -473,18 +619,30 @@ export async function executeUiSurfaceAction(
     };
   }
 
+  // Side-effect-free host effects (e.g. open_product, set_display_mode) stay usable on
+  // submitted or superseded cards so users can still inspect linked resources; explicitly closed surfaces stay locked.
   if (binding.kind === 'host_effect') {
+    if (surface.status === 'closed' && surface.closeReason !== 'superseded') {
+      return buildSurfaceLockedError(surface);
+    }
     return UiSurfaceActionResponseSchema.parse({
       ok: true,
       surfaceId: surface.surfaceId,
       status: surface.status,
+      ...(surface.closeReason ? { closeReason: surface.closeReason } : {}),
       revision: surface.revision,
       messages: [],
       effects: [binding.effect],
     });
   }
 
+  if (surface.status !== 'active') {
+    return buildSurfaceLockedError(surface);
+  }
+
+  const policy = resolveUiSurfaceSubmissionPolicy(binding);
   const now = input.now ?? Date.now();
+  const actionId = envelope.clientActionId ?? `act_${randomUUID()}`;
 
   if (binding.kind === 'agent_turn') {
     const notAccepted = {
@@ -496,14 +654,37 @@ export async function executeUiSurfaceAction(
 
     const hiddenContextId = `hc_${randomUUID()}`;
     const summaryText = buildAgentTurnHiddenSummary(surface, envelope, binding);
+    const formPatchesV1 = buildSubmittedFormDataPatches(surface, envelope);
+    const responseMessages = projectA2uiDataPatchVersion(formPatchesV1, envelope.version);
+    const receiptBase: UiSurfaceSubmissionReceipt = {
+      actionId,
+      actionName,
+      sourceComponentId: envelope.action.sourceComponentId,
+      summaryText: summaryText.slice(0, 1_000),
+      submittedAtMs: now,
+    };
+
     let submittedSurface: PersistedUiSurface | undefined;
+
     const commitAcceptedAction = () => runSqliteWriteTransaction(() => {
-      const active = binding.lockOnSubmit
-        ? transitionUiSurfaceStatus({ surfaceId: surface.surfaceId, fromStatus: 'active', toStatus: 'submitted', now })
-        : getUiSurface(surface.surfaceId);
-      if (!active || active.status !== (binding.lockOnSubmit ? 'submitted' : 'active')) {
+      const concurrentReplay = replayStoredActionExecution(surface.surfaceId, envelope.clientActionId);
+      if (concurrentReplay) {
+        throw new UiSurfaceIdempotentReplay(concurrentReplay);
+      }
+
+      const nextStatus: UiSurfaceStatus = policy === 'once_per_surface' ? 'submitted' : 'active';
+      const updated = appendUiSurfaceDataPatches({
+        surfaceId: surface.surfaceId,
+        patches: formPatchesV1,
+        requireStatus: 'active',
+        status: nextStatus,
+        lastSubmission: receiptBase,
+        now,
+      });
+      if (!updated) {
         throw new UiSurfaceSubmissionConflict();
       }
+
       insertHiddenContext({
         id: hiddenContextId,
         conversationId: surface.conversationId,
@@ -519,15 +700,49 @@ export async function executeUiSurfaceAction(
         },
         now,
       });
-      submittedSurface = active;
+
+      const provisionalResponse = UiSurfaceActionResponseSchema.parse({
+        ok: true,
+        surfaceId: surface.surfaceId,
+        status: updated.status,
+        ...(updated.closeReason ? { closeReason: updated.closeReason } : {}),
+        revision: updated.revision,
+        messages: responseMessages,
+        effects: [],
+        hiddenContextId,
+        continuation: 'queued',
+        lastSubmission: receiptBase,
+      });
+
+      const inserted = recordUiSurfaceActionExecution({
+        actionId,
+        surfaceId: surface.surfaceId,
+        conversationId: surface.conversationId,
+        actionName,
+        sourceComponentId: envelope.action.sourceComponentId,
+        submissionPolicy: policy,
+        context: envelope.action.context,
+        response: provisionalResponse,
+        now,
+      });
+      if (!inserted) {
+        const raced = replayStoredActionExecution(surface.surfaceId, actionId);
+        if (raced) throw new UiSurfaceIdempotentReplay(raced);
+        throw new UiSurfaceSubmissionConflict();
+      }
+
+      submittedSurface = updated;
     });
 
     let submission: UiSurfaceAgentTurnSubmission;
     try {
       submission = await input.onTriggerAgentTurn({ surface, envelope, binding, hiddenContextId, summaryText, commitAcceptedAction });
     } catch (err) {
+      if (err instanceof UiSurfaceIdempotentReplay) {
+        return err.response;
+      }
       if (err instanceof UiSurfaceSubmissionConflict) {
-        return { ok: false, code: 'SURFACE_LOCKED', error: `UI surface "${surface.surfaceId}" is locked against further actions` };
+        return buildSurfaceLockedError(surface);
       }
       log.warn({ err, actionName, surfaceId: surface.surfaceId }, 'UI surface continuation submission failed');
       return notAccepted;
@@ -535,17 +750,32 @@ export async function executeUiSurfaceAction(
     if (!submission.accepted || !submittedSurface) return notAccepted;
 
     const triggeredRunId = submission.runId?.trim();
-    return UiSurfaceActionResponseSchema.parse({
+    const finalReceipt: UiSurfaceSubmissionReceipt = {
+      ...receiptBase,
+      ...(triggeredRunId ? { triggeredRunId } : {}),
+    };
+    const finalResponse = UiSurfaceActionResponseSchema.parse({
       ok: true,
       surfaceId: surface.surfaceId,
       status: submittedSurface.status,
+      ...(submittedSurface.closeReason ? { closeReason: submittedSurface.closeReason } : {}),
       revision: submittedSurface.revision,
-      messages: [],
+      messages: responseMessages,
       effects: [],
       hiddenContextId,
       continuation: triggeredRunId ? 'started' : 'queued',
       ...(triggeredRunId ? { triggeredRunId } : {}),
+      lastSubmission: finalReceipt,
     });
+
+    updateUiSurfaceActionExecutionResponse({
+      surfaceId: surface.surfaceId,
+      actionId,
+      response: finalResponse,
+      lastSubmission: finalReceipt,
+    });
+
+    return finalResponse;
   }
 
   // binding.kind === 'direct_capability'
@@ -667,43 +897,101 @@ export async function executeUiSurfaceAction(
 
   const rawPatches = await patchBuilder(patchCtx);
   const patchesV1 = z.array(A2uiV1ServerMessageSchema).max(UI_SURFACE_MAX_MESSAGES).parse(rawPatches);
-
-  const updatedSurface = appendUiSurfaceDataPatches({
-    surfaceId: surface.surfaceId,
-    patches: patchesV1,
-    now,
-  }) ?? surface;
-
-  let hiddenContextId: string | undefined;
-  if (binding.syncToModel === 'hidden_context') {
-    const hidden = insertHiddenContext({
-      conversationId: surface.conversationId,
-      transcriptId: surface.transcriptId,
-      sourceSurfaceId: surface.surfaceId,
-      sourceKind: 'a2ui_action',
-      summaryText: buildDirectCapabilityHiddenSummary(surface, envelope, binding),
-      payload: {
-        actionName,
-        sourceComponentId: envelope.action.sourceComponentId,
-        capabilityId: binding.capabilityId,
-        context: envelope.action.context,
-      },
-      now,
-    });
-    hiddenContextId = hidden.id;
-  }
-
   const responseMessages = projectA2uiDataPatchVersion(patchesV1, envelope.version);
 
-  return UiSurfaceActionResponseSchema.parse({
-    ok: true,
-    surfaceId: surface.surfaceId,
-    status: updatedSurface.status,
-    revision: updatedSurface.revision,
-    messages: responseMessages,
-    effects: [],
-    ...(hiddenContextId ? { hiddenContextId } : {}),
+  const directSummary = buildDirectCapabilityHiddenSummary(surface, envelope, binding);
+  const directReceipt: UiSurfaceSubmissionReceipt = {
+    actionId,
+    actionName,
+    sourceComponentId: envelope.action.sourceComponentId,
+    summaryText: directSummary.slice(0, 1_000),
+    submittedAtMs: now,
+  };
+
+  let finalDirectResponse: UiSurfaceActionResponse | undefined;
+  let directConflict = false;
+
+  runSqliteWriteTransaction(() => {
+    const concurrentReplay = replayStoredActionExecution(surface.surfaceId, envelope.clientActionId);
+    if (concurrentReplay) {
+      finalDirectResponse = concurrentReplay;
+      return;
+    }
+
+    const nextStatus: UiSurfaceStatus = policy === 'once_per_surface' ? 'submitted' : 'active';
+    const updatedSurface = appendUiSurfaceDataPatches({
+      surfaceId: surface.surfaceId,
+      patches: patchesV1,
+      requireStatus: 'active',
+      status: nextStatus,
+      ...(policy !== 'repeatable' ? { lastSubmission: directReceipt } : {}),
+      now,
+    });
+    if (!updatedSurface) {
+      directConflict = true;
+      return;
+    }
+
+    let hiddenContextId: string | undefined;
+    if (binding.syncToModel === 'hidden_context') {
+      const hidden = insertHiddenContext({
+        conversationId: surface.conversationId,
+        transcriptId: surface.transcriptId,
+        sourceSurfaceId: surface.surfaceId,
+        sourceKind: 'a2ui_action',
+        summaryText: directSummary,
+        payload: {
+          actionName,
+          sourceComponentId: envelope.action.sourceComponentId,
+          capabilityId: binding.capabilityId,
+          context: envelope.action.context,
+        },
+        now,
+      });
+      hiddenContextId = hidden.id;
+    }
+
+    const provisional = UiSurfaceActionResponseSchema.parse({
+      ok: true,
+      surfaceId: surface.surfaceId,
+      status: updatedSurface.status,
+      ...(updatedSurface.closeReason ? { closeReason: updatedSurface.closeReason } : {}),
+      revision: updatedSurface.revision,
+      messages: responseMessages,
+      effects: [],
+      ...(hiddenContextId ? { hiddenContextId } : {}),
+      ...(policy !== 'repeatable' ? { lastSubmission: directReceipt } : {}),
+    });
+
+    const inserted = recordUiSurfaceActionExecution({
+      actionId,
+      surfaceId: surface.surfaceId,
+      conversationId: surface.conversationId,
+      actionName,
+      sourceComponentId: envelope.action.sourceComponentId,
+      submissionPolicy: policy,
+      context: envelope.action.context,
+      response: provisional,
+      now,
+    });
+    if (!inserted) {
+      const raced = replayStoredActionExecution(surface.surfaceId, actionId);
+      if (raced) {
+        finalDirectResponse = raced;
+        return;
+      }
+      directConflict = true;
+      return;
+    }
+
+    finalDirectResponse = provisional;
   });
+
+  if (directConflict || !finalDirectResponse) {
+    return buildSurfaceLockedError(surface);
+  }
+
+  return finalDirectResponse;
 }
 
 // ---------------------------------------------------------------------------
