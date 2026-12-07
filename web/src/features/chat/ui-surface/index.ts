@@ -9,9 +9,12 @@ export { UiSurfaceHostEffectsLayer } from './ui-surface-host-effects-layer';
 export { UiSurfaceSidepaneHost } from './ui-surface-sidepane-host';
 export {
   getUiSurfaceSidepaneRenderer,
+  hydrateConversationUiSurfaces,
   registerUiSurfaceSidepaneRenderer,
   useUiSurfaceStore,
   type ModalSurfaceState,
   type UiSurfaceHostKind,
+  type UiSurfaceRuntimeSnapshot,
+  type UiSurfaceServerSnapshot,
   type UiSurfaceSidepaneRenderer,
 } from './ui-surface-store';

@@ -1149,6 +1149,9 @@ describe('background task result delivery', () => {
       ALTER TABLE discussion_transcript_segments DROP COLUMN is_gap_placeholder;
       ALTER TABLE discussion_transcript_segments DROP COLUMN words_json;
       ALTER TABLE discussion_transcript_segments DROP COLUMN track;
+      DROP TABLE IF EXISTS conversation_ui_surface_actions;
+      DROP TABLE IF EXISTS conversation_hidden_contexts;
+      DROP TABLE IF EXISTS conversation_ui_surfaces;
       DROP TABLE conversation_read_cursors;
       DROP TABLE external_agent_session_bindings;
       DROP TABLE image_generation_daily_usage; DROP TABLE image_generation_jobs;

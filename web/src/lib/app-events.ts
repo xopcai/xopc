@@ -47,6 +47,7 @@ export interface AppEventMap {
     name?: string;
     handoffUpdated?: boolean;
   };
+  'ui-surface-updated': unknown;
 }
 
 export type AppEventName = keyof AppEventMap;

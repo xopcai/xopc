@@ -24,6 +24,7 @@ import { z } from 'zod';
 import {
   appendUiSurfaceDataPatches,
   getUiSurface,
+  supersedeUiSurface,
   updateUiSurfaceState,
 } from '../../storage/sqlite/ui-surface-repository.js';
 import { projectA2uiV1MessagesToV09 } from '../../ui-surface/a2ui-projection.js';
@@ -84,11 +85,16 @@ const EmitA2uiSurfaceToolSchema = Type.Object({
   dataModel: Type.Optional(Type.Record(Type.String(), Type.Unknown(), {
     description: 'Optional initial JSON data model referenced by { "@path": "/..." } bindings.',
   })),
+  replacesSurfaceId: Type.Optional(Type.String({
+    minLength: 1,
+    maxLength: 128,
+    description: 'Optional ID of an earlier active surface in this conversation to mark superseded when issuing a revised replacement card.',
+  })),
   actionBindings: Type.Optional(Type.Record(Type.String(), Type.Unknown(), {
     description:
       'Optional allowlisted action bindings keyed by Button action name. Each entry must be ' +
-      '{ kind: "agent_turn", intent, lockOnSubmit?, summaryTemplate? } or ' +
-      '{ kind: "host_effect", effect }.',
+      '{ kind: "agent_turn", intent, lockOnSubmit?, supersedeOnUserMessage?, summaryTemplate? } or ' +
+      '{ kind: "host_effect", effect }. Decision/form agent_turn actions lock the surface after one submission by default (once_per_surface) and remain active across follow-up questions unless supersedeOnUserMessage is true.',
   })),
   fallbackMarkdown: Type.String({
     minLength: 1,
@@ -144,6 +150,7 @@ const UpdateA2uiSurfaceToolSchema = Type.Object({
 interface EmitA2uiSurfaceInput {
   title: string;
   surfaceId?: string;
+  replacesSurfaceId?: string;
   catalogId?: string;
   preferredDisplayMode?: UiSurfaceDisplayMode;
   components: unknown[];
@@ -554,6 +561,24 @@ export function createEmitA2uiSurfaceTool(
           fallbackMarkdown,
         });
 
+        if (params.replacesSurfaceId !== undefined) {
+          const parsedReplaced = UiSurfaceIdSchema.safeParse(params.replacesSurfaceId);
+          if (parsedReplaced.success && parsedReplaced.data !== surface.surfaceId) {
+            const superseded = supersedeUiSurface(parsedReplaced.data, conversationId);
+            if (superseded) {
+              deps.emitStreamEvent?.({
+                surfaceId: superseded.surfaceId,
+                kind: 'a2ui_surface',
+                operation: 'close',
+                revision: superseded.revision,
+                title: superseded.title,
+                status: 'closed',
+                closeReason: 'superseded',
+              });
+            }
+          }
+        }
+
         const delivery: ProductDeliveryEnvelope = {
           version: PRODUCT_DELIVERY_VERSION,
           operation: 'created',
@@ -565,6 +590,7 @@ export function createEmitA2uiSurfaceTool(
           kind: 'a2ui_surface',
           operation: 'open',
           revision: surface.revision,
+          title: surface.title,
           status: surface.status,
           messagesV1: presentation.messagesV1,
           ...(presentation.messagesV09 ? { messagesV09: presentation.messagesV09 } : {}),
@@ -794,7 +820,9 @@ export function createUpdateA2uiSurfaceTool(
           kind: 'a2ui_surface',
           operation,
           revision: updated.revision,
+          title: updated.title,
           status: updated.status,
+          ...(updated.closeReason ? { closeReason: updated.closeReason } : {}),
           ...(patchesV1.length > 0
             ? {
                 messagesV1: patchesV1,

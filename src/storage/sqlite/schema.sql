@@ -4343,7 +4343,9 @@ CREATE TABLE conversation_ui_surfaces (
   fallback_markdown TEXT NOT NULL,
   revision INTEGER NOT NULL DEFAULT 1 CHECK(revision >= 1),
   created_at_ms INTEGER NOT NULL,
-  updated_at_ms INTEGER NOT NULL
+  updated_at_ms INTEGER NOT NULL,
+  close_reason TEXT CHECK(close_reason IS NULL OR close_reason IN ('superseded', 'agent_closed')),
+  last_submission_json TEXT
 );
 
 CREATE INDEX idx_ui_surfaces_conv_transcript
@@ -4351,6 +4353,23 @@ CREATE INDEX idx_ui_surfaces_conv_transcript
 
 CREATE INDEX idx_ui_surfaces_conversation_updated
   ON conversation_ui_surfaces(conversation_id, updated_at_ms DESC);
+
+CREATE TABLE conversation_ui_surface_actions (
+  action_id TEXT NOT NULL,
+  surface_id TEXT NOT NULL REFERENCES conversation_ui_surfaces(surface_id) ON DELETE CASCADE,
+  conversation_id TEXT NOT NULL,
+  action_name TEXT NOT NULL,
+  source_component_id TEXT NOT NULL,
+  submission_policy TEXT NOT NULL
+    CHECK(submission_policy IN ('once_per_surface', 'once_per_action', 'repeatable')),
+  context_json TEXT NOT NULL DEFAULT '{}',
+  response_json TEXT NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (surface_id, action_id)
+);
+
+CREATE INDEX idx_ui_surface_actions_component
+  ON conversation_ui_surface_actions(surface_id, action_name, source_component_id);
 
 CREATE TABLE conversation_hidden_contexts (
   id TEXT PRIMARY KEY,

@@ -1,6 +1,9 @@
 import {
   HostEffectProductLocatorSchema,
   type HostEffectSpec,
+  type UiSurfaceActionDescriptor,
+  type UiSurfaceCloseReason,
+  type UiSurfaceStatus,
 } from '@xopcai/gateway-contract';
 import {
   Activity,
@@ -36,6 +39,7 @@ import {
   Layers,
   Link2,
   List as ListIcon,
+  Loader2,
   Lock,
   Mail,
   MessageSquare,
@@ -97,6 +101,11 @@ export interface A2uiCatalogRendererProps {
   rootId?: string;
   language: 'en' | 'zh';
   disabled?: boolean;
+  surfaceStatus?: UiSurfaceStatus;
+  closeReason?: UiSurfaceCloseReason | null;
+  pendingComponentId?: string | null;
+  selectedComponentId?: string | null;
+  actionDescriptors?: Record<string, UiSurfaceActionDescriptor>;
   onDataChange: (pointer: string, value: A2uiJsonValue) => void;
   onAction: (event: A2uiActionEvent) => void;
   onHostEffect?: (effect: HostEffectSpec) => void;
@@ -106,6 +115,11 @@ interface RenderContext {
   state: A2uiSurfaceState;
   language: 'en' | 'zh';
   disabled: boolean;
+  surfaceStatus?: UiSurfaceStatus;
+  closeReason?: UiSurfaceCloseReason | null;
+  pendingComponentId?: string | null;
+  selectedComponentId?: string | null;
+  actionDescriptors?: Record<string, UiSurfaceActionDescriptor>;
   onDataChange: (pointer: string, value: A2uiJsonValue) => void;
   onAction: (event: A2uiActionEvent) => void;
   onHostEffect: (effect: HostEffectSpec) => void;
@@ -929,20 +943,6 @@ function renderButtonNode(
   ctx: RenderContext,
 ) {
   const variantRaw = asDisplayString(resolveA2uiValue(node.variant, ctx.state.dataModel, scopePath));
-  const buttonDisabled =
-    ctx.disabled || Boolean(resolveA2uiValue(node.disabled, ctx.state.dataModel, scopePath));
-
-  let variant: ButtonVariant = 'secondary';
-  let extraClass = '';
-  if (variantRaw === 'primary' || node.primary === true) {
-    variant = 'primary';
-  } else if (variantRaw === 'borderless' || variantRaw === 'ghost') {
-    variant = 'ghost';
-    extraClass = 'text-accent-fg';
-  } else if (variantRaw === 'danger') {
-    variant = 'secondary';
-    extraClass = 'border-danger/35 bg-danger-soft text-danger-fg hover:bg-danger-soft/80';
-  }
 
   let actionName = '';
   let contextSpec: unknown;
@@ -954,6 +954,38 @@ function renderButtonNode(
       actionName = node.action.name;
       contextSpec = node.action.context;
     }
+  }
+
+  const descriptor = actionName ? ctx.actionDescriptors?.[actionName] : undefined;
+  const isHostEffect = descriptor?.kind === 'host_effect';
+  const isPendingThis = Boolean(ctx.pendingComponentId && ctx.pendingComponentId === node.id);
+  const isSelectedThis = Boolean(ctx.selectedComponentId && ctx.selectedComponentId === node.id);
+  const isFrozenSurface = ctx.surfaceStatus !== undefined && ctx.surfaceStatus !== 'active';
+  const canRunWhileFrozen =
+    isHostEffect
+    && (ctx.surfaceStatus === 'submitted'
+      || (ctx.surfaceStatus === 'closed' && ctx.closeReason === 'superseded'));
+
+  const lockedForButton = canRunWhileFrozen
+    ? Boolean(ctx.pendingComponentId)
+    : ctx.disabled || isFrozenSurface || Boolean(ctx.pendingComponentId);
+
+  const buttonDisabled =
+    lockedForButton || Boolean(resolveA2uiValue(node.disabled, ctx.state.dataModel, scopePath));
+
+  let variant: ButtonVariant = 'secondary';
+  let extraClass = '';
+  if (isSelectedThis) {
+    variant = 'secondary';
+    extraClass = 'border-success/40 bg-success-soft text-success-fg opacity-100';
+  } else if (variantRaw === 'primary' || node.primary === true) {
+    variant = 'primary';
+  } else if (variantRaw === 'borderless' || variantRaw === 'ghost') {
+    variant = 'ghost';
+    extraClass = 'text-accent-fg';
+  } else if (variantRaw === 'danger') {
+    variant = 'secondary';
+    extraClass = 'border-danger/35 bg-danger-soft text-danger-fg hover:bg-danger-soft/80';
   }
 
   const labelFallback = asDisplayString(
@@ -968,9 +1000,11 @@ function renderButtonNode(
     <Button
       variant={variant}
       disabled={buttonDisabled || !actionName}
-      className={cn('min-h-10 shrink-0 shadow-none sm:shadow-none', extraClass)}
+      className={cn('min-h-10 shrink-0 gap-1.5 shadow-none sm:shadow-none', extraClass)}
       data-a2ui-component="Button"
       data-a2ui-action={actionName || undefined}
+      data-a2ui-submitting={isPendingThis ? 'true' : undefined}
+      data-a2ui-selected={isSelectedThis ? 'true' : undefined}
       onClick={() => {
         if (!actionName || buttonDisabled) return;
         const context = resolveA2uiActionContext(contextSpec, ctx.state.dataModel, scopePath);
@@ -981,6 +1015,11 @@ function renderButtonNode(
         });
       }}
     >
+      {isPendingThis ? (
+        <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+      ) : isSelectedThis ? (
+        <Check className="size-3.5 shrink-0" aria-hidden="true" />
+      ) : null}
       {textLabel ?? (typeof node.child === 'string' && node.child.length > 0 ? (
         <A2uiNode id={node.child} scopePath={scopePath} depth={depth + 1} ctx={ctx} />
       ) : (
@@ -1430,6 +1469,11 @@ export function A2uiCatalogRenderer({
   rootId = 'root',
   language,
   disabled = false,
+  surfaceStatus,
+  closeReason,
+  pendingComponentId,
+  selectedComponentId,
+  actionDescriptors,
   onDataChange,
   onAction,
   onHostEffect,
@@ -1438,6 +1482,11 @@ export function A2uiCatalogRenderer({
     state,
     language,
     disabled,
+    surfaceStatus,
+    closeReason,
+    pendingComponentId,
+    selectedComponentId,
+    actionDescriptors,
     onDataChange,
     onAction,
     onHostEffect: onHostEffect ?? ((effect) => { dispatchHostEffect(effect); }),

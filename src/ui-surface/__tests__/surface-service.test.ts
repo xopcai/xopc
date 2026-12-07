@@ -24,7 +24,12 @@ import {
 import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/connection.js';
 import { listHiddenContextsForTranscript } from '../../storage/sqlite/hidden-context-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
-import { getUiSurface, updateUiSurfaceState } from '../../storage/sqlite/ui-surface-repository.js';
+import {
+  getUiSurface,
+  supersedeOptInAgentTurnSurfacesForTranscript,
+  supersedeUiSurface,
+  updateUiSurfaceState,
+} from '../../storage/sqlite/ui-surface-repository.js';
 import {
   buildProjectComparisonSurface,
   executeUiSurfaceAction,
@@ -760,5 +765,249 @@ describe('ui-surface service', () => {
         },
       },
     ]);
+  });
+
+  it('persists submitted form @path values, replays clientActionId idempotently, and returns 409 snapshot on duplicate submit', async () => {
+    setupDb();
+
+    persistA2uiSurface({
+      surfaceId: 'surface_idempotent_form',
+      conversationId: 'conv-1',
+      transcriptId: 'tr-1',
+      title: 'Rollout Config',
+      messagesV1: [
+        {
+          version: A2UI_PROTOCOL_V1,
+          createSurface: {
+            surfaceId: 'surface_idempotent_form',
+            catalogId: A2UI_V1_BASIC_CATALOG_ID,
+            components: [
+              { id: 'root', component: 'Column', children: ['env', 'submit_btn', 'open_doc'] },
+              { id: 'env', component: 'TextField', value: { '@path': '/form/env' } },
+              {
+                id: 'submit_btn',
+                component: 'Button',
+                label: 'Confirm',
+                action: {
+                  event: {
+                    name: 'confirmRollout',
+                    context: { env: { '@path': '/form/env' }, percent: { '@path': '/form/percent' } },
+                  },
+                },
+              },
+              {
+                id: 'open_doc',
+                component: 'Button',
+                label: 'Open Doc',
+                action: { event: { name: 'openDoc', context: {} } },
+              },
+            ],
+            dataModel: { form: { env: 'staging', percent: 10 } },
+          },
+        },
+      ],
+      actionBindings: {
+        confirmRollout: {
+          kind: 'agent_turn',
+          intent: 'confirm_rollout',
+          lockOnSubmit: true,
+          summaryTemplate: 'Rollout {{env}} at {{percent}}%',
+        },
+        openDoc: {
+          kind: 'host_effect',
+          effect: { kind: 'open_product', locator: { kind: 'note', id: 'note-doc' } },
+        },
+      },
+      fallbackMarkdown: 'Rollout config',
+    });
+
+    const onTriggerAgentTurn = vi.fn(async ({ commitAcceptedAction }) => {
+      commitAcceptedAction();
+      return { accepted: true as const, runId: 'run-idem-1' };
+    });
+
+    const first = await executeUiSurfaceAction({
+      surfaceId: 'surface_idempotent_form',
+      envelope: {
+        ...makeEnvelope({
+          name: 'confirmRollout',
+          surfaceId: 'surface_idempotent_form',
+          sourceComponentId: 'submit_btn',
+          context: { env: 'production', percent: 50, spoofedUnboundField: 'hacked' },
+        }),
+        clientActionId: '11111111-1111-4111-8111-111111111111',
+      },
+      onTriggerAgentTurn,
+      now: 5000,
+    });
+
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error('expected first ok');
+    expect(first.status).toBe('submitted');
+    expect(first.lastSubmission).toMatchObject({
+      actionId: '11111111-1111-4111-8111-111111111111',
+      actionName: 'confirmRollout',
+      sourceComponentId: 'submit_btn',
+      summaryText: 'Rollout production at 50%',
+      triggeredRunId: 'run-idem-1',
+    });
+    expect(first.messages).toEqual([
+      {
+        version: A2UI_PROTOCOL_V1,
+        updateDataModel: { surfaceId: 'surface_idempotent_form', path: '/form/env', value: 'production' },
+      },
+      {
+        version: A2UI_PROTOCOL_V1,
+        updateDataModel: { surfaceId: 'surface_idempotent_form', path: '/form/percent', value: 50 },
+      },
+    ]);
+
+    // Persisted surface retains submitted form values & lastSubmission receipt for reload hydration.
+    const persisted = getUiSurface('surface_idempotent_form');
+    expect(persisted?.status).toBe('submitted');
+    expect(persisted?.lastSubmission?.summaryText).toBe('Rollout production at 50%');
+    expect(persisted?.dataPatches).toHaveLength(2);
+
+    // Same clientActionId replays cached 200 without invoking onTriggerAgentTurn again.
+    const replay = await executeUiSurfaceAction({
+      surfaceId: 'surface_idempotent_form',
+      envelope: {
+        ...makeEnvelope({
+          name: 'confirmRollout',
+          surfaceId: 'surface_idempotent_form',
+          sourceComponentId: 'submit_btn',
+          context: { env: 'production', percent: 50, spoofedUnboundField: 'hacked' },
+        }),
+        clientActionId: '11111111-1111-4111-8111-111111111111',
+      },
+      onTriggerAgentTurn,
+      now: 6000,
+    });
+    expect(replay.ok).toBe(true);
+    if (!replay.ok) throw new Error('expected replay ok');
+    expect(replay.idempotentReplay).toBe(true);
+    expect(replay.triggeredRunId).toBe('run-idem-1');
+    expect(onTriggerAgentTurn).toHaveBeenCalledTimes(1);
+
+    // Different clientActionId returns 409 SURFACE_LOCKED with full self-healing snapshot.
+    const duplicate = await executeUiSurfaceAction({
+      surfaceId: 'surface_idempotent_form',
+      envelope: {
+        ...makeEnvelope({
+          name: 'confirmRollout',
+          surfaceId: 'surface_idempotent_form',
+          sourceComponentId: 'submit_btn',
+          context: { env: 'staging', percent: 20 },
+        }),
+        clientActionId: '22222222-2222-4222-8222-222222222222',
+      },
+      onTriggerAgentTurn,
+      now: 7000,
+    });
+    expect(duplicate).toMatchObject({
+      ok: false,
+      code: 'SURFACE_LOCKED',
+      status: 'submitted',
+      surfaceSnapshot: {
+        surfaceId: 'surface_idempotent_form',
+        status: 'submitted',
+        closeReason: null,
+        lastSubmission: {
+          sourceComponentId: 'submit_btn',
+          summaryText: 'Rollout production at 50%',
+        },
+      },
+    });
+    expect(onTriggerAgentTurn).toHaveBeenCalledTimes(1);
+
+    // Side-effect-free host_effect stays usable on a submitted surface.
+    const hostEffectAfterSubmit = await executeUiSurfaceAction({
+      surfaceId: 'surface_idempotent_form',
+      envelope: makeEnvelope({
+        name: 'openDoc',
+        surfaceId: 'surface_idempotent_form',
+        sourceComponentId: 'open_doc',
+        context: {},
+      }),
+    });
+    expect(hostEffectAfterSubmit).toMatchObject({
+      ok: true,
+      status: 'submitted',
+      effects: [{ kind: 'open_product', locator: { kind: 'note', id: 'note-doc' } }],
+    });
+  });
+
+  it('supersedes only opt-in supersedeOnUserMessage surfaces or explicit replacements while keeping normal forms active', async () => {
+    setupDb();
+
+    persistA2uiSurface({
+      surfaceId: 'surf_normal_form',
+      conversationId: 'conv-1',
+      transcriptId: 'tr-1',
+      title: 'Release Form',
+      messagesV1: [
+        { version: A2UI_PROTOCOL_V1, createSurface: { surfaceId: 'surf_normal_form', catalogId: A2UI_V1_BASIC_CATALOG_ID } },
+      ],
+      actionBindings: {
+        submitForm: { kind: 'agent_turn', intent: 'submit_form', lockOnSubmit: true },
+      },
+      fallbackMarkdown: 'Release Form',
+    });
+
+    persistA2uiSurface({
+      surfaceId: 'surf_ephemeral_confirm',
+      conversationId: 'conv-1',
+      transcriptId: 'tr-1',
+      title: 'Quick Confirm',
+      messagesV1: [
+        { version: A2UI_PROTOCOL_V1, createSurface: { surfaceId: 'surf_ephemeral_confirm', catalogId: A2UI_V1_BASIC_CATALOG_ID } },
+      ],
+      actionBindings: {
+        confirmNow: {
+          kind: 'agent_turn',
+          intent: 'confirm_now',
+          lockOnSubmit: true,
+          supersedeOnUserMessage: true,
+        },
+        openDoc: { kind: 'host_effect', effect: { kind: 'open_product', locator: { kind: 'note', id: 'n-1' } } },
+      },
+      fallbackMarkdown: 'Quick Confirm',
+    });
+
+    const superseded = supersedeOptInAgentTurnSurfacesForTranscript('conv-1', 'tr-1', 9000);
+    expect(superseded.map((s) => s.surfaceId)).toEqual(['surf_ephemeral_confirm']);
+    expect(getUiSurface('surf_ephemeral_confirm')).toMatchObject({
+      status: 'closed',
+      closeReason: 'superseded',
+    });
+    // Ordinary form remains active so user can ask follow-up questions before submitting.
+    expect(getUiSurface('surf_normal_form')).toMatchObject({
+      status: 'active',
+      closeReason: null,
+    });
+
+    // Side-effect-free host_effect stays usable on a superseded card.
+    const hostOnSuperseded = await executeUiSurfaceAction({
+      surfaceId: 'surf_ephemeral_confirm',
+      envelope: makeEnvelope({
+        name: 'openDoc',
+        surfaceId: 'surf_ephemeral_confirm',
+        sourceComponentId: 'btn_doc',
+        context: {},
+      }),
+    });
+    expect(hostOnSuperseded).toMatchObject({
+      ok: true,
+      status: 'closed',
+      closeReason: 'superseded',
+    });
+
+    // Explicit replacement supersedes a normal form cleanly.
+    const replaced = supersedeUiSurface('surf_normal_form', 'conv-1', 9500);
+    expect(replaced).toMatchObject({
+      surfaceId: 'surf_normal_form',
+      status: 'closed',
+      closeReason: 'superseded',
+    });
   });
 });

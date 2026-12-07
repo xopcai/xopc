@@ -374,8 +374,16 @@ export {
   updateUiSurfaceState,
   transitionUiSurfaceStatus,
   deleteUiSurface,
+  getUiSurfaceActionExecution,
+  hasCompletedUiSurfaceComponentAction,
+  listCompletedUiSurfaceComponentIds,
+  recordUiSurfaceActionExecution,
+  updateUiSurfaceActionExecutionResponse,
+  supersedeUiSurface,
+  supersedeOptInAgentTurnSurfacesForTranscript,
   type CreateUiSurfaceInput,
   type PersistedUiSurface,
+  type PersistedUiSurfaceActionExecution,
 } from './ui-surface-repository.js';
 export {
   insertHiddenContext,

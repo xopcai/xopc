@@ -430,14 +430,93 @@ describe('update_a2ui_surface tool', () => {
 
     const finalized = getUiSurface('progress_board_1');
     expect(finalized?.status).toBe('closed');
+    expect(finalized?.closeReason).toBe('agent_closed');
     expect(finalized?.title).toBe('Build Complete');
     expect(finalized?.fallbackMarkdown).toBe('Build complete: 100% (42 checks passed).');
     expect(finalized?.dataPatches).toHaveLength(4);
     expect(emitted[2]).toMatchObject({
       surfaceId: 'progress_board_1',
       operation: 'close',
+      title: 'Build Complete',
       status: 'closed',
+      closeReason: 'agent_closed',
     });
+  });
+
+  it('supersedes a prior surface in the same conversation via replacesSurfaceId and emits title + closeReason', async () => {
+    setupDb();
+    const emitted: AgentStreamUiSurfacePayload[] = [];
+    const emitStreamEvent = vi.fn((payload: AgentStreamUiSurfacePayload) => {
+      emitted.push(AgentStreamUiSurfacePayloadSchema.parse(payload));
+    });
+
+    const emitConv1 = createEmitA2uiSurfaceTool({
+      getConversationId: () => 'conv-1',
+      getTranscriptId: () => 'tr-1',
+      emitStreamEvent,
+    });
+    const emitConv2 = createEmitA2uiSurfaceTool({
+      getConversationId: () => 'conv-2',
+      getTranscriptId: () => 'tr-2',
+      emitStreamEvent,
+    });
+
+    await emitConv1.execute('call-old', {
+      surfaceId: 'plan_v1',
+      title: 'Plan v1',
+      components: [{ id: 'root', component: 'Text', text: 'Draft 1' }],
+      fallbackMarkdown: 'Draft 1',
+    });
+    await emitConv2.execute('call-other-conv', {
+      surfaceId: 'other_conv_card',
+      title: 'Other Conversation Card',
+      components: [{ id: 'root', component: 'Text', text: 'Private' }],
+      fallbackMarkdown: 'Private',
+    });
+
+    const replaceRes = await emitConv1.execute('call-new', {
+      surfaceId: 'plan_v2',
+      title: 'Plan v2',
+      replacesSurfaceId: 'plan_v1',
+      components: [{ id: 'root', component: 'Text', text: 'Draft 2' }],
+      fallbackMarkdown: 'Draft 2',
+    });
+    expect(parseToolText(replaceRes)).toMatchObject({ ok: true, surfaceId: 'plan_v2' });
+
+    const superseded = getUiSurface('plan_v1');
+    expect(superseded?.status).toBe('closed');
+    expect(superseded?.closeReason).toBe('superseded');
+    expect(superseded?.revision).toBe(2);
+
+    const closeEvent = emitted.find((e) => e.surfaceId === 'plan_v1' && e.operation === 'close');
+    expect(closeEvent).toMatchObject({
+      surfaceId: 'plan_v1',
+      operation: 'close',
+      revision: 2,
+      title: 'Plan v1',
+      status: 'closed',
+      closeReason: 'superseded',
+    });
+
+    const openEvent = emitted.find((e) => e.surfaceId === 'plan_v2' && e.operation === 'open');
+    expect(openEvent).toMatchObject({
+      surfaceId: 'plan_v2',
+      operation: 'open',
+      revision: 1,
+      title: 'Plan v2',
+      status: 'active',
+    });
+
+    // Cross-conversation replacesSurfaceId must not supersede another conversation's surface.
+    await emitConv1.execute('call-cross-replace', {
+      surfaceId: 'plan_v3',
+      title: 'Plan v3',
+      replacesSurfaceId: 'other_conv_card',
+      components: [{ id: 'root', component: 'Text', text: 'Draft 3' }],
+      fallbackMarkdown: 'Draft 3',
+    });
+    expect(getUiSurface('other_conv_card')?.status).toBe('active');
+    expect(getUiSurface('other_conv_card')?.closeReason).toBeNull();
   });
 
   it('blocks cross-conversation updates and rejects invalid paths cleanly', async () => {
