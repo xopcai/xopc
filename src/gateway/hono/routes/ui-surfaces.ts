@@ -4,6 +4,8 @@ import {
   A2uiServerMessageSchema,
   UI_SURFACE_ACTION_ROUTE_PREFIX,
   UiSurfaceIdSchema,
+  resolveUiSurfaceSubmissionPolicy,
+  type UiSurfaceActionDescriptor,
 } from '@xopcai/gateway-contract';
 import type { Hono, MiddlewareHandler } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
@@ -22,6 +24,7 @@ import {
 } from '../../../storage/sqlite/ui-surface-repository.js';
 import { projectA2uiDataPatchVersion } from '../../../ui-surface/a2ui-projection.js';
 import {
+  buildUiSurfaceStateSnapshot,
   executeUiSurfaceAction,
   type UiSurfaceActionErrorCode,
   type UiSurfaceAgentTurnTrigger,
@@ -152,6 +155,19 @@ function parseListLimit(raw: string | undefined): number {
   return Math.max(1, Math.min(parsed, 500));
 }
 
+function serializeActionDescriptorsForHttp(
+  surface: PersistedUiSurface,
+): Record<string, UiSurfaceActionDescriptor> {
+  const descriptors: Record<string, UiSurfaceActionDescriptor> = {};
+  for (const [actionName, binding] of Object.entries(surface.actionBindings)) {
+    descriptors[actionName] = {
+      kind: binding.kind,
+      submissionPolicy: resolveUiSurfaceSubmissionPolicy(binding),
+    };
+  }
+  return descriptors;
+}
+
 /**
  * Serializes a persisted UI surface for HTTP consumers without exposing
  * internal capability IDs or server-side scope policy details from `actionBindings`.
@@ -168,12 +184,15 @@ function serializeUiSurfaceForHttp(surface: PersistedUiSurface) {
     title: surface.title,
     preferredDisplayMode: surface.preferredDisplayMode,
     status: surface.status,
+    closeReason: surface.closeReason,
     spec: surface.spec,
     dataPatches: surface.dataPatches,
     uiMeta: surface.uiMeta,
     fallbackMarkdown: surface.fallbackMarkdown,
+    lastSubmission: surface.lastSubmission,
     revision: surface.revision,
     allowedActions: Object.keys(surface.actionBindings),
+    actionDescriptors: serializeActionDescriptorsForHttp(surface),
     createdAtMs: surface.createdAtMs,
     updatedAtMs: surface.updatedAtMs,
   };
@@ -293,6 +312,13 @@ export function registerUiSurfaceRoutes(
 
       if (!result.ok) {
         return c.json(result, uiSurfaceErrorStatus(result.code));
+      }
+
+      if (!result.idempotentReplay && result.effects.length === 0) {
+        const latest = getUiSurface(surfaceId.data);
+        if (latest) {
+          deps.service?.emit?.('ui_surface.updated', buildUiSurfaceStateSnapshot(latest));
+        }
       }
 
       return c.json(result, 200);

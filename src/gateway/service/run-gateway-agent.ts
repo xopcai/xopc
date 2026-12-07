@@ -28,8 +28,10 @@ import { resolveExecutionContext } from '../../tasks/execution-context.js';
 import { TaskRunCoordinator } from '../../tasks/task-run-coordinator.js';
 import { TaskRunRepository } from '../../tasks/task-run-repository.js';
 import {
+  getUiSurface,
   updateInteractionStateFromMessage,
 } from '../../storage/sqlite/index.js';
+import { buildUiSurfaceStateSnapshot } from '../../ui-surface/surface-service.js';
 import type {
   AgentRunEndedEvent,
   AgentStreamRunStatus,
@@ -250,6 +252,12 @@ export async function *runGatewayAgent(
           ? { principalId: interactionActor.principalId, scope: 'workspace.write' as const }
           : undefined;
         publishRealtime(runTopic, event.type, event, audience);
+        if (event.type === 'ui_surface') {
+          const latestSurface = getUiSurface(event.payload.surfaceId);
+          if (latestSurface) {
+            publishRealtime('gateway', 'ui_surface.updated', buildUiSurfaceStateSnapshot(latestSurface));
+          }
+        }
       }
       yield event;
     }
