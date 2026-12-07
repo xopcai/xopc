@@ -64,9 +64,33 @@ Pass `--arm candidate --extra-prompt-file ./candidate-ui-rules.md` (or edit `ski
 - `summary.json` — route accuracy, per-route F1, UI suppression rate (TNR), over/under-escalation rates, confusion matrix
 - `report.md` — Markdown report ready for PR review
 
+### 5. Stage 2 — Multi-Turn UI Evolution (EvoGenUI-Bench Style)
+
+Evaluates 6 realistic 3-turn episodes (`MT01`–`MT06`, 18 turns total) across `update_a2ui_surface` in-place reuse, `chat_preview/revise` feature retention, and cross-turn Adjacent Pass Retention (APR):
+
+```bash
+pnpm run eval:ui:multiturn -- --fixture-only --out /tmp/xopc-ui-mt-fixture
+XOPC_UI_EVAL_LIVE=1 pnpm run eval:ui:multiturn -- --model openai/gpt-6.1-sol --concurrency 3 --out .xopc-evals/ui-multiturn-gpt
+```
+
+### 6. Stage 3 — `chat_preview` Playwright Visual & Runtime Interactivity (ArtifactsBench Style)
+
+Renders `chat_preview` artifacts inside xopc's exact CSP-enforced sandboxed iframe in headless Playwright, captures 3-stage temporal screenshots (`before.png` / `during.png` / `after.png`), verifies zero JS/CSP errors + zero horizontal overflow + real DOM/style/pixel state mutations, and optionally runs a multimodal MLLM-as-a-UI-Judge:
+
+```bash
+# Offline probe verification (1 golden pass + 2 intentional broken/dead-button failures)
+pnpm run eval:ui:visual -- --fixture-only --out /tmp/xopc-ui-visual-fixture
+
+# Audit real previews generated in Stage 1 & Stage 2 runs with MLLM visual judge
+pnpm run eval:ui:visual \
+  --from-eval-dir .xopc-evals/ui-candidate-gpt-6.1-sol-dev,.xopc-evals/ui-hardened-deepseek-4.1-flash-dev,.xopc-evals/ui-multiturn-gpt-6.1-sol,.xopc-evals/ui-hardened-deepseek-4.1-flash-mt \
+  --judge-model openai/gpt-6.1-sol \
+  --out .xopc-evals/chat-preview-visual-comparison
+```
+
 ## Checks & Unit Tests
 
 ```bash
 pnpm run eval:ui:check
-pnpm exec vitest run --project=scripts scripts/__tests__/conversational-ui-evaluation.test.ts
+pnpm exec vitest run --project=scripts scripts/__tests__/conversational-ui-evaluation.test.ts scripts/__tests__/conversational-ui-multiturn.test.ts scripts/__tests__/chat-preview-visual-eval.test.ts
 ```

@@ -71,11 +71,12 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
 
   async createSession(sessionId: string): Promise<void> {
     if (this.sessions.has(sessionId)) return;
+    const conversationId = this.options.getConversationId?.(sessionId);
     const reply = await this.invoke({
       version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
       op: 'createSession',
       sessionId,
-      conversationId: this.options.getConversationId?.(sessionId),
+      ...(conversationId ? { conversationId } : {}),
     });
     if (!reply.ok) {
       throw new Error(reply.error?.message || 'Failed to create desktop built-in browser session.');
@@ -189,11 +190,12 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
     input: BrowserActionInput,
     signal?: AbortSignal,
   ): Promise<BrowserControlResult> {
+    const conversationId = this.options.getConversationId?.(sessionId);
     const reply = await this.invoke({
       version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
       op: 'action',
       sessionId,
-      conversationId: this.options.getConversationId?.(sessionId),
+      ...(conversationId ? { conversationId } : {}),
       input,
       policy: this.buildPolicy(),
     }, signal);
@@ -227,11 +229,12 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
 
   private async invoke(request: DesktopManagedBrowserRequest, signal?: AbortSignal): Promise<DesktopManagedBrowserReply> {
     const tool = this.requireTool();
+    const sanitized = stripUndefined(request) as Record<string, unknown>;
     const response = await this.options.endpointTools.invocations.invoke({
       endpointId: this.options.endpointId,
       toolCallId: `desktop-managed-browser:${randomUUID()}`,
       toolName: DESKTOP_MANAGED_BROWSER_TOOL,
-      arguments: request as unknown as Record<string, unknown>,
+      arguments: sanitized,
       descriptorRevision: tool.revision,
       signal,
     });
@@ -241,4 +244,18 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
     }
     return jsonPart.value as DesktopManagedBrowserReply;
   }
+}
+
+function stripUndefined(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => (item === undefined ? null : stripUndefined(item)));
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) out[k] = stripUndefined(v);
+    }
+    return out;
+  }
+  return value;
 }

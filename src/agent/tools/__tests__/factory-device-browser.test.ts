@@ -235,3 +235,85 @@ it('enables Electron fallback on default extension runtime and switches back to 
 
   await factory.shutdownBrowser();
 });
+
+it('does not inject a non-browser mobile endpoint target into browser_use', async () => {
+  vi.mocked(createBrowserDriver).mockReset();
+  vi.mocked(checkBrowserReadiness).mockReset();
+  vi.mocked(checkBrowserReadiness).mockResolvedValue(null);
+
+  const convId = randomUUID();
+  const mobileEndpoint = {
+    endpointId: 'mobile:android-1',
+    principalId: 'device-android-1',
+    connectionId: 'conn-mobile-1',
+    kind: 'mobile' as const,
+    lastHeartbeatAt: Date.now(),
+    tools: [],
+  };
+  const chromeEndpoint = {
+    endpointId: 'browser:chrome-1',
+    principalId: 'device-chrome-1',
+    connectionId: 'conn-chrome-1',
+    kind: 'browser' as const,
+    lastHeartbeatAt: Date.now(),
+    tools: [{ descriptor: { name: BROWSER_CONTROL_ENDPOINT_TOOL_NAME }, revision: 'rev-1' }],
+  };
+  const all = [mobileEndpoint, chromeEndpoint];
+  const registry = {
+    get: (id: string) => all.find((ep) => ep.endpointId === id),
+    list: () => all,
+    getTool: () => undefined,
+  };
+  const targets = new EndpointTaskTargetService(registry as never);
+  targets.select(convId, mobileEndpoint.endpointId);
+  const endpoints = { registry, targets };
+
+  const observe = vi.fn(async () => ({
+    sessionId: 'sess',
+    tabId: 'tab-1',
+    revision: 1,
+    documentId: 'doc',
+    url: 'https://zh.wikipedia.org/wiki/%E4%B8%8A%E6%B5%B7%E5%B8%82',
+    title: '上海市',
+    nodes: [],
+    changes: { added: [], changed: [], removed: [] },
+  }));
+  const perform = vi.fn(async () => ({
+    ok: true as const,
+    receipt: {
+      action: 'scroll' as const,
+      risk: 'read' as const,
+      durationMs: 10,
+      verified: true,
+    },
+  }));
+  vi.mocked(createBrowserDriver).mockResolvedValue({
+    kind: 'extension',
+    connect: vi.fn(async () => {}),
+    disconnect: vi.fn(async () => {}),
+    createSession: vi.fn(async () => {}),
+    closeSession: vi.fn(async () => {}),
+    navigate: vi.fn(),
+    observe,
+    perform,
+    tabs: vi.fn(),
+  } as never);
+
+  const extensionConfig = ConfigSchema.parse({ browser: { enabled: true, driver: { kind: 'extension' } } });
+  const factory = new AgentToolsFactory({
+    workspace: '/tmp/xopc-mobile-target-browser',
+    bus: {} as never,
+    endpointTools: endpoints as never,
+    getCurrentContext: () => undefined,
+    getConfig: () => extensionConfig,
+  });
+
+  const tool = factory.createCoreTools({ conversationId: convId }).find((t) => t.name === 'browser_use')!;
+  await tool.execute('call-1', { action: 'observe', visual: 'never' });
+  await tool.execute('call-2', { action: 'scroll', revision: 1, deltaY: 600 });
+
+  expect(observe).toHaveBeenCalledWith(expect.any(String), expect.not.objectContaining({ target: expect.anything() }), undefined);
+  expect(perform).toHaveBeenCalledWith(expect.any(String), expect.not.objectContaining({ target: expect.anything() }), undefined);
+
+  await factory.shutdownBrowser();
+});
