@@ -1,4 +1,12 @@
-export type XopcGeneratedMediaKind = 'music' | 'video';
+export type XopcGeneratedMediaKind = 'music' | 'video' | 'image';
+
+export interface XopcGeneratedImageArtifact {
+  index: number;
+  mediaUri: string;
+  mimeType: string;
+  width?: number;
+  height?: number;
+}
 
 export interface XopcGeneratedMediaItem {
   id: string;
@@ -12,11 +20,15 @@ export interface XopcGeneratedMediaItem {
   duration?: number;
   resolution?: string;
   ratio?: string;
+  aspectRatio?: string;
+  count?: number;
+  images?: XopcGeneratedImageArtifact[];
   revision?: number;
   estimatedCostFen?: number;
   estimatedCreditMicro?: number;
   versionNumber?: number;
   error?: string;
+  errorCode?: string;
   modelRef?: string;
   createdAt: number;
   draftCreatedAt?: number;

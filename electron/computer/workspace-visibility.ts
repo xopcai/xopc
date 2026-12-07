@@ -27,7 +27,7 @@ export class ComputerWorkspaceVisibility {
       this.following = false; this.cleanup = undefined;
       if (window.isDestroyed()) return;
       try {
-        if (changed) window.setVisibleOnAllWorkspaces(original);
+        if (changed) window.setVisibleOnAllWorkspaces(original, { skipTransformProcessType: true });
         if (fullscreen) window.setFullScreen(true);
       } catch { log.warn({ phase: 'workspace_restore' }, 'Computer chat window workspace restoration failed'); }
     };
@@ -53,7 +53,7 @@ export class ComputerWorkspaceVisibility {
       if (window.isDestroyed()) throw new Error('COMPUTER_LOCAL_UI_REQUIRED');
       if (!original) {
         changed = true;
-        window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+        window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
       }
       this.following = true;
     } catch (error) { close(); throw error; }

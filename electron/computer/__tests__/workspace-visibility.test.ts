@@ -15,10 +15,16 @@ describe('computer chat workspace visibility', () => {
     const f = fixture();
     await f.visibility.begin(f.window as any, f.controller.signal, 'darwin');
     expect(f.visibility.active).toBe(true);
-    expect(f.window.setVisibleOnAllWorkspaces).toHaveBeenCalledExactlyOnceWith(true, { visibleOnFullScreen: true });
+    expect(f.window.setVisibleOnAllWorkspaces).toHaveBeenCalledExactlyOnceWith(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true,
+    });
     f.controller.abort(); f.visibility.close();
     expect(f.visibility.active).toBe(false);
-    expect(f.window.setVisibleOnAllWorkspaces.mock.calls).toEqual([[true, { visibleOnFullScreen: true }], [false]]);
+    expect(f.window.setVisibleOnAllWorkspaces.mock.calls).toEqual([
+      [true, { visibleOnFullScreen: true, skipTransformProcessType: true }],
+      [false, { skipTransformProcessType: true }],
+    ]);
   });
   it('waits for the chat to leave its own fullscreen Space and restores fullscreen on release', async () => {
     const f = fixture(true);

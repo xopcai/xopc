@@ -150,6 +150,7 @@ function normalizeAbsoluteFilePath(raw: string): WorkspaceFileLinkTarget | null 
   let path = raw.trim().replace(/\\/g, '/');
   if (!path) return null;
   if (/^[A-Za-z]:\/{2,}/.test(path)) return null;
+  if (path.startsWith('/api/') || path.startsWith('/xopc/') || path.includes('?')) return null;
   const isAbs = path.startsWith('~/') || path.startsWith('/') || /^[A-Za-z]:\//.test(path);
   if (!isAbs) return null;
 

@@ -1,0 +1,133 @@
+import {
+  AudioLines,
+  Calendar,
+  Clock,
+  Compass,
+  FileSearch,
+  FolderOpen,
+  Globe,
+  LayoutGrid,
+  MessageCircle,
+  Plug,
+  SlidersHorizontal,
+  Sparkles,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import { memo } from 'react';
+
+import type { WelcomeIdeaIcon, WelcomeIdeaItem } from '@/features/chat/welcome/welcome-ideas';
+import { cn } from '@/lib/cn';
+import type { StoredLanguage } from '@/lib/storage';
+
+const IDEA_ICON_MAP: Record<WelcomeIdeaIcon, LucideIcon> = {
+  context: Compass,
+  folder: FolderOpen,
+  research: FileSearch,
+  app: LayoutGrid,
+  schedule: Clock,
+  calendar: Calendar,
+  mcp: Plug,
+  channel: MessageCircle,
+  search: Globe,
+  skills: Sparkles,
+  voice: AudioLines,
+  customize: SlidersHorizontal,
+};
+
+const IDEA_ICON_COLOR: Record<WelcomeIdeaIcon, string> = {
+  context: 'text-accent',
+  folder: 'text-fg-muted',
+  research: 'text-accent',
+  app: 'text-fg-muted group-hover:text-fg',
+  schedule: 'text-fg-muted group-hover:text-fg',
+  calendar: 'text-fg-muted group-hover:text-fg',
+  mcp: 'text-accent',
+  channel: 'text-fg-muted group-hover:text-fg',
+  search: 'text-accent',
+  skills: 'text-accent',
+  voice: 'text-fg-muted group-hover:text-fg',
+  customize: 'text-fg-muted group-hover:text-fg',
+};
+
+export interface WelcomeIdeasListProps {
+  items: readonly WelcomeIdeaItem[];
+  language: StoredLanguage;
+  disabled?: boolean;
+  className?: string;
+  testAttr?: 'chat' | 'home';
+  onSelect: (item: WelcomeIdeaItem) => void;
+  onDismiss: (item: WelcomeIdeaItem) => void;
+}
+
+export const WelcomeIdeasList = memo(function WelcomeIdeasList({
+  items,
+  language,
+  disabled = false,
+  className,
+  testAttr,
+  onSelect,
+  onDismiss,
+}: WelcomeIdeasListProps) {
+  if (items.length === 0) return null;
+
+  const zh = language === 'zh';
+  const regionLabel = zh ? '推荐起点' : 'Suggested ideas';
+
+  return (
+    <div
+      role="region"
+      aria-label={regionLabel}
+      data-welcome-ideas=""
+      data-home-starter-capsules={testAttr === 'home' ? '' : undefined}
+      className={cn('flex w-full flex-col gap-0.5 text-left', className)}
+    >
+      {items.map((item) => {
+        const Icon = IDEA_ICON_MAP[item.icon];
+        const dismissLabel = zh ? `隐藏建议：${item.title}` : `Dismiss idea: ${item.title}`;
+        return (
+          <div
+            key={item.id}
+            data-welcome-idea-id={item.id}
+            className="group relative flex min-w-0 items-center rounded-xl transition-colors hover:bg-surface-hover focus-within:bg-surface-hover"
+          >
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => onSelect(item)}
+              className="flex min-h-10 min-w-0 flex-1 items-center gap-3 rounded-xl py-2 pl-3 pr-9 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-50"
+            >
+              <Icon
+                className={cn('size-4 shrink-0 transition-colors', IDEA_ICON_COLOR[item.icon])}
+                strokeWidth={1.75}
+                aria-hidden
+              />
+              <span className="flex min-w-0 flex-1 items-baseline gap-2">
+                <span className="truncate text-sm font-normal text-fg">
+                  {item.title}
+                </span>
+                {item.subtitle ? (
+                  <span className="hidden shrink-0 truncate text-xs text-fg-subtle sm:inline">
+                    · {item.subtitle}
+                  </span>
+                ) : null}
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-label={dismissLabel}
+              title={zh ? '隐藏这条建议' : 'Dismiss'}
+              onClick={(event) => {
+                event.stopPropagation();
+                onDismiss(item);
+              }}
+              className="absolute right-1.5 inline-flex size-7 items-center justify-center rounded-lg text-fg-subtle opacity-0 transition-[opacity,background-color,color] hover:bg-surface-inset hover:text-fg focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
+            >
+              <X className="size-3.5" strokeWidth={1.75} aria-hidden />
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+});
