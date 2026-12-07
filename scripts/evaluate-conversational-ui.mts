@@ -420,6 +420,14 @@ if (values.worker) {
 
     const repository = new AgentCatalogRepository();
     repository.ensureInitialized(AgentDefaultsSchema.parse({ models: { chat: { primary: modelRef, fallbacks: [] }, intents: {} } }));
+    const originalMain = repository.get('main')!;
+    repository.update('main', originalMain.revision, {
+      id: 'main',
+      enabled: true,
+      workspace,
+      profile: { name: 'Ada', language: 'zh-CN', style: '自然、简洁、克制' },
+    });
+    repository.markProvisioned('main');
     const conversationId = randomUUID();
     const transcriptId = randomUUID();
     createConversation({ agentId: 'main', sourceChannel: 'webchat', name: `UI Eval ${scenario.id}` }, stateDir, conversationId);
