@@ -465,6 +465,7 @@ internal fun MainScreen(
   onConversationScope: (ConversationHistoryScope?) -> Unit = {},
   onRefreshConversations: () -> Unit = {},
   onRefreshRecentConversations: () -> Unit = {},
+  sidebarDisplayActions: SidebarDisplayActions = SidebarDisplayActions(),
   onRefreshAssistantUnread: suspend (String, String?, String?) -> Unit = { _, _, _ -> },
   onUpdateUnreadViewingContext: (String?, String?, String?, String?) -> Unit = { _, _, _, _ -> },
   onMarkConversationRead: (String, String?, Long?) -> Unit = { _, _, _ -> },
@@ -854,6 +855,7 @@ internal fun MainScreen(
     onConversationScope = onConversationScope,
     onRefreshConversations = onRefreshConversations,
     onRefreshRecentConversations = onRefreshRecentConversations,
+    sidebarDisplayActions = sidebarDisplayActions,
     onRefreshAssistantUnread = onRefreshAssistantUnread,
     onUpdateUnreadViewingContext = onUpdateUnreadViewingContext,
     onMarkConversationRead = onMarkConversationRead,
@@ -1086,6 +1088,7 @@ internal fun MainContent(
   onConversationScope: (ConversationHistoryScope?) -> Unit = {},
   onRefreshConversations: () -> Unit = {},
   onRefreshRecentConversations: () -> Unit = {},
+  sidebarDisplayActions: SidebarDisplayActions = SidebarDisplayActions(),
   onRefreshAssistantUnread: suspend (String, String?, String?) -> Unit = { _, _, _ -> },
   onUpdateUnreadViewingContext: (String?, String?, String?, String?) -> Unit = { _, _, _, _ -> },
   onMarkConversationRead: (String, String?, Long?) -> Unit = { _, _, _ -> },
@@ -3561,7 +3564,7 @@ internal fun MainContent(
             SidebarConversationAction.Pin, SidebarConversationAction.Unpin -> onTogglePin(row.id)
             SidebarConversationAction.Rename -> onBeginRename(row.id)
             SidebarConversationAction.Share -> onBeginConversationShare(row.id)
-            SidebarConversationAction.Archive -> onToggleArchive(row.id)
+            SidebarConversationAction.Archive, SidebarConversationAction.Unarchive -> onToggleArchive(row.id)
             SidebarConversationAction.Delete -> {
               val deletingCurrent = (topRoute is MobileRoute.SessionChat && topRoute.effectiveConversationId == row.id) ||
                 (topRoute is MobileRoute.ProjectChat && topRoute.conversationId == row.id)
@@ -3582,6 +3585,13 @@ internal fun MainContent(
           connection.batchConversationFailedIds.isNotEmpty() -> stringResource(R.string.conversations_delete_one_error)
           else -> null
         },
+        sidebarDisplay = connection.sidebarDisplay,
+        displayActions = sidebarDisplayActions.copy(
+          onCreateProject = {
+            setSidebarOpen(false)
+            navState.openSidebarTool(MobileRoute.ProjectsBrowse)
+          },
+        ),
       )
     },
   )

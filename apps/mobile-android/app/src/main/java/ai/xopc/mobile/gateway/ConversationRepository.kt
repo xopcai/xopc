@@ -35,6 +35,7 @@ data class ConversationSummary(
   val lastSeq: Long = 0L,
   val hasActiveRun: Boolean = false,
   val lastMessagePreview: String? = null,
+  val projectId: String? = null,
 ) {
   internal val isRecentSidebarCandidate: Boolean get() = !isLocalDraft && status != "archived" && messageCount > 0
 }
@@ -934,6 +935,70 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     require(response.optBoolean(if (archived) "archived" else "unarchived")) { "ARCHIVE_FAILED" }
   }
 
+  internal fun archivedConversations(offset: Int = 0, limit: Int = 20): ConversationPage {
+    val path = "/api/sessions?status=archived&limit=$limit&offset=$offset&rootConversationsOnly=true&excludeAutomationRuns=true"
+    return parseList(gateway.request(path))
+  }
+
+  internal fun projectConversations(projectId: String): List<ConversationSummary> {
+    val root = JSONObject(gateway.request("/api/projects/${encode(projectId)}/sessions?limit=100"))
+    val items = root.optJSONArray("sessions") ?: return emptyList()
+    return List(items.length()) { index -> parseSummaryObject(items.getJSONObject(index)) }
+  }
+
+  internal fun sidebarChatList(includeConversationId: String? = null): ai.xopc.mobile.ui.main.SidebarChatListPayload {
+    val query = buildString {
+      append("/api/sidebar/chat-list?projectLimit=12&projectOffset=0&sessionPreviewLimit=5&inboxLimit=20&inboxOffset=0&staleDays=60")
+      if (!includeConversationId.isNullOrBlank()) {
+        append("&includeConversationId=").append(encode(includeConversationId))
+      }
+    }
+    val root = JSONObject(gateway.request(query))
+    val projectsArray = root.optJSONObject("projects")?.optJSONArray("items") ?: JSONArray()
+    val projectGroups = (0 until projectsArray.length()).mapNotNull { idx ->
+      val entry = projectsArray.optJSONObject(idx) ?: return@mapNotNull null
+      val proj = entry.optJSONObject("project") ?: return@mapNotNull null
+      val projId = proj.optString("id").takeIf(String::isNotBlank) ?: return@mapNotNull null
+      val projName = proj.optString("name").ifBlank { projId }
+      val sessionsArr = entry.optJSONArray("sessions") ?: JSONArray()
+      val sessions = (0 until sessionsArr.length()).mapNotNull { sIdx ->
+        sessionsArr.optJSONObject(sIdx)?.let { runCatching { parseSummaryObject(it) }.getOrNull() }
+      }
+      val total = entry.optInt("sessionTotal", sessions.size).coerceAtLeast(sessions.size)
+      val hasMore = entry.optBoolean("sessionHasMore", false)
+      val pinnedAt = if (proj.has("pinnedAt") && !proj.isNull("pinnedAt")) proj.optLong("pinnedAt") else null
+      ai.xopc.mobile.ui.main.SidebarProjectGroup(
+        project = ai.xopc.mobile.ui.main.SidebarProjectInfo(
+          id = projId,
+          name = projName,
+          status = proj.optString("status").ifBlank { "active" },
+          updatedAt = proj.optLong("updatedAt", 0L),
+          pinnedAt = pinnedAt,
+        ),
+        sessions = sessions,
+        sessionTotal = total,
+        sessionHasMore = hasMore,
+      )
+    }
+    val inboxArr = root.optJSONObject("inbox")?.optJSONArray("items") ?: JSONArray()
+    val inbox = (0 until inboxArr.length()).mapNotNull { idx ->
+      inboxArr.optJSONObject(idx)?.let { runCatching { parseSummaryObject(it) }.getOrNull() }
+    }
+    val pinnedArr = root.optJSONArray("pinned") ?: JSONArray()
+    val pinned = (0 until pinnedArr.length()).mapNotNull { idx ->
+      pinnedArr.optJSONObject(idx)?.let { runCatching { parseSummaryObject(it) }.getOrNull() }
+    }
+    val layoutsObj = root.optJSONObject("layouts")
+    val layouts = mutableMapOf<String, List<String>>()
+    if (layoutsObj != null) {
+      for (key in layoutsObj.keys()) {
+        val arr = layoutsObj.optJSONObject(key)?.optJSONArray("itemIds") ?: continue
+        layouts[key] = (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf(String::isNotBlank) }
+      }
+    }
+    return ai.xopc.mobile.ui.main.SidebarChatListPayload(projectGroups, inbox, pinned, layouts)
+  }
+
   fun delete(conversationId: String) {
     require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
     require(draft(conversationId) == null) { "LOCAL_DRAFT" }
@@ -1572,27 +1637,29 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
 
     fun parseConfigVersion(raw: String): Long = JSONObject(raw).getJSONObject("payload").getLong("configVersion")
 
+    private fun parseSummaryObject(item: JSONObject): ConversationSummary {
+      val id = item.getString("key")
+      require(id.isNotBlank() && item.getInt("messageCount") >= 0) { "INVALID_SESSION_LIST" }
+      val title = sequenceOf("displayName", "title", "name").mapNotNull { item.optString(it).takeIf(String::isNotBlank) }
+        .firstOrNull() ?: id
+      val status = item.optString("status").ifBlank { "active" }
+      require(status in setOf("active", "idle", "pinned", "archived")) { "INVALID_SESSION_LIST" }
+      return ConversationSummary(id, title, item.getString("updatedAt"), item.getInt("messageCount"),
+        item.optString("agentId").takeIf(String::isNotBlank), status = status,
+        agentSetup = item.optJSONObject("customData")?.optBoolean("agentSetup") == true,
+        transcriptId = item.optString("transcriptId").takeIf(String::isNotBlank),
+        unreadCount = item.optInt("unreadCount", 0).coerceAtLeast(0),
+        lastSeq = item.optLong("lastSeq", 0L).coerceAtLeast(0L),
+        hasActiveRun = item.optBoolean("hasActiveRun", false),
+        lastMessagePreview = item.optString("lastMessagePreview").takeIf(String::isNotBlank),
+        projectId = item.optString("projectId").takeIf(String::isNotBlank))
+    }
+
     fun parseList(raw: String): ConversationPage {
       val root = JSONObject(raw)
       val items = root.getJSONArray("items")
       require(root.has("hasMore") && items.length() <= 100) { "INVALID_SESSION_LIST" }
-      val parsed = (0 until items.length()).map { index ->
-        val item = items.getJSONObject(index)
-        val id = item.getString("key")
-        require(id.isNotBlank() && item.getInt("messageCount") >= 0) { "INVALID_SESSION_LIST" }
-        val title = sequenceOf("displayName", "title", "name").mapNotNull { item.optString(it).takeIf(String::isNotBlank) }
-          .firstOrNull() ?: id
-        val status = item.optString("status").ifBlank { "active" }
-        require(status in setOf("active", "idle", "pinned", "archived")) { "INVALID_SESSION_LIST" }
-        ConversationSummary(id, title, item.getString("updatedAt"), item.getInt("messageCount"),
-          item.optString("agentId").takeIf(String::isNotBlank), status = status,
-          agentSetup = item.optJSONObject("customData")?.optBoolean("agentSetup") == true,
-          transcriptId = item.optString("transcriptId").takeIf(String::isNotBlank),
-          unreadCount = item.optInt("unreadCount", 0).coerceAtLeast(0),
-          lastSeq = item.optLong("lastSeq", 0L).coerceAtLeast(0L),
-          hasActiveRun = item.optBoolean("hasActiveRun", false),
-          lastMessagePreview = item.optString("lastMessagePreview").takeIf(String::isNotBlank))
-      }
+      val parsed = (0 until items.length()).map { index -> parseSummaryObject(items.getJSONObject(index)) }
       val groups = root.optJSONObject("childrenByConversationId")
       require(!root.has("childrenByConversationId") || groups != null) { "INVALID_SESSION_LIST" }
       val ids = parsed.mapTo(mutableSetOf()) { it.id }
