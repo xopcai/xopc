@@ -990,10 +990,21 @@ export class BrowserScriptRepl {
       }
       case 'press': {
         const firstObj = asObj(args[0]);
-        const key = typeof args[0] === 'string' ? args[0].trim() : typeof firstObj.key === 'string' ? firstObj.key.trim() : '';
+        const REF_LIKE_RE = /^(?:xopc-)?(?:e|ax)\d+$/i;
+        let key = '';
+        let ref = '';
+        let opts: Record<string, unknown> = firstObj;
+        if (typeof args[0] === 'string' && typeof args[1] === 'string' && REF_LIKE_RE.test(args[0].trim()) && !REF_LIKE_RE.test(args[1].trim())) {
+          // Support both browser.press(key, ref?) and browser.press(ref, key).
+          ref = normRef(args[0]);
+          key = args[1].trim();
+          opts = asObj(args[2]);
+        } else {
+          key = typeof args[0] === 'string' ? args[0].trim() : typeof firstObj.key === 'string' ? firstObj.key.trim() : '';
+          opts = typeof args[0] === 'string' ? asObj(args[1]) : firstObj;
+          ref = typeof args[0] === 'string' && typeof args[1] === 'string' ? normRef(args[1]) : normRef(opts.ref);
+        }
         if (!key) return { error: 'browser.press(key, opts?) requires a key name.' };
-        const opts = typeof args[0] === 'string' ? asObj(args[1]) : firstObj;
-        const ref = typeof args[0] === 'string' && typeof args[1] === 'string' ? normRef(args[1]) : normRef(opts.ref);
         const revision = typeof opts.revision === 'number' ? opts.revision : await this.ensureRevision(ctx);
         return { input: { ...base, action: 'press', revision, key, ...(ref ? { ref } : {}) } };
       }
@@ -1009,20 +1020,27 @@ export class BrowserScriptRepl {
       case 'wait': {
         const firstObj = asObj(args[0]);
         const isPositional = typeof args[0] === 'string';
-        const condition = isPositional ? args[0] : firstObj.condition;
-        if (condition !== 'page_idle' && condition !== 'text' && condition !== 'visible' && condition !== 'hidden') {
+        const rawCondition = isPositional ? args[0] : (firstObj.condition ?? 'page_idle');
+        if (rawCondition !== 'page_idle' && rawCondition !== 'text' && rawCondition !== 'visible' && rawCondition !== 'hidden') {
           return { error: 'browser.wait(condition, opts?) requires condition: page_idle | text | visible | hidden.' };
         }
         const opts = isPositional ? asObj(args[1]) : firstObj;
         const ref = normRef(opts.ref);
+        const value = typeof opts.value === 'string' ? opts.value : (isPositional && typeof args[1] === 'string' && rawCondition === 'text' ? args[1] : undefined);
+        if ((rawCondition === 'visible' || rawCondition === 'hidden') && !ref) {
+          return { error: `browser.wait("${rawCondition}", { ref }) requires a ref from browser.observe(), or use browser.wait("page_idle") / browser.queryDom(selector).` };
+        }
+        if (rawCondition === 'text' && !value) {
+          return { error: 'browser.wait("text", { value }) requires a non-empty text value.' };
+        }
         const revision = typeof opts.revision === 'number' ? opts.revision : await this.ensureRevision(ctx);
         return {
           input: {
             ...base,
             action: 'wait',
             revision,
-            condition,
-            ...(typeof opts.value === 'string' ? { value: opts.value } : {}),
+            condition: rawCondition,
+            ...(value ? { value } : {}),
             ...(ref ? { ref } : {}),
             ...(typeof opts.timeoutMs === 'number' ? { timeoutMs: Math.trunc(opts.timeoutMs) } : {}),
           },
@@ -1039,7 +1057,7 @@ export class BrowserScriptRepl {
       case 'tabs': {
         const firstObj = asObj(args[0]);
         const isPositional = typeof args[0] === 'string';
-        const operation = isPositional ? args[0] : firstObj.operation;
+        const operation = isPositional ? args[0] : (firstObj.operation ?? 'list');
         if (operation !== 'list' && operation !== 'create' && operation !== 'activate' && operation !== 'close') {
           return { error: 'browser.tabs(operation, opts?) requires list | create | activate | close.' };
         }
