@@ -14,9 +14,10 @@ import { BrowserHostFactsLedger, type BrowserHostFacts } from '../host-facts.js'
 import { checkPostRedirectUrl, assertBrowserUrlAllowed, containsApiKeyPattern, evaluateDomainPolicy } from '../url-policy.js';
 import { BrowserUploadStaging, isPathWithinAllowedRoots, isSensitiveUploadPath } from '../upload-staging.js';
 import type { BrowserDriver, BrowserPrimitiveInput, ManagedBrowserLiveHandle } from '../drivers/browser-driver.js';
-import { classifyBrowserRisk } from '../policy/browser-policy.js';
+import { classifyBrowserRisk, classifyVisualTargetRisk } from '../policy/browser-policy.js';
 import { BrowserScriptRepl } from '../repl/browser-script-repl.js';
 import { verifyBrowserExpectation } from '../verification/expectation.js';
+import { locateVisualTarget, type VisualGrounderFn } from '../vision/visual-grounder.js';
 
 export interface BrowserRuntimeOptions {
   getConfig: () => Config['browser'];
@@ -35,6 +36,10 @@ export interface BrowserRuntimeOptions {
   isHumanControlled?: (taskKey: string) => boolean;
   resolveTarget?: (taskKey: string) => BrowserTarget | undefined;
   retainSessionsUntilStopped?: boolean;
+  /** Optional custom visual grounder override for `click_visual` (defaults to `locateVisualTarget`). */
+  visualGrounder?: VisualGrounderFn;
+  /** Optional full app config resolver for visual grounder model routing. */
+  getAppConfig?: () => Config | undefined;
 }
 
 interface RuntimeSession {
@@ -142,6 +147,7 @@ export class BrowserRuntime {
           scriptTarget && !stepInput.target ? { ...stepInput, target: scriptTarget } : stepInput,
           stepSignal,
         ),
+        executeClickVisual: (visualReq, stepSignal) => this.executeClickVisual(taskKey, visualReq, stepSignal),
         signal,
       });
       if (outcome.result.ok && outcome.result.receipt.scriptResult?.stepsExecuted === 0) {
@@ -384,7 +390,10 @@ export class BrowserRuntime {
       return failure('STALE_OBSERVATION', 'Observation revision is stale; call observe before retrying.', session.observation);
     }
     const target = findActionTarget(input, session.observation);
-    const risk = classifyBrowserRisk(input, target);
+    const webMcpTool = input.action === 'webmcp_call'
+      ? session.observation?.webMcpTools?.find((t) => t.name === input.toolName)
+      : undefined;
+    const risk = classifyBrowserRisk(input, target, webMcpTool);
     if (input.action === 'upload') {
       const invalidPath = this.invalidUploadPath(session.taskKey, input.paths);
       if (invalidPath) return failure('INVALID_INPUT', invalidPath);
@@ -416,6 +425,117 @@ export class BrowserRuntime {
     }
     const result = await driver.perform(session.id, input, signal);
     return withRisk(this.validateRedirect(session.observation?.url ?? '', result, session.taskKey), risk);
+  }
+
+  /**
+   * Locate a natural-language UI target via a dedicated Visual Grounder (UI-TARS / OmniParser / VLM)
+   * and dispatch a trusted viewport click while enforcing BrowserRuntime risk, redirect, and HostFacts policies.
+   */
+  async executeClickVisual(
+    taskKey: string,
+    params: {
+      target: string;
+      expect?: import('@xopcai/browser-control-contract').BrowserExpectation;
+      sessionId?: string;
+      agentId?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<BrowserControlResult> {
+    this.evictExpiredSessions();
+    if (!this.options.getConfig().enabled) return failure('DRIVER_UNAVAILABLE', 'Browser Control is disabled.');
+    if (signal?.aborted) return failure('ABORTED', 'Operation was aborted.');
+    if (this.humanControlledTasks.has(taskKey) || this.options.isHumanControlled?.(taskKey)) {
+      return failure('INVALID_INPUT', 'The user currently controls this browser session. Wait for explicit handback before continuing.');
+    }
+    const targetDesc = params.target.trim();
+    if (!targetDesc) return failure('INVALID_INPUT', 'click_visual requires a non-empty visual target description.');
+
+    const risk = classifyVisualTargetRisk(targetDesc);
+    const policyDecision = this.evaluateActionPolicy({ action: 'click_at', x: 0, y: 0 }, risk);
+    if (policyDecision === 'ask') {
+      return failure(
+        'POLICY_REQUIRES_USER',
+        `Visual click target requires user review (${risk}): "${targetDesc}". Call request_user so the user can review and complete this step manually.`,
+      );
+    }
+    if (policyDecision === 'deny') {
+      return failure('INVALID_INPUT', `Visual click target is denied by policy (${risk}): "${targetDesc}".`);
+    }
+
+    // Step 1: Capture a live screenshot of the current tab.
+    const obsRes = await this.execute(
+      taskKey,
+      { action: 'observe', visual: 'always', ...(params.sessionId ? { sessionId: params.sessionId } : {}) },
+      signal,
+    );
+    if (!obsRes.ok) return obsRes;
+    const obs = obsRes.receipt.observation;
+    if (!obs?.visual) {
+      return failure('DRIVER_UNAVAILABLE', 'Visual screenshot is unavailable on this browser; cannot run click_visual.', obs);
+    }
+
+    // Step 2: Ask the Visual Grounder for exact viewport coordinates.
+    const viewport = {
+      width: obs.viewport?.width ?? obs.visual.width ?? 1280,
+      height: obs.viewport?.height ?? obs.visual.height ?? 720,
+    };
+    const grounder = this.options.visualGrounder ?? locateVisualTarget;
+    let grounded;
+    try {
+      grounded = await grounder({
+        target: targetDesc,
+        visual: obs.visual,
+        viewport,
+        config: this.options.getAppConfig?.(),
+        grounderConfig: this.options.getConfig().visualGrounder,
+        agentId: params.agentId,
+        signal,
+      });
+    } catch (error) {
+      return failureFromError(error, signal);
+    }
+    if (!grounded.found || typeof grounded.x !== 'number' || typeof grounded.y !== 'number') {
+      return failure('TARGET_NOT_FOUND', grounded.reason || `Visual grounder could not locate "${targetDesc}".`, obs);
+    }
+
+    // Step 3: Dispatch trusted viewport click directly via the active session/driver with full redirect & HostFacts verification.
+    let session: RuntimeSession | null;
+    let driver: BrowserDriver;
+    try {
+      session = await this.resolveSession(taskKey, obs.sessionId);
+      if (!session || session.closing) return failure('SESSION_NOT_FOUND', 'The browser session is unavailable for this task.');
+      driver = await this.getDriver();
+    } catch (error) {
+      return failureFromError(error, signal);
+    }
+
+    const clickInput: BrowserPrimitiveInput = {
+      action: 'click_at',
+      sessionId: session.id,
+      x: grounded.x,
+      y: grounded.y,
+      ...(params.expect ? { expect: params.expect } : {}),
+    };
+    const raw = await driver.perform(session.id, clickInput, signal).catch((err) => failureFromError(err, signal));
+    const checked = this.constrainResult(withRisk(this.validateRedirect(obs.url, raw, taskKey), risk));
+    this.hostFacts.recordAction(taskKey, {
+      sessionId: session.id,
+      driverKind: driver.kind,
+      input: clickInput,
+      result: checked,
+    });
+    if (checked.ok) {
+      if (checked.receipt.observation) session.observation = checked.receipt.observation;
+      checked.receipt.outputs = {
+        ...(checked.receipt.outputs ?? {}),
+        visualTarget: targetDesc,
+        groundedCoords: `${grounded.x},${grounded.y}`,
+        ...(grounded.modelUsed ? { grounderModel: grounded.modelUsed } : {}),
+      };
+    } else if (checked.error.observation) {
+      session.observation = checked.error.observation;
+    }
+    return checked;
   }
 
   private async executeSequence(

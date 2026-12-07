@@ -134,6 +134,46 @@ export class AutomationActionExecutor {
       return this.deps.executeRoutine({ action, run: input.run, signal: input.signal, deadlineAtMs: input.deadlineAtMs,
         onConversation: async id => { await input.hooks.onRunPatch?.({ conversationId: id }); } });
     });
+    this.register('browser_workflow', {
+      mode: 'transient_only',
+      classify: error => /temporar|timeout|timed out|unavailable|econn|network/i.test(String(error)),
+    }, async (input, action) => {
+      await input.hooks.onRunPatch?.({ currentPhase: 'action' });
+      if (!this.deps.executeBrowserWorkflow) {
+        return { status: 'failed', error: 'Browser workflow executor is unavailable' };
+      }
+      const allowHeal = action.selfHeal !== false && Boolean(this.deps.agentService?.turnDispatcher?.processDirect);
+      return this.deps.executeBrowserWorkflow({
+        action,
+        run: input.run,
+        signal: input.signal,
+        ...(allowHeal ? {
+          selfHeal: async (healPrompt: string) => {
+            const healRes = await this.executeAgent(
+              input.automation,
+              {
+                kind: 'agent',
+                instruction: healPrompt,
+                ...(action.agentId ? { agentId: action.agentId } : {}),
+                ...(action.model ? { model: action.model } : {}),
+                ...(action.timeoutSeconds ? { timeoutSeconds: action.timeoutSeconds } : {}),
+              },
+              input.run,
+              input.signal,
+              input.hooks,
+              input.deadlineAtMs,
+              input.context,
+            );
+            if (healRes.status !== 'succeeded') return null;
+            return {
+              summary: healRes.summary ?? 'Browser workflow self-healed.',
+              conversationId: healRes.conversationId,
+              model: healRes.model,
+            };
+          },
+        } : {}),
+      });
+    });
     this.register('agent', { mode: 'never' }, (input, action) => this.executeAgent(
       input.automation, action, input.run, input.signal, input.hooks, input.deadlineAtMs, input.context,
     ));

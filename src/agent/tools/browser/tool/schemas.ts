@@ -115,6 +115,19 @@ const RunScript = action('run_script', {
   code: Type.String({ minLength: 1, maxLength: 16_000 }),
   timeoutMs: Type.Optional(Type.Integer({ minimum: 1_000, maximum: 90_000 })),
 });
+const Network = action('network', {
+  urlIncludes: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+  method: Type.Optional(Type.String({ minLength: 1, maxLength: 16 })),
+  statusMin: Type.Optional(Type.Integer({ minimum: 100, maximum: 599 })),
+  statusMax: Type.Optional(Type.Integer({ minimum: 100, maximum: 599 })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 30 })),
+  includeBody: Type.Optional(Type.Boolean()),
+  maxBodyChars: Type.Optional(Type.Integer({ minimum: 200, maximum: 16_000 })),
+});
+const WebMcpCall = action('webmcp_call', {
+  toolName: Type.String({ minLength: 1, maxLength: 80 }),
+  args: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+});
 const Close = action('close', {});
 
 export const BrowserUseActionSchema = Type.Union([
@@ -135,6 +148,8 @@ export const BrowserUseActionSchema = Type.Union([
   Extract,
   QueryDom,
   RunScript,
+  Network,
+  WebMcpCall,
   Close,
 ]);
 
@@ -165,6 +180,7 @@ export const BrowserUseSchema = Type.Object({
     Type.Literal('navigate'),
     Type.Literal('click'),
     Type.Literal('click_at'),
+    Type.Literal('click_visual'),
     Type.Literal('history'),
     Type.Literal('hover'),
     Type.Literal('fill'),
@@ -178,6 +194,9 @@ export const BrowserUseSchema = Type.Object({
     Type.Literal('extract'),
     Type.Literal('query_dom'),
     Type.Literal('run_script'),
+    Type.Literal('network'),
+    Type.Literal('webmcp_call'),
+    Type.Literal('workflow'),
     Type.Literal('read_pages'),
     Type.Literal('request_user'),
     Type.Literal('close'),
@@ -196,6 +215,9 @@ export const BrowserUseSchema = Type.Object({
   deltaY: Type.Optional(Type.Number()),
   x: Type.Optional(Type.Number({ minimum: 0, maximum: 4096 })),
   y: Type.Optional(Type.Number({ minimum: 0, maximum: 4096 })),
+  target: Type.Optional(Type.String({ minLength: 1, maxLength: 240, description: 'Visual target description for action="click_visual" (routed to a visual grounder for calendars, maps, canvas, or icon-only controls).' })),
+  toolName: Type.Optional(Type.String({ minLength: 1, maxLength: 80, description: 'Site-declared WebMCP tool name for action="webmcp_call".' })),
+  args: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: 'JSON arguments for action="webmcp_call".' })),
   direction: Type.Optional(Type.Union([Type.Literal('back'), Type.Literal('forward'), Type.Literal('reload')])),
   condition: Type.Optional(Type.Union([
     Type.Literal('page_idle'),
@@ -210,6 +232,9 @@ export const BrowserUseSchema = Type.Object({
     Type.Literal('create'),
     Type.Literal('activate'),
     Type.Literal('close'),
+    Type.Literal('save'),
+    Type.Literal('run'),
+    Type.Literal('delete'),
   ])),
   tabId: Type.Optional(Type.String()),
   steps: Type.Optional(Type.Array(ProviderSequenceStep, { minItems: 1, maxItems: 10 })),
@@ -219,8 +244,21 @@ export const BrowserUseSchema = Type.Object({
   beforeHeading: BeforeHeading,
   selector: Type.Optional(Type.String({ minLength: 1, maxLength: 400, description: 'CSS selector for query_dom (e.g. "[role=feed] article", ".product-card").' })),
   fields: Type.Optional(Type.Record(Type.String(), Type.String(), { description: 'Field extractors for query_dom: "." for element text, "subSel" for child text, "subSel@attr" or "@attr" for attributes.' })),
-  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, description: 'Max matched items returned by query_dom (default 50, max 100).' })),
-  code: Type.Optional(Type.String({ minLength: 1, maxLength: 16_000, description: 'Isolated async JS body (NO document/window/fetch). Use browser.* helpers: navigate(url), observe(), extract({query,offset,maxChars})->{text,hasMore,nextOffset}, queryDom(sel,fields?,limit?)->{items,totalMatched}, click(ref), fill(ref,val,{submit}), select(ref,val), scroll(deltaY), wait(cond,opts), history(dir), tabs(op,{tabId,url}); plus persistent `state`, log(...args), sleep(ms), parseUrl(url). Return a JSON value.' })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, description: 'Max matched items returned by query_dom (default 50, max 100) or network (default 10, max 30).' })),
+  urlIncludes: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: 'Case-insensitive URL substring filter for action="network".' })),
+  method: Type.Optional(Type.String({ minLength: 1, maxLength: 16, description: 'HTTP method filter for action="network" (e.g. GET, POST).' })),
+  statusMin: Type.Optional(Type.Integer({ minimum: 100, maximum: 599, description: 'Minimum HTTP status filter for action="network".' })),
+  statusMax: Type.Optional(Type.Integer({ minimum: 100, maximum: 599, description: 'Maximum HTTP status filter for action="network".' })),
+  includeBody: Type.Optional(Type.Boolean({ description: 'Include redacted JSON/text bodies in action="network" (default true).' })),
+  maxBodyChars: Type.Optional(Type.Integer({ minimum: 200, maximum: 16_000, description: 'Per-entry body char cap for action="network" (default 4000).' })),
+  code: Type.Optional(Type.String({ minLength: 1, maxLength: 16_000, description: 'Isolated async JS body (NO document/window/fetch). Use browser.* helpers: navigate(url), observe(), extract({query,offset,maxChars})->{text,hasMore,nextOffset}, queryDom(sel,fields?,limit?)->{items,totalMatched}, network({urlIncludes,method,limit})->{entries,totalBuffered}, click(ref), fill(ref,val,{submit}), select(ref,val), scroll(deltaY), wait(cond,opts), history(dir), tabs(op,{tabId,url}); plus persistent `state`, log(...args), sleep(ms), parseUrl(url). Return a JSON value.' })),
+  workflowId: Type.Optional(Type.String({ minLength: 1, maxLength: 80, description: 'Workflow slug ID for action="workflow" (save/run/delete).' })),
+  name: Type.Optional(Type.String({ minLength: 1, maxLength: 120, description: 'Human-readable name for action="workflow", operation="save".' })),
+  goal: Type.Optional(Type.String({ minLength: 1, maxLength: 2_000, description: 'Natural-language goal stored for self-healing when saving a workflow.' })),
+  startUrl: Type.Optional(Type.String({ minLength: 1, maxLength: 2_048, description: 'Starting http(s) URL for action="workflow", operation="save" (defaults to current tab URL).' })),
+  expectKeys: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 80 }), { maxItems: 20, description: 'Required return object keys validated on deterministic workflow replay.' })),
+  expectNonEmpty: Type.Optional(Type.Boolean({ description: 'Require non-empty return value on deterministic workflow replay.' })),
+  params: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: 'Runtime parameters exposed as `params` / `state.params` when replaying a workflow.' })),
   reason: Type.Optional(Type.String({ minLength: 1, maxLength: 400, description: 'Reason for request_user takeover (login, CAPTCHA, MFA, payment).' })),
 }, { additionalProperties: false });
 
@@ -244,6 +282,8 @@ const ACTION_FIELDS = {
   extract: ['ref', 'query', 'offset', 'maxChars', 'beforeHeading'],
   query_dom: ['selector', 'fields', 'limit'],
   run_script: ['code', 'timeoutMs'],
+  network: ['urlIncludes', 'method', 'statusMin', 'statusMax', 'limit', 'includeBody', 'maxBodyChars'],
+  webmcp_call: ['toolName', 'args'],
   close: [],
 } as const;
 
@@ -295,8 +335,21 @@ export function decodeBrowserUseInput(value: unknown): BrowserActionInput | null
       candidate[field] = fieldValue;
     }
   }
+  if (value.action === 'tabs' && candidate.operation === undefined) {
+    candidate.operation = 'list';
+  }
+  if (value.action === 'wait' && candidate.condition === undefined) {
+    candidate.condition = typeof candidate.value === 'string' && candidate.value.length > 0
+      ? 'text'
+      : typeof candidate.ref === 'string' && candidate.ref.length > 0
+        ? 'visible'
+        : 'page_idle';
+  }
   if (value.action === 'wait' && candidate.condition === 'text' && !candidate.value && isRecord(value.expect) && typeof value.expect.textIncludes === 'string' && value.expect.textIncludes.length > 0) {
     candidate.value = value.expect.textIncludes;
+  }
+  if (value.action === 'wait' && candidate.condition === 'text' && (typeof candidate.value !== 'string' || candidate.value.length === 0)) {
+    candidate.condition = 'page_idle';
   }
 
   return Value.Check(BrowserUseActionSchema, candidate)

@@ -3,9 +3,9 @@ import type { AutomationAction } from './types.js';
 export const DEFAULT_AUTOMATION_TIMEOUT_SECONDS = 30 * 60;
 
 export function defaultAutomationTimeoutSeconds(action: AutomationAction): number {
-  return action.kind === 'system'
-    ? 60
-    : DEFAULT_AUTOMATION_TIMEOUT_SECONDS;
+  if (action.kind === 'system') return 60;
+  if (action.kind === 'browser_workflow') return 180;
+  return DEFAULT_AUTOMATION_TIMEOUT_SECONDS;
 }
 
 export function resolveAutomationTimeoutSeconds(
