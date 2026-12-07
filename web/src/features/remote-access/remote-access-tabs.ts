@@ -1,7 +1,8 @@
 export const REMOTE_ACCESS_TABS = [
   'guide',
-  'tailscale',
+  'p2p-link',
   'public',
+  'tailscale',
   'reverse-proxy',
   'ssh',
   'lan',

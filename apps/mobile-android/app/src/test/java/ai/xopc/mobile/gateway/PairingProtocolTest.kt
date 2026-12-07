@@ -59,6 +59,55 @@ class PairingProtocolTest {
     }
   }
 
+  @Test fun readsV5DualRouteAndP2pOnlyInvitations() {
+    val endpointBytes = ByteArray(32) { 0xab.toByte() }
+    val relayBytes = "https://relay.xopc.ai/".toByteArray(StandardCharsets.US_ASCII)
+    val discBytes = "https://discovery.xopc.ai/pkarr".toByteArray(StandardCharsets.US_ASCII)
+    val originBytes = "https://abc.frp.xopc.ai".toByteArray(StandardCharsets.US_ASCII)
+
+    val dualBuf = ByteBuffer.allocate(
+      1 + 16 + 32 + 16 + 32 + 4 + 1 + 32 + 2 + relayBytes.size + 2 + discBytes.size + 1 + 2 + originBytes.size,
+    )
+    dualBuf.put(5)
+    dualBuf.putLong(pairingId.mostSignificantBits).putLong(pairingId.leastSignificantBits)
+    dualBuf.put(secret)
+    dualBuf.putLong(gatewayId.mostSignificantBits).putLong(gatewayId.leastSignificantBits)
+    dualBuf.put(publicKey)
+    dualBuf.putInt(1_800_000_000)
+    dualBuf.put(0x03) // hasP2p + hasDiscovery
+    dualBuf.put(endpointBytes)
+    dualBuf.putShort(relayBytes.size.toShort()).put(relayBytes)
+    dualBuf.putShort(discBytes.size.toShort()).put(discBytes)
+    dualBuf.put(1)
+    dualBuf.putShort(originBytes.size.toShort()).put(originBytes)
+
+    val dual = PairingProtocol.readInvitation("https://link.xopc.ai/c#${encode(dualBuf.array())}", 1_700_000_000_000)
+    assertEquals(5, dual.version)
+    assertEquals(listOf("https://abc.frp.xopc.ai"), dual.origins)
+    assertEquals("ab".repeat(32), dual.p2pLink?.endpointId)
+    assertEquals("https://relay.xopc.ai/", dual.p2pLink?.relayUrl)
+    assertEquals("https://discovery.xopc.ai/pkarr", dual.p2pLink?.discoveryUrl)
+
+    // P2P-only v5 (0 origins)
+    val p2pBuf = ByteBuffer.allocate(1 + 16 + 32 + 16 + 32 + 4 + 1 + 32 + 2 + relayBytes.size + 1)
+    p2pBuf.put(5)
+    p2pBuf.putLong(pairingId.mostSignificantBits).putLong(pairingId.leastSignificantBits)
+    p2pBuf.put(secret)
+    p2pBuf.putLong(gatewayId.mostSignificantBits).putLong(gatewayId.leastSignificantBits)
+    p2pBuf.put(publicKey)
+    p2pBuf.putInt(1_800_000_000)
+    p2pBuf.put(0x01) // hasP2p only
+    p2pBuf.put(endpointBytes)
+    p2pBuf.putShort(relayBytes.size.toShort()).put(relayBytes)
+    p2pBuf.put(0)
+
+    val p2pOnly = PairingProtocol.readInvitation("https://link.xopc.ai/c#${encode(p2pBuf.array())}", 1_700_000_000_000)
+    assertEquals(5, p2pOnly.version)
+    assertEquals(emptyList<String>(), p2pOnly.origins)
+    assertEquals("ab".repeat(32), p2pOnly.p2pLink?.endpointId)
+    assertEquals(null, p2pOnly.p2pLink?.discoveryUrl)
+  }
+
   private fun link(origin: String = "https://gateway.example:8443"): String {
     val originBytes = origin.toByteArray(StandardCharsets.US_ASCII)
     val bytes = ByteBuffer.allocate(102 + 2 + originBytes.size)

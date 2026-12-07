@@ -1,4 +1,4 @@
-import { ChevronRight, Globe, Network, Server, Shield, Terminal } from 'lucide-react';
+import { ChevronRight, Globe, Network, Radio, Server, Shield, Terminal } from 'lucide-react';
 import useSWR from 'swr';
 
 import { SettingsAdvancedSection } from '@/features/settings/settings-advanced-section';
@@ -97,18 +97,24 @@ export function RemoteAccessGuideTab({ onOpenTab }: { onOpenTab: (tab: RemoteAcc
         <h2 className="text-sm font-semibold text-fg">{g.pickMethod}</h2>
         <div className="mt-2 flex max-w-3xl flex-col gap-1 rounded-xl bg-surface-hover/20 p-1 [&>*]:rounded-lg [&>*]:bg-surface-base/45">
           <MethodCard
-            icon={Globe}
-            title={g.tailscaleCardTitle}
-            description={g.tailscaleCardDesc}
+            icon={Radio}
+            title={g.p2pLinkCardTitle}
+            description={g.p2pLinkCardDesc}
             recommended
             recommendedLabel={g.recommended}
-            onOpen={() => onOpenTab('tailscale')}
+            onOpen={() => onOpenTab('p2p-link')}
           />
           <MethodCard
             icon={Network}
             title={g.publicCardTitle}
             description={g.publicCardDesc}
             onOpen={() => onOpenTab('public')}
+          />
+          <MethodCard
+            icon={Globe}
+            title={g.tailscaleCardTitle}
+            description={g.tailscaleCardDesc}
+            onOpen={() => onOpenTab('tailscale')}
           />
           <SettingsAdvancedSection title={ra.advanced.proxyTitle} summary={ra.advanced.proxyBody}>
             <MethodCard

@@ -92,8 +92,23 @@ function canAutoRecoverFromStatus(status: TunnelStatusPayload): boolean {
   );
 }
 
+export async function notifyP2pLinkNetworkChanged(reason: string): Promise<void> {
+  if (!embeddedGatewayPort || !embeddedGatewayToken) return;
+  try {
+    await fetch(`http://127.0.0.1:${embeddedGatewayPort}/api/p2p-link/network-changed`, {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+      signal: AbortSignal.timeout(RECONNECT_REQUEST_TIMEOUT_MS),
+    });
+  } catch {
+    /* p2p-link may be stopped or gateway still waking */
+  }
+}
+
 export async function triggerTunnelReconnect(reason: string): Promise<void> {
   if (!embeddedGatewayPort || !embeddedGatewayToken) return;
+  void notifyP2pLinkNetworkChanged(reason);
   if (reconnectInFlight) return reconnectInFlight;
 
   const task = (async () => {
@@ -157,6 +172,10 @@ function scheduleTunnelPoll(runImmediately: boolean): void {
       currentNetworkSig !== lastNetworkSignature &&
       currentNetworkSig.length > 0;
     lastNetworkSignature = currentNetworkSig;
+
+    if (networkChanged) {
+      void notifyP2pLinkNetworkChanged('network-change');
+    }
 
     if (
       networkChanged &&

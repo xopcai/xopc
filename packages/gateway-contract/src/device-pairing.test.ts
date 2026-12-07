@@ -5,11 +5,16 @@ import {
   devicePairingDeviceSchema,
   formatBrowserPairingInvitation,
   formatMobilePairingInvitation,
+  formatMobilePairingInvitationV5,
   isRetryableDevicePairingHttpStatus,
+  MOBILE_PAIRING_INVITATION_V5_VERSION,
   MOBILE_PAIRING_INVITATION_VERSION,
+  parseMobilePairingInvitation,
   readBrowserPairingInvitation,
   readMobilePairingInvitation,
+  readMobilePairingInvitationV5,
   type MobilePairingInvitation,
+  type MobilePairingInvitationV5,
 } from './device-pairing.js';
 
 const publicKeyJwk = {
@@ -108,6 +113,48 @@ describe('mobile pairing invitation', () => {
     expect(() => formatMobilePairingInvitation({ ...invitation, origins: [invitation.origins[0], invitation.origins[0]] })).toThrow();
     expect(() => formatMobilePairingInvitation({ ...invitation, origins: ['https://gateway.example.com/'] })).toThrow();
     expect(() => formatMobilePairingInvitation({ ...invitation, origins: ['http://gateway.example.com'] })).toThrow();
+  });
+
+  it('round trips v5 binary invitations with dual FRP + P2P and P2P-only routes', () => {
+    const dualV5: MobilePairingInvitationV5 = {
+      version: MOBILE_PAIRING_INVITATION_V5_VERSION,
+      pairingToken: invitation.pairingToken,
+      gatewayId: invitation.gatewayId,
+      gatewayPublicKey: invitation.gatewayPublicKey,
+      origins: ['https://abc.frp.xopc.ai'],
+      p2pLink: {
+        endpointId: 'ab'.repeat(32),
+        relayUrl: 'https://relay.xopc.ai/',
+        discoveryUrl: 'https://discovery.xopc.ai/pkarr',
+      },
+      expiresAt: invitation.expiresAt,
+    };
+    const dualLink = formatMobilePairingInvitationV5(dualV5);
+    expect(dualLink).toMatch(/^https:\/\/link\.xopc\.ai\/c#[A-Za-z0-9_-]+$/);
+    expect(readMobilePairingInvitationV5(dualLink)).toEqual(dualV5);
+    expect(parseMobilePairingInvitation(dualLink)).toEqual(dualV5);
+
+    const p2pOnlyV5: MobilePairingInvitationV5 = {
+      ...dualV5,
+      origins: [],
+      p2pLink: {
+        endpointId: 'cd'.repeat(32),
+        relayUrl: 'https://relay.xopc.ai/',
+      },
+    };
+    const p2pOnlyLink = formatMobilePairingInvitationV5(p2pOnlyV5);
+    expect(readMobilePairingInvitationV5(p2pOnlyLink)).toEqual(p2pOnlyV5);
+    expect(parseMobilePairingInvitation(formatMobilePairingInvitation(invitation))).toEqual(invitation);
+
+    expect(() => formatMobilePairingInvitationV5({ ...dualV5, origins: [], p2pLink: undefined })).toThrow();
+    expect(() => formatMobilePairingInvitationV5({
+      ...dualV5,
+      p2pLink: { endpointId: 'not-hex', relayUrl: 'https://relay.xopc.ai/' },
+    })).toThrow();
+    expect(() => formatMobilePairingInvitationV5({
+      ...dualV5,
+      p2pLink: { endpointId: 'ab'.repeat(32), relayUrl: 'http://relay.xopc.ai/' },
+    })).toThrow();
   });
 });
 

@@ -54,7 +54,7 @@ flowchart TB
 
   subgraph Platform["xopc-platform 现有 VPS 集群 (复用 Nginx + Certbot + systemd)"]
     Nginx["现有 Nginx (:80 / :443 TLS)<br/>统一 Certbot 自动续期"]
-    Relay["新增: iroh-relay (systemd)<br/>relay.xopc.ai -> 127.0.0.1:3340<br/>+ 公网 3478/UDP STUN"]
+    Relay["新增: iroh-relay (systemd)<br/>relay.xopc.ai -> 127.0.0.1:3341<br/>+ 公网 7842/UDP QUIC 地址发现"]
     DNS["新增: iroh-dns-server (systemd)<br/>discovery.xopc.ai -> 127.0.0.1:3350 (Pkarr)"]
     FRPCloud["现有: xopc-broker (:7100) + frps (:8080)<br/>frp.xopc.ai (完全不动)"]
     Auth["现有: xopc-console / 共享身份体系<br/>签发短期 Relay Access Ticket"]
@@ -170,7 +170,7 @@ native/xopc-link/
 
 | 服务名 | 公网域名 | 本机监听端口 | 公网暴露端口 | 运行方式 | 职责与资源占用 |
 |---|---|---|---|---|---|
-| **`iroh-relay`** | `relay.xopc.ai` *(未来可扩展 `relay-cn.xopc.ai`, `relay-sg.xopc.ai`)* | `127.0.0.1:3340` (HTTP/Upgrade) + `127.0.0.1:9091` (Metrics) | **TCP `443`**（复用现有 Nginx）<br>**UDP `3478`**（STUN 打洞辅助，直连进程）<br>**UDP `7842`**（可选 QUIC Address Discovery） | `systemd` (`xopc-iroh-relay.service`) | 无状态密文中继 + NAT 探测；空载内存 `< 30MB`，1C/1G 即可承载数千连接。 |
+| **`iroh-relay`** | `relay.xopc.ai` *(未来可扩展 `relay-cn.xopc.ai`, `relay-sg.xopc.ai`)* | `127.0.0.1:3341` (HTTPS/Upgrade) + `:3340` (HTTP) + `:9091` (Metrics) | **TCP `443`**（复用现有 Nginx）<br>**UDP `7842`**（QUIC Address Discovery，直连进程） | `systemd` (`xopc-iroh-relay.service`) | 无状态密文中继 + NAT 探测；空载内存 `< 30MB`，1C/1G 即可承载数千连接。 |
 | **`iroh-dns-server`** | `discovery.xopc.ai` *(可选 `dns.xopc.ai`)* | `127.0.0.1:3350` (Pkarr HTTP) | **TCP `443`**（复用现有 Nginx）<br>*(可选 UDP/TCP `53`，一期仅用 HTTPS Pkarr 即可，避免与 `systemd-resolved` 冲突)* | `systemd` (`xopc-iroh-dns.service`) | 接收并缓存桌面端签名后的 Pkarr `EndpointAddr` 记录，供手机按 `EndpointId` 解析最新地址。 |
 
 > [!TIP]
@@ -231,7 +231,7 @@ xopc-platform/
 | # | 配置项 | 具体要求 | 说明 |
 |---|---|---|---|
 | 1 | **目标部署主机确认** | 确认是直接部署在现有 `XOPC_SERVER`（与 `frp.xopc.ai` / `console.xopc.ai` 同机），还是你有独立的第二台机器？ | 单机内存/CPU 绰绰有余（新增常驻内存 `< 80MB`） |
-| 2 | **云安全组 + VPS 防火墙放行 UDP** | 放行 **`3478/UDP`**（STUN）与可选 **`7842/UDP`**（QUIC Address Discovery）；TCP `80` / `443` 复用现有放行规则 | **最常见踩坑点**：云厂商安全组默认只开 TCP，若漏放 `3478/UDP` 会导致 STUN 探测失败、无法打洞！ |
+| 2 | **云安全组 + VPS 防火墙放行 UDP** | 放行 **`7842/UDP`**（Iroh v1.6.0 QUIC Address Discovery）；TCP `80` / `443` 复用现有放行规则 | **最常见踩坑点**：云厂商安全组默认只开 TCP，若漏放 `7842/UDP` 会导致外网地址发现失败、无法直连打洞！ |
 | 3 | **VPS 架构与系统信息** | 确认目标 VPS 的 OS 版本与架构（如 `Ubuntu 22.04/24.04 x86_64` 或 `arm64`） | 用于交叉编译或拉取对应架构的 `iroh-relay` / `iroh-dns-server` 二进制 |
 | 4 | **Linux 内核 UDP 缓冲调优** | 在 `/etc/sysctl.d/99-xopc-p2p.conf` 调大 `net.core.rmem_max` / `net.core.wmem_max` 至 `7500000`（约 7.5MB） | QUIC / Iroh 官方推荐配置，避免高并发时 UDP 收包缓冲溢出丢包（部署脚本可自动写入） |
 

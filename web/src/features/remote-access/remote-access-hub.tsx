@@ -11,6 +11,7 @@ import { RemoteAccessDocsLink } from '@/features/remote-access/remote-access-doc
 import { RemoteAccessGuideTab } from '@/features/remote-access/remote-access-guide-tab';
 import { RemoteAccessLanTab } from '@/features/remote-access/remote-access-lan-tab';
 import { RemoteAccessSshTab } from '@/features/remote-access/remote-access-ssh-tab';
+import { P2pLinkSection } from '@/features/remote-access/p2p-link-section';
 import {
   REMOTE_ACCESS_TABS,
   parseRemoteAccessTab,
@@ -60,6 +61,8 @@ function RemoteAccessTabPanel({
   switch (tab) {
     case 'guide':
       return <RemoteAccessGuideTab onOpenTab={onOpenTab} />;
+    case 'p2p-link':
+      return <P2pLinkSection showConnectionGuide />;
     case 'tailscale':
       return <TailscaleServeSection embedded showConnectionGuide />;
     case 'public':
@@ -83,7 +86,11 @@ export function RemoteAccessHub() {
   const showAdvanced = useShowAdvancedSettings();
   const activeTab = parseRemoteAccessTab(searchParams.get('tab'));
   const pairingIntent = searchParams.get('intent') === 'mobile-pairing';
-  const hasPairingGuide = activeTab === 'tailscale' || activeTab === 'public' || activeTab === 'reverse-proxy';
+  const hasPairingGuide =
+    activeTab === 'p2p-link' ||
+    activeTab === 'tailscale' ||
+    activeTab === 'public' ||
+    activeTab === 'reverse-proxy';
   const pairingReadiness = useSWR(
     hasToken && pairingIntent && !hasPairingGuide ? DEVICE_PAIRING_READINESS_KEY : null,
     fetchDevicePairingReadiness,

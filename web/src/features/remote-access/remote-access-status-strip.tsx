@@ -1,4 +1,4 @@
-import { Globe, Network, Server, Shield, Terminal } from 'lucide-react';
+import { Globe, Network, Radio, Server, Shield, Terminal } from 'lucide-react';
 import useSWR from 'swr';
 
 import { fetchExposureStatus } from '@/features/remote-access/remote-access-api';
@@ -55,6 +55,9 @@ export function RemoteAccessStatusStrip({ onOpenTab }: { onOpenTab: (tab: Remote
 
   if (!hasToken) return null;
 
+  const p2pState = exposure?.p2pLink?.state;
+  const p2pActive = p2pState === 'running';
+  const p2pConnecting = p2pState === 'starting' || p2pState === 'reconnecting';
   const tailscaleActive = exposure?.tailscale.active === true;
   const tunnelState = tunnel?.state;
   const tunnelActive = tunnel?.enabled && tunnelState === 'connected';
@@ -80,11 +83,11 @@ export function RemoteAccessStatusStrip({ onOpenTab }: { onOpenTab: (tab: Remote
     statusLabel: string;
   }> = [
     {
-      tab: 'tailscale',
-      icon: Globe,
-      title: g.tailscaleCardTitle,
-      kind: tailscaleActive ? 'active' : 'off',
-      statusLabel: tailscaleActive ? g.statusActive : g.statusOff,
+      tab: 'p2p-link',
+      icon: Radio,
+      title: g.p2pLinkCardTitle,
+      kind: p2pActive ? 'active' : p2pConnecting ? 'connecting' : 'off',
+      statusLabel: p2pActive ? g.statusActive : p2pConnecting ? g.statusConnecting : g.statusOff,
     },
     {
       tab: 'public',
@@ -92,6 +95,13 @@ export function RemoteAccessStatusStrip({ onOpenTab }: { onOpenTab: (tab: Remote
       title: g.publicCardTitle,
       kind: tunnelActive ? 'active' : tunnelConnecting ? 'connecting' : 'off',
       statusLabel: tunnelActive ? g.statusActive : tunnelConnecting ? g.statusConnecting : g.statusOff,
+    },
+    {
+      tab: 'tailscale',
+      icon: Globe,
+      title: g.tailscaleCardTitle,
+      kind: tailscaleActive ? 'active' : 'off',
+      statusLabel: tailscaleActive ? g.statusActive : g.statusOff,
     },
     {
       tab: 'reverse-proxy',

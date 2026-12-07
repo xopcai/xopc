@@ -17,6 +17,7 @@ import {
   revokeDevice,
   listEndpointToolInvocationAuditPage,
 } from '../../../storage/sqlite/index.js';
+import { getP2pLinkService } from '../../../p2p-link/index.js';
 import { parseEndpointPublicKey } from '../../../endpoint-tools/auth.js';
 import { desktopDeviceEndpointKey } from '../../../endpoint-tools/desktop-observation.js';
 import { endpointToolRevision } from '../../../endpoint-tools/registry.js';
@@ -171,6 +172,7 @@ export function registerEndpointToolRoutes(
       if (accessRevoked) {
         deps.service.realtime.disconnectPrincipal(id);
         deps.service.voiceRealtime.disconnectPrincipal(id);
+        void getP2pLinkService().revokeDevicePeer(id);
       }
       if (principalRevoked) {
         for (const endpoint of runtime.registry.list()) {
