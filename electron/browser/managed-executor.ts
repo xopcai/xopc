@@ -1,17 +1,33 @@
 import { randomUUID } from 'node:crypto';
 import {
   buildQueryDomScript,
+  buildWebMcpExecuteScript,
+  extractPiercedAxNodes,
+  filterNetworkEntries,
+  indexCdpDomTree,
+  isCapturableNetworkResponse,
+  isPiercableIframeUrl,
+  MAX_BUFFERED_NETWORK_ENTRIES,
   normalizeQueryDomOptions,
+  quadToBounds,
   redactBrowserUrl,
+  sanitizeNetworkBody,
   sanitizeQueryDomItems,
+  sanitizeWebMcpOutput,
+  WEBMCP_DISCOVER_SCRIPT,
   type BrowserActionInput,
   type BrowserControlResult,
   type BrowserExtractedText,
+  type BrowserNetworkEntry,
   type BrowserNode,
   type BrowserObservation,
   type BrowserObservationChanges,
   type BrowserRiskLevel,
+  type BrowserWebMcpTool,
+  type CdpAxNode,
+  type CdpDomNode,
   type RawQueryDomEvalResult,
+  type RawWebMcpExecResult,
 } from '@xopcai/browser-control-contract';
 import type { DesktopManagedBrowserPolicy } from '@xopcai/browser-control-contract/embedded';
 import {
@@ -30,11 +46,18 @@ export interface ManagedWebContentsTarget {
   setActionLabel: (label?: string) => void;
 }
 
+interface ElectronCdpPiercedTarget {
+  sessionId?: string;
+  backendNodeId: number;
+  frameUrl: string;
+}
+
 interface ManagedObservationCache {
   documentGeneration: number;
   documentId: string;
   revision: number;
   nodes: BrowserNode[];
+  cdpTargets: Map<string, ElectronCdpPiercedTarget>;
 }
 
 const PROTECTED_PAYMENT_HOSTS = [
@@ -165,6 +188,10 @@ function formatActionLabel(input: BrowserActionInput): string {
       return input.query ? `Searching page: "${input.query.slice(0, 28)}"` : 'Reading page content';
     case 'query_dom':
       return `Querying page (${input.selector.slice(0, 24)})`;
+    case 'network':
+      return 'Inspecting network responses';
+    case 'webmcp_call':
+      return `Running site tool ${input.toolName.slice(0, 24)}`;
     case 'run_script':
       return 'Running browser script';
     case 'click':
@@ -397,7 +424,9 @@ const SOM_OVERLAY_SCRIPT = (show: boolean) => `(() => {
 
 function normalizeRef(ref: string): string {
   const trimmed = ref.trim();
-  return /^e\d+$/i.test(trimmed) ? `xopc-${trimmed.toLowerCase()}` : trimmed;
+  if (/^e\d+$/i.test(trimmed)) return `xopc-${trimmed.toLowerCase()}`;
+  if (/^ax\d+$/i.test(trimmed)) return `xopc-${trimmed.toLowerCase()}`;
+  return trimmed;
 }
 
 export class ElectronManagedBrowserExecutor {
@@ -405,6 +434,32 @@ export class ElectronManagedBrowserExecutor {
   private readonly cdpGuarded = new WeakSet<Electron.WebContents>();
   private readonly blockedNavigations = new WeakMap<Electron.WebContents, { code: 'BLOCKED_URL' | 'POLICY_REQUIRES_USER'; reason: string }>();
   private readonly activePolicy = new WeakMap<Electron.WebContents, DesktopManagedBrowserPolicy>();
+  private readonly appliedEnvironment = new WeakMap<Electron.WebContents, string>();
+  private readonly oopifSessions = new WeakMap<Electron.WebContents, Map<string, { sessionId: string; url: string }>>();
+  private readonly networkBuffers = new WeakMap<Electron.WebContents, {
+    origin?: string;
+    entries: BrowserNetworkEntry[];
+    pending: Map<string, { entry: BrowserNetworkEntry; contentType?: string }>;
+    reads: Set<Promise<void>>;
+  }>();
+
+  private getOopifSessions(wc: Electron.WebContents): Map<string, { sessionId: string; url: string }> {
+    let map = this.oopifSessions.get(wc);
+    if (!map) {
+      map = new Map();
+      this.oopifSessions.set(wc, map);
+    }
+    return map;
+  }
+
+  private getNetworkBuffer(wc: Electron.WebContents) {
+    let buf = this.networkBuffers.get(wc);
+    if (!buf) {
+      buf = { entries: [], pending: new Map(), reads: new Set() };
+      this.networkBuffers.set(wc, buf);
+    }
+    return buf;
+  }
 
   clearTab(tabId: string): void {
     this.caches.delete(tabId);
@@ -431,32 +486,417 @@ export class ElectronManagedBrowserExecutor {
 
   private async attachCdpGuard(wc: Electron.WebContents, policy?: DesktopManagedBrowserPolicy): Promise<void> {
     if (policy) this.activePolicy.set(wc, policy);
-    if (this.cdpGuarded.has(wc) || wc.isDestroyed()) return;
+    if (wc.isDestroyed()) return;
     const dbg = wc.debugger;
     if (!dbg || typeof dbg.attach !== 'function') return;
     try {
-      if (!dbg.isAttached()) dbg.attach('1.3');
-      await dbg.sendCommand('Fetch.enable', {
-        patterns: [{ urlPattern: '*', resourceType: 'Document' }],
-      });
-      dbg.on('message', (_event, method, params) => {
-        if (method !== 'Fetch.requestPaused') return;
-        const p = params as { requestId: string; request?: { url?: string } };
-        const reqUrl = p.request?.url ?? '';
-        const blocked = reqUrl && (reqUrl.startsWith('http://') || reqUrl.startsWith('https://'))
-          ? validateManagedNavigationUrl(reqUrl, this.activePolicy.get(wc))
-          : null;
-        if (blocked) {
-          this.blockedNavigations.set(wc, blocked);
-          void dbg.sendCommand('Fetch.failRequest', { requestId: p.requestId, errorReason: 'BlockedByClient' }).catch(() => {});
-        } else {
-          void dbg.sendCommand('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {});
+      if (!this.cdpGuarded.has(wc)) {
+        if (!dbg.isAttached()) dbg.attach('1.3');
+        const mainTree = await dbg.sendCommand('Page.getFrameTree').catch(() => null) as {
+          frameTree?: { frame?: { id?: string } };
+        } | null;
+        const mainFrameId = mainTree?.frameTree?.frame?.id;
+        await dbg.sendCommand('Fetch.enable', {
+          patterns: [{ urlPattern: '*', resourceType: 'Document' }],
+        });
+        await dbg.sendCommand('Network.enable', {
+          maxTotalBufferSize: 10_000_000,
+          maxResourceBufferSize: 2_000_000,
+        }).catch(() => {});
+        await dbg.sendCommand('Target.setAutoAttach', {
+          autoAttach: true,
+          waitForDebuggerOnStart: false,
+          flatten: true,
+        }).catch(() => {});
+        const oopifs = this.getOopifSessions(wc);
+        const netBuf = this.getNetworkBuffer(wc);
+        const requestMethods = new Map<string, string>();
+        dbg.on('message', (_event, method, params) => {
+          if (method === 'Target.attachedToTarget') {
+            const p = params as { sessionId?: string; targetInfo?: { targetId?: string; type?: string; url?: string } };
+            if (p.sessionId && p.targetInfo?.type === 'iframe') {
+              oopifs.set(p.sessionId, { sessionId: p.sessionId, url: p.targetInfo.url ?? '' });
+            }
+            return;
+          }
+          if (method === 'Target.detachedFromTarget') {
+            const p = params as { sessionId?: string };
+            if (p.sessionId) oopifs.delete(p.sessionId);
+            return;
+          }
+          if (method === 'Target.targetInfoChanged') {
+            const p = params as { targetInfo?: { type?: string; url?: string } };
+            if (p.targetInfo?.type === 'iframe' && p.targetInfo.url) {
+              for (const entry of oopifs.values()) {
+                if (!entry.url) entry.url = p.targetInfo.url;
+              }
+            }
+            return;
+          }
+          if (method === 'Fetch.requestPaused') {
+            const p = params as { requestId: string; frameId?: string; request?: { url?: string } };
+            const reqUrl = p.request?.url ?? '';
+            const blocked = reqUrl && (reqUrl.startsWith('http://') || reqUrl.startsWith('https://'))
+              ? validateManagedNavigationUrl(reqUrl, this.activePolicy.get(wc))
+              : null;
+            if (blocked) {
+              if (!p.frameId || !mainFrameId || p.frameId === mainFrameId) {
+                this.blockedNavigations.set(wc, blocked);
+              }
+              void dbg.sendCommand('Fetch.failRequest', { requestId: p.requestId, errorReason: 'BlockedByClient' }).catch(() => {});
+            } else {
+              void dbg.sendCommand('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {});
+            }
+            return;
+          }
+          if (method === 'Network.requestWillBeSent') {
+            const p = params as { requestId?: string; request?: { method?: string } };
+            if (p.requestId && p.request?.method) {
+              if (requestMethods.size > 200) requestMethods.clear();
+              requestMethods.set(p.requestId, p.request.method);
+            }
+            return;
+          }
+          if (method === 'Network.responseReceived') {
+            const p = params as {
+              requestId?: string;
+              type?: string;
+              response?: { url?: string; status?: number; mimeType?: string };
+            };
+            const reqId = p.requestId;
+            const rawUrl = p.response?.url ?? '';
+            const mimeType = p.response?.mimeType ?? '';
+            const resourceType = p.type ?? '';
+            if (!reqId || !isCapturableNetworkResponse(rawUrl, resourceType, mimeType)) return;
+            const httpMethod = requestMethods.get(reqId) ?? 'GET';
+            requestMethods.delete(reqId);
+            const entry: BrowserNetworkEntry = {
+              url: redactBrowserUrl(rawUrl),
+              method: httpMethod,
+              status: Number(p.response?.status ?? 0),
+              ...(mimeType ? { contentType: mimeType.split(';', 1)[0]?.trim() } : {}),
+              ...(resourceType ? { resourceType: resourceType.toLowerCase() } : {}),
+              timestamp: Date.now(),
+            };
+            if (netBuf.entries.length >= MAX_BUFFERED_NETWORK_ENTRIES) netBuf.entries.shift();
+            netBuf.entries.push(entry);
+            netBuf.pending.set(reqId, { entry, contentType: mimeType });
+            return;
+          }
+          if (method === 'Network.loadingFinished') {
+            const p = params as { requestId?: string };
+            const reqId = p.requestId;
+            if (!reqId) return;
+            const pending = netBuf.pending.get(reqId);
+            if (!pending) return;
+            netBuf.pending.delete(reqId);
+            if (pending.entry.status === 204 || pending.entry.status === 304) return;
+            const readPromise = dbg.sendCommand('Network.getResponseBody', { requestId: reqId })
+              .then((res: { body?: string; base64Encoded?: boolean }) => {
+                if (!res?.body) return;
+                const text = res.base64Encoded ? Buffer.from(res.body, 'base64').toString('utf8') : res.body;
+                const sanitized = sanitizeNetworkBody(text, pending.contentType);
+                if (sanitized.bodyJson !== undefined) pending.entry.bodyJson = sanitized.bodyJson;
+                if (sanitized.bodyPreview !== undefined) pending.entry.bodyPreview = sanitized.bodyPreview;
+                if (sanitized.bodyTruncated) pending.entry.bodyTruncated = true;
+              })
+              .catch(() => {})
+              .finally(() => {
+                netBuf.reads.delete(readPromise);
+              });
+            netBuf.reads.add(readPromise);
+            return;
+          }
+          if (method === 'Network.loadingFailed') {
+            const p = params as { requestId?: string };
+            if (p.requestId) {
+              netBuf.pending.delete(p.requestId);
+              requestMethods.delete(p.requestId);
+            }
+          }
+        });
+        this.cdpGuarded.add(wc);
+      }
+
+      const env = policy?.environment;
+      if (env && (env.locale || env.timezoneId || env.acceptLanguage)) {
+        const key = `${env.locale ?? ''}|${env.timezoneId ?? ''}|${env.acceptLanguage ?? ''}`;
+        if (this.appliedEnvironment.get(wc) !== key) {
+          this.appliedEnvironment.set(wc, key);
+          if (env.locale) {
+            await dbg.sendCommand('Emulation.setLocaleOverride', { locale: env.locale }).catch(() => {});
+          }
+          if (env.timezoneId) {
+            await dbg.sendCommand('Emulation.setTimezoneOverride', { timezoneId: env.timezoneId }).catch(() => {});
+          }
+          if (env.acceptLanguage) {
+            await dbg.sendCommand('Network.setExtraHTTPHeaders', {
+              headers: { 'Accept-Language': env.acceptLanguage },
+            }).catch(() => {});
+          }
         }
-      });
-      this.cdpGuarded.add(wc);
+      }
     } catch {
       // Best-effort: fallback URL validation still enforces pre-navigation rules.
     }
+  }
+
+  private async collectPiercedCdpNodes(
+    wc: Electron.WebContents,
+    pageUrl: string,
+    maxAdditionalNodes: number,
+  ): Promise<{ nodes: BrowserNode[]; targets: Map<string, ElectronCdpPiercedTarget> }> {
+    const nodes: BrowserNode[] = [];
+    const targets = new Map<string, ElectronCdpPiercedTarget>();
+    if (maxAdditionalNodes <= 0 || wc.isDestroyed()) return { nodes, targets };
+    const dbg = wc.debugger;
+    if (!dbg || typeof dbg.isAttached !== 'function' || !dbg.isAttached()) return { nodes, targets };
+
+    const policy = this.activePolicy.get(wc);
+    let nextRefIndex = 1;
+
+    // 1. Main frame: pierce Closed Shadow DOM roots + in-process cross-origin child frames via CDP.
+    let mainDomIndex: ReturnType<typeof indexCdpDomTree> | undefined;
+    const mainOrigin = (() => {
+      try { return new URL(pageUrl).origin; } catch { return undefined; }
+    })();
+    try {
+      const docRes = await dbg.sendCommand('DOM.getDocument', { depth: -1, pierce: true }) as { root?: CdpDomNode };
+      mainDomIndex = indexCdpDomTree(docRes?.root, pageUrl);
+      if (mainDomIndex.closedShadowBackendIds.size > 0) {
+        const axRes = await dbg.sendCommand('Accessibility.getFullAXTree') as { nodes?: CdpAxNode[] };
+        const pierced = extractPiercedAxNodes({
+          axNodes: axRes?.nodes ?? [],
+          domIndex: mainDomIndex,
+          onlyUnstamped: true,
+          onlyClosedShadow: true,
+          startRefIndex: nextRefIndex,
+          maxNodes: maxAdditionalNodes,
+        });
+        for (const item of pierced) {
+          nodes.push(item.node);
+          targets.set(item.node.ref, { backendNodeId: item.backendNodeId, frameUrl: pageUrl });
+          nextRefIndex += 1;
+        }
+      }
+      // Also pierce any in-process cross-origin child frames exposed in Page.getFrameTree.
+      if (nodes.length < maxAdditionalNodes) {
+        const treeRes = await dbg.sendCommand('Page.getFrameTree').catch(() => null) as {
+          frameTree?: { frame?: { id?: string; url?: string }; childFrames?: unknown[] };
+        } | null;
+        const childFrames: Array<{ id: string; url: string }> = [];
+        const walk = (node: { frame?: { id?: string; url?: string }; childFrames?: unknown[] } | undefined, isRoot: boolean) => {
+          if (!node) return;
+          if (!isRoot && node.frame?.id && node.frame?.url) {
+            childFrames.push({ id: node.frame.id, url: node.frame.url });
+          }
+          if (Array.isArray(node.childFrames)) {
+            for (const c of node.childFrames) walk(c as { frame?: { id?: string; url?: string }; childFrames?: unknown[] }, false);
+          }
+        };
+        walk(treeRes?.frameTree, true);
+        let inspectedInProc = 0;
+        for (const cf of childFrames) {
+          if (inspectedInProc >= 6 || nodes.length >= maxAdditionalNodes) break;
+          if (!isPiercableIframeUrl(cf.url)) continue;
+          const cfOrigin = (() => { try { return new URL(cf.url).origin; } catch { return undefined; } })();
+          if (cfOrigin && mainOrigin && cfOrigin === mainOrigin) continue;
+          if (validateManagedNavigationUrl(cf.url, policy)) continue;
+          inspectedInProc += 1;
+          try {
+            const axRes = await dbg.sendCommand('Accessibility.getFullAXTree', { frameId: cf.id }) as { nodes?: CdpAxNode[] };
+            const frameHost = (() => { try { return new URL(cf.url).hostname; } catch { return 'iframe'; } })();
+            const pierced = extractPiercedAxNodes({
+              axNodes: axRes?.nodes ?? [],
+              domIndex: mainDomIndex,
+              onlyUnstamped: false,
+              frameTag: frameHost,
+              startRefIndex: nextRefIndex,
+              maxNodes: maxAdditionalNodes - nodes.length,
+            });
+            for (const item of pierced) {
+              nodes.push(item.node);
+              targets.set(item.node.ref, { backendNodeId: item.backendNodeId, frameUrl: cf.url });
+              nextRefIndex += 1;
+            }
+          } catch {
+            // Skip frames that belong to separate OOPIF sessions (handled below).
+          }
+        }
+      }
+    } catch {
+      // Non-fatal: continue with standard DOM observation.
+    }
+
+    // 2. Cross-origin OOPIF targets attached via Target.setAutoAttach.
+    const oopifs = this.oopifSessions.get(wc);
+    if (oopifs && oopifs.size > 0 && nodes.length < maxAdditionalNodes) {
+      let inspected = 0;
+      for (const frameInfo of oopifs.values()) {
+        if (inspected >= 6 || nodes.length >= maxAdditionalNodes) break;
+        const frameUrl = frameInfo.url;
+        if (!isPiercableIframeUrl(frameUrl)) continue;
+        if (validateManagedNavigationUrl(frameUrl, policy)) continue;
+        inspected += 1;
+        try {
+          const [docRes, axRes] = await Promise.all([
+            dbg.sendCommand('DOM.getDocument', { depth: -1, pierce: true }, frameInfo.sessionId) as Promise<{ root?: CdpDomNode }>,
+            dbg.sendCommand('Accessibility.getFullAXTree', {}, frameInfo.sessionId) as Promise<{ nodes?: CdpAxNode[] }>,
+          ]);
+          const domIndex = indexCdpDomTree(docRes?.root, frameUrl);
+          const frameHost = (() => {
+            try { return new URL(frameUrl).hostname; } catch { return 'iframe'; }
+          })();
+          const pierced = extractPiercedAxNodes({
+            axNodes: axRes?.nodes ?? [],
+            domIndex,
+            onlyUnstamped: false,
+            frameTag: frameHost,
+            startRefIndex: nextRefIndex,
+            maxNodes: maxAdditionalNodes - nodes.length,
+          });
+          for (const item of pierced) {
+            nodes.push(item.node);
+            targets.set(item.node.ref, {
+              sessionId: frameInfo.sessionId,
+              backendNodeId: item.backendNodeId,
+              frameUrl,
+            });
+            nextRefIndex += 1;
+          }
+        } catch {
+          // Skip detached or unresponsive OOPIF session.
+        }
+      }
+    }
+
+    return { nodes, targets };
+  }
+
+  private async performCdpPiercedAction(
+    wc: Electron.WebContents,
+    cdpTarget: ElectronCdpPiercedTarget,
+    input: BrowserActionInput,
+  ): Promise<BrowserRiskLevel> {
+    const dbg = wc.debugger;
+    const send = <T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> =>
+      dbg.sendCommand(method, params ?? {}, cdpTarget.sessionId) as Promise<T>;
+    const { backendNodeId } = cdpTarget;
+
+    const resolveObj = async (): Promise<string> => {
+      const resolved = await send<{ object?: { objectId?: string } }>('DOM.resolveNode', { backendNodeId });
+      const objectId = resolved?.object?.objectId;
+      if (!objectId) throw new Error('Pierced CDP element is no longer attached.');
+      return objectId;
+    };
+
+    if (input.action === 'hover') {
+      await send('DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => {});
+      const box = await send<{ model?: { border?: number[]; content?: number[] } }>('DOM.getBoxModel', { backendNodeId }).catch(() => null);
+      const b = quadToBounds(box?.model?.border ?? box?.model?.content);
+      if (b && !cdpTarget.sessionId) {
+        const zoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
+        wc.sendInputEvent({ type: 'mouseMove', x: Math.round(b.cx * zoom), y: Math.round(b.cy * zoom) });
+      }
+      return 'read';
+    }
+    if (input.action === 'click') {
+      this.blockedNavigations.delete(wc);
+      await send('DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => {});
+      if (!cdpTarget.sessionId) {
+        const box = await send<{ model?: { border?: number[]; content?: number[] } }>('DOM.getBoxModel', { backendNodeId }).catch(() => null);
+        const b = quadToBounds(box?.model?.border ?? box?.model?.content);
+        if (b) {
+          await this.dispatchClickCoords(wc, b.cx, b.cy);
+          return 'draft';
+        }
+      }
+      const objectId = await resolveObj();
+      await send('Runtime.callFunctionOn', {
+        objectId,
+        functionDeclaration: 'function() { this.scrollIntoView?.({ block: "center" }); this.click?.(); }',
+      });
+      return 'draft';
+    }
+    if (input.action === 'fill') {
+      await send('DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => {});
+      await send('DOM.focus', { backendNodeId }).catch(() => {});
+      const objectId = await resolveObj();
+      await send('Runtime.callFunctionOn', {
+        objectId,
+        arguments: [{ value: input.value }],
+        functionDeclaration: `function(val) {
+          this.focus?.();
+          const tag = (this.tagName || '').toUpperCase();
+          if (tag === 'INPUT' || tag === 'TEXTAREA') {
+            const proto = tag === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+            if (setter) setter.call(this, val);
+            else this.value = val;
+            this.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            this.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+          } else if (this.isContentEditable) {
+            this.textContent = val;
+            this.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          }
+        }`,
+      });
+      if (input.submit) {
+        wc.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+        wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+      }
+      return 'draft';
+    }
+    if (input.action === 'select') {
+      await send('DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => {});
+      const objectId = await resolveObj();
+      await send('Runtime.callFunctionOn', {
+        objectId,
+        arguments: [{ value: input.value }],
+        functionDeclaration: `function(val) {
+          if ((this.tagName || '').toUpperCase() === 'SELECT') {
+            const needle = String(val).trim().toLowerCase();
+            const opts = Array.from(this.options || []);
+            const match = opts.find(o => o.value === val || (o.textContent || '').trim() === val)
+              || opts.find(o => o.value.toLowerCase() === needle || (o.textContent || '').trim().toLowerCase() === needle)
+              || opts.find(o => (o.textContent || '').toLowerCase().includes(needle));
+            if (match) {
+              this.value = match.value;
+              this.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+              this.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+            }
+          } else {
+            this.click?.();
+          }
+        }`,
+      });
+      return 'draft';
+    }
+    if (input.action === 'check') {
+      await send('DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => {});
+      const objectId = await resolveObj();
+      await send('Runtime.callFunctionOn', {
+        objectId,
+        arguments: [{ value: input.checked }],
+        functionDeclaration: `function(desired) {
+          const cur = typeof this.checked === 'boolean' ? this.checked : this.getAttribute?.('aria-checked') === 'true';
+          if (cur !== Boolean(desired)) this.click?.();
+        }`,
+      });
+      return 'draft';
+    }
+    if (input.action === 'press') {
+      await send('DOM.focus', { backendNodeId }).catch(() => {});
+      const key = input.key === 'Enter' ? 'Return' : input.key;
+      wc.sendInputEvent({ type: 'keyDown', keyCode: key });
+      wc.sendInputEvent({ type: 'keyUp', keyCode: key });
+      return 'draft';
+    }
+    if (input.action === 'upload') {
+      await send('DOM.setFileInputFiles', { backendNodeId, files: input.paths });
+      return 'sensitive';
+    }
+    return 'draft';
   }
 
   private async observeInternal(
@@ -477,22 +917,27 @@ export class ElectronManagedBrowserExecutor {
         throw new Error(raw?.error || 'Failed to observe page');
       }
 
+      const maxAdditional = Math.max(0, (opts.maxNodes ?? 180) - raw.nodes.length);
+      const pierced = await this.collectPiercedCdpNodes(wc, raw.url, maxAdditional);
+      const mergedNodes = pierced.nodes.length > 0 ? [...raw.nodes, ...pierced.nodes] : raw.nodes;
+
       const generation = target.documentGeneration();
       const existing = this.caches.get(target.tabId);
       const sameDoc = existing && existing.documentGeneration === generation;
       const documentId = sameDoc ? existing.documentId : `${target.tabId}:g${generation}:${randomUUID().slice(0, 8)}`;
       const revision = sameDoc ? existing.revision + 1 : 1;
-      const changes = sameDoc ? computeChanges(existing.nodes, raw.nodes) : { added: raw.nodes, changed: [], removed: [] };
+      const changes = sameDoc ? computeChanges(existing.nodes, mergedNodes) : { added: mergedNodes, changed: [], removed: [] };
 
       this.caches.set(target.tabId, {
         documentGeneration: generation,
         documentId,
         revision,
-        nodes: raw.nodes,
+        nodes: mergedNodes,
+        cdpTargets: pierced.targets,
       });
 
       const shouldCaptureVisual = opts.visual === 'always'
-        || (opts.visual !== 'never' && opts.visualFallback !== false && raw.nodes.length === 0);
+        || (opts.visual !== 'never' && opts.visualFallback !== false && mergedNodes.length === 0);
       let visual: BrowserObservation['visual'];
       if (shouldCaptureVisual && typeof wc.capturePage === 'function') {
         try {
@@ -505,6 +950,10 @@ export class ElectronManagedBrowserExecutor {
         }
       }
 
+      const webMcpTools = typeof wc.executeJavaScript === 'function'
+        ? await (wc.executeJavaScript(WEBMCP_DISCOVER_SCRIPT, true) as Promise<BrowserWebMcpTool[]>).catch(() => [] as BrowserWebMcpTool[])
+        : [];
+
       return {
         sessionId,
         tabId: target.tabId,
@@ -513,9 +962,10 @@ export class ElectronManagedBrowserExecutor {
         url: raw.url,
         title: raw.title,
         ...(raw.focused ? { focused: raw.focused } : {}),
-        nodes: raw.nodes,
+        nodes: mergedNodes,
         changes,
         ...(visual ? { visual } : {}),
+        ...(Array.isArray(webMcpTools) && webMcpTools.length > 0 ? { webMcpTools } : {}),
         ...(raw.omittedNodeCount > 0
           ? { truncation: { omittedNodeCount: raw.omittedNodeCount, visualOmitted: !visual, changesOmitted: false } }
           : {}),
@@ -734,9 +1184,87 @@ export class ElectronManagedBrowserExecutor {
         }
       }
 
+      if (input.action === 'network') {
+        const netBuf = this.getNetworkBuffer(wc);
+        if (netBuf.reads.size > 0) {
+          await Promise.race([
+            Promise.allSettled([...netBuf.reads]),
+            new Promise<void>((r) => setTimeout(r, 400)),
+          ]);
+        }
+        const filtered = filterNetworkEntries(netBuf.entries, input);
+        const cached = this.caches.get(target.tabId);
+        return {
+          ok: true,
+          receipt: {
+            action: 'network',
+            risk: 'read',
+            durationMs: Date.now() - startedAt,
+            verified: true,
+            network: {
+              sessionId,
+              tabId: target.tabId,
+              revision: cached?.revision ?? 0,
+              url: redactBrowserUrl(wc.getURL()),
+              title: wc.getTitle(),
+              totalBuffered: netBuf.entries.length,
+              returnedCount: filtered.length,
+              entries: filtered,
+            },
+          },
+        };
+      }
+
+      if (input.action === 'webmcp_call') {
+        const toolName = typeof input.toolName === 'string' ? input.toolName.trim() : '';
+        if (!toolName) return fail('INVALID_INPUT', 'webmcp_call requires a non-empty toolName.');
+        this.blockedNavigations.delete(wc);
+        const raw = await (wc.executeJavaScript(buildWebMcpExecuteScript(toolName, input.args ?? {}), true) as Promise<RawWebMcpExecResult>);
+        const cdpBlocked = this.blockedNavigations.get(wc);
+        this.blockedNavigations.delete(wc);
+        if (cdpBlocked) return fail(cdpBlocked.code, cdpBlocked.reason);
+        if (!raw?.ok) {
+          return fail('TARGET_NOT_FOUND', raw?.error || `WebMCP tool "${toolName}" failed.`);
+        }
+        if (raw.source === 'declarative_form') {
+          await new Promise((r) => setTimeout(r, 200));
+          if (wc.isLoading()) await this.waitForLoad(wc, 8_000, signal);
+        }
+        const sanitized = sanitizeWebMcpOutput(raw.rawOutput);
+        const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+        return {
+          ok: true,
+          receipt: {
+            action: 'webmcp_call',
+            risk: 'read',
+            durationMs: Date.now() - startedAt,
+            verified: true,
+            observation,
+            webMcpResult: {
+              toolName,
+              source: raw.source ?? 'imperative',
+              url: redactBrowserUrl(raw.url || observation.url),
+              title: raw.title || observation.title,
+              ...sanitized,
+            },
+          },
+        };
+      }
+
       if (input.action === 'navigate') {
         const preBlocked = validateManagedNavigationUrl(input.url, policy);
         if (preBlocked) return fail(preBlocked.code, preBlocked.reason);
+        const netBuf = this.getNetworkBuffer(wc);
+        try {
+          const nextOrigin = new URL(input.url).origin;
+          if (netBuf.origin && netBuf.origin !== nextOrigin) {
+            netBuf.entries = [];
+            netBuf.pending.clear();
+          }
+          netBuf.origin = nextOrigin;
+        } catch {
+          // Ignore non-HTTP URLs.
+        }
         this.blockedNavigations.delete(wc);
         target.markProgrammaticNavigation(input.url);
         try {
@@ -877,6 +1405,22 @@ export class ElectronManagedBrowserExecutor {
       }
 
       let inspected: EmbeddedDomInspectResult | undefined;
+      const cdpPiercedTarget = normalizedRef
+        ? this.caches.get(target.tabId)?.cdpTargets.get(normalizedRef)
+        : undefined;
+      if (cdpPiercedTarget) {
+        const risk = await this.performCdpPiercedAction(wc, cdpPiercedTarget, input);
+        await new Promise((r) => setTimeout(r, 220));
+        if (wc.isLoading()) await this.waitForLoad(wc, 8_000, signal);
+        const cdpBlocked = this.blockedNavigations.get(wc);
+        this.blockedNavigations.delete(wc);
+        if (cdpBlocked) return fail(cdpBlocked.code, cdpBlocked.reason);
+        const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+        return {
+          ok: true,
+          receipt: { action: input.action, risk, durationMs: Date.now() - startedAt, verified: true, observation },
+        };
+      }
       if (normalizedRef) {
         inspected = await this.runIsolated<EmbeddedDomInspectResult>(
           wc,

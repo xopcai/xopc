@@ -64,7 +64,7 @@ function isExtractedText(text: string): boolean {
   const boundary = text.indexOf('\n<untrusted_page_observation>');
   if (boundary <= 0) return false;
   const header = text.slice(0, boundary);
-  return header.includes('\nExtracted: ') || header.includes('\nDomQuery: ') || header.includes('\nScript: ') || header.startsWith('Script: ');
+  return header.includes('\nExtracted: ') || header.includes('\nDomQuery: ') || header.includes('\nNetwork: ') || header.includes('\nWebMCP: ') || header.includes('\nScript: ') || header.startsWith('Script: ');
 }
 
 function isBrowserExtractResult(message: AgentMessage): boolean {

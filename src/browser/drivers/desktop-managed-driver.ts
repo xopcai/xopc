@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  BrowserActionInput,
-  BrowserControlResult,
-  BrowserNavigateInput,
-  BrowserObservation,
-  BrowserObserveInput,
-  BrowserTabsInput,
-  BrowserTarget,
+import {
+  resolveBrowserEnvironment,
+  type BrowserActionInput,
+  type BrowserControlResult,
+  type BrowserNavigateInput,
+  type BrowserObservation,
+  type BrowserObserveInput,
+  type BrowserTabsInput,
+  type BrowserTarget,
 } from '@xopcai/browser-control-contract';
 import {
   DESKTOP_MANAGED_BROWSER_TOOL,
@@ -182,6 +183,7 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
       maxCharacters: cfg.observation.maxCharacters,
       visualFallback: cfg.observation.visualFallback,
       actionTimeoutMs: cfg.limits.actionTimeoutMs,
+      environment: resolveBrowserEnvironment(cfg.environment),
     };
   }
 
