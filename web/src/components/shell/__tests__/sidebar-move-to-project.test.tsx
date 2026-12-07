@@ -31,6 +31,7 @@ vi.mock('@/features/chat/composer/composer-notifications', () => ({ showComposer
 vi.mock('@/features/fs/working-directory-picker-modal', () => ({ WorkingDirectoryPickerModal: () => null }));
 vi.mock('@/features/sessions/session-filter-projects', () => ({ allProjectOptions: vi.fn(async () => []) }));
 vi.mock('@/features/sessions/session-api', () => ({
+  archiveSession: vi.fn(),
   fetchSidebarChatList: vi.fn(),
   listSessions: vi.fn(),
   deleteSession: vi.fn(),
@@ -38,6 +39,7 @@ vi.mock('@/features/sessions/session-api', () => ({
   patchSessionProject: vi.fn(),
   renameSession: vi.fn(),
   saveSidebarLayout: vi.fn(),
+  unarchiveSession: vi.fn(),
   unpinSession: vi.fn(),
 }));
 

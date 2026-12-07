@@ -76,6 +76,8 @@ export const PAGE_SIZE = 20;
 export const OLDER_SESSION_PREVIEW_LIMIT = 4;
 export const PROJECT_LIMIT = 12;
 export const PROJECT_PREVIEW_LIMIT = 5;
+export const PROJECT_DEFAULT_VISIBLE_LIMIT = 3;
+export const DEFAULT_EXPANDED_PROJECT_COUNT = 2;
 export const SIDEBAR_STALE_DAYS = 60;
 export const SIDEBAR_LOAD_MORE_THRESHOLD_PX = 100;
 export const SIDEBAR_DRAG_MIME = 'application/x-xopc-sidebar-item';
@@ -83,8 +85,88 @@ export const SIDEBAR_DRAG_MIME = 'application/x-xopc-sidebar-item';
 export const SESSION_VIEWS = ['recent', 'projects'] as const;
 export type SessionView = (typeof SESSION_VIEWS)[number];
 
+export const SIDEBAR_SORT_MODES = ['manual', 'recent'] as const;
+export type SidebarSortMode = (typeof SIDEBAR_SORT_MODES)[number];
+
 export const SESSION_VIEW_STORAGE_KEY = 'xopc-web-sidebar-session-view';
 export const SESSION_VIEW_ORDER_STORAGE_KEY = 'xopc-web-sidebar-session-view-order';
+export const SIDEBAR_SORT_MODE_STORAGE_KEY = 'xopc-web-sidebar-sort-mode-v1';
+export const COLLAPSED_PROJECTS_STORAGE_KEY_PREFIX = 'xopc-web-sidebar-collapsed-projects-v1';
+
+export function readSidebarSortMode(): SidebarSortMode {
+  try {
+    const saved = globalThis.localStorage?.getItem(SIDEBAR_SORT_MODE_STORAGE_KEY);
+    return saved === 'recent' ? 'recent' : 'manual';
+  } catch {
+    return 'manual';
+  }
+}
+
+export function writeSidebarSortMode(mode: SidebarSortMode): void {
+  try {
+    globalThis.localStorage?.setItem(SIDEBAR_SORT_MODE_STORAGE_KEY, mode);
+  } catch {
+    /* Optional preference; storage may be unavailable. */
+  }
+}
+
+export type ProjectCollapseState = {
+  collapsed: Set<string>;
+  expanded: Set<string>;
+};
+
+export function projectCollapseStorageKey(gateway: string): string {
+  const normalized = gateway.trim() || 'default';
+  return `${COLLAPSED_PROJECTS_STORAGE_KEY_PREFIX}:${normalized}`;
+}
+
+export function readProjectCollapseState(gateway: string): ProjectCollapseState {
+  try {
+    const raw = globalThis.localStorage?.getItem(projectCollapseStorageKey(gateway));
+    if (!raw) return { collapsed: new Set(), expanded: new Set() };
+    const parsed = JSON.parse(raw) as { collapsed?: unknown; expanded?: unknown } | null;
+    const collapsed = new Set(
+      Array.isArray(parsed?.collapsed) ? parsed.collapsed.filter((id): id is string => typeof id === 'string') : [],
+    );
+    const expanded = new Set(
+      Array.isArray(parsed?.expanded) ? parsed.expanded.filter((id): id is string => typeof id === 'string' && !collapsed.has(id)) : [],
+    );
+    return { collapsed, expanded };
+  } catch {
+    return { collapsed: new Set(), expanded: new Set() };
+  }
+}
+
+export function writeProjectCollapseState(gateway: string, state: ProjectCollapseState): void {
+  try {
+    globalThis.localStorage?.setItem(
+      projectCollapseStorageKey(gateway),
+      JSON.stringify({
+        collapsed: [...state.collapsed],
+        expanded: [...state.expanded],
+      }),
+    );
+  } catch {
+    /* Optional preference; storage may be unavailable. */
+  }
+}
+
+/**
+ * Resolves whether a project folder is collapsed.
+ * Explicit user overrides win; untouched projects default to expanded only for the active project
+ * and the top `DEFAULT_EXPANDED_PROJECT_COUNT` recent projects.
+ */
+export function isProjectCollapsed(
+  projectId: string,
+  index: number,
+  activeProjectId: string | undefined,
+  state: ProjectCollapseState,
+): boolean {
+  if (state.collapsed.has(projectId)) return true;
+  if (state.expanded.has(projectId)) return false;
+  if (activeProjectId && projectId === activeProjectId) return false;
+  return index >= DEFAULT_EXPANDED_PROJECT_COUNT;
+}
 
 export function readSessionViewOrder(): SessionView[] {
   try {
@@ -254,6 +336,7 @@ export function SidebarSortableItem({ spec, children }: { spec?: SidebarSortSpec
 export type ProjectSidebarGroup = {
   project: Project;
   sessions: SessionMetadata[];
+  sessionTotal: number;
   sessionHasMore: boolean;
   sessionLoading?: boolean;
 };
@@ -282,6 +365,43 @@ export function sessionUpdatedAtMs(session: SessionMetadata): number {
   return Number.isFinite(timestamp) ? timestamp : 0;
 }
 
+export function formatCompactSessionTime(
+  isoDate: string | undefined,
+  labels: { justNow: string; yesterday: string },
+  language: string,
+  nowMs = Date.now(),
+): string {
+  if (!isoDate) return '';
+  const ts = new Date(isoDate).getTime();
+  if (!Number.isFinite(ts)) return '';
+  const diffMs = Math.max(0, nowMs - ts);
+  const diffMinutes = Math.floor(diffMs / 60_000);
+  if (diffMinutes < 1) return labels.justNow;
+  if (diffMinutes < 60) return `${diffMinutes}m`;
+
+  const nowDate = new Date(nowMs);
+  const targetDate = new Date(ts);
+  const startOfToday = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime();
+  const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
+
+  if (ts >= startOfToday) {
+    return `${Math.max(1, Math.floor(diffMinutes / 60))}h`;
+  }
+  if (ts >= startOfYesterday) {
+    return labels.yesterday;
+  }
+  const diffDays = Math.max(2, Math.floor((startOfToday - ts) / (24 * 60 * 60 * 1000)) + 1);
+  if (diffDays < 7) {
+    return language === 'zh' ? `${diffDays}天` : `${diffDays}d`;
+  }
+  const month = targetDate.getMonth() + 1;
+  const day = targetDate.getDate();
+  if (targetDate.getFullYear() === nowDate.getFullYear()) {
+    return `${month}/${day}`;
+  }
+  return `${targetDate.getFullYear()}/${month}`;
+}
+
 export function groupRecentSessions(sessions: SessionMetadata[]): Record<RecentPeriod, SessionMetadata[]> {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -298,10 +418,10 @@ export function groupRecentSessions(sessions: SessionMetadata[]): Record<RecentP
 
 export function rowShellClass(isActive: boolean): string {
   return cn(
-    'sidebar-hover-row group relative flex min-h-[2.125rem] w-full min-w-0 items-center gap-1 rounded-lg pr-1 text-left text-[0.9375rem] leading-[1.375rem] transition-colors duration-200 ease-out',
+    'sidebar-hover-row group relative flex min-h-[1.875rem] w-full min-w-0 items-center gap-1 rounded-lg text-left text-sm leading-5 transition-colors duration-150 ease-out',
     'focus-within:outline-none',
     isActive
-      ? 'bg-accent-soft font-medium text-fg before:pointer-events-none before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:bg-accent'
+      ? 'bg-accent-soft font-medium text-fg before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-accent'
       : 'font-normal text-fg-muted hover:bg-surface-hover hover:text-fg',
   );
 }
