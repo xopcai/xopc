@@ -5,10 +5,11 @@ import { CopyTextRow } from '@/components/ui/copy-text-row';
 import type { TunnelSettingsMessages } from '@/i18n/messages';
 import { createTunnelBrowserCode, revokeTunnelBrowsers } from './tunnel-api';
 
-export function TunnelBrowserAccess({ t, connected, copyLabels }: {
+export function TunnelBrowserAccess({ t, connected, copyLabels, inline = false }: {
   t: TunnelSettingsMessages;
   connected: boolean;
   copyLabels: React.ComponentProps<typeof CopyTextRow>['labels'];
+  inline?: boolean;
 }) {
   const [invitation, setInvitation] = useState<{ code: string; expiresAt: number }>();
   const [busy, setBusy] = useState(false);
@@ -38,9 +39,9 @@ export function TunnelBrowserAccess({ t, connected, copyLabels }: {
   }
 
   return (
-    <section className="space-y-3 rounded-xl border border-edge bg-surface-panel p-4">
+    <section className={inline ? 'space-y-2' : 'space-y-3 rounded-xl border border-edge bg-surface-panel p-4'}>
       <div>
-        <h2 className="text-sm font-semibold text-fg">{t.browserAccessTitle}</h2>
+        {!inline ? <h2 className="text-sm font-semibold text-fg">{t.browserAccessTitle}</h2> : null}
         <p className="mt-1 text-sm text-fg-muted">{t.browserAccessHint}</p>
       </div>
       {connected && invitation ? <CopyTextRow label={t.browserCodeLabel} text={invitation.code} labels={copyLabels} /> : null}

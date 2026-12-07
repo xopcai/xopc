@@ -1,7 +1,7 @@
 {
   "remoteAccess": {
     "pageTitle": "Remote access",
-    "pageSubtitle": "Connect to this gateway from other devices. Pick one method — only one exposure mode should be active at a time.",
+    "pageSubtitle": "Set up a network route, then open the console on another device or pair the xopc mobile app.",
     "docsLink": "Read the remote access guide",
     "tabsAria": "Remote access methods",
     "mobilePairingFlow": {
@@ -18,14 +18,6 @@
       "reverse-proxy": "Reverse proxy",
       "ssh": "SSH tunnel",
       "lan": "Local network"
-    },
-    "tabIntro": {
-      "guide": "Compare options and see what's active on this gateway.",
-      "tailscale": "Best for personal devices on your tailnet. Gateway stays on loopback; Tailscale Serve publishes HTTPS.",
-      "public": "Create a Tunnel Registration Key in the Console and save it here, then start the tunnel for a public URL and pair your mobile app.",
-      "reverse-proxy": "Front the gateway with your own HTTPS reverse proxy (Caddy / nginx / Cloudflare Tunnel) at a custom domain, then scan to pair your mobile app.",
-      "ssh": "CLI SSH port forwarding when VPN or a public tunnel are unavailable.",
-      "lan": "Reach the web console on the same Wi-Fi or LAN via its bind address. The mobile app still requires HTTPS."
     },
     "guide": {
       "pickMethod": "Choose a connection method",
@@ -58,21 +50,53 @@
       "proxyDocs": "Read remote access docs"
     },
     "lan": {
-      "title": "Same network (LAN)",
-      "subtitle": "Reach the gateway from phones or laptops on the same Wi‑Fi without exposing it to the internet.",
-      "body": "Set the gateway bind address to your LAN IP (or 0.0.0.0) and connect using http://<host>:<port>. Keep firewall rules in mind.",
-      "link": "Open gateway settings"
+      "title": "Local network access",
+      "subtitle": "Open the web console from another device on the same Wi-Fi or wired network.",
+      "status": {
+        "localOnly": {
+          "title": "This computer only",
+          "detail": "The gateway only accepts connections from this computer. Set the access scope to Local network devices, save and restart, then check again."
+        },
+        "restart": {
+          "title": "Gateway restart needed",
+          "detail": "LAN access is saved, and the running gateway still listens on loopback. Restart the gateway to apply the setting."
+        },
+        "listening": {
+          "title": "Listening on the local network"
+        },
+        "noAddress": {
+          "title": "No local network address found",
+          "detail": "Connect the gateway computer to Wi-Fi or Ethernet, check the listener scope, then check again."
+        },
+        "unavailable": {
+          "title": "Address detection unavailable on this gateway",
+          "detail": "Update and restart the gateway, then check again. Gateway network settings also show the configured access scope and port."
+        },
+        "failed": {
+          "title": "Could not read the gateway status",
+          "detail": "Make sure the gateway is online and check again."
+        }
+      },
+      "link": "Open Gateway network settings",
+      "configure": "Configure local network access",
+      "checkAgain": "Check again",
+      "backToLan": "Back to local network access",
+      "address": "Local network address",
+      "chooseAddress": "Choose the address for your device’s network",
+      "showQr": "Scan to open the web console",
+      "hideQr": "Hide web console QR code",
+      "qrAlt": "QR code to open the local network address in a phone browser",
+      "qrLoading": "Generating the web console QR code",
+      "qrHint": "Scan with the camera on a phone connected to the same Wi-Fi, then follow the gateway sign-in prompts.",
+      "qrFailed": "Could not generate a QR code. Copy the address above to your phone and open it in a browser.",
+      "pairTitle": "xopc mobile app",
+      "pairHint": "The xopc mobile app pairing wizard checks for an available HTTPS connection.",
+      "connectApp": "Open mobile app pairing"
     },
     "tailscale": {
       "title": "Tailscale Serve (recommended)",
       "subtitle": "Expose the gateway on your tailnet over HTTPS while keeping the process bound to loopback.",
       "statusLabel": "Serve status",
-      "stepInstallBefore": "Install ",
-      "stepInstallLink": "Tailscale",
-      "stepInstallAfter": " on this machine and sign in to your tailnet.",
-      "stepEnable": "Enable Serve below to publish HTTPS on your tailnet hostname.",
-      "stepCopy": "Copy the HTTPS URL and open it on an authorized device connected to the same Tailscale network.",
-      "stepConnect": "Connect Tailscale on the gateway computer. Already installed? Sign in without reinstalling.",
       "statusReady": "Tailscale is connected. You can enable Serve.",
       "statusLogin": "Tailscale is installed. Sign in or ask your administrator to approve this device.",
       "statusStopped": "Tailscale is installed but disconnected.",
@@ -97,7 +121,6 @@
       "disableServe": "Disable Serve",
       "copyUrl": "Copy HTTPS URL",
       "copied": "Copied",
-      "hint": "Requires Tailscale installed and logged in on this machine. API routes still require your gateway token.",
       "docsLink": "Tailscale Serve docs",
       "cliMissingIntro": "The gateway could not detect the Tailscale command-line tool.",
       "cliMissingDownloadLink": "Download from tailscale.com/download",
@@ -106,9 +129,10 @@
     "ssh": {
       "title": "SSH tunnel (CLI)",
       "subtitle": "Forward the remote gateway loopback port to your laptop when Tailscale is unavailable.",
-      "hint": "Replace user@your-host with your SSH login. Run on the machine where you want to use the gateway console.",
+      "hint": "Run this on the computer you want to connect. Replace user@your-host with the gateway host’s SSH username and address. If the local port is in use, change --local-port and use that port in your browser.",
       "copy": "Copy command",
-      "copied": "Copied"
+      "copied": "Copied",
+      "portFallback": "Could not read the listening port. Change --remote-port if the remote gateway uses a different port."
     },
     "reverseProxy": {
       "title": "Reverse proxy (self-hosted HTTPS)",
@@ -119,8 +143,8 @@
       "probeButton": "Test",
       "probing": "Testing…",
       "autoDetectedTitle": "Detected from your current browser address",
-      "autoDetectedHint": "The QR code below already uses this URL. Click \"Save as default\" to save it so other machines and restarts use the same URL.",
-      "saveAsDefault": "Save as default",
+      "autoDetectedHint": "The current browser address is filled in. Test it if needed, then save it for other devices.",
+      "saveAsDefault": "Save access address",
       "saving": "Saving…",
       "clear": "Clear configured URL",
       "certWarning": "Mobile clients require a certificate trusted by the system root store (Let's Encrypt / Cloudflare / commercial CA). Self-signed certificates are not supported.",
@@ -143,6 +167,32 @@
         "code_requires_https": "Public hostnames require https",
         "code_INVALID_JSON": "Invalid JSON body"
       }
+    },
+    "connection": {
+      "title": "Connect a device",
+      "manageDevices": "Manage devices",
+      "address": "Browser address",
+      "copy": "Copy",
+      "copied": "Copied",
+      "openBrowser": "Open in browser",
+      "browserSignIn": "Open this address on the device and follow the gateway sign-in prompts.",
+      "prepare": {
+        "tailscale": "Open Tailscale on your phone or computer and connect it to the same Tailscale network first.",
+        "public": "Use this public HTTPS address on another device.",
+        "reverse-proxy": "Use the saved address on a network where the device can reach this domain.",
+        "lan": "Connect your phone or computer to the same network as the gateway. If several addresses are available, choose the one for that network.",
+        "ssh": "Keep the SSH tunnel running on the computer you want to connect, then open this local address in its browser."
+      },
+      "pairTitle": "Pair the app or browser extension",
+      "pairHint": "Scan the pairing QR code in the xopc mobile app, or use an invitation to connect the Chrome extension.",
+      "connectPhone": "Pair your phone",
+      "connectExtension": "Connect Chrome extension",
+      "checking": "Checking pairing readiness",
+      "waiting": "Waiting for the gateway to make this address available for pairing.",
+      "readinessFailed": "Could not check device pairing.",
+      "retry": "Try again",
+      "httpsRequired": "The xopc mobile app and remote browser extension require a reachable HTTPS address. You can use the address above to open the web console.",
+      "configureHttps": "Set up Tailscale HTTPS"
     }
   }
 }

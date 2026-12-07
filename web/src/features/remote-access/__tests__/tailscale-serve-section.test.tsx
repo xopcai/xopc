@@ -2,6 +2,7 @@
 
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { useLocaleStore } from '@/stores/locale-store';
@@ -11,13 +12,19 @@ const fixture = vi.hoisted((): {
   error: unknown;
   mutate: ReturnType<typeof vi.fn>;
   start: ReturnType<typeof vi.fn>;
+  readiness: unknown;
 } => ({
   data: undefined,
   error: undefined,
   mutate: vi.fn(),
   start: vi.fn(),
+  readiness: undefined,
 }));
-vi.mock('swr', () => ({ default: () => ({ ...fixture, isLoading: false, isValidating: false }) }));
+vi.mock('swr', () => ({
+  default: (key: string) => key === 'device-pairing-readiness'
+    ? { data: fixture.readiness }
+    : { ...fixture, isLoading: false, isValidating: false },
+}));
 vi.mock('@/stores/gateway-store', () => ({
   useGatewayStore: (selector: (state: { conversationId: string }) => unknown) => selector({ conversationId: 'token' }),
 }));
@@ -39,6 +46,7 @@ beforeEach(() => {
   useLocaleStore.setState({ language: 'en' });
   fixture.data = { tailscale: { cliAvailable: true, connectionState: 'connected', active: false } };
   fixture.error = undefined;
+  fixture.readiness = undefined;
   vi.clearAllMocks();
   container = document.createElement('div');
   document.body.append(container);
@@ -84,6 +92,27 @@ it('shows a usable HTTPS link only after Serve is active', async () => {
   await render();
   expect(container.querySelector('a[href="https://gateway.example.ts.net/"]')).not.toBeNull();
   expect(container.textContent).toContain('join the same network');
+});
+
+it('offers phone and Chrome pairing only when the active Serve address is ready for pairing', async () => {
+  const renderGuide = () => act(async () => root.render(<MemoryRouter><TailscaleServeSection embedded showConnectionGuide /></MemoryRouter>));
+  const phone = () => container.querySelector('a[href="/settings/devices?startDevicePairing=mobile"]');
+  const browser = () => container.querySelector('a[href="/settings/devices?startDevicePairing=browser"]');
+  fixture.data = { tailscale: { active: true, hostname: 'gateway.example.ts.net' } };
+  fixture.readiness = { ready: true, routes: [{ url: 'https://other.example.com' }] };
+  await renderGuide();
+  expect(container.querySelector('a[href="https://gateway.example.ts.net/"]')).not.toBeNull();
+  expect(phone()).toBeNull();
+  expect(browser()).toBeNull();
+
+  fixture.readiness = { ready: true, routes: [{ url: 'https://gateway.example.ts.net' }] };
+  await renderGuide();
+  expect(phone()?.textContent).toContain('Pair your phone');
+  expect(browser()?.textContent).toContain('Connect Chrome extension');
+
+  fixture.data = { tailscale: { active: false, hostname: 'gateway.example.ts.net' } };
+  await renderGuide();
+  expect(phone()).toBeNull();
 });
 
 it('provides recovery when status cannot be loaded', async () => {

@@ -6,7 +6,7 @@ import type { GatewayService } from '../service.js';
 import { resolveGatewayEffectiveHost } from '../../config/gateway-bind.js';
 import { GatewayConfigSchema, type Config } from '../../config/schema.js';
 import { buckets } from '../rate-limit/index.js';
-import { resolveEffectiveGatewayPort } from '../host.js';
+import { enumerateLanGatewayCandidates, resolveEffectiveGatewayPort } from '../host.js';
 import { loadTunnelState } from '../../tunnel/tunnel-state.js';
 import { BROWSER_EXTENSION_ID } from '../../browser/extension-identity.js';
 
@@ -773,6 +773,28 @@ describe('Gateway Security Fixes', () => {
   });
 
   describe('FIX-4: Default Host Binding', () => {
+    it('returns addresses for the running listener separately from CORS candidates for a draft port', async () => {
+      const service = createMockService({ gateway: { bind: 'lan' } }, 28790);
+      const requestPath = '/api/gateway/cors-origin-candidates?port=38790';
+      const headers = { Authorization: 'Bearer test-token' };
+      const lan = createHonoApp({ service, listenHost: '0.0.0.0' });
+      expect((await lan.request(requestPath)).status).toBe(401);
+      const response = await lan.request(requestPath, { headers });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        payload: {
+          candidates: enumerateLanGatewayCandidates(38790),
+          listener: { port: 28790, localOnly: false, configuredForLan: true, lanCandidates: enumerateLanGatewayCandidates(28790) },
+        },
+      });
+
+      const loopback = createHonoApp({ service, listenHost: '127.0.0.2' });
+      const localResponse = await loopback.request(requestPath, { headers });
+      expect(await localResponse.json()).toMatchObject({
+        payload: { listener: { port: 28790, localOnly: true, configuredForLan: true, lanCandidates: [] } },
+      });
+    });
+
     it('should default to loopback bind in config', () => {
       const defaults = GatewayConfigSchema.parse(undefined);
       expect(defaults.bind).toBe('loopback');
