@@ -23,17 +23,18 @@ function routeId(kind: DeviceRoute['kind'], url: string): string {
 
 export function resolveSecureDeviceRoutes(config: Config): DeviceRoute[] {
   const tunnelStatus = getTunnelService().getStatus();
+  const tailscale = getTailscaleExposureState();
   const candidates: Array<{ kind: DeviceRoute['kind']; url: string | null }> = [
+    {
+      kind: 'tailscale',
+      url: tailscale.active && tailscale.hostname ? secureUrl(`https://${tailscale.hostname}`) : null,
+    },
     {
       kind: 'xopc-secure-link',
       url: tunnelStatus.state === 'connected' ? secureUrl(tunnelStatus.publicUrl) : null,
     },
+    { kind: 'custom-https', url: secureUrl(resolveReverseProxyPublicUrl(config)) },
   ];
-  const tailscale = getTailscaleExposureState();
-  if (tailscale.active && tailscale.hostname) {
-    candidates.push({ kind: 'tailscale', url: secureUrl(`https://${tailscale.hostname}`) });
-  }
-  candidates.push({ kind: 'custom-https', url: secureUrl(resolveReverseProxyPublicUrl(config)) });
 
   const seen = new Set<string>();
   const routes: DeviceRoute[] = [];

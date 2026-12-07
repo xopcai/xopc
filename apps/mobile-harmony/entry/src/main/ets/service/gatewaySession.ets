@@ -10,7 +10,7 @@ import { XopcGatewayProfiles, gatewayCredentialKey } from './gatewayProfiles';
 import { decodeBase64Url, formatMobilePairingInvitation, pairingProof, readMobilePairingInvitation, validateRoutes } from '../common/protocol';
 import {
   XopcInvitation, XopcPairingBody, XopcPairingJournal, XopcPairingResponse, XopcProfile, XopcGatewayProbe,
-  XopcSignedEnvelope, XopcProbeBody, XopcProbeProof, XopcRefreshAttempt, XopcRefreshBody,
+  XopcSignedEnvelope, XopcProbeBody, XopcProbeProof, XopcRefreshAttempt, XopcRefreshBody, XopcRoute,
   XopcRefreshProof, XopcNonceBody, XopcIdentityProof, XopcTokens
 } from '../model/gateway';
 
@@ -115,6 +115,34 @@ export class XopcGatewaySession {
       this.changing = true; ++this.generation;
       await this.profiles.activate(gatewayId);
       this.profile = candidate.profile; this.tokens = candidate.tokens; this.clockOffsetMs = candidate.clockOffsetMs; this.verifiedUntil.clear();
+    } finally { this.changing = false; this.switching = false; }
+  }
+
+  async selectRoute(gatewayId: string, routeId: string): Promise<XopcGatewayProbe> {
+    if (this.changing || this.switching || this.pairingTask) throw new Error('GATEWAY_OPERATION_BUSY');
+    const current = this.profile;
+    if (!current || current.gatewayId !== gatewayId) throw new Error('GATEWAY_CHANGED');
+    const route = current.routes.find((item: XopcRoute): boolean => item.id === routeId);
+    if (!route) throw new Error('NO_VERIFIED_ROUTE');
+    const generation = this.generation;
+    const started = Date.now();
+    this.switching = true;
+    try {
+      const token = await this.accessToken();
+      await this.verifyRoute(current, route.url);
+      const raw = await this.transport.request(route.url, '/api/status', 'GET', '', token);
+      const payload = JSON.parse(raw) as XopcStatusPayload;
+      if (typeof payload.status !== 'string' || !payload.status.trim()) throw new Error('INVALID_GATEWAY_STATUS');
+      this.assertGeneration(generation);
+      this.changing = true;
+      const selected = await this.profiles.setActiveRoute(gatewayId, routeId);
+      this.assertGeneration(generation);
+      this.profile = selected;
+      ++this.generation;
+      return {
+        gatewayId, status: payload.status, latencyMs: Date.now() - started,
+        routeUrl: route.url, checkedAt: Date.now(), version: typeof payload.version === 'string' ? payload.version.trim() : ''
+      };
     } finally { this.changing = false; this.switching = false; }
   }
 
@@ -295,7 +323,9 @@ export class XopcGatewaySession {
       attempt = { refreshToken, nextRefreshToken: await this.crypto.refreshToken(), requestId: this.crypto.uuid() };
       await this.store.write(attemptKey, JSON.stringify(attempt));
     }
-    for (const route of profile.routes) {
+    const routes = profile.routes.slice().sort((left: XopcRoute, right: XopcRoute): number =>
+      (left.id === profile.activeRouteId ? -1 : 0) - (right.id === profile.activeRouteId ? -1 : 0));
+    for (const route of routes) {
       try {
         await this.verifyRoute(profile, route.url);
         const body: XopcRefreshBody = {

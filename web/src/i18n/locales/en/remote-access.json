@@ -39,8 +39,8 @@
       "lanCardDesc": "Use the gateway bind address on your local network.",
       "lanCardStatus": "Local",
       "conflictsTitle": "Configuration conflict",
-      "conflictsHint": "Only one exposure method should be active. Disable the other before switching.",
-      "oneAtATimeHint": "Tailscale Serve and the public tunnel cannot run together. Use Overview to check status before switching.",
+      "conflictsHint": "Resolve the configuration conflicts below before enabling remote access.",
+      "routePriorityHint": "When both routes are ready, mobile pairing tries Tailscale first and uses the public tunnel as a fallback. Configure only one method to start with the gateway.",
       "needToken": "Sign in to the gateway (valid token) to manage remote access.",
       "docsLink": "Full guide in the docs"
     },

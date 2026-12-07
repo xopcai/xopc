@@ -131,6 +131,40 @@ describe('native session against real Gateway pairing/auth routes', () => {
     expect(mocks.records.get(gatewayCredentialKey(id, 'refresh'))).toBe(attempt.nextRefreshToken);
     expect(mocks.records.has(gatewayCredentialKey(id, 'refresh-attempt'))).toBe(false);
   });
+
+  it('verifies and persists a selected route without switching when that route is unavailable', async () => {
+    app.get('/api/status', (c) => c.json({ status: 'ok' }));
+    const paired = await session.pair(await invitation(), () => {});
+    const original = paired.routes[0];
+    const alternate = { id: 'tailnet', kind: 'tailscale', url: 'https://xopc.example.ts.net' };
+    const catalog = JSON.parse(mocks.records.get('gateway-catalog')!);
+    catalog.profiles[0].routes.push(alternate);
+    mocks.records.set('gateway-catalog', JSON.stringify(catalog));
+    const transport = mocks.request.getMockImplementation()!;
+    let alternateAvailable = false;
+    mocks.request.mockImplementation((...args: unknown[]) => {
+      if (args[0] === alternate.url && args[1] === '/api/status' && !alternateAvailable) {
+        throw new Error('ROUTE_OFFLINE');
+      }
+      return transport(...args);
+    });
+
+    session = new XopcGatewaySession();
+    await session.restore();
+    await expect(session.selectRoute(paired.gatewayId, alternate.id)).rejects.toThrow('ROUTE_OFFLINE');
+    expect(session.activeOrigin()).toBe(original.url);
+    expect(session.savedProfiles()[0].activeRouteId).toBe(original.id);
+
+    alternateAvailable = true;
+    await expect(session.selectRoute(paired.gatewayId, alternate.id)).resolves.toMatchObject({ routeUrl: alternate.url });
+    session = new XopcGatewaySession();
+    await session.restore();
+    expect(session.activeOrigin()).toBe(alternate.url);
+    await session.accessToken();
+    expect(mocks.request.mock.calls.filter((call) => call[1] === '/api/device-auth/refresh').at(-1)?.[0]).toBe(alternate.url);
+    expect(session.savedProfiles()[0].routes).toEqual([original, alternate]);
+  });
+
   it('resumes a completed pairing after process restart using the original completion identity', async () => {
     loseCompleteResponse = true;
     await expect(session.pair(await invitation(), () => {})).rejects.toThrow('CONNECTION_LOST');

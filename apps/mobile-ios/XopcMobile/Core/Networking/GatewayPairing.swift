@@ -78,6 +78,13 @@ struct GatewayPairedConnection: Sendable {
     let refreshToken: String
     let gatewayPublicKey: String
     let routes: [URL]
+    var routeKinds: [String: String] = [:]
+}
+
+struct GatewayConnectionRoute: Identifiable, Sendable {
+    var id: URL { url }
+    let url: URL
+    let kind: String?
 }
 
 enum GatewayPairingError: LocalizedError {
@@ -157,7 +164,7 @@ final class GatewayPairingService {
     private var proofTokens: [String: String] = [:]
     private var proofOrigins: [String: String] = [:]
     private var key: P256.Signing.PrivateKey?
-    private var refreshTasks: [String: Task<GatewayPairedConnection?, Error>] = [:]
+    private var refreshTasks: [String: (id: UUID, task: Task<GatewayPairedConnection?, Error>)] = [:]
 
     // swiftlint:disable:next function_body_length
     func pair(link: String, onCode: @escaping @MainActor (String) -> Void) async throws -> GatewayPairedConnection {
@@ -246,7 +253,8 @@ final class GatewayPairingService {
             gatewayID: invitation.gatewayID, name: response.gateway.name,
             routes: [origin] + routes.filter { $0 != origin },
             publicKey: invitation.gatewayPublicKey, refreshToken: journal.refreshToken,
-            nextToken: journal.nextRefreshToken, requestID: journal.refreshRequestID
+            nextToken: journal.nextRefreshToken, requestID: journal.refreshRequestID,
+            routeKinds: Dictionary(uniqueKeysWithValues: routeRecords.map { ($0.url, $0.kind) })
         )
     }
 
@@ -291,34 +299,47 @@ final class GatewayPairingService {
         let stored = StoredPairing(
             gatewayID: connection.gatewayID, name: connection.name,
             origin: connection.baseURL, publicKey: connection.gatewayPublicKey,
-            refreshToken: connection.refreshToken, routes: connection.routes
+            refreshToken: connection.refreshToken, routes: connection.routes, routeKinds: connection.routeKinds
         )
         let data = try JSONEncoder().encode(stored)
         try saveSecret(data.base64EncodedString(), for: "profile:\(profileID)")
     }
 
     func remove(profileID: String) {
-        refreshTasks[profileID]?.cancel()
+        refreshTasks[profileID]?.task.cancel()
         refreshTasks[profileID] = nil
         deleteSecret("profile:\(profileID)")
         deleteSecret("refresh-attempt:\(profileID)")
     }
 
-    func refresh(profileID: String) async throws -> GatewayPairedConnection? {
-        if let task = refreshTasks[profileID] {
-            return try await task.value
+    func routes(profileID: String) -> [GatewayConnectionRoute] {
+        guard let stored = storedPairing(profileID: profileID) else { return [] }
+        return stored.routes.map { GatewayConnectionRoute(url: $0, kind: stored.routeKinds[$0.absoluteString]) }
+    }
+
+    func refresh(profileID: String, requiredOrigin: URL? = nil) async throws -> GatewayPairedConnection? {
+        while let previous = refreshTasks[profileID] {
+            if requiredOrigin == nil { return try await previous.task.value }
+            _ = try? await previous.task.value
+            try Task.checkCancellation()
+            if refreshTasks[profileID]?.id == previous.id { refreshTasks[profileID] = nil }
         }
-        let task = Task { try await refreshStoredProfile(profileID: profileID) }
-        refreshTasks[profileID] = task
-        defer { refreshTasks[profileID] = nil }
+        let id = UUID()
+        let task = Task { try await refreshStoredProfile(profileID: profileID, requiredOrigin: requiredOrigin) }
+        refreshTasks[profileID] = (id, task)
+        defer { if refreshTasks[profileID]?.id == id { refreshTasks[profileID] = nil } }
         return try await task.value
     }
 
-    private func refreshStoredProfile(profileID: String) async throws -> GatewayPairedConnection? {
+    private func storedPairing(profileID: String) -> StoredPairing? {
         guard let text = readSecret("profile:\(profileID)"),
-              let data = Data(base64Encoded: text),
-              let stored = try? JSONDecoder().decode(StoredPairing.self, from: data)
-        else { return nil }
+              let data = Data(base64Encoded: text) else { return nil }
+        return try? JSONDecoder().decode(StoredPairing.self, from: data)
+    }
+
+    private func refreshStoredProfile(profileID: String, requiredOrigin: URL?) async throws -> GatewayPairedConnection? {
+        guard let stored = storedPairing(profileID: profileID) else { return nil }
+        if let requiredOrigin, !stored.routes.contains(requiredOrigin) { throw GatewayPairingError.noVerifiedRoute }
         let attemptKey = "refresh-attempt:\(profileID)"
         let attempt: RefreshAttempt
         if let value = readSecret(attemptKey), let data = Data(base64Encoded: value),
@@ -338,8 +359,10 @@ final class GatewayPairingService {
             gatewayID: stored.gatewayID, name: stored.name,
             routes: [stored.origin] + stored.routes.filter { $0 != stored.origin },
             publicKey: stored.publicKey, refreshToken: stored.refreshToken,
-            nextToken: attempt.nextRefreshToken, requestID: attempt.requestID
+            nextToken: attempt.nextRefreshToken, requestID: attempt.requestID,
+            routeKinds: stored.routeKinds, requiredOrigin: requiredOrigin
         )
+        try Task.checkCancellation()
         try save(connection, profileID: profileID)
         deleteSecret(attemptKey)
         return connection
@@ -437,7 +460,7 @@ final class GatewayPairingService {
     // swiftlint:disable:next function_body_length
     private func refresh(
         gatewayID: String, name: String, routes: [URL], publicKey: String, refreshToken: String,
-        nextToken: String? = nil, requestID: String? = nil
+        nextToken: String? = nil, requestID: String? = nil, routeKinds: [String: String] = [:], requiredOrigin: URL? = nil
     ) async throws -> GatewayPairedConnection {
         let parts = refreshToken.dropFirst("xopc_rt_".count).split(separator: "_")
         guard let credentialID = parts.first else { throw GatewayPairingError.missingCredentials }
@@ -452,7 +475,7 @@ final class GatewayPairingService {
             "signature": deviceKey().signature(for: Data(proof.utf8)).rawRepresentation.base64URLEncodedString()
         ]
         var lastError: Error = GatewayPairingError.noVerifiedRoute
-        for origin in routes {
+        for origin in requiredOrigin.map({ [$0] }) ?? routes {
             try Task.checkCancellation()
             do {
                 let nonce = random(24)
@@ -486,7 +509,7 @@ final class GatewayPairingService {
                     name: name, gatewayID: gatewayID, baseURL: origin,
                     accessToken: result.tokens.accessToken,
                     accessTokenExpiresAt: Date(timeIntervalSince1970: Double(result.tokens.accessTokenExpiresAt - Int64(proofOffsets[gatewayID] ?? 0)) / 1000),
-                    refreshToken: nextToken, gatewayPublicKey: publicKey, routes: routes
+                    refreshToken: nextToken, gatewayPublicKey: publicKey, routes: routes, routeKinds: routeKinds
                 )
             } catch GatewayPairingError.identityMismatch {
                 throw GatewayPairingError.identityMismatch
@@ -610,14 +633,16 @@ private struct StoredPairing: Codable {
     let publicKey: String
     let refreshToken: String
     let routes: [URL]
+    let routeKinds: [String: String]
 
-    init(gatewayID: String, name: String, origin: URL, publicKey: String, refreshToken: String, routes: [URL]) {
+    init(gatewayID: String, name: String, origin: URL, publicKey: String, refreshToken: String, routes: [URL], routeKinds: [String: String]) {
         self.gatewayID = gatewayID
         self.name = name
         self.origin = origin
         self.publicKey = publicKey
         self.refreshToken = refreshToken
         self.routes = routes
+        self.routeKinds = routeKinds
     }
 
     init(from decoder: Decoder) throws {
@@ -628,6 +653,7 @@ private struct StoredPairing: Codable {
         publicKey = try container.decode(String.self, forKey: .publicKey)
         refreshToken = try container.decode(String.self, forKey: .refreshToken)
         routes = try container.decodeIfPresent([URL].self, forKey: .routes) ?? [origin]
+        routeKinds = try container.decodeIfPresent([String: String].self, forKey: .routeKinds) ?? [:]
     }
 }
 

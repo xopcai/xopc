@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 internal fun GatewayProfilesScreen(state: ConnectionUiState, insets: PaddingValues,
   onBack: () -> Unit, onAdd: () -> Unit,
   onProbe: (String) -> Unit, onActivate: (String) -> Unit,
+  onSelectRoute: (String, String) -> Unit,
   onRename: (String, String) -> Unit, onRemove: (String) -> Unit) {
   var expandedId by rememberSaveable { mutableStateOf("") }
   var editingId by rememberSaveable { mutableStateOf("") }
@@ -126,6 +127,24 @@ internal fun GatewayProfilesScreen(state: ConnectionUiState, insets: PaddingValu
               modifier = Modifier.fillMaxWidth().testTag("gateway-switch-$id")) {
               Text(stringResource(R.string.gateways_switch))
             }
+            if (active && profile.routes.size > 1) {
+              Text(stringResource(R.string.gateways_routes), style = MaterialTheme.typography.titleSmall)
+              profile.routes.forEach { route ->
+                val selected = route.id == profile.activeRouteId
+                OutlinedButton(onClick = { onSelectRoute(id, route.id) }, enabled = !state.gatewayBusy && !selected,
+                  modifier = Modifier.fillMaxWidth().testTag("gateway-route-${route.id}")) {
+                  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(stringResource(when (route.kind) {
+                      "tailscale" -> R.string.gateways_route_tailscale
+                      "xopc-secure-link" -> R.string.gateways_route_public
+                      else -> R.string.gateways_route_https
+                    }) + if (selected) " · ${stringResource(R.string.gateways_route_current)}" else "")
+                    Text(route.url, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                      overflow = TextOverflow.Ellipsis)
+                  }
+                }
+              }
+            }
             OutlinedButton(onClick = { onProbe(id) },
               enabled = !state.gatewayBusy && probe?.phase != "checking",
               modifier = Modifier.fillMaxWidth().testTag("gateway-check-$id")) {
@@ -161,7 +180,8 @@ internal fun GatewayProfilesScreen(state: ConnectionUiState, insets: PaddingValu
         Text(stringResource(R.string.gateways_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
       if (state.gatewayError != null) item {
-        Text(stringResource(R.string.gateways_failed), color = MaterialTheme.colorScheme.error,
+        Text(stringResource(if (state.gatewayError == "ROUTE_SWITCH_FAILED") R.string.gateways_route_failed else R.string.gateways_failed),
+          color = MaterialTheme.colorScheme.error,
           modifier = Modifier.testTag("gateways-error"))
       }
     }
