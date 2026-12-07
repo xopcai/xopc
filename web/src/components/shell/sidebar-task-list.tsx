@@ -1,12 +1,11 @@
 import { resolveSessionIdentity } from '@xopcai/gateway-contract';
-import { Clock3, Folder } from 'lucide-react';
+import { FolderPlus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type UIEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 
-import { SidebarCreateSectionHeader, sidebarSectionLabelClass } from '@/components/shell/sidebar-create-section-header';
+import { sidebarSectionLabelClass } from '@/components/shell/sidebar-create-section-header';
 import { Button } from '@/components/ui/button';
-import { SlidingSegmented } from '@/components/ui/sliding-segmented';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { newChatHrefForProject } from '@/features/chat/session/composer-handoff-params';
@@ -21,7 +20,7 @@ import {
   unpinProject,
   type Project,
 } from '@/features/projects/api';
-import { deleteSession, patchSessionProject, saveSidebarLayout } from '@/features/sessions/session-api';
+import { archiveSession, deleteSession, patchSessionProject, saveSidebarLayout, unarchiveSession } from '@/features/sessions/session-api';
 import { allProjectOptions } from '@/features/sessions/session-filter-projects';
 import type { SessionMetadata } from '@/features/sessions/session.types';
 import { messages } from '@/i18n/messages';
@@ -29,6 +28,7 @@ import { cn } from '@/lib/cn';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
+import { SidebarDisplayOptionsMenu } from './sidebar-task-list/sidebar-display-options';
 import {
   SidebarInboxSection,
   SidebarPinnedSection,
@@ -38,21 +38,26 @@ import { SidebarTaskListDialogs } from './sidebar-task-list/sidebar-task-list-di
 import {
   chatConversationIdFromPath,
   interpolate,
+  isProjectCollapsed,
   moveSidebarItem,
   type MoveSessionPlacement,
+  type ProjectCollapseState,
+  readProjectCollapseState,
   readSessionView,
-  readSessionViewOrder,
-  SESSION_VIEW_ORDER_STORAGE_KEY,
+  readSidebarSortMode,
   SESSION_VIEW_STORAGE_KEY,
   type SessionView,
   sessionTitle,
   SIDEBAR_LOAD_MORE_THRESHOLD_PX,
+  type SidebarSortMode,
   SidebarAgentsContext,
   SidebarDragContext,
   type SidebarDragPayload,
   SidebarSessionSkeletonRow,
   SidebarTaskListSkeleton,
   TaskGroupsContext,
+  writeProjectCollapseState,
+  writeSidebarSortMode,
 } from './sidebar-task-list/sidebar-task-list-shared';
 import { SidebarTaskRow } from './sidebar-task-list/sidebar-task-row';
 import { useSidebarSessionData } from './sidebar-task-list/use-sidebar-session-data';
@@ -124,11 +129,12 @@ function SidebarTaskListContent({
   const [autoUnderstand, setAutoUnderstand] = useState(false);
 
   const [view, setView] = useState<SessionView>(readSessionView);
-  const [projectsToggleSeen] = useState(() => readSessionView() === 'projects');
-  const [viewOrder, setViewOrder] = useState(readSessionViewOrder);
+  const [sortMode, setSortMode] = useState<SidebarSortMode>(readSidebarSortMode);
+  const [archivedOnly, setArchivedOnly] = useState(false);
   const [showAllLoadedOlder, setShowAllLoadedOlder] = useState(false);
   const [inboxCollapsed, setInboxCollapsed] = useState(false);
-  const [collapsedProjectIds, setCollapsedProjectIds] = useState<Set<string>>(() => new Set());
+  const [locallyExpandedProjectIds, setLocallyExpandedProjectIds] = useState<Set<string>>(() => new Set());
+  const [projectCollapseState, setProjectCollapseState] = useState<ProjectCollapseState>(() => readProjectCollapseState(gateway));
   const scrollRegionRef = useRef<HTMLDivElement>(null);
   const previousScrollTop = useRef(0);
   const movingSessionKeysRef = useRef(new Set<string>());
@@ -146,6 +152,11 @@ function SidebarTaskListContent({
     recentSize,
     mutateRecent,
     recentItems,
+    archivedItems,
+    archivedLoadingFirst,
+    archivedHasMore,
+    archivedLoadingMore,
+    loadMoreArchived,
     projectGroups,
     taskGroups,
     inboxItems,
@@ -178,10 +189,51 @@ function SidebarTaskListContent({
     token,
     language,
     view,
+    sortMode,
+    archivedOnly,
     activeConversationId,
     showAllLoadedOlder,
     sessionFilterErrorText: sb.sessionFilters.error,
   });
+
+  const updateProjectCollapseState = useCallback((updater: (current: ProjectCollapseState) => ProjectCollapseState) => {
+    setProjectCollapseState((current) => {
+      const next = updater(current);
+      writeProjectCollapseState(gateway, next);
+      return next;
+    });
+  }, [gateway]);
+
+  const expandProject = useCallback((projectId: string) => {
+    updateProjectCollapseState((current) => {
+      if (!current.collapsed.has(projectId) && current.expanded.has(projectId)) return current;
+      const collapsed = new Set(current.collapsed);
+      const expanded = new Set(current.expanded);
+      collapsed.delete(projectId);
+      expanded.add(projectId);
+      return { collapsed, expanded };
+    });
+  }, [updateProjectCollapseState]);
+
+  const activeProjectId = useMemo(() => {
+    if (!activeConversationId) return undefined;
+    const active = recentItems.find((session) => session.key === activeConversationId)
+      ?? items.find((session) => session.key === activeConversationId)
+      ?? pinnedSessions.find((session) => session.key === activeConversationId);
+    return active?.projectId ?? undefined;
+  }, [activeConversationId, items, pinnedSessions, recentItems]);
+
+  const resolvedCollapsedProjectIds = useMemo(() => {
+    const collapsed = new Set<string>();
+    projectGroups.forEach((group, index) => {
+      if (isProjectCollapsed(group.project.id, index, activeProjectId, projectCollapseState)) {
+        collapsed.add(group.project.id);
+      }
+    });
+    return collapsed;
+  }, [activeProjectId, projectCollapseState, projectGroups]);
+
+  const allProjectsCollapsed = projectGroups.length > 0 && resolvedCollapsedProjectIds.size === projectGroups.length;
 
   const onScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
@@ -263,12 +315,7 @@ function SidebarTaskListContent({
         await saveSidebarLayout({ containerId, itemIds: orderedIds, expectedRevision }).catch(() => undefined);
       }
       if (!options?.sourcePinned) {
-        setCollapsedProjectIds((current) => {
-          if (!current.has(projectId)) return current;
-          const next = new Set(current);
-          next.delete(projectId);
-          return next;
-        });
+        expandProject(projectId);
       }
       refreshSidebar();
       const projectName = projectNames.get(projectId)
@@ -294,6 +341,7 @@ function SidebarTaskListContent({
     }
   }, [
     data,
+    expandProject,
     moveProjects,
     pinnedConversationIds,
     projectGroups,
@@ -334,6 +382,29 @@ function SidebarTaskListContent({
       setMoveSessionError(result.error);
     }
   }, [moveTarget, movingSession, performMoveSessionToProject, selectedMoveProjectId]);
+
+  const runArchive = useCallback(async (key: string) => {
+    try {
+      await archiveSession(key);
+      if (activeConversationId === key) {
+        navigate('/chat/new?projectScope=none', { state: { forceNewChat: true } });
+      }
+      refreshSidebar();
+      showComposerNotification('success', sb.taskArchivedSuccess, undefined, { duration: 2500 });
+    } catch {
+      showComposerNotification('warning', sb.taskArchiveFailed, undefined, { duration: 3500 });
+    }
+  }, [activeConversationId, navigate, refreshSidebar, sb.taskArchivedSuccess, sb.taskArchiveFailed]);
+
+  const runUnarchive = useCallback(async (key: string) => {
+    try {
+      await unarchiveSession(key);
+      refreshSidebar();
+      showComposerNotification('success', sb.taskUnarchivedSuccess, undefined, { duration: 2500 });
+    } catch {
+      showComposerNotification('warning', sb.taskUnarchiveFailed, undefined, { duration: 3500 });
+    }
+  }, [refreshSidebar, sb.taskUnarchivedSuccess, sb.taskUnarchiveFailed]);
 
   const runDelete = async (key: string) => {
     try {
@@ -414,21 +485,70 @@ function SidebarTaskListContent({
     }
   };
 
-  const toggleProjectExpanded = useCallback((projectId: string) => {
+  const toggleProjectExpanded = useCallback((projectId: string, hasServerMore: boolean) => {
     const containerId = `project:${projectId}`;
-    if (expandedSessionLists[containerId]) releaseSessionLists(containerId);
-    else void loadSessionList(containerId);
-  }, [expandedSessionLists, loadSessionList, releaseSessionLists]);
-
-  const toggleProjectCollapsed = useCallback((projectId: string) => {
-    if (!collapsedProjectIds.has(projectId)) releaseSessionLists(`project:${projectId}`);
-    setCollapsedProjectIds((prev) => {
+    if (expandedSessionLists[containerId]) {
+      releaseSessionLists(containerId);
+      setLocallyExpandedProjectIds((prev) => {
+        if (!prev.has(projectId)) return prev;
+        const next = new Set(prev);
+        next.delete(projectId);
+        return next;
+      });
+      return;
+    }
+    if (hasServerMore) {
+      void loadSessionList(containerId);
+      return;
+    }
+    setLocallyExpandedProjectIds((prev) => {
       const next = new Set(prev);
       if (next.has(projectId)) next.delete(projectId);
       else next.add(projectId);
       return next;
     });
-  }, [collapsedProjectIds, releaseSessionLists]);
+  }, [expandedSessionLists, loadSessionList, releaseSessionLists]);
+
+  const toggleProjectCollapsed = useCallback((projectId: string) => {
+    const currentlyCollapsed = resolvedCollapsedProjectIds.has(projectId);
+    if (!currentlyCollapsed) {
+      releaseSessionLists(`project:${projectId}`);
+      setLocallyExpandedProjectIds((prev) => {
+        if (!prev.has(projectId)) return prev;
+        const next = new Set(prev);
+        next.delete(projectId);
+        return next;
+      });
+    }
+    updateProjectCollapseState((current) => {
+      const collapsed = new Set(current.collapsed);
+      const expanded = new Set(current.expanded);
+      if (currentlyCollapsed) {
+        collapsed.delete(projectId);
+        expanded.add(projectId);
+      } else {
+        expanded.delete(projectId);
+        collapsed.add(projectId);
+      }
+      return { collapsed, expanded };
+    });
+  }, [releaseSessionLists, resolvedCollapsedProjectIds, updateProjectCollapseState]);
+
+  const toggleAllProjectsCollapsed = useCallback(() => {
+    if (allProjectsCollapsed) {
+      updateProjectCollapseState(() => ({
+        collapsed: new Set(),
+        expanded: new Set(projectGroups.map((group) => group.project.id)),
+      }));
+      return;
+    }
+    for (const group of projectGroups) releaseSessionLists(`project:${group.project.id}`);
+    setLocallyExpandedProjectIds(new Set());
+    updateProjectCollapseState(() => ({
+      collapsed: new Set(projectGroups.map((group) => group.project.id)),
+      expanded: new Set(),
+    }));
+  }, [allProjectsCollapsed, projectGroups, releaseSessionLists, updateProjectCollapseState]);
 
   const toggleInboxCollapsed = () => {
     if (!inboxCollapsed) releaseSessionLists('inbox');
@@ -438,10 +558,6 @@ function SidebarTaskListContent({
   const loadMoreInbox = useCallback(() => {
     if (inboxHasMore) void loadSessionList('inbox');
   }, [inboxHasMore, loadSessionList]);
-
-  const createRecentChat = useCallback(() => {
-    navigateToNewChat(navigate, '/chat/new', { state: { forceNewChat: true } }, onNavigate);
-  }, [navigate, onNavigate]);
 
   const createProjectChat = useCallback((project: Project) => {
     navigateToNewChat(navigate, newChatHrefForProject(project.id), {
@@ -487,6 +603,8 @@ function SidebarTaskListContent({
     onNavigate,
     onRequestRename: openRename,
     onRequestMoveToProject: openMoveToProject,
+    onRequestArchive: runArchive,
+    onRequestUnarchive: runUnarchive,
     onRequestDelete: setDeleteKey,
     sb,
     sess,
@@ -494,25 +612,19 @@ function SidebarTaskListContent({
     defaultUnnamedTitle: m.chat.newSession,
   };
 
-  const reorderViews = (order: SessionView[]) => {
-    setViewOrder(order);
-    try {
-      globalThis.localStorage?.setItem(SESSION_VIEW_ORDER_STORAGE_KEY, JSON.stringify(order));
-    } catch {
-      // The new order still applies to this window.
-    }
-  };
-
-  const viewOptions = {
-    recent: { label: sb.sessionViewRecent, icon: Clock3 },
-    projects: { label: sb.sessionViewProjects, icon: Folder },
-  };
+  const changeSortMode = useCallback((next: SidebarSortMode) => {
+    setSortMode(next);
+    writeSidebarSortMode(next);
+  }, []);
 
   const changeView = (next: SessionView) => {
     if (next === view) return;
     resetPaginatedWindowOnLeave(view);
     if (view === 'recent') setShowAllLoadedOlder(false);
-    if (view === 'projects') releaseSessionLists();
+    if (view === 'projects') {
+      releaseSessionLists();
+      setLocallyExpandedProjectIds(new Set());
+    }
     if (scrollRegionRef.current) scrollRegionRef.current.scrollTop = 0;
     previousScrollTop.current = 0;
     setView(next);
@@ -526,12 +638,7 @@ function SidebarTaskListContent({
       ?? items.find((session) => session.key === activeConversationId);
     const projectId = active?.projectId;
     if (projectId) {
-      setCollapsedProjectIds((current) => {
-        if (!current.has(projectId)) return current;
-        const expanded = new Set(current);
-        expanded.delete(projectId);
-        return expanded;
-      });
+      expandProject(projectId);
     } else if (active) {
       setInboxCollapsed(false);
     }
@@ -584,6 +691,38 @@ function SidebarTaskListContent({
     );
   }
 
+  const hasPinned = pinnedSessions.length > 0;
+  const displayOptionsControl = (
+    <SidebarDisplayOptionsMenu
+      view={view}
+      onChangeView={changeView}
+      sortMode={sortMode}
+      onChangeSortMode={changeSortMode}
+      archivedOnly={archivedOnly}
+      onChangeArchivedOnly={(next) => {
+        setArchivedOnly(next);
+        if (scrollRegionRef.current) scrollRegionRef.current.scrollTop = 0;
+        previousScrollTop.current = 0;
+      }}
+      canToggleCollapseAll={projectGroups.length > 1}
+      allProjectsCollapsed={allProjectsCollapsed}
+      onToggleAllProjectsCollapsed={toggleAllProjectsCollapsed}
+      sb={sb}
+    />
+  );
+
+  const createProjectButton = (
+    <button
+      type="button"
+      className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface-base"
+      aria-label={projectsText.createTitle}
+      title={projectsText.createTitle}
+      onClick={() => setCreateProjectOpen(true)}
+    >
+      <FolderPlus className="size-3.5" strokeWidth={1.75} aria-hidden />
+    </button>
+  );
+
   return (
     <TaskGroupsContext value={taskGroups}>
       <SidebarAgentsContext value={sidebarAgentsCtx}>
@@ -595,153 +734,154 @@ function SidebarTaskListContent({
             onScroll={onScroll}
           >
             {scrollHeader}
-            {projectGroups.length > 0 || view === 'projects' || projectsToggleSeen ? (
-              <div className="px-4 pb-2">
-                <SlidingSegmented<SessionView>
-                  aria-label={sb.sessionViewLabel}
-                  value={view}
-                  onChange={changeView}
-                  onReorder={reorderViews}
-                  flush
-                  buttonClassName="h-8 min-w-0 px-1 text-[0.8125rem]"
-                  options={viewOrder.map((value) => ({ value, ...viewOptions[value] }))}
-                />
-              </div>
-            ) : null}
-            <div className="px-2">
-              <SidebarPinnedSection
-                sessions={pinnedSessions}
-                projectNames={view === 'recent' ? projectNames : undefined}
-                activeConversationId={activeConversationId}
-                {...sessionRowProps}
-                onReorder={reorderSidebar}
-              />
-            </div>
-            {view === 'recent' ? (
-              <div>
-                <SidebarCreateSectionHeader
-                  label={sb.sessionViewRecent}
-                  createLabel={sb.newTask}
-                  onCreate={createRecentChat}
-                />
-                <div className="flex flex-col gap-2 px-2">
-                  {!recentPages && !recentError ? <SidebarTaskListSkeleton /> : null}
-                  {!pendingRecentPage ? recentLoadError : null}
-                  {recentPages && !recentError && !recentItems.length && !pinnedSessions.length && !recentHasMore
-                    ? <p className="px-2 py-3 text-[0.8125rem] text-fg-muted">{sb.taskListEmpty}</p>
-                    : null}
-                  {renderRecentPeriod(sb.timelineToday, recentGroups.today)}
-                  {renderRecentPeriod(sb.timelineYesterday, recentGroups.yesterday)}
-                  {renderRecentPeriod(
-                    sb.timelineOlder,
-                    visibleOlder,
-                    pendingRecentPage || hasMoreOlder ? (
-                      <>
-                        {pendingRecentPage ? (recentLoadError ?? <SidebarSessionSkeletonRow />) : null}
-                        {hasMoreOlder ? (
-                          <button
-                            type="button"
-                            className="min-h-8 w-full rounded-lg px-2 text-left text-[0.8125rem] text-fg-muted hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-                            data-sidebar-load-more=""
-                            disabled={!hasHiddenOlder && !canLoadRecentPage}
-                            onClick={() => {
-                              setShowAllLoadedOlder(true);
-                              if (!hasHiddenOlder && canLoadRecentPage) setViewPageCount('recent', recentSize + 1);
-                            }}
-                          >
-                            {sb.timelineViewMore}
-                          </button>
-                        ) : null}
-                      </>
-                    ) : null,
-                  )}
+            {archivedOnly ? (
+              <div className="px-2">
+                <div className="flex items-center justify-between gap-1 px-2 pb-1">
+                  <h2 className={sidebarSectionLabelClass}>{sb.archivedHeading}</h2>
+                  {displayOptionsControl}
                 </div>
+                {archivedLoadingFirst ? (
+                  <SidebarTaskListSkeleton />
+                ) : archivedItems.length === 0 ? (
+                  <p className="px-2 py-3 text-[0.8125rem] text-fg-muted">{sb.archivedEmpty}</p>
+                ) : (
+                  <div className="flex flex-col gap-0.5">
+                    {archivedItems.map((session) => (
+                      <SidebarTaskRow
+                        key={session.key}
+                        session={session}
+                        contextLabel={session.projectId ? projectNames.get(session.projectId) : undefined}
+                        isActive={activeConversationId === session.key}
+                        {...sessionRowProps}
+                      />
+                    ))}
+                    {archivedLoadingMore ? (
+                      <SidebarSessionSkeletonRow />
+                    ) : archivedHasMore ? (
+                      <button
+                        type="button"
+                        className="min-h-7 w-full rounded-lg px-2 text-left text-xs font-medium text-fg-subtle hover:bg-surface-hover hover:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        data-sidebar-load-more=""
+                        onClick={loadMoreArchived}
+                      >
+                        {sb.timelineViewMore}
+                      </button>
+                    ) : null}
+                  </div>
+                )}
               </div>
             ) : (
-              <div>
-                <SidebarCreateSectionHeader
-                  label={sb.sessionViewProjects}
-                  createLabel={projectsText.createTitle}
-                  onCreate={() => setCreateProjectOpen(true)}
-                />
-                {loadingFirst ? (
-                  <SidebarTaskListSkeleton />
-                ) : hasGroupedItems ? (
-                  <div className="flex flex-col px-2">
-                    {projectGroups.length > 0 ? (
-                      <div className="pb-1">
-                        {projectGroups.map((group) => (
-                          <SidebarProjectSection
-                            key={group.project.id}
-                            group={group}
-                            isExpanded={Boolean(expandedSessionLists[`project:${group.project.id}`])}
-                            isCollapsed={collapsedProjectIds.has(group.project.id)}
-                            activeConversationId={activeConversationId}
-                            onToggleExpanded={toggleProjectExpanded}
-                            onToggleCollapsed={toggleProjectCollapsed}
-                            onCreateProjectChat={(project) => void createProjectChat(project)}
-                            onToggleProjectPin={(project) => void toggleProjectPin(project)}
-                            onRequestProjectRename={openProjectRename}
-                            onArchiveProject={(project) => void runProjectArchive(project)}
-                            onRequestProjectRemove={(project) => setRemoveProjectId(project.id)}
-                            onNavigate={onNavigate}
-                            onRequestRename={openRename}
-                            onRequestMoveToProject={openMoveToProject}
-                            onRequestDelete={setDeleteKey}
-                            sb={sb}
-                            sess={sess}
-                            clipboard={m.clipboard}
-                            defaultUnnamedTitle={m.chat.newSession}
-                            excludedConversationIds={pinnedConversationIds}
-                            projectSort={{
-                              containerId: 'projects',
-                              itemId: group.project.id,
-                              itemIds: projectGroups.map((item) => item.project.id),
-                              onReorder: reorderSidebar,
-                            }}
-                            onReorder={reorderSidebar}
-                            onMoveSessionToProject={handleDropMoveSessionToProject}
-                          />
-                        ))}
+              <>
+                <div className="px-2">
+                  <SidebarPinnedSection
+                    sessions={pinnedSessions}
+                    projectNames={projectNames}
+                    activeConversationId={activeConversationId}
+                    headerAction={displayOptionsControl}
+                    {...sessionRowProps}
+                    onReorder={reorderSidebar}
+                  />
+                </div>
+                {view === 'recent' ? (
+                  <div>
+                    {!hasPinned ? (
+                      <div className="flex items-center justify-between gap-1 px-4 pb-1">
+                        <h2 className={sidebarSectionLabelClass}>{sb.sessionViewRecent}</h2>
+                        {displayOptionsControl}
                       </div>
                     ) : null}
+                    <div className="flex flex-col gap-2.5 px-2">
+                      {!recentPages && !recentError ? <SidebarTaskListSkeleton /> : null}
+                      {!pendingRecentPage ? recentLoadError : null}
+                      {recentPages && !recentError && !recentItems.length && !pinnedSessions.length && !recentHasMore
+                        ? <p className="px-2 py-3 text-[0.8125rem] text-fg-muted">{sb.taskListEmpty}</p>
+                        : null}
+                      {renderRecentPeriod(sb.timelineToday, recentGroups.today)}
+                      {renderRecentPeriod(sb.timelineYesterday, recentGroups.yesterday)}
+                      {renderRecentPeriod(
+                        sb.timelineOlder,
+                        visibleOlder,
+                        pendingRecentPage || hasMoreOlder ? (
+                          <>
+                            {pendingRecentPage ? (recentLoadError ?? <SidebarSessionSkeletonRow />) : null}
+                            {hasMoreOlder ? (
+                              <button
+                                type="button"
+                                className="min-h-7 w-full rounded-lg px-2 text-left text-xs font-medium text-fg-subtle hover:bg-surface-hover hover:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+                                data-sidebar-load-more=""
+                                disabled={!hasHiddenOlder && !canLoadRecentPage}
+                                onClick={() => {
+                                  setShowAllLoadedOlder(true);
+                                  if (!hasHiddenOlder && canLoadRecentPage) setViewPageCount('recent', recentSize + 1);
+                                }}
+                              >
+                                {sb.timelineViewMore}
+                              </button>
+                            ) : null}
+                          </>
+                        ) : null,
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <div className="flex items-center justify-between gap-1 px-4 pb-1">
+                      <h2 className={sidebarSectionLabelClass}>{sb.sessionViewProjects}</h2>
+                      <div className="flex items-center gap-0.5">
+                        {createProjectButton}
+                        {!hasPinned ? displayOptionsControl : null}
+                      </div>
+                    </div>
+                    {loadingFirst ? (
+                      <SidebarTaskListSkeleton />
+                    ) : hasGroupedItems ? (
+                      <div className="flex flex-col px-2">
+                        {projectGroups.length > 0 ? (
+                          <div className="pb-1">
+                            {projectGroups.map((group) => (
+                              <SidebarProjectSection
+                                key={group.project.id}
+                                group={group}
+                                isExpanded={Boolean(expandedSessionLists[`project:${group.project.id}`]) || locallyExpandedProjectIds.has(group.project.id)}
+                                isCollapsed={resolvedCollapsedProjectIds.has(group.project.id)}
+                                activeConversationId={activeConversationId}
+                                onToggleExpanded={toggleProjectExpanded}
+                                onToggleCollapsed={toggleProjectCollapsed}
+                                onCreateProjectChat={(project) => void createProjectChat(project)}
+                                onToggleProjectPin={(project) => void toggleProjectPin(project)}
+                                onRequestProjectRename={openProjectRename}
+                                onArchiveProject={(project) => void runProjectArchive(project)}
+                                onRequestProjectRemove={(project) => setRemoveProjectId(project.id)}
+                                onNavigate={onNavigate}
+                                onRequestRename={openRename}
+                                onRequestMoveToProject={openMoveToProject}
+                                onRequestArchive={runArchive}
+                                onRequestDelete={setDeleteKey}
+                                sb={sb}
+                                sess={sess}
+                                clipboard={m.clipboard}
+                                defaultUnnamedTitle={m.chat.newSession}
+                                excludedConversationIds={pinnedConversationIds}
+                                projectSort={{
+                                  containerId: 'projects',
+                                  itemId: group.project.id,
+                                  itemIds: projectGroups.map((item) => item.project.id),
+                                  onReorder: reorderSidebar,
+                                }}
+                                onReorder={reorderSidebar}
+                                onMoveSessionToProject={handleDropMoveSessionToProject}
+                              />
+                            ))}
+                          </div>
+                        ) : null}
 
-                    <SidebarInboxSection
-                      sessions={inboxItems.filter((session) => resolveSessionIdentity(session).source !== 'system')}
-                      hasMore={inboxHasMore}
-                      loadingMore={loadingInboxMore}
-                      isCollapsed={inboxCollapsed}
-                      onToggleCollapsed={toggleInboxCollapsed}
-                      onCreateChat={() => {
-                        navigateToNewChat(navigate, '/chat/new?projectScope=none', { state: { forceNewChat: true } }, onNavigate);
-                      }}
-                      onLoadMore={loadMoreInbox}
-                      activeConversationId={activeConversationId}
-                      onNavigate={onNavigate}
-                      onRequestRename={openRename}
-                      onRequestMoveToProject={openMoveToProject}
-                      onRequestDelete={setDeleteKey}
-                      sb={sb}
-                      sess={sess}
-                      clipboard={m.clipboard}
-                      defaultUnnamedTitle={m.chat.newSession}
-                      excludedConversationIds={pinnedConversationIds}
-                      onReorder={reorderSidebar}
-                    />
-                    {inboxItems.some((session) => resolveSessionIdentity(session).source === 'system') ? (
-                      <details
-                        className="mt-3"
-                        open={inboxItems.some((session) => session.key === activeConversationId && resolveSessionIdentity(session).source === 'system')}
-                      >
-                        <summary className="cursor-pointer px-2 py-2 text-[0.8125rem] font-medium text-fg-muted">
-                          {language === 'zh' ? '系统活动' : 'System activity'}
-                        </summary>
                         <SidebarInboxSection
-                          sessions={inboxItems.filter((session) => resolveSessionIdentity(session).source === 'system')}
-                          hasMore={false}
+                          sessions={inboxItems.filter((session) => resolveSessionIdentity(session).source !== 'system')}
+                          hasMore={inboxHasMore}
                           loadingMore={loadingInboxMore}
-                          isCollapsed={false}
-                          onToggleCollapsed={() => undefined}
+                          isCollapsed={inboxCollapsed}
+                          hasProjectsAbove={projectGroups.length > 0}
+                          onToggleCollapsed={toggleInboxCollapsed}
                           onCreateChat={() => {
                             navigateToNewChat(navigate, '/chat/new?projectScope=none', { state: { forceNewChat: true } }, onNavigate);
                           }}
@@ -749,6 +889,8 @@ function SidebarTaskListContent({
                           activeConversationId={activeConversationId}
                           onNavigate={onNavigate}
                           onRequestRename={openRename}
+                          onRequestMoveToProject={openMoveToProject}
+                          onRequestArchive={runArchive}
                           onRequestDelete={setDeleteKey}
                           sb={sb}
                           sess={sess}
@@ -756,32 +898,64 @@ function SidebarTaskListContent({
                           defaultUnnamedTitle={m.chat.newSession}
                           excludedConversationIds={pinnedConversationIds}
                           onReorder={reorderSidebar}
-                          sortable={false}
                         />
-                      </details>
+                        {inboxItems.some((session) => resolveSessionIdentity(session).source === 'system') ? (
+                          <details
+                            className="mt-3"
+                            open={inboxItems.some((session) => session.key === activeConversationId && resolveSessionIdentity(session).source === 'system')}
+                          >
+                            <summary className="cursor-pointer px-2 py-1.5 text-xs font-medium text-fg-subtle">
+                              {language === 'zh' ? '系统活动' : 'System activity'}
+                            </summary>
+                            <SidebarInboxSection
+                              sessions={inboxItems.filter((session) => resolveSessionIdentity(session).source === 'system')}
+                              hasMore={false}
+                              loadingMore={loadingInboxMore}
+                              isCollapsed={false}
+                              onToggleCollapsed={() => undefined}
+                              onCreateChat={() => {
+                                navigateToNewChat(navigate, '/chat/new?projectScope=none', { state: { forceNewChat: true } }, onNavigate);
+                              }}
+                              onLoadMore={loadMoreInbox}
+                              activeConversationId={activeConversationId}
+                              onNavigate={onNavigate}
+                              onRequestRename={openRename}
+                              onRequestArchive={runArchive}
+                              onRequestDelete={setDeleteKey}
+                              sb={sb}
+                              sess={sess}
+                              clipboard={m.clipboard}
+                              defaultUnnamedTitle={m.chat.newSession}
+                              excludedConversationIds={pinnedConversationIds}
+                              onReorder={reorderSidebar}
+                              sortable={false}
+                            />
+                          </details>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <div className="px-4 pb-2">
+                        <p className="rounded-xl bg-surface-panel p-3 text-[0.8125rem] leading-relaxed text-fg-muted">
+                          {sb.taskListEmpty}
+                        </p>
+                      </div>
+                    )}
+
+                    {loadingMore ? (
+                      <SidebarSessionSkeletonRow />
+                    ) : hasMorePages ? (
+                      <button
+                        type="button"
+                        className="mx-4 rounded-lg px-2 py-1.5 text-xs font-medium text-fg-subtle hover:bg-surface-hover hover:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        data-sidebar-load-more=""
+                        onClick={() => setViewPageCount('projects', (data?.length ?? 0) + 1)}
+                      >
+                        {sb.sessionFilters.more}
+                      </button>
                     ) : null}
                   </div>
-                ) : (
-                  <div className="px-4 pb-2">
-                    <p className="rounded-xl bg-surface-panel p-3 text-[0.8125rem] leading-relaxed text-fg-muted">
-                      {sb.taskListEmpty}
-                    </p>
-                  </div>
                 )}
-
-                {loadingMore ? (
-                  <SidebarSessionSkeletonRow />
-                ) : hasMorePages ? (
-                  <button
-                    type="button"
-                    className="mx-4 rounded-lg px-2 py-1.5 text-[0.8125rem] text-fg-muted hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                    data-sidebar-load-more=""
-                    onClick={() => setViewPageCount('projects', (data?.length ?? 0) + 1)}
-                  >
-                    {sb.sessionFilters.more}
-                  </button>
-                ) : null}
-              </div>
+              </>
             )}
           </div>
 
