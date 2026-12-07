@@ -1,6 +1,6 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": { "noEmit": true },
-  "include": ["../evaluate-conversational-ui.mts", "../evaluate-conversational-ui-multiturn.mts", "./*.ts"],
+  "include": ["../evaluate-conversational-ui.mts", "../evaluate-conversational-ui-multiturn.mts", "../evaluate-chat-preview-visual.mts", "./*.ts"],
   "exclude": ["../../node_modules", "../../dist"]
 }

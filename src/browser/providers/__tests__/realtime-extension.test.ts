@@ -126,4 +126,30 @@ describe('RealtimeExtensionBrowserProvider', () => {
     })).rejects.toThrow('bound to this Session is offline');
     expect(invoke).not.toHaveBeenCalled();
   });
+
+  it('reports a timeout error instead of a generic cancellation when commandTimeout expires', async () => {
+    const endpoint = {
+      principalId: 'device-1', endpointId: 'browser:device-1', connectionId: 'connection-1',
+      displayName: 'Chrome', kind: 'browser' as const, platform: 'chrome', appVersion: '1.2.3',
+      availability: 'background' as const, lastHeartbeatAt: 100,
+      tools: [{ descriptor: BROWSER_CONTROL_ENDPOINT_DESCRIPTOR as never, revision: 'revision-1' }],
+    };
+    const invoke = vi.fn(({ signal }: { signal?: AbortSignal }) => new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(new Error('Agent cancelled the tool call')), { once: true });
+    }));
+    const runtime = {
+      registry: {
+        list: () => [endpoint],
+        getTool: (_endpointId: string, name: string) => name === BROWSER_CONTROL_ENDPOINT_TOOL_NAME
+          ? endpoint.tools[0]
+          : undefined,
+      },
+      invocations: { invoke },
+    } as unknown as EndpointToolRuntime;
+    const provider = new RealtimeExtensionBrowserProvider(runtime, { commandTimeout: 25 });
+
+    await expect(provider.send({
+      action: 'scroll', sessionId: 'session-1', revision: 1, deltaY: 600,
+    }, 25, true)).rejects.toThrow(/timed out/i);
+  });
 });
