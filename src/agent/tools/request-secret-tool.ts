@@ -129,7 +129,8 @@ export function createRequestSecretTool(deps: RequestSecretToolDeps): AgentTool 
       '- Never ask the user to paste secrets or passwords into normal chat messages.\n' +
       '- Never echo or persist secret values in tool arguments, summaries, or responses.\n' +
       "- Use delivery='tool' (default) to receive a one-use secret-ref handle, or delivery='file' to deliver to a 24-hour owner-only (0600) private file for CLI/shell commands.\n" +
-      "- Multi-field requests ('fields') automatically use delivery='file'.",
+      "- Multi-field requests ('fields') automatically use delivery='file'.\n" +
+      '- After calling request_secret, keep your chat reply to 1–2 short sentences inviting the user to submit in the card; do not repeat card fields or make unverified storage guarantees.',
     parameters: RequestSecretSchema,
     supportsParallel: false,
     executionMode: 'sequential',

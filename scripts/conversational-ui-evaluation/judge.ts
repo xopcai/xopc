@@ -90,6 +90,26 @@ export function parseJudgeResponse(rawText: string): JudgeScores {
   };
 }
 
+function truncateDeep(value: unknown, maxStringChars = 1800, depth = 0): unknown {
+  if (depth > 8) return '[truncated-depth]';
+  if (typeof value === 'string') {
+    return value.length > maxStringChars
+      ? `${value.slice(0, maxStringChars)}... [truncated ${value.length - maxStringChars} chars]`
+      : value;
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 40).map((item) => truncateDeep(item, maxStringChars, depth + 1));
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, 40)) {
+      out[k] = truncateDeep(v, maxStringChars, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
 /** Build the user payload sent to the L2/L3 LLM judge. */
 export function buildJudgeUserPrompt(
   testCase: UiEvalCase,
@@ -99,7 +119,7 @@ export function buildJudgeUserPrompt(
   const toolSummary = observation.calls.map((call) => ({
     name: call.name,
     ok: call.ok,
-    args: call.args,
+    args: truncateDeep(call.args),
   }));
 
   return JSON.stringify(
@@ -118,7 +138,7 @@ export function buildJudgeUserPrompt(
         notes: deterministic.notes,
       },
       assistantReply: observation.reply.slice(0, 6000),
-      toolCalls: JSON.parse(JSON.stringify(toolSummary).slice(0, 12000)),
+      toolCalls: toolSummary,
     },
     null,
     2,
