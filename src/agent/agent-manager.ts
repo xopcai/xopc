@@ -508,6 +508,10 @@ export class AgentManager implements AgentInstanceGateway {
     return this.config.gatewaySecretRequest?.consumeSecretRef;
   }
 
+  getBrowserRuntime() {
+    return this.toolsFactory.getBrowserRuntime();
+  }
+
   /**
    * Construct the dep bag passed to `AgentToolsFactory`. Closures reference
    * `this.*` so they remain valid across hot reloads (no rebuild needed).

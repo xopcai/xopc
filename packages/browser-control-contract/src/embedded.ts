@@ -21,7 +21,7 @@ type DistributedOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> 
  * unexpanded sequences (expanded step-by-step by EmbeddedTabBrowserRuntime).
  */
 export type EmbeddedBrowserInput = DistributedOmit<
-  Exclude<BrowserActionInput, { action: 'upload' | 'sequence' | 'tabs' | 'query_dom' | 'run_script' }>,
+  Exclude<BrowserActionInput, { action: 'upload' | 'sequence' | 'tabs' | 'query_dom' | 'run_script' | 'network' | 'webmcp_call' }>,
   'target' | 'sessionId'
 >;
 
@@ -366,6 +366,11 @@ export interface DesktopManagedBrowserPolicy {
   maxCharacters?: number;
   visualFallback?: boolean;
   actionTimeoutMs?: number;
+  environment?: {
+    locale?: string;
+    timezoneId?: string;
+    acceptLanguage?: string;
+  };
 }
 
 export type DesktopManagedBrowserRequest =

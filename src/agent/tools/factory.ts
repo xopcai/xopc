@@ -483,6 +483,10 @@ export class AgentToolsFactory {
     return this.attachedExtensionRuntime;
   }
 
+  getBrowserRuntime(): BrowserRuntime {
+    return this.ensureBrowserRuntime();
+  }
+
   private ensureBrowserRuntime(): BrowserRuntime {
     if (!this.browserRuntime) {
       this.browserRuntime = new BrowserRuntime({
@@ -491,6 +495,7 @@ export class AgentToolsFactory {
           if (!config) throw new Error('Browser configuration is unavailable');
           return config.browser;
         },
+        getAppConfig: () => this.deps.getConfig?.(),
         getDriverKey: () => JSON.stringify({
           driver: this.deps.getConfig?.()?.browser.driver ?? null,
           extensionConnected: this.hasBrowserEndpoint(),

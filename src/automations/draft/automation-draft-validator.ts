@@ -131,6 +131,7 @@ function summarizeTrigger(trigger: CreateAutomationInput['trigger']): string {
 
 function summarizeAction(action: CreateAutomationInput['action']): string {
   if (action.kind === 'routine') return `Runs verified routine ${action.routineId}, method v${action.version}.`;
+  if (action.kind === 'browser_workflow') return `Runs cached browser workflow ${action.workflowId} (${action.selfHeal === false ? 'deterministic only' : '0-token replay with LLM self-healing'}).`;
 
   if (action.kind === 'task_command') return `Applies ${action.command?.type ?? 'a command'} to task ${action.taskId}.`;
   if (action.kind === 'assistant_task') return 'Starts a new task in Personal.';

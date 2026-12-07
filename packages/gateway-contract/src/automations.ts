@@ -23,6 +23,15 @@ export const AutomationTriggerSchema = z.discriminatedUnion('kind', [
 export const AutomationActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('routine'), routineId: z.string(), version: z.number().int().positive(), hash: z.string() }),
   z.object({
+    kind: z.literal('browser_workflow'),
+    workflowId: z.string(),
+    params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
+    selfHeal: z.boolean().optional(),
+    agentId: z.string().optional(),
+    model: z.string().optional(),
+    timeoutSeconds: z.number().positive().optional(),
+  }),
+  z.object({
     kind: z.literal('agent'),
     agentId: z.string().optional(),
     instruction: z.string(),

@@ -1,6 +1,9 @@
 export type BrowserVisualMode = 'never' | 'auto' | 'always';
 export * from './dom.js';
 export * from './query-dom.js';
+export * from './network.js';
+export * from './ax-tree.js';
+export * from './webmcp.js';
 export { redactBrowserUrl, SENSITIVE_URL_PARAM_PATTERN } from './url-redact.js';
 import type { BrowserSemanticTarget } from './dom.js';
 export type BrowserRiskLevel = 'read' | 'draft' | 'external_effect' | 'destructive' | 'sensitive';
@@ -208,6 +211,23 @@ export interface BrowserRunScriptInput extends BrowserInputBase {
   timeoutMs?: number;
 }
 
+export interface BrowserNetworkInput extends BrowserInputBase {
+  action: 'network';
+  urlIncludes?: string;
+  method?: string;
+  statusMin?: number;
+  statusMax?: number;
+  limit?: number;
+  includeBody?: boolean;
+  maxBodyChars?: number;
+}
+
+export interface BrowserWebMcpCallInput extends BrowserInputBase {
+  action: 'webmcp_call';
+  toolName: string;
+  args?: Record<string, unknown>;
+}
+
 export interface BrowserCloseInput extends BrowserInputBase {
   action: 'close';
 }
@@ -232,6 +252,8 @@ export type BrowserActionInput =
   | BrowserExtractInput
   | BrowserQueryDomInput
   | BrowserRunScriptInput
+  | BrowserNetworkInput
+  | BrowserWebMcpCallInput
   | BrowserCloseInput;
 
 export interface BrowserNode {
@@ -295,6 +317,8 @@ export interface BrowserObservation {
   diagnostics?: BrowserObservationDiagnostics;
   dialogs?: string[];
   downloads?: BrowserObservationDownload[];
+  /** Site-declared W3C / Chrome WebMCP tools discovered on this page (only present when non-empty). */
+  webMcpTools?: import('./webmcp.js').BrowserWebMcpTool[];
   /** Indicates transport-level degradation applied to keep an observation deliverable. */
   truncation?: {
     omittedNodeCount: number;
@@ -363,6 +387,8 @@ export interface BrowserActionReceipt {
   observation?: BrowserObservation;
   extracted?: BrowserExtractedText;
   domQuery?: BrowserDomQueryResult;
+  network?: import('./network.js').BrowserNetworkResult;
+  webMcpResult?: import('./webmcp.js').BrowserWebMcpCallResult;
   scriptResult?: BrowserScriptResult;
   screenshotPath?: string;
   tabs?: BrowserTab[];
