@@ -15,6 +15,7 @@ import { createBrowserDriver } from '../src/browser/drivers/create-driver.js';
 import { BrowserRuntime } from '../src/browser/runtime/browser-runtime.js';
 import { browserSubagentRegistry } from '../src/browser/subagent-registry.js';
 import { BrowserUploadStaging } from '../src/browser/upload-staging.js';
+import { BrowserWorkflowStore } from '../src/browser/workflow/workflow-store.js';
 import { resolveModelRouteForRole } from '../src/config/agent-model-intents.js';
 import { readConfigFileSnapshot } from '../src/config/config-file.js';
 import { resolveConfigPath } from '../src/config/paths.js';
@@ -160,18 +161,19 @@ evalCatalog.markProvisioned('main');
 const localServer = opts.dataset || opts.suite === 'webvoyager-sample'
   ? undefined
   : await startLocalBenchmarkServer();
+const workflowStore = new BrowserWorkflowStore(join(tempRoot, 'browser-workflows.json'));
 
 let tasks: BrowserBenchmarkTask[] = [];
 if (opts.dataset) {
   tasks = loadExternalJsonlTasks(opts.dataset);
 } else if (opts.suite === 'local' && localServer) {
-  tasks = buildLocalE2ETasks(localServer);
+  tasks = buildLocalE2ETasks(localServer, { workflowStore });
 } else if (opts.suite === 'security' && localServer) {
   tasks = buildSecurityE2ETasks(localServer);
 } else if (opts.suite === 'webvoyager-sample') {
   tasks = buildPublicWebVoyagerSampleTasks();
 } else if (localServer) {
-  tasks = [...buildLocalE2ETasks(localServer), ...buildSecurityE2ETasks(localServer)];
+  tasks = [...buildLocalE2ETasks(localServer, { workflowStore }), ...buildSecurityE2ETasks(localServer)];
 }
 
 if (opts.taskFilter) {
@@ -209,6 +211,7 @@ const bus = new MessageBus();
 
 const runtime = new BrowserRuntime({
   getConfig: () => browserConfig,
+  getAppConfig: () => evalConfig,
   createDriver: () => createBrowserDriver(browserConfig, endpointTools, { downloadsDir, navigationOrigin: benchmarkOrigin?.origin }),
   allowedUploadRoots: [workspaceDir],
   uploadStaging: staging,
@@ -227,6 +230,7 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
     getRuntime: () => runtime,
     getTaskId: () => convId,
     getAgentId: () => 'main',
+    getWorkflowStore: () => workflowStore,
   });
 
   const trajectory: BrowserEvalTrajectoryStep[] = [];

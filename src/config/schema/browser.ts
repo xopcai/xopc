@@ -55,6 +55,19 @@ export const BrowserConfigSchema = z
       maxCharacters: z.number().int().min(1_000).max(50_000).default(12_000),
       visualFallback: z.boolean().default(true),
     }).strict().prefault({}),
+    environment: z.object({
+      locale: z.string().min(2).max(35).default('auto'),
+      timezoneId: z.string().min(2).max(64).default('auto'),
+      acceptLanguage: z.string().min(2).max(120).optional(),
+    }).strict().prefault({}),
+    visualGrounder: z.object({
+      /** Dedicated vision grounding model ref (e.g. 'openrouter/bytedance/ui-tars-1.5-7b') or 'auto'. */
+      model: z.string().min(1).max(160).default('auto'),
+      /** Optional custom HTTP grounding endpoint (e.g. local UI-TARS / OmniParser v2 server). */
+      endpoint: z.string().url().optional(),
+      /** Coordinate space returned by the grounder. */
+      coordinateSpace: z.enum(['auto', 'pixels', 'normalized_1000', 'normalized_1']).default('auto'),
+    }).strict().prefault({}),
     limits: z.object({
       actionTimeoutMs: z.number().int().min(1_000).max(120_000).default(30_000),
       sessionTimeoutMs: z.number().int().min(60_000).max(3_600_000).default(900_000),

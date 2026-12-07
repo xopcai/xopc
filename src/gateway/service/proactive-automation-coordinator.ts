@@ -10,6 +10,7 @@ import {
   type AutomationService,
 } from '../../automations/index.js';
 import type { ChannelManager } from '../../channels/manager.js';
+import { getDefaultBrowserWorkflowStore, runBrowserWorkflow } from '../../browser/workflow/index.js';
 import type { Config } from '../../config/schema.js';
 import { ManagedComposioEventPoller } from '../../connectors/composio-managed-events.js';
 import { synthesizeConnectedSources } from '../../connectors/cross-source-synthesis.js';
@@ -329,6 +330,36 @@ export class GatewayProactiveAutomationCoordinator {
         const routines = this.homeIntelligenceHost?.routines;
         if (!routines) throw new Error('Routine execution is unavailable');
         return routines.execute(input);
+      },
+      executeBrowserWorkflow: async ({ action, run, signal, selfHeal }) => {
+        const runtime = agentService.getBrowserRuntime();
+        const store = getDefaultBrowserWorkflowStore();
+        const outcome = await runBrowserWorkflow({
+          workflowId: action.workflowId,
+          store,
+          runtime,
+          taskKey: `automation:${run.automationId}:${run.id}`,
+          params: action.params,
+          closeSessionOnFinish: true,
+          signal,
+          ...(selfHeal ? {
+            selfHeal: async (ctx) => selfHeal(ctx.healPrompt),
+          } : {}),
+        });
+        if (outcome.ok) {
+          return {
+            status: 'succeeded',
+            summary: outcome.summary,
+            ...(outcome.conversationId ? { conversationId: outcome.conversationId } : {}),
+            model: outcome.mode === 'cache_hit'
+              ? 'deterministic:browser-workflow'
+              : (outcome.model ?? 'self-healed:browser-workflow'),
+          };
+        }
+        return {
+          status: outcome.errorCode === 'ABORTED' ? 'cancelled' : outcome.errorCode === 'TIMEOUT' ? 'timeout' : 'failed',
+          error: outcome.errorMessage || outcome.summary,
+        };
       },
       executeSystemAction: (input) => this.executeSystemAutomationAction(input),
       onWeixinRunCompleted: (conversationId, principalId, run) => this.deliverWeixinAutomation(conversationId, principalId, run),
