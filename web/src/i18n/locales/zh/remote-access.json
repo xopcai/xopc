@@ -1,7 +1,7 @@
 {
   "remoteAccess": {
     "pageTitle": "远程访问",
-    "pageSubtitle": "从其他设备连接此网关。选择一种方式即可 — 同一时间只应启用一种对外暴露模式。",
+    "pageSubtitle": "选择适合的网络方式，配置后即可在另一台设备上打开控制台，或配对 xopc 手机 App。",
     "docsLink": "阅读远程访问指南",
     "tabsAria": "远程访问方式",
     "mobilePairingFlow": {
@@ -18,14 +18,6 @@
       "reverse-proxy": "反向代理",
       "ssh": "SSH 隧道",
       "lan": "局域网"
-    },
-    "tabIntro": {
-      "guide": "对比各方式并查看当前网关上的启用状态。",
-      "tailscale": "适合 tailnet 内的个人设备。网关仍绑定 loopback，由 Tailscale Serve 发布 HTTPS。",
-      "public": "先在控制台创建隧道注册密钥并保存，再启动隧道获取公网地址，然后配对移动 App。",
-      "reverse-proxy": "用自己的 HTTPS 反向代理（Caddy / nginx / Cloudflare Tunnel）将网关暴露在自定义域名下，然后扫码配对移动 App。",
-      "ssh": "无 VPN 或公网隧道时，通过 CLI 做 SSH 端口转发。",
-      "lan": "在同一 Wi‑Fi 或局域网内，通过网关绑定地址访问 Web 控制台。移动 App 仍要求 HTTPS。"
     },
     "guide": {
       "pickMethod": "选择连接方式",
@@ -58,21 +50,53 @@
       "proxyDocs": "阅读远程访问文档"
     },
     "lan": {
-      "title": "同一网络（局域网）",
-      "subtitle": "在同一 Wi‑Fi 下的手机或笔记本访问网关，无需暴露到公网。",
-      "body": "将网关绑定地址设为局域网 IP（或 0.0.0.0），通过 http://<主机>:<端口> 连接。请注意防火墙规则。",
-      "link": "打开网关设置"
+      "title": "局域网访问",
+      "subtitle": "让同一 Wi-Fi 或有线局域网内的设备访问网页控制台。",
+      "status": {
+        "localOnly": {
+          "title": "仅限本机",
+          "detail": "当前网关只接受这台电脑的连接。将可访问范围设为「局域网内设备」，保存并重启后再来检测。"
+        },
+        "restart": {
+          "title": "等待重启网关",
+          "detail": "配置已保存为局域网访问，当前网关仍只监听本机。请重启网关以应用设置。"
+        },
+        "listening": {
+          "title": "正在监听局域网"
+        },
+        "noAddress": {
+          "title": "暂无可用的局域网地址",
+          "detail": "确认网关电脑已经连接 Wi-Fi 或网线，并检查网关的监听范围，再重新检测。"
+        },
+        "unavailable": {
+          "title": "当前网关暂不支持地址检测",
+          "detail": "更新并重启网关后重新检测。你也可以在网关网络设置中查看可访问范围和端口。"
+        },
+        "failed": {
+          "title": "无法读取网关状态",
+          "detail": "确认网关在线后重新检测。"
+        }
+      },
+      "link": "打开网关网络设置",
+      "configure": "配置局域网访问",
+      "checkAgain": "重新检测",
+      "backToLan": "返回局域网访问",
+      "address": "局域网地址",
+      "chooseAddress": "选择目标设备所在网络的地址",
+      "showQr": "手机扫码打开网页",
+      "hideQr": "收起网页二维码",
+      "qrAlt": "在手机浏览器打开局域网地址的二维码",
+      "qrLoading": "正在生成网页二维码",
+      "qrHint": "用同一 Wi-Fi 下的手机相机扫码，然后按网页提示登录网关。",
+      "qrFailed": "无法生成二维码。可以复制上方地址，发到手机后在浏览器打开。",
+      "pairTitle": "xopc 手机 App",
+      "pairHint": "添加手机 App 时，配对向导会检查可用的 HTTPS 连接。",
+      "connectApp": "打开手机 App 配对向导"
     },
     "tailscale": {
       "title": "Tailscale Serve（推荐）",
       "subtitle": "在 tailnet 上通过 HTTPS 暴露网关，进程仍绑定 loopback。",
       "statusLabel": "Serve 状态",
-      "stepInstallBefore": "在本机安装 ",
-      "stepInstallLink": "Tailscale",
-      "stepInstallAfter": " 并登录 tailnet。",
-      "stepEnable": "在下方启用 Serve，通过 tailnet 主机名发布 HTTPS。",
-      "stepCopy": "复制 HTTPS 地址，在已连接同一 Tailscale 网络且有访问权限的设备上打开。",
-      "stepConnect": "先在运行网关的电脑上连接 Tailscale；已经安装的用户直接登录，无需重装。",
       "statusReady": "Tailscale 已连接，可以启用 Serve。",
       "statusLogin": "Tailscale 已安装，需要登录或等待管理员批准设备。",
       "statusStopped": "Tailscale 已安装，但尚未连接。",
@@ -97,7 +121,6 @@
       "disableServe": "停用 Serve",
       "copyUrl": "复制 HTTPS 地址",
       "copied": "已复制",
-      "hint": "需要本机已安装并登录 Tailscale。API 仍需要网关访问令牌。",
       "docsLink": "Tailscale Serve 文档",
       "cliMissingIntro": "网关暂未检测到 Tailscale 命令行工具。",
       "cliMissingDownloadLink": "前往 tailscale.com/download 下载",
@@ -106,9 +129,10 @@
     "ssh": {
       "title": "SSH 隧道（CLI）",
       "subtitle": "无 Tailscale 时，将远程网关的 loopback 端口转发到本机。",
-      "hint": "将 user@your-host 替换为你的 SSH 用户名和主机地址。在需要使用网关控制台的机器上运行。",
+      "hint": "在要连接网关的电脑上运行命令，将 user@your-host 替换为网关主机的 SSH 用户名和地址。如果本地端口已被占用，可修改 --local-port，并在浏览器里使用修改后的端口。",
       "copy": "复制命令",
-      "copied": "已复制"
+      "copied": "已复制",
+      "portFallback": "未读取到网关实际端口。如果远程网关使用其他端口，请修改 --remote-port。"
     },
     "reverseProxy": {
       "title": "反向代理（自部署 HTTPS）",
@@ -119,8 +143,8 @@
       "probeButton": "测试",
       "probing": "测试中…",
       "autoDetectedTitle": "已自动识别当前浏览器地址",
-      "autoDetectedHint": "下方二维码已使用此 URL。点击「保存为默认」将其保存，供其他设备或重启后使用同一地址。",
-      "saveAsDefault": "保存为默认",
+      "autoDetectedHint": "已将当前浏览器的地址填入。你可以先测试连通性，再保存供其他设备连接。",
+      "saveAsDefault": "保存访问地址",
       "saving": "保存中…",
       "clear": "清除已保存的 URL",
       "certWarning": "移动端需要受系统根证书信任的证书（Let's Encrypt / Cloudflare / 商业 CA）。不支持自签证书。",
@@ -143,6 +167,32 @@
         "code_requires_https": "公网域名必须使用 https",
         "code_INVALID_JSON": "请求体 JSON 不合法"
       }
+    },
+    "connection": {
+      "title": "连接设备",
+      "manageDevices": "管理设备",
+      "address": "浏览器访问地址",
+      "copy": "复制",
+      "copied": "已复制",
+      "openBrowser": "在浏览器打开",
+      "browserSignIn": "在目标设备上打开此地址，并按网关登录页的提示登录。",
+      "prepare": {
+        "tailscale": "先在手机或电脑上打开 Tailscale，登录并接入同一个 Tailscale 网络。",
+        "public": "在另一台设备上使用此公网 HTTPS 地址。",
+        "reverse-proxy": "在目标设备能访问此域名的网络中使用已保存的地址。",
+        "lan": "让手机或电脑加入网关所在的网络。检测到多个地址时，选择与目标设备相同的网络。",
+        "ssh": "在目标电脑上保持 SSH 隧道运行，然后用该电脑的浏览器打开本地地址。"
+      },
+      "pairTitle": "配对 App 或浏览器扩展",
+      "pairHint": "打开 xopc 手机 App 扫描配对二维码，或使用邀请连接 Chrome 扩展。",
+      "connectPhone": "扫码添加手机",
+      "connectExtension": "连接 Chrome 扩展",
+      "checking": "正在检查配对状态",
+      "waiting": "正在等待网关将此地址用于设备配对。",
+      "readinessFailed": "无法读取设备配对状态。",
+      "retry": "重试",
+      "httpsRequired": "xopc 手机 App 和远程浏览器扩展需要可访问的 HTTPS 地址。你仍可使用上方地址访问网页控制台。",
+      "configureHttps": "配置 Tailscale HTTPS"
     }
   }
 }

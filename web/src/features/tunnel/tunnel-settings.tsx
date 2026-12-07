@@ -26,6 +26,7 @@ import { TunnelControlCard } from '@/features/tunnel/tunnel-control-card';
 import { TunnelBrowserAccess } from '@/features/tunnel/tunnel-browser-access';
 import { BrokerSecretSetupSection } from '@/features/tunnel/tunnel-broker-secret-section';
 import { RemoteAccessDocsLink } from '@/features/remote-access/remote-access-docs-link';
+import { RemoteAccessConnectionGuide } from '@/features/remote-access/remote-access-connection-guide';
 import {
   fetchTunnelStatus,
   patchTunnelConfig,
@@ -461,11 +462,12 @@ export function TunnelSettingsPanel({ embedded = false }: { embedded?: boolean }
   );
 
   if (embedded) {
+    const connectionUrl = st.state === 'connected' && !stopping && !statusErr ? st.publicUrl : null;
     return (
       <div className="flex w-full flex-col gap-4">
         {actionError ? <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-fg" role="alert">{actionError}</p> : null}
 
-        {brokerSecretBlock}
+        {!connectionUrl ? brokerSecretBlock : null}
 
         <TunnelControlCard
           t={t}
@@ -476,15 +478,23 @@ export function TunnelSettingsPanel({ embedded = false }: { embedded?: boolean }
           stopping={stopping}
           showConsentExpired={Boolean(showConsentExpired)}
           copyLabels={copyLabels}
+          showPublicUrl={!connectionUrl}
           startDisabled={!brokerReady}
           startDisabledReason={!brokerReady ? t.brokerSecretRequiredBeforeStart : undefined}
           stepLabel={t.flowStepStart}
           onStart={handleStartClick}
           onStop={() => void handleStop()}
         />
-        <TunnelBrowserAccess t={t} connected={st.state === 'connected'} copyLabels={copyLabels} />
+        {connectionUrl ? (
+          <RemoteAccessConnectionGuide
+            method="public"
+            addresses={[{ url: connectionUrl }]}
+            browserAccess={<TunnelBrowserAccess t={t} connected copyLabels={copyLabels} inline />}
+          />
+        ) : null}
 
         <SettingsCollapsibleSection showLabel={t.showOptions} hideLabel={t.hideOptions}>
+          {connectionUrl ? brokerSecretBlock : <TunnelBrowserAccess t={t} connected={false} copyLabels={copyLabels} />}
           <label
             className={cn(
               'flex items-center gap-3 text-sm text-fg',

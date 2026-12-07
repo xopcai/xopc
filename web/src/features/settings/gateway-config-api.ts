@@ -1,5 +1,5 @@
 import { revalidateGatewayConfig } from '@/features/gateway/gateway-config-swr';
-import { fetchJson } from '@/lib/fetch';
+import { apiFetch, fetchJson } from '@/lib/fetch';
 import { isMaskedSecret } from '@/lib/is-masked-secret';
 import { apiUrl } from '@/lib/url';
 
@@ -125,6 +125,23 @@ export type GatewayCorsOriginCandidate = {
   address: string;
   interfaceName: string;
 };
+
+export const GATEWAY_LISTENER_KEY = 'remote-access-gateway-listener';
+
+type GatewayListener = {
+  port: number;
+  localOnly?: boolean;
+  configuredForLan?: boolean;
+  lanCandidates: GatewayCorsOriginCandidate[];
+};
+
+export async function fetchGatewayListener(): Promise<GatewayListener | null> {
+  const response = await apiFetch(apiUrl('/api/gateway/cors-origin-candidates'));
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Failed to load the gateway listener (${response.status})`);
+  const { payload } = (await response.json()) as { payload?: { listener?: GatewayListener } };
+  return payload?.listener ?? null;
+}
 
 export async function fetchGatewayCorsOriginCandidates(
   port: number,
