@@ -390,10 +390,13 @@ export class ComputerBroker {
     try {
       const res = await this.driver.axBatch(s.target!, command.steps, s.controller.signal, expectedLayoutDigest);
       this.active(s);
+      if (res.steps.length !== command.steps.length) throw new Error('COMPUTER_RECEIPT_MISMATCH');
       receipt.steps = res.steps;
-      receipt.dispatch = res.ok ? 'completed' : res.steps.some((st) => st.dispatch === 'unknown') ? 'unknown' : 'completed';
-      receipt.outcome = res.ok ? 'applied' : 'unknown';
-      receipt.verification = res.diff ? 'semantic' : 'none';
+      receipt.dispatch = res.steps.every(step => step.dispatch === 'completed') ? 'completed'
+        : res.steps.every(step => step.dispatch === 'notStarted') ? 'notStarted' : 'unknown';
+      const hasVerifiedOutcome = res.ok && command.steps.every(step => step.kind === 'setValue' || step.kind === 'waitUntil');
+      receipt.outcome = hasVerifiedOutcome ? 'applied' : 'unknown';
+      receipt.verification = hasVerifiedOutcome ? 'semantic' : 'none';
       if (res.errorCode) receipt.errorCode = res.errorCode;
       s.status = 'ready';
       s.touchedAt = this.now();

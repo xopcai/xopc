@@ -13,7 +13,9 @@ export const ComputerValidationSchema = z.object({
     path: z.array(z.union([z.enum(['unknown_field', 'name', 'arguments', 'proposal', 'action', 'kind',
       'actions', 'refs', 'ref', 'text', 'coordinate', 'keys', 'pixels', 'time', 'status', 'point',
       'x', 'y', 'button', 'count', 'from', 'to', 'deltaX', 'deltaY', 'durationMs', 'claimedSuccess',
-      'reason', 'steps', 'label', 'when', 'role', 'value']), z.number().int().min(0).max(16384)])).max(10),
+      'reason', 'steps', 'label', 'when', 'role', 'value', 'bounds', 'description', 'expect', 'fresh', 'height',
+      'labelContains', 'maxResults', 'modifiers', 'nearPoint', 'onlyActionable', 'onlyVisible', 'region', 'snapshotId',
+      'target', 'targetKey', 'timeoutMs', 'valueContains', 'visual', 'visualTransition', 'width']), z.number().int().min(0).max(16384)])).max(10),
     code: z.enum(['invalid_type', 'invalid_value', 'invalid_union', 'unrecognized_keys', 'too_small',
       'too_big', 'invalid_format', 'not_multiple_of', 'custom', 'missing_point', 'outside_frame',
       'editable_target_missing', 'editable_target_ambiguous', 'invalid_context', 'unsupported_key', 'plan_not_grounded']),
@@ -75,6 +77,7 @@ export function computerRecoveryDirective(code: string, dispatch: 'notStarted' |
     return { action: 'manual_input', automaticRetryAllowed: false };
   }
   const actions: Record<string, z.infer<typeof ComputerRecoverySchema>['action']> = {
+    COMPUTER_BATCH_REOBSERVE_REQUIRED: 'wait_and_observe',
     COMPUTER_WINDOW_HIDDEN: 'show_target_window', COMPUTER_WINDOW_READY_TIMEOUT: 'show_target_window',
     COMPUTER_WINDOW_REQUIRED: 'show_target_window', COMPUTER_WINDOW_OTHER_SPACE: 'move_to_same_desktop',
     COMPUTER_DRIVER_BRING_TO_FRONT_REFUSED: 'show_target_window',
@@ -149,6 +152,7 @@ export function computerRecovery(code: string): string {
     case 'COMPUTER_MODEL_HTTP_429': return 'The configured model service is rate-limited. No input was dispatched from this model request. Check the service quota and retry only after it resets; do not automatically change providers.';
     case 'COMPUTER_MODEL_HTTP_409': return 'The pinned model deployment changed. No input was dispatched from this model request. Refresh the model catalog and reopen after reviewing the configured screenshot recipient.';
     case 'COMPUTER_OBSERVATION_CHANGED': return 'No input was dispatched. Observe the changed window and re-plan with fresh evidence; the old proposed action was discarded.';
+    case 'COMPUTER_BATCH_REOBSERVE_REQUIRED': return 'The preceding batch checkpoint did not confirm its outcome. Start with ui.observe and inspect the current target before choosing any further input.';
     case 'COMPUTER_UI_UNSTABLE': return 'Report stability.stage, changes and samples with diagnosticId. initial_capture means no stable observation was obtained; pre_dispatch means the proposed input was not dispatched and rescue is exhausted; post_action means an input completed but its resulting view did not settle. Check receipts and completedInputs for earlier inputs; do not replay them. Wait for a local state change before reopening; never reuse old coordinates.';
     case 'COMPUTER_NO_PROGRESS': return 'Repeated inputs produced no observed progress. Inspect the actual outcome and change the plan; do not keep clicking or repeat a potentially submitted action.';
     case 'COMPUTER_INVALID_INPUT': return 'Read tool_manual(computer_use) and use only the fields documented for this operation. Start with discover; open requires appRef, mode and prepare.';
