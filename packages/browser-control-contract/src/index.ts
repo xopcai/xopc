@@ -324,6 +324,7 @@ export interface BrowserObservationDownload {
   path: string;
   url?: string;
   sizeBytes?: number;
+  failed?: true;
 }
 
 export interface BrowserObservation {
@@ -338,6 +339,7 @@ export interface BrowserObservation {
   tabCount?: number;
   nodes: BrowserNode[];
   textExcerpt?: string;
+  siteIssue?: 'oauth_redirect';
   changes: BrowserObservationChanges;
   visual?: BrowserVisual;
   diagnostics?: BrowserObservationDiagnostics;

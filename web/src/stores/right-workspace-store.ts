@@ -102,7 +102,7 @@ type State = Stored & {
   openBrowserPreview: (scope: string, mode?: 'extension' | 'managed') => void;
   openUiSurface: (input: { surfaceId: string; surfaceKind: UiSurfaceTab['surfaceKind']; title: string; conversationId?: string }, scope?: string) => string;
   closeUiSurface: (surfaceId: string, scope?: string) => void;
-  openManagedBrowserTab: (workspaceTabId: string, scope: string, title?: string, initialUrl?: string) => void;
+  openManagedBrowserTab: (workspaceTabId: string, scope: string, title?: string, initialUrl?: string, focus?: boolean) => void;
   openBrowser: (url?: string, scope?: string, returnTo?: string) => string;
   updateBrowserTitle: (id: string, title: string) => void;
   setScope: (scope: string) => void;
@@ -203,9 +203,9 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
       if (!pane || !pane.tabs.some(tab => tab.id === id)) return;
       get().remove(id, scope);
     },
-    openManagedBrowserTab: (workspaceTabId, scope, title = 'Browser', initialUrl) => {
+    openManagedBrowserTab: (workspaceTabId, scope, title = 'Browser', initialUrl, focus = true) => {
       commit(scope, (pane) => {
-        const filtered = pane.tabs.filter((tab) => !(tab.kind === 'browser-preview' && tab.id === `browser-preview:${scope}`));
+        const filtered = focus ? pane.tabs.filter((tab) => tab.id !== `browser-preview:${scope}`) : pane.tabs;
         const exists = filtered.some((tab) => tab.id === workspaceTabId);
         const tabs = exists
           ? filtered.map((tab) => (tab.id === workspaceTabId && tab.kind === 'browser'
@@ -214,10 +214,10 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
           : [...filtered, { id: workspaceTabId, kind: 'browser' as const, title, initialUrl, visitedAt: Date.now() }];
         return {
           ...pane,
-          open: true,
-          activeId: workspaceTabId,
+          open: focus || pane.open,
+          activeId: focus ? workspaceTabId : pane.activeId,
           tabs,
-          ...(pane.open && pane.activeId === ASSISTANT_TASKS_TAB_ID ? { assistantDetailsOpen: true } : {}),
+          ...(focus && pane.open && pane.activeId === ASSISTANT_TASKS_TAB_ID ? { assistantDetailsOpen: true } : {}),
         };
       });
     },

@@ -51,6 +51,7 @@ export function AssistantSpaceDeliverables({
   language,
   readonly,
   isStreaming,
+  excludeArtifactIds,
 }: {
   message: Message;
   personal: boolean;
@@ -59,10 +60,12 @@ export function AssistantSpaceDeliverables({
   language: StoredLanguage;
   readonly: boolean;
   isStreaming: boolean;
+  excludeArtifactIds?: string[];
 }) {
   const spaceDeliverables = (
     message.taskResultDelivery?.outcome.deliverables ?? message.outcome?.deliverables
-  )?.filter((file) => file.availability === 'available' && file.uri?.startsWith('media://outbound/'));
+  )?.filter((file) => file.availability === 'available' && file.uri?.startsWith('media://outbound/')
+    && !excludeArtifactIds?.includes(file.artifactId));
 
   const showLinks = Boolean(spaceId || message.taskResultDelivery || spaceDeliverables?.length);
   const showFollowUp = Boolean(!personal && message.taskResultDelivery && conversationId);

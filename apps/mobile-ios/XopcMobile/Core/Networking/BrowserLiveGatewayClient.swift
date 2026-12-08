@@ -10,8 +10,11 @@ enum BrowserManagedFrameResponse: Equatable, Sendable {
 
 // MARK: - REST Request / Response Bodies
 
-private struct ManagedTakeoverBody: Encodable {
+private struct ManagedControlBody: Encodable {
     let clientId: String
+    let epoch: Int?
+    let browserSessionId: String?
+    let assistanceId: String?
 }
 
 private struct ManagedEpochBody: Encodable {
@@ -65,10 +68,13 @@ extension GatewayClient {
 
     func takeoverManagedBrowser(
         conversationID: String,
-        clientID: String
+        clientID: String,
+        target: BrowserPreviewStatus?
     ) async throws -> BrowserPreviewStatus {
         let segment = try pathSegment(conversationID)
-        let body = try encoder.encode(ManagedTakeoverBody(clientId: clientID))
+        let body = try encoder.encode(ManagedControlBody(
+            clientId: clientID, epoch: nil, browserSessionId: target?.browserSessionId, assistanceId: target?.assistanceId
+        ))
         let envelope: ManagedStatusEnvelope = try await request(
             path: "/api/browser/managed/\(segment)/takeover",
             method: "POST",
@@ -123,10 +129,13 @@ extension GatewayClient {
     func handbackManagedBrowser(
         conversationID: String,
         clientID: String,
-        epoch: Int?
+        epoch: Int?,
+        target: BrowserPreviewStatus?
     ) async throws -> BrowserPreviewStatus {
         let segment = try pathSegment(conversationID)
-        let body = try encoder.encode(ManagedOptionalEpochBody(clientId: clientID, epoch: epoch))
+        let body = try encoder.encode(ManagedControlBody(
+            clientId: clientID, epoch: epoch, browserSessionId: target?.browserSessionId, assistanceId: target?.assistanceId
+        ))
         let envelope: ManagedStatusEnvelope = try await request(
             path: "/api/browser/managed/\(segment)/handback",
             method: "POST",
@@ -164,7 +173,7 @@ extension GatewayClient {
         clientID: String
     ) async throws {
         let segment = try pathSegment(conversationID)
-        let body = try encoder.encode(ManagedTakeoverBody(clientId: clientID))
+        let body = try encoder.encode(ManagedOptionalEpochBody(clientId: clientID, epoch: nil))
         let envelope: ManagedStopEnvelope = try await request(
             path: "/api/browser/managed/\(segment)/stop",
             method: "POST",

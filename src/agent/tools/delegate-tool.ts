@@ -1,3 +1,4 @@
+import { projectBrowserActivityDetails } from '@xopcai/gateway-contract';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 
@@ -226,6 +227,16 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
       const hostFacts = mode === 'browser' && parentConversationId
         ? deps.getBrowserHostFacts?.(parentConversationId)
         : undefined;
+      const browserDetails = mode === 'browser' ? result.messages.flatMap(message => {
+        if (message.role !== 'toolResult' || message.toolName !== 'browser_use') return [];
+        const details = projectBrowserActivityDetails(message.details);
+        return details ? [details] : [];
+      }) : [];
+      const browserArtifacts = [...new Map(browserDetails.flatMap(details =>
+        (details.artifacts ?? []).map(file => [file.artifactId, file] as const),
+      )).values()];
+      const lastBrowserActivity = browserDetails.findLast(details => details.browserActivity)?.browserActivity;
+      const assistance = result.browserAssistance;
       if (mode === 'browser' && browserChildId && browserTranscriptRuntime) {
         browserSubagentRegistry.save({
           resumeId: browserChildId,
@@ -257,7 +268,12 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
         stopReason: result.stopReason, budget: result.budget, handoff: result.handoff,
         ...(hostFacts ? { hostFacts } : {}),
         ...(mode === 'browser' && browserChildId ? { resumeId: browserChildId } : {}),
-        ...(result.browserAssistance ? { browserAssistance: result.browserAssistance } : {}),
+        ...(lastBrowserActivity ? { browserActivity: lastBrowserActivity } : {}),
+        ...(browserArtifacts.length ? { artifacts: browserArtifacts } : {}),
+        ...(assistance ? {
+          browserAssistance: assistance, kind: 'browser_assistance_required',
+          waitId: assistance.waitId, browserSessionId: assistance.browserSessionId,
+        } : {}),
         ...(research ? { resumeId: research.id, checkpoint: research.checkpoint, attempts: attempt, totalAttempts: research.attempts, attemptBudgets } : {}),
         ...(result.verification ? { childVerification: result.verification } : {}),
         ...(environmentId ? { environmentId, workspace, patchTruncated: (patch?.length ?? 0) > 30_000 } : {}),
