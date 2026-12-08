@@ -417,11 +417,16 @@ export class XopcChatViewModel {
         this.completedActivityRunId = previousRun;
         this.snapshotMode = true;
         this.trackRun('');
+        this.stopping = false;
+        this.streaming = ''; this.thinking = ''; this.tool = '';
         await this.refreshCompletedHistory(previousRun);
       } else {
         if (run.active && run.runId !== previousRun) {
           this.liveRow = undefined; this.streaming = ''; this.thinking = ''; this.tool = '';
+          this.stopping = false;
           this.snapshotMode = gap;
+        } else if (!run.active) {
+          this.stopping = false;
         }
         this.trackRun(run.active ? run.runId ?? '' : '');
       }
@@ -925,6 +930,19 @@ export class XopcChatViewModel {
         this.loadHistory(false);
         return true;
       }
+      if (event.event === 'run.completed' && state.conversationId === this.selectedId && this.runId) {
+        const completedRunId = state.runId || '';
+        if (!completedRunId || completedRunId === this.runId) {
+          const finishedRunId = this.runId;
+          this.completedActivityRunId = finishedRunId;
+          this.trackRun(''); this.stopping = false; this.streaming = ''; this.thinking = ''; this.tool = '';
+          this.auxiliaryRevision++;
+          this.snapshotMode = true;
+          void this.refreshCompletedHistory(finishedRunId);
+          void this.refreshSecretRequests();
+          return true;
+        }
+      }
       if (state.conversationId === this.selectedId && (event.event === 'session.input-state'
         || event.event === 'clarification.updated' || event.event === 'session.connection-wait.changed'
         || event.event === 'session.schedule.updated')) {
@@ -1098,7 +1116,33 @@ export class XopcChatViewModel {
         this.snapshotMode = true;
         void this.refreshCompletedHistory(targetRunId);
         void this.refreshSecretRequests();
-      } else if (this.connection !== 'connected') {
+      } else {
+        // Poll active run briefly in case the realtime terminal event is delayed or dropped.
+        const selectedId = this.selectedId;
+        for (let attempt = 0; attempt < 40; attempt++) {
+          await new Promise<void>((resolve): void => { setTimeout(resolve, 400); });
+          if (this.disposed || this.selection !== selection || !this.stopping || this.runId !== targetRunId) return;
+          try {
+            const active = await this.repository.activeRun(selectedId);
+            if (this.disposed || this.selection !== selection || !this.stopping || this.runId !== targetRunId) return;
+            if (!active.active || active.runId !== targetRunId) {
+              this.completedActivityRunId = targetRunId;
+              this.trackRun(active.active ? active.runId ?? '' : '');
+              this.stopping = false; this.streaming = ''; this.thinking = ''; this.tool = '';
+              this.auxiliaryRevision++;
+              this.snapshotMode = true;
+              void this.refreshCompletedHistory(targetRunId);
+              void this.refreshSecretRequests();
+              return;
+            }
+          } catch (_) {
+            if (this.connection !== 'connected') {
+              await this.recover();
+              if (!this.disposed && this.selection === selection) this.stopping = false;
+              return;
+            }
+          }
+        }
         await this.recover();
         if (!this.disposed && this.selection === selection) this.stopping = false;
       }

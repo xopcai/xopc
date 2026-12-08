@@ -13,6 +13,7 @@ export type ExecOptions = {
   maxBuffer?: number;
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
 };
 
 /** Run a subprocess and capture stdout/stderr (OpenClaw-aligned). */
@@ -28,6 +29,7 @@ export async function runExec(
     env: opts.env,
     timeoutMs: opts.timeoutMs,
     maxOutputBytes: opts.maxBuffer,
+    signal: opts.signal,
     terminationPolicy: 'tree',
   });
   if (result.exitCode !== 0) {

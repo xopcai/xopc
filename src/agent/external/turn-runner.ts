@@ -746,7 +746,9 @@ export async function* runExternalProjectTurn(
         conversationId,
         turnId: runId,
         stage: 'before',
+        signal,
       });
+      signal.throwIfAborted();
 
       while (!signal.aborted) {
         if (attemptSeq > 0) existingBinding = readExternalSessionBinding(identity);
@@ -846,14 +848,15 @@ export async function* runExternalProjectTurn(
         break;
       }
 
-      if (beforeCheckpoint) {
+      if (beforeCheckpoint && !signal.aborted) {
         const afterCheckpoint = await captureTurnCheckpoint({
           cwd,
           conversationId,
           turnId: runId,
           stage: 'after',
+          signal,
         });
-        if (afterCheckpoint) {
+        if (afterCheckpoint && !signal.aborted) {
           const checkpointDiff = await computeTurnCheckpointDiff({
             cwd,
             conversationId,
