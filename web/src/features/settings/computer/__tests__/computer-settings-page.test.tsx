@@ -254,7 +254,7 @@ it('saves the GUI model without replacing the latest chat model and other defaul
   expect(updateGlobalDefaults).toHaveBeenCalledWith({
     ...latest.defaults,
     models: { ...latest.defaults.models, computerUse: { primary: 'dashscope-cn/gui-plus-2026-02-26', fallbacks: [] } },
-  });
+  }, { scope: 'models', expectedModels: latest.defaults.models });
   expect(container.textContent).toContain('新任务将使用此模型');
 });
 
