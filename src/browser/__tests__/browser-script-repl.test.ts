@@ -259,11 +259,11 @@ describe('BrowserScriptRepl security, isolation, and state persistence', () => {
     expect(stalled.ok).toBe(false);
     if (!stalled.ok) expect(stalled.error.code).toBe('TIMEOUT');
 
-    // Step limit (>25 browser calls in one script).
+    // Step limit (>45 browser calls in one script).
     const tooMany = await runtime.execute('task-limits', {
       action: 'run_script',
       code: `
-        for (let i = 0; i < 30; i++) {
+        for (let i = 0; i < 50; i++) {
           await browser.observe();
         }
         return 'done';
@@ -272,7 +272,7 @@ describe('BrowserScriptRepl security, isolation, and state persistence', () => {
     expect(tooMany.ok).toBe(false);
     if (!tooMany.ok) {
       expect(tooMany.error.code).toBe('INVALID_INPUT');
-      expect(tooMany.error.message).toMatch(/25/);
+      expect(tooMany.error.message).toMatch(/45/);
     }
 
     await runtime.shutdown();
