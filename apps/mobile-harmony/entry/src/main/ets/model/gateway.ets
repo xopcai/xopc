@@ -1,4 +1,4 @@
-export interface XopcRoute { id: string; kind: string; url: string; }
+export interface XopcRoute { id: string; kind: string; url: string; p2pLink?: XopcP2pLinkInvitation; }
 export interface XopcP2pLinkInvitation {
   endpointId: string;
   relayUrl: string;

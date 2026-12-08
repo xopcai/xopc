@@ -11,6 +11,7 @@ import { createBrowserDriver } from '../../../browser/drivers/create-driver.js';
 import { findDesktopManagedBrowserEndpoint } from '../../../browser/drivers/desktop-managed-driver.js';
 import { checkBrowserReadiness } from '../../../browser/readiness.js';
 import { isLoopbackClientIp } from '../../security/loopback.js';
+import { isRemoteIngress } from '../../security/tunnel-ingress.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { hasGatewayScope } from '../../security/gateway-scopes.js';
@@ -107,6 +108,7 @@ async function extensionStatus(
 }
 
 export function isLocalOwnerRequest(c: Context, service: AuthenticatedRouteDeps['service']): boolean {
+  if (isRemoteIngress(c)) return false;
   const principal = getGatewayPrincipal(c);
   if (principal.kind !== 'owner' && principal.kind !== 'trusted-proxy') return false;
   if (service.currentConfig.gateway?.bind === 'loopback') return true;

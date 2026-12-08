@@ -95,10 +95,8 @@ extension DeviceEndpointHost {
         ]
         endpoint["signature"] = try bootstrap.key.signature(for: Self.json(endpoint)).rawRepresentation.base64URL()
         let url = try client.configuration.realtimeWebSocketURL()
-        var request = URLRequest(url: url)
-        try await request.setValue(
-            GatewayPairingService.shared.connectionProof(url: url, ticket: ticket.ticket),
-            forHTTPHeaderField: "X-Xopc-Proof"
+        let request = try await GatewayPairingService.shared.signedSocketRequest(
+            URLRequest(url: url), ticket: ticket.ticket
         )
         return PreparedSocketConnection(ticket: ticket.ticket, request: request, endpoint: endpoint)
     }

@@ -1,22 +1,50 @@
 #!/usr/bin/env bash
 # Cross-compilation build helper for xopc-link mobile native libraries:
 #   - iOS:           XopcLinkFFI.xcframework (aarch64-apple-ios + aarch64-apple-ios-sim)
-#   - Android:       libxopc_link_mobile_ffi.so (arm64-v8a + armeabi-v7a)
+#   - Android:       libxopc_link_mobile_ffi.so (arm64-v8a + armeabi-v7a + x86_64)
 #   - HarmonyOS NEXT: libxopc_link_mobile_ffi.so (aarch64-unknown-linux-ohos)
 set -euo pipefail
+shopt -s nullglob
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HEADER="$ROOT_DIR/crates/xopc-link-mobile-ffi/include/xopc_link_ffi.h"
-OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist-mobile}"
-TARGET_PLATFORM="${1:-all}"
+DEFAULT_OUT_DIR="$ROOT_DIR/dist-mobile"
+OUT_DIR="${OUT_DIR:-$DEFAULT_OUT_DIR}"
+ANDROID_API_LEVEL="${ANDROID_API_LEVEL:-26}"
+TARGET_PLATFORM="all"
+SYNC_HARMONY=0
+
+for arg in "$@"; do
+  case "$arg" in
+    --sync-harmony)
+      SYNC_HARMONY=1
+      ;;
+    ios|android|ohos|all)
+      TARGET_PLATFORM="$arg"
+      ;;
+    *)
+      echo "Usage: $0 [ios|android|ohos|all] [--sync-harmony]" >&2
+      exit 1
+      ;;
+  esac
+done
+
+require_executable() {
+  local bin="$1"
+  if [[ ! -x "$bin" ]]; then
+    echo "ERROR: required toolchain binary not found or not executable: $bin" >&2
+    exit 1
+  fi
+}
 
 mkdir -p "$OUT_DIR"
 
 build_ios() {
   echo "==> Building iOS XCFramework (aarch64-apple-ios + aarch64-apple-ios-sim)..."
+  export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
   rustup target add aarch64-apple-ios aarch64-apple-ios-sim >/dev/null
-  cargo build --manifest-path "$ROOT_DIR/Cargo.toml" --release -p xopc-link-mobile-ffi --target aarch64-apple-ios
-  cargo build --manifest-path "$ROOT_DIR/Cargo.toml" --release -p xopc-link-mobile-ffi --target aarch64-apple-ios-sim
+  cargo build --locked --manifest-path "$ROOT_DIR/Cargo.toml" --release -p xopc-link-mobile-ffi --target aarch64-apple-ios
+  cargo build --locked --manifest-path "$ROOT_DIR/Cargo.toml" --release -p xopc-link-mobile-ffi --target aarch64-apple-ios-sim
 
   local headers_dir="$OUT_DIR/ios-headers"
   rm -rf "$headers_dir" "$OUT_DIR/XopcLinkFFI.xcframework"
@@ -37,26 +65,93 @@ MODULEMAP
 }
 
 build_android() {
-  echo "==> Building Android JNI libraries (arm64-v8a + armeabi-v7a)..."
-  command -v cargo-ndk >/dev/null || { echo "Install cargo-ndk: cargo install cargo-ndk" >&2; exit 1; }
-  rustup target add aarch64-linux-android armv7-linux-androideabi >/dev/null
-  cargo ndk -t arm64-v8a -t armeabi-v7a \
-    -o "$OUT_DIR/android-jniLibs" \
-    build --manifest-path "$ROOT_DIR/Cargo.toml" --release -p xopc-link-mobile-ffi
+  echo "==> Building Android JNI libraries (API level ${ANDROID_API_LEVEL})..."
+  : "${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME to the Android NDK directory}"
+  local toolchains=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)
+  if [[ ${#toolchains[@]} -eq 0 || ! -d "${toolchains[0]}" ]]; then
+    echo "ERROR: Android NDK LLVM toolchain bin directory not found under $ANDROID_NDK_HOME" >&2
+    exit 1
+  fi
+  local toolchain="${toolchains[0]}"
+  local ar_bin="$toolchain/llvm-ar"
+  local ranlib_bin="$toolchain/llvm-ranlib"
+  local strip_bin="$toolchain/llvm-strip"
+  require_executable "$ar_bin"
+  require_executable "$ranlib_bin"
+  require_executable "$strip_bin"
+
+  local target abi cc rust_env cc_bin cxx_bin
+  rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android >/dev/null
+  while read -r target abi cc; do
+    cc_bin="$toolchain/${cc}${ANDROID_API_LEVEL}-clang"
+    cxx_bin="$toolchain/${cc}${ANDROID_API_LEVEL}-clang++"
+    require_executable "$cc_bin"
+    require_executable "$cxx_bin"
+    rust_env="$(printf '%s' "$target" | tr '[:lower:]-' '[:upper:]_')"
+
+    local -a env_args=(
+      "CC_${target//-/_}=$cc_bin"
+      "CXX_${target//-/_}=$cxx_bin"
+      "AR_${target//-/_}=$ar_bin"
+      "RANLIB_${target//-/_}=$ranlib_bin"
+      "CARGO_TARGET_${rust_env}_LINKER=$cc_bin"
+    )
+    # 16 KiB ELF page alignment applies to 64-bit Android ABIs (arm64-v8a, x86_64).
+    if [[ "$target" == aarch64-* || "$target" == x86_64-* ]]; then
+      env_args+=("CARGO_TARGET_${rust_env}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384")
+    fi
+
+    env "${env_args[@]}" \
+      cargo build --locked --manifest-path "$ROOT_DIR/Cargo.toml" --release -p xopc-link-mobile-ffi --target "$target"
+    mkdir -p "$OUT_DIR/android-jniLibs/$abi"
+    "$strip_bin" --strip-unneeded -o "$OUT_DIR/android-jniLibs/$abi/libxopc_link_mobile_ffi.so" \
+      "$ROOT_DIR/target/$target/release/libxopc_link_mobile_ffi.so"
+  done <<'ANDROID_TARGETS'
+aarch64-linux-android arm64-v8a aarch64-linux-android
+armv7-linux-androideabi armeabi-v7a armv7a-linux-androideabi
+x86_64-linux-android x86_64 x86_64-linux-android
+ANDROID_TARGETS
   echo "OK: $OUT_DIR/android-jniLibs"
 }
 
 build_ohos() {
   echo "==> Building HarmonyOS NEXT library (aarch64-unknown-linux-ohos)..."
   : "${OHOS_NDK_HOME:?Set OHOS_NDK_HOME to DevEco Studio HarmonyOS native NDK path}"
+  local toolchain_dir="$OHOS_NDK_HOME/llvm/bin"
+  if [[ ! -d "$toolchain_dir" ]]; then
+    echo "ERROR: HarmonyOS NDK LLVM toolchain bin directory not found: $toolchain_dir" >&2
+    exit 1
+  fi
+  local cc_bin="$toolchain_dir/aarch64-unknown-linux-ohos-clang"
+  local cxx_bin="$toolchain_dir/aarch64-unknown-linux-ohos-clang++"
+  local ar_bin="$toolchain_dir/llvm-ar"
+  local ranlib_bin="$toolchain_dir/llvm-ranlib"
+  local strip_bin="$toolchain_dir/llvm-strip"
+  require_executable "$cc_bin"
+  require_executable "$cxx_bin"
+  require_executable "$ar_bin"
+  require_executable "$ranlib_bin"
+  require_executable "$strip_bin"
+
   rustup target add aarch64-unknown-linux-ohos >/dev/null
-  local cc_bin="$OHOS_NDK_HOME/llvm/bin/aarch64-unknown-linux-ohos-clang"
   CC_aarch64_unknown_linux_ohos="$cc_bin" \
+  CXX_aarch64_unknown_linux_ohos="$cxx_bin" \
+  AR_aarch64_unknown_linux_ohos="$ar_bin" \
+  RANLIB_aarch64_unknown_linux_ohos="$ranlib_bin" \
   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER="$cc_bin" \
-    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" --release -p xopc-link-mobile-ffi --target aarch64-unknown-linux-ohos
+    cargo build --locked --manifest-path "$ROOT_DIR/Cargo.toml" --release -p xopc-link-mobile-ffi --target aarch64-unknown-linux-ohos
   mkdir -p "$OUT_DIR/ohos/arm64-v8a"
-  cp "$ROOT_DIR/target/aarch64-unknown-linux-ohos/release/libxopc_link_mobile_ffi.so" "$OUT_DIR/ohos/arm64-v8a/"
+  local built_so="$ROOT_DIR/target/aarch64-unknown-linux-ohos/release/libxopc_link_mobile_ffi.so"
+  "$strip_bin" --strip-unneeded -o "$OUT_DIR/ohos/arm64-v8a/libxopc_link_mobile_ffi.so" "$built_so"
   cp "$HEADER" "$OUT_DIR/ohos/xopc_link_ffi.h"
+
+  if [[ "$SYNC_HARMONY" -eq 1 || "$OUT_DIR" == "$DEFAULT_OUT_DIR" ]]; then
+    local harmony_libs="$ROOT_DIR/../../apps/mobile-harmony/entry/libs/arm64-v8a"
+    if [[ -d "$ROOT_DIR/../../apps/mobile-harmony/entry" ]]; then
+      mkdir -p "$harmony_libs"
+      cp "$OUT_DIR/ohos/arm64-v8a/libxopc_link_mobile_ffi.so" "$harmony_libs/"
+    fi
+  fi
   echo "OK: $OUT_DIR/ohos/arm64-v8a/libxopc_link_mobile_ffi.so"
 }
 
@@ -68,9 +163,5 @@ case "$TARGET_PLATFORM" in
     build_ios
     build_android
     build_ohos
-    ;;
-  *)
-    echo "Usage: $0 [ios|android|ohos|all]" >&2
-    exit 1
     ;;
 esac

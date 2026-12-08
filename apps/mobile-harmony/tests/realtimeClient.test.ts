@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
   Object.assign(globalThis, { ObservedV2: (value: unknown) => value, Trace: () => undefined });
-  return { create: vi.fn(), request: vi.fn(), watch: vi.fn(), networkId: 1, foreground: true, origin: '' };
+  return {
+    create: vi.fn(), request: vi.fn(), watch: vi.fn(), networkId: 1, foreground: true, origin: '',
+    p2pOwnsOrigin: vi.fn(() => false), p2pHasActiveRuntime: vi.fn(() => false), p2pNotifyNetworkChanged: vi.fn(async () => {}),
+  };
 });
 vi.mock('@kit.NetworkKit', () => ({
   webSocket: { createWebSocket: mocks.create },
@@ -24,9 +27,19 @@ vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({ gatewaySess
   activeOrigin: () => mocks.origin, verifyRoute: async () => {},
   isForeground: () => mocks.foreground,
 } }));
-vi.mock('../entry/src/main/ets/service/transport.ets', () => ({ XopcHttpError: class extends Error {
-  constructor(public status: number, public body: string = '') { super('HTTP_' + status); }
-} }));
+vi.mock('../entry/src/main/ets/service/transport.ets', () => ({
+  gatewayWebSocketOrigin: (origin: string) => origin.replace(/^http(s?):/, 'ws$1:'),
+  XopcHttpError: class extends Error {
+    constructor(public status: number, public body: string = '') { super('HTTP_' + status); }
+  },
+}));
+vi.mock('../entry/src/main/ets/service/xopcLinkNative.ets', () => ({
+  xopcLinkTransport: {
+    ownsProxyOrigin: (origin: string) => mocks.p2pOwnsOrigin(origin),
+    hasActiveRuntime: () => mocks.p2pHasActiveRuntime(),
+    notifyNetworkChanged: () => mocks.p2pNotifyNetworkChanged(),
+  },
+}));
 import { APP_TOOL_NAME, APP_TOOL_REVISION, DEVICE_TOOL_REVISIONS } from '../entry/src/main/ets/common/deviceToolCatalog';
 import { cancelDeviceLocation } from '../entry/src/main/ets/service/deviceLocation.ets';
 import { XopcRealtimeClient } from '../entry/src/main/ets/service/realtimeClient.ets';
@@ -56,6 +69,9 @@ describe('Harmony realtime lifecycle', () => {
   beforeEach(() => {
     vi.useFakeTimers(); vi.clearAllMocks(); sockets = []; mocks.foreground = true;
     mocks.networkId = 1; mocks.origin = 'https://gateway.example';
+    mocks.p2pOwnsOrigin.mockReturnValue(false);
+    mocks.p2pHasActiveRuntime.mockReturnValue(false);
+    mocks.p2pNotifyNetworkChanged.mockResolvedValue(undefined);
     network = new FakeNetworkWatch();
     mocks.watch.mockReturnValue(network);
     mocks.create.mockImplementation(() => { const socket = new FakeSocket(); sockets.push(socket); return socket; });
@@ -542,5 +558,29 @@ describe('Harmony realtime lifecycle', () => {
     resolveTicket(JSON.stringify({ payload: { ticket: 'ticket-stale', realtime: { minVersion: 2, maxVersion: 2, capabilities: ['endpoint.tools.v3'] } } }));
     await vi.advanceTimersByTimeAsync(0);
     expect(sockets).toHaveLength(1);
+  });
+
+  it('treats P2P loopback proxy origin as remote on offline/probe and notifies xopcLinkTransport on network change', async () => {
+    mocks.origin = 'http://127.0.0.1:45678';
+    mocks.p2pOwnsOrigin.mockImplementation((url: string) => url.startsWith('http://127.0.0.1:45678'));
+    mocks.p2pHasActiveRuntime.mockReturnValue(true);
+
+    const socket = await connect();
+    expect(client.currentTransportState().phase).toBe('connected');
+    mocks.request.mockRejectedValue(new Error('HTTP_503'));
+
+    // Network switch notifies xopcLinkTransport and uses remote 15s probe window (not 3s loopback).
+    mocks.networkId = 2;
+    network.emit('netAvailable', 2);
+    expect(mocks.p2pNotifyNetworkChanged).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(socket.close).not.toHaveBeenCalled();
+
+    // Going offline on P2P loopback parks offline (isLoopback = false).
+    mocks.networkId = 0;
+    network.emit('netLost', 2);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(mocks.p2pNotifyNetworkChanged).toHaveBeenCalledTimes(2);
+    expect(client.currentTransportState().networkStatus).toBe('offline');
   });
 });

@@ -16,7 +16,9 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
+import ai.xopc.mobile.gateway.XopcLinkLoopback
 import android.media.MediaPlayer
+import android.net.Uri
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.IBinder
@@ -111,6 +113,7 @@ class MusicPlaybackService : Service() {
   private var focusHeld = false
   private var current: MusicRequest? = null
   private var player: MediaPlayer? = null
+  private var tempMediaFile: File? = null
   private var load: Job? = null
   private var progress: Job? = null
   private var playWhenReady = true
@@ -189,7 +192,24 @@ class MusicPlaybackService : Service() {
       try {
         val url = request.playbackUrl()
         if (current !== request || MusicPlayback.request !== request) return@launch
-        createPlayer(url, request)
+        if (XopcLinkLoopback.isLoopbackUrl(url)) {
+          val cached = File.createTempFile("xopc-music-", ".media", cacheDir)
+          try {
+            request.download(cached)
+          } catch (failure: Throwable) {
+            cached.delete()
+            throw failure
+          }
+          if (current !== request || MusicPlayback.request !== request) {
+            cached.delete()
+            return@launch
+          }
+          tempMediaFile?.delete()
+          tempMediaFile = cached
+          createPlayer(Uri.fromFile(cached), request)
+        } else {
+          createPlayer(Uri.parse(url), request)
+        }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
@@ -198,7 +218,7 @@ class MusicPlaybackService : Service() {
     }
   }
 
-  private fun createPlayer(url: String, request: MusicRequest) {
+  private fun createPlayer(source: Uri, request: MusicRequest) {
     val native = MediaPlayer()
     player = native
     native.setAudioAttributes(attributes)
@@ -225,7 +245,7 @@ class MusicPlaybackService : Service() {
       if (player === native) fail()
       true
     }
-    native.setDataSource(url)
+    native.setDataSource(this, source)
     native.prepareAsync()
   }
 
@@ -323,6 +343,8 @@ class MusicPlaybackService : Service() {
     abandonFocus()
     player?.release()
     player = null
+    tempMediaFile?.delete()
+    tempMediaFile = null
   }
 
   private fun fail() {

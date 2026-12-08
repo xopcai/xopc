@@ -10,6 +10,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    SWIFT_INCLUDE_PATHS: "$(inherited) $(BUILT_PRODUCTS_DIR)/include"
     SWIFT_STRICT_CONCURRENCY: complete
     ENABLE_USER_SCRIPT_SANDBOXING: true
   configs:
@@ -34,6 +35,10 @@ targets:
     platform: iOS
     dependencies:
       - target: XopcShareExtension
+      - framework: ../../native/xopc-link/dist-mobile/XopcLinkFFI.xcframework
+        embed: false
+      - sdk: SystemConfiguration.framework
+      - sdk: libresolv.tbd
       - package: SwiftDraw
       - package: A2UI
         products: [A2UISwiftCore, A2UISwiftUI, BasicCatalogSwiftUI]
@@ -64,7 +69,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: xopc
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: false
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
-        INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking: true
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "用于通过局域网连接你已配对的 xopc 电脑。"
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "授权后，助手可在 xopc 前台使用当前位置查询天气或附近地点。"
         INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: "授权后，助手可在 xopc 前台读取指定时间范围内的日历事件。"
         INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription: "确认后，助手可以创建日程。"

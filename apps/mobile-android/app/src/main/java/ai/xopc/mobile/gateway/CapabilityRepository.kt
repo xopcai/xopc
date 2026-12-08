@@ -38,6 +38,11 @@ internal class CapabilityRepository(private val gateway: GatewaySession) {
     require(response.getBoolean("ok")) { "CAPABILITIES_NOT_AVAILABLE" }
     val payload = response.getJSONObject("payload")
     val rows = payload.getJSONArray("items")
+    val origin = runCatching { gateway.activeVerifiedOrigin() }.getOrElse {
+      gateway.currentProfile()?.let { profile ->
+        profile.routes.firstOrNull { it.id == profile.activeRouteId }?.url
+      }
+    }
     return CapabilityPage((0 until rows.length()).map { index ->
       val row = rows.getJSONObject(index)
       CapabilityItem(row.getString("id"), row.getString("name"), row.optString("description"),
@@ -46,8 +51,6 @@ internal class CapabilityRepository(private val gateway: GatewaySession) {
         version = row.optString("version").takeIf(String::isNotBlank),
         issue = row.optString("issue").takeIf(String::isNotBlank),
         iconUrl = (row.opt("iconUrl") as? String)?.takeIf(String::isNotBlank))
-    }.distinctBy { it.id }, payload.optBoolean("incomplete"), gateway.currentProfile()?.let { profile ->
-      profile.routes.firstOrNull { it.id == profile.activeRouteId }?.url
-    })
+    }.distinctBy { it.id }, payload.optBoolean("incomplete"), origin)
   }
 }

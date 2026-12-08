@@ -37,7 +37,7 @@ data class SignedEnvelope(val signedPayload: String, val signature: String)
 /** The Gateway's compact v4 link is the only accepted source of pairing secrets and key pins. */
 object PairingProtocol {
   private const val PREFIX = "https://link.xopc.ai/c#"
-  private val originPattern = Regex("^https://(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\\[[0-9A-Fa-f:]+\\])(?::[0-9]{1,5})?/?$")
+  private val originPattern = Regex("^https://(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\\[[0-9A-Fa-f:]+\\])(?::([0-9]{1,5}))?/?$")
 
   fun decodeBase64Url(value: String): ByteArray {
     require(value.matches(Regex("[A-Za-z0-9_-]*")) && value.length % 4 != 1) { "INVALID_BASE64" }
@@ -49,17 +49,18 @@ object PairingProtocol {
   }
 
   fun secureOrigin(value: String): String {
-    require(originPattern.matches(value)) { "INVALID_SECURE_ORIGIN" }
-    val port = Regex(":([0-9]+)/?$").find(value)?.groupValues?.get(1)?.toIntOrNull()
+    val match = originPattern.matchEntire(value) ?: throw IllegalArgumentException("INVALID_SECURE_ORIGIN")
+    val port = match.groupValues[1].takeIf(String::isNotEmpty)?.toIntOrNull()
     require(port == null || port in 1..65535) { "INVALID_SECURE_ORIGIN" }
     return value.removeSuffix("/")
   }
 
-  private val httpsUrlPattern = Regex("^https://(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\\[[0-9A-Fa-f:]+\\])(?::[0-9]{1,5})?(?:/[^\\s#@]*)?$")
+  private val httpsUrlPattern = Regex("^https://(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\\[[0-9A-Fa-f:]+\\])(?::([0-9]{1,5}))?(?:/[^\\s#@]*)?$")
 
   fun secureHttpsUrl(value: String): String {
-    require(httpsUrlPattern.matches(value) && !value.contains('@')) { "INVALID_SECURE_URL" }
-    val port = Regex("^https://[^/]+:([0-9]+)").find(value)?.groupValues?.get(1)?.toIntOrNull()
+    require(!value.contains('@')) { "INVALID_SECURE_URL" }
+    val match = httpsUrlPattern.matchEntire(value) ?: throw IllegalArgumentException("INVALID_SECURE_URL")
+    val port = match.groupValues[1].takeIf(String::isNotEmpty)?.toIntOrNull()
     require(port == null || port in 1..65535) { "INVALID_SECURE_URL" }
     return value
   }

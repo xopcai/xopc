@@ -1,8 +1,15 @@
 use std::{
+    collections::HashMap,
     ffi::{CStr, CString},
     net::SocketAddr,
     os::raw::c_char,
+    panic::{AssertUnwindSafe, catch_unwind},
     ptr,
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 
 use anyhow::{Context, Result};
@@ -12,9 +19,82 @@ use tokio::runtime::Runtime;
 use url::Url;
 use xopc_link_core::{LinkEndpointConfig, XopcLinkClient, generate_secret_key};
 
+#[cfg(target_os = "android")]
+mod android;
+
+const START_TIMEOUT: Duration = Duration::from_secs(15);
+const ENSURE_PEER_PROXY_TIMEOUT: Duration = Duration::from_secs(10);
+const NETWORK_CHANGED_TIMEOUT: Duration = Duration::from_secs(8);
+const PEER_PATH_TIMEOUT: Duration = Duration::from_secs(5);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+const RUNTIME_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Opaque FFI handle marker. Never dereferenced directly; stores a non-zero ID into `HANDLES`.
 pub struct XopcLinkHandle {
-    rt: Runtime,
-    client: Option<XopcLinkClient>,
+    _private: [u8; 0],
+}
+
+struct ClientRuntime {
+    rt: Option<Runtime>,
+    client: XopcLinkClient,
+}
+
+impl ClientRuntime {
+    fn rt(&self) -> &Runtime {
+        self.rt.as_ref().expect("Tokio runtime alive until Drop")
+    }
+}
+
+impl Drop for ClientRuntime {
+    fn drop(&mut self) {
+        if let Some(rt) = self.rt.take() {
+            rt.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
+        }
+    }
+}
+
+static NEXT_HANDLE_ID: AtomicUsize = AtomicUsize::new(1);
+static HANDLES: LazyLock<Mutex<HashMap<usize, Arc<ClientRuntime>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn insert_handle(runtime: ClientRuntime) -> *mut XopcLinkHandle {
+    let entry = Arc::new(runtime);
+    let mut table = HANDLES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    loop {
+        let id = NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
+        if id == 0 || table.contains_key(&id) {
+            continue;
+        }
+        table.insert(id, entry);
+        return ptr::without_provenance_mut(id);
+    }
+}
+
+fn lookup_handle(handle: *mut XopcLinkHandle) -> Result<Arc<ClientRuntime>> {
+    if handle.is_null() {
+        anyhow::bail!("null XopcLinkHandle");
+    }
+    let id = handle.addr();
+    let table = HANDLES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    table
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("invalid or closed XopcLinkHandle"))
+}
+
+fn remove_handle(handle: *mut XopcLinkHandle) -> Option<Arc<ClientRuntime>> {
+    if handle.is_null() {
+        return None;
+    }
+    let id = handle.addr();
+    let mut table = HANDLES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    table.remove(&id)
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,12 +146,16 @@ fn to_c_string(s: String) -> *mut c_char {
         .into_raw()
 }
 
-fn json_err(err: impl ToString) -> *mut c_char {
+pub(crate) fn json_err_string(err: impl ToString) -> String {
     let payload = ErrorResponse {
         ok: false,
         error: err.to_string(),
     };
-    to_c_string(serde_json::to_string(&payload).unwrap_or_else(|_| r#"{"ok":false}"#.into()))
+    serde_json::to_string(&payload).unwrap_or_else(|_| r#"{"ok":false}"#.into())
+}
+
+fn json_err(err: impl ToString) -> *mut c_char {
+    to_c_string(json_err_string(err))
 }
 
 unsafe fn read_c_str(ptr: *const c_char) -> Result<String> {
@@ -102,7 +186,12 @@ fn build_peer_addr(req: &PeerConnectRequest) -> Result<EndpointAddr> {
         .parse()
         .context("invalid peer endpointId")?;
     let mut addr = EndpointAddr::new(peer_id);
-    if let Some(relay_str) = req.relay_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(relay_str) = req
+        .relay_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let relay: RelayUrl = relay_str.parse().context("invalid peer relayUrl")?;
         addr = addr.with_relay_url(relay);
     }
@@ -116,82 +205,125 @@ fn build_peer_addr(req: &PeerConnectRequest) -> Result<EndpointAddr> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn xopc_link_generate_secret_key_hex() -> *mut c_char {
-    let key = generate_secret_key();
-    to_c_string(hex::encode(key.to_bytes()))
+    match catch_unwind(AssertUnwindSafe(|| {
+        let key = generate_secret_key();
+        to_c_string(hex::encode(key.to_bytes()))
+    })) {
+        Ok(ptr) => ptr,
+        Err(_) => ptr::null_mut(),
+    }
 }
 
+/// Starts an xopc-link client runtime and returns an opaque handle.
+///
+/// # Safety
+/// `config_json` must be a valid NUL-terminated UTF-8 C string. If `out_json` is non-null,
+/// it must point to writable memory that can receive an owned C string pointer (freed via
+/// `xopc_link_string_free`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xopc_link_client_start(
     config_json: *const c_char,
     out_json: *mut *mut c_char,
 ) -> *mut XopcLinkHandle {
-    let result: Result<(XopcLinkHandle, StartResponse)> = (|| {
-        let raw = unsafe { read_c_str(config_json)? };
-        let parsed: StartConfig =
-            serde_json::from_str(&raw).context("failed to parse StartConfig JSON")?;
-        let secret_key = parse_secret_key(parsed.secret_key_hex.as_deref())?;
-        let relay_urls: Vec<RelayUrl> = if parsed.disable_relays {
-            Vec::new()
-        } else {
-            parsed
-                .relay_urls
-                .iter()
-                .map(|s| s.parse::<RelayUrl>().with_context(|| format!("invalid relay URL: {s}")))
-                .collect::<Result<Vec<_>>>()?
-        };
-        let pkarr_relay_url = if parsed.disable_relays {
-            None
-        } else {
-            match parsed.discovery_url.as_deref().map(str::trim) {
-                Some(s) if !s.is_empty() => {
-                    Some(Url::parse(s).with_context(|| format!("invalid discovery URL: {s}"))?)
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let result: Result<(ClientRuntime, StartResponse)> = (|| {
+            let raw = unsafe { read_c_str(config_json)? };
+            let parsed: StartConfig =
+                serde_json::from_str(&raw).context("failed to parse StartConfig JSON")?;
+            let secret_key = parse_secret_key(parsed.secret_key_hex.as_deref())?;
+            let relay_urls: Vec<RelayUrl> = if parsed.disable_relays {
+                Vec::new()
+            } else {
+                parsed
+                    .relay_urls
+                    .iter()
+                    .map(|s| {
+                        s.parse::<RelayUrl>()
+                            .with_context(|| format!("invalid relay URL: {s}"))
+                    })
+                    .collect::<Result<Vec<_>>>()?
+            };
+            let pkarr_relay_url = if parsed.disable_relays {
+                None
+            } else {
+                match parsed.discovery_url.as_deref().map(str::trim) {
+                    Some(s) if !s.is_empty() => Some(
+                        Url::parse(s).with_context(|| format!("invalid discovery URL: {s}"))?,
+                    ),
+                    _ => None,
                 }
-                _ => None,
-            }
-        };
+            };
 
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .context("failed to build Tokio runtime")?;
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .context("failed to build Tokio runtime")?;
 
-        let cfg = LinkEndpointConfig {
-            secret_key,
-            relay_urls,
-            pkarr_relay_url,
-            disable_relays: parsed.disable_relays,
-            alpns: Vec::new(),
-        };
+            let cfg = LinkEndpointConfig {
+                secret_key,
+                relay_urls,
+                pkarr_relay_url,
+                disable_relays: parsed.disable_relays,
+                alpns: Vec::new(),
+            };
 
-        let client = rt.block_on(XopcLinkClient::start(cfg))?;
-        let resp = StartResponse {
-            ok: true,
-            client_endpoint_id: client.endpoint_id().to_string(),
-            local_guard_token: client.local_guard_token().to_string(),
-        };
-        Ok((
-            XopcLinkHandle {
-                rt,
-                client: Some(client),
-            },
-            resp,
-        ))
-    })();
-
-    match result {
-        Ok((handle, resp)) => {
-            if !out_json.is_null() {
-                unsafe {
-                    *out_json = to_c_string(serde_json::to_string(&resp).unwrap());
+            let client = match rt
+                .block_on(async { tokio::time::timeout(START_TIMEOUT, XopcLinkClient::start(cfg)).await })
+            {
+                Ok(Ok(client)) => client,
+                Ok(Err(err)) => {
+                    rt.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
+                    return Err(err);
                 }
+                Err(_) => {
+                    rt.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
+                    anyhow::bail!("client start timed out");
+                }
+            };
+
+            let resp = StartResponse {
+                ok: true,
+                client_endpoint_id: client.endpoint_id().to_string(),
+                local_guard_token: client.local_guard_token().to_string(),
+            };
+            Ok((
+                ClientRuntime {
+                    rt: Some(rt),
+                    client,
+                },
+                resp,
+            ))
+        })();
+
+        match result {
+            Ok((runtime, resp)) => {
+                if !out_json.is_null() {
+                    let serialized =
+                        serde_json::to_string(&resp).unwrap_or_else(json_err_string);
+                    unsafe {
+                        *out_json = to_c_string(serialized);
+                    }
+                }
+                insert_handle(runtime)
             }
-            Box::into_raw(Box::new(handle))
+            Err(err) => {
+                if !out_json.is_null() {
+                    unsafe {
+                        *out_json = json_err(err);
+                    }
+                }
+                ptr::null_mut()
+            }
         }
-        Err(err) => {
+    }));
+
+    match outcome {
+        Ok(handle) => handle,
+        Err(_) => {
             if !out_json.is_null() {
                 unsafe {
-                    *out_json = json_err(err);
+                    *out_json = json_err("internal panic in xopc_link_client_start");
                 }
             }
             ptr::null_mut()
@@ -199,112 +331,157 @@ pub unsafe extern "C" fn xopc_link_client_start(
     }
 }
 
+/// Ensures a local loopback proxy for the peer described by `peer_json`.
+///
+/// # Safety
+/// `peer_json` must be a valid NUL-terminated UTF-8 C string. `handle` must be null or an
+/// opaque handle returned by `xopc_link_client_start`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xopc_link_client_ensure_peer_proxy(
     handle: *mut XopcLinkHandle,
     peer_json: *const c_char,
 ) -> *mut c_char {
-    let result: Result<ProxyResponse> = (|| {
-        if handle.is_null() {
-            anyhow::bail!("null XopcLinkHandle");
-        }
-        let handle = unsafe { &*handle };
-        let client = handle
-            .client
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("client already closed"))?;
-        let raw = unsafe { read_c_str(peer_json)? };
-        let req: PeerConnectRequest =
-            serde_json::from_str(&raw).context("failed to parse PeerConnectRequest JSON")?;
-        let peer_addr = build_peer_addr(&req)?;
-        let local_addr = handle.rt.block_on(client.ensure_peer_proxy(peer_addr))?;
-        Ok(ProxyResponse {
-            ok: true,
-            local_base_url: format!("http://{local_addr}"),
-            local_ws_url: format!("ws://{local_addr}"),
-        })
-    })();
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let result: Result<ProxyResponse> = (|| {
+            let entry = lookup_handle(handle)?;
+            let raw = unsafe { read_c_str(peer_json)? };
+            let req: PeerConnectRequest =
+                serde_json::from_str(&raw).context("failed to parse PeerConnectRequest JSON")?;
+            let peer_addr = build_peer_addr(&req)?;
+            let local_addr = entry.rt().block_on(async {
+                tokio::time::timeout(
+                    ENSURE_PEER_PROXY_TIMEOUT,
+                    entry.client.ensure_peer_proxy(peer_addr),
+                )
+                .await
+                .context("peer connection timed out")?
+            })?;
+            Ok(ProxyResponse {
+                ok: true,
+                local_base_url: format!("http://{local_addr}"),
+                local_ws_url: format!("ws://{local_addr}"),
+            })
+        })();
 
-    match result {
-        Ok(resp) => to_c_string(serde_json::to_string(&resp).unwrap()),
-        Err(err) => json_err(err),
-    }
+        match result {
+            Ok(resp) => to_c_string(serde_json::to_string(&resp).unwrap_or_else(json_err_string)),
+            Err(err) => json_err(err),
+        }
+    }));
+
+    outcome.unwrap_or_else(|_| json_err("internal panic in xopc_link_client_ensure_peer_proxy"))
 }
 
+/// Notifies Iroh that the OS network interface changed.
+///
+/// # Safety
+/// `handle` must be null or an opaque handle returned by `xopc_link_client_start`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xopc_link_client_network_changed(
     handle: *mut XopcLinkHandle,
 ) -> *mut c_char {
-    if handle.is_null() {
-        return json_err("null XopcLinkHandle");
-    }
-    let handle = unsafe { &*handle };
-    let Some(client) = handle.client.as_ref() else {
-        return json_err("client already closed");
-    };
-    handle.rt.block_on(client.network_change());
-    to_c_string(r#"{"ok":true}"#.to_string())
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let result: Result<()> = (|| {
+            let entry = lookup_handle(handle)?;
+            entry.rt().block_on(async {
+                tokio::time::timeout(NETWORK_CHANGED_TIMEOUT, entry.client.network_change())
+                    .await
+                    .context("network_changed timed out")
+            })?;
+            Ok(())
+        })();
+
+        match result {
+            Ok(()) => to_c_string(r#"{"ok":true}"#.to_string()),
+            Err(err) => json_err(err),
+        }
+    }));
+
+    outcome.unwrap_or_else(|_| json_err("internal panic in xopc_link_client_network_changed"))
 }
 
+/// Queries the live path snapshot for `peer_endpoint_id_hex`.
+///
+/// # Safety
+/// `peer_endpoint_id_hex` must be a valid NUL-terminated UTF-8 C string. `handle` must be null
+/// or an opaque handle returned by `xopc_link_client_start`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xopc_link_client_peer_path(
     handle: *mut XopcLinkHandle,
     peer_endpoint_id_hex: *const c_char,
 ) -> *mut c_char {
-    let result: Result<String> = (|| {
-        if handle.is_null() {
-            anyhow::bail!("null XopcLinkHandle");
-        }
-        let handle = unsafe { &*handle };
-        let client = handle
-            .client
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("client already closed"))?;
-        let raw_id = unsafe { read_c_str(peer_endpoint_id_hex)? };
-        let peer_id: EndpointId = raw_id.trim().parse().context("invalid peer EndpointId")?;
-        let snap = handle.rt.block_on(client.peer_path_snapshot(&peer_id));
-        Ok(serde_json::to_string(&serde_json::json!({
-            "ok": true,
-            "path": snap,
-        }))?)
-    })();
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let result: Result<String> = (|| {
+            let entry = lookup_handle(handle)?;
+            let raw_id = unsafe { read_c_str(peer_endpoint_id_hex)? };
+            let peer_id: EndpointId = raw_id.trim().parse().context("invalid peer EndpointId")?;
+            let snap = entry.rt().block_on(async {
+                tokio::time::timeout(PEER_PATH_TIMEOUT, entry.client.peer_path_snapshot(&peer_id))
+                    .await
+                    .context("peer_path timed out")
+            })?;
+            Ok(serde_json::to_string(&serde_json::json!({
+                "ok": true,
+                "path": snap,
+            }))?)
+        })();
 
-    match result {
-        Ok(json) => to_c_string(json),
-        Err(err) => json_err(err),
-    }
+        match result {
+            Ok(json) => to_c_string(json),
+            Err(err) => json_err(err),
+        }
+    }));
+
+    outcome.unwrap_or_else(|_| json_err("internal panic in xopc_link_client_peer_path"))
 }
 
+/// Closes and removes an opaque handle from the runtime table. Safe on null or repeated calls.
+///
+/// # Safety
+/// `handle` must be null or an opaque handle returned by `xopc_link_client_start`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xopc_link_client_close(handle: *mut XopcLinkHandle) {
-    if handle.is_null() {
-        return;
-    }
-    let mut boxed = unsafe { Box::from_raw(handle) };
-    if let Some(client) = boxed.client.take() {
-        boxed.rt.block_on(client.close());
-    }
-    drop(boxed);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(entry) = remove_handle(handle) else {
+            return;
+        };
+        entry.rt().block_on(async {
+            let _ = tokio::time::timeout(CLOSE_TIMEOUT, entry.client.shutdown()).await;
+        });
+        // Dropping the last `Arc<ClientRuntime>` invokes `Runtime::shutdown_timeout(2s)`.
+        drop(entry);
+    }));
 }
 
+/// Frees a C string previously returned by an `xopc_link_*` FFI function.
+///
+/// # Safety
+/// `ptr` must be null or a pointer previously returned by this library and not yet freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xopc_link_string_free(ptr: *mut c_char) {
-    if !ptr.is_null() {
-        unsafe {
-            let _ = CString::from_raw(ptr);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !ptr.is_null() {
+            unsafe {
+                let _ = CString::from_raw(ptr);
+            }
         }
-    }
+    }));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn take_c_string(ptr: *mut c_char) -> String {
+        assert!(!ptr.is_null());
+        let text = unsafe { CStr::from_ptr(ptr).to_str().unwrap().to_string() };
+        unsafe { xopc_link_string_free(ptr) };
+        text
+    }
+
     #[test]
     fn ffi_lifecycle_start_network_change_and_close() {
-        let key_ptr = xopc_link_generate_secret_key_hex();
-        let key_hex = unsafe { CStr::from_ptr(key_ptr).to_str().unwrap().to_string() };
-        unsafe { xopc_link_string_free(key_ptr) };
+        let key_hex = take_c_string(xopc_link_generate_secret_key_hex());
         assert_eq!(key_hex.len(), 64);
 
         let cfg = CString::new(
@@ -319,18 +496,61 @@ mod tests {
         let mut out_ptr: *mut c_char = ptr::null_mut();
         let handle = unsafe { xopc_link_client_start(cfg.as_ptr(), &mut out_ptr) };
         assert!(!handle.is_null());
-        let out_str = unsafe { CStr::from_ptr(out_ptr).to_str().unwrap().to_string() };
-        unsafe { xopc_link_string_free(out_ptr) };
+        let out_str = take_c_string(out_ptr);
         let parsed: serde_json::Value = serde_json::from_str(&out_str).unwrap();
         assert_eq!(parsed["ok"], true);
         assert_eq!(parsed["clientEndpointId"].as_str().unwrap().len(), 64);
         assert_eq!(parsed["localGuardToken"].as_str().unwrap().len(), 64);
 
-        let net_ptr = unsafe { xopc_link_client_network_changed(handle) };
-        let net_str = unsafe { CStr::from_ptr(net_ptr).to_str().unwrap().to_string() };
-        unsafe { xopc_link_string_free(net_ptr) };
+        let net_str = take_c_string(unsafe { xopc_link_client_network_changed(handle) });
         assert_eq!(net_str, r#"{"ok":true}"#);
 
         unsafe { xopc_link_client_close(handle) };
+    }
+
+    #[test]
+    fn ffi_double_close_and_use_after_close_are_safe() {
+        let cfg = CString::new(r#"{"disableRelays":true}"#).unwrap();
+        let mut out_ptr: *mut c_char = ptr::null_mut();
+        let handle = unsafe { xopc_link_client_start(cfg.as_ptr(), &mut out_ptr) };
+        assert!(!handle.is_null());
+        let _ = take_c_string(out_ptr);
+
+        // Close twice: second close must be a safe no-op.
+        unsafe { xopc_link_client_close(handle) };
+        unsafe { xopc_link_client_close(handle) };
+
+        // Using a closed handle must return a JSON error rather than UAF.
+        let after_net = take_c_string(unsafe { xopc_link_client_network_changed(handle) });
+        let parsed: serde_json::Value = serde_json::from_str(&after_net).unwrap();
+        assert_eq!(parsed["ok"], false);
+
+        let fake_peer = CString::new("00".repeat(32)).unwrap();
+        let after_path =
+            take_c_string(unsafe { xopc_link_client_peer_path(handle, fake_peer.as_ptr()) });
+        let parsed_path: serde_json::Value = serde_json::from_str(&after_path).unwrap();
+        assert_eq!(parsed_path["ok"], false);
+    }
+
+    #[test]
+    fn ffi_concurrent_calls_and_close_do_not_uaf() {
+        let cfg = CString::new(r#"{"disableRelays":true}"#).unwrap();
+        let mut out_ptr: *mut c_char = ptr::null_mut();
+        let handle = unsafe { xopc_link_client_start(cfg.as_ptr(), &mut out_ptr) };
+        assert!(!handle.is_null());
+        let _ = take_c_string(out_ptr);
+
+        let handle_addr = handle.addr();
+        let worker = std::thread::spawn(move || {
+            let h = ptr::without_provenance_mut::<XopcLinkHandle>(handle_addr);
+            for _ in 0..8 {
+                let res = take_c_string(unsafe { xopc_link_client_network_changed(h) });
+                let parsed: serde_json::Value = serde_json::from_str(&res).unwrap();
+                assert!(parsed.get("ok").is_some());
+            }
+        });
+
+        unsafe { xopc_link_client_close(handle) };
+        worker.join().unwrap();
     }
 }

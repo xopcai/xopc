@@ -1,5 +1,7 @@
 package ai.xopc.mobile.ui.main
 
+import ai.xopc.mobile.gateway.XopcLinkLoopback
+import ai.xopc.mobile.gateway.withLoopbackNoProxy
 import ai.xopc.mobile.theme.themedCorners
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -39,7 +41,12 @@ import okhttp3.Request
 
 private const val LOGO_LIMIT = 512 * 1024L
 private val logoCache = LruCache<String, Bitmap>(96)
-private val logoHttp = OkHttpClient.Builder().followRedirects(false).callTimeout(8, TimeUnit.SECONDS).build()
+private val logoHttp = OkHttpClient.Builder()
+  .withLoopbackNoProxy()
+  .followRedirects(false)
+  .followSslRedirects(false)
+  .callTimeout(8, TimeUnit.SECONDS)
+  .build()
 private val logoPath = Regex("^/(connector-icons|channel-icons)/[a-z0-9_%.-]+(/[a-z0-9_%.-]+)?$", RegexOption.IGNORE_CASE)
 private val encodedSeparator = Regex("%(2e|2f|5c)", RegexOption.IGNORE_CASE)
 private val inlineLogo = Regex("^data:image/(svg\\+xml|png|webp);base64,")
@@ -51,7 +58,10 @@ private fun logoSource(reference: String?, origin: String?): String? {
   if (reference.isNullOrBlank()) return null
   if (reference.length <= 176_000 && inlineLogo.containsMatchIn(reference)) return reference
   if (origin != null && logoPath.matches(reference) && !reference.contains("..") && !encodedSeparator.containsMatchIn(reference)) {
-    return origin.trimEnd('/') + reference
+    val normalizedOrigin = origin.trimEnd('/')
+    if (normalizedOrigin.startsWith("https://") || XopcLinkLoopback.guard(normalizedOrigin) != null) {
+      return normalizedOrigin + reference
+    }
   }
   return reference.takeIf { it.length <= 2048 && '\\' !in it }?.toHttpUrlOrNull()
     ?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }?.toString()
@@ -59,10 +69,15 @@ private fun logoSource(reference: String?, origin: String?): String? {
 
 private fun loadLogo(source: String): Bitmap? {
   val bytes = if (source.startsWith("data:")) Base64.getDecoder().decode(source.substringAfter(','))
-  else logoHttp.newCall(Request.Builder().url(source).build()).execute().use { response ->
-    val body = response.body ?: return null
-    if (!response.isSuccessful || body.contentLength() > LOGO_LIMIT || body.source().request(LOGO_LIMIT + 1)) return null
-    body.bytes()
+  else {
+    val request = Request.Builder().url(source).apply {
+      XopcLinkLoopback.mediaHeaders(source).forEach { (name, value) -> header(name, value) }
+    }.build()
+    logoHttp.newCall(request).execute().use { response ->
+      val body = response.body ?: return null
+      if (!response.isSuccessful || body.contentLength() > LOGO_LIMIT || body.source().request(LOGO_LIMIT + 1)) return null
+      body.bytes()
+    }
   }
   val text = bytes.decodeToString()
   if (svgRoot.containsMatchIn(text)) {

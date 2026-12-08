@@ -2,9 +2,16 @@ import { signedHttpRequest } from './requestProof';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { http } from '@kit.NetworkKit';
 import { secureOrigin } from '../common/protocol';
+import { xopcLinkTransport } from './xopcLinkNative';
 
-interface XopcHttpHeaders { 'Content-Type': string; 'Authorization': string; 'Idempotency-Key'?: string; }
+function resolveTransportOrigin(origin: string): string {
+  if (xopcLinkTransport.ownsProxyOrigin(origin) && origin.startsWith('http://')) return origin;
+  return secureOrigin(origin);
+}
 
+export function gatewayWebSocketOrigin(origin: string): string {
+  return resolveTransportOrigin(origin).replace(/^http(s?):/, 'ws$1:');
+}
 const NETWORK_ERROR_CODES: number[] = [2300005, 2300006, 2300007, 2300016, 2300018, 2300028, 2300052, 2300055, 2300056];
 
 class XopcNetworkError extends Error {
@@ -30,9 +37,14 @@ export class XopcTransport {
     idempotencyKey: string = ''): Promise<string> {
     if (!path.startsWith('/api/') || path.includes('#')) throw new Error('INVALID_API_PATH');
     const connection = http.createHttp();
-    const headers: XopcHttpHeaders = idempotencyKey
-      ? { 'Content-Type': 'application/json', 'Authorization': token ? 'Bearer ' + token : '', 'Idempotency-Key': idempotencyKey }
-      : { 'Content-Type': 'application/json', 'Authorization': token ? 'Bearer ' + token : '' };
+    const resolvedOrigin = resolveTransportOrigin(origin);
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'Authorization': token ? 'Bearer ' + token : ''
+    };
+    if (idempotencyKey) {
+      headers['Idempotency-Key'] = idempotencyKey;
+    }
     const options: http.HttpRequestOptions = {
       method: http.RequestMethod.GET, customMethod: method, header: headers,
       expectDataType: http.HttpDataType.STRING, connectTimeout: 8000, readTimeout: 30000,
@@ -40,7 +52,7 @@ export class XopcTransport {
     };
     if (body) options.extraData = body;
     try {
-      const response = await signedHttpRequest(connection, secureOrigin(origin) + path, options);
+      const response = await signedHttpRequest(connection, resolvedOrigin + path, options);
       if (response.responseCode < 200 || response.responseCode >= 300) {
         const errorBody: string = typeof response.result === 'string' ? response.result : '';
         // The tunnel ingress returns an HTML 404 when its route is temporarily missing.

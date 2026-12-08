@@ -31,6 +31,7 @@ export {
   authenticateDeviceAccessToken,
   buildRefreshProofMessage,
   createDevice,
+  DeviceRefreshReuseError,
   getDevice,
   issueDeviceTokenPair,
   listDevices,
@@ -50,6 +51,7 @@ export {
 } from './gateway-identity-repository.js';
 export {
   createDevicePairingSetup,
+  getMaxActiveMobilePairingExpiresAt,
   isDevicePairingSetupActive,
   type DevicePairingSetup,
   type DeviceRoute,

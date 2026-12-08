@@ -439,6 +439,15 @@ export function spawnGatewayProcess(opts: GatewayProcessOptions): ChildProcess {
                 'bin',
                 process.platform === 'win32' ? 'rg.exe' : 'rg',
               ),
+              ...(!process.env.XOPC_LINK_DAEMON_BIN
+                ? {
+                    XOPC_LINK_DAEMON_BIN: join(
+                      process.resourcesPath,
+                      'bin',
+                      process.platform === 'win32' ? 'xopc-link-daemon.exe' : 'xopc-link-daemon',
+                    ),
+                  }
+                : {}),
               NODE_PATH: process.resourcesPath,
             }
           : {}),

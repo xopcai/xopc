@@ -37,13 +37,28 @@ export function secureOrigin(input: string): string {
   return input.endsWith('/') ? input.slice(0, -1) : input;
 }
 
-export function validateRoutes(routes: XopcRoute[]): XopcRoute[] {
-  if (!Array.isArray(routes) || routes.length < 1 || routes.length > 8) throw new Error('INVALID_ROUTES');
+export function makeP2pRoute(link: XopcP2pLinkInvitation): XopcRoute {
+  if (!new RegExp('^[0-9a-f]{64}$', 'i').test(link.endpointId)) throw new Error('INVALID_P2P_ENDPOINT');
+  const endpointId = link.endpointId.toLowerCase();
+  const p2pLink: XopcP2pLinkInvitation = { endpointId, relayUrl: secureHttpsUrl(link.relayUrl) };
+  if (link.discoveryUrl !== undefined) p2pLink.discoveryUrl = secureHttpsUrl(link.discoveryUrl);
+  return { id: 'xopc-link', kind: 'p2p', url: 'xopc-p2p://' + endpointId, p2pLink };
+}
+
+export function validateRoutes(routes: XopcRoute[], allowP2p: boolean = false): XopcRoute[] {
+  if (!Array.isArray(routes) || routes.length < 1 || routes.length > (allowP2p ? 9 : 8)) throw new Error('INVALID_ROUTES');
   const ids = new Set<string>();
   return routes.map((route: XopcRoute): XopcRoute => {
-    if (!route || typeof route.id !== 'string' || !route.id.trim() || route.id.length > 80 || ids.has(route.id)
-      || !['xopc-secure-link', 'tailscale', 'custom-https'].includes(route.kind)) throw new Error('INVALID_ROUTES');
+    if (!route || typeof route.id !== 'string' || !route.id.trim() || route.id.length > 80 || ids.has(route.id)) {
+      throw new Error('INVALID_ROUTES');
+    }
     ids.add(route.id);
+    if (allowP2p && route.kind === 'p2p' && route.p2pLink) {
+      const canonical = makeP2pRoute(route.p2pLink);
+      if (route.id !== canonical.id || route.url !== canonical.url) throw new Error('INVALID_ROUTES');
+      return canonical;
+    }
+    if (!['xopc-secure-link', 'tailscale', 'custom-https'].includes(route.kind)) throw new Error('INVALID_ROUTES');
     return { id: route.id, kind: route.kind, url: secureOrigin(route.url) };
   });
 }
@@ -60,7 +75,7 @@ function secureHttpsUrl(input: string): string {
     || !new RegExp('^https://(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\\[[0-9A-Fa-f:]+\\])(?::[0-9]{1,5})?(?:/[^\\s#@]*)?$').test(input)) {
     throw new Error('INVALID_SECURE_URL');
   }
-  const port = new RegExp('^https://[^/]+:([0-9]+)').exec(input);
+  const port = new RegExp('^https://(?:\\[[0-9A-Fa-f:]+\\]|[^/:]+):([0-9]+)(?:/|$)').exec(input);
   if (port && (Number(port[1]) < 1 || Number(port[1]) > 65535)) throw new Error('INVALID_SECURE_URL');
   return input;
 }
@@ -308,7 +323,8 @@ export function pairingProof(action: string, body: XopcPairingBody): string {
   const device = body.device;
   if (device) {
     const key = device.publicKeyJwk;
-    fields.push('"device":{"displayName":' + JSON.stringify(device.displayName) + ',"platform":' + JSON.stringify(device.platform)
+    const endpoint = device.p2pEndpointId === undefined ? '' : ',"p2pEndpointId":' + JSON.stringify(device.p2pEndpointId);
+    fields.push('"device":{"displayName":' + JSON.stringify(device.displayName) + endpoint + ',"platform":' + JSON.stringify(device.platform)
       + ',"publicKeyJwk":{"crv":' + JSON.stringify(key.crv) + ',"kty":' + JSON.stringify(key.kty)
       + ',"x":' + JSON.stringify(key.x) + ',"y":' + JSON.stringify(key.y) + '}}');
   }

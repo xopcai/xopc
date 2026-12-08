@@ -27,6 +27,7 @@ private enum CapabilityLogoLoader {
             return reference
         }
         if let origin,
+           origin.scheme?.lowercased() != "xopc-p2p",
            reference.range(of: #"^/(connector-icons|channel-icons)/[a-z0-9_%.-]+(/[a-z0-9_%.-]+)?$"#,
                            options: [.regularExpression, .caseInsensitive]) != nil,
            !reference.contains(".."),
@@ -73,7 +74,11 @@ private enum CapabilityLogoLoader {
     }
 
     private static func fetch(_ url: URL) async throws -> Data? {
-        let (stream, response) = try await session.bytes(from: url)
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        XopcLinkLoopback.apply(to: &request)
+        let activeSession = XopcLinkLoopback.guardToken(for: url) == nil ? session : XopcLinkLoopback.session
+        let (stream, response) = try await activeSession.bytes(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
               response.expectedContentLength <= limit else { return nil }
         var data = Data()

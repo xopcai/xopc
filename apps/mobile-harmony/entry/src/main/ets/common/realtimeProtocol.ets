@@ -88,7 +88,8 @@ function parseIPv4Octets(host: string): number[] | undefined {
   return octets;
 }
 
-export function isLoopbackOrigin(url: string): boolean {
+export function isLoopbackOrigin(url: string, isP2pProxy: boolean = false): boolean {
+  if (isP2pProxy) return false;
   const host = extractOriginHost(url);
   if (!host) return false;
   if (host === 'localhost' || (host.endsWith('.localhost') && host.length > '.localhost'.length)) {
@@ -99,7 +100,8 @@ export function isLoopbackOrigin(url: string): boolean {
   return octets !== undefined && octets[0] === 127;
 }
 
-export function classifyRouteKind(url: string): RouteKind {
+export function classifyRouteKind(url: string, isP2pProxy: boolean = false): RouteKind {
+  if (isP2pProxy) return 'remote';
   const host = extractOriginHost(url);
   if (!host) return 'remote';
   if (isLoopbackOrigin(url)) return 'loopback';

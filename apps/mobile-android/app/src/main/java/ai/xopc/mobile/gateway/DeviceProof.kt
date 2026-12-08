@@ -10,6 +10,7 @@ data class PairingProofBody(
   val displayName: String = "Android",
   val idempotencyKey: String? = null,
   val initialRefreshToken: String? = null,
+  val p2pEndpointId: String? = null,
 )
 
 /** Domain-separated strings must match the Gateway's recursively sorted JSON exactly. */
@@ -18,7 +19,8 @@ object DeviceProof {
     require(action in setOf("request", "status", "complete", "cancel"))
     val fields = mutableListOf<String>()
     body.device?.let { key ->
-      fields += "\"device\":{\"displayName\":${quoteCanonicalJsonString(body.displayName)},\"platform\":\"android\"," +
+      val endpoint = body.p2pEndpointId?.let { "\"p2pEndpointId\":${quoteCanonicalJsonString(it)}," }.orEmpty()
+      fields += "\"device\":{\"displayName\":${quoteCanonicalJsonString(body.displayName)},${endpoint}\"platform\":\"android\"," +
         "\"publicKeyJwk\":{\"crv\":${quoteCanonicalJsonString(key.crv)},\"kty\":${quoteCanonicalJsonString(key.kty)}," +
         "\"x\":${quoteCanonicalJsonString(key.x)},\"y\":${quoteCanonicalJsonString(key.y)}}}"
     }

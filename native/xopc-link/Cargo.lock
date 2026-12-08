@@ -3902,6 +3902,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "hex",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "iroh",
  "rand 0.9.5",
  "serde",
@@ -3935,6 +3938,8 @@ dependencies = [
  "anyhow",
  "hex",
  "iroh",
+ "jni 0.22.4",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "tokio",

@@ -1,6 +1,8 @@
 import { toneForSpaceSeed } from '../common/bottomTabLayoutEditor';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
+import { cachedCapabilityIcon, fetchCapabilityIconDataUri, isGatewayCapabilityIconPath } from '../service/capabilityIcon';
 import { gatewaySession } from '../service/gatewaySession';
+import { xopcLinkTransport } from '../service/xopcLinkNative';
 
 @ComponentV2
 export struct XopcCapabilityLogo {
@@ -11,13 +13,50 @@ export struct XopcCapabilityLogo {
   @Param symbol: Resource | null = null;
   @Local colors: XopcThemeColors = appThemeColors;
   @Local loaded: boolean = false;
+  @Local fetchedSource: string = '';
+  private fetchGeneration: number = 0;
+
+  aboutToAppear(): void {
+    this.syncGatewayIcon();
+  }
+
+  private syncGatewayIcon(): void {
+    const generation = ++this.fetchGeneration;
+    const url = this.iconUrl;
+    if (!isGatewayCapabilityIconPath(url)) {
+      this.fetchedSource = '';
+      return;
+    }
+    let origin = '';
+    try { origin = gatewaySession.activeOrigin(); }
+    catch (_) { origin = ''; }
+    if (!origin || !xopcLinkTransport.ownsProxyOrigin(origin)) {
+      this.fetchedSource = '';
+      return;
+    }
+    const cached = cachedCapabilityIcon(origin, url);
+    if (cached) {
+      this.fetchedSource = cached;
+      return;
+    }
+    this.fetchedSource = '';
+    void fetchCapabilityIconDataUri(url).then((dataUri: string): void => {
+      if (generation === this.fetchGeneration && this.iconUrl === url && dataUri) {
+        this.fetchedSource = dataUri;
+      }
+    });
+  }
 
   @Computed get source(): string {
     const url = this.iconUrl;
-    if (/^\/(?:connector-icons|channel-icons)\/[a-z0-9_%.-]+(?:\/[a-z0-9_%.-]+)?$/i.test(url)
-      && !url.includes('..') && !/%(?:2e|2f|5c)/i.test(url)) {
-      try { return gatewaySession.activeOrigin() + url; }
-      catch (_) { return ''; }
+    if (isGatewayCapabilityIconPath(url)) {
+      try {
+        const origin = gatewaySession.activeOrigin();
+        if (xopcLinkTransport.ownsProxyOrigin(origin)) return this.fetchedSource;
+        return origin + url;
+      } catch (_) {
+        return this.fetchedSource;
+      }
     }
     if (url.length <= 2048 && /^https:\/\/[^\s/@?#\\]+(?:[/?#][^\s\\]*)?$/i.test(url)) return url;
     if (url.length <= 176000 && /^data:image\/(?:svg\+xml|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(url)) return url;
@@ -25,7 +64,10 @@ export struct XopcCapabilityLogo {
   }
 
   @Monitor('iconUrl')
-  reset(): void { this.loaded = false; }
+  reset(): void {
+    this.loaded = false;
+    this.syncGatewayIcon();
+  }
 
   @Computed get initial(): string {
     const word = this.label.trim();

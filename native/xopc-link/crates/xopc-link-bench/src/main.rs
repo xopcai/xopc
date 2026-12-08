@@ -63,6 +63,9 @@ enum Command {
         /// Watch path changes for N seconds (e.g. switch Wi-Fi <-> 5G to verify QUIC migration).
         #[arg(long, default_value_t = 5)]
         watch_secs: u64,
+        /// Use the deterministic synthetic client key (only for the embedded synthetic bench server).
+        #[arg(long, default_value_t = false)]
+        use_synthetic_key: bool,
     },
 }
 
@@ -98,6 +101,32 @@ fn synthetic_bench_client_key() -> iroh::SecretKey {
     iroh::SecretKey::from_bytes(&[0x58; 32])
 }
 
+const MAX_BENCH_HTTP_HEAD_BYTES: usize = 16 * 1024;
+const BENCH_HEAD_READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+async fn read_full_http_head(sock: &mut TcpStream) -> Result<Vec<u8>> {
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 2048];
+    tokio::time::timeout(BENCH_HEAD_READ_TIMEOUT, async {
+        loop {
+            let n = sock.read(&mut chunk).await?;
+            if n == 0 {
+                anyhow::bail!("EOF before completing HTTP head");
+            }
+            let scan_start = buf.len().saturating_sub(3);
+            buf.extend_from_slice(&chunk[..n]);
+            if buf[scan_start..].windows(4).any(|w| w == b"\r\n\r\n") {
+                return Ok(buf);
+            }
+            if buf.len() > MAX_BENCH_HTTP_HEAD_BYTES {
+                anyhow::bail!("HTTP head exceeded {MAX_BENCH_HTTP_HEAD_BYTES} bytes");
+            }
+        }
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("timed out reading HTTP head"))?
+}
+
 async fn spawn_bench_http_server() -> Result<SocketAddr> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
@@ -109,9 +138,10 @@ async fn spawn_bench_http_server() -> Result<SocketAddr> {
             };
             let chunk = chunk.clone();
             tokio::spawn(async move {
-                let mut buf = vec![0u8; 4096];
-                let n = sock.read(&mut buf).await.unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]);
+                let Ok(buf) = read_full_http_head(&mut sock).await else {
+                    return;
+                };
+                let req = String::from_utf8_lossy(&buf);
                 let first = req.lines().next().unwrap_or("");
                 if let Some(rest) = first.strip_prefix("GET /bench/download/") {
                     let mib: usize = rest
@@ -209,10 +239,17 @@ async fn main() -> Result<()> {
             println!("Relay      : {}", if cli.use_n0_default { "(n0 default)" } else { &cli.relay_url });
             println!("Upstream   : {target}{}", if synthetic { " (synthetic bench server)" } else { " (real Gateway)" });
             println!("\nRun on client machine / 5G hotspot:");
-            println!(
-                "  cargo run --release -p xopc-link-bench -- probe --peer {}",
-                server.endpoint_id()
-            );
+            if synthetic {
+                println!(
+                    "  cargo run --release -p xopc-link-bench -- probe --peer {} --use-synthetic-key",
+                    server.endpoint_id()
+                );
+            } else {
+                println!(
+                    "  cargo run --release -p xopc-link-bench -- probe --peer {}",
+                    server.endpoint_id()
+                );
+            }
 
             tokio::signal::ctrl_c().await?;
             server.shutdown().await?;
@@ -223,6 +260,7 @@ async fn main() -> Result<()> {
             rounds,
             download_mib,
             watch_secs,
+            use_synthetic_key,
         } => {
             let peer_id: EndpointId = peer.parse().context("invalid --peer EndpointId")?;
             let mut peer_addr = EndpointAddr::new(peer_id);
@@ -231,7 +269,7 @@ async fn main() -> Result<()> {
                 peer_addr = peer_addr.with_relay_url(relay_str.parse()?);
             }
 
-            let client_key = if *download_mib > 0 {
+            let client_key = if *use_synthetic_key {
                 synthetic_bench_client_key()
             } else {
                 generate_secret_key()
