@@ -45,6 +45,36 @@ const K_AX_VALUE_CGSIZE_TYPE: u32 = 2;
 
 const XOPC_SYNTHETIC_EVENT_TAG: i64 = 0x584F_5043; // "XOPC"
 
+fn is_emergency_stop_key(keycode: i64, flags: CGEventFlags) -> bool {
+    let modifiers = CGEventFlags::CGEventFlagControl
+        | CGEventFlags::CGEventFlagAlternate
+        | CGEventFlags::CGEventFlagCommand
+        | CGEventFlags::CGEventFlagShift
+        | CGEventFlags::CGEventFlagSecondaryFn;
+    let shortcut = CGEventFlags::CGEventFlagControl | CGEventFlags::CGEventFlagAlternate;
+    keycode == 0x35 && flags & modifiers == shortcut
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emergency_stop_uses_only_control_and_option_with_escape() {
+        let stop = CGEventFlags::CGEventFlagControl | CGEventFlags::CGEventFlagAlternate;
+
+        assert!(is_emergency_stop_key(0x35, stop));
+        assert!(!is_emergency_stop_key(0x24, stop));
+        assert!(!is_emergency_stop_key(0x35, stop | CGEventFlags::CGEventFlagShift));
+        assert!(!is_emergency_stop_key(0x35, stop | CGEventFlags::CGEventFlagCommand));
+        assert!(!is_emergency_stop_key(0x35, stop | CGEventFlags::CGEventFlagSecondaryFn));
+        let force_quit = CGEventFlags::CGEventFlagCommand
+            | CGEventFlags::CGEventFlagAlternate
+            | CGEventFlags::CGEventFlagShift;
+        assert!(!is_emergency_stop_key(0x35, force_quit));
+    }
+}
+
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> bool;
@@ -1283,7 +1313,7 @@ print(String(data: data, encoding: .utf8)!)
         let running = Arc::clone(&active);
         let (ready, started) = mpsc::sync_channel(1);
         // Monitor real physical mouse/keyboard events via CGEventTap on a dedicated runloop thread.
-        // Any non-XOPC physical event immediately triggers human_flag; Cmd+Opt+Shift+Esc triggers stop_flag.
+        // Any non-XOPC physical event immediately triggers human_flag. Match the Electron Control+Opt+Esc binding for stop_flag.
         thread::spawn(move || {
             use core_graphics::event::{
                 CGEventTap, CGEventTapOptions, CGEventTapPlacement,
@@ -1321,11 +1351,7 @@ print(String(data: data, encoding: .utf8)!)
                     if matches!(ty, CGEventType::KeyDown) {
                         let keycode = event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE);
                         let flags = event.get_flags();
-                        let emergency = keycode == 0x35
-                            && flags.contains(CGEventFlags::CGEventFlagCommand)
-                            && flags.contains(CGEventFlags::CGEventFlagAlternate)
-                            && flags.contains(CGEventFlags::CGEventFlagShift);
-                        if emergency {
+                        if is_emergency_stop_key(keycode, flags) {
                             stop_flag.store(true, Ordering::SeqCst);
                             return None;
                         }
