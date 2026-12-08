@@ -30,6 +30,7 @@ import {
   checkinPooledExternalSession,
   checkoutPooledExternalSession,
   disposePooledExternalSession,
+  trackExternalSessionDisposal,
 } from '../../session-pool.js';
 import type {
   ExternalAgentDriver,
@@ -46,7 +47,7 @@ import { buildClaudeEnv, findClaudeExecutable } from './executable.js';
 import { ClaudeStreamClient, claudeRecord, type ClaudeRecord } from './stream-client.js';
 
 const PROBE_TIMEOUT_MS = 15_000;
-const STOP_TIMEOUT_MS = 5_000;
+const STOP_TIMEOUT_MS = 1_000;
 
 const DEFAULT_CLAUDE_THINKING: ModelThinkingCapabilities = {
   mode: 'levels',
@@ -463,6 +464,7 @@ export const claudeExternalDriver: ExternalAgentDriver = {
       }
 
       if (type === 'stream_event') {
+        if (signal.aborted) return;
         const event = claudeRecord(frame.event);
         if (!event) return;
         const evType = text(event.type);
@@ -509,6 +511,7 @@ export const claudeExternalDriver: ExternalAgentDriver = {
       }
 
       if (type === 'assistant') {
+        if (signal.aborted) return;
         const message = claudeRecord(frame.message);
         const blocks = Array.isArray(message?.content) ? message.content : [];
         for (const rawBlock of blocks) {
@@ -660,13 +663,14 @@ export const claudeExternalDriver: ExternalAgentDriver = {
     const interrupt = () => {
       if (!client || interruptSent) return;
       interruptSent = true;
-      void client.requestControl('interrupt', {}, AbortSignal.timeout(3_000)).catch(() => {});
+      void client.requestControl('interrupt', {}, AbortSignal.timeout(STOP_TIMEOUT_MS)).catch(() => {});
     };
 
     const onAbort = () => {
       stopTimer = setTimeout(() => {
         terminal.reject(signal.reason ?? new Error('Claude Code turn interrupted.'));
       }, STOP_TIMEOUT_MS);
+      stopTimer.unref?.();
       interrupt();
     };
     signal.addEventListener('abort', onAbort, { once: true });
@@ -737,6 +741,10 @@ export const claudeExternalDriver: ExternalAgentDriver = {
         ? `<plan_mode>\n${PLAN_MODE_INSTRUCTIONS}\n</plan_mode>\n\n${content}`
         : content;
       const userContent = await buildClaudeUserContent(effectivePrompt, attachments);
+      if (signal.aborted) {
+        emit({ type: 'turn_done', status: 'interrupted' });
+        return;
+      }
       client.sendUserMessage(userContent, sessionId);
 
       const result = await terminal.promise;
@@ -785,9 +793,12 @@ export const claudeExternalDriver: ExternalAgentDriver = {
           isAlive: () => pooledClient.isAlive(),
           dispose: (force) => pooledClient.close(force),
         });
+      } else if (signal.aborted) {
+        void disposePooledExternalSession(context.conversationId, true);
+        if (client) trackExternalSessionDisposal(context.conversationId, client.close(true), sessionId);
       } else {
         await disposePooledExternalSession(context.conversationId, true);
-        await client?.close(Boolean(failed || signal.aborted));
+        await client?.close(Boolean(failed));
       }
     }
   },

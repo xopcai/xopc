@@ -161,7 +161,7 @@ export const ChatComposer = memo(function ChatComposer({
   attachmentHandoffReady,
   embeddedAttachmentHandoffId,
   editingUserTurnId,
-  composerMode, inputControl, onResumeQueue, onRestoreEditor, onReacquireEdit, onComposerHydrated,
+  composerMode, inputControl, stopping = false, onResumeQueue, onRestoreEditor, onReacquireEdit, onComposerHydrated,
   onCancelUserMessageEdit,
   scheduleAvailable = false,
   schedule,
@@ -236,6 +236,7 @@ export const ChatComposer = memo(function ChatComposer({
   onComposerHydrated?: () => void;
   onReacquireEdit?: (draft: ComposerDraft) => void;
   inputControl?: SessionInputControlView;
+  stopping?: boolean;
   onResumeQueue?: () => void;
   onCancelUserMessageEdit?: () => void;
   scheduleAvailable?: boolean;
@@ -447,7 +448,8 @@ export const ChatComposer = memo(function ChatComposer({
   }, [onWireInputClearWalk, setContextRefs]);
 
   const agentRunActive = useSidebarSessionAgentRun(conversationId ?? '');
-  const runBusy = sending || streaming || agentRunActive || inputControl?.phase === 'running' || inputControl?.phase === 'stopping';
+  const stoppingRun = stopping || inputControl?.phase === 'stopping';
+  const runBusy = sending || streaming || agentRunActive || inputControl?.phase === 'running' || stoppingRun;
   busyRef.current = runBusy;
 
   const openReviewLauncher = useCallback(() => {
@@ -816,8 +818,10 @@ export const ChatComposer = memo(function ChatComposer({
           : inputControl.reviewRequired ? m.chat.queueReviewRequired
           : pendingFollowUps.length > 0 ? m.chat.queuePausedCount.replace('{count}', String(pendingFollowUps.length))
           : m.chat.queuePaused}</span>
-        <button type="button" disabled={disabled || sendDisabled || Boolean(editingFollowUpId || editingUserTurnId) || inputControl.phase !== 'idle'}
-          className="text-accent-fg disabled:opacity-40" onClick={onResumeQueue}>{m.chat.queueResume}</button>
+        {(pendingFollowUps.length > 0 || inputControl.phase !== 'stopping') && (
+          <button type="button" disabled={disabled || sendDisabled || Boolean(editingFollowUpId || editingUserTurnId) || inputControl.phase !== 'idle'}
+            className="text-accent-fg disabled:opacity-40" onClick={onResumeQueue}>{m.chat.queueResume}</button>
+        )}
       </div>}
       <SessionPreparationStatus conversationId={conversationId} />
       {pendingFollowUps.length > 0 ? (
@@ -1012,6 +1016,7 @@ export const ChatComposer = memo(function ChatComposer({
           sending={sending}
           streaming={streaming}
           runBusy={runBusyState}
+          stopping={stoppingRun}
           chat={actionChat}
           hasDraft={hasDraft}
           showSteeringInterrupt={showSteeringInterrupt}

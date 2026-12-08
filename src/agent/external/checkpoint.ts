@@ -41,33 +41,35 @@ async function execGit(
   cwd: string,
   args: string[],
   env?: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
 ): Promise<string> {
   const result = await runExec('git', args, {
     cwd,
     env: env ? { ...process.env, ...env } : undefined,
     timeoutMs: CHECKPOINT_GIT_TIMEOUT_MS,
     maxBuffer: 16 * 1024 * 1024,
+    signal,
   });
   return result.stdout;
 }
 
-async function resolveGitRoot(cwd: string): Promise<string | null> {
+async function resolveGitRoot(cwd: string, signal?: AbortSignal): Promise<string | null> {
   try {
-    const out = (await execGit(cwd, ['rev-parse', '--show-toplevel'])).trim();
+    const out = (await execGit(cwd, ['rev-parse', '--show-toplevel'], undefined, signal)).trim();
     return out || null;
   } catch {
     return null;
   }
 }
 
-async function snapshotWorkingTreeToTreeSha(repoRoot: string): Promise<string> {
+async function snapshotWorkingTreeToTreeSha(repoRoot: string, signal?: AbortSignal): Promise<string> {
   const tempIndex = join(tmpdir(), `xopc-ckpt-idx-${process.pid}-${randomUUID()}`);
   const env = { GIT_INDEX_FILE: tempIndex };
   try {
     // Capture tracked + untracked (non-ignored) files into an isolated temporary index
     // so the user's real Git index, HEAD, branches, and stash are never touched.
-    await execGit(repoRoot, ['add', '-A'], env);
-    const treeSha = (await execGit(repoRoot, ['write-tree'], env)).trim();
+    await execGit(repoRoot, ['add', '-A'], env, signal);
+    const treeSha = (await execGit(repoRoot, ['write-tree'], env, signal)).trim();
     if (!treeSha) throw new Error('git write-tree returned empty SHA');
     return treeSha;
   } finally {
@@ -84,13 +86,15 @@ export async function captureTurnCheckpoint(input: {
   conversationId: string;
   turnId: string;
   stage: 'before' | 'after';
+  signal?: AbortSignal;
 }): Promise<{ ref: string; treeSha: string; commitSha: string } | null> {
-  const repoRoot = await resolveGitRoot(input.cwd);
-  if (!repoRoot) return null;
+  if (input.signal?.aborted) return null;
+  const repoRoot = await resolveGitRoot(input.cwd, input.signal);
+  if (!repoRoot || input.signal?.aborted) return null;
 
   try {
-    const treeSha = await snapshotWorkingTreeToTreeSha(repoRoot);
-    const parentSha = await execGit(repoRoot, ['rev-parse', '--verify', 'HEAD^{commit}'])
+    const treeSha = await snapshotWorkingTreeToTreeSha(repoRoot, input.signal);
+    const parentSha = await execGit(repoRoot, ['rev-parse', '--verify', 'HEAD^{commit}'], undefined, input.signal)
       .then((out) => out.trim())
       .catch(() => '');
     const commitArgs = [
@@ -105,9 +109,9 @@ export async function captureTurnCheckpoint(input: {
       GIT_AUTHOR_EMAIL: 'checkpoint@xopc.local',
       GIT_COMMITTER_NAME: 'xopc',
       GIT_COMMITTER_EMAIL: 'checkpoint@xopc.local',
-    })).trim();
+    }, input.signal)).trim();
     const ref = checkpointRefName(input.conversationId, input.turnId, input.stage);
-    await execGit(repoRoot, ['update-ref', ref, commitSha]);
+    await execGit(repoRoot, ['update-ref', ref, commitSha], undefined, input.signal);
     return { ref, treeSha, commitSha };
   } catch (error) {
     log.debug(
