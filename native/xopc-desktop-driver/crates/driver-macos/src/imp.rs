@@ -1167,7 +1167,7 @@ impl PlatformBackend for MacOsBackend {
                 }
                 Ok(())
             }
-            GuiAction::PressKeys { keys } => {
+            GuiAction::PressKeys { keys, .. } => {
                 require_keyboard_window(window, delivery_mode)?;
                 check_active()?;
                 let main = keys.last().ok_or(DriverError::Coded("COMPUTER_KEY_NOT_SUPPORTED"))?;
@@ -1183,7 +1183,7 @@ impl PlatformBackend for MacOsBackend {
                 post_event(&up, window.pid, delivery_mode);
                 Ok(())
             }
-            GuiAction::TypeText { text, point } => {
+            GuiAction::TypeText { text, point, .. } => {
                 if let Some(pt) = point {
                     self.perform_gui(
                         window,
