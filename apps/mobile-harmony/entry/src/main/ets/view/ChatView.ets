@@ -987,6 +987,13 @@ export struct XopcChatView {
       this.options.hydrateFromCache(this.requestedId, this.cachedAgentIdForConversation(this.requestedId));
       this.scheduleVm.start(this.requestedId);
     }
+    this.syncBrowserLiveObservation();
+  }
+  private syncBrowserLiveObservation(): void {
+    const convId = this.chat.selectedId || this.requestedId;
+    const active = this.visible && this.activePage && this.layout.foreground && !this.disposed;
+    const running = Boolean(this.chat.runId || this.chat.sending);
+    this.browserLive.setObservedConversation(convId, active, running);
   }
   private bindBack(): void {
     layoutState.dismissChatOverlay = (): boolean => this.activePage && !this.disposed && this.dismissOverlay();
@@ -1163,22 +1170,18 @@ export struct XopcChatView {
     this.voice.dismissError(); this.composerNotice.clear();
     this.connectionWait.start(this.chat.selectedId);
     this.scheduleVm.start(this.chat.selectedId);
-    if (this.visible && this.chat.selectedId) {
-      void this.browserLive.refreshStatus(this.chat.selectedId);
-    }
+    this.syncBrowserLiveObservation();
     if (!this.visible || !this.layout.foreground) {
       this.connectionWait.pause();
       this.scheduleVm.pause();
     }
   }
-  @Monitor('chat.runId', 'chat.connection')
+  @Monitor('chat.runId', 'chat.connection', 'chat.sending')
   onConnectionWaitRun(): void {
     if (this.visible && !this.chat.loading) {
       void this.connectionWait.refresh();
-      if (this.chat.selectedId) {
-        void this.browserLive.refreshStatus(this.chat.selectedId);
-      }
     }
+    this.syncBrowserLiveObservation();
     if (this.visible && !this.chat.loading && this.chat.connection === 'connected' && this.chat.selectedId
       && !this.options.loading && (!!this.options.error || !this.options.modelId.trim())) {
       void this.options.load(this.chat.selectedId, this.chat.agentId, appSettings.effectiveLanguage());
@@ -1189,6 +1192,7 @@ export struct XopcChatView {
     if (this.layout.foreground) this.timestampNowMs = Date.now();
     if (this.layout.foreground && this.activePage) { this.chat.resume(); this.connectionWait.onReturn(); this.scheduleVm.resume(); }
     else { this.chat.pause(); this.connectionWait.pause(); this.scheduleVm.pause(); }
+    this.syncBrowserLiveObservation();
   }
   @Monitor('activePage')
   onActivityChange(): void {
@@ -1197,6 +1201,7 @@ export struct XopcChatView {
     if (!this.activePage) { clearTimeout(this.scrollTimer); this.scrollTimer = -1; }
     if (!this.activePage) { clearTimeout(this.composerFocusTimer); this.focusComposerOnMount = false; this.saveDraft(); this.palette.close(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.setPanel(false); this.sheetOpen = false; this.scheduleSheetOpen = false; this.options.pause(); this.prompt.pause(); this.connectionWait.pause(); this.scheduleVm.pause(); this.chat.deactivate(); }
     else { this.bindBack(); this.chat.activate(); this.onHistoryReady(); this.onMessageChange(); this.options.resume(); this.prompt.resume(); if (this.layout.foreground) { this.connectionWait.onReturn(); this.scheduleVm.resume(); } }
+    this.syncBrowserLiveObservation();
   }
   @Monitor('requestRevision', 'chat.sending', 'activePage')
   onTargetChange(): void {
@@ -1224,7 +1229,7 @@ export struct XopcChatView {
     this.focusComposerOnMount = true;
     this.focusMountedComposer();
   }
-  aboutToDisappear(): void { clearTimeout(this.desktopTargetTimer); this.desktopTargetEpoch++; this.generatedMedia.stop(); this.composerNotice.clear(); this.closeExecutionDetail(); this.visible = false; this.disposed = true; clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.scheduleVm.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
+  aboutToDisappear(): void { clearTimeout(this.desktopTargetTimer); this.desktopTargetEpoch++; this.generatedMedia.stop(); this.composerNotice.clear(); this.closeExecutionDetail(); this.visible = false; this.disposed = true; this.browserLive.setObservedConversation('', false, false); clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.scheduleVm.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
 
   private openScheduleSheet(tab: string = 'config', prefill?: XopcChatSchedulePrefill): void {
     if (!this.canManageSchedule) return;
