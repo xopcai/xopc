@@ -15,7 +15,7 @@ import type {
 } from '@xopcai/browser-control-contract';
 
 const MAX_CODE_CHARS = 16_000;
-const MAX_BROWSER_STEPS = 25;
+const MAX_BROWSER_STEPS = 45;
 const SYNC_TICK_TIMEOUT_MS = 5_000;
 const DEFAULT_TIMEOUT_MS = 45_000;
 const MAX_TIMEOUT_MS = 90_000;

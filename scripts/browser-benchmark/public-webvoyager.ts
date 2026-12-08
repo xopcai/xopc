@@ -76,9 +76,18 @@ export function loadExternalJsonlTasks(filePath: string): BrowserBenchmarkTask[]
         ? row.reference_answer
         : undefined;
 
+    const tags: string[] = [];
+    if (typeof row.slice === 'string' && row.slice.trim()) tags.push(row.slice.trim());
+    if (Array.isArray(row.tags)) {
+      for (const t of row.tags) {
+        if (typeof t === 'string' && t.trim() && !tags.includes(t.trim())) tags.push(t.trim());
+      }
+    }
+
     return {
       id,
       family: 'public_live',
+      ...(tags.length > 0 ? { tags } : {}),
       startUrl,
       goal,
       referenceRubric,
