@@ -101,4 +101,35 @@ describe('browser preview signaling', () => {
     expect(viewer.send).toHaveBeenLastCalledWith({ type: 'lease', requestId });
   });
 
+  it('notifies listeners when extension preview targets start and end', () => {
+    const events: Array<{ conversationId: string; available: boolean; origin?: string }> = [];
+    const runtime = new BrowserPreviewRuntime(
+      () => 'run-1',
+      (conversationId, target, available) => {
+        events.push({ conversationId, available, origin: target?.origin });
+      },
+    );
+    const source = {
+      principalId: 'source',
+      source: { endpointId: 'ext-1', isCurrent: () => true },
+      isActive: () => true,
+      send: vi.fn(),
+    };
+    runtime.register(source);
+    runtime.setTarget({
+      conversationId: 'conv-1',
+      runId: 'run-1',
+      endpointId: 'ext-1',
+      browserSessionId: 'sess-1',
+      tabId: 12,
+      origin: 'https://example.com',
+    });
+    expect(events).toEqual([{ conversationId: 'conv-1', available: true, origin: 'https://example.com' }]);
+    runtime.clearTarget('conv-1', 'run-1');
+    expect(events).toEqual([
+      { conversationId: 'conv-1', available: true, origin: 'https://example.com' },
+      { conversationId: 'conv-1', available: false, origin: undefined },
+    ]);
+  });
+
 });

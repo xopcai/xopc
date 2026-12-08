@@ -155,6 +155,7 @@ private data class PreviewSelection(
   val title: String,
   val mode: String = "extension",
   val autoTakeover: Boolean = false,
+  val startExpanded: Boolean = true,
   val instanceId: String = UUID.randomUUID().toString(),
 )
 
@@ -258,6 +259,7 @@ internal fun BrowserPreviewHost(
   val connected = connection.realtimeStatus == "connected"
   var selection by remember(gatewayId, access) { mutableStateOf<PreviewSelection?>(null) }
   var previewStatus by remember(gatewayId, conversationId, connected) { mutableStateOf<BrowserPreviewStatus?>(null) }
+  var dismissedAutoOpenKeys by remember(gatewayId) { mutableStateOf<Set<String>>(emptySet()) }
 
   // Immediate realtime updates from `browser.live.updated`.
   LaunchedEffect(access, conversationId, connected) {
@@ -292,25 +294,54 @@ internal fun BrowserPreviewHost(
   val available = previewStatus?.available == true
   val detectedMode = previewStatus?.mode ?: "extension"
   val conversationTitle = connection.conversations.find { it.id == conversationId }?.title ?: fallbackTitle
+  val sessionAutoKey = conversationId?.let { id ->
+    "$id:${previewStatus?.browserSessionId?.takeIf { it.isNotBlank() } ?: detectedMode}"
+  }
 
-  val open: (() -> Unit)? = if (available && conversationId != null) {
-    {
+  LaunchedEffect(available, previewStatus?.status, sessionAutoKey, selection) {
+    if (conversationId == null) return@LaunchedEffect
+    if (!available || previewStatus?.status == "ended") {
+      val prefix = "$conversationId:"
+      if (dismissedAutoOpenKeys.any { it.startsWith(prefix) }) {
+        dismissedAutoOpenKeys = dismissedAutoOpenKeys.filterNot { it.startsWith(prefix) }.toSet()
+      }
+      return@LaunchedEffect
+    }
+    if (selection == null && sessionAutoKey != null && sessionAutoKey !in dismissedAutoOpenKeys) {
       selection = PreviewSelection(
         conversationId = conversationId,
         title = conversationTitle,
         mode = detectedMode,
         autoTakeover = false,
+        startExpanded = false,
+      )
+    }
+  }
+
+  val open: (() -> Unit)? = if (available && conversationId != null) {
+    {
+      val prefix = "$conversationId:"
+      dismissedAutoOpenKeys = dismissedAutoOpenKeys.filterNot { it.startsWith(prefix) }.toSet()
+      selection = PreviewSelection(
+        conversationId = conversationId,
+        title = conversationTitle,
+        mode = detectedMode,
+        autoTakeover = false,
+        startExpanded = true,
       )
     }
   } else null
 
   val openTakeover: (() -> Unit)? = if (available && detectedMode == "managed" && conversationId != null) {
     {
+      val prefix = "$conversationId:"
+      dismissedAutoOpenKeys = dismissedAutoOpenKeys.filterNot { it.startsWith(prefix) }.toSet()
       selection = PreviewSelection(
         conversationId = conversationId,
         title = conversationTitle,
         mode = "managed",
         autoTakeover = true,
+        startExpanded = true,
       )
     }
   } else null
@@ -335,13 +366,19 @@ internal fun BrowserPreviewHost(
       content()
       val current = selection
       if (access != null && gatewayId != null && current != null) key(current.instanceId) {
+        val dismissCurrent: () -> Unit = {
+          if (current.conversationId == conversationId && sessionAutoKey != null && available) {
+            dismissedAutoOpenKeys = dismissedAutoOpenKeys + sessionAutoKey
+          }
+          selection = null
+        }
         if (current.mode == "managed") {
           AndroidManagedBrowserPreview(
             access = access,
             gatewayId = gatewayId,
             selection = current,
             initialStatus = previewStatus?.takeIf { current.conversationId == conversationId },
-            onClose = { selection = null },
+            onClose = dismissCurrent,
           )
         } else {
           AndroidBrowserPreview(
@@ -349,7 +386,7 @@ internal fun BrowserPreviewHost(
             gatewayId = gatewayId,
             selection = current,
             onRetry = { selection = current.copy(instanceId = UUID.randomUUID().toString()) },
-            onClose = { selection = null },
+            onClose = dismissCurrent,
           )
         }
       }
@@ -521,8 +558,8 @@ private fun AndroidManagedBrowserPreview(
   val playback = remember { PreviewPlayback() }
   val seq = remember { AtomicInteger(0) }
 
-  var expanded by remember { mutableStateOf(true) }
-  var corner by remember { mutableStateOf(Alignment.TopEnd) }
+  var expanded by remember { mutableStateOf(selection.startExpanded) }
+  var corner by remember { mutableStateOf(Alignment.BottomEnd) }
   var status by remember { mutableStateOf(initialStatus) }
   var remoteFocus by remember { mutableStateOf(initialStatus?.focus) }
   var frame by remember { mutableStateOf<Bitmap?>(null) }
@@ -1749,8 +1786,8 @@ private fun AndroidBrowserPreview(
 ) {
   val requestId = remember { UUID.randomUUID().toString() }
   val playback = remember { PreviewPlayback() }
-  var expanded by remember { mutableStateOf(true) }
-  var corner by remember { mutableStateOf(Alignment.TopEnd) }
+  var expanded by remember { mutableStateOf(selection.startExpanded) }
+  var corner by remember { mutableStateOf(Alignment.BottomEnd) }
   var accepted by remember { mutableStateOf(false) }
   var state by remember { mutableStateOf("connecting") }
   var quality by remember { mutableStateOf("normal") }
