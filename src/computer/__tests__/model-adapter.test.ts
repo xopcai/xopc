@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ChatCompletionsComputerAdapter, GUI_PLUS_SYSTEM_PROMPT, GUI_PLUS_OBSERVATION_PROMPT, OpenAIResponsesComputerAdapter, parseGuiPlusProposal, predictComputerStep, readComputerJson, readComputerResponsesStream, type StructuredComputerCompletion } from '../model-adapter.js';
 import { computerDiagnostic } from '../errors.js';
+import * as frameCompression from '../frame-compression.js';
 
 const call = (arguments_: unknown) => `<tool_call>${JSON.stringify({ name: 'computer_use', arguments: arguments_ })}</tool_call>`;
 
@@ -59,6 +60,51 @@ it('validates structured provider completions before accepting a desktop proposa
   expect(complete).toHaveBeenCalledTimes(2);
   expect(onModelRequest).toHaveBeenCalledTimes(2);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it('shares repeated model history excerpts and omits repeated goals and opaque digests', async () => {
+  const complete = vi.fn<StructuredComputerCompletion>().mockResolvedValue([{ name: 'computer_proposal',
+    arguments: { proposal: { kind: 'finished', claimedSuccess: true } } }]);
+  const adapter = new ChatCompletionsComputerAdapter({ modelId: 'm', baseUrl: 'https://example.com/v1', apiKey: 'test',
+    profile: 'structured-tools-v1' }, vi.fn(), complete);
+  const goal = 'Verify the output';
+  const summary = '{"platform":"linux","text":"Output saved"}';
+  const earlier = '{"platform":"linux","text":"Confirm save"}';
+  const receipt = { action: 'click', actionPreview: '{"kind":"click","count":1}', dispatch: 'completed', outcome: 'unknown' } as const;
+  const verification = { status: 'satisfied', source: 'accessibility', scope: 'expectation' } as const;
+
+  await adapter.predict({ goal, summary, image: new Uint8Array([1]), mimeType: 'image/png', width: 100, height: 100, history: [
+    { ...receipt, goal: 'Open the editor', after: earlier, afterStateDigest: 'first-digest' },
+    { ...receipt, goal, after: earlier, afterStateDigest: 'second-digest' },
+    { ...receipt, goal, after: summary.slice(0, -2), afterStateDigest: 'second-digest', verification },
+  ] });
+
+  const context = complete.mock.calls[0][0].context;
+  const history = context.split('\n').find(line => line.startsWith('Untrusted execution history'))!;
+  expect(JSON.parse(history.slice(history.indexOf('): ') + 3))).toEqual([
+    { ...receipt, goal: 'Open the editor', after: earlier, state: 1 },
+    { ...receipt, afterFrom: 1, state: 2 },
+    { ...receipt, afterFrom: 'current window context', state: 2, verification },
+  ]);
+  expect(context.match(/Verify the output/g)).toHaveLength(1);
+  expect(context).not.toContain('second-digest');
+});
+
+it('leaves frame preparation to the structured transport when it owns the request', async () => {
+  const compress = vi.spyOn(frameCompression, 'compressComputerFrameIfNeeded');
+  try {
+    const complete = vi.fn<StructuredComputerCompletion>().mockResolvedValue([{ name: 'computer_proposal',
+      arguments: { proposal: { kind: 'finished', claimedSuccess: true } } }]);
+    const adapter = new ChatCompletionsComputerAdapter({ modelId: 'm', baseUrl: 'https://example.com/v1', apiKey: 'test',
+      profile: 'structured-tools-v1' }, vi.fn(), complete);
+    const image = new Uint8Array(512 * 1024 + 1);
+    await adapter.predict({ goal: 'Verify the output', summary: '{"platform":"linux"}',
+      image, mimeType: 'image/png', width: 100, height: 100 });
+    expect(compress).not.toHaveBeenCalled();
+    expect(complete.mock.calls[0][0].image).toBe(image);
+  } finally {
+    compress.mockRestore();
+  }
 });
 
 it('retries a prose proposal once for an interaction-only task without disabling read-only answers', async () => {
