@@ -134,6 +134,7 @@ export const ComputerAxBatchStepSchema = z.discriminatedUnion('kind', [
 export type ComputerAxBatchStep = z.infer<typeof ComputerAxBatchStepSchema>;
 
 export const ComputerAxQuerySchema = z.object({
+  ref: Id.optional(),
   role: z.string().min(1).max(100).optional(),
   labelContains: z.string().min(1).max(300).optional(),
   valueContains: z.string().min(1).max(300).optional(),

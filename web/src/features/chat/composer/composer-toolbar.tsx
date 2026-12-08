@@ -1,5 +1,5 @@
 import type { ChatSchedule } from '@xopcai/gateway-contract';
-import { AudioLines, Plus, Send, Square } from 'lucide-react';
+import { AudioLines, Loader2, Plus, Send, Square } from 'lucide-react';
 import { memo, useMemo, type HTMLAttributes, type ReactNode } from 'react';
 
 import { ComposerAddMenu, type ComposerAddActions } from './composer-add-menu';
@@ -17,6 +17,7 @@ export interface ComposerToolbarProps {
   sending: boolean;
   streaming: boolean;
   runBusy: boolean;
+  stopping?: boolean;
   /** Chat message bundle (toolbar labels). */
   chat: MessageBundle['chat'];
   /** Non-empty text or at least one attachment. */
@@ -96,18 +97,19 @@ export function ComposerRunControl({
   disabled,
   voiceActive,
   runBusy,
+  stopping = false,
   hasDraft,
   showSteeringInterrupt,
   chat: m,
   onSend,
   onAbort,
   onInterrupt,
-}: Pick<ComposerToolbarProps, 'disabled' | 'voiceActive' | 'runBusy' | 'hasDraft' | 'showSteeringInterrupt' | 'chat' | 'onSend' | 'onAbort' | 'onInterrupt'>) {
+}: Pick<ComposerToolbarProps, 'disabled' | 'voiceActive' | 'runBusy' | 'stopping' | 'hasDraft' | 'showSteeringInterrupt' | 'chat' | 'onSend' | 'onAbort' | 'onInterrupt'>) {
   return (
     <div className="flex shrink-0 items-center gap-1">
       {runBusy ? (
         <>
-          {showSteeringInterrupt && onInterrupt ? (
+          {showSteeringInterrupt && onInterrupt && !stopping ? (
             <button
               type="button"
               className={cn(
@@ -125,17 +127,24 @@ export function ComposerRunControl({
           ) : null}
           <button
             type="button"
+            disabled={stopping}
+            aria-busy={stopping || undefined}
             className={cn(
               'inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-hover/70 text-fg-muted hover:bg-surface-hover hover:text-fg dark:bg-surface-hover/50',
               interaction.transition,
               interaction.press,
               interaction.focusRingPanel,
+              'disabled:cursor-wait disabled:opacity-60',
             )}
-            title={m.abort}
-            aria-label={m.abort}
+            title={stopping ? m.inputStopping : m.abort}
+            aria-label={stopping ? m.inputStopping : m.abort}
             onClick={onAbort}
           >
-            <Square className="size-4 stroke-[1.75]" />
+            {stopping ? (
+              <Loader2 className="size-4 animate-spin stroke-[1.75]" />
+            ) : (
+              <Square className="size-4 stroke-[1.75]" />
+            )}
           </button>
         </>
       ) : (
@@ -174,6 +183,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   disabled,
   sendDisabled = false,
   runBusy,
+  stopping = false,
   chat: m,
   hasDraft,
   showSteeringInterrupt,
@@ -287,6 +297,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
             disabled={disabled || sendDisabled}
             voiceActive={voiceActive}
             runBusy={runBusy}
+            stopping={stopping}
             hasDraft={hasDraft}
             showSteeringInterrupt={showSteeringInterrupt}
             chat={m}

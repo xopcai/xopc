@@ -4,16 +4,33 @@ import type { ComputerAction, ComputerObservation, ComputerReceipt } from '@xopc
 export const ComputerExpectationSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), text: z.string().min(1).max(1000) }).strict(),
   z.object({ kind: z.literal('field'), label: z.string().min(1).max(300), value: z.string().max(4000) }).strict(),
+  z.object({ kind: z.literal('fieldRef'), ref: z.string().min(1).max(200), value: z.string().max(4000),
+    focused: z.boolean().optional() }).strict(),
   z.object({ kind: z.literal('selected'), label: z.string().min(1).max(300) }).strict(),
   z.object({ kind: z.literal('elementExists'), role: z.string().min(1).max(100), label: z.string().min(1).max(300) }).strict(),
 ]);
 export type ComputerExpectation = z.infer<typeof ComputerExpectationSchema>;
 export type ComputerVerification = { status: 'satisfied' | 'not_met' | 'unavailable'; source: 'accessibility'; scope: 'expectation'; preexisting?: boolean };
 
+export function verifyComputerFieldRef(expectation: Extract<ComputerExpectation, { kind: 'fieldRef' }>,
+  elements: Array<Record<string, unknown>>): ComputerVerification {
+  const matches = elements.filter(element => element.ref === expectation.ref);
+  const field = matches.length === 1 ? matches[0] : undefined;
+  const status = !field || !['AXTextField', 'AXTextArea', 'AXComboBox'].includes(String(field.role))
+    || field.inputAllowed !== true || field.enabled !== true || field.password !== false
+    || field.readOnly !== false || field.inWebContent !== false || field.offscreen !== false
+    || typeof field.value !== 'string' || (expectation.focused !== undefined && typeof field.focused !== 'boolean')
+    ? 'unavailable'
+    : field.value === expectation.value && (expectation.focused === undefined || field.focused === expectation.focused)
+      ? 'satisfied' : 'not_met';
+  return { status, source: 'accessibility', scope: 'expectation' };
+}
+
 /** Verify only caller-specified conditions against scoped native evidence, never model prose. */
 export function verifyComputerExpectation(expectation: ComputerExpectation | undefined, observation?: ComputerObservation, before?: ComputerObservation): ComputerVerification | undefined {
   if (!expectation) return;
   const result = (status: ComputerVerification['status']): ComputerVerification => ({ status, source: 'accessibility', scope: 'expectation' });
+  if (expectation.kind === 'fieldRef') return result('unavailable');
   if (!observation) return result('unavailable');
   try {
     const data = JSON.parse(observation.summary);

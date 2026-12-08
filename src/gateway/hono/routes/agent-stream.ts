@@ -31,7 +31,7 @@ export function registerAgentStreamRoutes(authenticated: Hono, deps: Authenticat
       );
     }
     const abortPromise = service.abortAgentRun(runId);
-    const STOP_HTTP_WAIT_MS = 1_500;
+    const STOP_HTTP_WAIT_MS = 400;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const outcome = await Promise.race([
       abortPromise.then((result) => ({ done: true as const, result })),

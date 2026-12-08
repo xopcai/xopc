@@ -89,7 +89,17 @@ export class SideChatRunService {
     cancelExternalInteractionsForConversation(active.executionConversationId);
     this.options.agentRunner.unregisterExternalWebchatRun(active.executionConversationId, active.runId);
     active.abortController.abort();
-    await abortEmbeddedRun(active.executionConversationId).catch(() => false);
+    const embeddedAbort = abortEmbeddedRun(active.executionConversationId).catch(() => false);
+    const SIDE_CHAT_STOP_WAIT_MS = 400;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      embeddedAbort,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, SIDE_CHAT_STOP_WAIT_MS);
+        timer.unref();
+      }),
+    ]);
+    if (timer) clearTimeout(timer);
     return true;
   }
 

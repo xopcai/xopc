@@ -84,6 +84,19 @@ describe('Personal composer controls', () => {
     expect(container.querySelector('button[aria-pressed]')).toBeNull();
   });
 
+  it('disables stop and shows stopping feedback while an abort is in progress', () => {
+    const onAbort = vi.fn();
+    act(() => root.render(<ComposerRunControl disabled={false} voiceActive={false} runBusy stopping hasDraft
+      showSteeringInterrupt chat={chat} onSend={vi.fn()} onInterrupt={vi.fn()} onAbort={onAbort} />));
+    expect(container.querySelector(`button[aria-label="${chat.steeringInterruptSend}"]`)).toBeNull();
+    const stopButton = container.querySelector<HTMLButtonElement>(`button[aria-label="${chat.inputStopping}"]`);
+    expect(stopButton).not.toBeNull();
+    expect(stopButton?.disabled).toBe(true);
+    expect(stopButton?.getAttribute('aria-busy')).toBe('true');
+    act(() => stopButton?.click());
+    expect(onAbort).not.toHaveBeenCalled();
+  });
+
   it('keeps attachment availability independent of an active run', () => {
     const onPickFiles = vi.fn();
     act(() => root.render(<AssistantComposerAttachButton disabled={false} attachmentCount={0} maxAttachments={5} chat={chat} onPickFiles={onPickFiles} />));

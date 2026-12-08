@@ -834,6 +834,37 @@ class BridgeTest(unittest.TestCase):
                 context = json.loads(window_context(tree, 800, 600, document_text=True, worksheet_navigation=enabled))
                 self.assertEqual(context.get("worksheetNameBox"), expected)
 
+    def test_address_batch_is_exposed_and_dispatched_only_at_a_current_calc_name_box(self):
+        tree = ('<desktop xmlns:s="https://accessibility.ubuntu.example.org/ns/state" '
+                'xmlns:c="https://accessibility.ubuntu.example.org/ns/component"><application>'
+                '<frame name="Book.xlsx - LibreOffice Calc" s:active="true" s:showing="true">'
+                '<tool-bar name="Formula Tool Bar" s:showing="true">'
+                '<text s:enabled="true" s:editable="true" s:showing="true" s:visible="true" '
+                'c:screencoord="(4, 124)" c:size="(126, 34)">D30</text>'
+                '</tool-bar></frame></application></desktop>')
+        type_address = {"kind": "typeText", "point": {"x": 60, "y": 140}, "text": "B2:B30"}
+        enter = {"kind": "pressKeys", "keys": ["return"]}
+        batch = {"kind": "batch", "actions": [type_address, enter]}
+        proposal = {"kind": "action", "action": batch}
+        agent = XopcAgent(worksheet_address_batch=True)
+        with patch.object(agent, "_request", return_value={"proposal": proposal}) as request:
+            _, commands = agent.predict("Select a range", {"screenshot": image(), "accessibility_tree": tree}, remaining_steps=2)
+            self.assertIs(request.call_args.args[0]["worksheetAddressBatch"], True)
+        self.assertEqual(len(commands), 1)
+        self.assertTrue(commands[0].endswith("pyautogui.hotkey('enter')"))
+        for other_tree, budget in ((tree, 1), (tree.replace("Calc", "Writer"), 2),
+                                   (tree.replace("frame", "dialog"), 2)):
+            with self.subTest(other_tree=other_tree, budget=budget), patch.object(agent, "_request", return_value={"proposal": proposal}) as request:
+                with self.assertRaisesRegex(ValueError, "OSWORLD_UNSUPPORTED_ACTION"):
+                    agent.predict("Select a range", {"screenshot": image(), "accessibility_tree": other_tree}, remaining_steps=budget)
+                self.assertNotIn("worksheetAddressBatch", request.call_args.args[0])
+        box = {"x": 4, "y": 124, "width": 126, "height": 34}
+        for actions in ([{**type_address, "text": "=SUM(A1)"}, enter], [type_address, enter, enter],
+                        [{**type_address, "point": {"x": 200, "y": 140}}, enter],
+                        [type_address, {"kind": "pressKeys", "keys": ["ctrl", "d"]}]):
+            with self.subTest(actions=actions), self.assertRaisesRegex(ValueError, "OSWORLD_UNSUPPORTED_ACTION"):
+                action_code({"kind": "batch", "actions": actions}, 800, 600, worksheet_address_box=box)
+
     def test_in_place_edit_guidance_retains_explicit_output_requirements(self):
         for enabled in (False, True):
             with self.subTest(enabled=enabled):
