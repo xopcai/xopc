@@ -1,11 +1,14 @@
 import type { ConfiguredModel } from '@/features/chat/api/registry-api';
 
+export type ModelCapabilitiesFilter = 'vision' | 'computer-use' | 'computer-grounding';
+
 export function buildPickerModels(
   models: ConfiguredModel[],
-  capabilitiesFilter: 'vision' | 'computer-use' | undefined,
+  capabilitiesFilter: ModelCapabilitiesFilter | undefined,
   valueTrimmed: string,
 ): ConfiguredModel[] {
   if (capabilitiesFilter === 'computer-use') return models.filter(m => Boolean(m.computerUse));
+  if (capabilitiesFilter === 'computer-grounding') return models.filter(m => m.vision === true);
   const dedicatedComputer = (model: ConfiguredModel) => model.computerUse?.profile !== undefined
     && model.computerUse.dedicated !== false
     && model.computerUse.profile !== 'openai-responses-computer-v1';

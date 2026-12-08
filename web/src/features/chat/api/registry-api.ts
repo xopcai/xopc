@@ -18,7 +18,14 @@ export type ConfiguredModel = {
   thinking?: ModelThinkingCapabilities;
   serviceTiers?: ExternalRuntimeServiceTier[];
   vision?: boolean;
-  computerUse?: { dedicated?: boolean; profile: 'gui-plus-2026-02-26' | 'structured-tools-v1' | 'openai-responses-computer-v1' };
+  computerUse?: { dedicated?: boolean; profile:
+    | 'gui-plus-2026-02-26'
+    | 'structured-tools-v1'
+    | 'openai-responses-computer-v1'
+    | 'anthropic-computer-v1'
+    | 'gemini-computer-v1'
+    | 'grounder-v1';
+  };
   recommended?: boolean;
 };
 
