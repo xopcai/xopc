@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseProductDeliveryText } from '@xopcai/gateway-contract';
 
 import { ConfigSchema, type Config } from '../../config/schema.js';
+import * as providers from '../../providers/index.js';
+import { getModelCatalogStore, resetModelCatalogStore } from '../../providers/model-catalog-store.js';
 import { createXopcUseTool } from '../../agent/tools/xopc-use-tool.js';
 import {
   buildSetupRecoveryHint,
@@ -319,5 +321,60 @@ describe('self-configuration engine (pillars 1-5)', () => {
     });
     expect(change.content[0]).toMatchObject({ text: expect.stringContaining('authorized interactive conversation') });
     expect(saveConfig).not.toHaveBeenCalled();
+  });
+
+  it('marks web_search as configured when XOPC Cloud search is connected or an env-backed key resolves', async () => {
+    const cloudOnlyConfig = ConfigSchema.parse({});
+    const authSpy = vi.spyOn(providers, 'getProviderAuthState').mockResolvedValue({
+      provider: 'xopc-cloud',
+      configured: true,
+      authStatus: 'connected',
+      authMode: 'oauth',
+    } as Awaited<ReturnType<typeof providers.getProviderAuthState>>);
+    const store = getModelCatalogStore();
+    store.saveSource('xopc-cloud', {
+      providerId: 'xopc-cloud',
+      baseUrl: 'https://cloud.example.test/v1',
+      api: 'openai-completions',
+      etag: 'etag-1',
+      recommendedModel: 'auto',
+      lastSuccessAt: Date.now(),
+      models: [],
+      search: { endpoint: '/search', maxResults: 10 },
+    });
+
+    try {
+      const cloudRes = await inspectSelfConfig(cloudOnlyConfig, { domain: 'web_search' });
+      const cloudSearch = cloudRes.domains.find((d) => d.domain === 'web_search');
+      expect(cloudSearch?.configured).toBe(true);
+      expect(cloudSearch?.blockers).toEqual([]);
+      expect(cloudSearch?.details).toMatchObject({
+        cloudSearchAvailable: true,
+        effectiveSource: 'xopc-cloud',
+      });
+    } finally {
+      authSpy.mockRestore();
+      resetModelCatalogStore();
+    }
+
+    process.env.TEST_DEEPSEEK_SEARCH_KEY = 'ds-live-key';
+    try {
+      const envConfig = ConfigSchema.parse({
+        tools: {
+          web: {
+            search: {
+              providers: [{ type: 'deepseek', apiKey: 'TEST_DEEPSEEK_SEARCH_KEY' }],
+            },
+          },
+        },
+      });
+      const envRes = await inspectSelfConfig(envConfig, { domain: 'web_search' });
+      const envSearch = envRes.domains.find((d) => d.domain === 'web_search');
+      expect(envSearch?.configured).toBe(true);
+      expect(envSearch?.blockers).toEqual([]);
+      expect(envSearch?.details).toMatchObject({ effectiveSource: 'manual' });
+    } finally {
+      delete process.env.TEST_DEEPSEEK_SEARCH_KEY;
+    }
   });
 });
