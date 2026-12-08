@@ -13,6 +13,7 @@ on:
       - 'native/xopc-desktop-driver/**'
       - 'scripts/*inventory*'
       - 'scripts/*windows*readiness*'
+      - 'scripts/lib/windows-pe-version-info.mjs'
       - 'scripts/verify-windows-installer-ui.ps1'
       - 'scripts/verify-windows-installer-upgrade.mjs'
       - 'scripts/__tests__/windows-installer-processes.test.ts'
