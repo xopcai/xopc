@@ -40,9 +40,9 @@ final class ChatSidebarModelsTests: XCTestCase {
         XCTAssertFalse(SidebarPreferencesStore.isProjectCollapsed(projectID: "p3", index: 2, activeProjectID: nil, state: restored))
     }
 
-    func testCompactRelativeTimeAndPeriodGrouping() {
+    func testCompactRelativeTimeAndPeriodGrouping() throws {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         let now = Date(timeIntervalSince1970: 1_796_655_600) // 2026-12-07 15:00:00Z
         let iso = ISO8601DateFormatter()
 
@@ -61,11 +61,11 @@ final class ChatSidebarModelsTests: XCTestCase {
             "12m"
         )
         XCTAssertEqual(
-            SidebarOrdering.compactRelativeTime(isoString: iso.string(from: now.addingTimeInterval(-86_400)), now: now, locale: zhLocale, calendar: calendar),
+            SidebarOrdering.compactRelativeTime(isoString: iso.string(from: now.addingTimeInterval(-86400)), now: now, locale: zhLocale, calendar: calendar),
             "昨天"
         )
         XCTAssertEqual(
-            SidebarOrdering.compactRelativeTime(isoString: iso.string(from: now.addingTimeInterval(-4 * 86_400)), now: now, locale: enLocale, calendar: calendar),
+            SidebarOrdering.compactRelativeTime(isoString: iso.string(from: now.addingTimeInterval(-4 * 86400)), now: now, locale: enLocale, calendar: calendar),
             "4d"
         )
     }
