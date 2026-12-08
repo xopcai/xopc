@@ -110,6 +110,28 @@ export interface BrowserClickAtInput extends BrowserInputBase {
   expect?: BrowserExpectation;
 }
 
+export interface BrowserHoverAtInput extends BrowserInputBase {
+  action: 'hover_at';
+  x: number;
+  y: number;
+  expect?: BrowserExpectation;
+}
+
+export interface BrowserDragInput extends BrowserInputBase {
+  action: 'drag';
+  revision?: number;
+  fromRef?: string;
+  toRef?: string;
+  fromX?: number;
+  fromY?: number;
+  toX?: number;
+  toY?: number;
+  deltaX?: number;
+  deltaY?: number;
+  steps?: number;
+  expect?: BrowserExpectation;
+}
+
 export interface BrowserHistoryInput extends BrowserInputBase {
   action: 'history';
   direction: 'back' | 'forward' | 'reload';
@@ -237,6 +259,8 @@ export type BrowserActionInput =
   | BrowserNavigateInput
   | BrowserClickInput
   | BrowserClickAtInput
+  | BrowserHoverAtInput
+  | BrowserDragInput
   | BrowserHistoryInput
   | BrowserHoverInput
   | BrowserFillInput
@@ -298,6 +322,7 @@ export interface BrowserObservationDownload {
   filename: string;
   path: string;
   url?: string;
+  sizeBytes?: number;
 }
 
 export interface BrowserObservation {
@@ -319,6 +344,8 @@ export interface BrowserObservation {
   downloads?: BrowserObservationDownload[];
   /** Site-declared W3C / Chrome WebMCP tools discovered on this page (only present when non-empty). */
   webMcpTools?: import('./webmcp.js').BrowserWebMcpTool[];
+  /** Hint emitted when the page has sparse text with large image/SVG/canvas visuals suited for visual_read. */
+  visualHint?: string;
   /** Indicates transport-level degradation applied to keep an observation deliverable. */
   truncation?: {
     omittedNodeCount: number;

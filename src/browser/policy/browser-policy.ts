@@ -39,10 +39,10 @@ export function classifyBrowserRisk(
     if (input.key === 'Enter' && target?.states.includes('submit')) return 'external_effect';
     return 'draft';
   }
-  if (input.action === 'select' || input.action === 'scroll') {
+  if (input.action === 'select' || input.action === 'scroll' || input.action === 'drag') {
     return 'draft';
   }
-  if (input.action === 'hover') return 'read';
+  if (input.action === 'hover' || input.action === 'hover_at') return 'read';
   if (input.action !== 'click') return 'read';
   const label = `${target?.role ?? ''} ${target?.name ?? ''} ${target?.description ?? ''}`;
   if (DESTRUCTIVE_PATTERN.test(label)) return 'destructive';
