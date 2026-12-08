@@ -67,6 +67,10 @@ describe('prepare-electron-pack-dir', () => {
       expect(existsSync(driver)).toBe(true);
       expect(execFileSync('lipo', ['-archs', driver], { encoding: 'utf8' }).trim())
         .toBe(process.arch === 'x64' ? 'x86_64' : process.arch);
+      const p2pDaemon = join(packDir, '_pack-resources/p2p-link/xopc-link-daemon');
+      expect(existsSync(p2pDaemon)).toBe(true);
+      expect(execFileSync('lipo', ['-archs', p2pDaemon], { encoding: 'utf8' }).trim())
+        .toBe(process.arch === 'x64' ? 'x86_64' : process.arch);
       accessSync(
         join(packDir, 'node_modules/node-pty/prebuilds', `darwin-${process.arch}`, 'spawn-helper'),
         constants.X_OK,

@@ -108,25 +108,50 @@ function stageVoiceHotkeyHelper(repoRoot, packDirPath, target) {
   cpSync(source, join(destDir, name));
 }
 
-export function stageP2pLinkDaemon(repoRoot, packDirPath, target) {
+export function stageP2pLinkDaemon(repoRoot, packDirPath, target, verifyMacArch = spawnSync) {
   const destDir = join(packDirPath, '_pack-resources', 'p2p-link');
   mkdirSync(destDir, { recursive: true });
+  const rustTarget = computerDriverRustTarget(target.platform, target.arch);
   const name = target.platform === 'win32' ? 'xopc-link-daemon.exe' : 'xopc-link-daemon';
   const explicit = process.env.XOPC_LINK_DAEMON_BIN?.trim();
+  const matchesHost = target.platform === process.platform && target.arch === process.arch;
   const candidates = [
     ...(explicit ? [explicit] : []),
-    join(repoRoot, 'native', 'xopc-link', 'target', 'release', name),
-    join(repoRoot, 'electron', 'resources', 'bin', name),
+    join(repoRoot, 'native', 'xopc-link', 'target', rustTarget, 'release', name),
+    ...(matchesHost
+      ? [
+          join(repoRoot, 'native', 'xopc-link', 'target', 'release', name),
+          join(repoRoot, 'dist', 'electron', 'native', name),
+          join(repoRoot, 'electron', 'resources', 'bin', name),
+        ]
+      : []),
   ];
   const source = candidates.find((candidate) => existsSync(candidate));
   if (!source) {
-    console.warn(`[prepare-electron-pack-dir] xopc-link-daemon not found for ${target.platform}-${target.arch}; skipping P2P sidecar staging`);
-    return false;
+    if (process.env.XOPC_LINK_ALLOW_MISSING === '1') {
+      console.warn(`[prepare-electron-pack-dir] xopc-link-daemon not found for ${target.platform}-${target.arch}; skipping P2P sidecar staging (XOPC_LINK_ALLOW_MISSING=1)`);
+      return false;
+    }
+    throw new Error(
+      `[prepare-electron-pack-dir] Missing ${name} for ${target.platform}-${target.arch} (${rustTarget}). Run pnpm run p2p:daemon:build -- --target ${rustTarget} before packaging.`,
+    );
   }
   const dest = join(destDir, name);
   cpSync(source, dest);
   if (target.platform !== 'win32') {
     chmodSync(dest, 0o755);
+  }
+  if (target.platform === 'darwin' && process.platform === 'darwin') {
+    const expectedSlice = target.arch === 'x64' ? 'x86_64' : target.arch;
+    const probe = verifyMacArch('lipo', ['-archs', dest], { encoding: 'utf8' });
+    if ((probe.status ?? 1) === 0) {
+      const slices = String(probe.stdout ?? '').trim().split(/\s+/).filter(Boolean);
+      if (!slices.includes(expectedSlice)) {
+        throw new Error(
+          `[prepare-electron-pack-dir] ${name} slice mismatch for ${target.arch}: expected ${expectedSlice}, got ${slices.join(' ') || 'unknown'}`,
+        );
+      }
+    }
   }
   return true;
 }
