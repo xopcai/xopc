@@ -24,4 +24,21 @@
   <string name="browser_preview_enter_key">回车</string>
   <string name="browser_preview_back">后退</string>
   <string name="browser_preview_reload">刷新</string>
+  <string name="browser_preview_stop_task">终止</string>
+  <string name="browser_preview_stop_task_full">终止任务</string>
+  <string name="browser_preview_stop_confirm_title">终止当前浏览器任务？</string>
+  <string name="browser_preview_stop_confirm_body">将中止当前任务运行并释放浏览器控制权。</string>
+  <string name="browser_preview_stop_confirm_action">确认终止</string>
+  <string name="browser_preview_cancel">取消</string>
+  <string name="browser_preview_viewport_mobile">移动视口</string>
+  <string name="browser_preview_viewport_desktop">桌面视口</string>
+  <string name="browser_preview_drag_mode">拖拽滑块</string>
+  <string name="browser_preview_drag_mode_hint">滑块拖拽模式 — 用手指上方准星对准滑块边缘</string>
+  <string name="browser_preview_keyboard">键盘</string>
+  <string name="browser_preview_key_tab">Tab</string>
+  <string name="browser_preview_key_backspace">⌫</string>
+  <string name="browser_preview_key_paste">粘贴</string>
+  <string name="browser_preview_key_hide">收起键盘</string>
+  <string name="browser_preview_reset_zoom">重置缩放</string>
+  <string name="browser_preview_banner_title">需要你接管浏览器</string>
 </resources>

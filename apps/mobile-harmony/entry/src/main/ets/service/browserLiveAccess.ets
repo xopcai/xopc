@@ -1,0 +1,1305 @@
+import { http } from '@kit.NetworkKit';
+import { image } from '@kit.ImageKit';
+import { util } from '@kit.ArkTS';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import {
+  BrowserLiveDisplayMode,
+  BrowserLiveQuality,
+  BrowserLiveStatus,
+  BrowserViewportPreset,
+  clampSurfaceTransform,
+  parseBrowserLiveStatus,
+  parseBrowserLiveUpdatedEvent,
+  parseRemoteFocusInfo,
+  RemoteFocusInfo,
+} from '../common/browserLiveCoordinate';
+import { XopcEvent } from '../model/realtime';
+import { gatewaySession } from './gatewaySession';
+import { realtimeClient } from './realtimeClient';
+import { signedHttpRequest } from './requestProof';
+import { XopcHttpError } from './transport';
+
+const SNAPSHOT_MAX_BYTES: number = 4 * 1024 * 1024;
+const WEBRTC_RENEW_INTERVAL_MS: number = 4000;
+const CONTROL_HEARTBEAT_INTERVAL_MS: number = 3500;
+const SNAPSHOT_RETRY_DELAY_MS: number = 450;
+
+export interface BrowserPointerEvent {
+  kind: 'pointer';
+  phase: 'down' | 'move' | 'up' | 'cancel' | 'click';
+  x: number;
+  y: number;
+  button?: 'left' | 'right' | 'middle';
+  inputMode?: 'touch' | 'mouse';
+}
+
+export interface BrowserWheelEvent {
+  kind: 'wheel';
+  x: number;
+  y: number;
+  deltaX: number;
+  deltaY: number;
+}
+
+export interface BrowserTextEvent {
+  kind: 'text';
+  text: string;
+}
+
+export interface BrowserKeyEvent {
+  kind: 'key';
+  key: string;
+}
+
+export interface BrowserNavigateEvent {
+  kind: 'navigate';
+  action: 'back' | 'forward' | 'reload';
+}
+
+export type BrowserInteractiveEvent =
+  | BrowserPointerEvent
+  | BrowserWheelEvent
+  | BrowserTextEvent
+  | BrowserKeyEvent
+  | BrowserNavigateEvent;
+
+export interface BrowserSnapshotFrameResult {
+  kind: 'frame' | 'empty' | 'privacy_paused' | 'unavailable';
+  seq: number;
+  width: number;
+  height: number;
+  bytes?: ArrayBuffer;
+}
+
+interface ManagedClientBody {
+  clientId: string;
+}
+
+interface ManagedEpochBody {
+  clientId: string;
+  epoch: number;
+}
+
+interface ManagedOptionalEpochBody {
+  clientId: string;
+  epoch?: number;
+}
+
+interface ManagedViewportBody {
+  clientId: string;
+  preset: BrowserViewportPreset;
+  epoch?: number;
+}
+
+interface ManagedInputBody {
+  clientId: string;
+  epoch: number;
+  seq: number;
+  event: BrowserInteractiveEvent;
+}
+
+interface ManagedApiErrorDetail {
+  code?: string;
+  message?: string;
+}
+
+interface ManagedApiEnvelope {
+  ok?: boolean;
+  payload?: Object;
+  error?: ManagedApiErrorDetail;
+}
+
+interface PreviewViewFrame {
+  type: 'view';
+  requestId: string;
+  conversationId: string;
+  mode: 'managed' | 'extension';
+  clientId?: string;
+}
+
+interface PreviewRenewFrame {
+  type: 'renew';
+  requestId: string;
+}
+
+interface PreviewCloseFrame {
+  type: 'close';
+  requestId: string;
+}
+
+interface PreviewQualityFrame {
+  type: 'quality';
+  requestId: string;
+  quality: BrowserLiveQuality;
+}
+
+interface PreviewSignalFrame {
+  type: 'signal';
+  requestId: string;
+  signal: Object;
+}
+
+interface WebBridgeStopMessage {
+  type: 'stop';
+}
+
+interface WebBridgePrivacyMessage {
+  type: 'privacy';
+  active: boolean;
+}
+
+interface WebBridgeAcceptedMessage {
+  type: 'accepted';
+  ice?: Object;
+  dataChannel: boolean;
+}
+
+interface WebBridgeSignalMessage {
+  type: 'signal';
+  signal: Object;
+}
+
+interface WebBridgeDcSendMessage {
+  type: 'dc_send';
+  payload: Object;
+}
+
+interface DcInputPayload {
+  type: 'input';
+  epoch: number;
+  seq: number;
+  event: BrowserInteractiveEvent;
+}
+
+interface DcHeartbeatPayload {
+  type: 'heartbeat';
+  epoch: number;
+}
+
+interface DcViewportPayload {
+  type: 'viewport';
+  preset: BrowserViewportPreset;
+}
+
+interface DcStopTaskPayload {
+  type: 'stop_task';
+}
+
+interface InboundWebMessage {
+  type?: string;
+  signal?: Object;
+  quality?: string;
+  width?: number;
+  height?: number;
+  payload?: Object;
+}
+
+interface InboundDcMessage {
+  type?: string;
+  snapshot?: Object;
+  focus?: Object;
+  active?: boolean;
+  controlOwner?: string;
+  code?: string;
+  message?: string;
+}
+
+interface InboundPreviewMessage {
+  type?: string;
+  requestId?: string;
+  ice?: Object;
+  mode?: string;
+  dataChannel?: boolean;
+  quality?: string;
+  signal?: Object;
+  reason?: string;
+}
+
+function readHeaderCaseInsensitive(header: Object | undefined, name: string): string {
+  if (!header || typeof header !== 'object') return '';
+  const target = name.toLowerCase();
+  const rec = header as Record<string, Object | undefined>;
+  const keys = Object.keys(rec);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    if (key.toLowerCase() === target) {
+      const value = rec[key];
+      if (typeof value === 'string') return value;
+      if (typeof value === 'number') return String(value);
+    }
+  }
+  return '';
+}
+
+function parseApiError(error: Error): string {
+  if (error instanceof XopcHttpError && error.body) {
+    try {
+      const parsed = JSON.parse(error.body) as ManagedApiEnvelope;
+      if (parsed.error?.message) return parsed.error.message;
+      if (parsed.error?.code) return parsed.error.code;
+    } catch (_) {}
+  }
+  return error.message || 'BROWSER_LIVE_ERROR';
+}
+
+function parseEnvelopeStatus(raw: string): BrowserLiveStatus | undefined {
+  if (!raw) return undefined;
+  const envelope = JSON.parse(raw) as ManagedApiEnvelope;
+  if (envelope.ok === false) {
+    throw new Error(envelope.error?.message || envelope.error?.code || 'BROWSER_LIVE_ERROR');
+  }
+  return parseBrowserLiveStatus(envelope.payload);
+}
+
+export class BrowserLiveAccess {
+  async getPreviewStatus(conversationId: string, clientId: string): Promise<BrowserLiveStatus | undefined> {
+    if (!conversationId) return undefined;
+    const query = clientId ? '?clientId=' + encodeURIComponent(clientId) : '';
+    const raw = await gatewaySession.request('/api/browser/preview/' + encodeURIComponent(conversationId) + query, 'GET');
+    if (!raw) return undefined;
+    return parseBrowserLiveStatus(JSON.parse(raw) as Object);
+  }
+
+  async takeover(conversationId: string, clientId: string): Promise<BrowserLiveStatus> {
+    const body: ManagedClientBody = { clientId };
+    const raw = await gatewaySession.request(
+      '/api/browser/managed/' + encodeURIComponent(conversationId) + '/takeover',
+      'POST',
+      JSON.stringify(body)
+    );
+    const parsed = parseEnvelopeStatus(raw);
+    if (!parsed) throw new Error('INVALID_BROWSER_STATUS');
+    return parsed;
+  }
+
+  async heartbeat(conversationId: string, clientId: string, epoch: number): Promise<BrowserLiveStatus> {
+    const body: ManagedEpochBody = { clientId, epoch };
+    const raw = await gatewaySession.request(
+      '/api/browser/managed/' + encodeURIComponent(conversationId) + '/heartbeat',
+      'POST',
+      JSON.stringify(body)
+    );
+    const parsed = parseEnvelopeStatus(raw);
+    if (!parsed) throw new Error('INVALID_BROWSER_STATUS');
+    return parsed;
+  }
+
+  async release(conversationId: string, clientId: string, epoch?: number): Promise<BrowserLiveStatus | undefined> {
+    const body: ManagedOptionalEpochBody = epoch !== undefined ? { clientId, epoch } : { clientId };
+    const raw = await gatewaySession.request(
+      '/api/browser/managed/' + encodeURIComponent(conversationId) + '/release',
+      'POST',
+      JSON.stringify(body)
+    );
+    return parseEnvelopeStatus(raw);
+  }
+
+  async handback(conversationId: string, clientId: string, epoch?: number): Promise<BrowserLiveStatus> {
+    const body: ManagedOptionalEpochBody = epoch !== undefined ? { clientId, epoch } : { clientId };
+    const raw = await gatewaySession.request(
+      '/api/browser/managed/' + encodeURIComponent(conversationId) + '/handback',
+      'POST',
+      JSON.stringify(body)
+    );
+    const parsed = parseEnvelopeStatus(raw);
+    if (!parsed) throw new Error('INVALID_BROWSER_STATUS');
+    return parsed;
+  }
+
+  async setViewportPreset(
+    conversationId: string,
+    clientId: string,
+    preset: BrowserViewportPreset,
+    epoch?: number
+  ): Promise<BrowserLiveStatus> {
+    const body: ManagedViewportBody = epoch !== undefined
+      ? { clientId, preset, epoch }
+      : { clientId, preset };
+    const raw = await gatewaySession.request(
+      '/api/browser/managed/' + encodeURIComponent(conversationId) + '/viewport',
+      'POST',
+      JSON.stringify(body)
+    );
+    const parsed = parseEnvelopeStatus(raw);
+    if (!parsed) throw new Error('INVALID_BROWSER_STATUS');
+    return parsed;
+  }
+
+  async stopTask(conversationId: string, clientId: string): Promise<void> {
+    const body: ManagedClientBody = { clientId };
+    await gatewaySession.request(
+      '/api/browser/managed/' + encodeURIComponent(conversationId) + '/stop',
+      'POST',
+      JSON.stringify(body)
+    );
+  }
+
+  async sendInput(
+    conversationId: string,
+    clientId: string,
+    epoch: number,
+    seq: number,
+    event: BrowserInteractiveEvent
+  ): Promise<void> {
+    const body: ManagedInputBody = { clientId, epoch, seq, event };
+    await gatewaySession.request(
+      '/api/browser/managed/' + encodeURIComponent(conversationId) + '/input',
+      'POST',
+      JSON.stringify(body)
+    );
+  }
+
+  async fetchSnapshotFrame(
+    conversationId: string,
+    clientId: string,
+    afterSeq: number
+  ): Promise<BrowserSnapshotFrameResult> {
+    const revision = gatewaySession.connectionRevision();
+    const auth = await gatewaySession.transferAuth();
+    gatewaySession.assertConnection(revision);
+    const connection = http.createHttp();
+    const headers: Record<string, string> = {
+      'Authorization': 'Bearer ' + auth.token,
+      'X-Xopc-Client-Id': clientId
+    };
+    const safeAfter = Number.isFinite(afterSeq) && afterSeq >= 0 ? Math.floor(afterSeq) : 0;
+    const url = auth.origin
+      + '/api/browser/managed/' + encodeURIComponent(conversationId)
+      + '/frame?after=' + safeAfter
+      + '&clientId=' + encodeURIComponent(clientId);
+    try {
+      const response = await signedHttpRequest(connection, url, {
+        method: http.RequestMethod.GET,
+        header: headers,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        maxRedirects: 0,
+        maxLimit: SNAPSHOT_MAX_BYTES,
+        connectTimeout: 5000,
+        readTimeout: 6000,
+        usingCache: false
+      });
+      gatewaySession.assertConnection(revision);
+      if (response.responseCode === 204) {
+        return { kind: 'empty', seq: safeAfter, width: 0, height: 0 };
+      }
+      if (response.responseCode === 423) {
+        return { kind: 'privacy_paused', seq: safeAfter, width: 0, height: 0 };
+      }
+      if (response.responseCode === 404 || response.responseCode === 403) {
+        return { kind: 'unavailable', seq: safeAfter, width: 0, height: 0 };
+      }
+      if (response.responseCode === 200 && response.result instanceof ArrayBuffer && response.result.byteLength > 0) {
+        const seqHeader = Number.parseInt(readHeaderCaseInsensitive(response.header, 'X-Xopc-Preview-Frame'), 10);
+        const widthHeader = Number.parseInt(readHeaderCaseInsensitive(response.header, 'X-Xopc-Viewport-Width'), 10);
+        const heightHeader = Number.parseInt(readHeaderCaseInsensitive(response.header, 'X-Xopc-Viewport-Height'), 10);
+        return {
+          kind: 'frame',
+          seq: Number.isFinite(seqHeader) && seqHeader > 0 ? seqHeader : safeAfter + 1,
+          width: Number.isFinite(widthHeader) && widthHeader > 0 ? widthHeader : 0,
+          height: Number.isFinite(heightHeader) && heightHeader > 0 ? heightHeader : 0,
+          bytes: response.result
+        };
+      }
+      return { kind: 'empty', seq: safeAfter, width: 0, height: 0 };
+    } finally {
+      connection.destroy();
+    }
+  }
+}
+
+export const browserLiveAccess: BrowserLiveAccess = new BrowserLiveAccess();
+
+@ObservedV2
+export class XopcBrowserLiveController {
+  @Trace conversationId: string = '';
+  @Trace displayMode: BrowserLiveDisplayMode = 'closed';
+  @Trace status?: BrowserLiveStatus = undefined;
+  @Trace focus?: RemoteFocusInfo = undefined;
+  @Trace statusRevision: number = 0;
+  @Trace privacyPaused: boolean = false;
+  @Trace privacyOwner: string = '';
+  @Trace quality: BrowserLiveQuality = 'normal';
+  @Trace webrtcPlaying: boolean = false;
+  @Trace webrtcAccepted: boolean = false;
+  @Trace dcOpen: boolean = false;
+  @Trace videoWidth: number = 0;
+  @Trace videoHeight: number = 0;
+  @Trace snapshotPixelMap?: image.PixelMap = undefined;
+  @Trace errorMessage: string = '';
+  @Trace busyAction: string = '';
+  @Trace dragSliderMode: boolean = false;
+  @Trace keyboardOpen: boolean = false;
+  @Trace zoomScale: number = 1;
+  @Trace panOffsetX: number = 0;
+  @Trace panOffsetY: number = 0;
+  @Trace focusPulseRevision: number = 0;
+
+  private readonly access: BrowserLiveAccess;
+  private conversationStatuses: Map<string, BrowserLiveStatus> = new Map<string, BrowserLiveStatus>();
+  private webBridgeSender?: (rawJson: string) => void;
+  private webBridgeReady: boolean = false;
+  private pendingWebMessages: string[] = [];
+  private activeRequestId: string = '';
+  private webrtcRequestedConversation: string = '';
+  private renewTimer: number = -1;
+  private heartbeatTimer: number = -1;
+  private snapshotLoopToken: number = 0;
+  private dismissedFocusKey: string = '';
+  private snapshotPolling: boolean = false;
+  private snapshotSeq: number = 0;
+  private inputSeq: number = 0;
+  private privacyModeHandler?: (enabled: boolean) => void;
+  private privacyModeActive: boolean = false;
+  private listenersAttached: boolean = false;
+  private removePreviewListener?: () => void;
+  private removeLiveListener?: () => void;
+
+  constructor(access: BrowserLiveAccess = browserLiveAccess) {
+    this.access = access;
+    this.ensureListeners();
+  }
+
+  private ensureListeners(): void {
+    if (this.listenersAttached) return;
+    this.listenersAttached = true;
+    this.removePreviewListener = realtimeClient.addBrowserPreviewListener((payload: Object): void => {
+      this.handleInboundPreviewFrame(payload);
+    });
+    this.removeLiveListener = realtimeClient.addBrowserLiveListener((event: XopcEvent): void => {
+      this.handleBrowserLiveUpdatedEvent(event);
+    });
+  }
+
+  setPrivacyModeHandler(handler?: (enabled: boolean) => void): void {
+    this.privacyModeHandler = handler;
+    if (handler && this.privacyModeActive) {
+      handler(true);
+    }
+  }
+
+  private applyPrivacyMode(enabled: boolean): void {
+    if (this.privacyModeActive === enabled) return;
+    this.privacyModeActive = enabled;
+    if (this.privacyModeHandler) {
+      try { this.privacyModeHandler(enabled); } catch (_) {}
+    }
+  }
+
+  clientId(): string {
+    const id = realtimeClient.activeClientId();
+    if (id) return id;
+    const profile = gatewaySession.currentProfile();
+    return profile?.deviceId ? 'harmonyos:' + profile.deviceId : 'harmonyos:viewer';
+  }
+
+  statusFor(conversationId: string): BrowserLiveStatus | undefined {
+    const _rev = this.statusRevision;
+    if (!conversationId || _rev < 0) return undefined;
+    if (conversationId === this.conversationId && this.status) {
+      return this.status;
+    }
+    return this.conversationStatuses.get(conversationId);
+  }
+
+  isAvailableFor(conversationId: string): boolean {
+    const st = this.statusFor(conversationId);
+    return !!st && st.available && st.status !== 'ended';
+  }
+
+  get showSnapshotFallback(): boolean {
+    if (this.privacyPaused) return false;
+    return !this.webrtcPlaying || this.quality === 'snapshot';
+  }
+
+  get contentWidth(): number {
+    if (this.videoWidth > 0) return this.videoWidth;
+    return this.status?.viewport.width ?? 390;
+  }
+
+  get contentHeight(): number {
+    if (this.videoHeight > 0) return this.videoHeight;
+    return this.status?.viewport.height ?? 844;
+  }
+
+  private updateStatusCache(conversationId: string, next: BrowserLiveStatus | undefined): void {
+    if (!conversationId) return;
+    if (!next || !next.available || next.status === 'ended') {
+      this.conversationStatuses.delete(conversationId);
+    } else {
+      this.conversationStatuses.set(conversationId, next);
+    }
+    if (conversationId === this.conversationId) {
+      this.status = next;
+      if (next) {
+        this.privacyPaused = next.privacyPaused && !next.ownControl;
+        this.privacyOwner = next.controlOwner ?? '';
+        if (next.focus) {
+          this.applyFocusUpdate(next.focus);
+        }
+      }
+    }
+    this.statusRevision++;
+  }
+
+  private focusKey(focus?: RemoteFocusInfo): string {
+    if (!focus || !focus.editable) return '';
+    const r = focus.rect;
+    const rectPart = r ? `${r.x.toFixed(2)},${r.y.toFixed(2)}` : 'none';
+    return `${focus.inputType ?? 'text'}:${rectPart}`;
+  }
+
+  dismissKeyboard(): void {
+    this.dismissedFocusKey = this.focusKey(this.focus);
+    this.keyboardOpen = false;
+  }
+
+  openKeyboardManually(): void {
+    this.dismissedFocusKey = '';
+    this.keyboardOpen = true;
+    this.focusPulseRevision++;
+  }
+
+  private applyFocusUpdate(nextFocus: RemoteFocusInfo): void {
+    const prevKey = this.focusKey(this.focus);
+    const nextKey = this.focusKey(nextFocus);
+    const becameEditable = nextFocus.editable && (!this.focus || !this.focus.editable);
+    const changedElement = nextFocus.editable && nextKey !== prevKey;
+    this.focus = nextFocus;
+    if (!nextFocus.editable) {
+      this.dismissedFocusKey = '';
+      return;
+    }
+    if (this.displayMode === 'takeover' && (becameEditable || changedElement) && nextKey !== this.dismissedFocusKey) {
+      this.keyboardOpen = true;
+      this.focusPulseRevision++;
+    }
+  }
+
+  async refreshStatus(conversationId: string): Promise<BrowserLiveStatus | undefined> {
+    if (!conversationId) return undefined;
+    try {
+      const next = await this.access.getPreviewStatus(conversationId, this.clientId());
+      this.updateStatusCache(conversationId, next);
+      if (conversationId === this.conversationId && (!next || !next.available || next.status === 'ended')) {
+        if (this.displayMode !== 'closed') {
+          this.closeInternal(false);
+        }
+      }
+      return next;
+    } catch (_) {
+      return this.statusFor(conversationId);
+    }
+  }
+
+  async openMini(conversationId: string): Promise<void> {
+    await this.openWithMode(conversationId, 'mini');
+  }
+
+  async openWatch(conversationId: string): Promise<void> {
+    await this.openWithMode(conversationId, 'watch');
+  }
+
+  private async openWithMode(conversationId: string, mode: BrowserLiveDisplayMode): Promise<void> {
+    if (!conversationId) return;
+    this.ensureListeners();
+    const switching = this.conversationId !== '' && this.conversationId !== conversationId;
+    if (switching) {
+      await this.releaseControlIfOwned();
+      this.teardownMediaTransport();
+    }
+    this.conversationId = conversationId;
+    this.displayMode = mode;
+    this.errorMessage = '';
+    this.resetZoom();
+    this.applyPrivacyMode(mode === 'takeover');
+    const latest = await this.refreshStatus(conversationId);
+    if (!latest || !latest.available || latest.status === 'ended') {
+      if (this.conversationId === conversationId) {
+        this.closeInternal(false);
+      }
+      return;
+    }
+    this.ensureStreamStarted(latest);
+  }
+
+  async startTakeover(conversationId: string): Promise<void> {
+    if (!conversationId) return;
+    this.ensureListeners();
+    const switching = this.conversationId !== '' && this.conversationId !== conversationId;
+    if (switching) {
+      await this.releaseControlIfOwned();
+      this.teardownMediaTransport();
+    }
+    this.conversationId = conversationId;
+    this.displayMode = 'takeover';
+    this.busyAction = 'takeover';
+    this.errorMessage = '';
+    this.dragSliderMode = false;
+    this.resetZoom();
+    this.applyPrivacyMode(true);
+    try {
+      const next = await this.access.takeover(conversationId, this.clientId());
+      this.inputSeq = 0;
+      this.updateStatusCache(conversationId, next);
+      this.ensureStreamStarted(next);
+      this.startHeartbeatLoop();
+    } catch (error) {
+      this.errorMessage = parseApiError(error as Error);
+      const fallbackStatus = await this.refreshStatus(conversationId);
+      if (fallbackStatus && fallbackStatus.available && fallbackStatus.status !== 'ended') {
+        this.ensureStreamStarted(fallbackStatus);
+      }
+    } finally {
+      if (this.busyAction === 'takeover') this.busyAction = '';
+    }
+  }
+
+  minimizeToPip(): void {
+    if (this.displayMode === 'closed') return;
+    if (this.displayMode === 'takeover') {
+      void this.pauseTakeover('mini');
+      return;
+    }
+    this.displayMode = 'mini';
+    this.resetZoom();
+  }
+
+  expandToWatch(): void {
+    if (this.displayMode === 'closed') return;
+    this.displayMode = 'watch';
+    this.resetZoom();
+  }
+
+  async pauseTakeover(targetMode: BrowserLiveDisplayMode = 'watch'): Promise<void> {
+    if (!this.conversationId) {
+      this.displayMode = 'closed';
+      this.applyPrivacyMode(false);
+      return;
+    }
+    this.busyAction = 'release';
+    this.keyboardOpen = false;
+    this.dragSliderMode = false;
+    this.focus = undefined;
+    this.resetZoom();
+    this.applyPrivacyMode(false);
+    this.stopHeartbeatLoop();
+    try {
+      await this.releaseControlIfOwned();
+      if (this.displayMode !== 'closed') {
+        this.displayMode = targetMode;
+      }
+    } catch (error) {
+      this.errorMessage = parseApiError(error as Error);
+      if (this.displayMode !== 'closed') {
+        this.displayMode = targetMode;
+      }
+    } finally {
+      if (this.busyAction === 'release') this.busyAction = '';
+    }
+  }
+
+  async completeHandback(): Promise<void> {
+    if (!this.conversationId) return;
+    const convId = this.conversationId;
+    const epoch = this.status?.ownControl ? this.status.controlEpoch : undefined;
+    this.busyAction = 'handback';
+    this.errorMessage = '';
+    this.keyboardOpen = false;
+    this.dragSliderMode = false;
+    this.focus = undefined;
+    this.resetZoom();
+    this.applyPrivacyMode(false);
+    this.stopHeartbeatLoop();
+    try {
+      const next = await this.access.handback(convId, this.clientId(), epoch);
+      this.updateStatusCache(convId, next);
+      this.displayMode = 'mini';
+    } catch (error) {
+      this.errorMessage = parseApiError(error as Error);
+    } finally {
+      if (this.busyAction === 'handback') this.busyAction = '';
+    }
+  }
+
+  async stopTask(targetConversationId: string = ''): Promise<void> {
+    const convId = targetConversationId || this.conversationId;
+    if (!convId) return;
+    this.busyAction = 'stop';
+    this.errorMessage = '';
+    try {
+      if (this.dcOpen && convId === this.conversationId && this.status?.ownControl) {
+        const dcPayload: DcStopTaskPayload = { type: 'stop_task' };
+        this.sendDcControl(dcPayload);
+      }
+      await this.access.stopTask(convId, this.clientId());
+      this.conversationStatuses.delete(convId);
+      this.statusRevision++;
+      if (convId === this.conversationId) {
+        this.closeInternal(false);
+      }
+    } catch (error) {
+      this.errorMessage = parseApiError(error as Error);
+    } finally {
+      if (this.busyAction === 'stop') this.busyAction = '';
+    }
+  }
+
+  async toggleViewportPreset(): Promise<void> {
+    if (!this.conversationId || !this.status) return;
+    const nextPreset: BrowserViewportPreset = this.status.viewport.preset === 'mobile' ? 'desktop' : 'mobile';
+    this.busyAction = 'viewport';
+    this.errorMessage = '';
+    this.resetZoom();
+    try {
+      if (this.dcOpen) {
+        const dcPayload: DcViewportPayload = { type: 'viewport', preset: nextPreset };
+        this.sendDcControl(dcPayload);
+      }
+      const epoch = this.status.ownControl ? this.status.controlEpoch : undefined;
+      const next = await this.access.setViewportPreset(this.conversationId, this.clientId(), nextPreset, epoch);
+      this.updateStatusCache(this.conversationId, next);
+    } catch (error) {
+      this.errorMessage = parseApiError(error as Error);
+    } finally {
+      if (this.busyAction === 'viewport') this.busyAction = '';
+    }
+  }
+
+  sendInteractiveInput(event: BrowserInteractiveEvent): void {
+    const convId = this.conversationId;
+    const st = this.status;
+    if (!convId || !st || !st.ownControl || st.controlEpoch <= 0) return;
+    const seq = ++this.inputSeq;
+    const epoch = st.controlEpoch;
+    if (this.dcOpen) {
+      const payload: DcInputPayload = { type: 'input', epoch, seq, event };
+      if (this.sendDcControl(payload)) {
+        return;
+      }
+    }
+    void this.access.sendInput(convId, this.clientId(), epoch, seq, event).catch((error: Error): void => {
+      const msg = parseApiError(error);
+      if (msg.includes('CONTROL_LOST') || msg.includes('CONTROL_BUSY')) {
+        this.errorMessage = msg;
+        void this.refreshStatus(convId);
+      }
+    });
+  }
+
+  updateTransform(scale: number, offsetX: number, offsetY: number, containerWidth: number, containerHeight: number): void {
+    const clamped = clampSurfaceTransform(scale, offsetX, offsetY, containerWidth, containerHeight);
+    this.zoomScale = clamped.scale;
+    this.panOffsetX = clamped.offsetX;
+    this.panOffsetY = clamped.offsetY;
+  }
+
+  resetZoom(): void {
+    this.zoomScale = 1;
+    this.panOffsetX = 0;
+    this.panOffsetY = 0;
+  }
+
+  close(): void {
+    this.closeInternal(true);
+  }
+
+  onAppBackground(): void {
+    if (this.displayMode === 'takeover' || this.status?.ownControl) {
+      this.applyPrivacyMode(false);
+      this.keyboardOpen = false;
+      this.dragSliderMode = false;
+      this.stopHeartbeatLoop();
+      void this.releaseControlIfOwned();
+      if (this.displayMode === 'takeover') {
+        this.displayMode = 'watch';
+      }
+    }
+  }
+
+  resetForGatewaySwitch(): void {
+    this.closeInternal(false);
+    this.conversationStatuses.clear();
+    this.statusRevision++;
+  }
+
+  attachWebBridge(sender: (rawJson: string) => void): void {
+    this.webBridgeSender = sender;
+    this.webBridgeReady = false;
+  }
+
+  detachWebBridge(): void {
+    this.webBridgeSender = undefined;
+    this.webBridgeReady = false;
+    this.pendingWebMessages = [];
+    this.dcOpen = false;
+    this.webrtcPlaying = false;
+  }
+
+  handleWebMessage(rawJson: string): void {
+    let message: InboundWebMessage;
+    try {
+      message = JSON.parse(rawJson) as InboundWebMessage;
+    } catch (_) {
+      return;
+    }
+    if (!message || typeof message.type !== 'string') return;
+    if (message.type === 'ready') {
+      this.webBridgeReady = true;
+      this.flushPendingWebMessages();
+      if (this.displayMode !== 'closed' && this.status && this.status.webrtcAvailable && !this.activeRequestId) {
+        this.startWebRtcView(this.conversationId, this.status.mode);
+      }
+      return;
+    }
+    if (message.type === 'signal' && message.signal && this.activeRequestId) {
+      const frame: PreviewSignalFrame = {
+        type: 'signal',
+        requestId: this.activeRequestId,
+        signal: message.signal
+      };
+      realtimeClient.sendBrowserPreview(frame);
+      return;
+    }
+    if (message.type === 'playing') {
+      this.webrtcPlaying = true;
+      this.quality = 'normal';
+      this.stopSnapshotLoop();
+      return;
+    }
+    if (message.type === 'video_size') {
+      const width = typeof message.width === 'number' && Number.isFinite(message.width) ? message.width : 0;
+      const height = typeof message.height === 'number' && Number.isFinite(message.height) ? message.height : 0;
+      if (width > 0 && height > 0) {
+        this.videoWidth = width;
+        this.videoHeight = height;
+      }
+      return;
+    }
+    if (message.type === 'quality') {
+      const nextQuality: BrowserLiveQuality =
+        message.quality === 'low' ? 'low' : message.quality === 'snapshot' ? 'snapshot' : 'normal';
+      this.quality = nextQuality;
+      if (this.activeRequestId) {
+        const frame: PreviewQualityFrame = {
+          type: 'quality',
+          requestId: this.activeRequestId,
+          quality: nextQuality
+        };
+        realtimeClient.sendBrowserPreview(frame);
+      }
+      if (nextQuality === 'snapshot') {
+        this.webrtcPlaying = false;
+        this.startSnapshotLoop();
+      } else {
+        this.stopSnapshotLoop();
+      }
+      return;
+    }
+    if (message.type === 'dc_open') {
+      this.dcOpen = true;
+      return;
+    }
+    if (message.type === 'dc_close') {
+      this.dcOpen = false;
+      return;
+    }
+    if (message.type === 'dc_message' && message.payload) {
+      this.handleDataChannelMessage(message.payload as InboundDcMessage);
+    }
+  }
+
+  private handleDataChannelMessage(msg: InboundDcMessage): void {
+    if (!msg || typeof msg.type !== 'string') return;
+    if (msg.type === 'status' && msg.snapshot) {
+      const parsed = parseBrowserLiveStatus(msg.snapshot);
+      if (parsed && this.conversationId) {
+        this.updateStatusCache(this.conversationId, parsed);
+        if (!parsed.available || parsed.status === 'ended') {
+          this.closeInternal(false);
+        }
+      }
+      return;
+    }
+    if (msg.type === 'focus' && msg.focus) {
+      const parsedFocus = parseRemoteFocusInfo(msg.focus);
+      if (parsedFocus) {
+        this.applyFocusUpdate(parsedFocus);
+      }
+      return;
+    }
+    if (msg.type === 'privacy_pause') {
+      const active = msg.active === true;
+      this.privacyPaused = active && !(this.status?.ownControl === true);
+      this.privacyOwner = typeof msg.controlOwner === 'string' ? msg.controlOwner : '';
+      return;
+    }
+    if (msg.type === 'error') {
+      const errText = typeof msg.message === 'string' && msg.message ? msg.message : (msg.code ?? 'BROWSER_LIVE_ERROR');
+      this.errorMessage = errText;
+      if (msg.code === 'BROWSER_CONTROL_LOST' || msg.code === 'BROWSER_CONTROL_BUSY') {
+        if (this.conversationId) {
+          void this.refreshStatus(this.conversationId);
+        }
+      }
+    }
+  }
+
+  private handleInboundPreviewFrame(payload: Object): void {
+    const msg = payload as InboundPreviewMessage;
+    if (!msg || typeof msg.type !== 'string') return;
+    if (!this.activeRequestId || msg.requestId !== this.activeRequestId) return;
+    if (msg.type === 'accepted') {
+      this.webrtcAccepted = true;
+      const bridgeMsg: WebBridgeAcceptedMessage = {
+        type: 'accepted',
+        ice: msg.ice,
+        dataChannel: msg.dataChannel === true
+      };
+      this.postToWebBridge(bridgeMsg);
+      this.startRenewTimer();
+      return;
+    }
+    if (msg.type === 'signal' && msg.signal) {
+      const bridgeMsg: WebBridgeSignalMessage = {
+        type: 'signal',
+        signal: msg.signal
+      };
+      this.postToWebBridge(bridgeMsg);
+      return;
+    }
+    if (msg.type === 'quality') {
+      const q: BrowserLiveQuality =
+        msg.quality === 'low' ? 'low' : msg.quality === 'snapshot' ? 'snapshot' : 'normal';
+      this.quality = q;
+      if (q === 'snapshot') {
+        this.webrtcPlaying = false;
+        this.startSnapshotLoop();
+      }
+      return;
+    }
+    if (msg.type === 'closed') {
+      this.stopRenewTimer();
+      this.activeRequestId = '';
+      this.webrtcRequestedConversation = '';
+      this.webrtcAccepted = false;
+      this.webrtcPlaying = false;
+      this.dcOpen = false;
+      const stopMsg: WebBridgeStopMessage = { type: 'stop' };
+      this.postToWebBridge(stopMsg);
+      if (this.displayMode !== 'closed' && this.status?.available && this.status.status !== 'ended') {
+        this.quality = 'snapshot';
+        this.startSnapshotLoop();
+      }
+    }
+  }
+
+  private handleBrowserLiveUpdatedEvent(event: XopcEvent): void {
+    const update = parseBrowserLiveUpdatedEvent(event.data);
+    if (!update) return;
+    const convId = update.conversationId;
+    const incoming = update.status;
+    if (!incoming.available || incoming.status === 'ended') {
+      this.updateStatusCache(convId, incoming);
+      if (convId === this.conversationId && this.displayMode !== 'closed') {
+        this.closeInternal(false);
+      }
+      return;
+    }
+    if (convId === this.conversationId && this.status?.ownControl
+      && incoming.status === 'human' && incoming.controlEpoch === this.status.controlEpoch) {
+      const merged: BrowserLiveStatus = {
+        available: incoming.available,
+        mode: incoming.mode,
+        interactive: incoming.interactive,
+        webrtcAvailable: incoming.webrtcAvailable,
+        status: incoming.status,
+        browserSessionId: incoming.browserSessionId,
+        assistanceId: incoming.assistanceId,
+        reason: incoming.reason,
+        url: incoming.url,
+        title: incoming.title,
+        viewport: incoming.viewport,
+        ownControl: true,
+        controlOwner: incoming.controlOwner ?? this.status.controlOwner,
+        controlEpoch: incoming.controlEpoch,
+        privacyPaused: false,
+        focus: this.focus
+      };
+      this.updateStatusCache(convId, merged);
+      return;
+    }
+    this.updateStatusCache(convId, incoming);
+    if (convId === this.conversationId && this.displayMode !== 'closed') {
+      const privacyMsg: WebBridgePrivacyMessage = {
+        type: 'privacy',
+        active: this.privacyPaused
+      };
+      this.postToWebBridge(privacyMsg);
+    }
+  }
+
+  private ensureStreamStarted(st: BrowserLiveStatus): void {
+    if (!this.conversationId) return;
+    if (st.webrtcAvailable) {
+      if (this.webrtcRequestedConversation !== this.conversationId || !this.activeRequestId) {
+        this.startWebRtcView(this.conversationId, st.mode);
+      }
+    } else {
+      this.quality = 'snapshot';
+      this.startSnapshotLoop();
+    }
+  }
+
+  private startWebRtcView(conversationId: string, mode: 'managed' | 'extension'): void {
+    this.stopRenewTimer();
+    if (this.activeRequestId) {
+      const closeFrame: PreviewCloseFrame = { type: 'close', requestId: this.activeRequestId };
+      realtimeClient.sendBrowserPreview(closeFrame);
+    }
+    const requestId = util.generateRandomUUID(true);
+    this.activeRequestId = requestId;
+    this.webrtcRequestedConversation = conversationId;
+    this.webrtcAccepted = false;
+    this.webrtcPlaying = false;
+    this.dcOpen = false;
+    this.quality = 'normal';
+    const viewFrame: PreviewViewFrame = {
+      type: 'view',
+      requestId,
+      conversationId,
+      mode,
+      clientId: this.clientId()
+    };
+    const sent = realtimeClient.sendBrowserPreview(viewFrame);
+    if (!sent) {
+      this.activeRequestId = '';
+      this.webrtcRequestedConversation = '';
+      this.quality = 'snapshot';
+      this.startSnapshotLoop();
+    }
+  }
+
+  private startRenewTimer(): void {
+    this.stopRenewTimer();
+    this.renewTimer = setInterval((): void => {
+      if (!this.activeRequestId || this.displayMode === 'closed') {
+        this.stopRenewTimer();
+        return;
+      }
+      const frame: PreviewRenewFrame = { type: 'renew', requestId: this.activeRequestId };
+      realtimeClient.sendBrowserPreview(frame);
+    }, WEBRTC_RENEW_INTERVAL_MS);
+  }
+
+  private stopRenewTimer(): void {
+    if (this.renewTimer !== -1) {
+      clearInterval(this.renewTimer);
+      this.renewTimer = -1;
+    }
+  }
+
+  private startHeartbeatLoop(): void {
+    this.stopHeartbeatLoop();
+    this.heartbeatTimer = setInterval((): void => {
+      const convId = this.conversationId;
+      const st = this.status;
+      if (!convId || !st || !st.ownControl || st.controlEpoch <= 0 || this.displayMode !== 'takeover') {
+        this.stopHeartbeatLoop();
+        return;
+      }
+      if (this.dcOpen) {
+        const dcHeartbeat: DcHeartbeatPayload = { type: 'heartbeat', epoch: st.controlEpoch };
+        if (this.sendDcControl(dcHeartbeat)) {
+          return;
+        }
+      }
+      void this.access.heartbeat(convId, this.clientId(), st.controlEpoch).then((updated: BrowserLiveStatus): void => {
+        this.updateStatusCache(convId, updated);
+      }).catch((error: Error): void => {
+        hilog.warn(0x0000, 'XopcBrowserLive', 'Takeover heartbeat failed: %{public}s', parseApiError(error));
+        void this.refreshStatus(convId);
+      });
+    }, CONTROL_HEARTBEAT_INTERVAL_MS);
+  }
+
+  private stopHeartbeatLoop(): void {
+    if (this.heartbeatTimer !== -1) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = -1;
+    }
+  }
+
+  private startSnapshotLoop(): void {
+    if (this.snapshotPolling || this.displayMode === 'closed' || !this.conversationId) return;
+    this.snapshotPolling = true;
+    const token = ++this.snapshotLoopToken;
+    void this.runSnapshotLoop(token);
+  }
+
+  private stopSnapshotLoop(): void {
+    this.snapshotPolling = false;
+    this.snapshotLoopToken++;
+  }
+
+  private async runSnapshotLoop(token: number): Promise<void> {
+    while (token === this.snapshotLoopToken && this.snapshotPolling && this.displayMode !== 'closed') {
+      const convId = this.conversationId;
+      if (!convId) break;
+      try {
+        const result = await this.access.fetchSnapshotFrame(convId, this.clientId(), this.snapshotSeq);
+        if (token !== this.snapshotLoopToken) break;
+        if (result.kind === 'unavailable') {
+          this.stopSnapshotLoop();
+          void this.refreshStatus(convId);
+          break;
+        }
+        if (result.kind === 'privacy_paused') {
+          this.privacyPaused = !(this.status?.ownControl === true);
+          this.releaseSnapshotPixelMap();
+          await this.sleep(SNAPSHOT_RETRY_DELAY_MS);
+          continue;
+        }
+        if (result.kind === 'frame' && result.bytes) {
+          this.privacyPaused = false;
+          this.snapshotSeq = result.seq;
+          if (result.width > 0 && result.height > 0) {
+            this.videoWidth = result.width;
+            this.videoHeight = result.height;
+          }
+          await this.decodeSnapshotBytes(result.bytes, token);
+          continue;
+        }
+        await this.sleep(150);
+      } catch (_) {
+        if (token !== this.snapshotLoopToken) break;
+        await this.sleep(SNAPSHOT_RETRY_DELAY_MS);
+      }
+    }
+    if (token === this.snapshotLoopToken) {
+      this.snapshotPolling = false;
+    }
+  }
+
+  private async decodeSnapshotBytes(bytes: ArrayBuffer, token: number): Promise<void> {
+    let source: image.ImageSource | undefined = undefined;
+    try {
+      source = image.createImageSource(bytes);
+      const nextMap = await source.createPixelMap();
+      if (token !== this.snapshotLoopToken || this.displayMode === 'closed') {
+        await nextMap.release();
+        return;
+      }
+      const oldMap = this.snapshotPixelMap;
+      this.snapshotPixelMap = nextMap;
+      if (oldMap) {
+        void oldMap.release().catch((): void => {});
+      }
+    } catch (_) {
+      // Ignore transient JPEG decode errors.
+    } finally {
+      if (source) {
+        void source.release().catch((): void => {});
+      }
+    }
+  }
+
+  private releaseSnapshotPixelMap(): void {
+    const oldMap = this.snapshotPixelMap;
+    this.snapshotPixelMap = undefined;
+    if (oldMap) {
+      void oldMap.release().catch((): void => {});
+    }
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise<void>((resolve: () => void): void => {
+      setTimeout(resolve, ms);
+    });
+  }
+
+  private sendDcControl(payload: Object): boolean {
+    if (!this.dcOpen || !this.webBridgeReady || !this.webBridgeSender) return false;
+    const msg: WebBridgeDcSendMessage = { type: 'dc_send', payload };
+    this.postToWebBridge(msg);
+    return true;
+  }
+
+  private postToWebBridge(payload: Object): void {
+    const raw = JSON.stringify(payload);
+    if (this.webBridgeReady && this.webBridgeSender) {
+      try {
+        this.webBridgeSender(raw);
+      } catch (_) {}
+      return;
+    }
+    if (this.pendingWebMessages.length < 32) {
+      this.pendingWebMessages.push(raw);
+    }
+  }
+
+  private flushPendingWebMessages(): void {
+    if (!this.webBridgeReady || !this.webBridgeSender || this.pendingWebMessages.length === 0) return;
+    const queued = this.pendingWebMessages.slice();
+    this.pendingWebMessages = [];
+    for (let i = 0; i < queued.length; i++) {
+      try {
+        this.webBridgeSender(queued[i]);
+      } catch (_) {}
+    }
+  }
+
+  private async releaseControlIfOwned(): Promise<void> {
+    const convId = this.conversationId;
+    const st = this.status;
+    if (!convId || !st || !st.ownControl) return;
+    try {
+      const updated = await this.access.release(convId, this.clientId(), st.controlEpoch);
+      if (updated) {
+        this.updateStatusCache(convId, updated);
+      }
+    } catch (_) {}
+  }
+
+  private teardownMediaTransport(): void {
+    this.stopRenewTimer();
+    this.stopHeartbeatLoop();
+    this.stopSnapshotLoop();
+    if (this.activeRequestId) {
+      const closeFrame: PreviewCloseFrame = { type: 'close', requestId: this.activeRequestId };
+      realtimeClient.sendBrowserPreview(closeFrame);
+      this.activeRequestId = '';
+    }
+    this.webrtcRequestedConversation = '';
+    this.webrtcAccepted = false;
+    this.webrtcPlaying = false;
+    this.dcOpen = false;
+    this.snapshotSeq = 0;
+    this.videoWidth = 0;
+    this.videoHeight = 0;
+    this.pendingWebMessages = [];
+    const stopMsg: WebBridgeStopMessage = { type: 'stop' };
+    this.postToWebBridge(stopMsg);
+    this.releaseSnapshotPixelMap();
+  }
+
+  private closeInternal(releaseControl: boolean): void {
+    if (releaseControl) {
+      void this.releaseControlIfOwned();
+    }
+    this.applyPrivacyMode(false);
+    this.teardownMediaTransport();
+    this.displayMode = 'closed';
+    this.conversationId = '';
+    this.status = undefined;
+    this.focus = undefined;
+    this.privacyPaused = false;
+    this.privacyOwner = '';
+    this.errorMessage = '';
+    this.busyAction = '';
+    this.dragSliderMode = false;
+    this.keyboardOpen = false;
+    this.resetZoom();
+  }
+}
+
+export const browserLiveController: XopcBrowserLiveController = new XopcBrowserLiveController();

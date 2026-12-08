@@ -1,12 +1,39 @@
-import type { BrowserInteractiveInput, ManagedBrowserFrame, ManagedBrowserLiveHandle, ManagedBrowserViewport } from './drivers/browser-driver.js';
-import { browserAssistance } from './assistance.js';
+import type {
+  ManagedDataChannelClientMessage,
+  ManagedDataChannelServerMessage,
+  ManagedViewportPreset,
+  RemoteFocusInfo,
+} from '@xopcai/browser-control-contract';
+import {
+  BROWSER_PREVIEW_LEASE_MS,
+  type BrowserPreviewQuality,
+  type BrowserPreviewServerMessage,
+  type BrowserPreviewSignal,
+} from '@xopcai/realtime-protocol';
+
+import { browserPreviewIce } from '../realtime/browser-preview-ice.js';
 import { createLogger } from '../utils/logger.js';
+import { browserAssistance, cancelBrowserAssistance } from './assistance.js';
+import type {
+  BrowserInteractiveInput,
+  BrowserInteractiveKey,
+  ManagedBrowserFrame,
+  ManagedBrowserLiveHandle,
+  ManagedBrowserViewport,
+  ManagedWebRtcPublisherSession,
+} from './drivers/browser-driver.js';
 
 const log = createLogger('ManagedBrowserLive');
 
 export const MANAGED_BROWSER_CONTROL_LEASE_MS = 10_000;
 const SCREENCAST_IDLE_STOP_MS = 15_000;
-const MAX_PENDING_INPUTS = 16;
+const MAX_PENDING_INPUTS = 32;
+const MAX_WEBRTC_VIEWERS_PER_CONVERSATION = 2;
+
+const ALLOWED_KEYS = new Set<BrowserInteractiveKey>([
+  'Enter', 'Backspace', 'Tab', 'Escape', 'Delete', 'Home', 'End',
+  'PageUp', 'PageDown', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+]);
 
 export interface ManagedBrowserActor {
   actorKey: string;
@@ -18,6 +45,7 @@ export interface ManagedBrowserLiveSnapshot {
   available: boolean;
   mode: 'managed';
   interactive: boolean;
+  webrtcAvailable: boolean;
   status: 'running' | 'needs_user' | 'human' | 'ended';
   browserSessionId?: string;
   assistanceId?: string;
@@ -29,6 +57,7 @@ export interface ManagedBrowserLiveSnapshot {
   controlOwner?: string;
   controlEpoch: number;
   privacyPaused: boolean;
+  focus?: RemoteFocusInfo;
 }
 
 export interface ManagedBrowserStoredFrame extends ManagedBrowserFrame {
@@ -40,6 +69,13 @@ export type ManagedBrowserFrameResult =
   | { kind: 'empty' }
   | { kind: 'privacy_paused' }
   | { kind: 'unavailable' };
+
+export interface ManagedWebRtcViewerPeer {
+  peerId: string;
+  actor: ManagedBrowserActor;
+  isActive: () => boolean;
+  send: (message: BrowserPreviewServerMessage) => void;
+}
 
 export class ManagedBrowserLiveError extends Error {
   constructor(readonly code: string, message: string, readonly status = 409) {
@@ -62,6 +98,15 @@ interface FrameWaiter {
   resolve: (result: ManagedBrowserFrameResult) => void;
 }
 
+interface WebRtcViewerSession {
+  requestId: string;
+  conversationId: string;
+  peer: ManagedWebRtcViewerPeer;
+  publisher?: ManagedWebRtcPublisherSession;
+  expiresAt: number;
+  closed: boolean;
+}
+
 interface ManagedLiveEntry {
   conversationId: string;
   browserSessionId: string;
@@ -70,14 +115,22 @@ interface ManagedLiveEntry {
   title: string;
   controlEpoch: number;
   controlOwner?: ControlLease;
+  latestFocus?: RemoteFocusInfo;
+  focusProbeStop?: () => Promise<void>;
   screencastStop?: () => Promise<void>;
   screencastStarting?: Promise<void>;
   lastFramePollAt: number;
   frameSeq: number;
   latestFrame?: ManagedBrowserStoredFrame;
   frameWaiters: Set<FrameWaiter>;
+  webrtcViewers: Map<string, WebRtcViewerSession>;
   inputQueue: Promise<unknown>;
   pendingInputs: number;
+  pendingMoveEvent?: {
+    actorKey: string;
+    epoch: number;
+    event: Extract<BrowserInteractiveInput, { kind: 'pointer' }>;
+  };
   closed: boolean;
 }
 
@@ -88,11 +141,56 @@ export interface ManagedBrowserLiveRuntimeDeps {
   unpinSession: (conversationId: string) => void;
   setHumanControlled?: (conversationId: string, active: boolean) => void;
   resumeBrowserAssistance: (conversationId: string, waitId: string) => void;
+  abortRun?: (conversationId: string) => Promise<void> | void;
   onStatusChanged?: (conversationId: string, status: ManagedBrowserLiveSnapshot) => void;
+}
+
+function validateDataChannelEvent(raw: unknown): BrowserInteractiveInput | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const candidate = raw as Record<string, unknown>;
+  if (candidate.kind === 'pointer') {
+    const phase = candidate.phase;
+    const x = candidate.x;
+    const y = candidate.y;
+    const button = candidate.button;
+    const inputMode = candidate.inputMode;
+    if (
+      (phase !== 'down' && phase !== 'move' && phase !== 'up' && phase !== 'cancel' && phase !== 'click')
+      || typeof x !== 'number' || !Number.isFinite(x) || x < 0 || x > 1
+      || typeof y !== 'number' || !Number.isFinite(y) || y < 0 || y > 1
+      || (button !== undefined && button !== 'left' && button !== 'right' && button !== 'middle')
+      || (inputMode !== undefined && inputMode !== 'touch' && inputMode !== 'mouse')
+    ) return undefined;
+    return { kind: 'pointer', phase, x, y, ...(button ? { button } : {}), ...(inputMode ? { inputMode } : {}) };
+  }
+  if (candidate.kind === 'wheel') {
+    const { x, y, deltaX, deltaY } = candidate;
+    if (
+      typeof x !== 'number' || !Number.isFinite(x) || x < 0 || x > 1
+      || typeof y !== 'number' || !Number.isFinite(y) || y < 0 || y > 1
+      || typeof deltaX !== 'number' || !Number.isFinite(deltaX) || deltaX < -2000 || deltaX > 2000
+      || typeof deltaY !== 'number' || !Number.isFinite(deltaY) || deltaY < -2000 || deltaY > 2000
+    ) return undefined;
+    return { kind: 'wheel', x, y, deltaX, deltaY };
+  }
+  if (candidate.kind === 'text') {
+    if (typeof candidate.text !== 'string' || candidate.text.length < 1 || candidate.text.length > 1024) return undefined;
+    return { kind: 'text', text: candidate.text };
+  }
+  if (candidate.kind === 'key') {
+    if (typeof candidate.key !== 'string' || !ALLOWED_KEYS.has(candidate.key as BrowserInteractiveKey)) return undefined;
+    return { kind: 'key', key: candidate.key as BrowserInteractiveKey };
+  }
+  if (candidate.kind === 'navigate') {
+    if (candidate.action !== 'back' && candidate.action !== 'forward' && candidate.action !== 'reload') return undefined;
+    return { kind: 'navigate', action: candidate.action };
+  }
+  return undefined;
 }
 
 export class ManagedBrowserLiveRuntime {
   private readonly entries = new Map<string, ManagedLiveEntry>();
+  private readonly webrtcByRequestId = new Map<string, WebRtcViewerSession>();
   private readonly sweepTimer: ReturnType<typeof setInterval>;
 
   constructor(private readonly deps: ManagedBrowserLiveRuntimeDeps) {
@@ -113,9 +211,11 @@ export class ManagedBrowserLiveRuntime {
   ): void {
     const existing = this.entries.get(conversationId);
     if (existing && existing.browserSessionId === source.browserSessionId && !existing.closed) {
+      const changed = existing.url !== source.url || existing.title !== source.title;
       existing.handle = source.handle;
       existing.url = source.url;
       existing.title = source.title;
+      if (changed) this.emitStatusChanged(conversationId);
       return;
     }
     if (existing) this.clearSource(conversationId);
@@ -129,11 +229,17 @@ export class ManagedBrowserLiveRuntime {
       lastFramePollAt: 0,
       frameSeq: 0,
       frameWaiters: new Set(),
+      webrtcViewers: new Map(),
       inputQueue: Promise.resolve(),
       pendingInputs: 0,
       closed: false,
     };
     this.entries.set(conversationId, entry);
+    this.emitStatusChanged(conversationId);
+  }
+
+  notifyNeedsUser(conversationId: string): void {
+    this.emitStatusChanged(conversationId);
   }
 
   clearSource(conversationId: string): void {
@@ -141,15 +247,33 @@ export class ManagedBrowserLiveRuntime {
     if (!entry) return;
     entry.closed = true;
     this.entries.delete(conversationId);
+    this.stopFocusProbe(entry);
     this.deps.setHumanControlled?.(conversationId, false);
     this.deps.unpinSession(conversationId);
     for (const waiter of entry.frameWaiters) {
       waiter.resolve({ kind: 'unavailable' });
     }
     entry.frameWaiters.clear();
+    for (const viewer of [...entry.webrtcViewers.values()]) {
+      this.closeWebRtcSessionInternal(entry, viewer, 'ended');
+    }
     const stop = entry.screencastStop;
     entry.screencastStop = undefined;
     if (stop) void stop().catch(() => {});
+    this.deps.onStatusChanged?.(conversationId, {
+      available: false,
+      mode: 'managed',
+      interactive: false,
+      webrtcAvailable: false,
+      status: 'ended',
+      browserSessionId: entry.browserSessionId,
+      url: entry.url,
+      title: entry.title,
+      viewport: entry.handle.getViewport(),
+      ownControl: false,
+      controlEpoch: entry.controlEpoch,
+      privacyPaused: false,
+    });
   }
 
   isSessionPinned(conversationId: string): boolean {
@@ -190,6 +314,7 @@ export class ManagedBrowserLiveRuntime {
       available: true,
       mode: 'managed',
       interactive: true,
+      webrtcAvailable: typeof entry.handle.createWebRtcPublisher === 'function',
       status: state,
       browserSessionId: entry.browserSessionId,
       assistanceId: openWait?.id,
@@ -201,7 +326,121 @@ export class ManagedBrowserLiveRuntime {
       controlOwner: owner?.deviceName,
       controlEpoch: entry.controlEpoch,
       privacyPaused,
+      ...(ownControl && entry.latestFocus ? { focus: entry.latestFocus } : {}),
     };
+  }
+
+  async openWebRtcViewer(
+    conversationId: string,
+    requestId: string,
+    peer: ManagedWebRtcViewerPeer,
+  ): Promise<boolean> {
+    const entry = this.entries.get(conversationId);
+    if (!entry || entry.closed || !this.available(conversationId) || !entry.handle.createWebRtcPublisher) {
+      peer.send({ type: 'closed', requestId, reason: 'unavailable' });
+      return false;
+    }
+    if (this.webrtcByRequestId.has(requestId) || entry.webrtcViewers.size >= MAX_WEBRTC_VIEWERS_PER_CONVERSATION) {
+      peer.send({ type: 'closed', requestId, reason: 'busy' });
+      return false;
+    }
+    const viewer: WebRtcViewerSession = {
+      requestId,
+      conversationId,
+      peer,
+      expiresAt: Date.now() + BROWSER_PREVIEW_LEASE_MS,
+      closed: false,
+    };
+    entry.webrtcViewers.set(requestId, viewer);
+    this.webrtcByRequestId.set(requestId, viewer);
+
+    const ice = browserPreviewIce();
+    try {
+      const publisher = await entry.handle.createWebRtcPublisher(ice, {
+        onSignal: (signal) => {
+          if (!viewer.closed && viewer.peer.isActive()) {
+            viewer.peer.send({ type: 'signal', requestId, signal });
+          }
+        },
+        onControl: (message) => {
+          void this.handleDataChannelControl(entry, viewer, message);
+        },
+        onClosed: (reason) => {
+          this.closeWebRtcSessionInternal(entry, viewer, reason);
+        },
+      });
+      if (!publisher || viewer.closed || entry.closed) {
+        await publisher?.close().catch(() => {});
+        this.closeWebRtcSessionInternal(entry, viewer, 'unavailable');
+        return false;
+      }
+      viewer.publisher = publisher;
+      this.expireControlLeaseIfNeeded(entry);
+      const isPrivacyPaused = Boolean(entry.controlOwner && entry.controlOwner.actorKey !== peer.actor.actorKey);
+      if (isPrivacyPaused) {
+        publisher.setPrivacyPaused(true, entry.controlOwner?.deviceName);
+      }
+      peer.send({ type: 'accepted', requestId, ice, mode: 'managed', dataChannel: true });
+      peer.send({ type: 'lease', requestId });
+      void this.ensureScreencast(entry).then(() => {
+        if (!viewer.closed && !isPrivacyPaused && entry.latestFrame) {
+          publisher.pushFrame(entry.latestFrame);
+        }
+      }).catch((err) => {
+        log.warn({ err, conversationId }, 'Failed to start managed screencast for WebRTC viewer');
+      });
+      return true;
+    } catch (error) {
+      log.warn({ err: error, conversationId }, 'Failed to open Chromium WebRTC publisher; viewer will fall back to snapshot');
+      this.closeWebRtcSessionInternal(entry, viewer, 'unavailable');
+      return false;
+    }
+  }
+
+  hasWebRtcRequest(requestId: string): boolean {
+    return this.webrtcByRequestId.has(requestId);
+  }
+
+  async handleWebRtcSignal(requestId: string, peerId: string, signal: BrowserPreviewSignal): Promise<void> {
+    const viewer = this.webrtcByRequestId.get(requestId);
+    if (!viewer || viewer.closed || viewer.peer.peerId !== peerId || !viewer.publisher) return;
+    viewer.expiresAt = Date.now() + BROWSER_PREVIEW_LEASE_MS;
+    await viewer.publisher.handleSignal(signal);
+  }
+
+  renewWebRtcViewer(requestId: string, peerId: string): void {
+    const viewer = this.webrtcByRequestId.get(requestId);
+    if (!viewer || viewer.closed || viewer.peer.peerId !== peerId) return;
+    viewer.expiresAt = Date.now() + BROWSER_PREVIEW_LEASE_MS;
+    viewer.peer.send({ type: 'lease', requestId });
+  }
+
+  setWebRtcQuality(requestId: string, peerId: string, quality: BrowserPreviewQuality): void {
+    const viewer = this.webrtcByRequestId.get(requestId);
+    if (!viewer || viewer.closed || viewer.peer.peerId !== peerId) return;
+    viewer.publisher?.setQuality(quality);
+    viewer.peer.send({ type: 'quality', requestId, quality });
+  }
+
+  closeWebRtcViewer(requestId: string, peerId?: string): void {
+    const viewer = this.webrtcByRequestId.get(requestId);
+    if (!viewer || (peerId && viewer.peer.peerId !== peerId)) return;
+    const entry = this.entries.get(viewer.conversationId);
+    if (entry) {
+      this.closeWebRtcSessionInternal(entry, viewer, 'ended');
+    } else {
+      viewer.closed = true;
+      this.webrtcByRequestId.delete(requestId);
+      void viewer.publisher?.close().catch(() => {});
+    }
+  }
+
+  closeWebRtcPeer(peerId: string): void {
+    for (const viewer of [...this.webrtcByRequestId.values()]) {
+      if (viewer.peer.peerId === peerId) {
+        this.closeWebRtcViewer(viewer.requestId);
+      }
+    }
   }
 
   async takeover(conversationId: string, actor: ManagedBrowserActor): Promise<ManagedBrowserLiveSnapshot> {
@@ -232,13 +471,14 @@ export class ManagedBrowserLiveRuntime {
         lastSeq: 0,
       };
       this.deps.setHumanControlled?.(conversationId, true);
-      this.notifyPrivacyPauseToOthers(entry, actor.actorKey);
+      this.notifyPrivacyPauseToOthers(entry, actor.actorKey, actor.deviceName);
+      this.startFocusProbe(entry);
     }
     void this.ensureScreencast(entry).catch((err) => {
       log.warn({ err, conversationId }, 'Failed to start managed browser screencast during takeover');
     });
     const snapshot = this.status(conversationId, actor.actorKey)!;
-    this.deps.onStatusChanged?.(conversationId, snapshot);
+    this.emitStatusChanged(conversationId);
     return snapshot;
   }
 
@@ -258,10 +498,12 @@ export class ManagedBrowserLiveRuntime {
     if (entry.controlOwner && entry.controlOwner.actorKey === actorKey
       && (epoch === undefined || entry.controlOwner.epoch === epoch)) {
       entry.controlOwner = undefined;
+      this.stopFocusProbe(entry);
       this.deps.setHumanControlled?.(conversationId, false);
+      this.clearPrivacyPauseForAll(entry);
       if (!this.isSessionPinned(conversationId)) this.deps.unpinSession(conversationId);
       const snapshot = this.status(conversationId, actorKey);
-      if (snapshot) this.deps.onStatusChanged?.(conversationId, snapshot);
+      this.emitStatusChanged(conversationId);
       return snapshot;
     }
     return this.status(conversationId, actorKey);
@@ -276,7 +518,9 @@ export class ManagedBrowserLiveRuntime {
       }
       entry.controlOwner = undefined;
     }
+    this.stopFocusProbe(entry);
     this.deps.setHumanControlled?.(conversationId, false);
+    this.clearPrivacyPauseForAll(entry);
     entry.handle.invalidateRefs();
     const wait = browserAssistance(conversationId);
     if (wait && wait.status === 'open') {
@@ -287,6 +531,7 @@ export class ManagedBrowserLiveRuntime {
       available: false,
       mode: 'managed',
       interactive: false,
+      webrtcAvailable: typeof entry.handle.createWebRtcPublisher === 'function',
       status: 'running',
       browserSessionId: entry.browserSessionId,
       url: entry.handle.getUrl() || entry.url,
@@ -296,8 +541,46 @@ export class ManagedBrowserLiveRuntime {
       controlEpoch: entry.controlEpoch,
       privacyPaused: false,
     };
-    this.deps.onStatusChanged?.(conversationId, snapshot);
+    this.emitStatusChanged(conversationId);
     return snapshot;
+  }
+
+  async setViewportPreset(
+    conversationId: string,
+    actorKey: string,
+    preset: ManagedViewportPreset,
+    epoch?: number,
+  ): Promise<ManagedBrowserLiveSnapshot> {
+    const entry = this.requireLiveEntry(conversationId);
+    this.expireControlLeaseIfNeeded(entry);
+    if (entry.controlOwner && (entry.controlOwner.actorKey !== actorKey || (epoch !== undefined && entry.controlOwner.epoch !== epoch))) {
+      throw new ManagedBrowserLiveError('BROWSER_CONTROL_BUSY', `${entry.controlOwner.deviceName} is currently controlling this browser.`, 409);
+    }
+    if (!entry.handle.setViewportPreset) {
+      throw new ManagedBrowserLiveError('VIEWPORT_UNSUPPORTED', 'Dynamic viewport switching is not supported by this browser driver.', 409);
+    }
+    await entry.handle.setViewportPreset(preset);
+    const snapshot = this.status(conversationId, actorKey)!;
+    this.emitStatusChanged(conversationId);
+    return snapshot;
+  }
+
+  async stopTask(conversationId: string, actorKey: string): Promise<void> {
+    const entry = this.entries.get(conversationId);
+    if (entry && !entry.closed) {
+      entry.controlOwner = undefined;
+      this.stopFocusProbe(entry);
+      this.deps.setHumanControlled?.(conversationId, false);
+      this.clearPrivacyPauseForAll(entry);
+      this.deps.unpinSession(conversationId);
+    }
+    cancelBrowserAssistance(conversationId);
+    await this.deps.abortRun?.(conversationId);
+    if (this.entries.has(conversationId)) {
+      this.emitStatusChanged(conversationId);
+    } else {
+      log.info({ conversationId, actorKey }, 'Stopped managed browser task');
+    }
   }
 
   async input(
@@ -316,11 +599,35 @@ export class ManagedBrowserLiveRuntime {
     if (!Number.isSafeInteger(seq) || seq <= owner.lastSeq) {
       throw new ManagedBrowserLiveError('BROWSER_INPUT_SEQUENCE', 'Stale input sequence.', 409);
     }
+    owner.lastSeq = seq;
+    owner.leaseExpiresAt = Date.now() + MANAGED_BROWSER_CONTROL_LEASE_MS;
+
+    // Coalesce high-frequency pointer moves when inputs are already queued (crucial for smooth slider CAPTCHAs).
+    if (event.kind === 'pointer' && event.phase === 'move' && entry.pendingInputs > 0) {
+      const hadPendingMove = Boolean(entry.pendingMoveEvent);
+      entry.pendingMoveEvent = { actorKey, epoch, event };
+      if (hadPendingMove) return;
+      entry.pendingInputs += 1;
+      const moveWork = entry.inputQueue.catch(() => {}).then(async () => {
+        const latest = entry.pendingMoveEvent;
+        entry.pendingMoveEvent = undefined;
+        if (!latest || entry.closed) return;
+        this.expireControlLeaseIfNeeded(entry);
+        if (!entry.controlOwner || entry.controlOwner.actorKey !== latest.actorKey || entry.controlOwner.epoch !== latest.epoch) {
+          return;
+        }
+        await entry.handle.dispatchInput(latest.event);
+      }).finally(() => {
+        entry.pendingInputs = Math.max(0, entry.pendingInputs - 1);
+      });
+      entry.inputQueue = moveWork;
+      await moveWork;
+      return;
+    }
+
     if (entry.pendingInputs >= MAX_PENDING_INPUTS) {
       throw new ManagedBrowserLiveError('BROWSER_INPUT_BACKPRESSURE', 'Input queue is full.', 429);
     }
-    owner.lastSeq = seq;
-    owner.leaseExpiresAt = Date.now() + MANAGED_BROWSER_CONTROL_LEASE_MS;
     entry.pendingInputs += 1;
     const work = entry.inputQueue.catch(() => {}).then(async () => {
       if (entry.closed) throw new ManagedBrowserLiveError('BROWSER_SESSION_CLOSED', 'Browser session closed.', 404);
@@ -376,6 +683,119 @@ export class ManagedBrowserLiveRuntime {
     });
   }
 
+  private async handleDataChannelControl(
+    entry: ManagedLiveEntry,
+    viewer: WebRtcViewerSession,
+    message: ManagedDataChannelClientMessage,
+  ): Promise<void> {
+    if (entry.closed || viewer.closed) return;
+    const actor = viewer.peer.actor;
+    const send = (payload: ManagedDataChannelServerMessage) => viewer.publisher?.sendControl(payload);
+    try {
+      if (message.type === 'input') {
+        const validated = validateDataChannelEvent(message.event);
+        if (!validated) {
+          send({ type: 'error', code: 'BAD_REQUEST', message: 'Invalid input event.', seq: message.seq });
+          return;
+        }
+        await this.input(entry.conversationId, actor.actorKey, message.epoch, message.seq, validated);
+        send({ type: 'ack', seq: message.seq });
+      } else if (message.type === 'takeover') {
+        const snapshot = await this.takeover(entry.conversationId, actor);
+        send({ type: 'status', snapshot: snapshot as unknown as Record<string, unknown> });
+      } else if (message.type === 'heartbeat') {
+        const snapshot = this.heartbeat(entry.conversationId, actor.actorKey, message.epoch);
+        send({ type: 'status', snapshot: snapshot as unknown as Record<string, unknown> });
+      } else if (message.type === 'release') {
+        const snapshot = this.release(entry.conversationId, actor.actorKey, message.epoch);
+        if (snapshot) send({ type: 'status', snapshot: snapshot as unknown as Record<string, unknown> });
+      } else if (message.type === 'handback') {
+        const snapshot = this.handback(entry.conversationId, actor.actorKey, message.epoch);
+        send({ type: 'status', snapshot: snapshot as unknown as Record<string, unknown> });
+      } else if (message.type === 'viewport') {
+        if (message.preset !== 'mobile' && message.preset !== 'desktop') {
+          send({ type: 'error', code: 'BAD_REQUEST', message: 'Invalid viewport preset.' });
+          return;
+        }
+        const snapshot = await this.setViewportPreset(entry.conversationId, actor.actorKey, message.preset);
+        send({ type: 'status', snapshot: snapshot as unknown as Record<string, unknown> });
+      } else if (message.type === 'stop_task') {
+        await this.stopTask(entry.conversationId, actor.actorKey);
+        send({ type: 'ack' });
+      }
+    } catch (error) {
+      const code = error instanceof ManagedBrowserLiveError ? error.code : 'BROWSER_LIVE_ERROR';
+      const msg = error instanceof Error ? error.message : String(error);
+      send({
+        type: 'error',
+        code,
+        message: msg,
+        ...(message.type === 'input' ? { seq: message.seq } : {}),
+      });
+    }
+  }
+
+  private startFocusProbe(entry: ManagedLiveEntry): void {
+    this.stopFocusProbe(entry);
+    if (!entry.handle.startFocusProbe) return;
+    void entry.handle.startFocusProbe((focus) => {
+      if (entry.closed || !entry.controlOwner) return;
+      entry.latestFocus = focus;
+      const ownerKey = entry.controlOwner.actorKey;
+      for (const viewer of entry.webrtcViewers.values()) {
+        if (!viewer.closed && viewer.peer.actor.actorKey === ownerKey) {
+          viewer.publisher?.sendControl({ type: 'focus', focus });
+        }
+      }
+    }).then((stop) => {
+      if (entry.closed || !entry.controlOwner) {
+        void stop().catch(() => {});
+        return;
+      }
+      entry.focusProbeStop = stop;
+    }).catch(() => {});
+  }
+
+  private stopFocusProbe(entry: ManagedLiveEntry): void {
+    entry.latestFocus = undefined;
+    const stop = entry.focusProbeStop;
+    entry.focusProbeStop = undefined;
+    if (stop) void stop().catch(() => {});
+  }
+
+  private closeWebRtcSessionInternal(
+    entry: ManagedLiveEntry,
+    viewer: WebRtcViewerSession,
+    reason: 'unavailable' | 'ended' | 'expired' | 'busy',
+  ): void {
+    if (viewer.closed) return;
+    viewer.closed = true;
+    entry.webrtcViewers.delete(viewer.requestId);
+    this.webrtcByRequestId.delete(viewer.requestId);
+    const publisher = viewer.publisher;
+    viewer.publisher = undefined;
+    if (publisher) void publisher.close().catch(() => {});
+    if (viewer.peer.isActive()) {
+      viewer.peer.send({ type: 'closed', requestId: viewer.requestId, reason });
+    }
+  }
+
+  private emitStatusChanged(conversationId: string): void {
+    const entry = this.entries.get(conversationId);
+    if (!entry || entry.closed) return;
+    for (const viewer of entry.webrtcViewers.values()) {
+      if (viewer.closed) continue;
+      const perViewer = this.status(conversationId, viewer.peer.actor.actorKey);
+      if (perViewer) {
+        viewer.publisher?.sendControl({ type: 'status', snapshot: perViewer as unknown as Record<string, unknown> });
+      }
+    }
+    const neutral = this.status(conversationId);
+    if (neutral) {
+      this.deps.onStatusChanged?.(conversationId, neutral);
+    }
+  }
+
   private requireLiveEntry(conversationId: string): ManagedLiveEntry {
     const entry = this.entries.get(conversationId);
     if (!entry || entry.closed || !this.available(conversationId)) {
@@ -403,6 +823,12 @@ export class ManagedBrowserLiveRuntime {
           waiter.resolve({ kind: 'frame', frame: stored });
         }
       }
+      for (const viewer of entry.webrtcViewers.values()) {
+        if (viewer.closed || !viewer.publisher) continue;
+        if (!ownerKey || viewer.peer.actor.actorKey === ownerKey) {
+          viewer.publisher.pushFrame(frame);
+        }
+      }
     }).then((stop) => {
       if (entry.closed) {
         void stop().catch(() => {});
@@ -416,10 +842,24 @@ export class ManagedBrowserLiveRuntime {
     await starting;
   }
 
-  private notifyPrivacyPauseToOthers(entry: ManagedLiveEntry, ownerActorKey: string): void {
+  private notifyPrivacyPauseToOthers(entry: ManagedLiveEntry, ownerActorKey: string, ownerDeviceName: string): void {
     for (const waiter of [...entry.frameWaiters]) {
       if (waiter.actorKey !== ownerActorKey) {
         waiter.resolve({ kind: 'privacy_paused' });
+      }
+    }
+    for (const viewer of entry.webrtcViewers.values()) {
+      if (!viewer.closed && viewer.peer.actor.actorKey !== ownerActorKey) {
+        viewer.publisher?.setPrivacyPaused(true, ownerDeviceName);
+      }
+    }
+  }
+
+  private clearPrivacyPauseForAll(entry: ManagedLiveEntry): void {
+    for (const viewer of entry.webrtcViewers.values()) {
+      if (!viewer.closed) {
+        viewer.publisher?.setPrivacyPaused(false);
+        if (entry.latestFrame) viewer.publisher?.pushFrame(entry.latestFrame);
       }
     }
   }
@@ -427,12 +867,13 @@ export class ManagedBrowserLiveRuntime {
   private expireControlLeaseIfNeeded(entry: ManagedLiveEntry): void {
     if (entry.controlOwner && entry.controlOwner.leaseExpiresAt <= Date.now()) {
       entry.controlOwner = undefined;
+      this.stopFocusProbe(entry);
       this.deps.setHumanControlled?.(entry.conversationId, false);
+      this.clearPrivacyPauseForAll(entry);
       if (!this.isSessionPinned(entry.conversationId)) {
         this.deps.unpinSession(entry.conversationId);
       }
-      const snapshot = this.status(entry.conversationId);
-      if (snapshot) this.deps.onStatusChanged?.(entry.conversationId, snapshot);
+      this.emitStatusChanged(entry.conversationId);
     }
   }
 
@@ -441,7 +882,13 @@ export class ManagedBrowserLiveRuntime {
     for (const entry of [...this.entries.values()]) {
       if (entry.closed) continue;
       this.expireControlLeaseIfNeeded(entry);
+      for (const viewer of [...entry.webrtcViewers.values()]) {
+        if (viewer.expiresAt <= now || !viewer.peer.isActive() || !this.available(entry.conversationId)) {
+          this.closeWebRtcSessionInternal(entry, viewer, 'expired');
+        }
+      }
       if (entry.screencastStop && !entry.controlOwner && entry.frameWaiters.size === 0
+        && entry.webrtcViewers.size === 0
         && now - entry.lastFramePollAt > SCREENCAST_IDLE_STOP_MS) {
         const stop = entry.screencastStop;
         entry.screencastStop = undefined;

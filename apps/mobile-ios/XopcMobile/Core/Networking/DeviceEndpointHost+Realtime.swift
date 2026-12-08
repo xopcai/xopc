@@ -209,4 +209,61 @@ extension DeviceEndpointHost {
             return false
         }
     }
+
+    func browserPreviewFrames() -> AsyncStream<BrowserPreviewFrameMessage> {
+        let (stream, continuation) = AsyncStream<BrowserPreviewFrameMessage>.makeStream(bufferingPolicy: .bufferingNewest(64))
+        guard !retired else { continuation.finish(); return stream }
+        let id = UUID()
+        browserPreviewObservers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeBrowserPreviewObserver(id) }
+        }
+        return stream
+    }
+
+    func browserLiveUpdates() -> AsyncStream<BrowserLiveUpdatedEvent> {
+        let (stream, continuation) = AsyncStream<BrowserLiveUpdatedEvent>.makeStream(bufferingPolicy: .bufferingNewest(32))
+        guard !retired else { continuation.finish(); return stream }
+        let id = UUID()
+        browserLiveObservers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeBrowserLiveObserver(id) }
+        }
+        return stream
+    }
+
+    private func removeBrowserPreviewObserver(_ id: UUID) {
+        browserPreviewObservers.removeValue(forKey: id)
+    }
+
+    private func removeBrowserLiveObserver(_ id: UUID) {
+        browserLiveObservers.removeValue(forKey: id)
+    }
+
+    func dispatchBrowserLiveFrame(_ frame: [String: Any], data: Data) {
+        let kind = frame["kind"] as? String
+        if kind == "browser.preview", let preview = BrowserPreviewFrameMessage.decode(fromFrameData: data) {
+            for observer in browserPreviewObservers.values {
+                observer.yield(preview)
+            }
+            return
+        }
+        if kind == "realtime.event", let liveEvent = BrowserLiveUpdatedEvent.decode(fromFrameData: data) {
+            for observer in browserLiveObservers.values {
+                observer.yield(liveEvent)
+            }
+        }
+    }
+
+    nonisolated func sendBrowserPreview(_ payload: [String: Any]) async throws {
+        let payloadData = try JSONSerialization.data(withJSONObject: payload, options: [])
+        try await sendBrowserPreviewPayloadData(payloadData)
+    }
+
+    func sendBrowserPreviewPayloadData(_ payloadData: Data) async throws {
+        guard let payload = try JSONSerialization.jsonObject(with: payloadData) as? [String: Any] else {
+            throw GatewayClientError.invalidResponse
+        }
+        try await send("browser.preview", payload)
+    }
 }

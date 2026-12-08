@@ -8,6 +8,7 @@ import {
   normalizeQueryDomOptions,
   redactBrowserUrl,
   resolveBrowserEnvironment,
+  resolveViewportSpec,
   sanitizeNetworkBody,
   sanitizeQueryDomItems,
   sanitizeWebMcpOutput,
@@ -15,8 +16,10 @@ import {
   type BrowserEnvironmentConfig,
   type BrowserNetworkEntry,
   type BrowserWebMcpTool,
+  type ManagedViewportPreset,
   type RawQueryDomEvalResult,
   type RawWebMcpExecResult,
+  type RemoteFocusInfo,
 } from '@xopcai/browser-control-contract';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, statSync } from 'node:fs';
@@ -41,8 +44,12 @@ import type {
 import type { Browser, BrowserContext, CDPSession, ElementHandle, Frame, Page } from 'playwright-core';
 
 import { verifyBrowserExpectation } from '../verification/expectation.js';
+import { createChromiumWebRtcPublisher } from '../media/chromium-webrtc-publisher.js';
 import type {
+  BrowserCreateSessionOptions,
   BrowserDriver,
+  ManagedWebRtcPublisherCallbacks,
+  ManagedWebRtcPublisherSession,
   BrowserInteractiveInput,
   BrowserPrimitiveInput,
   ManagedBrowserFrame,
@@ -105,7 +112,50 @@ interface SessionState {
   context: BrowserContext;
   activeTabId: string;
   tabs: Map<string, PageState>;
+  viewportPreset: ManagedViewportPreset;
+  viewportVersion: number;
 }
+
+const FOCUS_PROBE_EXPR = `(() => {
+  let el = document.activeElement;
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) {
+    el = el.shadowRoot.activeElement;
+  }
+  if (!el || el === document.body || el === document.documentElement) {
+    return { editable: false };
+  }
+  const tag = String(el.tagName || '').toUpperCase();
+  const editable = tag === 'TEXTAREA' || el.isContentEditable === true
+    || (tag === 'INPUT' && !['button','submit','reset','checkbox','radio','file','hidden','image','range','color'].includes(String(el.type || 'text').toLowerCase()));
+  if (!editable) return { editable: false };
+  const rawType = tag === 'TEXTAREA' ? 'textarea' : String(el.type || 'text').toLowerCase();
+  const inputMode = String(el.getAttribute('inputmode') || '').toLowerCase();
+  let inputType = 'text';
+  if (rawType === 'password') inputType = 'password';
+  else if (rawType === 'email' || inputMode === 'email') inputType = 'email';
+  else if (rawType === 'tel' || inputMode === 'tel') inputType = 'tel';
+  else if (rawType === 'number' || inputMode === 'numeric' || inputMode === 'decimal') inputType = 'number';
+  else if (rawType === 'search' || inputMode === 'search') inputType = 'search';
+  else if (rawType === 'url' || inputMode === 'url') inputType = 'url';
+  else if (rawType === 'textarea') inputType = 'textarea';
+  const ac = String(el.getAttribute('autocomplete') || '').toLowerCase().trim();
+  const allowedAc = ['one-time-code','username','current-password','new-password','email','tel'];
+  const autocomplete = allowedAc.includes(ac) ? ac : undefined;
+  const r = el.getBoundingClientRect();
+  const vw = Math.max(1, window.innerWidth || 1);
+  const vh = Math.max(1, window.innerHeight || 1);
+  return {
+    editable: true,
+    inputType,
+    ...(autocomplete ? { autocomplete } : {}),
+    rect: {
+      x: Math.max(0, Math.min(1, r.left / vw)),
+      y: Math.max(0, Math.min(1, r.top / vh)),
+      width: Math.max(0, Math.min(1, r.width / vw)),
+      height: Math.max(0, Math.min(1, r.height / vh)),
+    },
+  };
+})()`;
 
 const MAX_DIAGNOSTICS = 20;
 const EXPECTATION_SETTLE_MS = 1_000;
@@ -749,7 +799,25 @@ export class PlaywrightDriver implements BrowserDriver {
 
   private connection: PlaywrightConnection | null = null;
   private sessions = new Map<string, SessionState>();
+  private touchCdpSessions = new WeakMap<Page, Promise<CDPSession>>();
   private observationRevision = 0;
+
+  private getOrCreateTouchCdpSession(context: BrowserContext, page: Page): Promise<CDPSession> {
+    const existing = this.touchCdpSessions.get(page);
+    if (existing) return existing;
+    const created = context.newCDPSession(page).then((cdp) => {
+      page.once('close', () => {
+        this.touchCdpSessions.delete(page);
+        void cdp.detach().catch(() => {});
+      });
+      return cdp;
+    }).catch((error) => {
+      this.touchCdpSessions.delete(page);
+      throw error;
+    });
+    this.touchCdpSessions.set(page, created);
+    return created;
+  }
 
   constructor(private readonly options: PlaywrightDriverOptions) {}
 
@@ -766,8 +834,16 @@ export class PlaywrightDriver implements BrowserDriver {
     const getViewport = (): ManagedBrowserViewport => {
       const session = this.sessions.get(sessionId);
       const state = session?.tabs.get(session.activeTabId);
+      const preset = session?.viewportPreset ?? 'desktop';
+      const spec = resolveViewportSpec(preset);
       const size = state?.page.viewportSize();
-      return { width: size?.width ?? 1280, height: size?.height ?? 720, version: 1 };
+      return {
+        width: size?.width ?? spec.width,
+        height: size?.height ?? spec.height,
+        dpr: spec.dpr,
+        preset,
+        version: session?.viewportVersion ?? 1,
+      };
     };
     return {
       sessionId,
@@ -788,19 +864,22 @@ export class PlaywrightDriver implements BrowserDriver {
         let stopped = false;
         let currentCdp: Awaited<ReturnType<BrowserContext['newCDPSession']>> | undefined;
         let attachedPage: Page | undefined;
+        let attachedViewportVersion = -1;
 
-        const attach = async (page: Page): Promise<void> => {
-          if (stopped || attachedPage === page) return;
+        const attach = async (page: Page, force = false): Promise<void> => {
+          const currentVersion = this.sessions.get(sessionId)?.viewportVersion ?? 1;
+          if (stopped || (!force && attachedPage === page && attachedViewportVersion === currentVersion)) return;
           const previous = currentCdp;
           currentCdp = undefined;
           attachedPage = page;
+          attachedViewportVersion = currentVersion;
           if (previous) {
             await previous.send('Page.stopScreencast').catch(() => {});
             await previous.detach().catch(() => {});
           }
-          const initial = await page.screenshot({ type: 'jpeg', quality: 65, fullPage: false, scale: 'css' }).catch(() => null);
+          const vp = getViewport();
+          const initial = await page.screenshot({ type: 'jpeg', quality: 68, fullPage: false, scale: 'css' }).catch(() => null);
           if (!stopped && initial && initial.length > 0) {
-            const vp = getViewport();
             onFrame({ bytes: Uint8Array.from(initial), width: vp.width, height: vp.height, timestamp: Date.now() });
           }
           if (stopped) return;
@@ -811,30 +890,33 @@ export class PlaywrightDriver implements BrowserDriver {
             void cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => {});
             if (stopped || currentCdp !== cdp) return;
             const bytes = Uint8Array.from(Buffer.from(event.data, 'base64'));
-            const vp = getViewport();
+            const liveVp = getViewport();
             onFrame({
               bytes,
-              width: event.metadata?.deviceWidth ?? vp.width,
-              height: event.metadata?.deviceHeight ?? vp.height,
+              width: event.metadata?.deviceWidth ?? liveVp.width,
+              height: event.metadata?.deviceHeight ?? liveVp.height,
               timestamp: Date.now(),
             });
           });
           await cdp.send('Page.startScreencast', {
             format: 'jpeg',
-            quality: 65,
-            maxWidth: 1280,
-            maxHeight: 720,
+            quality: 68,
+            maxWidth: Math.max(vp.width, 1280),
+            maxHeight: Math.max(vp.height, 1280),
             everyNthFrame: 1,
           });
         };
 
-        await attach(state.page);
+        await attach(state.page, true);
         const tabWatcher = setInterval(() => {
           if (stopped) return;
           const current = this.sessions.get(sessionId);
           const nextPage = current?.tabs.get(current.activeTabId)?.page;
-          if (nextPage && nextPage !== attachedPage) void attach(nextPage).catch(() => {});
-        }, 500);
+          const nextVersion = current?.viewportVersion ?? 1;
+          if (nextPage && (nextPage !== attachedPage || nextVersion !== attachedViewportVersion)) {
+            void attach(nextPage, nextVersion !== attachedViewportVersion).catch(() => {});
+          }
+        }, 350);
         tabWatcher.unref?.();
 
         return async () => {
@@ -850,14 +932,114 @@ export class PlaywrightDriver implements BrowserDriver {
           }
         };
       },
+      setViewportPreset: async (preset: ManagedViewportPreset): Promise<ManagedBrowserViewport> => {
+        const session = this.sessions.get(sessionId);
+        if (!session) throw new Error('The managed browser session is closed.');
+        const spec = resolveViewportSpec(preset);
+        session.viewportPreset = preset;
+        session.viewportVersion += 1;
+        for (const tab of session.tabs.values()) {
+          await tab.page.setViewportSize({ width: spec.width, height: spec.height }).catch(() => {});
+          const cdp = await session.context.newCDPSession(tab.page).catch(() => null);
+          if (cdp) {
+            await cdp.send('Emulation.setTouchEmulationEnabled', {
+              enabled: spec.hasTouch,
+              maxTouchPoints: spec.hasTouch ? 5 : 0,
+            }).catch(() => {});
+            await cdp.detach().catch(() => {});
+          }
+          tab.refs.clear();
+          tab.knownRefs.clear();
+          tab.lastNodes = [];
+          tab.documentMarker = '';
+        }
+        return getViewport();
+      },
+      startFocusProbe: async (onFocus: (focus: RemoteFocusInfo) => void) => {
+        let stopped = false;
+        let lastSignature = '';
+        const poll = async () => {
+          if (stopped) return;
+          try {
+            const page = activePage();
+            const result = await page.evaluate(FOCUS_PROBE_EXPR).catch(() => null) as RemoteFocusInfo | null;
+            if (stopped || !result) return;
+            const signature = JSON.stringify(result);
+            if (signature !== lastSignature) {
+              lastSignature = signature;
+              onFocus(result);
+            }
+          } catch {
+            /* Page may be navigating or closed. */
+          }
+        };
+        void poll();
+        const timer = setInterval(() => { void poll(); }, 250);
+        timer.unref?.();
+        return async () => {
+          stopped = true;
+          clearInterval(timer);
+        };
+      },
+      createWebRtcPublisher: async (
+        ice,
+        callbacks: ManagedWebRtcPublisherCallbacks,
+      ): Promise<ManagedWebRtcPublisherSession | undefined> => {
+        const browser = this.connection?.browser;
+        if (!browser || !browser.isConnected()) return undefined;
+        return createChromiumWebRtcPublisher(browser, ice, callbacks);
+      },
       dispatchInput: async (input: BrowserInteractiveInput) => {
         const page = activePage();
+        const session = this.sessions.get(sessionId);
         const vp = getViewport();
         const clamp = (value: number) => Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0));
         if (input.kind === 'pointer') {
           const px = Math.round(clamp(input.x) * vp.width);
           const py = Math.round(clamp(input.y) * vp.height);
           const button = input.button ?? 'left';
+          const useTouch = input.inputMode === 'touch' && session?.viewportPreset === 'mobile';
+          if (useTouch && session) {
+            const cdp = await this.getOrCreateTouchCdpSession(session.context, page).catch(() => null);
+            if (cdp) {
+              try {
+                if (input.phase === 'click') {
+                  await cdp.send('Input.dispatchTouchEvent', {
+                    type: 'touchStart',
+                    touchPoints: [{ x: px, y: py, id: 1, radiusX: 4, radiusY: 4, force: 1 }],
+                  });
+                  await cdp.send('Input.dispatchTouchEvent', {
+                    type: 'touchEnd',
+                    touchPoints: [],
+                  });
+                } else if (input.phase === 'down') {
+                  await cdp.send('Input.dispatchTouchEvent', {
+                    type: 'touchStart',
+                    touchPoints: [{ x: px, y: py, id: 1, radiusX: 4, radiusY: 4, force: 1 }],
+                  });
+                } else if (input.phase === 'move') {
+                  await cdp.send('Input.dispatchTouchEvent', {
+                    type: 'touchMove',
+                    touchPoints: [{ x: px, y: py, id: 1, radiusX: 4, radiusY: 4, force: 1 }],
+                  });
+                } else if (input.phase === 'up') {
+                  await cdp.send('Input.dispatchTouchEvent', {
+                    type: 'touchEnd',
+                    touchPoints: [],
+                  });
+                } else if (input.phase === 'cancel') {
+                  await cdp.send('Input.dispatchTouchEvent', {
+                    type: 'touchCancel',
+                    touchPoints: [],
+                  });
+                }
+                return;
+              } catch {
+                this.touchCdpSessions.delete(page);
+                await cdp.detach().catch(() => {});
+              }
+            }
+          }
           if (input.phase === 'click') {
             await page.mouse.click(px, py, { button });
           } else if (input.phase === 'down') {
@@ -919,21 +1101,28 @@ export class PlaywrightDriver implements BrowserDriver {
     this.connection = null;
   }
 
-  async createSession(sessionId: string): Promise<void> {
+  async createSession(sessionId: string, options?: BrowserCreateSessionOptions): Promise<void> {
     if (this.sessions.has(sessionId)) return;
     await this.connect();
     const connection = this.connection;
     if (!connection) throw new Error('Playwright driver is not connected');
+    const viewportPreset: ManagedViewportPreset = options?.viewportPreset ?? 'desktop';
     const uaInfo = this.buildRealisticUserAgent(connection.browser);
     const context = this.options.isolateSessions
-      ? await this.createIsolatedContext(connection.browser, uaInfo?.userAgent)
+      ? await this.createIsolatedContext(connection.browser, uaInfo?.userAgent, viewportPreset)
       : connection.context;
     if (!context) throw new Error('Playwright browser context is unavailable');
     try {
       const page = await context.newPage();
       const state = this.createPageState(page, sessionId);
       await this.attachNavigationGuard(context, state);
-      const sessionState: SessionState = { context, activeTabId: state.id, tabs: new Map([[state.id, state]]) };
+      const sessionState: SessionState = {
+        context,
+        activeTabId: state.id,
+        tabs: new Map([[state.id, state]]),
+        viewportPreset,
+        viewportVersion: 1,
+      };
       this.sessions.set(sessionId, sessionState);
       // Track popups / target="_blank" tabs automatically so navigation doesn't lose new tabs.
       context.on?.('page', (popupPage: Page) => {
@@ -973,10 +1162,18 @@ export class PlaywrightDriver implements BrowserDriver {
     this.sessions.delete(sessionId);
   }
 
-  private async createIsolatedContext(browser: Browser, userAgent?: string): Promise<BrowserContext> {
+  private async createIsolatedContext(
+    browser: Browser,
+    userAgent?: string,
+    viewportPreset: ManagedViewportPreset = 'desktop',
+  ): Promise<BrowserContext> {
     const resolvedEnv = resolveBrowserEnvironment(this.options.environment);
+    const spec = resolveViewportSpec(viewportPreset);
     const baseOptions = {
-      viewport: { width: 1280, height: 720 },
+      viewport: { width: spec.width, height: spec.height },
+      deviceScaleFactor: spec.dpr,
+      isMobile: spec.isMobile,
+      hasTouch: spec.hasTouch,
       locale: resolvedEnv.locale,
       timezoneId: resolvedEnv.timezoneId,
       extraHTTPHeaders: { 'Accept-Language': resolvedEnv.acceptLanguage },

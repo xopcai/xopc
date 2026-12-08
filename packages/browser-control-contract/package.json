@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./remote": "./src/remote.ts",
     "./embedded": "./src/embedded.ts",
-    "./observe-script": "./src/observe-script.ts"
+    "./observe-script": "./src/observe-script.ts",
+    "./managed-live": "./src/managed-live.ts"
   }
 }

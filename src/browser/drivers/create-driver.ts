@@ -170,7 +170,12 @@ async function connectPlaywright(
   const browser = await chromium.launch({
     headless: driver.headless,
     executablePath,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled'],
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-blink-features=AutomationControlled',
+      '--disable-features=WebRtcHideLocalIpsWithMdns',
+    ],
   });
   log.info({ kind: driver.kind, headless: driver.headless, systemBrowser: Boolean(!driver.executablePath && executablePath) }, 'Browser driver connected');
   return { browser };

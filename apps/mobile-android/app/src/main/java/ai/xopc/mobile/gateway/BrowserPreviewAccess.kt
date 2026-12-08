@@ -8,10 +8,25 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.runInterruptible
 import org.json.JSONObject
 
+internal data class NormalizedRect(
+  val x: Double,
+  val y: Double,
+  val width: Double,
+  val height: Double,
+)
+
+internal data class RemoteFocusInfo(
+  val editable: Boolean,
+  val inputType: String? = null,
+  val autocomplete: String? = null,
+  val rect: NormalizedRect? = null,
+)
+
 internal data class BrowserPreviewStatus(
   val available: Boolean,
   val mode: String = "extension",
   val interactive: Boolean = false,
+  val webrtcAvailable: Boolean = false,
   val status: String = "running",
   val assistanceId: String? = null,
   val reason: String? = null,
@@ -19,11 +34,102 @@ internal data class BrowserPreviewStatus(
   val title: String = "",
   val viewportWidth: Int = 1280,
   val viewportHeight: Int = 720,
+  val viewportPreset: String = "desktop",
+  val viewportDpr: Int = 1,
   val ownControl: Boolean = false,
   val controlOwner: String? = null,
   val controlEpoch: Int = 0,
   val privacyPaused: Boolean = false,
+  val focus: RemoteFocusInfo? = null,
 )
+
+internal fun parseRemoteFocusInfo(json: JSONObject?): RemoteFocusInfo? {
+  if (json == null) return null
+  val rect = json.optJSONObject("rect")?.let { r ->
+    val x = r.optDouble("x", Double.NaN)
+    val y = r.optDouble("y", Double.NaN)
+    val w = r.optDouble("width", Double.NaN)
+    val h = r.optDouble("height", Double.NaN)
+    if (x.isFinite() && y.isFinite() && w.isFinite() && h.isFinite()) {
+      NormalizedRect(x, y, w, h)
+    } else null
+  }
+  return RemoteFocusInfo(
+    editable = json.optBoolean("editable", false),
+    inputType = json.optString("inputType").takeIf { it.isNotBlank() && it != "null" },
+    autocomplete = json.optString("autocomplete").takeIf { it.isNotBlank() && it != "null" },
+    rect = rect,
+  )
+}
+
+internal fun parseBrowserPreviewStatus(json: JSONObject): BrowserPreviewStatus {
+  val viewport = json.optJSONObject("viewport")
+  val width = viewport?.optInt("width", 1280)?.takeIf { it > 0 } ?: 1280
+  val height = viewport?.optInt("height", 720)?.takeIf { it > 0 } ?: 720
+  val rawPreset = viewport?.optString("preset")?.takeIf { it.isNotBlank() && it != "null" }
+    ?: json.optString("viewportPreset").takeIf { it.isNotBlank() && it != "null" }
+  val preset = when (rawPreset) {
+    "mobile", "desktop" -> rawPreset
+    else -> if (height > width) "mobile" else "desktop"
+  }
+  val dpr = viewport?.optInt("dpr", 0)?.takeIf { it > 0 }
+    ?: json.optInt("viewportDpr", 1).coerceAtLeast(1)
+  return BrowserPreviewStatus(
+    available = json.optBoolean("available"),
+    mode = json.optString("mode", "extension").ifBlank { "extension" },
+    interactive = json.optBoolean("interactive"),
+    webrtcAvailable = json.optBoolean("webrtcAvailable", false),
+    status = json.optString("status", "running").ifBlank { "running" },
+    assistanceId = json.optString("assistanceId").takeIf { it.isNotBlank() && it != "null" },
+    reason = json.optString("reason").takeIf { it.isNotBlank() && it != "null" },
+    url = json.optString("url"),
+    title = json.optString("title"),
+    viewportWidth = width,
+    viewportHeight = height,
+    viewportPreset = preset,
+    viewportDpr = dpr,
+    ownControl = json.optBoolean("ownControl"),
+    controlOwner = json.optString("controlOwner").takeIf { it.isNotBlank() && it != "null" },
+    controlEpoch = json.optInt("controlEpoch", 0),
+    privacyPaused = json.optBoolean("privacyPaused"),
+    focus = parseRemoteFocusInfo(json.optJSONObject("focus")),
+  )
+}
+
+internal object BrowserManagedInputEvents {
+  fun pointer(
+    phase: String,
+    x: Double,
+    y: Double,
+    inputMode: String? = null,
+    button: String? = null,
+  ): JSONObject = JSONObject()
+    .put("kind", "pointer")
+    .put("phase", phase)
+    .put("x", x.coerceIn(0.0, 1.0))
+    .put("y", y.coerceIn(0.0, 1.0))
+    .apply {
+      if (button != null) put("button", button)
+      if (inputMode == "touch" || inputMode == "mouse") put("inputMode", inputMode)
+    }
+
+  fun wheel(x: Double, y: Double, deltaX: Double, deltaY: Double): JSONObject = JSONObject()
+    .put("kind", "wheel")
+    .put("x", x.coerceIn(0.0, 1.0))
+    .put("y", y.coerceIn(0.0, 1.0))
+    .put("deltaX", deltaX.coerceIn(-2000.0, 2000.0))
+    .put("deltaY", deltaY.coerceIn(-2000.0, 2000.0))
+
+  fun text(value: String): JSONObject? {
+    val clipped = value.take(1024)
+    if (clipped.isEmpty()) return null
+    return JSONObject().put("kind", "text").put("text", clipped)
+  }
+
+  fun key(key: String): JSONObject = JSONObject().put("kind", "key").put("key", key)
+
+  fun navigate(action: String): JSONObject = JSONObject().put("kind", "navigate").put("action", action)
+}
 
 internal sealed interface ManagedBrowserFrameResult {
   data class Frame(val seq: Long, val bitmap: Bitmap) : ManagedBrowserFrameResult
@@ -34,28 +140,13 @@ internal sealed interface ManagedBrowserFrameResult {
 
 internal class BrowserPreviewAccess(private val gateway: GatewaySession, private val realtime: RealtimeClient) {
   val messages = realtime.browserPreviewMessages.asSharedFlow()
+  val liveUpdates = realtime.browserLiveUpdates.asSharedFlow()
 
   fun send(message: JSONObject): Boolean = realtime.sendBrowserPreview(message)
 
-  private fun parseStatus(json: JSONObject): BrowserPreviewStatus {
-    val viewport = json.optJSONObject("viewport")
-    return BrowserPreviewStatus(
-      available = json.optBoolean("available"),
-      mode = json.optString("mode", "extension").ifBlank { "extension" },
-      interactive = json.optBoolean("interactive"),
-      status = json.optString("status", "running").ifBlank { "running" },
-      assistanceId = json.optString("assistanceId").takeIf(String::isNotBlank),
-      reason = json.optString("reason").takeIf(String::isNotBlank),
-      url = json.optString("url"),
-      title = json.optString("title"),
-      viewportWidth = viewport?.optInt("width", 1280) ?: 1280,
-      viewportHeight = viewport?.optInt("height", 720) ?: 720,
-      ownControl = json.optBoolean("ownControl"),
-      controlOwner = json.optString("controlOwner").takeIf(String::isNotBlank),
-      controlEpoch = json.optInt("controlEpoch", 0),
-      privacyPaused = json.optBoolean("privacyPaused"),
-    )
-  }
+  fun isRealtimeSignalingSupported(): Boolean = realtime.isBrowserPreviewSupported()
+
+  private fun parseStatus(json: JSONObject): BrowserPreviewStatus = parseBrowserPreviewStatus(json)
 
   suspend fun status(gatewayId: String, conversationId: String, clientId: String? = null): BrowserPreviewStatus =
     runInterruptible(Dispatchers.IO) {
@@ -113,6 +204,36 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
       )
       JSONObject(raw).optJSONObject("payload")?.let(::parseStatus)
     }
+
+  suspend fun managedViewport(
+    gatewayId: String,
+    conversationId: String,
+    clientId: String,
+    preset: String,
+    epoch: Int? = null,
+  ): BrowserPreviewStatus =
+    runInterruptible(Dispatchers.IO) {
+      val body = JSONObject().put("clientId", clientId).put("preset", preset)
+      if (epoch != null && epoch > 0) body.put("epoch", epoch)
+      val raw = gateway.request(
+        "/api/browser/managed/$conversationId/viewport",
+        method = "POST",
+        body = body.toString(),
+        expectedGatewayId = gatewayId,
+      )
+      parseStatus(JSONObject(raw).getJSONObject("payload"))
+    }
+
+  suspend fun managedStopTask(gatewayId: String, conversationId: String, clientId: String) {
+    runInterruptible(Dispatchers.IO) {
+      gateway.request(
+        "/api/browser/managed/$conversationId/stop",
+        method = "POST",
+        body = JSONObject().put("clientId", clientId).toString(),
+        expectedGatewayId = gatewayId,
+      )
+    }
+  }
 
   suspend fun managedInput(gatewayId: String, conversationId: String, clientId: String, epoch: Int, seq: Int, event: JSONObject) {
     runInterruptible(Dispatchers.IO) {

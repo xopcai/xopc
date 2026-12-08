@@ -823,7 +823,12 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'browser',
-    samplePaths: ['/api/browser/status', '/api/browser/tabs'],
+    samplePaths: [
+      '/api/browser/status',
+      '/api/browser/tabs',
+      '/api/browser/managed/conv-1/viewport',
+      '/api/browser/managed/conv-1/stop',
+    ],
     // `browser-install` and `browser-setup` above already matched their specialized paths;
     // this catches browser control and live preview availability.
     match: prefixPaths('/api/browser'),

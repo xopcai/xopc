@@ -143,7 +143,10 @@ function canViewBrowserPreview(c: Context): boolean {
   if (principal.kind === 'owner' || principal.kind === 'trusted-proxy') return true;
   if (principal.kind !== 'device' || !principal.deviceId) return false;
   const device = getDevice(principal.deviceId);
-  return device?.platform === 'android' && device.revokedAt === undefined;
+  const mobileAllowed = device?.platform === 'android'
+    || device?.platform === 'ios'
+    || device?.platform === 'harmonyos';
+  return mobileAllowed && device.revokedAt === undefined;
 }
 
 const managedClientIdSchema = z.string().min(1).max(160);
@@ -158,6 +161,11 @@ const managedOptionalEpochBodySchema = z.strictObject({
   clientId: managedClientIdSchema,
   epoch: z.number().int().positive().optional(),
 });
+const managedViewportBodySchema = z.strictObject({
+  clientId: managedClientIdSchema,
+  preset: z.enum(['mobile', 'desktop']),
+  epoch: z.number().int().positive().optional(),
+});
 const managedInteractiveEventSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('pointer'),
@@ -165,6 +173,7 @@ const managedInteractiveEventSchema = z.discriminatedUnion('kind', [
     x: z.number().min(0).max(1),
     y: z.number().min(0).max(1),
     button: z.enum(['left', 'right', 'middle']).optional(),
+    inputMode: z.enum(['touch', 'mouse']).optional(),
   }),
   z.strictObject({
     kind: z.literal('wheel'),
@@ -296,6 +305,47 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
       const actor = managedActor(c, parsed.data.clientId);
       const payload = service.managedBrowserLive.handback(c.req.param('conversationId'), actor.actorKey, parsed.data.epoch);
       return c.json({ ok: true, payload });
+    } catch (error) {
+      return managedErrorResponse(c, error);
+    }
+  });
+
+  authenticated.post('/api/browser/managed/:conversationId/viewport', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canViewBrowserPreview(c) || !service.managedBrowserLive) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Browser viewport control is not authorized.' } }, 403);
+    }
+    const parsed = managedViewportBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid viewport request.' } }, 400);
+    }
+    try {
+      const actor = managedActor(c, parsed.data.clientId);
+      const payload = await service.managedBrowserLive.setViewportPreset(
+        c.req.param('conversationId'),
+        actor.actorKey,
+        parsed.data.preset,
+        parsed.data.epoch,
+      );
+      return c.json({ ok: true, payload });
+    } catch (error) {
+      return managedErrorResponse(c, error);
+    }
+  });
+
+  authenticated.post('/api/browser/managed/:conversationId/stop', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canViewBrowserPreview(c) || !service.managedBrowserLive) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Stopping browser task is not authorized.' } }, 403);
+    }
+    const parsed = managedTakeoverBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid stop request.' } }, 400);
+    }
+    try {
+      const actor = managedActor(c, parsed.data.clientId);
+      await service.managedBrowserLive.stopTask(c.req.param('conversationId'), actor.actorKey);
+      return c.json({ ok: true });
     } catch (error) {
       return managedErrorResponse(c, error);
     }

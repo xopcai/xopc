@@ -23,6 +23,7 @@ import { generatedMusicPlayback } from '../service/generatedMusicPlayback';
 import { assistantAudioAutoplay } from '../service/assistantAudioAutoplay';
 import { discussionCapture } from '../service/discussionCapture';
 import { MUSIC_OPEN_URI } from '../model/musicPlayback';
+import { browserLiveController } from '../service/browserLiveAccess';
 
 export default class EntryAbility extends UIAbility {
   private mainWindow?: window.Window;
@@ -59,6 +60,7 @@ export default class EntryAbility extends UIAbility {
     catch (_error) { hilog.warn(0x0000, 'XopcApp', 'Window listener cleanup failed'); }
     try { this.mainWindow?.off('keyboardHeightChange', this.onKeyboardHeightChange); }
     catch (_error) { hilog.warn(0x0000, 'XopcApp', 'Keyboard listener cleanup failed'); }
+    browserLiveController.setPrivacyModeHandler(undefined);
     this.mainWindow = undefined;
     layoutState.systemTopInsetPx = 0;
     layoutState.systemBottomInsetPx = 0;
@@ -117,6 +119,7 @@ export default class EntryAbility extends UIAbility {
     if (!deviceDataInteraction) cancelForegroundDeviceDataTools();
     layoutState.foreground = false;
     gatewaySession.setForeground(false);
+    browserLiveController.onAppBackground();
     voiceCall.onBackground();
     realtimeClient.onAppForegroundChanged(false);
     this.cancelSuspendDelay();
@@ -149,6 +152,7 @@ export default class EntryAbility extends UIAbility {
   onDestroy(): void {
     this.cancelSuspendDelay();
     void generatedMusicPlayback.shutdown();
+    browserLiveController.close();
     voiceCall.end(); realtimeClient.reset(); voiceCapture.cancel(); chatReadAloud.stop();
     void xopcLinkTransport.close().catch((_error: Error): void => {});
   }
@@ -181,6 +185,11 @@ export default class EntryAbility extends UIAbility {
       } else {
         try {
           this.mainWindow = stage.getMainWindowSync();
+          browserLiveController.setPrivacyModeHandler((enabled: boolean): void => {
+            void this.mainWindow?.setWindowPrivacyMode(enabled).catch((): void => {
+              hilog.warn(0x0000, 'XopcApp', 'Window privacy mode update failed');
+            });
+          });
           attachDeviceLocation(this.context, this.mainWindow.getUIContext());
           attachDeviceDataTools(this.context, this.mainWindow.getUIContext());
           this.mainWindow.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);

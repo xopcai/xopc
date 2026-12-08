@@ -880,4 +880,73 @@ class RealtimeClientStateMachineTest {
 
     job.cancel()
   }
+
+  @Test
+  fun negotiatesBrowserManagedCapabilityAndEmitsBrowserLiveUpdatedEvents() = runTest {
+    val h = TestHarness(this)
+    val liveEvents = CopyOnWriteArrayList<JSONObject>()
+    val collector = launch(h.dispatcher) {
+      h.client.browserLiveUpdates.collect { liveEvents.add(it) }
+    }
+    val job = h.start(this)
+    runCurrent()
+
+    val socket = h.latestSocket()
+    socket.emitOpen()
+    runCurrent()
+
+    val hello = socket.sentFrames.first { it.optString("kind") == "realtime.hello" }
+    val caps = hello.getJSONObject("payload").getJSONArray("capabilities")
+    val capSet = (0 until caps.length()).map { caps.getString(it) }.toSet()
+    assertTrue("realtime.hello must include browser.preview.v1", "browser.preview.v1" in capSet)
+    assertTrue("realtime.hello must include browser.managed.v1", "browser.managed.v1" in capSet)
+
+    socket.emitServerFrame(
+      "realtime.ready",
+      JSONObject()
+        .put("connectionId", UUID.randomUUID().toString())
+        .put("heartbeatIntervalMs", 15_000)
+        .put("heartbeatTimeoutMs", 45_000L)
+        .put("backgroundHeartbeatTimeoutMs", 120_000L)
+        .put("negotiatedCapabilities", JSONArray().put("endpoint.tools.v3").put("browser.managed.v1"))
+        .put(
+          "endpoint",
+          JSONObject()
+            .put("endpointId", "android:dev-1")
+            .put("turnToken", "t".repeat(32)),
+        ),
+    )
+    socket.emitSubscribed("sessions", cursor = 1L)
+    runCurrent()
+
+    assertTrue(h.client.isBrowserManagedSupported())
+    assertTrue(h.client.isBrowserPreviewSupported())
+
+    socket.emitServerFrame(
+      "realtime.event",
+      JSONObject()
+        .put("topic", "sessions")
+        .put("seq", 2L)
+        .put("event", "browser.live.updated")
+        .put(
+          "data",
+          JSONObject()
+            .put("conversationId", "conv-42")
+            .put("available", true)
+            .put("mode", "managed")
+            .put("status", "needs_user")
+            .put("webrtcAvailable", true),
+        ),
+    )
+    runCurrent()
+
+    assertEquals(1, liveEvents.size)
+    assertEquals("conv-42", liveEvents[0].getString("conversationId"))
+    assertEquals("needs_user", liveEvents[0].getString("status"))
+    assertTrue(liveEvents[0].getBoolean("webrtcAvailable"))
+    assertEquals(2L, h.client.topicState("sessions")?.cursor)
+
+    collector.cancel()
+    job.cancel()
+  }
 }

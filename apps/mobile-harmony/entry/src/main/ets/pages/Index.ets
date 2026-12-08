@@ -15,6 +15,8 @@ import { XopcVoiceCallView } from '../view/VoiceCallView';
 import { appSettings, XopcSettings } from '../service/settings';
 import { generatedMusicPlayback, XopcGeneratedMusicPlayback } from '../service/generatedMusicPlayback';
 import { XopcMusicPlayerView } from '../view/MusicPlaybackView';
+import { browserLiveController, XopcBrowserLiveController } from '../service/browserLiveAccess';
+import { XopcBrowserLiveHost } from '../view/BrowserLiveHost';
 
 @Entry
 @ComponentV2
@@ -32,6 +34,7 @@ struct XopcIndex {
   @Local viewportHeight: number = 0;
   @Local call: XopcVoiceCall = voiceCall;
   @Local music: XopcGeneratedMusicPlayback = generatedMusicPlayback;
+  @Local browserLive: XopcBrowserLiveController = browserLiveController;
   @Local preferences: XopcSettings = appSettings;
   private invitationEditor: TextAreaController = new TextAreaController();
 
@@ -43,7 +46,10 @@ struct XopcIndex {
     this.music.consumeOpenRequest();
   }
   @Monitor('connection.activeGatewayId')
-  onGatewayChanged(): void { this.music.setGateway(this.connection.activeGatewayId); }
+  onGatewayChanged(): void {
+    this.music.setGateway(this.connection.activeGatewayId);
+    this.browserLive.resetForGatewaySwitch();
+  }
 
   @Monitor('music.openRevision')
   onOpenMusic(): void { if (!this.connection.busy) this.music.consumeOpenRequest(); }
@@ -55,6 +61,8 @@ struct XopcIndex {
     }
   }
   onBackPress(): boolean {
+    if (this.browserLive.displayMode === 'takeover') { void this.browserLive.pauseTakeover('watch'); return true; }
+    if (this.browserLive.displayMode === 'watch') { this.browserLive.minimizeToPip(); return true; }
     if (this.call.phase !== 'idle' && this.call.expanded) { this.call.expanded = false; return true; }
     if (this.music.expanded) { this.music.expanded = false; return true; }
     if (this.connection.gatewayPage !== 'hidden') { this.backFromGatewayFlow(); return true; }
@@ -259,6 +267,7 @@ struct XopcIndex {
         onDisappear: (): void => { this.music.closePreview(); },
       }))
     XopcVoiceCallView({ call: this.call, viewportWidth: this.viewportWidth, viewportHeight: this.viewportHeight })
+    XopcBrowserLiveHost({ live: this.browserLive, viewportWidth: this.viewportWidth, viewportHeight: this.viewportHeight })
     }.width('100%').height('100%').backgroundColor(this.colors.surface)
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
       .bindContentCover(this.connection.gatewayPage !== 'hidden', this.gatewayFlow, {
