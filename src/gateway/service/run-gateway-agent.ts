@@ -501,13 +501,11 @@ export async function *runGatewayAgent(
         try {
           if (externalAgent) {
             emit('session.transcript_updated', { key: conversationId });
-            if (!mergedSignal.aborted && !streamError) {
-              agentService.enqueueAutoSessionTitleAfterTurn(conversationId);
-            }
+            agentService.enqueueAutoSessionTitleAfterTurn(conversationId);
           }
-          await agentService.outboundCoordinator.emitSessionTurnComplete({
+          const completionPayload = {
             conversationId,
-            channel: 'webchat',
+            channel: 'webchat' as const,
             chatId: conversationId,
             inboundUserText: message,
             assistantPlainText,
@@ -515,7 +513,17 @@ export async function *runGatewayAgent(
             ...(streamError !== undefined ? { streamError } : {}),
             skipTaskReview: Boolean(externalAgent) || terminalStatus === 'suspended' || (reviewHint?.skipTaskReview ?? false),
             outboundMetadata: {},
-          });
+          };
+          if (mergedSignal.aborted) {
+            void agentService.outboundCoordinator.emitSessionTurnComplete(completionPayload).catch((completionErr) => {
+              log.warn(
+                { err: completionErr, conversationId },
+                `Session turn complete failed: ${completionErr instanceof Error ? completionErr.message : String(completionErr)}`,
+              );
+            });
+          } else {
+            await agentService.outboundCoordinator.emitSessionTurnComplete(completionPayload);
+          }
         } catch (completionErr) {
           log.warn(
             { err: completionErr, conversationId },

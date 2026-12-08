@@ -33,6 +33,7 @@ function fixture(autoApprove = true, flowStore?: ComputerFlowRepository) {
       layoutDigest: 'stable', summary: JSON.stringify({ elements: [{ ref: 'save', role: 'AXButton', label: 'Save' }] }),
     })),
     axBatch: vi.fn(async () => ({ ok: true, steps: [{ index: 0, dispatch: 'completed' as const }] })),
+    axQuery: vi.fn(async () => ({ elementsComplete: false, elements: [] as Array<Record<string, unknown>> })),
     observe: vi.fn(async () => {
       const image = new Uint8Array([1, 2, 3]); images.push(image);
       return { target, summary: 'fixture', stateDigest: 'fixed', image, mimeType: 'image/png' as const, imageWidth: 800, imageHeight: 600 };
@@ -72,6 +73,34 @@ function fixture(autoApprove = true, flowStore?: ComputerFlowRepository) {
     open: async (appRef: string, mode: 'observe' | 'control' = 'control') => runtime.execute('owner', { op: 'open', appRef, mode, prepare: false }) };
 }
 describe('agent to broker desktop lifecycle', () => {
+  it.each(['B2:B30', 'E6'])('checks a field below the compact observation before pressing Return (%s)', async value => {
+    const f = fixture();
+    let wrote = false;
+    f.driver.perform.mockImplementation(async () => { wrote = true; });
+    f.driver.axQuery.mockImplementation(async () => ({ elementsComplete: false, elements: [{
+      ref: 'address', role: 'AXTextArea', value: wrote ? value : 'E6', focused: true, password: false,
+      readOnly: false, inWebContent: false, offscreen: false, enabled: true, inputAllowed: true,
+    }] }));
+    bindComputerAgentTurn('owner', 'agent-run', { id: 'visual-main', provider: 'custom', baseUrl: 'https://main.test/v1', input: ['image'] } as any);
+    await f.runtime.execute('owner', { op: 'open', appRef: await f.discover(), mode: 'control', prepare: false, planner: 'agent' });
+    const result = await f.runtime.execute('owner', { op: 'exec', maxActions: 2, code: `
+      const view = await ui.observe({});
+      const result = await ui.batch({snapshotId: view.snapshotId, steps: [
+        {kind:'action', action:{kind:'typeText',point:{x:20,y:15},text:'B2:B30'}},
+        {kind:'observe', expect:{kind:'fieldRef',ref:'address',value:'B2:B30',focused:true},timeoutMs:0},
+        {kind:'action', action:{kind:'pressKeys',keys:['return']}}
+      ]});
+      text({status:result.status});
+    ` }, undefined, { toolCallId: 'verified-name-box' });
+    const confirmed = value === 'B2:B30';
+    expect(result).toMatchObject({ status: 'program_completed',
+      checkpoint: { condition: confirmed ? 'satisfied' : 'not_met' } });
+    expect(JSON.parse(result.output!)).toEqual({ status: confirmed ? 'batch_completed' : 'condition_not_met' });
+    expect(f.driver.perform).toHaveBeenCalledTimes(confirmed ? 2 : 1);
+    expect(f.driver.axQuery).toHaveBeenCalledWith(expect.anything(),
+      { ref: 'address', onlyVisible: true, maxResults: 2 }, expect.any(AbortSignal));
+  });
+
   it('shares the exec input budget between AX batches and ordinary actions', async () => {
     const f = fixture();
     bindComputerAgentTurn('owner', 'agent-run', { id: 'visual-main', provider: 'custom', baseUrl: 'https://main.test/v1', input: ['image'] } as any);
@@ -84,6 +113,28 @@ describe('agent to broker desktop lifecycle', () => {
     expect(result).toMatchObject({ status: 'program_error', errorCode: 'COMPUTER_ACTION_BUDGET', receipts: [{ dispatch: 'completed' }] });
     expect(f.driver.axBatch).toHaveBeenCalledTimes(1);
     expect(f.driver.perform).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invalid later batch step up front and gives the planner that field path', async () => {
+    const f = fixture();
+    bindComputerAgentTurn('owner', 'agent-run', { id: 'visual-main', provider: 'custom', baseUrl: 'https://main.test/v1', input: ['image'] } as any);
+    await f.runtime.execute('owner', { op: 'open', appRef: await f.discover(), mode: 'control', prepare: false, planner: 'agent' });
+    const result = await f.runtime.execute('owner', { op: 'exec', code: `
+      const state = await ui.observe({});
+      await ui.act({snapshotId: state.snapshotId, action: {kind: 'wait', durationMs: 0}});
+      const fresh = await ui.observe({});
+      await ui.batch({snapshotId: fresh.snapshotId, steps: [
+        {kind: 'action', action: {kind: 'wait', durationMs: 0}},
+        {kind: 'observe', expect: {kind: 'text', text: 'Ready'}},
+        {kind: 'action', action: {kind: 'pressKeys', keys: ['return']}, target: {role: 'AXTextField', label: 'private-test-field'}}
+      ]});
+    ` }, undefined, { toolCallId: 'invalid-batch-argument' });
+    expect(result).toMatchObject({ status: 'program_error', errorCode: 'COMPUTER_INVALID_INPUT',
+      scriptError: 'invalid_arguments', receipts: [{ dispatch: 'completed' }] });
+    expect(result.scriptErrorMessage).toContain('steps[2].target');
+    expect(result.scriptErrorMessage).toContain('keys: ["return"]');
+    expect(result.scriptErrorMessage).not.toContain('private-test-field');
+    expect(f.driver.perform).toHaveBeenCalledTimes(1);
   });
 
   it('inspects a ready programmable window without acting or retaining its frame', async () => {
@@ -301,6 +352,40 @@ describe('agent to broker desktop lifecycle', () => {
     expect(f.invoke.mock.calls.filter(([call]) => call.arguments.op === 'act')).toHaveLength(2);
     expect(f.fetch).not.toHaveBeenCalled();
     expect(f.images.every(image => image.every(byte => byte === 0))).toBe(true);
+  });
+  it.each(['return', 'repeat', 'observe'] as const)('separates dispatched background input from an unmet checkpoint (%s)', async recovery => {
+    const f = fixture(); f.config.computer.maxActionsPerSession = 8;
+    const observe = f.driver.observe.getMockImplementation()!;
+    f.driver.observe.mockImplementation(async () => ({ ...await observe(), summary: JSON.stringify({
+      text: 'Editing', elements: [{ role: 'AXWindow' }, { ref: 'button', role: 'AXButton', label: 'Alternative' }],
+    }) }));
+    bindComputerAgentTurn('owner', 'agent-run', { id: 'visual-main', provider: 'custom', baseUrl: 'https://main.test/v1', input: ['image'] } as any);
+    await f.runtime.execute('owner', { op: 'open', appRef: await f.discover(), mode: 'control', prepare: false, planner: 'agent' });
+    const result = await f.runtime.execute('owner', { op: 'exec', code: `
+      const s = await ui.observe({});
+      const batch = await ui.batch({snapshotId:s.snapshotId,steps:[
+        {kind:'action',action:{kind:'typeText',point:{x:20,y:30},text:'private input'}},
+        {kind:'action',action:{kind:'pressKeys',keys:['return']}},
+        {kind:'observe',expect:{kind:'text',text:'private expected outcome'},timeoutMs:0},
+        {kind:'action',action:{kind:'activate'},target:{role:'AXButton',label:'Save'}}
+      ]});
+      text({status:batch.status,nextStep:batch.nextStep,checkpoint:batch.checkpoint});
+      ${recovery === 'return' ? '' : `
+        const next = ${recovery === 'observe' ? 'await ui.observe({})' : 'batch'};
+        await ui.act({snapshotId:next.snapshotId,action:{kind:'activate',ref:'button'}});
+      `}
+    ` }, undefined, { toolCallId: 'unconfirmed-checkpoint' });
+    const checkpoint = { step: 2, condition: 'not_met', beforeCondition: 'not_met', samples: 1,
+      deliveryMode: 'background', observationChanged: false, dispatch: 'completed', inputCount: 2 };
+    expect(result.checkpoint).toEqual(checkpoint);
+    expect(result.receipts?.[0]).toMatchObject({ dispatch: 'completed', outcome: 'unknown', inputCount: 2 });
+    expect(JSON.parse(result.output!)).toEqual({ status: 'condition_not_met', nextStep: 2, checkpoint });
+    expect(f.driver.perform).toHaveBeenCalledTimes(recovery === 'observe' ? 2 : 1);
+    expect(f.runtime.getReport('owner')?.recentCheckpoints).toEqual([checkpoint]);
+    expect(JSON.stringify(f.runtime.getReport('owner'))).not.toContain('private');
+    if (recovery === 'repeat') expect(result).toMatchObject({ status: 'program_error', errorCode: 'COMPUTER_BATCH_REOBSERVE_REQUIRED' });
+    else expect(result.status).toBe('program_completed');
+    if (recovery === 'return') expect(result.nextAction).toContain('The preceding inputs were dispatched');
   });
   it('retains per-input receipts when a mixed batch fails after a completed prefix', async () => {
     const f = fixture();

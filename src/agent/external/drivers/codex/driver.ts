@@ -34,6 +34,7 @@ import {
   checkoutPooledExternalSession,
   disposePooledExternalSession,
   disposePooledExternalSessionsByNativeId,
+  trackExternalSessionDisposal,
 } from '../../session-pool.js';
 import type {
   ExternalAgentDriver,
@@ -56,7 +57,7 @@ export { findCodexExecutable };
 
 const log = createLogger('CodexDriver');
 
-const STOP_TIMEOUT_MS = 5_000;
+const STOP_TIMEOUT_MS = 1_000;
 const PROBE_TIMEOUT_MS = 10_000;
 const CATALOG_REFRESH_WAIT_MS = 3_000;
 const CATALOG_REFRESH_POLL_MS = 150;
@@ -563,6 +564,7 @@ export const codexExternalDriver: ExternalAgentDriver = {
         stopping.abort(signal.reason);
         terminal.reject(signal.reason);
       }, STOP_TIMEOUT_MS);
+      stopTimer.unref?.();
       interrupt();
     };
 
@@ -769,6 +771,7 @@ export const codexExternalDriver: ExternalAgentDriver = {
         terminal.resolve(turn);
         return;
       }
+      if (signal.aborted) return;
 
       if (method === 'turn/plan/updated') {
         const rawPlan = Array.isArray(params.plan) ? params.plan : [];
@@ -1044,7 +1047,7 @@ export const codexExternalDriver: ExternalAgentDriver = {
         return resolveLeadingCodexSkillInvocation(rawContent, skills);
       };
 
-      const resolvedSkill = await resolveTurnSkill(content, server, stopping.signal);
+      const resolvedSkill = await resolveTurnSkill(content, server, signal);
       const requestedEffort = resolveCodexEffort(thinkingLevel, models?.find(model => model.id === effectiveModel));
       const rawServiceTier = context.serviceTierOverride?.trim() || codexConfig?.serviceTier?.trim();
       const requestedServiceTier = rawServiceTier && rawServiceTier !== 'default' ? rawServiceTier : undefined;
@@ -1063,7 +1066,7 @@ export const codexExternalDriver: ExternalAgentDriver = {
         ...(requestedServiceTier ? { serviceTier: requestedServiceTier } : {}),
         clientUserMessageId: clientMessageId ?? runId,
         input: buildCodexTurnInput(effectivePrompt, attachments, resolvedSkill.skillInput),
-      }, stopping.signal);
+      }, signal);
       turnId = text(record(started.turn)?.id);
       if (!turnId) throw new Error('Codex did not return a turn ID.');
       emit({
@@ -1130,9 +1133,12 @@ export const codexExternalDriver: ExternalAgentDriver = {
           isAlive: () => pooledServer.isAlive(),
           dispose: (force) => pooledServer.close(force),
         });
+      } else if (signal.aborted) {
+        void disposePooledExternalSession(context.conversationId, true);
+        if (server) trackExternalSessionDisposal(context.conversationId, server.close(true), threadId);
       } else {
         await disposePooledExternalSession(context.conversationId, true);
-        await server?.close(Boolean(failed || signal.aborted));
+        await server?.close(Boolean(failed));
       }
     }
   },

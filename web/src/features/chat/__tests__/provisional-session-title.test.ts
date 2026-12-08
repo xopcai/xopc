@@ -33,4 +33,12 @@ describe('provisionalTitleFromUserText (web)', () => {
       'make a tiny space rover pet',
     );
   });
+
+  it('humanizes slash commands and GitHub PR URLs cleanly', () => {
+    expect(
+      provisionalTitleFromUserText(
+        '/today-cloud-code-review https://github.com/todayai-labs/today-cloud/pull/13841',
+      ),
+    ).toBe('Code review: today-cloud PR #13841');
+  });
 });
