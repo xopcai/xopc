@@ -83,10 +83,8 @@ actor RealtimeRunSocket {
     }
 
     private func openSocket() async throws -> URLSessionWebSocketTask {
-        var request = try URLRequest(url: configuration.realtimeWebSocketURL())
-        try await request.setValue(
-            GatewayPairingService.shared.connectionProof(url: request.url!, ticket: ticket),
-            forHTTPHeaderField: "X-Xopc-Proof"
+        let request = try await GatewayPairingService.shared.signedSocketRequest(
+            URLRequest(url: configuration.realtimeWebSocketURL()), ticket: ticket
         )
         let socket = session.webSocketTask(with: request)
         self.socket = socket

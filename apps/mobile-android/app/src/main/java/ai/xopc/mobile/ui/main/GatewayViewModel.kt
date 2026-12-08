@@ -811,6 +811,7 @@ class GatewayViewModel internal constructor(application: Application, private va
 
   override fun onCleared() {
     RealtimeKeepAliveController.stop(getApplication())
+    Thread({ runCatching { session.disconnect() } }, "xopc-session-close").apply { isDaemon = true }.start()
     super.onCleared()
   }
   private var pairingJob: Job? = null

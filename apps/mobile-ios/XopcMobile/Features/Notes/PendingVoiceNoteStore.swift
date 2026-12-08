@@ -35,21 +35,84 @@ actor PendingVoiceNoteStore {
     private let metadataURL: URL
     private let audioURL: URL
     private let completedURL: URL
+    private let legacyDirectory: URL?
+
+    init(configuration: GatewayConfiguration, rootDirectory: URL? = nil) {
+        let root = Self.resolvedRootDirectory(rootDirectory)
+        let scopeKey = ComposerDraftStore.accountScope(configuration)
+        let primaryDirectory = root.appending(path: scopeKey, directoryHint: .isDirectory)
+        directory = primaryDirectory
+        metadataURL = primaryDirectory.appending(path: "draft.json")
+        audioURL = primaryDirectory.appending(path: "recording.wav")
+        completedURL = primaryDirectory.appending(path: "completed.json")
+        let legacyCandidate = root.appending(path: Self.legacyKey(for: configuration.baseURL), directoryHint: .isDirectory)
+        legacyDirectory = legacyCandidate == primaryDirectory ? nil : legacyCandidate
+    }
 
     init(gatewayURL: URL, rootDirectory: URL? = nil) {
-        let root = rootDirectory ?? FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        )[0].appending(path: "VoiceNoteDrafts")
-        let gatewayKey = SHA256.hash(data: Data(gatewayURL.absoluteString.utf8))
-            .map { String(format: "%02x", $0) }.joined()
+        let root = Self.resolvedRootDirectory(rootDirectory)
+        let gatewayKey = Self.legacyKey(for: gatewayURL)
         directory = root.appending(path: gatewayKey, directoryHint: .isDirectory)
         metadataURL = directory.appending(path: "draft.json")
         audioURL = directory.appending(path: "recording.wav")
         completedURL = directory.appending(path: "completed.json")
+        legacyDirectory = nil
+    }
+
+    private static func resolvedRootDirectory(_ rootDirectory: URL?) -> URL {
+        rootDirectory ?? FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        )[0].appending(path: "VoiceNoteDrafts")
+    }
+
+    private static func legacyKey(for gatewayURL: URL) -> String {
+        SHA256.hash(data: Data(gatewayURL.absoluteString.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func migrateLegacyIfNeeded() {
+        guard let legacyDirectory else { return }
+        let files = FileManager.default
+        let legacyMetadata = legacyDirectory.appending(path: "draft.json")
+        let legacyAudio = legacyDirectory.appending(path: "recording.wav")
+        let legacyCompleted = legacyDirectory.appending(path: "completed.json")
+        if files.fileExists(atPath: legacyCompleted.path) {
+            try? files.removeItem(at: legacyMetadata)
+            try? files.removeItem(at: legacyAudio)
+            try? files.removeItem(at: legacyCompleted)
+            removeDirectoryIfEmpty(legacyDirectory)
+            return
+        }
+        guard !files.fileExists(atPath: metadataURL.path),
+              !files.fileExists(atPath: audioURL.path),
+              !files.fileExists(atPath: completedURL.path)
+        else { return }
+        let hasLegacyMetadata = files.fileExists(atPath: legacyMetadata.path)
+        let hasLegacyAudio = files.fileExists(atPath: legacyAudio.path)
+        guard hasLegacyMetadata || hasLegacyAudio else { return }
+        do {
+            try files.createDirectory(at: directory, withIntermediateDirectories: true)
+            if hasLegacyAudio {
+                try files.moveItem(at: legacyAudio, to: audioURL)
+            }
+            if hasLegacyMetadata {
+                try files.moveItem(at: legacyMetadata, to: metadataURL)
+            }
+            removeDirectoryIfEmpty(legacyDirectory)
+        } catch {
+            // Preserve the legacy directory untouched if migration could not complete.
+        }
+    }
+
+    private func removeDirectoryIfEmpty(_ url: URL) {
+        if let contents = try? FileManager.default.contentsOfDirectory(atPath: url.path), contents.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     func load() throws -> PendingVoiceNote? {
+        migrateLegacyIfNeeded()
         let files = FileManager.default
         if files.fileExists(atPath: completedURL.path) {
             try clear()
@@ -78,6 +141,7 @@ actor PendingVoiceNoteStore {
     }
 
     func save(_ audio: RecordedAudio) throws -> PendingVoiceNote {
+        migrateLegacyIfNeeded()
         let files = FileManager.default
         guard !files.fileExists(atPath: metadataURL.path), !files.fileExists(atPath: audioURL.path) else {
             throw PendingVoiceNoteError.alreadyExists
@@ -101,6 +165,7 @@ actor PendingVoiceNoteStore {
     }
 
     func audio(for pending: PendingVoiceNote) throws -> RecordedAudio {
+        migrateLegacyIfNeeded()
         guard FileManager.default.fileExists(atPath: audioURL.path) else {
             throw PendingVoiceNoteError.audioMissing
         }
@@ -113,6 +178,7 @@ actor PendingVoiceNoteStore {
     }
 
     func update(_ pending: PendingVoiceNote) throws {
+        migrateLegacyIfNeeded()
         guard FileManager.default.fileExists(atPath: audioURL.path) else {
             throw PendingVoiceNoteError.audioMissing
         }
@@ -121,6 +187,7 @@ actor PendingVoiceNoteStore {
 
     @discardableResult
     func clearIfUploaded(noteID: String) throws -> Bool {
+        migrateLegacyIfNeeded()
         guard FileManager.default.fileExists(atPath: metadataURL.path) else { return false }
         let pending = try JSONDecoder().decode(PendingVoiceNote.self, from: Data(contentsOf: metadataURL))
         guard pending.noteID == noteID else { return false }
@@ -129,6 +196,7 @@ actor PendingVoiceNoteStore {
     }
 
     func clear() throws {
+        migrateLegacyIfNeeded()
         let files = FileManager.default
         if files.fileExists(atPath: metadataURL.path) {
             try files.moveItem(at: metadataURL, to: completedURL)

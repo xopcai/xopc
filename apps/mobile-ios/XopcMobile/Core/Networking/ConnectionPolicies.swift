@@ -100,6 +100,9 @@ enum RouteKind: String, Equatable, Sendable {
     }
 
     static func classify(url: URL) -> RouteKind {
+        if url.scheme?.lowercased() == "xopc-p2p" || XopcLinkLoopback.guardToken(for: url) != nil {
+            return .remote
+        }
         guard let host = url.host?.lowercased() else { return .remote }
         if isLoopbackHost(host) {
             return .loopback

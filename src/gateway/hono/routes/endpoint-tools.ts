@@ -167,12 +167,13 @@ export function registerEndpointToolRoutes(
       const principalRevoked = Boolean(principal && principal.revokedAt === undefined && revokeEndpointPrincipal(id));
       return { id, found: Boolean(access || principal), accessRevoked, principalRevoked };
     }));
+    const p2pRevocations: Promise<unknown>[] = [];
     const results = revokedDevices.map(({ id, found, accessRevoked, principalRevoked }) => {
       if (accessRevoked || principalRevoked) runtime.registry.revokePrincipal(id);
       if (accessRevoked) {
         deps.service.realtime.disconnectPrincipal(id);
         deps.service.voiceRealtime.disconnectPrincipal(id);
-        void getP2pLinkService().revokeDevicePeer(id);
+        p2pRevocations.push(getP2pLinkService().revokeDevicePeer(id));
       }
       if (principalRevoked) {
         for (const endpoint of runtime.registry.list()) {
@@ -181,6 +182,9 @@ export function registerEndpointToolRoutes(
       }
       return { id, found, revoked: accessRevoked || principalRevoked };
     });
+    if (p2pRevocations.length > 0) {
+      await Promise.all(p2pRevocations);
+    }
     return c.json({ ok: true, payload: { results } });
   });
 

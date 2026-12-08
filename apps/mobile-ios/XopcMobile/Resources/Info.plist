@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- ATS does not support IP-literal exceptions in NSExceptionDomains; local networking is required for the in-process 127.0.0.1 XOPC Link QUIC loopback proxy. -->
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>XopcApnsEnvironment</key>
 	<string>$(XOPC_APNS_ENVIRONMENT)</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

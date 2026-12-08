@@ -7,9 +7,11 @@ import { XopcSecureStore } from './secureStore';
 import { XopcTransport, XopcHttpError } from './transport';
 import { XopcTransferAuth } from '../model/files';
 import { XopcGatewayProfiles, gatewayCredentialKey } from './gatewayProfiles';
-import { decodeBase64Url, formatMobilePairingInvitation, pairingProof, readMobilePairingInvitation, validateRoutes } from '../common/protocol';
+import { formatMobilePairingInvitation, formatMobilePairingInvitationV5, makeP2pRoute, pairingProof, readMobilePairingInvitation, validateRoutes } from '../common/protocol';
+import { xopcLinkTransport } from './xopcLinkNative';
+import { XopcLinkStartResult } from './xopcLinkTransport';
 import {
-  XopcInvitation, XopcPairingBody, XopcPairingJournal, XopcPairingResponse, XopcProfile, XopcGatewayProbe,
+  XopcInvitation, XopcP2pLinkInvitation, XopcDevice, XopcPairingBody, XopcPairingJournal, XopcPairingResponse, XopcProfile, XopcGatewayProbe,
   XopcSignedEnvelope, XopcProbeBody, XopcProbeProof, XopcRefreshAttempt, XopcRefreshBody, XopcRoute,
   XopcRefreshProof, XopcNonceBody, XopcIdentityProof, XopcTokens
 } from '../model/gateway';
@@ -25,6 +27,7 @@ export class XopcGatewaySession {
   private clockOffsetMs: number = 0;
   private refreshTask?: Promise<string>;
   private pairingTask?: Promise<XopcProfile>;
+  private p2pKeyTask?: Promise<string>;
   private generation: number = 0;
   private verifiedUntil: Map<string, number> = new Map<string, number>();
   private foreground: boolean = true;
@@ -50,7 +53,9 @@ export class XopcGatewaySession {
     this.assertGeneration(generation);
     if (pending) {
       const journal = JSON.parse(pending) as XopcPairingJournal;
-      return this.pair(formatMobilePairingInvitation(journal.invitation), progress);
+      const link = journal.invitation.version === 5 ? formatMobilePairingInvitationV5(journal.invitation)
+        : formatMobilePairingInvitation(journal.invitation);
+      return this.pair(link, progress);
     }
     return this.profile;
   }
@@ -92,7 +97,7 @@ export class XopcGatewaySession {
     if (typeof payload.status !== 'string') throw new Error('INVALID_GATEWAY_STATUS');
     return {
       gatewayId, status: payload.status, latencyMs: Date.now() - started,
-      routeUrl: session.activeOrigin(), checkedAt: Date.now(),
+      routeUrl: session.activeRouteUrl(), checkedAt: Date.now(),
       version: typeof payload.version === 'string' ? payload.version.trim() : ''
     };
   }
@@ -129,8 +134,10 @@ export class XopcGatewaySession {
     this.switching = true;
     try {
       const token = await this.accessToken();
-      await this.verifyRoute(current, route.url);
-      const raw = await this.transport.request(route.url, '/api/status', 'GET', '', token);
+      const origin = await this.resolveRoute(route);
+      await this.verifyRoute(current, origin);
+      this.bindRequestProof(token, current, origin);
+      const raw = await this.transport.request(origin, '/api/status', 'GET', '', token);
       const payload = JSON.parse(raw) as XopcStatusPayload;
       if (typeof payload.status !== 'string' || !payload.status.trim()) throw new Error('INVALID_GATEWAY_STATUS');
       this.assertGeneration(generation);
@@ -199,10 +206,19 @@ export class XopcGatewaySession {
     } else {
       const origin = await this.probe(invitation);
       this.assertGeneration(generation);
+      const device: XopcDevice = { displayName: 'HarmonyOS', platform: 'harmonyos', publicKeyJwk: await this.crypto.publicKey() };
+      const p2pLink = invitation.p2pLink;
+      if (p2pLink && xopcLinkTransport.isNativeAvailable()) {
+        try {
+          device.p2pEndpointId = (await this.startP2p(p2pLink)).clientEndpointId;
+        } catch (error) {
+          if (origin === makeP2pRoute(p2pLink).url) throw error as Error;
+        }
+      }
       journal = {
         invitation, origin, requestId: this.crypto.uuid(), idempotencyKey: this.crypto.uuid(),
         initialRefreshToken: await this.crypto.refreshToken(),
-        device: { displayName: 'HarmonyOS', platform: 'harmonyos', publicKeyJwk: await this.crypto.publicKey() }
+        device
       };
       await this.store.write('pairing', JSON.stringify(journal));
     }
@@ -223,7 +239,10 @@ export class XopcGatewaySession {
     this.assertGeneration(generation);
     result = await this.pairingRequest(journal, 'complete');
     if (!result.request.deviceId || !result.routes || result.request.status !== 'completed') throw new Error('INVALID_PAIRING_RESPONSE');
-    const routes = validateRoutes(result.routes);
+    const routes = result.routes.length > 0 ? validateRoutes(result.routes) : [];
+    const p2pLink = journal.invitation.p2pLink;
+    if (p2pLink && journal.device.p2pEndpointId) routes.unshift(makeP2pRoute(p2pLink));
+    if (routes.length === 0) throw new Error('NO_VERIFIED_ROUTE');
     const profile: XopcProfile = {
       gatewayId: invitation.gatewayId, name: result.gateway.name,
       gatewayPublicKey: invitation.gatewayPublicKey, deviceId: result.request.deviceId,
@@ -246,16 +265,63 @@ export class XopcGatewaySession {
   private async probe(invitation: XopcInvitation): Promise<string> {
     const pairingId = invitation.pairingToken.slice(10).split('_')[0];
     const body: XopcProbeBody = { pairingId };
-    for (const origin of invitation.origins) {
+    const origins = invitation.origins.slice();
+    if (invitation.p2pLink) origins.unshift(makeP2pRoute(invitation.p2pLink).url);
+    for (const routeUrl of origins) {
       try {
+        const origin = await this.resolvePairingOrigin(invitation, routeUrl);
         const envelope = JSON.parse(await this.transport.request(origin, '/api/device-pairing/probe', 'POST', JSON.stringify(body))) as XopcSignedEnvelope;
         const proof = JSON.parse(await this.crypto.verify(invitation.gatewayPublicKey, envelope)) as XopcProbeProof;
         if (proof.gatewayId !== invitation.gatewayId || proof.pairingId !== pairingId || !Number.isFinite(proof.issuedAt)
           || Math.abs(Date.now() - proof.issuedAt) > 300000) throw new Error('GATEWAY_IDENTITY_MISMATCH');
-        return origin;
+        return routeUrl;
       } catch (error) { if (error instanceof XopcHttpError && error.status < 500 && ![404, 408, 425, 429].includes(error.status)) throw error; }
     }
     throw new Error('NO_VERIFIED_ROUTE');
+  }
+
+  private loadOrCreateP2pKey(): Promise<string> {
+    if (this.p2pKeyTask) return this.p2pKeyTask;
+    const task = this.loadOrCreateP2pKeyInternal();
+    this.p2pKeyTask = task;
+    return task.finally((): void => {
+      if (this.p2pKeyTask === task) this.p2pKeyTask = undefined;
+    });
+  }
+
+  private async loadOrCreateP2pKeyInternal(): Promise<string> {
+    const keyName = 'xopc-link-key';
+    let key = await this.store.read(keyName);
+    if (!key || !/^[0-9a-f]{64}$/i.test(key)) {
+      key = xopcLinkTransport.generateSecretKeyHex();
+      await this.store.write(keyName, key);
+    }
+    return key.toLowerCase();
+  }
+
+  private async startP2p(link: XopcP2pLinkInvitation): Promise<XopcLinkStartResult> {
+    const key = await this.loadOrCreateP2pKey();
+    return xopcLinkTransport.start(key, [link.relayUrl], link.discoveryUrl);
+  }
+
+  private async resolveRoute(route: XopcRoute): Promise<string> {
+    const link = route.p2pLink;
+    if (!link) return route.url;
+    const started = await this.startP2p(link);
+    const proxy = xopcLinkTransport.peerProxy(link.endpointId, started.runtimeKey)
+      ?? await xopcLinkTransport.ensurePeerProxy(link, started.runtimeKey);
+    return proxy.localBaseUrl;
+  }
+
+  private async resolvePairingOrigin(invitation: XopcInvitation, origin: string): Promise<string> {
+    const link = invitation.p2pLink;
+    if (!link) return origin;
+    const route = makeP2pRoute(link);
+    return route.url === origin ? this.resolveRoute(route) : origin;
+  }
+
+  private bindRequestProof(token: string, profile: XopcProfile, origin: string): void {
+    registerRequestProof(token, profile.gatewayId, [origin], this.crypto, this.clockOffsetMs);
   }
 
   private async pairingRequest(journal: XopcPairingJournal, action: string): Promise<XopcPairingResponse> {
@@ -267,7 +333,8 @@ export class XopcGatewaySession {
     if (action === 'complete') { body.idempotencyKey = journal.idempotencyKey; body.initialRefreshToken = journal.initialRefreshToken; }
     body.signature = await this.crypto.sign(pairingProof(action, body));
     const path = action === 'request' ? '/api/device-pairing/requests' : '/api/device-pairing/requests/' + journal.requestId + '/' + action;
-    const envelope = JSON.parse(await this.transport.request(journal.origin, path, 'POST', JSON.stringify(body))) as XopcSignedEnvelope;
+    const origin = await this.resolvePairingOrigin(journal.invitation, journal.origin);
+    const envelope = JSON.parse(await this.transport.request(origin, path, 'POST', JSON.stringify(body))) as XopcSignedEnvelope;
     const result = JSON.parse(await this.crypto.verify(journal.invitation.gatewayPublicKey, envelope)) as XopcPairingResponse;
     if (!result.gateway || !result.request || result.gateway.id !== journal.invitation.gatewayId
       || result.nonce !== body.nonce || result.request.requestId !== journal.requestId
@@ -327,7 +394,8 @@ export class XopcGatewaySession {
       (left.id === profile.activeRouteId ? -1 : 0) - (right.id === profile.activeRouteId ? -1 : 0));
     for (const route of routes) {
       try {
-        await this.verifyRoute(profile, route.url);
+        const origin = await this.resolveRoute(route);
+        await this.verifyRoute(profile, origin);
         const body: XopcRefreshBody = {
           refreshToken, nextRefreshToken: attempt.nextRefreshToken, requestId: attempt.requestId,
           timestamp: Date.now() + this.clockOffsetMs, nonce: await this.crypto.nonce(), signature: '', requestProofVersion: 1
@@ -335,7 +403,7 @@ export class XopcGatewaySession {
         body.signature = await this.crypto.sign('xopc-device-refresh-v2\n' + refreshToken.slice(8).split('_')[0] + '\n'
           + body.timestamp + '\n' + body.nonce + '\n' + attempt.requestId + '\n' + attempt.nextRefreshToken + '\nrequest-proof:1');
         this.assertGeneration(generation);
-        const envelope = JSON.parse(await this.transport.request(route.url, '/api/device-auth/refresh', 'POST', JSON.stringify(body))) as XopcSignedEnvelope;
+        const envelope = JSON.parse(await this.transport.request(origin, '/api/device-auth/refresh', 'POST', JSON.stringify(body))) as XopcSignedEnvelope;
         const proof = JSON.parse(await this.crypto.verify(profile.gatewayPublicKey, envelope)) as XopcRefreshProof;
         if (proof.purpose !== 'device-refresh-v3' || proof.gatewayId !== profile.gatewayId || proof.nonce !== body.nonce
           || proof.requestId !== body.requestId || !(proof.expiresAt > Date.now() + this.clockOffsetMs) || proof.expiresAt > Date.now() + this.clockOffsetMs + 60000
@@ -346,7 +414,7 @@ export class XopcGatewaySession {
         await this.store.remove(attemptKey);
         this.assertGeneration(generation);
         if (proof.requestProofVersion !== 1) throw new Error('GATEWAY_IDENTITY_MISMATCH');
-        registerRequestProof(proof.tokens.accessToken, profile.gatewayId, profile.routes.map((route): string => route.url), this.crypto, this.clockOffsetMs);
+        this.bindRequestProof(proof.tokens.accessToken, profile, origin);
         this.tokens = proof.tokens;
         profile.activeRouteId = route.id;
         return this.tokens.accessToken;
@@ -358,21 +426,47 @@ export class XopcGatewaySession {
     throw new Error('NO_VERIFIED_ROUTE');
   }
 
+  private activeRouteUrl(): string {
+    const profile = this.profile;
+    if (!profile) throw new Error('NOT_PAIRED');
+    const route = profile.routes.find((item: XopcRoute): boolean => item.id === profile.activeRouteId) ?? profile.routes[0];
+    return route.url;
+  }
+
   activeOrigin(): string {
     const profile = this.profile;
     if (!profile) throw new Error('NOT_PAIRED');
-    return (profile.routes.find((route): boolean => route.id === profile.activeRouteId) ?? profile.routes[0]).url;
+    const route = profile.routes.find((item): boolean => item.id === profile.activeRouteId) ?? profile.routes[0];
+    if (!route.p2pLink) return route.url;
+    const proxy = xopcLinkTransport.peerProxy(route.p2pLink.endpointId);
+    if (!proxy) throw new Error('XOPC_LINK_NOT_STARTED');
+    return proxy.localBaseUrl;
   }
 
   async transferAuth(): Promise<XopcTransferAuth> {
     const generation = this.generation;
     const token = await this.accessToken();
+    this.assertGeneration(generation);
     const profile = this.profile;
     if (!profile) throw new Error('NOT_PAIRED');
-    const origin = this.activeOrigin();
-    await this.verifyRoute(profile, origin);
-    this.assertGeneration(generation);
-    return { origin, token };
+    const routes = profile.routes.slice().sort((left: XopcRoute, right: XopcRoute): number =>
+      (left.id === profile.activeRouteId ? -1 : 0) - (right.id === profile.activeRouteId ? -1 : 0));
+    let lastError: Error = new Error('NO_VERIFIED_ROUTE');
+    for (const route of routes) {
+      try {
+        const origin = await this.resolveRoute(route);
+        await this.verifyRoute(profile, origin);
+        this.assertGeneration(generation);
+        this.bindRequestProof(token, profile, origin);
+        profile.activeRouteId = route.id;
+        return { origin, token };
+      } catch (error) {
+        this.assertGeneration(generation);
+        lastError = error as Error;
+        if (error instanceof XopcHttpError && error.status < 500) throw lastError;
+      }
+    }
+    throw lastError;
   }
 
   async request(path: string, method: string = 'GET', body: string = '', idempotencyKey: string = ''): Promise<string> {
@@ -385,17 +479,25 @@ export class XopcGatewaySession {
       (left.id === profile.activeRouteId ? -1 : 0) - (right.id === profile.activeRouteId ? -1 : 0));
     let lastError: Error = new Error('NO_VERIFIED_ROUTE');
     for (const route of routes) {
+      let sent = false;
       try {
-        await this.verifyRoute(profile, route.url);
+        const origin = await this.resolveRoute(route);
+        await this.verifyRoute(profile, origin);
         this.assertGeneration(generation);
+        this.bindRequestProof(token, profile, origin);
         let result: string;
-        try { result = await this.transport.request(route.url, path, method, body, token, idempotencyKey); }
+        sent = true;
+        try { result = await this.transport.request(origin, path, method, body, token, idempotencyKey); }
         catch (error) {
           this.assertGeneration(generation);
           if (!(error instanceof XopcHttpError) || error.status !== 401) throw error as Error;
           this.tokens = undefined; token = await this.accessToken();
           this.assertGeneration(generation);
-          result = await this.transport.request(route.url, path, method, body, token, idempotencyKey);
+          const retryOrigin = await this.resolveRoute(route);
+          await this.verifyRoute(profile, retryOrigin);
+          this.assertGeneration(generation);
+          this.bindRequestProof(token, profile, retryOrigin);
+          result = await this.transport.request(retryOrigin, path, method, body, token, idempotencyKey);
         }
         this.assertGeneration(generation);
         profile.activeRouteId = route.id;
@@ -403,8 +505,8 @@ export class XopcGatewaySession {
       } catch (error) {
         this.assertGeneration(generation);
         lastError = error as Error;
-        // Never replay an ambiguous mutation on another route.
-        if (method !== 'GET' || (error instanceof XopcHttpError && error.status < 500)) throw lastError;
+        // Never replay an ambiguous mutation on another route once sent; pre-send route failures may fall back.
+        if ((sent && method !== 'GET') || (error instanceof XopcHttpError && error.status < 500)) throw lastError;
       }
     }
     throw lastError;
@@ -414,7 +516,9 @@ export class XopcGatewaySession {
     this.generation++;
     if (this.pairingTask) { try { await this.pairingTask; } catch (_) {} }
     if (this.refreshTask) { try { await this.refreshTask; } catch (_) { /* In-flight auth is superseded. */ } }
+    if (this.p2pKeyTask) { try { await this.p2pKeyTask; } catch (_) {} }
     this.tokens = undefined; this.profile = undefined; this.verifiedUntil.clear();
+    await xopcLinkTransport.close();
     for (const profile of this.profiles.list()) {
       await chatHistoryCache.remove(profile.gatewayId);
       await chatModelCache.remove(profile.gatewayId);
@@ -422,7 +526,7 @@ export class XopcGatewaySession {
       await this.profiles.remove(profile.gatewayId);
     }
     await this.store.remove('profile'); await this.store.remove('refresh'); await this.store.remove('refresh-attempt');
-    await this.store.remove('pairing'); await this.crypto.clearKey();
+    await this.store.remove('pairing'); await this.store.remove('xopc-link-key'); await this.crypto.clearKey();
   }
 }
 

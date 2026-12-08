@@ -170,4 +170,58 @@ describe('electron tunnel-main keep-alive hooks', () => {
       expect.anything(),
     );
   });
+
+  it('notifies P2P network-changed exactly once on network switch when FRP is active', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/tunnel/status')) {
+        return Response.json({
+          enabled: true,
+          state: 'connected',
+          consentRequired: false,
+          canAutoStart: true,
+          config: { autoStart: true },
+        });
+      }
+      return Response.json({ ok: true });
+    });
+
+    startTunnelStatusPolling();
+    await vi.advanceTimersByTimeAsync(0);
+    fetchMock.mockClear();
+
+    mocks.networkInterfaces.mockReturnValue(wifiInterface('10.0.9.42'));
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    const p2pCalls = fetchMock.mock.calls.filter(([url]) =>
+      String(url).endsWith('/api/p2p-link/network-changed'),
+    );
+    expect(p2pCalls).toHaveLength(1);
+    const frpCalls = fetchMock.mock.calls.filter(([url]) =>
+      String(url).endsWith('/api/tunnel/reconnect'),
+    );
+    expect(frpCalls).toHaveLength(1);
+  });
+
+  it('notifies P2P network-changed independently even when /api/tunnel/status fails', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/tunnel/status')) {
+        return new Response('unavailable', { status: 503 });
+      }
+      return Response.json({ ok: true });
+    });
+
+    startTunnelStatusPolling();
+    await vi.advanceTimersByTimeAsync(0);
+    fetchMock.mockClear();
+
+    mocks.networkInterfaces.mockReturnValue(wifiInterface('172.16.0.22'));
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    const p2pCalls = fetchMock.mock.calls.filter(([url]) =>
+      String(url).endsWith('/api/p2p-link/network-changed'),
+    );
+    expect(p2pCalls).toHaveLength(1);
+  });
 });

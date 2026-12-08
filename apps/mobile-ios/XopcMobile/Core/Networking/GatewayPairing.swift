@@ -7,6 +7,10 @@ struct P2pLinkInvitation: Codable, Equatable, Sendable {
     let endpointId: String
     let relayUrl: URL
     let discoveryUrl: URL?
+
+    var routeURL: URL {
+        URL(string: "xopc-p2p://\(endpointId)")!
+    }
 }
 
 struct GatewayPairingInvitation: Codable, Sendable {
@@ -165,6 +169,16 @@ struct GatewayPairedConnection: Sendable {
     let gatewayPublicKey: String
     let routes: [URL]
     var routeKinds: [String: String] = [:]
+    var logicalOrigin: URL?
+    var p2pLink: P2pLinkInvitation?
+
+    var storedOrigin: URL {
+        logicalOrigin ?? baseURL
+    }
+
+    func configuration(profileID: String) -> GatewayConfiguration {
+        GatewayConfiguration(baseURL: baseURL, token: accessToken, localIdentity: profileID)
+    }
 }
 
 struct GatewayConnectionRoute: Identifiable, Sendable {
@@ -249,6 +263,7 @@ final class GatewayPairingService {
     static let shared = GatewayPairingService()
 
     private let keychainService = "ai.xopc.xopc.device-pairing"
+    private let linkTransport = XopcLinkTransport()
     private var proofOffsets: [String: Int] = [:]
     private var proofTokens: [String: String] = [:]
     private var proofOrigins: [String: String] = [:]
@@ -268,33 +283,14 @@ final class GatewayPairingService {
         {
             throw GatewayPairingError.identityMismatch
         }
-        let journal: PairingJournal
-        if let saved, saved.link == normalizedLink {
-            journal = saved
+        let journal = if let saved, saved.link == normalizedLink {
+            saved
         } else {
-            let origin = try await probe(invitation)
-            journal = PairingJournal(
-                link: normalizedLink, origin: origin,
-                requestID: UUID().uuidString.lowercased(),
-                idempotencyKey: UUID().uuidString.lowercased(),
-                refreshToken: "xopc_rt_\(UUID().uuidString.lowercased())_\(random(32))",
-                nextRefreshToken: "xopc_rt_\(UUID().uuidString.lowercased())_\(random(32))",
-                refreshRequestID: UUID().uuidString.lowercased()
-            )
-            try saveJournal(journal)
+            try await createJournal(link: normalizedLink, invitation: invitation)
         }
         let origin = journal.origin
         let requestID = journal.requestID
-        let privateKey = try deviceKey()
-        let publicBytes = [UInt8](privateKey.publicKey.x963Representation.dropFirst())
-        let device: [String: Any] = [
-            "displayName": "iPhone", "platform": "ios",
-            "publicKeyJwk": [
-                "kty": "EC", "crv": "P-256",
-                "x": Data(publicBytes[0 ..< 32]).base64URLEncodedString(),
-                "y": Data(publicBytes[32 ..< 64]).base64URLEncodedString()
-            ]
-        ]
+        let device = try pairingDevice(p2pEndpointID: journal.p2pEndpointID)
         var response = try await pairingRequest(
             action: "request", invitation: invitation, origin: origin, requestID: requestID,
             extra: ["device": device]
@@ -320,8 +316,7 @@ final class GatewayPairingService {
         )
         guard response.request.status == "completed", response.request.deviceId != nil,
               response.gateway.id == invitation.gatewayID,
-              let routeRecords = response.routes, !routeRecords.isEmpty, routeRecords.count <= 8,
-              routeRecords.contains(where: { $0.url == origin.absoluteString })
+              let routeRecords = response.routes, routeRecords.count <= 8
         else { throw GatewayPairingError.invalidResponse }
         let routes = try routeRecords.map { route -> URL in
             guard ["xopc-secure-link", "tailscale", "custom-https"].contains(route.kind),
@@ -334,17 +329,58 @@ final class GatewayPairingService {
             else { throw GatewayPairingError.invalidResponse }
             return url
         }
+        let peer = journal.p2pEndpointID == nil ? nil : invitation.p2pLink
+        let availableRoutes = [peer?.routeURL].compactMap(\.self) + routes
         guard Set(routeRecords.map(\.id)).count == routeRecords.count,
-              Set(routes).count == routes.count
+              Set(routes).count == routes.count, availableRoutes.contains(origin)
         else { throw GatewayPairingError.invalidResponse }
+        var routeKinds = Dictionary(uniqueKeysWithValues: routeRecords.map { ($0.url, $0.kind) })
+        if let peer {
+            routeKinds[peer.routeURL.absoluteString] = "p2p"
+        }
         try saveSecret(invitation.gatewayPublicKey, for: "identity:\(invitation.gatewayID)")
         return try await refresh(
             gatewayID: invitation.gatewayID, name: response.gateway.name,
-            routes: [origin] + routes.filter { $0 != origin },
+            routes: [origin] + availableRoutes.filter { $0 != origin },
             publicKey: invitation.gatewayPublicKey, refreshToken: journal.refreshToken,
             nextToken: journal.nextRefreshToken, requestID: journal.refreshRequestID,
-            routeKinds: Dictionary(uniqueKeysWithValues: routeRecords.map { ($0.url, $0.kind) })
+            routeKinds: routeKinds, peer: peer
         )
+    }
+
+    private func createJournal(link: String, invitation: GatewayPairingInvitation) async throws -> PairingJournal {
+        var p2pEndpointID: String?
+        if let peer = invitation.p2pLink {
+            p2pEndpointID = try? await linkTransport.start(for: peer)
+        }
+        let origin = try await probe(invitation, useP2p: p2pEndpointID != nil)
+        let journal = PairingJournal(
+            link: link, origin: origin,
+            requestID: UUID().uuidString.lowercased(),
+            idempotencyKey: UUID().uuidString.lowercased(),
+            refreshToken: "xopc_rt_\(UUID().uuidString.lowercased())_\(random(32))",
+            nextRefreshToken: "xopc_rt_\(UUID().uuidString.lowercased())_\(random(32))",
+            refreshRequestID: UUID().uuidString.lowercased(), p2pEndpointID: p2pEndpointID
+        )
+        try saveJournal(journal)
+        return journal
+    }
+
+    private func pairingDevice(p2pEndpointID: String?) throws -> [String: Any] {
+        let privateKey = try deviceKey()
+        let publicBytes = [UInt8](privateKey.publicKey.x963Representation.dropFirst())
+        var device: [String: Any] = [
+            "displayName": "iPhone", "platform": "ios",
+            "publicKeyJwk": [
+                "kty": "EC", "crv": "P-256",
+                "x": Data(publicBytes[0 ..< 32]).base64URLEncodedString(),
+                "y": Data(publicBytes[32 ..< 64]).base64URLEncodedString()
+            ]
+        ]
+        if let endpoint = p2pEndpointID {
+            device["p2pEndpointId"] = endpoint
+        }
+        return device
     }
 
     func cancelPending() async throws {
@@ -387,8 +423,9 @@ final class GatewayPairingService {
     func save(_ connection: GatewayPairedConnection, profileID: String) throws {
         let stored = StoredPairing(
             gatewayID: connection.gatewayID, name: connection.name,
-            origin: connection.baseURL, publicKey: connection.gatewayPublicKey,
-            refreshToken: connection.refreshToken, routes: connection.routes, routeKinds: connection.routeKinds
+            origin: connection.storedOrigin, publicKey: connection.gatewayPublicKey,
+            refreshToken: connection.refreshToken, routes: connection.routes, routeKinds: connection.routeKinds,
+            p2pLink: connection.p2pLink
         )
         let data = try JSONEncoder().encode(stored)
         try saveSecret(data.base64EncodedString(), for: "profile:\(profileID)")
@@ -459,7 +496,7 @@ final class GatewayPairingService {
             routes: [stored.origin] + stored.routes.filter { $0 != stored.origin },
             publicKey: stored.publicKey, refreshToken: stored.refreshToken,
             nextToken: attempt.nextRefreshToken, requestID: attempt.requestID,
-            routeKinds: stored.routeKinds, requiredOrigin: requiredOrigin
+            routeKinds: stored.routeKinds, requiredOrigin: requiredOrigin, peer: stored.p2pLink
         )
         try Task.checkCancellation()
         try save(connection, profileID: profileID)
@@ -468,33 +505,41 @@ final class GatewayPairingService {
     }
 
     func signedRequest(_ original: URLRequest) throws -> URLRequest {
-        guard let authorization = original.value(forHTTPHeaderField: "Authorization"),
-              authorization.hasPrefix("Bearer xopc_at_") else { return original }
+        var request = original
+        XopcLinkLoopback.apply(to: &request)
+        guard let authorization = request.value(forHTTPHeaderField: "Authorization"),
+              authorization.hasPrefix("Bearer xopc_at_") else { return request }
         let token = String(authorization.dropFirst(7))
-        guard let gatewayID = proofTokens[token], let url = original.url,
-              url.scheme == "https", let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        guard let gatewayID = proofTokens[token], let url = request.url,
+              url.scheme == "https" || XopcLinkLoopback.guardToken(for: url) != nil,
+              let origin = XopcLinkLoopback.origin(of: url),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         else { throw GatewayPairingError.missingCredentials }
-        var originComponents = components
-        originComponents.path = ""; originComponents.query = nil; originComponents.fragment = nil
-        let origin = (originComponents.url?.absoluteString ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard proofOrigins[origin] == gatewayID else { throw GatewayPairingError.identityMismatch }
         let target = components.percentEncodedPath + (components.percentEncodedQuery.map { "?" + $0 } ?? "")
         let headers = ["Content-Type", "Idempotency-Key", "X-Xopc-Expected-Session-Key", "x-endpoint-id", "x-endpoint-upload-token"]
             .map { original.value(forHTTPHeaderField: $0) ?? "" }
-        var request = original
         try request.setValue(requestProof(gatewayID: gatewayID, credential: token, method: original.httpMethod ?? "GET",
                                           target: target, body: original.httpBody ?? Data(), headers: headers), forHTTPHeaderField: "X-Xopc-Proof")
         return request
     }
 
-    func connectionProof(url: URL, ticket: String) throws -> String? {
-        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw GatewayPairingError.invalidResponse }
-        let path = components.percentEncodedPath + (components.percentEncodedQuery.map { "?" + $0 } ?? "")
-        components.scheme = "https"; components.path = ""; components.query = nil
-        let origin = (components.url?.absoluteString ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let gatewayID = proofOrigins[origin] else { return nil }
-        return try requestProof(gatewayID: gatewayID, credential: ticket, method: "CONNECT", target: path,
-                                body: Data(), headers: Array(repeating: "", count: 5))
+    func signedSocketRequest(_ original: URLRequest, ticket: String) throws -> URLRequest {
+        guard let url = original.url, let origin = XopcLinkLoopback.origin(of: url),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { throw GatewayPairingError.invalidResponse }
+        var request = original
+        XopcLinkLoopback.apply(to: &request)
+        if let gatewayID = proofOrigins[origin] {
+            guard url.scheme == "wss" || XopcLinkLoopback.guardToken(for: url) != nil else {
+                throw GatewayPairingError.identityMismatch
+            }
+            let path = components.percentEncodedPath + (components.percentEncodedQuery.map { "?" + $0 } ?? "")
+            let proof = try requestProof(gatewayID: gatewayID, credential: ticket, method: "CONNECT", target: path,
+                                         body: Data(), headers: Array(repeating: "", count: 5))
+            request.setValue(proof, forHTTPHeaderField: "X-Xopc-Proof")
+        }
+        return request
     }
 
     // Keep request signing fields explicit at the authentication boundary.
@@ -511,9 +556,19 @@ final class GatewayPairingService {
         return "\(timestamp).\(nonce).\(bodyHash).\(signature)"
     }
 
-    private func probe(_ invitation: GatewayPairingInvitation) async throws -> URL {
-        for origin in invitation.origins {
+    private func resolveOrigin(_ route: URL, peer: P2pLinkInvitation?) async throws -> URL {
+        if let peer, route == peer.routeURL {
+            return try await linkTransport.ensurePeerProxy(for: peer).localBaseURL
+        }
+        guard route.scheme == "https" else { throw GatewayPairingError.noVerifiedRoute }
+        return route
+    }
+
+    private func probe(_ invitation: GatewayPairingInvitation, useP2p: Bool) async throws -> URL {
+        let peer = useP2p ? invitation.p2pLink : nil
+        for route in [peer?.routeURL].compactMap(\.self) + invitation.origins {
             do {
+                let origin = try await resolveOrigin(route, peer: peer)
                 let envelope = try await post(
                     ["pairingId": invitation.pairingID], to: origin,
                     path: "/api/device-pairing/probe"
@@ -523,7 +578,7 @@ final class GatewayPairingService {
                       proof.pairingId == invitation.pairingID,
                       abs(Date().timeIntervalSince1970 * 1000 - Double(proof.issuedAt)) < 300_000
                 else { throw GatewayPairingError.identityMismatch }
-                return origin
+                return route
             } catch GatewayPairingError.identityMismatch {
                 throw GatewayPairingError.identityMismatch
             } catch is CancellationError {
@@ -547,7 +602,8 @@ final class GatewayPairingService {
         let proof = try GatewayPairingProof.message(action: action, body: body)
         body["signature"] = try deviceKey().signature(for: Data(proof.utf8)).rawRepresentation.base64URLEncodedString()
         let path = action == "request" ? "/api/device-pairing/requests" : "/api/device-pairing/requests/\(requestID)/\(action)"
-        let envelope = try await post(body, to: origin, path: path)
+        let resolved = try await resolveOrigin(origin, peer: invitation.p2pLink)
+        let envelope = try await post(body, to: resolved, path: path)
         let result: PairingResponse = try verify(envelope, publicKey: invitation.gatewayPublicKey)
         guard result.nonce == nonce, result.gateway.id == invitation.gatewayID,
               result.request.requestId == requestID
@@ -559,7 +615,8 @@ final class GatewayPairingService {
     // swiftlint:disable:next function_body_length
     private func refresh(
         gatewayID: String, name: String, routes: [URL], publicKey: String, refreshToken: String,
-        nextToken: String? = nil, requestID: String? = nil, routeKinds: [String: String] = [:], requiredOrigin: URL? = nil
+        nextToken: String? = nil, requestID: String? = nil, routeKinds: [String: String] = [:], requiredOrigin: URL? = nil,
+        peer: P2pLinkInvitation? = nil
     ) async throws -> GatewayPairedConnection {
         let parts = refreshToken.dropFirst("xopc_rt_".count).split(separator: "_")
         guard let credentialID = parts.first else { throw GatewayPairingError.missingCredentials }
@@ -574,9 +631,10 @@ final class GatewayPairingService {
             "signature": deviceKey().signature(for: Data(proof.utf8)).rawRepresentation.base64URLEncodedString()
         ]
         var lastError: Error = GatewayPairingError.noVerifiedRoute
-        for origin in requiredOrigin.map({ [$0] }) ?? routes {
+        for logicalOrigin in requiredOrigin.map({ [$0] }) ?? routes {
             try Task.checkCancellation()
             do {
+                let origin = try await resolveOrigin(logicalOrigin, peer: peer)
                 let nonce = random(24)
                 let challenge = try await post(["nonce": nonce], to: origin, path: "/api/gateway-identity/challenge")
                 let route: RouteProof = try verify(challenge, publicKey: publicKey)
@@ -597,18 +655,13 @@ final class GatewayPairingService {
                       result.tokens.refreshToken == nextToken,
                       result.tokens.accessTokenExpiresAt > adjustedTimestamp, result.requestProofVersion == 1
                 else { throw GatewayPairingError.identityMismatch }
-                proofTokens[result.tokens.accessToken] = gatewayID
-                for route in routes {
-                    proofOrigins[route.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))] = gatewayID
-                }
-                if proofTokens.count > 128 {
-                    proofTokens = [result.tokens.accessToken: gatewayID]
-                }
+                registerProofContext(token: result.tokens.accessToken, gatewayID: gatewayID, routes: routes, origin: origin)
                 return GatewayPairedConnection(
                     name: name, gatewayID: gatewayID, baseURL: origin,
                     accessToken: result.tokens.accessToken,
                     accessTokenExpiresAt: Date(timeIntervalSince1970: Double(result.tokens.accessTokenExpiresAt - Int64(proofOffsets[gatewayID] ?? 0)) / 1000),
-                    refreshToken: nextToken, gatewayPublicKey: publicKey, routes: routes, routeKinds: routeKinds
+                    refreshToken: nextToken, gatewayPublicKey: publicKey, routes: routes, routeKinds: routeKinds,
+                    logicalOrigin: logicalOrigin, p2pLink: peer
                 )
             } catch GatewayPairingError.identityMismatch {
                 throw GatewayPairingError.identityMismatch
@@ -623,13 +676,26 @@ final class GatewayPairingService {
         throw lastError
     }
 
+    private func registerProofContext(token: String, gatewayID: String, routes: [URL], origin: URL) {
+        proofTokens[token] = gatewayID
+        let origins = (routes.filter { $0.scheme == "https" } + [origin]).compactMap(XopcLinkLoopback.origin(of:))
+        for origin in origins {
+            proofOrigins[origin] = gatewayID
+        }
+        if proofTokens.count > 128 {
+            proofTokens = [token: gatewayID]
+        }
+    }
+
     private func post(_ body: [String: Any], to origin: URL, path: String) async throws -> SignedEnvelope {
         var request = URLRequest(url: origin.appending(path: path))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         request.timeoutInterval = 12
-        let (data, response) = try await URLSession.shared.data(for: request)
+        XopcLinkLoopback.apply(to: &request)
+        let session = XopcLinkLoopback.guardToken(for: origin) == nil ? URLSession.shared : XopcLinkLoopback.session
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw GatewayPairingError.noVerifiedRoute
         }
@@ -733,8 +799,11 @@ private struct StoredPairing: Codable {
     let refreshToken: String
     let routes: [URL]
     let routeKinds: [String: String]
+    let p2pLink: P2pLinkInvitation?
 
-    init(gatewayID: String, name: String, origin: URL, publicKey: String, refreshToken: String, routes: [URL], routeKinds: [String: String]) {
+    init(gatewayID: String, name: String, origin: URL, publicKey: String, refreshToken: String,
+         routes: [URL], routeKinds: [String: String], p2pLink: P2pLinkInvitation?)
+    {
         self.gatewayID = gatewayID
         self.name = name
         self.origin = origin
@@ -742,6 +811,7 @@ private struct StoredPairing: Codable {
         self.refreshToken = refreshToken
         self.routes = routes
         self.routeKinds = routeKinds
+        self.p2pLink = p2pLink
     }
 
     init(from decoder: Decoder) throws {
@@ -753,6 +823,7 @@ private struct StoredPairing: Codable {
         refreshToken = try container.decode(String.self, forKey: .refreshToken)
         routes = try container.decodeIfPresent([URL].self, forKey: .routes) ?? [origin]
         routeKinds = try container.decodeIfPresent([String: String].self, forKey: .routeKinds) ?? [:]
+        p2pLink = try container.decodeIfPresent(P2pLinkInvitation.self, forKey: .p2pLink)
     }
 }
 
@@ -770,6 +841,7 @@ private struct PairingJournal: Codable {
     let refreshToken: String
     let nextRefreshToken: String
     let refreshRequestID: String
+    let p2pEndpointID: String?
 }
 
 private struct SignedEnvelope: Decodable {

@@ -121,7 +121,10 @@ struct AssistantView<Dock: View>: View {
     }
 
     private var chatConnectionObservation: ChatConnectionObservationKey {
-        .init(configuration: configuration, active: isActive && scenePhase != .background && conversation != nil)
+        .init(
+            configuration: configuration,
+            active: isActive && scenePhase != .background && conversation != nil && configuration.isUsableForNetwork
+        )
     }
 
     @State private var reselectingDesktop = false
@@ -608,11 +611,13 @@ struct AssistantView<Dock: View>: View {
                 chatConnectionRetry += 1
             }
             .task(id: key) {
+                guard key.configuration.isUsableForNetwork else { return }
                 await state.observeNextTurnSuggestion(in: key.conversationID == nil ? nil : conversation,
                                                       transcriptID: key.transcriptID, locale: key.locale,
                                                       using: GatewayClient(configuration: key.configuration))
             }
             .task(id: configuration) {
+                guard configuration.isUsableForNetwork else { return }
                 await state.load(using: GatewayClient(configuration: configuration))
                 if let agent = state.agents.first(where: { $0.id == conversation?.agentId }) {
                     state.select(agent)
@@ -626,6 +631,7 @@ struct AssistantView<Dock: View>: View {
                 isForeground: !conversationSuspendedInBackground && isActive
             )) {
                 guard !conversationSuspendedInBackground, isActive else { state.pauseConversation(); return }
+                guard configuration.isUsableForNetwork else { return }
                 await loadChat()
             }
             .task(id: OptionsObservationKey(
@@ -638,7 +644,8 @@ struct AssistantView<Dock: View>: View {
                 serviceTier: conversation?.serviceTier,
                 isActive: isActive && !conversationSuspendedInBackground
             )) {
-                guard isActive, !conversationSuspendedInBackground, let conversation, !isAssistantConversation else { return }
+                guard isActive, !conversationSuspendedInBackground, configuration.isUsableForNetwork,
+                      let conversation, !isAssistantConversation else { return }
                 await options.load(
                     conversation,
                     using: GatewayClient(configuration: configuration),
@@ -651,7 +658,7 @@ struct AssistantView<Dock: View>: View {
                 isActive: isActive && !conversationSuspendedInBackground
             )) {
                 draftProjectName = nil
-                guard isActive, !conversationSuspendedInBackground,
+                guard isActive, !conversationSuspendedInBackground, configuration.isUsableForNetwork,
                       conversation?.isDraft == true,
                       let projectID = conversation?.projectId, !projectID.isEmpty else { return }
                 if let record = try? await GatewayClient(configuration: configuration).fetchProject(id: projectID) {
@@ -662,12 +669,14 @@ struct AssistantView<Dock: View>: View {
             .task(id: TaskResultObservationKey(configuration: configuration, conversationID: conversation?.id,
                                                isActive: isActive && !conversationSuspendedInBackground))
             {
-                guard isActive, !conversationSuspendedInBackground, let conversation, !conversation.isDraft else { return }
+                guard isActive, !conversationSuspendedInBackground, configuration.isUsableForNetwork,
+                      let conversation, !conversation.isDraft else { return }
                 await state.observeTaskResults(in: conversation, using: GatewayClient(configuration: configuration))
             }
     }
 
     private func retryChatConnection() {
+        guard configuration.isUsableForNetwork else { return }
         if chatConnectionPhase == .connected {
             synchronizeChatConnection()
         } else if chatConnectionPhase == .reconnecting {

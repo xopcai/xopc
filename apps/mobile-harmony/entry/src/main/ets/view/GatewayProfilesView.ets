@@ -15,8 +15,19 @@ export struct XopcGatewayProfilesView {
   @Local editedName: string = '';
   @Local expandedId: string = '';
 
+  private formatRouteDisplay(url: string): string {
+    if (url.startsWith('xopc-p2p://')) {
+      const endpointId = url.slice('xopc-p2p://'.length);
+      const shortId = endpointId.length > 16
+        ? endpointId.slice(0, 8) + '…' + endpointId.slice(-6)
+        : endpointId;
+      return 'P2P · ' + shortId;
+    }
+    return url.replace(/^https:\/\//, '');
+  }
+
   private origin(profile: XopcProfile): string {
-    return this.preferredRoute(profile).replace('https://', '');
+    return this.formatRouteDisplay(this.preferredRoute(profile));
   }
 
   private preferredRoute(profile: XopcProfile): string {
@@ -28,6 +39,7 @@ export struct XopcGatewayProfilesView {
   }
 
   private routeLabel(kind: string): Resource {
+    if (kind === 'p2p') return $r('app.string.gateways_route_p2p');
     if (kind === 'tailscale') return $r('app.string.gateways_route_tailscale');
     if (kind === 'xopc-secure-link') return $r('app.string.gateways_route_public');
     return $r('app.string.gateways_route_https');
@@ -157,7 +169,7 @@ export struct XopcGatewayProfilesView {
             new Date(this.connection.probeState(profile.gatewayId)?.result?.checkedAt ?? 0).toLocaleString())
           if (this.connection.probeState(profile.gatewayId)?.result?.routeUrl !== this.preferredRoute(profile)) {
             this.detailValue($r('app.string.gateways_route'),
-              this.connection.probeState(profile.gatewayId)?.result?.routeUrl ?? '')
+              this.formatRouteDisplay(this.connection.probeState(profile.gatewayId)?.result?.routeUrl ?? ''))
           }
         }.width('100%').padding(12).backgroundColor(this.colors.input).borderRadius(this.colors.corner(12))
       }
@@ -169,7 +181,7 @@ export struct XopcGatewayProfilesView {
             Row({ space: 8 }) {
               Column({ space: 3 }) {
                 Text(this.routeLabel(item.kind)).fontSize(14).fontColor(this.colors.foreground)
-                Text(item.url).fontSize(12).fontColor(this.colors.secondary)
+                Text(this.formatRouteDisplay(item.url)).fontSize(12).fontColor(this.colors.secondary)
                   .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
               if (item.id === this.selectedRouteId(profile)) {

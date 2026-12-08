@@ -7,4 +7,6 @@ local.properties
 *.cer
 signing/
 .test/
+entry/libs/
 entry/src/ohosTest/resources/rawfile/native-test-ca.pem
+entry/src/ohosTest/resources/rawfile/p2p-live-target.json

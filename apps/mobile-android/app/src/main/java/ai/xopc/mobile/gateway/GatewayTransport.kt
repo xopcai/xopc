@@ -4,7 +4,8 @@ import java.io.File
 import java.io.InputStream
 import java.net.URL
 import java.net.URI
-import javax.net.ssl.HttpsURLConnection
+import java.net.HttpURLConnection
+import java.net.Proxy
 import org.json.JSONObject
 import java.util.UUID
 
@@ -52,8 +53,7 @@ class GatewayTransport : GatewayHttp {
     val suffix = ("\r\n" + (if (language.isNotEmpty())
       "--$boundary\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n$language\r\n"
       else "") + "--$boundary--\r\n").toByteArray(Charsets.UTF_8)
-    val connection = URL(PairingProtocol.secureOrigin(origin) + "/api/voice/transcriptions")
-      .openConnection() as HttpsURLConnection
+    val connection = openGatewayConnection(origin, "/api/voice/transcriptions")
     try {
       connection.requestMethod = "POST"
       connection.instanceFollowRedirects = false
@@ -83,13 +83,12 @@ class GatewayTransport : GatewayHttp {
 
   private fun requestWithTimeouts(origin: String, path: String, method: String, body: String,
     bearer: String, headers: Map<String, String>, connectTimeoutMs: Int, readTimeoutMs: Int): String {
-    val url = URL(PairingProtocol.secureOrigin(origin) + apiPath(path))
     require(method in setOf("GET", "POST", "PATCH", "PUT", "DELETE")) { "INVALID_METHOD" }
     require(method != "GET" || body.isEmpty()) { "INVALID_BODY" }
     val bodyBytes = body.toByteArray(Charsets.UTF_8)
     val maxRequestBytes = if (isAttachmentInputPath(path, method)) MAX_ATTACHMENT_REQUEST_BYTES else MAX_BYTES
     require(bodyBytes.size <= maxRequestBytes) { "REQUEST_TOO_LARGE" }
-    val connection = url.openConnection() as HttpsURLConnection
+    val connection = openGatewayConnection(origin, apiPath(path))
     try {
       connection.requestMethod = method
       connection.instanceFollowRedirects = false
@@ -150,8 +149,7 @@ class GatewayTransport : GatewayHttp {
   }
 
   private fun <T> getMedia(origin: String, path: String, bearer: String, read: (InputStream) -> T): T {
-    val url = URL(PairingProtocol.secureOrigin(origin) + apiPath(path))
-    val connection = url.openConnection() as HttpsURLConnection
+    val connection = openGatewayConnection(origin, apiPath(path))
     try {
       connection.requestMethod = "GET"
       connection.instanceFollowRedirects = false
@@ -169,8 +167,7 @@ class GatewayTransport : GatewayHttp {
 
   override fun postBytes(origin: String, path: String, body: String, bearer: String): ByteArray {
     require(body.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "REQUEST_TOO_LARGE" }
-    val url = URL(PairingProtocol.secureOrigin(origin) + apiPath(path))
-    val connection = url.openConnection() as HttpsURLConnection
+    val connection = openGatewayConnection(origin, apiPath(path))
     try {
       connection.requestMethod = "POST"
       connection.instanceFollowRedirects = false
@@ -190,7 +187,7 @@ class GatewayTransport : GatewayHttp {
 
   override fun writeProductMedia(origin: String, path: String, method: String, bearer: String,
     contentType: String, parts: List<ByteArray>, headers: Map<String, String>): String {
-    val connection = URL(PairingProtocol.secureOrigin(origin) + apiPath(path)).openConnection() as HttpsURLConnection
+    val connection = openGatewayConnection(origin, apiPath(path))
     try {
       connection.requestMethod = method
       connection.instanceFollowRedirects = false
@@ -222,8 +219,7 @@ class GatewayTransport : GatewayHttp {
       require(it in 1..600) { "INVALID_MEDIA_DURATION" }
       "--$boundary\r\nContent-Disposition: form-data; name=\"duration\"\r\n\r\n$it\r\n"
     } ?: "") + "--$boundary--\r\n").toByteArray(Charsets.UTF_8)
-    val connection = URL(PairingProtocol.secureOrigin(origin) + apiPath(path))
-      .openConnection() as HttpsURLConnection
+    val connection = openGatewayConnection(origin, apiPath(path))
     try {
       connection.requestMethod = "POST"
       connection.instanceFollowRedirects = false
@@ -285,5 +281,14 @@ class GatewayTransport : GatewayHttp {
       }
       return output.toByteArray()
     }
+  }
+}
+
+internal fun openGatewayConnection(origin: String, path: String): HttpURLConnection {
+  val normalized = origin.trimEnd('/')
+  val guard = XopcLinkLoopback.guard(normalized)
+  if (guard == null) return URL(PairingProtocol.secureOrigin(origin) + path).openConnection() as HttpURLConnection
+  return (URL(normalized + path).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
+    setRequestProperty(XopcLinkLoopback.GUARD_HEADER, guard)
   }
 }

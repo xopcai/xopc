@@ -33,7 +33,7 @@ export function configureP2pLinkFromGatewayConfig(config: Config): void {
 
 export async function maybeAutoStartP2pLinkFromConfig(
   config: Config,
-  port: number,
+  port?: number,
 ): Promise<void> {
   configureP2pLinkFromGatewayConfig(config);
   if (!config.p2pLink?.enabled || !config.p2pLink.autoStart) return;
@@ -44,12 +44,13 @@ export async function maybeAutoStartP2pLinkFromConfig(
     return;
   }
 
+  const targetPort = service.getIngressPort() ?? port;
   try {
-    await service.start(port);
-    log.info({ port, phase: 'p2p_link_autostart' }, 'xopc-link auto-started after gateway HTTP listen');
+    await service.start(targetPort);
+    log.info({ port: targetPort, phase: 'p2p_link_autostart' }, 'xopc-link auto-started after gateway HTTP listen');
   } catch (err) {
     const em = err instanceof Error ? err.message : String(err);
-    log.warn({ err, port, errorMessage: em, phase: 'p2p_link_autostart' }, `xopc-link auto-start skipped: ${em}`);
+    log.warn({ err, port: targetPort, errorMessage: em, phase: 'p2p_link_autostart' }, `xopc-link auto-start skipped: ${em}`);
   }
 }
 

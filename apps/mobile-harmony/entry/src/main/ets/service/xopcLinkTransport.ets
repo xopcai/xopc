@@ -1,4 +1,4 @@
-import type { XopcP2pLinkInvitation } from '../model/gateway';
+import { XopcP2pLinkInvitation } from '../model/gateway';
 
 export const XOPC_LINK_LOCAL_GUARD_HEADER: string = 'X-Xopc-Link-Guard';
 export const XOPC_LINK_DEFAULT_RELAY_URL: string = 'https://relay.xopc.ai/';
@@ -16,6 +16,7 @@ export interface XopcLinkPathSnapshot {
 export interface XopcLinkStartResult {
   clientEndpointId: string;
   localGuardToken: string;
+  runtimeKey: string;
 }
 
 export interface XopcLinkPeerProxy {
@@ -24,16 +25,77 @@ export interface XopcLinkPeerProxy {
   localGuardToken: string;
 }
 
+interface XopcLinkRuntime {
+  key: string;
+  clientEndpointId: string;
+  localGuardToken: string;
+}
+
+interface XopcLinkStartConfig {
+  secretKeyHex: string;
+  relayUrls: string[];
+  discoveryUrl: string;
+  disableRelays: boolean;
+}
+
+interface XopcLinkStartResponse {
+  ok?: boolean;
+  clientEndpointId?: string;
+  localGuardToken?: string;
+  error?: string;
+}
+
+interface XopcLinkPeerProxyRequest {
+  endpointId: string;
+  relayUrl?: string;
+}
+
+interface XopcLinkPeerProxyResponse {
+  ok?: boolean;
+  localBaseUrl?: string;
+  localWsUrl?: string;
+  error?: string;
+}
+
+interface XopcLinkPathRaw {
+  remote_endpoint_id?: string;
+  selected_kind?: XopcLinkPathKind;
+  selected_remote_addr?: string;
+  rtt_ms?: number;
+}
+
+interface XopcLinkPathResponse {
+  ok?: boolean;
+  path?: XopcLinkPathRaw;
+  error?: string;
+}
+
 /**
- * Native NAPI bridge contract implemented by `libxopc_link_mobile_ffi.so`
- * (compiled for `aarch64-unknown-linux-ohos` via `native/xopc-link/scripts/build-mobile.sh ohos`).
+ * Native NAPI bridge contract implemented by `libxopc_link_napi.so`
+ * (wrapping `libxopc_link_mobile_ffi.so` compiled for `aarch64-unknown-linux-ohos`).
  */
 export interface XopcLinkNativeModule {
-  start(configJson: string): string;
-  ensurePeerProxy(peerJson: string): string;
-  notifyNetworkChanged(): string;
-  peerPath(endpointId: string): string;
-  close(): void;
+  isAvailable?: () => boolean;
+  start(configJson: string, runtimeKey?: string): Promise<string>;
+  ensurePeerProxy(peerJson: string, runtimeKey?: string): Promise<string>;
+  notifyNetworkChanged(runtimeKey?: string): Promise<string>;
+  peerPath(endpointId: string, runtimeKey?: string): Promise<string>;
+  generateSecretKeyHex?: () => string;
+  close(runtimeKey?: string): Promise<void>;
+}
+
+function cloneHeaders(headers: Record<string, string>): Record<string, string> {
+  const copy: Record<string, string> = {};
+  const keys = Object.keys(headers);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    copy[key] = headers[key];
+  }
+  return copy;
+}
+
+function extractOrigin(url: string): string {
+  return url.split('/').slice(0, 3).join('/');
 }
 
 /**
@@ -42,80 +104,260 @@ export interface XopcLinkNativeModule {
  */
 export class XopcLinkTransport {
   private nativeModule: XopcLinkNativeModule | null;
-  private clientEndpointId: string | null = null;
-  private localGuardToken: string | null = null;
+  private runtimes: Map<string, XopcLinkRuntime> = new Map<string, XopcLinkRuntime>();
+  private startTasks: Map<string, Promise<XopcLinkStartResult>> = new Map<string, Promise<XopcLinkStartResult>>();
+  private proxies: Map<string, XopcLinkPeerProxy> = new Map<string, XopcLinkPeerProxy>();
+  private proxyRuntimeKeys: Map<string, string> = new Map<string, string>();
+  private proxyTasks: Map<string, Promise<XopcLinkPeerProxy>> = new Map<string, Promise<XopcLinkPeerProxy>>();
+  private originGuards: Map<string, string> = new Map<string, string>();
+  private lastRuntimeKey: string = '';
+  private epoch: number = 0;
+  private onOriginsClosed?: (origins: string[]) => void;
 
-  constructor(nativeModule: XopcLinkNativeModule | null = null) {
+  constructor(nativeModule: XopcLinkNativeModule | null = null, onOriginsClosed?: (origins: string[]) => void) {
     this.nativeModule = nativeModule;
+    this.onOriginsClosed = onOriginsClosed;
+  }
+
+  setOnOriginsClosed(callback: ((origins: string[]) => void) | undefined): void {
+    this.onOriginsClosed = callback;
   }
 
   isNativeAvailable(): boolean {
-    return this.nativeModule !== null;
-  }
-
-  getLocalGuardToken(): string | null {
-    return this.localGuardToken;
-  }
-
-  start(secretKeyHex: string, relayUrls: string[] = [XOPC_LINK_DEFAULT_RELAY_URL], discoveryUrl: string = XOPC_LINK_DEFAULT_DISCOVERY_URL): XopcLinkStartResult {
-    if (this.clientEndpointId && this.localGuardToken) {
-      return { clientEndpointId: this.clientEndpointId, localGuardToken: this.localGuardToken };
+    if (this.nativeModule === null) {
+      return false;
     }
-    if (!this.nativeModule) {
+    if (this.nativeModule.isAvailable !== undefined) {
+      return this.nativeModule.isAvailable();
+    }
+    return true;
+  }
+
+  hasActiveRuntime(): boolean {
+    return this.runtimes.size > 0;
+  }
+
+  getLocalGuardToken(runtimeKey?: string): string | null {
+    const key = runtimeKey ?? this.lastRuntimeKey;
+    if (!key) return null;
+    const runtime = this.runtimes.get(key);
+    return runtime ? runtime.localGuardToken : null;
+  }
+
+  peerProxy(endpointId: string, runtimeKey?: string): XopcLinkPeerProxy | undefined {
+    const proxy = this.proxies.get(endpointId);
+    if (!proxy) return undefined;
+    if (runtimeKey !== undefined && this.proxyRuntimeKeys.get(endpointId) !== runtimeKey) {
+      return undefined;
+    }
+    return proxy;
+  }
+
+  ownsProxyOrigin(origin: string): boolean {
+    return this.originGuards.has(extractOrigin(origin));
+  }
+
+  generateSecretKeyHex(): string {
+    if (!this.nativeModule || !this.nativeModule.generateSecretKeyHex) {
       throw new Error('XOPC_LINK_NATIVE_UNAVAILABLE');
     }
-    const raw = this.nativeModule.start(JSON.stringify({
+    const key = this.nativeModule.generateSecretKeyHex();
+    if (!key || key.length !== 64) {
+      throw new Error('XOPC_LINK_KEYGEN_FAILED');
+    }
+    return key;
+  }
+
+  async start(
+    secretKeyHex: string,
+    relayUrls: string[] = [XOPC_LINK_DEFAULT_RELAY_URL],
+    discoveryUrl: string = XOPC_LINK_DEFAULT_DISCOVERY_URL
+  ): Promise<XopcLinkStartResult> {
+    if (!this.nativeModule || !this.isNativeAvailable()) {
+      throw new Error('XOPC_LINK_NATIVE_UNAVAILABLE');
+    }
+    const runtimeKey = secretKeyHex.toLowerCase() + '|' + discoveryUrl;
+    const existing = this.runtimes.get(runtimeKey);
+    if (existing) {
+      this.lastRuntimeKey = runtimeKey;
+      return {
+        clientEndpointId: existing.clientEndpointId,
+        localGuardToken: existing.localGuardToken,
+        runtimeKey: existing.key
+      };
+    }
+    const inFlight = this.startTasks.get(runtimeKey);
+    if (inFlight) {
+      return inFlight;
+    }
+    const config: XopcLinkStartConfig = {
       secretKeyHex,
       relayUrls,
       discoveryUrl,
-      disableRelays: false,
-    }));
-    const parsed = JSON.parse(raw) as { ok?: boolean; clientEndpointId?: string; localGuardToken?: string; error?: string };
-    if (!parsed.ok || !parsed.clientEndpointId || !parsed.localGuardToken) {
-      throw new Error(parsed.error ?? 'XOPC_LINK_START_FAILED');
+      disableRelays: false
+    };
+    const encoded = JSON.stringify(config);
+    const nativeModule = this.nativeModule;
+    const epoch = this.epoch;
+    const task = (async (): Promise<XopcLinkStartResult> => {
+      const raw = await nativeModule.start(encoded, runtimeKey);
+      if (this.epoch !== epoch) {
+        throw new Error('OPERATION_CANCELLED');
+      }
+      const parsed = JSON.parse(raw) as XopcLinkStartResponse;
+      if (!parsed.ok || !parsed.clientEndpointId || !parsed.localGuardToken) {
+        throw new Error(parsed.error ?? 'XOPC_LINK_START_FAILED');
+      }
+      const runtime: XopcLinkRuntime = {
+        key: runtimeKey,
+        clientEndpointId: parsed.clientEndpointId,
+        localGuardToken: parsed.localGuardToken
+      };
+      this.runtimes.set(runtimeKey, runtime);
+      this.lastRuntimeKey = runtimeKey;
+      return {
+        clientEndpointId: runtime.clientEndpointId,
+        localGuardToken: runtime.localGuardToken,
+        runtimeKey: runtime.key
+      };
+    })();
+    this.startTasks.set(runtimeKey, task);
+    try {
+      return await task;
+    } finally {
+      if (this.startTasks.get(runtimeKey) === task) {
+        this.startTasks.delete(runtimeKey);
+      }
     }
-    this.clientEndpointId = parsed.clientEndpointId;
-    this.localGuardToken = parsed.localGuardToken;
-    return { clientEndpointId: parsed.clientEndpointId, localGuardToken: parsed.localGuardToken };
   }
 
-  ensurePeerProxy(peer: XopcP2pLinkInvitation): XopcLinkPeerProxy {
-    if (!this.nativeModule || !this.localGuardToken) {
+  async ensurePeerProxy(peer: XopcP2pLinkInvitation | string, runtimeKey?: string): Promise<XopcLinkPeerProxy> {
+    const key = runtimeKey ?? this.lastRuntimeKey;
+    const runtime = key ? this.runtimes.get(key) : undefined;
+    if (!this.nativeModule || !runtime) {
       throw new Error('XOPC_LINK_NOT_STARTED');
     }
-    const raw = this.nativeModule.ensurePeerProxy(JSON.stringify({
-      endpointId: peer.endpointId,
-      relayUrl: peer.relayUrl,
-    }));
-    const parsed = JSON.parse(raw) as { ok?: boolean; localBaseUrl?: string; localWsUrl?: string; error?: string };
-    if (!parsed.ok || !parsed.localBaseUrl || !parsed.localWsUrl) {
-      throw new Error(parsed.error ?? 'XOPC_LINK_PROXY_FAILED');
+    const request: XopcLinkPeerProxyRequest = typeof peer === 'string'
+      ? { endpointId: peer }
+      : { endpointId: peer.endpointId, relayUrl: peer.relayUrl };
+    const taskKey = key + '|' + request.endpointId;
+    const inFlight = this.proxyTasks.get(taskKey);
+    if (inFlight) {
+      return inFlight;
+    }
+    const nativeModule = this.nativeModule;
+    const guardToken = runtime.localGuardToken;
+    const epoch = this.epoch;
+    const task = (async (): Promise<XopcLinkPeerProxy> => {
+      const raw = await nativeModule.ensurePeerProxy(JSON.stringify(request), key);
+      if (this.epoch !== epoch || this.runtimes.get(key)?.localGuardToken !== guardToken) {
+        throw new Error('OPERATION_CANCELLED');
+      }
+      const parsed = JSON.parse(raw) as XopcLinkPeerProxyResponse;
+      if (!parsed.ok || !parsed.localBaseUrl || !parsed.localWsUrl) {
+        throw new Error(parsed.error ?? 'XOPC_LINK_PROXY_FAILED');
+      }
+      const proxy: XopcLinkPeerProxy = {
+        localBaseUrl: parsed.localBaseUrl,
+        localWsUrl: parsed.localWsUrl,
+        localGuardToken: guardToken
+      };
+      this.proxies.set(request.endpointId, proxy);
+      this.proxyRuntimeKeys.set(request.endpointId, key);
+      this.originGuards.set(proxy.localBaseUrl, guardToken);
+      this.originGuards.set(proxy.localWsUrl, guardToken);
+      return proxy;
+    })();
+    this.proxyTasks.set(taskKey, task);
+    try {
+      return await task;
+    } finally {
+      if (this.proxyTasks.get(taskKey) === task) {
+        this.proxyTasks.delete(taskKey);
+      }
+    }
+  }
+
+  async peerPath(endpointId: string, runtimeKey?: string): Promise<XopcLinkPathSnapshot | null> {
+    const key = runtimeKey ?? this.proxyRuntimeKeys.get(endpointId) ?? this.lastRuntimeKey;
+    if (!this.nativeModule || !key || !this.runtimes.has(key)) {
+      return null;
+    }
+    const raw = await this.nativeModule.peerPath(endpointId, key);
+    const parsed = JSON.parse(raw) as XopcLinkPathResponse;
+    if (!parsed.ok || !parsed.path || !parsed.path.remote_endpoint_id || !parsed.path.selected_kind) {
+      return null;
     }
     return {
-      localBaseUrl: parsed.localBaseUrl,
-      localWsUrl: parsed.localWsUrl,
-      localGuardToken: this.localGuardToken,
+      remoteEndpointId: parsed.path.remote_endpoint_id,
+      selectedKind: parsed.path.selected_kind,
+      selectedRemoteAddr: parsed.path.selected_remote_addr,
+      rttMs: parsed.path.rtt_ms
     };
   }
 
-  notifyNetworkChanged(): void {
-    if (!this.nativeModule) return;
-    this.nativeModule.notifyNetworkChanged();
+  async notifyNetworkChanged(runtimeKey?: string): Promise<void> {
+    if (!this.nativeModule || this.runtimes.size === 0) return;
+    await this.nativeModule.notifyNetworkChanged(runtimeKey);
   }
 
   applyLocalGuardHeaders(targetUrl: string, headers: Record<string, string>): Record<string, string> {
-    if (!this.localGuardToken) return headers;
-    if (!targetUrl.startsWith('http://127.0.0.1:') && !targetUrl.startsWith('ws://127.0.0.1:')) {
-      return headers;
+    const copy = cloneHeaders(headers);
+    const guardToken = this.originGuards.get(extractOrigin(targetUrl));
+    if (!guardToken) {
+      return copy;
     }
-    headers[XOPC_LINK_LOCAL_GUARD_HEADER] = this.localGuardToken;
-    return headers;
+    copy[XOPC_LINK_LOCAL_GUARD_HEADER] = guardToken;
+    return copy;
   }
 
-  close(): void {
-    if (this.nativeModule) {
-      this.nativeModule.close();
+  async close(runtimeKey?: string): Promise<void> {
+    const removedOrigins: string[] = [];
+    if (runtimeKey === undefined) {
+      this.epoch++;
+      this.originGuards.forEach((_token: string, origin: string): void => {
+        removedOrigins.push(origin);
+      });
+      this.runtimes.clear();
+      this.startTasks.clear();
+      this.proxies.clear();
+      this.proxyRuntimeKeys.clear();
+      this.proxyTasks.clear();
+      this.originGuards.clear();
+      this.lastRuntimeKey = '';
+    } else {
+      this.runtimes.delete(runtimeKey);
+      this.startTasks.delete(runtimeKey);
+      const removedEndpoints: string[] = [];
+      this.proxyRuntimeKeys.forEach((ownerKey: string, endpointId: string): void => {
+        if (ownerKey === runtimeKey) removedEndpoints.push(endpointId);
+      });
+      for (let i = 0; i < removedEndpoints.length; i++) {
+        const endpointId = removedEndpoints[i];
+        const proxy = this.proxies.get(endpointId);
+        if (proxy) {
+          removedOrigins.push(proxy.localBaseUrl);
+          removedOrigins.push(proxy.localWsUrl);
+          this.originGuards.delete(proxy.localBaseUrl);
+          this.originGuards.delete(proxy.localWsUrl);
+        }
+        this.proxies.delete(endpointId);
+        this.proxyRuntimeKeys.delete(endpointId);
+        this.proxyTasks.delete(runtimeKey + '|' + endpointId);
+      }
+      if (this.lastRuntimeKey === runtimeKey) {
+        let nextKey = '';
+        this.runtimes.forEach((_runtime: XopcLinkRuntime, key: string): void => {
+          nextKey = key;
+        });
+        this.lastRuntimeKey = nextKey;
+      }
     }
-    this.localGuardToken = null;
+    if (removedOrigins.length > 0 && this.onOriginsClosed) {
+      this.onOriginsClosed(removedOrigins);
+    }
+    if (this.nativeModule) {
+      await this.nativeModule.close(runtimeKey);
+    }
   }
 }

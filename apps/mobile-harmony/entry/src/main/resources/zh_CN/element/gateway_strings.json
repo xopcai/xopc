@@ -15,6 +15,7 @@
   {"name":"gateways_route_tailscale","value":"Tailscale"},
   {"name":"gateways_route_public","value":"公网隧道（FRP）"},
   {"name":"gateways_route_https","value":"自定义 HTTPS"},
+  {"name":"gateways_route_p2p","value":"内置直连（XOPC Link）"},
   {"name":"gateways_route_failed","value":"无法连接所选线路，仍使用当前线路。"},
   {"name":"gateways_checking","value":"正在检查连接…"},
   {"name":"gateways_online","value":"连接正常"},

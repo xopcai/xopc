@@ -58,7 +58,14 @@ import { SANDBOX_ARTIFACT_MAX_BYTES } from '../../endpoint-tools/artifact-broker
 import { resetLazyRouteBundlesForTests } from './routes/lazy-fallback.js';
 import { prewarmStaticUiCache } from './lib/static-ui.js';
 import { createSiteShareMiddleware } from '../../share/site-share-router.js';
-import { isLegacyTunnelHost, isTunnelIngress, isTunnelPublicRoute } from '../security/tunnel-ingress.js';
+import {
+  isLegacyTunnelHost,
+  isP2pIngress,
+  isP2pPublicRoute,
+  isRemoteIngress,
+  isTunnelIngress,
+  isTunnelPublicRoute,
+} from '../security/tunnel-ingress.js';
 import { getTunnelBrowserOrigin } from '../security/tunnel-browser.js';
 const log = createLogger('Gateway:App');
 
@@ -81,6 +88,12 @@ export function isExtensionGatewayUiAssetPath(path: string): boolean {
 function isPublicOnTunnel(c: Context): boolean {
   const { method, path } = c.req;
   return isTunnelPublicRoute(method, path) || (['GET', 'HEAD'].includes(method)
+    && (path === HTML_PREVIEW_PATH || isExtensionGatewayUiAssetPath(path)));
+}
+
+function isPublicOnP2p(c: Context): boolean {
+  const { method, path } = c.req;
+  return isP2pPublicRoute(method, path) || (['GET', 'HEAD'].includes(method)
     && (path === HTML_PREVIEW_PATH || isExtensionGatewayUiAssetPath(path)));
 }
 
@@ -144,6 +157,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
    * `corsOrigins` entry for every reverse-proxy hostname.
    */
   const isRequestFromTrustedProxy = (c: Context): boolean => {
+    if (isRemoteIngress(c)) return false;
     const remote = resolveRequestRemoteAddress(c);
     if (!remote) return false;
     if (isLoopbackIpAddress(remote)) return true;
@@ -163,6 +177,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     }
     if (isTunnelIngress(c) && c.req.path.startsWith('/site/')
       && isLegacyTunnelHost(c.req.header('host'), getTunnelBrowserOrigin())) return c.notFound();
+    if (isP2pIngress(c) && c.req.path.startsWith('/site/')) return c.notFound();
     return next();
   });
 
@@ -170,7 +185,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
   // Host header matches `*.<publicHostSuffix>` (default `*.share.xopc.ai`) or
   // the path starts with `/site/:token/`. Otherwise it falls through.
   const siteShares = createSiteShareMiddleware(service);
-  app.use((c, next) => isTunnelIngress(c) && isLegacyTunnelHost(c.req.header('host'), getTunnelBrowserOrigin())
+  app.use((c, next) => isP2pIngress(c) || (isTunnelIngress(c) && isLegacyTunnelHost(c.req.header('host'), getTunnelBrowserOrigin()))
     ? next() : siteShares(c, next));
   const isRemoteMcpSurfacePath = (path: string): boolean =>
     path === REMOTE_MCP_PATH
@@ -214,7 +229,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
   app.use(createMiddleware(async (c, next) => {
     await next();
     if (isExtensionGatewayUiAssetPath(c.req.path)) {
-      if (isTunnelIngress(c)) {
+      if (isRemoteIngress(c)) {
         // Keep plugin and preview documents isolated even when opened outside their iframe.
         c.header('Content-Security-Policy', 'sandbox allow-scripts allow-forms allow-popups', { append: true });
       }
@@ -235,7 +250,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     if (!c.res.headers.has('Content-Security-Policy')) {
       c.header('Content-Security-Policy', gatewayConsoleCsp);
     }
-    if (isTunnelIngress(c) && ['/s/', '/api/', '/webhooks/', '/slack/'].some((prefix) => c.req.path.startsWith(prefix))) {
+    if (isRemoteIngress(c) && ['/s/', '/api/', '/webhooks/', '/slack/'].some((prefix) => c.req.path.startsWith(prefix))) {
       c.header('Content-Security-Policy', 'sandbox allow-downloads allow-forms allow-scripts allow-top-navigation-by-user-activation', { append: true });
     }
   }));
@@ -331,7 +346,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
 
   // Authenticate before reading potentially large note bodies. The bridge rechecks the grant at dispatch.
   app.use(MCP_BRIDGE_PATH, async (c, next) => {
-    if (isTunnelIngress(c)) return c.notFound();
+    if (isRemoteIngress(c)) return c.notFound();
     const host = c.req.header('host') ?? '';
     const token = getMcpBearerToken(c.req.header('Authorization'));
     if (!isLoopbackIpAddress(resolveRequestRemoteAddress(c))
@@ -399,12 +414,23 @@ export function createHonoApp(config: HonoAppConfig): Hono {
   });
   const enforceGatewayScopes = gatewayScopes();
   app.use(async (c, next) => {
-    if (!isTunnelIngress(c) || isPublicOnTunnel(c)) return next();
-    if (!c.req.path.startsWith('/api/')) return c.notFound();
-    return gatewayAuth(c, async () => {
-      const response = await enforceGatewayScopes(c, next);
-      if (response instanceof Response) c.res = response;
-    });
+    if (isTunnelIngress(c)) {
+      if (isPublicOnTunnel(c)) return next();
+      if (!c.req.path.startsWith('/api/')) return c.notFound();
+      return gatewayAuth(c, async () => {
+        const response = await enforceGatewayScopes(c, next);
+        if (response instanceof Response) c.res = response;
+      });
+    }
+    if (isP2pIngress(c)) {
+      if (isPublicOnP2p(c)) return next();
+      if (!c.req.path.startsWith('/api/')) return c.notFound();
+      return gatewayAuth(c, async () => {
+        const response = await enforceGatewayScopes(c, next);
+        if (response instanceof Response) c.res = response;
+      });
+    }
+    return next();
   });
 
   registerPublicGatewayRoutes(app, service);
@@ -429,10 +455,11 @@ export function createHonoApp(config: HonoAppConfig): Hono {
   authenticated.use(routeErrorMiddleware());
   authenticated.use(async (c, next) => {
     if (isTunnelIngress(c)) return isPublicOnTunnel(c) ? c.notFound() : next();
+    if (isP2pIngress(c)) return isPublicOnP2p(c) ? c.notFound() : next();
     if (c.req.path === MCP_BRIDGE_PATH) return next();
     return gatewayAuth(c, next);
   });
-  authenticated.use((c, next) => c.req.path === MCP_BRIDGE_PATH || isTunnelIngress(c) ? next() : enforceGatewayScopes(c, next));
+  authenticated.use((c, next) => c.req.path === MCP_BRIDGE_PATH || isRemoteIngress(c) ? next() : enforceGatewayScopes(c, next));
 
   const strictRateLimitMiddleware = createStrictRateLimitMiddleware({
     getTrustedProxyContext: () => ({

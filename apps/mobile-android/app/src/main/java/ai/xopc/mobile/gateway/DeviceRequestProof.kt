@@ -2,7 +2,7 @@ package ai.xopc.mobile.gateway
 
 import java.security.MessageDigest
 import java.net.URI
-import javax.net.ssl.HttpsURLConnection
+import java.net.HttpURLConnection
 
 /** Shared byte-level proof format. Keys remain owned by DeviceIdentity. */
 object DeviceRequestProof {
@@ -38,7 +38,7 @@ object DeviceRequestProof {
   }
 
   @Synchronized
-  fun apply(connection: HttpsURLConnection, bearer: String, body: List<ByteArray> = emptyList()) {
+  fun apply(connection: HttpURLConnection, bearer: String, body: List<ByteArray> = emptyList()) {
     if (!bearer.startsWith("xopc_at_")) return
     val binding = tokens[bearer] ?: error("DEVICE_PROOF_CONTEXT_MISSING")
     val uri = connection.url.toURI()

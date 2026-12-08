@@ -140,7 +140,8 @@ struct GatewayClient: GatewayServing, Sendable {
         session: URLSession = .shared
     ) {
         self.configuration = configuration
-        self.session = session
+        self.session = session === URLSession.shared && XopcLinkLoopback.guardToken(for: configuration.baseURL) != nil
+            ? XopcLinkLoopback.session : session
         decoder = JSONDecoder()
     }
 

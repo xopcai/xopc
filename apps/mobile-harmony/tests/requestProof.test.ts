@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { registerRequestProof, signedHttpRequest, connectionProof } from '../entry/src/main/ets/service/requestProof.ets';
+import { registerRequestProof, unregisterRequestProofOrigins, signedHttpRequest, connectionProof } from '../entry/src/main/ets/service/requestProof.ets';
 
 const vector = JSON.parse(readFileSync(new URL('../../../packages/gateway-contract/test-fixtures/device-request-proof-v1.json', import.meta.url), 'utf8'));
 const encode = (value: string) => new TextEncoder().encode(value);
@@ -22,7 +22,19 @@ describe('Harmony request proof wire bytes', () => {
       { customMethod: 'POST', header: headers, extraData: vector.input.body } as never);
     expect(sign).toHaveBeenCalledWith(vector.message);
     expect(request).toHaveBeenCalledOnce();
-    expect((headers as Record<string, string>)['X-Xopc-Proof']).toBe(`${vector.input.timestamp}.${vector.input.nonce}.${vector.bodyDigest}.${Buffer.from(vector.signature, 'base64').toString('base64url')}`);
+    const sent = request.mock.calls[0] as unknown as [string, { header: Record<string, string> }];
+    expect(sent[1].header['X-Xopc-Proof']).toBe(`${vector.input.timestamp}.${vector.input.nonce}.${vector.bodyDigest}.${Buffer.from(vector.signature, 'base64').toString('base64url')}`);
+    expect((headers as Record<string, string>)['X-Xopc-Proof']).toBeUndefined();
+  });
+
+  it('prunes closed loopback origins via unregisterRequestProofOrigins', async () => {
+    const sign = vi.fn(async () => 'sig');
+    registerRequestProof('xopc_at_p2p', vector.input.gatewayId, ['http://127.0.0.1:45678'], {
+      encodeText: encode, digest: hash, sign, nonce: async () => 'nonce-1',
+    } as never);
+    await expect(connectionProof('ws://127.0.0.1:45678/api/realtime/v1/ws', 'ticket')).resolves.toHaveProperty('X-Xopc-Proof');
+    unregisterRequestProofOrigins(['http://127.0.0.1:45678', 'ws://127.0.0.1:45678']);
+    await expect(connectionProof('ws://127.0.0.1:45678/api/realtime/v1/ws', 'ticket')).rejects.toThrow('DEVICE_PROOF_CONTEXT_MISSING');
   });
 
   it('hashes finalized multipart bytes and binds a voice proxy query', async () => {

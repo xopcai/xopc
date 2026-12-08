@@ -2,26 +2,39 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
   Object.assign(globalThis, { ObservedV2: (value: unknown) => value, Trace: () => undefined });
-  return { create: vi.fn(), open: vi.fn(), close: vi.fn() };
+  return {
+    create: vi.fn(), createMediaSourceWithUrl: vi.fn(), open: vi.fn(), close: vi.fn(),
+    applyLocalGuardHeaders: vi.fn((_url: string, headers: Record<string, string>) => ({ ...headers })),
+  };
 });
 vi.mock('@kit.AudioKit', () => ({ audio: {
   StreamUsage: { STREAM_USAGE_MUSIC: 1 }, InterruptMode: { INDEPENDENT_MODE: 1 },
   InterruptHint: { INTERRUPT_HINT_PAUSE: 2, INTERRUPT_HINT_STOP: 3 },
 } }));
-vi.mock('@kit.MediaKit', () => ({ media: { createAVPlayer: mocks.create } }));
+vi.mock('@kit.MediaKit', () => ({ media: { createAVPlayer: mocks.create, createMediaSourceWithUrl: mocks.createMediaSourceWithUrl } }));
 vi.mock('@kit.CoreFileKit', () => ({ fileIo: { open: mocks.open, close: mocks.close, OpenMode: { READ_ONLY: 0 } } }));
+vi.mock('../entry/src/main/ets/service/xopcLinkNative.ets', () => ({
+  xopcLinkTransport: { applyLocalGuardHeaders: mocks.applyLocalGuardHeaders },
+}));
 import { XopcChatMediaPlayback } from '../entry/src/main/ets/service/chatMediaPlayback.ets';
 
 function playerFixture() {
   const listeners = new Map<string, (value: never) => void>();
-  return { duration: 8000, fdSrc: undefined, prepare: vi.fn().mockResolvedValue(undefined), play: vi.fn().mockResolvedValue(undefined),
+  return { duration: 8000, fdSrc: undefined as unknown, url: undefined as string | undefined,
+    setMediaSource: vi.fn().mockResolvedValue(undefined),
+    prepare: vi.fn().mockResolvedValue(undefined), play: vi.fn().mockResolvedValue(undefined),
     pause: vi.fn().mockResolvedValue(undefined), seek: vi.fn(), release: vi.fn().mockResolvedValue(undefined),
     on: (name: string, callback: (value: never) => void) => listeners.set(name, callback),
     emit: (name: string, value: unknown) => listeners.get(name)?.(value as never) };
 }
 
 describe('chat attachment audio lifecycle', () => {
-  beforeEach(() => { vi.resetAllMocks(); mocks.open.mockResolvedValue({ fd: 7 }); });
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.open.mockResolvedValue({ fd: 7 });
+    mocks.applyLocalGuardHeaders.mockImplementation((_url: string, headers: Record<string, string>) => ({ ...headers }));
+    mocks.createMediaSourceWithUrl.mockImplementation((url: string, headers: Record<string, string>) => ({ url, headers }));
+  });
   it('prepares without autoplay, reflects native progress and toggles playback', async () => {
     const native = playerFixture(); mocks.create.mockResolvedValue(native);
     const audio = new XopcChatMediaPlayback(); await audio.open('/cache/owned.audio', 123);
@@ -79,5 +92,27 @@ describe('chat attachment audio lifecycle', () => {
     old.emit('error', new Error('STALE')); expect(audio.error).toBe(''); expect(audio.state).toBe('loading');
     latest.emit('error', new Error('UNSUPPORTED')); await Promise.resolve();
     expect(audio.error).toBe('UNSUPPORTED'); expect(audio.state).toBe('error'); expect(latest.release).toHaveBeenCalledOnce();
+  });
+
+  it('uses MediaSource with X-Xopc-Link-Guard for P2P loopback audio URLs and direct url for HTTPS', async () => {
+    const p2pPlayer = playerFixture();
+    const httpsPlayer = playerFixture();
+    mocks.create.mockResolvedValueOnce(p2pPlayer).mockResolvedValueOnce(httpsPlayer);
+    mocks.applyLocalGuardHeaders.mockImplementation((url: string, headers: Record<string, string>) => (
+      url.startsWith('http://127.0.0.1:45678') ? { ...headers, 'X-Xopc-Link-Guard': 'guard-token' } : { ...headers }
+    ));
+
+    const audio = new XopcChatMediaPlayback();
+    await audio.openUrl('http://127.0.0.1:45678/api/music/audio?playbackTicket=abc');
+    expect(mocks.createMediaSourceWithUrl).toHaveBeenCalledWith(
+      'http://127.0.0.1:45678/api/music/audio?playbackTicket=abc',
+      { 'X-Xopc-Link-Guard': 'guard-token' }
+    );
+    expect(p2pPlayer.setMediaSource).toHaveBeenCalledOnce();
+    expect(p2pPlayer.url).toBeUndefined();
+
+    await audio.openUrl('https://gateway.example/api/music/audio?playbackTicket=abc');
+    expect(httpsPlayer.url).toBe('https://gateway.example/api/music/audio?playbackTicket=abc');
+    expect(httpsPlayer.setMediaSource).not.toHaveBeenCalled();
   });
 });

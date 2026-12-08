@@ -1,4 +1,5 @@
-import type { Hono, MiddlewareHandler } from 'hono';
+import { isMobileDevicePlatform } from '@xopcai/gateway-contract';
+import type { Context, Hono, MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 
 import { P2pLinkConfigSchema, type Config } from '../../../config/schema.js';
@@ -7,13 +8,14 @@ import {
   getP2pLinkService,
   isValidP2pEndpointId,
 } from '../../../p2p-link/index.js';
+import { getDevice } from '../../../storage/sqlite/device-access-repository.js';
 import {
   getOrCreateGatewayIdentity,
   signGatewayPayload,
 } from '../../../storage/sqlite/gateway-identity-repository.js';
-import { consumeTunnelMutationLimit } from '../../../tunnel/tunnel-rate-limit.js';
 import { createLogger } from '../../../utils/logger.js';
 import { resolveGatewayServiceListenPort } from '../../host.js';
+import { buckets } from '../../rate-limit/index.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
@@ -22,7 +24,7 @@ const log = createLogger('Gateway:P2pLink');
 const startP2pLinkBodySchema = z
   .strictObject({
     autoStart: z.boolean().optional(),
-    relayUrls: z.array(z.string().url()).min(1).max(8).optional(),
+    relayUrls: z.array(z.string().url()).max(8).optional(),
     discoveryUrl: z.string().url().optional(),
     disableRelays: z.boolean().optional(),
   })
@@ -32,10 +34,15 @@ const registerPeerBodySchema = z.strictObject({
   endpointId: z.string().refine(isValidP2pEndpointId, 'Expected 64-character hex Iroh EndpointId'),
 });
 
+function isAdminPrincipal(c: Context): boolean {
+  const kind = getGatewayPrincipal(c).kind;
+  return kind === 'owner' || kind === 'trusted-proxy';
+}
+
 function createP2pMutationLimitMiddleware(): MiddlewareHandler {
   return async (c, next) => {
     const principalId = getGatewayPrincipal(c).principalId;
-    const result = consumeTunnelMutationLimit(principalId);
+    const result = buckets.p2pMutate().consume(principalId);
     if (!result.allowed) {
       c.header('Retry-After', String(Math.ceil(result.retryAfterMs / 1000)));
       return c.json(
@@ -59,7 +66,7 @@ export function registerP2pLinkRoutes(authenticated: Hono, deps: AuthenticatedRo
   });
 
   authenticated.get('/api/p2p-link/peers', async (c) => {
-    if (getGatewayPrincipal(c).kind !== 'owner') {
+    if (!isAdminPrincipal(c)) {
       return c.json({ ok: false, error: 'Owner access is required' }, 403);
     }
     c.header('Cache-Control', 'no-store');
@@ -73,7 +80,7 @@ export function registerP2pLinkRoutes(authenticated: Hono, deps: AuthenticatedRo
   });
 
   authenticated.post('/api/p2p-link/start', mutationLimit, async (c) => {
-    if (getGatewayPrincipal(c).kind !== 'owner') {
+    if (!isAdminPrincipal(c)) {
       return c.json({ ok: false, error: 'Owner access is required' }, 403);
     }
     const rawBody = await c.req.json().catch(() => undefined);
@@ -92,31 +99,51 @@ export function registerP2pLinkRoutes(authenticated: Hono, deps: AuthenticatedRo
       return c.json({ ok: false, error: merged.error.issues.map((i) => i.message).join('; ') }, 400);
     }
 
-    config.p2pLink = merged.data;
-    configureP2pLinkFromGatewayConfig(config);
-    const saved = await deps.service.saveConfig(config);
-    if (!saved.saved) {
-      log.warn({ error: saved.error }, 'Failed to persist p2pLink config before start');
-    }
+    const prevStatus = p2pLink.getStatus();
+    const transportChanged =
+      prevStatus.state === 'running' && (
+        prevStatus.disableRelays !== merged.data.disableRelays
+        || prevStatus.config.discoveryUrl !== merged.data.discoveryUrl
+        || prevStatus.config.relayUrls.length !== merged.data.relayUrls.length
+        || prevStatus.config.relayUrls.some((url, idx) => url !== merged.data.relayUrls[idx])
+      );
 
-    const port = deps.gatewayListener?.port ?? resolveGatewayServiceListenPort(deps.service);
+    p2pLink.configure({
+      enabled: merged.data.enabled,
+      autoStart: merged.data.autoStart,
+      relayUrls: merged.data.relayUrls,
+      discoveryUrl: merged.data.discoveryUrl,
+      disableRelays: merged.data.disableRelays,
+      gatewayHost: '127.0.0.1',
+    });
+
+    const port = p2pLink.getIngressPort() ?? deps.gatewayListener?.port ?? resolveGatewayServiceListenPort(deps.service);
     try {
-      const status = await p2pLink.start(port);
+      const status = transportChanged
+        ? await p2pLink.restart(port)
+        : await p2pLink.start(port);
+      config.p2pLink = merged.data;
+      const saved = await deps.service.saveConfig(config);
+      if (!saved.saved) {
+        log.warn({ error: saved.error }, 'Failed to persist p2pLink config after start');
+      }
       return c.json({ ok: true, status });
     } catch (err) {
+      configureP2pLinkFromGatewayConfig(config);
       const em = err instanceof Error ? err.message : String(err);
       return c.json({ ok: false, error: em, status: p2pLink.getStatus() }, 500);
     }
   });
 
   authenticated.post('/api/p2p-link/stop', mutationLimit, async (c) => {
-    if (getGatewayPrincipal(c).kind !== 'owner') {
+    if (!isAdminPrincipal(c)) {
       return c.json({ ok: false, error: 'Owner access is required' }, 403);
     }
     await p2pLink.stop();
     const config = deps.service.currentConfig as Config;
     if (config.p2pLink) {
       config.p2pLink = P2pLinkConfigSchema.parse({ ...config.p2pLink, enabled: false });
+      configureP2pLinkFromGatewayConfig(config);
       await deps.service.saveConfig(config).catch((err) => {
         log.warn({ err }, 'Failed to persist p2pLink stop state');
       });
@@ -125,7 +152,7 @@ export function registerP2pLinkRoutes(authenticated: Hono, deps: AuthenticatedRo
   });
 
   authenticated.post('/api/p2p-link/network-changed', async (c) => {
-    if (getGatewayPrincipal(c).kind !== 'owner') {
+    if (!isAdminPrincipal(c)) {
       return c.json({ ok: false, error: 'Owner access is required' }, 403);
     }
     const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
@@ -136,13 +163,17 @@ export function registerP2pLinkRoutes(authenticated: Hono, deps: AuthenticatedRo
 
   /**
    * Silent upgrade path for already-paired devices (e.g. phones paired via FRP):
-   * an authenticated paired device registers its Iroh `endpointId` and receives a
-   * gateway-signed bootstrap descriptor to connect directly over `xopc-link`.
+   * an authenticated paired mobile device registers its Iroh `endpointId` and receives
+   * a gateway-signed bootstrap descriptor to connect directly over `xopc-link`.
    */
   authenticated.post('/api/p2p-link/peers/register', mutationLimit, async (c) => {
     const principal = getGatewayPrincipal(c);
     if (principal.kind !== 'device' || !principal.deviceId) {
       return c.json({ ok: false, error: { code: 'DEVICE_REQUIRED', message: 'Device access required' } }, 403);
+    }
+    const device = getDevice(principal.deviceId);
+    if (!device || device.revokedAt !== undefined || !isMobileDevicePlatform(device.platform)) {
+      return c.json({ ok: false, error: { code: 'MOBILE_DEVICE_REQUIRED', message: 'Active mobile device required' } }, 403);
     }
     const parsed = registerPeerBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
@@ -167,8 +198,8 @@ export function registerP2pLinkRoutes(authenticated: Hono, deps: AuthenticatedRo
         gatewayId: identity.id,
         deviceId: principal.deviceId,
         gatewayEndpointId: status.endpointId,
-        relayUrls: status.relayUrls,
-        discoveryUrl: status.discoveryUrl,
+        relayUrls: status.disableRelays ? [] : status.relayUrls,
+        discoveryUrl: status.disableRelays ? null : status.discoveryUrl,
         issuedAt: Date.now(),
       }),
     ).toString('base64url');

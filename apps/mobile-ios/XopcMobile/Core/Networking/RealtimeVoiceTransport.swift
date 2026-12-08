@@ -232,7 +232,7 @@ actor RealtimeVoiceTransport {
     private func receive(route: URL, session: RealtimeVoiceSession, networkSession: URLSession, epoch: Int) async throws {
         var request = URLRequest(url: route)
         request.timeoutInterval = 15
-        try await request.setValue(GatewayPairingService.shared.connectionProof(url: route, ticket: session.ticket), forHTTPHeaderField: "X-Xopc-Proof")
+        request = try await GatewayPairingService.shared.signedSocketRequest(request, ticket: session.ticket)
         guard streamEpoch == epoch, !closed else { throw CancellationError() }
         let socket = networkSession.webSocketTask(with: request)
         self.socket = socket
@@ -350,16 +350,19 @@ actor RealtimeVoiceTransport {
 
 extension RealtimeVoiceTransport {
     static func webSocketRoutes(origin: URL, session: RealtimeVoiceSession) throws -> [URL] {
-        guard let scheme = origin.scheme?.lowercased(), let host = origin.host?.lowercased() else {
+        guard let scheme = origin.scheme?.lowercased(), origin.host != nil else {
             throw RealtimeVoiceTransportError.secureRouteRequired
         }
-        let isLoopback = host == "localhost" || host == "127.0.0.1" || host == "::1"
         #if DEBUG
+            let host = origin.host?.lowercased()
+            let isLoopback = host == "localhost" || host == "127.0.0.1" || host == "::1"
             guard scheme == "https" || scheme == "http" && isLoopback else {
                 throw RealtimeVoiceTransportError.secureRouteRequired
             }
         #else
-            guard scheme == "https" else { throw RealtimeVoiceTransportError.secureRouteRequired }
+            guard scheme == "https" || scheme == "http" && XopcLinkLoopback.guardToken(for: origin) != nil else {
+                throw RealtimeVoiceTransportError.secureRouteRequired
+            }
         #endif
         func route(path: String, query: String? = nil) throws -> URL {
             var components = URLComponents(url: origin, resolvingAgainstBaseURL: false)

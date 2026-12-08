@@ -1,5 +1,6 @@
 import AVKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct GeneratedVideoDrawer: View {
     @Environment(\.dismiss) private var dismiss
@@ -33,6 +34,10 @@ struct GeneratedVideoDrawer: View {
         }
         .accessibilityIdentifier("video-player-drawer")
         .task(id: retry) { await load() }
+        .onDisappear {
+            GatewayClient.cleanupTemporaryPlaybackURL(streamURL)
+            streamURL = nil
+        }
         .sheet(item: $export) { item in
             FileShareSheet(url: item.url).onDisappear {
                 try? FileManager.default.removeItem(at: item.url.deletingLastPathComponent())
@@ -43,10 +48,14 @@ struct GeneratedVideoDrawer: View {
 
     private func load() async {
         error = nil
+        GatewayClient.cleanupTemporaryPlaybackURL(streamURL)
         streamURL = nil
         do {
             let url = try await GatewayClient(configuration: configuration).mediaPlaybackURL(path: card.artifactPath(conversationID))
-            try Task.checkCancellation()
+            guard !Task.isCancelled else {
+                GatewayClient.cleanupTemporaryPlaybackURL(url)
+                return
+            }
             streamURL = url
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         } catch {
@@ -71,7 +80,22 @@ struct GeneratedVideoDrawer: View {
 }
 
 extension GatewayClient {
+    static func cleanupTemporaryPlaybackURL(_ url: URL?) {
+        guard let url, url.isFileURL else { return }
+        let directory = url.deletingLastPathComponent()
+        let tempRoot = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        let dirPath = directory.resolvingSymlinksInPath().path
+        guard dirPath.hasPrefix(tempRoot),
+              directory.lastPathComponent.hasPrefix("xopc-generation-")
+        else { return }
+        try? FileManager.default.removeItem(at: directory)
+    }
+
     func mediaPlaybackURL(path: String) async throws -> URL {
+        if XopcLinkLoopback.guardToken(for: configuration.baseURL) != nil {
+            // AVPlayer's URL initializer does not send the loopback guard header.
+            return try await downloadGeneratedMedia(path: path, fileName: nil)
+        }
         struct Input: Encodable { let path: String }
         struct Ticket: Decodable { let path: String }
         let ticket: Ticket = try await request(path: "/api/media/playback-ticket", method: "POST",
@@ -90,7 +114,7 @@ extension GatewayClient {
                                          fileName: card.kind == .music ? "music.mp3" : "video.mp4")
     }
 
-    func downloadGeneratedMedia(path: String, fileName: String) async throws -> URL {
+    func downloadGeneratedMedia(path: String, fileName: String?) async throws -> URL {
         var request = try URLRequest(url: makeURL(path: path, queryItems: []))
         request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
         let (temporaryURL, response) = try await session.download(for: GatewayPairingService.shared.signedRequest(request))
@@ -102,7 +126,8 @@ extension GatewayClient {
         try Task.checkCancellation()
         let directory = FileManager.default.temporaryDirectory.appending(path: "xopc-generation-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let destination = directory.appending(path: fileName)
+        let ext = http.mimeType.flatMap { UTType(mimeType: $0)?.preferredFilenameExtension }
+        let destination = directory.appending(path: fileName ?? ext.map { "media.\($0)" } ?? "media")
         do { try FileManager.default.moveItem(at: temporaryURL, to: destination) }
         catch { try? FileManager.default.removeItem(at: directory); throw error }
         return destination
