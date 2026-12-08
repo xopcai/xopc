@@ -5,8 +5,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import yaml from 'js-yaml';
 
-const [rawDmg, rawApp] = process.argv.slice(2);
-if (!rawDmg || !rawApp) throw new Error('Usage: node scripts/verify-notarized-mac-artifact.mjs artifact.dmg installed.app');
+const [rawDmg, rawApp, report = '/tmp/xopc-notary-gatekeeper-results.json'] = process.argv.slice(2);
+if (!rawDmg || !rawApp) throw new Error('Usage: node scripts/verify-notarized-mac-artifact.mjs artifact.dmg installed.app [report.json]');
 const dmg = resolve(rawDmg), app = resolve(rawApp);
 const checks = [];
 function command(label, executable, args) {
@@ -39,6 +39,6 @@ try {
   const primary = metadata.files.find(file => file.url === metadata.path);
   if (primary?.sha512 !== metadata.sha512) throw new Error('Primary updater hash mismatch');
 } finally {
-  writeFileSync('/tmp/xopc-notary-gatekeeper-results.json', JSON.stringify({ dmg, app, checks }, null, 2) + '\n');
+  writeFileSync(report, JSON.stringify({ dmg, app, checks }, null, 2) + '\n');
 }
 console.log(JSON.stringify({ passed: checks.length, checks: checks.map(check => check.label) }));

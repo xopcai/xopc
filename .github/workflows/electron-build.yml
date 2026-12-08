@@ -235,6 +235,72 @@ jobs:
             bash scripts/build-electron-with-retry.sh ${{ matrix.electron_builder_args }}
           fi
 
+      - name: Notarize and verify both macOS disk images
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        env:
+          REQUIRE_NOTARIZATION: ${{ inputs.prepare_only || startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '' }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${APPLE_ID:-}" || -z "${APPLE_APP_SPECIFIC_PASSWORD:-}" || -z "${APPLE_TEAM_ID:-}" ]]; then
+            if [[ "$REQUIRE_NOTARIZATION" == true ]]; then
+              echo "::error::Apple notarization credentials are required for a macOS release candidate"
+              exit 1
+            fi
+            echo "::warning::Apple notarization credentials are unavailable for this build"
+            exit 0
+          fi
+
+          version="$(node -p 'require("./package.json").version')"
+          notary_jobs=()
+          for arch in x64 arm64; do
+            dmg="dist/release/xopc-$version-$arch.dmg"
+            test -f "$dmg"
+            (
+              codesign --verify --strict "$dmg"
+              node scripts/notarize-electron-artifact.mjs submit "$dmg" "$RUNNER_TEMP/xopc-notary-$arch.json" --wait
+              xcrun stapler staple "$dmg"
+              xcrun stapler validate "$dmg"
+            ) &
+            notary_jobs+=("$!")
+          done
+          failed=0
+          for pid in "${notary_jobs[@]}"; do
+            wait "$pid" || failed=1
+          done
+          test "$failed" -eq 0
+          node scripts/refresh-electron-mac-artifacts.mjs dist/release
+
+          for arch in x64 arm64; do
+            (
+              dmg="dist/release/xopc-$version-$arch.dmg"
+              mount_dir="$(mktemp -d)"
+              trap 'hdiutil detach "$mount_dir" -quiet || true; rmdir "$mount_dir" || true' EXIT
+              hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount_dir" -quiet
+              app="$mount_dir/xopc.app"
+              helper="$app/Contents/Resources/bin/xopc-desktop-driver"
+              expected_arch="$arch"
+              if [[ "$arch" == x64 ]]; then expected_arch=x86_64; fi
+              test "$(lipo -archs "$app/Contents/MacOS/xopc")" = "$expected_arch"
+              test -x "$helper"
+              test "$(lipo -archs "$helper")" = "$expected_arch"
+              codesign --verify --strict "$helper"
+              echo "Verified xopc and xopc-desktop-driver Mach-O architecture: $expected_arch"
+              node scripts/verify-notarized-mac-artifact.mjs "$dmg" "$app" "$RUNNER_TEMP/xopc-notary-verification-$arch.json"
+            )
+          done
+
+      - name: Upload macOS notarization evidence
+        if: ${{ !cancelled() && matrix.os == 'macos-latest' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-notarization-evidence
+          path: ${{ runner.temp }}/xopc-notary-*.json
+          if-no-files-found: ignore
+
       - name: Verify artifacts
         env:
           VERIFY_RELEASE: ${{ inputs.prepare_only || startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '' }}
@@ -258,17 +324,6 @@ jobs:
           artifact_count="$(echo "$artifacts" | wc -l | tr -d ' ')"
           echo "✅ Found ${artifact_count} publishable artifact(s):"
           echo "$artifacts"
-
-          if [[ "$VERIFY_RELEASE" == true && "${{ matrix.os }}" == "macos-latest" ]]; then
-            app_path="$(find dist/release -name 'xopc.app' -type d | head -n 1)"
-            if [ -z "$app_path" ]; then
-              echo "❌ macOS .app bundle not found for signature verification"
-              exit 1
-            fi
-            codesign --verify --deep --strict "$app_path"
-            test -x "$app_path/Contents/Resources/bin/xopc-desktop-driver"
-            codesign --verify --strict "$app_path/Contents/Resources/bin/xopc-desktop-driver"
-          fi
 
           if [[ "$VERIFY_RELEASE" == true && "${{ matrix.os }}" == windows* ]]; then
             exe_path="$(find dist/release -maxdepth 1 -name 'xopc-*.exe' -type f | head -n 1)"
