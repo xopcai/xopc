@@ -63,8 +63,12 @@ struct BrowserTakeoverBanner: View {
         if !reason.isEmpty, !domain.isEmpty {
             return "\(domain) · \(reason)"
         }
-        if !reason.isEmpty { return reason }
-        if !domain.isEmpty { return domain }
+        if !reason.isEmpty {
+            return reason
+        }
+        if !domain.isEmpty {
+            return domain
+        }
         return "需要你在浏览器中完成登录或验证操作"
     }
 

@@ -41,7 +41,6 @@ struct BrowserLiveHost: View {
 
     /// Single persistent media layer shared between Mini PiP and Full-Screen Workbench
     /// so transitioning presentation modes never tears down the WebRTC PeerConnection.
-    @ViewBuilder
     private var persistentMediaLayer: some View {
         ZStack {
             BrowserLiveWebView(bridge: store.webBridge)
@@ -50,7 +49,7 @@ struct BrowserLiveHost: View {
             if store.streamPhase == .snapshot, let image = store.fallbackFrameImage {
                 Image(uiImage: image)
                     .resizable()
-                    .aspectRatio(contentMode: .fit)
+                    .scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(red: 11.0 / 255.0, green: 13.0 / 255.0, blue: 16.0 / 255.0))
             }
@@ -106,9 +105,9 @@ struct BrowserLiveHost: View {
         var bestDistance = CGFloat.greatestFiniteMagnitude
         for candidate in PiPCorner.allCases {
             let center = cornerCenter(candidate, pipSize: pipSize, containerSize: containerSize, safeInsets: safeInsets)
-            let dx = point.x - center.x
-            let dy = point.y - center.y
-            let dist = dx * dx + dy * dy
+            let deltaX = point.x - center.x
+            let deltaY = point.y - center.y
+            let dist = deltaX * deltaX + deltaY * deltaY
             if dist < bestDistance {
                 bestDistance = dist
                 best = candidate
@@ -117,6 +116,7 @@ struct BrowserLiveHost: View {
         return best
     }
 
+    // swiftlint:disable:next function_body_length
     private func miniPiPCard(containerSize: CGSize, safeInsets: EdgeInsets) -> some View {
         let pipSize = miniPiPSize(for: containerSize)
         let baseCenter = cornerCenter(corner, pipSize: pipSize, containerSize: containerSize, safeInsets: safeInsets)

@@ -3,9 +3,7 @@ import Foundation
 import Testing
 @testable import XopcMobile
 
-struct BrowserLiveTests {
-    // MARK: - BrowserCoordinateMapper
-
+struct BrowserCoordinateMapperTests {
     @Test func coordinateMapperIdentityAtOneXZoom() throws {
         let container = CGSize(width: 400, height: 800)
         let content = CGSize(width: 400, height: 800)
@@ -160,50 +158,51 @@ struct BrowserLiveTests {
             zoomScale: 2.0
         )
         #expect(abs(atTwoX.width - 200.0) < 0.01)
-        #expect(abs(atTwoX.height - (-400.0)) < 0.01)
+        #expect(abs(atTwoX.height - -400.0) < 0.01)
     }
+}
 
-    // MARK: - JSON Decoding & Protocol Models
+struct BrowserLiveTests {
+    private static let managedStatusJSON = """
+    {
+      "available": true,
+      "mode": "managed",
+      "interactive": true,
+      "webrtcAvailable": true,
+      "status": "needs_user",
+      "browserSessionId": "session-abc",
+      "assistanceId": "wait-123",
+      "reason": "Complete 2FA login",
+      "url": "https://accounts.example.com/verify",
+      "title": "Sign In - Example",
+      "viewport": {
+        "width": 390,
+        "height": 844,
+        "dpr": 2,
+        "preset": "mobile",
+        "isMobile": true,
+        "hasTouch": true
+      },
+      "ownControl": true,
+      "controlOwner": "iPhone 17 Pro",
+      "controlEpoch": 4,
+      "privacyPaused": false,
+      "focus": {
+        "editable": true,
+        "inputType": "password",
+        "autocomplete": "one-time-code",
+        "rect": {
+          "x": 0.1,
+          "y": 0.42,
+          "width": 0.8,
+          "height": 0.06
+        }
+      }
+    }
+    """
 
     @Test func decodesFullManagedBrowserPreviewStatusAndRemoteFocusInfo() throws {
-        let json = """
-        {
-          "available": true,
-          "mode": "managed",
-          "interactive": true,
-          "webrtcAvailable": true,
-          "status": "needs_user",
-          "browserSessionId": "session-abc",
-          "assistanceId": "wait-123",
-          "reason": "Complete 2FA login",
-          "url": "https://accounts.example.com/verify",
-          "title": "Sign In - Example",
-          "viewport": {
-            "width": 390,
-            "height": 844,
-            "dpr": 2,
-            "preset": "mobile",
-            "isMobile": true,
-            "hasTouch": true
-          },
-          "ownControl": true,
-          "controlOwner": "iPhone 17 Pro",
-          "controlEpoch": 4,
-          "privacyPaused": false,
-          "focus": {
-            "editable": true,
-            "inputType": "password",
-            "autocomplete": "one-time-code",
-            "rect": {
-              "x": 0.1,
-              "y": 0.42,
-              "width": 0.8,
-              "height": 0.06
-            }
-          }
-        }
-        """
-        let status = try JSONDecoder().decode(BrowserPreviewStatus.self, from: Data(json.utf8))
+        let status = try JSONDecoder().decode(BrowserPreviewStatus.self, from: Data(Self.managedStatusJSON.utf8))
 
         #expect(status.available)
         #expect(status.mode == .managed)

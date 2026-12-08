@@ -66,6 +66,7 @@
 		2CFC93707DB58FC6F2A706B4 /* ChatReadAloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DCA230B1EC5EF582311498C /* ChatReadAloud.swift */; };
 		2D25D1677E287B5BFCF6D8E2 /* CapabilityLogo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38FB27EE6DE5358EA2365AE1 /* CapabilityLogo.swift */; };
 		2FA20E48A3AE8BE85270124B /* ProjectComparisonUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A76D1C85BDD3510FF6DD74D /* ProjectComparisonUITests.swift */; };
+		31D725D10F25B5908CAB75C8 /* BrowserLiveGatewayClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC882F4A64F0B4367B1A1E86 /* BrowserLiveGatewayClient.swift */; };
 		33C2311208481B3D941883C1 /* AssistantActivityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FC117EC86A36C635A1735DC /* AssistantActivityView.swift */; };
 		34B80C1FF3AB443208DAAD44 /* ChatHeaderBarLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C26384CF9792352DDF9082A /* ChatHeaderBarLayout.swift */; };
 		34EC48C13A11B1773B1D4140 /* UIArchitectureGuardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF8D8F502A6E34E6EC3849BE /* UIArchitectureGuardTests.swift */; };
@@ -138,6 +139,7 @@
 		66641AB6740563C8A50DBDE5 /* ExternalIntakeModifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50E398C828EE423F4B907D7B /* ExternalIntakeModifier.swift */; };
 		68C7453B70AE2FC7001BF4BF /* MathMarkdownSyntax.swift in Sources */ = {isa = PBXBuildFile; fileRef = 057D67784AC965DF09436DF4 /* MathMarkdownSyntax.swift */; };
 		68CA8FE04D60B459505876DB /* DeviceConnectionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7974FF8C079D671DEAD63C /* DeviceConnectionsView.swift */; };
+		6960D39499B3333E58903507 /* RealtimeServerFrame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 847E1AA13BEE75238A75C656 /* RealtimeServerFrame.swift */; };
 		699CC30DBBE7B4F2147710D9 /* GatewayModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 365D817669F3BB7FB0BBC518 /* GatewayModels.swift */; };
 		6AB7335B00A8B68423B65D37 /* NoteDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82A4C345FC38C417144E0473 /* NoteDetailView.swift */; };
 		6E4E41C0E06D8832BCE034CD /* ChatConnectionNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E9B8C5338F09EF594A1C8A7 /* ChatConnectionNotice.swift */; };
@@ -547,6 +549,7 @@
 		8186761B62DDE65967E51F04 /* AssistantAvatar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantAvatar.swift; sourceTree = "<group>"; };
 		82A4C345FC38C417144E0473 /* NoteDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteDetailView.swift; sourceTree = "<group>"; };
 		83A517E377063C2B77AE832B /* XopcMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = XopcMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		847E1AA13BEE75238A75C656 /* RealtimeServerFrame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealtimeServerFrame.swift; sourceTree = "<group>"; };
 		85FD50A7E520BF3C55F31412 /* AssistantState+ChatSchedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AssistantState+ChatSchedule.swift"; sourceTree = "<group>"; };
 		8607A325893F052DCA7E4E11 /* DeviceEndpointHost+Loops.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DeviceEndpointHost+Loops.swift"; sourceTree = "<group>"; };
 		86396613790F083C70E92374 /* ToolApprovalUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolApprovalUITests.swift; sourceTree = "<group>"; };
@@ -636,6 +639,7 @@
 		C9329B786AE1D1FD018CE9DE /* MessageBubble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageBubble.swift; sourceTree = "<group>"; };
 		C95DF099FA67F7CD92403327 /* NoteDetailSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteDetailSheets.swift; sourceTree = "<group>"; };
 		CC3AE6C51A0F9DED9CB7E227 /* GatewayClient+Messaging.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GatewayClient+Messaging.swift"; sourceTree = "<group>"; };
+		CC882F4A64F0B4367B1A1E86 /* BrowserLiveGatewayClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserLiveGatewayClient.swift; sourceTree = "<group>"; };
 		CCFD0FA8B9D55611BD7C5B20 /* ChatSidebarDisplayOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSidebarDisplayOptions.swift; sourceTree = "<group>"; };
 		CD0F8928C67F70AFA408A813 /* ConnectionProbeRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionProbeRunner.swift; sourceTree = "<group>"; };
 		D04AB488F9AD240DC800C567 /* AutomationRunDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationRunDetailView.swift; sourceTree = "<group>"; };
@@ -874,6 +878,7 @@
 			isa = PBXGroup;
 			children = (
 				7ADE28E57563AF554967390D /* BrowserLiveAccess.swift */,
+				CC882F4A64F0B4367B1A1E86 /* BrowserLiveGatewayClient.swift */,
 				8FDDA0C2E058A5B28288921F /* ChatImageLoader.swift */,
 				BFDC8251C462464E37C0DF81 /* ConnectionPolicies.swift */,
 				CD0F8928C67F70AFA408A813 /* ConnectionProbeRunner.swift */,
@@ -908,6 +913,7 @@
 				F0AF08714DC275A149E76AB4 /* NoteMutation.swift */,
 				AA672E8236C1ED26A94B8172 /* ProjectTaskMutation.swift */,
 				5E5F7ECF0D5276CA41446DC4 /* RealtimeRunSocket.swift */,
+				847E1AA13BEE75238A75C656 /* RealtimeServerFrame.swift */,
 				7F2CD24074A4CECF834AE1E5 /* RealtimeVoiceProtocol.swift */,
 				2F40686B6F16566758ACD236 /* RealtimeVoiceTransport.swift */,
 				B17F2D565ED6C449313330A5 /* XopcLinkTransport.swift */,
@@ -1447,6 +1453,7 @@
 				417CA176C5C522D827C8BA3B /* BrowserCoordinateMapper.swift in Sources */,
 				C16D646E1C5DA92ECB142A98 /* BrowserHiddenTextInput.swift in Sources */,
 				F78D1468939246E21E9BC1FB /* BrowserLiveAccess.swift in Sources */,
+				31D725D10F25B5908CAB75C8 /* BrowserLiveGatewayClient.swift in Sources */,
 				0FB72E6251AE346FF8B5593A /* BrowserLiveHost.swift in Sources */,
 				23DC4FC5F7F0834A59BC7C76 /* BrowserLiveState.swift in Sources */,
 				73CB9E28C034E453C4385420 /* BrowserLiveWebView.swift in Sources */,
@@ -1607,6 +1614,7 @@
 				124B70EBED2EFABA81F75A48 /* ProjectTaskEditorView.swift in Sources */,
 				5C03D1F5634810BE2BA63B97 /* ProjectTaskMutation.swift in Sources */,
 				A72C2C6F9AE30E9813D40BA2 /* RealtimeRunSocket.swift in Sources */,
+				6960D39499B3333E58903507 /* RealtimeServerFrame.swift in Sources */,
 				7E1CC8A93454D7792460D252 /* RealtimeVoiceAudio.swift in Sources */,
 				D1AC366C652CBF7C398A77F7 /* RealtimeVoiceCall.swift in Sources */,
 				E948DEDC7561CA33FF750A31 /* RealtimeVoiceCallView.swift in Sources */,

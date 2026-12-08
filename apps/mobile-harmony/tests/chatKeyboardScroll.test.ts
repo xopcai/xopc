@@ -23,6 +23,7 @@ function setup() {
     activePage: true, visible: true, atBottom: true, scrolledTowardLatest: false, showJumpBottom: false, initialScrollPending: false, loadingOlder: false,
     renderKeys: { update() {} }, chat: { selectedId: 'one', transcriptId: 'transcript', loading: false, cachedHistory: false }, scrollTimer: -1,
     olderGeneration: 0, initialScrollAttempts: 0,
+    syncBrowserLiveObservation: vi.fn(),
     draftScope: 'account-one', firstVisible: 0, generatedMediaGroups: new Map(),
     layout: { reduceMotion: false }, presentationRows: [{ id: 'last' }],
     messagesScroller: { scrollEdge: vi.fn(), scrollToIndex: vi.fn(), isAtEnd: vi.fn(() => false),
