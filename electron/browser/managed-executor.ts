@@ -480,7 +480,7 @@ export class ElectronManagedBrowserExecutor {
   }
 
   async updateFloatingPill(wc: Electron.WebContents, label: string | null): Promise<void> {
-    if (wc.isDestroyed()) return;
+    if (wc.isDestroyed() || !wc.getURL()) return;
     await this.runIsolated(wc, FLOATING_PILL_SCRIPT(label)).catch(() => {});
   }
 
@@ -1145,11 +1145,19 @@ export class ElectronManagedBrowserExecutor {
     const wc = target.contents;
     const timeoutMs = policy?.actionTimeoutMs ?? 30_000;
     const label = formatActionLabel(input);
-    target.setActionLabel(label);
-    await this.updateFloatingPill(wc, label);
-    await this.attachCdpGuard(wc, policy);
 
     try {
+      signal?.throwIfAborted();
+      if (!wc.getURL() && !wc.isLoadingMainFrame()) {
+        // A new WebContentsView has no document to service renderer JS or CDP commands.
+        await wc.loadURL('about:blank');
+      }
+      signal?.throwIfAborted();
+      target.setActionLabel(label);
+      await this.updateFloatingPill(wc, label);
+      await this.attachCdpGuard(wc, policy);
+      signal?.throwIfAborted();
+
       if (input.action === 'observe') {
         const observation = await this.observeInternal(target, sessionId, {
           maxNodes: policy?.maxNodes,
