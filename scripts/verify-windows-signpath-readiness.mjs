@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -20,34 +20,114 @@ const installer = resolve(process.argv[2] ?? `dist/release/xopc-${version}-${pro
 const output = process.argv[3] ?? `reports/windows-signpath-${process.arch}.json`;
 const ps = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
 const run = (file, args, timeout = 180_000, input) => { const r = spawnSync(file, args, { encoding: 'utf8', windowsHide: true, timeout, input }); assert.equal(r.status, 0, r.error?.message ?? `${r.stderr}\n${r.stdout}`); return r.stdout; };
-const psRun = code => run(ps, ['-NoProfile', '-NonInteractive', '-Command', code]);
+const psRun = (code, timeout) => run(ps, ['-NoProfile', '-NonInteractive', '-Command', code], timeout);
 // Production NSIS identity must never replace an existing user's installation or consent.
 psRun("if ((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -EQ 'xopc') -or (Get-Process xopc -ErrorAction SilentlyContinue) -or (Test-Path 'HKCU:\\Software\\xopc\\Desktop')) { exit 9 }");
 const state = await mkdtemp(join(tmpdir(), 'xopc-signpath-installed-'));
 const installed = join(state, 'app');
-const report = { passed: false, version, arch: process.arch, state, checks: {}, scope: 'Real NSIS privacy page, consent persistence, installed packaged app/Gateway; no Foundation signing or signed update claim' };
+const installedExecutable = join(installed, 'xopc.exe');
+const uninstaller = join(installed, 'Uninstall xopc.exe');
+const helper = join(installed, 'resources/bin/voice-hotkey-helper.exe');
+const report = { passed: false, version, arch: process.arch, state, installations: [], checks: {}, scope: 'Real NSIS privacy page, consent persistence, installed packaged app/Gateway; no Foundation signing or signed update claim' };
+
+async function installedFileState(path) {
+  try {
+    const info = await stat(path);
+    return { path, isFile: info.isFile(), bytes: info.size };
+  } catch (error) {
+    return { path, error: error.code ?? String(error) };
+  }
+}
+
+async function installDiagnostics(startedAt) {
+  const details = {
+    directoryEntries: await readdir(installed).catch(error => ({ error: error.code })),
+    canonicalDirectory: await realpath(installed).catch(error => ({ error: error.code })),
+  };
+  if (typeof details.canonicalDirectory === 'string') {
+    details.canonicalExecutable = await installedFileState(join(details.canonicalDirectory, 'xopc.exe'));
+  }
+  try {
+    details.uninstallRegistry = JSON.parse(psRun(`
+      $ErrorActionPreference = 'Stop'
+      $entries = @(foreach ($view in @('Registry32', 'Registry64')) {
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey('CurrentUser', $view)
+        $uninstall = $base.OpenSubKey('Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall')
+        if (!$uninstall) { continue }
+        foreach ($name in $uninstall.GetSubKeyNames()) {
+          $key = $uninstall.OpenSubKey($name)
+          if (!$key -or $key.GetValue('DisplayName') -ne 'xopc') { continue }
+          $install = $base.OpenSubKey("Software\\$name")
+          [PSCustomObject]@{
+            view = $view; key = $name; displayIcon = $key.GetValue('DisplayIcon')
+            uninstallString = $key.GetValue('UninstallString')
+            installLocation = $(if ($install) { $install.GetValue('InstallLocation') })
+          }
+        }
+      })
+      ConvertTo-Json -InputObject $entries -Compress
+    `, 15_000));
+  } catch (error) {
+    details.uninstallRegistry = { error: error.message };
+  }
+  try {
+    details.defender = JSON.parse(psRun(`
+      $ErrorActionPreference = 'Stop'
+      $detections = @(Get-MpThreatDetection | Where-Object {
+        $_.InitialDetectionTime -ge [DateTime]'${startedAt}' -or $_.LastThreatStatusChangeTime -ge [DateTime]'${startedAt}'
+      } | ForEach-Object {
+        $resources = @($_.Resources | Where-Object { $_ -match '\\\\xopc\\.exe$' })
+        if ($resources.Count -gt 0) {
+          [PSCustomObject]@{threatId=$_.ThreatID; actionSucceeded=$_.ActionSuccess; resources=$resources}
+        }
+      })
+      ConvertTo-Json -InputObject $detections -Compress
+    `, 15_000));
+  } catch (error) {
+    details.defender = { error: error.message };
+  }
+  return details;
+}
+
+async function install(phase, args, expectedConsent) {
+  const startedAt = new Date().toISOString();
+  const result = spawnSync(installer, ['/S', ...args, `/D=${installed}`], { encoding: 'utf8', windowsHide: true, timeout: 180_000 });
+  const step = { phase, startedAt, exitCode: result.status, pid: result.pid };
+  report.installations.push(step);
+  step.files = await Promise.all([installedExecutable, uninstaller, helper].map(installedFileState));
+  step.installerLog = await readFile(join(tmpdir(), `xopc-install-${result.pid}.log`), 'utf16le')
+    .then(log => log.replace(/^\uFEFF/, '')).catch(error => ({ error: error.code }));
+  const missing = step.files.find(file => !file.isFile || file.bytes === 0);
+  if (result.status !== 0 || missing) {
+    step.diagnostics = await installDiagnostics(startedAt);
+  }
+  assert.equal(result.status, 0, result.error?.message ?? `${phase} installer failed\n${result.stderr}\n${result.stdout}`);
+  if (missing) {
+    assert.fail(`${phase} left an invalid installed file ${missing.path} (${missing.error ?? 'expected a nonempty regular file'})`);
+  }
+  step.automaticDesktopUpdates = await automaticDesktopUpdatesEnabled();
+  assert.equal(step.automaticDesktopUpdates, expectedConsent, `${phase} stored the wrong automatic-update consent`);
+}
+
 let app;
 try {
   report.checks.nativePrivacy = run(ps, ['-NoProfile', '-File', join(root, 'scripts/verify-windows-installer-ui.ps1'), '-Installer', installer], 90_000).includes('PASS:');
-  const install = args => run(installer, ['/S', ...args, `/D=${installed}`]);
-  install([]);
-  assert.equal(await automaticDesktopUpdatesEnabled(), false);
+  await install('fresh install', [], false);
   assert((await readFile(join(installed, 'desktop-privacy.txt'), 'utf8')).includes('Automatic desktop updates'));
   report.checks.defaultOff = true;
-  install(['/AUTOMATICUPDATES=1']); assert.equal(await automaticDesktopUpdatesEnabled(), true);
-  install([]); assert.equal(await automaticDesktopUpdatesEnabled(), true);
-  install(['/AUTOMATICUPDATES=0']); assert.equal(await automaticDesktopUpdatesEnabled(), false);
-  install([]); assert.equal(await automaticDesktopUpdatesEnabled(), false);
+  await install('upgrade with explicit opt-in', ['/AUTOMATICUPDATES=1'], true);
+  await install('upgrade preserving opt-in', [], true);
+  await install('upgrade with explicit opt-out', ['/AUTOMATICUPDATES=0'], false);
+  await install('upgrade preserving opt-out', [], false);
   report.checks.upgradePreservesBothChoices = true;
-  const helper = join(installed, 'resources/bin/voice-hotkey-helper.exe');
   const metadata = JSON.parse(psRun(`$v=[Diagnostics.FileVersionInfo]::GetVersionInfo('${helper.replaceAll("'", "''")}'); @{product=$v.ProductName;version=$v.ProductVersion;file=$v.FileVersion} | ConvertTo-Json -Compress`));
   assert.deepEqual(metadata, { product: 'xopc', version, file: `${version}.0` });
   report.checks.helperMetadata = metadata;
   report.checks.projectPeMetadata = [];
   const acceptedVersions = [version, `${version}.0`];
-  for (const path of [join(installed, 'xopc.exe'), installer, join(installed, 'Uninstall xopc.exe')]) {
+  for (const path of [installedExecutable, installer, uninstaller]) {
     const name = basename(path);
-    // FileVersionInfo can return empty properties for ARM64 images with a populated version resource.
+    // Read the embedded version resources consistently across Windows architectures.
     const values = readWindowsPeVersionInfo(await readFile(path));
     assert(values.length > 0, `${name} does not declare any PE version string tables`);
     for (const value of values) {
@@ -82,7 +162,7 @@ try {
   const token = randomUUID(); await writeFile(config, JSON.stringify({ gateway: { bind: 'loopback', port, auth: { mode: 'token', token } }, browser: { enabled: false }, computer: { enabled: false } }));
   const env = packagedAcceptanceEnvironment(localConnectionEnvironment(process.env, root, state, config, workspace));
   env.XOPC_UPDATE_FEED_URL = 'https://updates.invalid.example/signpath-readiness';
-  app = await launchInstalledApplication({ executablePath: join(installed, 'xopc.exe'), application: installed,
+  app = await launchInstalledApplication({ executablePath: installedExecutable, application: installed,
     resources: join(installed, 'resources'), fuses: 'production' }, [], env, state, 60_000);
   let ready = false;
   for (let i = 0; i < 300; i++) {
@@ -112,11 +192,17 @@ try {
   assert(upgradeUi.includes('PASS: assisted upgrade opened xopc from the finish page'));
   assert.equal(await automaticDesktopUpdatesEnabled(), false);
   report.checks.assistedUpgradeLaunch = true;
-  const uninstaller = join(installed, 'Uninstall xopc.exe'); assert(existsSync(uninstaller)); run(uninstaller, ['/S']);
+  assert(existsSync(uninstaller)); run(uninstaller, ['/S']);
   report.checks.uninstall = true;
   report.installerSha256 = createHash('sha256').update(await readFile(installer)).digest('hex');
   report.passed = true;
-} catch (error) { report.error = String(error.stack ?? error); throw error; }
+} catch (error) {
+  report.error = String(error.stack ?? error);
+  if (error.code === 'ENOENT' && error.path === installedExecutable) {
+    report.failureDiagnostics = await installDiagnostics(report.installations.at(-1)?.startedAt ?? new Date().toISOString());
+  }
+  throw error;
+}
 finally {
   await app?.close().catch(() => {});
   // Disposable runner: remove only the dedicated consent key created after the preflight.
