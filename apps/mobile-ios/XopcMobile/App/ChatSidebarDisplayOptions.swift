@@ -132,7 +132,6 @@ struct SidebarDisplayOptionsMenu: View {
             RoundedRectangle(cornerRadius: mobileTheme.corner(14))
                 .stroke(mobileTheme.border, lineWidth: 1)
         }
-        .shadow(color: .black.opacity(0.12), radius: 14, y: 6)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-sidebar-display-options-menu")
     }
