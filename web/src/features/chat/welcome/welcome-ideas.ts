@@ -4,6 +4,7 @@ import type { StoredLanguage } from '@/lib/storage';
 export type WelcomeIdeaIcon =
   | 'context'
   | 'folder'
+  | 'project'
   | 'research'
   | 'app'
   | 'schedule'
@@ -12,6 +13,7 @@ export type WelcomeIdeaIcon =
   | 'channel'
   | 'search'
   | 'skills'
+  | 'browser'
   | 'voice'
   | 'customize';
 
@@ -35,10 +37,17 @@ export interface WelcomeIdeaItem {
 
 export interface WelcomeConfigReadiness {
   loaded: boolean;
-  hasMcpServers: boolean;
+  hasConnectedTools: boolean;
   hasChannels: boolean;
   hasWebSearch: boolean;
   hasVoice: boolean;
+  hasBrowser: boolean;
+  hasComputer: boolean;
+  hasCustomSkills: boolean;
+  hasAutomations: boolean;
+  hasNotes: boolean;
+  hasLocalApps: boolean;
+  hasProjects: boolean;
   agentCount: number;
 }
 
@@ -61,29 +70,43 @@ export const WELCOME_IDEAS_CHANGED_EVENT = 'xopc-welcome-ideas-changed';
 
 export const DEFAULT_WELCOME_READINESS: WelcomeConfigReadiness = {
   loaded: false,
-  hasMcpServers: false,
+  hasConnectedTools: false,
   hasChannels: false,
   hasWebSearch: false,
   hasVoice: false,
+  hasBrowser: false,
+  hasComputer: false,
+  hasCustomSkills: false,
+  hasAutomations: false,
+  hasNotes: false,
+  hasLocalApps: false,
+  hasProjects: false,
   agentCount: 1,
 };
 
-interface StaticIdeaDefinition {
+interface CapabilityIdeaDefinition {
   id: string;
-  category: Exclude<WelcomeIdeaCategory, 'context'>;
   icon: WelcomeIdeaIcon;
-  submitMode: WelcomeIdeaSubmitMode;
-  when?: (readiness: WelcomeConfigReadiness) => boolean;
+  /** Returns true when the user has NOT yet used this capability, so it floats ahead of familiar ones. */
+  unexplored?: (readiness: WelcomeConfigReadiness) => boolean;
   zh: { title: string; prompt: string };
   en: { title: string; prompt: string };
 }
 
-const CORE_CAPABILITY_IDEAS: readonly StaticIdeaDefinition[] = [
+interface SetupIdeaDefinition {
+  id: string;
+  icon: WelcomeIdeaIcon;
+  /** Only recommended when readiness is loaded and this predicate confirms the setup is still missing. */
+  when: (readiness: WelcomeConfigReadiness) => boolean;
+  zh: { title: string; prompt: string };
+  en: { title: string; prompt: string };
+}
+
+const CORE_CAPABILITY_IDEAS: readonly CapabilityIdeaDefinition[] = [
   {
     id: 'idea:research-note',
-    category: 'capability',
     icon: 'research',
-    submitMode: 'prefill',
+    unexplored: (readiness) => !readiness.hasNotes,
     zh: {
       title: '调研一个主题并整理成结构化笔记',
       prompt: '帮我调研一个主题的核心要点与最新进展，整理成清晰的结构化笔记保存下来。',
@@ -95,9 +118,8 @@ const CORE_CAPABILITY_IDEAS: readonly StaticIdeaDefinition[] = [
   },
   {
     id: 'idea:automation-briefing',
-    category: 'capability',
     icon: 'schedule',
-    submitMode: 'prefill',
+    unexplored: (readiness) => !readiness.hasAutomations,
     zh: {
       title: '建一个定时任务，每天早 8 点发行业简报',
       prompt: '帮我创建一个定时任务：每天早上 8:00 整理 3 条核心行业动态发给我。',
@@ -109,9 +131,8 @@ const CORE_CAPABILITY_IDEAS: readonly StaticIdeaDefinition[] = [
   },
   {
     id: 'idea:interactive-app',
-    category: 'capability',
     icon: 'app',
-    submitMode: 'prefill',
+    unexplored: (readiness) => !readiness.hasLocalApps,
     zh: {
       title: '做一个可交互的轻量应用或个人看板',
       prompt: '帮我做一个轻量可交互的个人周计划或开销统计小看板，方便我直接在这里使用。',
@@ -122,10 +143,21 @@ const CORE_CAPABILITY_IDEAS: readonly StaticIdeaDefinition[] = [
     },
   },
   {
+    id: 'idea:start-project',
+    icon: 'project',
+    unexplored: (readiness) => !readiness.hasProjects,
+    zh: {
+      title: '为一个持续推进的目标建项目并拆解步骤',
+      prompt: '帮我围绕一个持续推进的目标创建一个项目，梳理背景并拆解成清晰的可执行任务。',
+    },
+    en: {
+      title: 'Create a project and break down a goal into tasks',
+      prompt: 'Help me create a project around an ongoing goal, capture the context, and break it into clear tasks.',
+    },
+  },
+  {
     id: 'idea:calendar-focus',
-    category: 'capability',
     icon: 'calendar',
-    submitMode: 'prefill',
     zh: {
       title: '梳理本周日程并在日历里预留专注时段',
       prompt: '帮我梳理今天和本周的重要安排，并在日历里帮我预留专注时段。',
@@ -137,13 +169,11 @@ const CORE_CAPABILITY_IDEAS: readonly StaticIdeaDefinition[] = [
   },
 ];
 
-const GUIDED_SETUP_IDEAS: readonly StaticIdeaDefinition[] = [
+const GUIDED_SETUP_IDEAS: readonly SetupIdeaDefinition[] = [
   {
     id: 'setup:connect-mcp',
-    category: 'setup',
     icon: 'mcp',
-    submitMode: 'send',
-    when: (readiness) => !readiness.loaded || !readiness.hasMcpServers,
+    when: (readiness) => readiness.loaded && !readiness.hasConnectedTools,
     zh: {
       title: '在对话里连接常用工具或 MCP 服务',
       prompt: '帮我连接一个外部工具或 MCP 服务。先列出常见可接入的服务和方式，再一步步带我在对话里完成配置。',
@@ -155,10 +185,8 @@ const GUIDED_SETUP_IDEAS: readonly StaticIdeaDefinition[] = [
   },
   {
     id: 'setup:connect-channel',
-    category: 'setup',
     icon: 'channel',
-    submitMode: 'send',
-    when: (readiness) => !readiness.loaded || !readiness.hasChannels,
+    when: (readiness) => readiness.loaded && !readiness.hasChannels,
     zh: {
       title: '绑定 Telegram / 微信，在手机上随时派活',
       prompt: '帮我配置一个消息通道（比如 Telegram、微信或飞书），让我能在手机上随时联系你。请先检查当前通道配置状态，再一步步带我在对话里完成。',
@@ -170,9 +198,7 @@ const GUIDED_SETUP_IDEAS: readonly StaticIdeaDefinition[] = [
   },
   {
     id: 'setup:web-search',
-    category: 'setup',
     icon: 'search',
-    submitMode: 'send',
     when: (readiness) => readiness.loaded && !readiness.hasWebSearch,
     zh: {
       title: '配置联网搜索，让助手实时查阅资料',
@@ -185,9 +211,8 @@ const GUIDED_SETUP_IDEAS: readonly StaticIdeaDefinition[] = [
   },
   {
     id: 'setup:discover-skills',
-    category: 'setup',
     icon: 'skills',
-    submitMode: 'send',
+    when: (readiness) => readiness.loaded && !readiness.hasCustomSkills,
     zh: {
       title: '发现并安装适合你工作流的 Skills',
       prompt: '帮我发现并安装适合我日常工作流的 Skills。先问我平时最常做什么，再从商店里推荐几个实用的 Skill 并带我完成安装。',
@@ -198,10 +223,21 @@ const GUIDED_SETUP_IDEAS: readonly StaticIdeaDefinition[] = [
     },
   },
   {
+    id: 'setup:browser',
+    icon: 'browser',
+    when: (readiness) => readiness.loaded && !readiness.hasBrowser,
+    zh: {
+      title: '开启浏览器协助，让助手帮你查阅和操作网页',
+      prompt: '帮我检查并开启浏览器协助能力，让我可以让你直接查看或操作网页。请先检查当前状态，再一步步带我在对话里完成配置。',
+    },
+    en: {
+      title: 'Enable browser assistance to read and act on web pages',
+      prompt: 'Check my current browser assistance setup and guide me step by step to enable it right here.',
+    },
+  },
+  {
     id: 'setup:voice',
-    category: 'setup',
     icon: 'voice',
-    submitMode: 'send',
     when: (readiness) => readiness.loaded && !readiness.hasVoice,
     zh: {
       title: '开启语音输入或朗读，边说边协作',
@@ -214,9 +250,8 @@ const GUIDED_SETUP_IDEAS: readonly StaticIdeaDefinition[] = [
   },
   {
     id: 'setup:personalize-assistant',
-    category: 'setup',
     icon: 'customize',
-    submitMode: 'send',
+    when: (readiness) => readiness.loaded && readiness.agentCount <= 1,
     zh: {
       title: '调整助手偏好、模型或创建专属角色',
       prompt: '帮我检查当前的助手配置（模型、偏好、能力等），告诉我还可以怎么个性化调整或创建一个专属角色，并在对话里带我完成设置。',
@@ -234,79 +269,55 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function hasEnabledProviderEntry(slice: unknown): boolean {
-  const rec = asRecord(slice);
-  if (!rec) return false;
-  if (rec.enabled === true) return true;
-  const providers = asRecord(rec.providers);
-  if (!providers) return false;
-  return Object.values(providers).some((entry) => {
-    const provider = asRecord(entry);
-    return Boolean(provider && typeof provider.apiKey === 'string' && provider.apiKey.trim());
-  });
-}
-
-export function extractWelcomeConfigReadiness(response: unknown): WelcomeConfigReadiness {
+export function extractWelcomeReadinessResponse(response: unknown): WelcomeConfigReadiness {
   const root = asRecord(response);
-  const payload = asRecord(root?.payload);
-  const config = asRecord(payload?.config) ?? asRecord(root?.config);
-  if (!config) return DEFAULT_WELCOME_READINESS;
-
-  const mcp = asRecord(config.mcp);
-  const mcpServers = asRecord(mcp?.servers);
-  const hasMcpServers = Boolean(mcpServers && Object.keys(mcpServers).length > 0);
-
-  const channels = asRecord(config.channels);
-  const hasChannels = Boolean(
-    channels
-      && Object.values(channels).some((value) => {
-        const entry = asRecord(value);
-        return entry?.enabled === true && entry?.configured === true;
-      }),
-  );
-
-  const tools = asRecord(config.tools);
-  const web = asRecord(tools?.web);
-  const search = asRecord(web?.search);
-  const searchProviders = Array.isArray(search?.providers) ? search.providers : [];
-  const hasWebSearch = searchProviders.some((item) => {
-    const provider = asRecord(item);
-    if (!provider || provider.disabled === true) return false;
-    const hasKey = typeof provider.apiKey === 'string' && provider.apiKey.trim().length > 0;
-    const hasUrl = typeof provider.url === 'string' && provider.url.trim().length > 0;
-    return hasKey || hasUrl;
-  });
-
-  const voice = asRecord(config.voice);
-  const realtime = asRecord(voice?.realtime);
-  const omni = asRecord(realtime?.omni);
-  const hasRealtimeVoice = Boolean(omni && typeof omni.apiKey === 'string' && omni.apiKey.trim().length > 0);
-  const hasVoice =
-    hasRealtimeVoice || hasEnabledProviderEntry(config.tts) || hasEnabledProviderEntry(config.stt);
-
-  const agents = asRecord(config.agents);
-  const agentList = Array.isArray(agents?.list) ? agents.list : [];
+  const payload = asRecord(root?.payload) ?? root;
+  if (!payload || typeof payload.hasWebSearch !== 'boolean') {
+    return DEFAULT_WELCOME_READINESS;
+  }
 
   return {
     loaded: true,
-    hasMcpServers,
-    hasChannels,
-    hasWebSearch,
-    hasVoice,
-    agentCount: agentList.length,
+    hasWebSearch: payload.hasWebSearch === true,
+    hasConnectedTools: payload.hasConnectedTools === true,
+    hasChannels: payload.hasChannels === true,
+    hasVoice: payload.hasVoice === true,
+    hasBrowser: payload.hasBrowser === true,
+    hasComputer: payload.hasComputer === true,
+    hasCustomSkills: payload.hasCustomSkills === true,
+    hasAutomations: payload.hasAutomations === true,
+    hasNotes: payload.hasNotes === true,
+    hasLocalApps: payload.hasLocalApps === true,
+    hasProjects: payload.hasProjects === true,
+    agentCount: typeof payload.agentCount === 'number' && Number.isFinite(payload.agentCount)
+      ? payload.agentCount
+      : 1,
   };
 }
 
-function localizeStaticIdea(def: StaticIdeaDefinition, language: StoredLanguage): WelcomeIdeaItem {
+function localizeCapabilityIdea(def: CapabilityIdeaDefinition, language: StoredLanguage): WelcomeIdeaItem {
   const copy = language === 'zh' ? def.zh : def.en;
   return {
     id: def.id,
     dismissKey: def.id,
-    category: def.category,
+    category: 'capability',
     icon: def.icon,
     title: copy.title,
     prompt: copy.prompt,
-    submitMode: def.submitMode,
+    submitMode: 'prefill',
+  };
+}
+
+function localizeSetupIdea(def: SetupIdeaDefinition, language: StoredLanguage): WelcomeIdeaItem {
+  const copy = language === 'zh' ? def.zh : def.en;
+  return {
+    id: def.id,
+    dismissKey: def.id,
+    category: 'setup',
+    icon: def.icon,
+    title: copy.title,
+    prompt: copy.prompt,
+    submitMode: 'send',
   };
 }
 
@@ -381,24 +392,36 @@ export function selectWelcomeIdeas(input: SelectWelcomeIdeasInput): WelcomeIdeaI
     return true;
   };
 
-  // Slot 1: Live context (project/task recommendation or active workspace), else flagship capability.
+  // Slot 1: Live context (project/task recommendation or active workspace), else unexplored capability.
   const contextIdea = buildContextIdea(input);
   pushUnique(contextIdea);
 
-  const capabilityItems = CORE_CAPABILITY_IDEAS.map((def) => localizeStaticIdea(def, input.language)).filter(isVisible);
-  const setupItems = GUIDED_SETUP_IDEAS
-    .filter((def) => !def.when || def.when(readiness))
-    .map((def) => localizeStaticIdea(def, input.language))
+  // Prioritize capabilities the user has not tried yet when readiness is loaded.
+  const orderedCapabilities = readiness.loaded
+    ? [
+        ...CORE_CAPABILITY_IDEAS.filter((def) => def.unexplored?.(readiness) === true),
+        ...CORE_CAPABILITY_IDEAS.filter((def) => def.unexplored?.(readiness) !== true),
+      ]
+    : CORE_CAPABILITY_IDEAS;
+
+  const capabilityItems = orderedCapabilities
+    .map((def) => localizeCapabilityIdea(def, input.language))
     .filter(isVisible);
 
-  // Fill capability slots (1 if context occupied Slot 1, else 2 — leaving room for Slot 3 setup guidance).
+  // Only recommend setup items verified as genuinely unconfigured once readiness has loaded.
+  const setupItems = GUIDED_SETUP_IDEAS
+    .filter((def) => def.when(readiness))
+    .map((def) => localizeSetupIdea(def, input.language))
+    .filter(isVisible);
+
+  // Fill capability slots (leave 1 slot for truthful setup guidance when applicable).
   const targetBeforeSetup = Math.max(0, Math.min(limit - (setupItems.length > 0 ? 1 : 0), 2));
   for (const item of capabilityItems) {
     if (selected.length >= targetBeforeSetup) break;
     pushUnique(item);
   }
 
-  // Slot 3: Conversational setup / growth guidance.
+  // Slot 3: Truthful guided setup item (only if something genuinely still needs setup).
   if (selected.length < limit) {
     for (const item of setupItems) {
       if (selected.length >= limit) break;
@@ -406,7 +429,7 @@ export function selectWelcomeIdeas(input: SelectWelcomeIdeasInput): WelcomeIdeaI
     }
   }
 
-  // Backfill remaining capacity from capability then setup pools if earlier slots were dismissed.
+  // Backfill any remaining capacity from capabilities first, then additional setup items.
   for (const item of [...capabilityItems, ...setupItems]) {
     if (selected.length >= limit) break;
     pushUnique(item);
