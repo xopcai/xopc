@@ -1,0 +1,20 @@
+[package]
+name = "xopc-driver-macos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+image = { workspace = true }
+libc = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+xopc-driver-core = { path = "../driver-core" }
+xopc-driver-protocol = { path = "../driver-protocol" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+core-foundation-sys = "0.8"
+core-graphics = "0.24"
+foreign-types-shared = "0.3"

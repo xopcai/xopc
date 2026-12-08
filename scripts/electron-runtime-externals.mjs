@@ -23,7 +23,6 @@ export const ELECTRON_PACKAGED_DEPENDENCIES = [
   'sharp',
   'silk-wasm',
   'node-pty',
-  '@trycua/cua-driver',
   'quickjs-wasi',
   'pdfjs-dist',
   '@univerjs/core',

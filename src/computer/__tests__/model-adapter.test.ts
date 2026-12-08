@@ -252,8 +252,8 @@ it('normalizes an unambiguous primitive proposal for the constrained executor', 
     await expect(adapter.predict(input)).rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
   }
   respond(action);
-  await expect(adapter.predict({ ...input, actionKinds: undefined })).rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
-  expect(onInteractionNormalized).toHaveBeenCalledTimes(3);
+  await expect(adapter.predict({ ...input, actionKinds: undefined })).resolves.toEqual({ kind: 'action', action });
+  expect(onInteractionNormalized).toHaveBeenCalledTimes(4);
 });
 
 it('repairs a sequence of digits as one grounded key per action', async () => {
@@ -672,11 +672,11 @@ describe('OpenAI Responses computer adapter', () => {
     expect(JSON.parse(fetch.mock.calls[2][1].body).previous_response_id).toBeUndefined();
   });
 
-  it('hands unsupported pointer movement back to the user instead of approximating it', async () => {
+  it('maps pointer movement directly to native hover action', async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ id: 'resp_1', output: [{ type: 'computer_call', call_id: 'call_1',
       actions: [{ type: 'move', x: 5, y: 6 }] }] }));
     const adapter = new OpenAIResponsesComputerAdapter(connection, fetch);
-    await expect(adapter.predict(input)).resolves.toMatchObject({ kind: 'takeover' });
+    await expect(adapter.predict(input)).resolves.toEqual({ kind: 'action', action: { kind: 'hover', point: { x: 5, y: 6 } } });
   });
 
   it('maps an exact two-point drag and refuses a curved path', async () => {

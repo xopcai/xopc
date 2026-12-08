@@ -3,7 +3,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { z } from 'zod';
 import {
   ActionEnvelopeSchema, computerActionInputCount, computerActionInputs, ComputerCommandSchema, COMPUTER_FRAME_MAX_BYTES, COMPUTER_FRAME_MAX_PIXELS,
-  type ComputerPreviewActivity, type ComputerAction, type ComputerCommand, type ComputerModelBinding,
+  type ComputerPreviewActivity, type ComputerAction, type ComputerAxBatchStep, type ComputerAxQuery, type ComputerBounds,
+  type ComputerCommand, type ComputerDeliveryMode, type ComputerModelBinding, type ComputerOcrBlock,
   type ComputerObservation, type ComputerReceipt, type ComputerTarget, type ComputerApp, type ComputerWindow, type ComputerInputTiming,
 } from '@xopcai/computer-control-contract';
 import { ComputerConfigSchema, type ComputerConfig } from './config.js';
@@ -19,6 +20,10 @@ export interface DriverObservation {
   summary: string;
   focusedEditableRef?: string;
   stateDigest: string;
+  /** Semantic + geometry digest (excludes raw pixels) for HCU live-layout guard. */
+  layoutDigest?: string;
+  scaleFactor?: number;
+  imageToWindow?: [number, number, number, number, number, number];
   image: Uint8Array;
   mimeType: 'image/png' | 'image/jpeg';
   imageWidth: number;
@@ -32,6 +37,20 @@ export interface ComputerDriver {
   observe(target: ComputerTarget, signal: AbortSignal): Promise<DriverObservation>;
   perform(target: ComputerTarget, action: ComputerAction, signal: AbortSignal,
     onProgress?: (index: number, dispatch: 'notStarted' | 'started' | 'completed' | 'unknown') => void): Promise<void>;
+  axQuery?(target: ComputerTarget, query: ComputerAxQuery, signal: AbortSignal): Promise<{ elementsComplete: boolean; elements: Array<Record<string, unknown>> }>;
+  axBatch?(target: ComputerTarget, steps: ComputerAxBatchStep[], signal: AbortSignal): Promise<{
+    ok: boolean;
+    steps: Array<{ index: number; dispatch: 'notStarted' | 'started' | 'completed' | 'unknown'; errorCode?: string }>;
+    diff?: Record<string, unknown>;
+    errorCode?: string;
+  }>;
+  guiZoom?(target: ComputerTarget, region: ComputerBounds, signal: AbortSignal): Promise<{
+    bytes: Uint8Array; mimeType: 'image/png' | 'image/jpeg'; width: number; height: number;
+    scaleFactor: number; imageToWindow: [number, number, number, number, number, number]; region: ComputerBounds;
+  }>;
+  ocrRead?(target: ComputerTarget, region: ComputerBounds | undefined, signal: AbortSignal): Promise<ComputerOcrBlock[]>;
+  setDeliveryMode?(mode: ComputerDeliveryMode, signal?: AbortSignal): Promise<void>;
+  syncScope?(allowedAppIds: string[], deliveryMode: ComputerDeliveryMode): Promise<void>;
   getLastInputTiming?(): ComputerInputTiming | undefined;
   focusTarget?(target: ComputerTarget, signal: AbortSignal): Promise<void>;
   validatePreviewTarget?(target: ComputerTarget, signal: AbortSignal): Promise<void>;
@@ -54,8 +73,11 @@ type Status = 'pending_authorization' | 'ready' | 'running' | 'pending_action' |
 interface Session {
   id: string; owner: string; appId: string; model: ComputerModelBinding;
   appRef: string; mode: 'observe' | 'control'; prepare: boolean; windowRef?: string;
+  deliveryMode: ComputerDeliveryMode;
   grantId: string; generation: number; status: Status; createdAt: number; touchedAt: number;
   controller: AbortController; target?: ComputerTarget; observation?: ComputerObservation;
+  targets: Map<string, ComputerTarget>;
+  activeTargetKey?: string;
   fullObservationSummary?: string;
   receipts: Map<string, { digest: string; receipt: ComputerReceipt }>;
   preparation?: Promise<void>;
@@ -71,6 +93,9 @@ export interface BrokerResult {
   brokerEpoch: string;
   generation: number;
   grantId?: string;
+  deliveryMode?: ComputerDeliveryMode;
+  activeTargetKey?: string;
+  boundTargets?: Array<{ targetKey: string; appId: string; windowId: string; width: number; height: number }>;
   observation?: ComputerObservation;
   receipt?: ComputerReceipt;
   nativeMs?: ComputerNativeTiming;
@@ -78,6 +103,10 @@ export interface BrokerResult {
   errorCode?: string;
   apps?: ComputerApp[];
   windows?: ComputerWindow[];
+  axQuery?: { elementsComplete: boolean; elements: Array<Record<string, unknown>> };
+  axDiff?: Record<string, unknown>;
+  ocrBlocks?: ComputerOcrBlock[];
+  zoom?: { width: number; height: number; scaleFactor: number; imageToWindow: [number, number, number, number, number, number]; region: ComputerBounds };
   frame?: { bytes: Uint8Array; mimeType: 'image/png' | 'image/jpeg' };
 }
 
@@ -109,10 +138,16 @@ export class ComputerBroker {
     return this.now() - s.createdAt >= this.config.maxSessionDurationMs || this.now() - s.touchedAt >= this.config.idleGrantTtlMs;
   }
   private result(s: Session): BrokerResult {
+    const boundTargets = [...s.targets.entries()].map(([targetKey, t]) => ({
+      targetKey, appId: t.appId, windowId: t.windowId, width: t.width, height: t.height,
+    }));
     return { sessionId: s.id, brokerEpoch: this.epoch, generation: s.generation, status: s.status,
       ...(s.errorCode ? { errorCode: s.errorCode } : {}),
       ...(s.windows ? { windows: s.windows } : {}),
-      ...(s.status === 'ready' ? { grantId: s.grantId } : {}) };
+      ...(s.status === 'ready' ? { grantId: s.grantId } : {}),
+      ...(s.deliveryMode !== 'background' ? { deliveryMode: s.deliveryMode } : {}),
+      ...(s.activeTargetKey ? { activeTargetKey: s.activeTargetKey } : {}),
+      ...(boundTargets.length > 1 ? { boundTargets } : {}) };
   }
   private active(s: Session): void {
     if (!this.host.isVisible()) { s.errorCode ??= 'COMPUTER_LOCAL_UI_REQUIRED'; throw new Error('COMPUTER_LOCAL_UI_REQUIRED'); }
@@ -145,6 +180,47 @@ export class ComputerBroker {
       if (command.op === 'observe') {
         if (s.pending) throw new Error('COMPUTER_ACTION_PENDING');
         return await this.observe(s);
+      }
+      if (command.op === 'add_window') {
+        return await this.addWindow(s, command);
+      }
+      if (command.op === 'switch_window') {
+        return await this.switchWindow(s, command.targetKey);
+      }
+      if (command.op === 'set_delivery_mode') {
+        if (s.mode === 'observe') throw new Error('COMPUTER_READ_ONLY');
+        s.deliveryMode = command.deliveryMode;
+        await this.driver.setDeliveryMode?.(command.deliveryMode, s.controller.signal);
+        s.touchedAt = this.now();
+        return this.result(s);
+      }
+      if (command.op === 'ax_query') {
+        if (!this.driver.axQuery) throw new Error('COMPUTER_DRIVER_CAPABILITY_UNSUPPORTED');
+        const axQuery = await this.driver.axQuery(s.target!, command.query, s.controller.signal);
+        s.touchedAt = this.now();
+        return { ...this.result(s), axQuery };
+      }
+      if (command.op === 'ax_batch') {
+        return await this.axBatch(s, command);
+      }
+      if (command.op === 'gui_zoom') {
+        if (!this.driver.guiZoom) throw new Error('COMPUTER_DRIVER_CAPABILITY_UNSUPPORTED');
+        const zoomed = await this.driver.guiZoom(s.target!, command.region, s.controller.signal);
+        s.touchedAt = this.now();
+        return {
+          ...this.result(s),
+          zoom: {
+            width: zoomed.width, height: zoomed.height, scaleFactor: zoomed.scaleFactor,
+            imageToWindow: zoomed.imageToWindow, region: zoomed.region,
+          },
+          frame: { bytes: zoomed.bytes, mimeType: zoomed.mimeType },
+        };
+      }
+      if (command.op === 'ocr_read') {
+        if (!this.driver.ocrRead) throw new Error('COMPUTER_DRIVER_CAPABILITY_UNSUPPORTED');
+        const ocrBlocks = await this.driver.ocrRead(s.target!, command.region, s.controller.signal);
+        s.touchedAt = this.now();
+        return { ...this.result(s), ocrBlocks };
       }
       return await this.act(s, command.envelope);
     } finally { this.busy = false; this.host.onStateChange?.(); }
@@ -185,16 +261,21 @@ export class ComputerBroker {
     if (!app || app.owner !== command.owner || app.expires <= this.now()) throw new Error('COMPUTER_APP_REF_EXPIRED');
     const s: Session = { id: command.sessionId, owner: command.owner, appId: app.appId, model: command.model,
       appRef: command.appRef, mode: command.mode, prepare: command.prepare, windowRef: command.windowRef,
+      deliveryMode: command.deliveryMode ?? 'background',
       grantId: randomUUID(), generation: 0, status: 'pending_authorization', createdAt: this.now(), touchedAt: this.now(),
-      controller: new AbortController(), receipts: new Map(), actions: 0 };
+      controller: new AbortController(), targets: new Map(), receipts: new Map(), actions: 0 };
     this.session = s;
     // Catalog metadata is discoverable, but window contents and preparation require consent.
     const preparation = this.host.requestApproval({ kind: 'session', id: s.id, appId: s.appId, appName: app.name, mode: s.mode, prepare: s.prepare, model: s.model }, s.controller.signal).then(async (approved) => {
       this.active(s);
       if (!approved) { await this.stop(); return; }
+      if (s.deliveryMode !== 'background') await this.driver.setDeliveryMode?.(s.deliveryMode, s.controller.signal);
       s.target = await this.driver.resolveTarget(s.appId, s.controller.signal, { prepare: s.prepare, windowRef: s.windowRef });
       this.active(s);
       if (s.target.appId !== s.appId) throw new Error('COMPUTER_TARGET_MISMATCH');
+      const key = `${s.target.appId}:${s.target.windowId}`;
+      s.targets.set(key, s.target);
+      s.activeTargetKey = key;
       s.status = 'ready'; s.touchedAt = this.now();
     }).catch((error) => {
       if (this.session !== s) return;
@@ -216,6 +297,92 @@ export class ComputerBroker {
     try { return await Promise.race([decision, cancelled]); }
     finally { s.controller.signal.removeEventListener('abort', abort); }
   }
+  private async addWindow(s: Session, command: Extract<ComputerCommand, { op: 'add_window' }>): Promise<BrokerResult> {
+    const app = this.apps.get(command.appRef);
+    if (!app || app.owner !== command.owner || app.expires <= this.now()) throw new Error('COMPUTER_APP_REF_EXPIRED');
+    const approved = await this.host.requestApproval({
+      kind: 'session', id: s.id, appId: app.appId, appName: app.name, mode: s.mode, prepare: command.prepare, model: s.model,
+    }, s.controller.signal);
+    this.active(s);
+    if (!approved) throw new Error('COMPUTER_APP_NOT_AUTHORIZED');
+    const target = await this.driver.resolveTarget(app.appId, s.controller.signal, { prepare: command.prepare, windowRef: command.windowRef });
+    this.active(s);
+    if (target.appId !== app.appId) throw new Error('COMPUTER_TARGET_MISMATCH');
+    const key = `${target.appId}:${target.windowId}`;
+    s.targets.set(key, target);
+    s.target = target;
+    s.appId = target.appId;
+    s.activeTargetKey = key;
+    s.observation = undefined;
+    s.touchedAt = this.now();
+    await this.driver.syncScope?.([...new Set([...s.targets.values()].map((t) => t.appId))], s.deliveryMode);
+    return this.result(s);
+  }
+  private async switchWindow(s: Session, targetKey: string): Promise<BrokerResult> {
+    const next = s.targets.get(targetKey);
+    if (!next) throw new Error('COMPUTER_WINDOW_REQUIRED');
+    s.target = next;
+    s.appId = next.appId;
+    s.activeTargetKey = targetKey;
+    s.observation = undefined;
+    s.touchedAt = this.now();
+    return this.result(s);
+  }
+  private async axBatch(s: Session, command: Extract<ComputerCommand, { op: 'ax_batch' }>): Promise<BrokerResult> {
+    if (s.mode === 'observe') throw new Error('COMPUTER_READ_ONLY');
+    if (command.generation !== s.generation || command.grantId !== s.grantId) throw new Error('COMPUTER_STALE_ACTION');
+    if (!this.driver.axBatch) throw new Error('COMPUTER_DRIVER_CAPABILITY_UNSUPPORTED');
+    const digest = createHash('sha256').update(JSON.stringify(command.steps)).digest('hex');
+    const previous = s.receipts.get(command.actionId);
+    if (previous) {
+      if (previous.digest !== digest) throw new Error('COMPUTER_ACTION_ID_REUSED');
+      return { ...this.result(s), receipt: previous.receipt };
+    }
+    if (s.actions + command.steps.length > this.config.maxActionsPerSession) throw new Error('COMPUTER_ACTION_BUDGET');
+    const actionForRisk: ComputerAction = {
+      kind: 'batch',
+      actions: command.steps.flatMap((step) => step.kind === 'waitUntil' ? [] : [step]),
+    };
+    if (actionForRisk.actions.length > 0) {
+      const approved = await this.host.requestApproval({
+        kind: 'action', id: command.actionId, target: s.target!, action: actionForRisk, observationSummary: s.fullObservationSummary,
+      }, s.controller.signal);
+      this.active(s);
+      if (!approved) { await this.stop(); return this.result(s); }
+    }
+    const receipt: ComputerReceipt = {
+      actionId: command.actionId,
+      inputCount: command.steps.length,
+      steps: command.steps.map((_, index) => ({ index, dispatch: 'notStarted' as const })),
+      dispatch: 'started', outcome: 'unknown', verification: 'none',
+    };
+    s.receipts.set(command.actionId, { digest, receipt });
+    s.actions += command.steps.length;
+    s.status = 'running';
+    try {
+      const res = await this.driver.axBatch(s.target!, command.steps, s.controller.signal);
+      this.active(s);
+      receipt.steps = res.steps;
+      receipt.dispatch = res.ok ? 'completed' : res.steps.some((st) => st.dispatch === 'unknown') ? 'unknown' : 'completed';
+      receipt.outcome = res.ok ? 'applied' : 'unknown';
+      receipt.verification = res.diff ? 'semantic' : 'none';
+      if (res.errorCode) receipt.errorCode = res.errorCode;
+      s.status = 'ready';
+      s.touchedAt = this.now();
+      return {
+        ...this.result(s),
+        receipt,
+        ...(res.diff ? { axDiff: res.diff } : {}),
+        ...(res.errorCode ? { errorCode: res.errorCode } : {}),
+      };
+    } catch (error) {
+      if (receipt.dispatch === 'started') receipt.dispatch = 'unknown';
+      receipt.errorCode = error instanceof Error && /^COMPUTER_[A-Z_0-9]+$/.test(error.message) ? error.message : 'COMPUTER_SEMANTIC_ACTION_UNCONFIRMED';
+      s.errorCode = receipt.errorCode;
+      await this.stop().catch(() => {});
+      return { ...this.result(s), receipt };
+    }
+  }
   private async observe(s: Session, afterAction?: ComputerAction['kind']): Promise<BrokerResult> {
     s.activity = { phase: 'observing', ...(afterAction ? { action: afterAction } : {}) };
     this.host.onStateChange?.();
@@ -229,15 +396,16 @@ export class ComputerBroker {
       if (activeFrame.image.byteLength > COMPUTER_FRAME_MAX_BYTES || activeFrame.imageWidth * activeFrame.imageHeight > COMPUTER_FRAME_MAX_PIXELS) throw new Error('COMPUTER_FRAME_LIMIT');
     };
     validateFrame();
-    // Avoid giving the model an intermediate caret-fade frame that may never
-    // recur exactly. Native editors need a repeated identical full snapshot;
-    // the later pre-dispatch comparison still uses the full unmasked digest.
+    // Legacy pixel-hash drivers require repeated exact pixel snapshots for editable fields.
+    // HCU drivers supply `layoutDigest` (semantic + geometry guard) and skip brittle pixel polling.
     let editable = false;
-    try {
-      const data = JSON.parse(activeFrame.summary);
-      editable = Array.isArray(data.elements) && data.elements.some((e: Record<string, unknown>) =>
-        ['AXTextField', 'AXTextArea'].includes(String(e.role)) && e.in_web_content !== true);
-    } catch { /* Missing structured context keeps the ordinary capture path. */ }
+    if (!activeFrame.layoutDigest) {
+      try {
+        const data = JSON.parse(activeFrame.summary);
+        editable = Array.isArray(data.elements) && data.elements.some((e: Record<string, unknown>) =>
+          ['AXTextField', 'AXTextArea'].includes(String(e.role)) && e.in_web_content !== true);
+      } catch { /* Missing structured context keeps the ordinary capture path. */ }
+    }
     if (editable) {
       let stable = false;
       const stability = new ComputerStabilityTracker(afterAction ? 'post_action' : 'initial_capture', afterAction);
@@ -263,7 +431,11 @@ export class ComputerBroker {
     s.fullObservationSummary = activeFrame.summary;
     s.observation = { id: randomUUID(), sessionId: s.id, brokerEpoch: this.epoch, generation: s.generation,
       target: activeFrame.target, capturedAt: this.now(), imageWidth: activeFrame.imageWidth, imageHeight: activeFrame.imageHeight,
-      summary: activeFrame.summary.slice(0, 12_000), focusedEditableRef: activeFrame.focusedEditableRef, stateDigest: activeFrame.stateDigest };
+      summary: activeFrame.summary.slice(0, 24_000), focusedEditableRef: activeFrame.focusedEditableRef,
+      stateDigest: activeFrame.stateDigest,
+      ...(activeFrame.layoutDigest ? { layoutDigest: activeFrame.layoutDigest } : {}),
+      ...(activeFrame.scaleFactor ? { scaleFactor: activeFrame.scaleFactor } : {}),
+      ...(activeFrame.imageToWindow ? { imageToWindow: activeFrame.imageToWindow } : {}) };
     s.touchedAt = this.now();
     s.activity = { phase: 'ready', ...(afterAction ? { action: afterAction } : {}) };
     return { ...this.result(s), observation: s.observation, frame: { bytes: activeFrame.image, mimeType: activeFrame.mimeType } };
@@ -319,30 +491,40 @@ export class ComputerBroker {
     let matched = false;
     let precheckSamples = 0;
     const stability = new ComputerStabilityTracker('pre_dispatch', e.action.kind);
-    // A blinking insertion caret can change pixels while the application is
-    // otherwise unchanged. Resample before any dispatch, without masking pixels
-    // or weakening the original full target/digest comparison. A persistent
-    // change still refuses the envelope and uses the existing bounded rescue.
-    for (let sample = 0; sample < 4; sample++) {
-      precheckSamples++;
-      if (sample) await delay(100, undefined, { signal: s.controller.signal });
-      let current: DriverObservation;
-      try { current = await this.driver.observe(s.target!, s.controller.signal); }
-      catch (error) {
-        s.errorCode ??= computerDiagnostic(error)?.errorCode ?? (error instanceof Error && /^COMPUTER_[A-Z_0-9]+$/.test(error.message) ? error.message : 'COMPUTER_OBSERVE_FAILED');
-        await this.stop().catch(() => {}); throw error;
-      }
-      try {
-        this.active(s);
-        stability.compare(observed, current);
-        if (e.deadlineAt <= this.now()) stability.deadline();
-        const sameTarget = JSON.stringify(current.target) === JSON.stringify(observed.target);
-        if (!sameTarget || e.deadlineAt <= this.now()) break;
-        if (current.stateDigest !== observed.stateDigest) continue;
+    if (observed.layoutDigest) {
+      // HCU live-layout guard: driver validates live target/process/geometry atomically before each step,
+      // eliminating full-frame pixel SHA-256 false failures on clocks, cursors, and animations.
+      precheckSamples = 1;
+      this.active(s);
+      if (e.deadlineAt > this.now()) {
         this.driver.validateAction?.(e.action);
         matched = true;
-        break;
-      } finally { current.image.fill(0); }
+      } else {
+        stability.deadline();
+      }
+    } else {
+      // Legacy fallback: full target + stateDigest comparison with bounded resampling.
+      for (let sample = 0; sample < 4; sample++) {
+        precheckSamples++;
+        if (sample) await delay(100, undefined, { signal: s.controller.signal });
+        let current: DriverObservation;
+        try { current = await this.driver.observe(s.target!, s.controller.signal); }
+        catch (error) {
+          s.errorCode ??= computerDiagnostic(error)?.errorCode ?? (error instanceof Error && /^COMPUTER_[A-Z_0-9]+$/.test(error.message) ? error.message : 'COMPUTER_OBSERVE_FAILED');
+          await this.stop().catch(() => {}); throw error;
+        }
+        try {
+          this.active(s);
+          stability.compare(observed, current);
+          if (e.deadlineAt <= this.now()) stability.deadline();
+          const sameTarget = JSON.stringify(current.target) === JSON.stringify(observed.target);
+          if (!sameTarget || e.deadlineAt <= this.now()) break;
+          if (current.stateDigest !== observed.stateDigest) continue;
+          this.driver.validateAction?.(e.action);
+          matched = true;
+          break;
+        } finally { current.image.fill(0); }
+      }
     }
     if (!matched) {
       s.pending = undefined; s.observation = undefined; s.status = 'ready';
