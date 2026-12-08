@@ -60,6 +60,12 @@ export const BrowserConfigSchema = z
       timezoneId: z.string().min(2).max(64).default('auto'),
       acceptLanguage: z.string().min(2).max(120).optional(),
     }).strict().prefault({}),
+    profile: z.object({
+      /** Named persistent browser profile slug (e.g. 'default', 'work', 'personal'); 'ephemeral' disables disk persistence. */
+      name: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,47}$/i, 'Profile name must be a safe alphanumeric slug.').default('ephemeral'),
+      /** Optional directory storing named profile storage-state files (defaults to ~/.xopc/browser-profiles). */
+      dir: z.string().min(1).optional(),
+    }).strict().prefault({}),
     visualGrounder: z.object({
       /** Dedicated vision grounding model ref (e.g. 'openrouter/bytedance/ui-tars-1.5-7b') or 'auto'. */
       model: z.string().min(1).max(160).default('auto'),

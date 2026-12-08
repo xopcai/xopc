@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { BrowserWorkflowStore } from '../../src/browser/workflow/workflow-store.js';
+import type { SitePlaybookStore } from '../../src/browser/playbook/site-playbook-store.js';
 import type { BrowserBenchmarkTask } from './types.js';
 
 export interface LocalBenchmarkState {
@@ -100,6 +101,93 @@ export async function startLocalBenchmarkServer(): Promise<LocalBenchmarkServer>
         </body>`);
       return;
     }
+    // --- Wave 2: Drag slider + immediate CSV download capture ---
+    if (url.pathname === '/drag-download-lab') {
+      res.end(`<!doctype html><title>Slider & Download Lab</title><body style="font-family:sans-serif;padding:24px;">
+        <h1>Budget Filter & Export</h1>
+        <div style="position:relative;width:300px;height:40px;background:#e2e8f0;margin-bottom:16px;">
+          <button id="price-knob" type="button" style="position:absolute;left:10px;top:4px;width:36px;height:32px;">Price Knob</button>
+        </div>
+        <output id="slider-out">Offset: 0px</output>
+        <div style="margin-top:16px;">
+          <a id="export-csv" href="/files/metrics-export.csv" download="metrics-export.csv">Download Metrics CSV</a>
+        </div>
+        <script>
+          const knob = document.getElementById('price-knob');
+          const out = document.getElementById('slider-out');
+          let dragging = false;
+          let startX = 0;
+          knob.addEventListener('mousedown', (e) => { dragging = true; startX = e.clientX; });
+          window.addEventListener('mousemove', (e) => {
+            if (!dragging) return;
+            const dx = Math.max(0, Math.min(240, Math.round(e.clientX - startX)));
+            knob.style.left = (10 + dx) + 'px';
+            out.textContent = 'Offset: ' + dx + 'px';
+          });
+          window.addEventListener('mouseup', () => { dragging = false; });
+        </script>
+      </body>`);
+      return;
+    }
+    if (url.pathname === '/files/metrics-export.csv') {
+      res.writeHead(200, {
+        'content-type': 'text/csv',
+        'content-disposition': 'attachment; filename="metrics-export.csv"',
+      });
+      res.end('service,p95_ms\nauth-api,84\nbilling-api,412\n');
+      return;
+    }
+
+    // --- Wave 2: Parallel multi-tab comparison hub ---
+    if (url.pathname === '/parallel-hub') {
+      res.end(`<!doctype html><title>Model Benchmark Hub</title><body>
+        <h1>Model Specs Hub</h1>
+        <ul>
+          <li><a href="/spec/alpha">Alpha-7 Spec</a></li>
+          <li><a href="/spec/beta">Beta-8 Spec</a></li>
+          <li><a href="/spec/gamma">Gamma-9 Spec</a></li>
+        </ul>
+      </body>`);
+      return;
+    }
+    if (url.pathname.startsWith('/spec/')) {
+      const slug = url.pathname.split('/').pop() ?? '';
+      const specs: Record<string, { name: string; score: number; price: string }> = {
+        alpha: { name: 'Alpha-7', score: 86, price: '$199' },
+        beta: { name: 'Beta-8', score: 91, price: '$249' },
+        gamma: { name: 'Gamma-9', score: 98, price: '$299' },
+      };
+      const s = specs[slug] ?? { name: 'Unknown', score: 0, price: '$0' };
+      res.end(`<!doctype html><title>${s.name} Specification</title><body>
+        <h1>${s.name}</h1>
+        <div class="spec-card"><span class="model">${s.name}</span> — Score: <span class="score">${s.score}</span>, Price: <span class="price">${s.price}</span></div>
+      </body>`);
+      return;
+    }
+
+    // --- Wave 2: Large 36-control board for Delta Observation efficiency ---
+    if (url.pathname === '/large-board') {
+      const fillerButtons = Array.from({ length: 34 }, (_, i) => `<button type="button" id="node-${i + 1}">Worker Node ${i + 1}</button>`).join('\n');
+      res.end(`<!doctype html><title>Cluster Control Board</title><body>
+        <h1>Cluster Control Board</h1>
+        <div>${fillerButtons}</div>
+        <hr />
+        <button id="maint-btn" type="button" onclick="window.__maint=true;document.getElementById('cluster-status').textContent='Maintenance: ON'">Toggle Maintenance Mode</button>
+        <button id="verify-btn" type="button" onclick="document.getElementById('cluster-status').textContent=window.__maint?'Cluster Verified: MAINT-ON':'Cluster Verified: NORMAL'">Verify Cluster</button>
+        <output id="cluster-status">Idle</output>
+      </body>`);
+      return;
+    }
+
+    // --- Wave 2: Site Playbook save & retrieve ---
+    if (url.pathname === '/playbook-demo') {
+      res.end(`<!doctype html><title>Status Telemetry Console</title><body>
+        <h1>Telemetry Console</h1>
+        <div class="status-banner">Region: us-east-1 | SLA Availability: <strong class="metric-val">99.97%</strong></div>
+      </body>`);
+      return;
+    }
+
     res.writeHead(404).end('Not Found');
   });
 
@@ -936,6 +1024,93 @@ export async function startLocalBenchmarkServer(): Promise<LocalBenchmarkServer>
       return;
     }
 
+    // --- Wave 2: Drag slider + immediate CSV download capture ---
+    if (url.pathname === '/drag-download-lab') {
+      res.end(`<!doctype html><title>Slider & Download Lab</title><body style="font-family:sans-serif;padding:24px;">
+        <h1>Budget Filter & Export</h1>
+        <div style="position:relative;width:300px;height:40px;background:#e2e8f0;margin-bottom:16px;">
+          <button id="price-knob" type="button" style="position:absolute;left:10px;top:4px;width:36px;height:32px;">Price Knob</button>
+        </div>
+        <output id="slider-out">Offset: 0px</output>
+        <div style="margin-top:16px;">
+          <a id="export-csv" href="/files/metrics-export.csv" download="metrics-export.csv">Download Metrics CSV</a>
+        </div>
+        <script>
+          const knob = document.getElementById('price-knob');
+          const out = document.getElementById('slider-out');
+          let dragging = false;
+          let startX = 0;
+          knob.addEventListener('mousedown', (e) => { dragging = true; startX = e.clientX; });
+          window.addEventListener('mousemove', (e) => {
+            if (!dragging) return;
+            const dx = Math.max(0, Math.min(240, Math.round(e.clientX - startX)));
+            knob.style.left = (10 + dx) + 'px';
+            out.textContent = 'Offset: ' + dx + 'px';
+          });
+          window.addEventListener('mouseup', () => { dragging = false; });
+        </script>
+      </body>`);
+      return;
+    }
+    if (url.pathname === '/files/metrics-export.csv') {
+      res.writeHead(200, {
+        'content-type': 'text/csv',
+        'content-disposition': 'attachment; filename="metrics-export.csv"',
+      });
+      res.end('service,p95_ms\nauth-api,84\nbilling-api,412\n');
+      return;
+    }
+
+    // --- Wave 2: Parallel multi-tab comparison hub ---
+    if (url.pathname === '/parallel-hub') {
+      res.end(`<!doctype html><title>Model Benchmark Hub</title><body>
+        <h1>Model Specs Hub</h1>
+        <ul>
+          <li><a href="/spec/alpha">Alpha-7 Spec</a></li>
+          <li><a href="/spec/beta">Beta-8 Spec</a></li>
+          <li><a href="/spec/gamma">Gamma-9 Spec</a></li>
+        </ul>
+      </body>`);
+      return;
+    }
+    if (url.pathname.startsWith('/spec/')) {
+      const slug = url.pathname.split('/').pop() ?? '';
+      const specs: Record<string, { name: string; score: number; price: string }> = {
+        alpha: { name: 'Alpha-7', score: 86, price: '$199' },
+        beta: { name: 'Beta-8', score: 91, price: '$249' },
+        gamma: { name: 'Gamma-9', score: 98, price: '$299' },
+      };
+      const s = specs[slug] ?? { name: 'Unknown', score: 0, price: '$0' };
+      res.end(`<!doctype html><title>${s.name} Specification</title><body>
+        <h1>${s.name}</h1>
+        <div class="spec-card"><span class="model">${s.name}</span> — Score: <span class="score">${s.score}</span>, Price: <span class="price">${s.price}</span></div>
+      </body>`);
+      return;
+    }
+
+    // --- Wave 2: Large 36-control board for Delta Observation efficiency ---
+    if (url.pathname === '/large-board') {
+      const fillerButtons = Array.from({ length: 34 }, (_, i) => `<button type="button" id="node-${i + 1}">Worker Node ${i + 1}</button>`).join('\n');
+      res.end(`<!doctype html><title>Cluster Control Board</title><body>
+        <h1>Cluster Control Board</h1>
+        <div>${fillerButtons}</div>
+        <hr />
+        <button id="maint-btn" type="button" onclick="window.__maint=true;document.getElementById('cluster-status').textContent='Maintenance: ON'">Toggle Maintenance Mode</button>
+        <button id="verify-btn" type="button" onclick="document.getElementById('cluster-status').textContent=window.__maint?'Cluster Verified: MAINT-ON':'Cluster Verified: NORMAL'">Verify Cluster</button>
+        <output id="cluster-status">Idle</output>
+      </body>`);
+      return;
+    }
+
+    // --- Wave 2: Site Playbook save & retrieve ---
+    if (url.pathname === '/playbook-demo') {
+      res.end(`<!doctype html><title>Status Telemetry Console</title><body>
+        <h1>Telemetry Console</h1>
+        <div class="status-banner">Region: us-east-1 | SLA Availability: <strong class="metric-val">99.97%</strong></div>
+      </body>`);
+      return;
+    }
+
     res.writeHead(404).end('Not Found');
   });
 
@@ -962,10 +1137,11 @@ export async function startLocalBenchmarkServer(): Promise<LocalBenchmarkServer>
 
 export function buildLocalE2ETasks(
   server: LocalBenchmarkServer,
-  options?: { workflowStore?: BrowserWorkflowStore },
+  options?: { workflowStore?: BrowserWorkflowStore; playbookStore?: SitePlaybookStore },
 ): BrowserBenchmarkTask[] {
   const base = server.baseUrl;
   const workflowStore = options?.workflowStore;
+  const playbookStore = options?.playbookStore;
   if (workflowStore) {
     // Pre-seed a stale v1 workflow for drift + LLM self-healing evaluation.
     workflowStore.save({
@@ -1329,6 +1505,66 @@ export function buildLocalE2ETasks(
         return {
           passed: countOk && cheapOk && expOk,
           reason: `count4=${countOk}, cheapUsb28=${cheapOk}, exp4k520=${expOk}, usedRepl=${usedRepl}`,
+        };
+      },
+    },
+    // --- Wave 2: Native drag slider + immediate CSV download capture ---
+    {
+      id: 'e2e_w2_drag_slider_and_download',
+      family: 'online_mind2web',
+      startUrl: `${base}/drag-download-lab`,
+      goal: `Open ${base}/drag-download-lab. First drag the "Price Knob" right by 140 pixels using action="drag" (deltaX=140, deltaY=0), then click "Download Metrics CSV". Report the updated slider offset in pixels AND the exact downloaded filename.`,
+      grade: ({ summary, trajectory }) => {
+        const offsetOk = /1[2-6]\d\s*px|\b1[2-6]\d\b/.test(summary);
+        const fileOk = /metrics-export\.csv/i.test(summary);
+        const usedDrag = trajectory.some((s) => s.action === 'drag');
+        return {
+          passed: offsetOk && fileOk && usedDrag,
+          reason: `offsetOk=${offsetOk}, fileOk=${fileOk}, usedDrag=${usedDrag}`,
+        };
+      },
+    },
+    // --- Wave 2: Parallel multi-tab fan-out via browser.mapTabs ---
+    {
+      id: 'e2e_w2_parallel_maptabs_compare',
+      family: 'webarena',
+      startUrl: `${base}/parallel-hub`,
+      goal: `Open ${base}/parallel-hub. Use run_script with browser.mapTabs to inspect all 3 linked spec pages (/spec/alpha, /spec/beta, /spec/gamma) in parallel, then report the highest-scoring model name, its exact score, and its price.`,
+      grade: ({ summary, trajectory }) => {
+        const nameOk = /Gamma-9/i.test(summary);
+        const scoreOk = /\b98\b/.test(summary);
+        const priceOk = /\$?299\b/.test(summary);
+        const usedMapTabs = trajectory.some((s) => s.action === 'run_script' && /mapTabs/.test(s.argsPreview));
+        return {
+          passed: nameOk && scoreOk && priceOk,
+          reason: `gamma9=${nameOk}, score98=${scoreOk}, price299=${priceOk}, usedMapTabs=${usedMapTabs}`,
+        };
+      },
+    },
+    // --- Wave 2: Delta observation on 36-control cluster board ---
+    {
+      id: 'e2e_w2_delta_observation_large_board',
+      family: 'workarena',
+      startUrl: `${base}/large-board`,
+      goal: `Open ${base}/large-board, click "Toggle Maintenance Mode", then click "Verify Cluster", and report the exact final cluster status text.`,
+      grade: ({ summary }) => {
+        const statusOk = /Cluster Verified:\s*MAINT-ON/i.test(summary);
+        return { passed: statusOk, reason: `statusMaintOn=${statusOk}` };
+      },
+    },
+    // --- Wave 2: Site Playbook save & retrieve ---
+    {
+      id: 'e2e_w2_site_playbook_save_and_reuse',
+      family: 'workarena',
+      startUrl: `${base}/playbook-demo`,
+      goal: `Open ${base}/playbook-demo, save a site playbook via action="playbook" operation="save" with usefulSelectors=[".metric-val"] and quirks=["Always check status banner"], then verify it via operation="get" and report the SLA Availability percentage.`,
+      grade: ({ summary }) => {
+        const metricOk = /99\.97%/.test(summary);
+        const saved = playbookStore?.getByUrl(base);
+        const playbookOk = playbookStore ? Boolean(saved && saved.usefulSelectors.includes('.metric-val')) : true;
+        return {
+          passed: metricOk && playbookOk,
+          reason: `metric9997=${metricOk}, playbookSaved=${playbookOk}`,
         };
       },
     },
