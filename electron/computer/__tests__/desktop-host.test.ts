@@ -27,8 +27,16 @@ vi.mock('../../../src/infra/write-file-atomic.js', () => ({ writeTextAtomic: sta
 vi.mock('../../ipc/system-settings-ipc.js', () => ({ showEndpointNotification: vi.fn(), getElectronShellLanguage: () => state.language }));
 vi.mock('../../ipc/file-ipc.js', () => ({ MIME_TYPE_BY_EXTENSION: {} }));
 vi.mock('../native-hcu-driver.js', () => ({ NativeHcuDriver: class {
-  async discover() { return [{ appId: 'com.example.Notes', name: 'Notes', running: true }]; }
-  async resolveTarget() { return { appId: 'com.example.Notes', pid: 1, processIdentity: '1:1', windowId: '1', width: 800, height: 600, geometryRevision: '1' }; }
+  async discover(query: string) {
+    return [
+      { appId: 'com.example.Notes', name: 'Notes', running: true },
+      { appId: 'com.example.Editor', name: 'Editor', running: true },
+    ].filter(app => !query || app.name.includes(query));
+  }
+  async resolveTarget(appId = 'com.example.Notes') {
+    const id = appId === 'com.example.Notes' ? 1 : 2;
+    return { appId, pid: id, processIdentity: `${id}:1`, windowId: String(id), width: 800, height: 600, geometryRevision: '1' };
+  }
   async observe() { return { target: await this.resolveTarget(), summary: 'Notes', stateDigest: 'stable', layoutDigest: 'stable', focusedEditableRef: 'e1', image: new Uint8Array([1]), mimeType: 'image/png', imageWidth: 800, imageHeight: 600 }; }
   async perform() {}
   async stop() {}
@@ -100,6 +108,20 @@ afterEach(async () => {
 });
 
 describe('local computer control', () => {
+  it('stops the lease when access to a non-active bound app is revoked', async () => {
+    const desktop = host();
+    await desktop.setComputerAppAccess('com.example.Notes', true);
+    await desktop.setComputerAppAccess('com.example.Editor', true);
+    const discovered = await desktop.broker.command({ op: 'discover', sessionId: 'd', owner: 'owner', query: '' });
+    const notes = discovered.apps!.find(app => app.name === 'Notes')!;
+    const editor = discovered.apps!.find(app => app.name === 'Editor')!;
+    await desktop.broker.command({ op: 'open', sessionId: 's', owner: 'owner', appRef: notes.appRef,
+      mode: 'observe', prepare: false, model: { modelRef: 'ali/gui', profile: 'gui-plus-2026-02-26', origin: 'https://example.com', runtimeLocation: 'local' } });
+    await desktop.broker.command({ op: 'add_window', sessionId: 's', owner: 'owner', appRef: editor.appRef, prepare: false });
+    expect(desktop.broker.snapshot().appId).toBe('com.example.Editor');
+    await desktop.setComputerAppAccess('com.example.Notes', false);
+    expect(desktop.broker.snapshot().status).toBe('stopped');
+  });
   it('admits a discovered app in all-app mode and stops an unlisted active app when disabled', async () => {
     const desktop = host();
     expect((await desktop.setComputerAllAppAccess(true)).allowAllApps).toBe(true);
@@ -120,7 +142,8 @@ describe('local computer control', () => {
   it('uses a settings grant for the app and revokes an active lease without action dialogs', async () => {
     const desktop = host();
     const initial = await desktop.computerAccess();
-    expect(initial).toMatchObject({ authorizedAppIds: [], apps: [{ appId: 'com.example.Notes' }] });
+    expect(initial).toMatchObject({ authorizedAppIds: [] });
+    expect(initial.apps).toEqual(expect.arrayContaining([expect.objectContaining({ appId: 'com.example.Notes' })]));
     const discovered = await desktop.broker.command({ op: 'discover', sessionId: 'd', owner: 'owner', query: 'Notes' });
     const open = () => desktop.broker.command({ op: 'open', sessionId: 's', owner: 'owner', appRef: discovered.apps![0].appRef,
       mode: 'control', prepare: false, model: { modelRef: 'ali/gui', profile: 'gui-plus-2026-02-26', origin: 'https://example.com', runtimeLocation: 'local' } });

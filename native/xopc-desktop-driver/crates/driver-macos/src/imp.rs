@@ -2,17 +2,18 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fs;
 use std::io::Cursor;
+use std::hash::{Hash, Hasher};
 use std::process::Command;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use core_foundation::array::CFArray;
-use core_foundation::base::{CFRelease, CFRetain, CFType, CFTypeRef, TCFType};
+use core_foundation::base::{CFEqual, CFHash, CFRelease, CFRetain, CFType, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
@@ -48,6 +49,8 @@ const XOPC_SYNTHETIC_EVENT_TAG: i64 = 0x584F_5043; // "XOPC"
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> bool;
     fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
+    fn AXUIElementCreateSystemWide() -> AXUIElementRef;
+    fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> AXError;
     fn AXUIElementCopyAttributeValue(
         element: AXUIElementRef,
         attribute: *const c_void,
@@ -79,6 +82,7 @@ unsafe extern "C" {
         wheel3: i32,
     ) -> *mut c_void;
     fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
+    fn CGEventSetLocation(event: *mut c_void, location: CGPoint);
     fn CGEventPost(tap: u32, event: *mut c_void);
 }
 
@@ -104,6 +108,20 @@ impl OwnedAxRef {
 impl Clone for OwnedAxRef {
     fn clone(&self) -> Self {
         Self::retain(self.0)
+    }
+}
+
+impl PartialEq for OwnedAxRef {
+    fn eq(&self, other: &Self) -> bool {
+        unsafe { CFEqual(self.0, other.0) != 0 }
+    }
+}
+
+impl Eq for OwnedAxRef {}
+
+impl Hash for OwnedAxRef {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        unsafe { CFHash(self.0) }.hash(state);
     }
 }
 
@@ -204,6 +222,65 @@ fn ax_window_id(el: AXUIElementRef) -> Option<u32> {
     } else {
         None
     }
+}
+
+fn require_keyboard_window(window: &WindowEntry, mode: DeliveryMode) -> DriverResult<()> {
+    let error = DriverError::Coded("COMPUTER_WINDOW_NOT_FOCUSED");
+    let app = OwnedAxRef::take(unsafe { AXUIElementCreateApplication(window.pid as i32) });
+    if app.as_ptr().is_null() {
+        return Err(error);
+    }
+    if mode == DeliveryMode::ManagedForeground {
+        let system = OwnedAxRef::take(unsafe { AXUIElementCreateSystemWide() });
+        if system.as_ptr().is_null() {
+            return Err(error);
+        }
+        let Some(focused) = ax_copy_attr(system.as_ptr(), "AXFocusedApplication") else {
+            return Err(error);
+        };
+        let mut pid = 0;
+        if unsafe { AXUIElementGetPid(focused.as_CFTypeRef(), &mut pid) } != K_AX_ERROR_SUCCESS
+            || pid as u32 != window.pid {
+            return Err(error);
+        }
+    }
+    let Some(focused) = ax_copy_attr(app.as_ptr(), "AXFocusedWindow") else {
+        return Err(error);
+    };
+    if ax_window_id(focused.as_CFTypeRef()).is_some_and(|id| Ok(id) == window.window_id.parse::<u32>()) {
+        return Ok(());
+    }
+    Err(error)
+}
+
+fn require_mouse_window(window: &WindowEntry, point: CGPoint, mode: DeliveryMode) -> DriverResult<()> {
+    let raw = unsafe { CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID,
+    ) };
+    if !raw.is_null() {
+        let windows: CFArray<CFType> = unsafe { CFArray::wrap_under_create_rule(raw as *const _) };
+        for item in windows.iter() {
+            let Some(raw_dict) = item.downcast::<CFDictionary>() else { continue };
+            let dict: CFDictionary<CFString, CFType> = unsafe {
+                CFDictionary::wrap_under_get_rule(raw_dict.as_concrete_TypeRef() as *const _)
+            };
+            let pid = dict_i64(&dict, "kCGWindowOwnerPID");
+            if mode == DeliveryMode::Background && pid != Some(window.pid as i64) {
+                continue;
+            }
+            let Some(bounds) = dict_bounds(&dict) else { continue };
+            if point.x < bounds.x || point.y < bounds.y
+                || point.x >= bounds.x + bounds.width || point.y >= bounds.y + bounds.height {
+                continue;
+            }
+            if pid == Some(window.pid as i64)
+                && dict_i64(&dict, "kCGWindowNumber").is_some_and(|id| Ok(id) == window.window_id.parse::<i64>()) {
+                return Ok(());
+            }
+            break;
+        }
+    }
+    Err(DriverError::Coded("COMPUTER_WINDOW_NOT_HIT"))
 }
 
 fn dict_string(dict: &CFDictionary<CFString, CFType>, key: &str) -> Option<String> {
@@ -323,15 +400,17 @@ fn post_event(ev: &CGEvent, pid: u32, delivery_mode: DeliveryMode) {
 }
 
 pub struct MacOsBackend {
-    live_elements: Mutex<HashMap<(u32, String, u64), OwnedAxRef>>,
-    arbiter_active: Arc<AtomicBool>,
+    live_elements: Mutex<HashMap<(u32, String, String), OwnedAxRef>>,
+    next_ref: AtomicU64,
+    arbiter_active: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl MacOsBackend {
     pub fn new() -> Self {
         Self {
             live_elements: Mutex::new(HashMap::new()),
-            arbiter_active: Arc::new(AtomicBool::new(false)),
+            next_ref: AtomicU64::new(1),
+            arbiter_active: Mutex::new(None),
         }
     }
 
@@ -587,7 +666,12 @@ impl PlatformBackend for MacOsBackend {
         let ax_root = self.find_ax_window(window.pid, wid)?;
 
         let mut elements = Vec::new();
-        let mut live_map: HashMap<(u32, String, u64), OwnedAxRef> = HashMap::new();
+        let mut identities: HashMap<OwnedAxRef, String> = self.live_elements.lock().unwrap()
+            .iter()
+            .filter(|((pid, wid, _), _)| *pid == window.pid && *wid == window.window_id)
+            .map(|((_, _, id), element)| (element.clone(), id.clone()))
+            .collect();
+        let mut live_map = HashMap::new();
         let mut lines = Vec::new();
         let mut truncated = false;
         let mut truncation_reason: Option<String> = None;
@@ -666,13 +750,15 @@ impl PlatformBackend for MacOsBackend {
                 }
             }
 
+            let ref_id = identities.entry(frame.el.clone()).or_insert_with(|| {
+                format!("ax-{}", self.next_ref.fetch_add(1, Ordering::Relaxed))
+            }).clone();
+            let key = (window.pid, window.window_id.clone(), ref_id.clone());
+            if live_map.insert(key, frame.el.clone()).is_some() {
+                continue;
+            }
             let idx = next_index;
             next_index += 1;
-            let ref_id = if frame.depth == 0 {
-                "w1".to_string()
-            } else {
-                format!("r{}", idx - 1)
-            };
 
             let indent = "  ".repeat(frame.depth.min(16) as usize);
             let mut line = format!("{indent}- [{ref_id}] {role}");
@@ -680,12 +766,10 @@ impl PlatformBackend for MacOsBackend {
                 line.push_str(&format!(" {:?}", l));
             }
             if let Some(ref v) = value {
-                let preview = if v.len() > 200 { &v[..200] } else { v };
+                let preview = &v[..v.floor_char_boundary(200)];
                 line.push_str(&format!(" = {:?}", preview));
             }
             lines.push(line);
-
-            live_map.insert((window.pid, window.window_id.clone(), idx), frame.el.clone());
 
             elements.push(AxElement {
                 ref_id,
@@ -751,14 +835,16 @@ impl PlatformBackend for MacOsBackend {
         binding: &LiveElementBinding,
         step: &AxBatchStep,
         _delivery_mode: DeliveryMode,
+        check_active: &dyn Fn() -> DriverResult<()>,
     ) -> DriverResult<()> {
         let ax_el = {
             let guard = self.live_elements.lock().unwrap();
             guard
-                .get(&(window.pid, window.window_id.clone(), binding.element_index))
+                .get(&(window.pid, window.window_id.clone(), binding.ref_id.clone()))
                 .cloned()
                 .ok_or(DriverError::Coded("COMPUTER_STALE_ELEMENT_REF"))?
         };
+        check_active()?;
         match step {
             AxBatchStep::Activate { .. } | AxBatchStep::Toggle { .. } | AxBatchStep::Expand { .. } => {
                 let action = CFString::new("AXPress");
@@ -820,6 +906,7 @@ impl PlatformBackend for MacOsBackend {
                     return Err(DriverError::Coded("COMPUTER_SEMANTIC_ACTION_UNCONFIRMED"));
                 }
                 thread::sleep(Duration::from_millis(80));
+                check_active()?;
                 for menu in ax_children(ax_el.as_ptr()) {
                     if ax_attr_string(menu.as_ptr(), "AXRole").as_deref() != Some("AXMenu") {
                         continue;
@@ -831,6 +918,7 @@ impl PlatformBackend for MacOsBackend {
                         })
                         .collect();
                     if items.len() == 1 {
+                        check_active()?;
                         let e2 = unsafe {
                             AXUIElementPerformAction(
                                 items[0].as_ptr(),
@@ -938,6 +1026,7 @@ impl PlatformBackend for MacOsBackend {
         window: &WindowEntry,
         action: &GuiAction,
         delivery_mode: DeliveryMode,
+        check_active: &dyn Fn() -> DriverResult<()>,
     ) -> DriverResult<()> {
         let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
             .map_err(|_| DriverError::Coded("COMPUTER_DRIVER_CLICK_REFUSED"))?;
@@ -957,6 +1046,8 @@ impl PlatformBackend for MacOsBackend {
                 };
                 let flags = flags_from_modifiers(modifiers);
                 for click_idx in 1..=(*count as i64) {
+                    require_mouse_window(window, pt, delivery_mode)?;
+                    check_active()?;
                     let down = CGEvent::new_mouse_event(source.clone(), down_ty, pt, btn)
                         .map_err(|_| DriverError::Coded("COMPUTER_DRIVER_CLICK_REFUSED"))?;
                     down.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, click_idx);
@@ -978,6 +1069,8 @@ impl PlatformBackend for MacOsBackend {
             }
             GuiAction::Hover { point } => {
                 let pt = CGPoint::new(window.bounds.x + point.x, window.bounds.y + point.y);
+                require_mouse_window(window, pt, delivery_mode)?;
+                check_active()?;
                 let ev = CGEvent::new_mouse_event(
                     source,
                     CGEventType::MouseMoved,
@@ -991,37 +1084,50 @@ impl PlatformBackend for MacOsBackend {
             GuiAction::Drag { from, to, duration_ms } => {
                 let start = CGPoint::new(window.bounds.x + from.x, window.bounds.y + from.y);
                 let end = CGPoint::new(window.bounds.x + to.x, window.bounds.y + to.y);
+                require_mouse_window(window, start, delivery_mode)?;
+                require_mouse_window(window, end, delivery_mode)?;
+                check_active()?;
                 let down = CGEvent::new_mouse_event(source.clone(), CGEventType::LeftMouseDown, start, CGMouseButton::Left)
                     .map_err(|_| DriverError::Coded("COMPUTER_DRIVER_CLICK_REFUSED"))?;
                 post_event(&down, window.pid, delivery_mode);
                 let steps = 16usize;
                 let step_delay = Duration::from_millis((*duration_ms / steps as u64).max(8));
-                for i in 1..=steps {
-                    let t = i as f64 / steps as f64;
-                    let cur = CGPoint::new(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t);
-                    let drag = CGEvent::new_mouse_event(source.clone(), CGEventType::LeftMouseDragged, cur, CGMouseButton::Left)
-                        .map_err(|_| DriverError::Coded("COMPUTER_DRIVER_CLICK_REFUSED"))?;
-                    post_event(&drag, window.pid, delivery_mode);
-                    thread::sleep(step_delay);
-                }
-                let up = CGEvent::new_mouse_event(source, CGEventType::LeftMouseUp, end, CGMouseButton::Left)
+                let mut last = start;
+                let moved = (|| -> DriverResult<()> {
+                    for i in 1..=steps {
+                        let t = i as f64 / steps as f64;
+                        let cur = CGPoint::new(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t);
+                        require_mouse_window(window, cur, delivery_mode)?;
+                        check_active()?;
+                        let drag = CGEvent::new_mouse_event(source.clone(), CGEventType::LeftMouseDragged, cur, CGMouseButton::Left)
+                            .map_err(|_| DriverError::Coded("COMPUTER_DRIVER_CLICK_REFUSED"))?;
+                        post_event(&drag, window.pid, delivery_mode);
+                        last = cur;
+                        thread::sleep(step_delay);
+                    }
+                    Ok(())
+                })();
+                let up = CGEvent::new_mouse_event(source, CGEventType::LeftMouseUp, last, CGMouseButton::Left)
                     .map_err(|_| DriverError::Coded("COMPUTER_DRIVER_CLICK_REFUSED"))?;
                 post_event(&up, window.pid, delivery_mode);
-                Ok(())
+                moved
             }
             GuiAction::Scroll { point, delta_x, delta_y } => {
                 let pt = CGPoint::new(window.bounds.x + point.x, window.bounds.y + point.y);
+                require_mouse_window(window, pt, delivery_mode)?;
+                check_active()?;
                 let move_ev = CGEvent::new_mouse_event(source.clone(), CGEventType::MouseMoved, pt, CGMouseButton::Left)
                     .map_err(|_| DriverError::Coded("COMPUTER_DRIVER_SCROLL_REFUSED"))?;
                 post_event(&move_ev, window.pid, delivery_mode);
                 let lines_y = if *delta_y == 0 { 0 } else { (-*delta_y / 40).clamp(-10, 10) };
                 let lines_x = if *delta_x == 0 { 0 } else { (-*delta_x / 40).clamp(-10, 10) };
                 unsafe {
-                    // kCGScrollEventUnitLine = 1, kCGEventSourceUserData = 42, kCGHIDEventTap = 0
+                    // kCGScrollEventUnitLine = 1, kCGEventSourceUserData = 42, kCGHIDEventTap = 0.
                     let ev = CGEventCreateScrollWheelEvent2(ptr::null(), 1, 2, lines_y, lines_x, 0);
                     if ev.is_null() {
                         return Err(DriverError::Coded("COMPUTER_DRIVER_SCROLL_REFUSED"));
                     }
+                    CGEventSetLocation(ev, pt);
                     CGEventSetIntegerValueField(ev, 42, XOPC_SYNTHETIC_EVENT_TAG);
                     match delivery_mode {
                         DeliveryMode::Background => CGEventPostToPid(window.pid as i32, ev),
@@ -1032,6 +1138,8 @@ impl PlatformBackend for MacOsBackend {
                 Ok(())
             }
             GuiAction::PressKeys { keys } => {
+                require_keyboard_window(window, delivery_mode)?;
+                check_active()?;
                 let main = keys.last().ok_or(DriverError::Coded("COMPUTER_KEY_NOT_SUPPORTED"))?;
                 let code = macos_keycode(main).ok_or(DriverError::Coded("COMPUTER_KEY_NOT_SUPPORTED"))?;
                 let flags = flags_from_modifiers(&keys[..keys.len() - 1]);
@@ -1056,11 +1164,14 @@ impl PlatformBackend for MacOsBackend {
                             modifiers: vec![],
                         },
                         delivery_mode,
+                        check_active,
                     )?;
                     thread::sleep(Duration::from_millis(30));
                 }
                 let utf16: Vec<u16> = text.encode_utf16().collect();
                 for chunk in utf16.chunks(20) {
+                    require_keyboard_window(window, delivery_mode)?;
+                    check_active()?;
                     let down = CGEvent::new_keyboard_event(source.clone(), 0, true)
                         .map_err(|_| DriverError::Coded("COMPUTER_DRIVER_KEY_REFUSED"))?;
                     unsafe {
@@ -1164,17 +1275,22 @@ print(String(data: data, encoding: .utf8)!)
     }
 
     fn arm_input_arbiter(&self, stop_flag: Arc<AtomicBool>, human_flag: Arc<AtomicBool>) -> DriverResult<()> {
-        if self.arbiter_active.swap(true, Ordering::SeqCst) {
+        let mut arbiter = self.arbiter_active.lock().unwrap();
+        if arbiter.is_some() {
             return Ok(());
         }
-        let active = Arc::clone(&self.arbiter_active);
+        let active = Arc::new(AtomicBool::new(true));
+        let running = Arc::clone(&active);
+        let (ready, started) = mpsc::sync_channel(1);
         // Monitor real physical mouse/keyboard events via CGEventTap on a dedicated runloop thread.
         // Any non-XOPC physical event immediately triggers human_flag; Cmd+Opt+Shift+Esc triggers stop_flag.
         thread::spawn(move || {
             use core_graphics::event::{
                 CGEventTap, CGEventTapOptions, CGEventTapPlacement,
             };
-            use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes};
+            use core_foundation::runloop::{CFRunLoop, kCFRunLoopDefaultMode};
+            let monitor = Arc::clone(&running);
+            let failed = Arc::clone(&human_flag);
             let tap = CGEventTap::new(
                 CGEventTapLocation::HID,
                 CGEventTapPlacement::HeadInsertEventTap,
@@ -1183,11 +1299,19 @@ print(String(data: data, encoding: .utf8)!)
                     CGEventType::KeyDown,
                     CGEventType::LeftMouseDown,
                     CGEventType::RightMouseDown,
+                    CGEventType::OtherMouseDown,
                     CGEventType::MouseMoved,
+                    CGEventType::LeftMouseDragged,
+                    CGEventType::RightMouseDragged,
+                    CGEventType::OtherMouseDragged,
+                    CGEventType::ScrollWheel,
                 ],
                 move |_proxy, ty, event| {
-                    if !active.load(Ordering::SeqCst) {
-                        CFRunLoop::get_current().stop();
+                    if !monitor.load(Ordering::SeqCst) {
+                        return None;
+                    }
+                    if matches!(ty, CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput) {
+                        human_flag.store(true, Ordering::SeqCst);
                         return None;
                     }
                     let tag = event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA);
@@ -1214,16 +1338,32 @@ print(String(data: data, encoding: .utf8)!)
                 && let Ok(source) = tap.mach_port.create_runloop_source(0)
             {
                 let rl = CFRunLoop::get_current();
-                unsafe { rl.add_source(&source, kCFRunLoopCommonModes) };
+                unsafe { rl.add_source(&source, kCFRunLoopDefaultMode) };
                 tap.enable();
-                CFRunLoop::run_current();
+                if ready.send(()).is_ok() {
+                    while running.load(Ordering::SeqCst) {
+                        if CFRunLoop::run_in_mode(
+                            unsafe { kCFRunLoopDefaultMode }, Duration::from_millis(50), false,
+                        ) == core_foundation::runloop::CFRunLoopRunResult::Finished {
+                            failed.store(true, Ordering::SeqCst);
+                            break;
+                        }
+                    }
+                }
             }
         });
+        if started.recv_timeout(Duration::from_millis(500)).is_err() {
+            active.store(false, Ordering::SeqCst);
+            return Err(DriverError::Coded("COMPUTER_INPUT_ARBITER_UNAVAILABLE"));
+        }
+        *arbiter = Some(active);
         Ok(())
     }
 
     fn disarm_input_arbiter(&self) {
-        self.arbiter_active.store(false, Ordering::SeqCst);
+        if let Some(active) = self.arbiter_active.lock().unwrap().take() {
+            active.store(false, Ordering::SeqCst);
+        }
     }
 
     fn emergency_release_inputs(&self) {

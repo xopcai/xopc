@@ -18,6 +18,7 @@ const log = createLogger('ComputerBroker');
 export interface DriverObservation {
   target: ComputerTarget;
   summary: string;
+  fullSummary?: string;
   focusedEditableRef?: string;
   stateDigest: string;
   /** Semantic + geometry digest (excludes raw pixels) for HCU live-layout guard. */
@@ -38,7 +39,8 @@ export interface ComputerDriver {
   perform(target: ComputerTarget, action: ComputerAction, signal: AbortSignal,
     onProgress?: (index: number, dispatch: 'notStarted' | 'started' | 'completed' | 'unknown') => void): Promise<void>;
   axQuery?(target: ComputerTarget, query: ComputerAxQuery, signal: AbortSignal): Promise<{ elementsComplete: boolean; elements: Array<Record<string, unknown>> }>;
-  axBatch?(target: ComputerTarget, steps: ComputerAxBatchStep[], signal: AbortSignal): Promise<{
+  inspectAxActionContext?(target: ComputerTarget, signal: AbortSignal): Promise<{ summary: string; layoutDigest: string }>;
+  axBatch?(target: ComputerTarget, steps: ComputerAxBatchStep[], signal: AbortSignal, expectedLayoutDigest?: string): Promise<{
     ok: boolean;
     steps: Array<{ index: number; dispatch: 'notStarted' | 'started' | 'completed' | 'unknown'; errorCode?: string }>;
     diff?: Record<string, unknown>;
@@ -78,6 +80,7 @@ interface Session {
   controller: AbortController; target?: ComputerTarget; observation?: ComputerObservation;
   targets: Map<string, ComputerTarget>;
   activeTargetKey?: string;
+  pendingAppId?: string;
   fullObservationSummary?: string;
   receipts: Map<string, { digest: string; receipt: ComputerReceipt }>;
   preparation?: Promise<void>;
@@ -189,8 +192,9 @@ export class ComputerBroker {
       }
       if (command.op === 'set_delivery_mode') {
         if (s.mode === 'observe') throw new Error('COMPUTER_READ_ONLY');
-        s.deliveryMode = command.deliveryMode;
         await this.driver.setDeliveryMode?.(command.deliveryMode, s.controller.signal);
+        this.active(s);
+        s.deliveryMode = command.deliveryMode;
         s.touchedAt = this.now();
         return this.result(s);
       }
@@ -300,23 +304,32 @@ export class ComputerBroker {
   private async addWindow(s: Session, command: Extract<ComputerCommand, { op: 'add_window' }>): Promise<BrokerResult> {
     const app = this.apps.get(command.appRef);
     if (!app || app.owner !== command.owner || app.expires <= this.now()) throw new Error('COMPUTER_APP_REF_EXPIRED');
-    const approved = await this.host.requestApproval({
-      kind: 'session', id: s.id, appId: app.appId, appName: app.name, mode: s.mode, prepare: command.prepare, model: s.model,
-    }, s.controller.signal);
-    this.active(s);
-    if (!approved) throw new Error('COMPUTER_APP_NOT_AUTHORIZED');
-    const target = await this.driver.resolveTarget(app.appId, s.controller.signal, { prepare: command.prepare, windowRef: command.windowRef });
-    this.active(s);
-    if (target.appId !== app.appId) throw new Error('COMPUTER_TARGET_MISMATCH');
-    const key = `${target.appId}:${target.windowId}`;
-    s.targets.set(key, target);
-    s.target = target;
-    s.appId = target.appId;
-    s.activeTargetKey = key;
-    s.observation = undefined;
-    s.touchedAt = this.now();
-    await this.driver.syncScope?.([...new Set([...s.targets.values()].map((t) => t.appId))], s.deliveryMode);
-    return this.result(s);
+    s.pendingAppId = app.appId;
+    try {
+      const approved = await this.host.requestApproval({
+        kind: 'session', id: s.id, appId: app.appId, appName: app.name, mode: s.mode, prepare: command.prepare, model: s.model,
+      }, s.controller.signal);
+      this.active(s);
+      if (!approved) throw new Error('COMPUTER_APP_NOT_AUTHORIZED');
+      const target = await this.driver.resolveTarget(app.appId, s.controller.signal, { prepare: command.prepare, windowRef: command.windowRef });
+      this.active(s);
+      if (target.appId !== app.appId) throw new Error('COMPUTER_TARGET_MISMATCH');
+      const key = `${target.appId}:${target.windowId}`;
+      const appIds = new Set([...s.targets.values()].map(bound => bound.appId));
+      appIds.add(target.appId);
+      await this.driver.syncScope?.([...appIds], s.deliveryMode);
+      this.active(s);
+      s.targets.set(key, target);
+      s.target = target;
+      s.appId = target.appId;
+      s.activeTargetKey = key;
+      s.observation = undefined;
+      s.fullObservationSummary = undefined;
+      s.touchedAt = this.now();
+      return this.result(s);
+    } finally {
+      s.pendingAppId = undefined;
+    }
   }
   private async switchWindow(s: Session, targetKey: string): Promise<BrokerResult> {
     const next = s.targets.get(targetKey);
@@ -325,6 +338,7 @@ export class ComputerBroker {
     s.appId = next.appId;
     s.activeTargetKey = targetKey;
     s.observation = undefined;
+    s.fullObservationSummary = undefined;
     s.touchedAt = this.now();
     return this.result(s);
   }
@@ -339,16 +353,23 @@ export class ComputerBroker {
       return { ...this.result(s), receipt: previous.receipt };
     }
     if (s.actions + command.steps.length > this.config.maxActionsPerSession) throw new Error('COMPUTER_ACTION_BUDGET');
-    const actionForRisk: ComputerAction = {
-      kind: 'batch',
-      actions: command.steps.flatMap((step) => step.kind === 'waitUntil' ? [] : [step]),
-    };
-    if (actionForRisk.actions.length > 0) {
-      const approved = await this.host.requestApproval({
-        kind: 'action', id: command.actionId, target: s.target!, action: actionForRisk, observationSummary: s.fullObservationSummary,
-      }, s.controller.signal);
-      this.active(s);
-      if (!approved) { await this.stop(); return this.result(s); }
+    const actions = command.steps.filter(step => step.kind !== 'waitUntil');
+    let expectedLayoutDigest: string | undefined;
+    if (actions.length) {
+      if (!this.driver.inspectAxActionContext) throw new Error('COMPUTER_DRIVER_CAPABILITY_UNSUPPORTED');
+      const context = await this.driver.inspectAxActionContext(s.target!, s.controller.signal);
+      const { elements } = JSON.parse(context.summary) as { elements: Array<Record<string, unknown>> };
+      const visibleRefs = new Set(elements.filter(element => element.offscreen !== true && element.enabled !== false).map(element => element.ref));
+      if (actions.some(action => !visibleRefs.has(action.ref))) throw new Error('COMPUTER_STALE_ELEMENT_REF');
+      expectedLayoutDigest = context.layoutDigest;
+      for (const action of actions) {
+        this.active(s);
+        const approved = await this.host.requestApproval({
+          kind: 'action', id: command.actionId, target: s.target!, action, observationSummary: context.summary,
+        }, s.controller.signal);
+        this.active(s);
+        if (!approved) { await this.stop(); return this.result(s); }
+      }
     }
     const receipt: ComputerReceipt = {
       actionId: command.actionId,
@@ -358,9 +379,11 @@ export class ComputerBroker {
     };
     s.receipts.set(command.actionId, { digest, receipt });
     s.actions += command.steps.length;
+    s.observation = undefined;
+    s.fullObservationSummary = undefined;
     s.status = 'running';
     try {
-      const res = await this.driver.axBatch(s.target!, command.steps, s.controller.signal);
+      const res = await this.driver.axBatch(s.target!, command.steps, s.controller.signal, expectedLayoutDigest);
       this.active(s);
       receipt.steps = res.steps;
       receipt.dispatch = res.ok ? 'completed' : res.steps.some((st) => st.dispatch === 'unknown') ? 'unknown' : 'completed';
@@ -428,7 +451,7 @@ export class ComputerBroker {
     }
     validateFrame();
     s.target = activeFrame.target;
-    s.fullObservationSummary = activeFrame.summary;
+    s.fullObservationSummary = activeFrame.fullSummary ?? activeFrame.summary;
     s.observation = { id: randomUUID(), sessionId: s.id, brokerEpoch: this.epoch, generation: s.generation,
       target: activeFrame.target, capturedAt: this.now(), imageWidth: activeFrame.imageWidth, imageHeight: activeFrame.imageHeight,
       summary: activeFrame.summary.slice(0, 24_000), focusedEditableRef: activeFrame.focusedEditableRef,
@@ -491,43 +514,32 @@ export class ComputerBroker {
     let matched = false;
     let precheckSamples = 0;
     const stability = new ComputerStabilityTracker('pre_dispatch', e.action.kind);
-    if (observed.layoutDigest) {
-      // HCU live-layout guard: driver validates live target/process/geometry atomically before each step,
-      // eliminating full-frame pixel SHA-256 false failures on clocks, cursors, and animations.
-      precheckSamples = 1;
-      this.active(s);
-      if (e.deadlineAt > this.now()) {
+    // HCU checks one fresh semantic layout. Legacy drivers resample transient pixel changes.
+    const maxSamples = observed.layoutDigest ? 1 : 4;
+    for (let sample = 0; sample < maxSamples; sample++) {
+      precheckSamples++;
+      if (sample) await delay(100, undefined, { signal: s.controller.signal });
+      let current: DriverObservation;
+      try { current = await this.driver.observe(s.target!, s.controller.signal); }
+      catch (error) {
+        s.errorCode ??= computerDiagnostic(error)?.errorCode ?? (error instanceof Error && /^COMPUTER_[A-Z_0-9]+$/.test(error.message) ? error.message : 'COMPUTER_OBSERVE_FAILED');
+        await this.stop().catch(() => {}); throw error;
+      }
+      try {
+        this.active(s);
+        stability.compare(observed, current);
+        if (e.deadlineAt <= this.now()) stability.deadline();
+        const sameTarget = JSON.stringify(current.target) === JSON.stringify(observed.target);
+        if (!sameTarget || e.deadlineAt <= this.now()) break;
+        if (observed.layoutDigest ? current.layoutDigest !== observed.layoutDigest : current.stateDigest !== observed.stateDigest) continue;
         this.driver.validateAction?.(e.action);
         matched = true;
-      } else {
-        stability.deadline();
-      }
-    } else {
-      // Legacy fallback: full target + stateDigest comparison with bounded resampling.
-      for (let sample = 0; sample < 4; sample++) {
-        precheckSamples++;
-        if (sample) await delay(100, undefined, { signal: s.controller.signal });
-        let current: DriverObservation;
-        try { current = await this.driver.observe(s.target!, s.controller.signal); }
-        catch (error) {
-          s.errorCode ??= computerDiagnostic(error)?.errorCode ?? (error instanceof Error && /^COMPUTER_[A-Z_0-9]+$/.test(error.message) ? error.message : 'COMPUTER_OBSERVE_FAILED');
-          await this.stop().catch(() => {}); throw error;
-        }
-        try {
-          this.active(s);
-          stability.compare(observed, current);
-          if (e.deadlineAt <= this.now()) stability.deadline();
-          const sameTarget = JSON.stringify(current.target) === JSON.stringify(observed.target);
-          if (!sameTarget || e.deadlineAt <= this.now()) break;
-          if (current.stateDigest !== observed.stateDigest) continue;
-          this.driver.validateAction?.(e.action);
-          matched = true;
-          break;
-        } finally { current.image.fill(0); }
-      }
+        break;
+      } finally { current.image.fill(0); }
     }
     if (!matched) {
       s.pending = undefined; s.observation = undefined; s.status = 'ready';
+      s.fullObservationSummary = undefined;
       return { ...this.result(s), errorCode: 'COMPUTER_OBSERVATION_CHANGED',
         diagnostic: stability.diagnostic('COMPUTER_OBSERVATION_CHANGED', precheckSamples) };
     }
@@ -593,6 +605,14 @@ export class ComputerBroker {
   async cancel(command: ComputerCommand): Promise<void> {
     if ((this.session?.id === command.sessionId && this.session.owner === command.owner)
       || (this.discovery?.id === command.sessionId && this.discovery.owner === command.owner)) await this.stop();
+  }
+  async revokeUnauthorizedApps(allows: (appId: string) => Promise<boolean>): Promise<void> {
+    const s = this.session;
+    if (!s || s.status === 'stopped') return;
+    const appIds = new Set([s.appId, ...[...s.targets.values()].map(target => target.appId)]);
+    if (s.pendingAppId) appIds.add(s.pendingAppId);
+    const allowed = await Promise.all([...appIds].map(allows));
+    if (this.session === s && allowed.includes(false)) await this.stop();
   }
   snapshot(): { status: Status | 'idle'; errorCode?: string; appId?: string; preparation?: { startedAt: number }; dispatch?: ComputerReceipt['dispatch'] } {
     const preparation = this.session?.status === 'pending_authorization' ? this.driver.getPreparationState?.() : undefined;

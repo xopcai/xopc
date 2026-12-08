@@ -83,6 +83,8 @@ export function computerRecoveryDirective(code: string, dispatch: 'notStarted' |
     COMPUTER_CAPTURE_REQUIRED: 'wait_and_observe', COMPUTER_OS_PERMISSION_REQUIRED: 'check_capture_permission',
     COMPUTER_BACKGROUND_INPUT_UNSUPPORTED: 'manual_input', COMPUTER_INPUT_REFUSED: 'manual_input',
     COMPUTER_WINDOW_CHANGED: 'reselect_window', COMPUTER_CAPTURE_TARGET_MISMATCH: 'reselect_window',
+    COMPUTER_WINDOW_NOT_FOCUSED: 'reselect_window', COMPUTER_WINDOW_NOT_HIT: 'reselect_window',
+    COMPUTER_INPUT_ARBITER_UNAVAILABLE: 'manual_input',
   };
   return { action: Object.hasOwn(actions, code) ? actions[code] : 'inspect_result', automaticRetryAllowed: false };
 }
@@ -161,6 +163,9 @@ export function computerRecovery(code: string): string {
     case 'COMPUTER_DRIVER_BRING_TO_FRONT_REFUSED': return 'The native driver refused to activate the app window. Ask the user to bring the intended window to the foreground locally, then discover and open it with prepare=false. Do not repeat prepare=true or use another control route.';
     case 'COMPUTER_WINDOW_AMBIGUOUS': return 'Choose a returned windowRef only when its title matches the task. Otherwise ask the user using window titles, not IDs.';
     case 'COMPUTER_WINDOW_CHANGED': return 'The selected window no longer exists. Discover and open again; never reuse its coordinates.';
+    case 'COMPUTER_WINDOW_NOT_FOCUSED': return 'Bring the selected window to the foreground, then take a fresh observation before retrying.';
+    case 'COMPUTER_WINDOW_NOT_HIT': return 'Make the selected window and target control visible, then take a fresh observation before retrying.';
+    case 'COMPUTER_INPUT_ARBITER_UNAVAILABLE': return 'Foreground input monitoring is unavailable. Use a supported background action or complete the step manually.';
     case 'COMPUTER_READ_ONLY': return 'This session is read-only. Do not retry an action or reopen in control mode without user authorization.';
     case 'COMPUTER_DEVICE_BUSY': case 'COMPUTER_BUSY': return 'Another desktop operation is active. Wait for it to finish; do not stop another task.';
     case 'COMPUTER_LOCAL_UI_REQUIRED': return 'Ask the user to show the xopc desktop window before starting a new desktop task.';

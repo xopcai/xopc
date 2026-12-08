@@ -1,4 +1,6 @@
 use std::io::{self, BufRead, Write};
+use std::sync::mpsc;
+use std::thread;
 
 use xopc_driver_core::{DriverEngine, PlatformBackend};
 use xopc_driver_protocol::{RpcRequest, RpcResponse};
@@ -19,35 +21,49 @@ fn create_backend() -> impl PlatformBackend {
 }
 
 fn serve_stdio<B: PlatformBackend>(engine: &DriverEngine<B>) {
-    let stdin = io::stdin();
-    let stdout = io::stdout();
-    let mut out = stdout.lock();
-    for line_res in stdin.lock().lines() {
-        let Ok(line) = line_res else {
-            break;
-        };
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let response = match serde_json::from_str::<RpcRequest>(trimmed) {
-            Ok(req) => engine.handle_rpc(req),
-            Err(err) => RpcResponse::err(
+    thread::scope(|scope| {
+        let (send, receive) = mpsc::channel();
+        scope.spawn(move || {
+            let mut out = io::stdout().lock();
+            for request in receive {
+                let response = match request {
+                    Ok(request) => engine.handle_rpc(request),
+                    Err(response) => response,
+                };
+                if let Ok(encoded) = serde_json::to_string(&response) {
+                    let _ = writeln!(out, "{encoded}");
+                    let _ = out.flush();
+                }
+                if engine.shutdown_requested() {
+                    break;
+                }
+            }
+            if !engine.shutdown_requested() {
+                engine.stop_all();
+            }
+        });
+
+        for line in io::stdin().lock().lines().map_while(Result::ok) {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let request = serde_json::from_str::<RpcRequest>(&line);
+            let shutdown = request.as_ref().is_ok_and(|rpc| rpc.method == "shutdown");
+            if shutdown || request.as_ref().is_ok_and(|rpc| rpc.method == "stop_all") {
+                engine.request_stop();
+            }
+            let parsed = request.map_err(|err| RpcResponse::err(
                 serde_json::Value::Null,
                 -32700,
                 format!("Parse error: {err}"),
                 Some("COMPUTER_DRIVER_INVALID_REQUEST"),
-            ),
-        };
-        if let Ok(encoded) = serde_json::to_string(&response) {
-            let _ = writeln!(out, "{encoded}");
-            let _ = out.flush();
+            ));
+            if send.send(parsed).is_err() || shutdown {
+                break;
+            }
         }
-        if engine.shutdown_requested() {
-            break;
-        }
-    }
-    engine.stop_all();
+        engine.request_stop();
+    });
 }
 
 fn main() {

@@ -163,7 +163,7 @@ export function assessComputerActionRisk(
       if (hit) return hit;
       continue;
     }
-    if (step.kind === 'typeText' || step.kind === 'setValue' || step.kind === 'scroll' || step.kind === 'wait' || step.kind === 'hover' || step.kind === 'focus') {
+    if (step.kind === 'setValue' || step.kind === 'scroll' || step.kind === 'wait' || step.kind === 'hover' || step.kind === 'focus') {
       continue;
     }
     if (elements.length === 0) continue;
@@ -174,7 +174,8 @@ export function assessComputerActionRisk(
       target = findElementAtPoint(elements, step.point);
     }
     if (!target) continue;
-    const direct = matchControlRisk(elementText(target));
+    const direct = matchControlRisk(elementText(target)) ??
+      (step.kind === 'selectOption' ? matchControlRisk(step.label) : undefined);
     if (direct) return direct;
     const contextual = contextualDialogRisk(target, elements, text);
     if (contextual) return contextual;
