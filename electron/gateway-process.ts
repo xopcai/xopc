@@ -301,6 +301,36 @@ export function resolveCliEntry(): string {
   return join(mainDir, '../../dist/src/cli/bin.js');
 }
 
+function resolveDevRepoRoot(cliPath: string): string {
+  // Dev CLI lives at `<repo>/dist/src/cli/bin.js` (4 levels below repo root).
+  return dirname(dirname(dirname(dirname(cliPath))));
+}
+
+function resolveDevP2pLinkDaemonBinary(repoRoot: string): string | undefined {
+  const binName = process.platform === 'win32' ? 'xopc-link-daemon.exe' : 'xopc-link-daemon';
+  const hostTriple =
+    process.platform === 'darwin'
+      ? process.arch === 'arm64'
+        ? 'aarch64-apple-darwin'
+        : 'x86_64-apple-darwin'
+      : process.platform === 'win32'
+        ? process.arch === 'arm64'
+          ? 'aarch64-pc-windows-msvc'
+          : 'x86_64-pc-windows-msvc'
+        : process.platform === 'linux'
+          ? process.arch === 'arm64'
+            ? 'aarch64-unknown-linux-gnu'
+            : 'x86_64-unknown-linux-gnu'
+          : null;
+  const candidates = [
+    join(repoRoot, 'dist', 'electron', 'native', binName),
+    ...(hostTriple ? [join(repoRoot, 'native', 'xopc-link', 'target', hostTriple, 'release', binName)] : []),
+    join(repoRoot, 'native', 'xopc-link', 'target', 'release', binName),
+    join(repoRoot, 'native', 'xopc-link', 'target', 'debug', binName),
+  ];
+  return candidates.find((candidate) => existsSync(candidate));
+}
+
 export function isCliBundlePresent(): boolean {
   return existsSync(resolveCliEntry());
 }
@@ -387,6 +417,11 @@ function resolveGatewayChildPath(basePath: string | undefined): string | undefin
 export function spawnGatewayProcess(opts: GatewayProcessOptions): ChildProcess {
   const cli = resolveCliEntry();
   const isPackaged = app.isPackaged;
+  const devRepoRoot = isPackaged ? undefined : resolveDevRepoRoot(cli);
+  const devP2pDaemonBin =
+    !isPackaged && !process.env.XOPC_LINK_DAEMON_BIN && devRepoRoot
+      ? resolveDevP2pLinkDaemonBinary(devRepoRoot)
+      : undefined;
   const childPath = resolveGatewayChildPath(process.env.PATH);
   clearGatewayLogBuffer();
   const logDir = process.env.XOPC_LOG_DIR || join(dirname(opts.configPath), 'logs');
@@ -450,10 +485,12 @@ export function spawnGatewayProcess(opts: GatewayProcessOptions): ChildProcess {
                 : {}),
               NODE_PATH: process.resourcesPath,
             }
-          : {}),
+          : {
+              ...(devP2pDaemonBin ? { XOPC_LINK_DAEMON_BIN: devP2pDaemonBin } : {}),
+            }),
       },
       // app.getAppPath() is the app.asar archive — not a real directory; using it as cwd causes spawn ENOTDIR.
-      cwd: isPackaged ? opts.workspacePath : dirname(dirname(dirname(cli))),
+      cwd: isPackaged ? opts.workspacePath : (devRepoRoot ?? dirname(dirname(dirname(cli)))),
       // Use 'pipe' for packaged app to capture logs, but we must drain the pipes to prevent Windows deadlock.
       // Use 'inherit' in dev mode to see logs in terminal.
       stdio: isPackaged ? ['ignore', 'pipe', 'pipe'] : 'inherit',
