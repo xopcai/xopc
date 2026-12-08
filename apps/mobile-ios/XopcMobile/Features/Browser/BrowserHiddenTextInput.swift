@@ -73,39 +73,9 @@ struct BrowserHiddenTextInput: UIViewRepresentable {
 
     @discardableResult
     private func applyFocusConfiguration(to field: UITextField, focus: RemoteFocusInfo?) -> Bool {
-        let targetKeyboard: UIKeyboardType = switch focus?.inputType {
-        case "email": .emailAddress
-        case "tel": .phonePad
-        case "number": .decimalPad
-        case "url": .URL
-        case "search": .webSearch
-        default:
-            focus?.autocomplete == "one-time-code" ? .numberPad
-                : focus?.autocomplete == "email" ? .emailAddress
-                : focus?.autocomplete == "tel" ? .phonePad
-                : .default
-        }
-
+        let targetKeyboard = keyboardType(for: focus)
         let targetSecure = focus?.isPasswordField == true
-
-        let targetContentType: UITextContentType? = switch focus?.autocomplete {
-        case "one-time-code": .oneTimeCode
-        case "username": .username
-        case "current-password": .password
-        case "new-password": .newPassword
-        case "email": .emailAddress
-        case "tel": .telephoneNumber
-        default:
-            if focus?.inputType == "password" {
-                .password
-            } else if focus?.inputType == "email" {
-                .emailAddress
-            } else if focus?.inputType == "tel" {
-                .telephoneNumber
-            } else {
-                nil
-            }
-        }
+        let targetContentType = textContentType(for: focus)
 
         let targetReturnKey: UIReturnKeyType = switch focus?.inputType {
         case "search": .search
@@ -142,6 +112,38 @@ struct BrowserHiddenTextInput: UIViewRepresentable {
             changed = true
         }
         return changed
+    }
+
+    private func keyboardType(for focus: RemoteFocusInfo?) -> UIKeyboardType {
+        switch focus?.inputType {
+        case "email": .emailAddress
+        case "tel": .phonePad
+        case "number": .decimalPad
+        case "url": .URL
+        case "search": .webSearch
+        default:
+            switch focus?.autocomplete {
+            case "one-time-code": .numberPad
+            case "email": .emailAddress
+            case "tel": .phonePad
+            default: .default
+            }
+        }
+    }
+
+    private func textContentType(for focus: RemoteFocusInfo?) -> UITextContentType? {
+        switch (focus?.autocomplete, focus?.inputType) {
+        case ("one-time-code", _): .oneTimeCode
+        case ("username", _): .username
+        case ("current-password", _): .password
+        case ("new-password", _): .newPassword
+        case ("email", _): .emailAddress
+        case ("tel", _): .telephoneNumber
+        case (_, "password"): .password
+        case (_, "email"): .emailAddress
+        case (_, "tel"): .telephoneNumber
+        default: nil
+        }
     }
 
     @MainActor
@@ -205,8 +207,7 @@ struct BrowserHiddenTextInput: UIViewRepresentable {
 
         @objc func editingChanged(_ textField: UITextField) {
             // Wait for Chinese/Japanese/Korean IME composition to finalize before committing text.
-            guard textField.markedTextRange == nil else { return }
-            guard let committed = textField.text, !committed.isEmpty else { return }
+            guard textField.markedTextRange == nil, let committed = textField.text, !committed.isEmpty else { return }
             // Immediately clear local field so secrets/OTPs are never retained.
             textField.text = ""
             parent.onText(committed)

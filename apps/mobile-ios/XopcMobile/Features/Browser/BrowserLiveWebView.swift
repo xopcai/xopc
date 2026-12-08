@@ -134,6 +134,7 @@ final class BrowserLiveWebBridge: NSObject, WKScriptMessageHandler, WKNavigation
             .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     func handleJSMessageString(_ raw: String) {
         guard raw.utf8.count <= 256 * 1024,
               let data = raw.data(using: .utf8),
