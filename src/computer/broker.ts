@@ -30,6 +30,10 @@ export interface DriverObservation {
   imageWidth: number;
   imageHeight: number;
 }
+
+/** The driver confirmed that no step of this action began dispatch. */
+export class ComputerDriverNotDispatchedError extends Error {}
+
 export interface ComputerDriver {
   getPreparationState?(): { startedAt: number } | undefined;
   discover(query: string, signal: AbortSignal): Promise<Array<{ appId: string; name: string; running: boolean }>>;
@@ -580,7 +584,10 @@ export class ComputerBroker {
       receipt.verification = after.observation ? 'visual' : 'none';
       return { ...after, receipt, nativeMs };
     } catch (error) {
-      if (receipt.dispatch === 'started') receipt.dispatch = 'unknown';
+      if (receipt.dispatch === 'started') {
+        receipt.dispatch = error instanceof ComputerDriverNotDispatchedError
+          && (receipt.steps ?? []).every(step => step.dispatch === 'notStarted') ? 'notStarted' : 'unknown';
+      }
       const diagnostic = computerDiagnostic(error);
       receipt.errorCode = diagnostic?.errorCode ?? (error instanceof Error && /^COMPUTER_[A-Z_0-9]+$/.test(error.message)
         ? error.message : receipt.dispatch === 'completed' ? 'COMPUTER_POST_ACTION_OBSERVATION_FAILED' : 'COMPUTER_NATIVE_ACTION_FAILED');

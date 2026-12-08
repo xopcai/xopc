@@ -50,6 +50,7 @@ final class BrowserLiveStore {
     private var activePreviewMode: BrowserLiveMode = .managed
     private var inputSequence = 0
     private var observedConversationID: String?
+    private var dismissedAutoOpenKeys: Set<String> = []
     private var globalObserverTask: Task<Void, Never>?
     private var previewSignalTask: Task<Void, Never>?
     private var conversationPollTask: Task<Void, Never>?
@@ -125,14 +126,16 @@ final class BrowserLiveStore {
         if !configuration.isUsableForNetwork {
             stopGlobalStreams()
             if scopeChanged {
-                closeViewer(releaseRemoteControl: false)
+                dismissedAutoOpenKeys.removeAll()
+                closeViewer(releaseRemoteControl: false, markDismissed: false)
                 statusesByConversation.removeAll()
             }
             return
         }
 
         if scopeChanged {
-            closeViewer(releaseRemoteControl: false)
+            dismissedAutoOpenKeys.removeAll()
+            closeViewer(releaseRemoteControl: false, markDismissed: false)
             statusesByConversation.removeAll()
             startGlobalStreams(for: configuration)
         } else if globalObserverTask == nil || previewSignalTask == nil {
@@ -149,12 +152,17 @@ final class BrowserLiveStore {
         else {
             return
         }
+        if let cached = statusesByConversation[conversationID] {
+            maybeAutoOpenMiniPiP(for: conversationID, status: cached)
+        }
         conversationPollTask = Task { [weak self] in
             guard let self else { return }
             while !Task.isCancelled {
                 await self.refreshStatus(for: conversationID)
                 let current = self.statusesByConversation[conversationID]
-                let intervalSeconds: Double = if current?.available == true || activeRun || self.activeConversationID == conversationID {
+                let intervalSeconds: Double = if activeRun && current?.available != true {
+                    2.5
+                } else if current?.available == true || activeRun || self.activeConversationID == conversationID {
                     4.0
                 } else {
                     12.0
@@ -181,11 +189,12 @@ final class BrowserLiveStore {
 
     func openViewer(conversationID: String, preferMiniPiP: Bool = true) {
         guard !conversationID.isEmpty else { return }
+        clearDismissedAutoOpen(for: conversationID)
         let switchingConversation = activeConversationID != conversationID
         errorMessage = nil
 
         if switchingConversation, activeConversationID != nil {
-            closeViewer(releaseRemoteControl: true)
+            closeViewer(releaseRemoteControl: true, markDismissed: false)
         }
 
         activeConversationID = conversationID
@@ -199,11 +208,12 @@ final class BrowserLiveStore {
 
     func openTakeoverDirectly(conversationID: String) {
         guard !conversationID.isEmpty else { return }
+        clearDismissedAutoOpen(for: conversationID)
         let switchingConversation = activeConversationID != conversationID
         errorMessage = nil
 
         if switchingConversation, activeConversationID != nil {
-            closeViewer(releaseRemoteControl: true)
+            closeViewer(releaseRemoteControl: true, markDismissed: false)
         }
 
         activeConversationID = conversationID
@@ -237,8 +247,14 @@ final class BrowserLiveStore {
         }
     }
 
-    func closeViewer(releaseRemoteControl: Bool = true) {
+    func closeViewer(releaseRemoteControl: Bool = true, markDismissed: Bool = true) {
         let closingConversation = activeConversationID
+        if markDismissed, let closingConversation {
+            let status = statusesByConversation[closingConversation]
+            if status?.available == true, status?.resolvedStatus != .ended {
+                dismissedAutoOpenKeys.insert(autoOpenKey(for: closingConversation, status: status))
+            }
+        }
         let closingRequestID = activeRequestID
         let shouldRelease = releaseRemoteControl && ownsControlLease
 
@@ -380,7 +396,7 @@ final class BrowserLiveStore {
             if snapshot.available {
                 presentation = .miniPiP
             } else {
-                closeViewer(releaseRemoteControl: false)
+                closeViewer(releaseRemoteControl: false, markDismissed: false)
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -428,8 +444,9 @@ final class BrowserLiveStore {
                 clientID: clientID
             )
             statusesByConversation.removeValue(forKey: conversationID)
+            clearDismissedAutoOpen(for: conversationID)
             if activeConversationID == conversationID {
-                closeViewer(releaseRemoteControl: false)
+                closeViewer(releaseRemoteControl: false, markDismissed: false)
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -911,16 +928,41 @@ final class BrowserLiveStore {
         }
     }
 
+    private func autoOpenKey(for conversationID: String, status: BrowserPreviewStatus?) -> String {
+        let sessionPart = status?.browserSessionId?.isEmpty == false
+            ? status!.browserSessionId!
+            : (status?.mode?.rawValue ?? "default")
+        return "\(conversationID):\(sessionPart)"
+    }
+
+    private func clearDismissedAutoOpen(for conversationID: String) {
+        let prefix = "\(conversationID):"
+        dismissedAutoOpenKeys = dismissedAutoOpenKeys.filter { !$0.hasPrefix(prefix) }
+    }
+
+    private func maybeAutoOpenMiniPiP(for conversationID: String, status: BrowserPreviewStatus) {
+        guard observedConversationID == conversationID,
+              presentation == .hidden,
+              status.available,
+              status.resolvedStatus != .ended
+        else { return }
+        let key = autoOpenKey(for: conversationID, status: status)
+        guard !dismissedAutoOpenKeys.contains(key) else { return }
+        openViewer(conversationID: conversationID, preferMiniPiP: true)
+    }
+
     private func applyAuthoritativeStatus(_ status: BrowserPreviewStatus, for conversationID: String) {
         if !status.available || status.resolvedStatus == .ended {
             statusesByConversation.removeValue(forKey: conversationID)
+            clearDismissedAutoOpen(for: conversationID)
             if activeConversationID == conversationID {
-                closeViewer(releaseRemoteControl: false)
+                closeViewer(releaseRemoteControl: false, markDismissed: false)
             }
             return
         }
 
         statusesByConversation[conversationID] = status
+        maybeAutoOpenMiniPiP(for: conversationID, status: status)
         guard activeConversationID == conversationID else { return }
 
         if status.isOwnControl {
@@ -941,8 +983,9 @@ final class BrowserLiveStore {
     private func applyBroadcastStatus(_ status: BrowserPreviewStatus, for conversationID: String) {
         if !status.available || status.resolvedStatus == .ended {
             statusesByConversation.removeValue(forKey: conversationID)
+            clearDismissedAutoOpen(for: conversationID)
             if activeConversationID == conversationID {
-                closeViewer(releaseRemoteControl: false)
+                closeViewer(releaseRemoteControl: false, markDismissed: false)
             }
             return
         }
@@ -971,6 +1014,7 @@ final class BrowserLiveStore {
         }
 
         statusesByConversation[conversationID] = preserved
+        maybeAutoOpenMiniPiP(for: conversationID, status: preserved)
         if activeConversationID == conversationID {
             webBridge.sendPrivacy(active: shouldShowPrivacyShield)
         }

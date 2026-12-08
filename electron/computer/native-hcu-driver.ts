@@ -16,7 +16,7 @@ import {
   type ComputerPrimitiveAction,
   type ComputerTarget,
 } from '@xopcai/computer-control-contract';
-import type { ComputerDriver, DriverObservation } from '../../src/computer/broker.js';
+import { ComputerDriverNotDispatchedError, type ComputerDriver, type DriverObservation } from '../../src/computer/broker.js';
 import { ComputerTargetError } from '../../src/computer/errors.js';
 import { normalizeComputerKeys } from '../../src/computer/keyboard.js';
 import { ComputerInputTimer } from '../../src/computer/native-timing.js';
@@ -24,6 +24,23 @@ import { createLogger } from '../../src/utils/logger.js';
 
 const log = createLogger('NativeHcuDriver');
 const hash = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
+const windowsBackgroundEditingKeys = new Set(['home', 'end', 'left', 'right', 'up', 'down', 'pageup', 'pagedown', 'delete', 'backspace']);
+
+const GuiBatchOutcomeSchema = z.object({
+  ok: z.boolean(),
+  errorCode: z.string().optional(),
+});
+const GuiBatchResponseSchema = GuiBatchOutcomeSchema.extend({
+  steps: z.array(z.object({
+    index: z.number().int().nonnegative(),
+    dispatch: z.enum(['notStarted', 'started', 'completed', 'unknown']),
+  })),
+});
+
+function guiBatchDidNotDispatch(response: z.infer<typeof GuiBatchResponseSchema>, expectedSteps: number): boolean {
+  return response.steps.length === expectedSteps
+    && response.steps.every((step, index) => step.index === index && step.dispatch === 'notStarted');
+}
 
 const RpcResponseSchema = z.object({
   jsonrpc: z.literal('2.0'),
@@ -535,9 +552,17 @@ export class NativeHcuDriver implements ComputerDriver {
   }
 
   validateAction(action: ComputerAction): void {
+    const windowsBackground = this.platform === 'win32' && this.deliveryMode === 'background';
     for (const input of computerActionInputs(action)) {
       if (input.kind === 'pressKeys') {
-        normalizeComputerKeys(input.keys, this.platform);
+        const keys = normalizeComputerKeys(input.keys, this.platform);
+        if (windowsBackground && (keys.length !== 1 || !windowsBackgroundEditingKeys.has(keys[0]))) {
+          throw new Error('COMPUTER_BACKGROUND_INPUT_UNSUPPORTED');
+        }
+      }
+      if (windowsBackground && (input.kind === 'hover' || input.kind === 'drag' || input.kind === 'scroll'
+        || input.kind === 'click' && (input.button !== 'left' || input.count !== 1 || input.modifiers?.length))) {
+        throw new Error('COMPUTER_BACKGROUND_INPUT_UNSUPPORTED');
       }
       if (input.kind === 'drag' && input.from.x === input.to.x && input.from.y === input.to.y) {
         throw new Error('COMPUTER_DRAG_REQUIRES_MOVEMENT');
@@ -610,13 +635,13 @@ export class NativeHcuDriver implements ComputerDriver {
           expectedFrameDigest,
           actions: inputs.map((i) => toGui(i)!),
         }, signal));
-        const res = z.object({
-          ok: z.boolean(),
-          steps: z.array(z.object({ index: z.number(), dispatch: z.enum(['notStarted', 'started', 'completed', 'unknown']) })),
-          errorCode: z.string().optional(),
-        }).parse(raw);
+        const res = GuiBatchResponseSchema.parse(raw);
         for (const step of res.steps) onProgress?.(step.index, step.dispatch);
-        if (!res.ok) throw new Error(res.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED');
+        if (!res.ok) {
+          const code = res.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED';
+          if (this.platform === 'win32' && guiBatchDidNotDispatch(res, inputs.length)) throw new ComputerDriverNotDispatchedError(code);
+          throw new Error(code);
+        }
         completed = true;
         return;
       }
@@ -625,6 +650,7 @@ export class NativeHcuDriver implements ComputerDriver {
       for (const [idx, item] of inputs.entries()) {
         signal.throwIfAborted();
         onProgress?.(idx, 'started');
+        let failureDispatch: 'notStarted' | 'unknown' = 'unknown';
         try {
           const gui = toGui(item);
           if (gui) {
@@ -637,15 +663,25 @@ export class NativeHcuDriver implements ComputerDriver {
               expectedFrameDigest,
               actions: [gui],
             }, signal);
-            const res = z.object({ ok: z.boolean(), errorCode: z.string().optional() }).parse(raw);
-            if (!res.ok) throw new Error(res.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED');
+            const res = GuiBatchOutcomeSchema.parse(raw);
+            if (!res.ok) {
+              const code = res.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED';
+              if (this.platform === 'win32') {
+                const receipt = GuiBatchResponseSchema.safeParse(raw);
+                if (receipt.success && guiBatchDidNotDispatch(receipt.data, 1)) {
+                  failureDispatch = 'notStarted';
+                  if (idx === 0) throw new ComputerDriverNotDispatchedError(code);
+                }
+              }
+              throw new Error(code);
+            }
           } else {
             const res = await this.axBatch(target, [item as ComputerAxBatchStep], signal, expectedLayoutDigest);
             if (!res.ok) throw new Error(res.errorCode ?? 'COMPUTER_SEMANTIC_ACTION_UNCONFIRMED');
           }
           onProgress?.(idx, 'completed');
         } catch (err) {
-          onProgress?.(idx, 'unknown');
+          onProgress?.(idx, failureDispatch);
           throw err;
         }
       }

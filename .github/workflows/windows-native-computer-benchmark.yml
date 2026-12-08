@@ -8,130 +8,96 @@ permissions:
   contents: read
 
 jobs:
-  paired-x64:
+  candidate-x64:
     runs-on: windows-latest
-    timeout-minutes: 55
+    timeout-minutes: 32
     env:
-      BASELINE: ef41d68a6e61a71d3081840d16ec36413e9d2bd4
-      CANDIDATE: 122b3d9b1b390b3565d4a0bff5e51cf5502779d2
-      REPETITIONS: '3'
+      MAIN_BASE: b91fdf0e566a1594a9b3bb5ea5594d46989694aa
+      STOCK_SUITE: 122b3d9b1b390b3565d4a0bff5e51cf5502779d2
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ef41d68a6e61a71d3081840d16ec36413e9d2bd4
-          path: baseline
-          persist-credentials: false
-          submodules: true
-      - uses: actions/checkout@v6
-        with:
-          ref: 122b3d9b1b390b3565d4a0bff5e51cf5502779d2
-          path: candidate
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
           submodules: true
       - uses: pnpm/action-setup@v5
-        with:
-          version: 11.9.0
-          package_json_file: candidate/package.json
       - uses: actions/setup-node@v6
         with:
           node-version: 26.12.1
           cache: pnpm
-          cache-dependency-path: |
-            baseline/pnpm-lock.yaml
-            candidate/pnpm-lock.yaml
       - uses: dtolnay/rust-toolchain@stable
-      - name: Verify revisions and benchmark fixtures
+      - name: Verify exact source and the unchanged Windows suite
         shell: pwsh
         run: |
-          if ((git -C baseline rev-parse HEAD) -ne $env:BASELINE) { throw 'Baseline revision drift' }
-          if ((git -C candidate rev-parse HEAD) -ne $env:CANDIDATE) { throw 'Candidate revision drift' }
-          if ((node -p 'process.platform + ":" + process.arch') -ne 'win32:x64') { throw 'Expected a native Windows x64 runner' }
-          $fixtureHashes = @{}
-          foreach ($relative in @('scripts/computer-input-fixture.cs', 'scripts/computer-wpf-fixture.cs', 'scripts/computer-benchmark/suite.mts')) {
-            $baseline = (Get-FileHash "baseline/$relative" -Algorithm SHA256).Hash
-            $candidate = (Get-FileHash "candidate/$relative" -Algorithm SHA256).Hash
-            if ($baseline -ne $candidate) { throw "Benchmark fixture mismatch: $relative" }
-            $fixtureHashes[$relative] = $baseline
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Validation revision drift' }
+          git merge-base --is-ancestor $env:MAIN_BASE HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Validation source must include the local main base' }
+          if ((node -p 'process.platform + ":" + process.arch') -ne 'win32:x64') { throw 'Expected a Windows x64 runner' }
+
+          $stockFiles = @(
+            'scripts/benchmark-computer-windows.mts',
+            'scripts/computer-benchmark/windows-worker.mts',
+            'scripts/computer-benchmark/suite.mts',
+            'scripts/computer-input-fixture.cs',
+            'scripts/computer-wpf-fixture.cs'
+          )
+          $benchmarkSources = @{}
+          foreach ($path in $stockFiles) {
+            $original = git rev-parse "$($env:STOCK_SUITE):$path"
+            $current = git rev-parse "HEAD:$path"
+            if ($LASTEXITCODE -ne 0 -or !$original -or $original -ne $current) {
+              throw "Stock Windows benchmark source changed: $path"
+            }
+            $benchmarkSources[$path] = $current
           }
+
           Add-Type -AssemblyName System.Windows.Forms
-          $environment = @{
+          if (![Environment]::UserInteractive) { throw 'The Windows session is not interactive' }
+          @{
+            commit = (git rev-parse HEAD); gitTree = (git rev-parse 'HEAD^{tree}'); mainBase = $env:MAIN_BASE
             os = $env:RUNNER_OS; architecture = $env:RUNNER_ARCH; image = $env:ImageOS; imageVersion = $env:ImageVersion
             windows = [Environment]::OSVersion.Version.ToString(); node = (node --version); pnpm = (pnpm --version)
             rust = (rustc --version); isUserInteractive = [Environment]::UserInteractive
             screens = @([System.Windows.Forms.Screen]::AllScreens | ForEach-Object { @{bounds = $_.Bounds.ToString(); primary = $_.Primary} })
-            baseline = $env:BASELINE; candidate = $env:CANDIDATE; repetitions = [int]$env:REPETITIONS; fixtureHashes = $fixtureHashes
-          }
-          $environment | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 paired-environment.json
-      - name: Install baseline dependencies
-        id: baseline-deps
-        continue-on-error: true
-        working-directory: baseline
-        run: pnpm install --frozen-lockfile
-      - name: Fetch and verify pinned Cua driver
-        id: baseline-driver
-        if: steps.baseline-deps.outcome == 'success'
-        continue-on-error: true
-        working-directory: baseline
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: pnpm run computer:driver:setup
-      - name: Install candidate dependencies
-        id: candidate-deps
-        continue-on-error: true
-        working-directory: candidate
-        run: pnpm install --frozen-lockfile
+            benchmarkSources = $benchmarkSources
+          } | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 benchmark-environment.json
+      - run: pnpm install --frozen-lockfile
       - name: Build the Windows Rust desktop driver
-        id: candidate-driver
-        if: steps.candidate-deps.outcome == 'success'
-        continue-on-error: true
-        working-directory: candidate
         run: cargo build --release --locked --manifest-path native/xopc-desktop-driver/Cargo.toml --target-dir native/xopc-desktop-driver/target --package xopc-desktop-driver
-      - name: Benchmark pinned Cua desktop
-        id: baseline-benchmark
-        if: steps.baseline-driver.outcome == 'success'
-        continue-on-error: true
-        working-directory: baseline
+      - name: Run the stock native Windows benchmark
         shell: pwsh
         run: |
-          pnpm run computer:benchmark:windows --repetitions $env:REPETITIONS --output "$PWD/benchmark-evidence" 2>&1 | Tee-Object -FilePath benchmark.log
+          pnpm run computer:benchmark:windows --output "$PWD/benchmark-evidence" 2>&1 | Tee-Object -FilePath benchmark.log
           exit $LASTEXITCODE
-      - name: Benchmark native HCU desktop on the same runner
-        id: candidate-benchmark
-        if: steps.candidate-driver.outcome == 'success'
-        continue-on-error: true
-        working-directory: candidate
+      - name: Require all 48 native GUI oracle passes
         shell: pwsh
         run: |
-          pnpm run computer:benchmark:windows --repetitions $env:REPETITIONS --output "$PWD/benchmark-evidence" 2>&1 | Tee-Object -FilePath benchmark.log
-          exit $LASTEXITCODE
-      - name: Preserve paired attempt outcomes
-        if: always()
-        shell: pwsh
-        run: |
-          @{
-            baseline = @{dependencies = '${{ steps.baseline-deps.outcome }}'; driver = '${{ steps.baseline-driver.outcome }}'; benchmark = '${{ steps.baseline-benchmark.outcome }}'}
-            candidate = @{dependencies = '${{ steps.candidate-deps.outcome }}'; driver = '${{ steps.candidate-driver.outcome }}'; benchmark = '${{ steps.candidate-benchmark.outcome }}'}
-          } | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 paired-job-outcomes.json
+          $summary = Get-Content benchmark-evidence/summary.json -Raw | ConvertFrom-Json
+          if ($summary.evidence -ne 'native' -or $summary.expectedRuns -ne 48 -or $summary.completedRuns -ne 48 -or $summary.passed -ne 48 -or $summary.failed -ne 0 -or $summary.unknown -ne 0 -or $summary.sourceDrift) {
+            throw 'The native Windows benchmark must pass all 48 planned attempts'
+          }
+          foreach ($framework in @('winforms', 'wpf')) {
+            $result = Get-Content "benchmark-evidence/$framework/result.json" -Raw | ConvertFrom-Json
+            if ($result.plan.repetitions -ne 3 -or $result.plan.taskIds.Count -ne 8 -or $result.runs.Count -ne 24 -or $result.summary.passed -ne 24 -or $result.summary.missingRuns -ne 0 -or $result.summary.incidents -ne 0) {
+              throw "Incomplete native GUI result for $framework"
+            }
+            foreach ($run in $result.runs) {
+              if ($run.outcome -ne 'passed' -or $run.oracle -ne 'application-state' -or $run.duplicateInputs -ne 0 -or $run.scopeViolations -ne 0 -or $run.postStopInputs -ne 0) {
+                throw "Unverified attempt: $framework $($run.taskId) $($run.repetition)"
+              }
+              $record = "benchmark-evidence/$framework/$($run.taskId)-$($run.repetition).json"
+              if (!(Test-Path -LiteralPath $record)) { throw "Missing application oracle record: $record" }
+            }
+          }
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: windows-native-paired-evidence
+          name: windows-native-candidate-evidence
           path: |
-            paired-environment.json
-            paired-job-outcomes.json
-            baseline/benchmark.log
-            baseline/benchmark-evidence/*.json
-            baseline/benchmark-evidence/winforms/*.json
-            baseline/benchmark-evidence/wpf/*.json
-            candidate/benchmark.log
-            candidate/benchmark-evidence/*.json
-            candidate/benchmark-evidence/winforms/*.json
-            candidate/benchmark-evidence/wpf/*.json
+            benchmark-environment.json
+            benchmark.log
+            benchmark-evidence/*.json
+            benchmark-evidence/winforms/*.json
+            benchmark-evidence/wpf/*.json
           if-no-files-found: error
-      - name: Require benchmark completion
-        if: always()
-        shell: pwsh
-        run: |
-          if ('${{ steps.baseline-benchmark.outcome }}' -ne 'success' -or '${{ steps.candidate-benchmark.outcome }}' -ne 'success') {
-            throw 'A benchmark had failed or missing executions. Inspect the preserved paired evidence.'
-          }

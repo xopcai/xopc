@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { computerDiagnostic } from '../errors.js';
-import { ComputerBroker, type ComputerApproval, type ComputerDriver } from '../broker.js';
+import { ComputerBroker, ComputerDriverNotDispatchedError, type ComputerApproval, type ComputerDriver } from '../broker.js';
 
 const target = { appId: 'fixture', pid: 1, processIdentity: '1:100', windowId: '10', width: 800, height: 600, geometryRevision: '1' };
 const opening = { op: 'open' as const, sessionId: 's', owner: 'o', appRef: 'fixture', mode: 'control' as const, prepare: false, model: { modelRef: 'ali/gui', profile: 'gui-plus-2026-02-26' as const, origin: 'https://example.com', runtimeLocation: 'local' as const } };
@@ -356,6 +356,19 @@ describe('desktop computer authority', () => {
     await f.broker.command(command); f.settle(true); await Promise.resolve(); await Promise.resolve();
     expect((await f.broker.command(command)).receipt?.dispatch).toBe('unknown');
     await expect(f.broker.command(command)).rejects.toThrow('REVOKED'); expect(f.driver.perform).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    [new Error('COMPUTER_BACKGROUND_INPUT_UNSUPPORTED'), 'unknown'],
+    [new ComputerDriverNotDispatchedError('COMPUTER_BACKGROUND_INPUT_UNSUPPORTED'), 'notStarted'],
+  ])('revokes failed actions and records native dispatch status for %s', async (error, dispatch) => {
+    const f = fixture(true, false); await f.open();
+    const obs = await f.broker.command({ op: 'observe', sessionId: 's', owner: 'o' });
+    vi.mocked(f.driver.perform).mockRejectedValue(error);
+    const command = { op: 'act' as const, sessionId: 's', owner: 'o', envelope: envelope(obs) };
+    expect(await f.broker.command(command)).toMatchObject({ status: 'stopped',
+      receipt: { dispatch, errorCode: 'COMPUTER_BACKGROUND_INPUT_UNSUPPORTED' } });
+    await expect(f.broker.command(command)).rejects.toThrow('REVOKED');
+    expect(f.driver.perform).toHaveBeenCalledOnce();
   });
   it('preserves completed dispatch when only the post-action observation fails', async () => {
     const f = fixture(true); await f.open();

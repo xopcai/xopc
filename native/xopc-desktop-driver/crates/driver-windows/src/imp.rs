@@ -57,6 +57,8 @@ use xopc_driver_core::{
 };
 use xopc_driver_protocol::*;
 
+mod background;
+
 const XOPC_WIN_EXTRA_INFO: usize = 0x584F_5043;
 
 fn target_hwnd(window: &WindowEntry) -> DriverResult<HWND> {
@@ -509,9 +511,10 @@ impl PlatformBackend for WindowsBackend {
             }
             unsafe {
                 let ctype = el.CurrentControlType().map(|c| c.0 as i32).unwrap_or(0);
-                let role = uia_role_name(ctype).to_string();
-                let password = el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false);
-                let enabled = el.CurrentIsEnabled().map(|b| b.as_bool()).unwrap_or(true);
+                let native_role = uia_role_name(ctype);
+                let editable_role = matches!(native_role, "AXTextField" | "AXTextArea");
+                let password = el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(editable_role);
+                let enabled = el.CurrentIsEnabled().map(|b| b.as_bool()).unwrap_or(false);
                 let offscreen = el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(false);
                 if offscreen && !opts.include_offscreen && depth > 0 {
                     continue;
@@ -536,14 +539,14 @@ impl PlatformBackend for WindowsBackend {
 
                 let mut semantic_actions = Vec::new();
                 let mut value = None;
-                let mut read_only = false;
+                let mut read_only = editable_role;
                 let mut selected = None;
                 if enabled && !password {
                     if el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).is_ok() {
                         semantic_actions.push("activate".into());
                     }
                     if let Ok(vp) = el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) {
-                        read_only = vp.CurrentIsReadOnly().map(|b| b.as_bool()).unwrap_or(false);
+                        read_only = vp.CurrentIsReadOnly().map(|b| b.as_bool()).unwrap_or(true);
                         value = vp.CurrentValue().ok().map(|b| b.to_string());
                         if !read_only {
                             semantic_actions.push("setValue".into());
@@ -560,11 +563,18 @@ impl PlatformBackend for WindowsBackend {
                         semantic_actions.push("expand".into());
                     }
                 }
-                let input_allowed = matches!(role.as_str(), "AXTextField" | "AXTextArea")
+                let input_allowed = editable_role
                     && enabled
                     && !password
                     && !read_only
                     && !offscreen;
+                let role = if password {
+                    "AXSecureTextField"
+                } else if editable_role && !input_allowed {
+                    "UIAUnverifiedEdit"
+                } else {
+                    native_role
+                }.to_string();
 
                 let idx = next_index;
                 next_index += 1;
@@ -825,7 +835,7 @@ impl PlatformBackend for WindowsBackend {
         check_active: &dyn Fn() -> DriverResult<()>,
     ) -> DriverResult<()> {
         if delivery_mode == DeliveryMode::Background {
-            return Err(DriverError::Coded("COMPUTER_BACKGROUND_INPUT_UNSUPPORTED"));
+            return self.perform_background_gui(window, action, check_active);
         }
         check_active()?;
         match action {

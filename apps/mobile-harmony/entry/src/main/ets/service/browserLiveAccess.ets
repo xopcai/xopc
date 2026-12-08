@@ -443,6 +443,11 @@ export class XopcBrowserLiveController {
   private webrtcRequestedConversation: string = '';
   private renewTimer: number = -1;
   private heartbeatTimer: number = -1;
+  private runPollTimer: number = -1;
+  private observedConversationId: string = '';
+  private observedChatVisible: boolean = false;
+  private observedRunActive: boolean = false;
+  private dismissedSessionKeys: Set<string> = new Set<string>();
   private snapshotLoopToken: number = 0;
   private dismissedFocusKey: string = '';
   private snapshotPolling: boolean = false;
@@ -521,12 +526,87 @@ export class XopcBrowserLiveController {
     return this.status?.viewport.height ?? 844;
   }
 
+  private sessionAutoKey(conversationId: string, st?: BrowserLiveStatus): string {
+    return conversationId + ':' + (st?.browserSessionId || st?.mode || 'default');
+  }
+
+  private clearDismissedForConversation(conversationId: string): void {
+    const prefix = conversationId + ':';
+    const toRemove: string[] = [];
+    this.dismissedSessionKeys.forEach((key: string): void => {
+      if (key.startsWith(prefix)) toRemove.push(key);
+    });
+    for (let i = 0; i < toRemove.length; i++) {
+      this.dismissedSessionKeys.delete(toRemove[i]);
+    }
+  }
+
+  private maybeAutoOpenMini(conversationId: string, st: BrowserLiveStatus | undefined): void {
+    if (!this.observedChatVisible || !conversationId || conversationId !== this.observedConversationId) return;
+    if (!st || !st.available || st.status === 'ended') return;
+    if (this.displayMode !== 'closed') return;
+    if (this.dismissedSessionKeys.has(this.sessionAutoKey(conversationId, st))) return;
+    void this.openMini(conversationId);
+  }
+
+  private startRunPollLoop(): void {
+    if (this.runPollTimer !== -1) return;
+    this.runPollTimer = setInterval((): void => {
+      if (!this.observedChatVisible || !this.observedRunActive || !this.observedConversationId) {
+        this.stopRunPollLoop();
+        return;
+      }
+      if (this.isAvailableFor(this.observedConversationId)) {
+        this.stopRunPollLoop();
+        return;
+      }
+      void this.refreshStatus(this.observedConversationId);
+    }, 2500);
+  }
+
+  private stopRunPollLoop(): void {
+    if (this.runPollTimer !== -1) {
+      clearInterval(this.runPollTimer);
+      this.runPollTimer = -1;
+    }
+  }
+
+  setObservedConversation(conversationId: string, visible: boolean, runActive: boolean): void {
+    this.ensureListeners();
+    const changedTarget = conversationId !== this.observedConversationId || visible !== this.observedChatVisible;
+    this.observedConversationId = conversationId;
+    this.observedChatVisible = visible;
+    this.observedRunActive = runActive;
+    if (!visible || !conversationId) {
+      this.stopRunPollLoop();
+      return;
+    }
+    const cached = this.statusFor(conversationId);
+    if (cached && cached.available && cached.status !== 'ended') {
+      this.maybeAutoOpenMini(conversationId, cached);
+      this.stopRunPollLoop();
+    } else {
+      if (changedTarget || runActive) {
+        void this.refreshStatus(conversationId);
+      }
+      if (runActive) {
+        this.startRunPollLoop();
+      } else {
+        this.stopRunPollLoop();
+      }
+    }
+  }
+
   private updateStatusCache(conversationId: string, next: BrowserLiveStatus | undefined): void {
     if (!conversationId) return;
     if (!next || !next.available || next.status === 'ended') {
       this.conversationStatuses.delete(conversationId);
+      this.clearDismissedForConversation(conversationId);
     } else {
       this.conversationStatuses.set(conversationId, next);
+      if (conversationId === this.observedConversationId) {
+        this.stopRunPollLoop();
+      }
     }
     if (conversationId === this.conversationId) {
       this.status = next;
@@ -584,6 +664,8 @@ export class XopcBrowserLiveController {
         if (this.displayMode !== 'closed') {
           this.closeInternal(false);
         }
+      } else if (next && next.available && next.status !== 'ended') {
+        this.maybeAutoOpenMini(conversationId, next);
       }
       return next;
     } catch (_) {
@@ -596,6 +678,7 @@ export class XopcBrowserLiveController {
   }
 
   async openWatch(conversationId: string): Promise<void> {
+    this.clearDismissedForConversation(conversationId);
     await this.openWithMode(conversationId, 'watch');
   }
 
@@ -625,6 +708,7 @@ export class XopcBrowserLiveController {
   async startTakeover(conversationId: string): Promise<void> {
     if (!conversationId) return;
     this.ensureListeners();
+    this.clearDismissedForConversation(conversationId);
     const switching = this.conversationId !== '' && this.conversationId !== conversationId;
     if (switching) {
       await this.releaseControlIfOwned();
@@ -800,10 +884,15 @@ export class XopcBrowserLiveController {
   }
 
   close(): void {
+    if (this.conversationId) {
+      const st = this.status ?? this.conversationStatuses.get(this.conversationId);
+      this.dismissedSessionKeys.add(this.sessionAutoKey(this.conversationId, st));
+    }
     this.closeInternal(true);
   }
 
   onAppBackground(): void {
+    this.stopRunPollLoop();
     if (this.displayMode === 'takeover' || this.status?.ownControl) {
       this.applyPrivacyMode(false);
       this.keyboardOpen = false;
@@ -817,6 +906,8 @@ export class XopcBrowserLiveController {
   }
 
   resetForGatewaySwitch(): void {
+    this.stopRunPollLoop();
+    this.dismissedSessionKeys.clear();
     this.closeInternal(false);
     this.conversationStatuses.clear();
     this.statusRevision++;
@@ -1029,6 +1120,7 @@ export class XopcBrowserLiveController {
       return;
     }
     this.updateStatusCache(convId, incoming);
+    this.maybeAutoOpenMini(convId, incoming);
     if (convId === this.conversationId && this.displayMode !== 'closed') {
       const privacyMsg: WebBridgePrivacyMessage = {
         type: 'privacy',
