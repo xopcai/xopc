@@ -52,8 +52,8 @@ try {
     if ($full.Length -gt [IO.Path]::GetPathRoot($full).Length) { $full = $full.TrimEnd('\', '/') }
     $full
   } | Sort-Object -Unique)
-  $relativeExecutables = @('xopc.exe', 'resources/bin/cua-driver.exe', 'resources/bin/cua-driver-uia.exe',
-    'resources/bin/cua-cursor-theme.exe', 'resources/bin/voice-hotkey-helper.exe', 'resources/bin/rg.exe')
+  $relativeExecutables = @('xopc.exe', 'resources/bin/xopc-desktop-driver.exe',
+    'resources/bin/voice-hotkey-helper.exe', 'resources/bin/rg.exe')
   $executables = @($directories | ForEach-Object { $dir = $_; $relativeExecutables | ForEach-Object { [IO.Path]::Combine($dir, $_.Replace('/', [IO.Path]::DirectorySeparatorChar)) } })
   $names = @($executables | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object -Unique)
   $excluded = @($PID, $InstallerProcessId)

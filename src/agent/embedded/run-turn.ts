@@ -877,7 +877,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         await stopComputerControl(conversationId);
       }
       if (isComputerControlActive(conversationId) && !isComputerLeaseTool(context.toolCall.name)) {
-        return { block: true, reason: 'A desktop-control lease is active. Only computer_use, clarification and static tool manuals are admitted until release is confirmed. Close the lease before an authorized tool handoff. Never use shell, browser or raw MCP to bypass a desktop refusal.' };
+        return { block: true, reason: 'A desktop-control lease is active under the HCU Task Capability Envelope. Only computer_use, workspace file/browser cooperative tools, clarification, and static tool manuals are admitted until release is confirmed. Never use arbitrary shell or raw MCP to bypass a desktop refusal.' };
       }
       if (browserStopped) return { block: true, reason: 'Waiting for the user to finish operating the browser.', terminate: true };
       if (connectionStopped) return { block: true, reason: 'Waiting for the user to connect an app.', terminate: true };

@@ -21,7 +21,7 @@ import { assessComputerActionRisk } from '../../src/computer/action-safety.js';
 import { ComputerBroker, type ComputerApproval } from '../../src/computer/broker.js';
 import type { EmbeddedBrowserService } from '../browser/browser-host.js';
 import { DesktopEmbeddedBrowserControlBridge, type DesktopEmbeddedBrowserSessionInfo } from '../browser/desktop-control-bridge.js';
-import { CuaComputerDriver } from './cua-driver.js';
+import { NativeHcuDriver } from './native-hcu-driver.js';
 import { getElectronShellLanguage, showEndpointNotification } from '../ipc/system-settings-ipc.js';
 import { getComputerMessages } from './messages.js';
 import { MIME_TYPE_BY_EXTENSION } from '../ipc/file-ipc.js';
@@ -31,7 +31,6 @@ import { writeTextAtomic } from '../../src/infra/write-file-atomic.js';
 import { createLogger } from '../../src/utils/logger.js';
 import { uploadDesktopFrame } from './frame-upload.js';
 import { executeComputerCommand } from './execute-command.js';
-import { resolveLocalComputerDriver } from './local-driver.js';
 import { ComputerWorkspaceVisibility } from './workspace-visibility.js';
 import { ComputerAccessPolicy } from './access-policy.js';
 import { ComputerPreviewManager } from './preview-manager.js';
@@ -44,22 +43,12 @@ import type { DesktopGatewayTarget } from '../gateway/desktop-transport.js';
 type Identity = { principalId: string; publicKey: string; encryptedPrivateKey: string; displayName?: string };
 const log = createLogger('DesktopEndpointHost');
 
-export function resolveComputerDriverPath(options: { packaged: boolean; resourcesPath: string; mainDir: string; platform?: NodeJS.Platform; arch?: string; useLocalBuild?: boolean }): string {
+export function resolveComputerDriverPath(options: { packaged: boolean; resourcesPath: string; mainDir: string; platform?: NodeJS.Platform; arch?: string }): string {
   const platform = options.platform ?? process.platform;
-  const name = platform === 'win32' ? 'cua-driver.exe' : 'cua-driver';
-  if (!options.packaged && (options.useLocalBuild ?? process.env.XOPC_COMPUTER_DRIVER_BUILD === 'local')) {
-    return resolveLocalComputerDriver(join(options.mainDir, '..', '..'), platform, options.arch ?? process.arch);
-  }
+  const name = platform === 'win32' ? 'xopc-desktop-driver.exe' : 'xopc-desktop-driver';
   return options.packaged
     ? join(options.resourcesPath, 'bin', name)
-    : join(options.mainDir, '..', '..', '.cache', 'computer-driver', '0.36.0', ...(platform === 'win32' ? [`win32-${options.arch ?? process.arch}`] : []), name);
-}
-
-export function resolveComputerDriverSdkUrl(options: { packaged: boolean; resourcesPath: string }): string | undefined {
-  if (!options.packaged) return undefined;
-  // The SDK resolves and opens its sibling dylib from import.meta.url. Loading its
-  // virtual app.asar path makes dlopen fail even though electron-builder unpacked it.
-  return pathToFileURL(join(options.resourcesPath, 'app.asar.unpacked', 'node_modules', '@trycua', 'cua-driver', 'dist', 'index.js')).href;
+    : join(options.mainDir, '..', '..', 'native', 'xopc-desktop-driver', 'target', 'release', name);
 }
 
 export class DesktopEndpointHost {
@@ -110,13 +99,9 @@ export class DesktopEndpointHost {
       });
       options.embeddedBrowser.setControlBridge(this.embeddedBridge);
     }
-    // Dev launches out/main/index.js directly, so app.getAppPath() is not the repository root.
     const developmentBinary = app.isPackaged ? undefined : options.developmentComputerDriverPath;
     const binary = developmentBinary ?? resolveComputerDriverPath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDir: import.meta.dirname });
-    const sdkUrl = resolveComputerDriverSdkUrl({ packaged: app.isPackaged, resourcesPath: process.resourcesPath });
-    const loadSdk = sdkUrl ? () => import(/* @vite-ignore */ sdkUrl) : undefined;
-    this.broker = new ComputerBroker(new CuaComputerDriver(binary, app.isPackaged ? 'ai.xopc.xopc' : 'com.github.Electron', loadSdk, process.platform,
-      () => this.workspaceVisibility.active), {
+    this.broker = new ComputerBroker(new NativeHcuDriver(binary, app.isPackaged ? 'ai.xopc.xopc' : 'com.github.Electron', process.platform), {
       isVisible: () => this.visible(),
       requestApproval: (request, signal) => this.approve(request, signal),
       onStateChange: () => this.preview?.sync(),
@@ -142,8 +127,8 @@ export class DesktopEndpointHost {
   snapshot() { return { connected: !!this.claim, claim: this.claim, error: this.error, reenrollmentRequired: this.reenrollmentRequired,
     session: this.broker.snapshot(),
     platform: process.platform,
-    capabilities: { supported: process.platform === 'darwin' || (process.platform === 'win32' && process.arch === 'x64'), delivery: 'background',
-      textInput: process.platform === 'darwin' || (process.platform === 'win32' && process.arch === 'x64') },
+    capabilities: { supported: process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux', delivery: 'hybrid',
+      textInput: process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux' },
     permissions: { accessibility: process.platform === 'darwin' && systemPreferences.isTrustedAccessibilityClient(false),
       screenRecording: process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'unknown' } }; }
   async focusComputer(conversationId: string, previewId: string): Promise<void> {
@@ -435,7 +420,7 @@ export class DesktopEndpointHost {
         shell: { openExternalUrl: async (url) => { const normalized = normalizeExternalHttpUrl(url); if (!normalized) return { ok: false, error: 'Invalid URL' }; await shell.openExternal(normalized); return { ok: true }; } },
         system: { showEndpointNotification: async (input) => showEndpointNotification(input) },
       })).filter(definition => compatibility.payload?.deviceStateToolsV1 === true || !definition.descriptor.name.includes('.device.get_')),
-      ...(process.platform === 'darwin' || process.platform === 'win32' && process.arch === 'x64' ? [{
+      ...(process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux' ? [{
         descriptor: structuredClone(COMPUTER_DESCRIPTOR) as any, execute: async (args, context) => {
           const command = ComputerCommandSchema.parse(args);
           return executeComputerCommand(this.broker, command, context);

@@ -54,7 +54,8 @@ try {
   assert.equal(inventory.target.platform, 'win32'); assert.equal(inventory.target.arch, process.arch); assert(inventory.packages.length);
   assert.equal(inventory.signPathReady, false);
   const boundary = JSON.parse(await readFile(join(installed, 'resources/compliance/signing-boundary.json')));
-  assert(boundary.binaries.filter(b => /cua|rg.exe|\.node$/.test(b.file)).every(b => b.signing === 'third-party-do-not-resign'));
+  assert(boundary.binaries.filter(b => /rg\.exe|\.node$/.test(b.file)).every(b => b.signing === 'third-party-do-not-resign'));
+  assert(boundary.binaries.some(b => b.installedPath === 'resources/bin/xopc-desktop-driver.exe' && b.signing === 'project-built-helper'));
   report.checks.inventory = { packages: inventory.packages.length, files: Object.keys(inventory.files).length, reviewRequired: inventory.reviewRequired.length };
   const probe = createServer(); probe.listen(0, '127.0.0.1'); await once(probe, 'listening');
   const port = probe.address().port; await new Promise(r => probe.close(r));
