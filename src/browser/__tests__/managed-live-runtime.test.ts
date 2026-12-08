@@ -25,6 +25,7 @@ function createFixture() {
   const pinSession = vi.fn();
   const unpinSession = vi.fn();
   const setHumanControlled = vi.fn();
+  const suspendForTakeover = vi.fn();
   const resumeBrowserAssistance = vi.fn();
 
   const runtime = new ManagedBrowserLiveRuntime({
@@ -33,6 +34,7 @@ function createFixture() {
     pinSession,
     unpinSession,
     setHumanControlled,
+    suspendForTakeover,
     resumeBrowserAssistance,
   });
 
@@ -61,6 +63,7 @@ function createFixture() {
     pinSession,
     unpinSession,
     setHumanControlled,
+    suspendForTakeover,
     resumeBrowserAssistance,
     setRunActive: (next: boolean) => { runActive = next; },
   };
@@ -91,6 +94,10 @@ describe('ManagedBrowserLiveRuntime', () => {
       expect(f.waitForIdle).toHaveBeenCalledWith(f.conversationId);
       expect(f.pinSession).toHaveBeenCalledWith(f.conversationId);
       expect(f.setHumanControlled).toHaveBeenCalledWith(f.conversationId, true);
+      expect(f.suspendForTakeover).toHaveBeenCalledWith(f.conversationId, expect.objectContaining({
+        browserSessionId: 'browser-sess-1', url: 'https://app.example.test/login',
+      }));
+      expect(f.suspendForTakeover.mock.invocationCallOrder[0]).toBeGreaterThan(f.waitForIdle.mock.invocationCallOrder[0]!);
 
       // Other viewer is immediately privacy-paused without receiving any frame.
       await expect(pcWait).resolves.toEqual({ kind: 'privacy_paused' });

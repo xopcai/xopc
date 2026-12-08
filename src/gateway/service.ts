@@ -19,6 +19,7 @@ import type { AgentService } from '../agent/service.js';
 import { AutomationService, type AutomationEvent } from '../automations/index.js';
 import { CalendarService } from '../calendar/index.js';
 import { bootstrapApplicationStateSync } from '../bootstrap/application-state.js';
+import { requireBrowserAssistance } from '../browser/assistance.js';
 import { ManagedBrowserLiveRuntime } from '../browser/managed-live-runtime.js';
 import type { BrowserRuntime } from '../browser/runtime/browser-runtime.js';
 import { EmbeddedBrowserGrantRegistry } from '../browser/embedded/grant-registry.js';
@@ -251,6 +252,10 @@ export class GatewayService {
     pinSession: (conversationId) => this.managedBrowserRuntimes.get(conversationId)?.pinSession(conversationId),
     unpinSession: (conversationId) => this.managedBrowserRuntimes.get(conversationId)?.unpinSession(conversationId),
     setHumanControlled: (conversationId, active) => this.managedBrowserRuntimes.get(conversationId)?.setHumanControlled(conversationId, active),
+    suspendForTakeover: (conversationId, checkpoint) => {
+      const runId = this.agentRunner?.getActiveRunId(conversationId);
+      if (runId) requireBrowserAssistance(conversationId, runId, `managed-takeover:${runId}`, checkpoint);
+    },
     resumeBrowserAssistance: (conversationId, waitId) => this.resumeBrowserAssistance(conversationId, waitId),
     abortRun: async (conversationId) => {
       const activeRunId = this.agentRunner?.getActiveRunId(conversationId);

@@ -57,7 +57,7 @@ export function findDesktopManagedBrowserEndpoint(endpointTools: EndpointToolRun
  */
 export class DesktopManagedBrowserDriver implements BrowserDriver {
   readonly kind = 'desktop' as const;
-  private readonly sessions = new Map<string, { url: string; title: string; width: number; height: number }>();
+  private readonly sessions = new Map<string, { url: string; title: string; width: number; height: number; tabId?: string }>();
 
   constructor(private readonly options: DesktopManagedBrowserDriverOptions) {}
 
@@ -124,6 +124,7 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
       sessionId,
       getViewport,
       getUrl: () => this.sessions.get(sessionId)?.url ?? '',
+      getActiveTabId: () => this.sessions.get(sessionId)?.tabId,
       getTitle: async () => this.sessions.get(sessionId)?.title ?? 'Browser',
       startScreencast: async (onFrame: (frame: ManagedBrowserFrame) => void) => {
         let stopped = false;
@@ -216,6 +217,7 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
       if (state) {
         state.url = obs.url;
         state.title = obs.title;
+        state.tabId = obs.tabId;
       }
     }
     return reply.result;

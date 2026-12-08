@@ -277,10 +277,11 @@ export function AssistantResultTail({
     }
   }
   const productCount = productDeliveryReferences(visibleDeliveries, supersededFileReferences).length;
+  const browserArtifactIds = new Set(view.browserActivity?.files.map(file => file.artifactId));
   const allAttachments = [
     ...outcomeAttachments(view.outcome, language, view.resultRevision),
     ...standaloneAttachments(view.attachments, language),
-  ];
+  ].filter(item => !item.attachment.id || !browserArtifactIds.has(item.attachment.id));
   const isVersionedResult = (attachment: MessageAttachment) => Boolean(
     view.resultRevision && view.outcome?.deliverables.some(item => item.artifactId === attachment.id),
   );

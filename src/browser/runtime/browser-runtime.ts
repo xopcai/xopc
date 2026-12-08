@@ -128,13 +128,30 @@ export class BrowserRuntime {
     return this.driver?.getLiveHandle?.(session.id);
   }
 
+  getExtensionAssistanceTarget(taskKey: string): { endpointId: string; tabId: number; origin: string } | undefined {
+    const session = this.sessionsByTask.get(taskKey);
+    if (!session?.observation || this.driver?.kind !== 'extension') return undefined;
+    const endpointId = this.driver.previewEndpoint?.(session.id);
+    const tabId = Number(session.observation.tabId);
+    const origin = parseHttpOrigin(session.observation.url);
+    if (endpointId && origin && Number.isSafeInteger(tabId) && tabId > 0) return { endpointId, tabId, origin };
+    return undefined;
+  }
+
   async waitForIdle(taskKey: string, timeoutMs = 5_000): Promise<void> {
     const active = this.activeActions.get(taskKey);
     if (!active) return;
-    await Promise.race([
-      active.catch(() => {}),
-      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
-    ]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        active.catch(() => {}),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('A browser action is still in progress. Try taking over again.')), timeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async execute(taskKey: string, input: BrowserActionInput, signal?: AbortSignal): Promise<BrowserControlResult> {
@@ -227,7 +244,7 @@ export class BrowserRuntime {
         if (previousOrigin && nextOrigin && previousOrigin !== nextOrigin) {
           this.options.uploadStaging?.clearTaskUploads(taskKey);
         }
-        if (obs.visual && this.options.uploadStaging) {
+        if (obs.visual && !obs.siteIssue && this.options.uploadStaging) {
           try {
             const savedPath = this.options.uploadStaging.saveScreenshotArtifact(taskKey, obs.visual, obs.revision);
             result.receipt.screenshotPath = savedPath;
@@ -242,6 +259,7 @@ export class BrowserRuntime {
         }
         if (obs.downloads?.length) {
           for (const download of obs.downloads) {
+            if (download.failed) continue;
             this.hostFacts.recordArtifact(taskKey, {
               kind: 'download',
               path: download.path,

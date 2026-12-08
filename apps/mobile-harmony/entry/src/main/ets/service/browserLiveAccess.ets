@@ -85,6 +85,13 @@ interface ManagedOptionalEpochBody {
   epoch?: number;
 }
 
+interface ManagedBrowserTargetBody {
+  clientId: string;
+  epoch?: number;
+  browserSessionId?: string;
+  assistanceId?: string;
+}
+
 interface ManagedViewportBody {
   clientId: string;
   preset: BrowserViewportPreset;
@@ -260,8 +267,8 @@ export class BrowserLiveAccess {
     return parseBrowserLiveStatus(JSON.parse(raw) as Object);
   }
 
-  async takeover(conversationId: string, clientId: string): Promise<BrowserLiveStatus> {
-    const body: ManagedClientBody = { clientId };
+  async takeover(conversationId: string, clientId: string, target?: BrowserLiveStatus): Promise<BrowserLiveStatus> {
+    const body: ManagedBrowserTargetBody = { clientId, browserSessionId: target?.browserSessionId, assistanceId: target?.assistanceId };
     const raw = await gatewaySession.request(
       '/api/browser/managed/' + encodeURIComponent(conversationId) + '/takeover',
       'POST',
@@ -294,8 +301,10 @@ export class BrowserLiveAccess {
     return parseEnvelopeStatus(raw);
   }
 
-  async handback(conversationId: string, clientId: string, epoch?: number): Promise<BrowserLiveStatus> {
-    const body: ManagedOptionalEpochBody = epoch !== undefined ? { clientId, epoch } : { clientId };
+  async handback(conversationId: string, clientId: string, epoch?: number, target?: BrowserLiveStatus): Promise<BrowserLiveStatus> {
+    const body: ManagedBrowserTargetBody = {
+      clientId, epoch, browserSessionId: target?.browserSessionId, assistanceId: target?.assistanceId
+    };
     const raw = await gatewaySession.request(
       '/api/browser/managed/' + encodeURIComponent(conversationId) + '/handback',
       'POST',
@@ -722,7 +731,7 @@ export class XopcBrowserLiveController {
     this.resetZoom();
     this.applyPrivacyMode(true);
     try {
-      const next = await this.access.takeover(conversationId, this.clientId());
+      const next = await this.access.takeover(conversationId, this.clientId(), this.statusFor(conversationId));
       this.inputSeq = 0;
       this.updateStatusCache(conversationId, next);
       this.ensureStreamStarted(next);
@@ -795,7 +804,7 @@ export class XopcBrowserLiveController {
     this.applyPrivacyMode(false);
     this.stopHeartbeatLoop();
     try {
-      const next = await this.access.handback(convId, this.clientId(), epoch);
+      const next = await this.access.handback(convId, this.clientId(), epoch, this.status);
       this.updateStatusCache(convId, next);
       this.displayMode = 'mini';
     } catch (error) {

@@ -16,6 +16,10 @@ vi.mock('@/features/gateway/gateway-realtime', () => ({
   sendGatewayBrowserPreview: realtime.send,
   listenGatewayBrowserPreview: realtime.listen,
 }));
+vi.mock('../managed-browser-control', async importOriginal => ({
+  ...await importOriginal<typeof import('../managed-browser-control')>(),
+  useBrowserPreviewStatus: () => ({ data: undefined }),
+}));
 
 beforeEach(() => {
   realtime.send.mockClear();

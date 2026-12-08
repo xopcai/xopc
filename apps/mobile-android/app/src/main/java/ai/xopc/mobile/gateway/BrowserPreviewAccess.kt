@@ -159,12 +159,14 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
 
   suspend fun available(gatewayId: String, conversationId: String): Boolean = status(gatewayId, conversationId).available
 
-  suspend fun managedTakeover(gatewayId: String, conversationId: String, clientId: String): BrowserPreviewStatus =
+  suspend fun managedTakeover(
+    gatewayId: String, conversationId: String, clientId: String, target: BrowserPreviewStatus?,
+  ): BrowserPreviewStatus =
     runInterruptible(Dispatchers.IO) {
       val raw = gateway.request(
         "/api/browser/managed/$conversationId/takeover",
         method = "POST",
-        body = JSONObject().put("clientId", clientId).toString(),
+        body = managedTargetBody(clientId, target).toString(),
         expectedGatewayId = gatewayId,
       )
       parseStatus(JSONObject(raw).getJSONObject("payload"))
@@ -194,9 +196,11 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
     }
   }
 
-  suspend fun managedHandback(gatewayId: String, conversationId: String, clientId: String, epoch: Int?): BrowserPreviewStatus? =
+  suspend fun managedHandback(
+    gatewayId: String, conversationId: String, clientId: String, epoch: Int?, target: BrowserPreviewStatus?,
+  ): BrowserPreviewStatus? =
     runInterruptible(Dispatchers.IO) {
-      val body = JSONObject().put("clientId", clientId)
+      val body = managedTargetBody(clientId, target)
       if (epoch != null && epoch > 0) body.put("epoch", epoch)
       val raw = gateway.request(
         "/api/browser/managed/$conversationId/handback",
@@ -205,6 +209,12 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
         expectedGatewayId = gatewayId,
       )
       JSONObject(raw).optJSONObject("payload")?.let(::parseStatus)
+    }
+
+  private fun managedTargetBody(clientId: String, target: BrowserPreviewStatus?): JSONObject =
+    JSONObject().put("clientId", clientId).apply {
+      target?.browserSessionId?.let { put("browserSessionId", it) }
+      target?.assistanceId?.let { put("assistanceId", it) }
     }
 
   suspend fun managedViewport(

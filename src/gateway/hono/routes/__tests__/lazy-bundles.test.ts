@@ -434,6 +434,9 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/browser/status')?.id).toBe('browser');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/managed/conv-1/viewport')?.id).toBe('browser');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/managed/conv-1/stop')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser/extension/conv-1/assistance')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser/extension/conv-1/handback')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser-other/extension/conv-1/handback')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/browser-other/managed/conv-1/viewport')).toBeUndefined();
   });
   it('maps runtime tool management without capturing neighboring prefixes', () => {

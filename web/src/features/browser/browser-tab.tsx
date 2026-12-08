@@ -2,6 +2,7 @@ import { ArrowLeft, ArrowRight, Bot, ExternalLink, Globe, Hand, Info, KeyRound, 
 import { useContext, useEffect, useRef, useState } from 'react';
 
 import { WorkspaceTreeControlContext } from '@/features/right-workspace/workspace-context';
+import { useManagedBrowserControl } from '@/features/browser-preview/managed-browser-control';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import { readLocalSessionDraft } from '@/features/chat/session/local-session-drafts';
@@ -51,6 +52,12 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   const [busyAction, setBusyAction] = useState(false);
   const [availability, setAvailability] = useState<EmbeddedBrowserAvailability | null>(null);
   const api = window.electronAPI?.browser;
+  const managedState = state?.managed;
+  const managedAttached = Boolean(managedState && managedState.status !== 'idle');
+  const managed = useManagedBrowserControl(scope, tab.id, active && managedAttached, managedState?.sessionId);
+  const managedStatus = managed.status;
+  const managedActive = managedAttached && (!managed.resolved || Boolean(managedStatus));
+  const canUseNativePage = !managedActive || managedStatus?.ownControl === true;
 
   useEffect(() => {
     if (!api || !identity) return;
@@ -81,7 +88,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   }, [active, api]);
 
   useEffect(() => { if (!editing && state?.url) setAddress(state.url); }, [editing, state?.url]);
-  useBrowserLayout(content, state?.id, active && Boolean(state?.url) && !state?.error && !state?.crashed && !chooseSearch);
+  useBrowserLayout(content, state?.id, active && canUseNativePage && Boolean(state?.url) && !state?.error && !state?.crashed && !chooseSearch);
 
   useEffect(() => {
     if (!active) return;
@@ -107,7 +114,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   }, [active, tab.id]);
 
   async function navigate(selectedEngine = engine) {
-    if (!api || !state) return;
+    if (!api || !state || !canUseNativePage) return;
     try {
       const url = resolveBrowserInput(address, selectedEngine);
       if (!url) { setChooseSearch(Boolean(address.trim())); return; }
@@ -117,7 +124,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   }
 
   function command(action: 'back' | 'forward' | 'reload' | 'stop') {
-    if (!api || !state) return;
+    if (!api || !state || !canUseNativePage) return;
     setError('');
     void api.command(state.id, action).catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }
@@ -259,7 +266,6 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
 
   const control = 'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-30';
   const controlState = state?.control;
-  const managedState = state?.managed;
   const isManagedTab = Boolean(managedState || tab.id.startsWith('managed-browser:'));
   const handoffState = state?.handoff;
   const isSecureUrl = Boolean(state?.url?.startsWith('https://'));
@@ -326,11 +332,29 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
         <button type="button" className={control} aria-label={zh ? '在系统浏览器打开' : 'Open in system browser'} disabled={!state?.url} onClick={() => { if (state?.url) void window.electronAPI?.shell?.openExternalUrl(state.url).catch((e) => setError(e instanceof Error ? e.message : String(e))); }}><ExternalLink className="size-3.5" /></button>
       </form>
 
-      {managedState?.status === 'needs_user' ? (
-        <div role="status" className="flex items-center justify-between gap-2 border-b border-edge bg-surface-inset px-3 py-1.5 text-xs text-fg">
-          <span className="min-w-0 truncate">
-            {managedState.reason || (zh ? '请直接在下方网页完成登录或验证，完成后在聊天中回复继续。' : 'Complete login or verification directly in the page below, then reply in chat to continue.')}
+      {managedActive ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-surface-inset px-3 py-2 text-xs text-fg">
+          <span role="status" className="min-w-0">
+            {managedStatus?.ownControl
+              ? (zh ? '由你操作' : 'You have control')
+              : managedStatus?.privacyPaused
+                ? (zh ? '另一台设备正在操作' : 'Another device has control')
+                : managedStatus?.assistanceStatus === 'queued' || managedStatus?.assistanceStatus === 'resuming'
+                  ? (zh ? '正在恢复' : 'Resuming')
+                  : managedStatus?.status === 'needs_user' || managedState?.status === 'needs_user'
+                    ? (zh ? '等待你操作网页' : 'Waiting for you to use the page')
+                    : (zh ? 'Agent 正在操作' : 'Agent is operating the browser')}
           </span>
+          {managedStatus && !managedStatus.privacyPaused ? (
+            <button type="button" className="rounded-md border border-edge px-2 py-1 disabled:opacity-50"
+              disabled={managed.busy || managedStatus.assistanceStatus === 'queued' || managedStatus.assistanceStatus === 'resuming'}
+              onClick={() => void managed.changeControl(managedStatus.ownControl ? 'handback' : 'takeover')}>
+              {managedStatus.ownControl
+                ? (zh ? '交还给 Agent' : 'Return control to Agent')
+                : (zh ? '我来操作' : 'Take over')}
+            </button>
+          ) : null}
+          {managed.error ? <p role="alert" className="w-full text-fg-muted">{managed.error}</p> : null}
         </div>
       ) : null}
 
@@ -415,7 +439,15 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
       {state?.notice ? <p role="status" className="border-b border-edge px-3 py-2 text-xs text-fg-muted">{state.notice}</p> : null}
       {chooseSearch ? <div role="dialog" aria-label={zh ? '选择搜索引擎' : 'Choose a search engine'} className="border-b border-edge p-4 text-sm"><p>{zh ? '选择搜索引擎后才会提交这次搜索。' : 'Choose where to send this search.'}</p><div className="mt-3 flex gap-3">{(['duckduckgo', 'google', 'bing'] as const).map((value) => <button key={value} type="button" className="rounded-lg border border-edge px-3 py-2 hover:bg-surface-hover" onClick={() => { setEngine(value); void navigate(value); }}>{value === 'duckduckgo' ? 'DuckDuckGo' : value === 'google' ? 'Google' : 'Bing'}</button>)}<button type="button" onClick={() => setChooseSearch(false)}>{zh ? '取消' : 'Cancel'}</button></div></div> : null}
       <div ref={content} className="relative min-h-0 flex-1 overflow-hidden bg-surface-base" data-browser-surface>
-        {!state && error ? <div className="p-8 text-sm text-fg-muted">{zh ? '无法创建浏览器标签。关闭其他网页后重试。' : 'Browser tab could not be created. Close another page and try again.'}</div> : !state ? <div className="space-y-4 p-6"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-40 w-full" /></div> : state.error ? <div role="alert" className="p-8"><p className="text-sm text-fg-muted">{state.error}</p><button type="button" className="mt-4 text-accent" onClick={() => command('reload')}>{zh ? '重试' : 'Retry'}</button></div> : !state.url ? <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-fg-muted"><Globe className="size-9" /><h2 className="text-lg text-fg">{zh ? '浏览网页' : 'Browse the web'}</h2><p className="text-sm">{zh ? '输入网址开始。网页内容不会自动发送到聊天。' : 'Enter an address to begin. Pages are not automatically shared with chat.'}</p></div> : null}
+        {!canUseNativePage ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-fg-muted">
+            {!managedStatus?.privacyPaused ? (
+              <button type="button" className="text-accent" onClick={() => useRightWorkspaceStore.getState().openBrowserPreview(scope, 'managed')}>
+                {zh ? '查看实时画面' : 'View live browser'}
+              </button>
+            ) : (zh ? '画面已暂停共享' : 'Preview sharing is paused')}
+          </div>
+        ) : !state && error ? <div className="p-8 text-sm text-fg-muted">{zh ? '无法创建浏览器标签。关闭其他网页后重试。' : 'Browser tab could not be created. Close another page and try again.'}</div> : !state ? <div className="space-y-4 p-6"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-40 w-full" /></div> : state.error ? <div role="alert" className="p-8"><p className="text-sm text-fg-muted">{state.error}</p><button type="button" className="mt-4 text-accent" onClick={() => command('reload')}>{zh ? '重试' : 'Retry'}</button></div> : !state.url ? <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-fg-muted"><Globe className="size-9" /><h2 className="text-lg text-fg">{zh ? '浏览网页' : 'Browse the web'}</h2><p className="text-sm">{zh ? '输入网址开始。网页内容不会自动发送到聊天。' : 'Enter an address to begin. Pages are not automatically shared with chat.'}</p></div> : null}
       </div>
     </div>
   );
@@ -429,7 +461,7 @@ export function useBrowserEvents() {
     } else if (event.kind === 'focus-address') {
       window.dispatchEvent(new CustomEvent('browser-focus-address', { detail: event.workspaceTabId }));
     } else if (event.kind === 'open-managed-tab') {
-      useRightWorkspaceStore.getState().openManagedBrowserTab(event.workspaceTabId, event.scope, event.title, event.url);
+      useRightWorkspaceStore.getState().openManagedBrowserTab(event.workspaceTabId, event.scope, event.title, event.url, false);
     } else {
       const store = useRightWorkspaceStore.getState();
       const count = Object.values(store.panes).flatMap((p) => p.tabs).filter((t) => t.kind === 'browser').length;

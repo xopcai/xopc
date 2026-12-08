@@ -1319,7 +1319,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
 
       if (browserStopped) {
         const wait = browserAssistance(conversationId);
-        const text = `需要你在浏览器中完成一步操作。${browserNotice ? ` ${browserNotice}\n` : '\n'}请点击“查看浏览器”并“接管浏览器”，完成后点击“完成，继续任务”，我会从当前页面继续原任务。`;
+        const text = `需要你在浏览器中完成一步操作。${browserNotice ? ` ${browserNotice}` : ''}`;
         const notice: AssistantMessage = { role: 'assistant', content: [{ type: 'text', text }],
           api: resolvedModel.api, provider: resolvedModel.provider, model: resolvedModel.id,
           usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
