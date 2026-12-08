@@ -79,6 +79,7 @@ function collectModelPolicy(out: CollectedReference[], value: unknown, location:
   }
   collectToolModel(out, policy.imageUnderstanding, `${location}.imageUnderstanding`);
   collectToolModel(out, policy.computerUse, `${location}.computerUse`, 'computer-use');
+  collectToolModel(out, policy.computerGrounding, `${location}.computerGrounding`);
   collectToolModel(
     out,
     policy.imageGeneration,

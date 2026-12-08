@@ -181,7 +181,7 @@ SectionEnd
     assert.ok(!existsSync(join(newDirectory, 'new-marker')));
     assert.equal(processScript('force').status, 0, 'must stop only the registered old app');
     report.checks.push('changed directory, registry discovery, silent cancellation and scoped force');
-    const helper = await keeper(join(oldDirectory, 'resources/bin/cua-driver.exe'));
+    const helper = await keeper(join(oldDirectory, 'resources/bin/xopc-desktop-driver.exe'));
     assert.equal(processScript('check').status, 10, 'orphaned helper must block replacement');
     assert.equal(processScript('force').status, 0, 'must reap helper without its parent');
     report.checks.push('orphaned native helper detected and stopped');

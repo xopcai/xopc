@@ -50,13 +50,8 @@ extraResources:
   - from: _pack-resources/computer-driver
     to: bin
     filter:
-      - cua-driver
-      - cua-driver.exe
-      - cua-driver-uia.exe
-      - cua-cursor-theme.exe
-      - cua_driver_sdk.dll
-      - cua_driver_node_runtime.node
-      - computer-driver-LICENSE.txt
+      - xopc-desktop-driver
+      - xopc-desktop-driver.exe
   - from: _pack-resources/rg
     to: bin
     filter:

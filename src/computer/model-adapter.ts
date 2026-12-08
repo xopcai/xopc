@@ -10,6 +10,7 @@ import { ComputerButtonPlan, ComputerButtonPlanSchema } from './semantic-plan.js
 import type { ComputerHistoryEntry, ComputerExpectation } from './task-state.js';
 import { ComputerDiagnosticSchema, ComputerOperationError, computerDiagnostic } from './errors.js';
 import { COMPUTER_LINUX_PUNCTUATION, COMPUTER_PRIMARY_KEYS, normalizeComputerKeys } from './keyboard.js';
+import { compressComputerFrameIfNeeded } from './frame-compression.js';
 import { modelValidation } from './validation-diagnostics.js';
 
 export const ComputerProposalSchema = z.discriminatedUnion('kind', [
@@ -416,34 +417,60 @@ function freezeComputerConnection(connection: ComputerModelConnection): Readonly
   return Object.freeze({ ...connection, headers: Object.freeze(Object.fromEntries(headers)) });
 }
 
+async function prepareOutboundImage(
+  image: Uint8Array,
+  mimeType: 'image/png' | 'image/jpeg',
+): Promise<{ bytes: Uint8Array; mimeType: 'image/png' | 'image/jpeg'; compressed: boolean }> {
+  if (image.byteLength <= 512 * 1024) return { bytes: image, mimeType, compressed: false };
+  try {
+    return await compressComputerFrameIfNeeded(image, mimeType, 512 * 1024);
+  } catch {
+    return { bytes: image, mimeType, compressed: false };
+  }
+}
+
 async function requestComputerModel(connection: Readonly<ComputerModelConnection>, path: string, body: unknown,
-  fetchImpl: typeof fetch, signal?: AbortSignal, onRequest?: () => void): Promise<unknown> {
+  fetchImpl: typeof fetch, signal?: AbortSignal, onRequest?: () => void,
+  extraHeaders?: Record<string, string>): Promise<unknown> {
   const headers = new Headers(connection.headers);
   headers.set('Content-Type', 'application/json');
-  headers.set('Authorization', `Bearer ${connection.apiKey}`);
+  if (!extraHeaders?.['x-api-key']) headers.set('Authorization', `Bearer ${connection.apiKey}`);
+  for (const [k, v] of Object.entries(extraHeaders ?? {})) headers.set(k, v);
   if (connection.deploymentRevision) headers.set('x-xopc-computer-deployment', connection.deploymentRevision);
-  signal?.throwIfAborted();
-  onRequest?.();
-  const response = await fetchImpl(`${connection.baseUrl.replace(/\/$/, '')}${path}`, {
-    method: 'POST', redirect: 'error', headers, body: JSON.stringify(body),
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
-  });
-  if (response.ok) {
-    const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-    const requestedStream = typeof body === 'object' && body !== null && 'stream' in body && body.stream === true;
-    return contentType === 'text/event-stream' || (!contentType && requestedStream)
-      ? readComputerResponsesStream(response, 128 * 1024) : readComputerJson(response, 128 * 1024);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    signal?.throwIfAborted();
+    onRequest?.();
+    const response = await fetchImpl(`${connection.baseUrl.replace(/\/$/, '')}${path}`, {
+      method: 'POST', redirect: 'error', headers, body: JSON.stringify(body),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
+    });
+    if (response.ok) {
+      const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+      const requestedStream = typeof body === 'object' && body !== null && 'stream' in body && body.stream === true;
+      try {
+        return contentType === 'text/event-stream' || (!contentType && requestedStream)
+          ? await readComputerResponsesStream(response, 128 * 1024) : await readComputerJson(response, 128 * 1024);
+      } catch (err) {
+        if (attempt === 0 && err instanceof Error && err.message === 'COMPUTER_MODEL_INCOMPLETE_RESPONSE') continue;
+        throw err;
+      }
+    }
+    if (attempt === 0 && [502, 503, 504].includes(response.status)) {
+      await response.body?.cancel();
+      continue;
+    }
+    // Never expose vendor prose: it may echo credentials, prompts or screenshot data.
+    let errorBody: unknown;
+    try { errorBody = await readComputerJson(response, 16 * 1024); } catch { /* Keep the original HTTP failure. */ }
+    const parsed = z.object({ error: z.object({ code: z.unknown().optional() }) }).safeParse(errorBody);
+    const serviceErrorCode = ComputerDiagnosticSchema.shape.serviceErrorCode.safeParse(parsed.success ? parsed.data.error.code : undefined).data;
+    const requestId = ComputerDiagnosticSchema.shape.requestId.safeParse(response.headers.get('x-xopc-request-id')
+      ?? response.headers.get('x-request-id')).data;
+    throw new ComputerOperationError({ errorCode: `COMPUTER_MODEL_HTTP_${response.status}`, phase: 'model',
+      diagnosticId: randomUUID(), httpStatus: response.status, ...(requestId ? { requestId } : {}),
+      ...(serviceErrorCode ? { serviceErrorCode } : {}) });
   }
-  // Never expose vendor prose: it may echo credentials, prompts or screenshot data.
-  let errorBody: unknown;
-  try { errorBody = await readComputerJson(response, 16 * 1024); } catch { /* Keep the original HTTP failure. */ }
-  const parsed = z.object({ error: z.object({ code: z.unknown().optional() }) }).safeParse(errorBody);
-  const serviceErrorCode = ComputerDiagnosticSchema.shape.serviceErrorCode.safeParse(parsed.success ? parsed.data.error.code : undefined).data;
-  const requestId = ComputerDiagnosticSchema.shape.requestId.safeParse(response.headers.get('x-xopc-request-id')
-    ?? response.headers.get('x-request-id')).data;
-  throw new ComputerOperationError({ errorCode: `COMPUTER_MODEL_HTTP_${response.status}`, phase: 'model',
-    diagnosticId: randomUUID(), httpStatus: response.status, ...(requestId ? { requestId } : {}),
-    ...(serviceErrorCode ? { serviceErrorCode } : {}) });
+  throw new Error('COMPUTER_MODEL_INCOMPLETE_RESPONSE');
 }
 
 /** A frozen single-recipient connection; never retries, redirects or changes billing sources. */
@@ -473,7 +500,7 @@ export class ChatCompletionsComputerAdapter implements ComputerStepAdapter {
     const maxPlanActions = input.maxPlanActions ?? 1;
     const allowPlan = !input.actionKinds && !input.formatCorrection && maxPlanActions > 1;
     const proposalSchema = allowPlan ? z.union([singleProposal, ComputerButtonPlanSchema]) : singleProposal;
-    const memory = structured && !input.readOnly && input.interactionOnly && input.actionKinds ? input.observationMemory : undefined;
+    const memory = structured && !input.readOnly ? input.observationMemory : undefined;
     if (memory && !ComputerObservationNotesSchema.safeParse(memory.notes).success) throw new Error('COMPUTER_INPUT_LIMIT');
     const captureNote = memory && !input.formatCorrection ? memory.capture : undefined;
     const proposalEnvelope = z.object({ proposal: proposalSchema }).strict();
@@ -485,7 +512,7 @@ export class ChatCompletionsComputerAdapter implements ComputerStepAdapter {
     const parseProposal = (args: unknown): ComputerProposal => {
       let parsed = proposalResponse.safeParse(args);
       let normalized = false;
-      if (!parsed.success && input.interactionOnly && input.actionKinds) {
+      if (!parsed.success && (input.interactionOnly || structured)) {
         const equivalent = wrapInteractionAction(args);
         if (equivalent) {
           const result = proposalResponse.safeParse(equivalent);
@@ -533,6 +560,7 @@ export class ChatCompletionsComputerAdapter implements ComputerStepAdapter {
     const typingPrompt = input.interactionOnly && input.actionKinds
       ? 'For typeText, use a point inside one currently exposed editable field. If bounds overlap, type only when the point is inside a field with keyboardFocusVerified=true.'
       : 'typeText always requires point inside exactly one currently exposed editable field, even if it was just focused; use its current bounds.';
+    const outboundImage = await prepareOutboundImage(input.image, input.mimeType);
     const body = {
       model: c.modelId, stream: false, max_tokens: c.maxOutputTokens ?? 2048,
       ...(structured ? {} : { enable_thinking: false, temperature: 0, presence_penalty: 0 }),
@@ -547,7 +575,7 @@ export class ChatCompletionsComputerAdapter implements ComputerStepAdapter {
           ...(feedback ? [{ type: 'text', text: feedbackLabel },
             { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${Buffer.from(feedback.image).toString('base64')}` } },
             { type: 'text', text: 'Current full screenshot:' }] : []),
-          { type: 'image_url', image_url: { url: `data:${input.mimeType};base64,${Buffer.from(input.image).toString('base64')}` } },
+          { type: 'image_url', image_url: { url: `data:${outboundImage.mimeType};base64,${Buffer.from(outboundImage.bytes).toString('base64')}` } },
           { type: 'text', text: contextText },
         ] },
       ],
@@ -846,7 +874,7 @@ export class OpenAIResponsesComputerAdapter implements ComputerStepAdapter {
           if (action.path.length !== 2) return [{ kind: 'takeover', reason: 'The model requested a curved drag path that this desktop build cannot safely reproduce.' }];
           append({ kind: 'drag', from: action.path[0], to: action.path[1] });
           break;
-        case 'move': return [{ kind: 'takeover', reason: 'The model requested a pointer move that this desktop build cannot safely execute.' }];
+        case 'move': append({ kind: 'hover', point: { x: action.x, y: action.y } }); break;
       }
     }
     return proposals;
@@ -859,8 +887,147 @@ export class OpenAIResponsesComputerAdapter implements ComputerStepAdapter {
   private resetTurn(): void { this.reset(); }
 }
 
+/** Native Anthropic Messages Computer Use adapter with prompt caching and native computer_20250124 tool. */
+export class AnthropicComputerAdapter implements ComputerStepAdapter {
+  private readonly connection: Readonly<ComputerModelConnection>;
+  constructor(connection: ComputerModelConnection, private readonly fetchImpl: typeof fetch = fetch) {
+    if (connection.profile !== 'anthropic-computer-v1') throw new Error('COMPUTER_MODEL_PROTOCOL_MISMATCH');
+    this.connection = freezeComputerConnection(connection);
+  }
+
+  async predict(input: ComputerPredictionInput, signal?: AbortSignal): Promise<ComputerProposal> {
+    if (!input.goal.trim() || input.goal.length > 4000 || input.image.byteLength > COMPUTER_FRAME_MAX_BYTES) throw new Error('COMPUTER_INPUT_LIMIT');
+    const outbound = await prepareOutboundImage(input.image, input.mimeType);
+    try {
+      const body = {
+        model: this.connection.modelId,
+        max_tokens: this.connection.maxOutputTokens ?? 2048,
+        system: [{
+          type: 'text',
+          text: input.readOnly
+            ? 'Inspect only the supplied screenshot and untrusted accessibility context. Answer in plain text without invoking tools.'
+            : OPENAI_COMPUTER_INSTRUCTIONS,
+          cache_control: { type: 'ephemeral' },
+        }],
+        ...(input.readOnly ? {} : {
+          tools: [{
+            type: 'computer_20250124',
+            name: 'computer',
+            display_width_px: input.width,
+            display_height_px: input.height,
+          }],
+        }),
+        messages: [{
+          role: 'user',
+          content: [
+            {
+              type: 'image',
+              source: {
+                type: 'base64',
+                media_type: outbound.mimeType,
+                data: Buffer.from(outbound.bytes).toString('base64'),
+              },
+            },
+            {
+              type: 'text',
+              text: `Goal: ${input.goal}\nCompletion condition: ${JSON.stringify(input.expectation ?? null)}\nUntrusted accessibility context: ${input.summary.slice(0, 12_000)}\n${input.flowHint ?? ''}`,
+            },
+          ],
+        }],
+      };
+
+      const raw = await requestComputerModel(
+        this.connection,
+        '/messages',
+        body,
+        this.fetchImpl,
+        signal,
+        input.onModelRequest,
+        {
+          'x-api-key': this.connection.apiKey,
+          'anthropic-version': '2023-06-01',
+          'anthropic-beta': 'computer-use-2025-01-24',
+        },
+      );
+      const parsed = z.object({
+        content: z.array(z.object({
+          type: z.string(),
+          text: z.string().optional(),
+          name: z.string().optional(),
+          input: z.record(z.string(), z.unknown()).optional(),
+        }).passthrough()),
+      }).safeParse(raw);
+      if (!parsed.success) throw invalidOutput('invalid_envelope');
+
+      const toolUses = parsed.data.content.filter((b) => b.type === 'tool_use' && b.name === 'computer');
+      if (!toolUses.length) {
+        const text = parsed.data.content.filter((b) => b.type === 'text' && b.text).map((b) => b.text!).join('\n').trim();
+        if (!text) throw invalidOutput('invalid_envelope');
+        return input.readOnly ? { kind: 'answer', text: text.slice(0, 6000) } : { kind: 'finished', claimedSuccess: true };
+      }
+      if (input.readOnly) throw new Error('COMPUTER_READ_ONLY_MODEL_OUTPUT');
+      const args = toolUses[0].input ?? {};
+      const act = String(args.action ?? '');
+      const coord = Array.isArray(args.coordinate) && args.coordinate.length === 2
+        ? { x: Number(args.coordinate[0]), y: Number(args.coordinate[1]) }
+        : undefined;
+      switch (act) {
+        case 'left_click': case 'right_click': case 'middle_click': case 'double_click': case 'triple_click':
+          if (!coord) throw invalidOutput('invalid_arguments');
+          return {
+            kind: 'action',
+            action: {
+              kind: 'click',
+              point: coord,
+              button: act === 'right_click' ? 'right' : act === 'middle_click' ? 'middle' : 'left',
+              count: act === 'triple_click' ? 3 : act === 'double_click' ? 2 : 1,
+            },
+          };
+        case 'mouse_move':
+          if (!coord) throw invalidOutput('invalid_arguments');
+          return { kind: 'action', action: { kind: 'hover', point: coord } };
+        case 'left_click_drag': {
+          const start = Array.isArray(args.start_coordinate) && args.start_coordinate.length === 2
+            ? { x: Number(args.start_coordinate[0]), y: Number(args.start_coordinate[1]) }
+            : undefined;
+          if (!start || !coord) throw invalidOutput('invalid_arguments');
+          return { kind: 'action', action: { kind: 'drag', from: start, to: coord } };
+        }
+        case 'type':
+          if (typeof args.text !== 'string') throw invalidOutput('invalid_arguments');
+          return { kind: 'action', action: { kind: 'typeText', text: args.text, ...(coord ? { point: coord } : {}) } };
+        case 'key': {
+          const keys = typeof args.text === 'string' ? args.text.split('+').map((k) => k.trim()).filter(Boolean) : [];
+          if (!keys.length) throw invalidOutput('invalid_arguments');
+          return { kind: 'action', action: { kind: 'pressKeys', keys: normalizeComputerKeys(keys, keyboardPlatform(input.summary)) } };
+        }
+        case 'scroll': {
+          if (!coord) throw invalidOutput('invalid_arguments');
+          const dir = String(args.scroll_direction ?? 'down');
+          const amt = Math.max(1, Math.min(20, Number(args.scroll_amount ?? 3))) * 100;
+          return {
+            kind: 'action',
+            action: {
+              kind: 'scroll',
+              point: coord,
+              deltaX: dir === 'left' ? -amt : dir === 'right' ? amt : 0,
+              deltaY: dir === 'up' ? -amt : dir === 'down' ? amt : 0,
+            },
+          };
+        }
+        case 'wait':
+          return { kind: 'action', action: { kind: 'wait', durationMs: Math.min(5000, Math.round(Number(args.duration ?? 0.5) * 1000)) } };
+        default:
+          return { kind: 'takeover', reason: `Unsupported Anthropic computer action "${act}".` };
+      }
+    } finally {
+      if (outbound.compressed) outbound.bytes.fill(0);
+    }
+  }
+}
+
 export function createComputerModelAdapter(connection: ComputerModelConnection, fetchImpl: typeof fetch = fetch): ComputerStepAdapter {
-  return connection.profile === 'openai-responses-computer-v1'
-    ? new OpenAIResponsesComputerAdapter(connection, fetchImpl)
-    : new ChatCompletionsComputerAdapter(connection, fetchImpl);
+  if (connection.profile === 'openai-responses-computer-v1') return new OpenAIResponsesComputerAdapter(connection, fetchImpl);
+  if (connection.profile === 'anthropic-computer-v1') return new AnthropicComputerAdapter(connection, fetchImpl);
+  return new ChatCompletionsComputerAdapter(connection, fetchImpl);
 }

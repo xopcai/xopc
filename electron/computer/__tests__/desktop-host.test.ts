@@ -26,10 +26,10 @@ vi.mock('node:fs/promises', () => ({
 vi.mock('../../../src/infra/write-file-atomic.js', () => ({ writeTextAtomic: state.atomicWrite }));
 vi.mock('../../ipc/system-settings-ipc.js', () => ({ showEndpointNotification: vi.fn(), getElectronShellLanguage: () => state.language }));
 vi.mock('../../ipc/file-ipc.js', () => ({ MIME_TYPE_BY_EXTENSION: {} }));
-vi.mock('../cua-driver.js', () => ({ CuaComputerDriver: class {
+vi.mock('../native-hcu-driver.js', () => ({ NativeHcuDriver: class {
   async discover() { return [{ appId: 'com.example.Notes', name: 'Notes', running: true }]; }
   async resolveTarget() { return { appId: 'com.example.Notes', pid: 1, processIdentity: '1:1', windowId: '1', width: 800, height: 600, geometryRevision: '1' }; }
-  async observe() { return { target: await this.resolveTarget(), summary: 'Notes', stateDigest: 'stable', focusedEditableRef: 'e1', image: new Uint8Array([1]), mimeType: 'image/png', imageWidth: 800, imageHeight: 600 }; }
+  async observe() { return { target: await this.resolveTarget(), summary: 'Notes', stateDigest: 'stable', layoutDigest: 'stable', focusedEditableRef: 'e1', image: new Uint8Array([1]), mimeType: 'image/png', imageWidth: 800, imageHeight: 600 }; }
   async perform() {}
   async stop() {}
 } }));
@@ -46,33 +46,27 @@ vi.mock('@xopcai/realtime-client', async (importOriginal) => ({
   setEndpoint(binding: RealtimeEndpointBinding) { this.binding = binding; }
 } }));
 
-import { DesktopEndpointHost, resolveComputerDriverPath, resolveComputerDriverSdkUrl } from '../desktop-host.js';
+import { DesktopEndpointHost, resolveComputerDriverPath } from '../desktop-host.js';
 import { RealtimeConnectionError } from '@xopcai/realtime-client';
 
 describe('computer driver paths', () => {
-  it('resolves Windows executable names and architecture-specific caches', () => {
+  it('resolves Windows executable names and self-owned Rust driver release builds', () => {
     expect(resolveComputerDriverPath({ platform: 'win32', arch: 'x64', packaged: false, resourcesPath: '/resources', mainDir: '/workspace/out/main' }))
-      .toBe(join('/workspace', '.cache/computer-driver/0.36.0/win32-x64/cua-driver.exe'));
+      .toBe(join('/workspace', 'native/xopc-desktop-driver/target/release/xopc-desktop-driver.exe'));
     expect(resolveComputerDriverPath({ platform: 'win32', packaged: true, resourcesPath: '/resources', mainDir: '/unused' }))
-      .toBe(join('/resources', 'bin/cua-driver.exe'));
+      .toBe(join('/resources', 'bin/xopc-desktop-driver.exe'));
   });
-  it('resolves development cache relative to the bundled main entry, not app.getAppPath or cwd', () => {
+  it('resolves development Rust release binary relative to the bundled main entry', () => {
     expect(resolveComputerDriverPath({ platform: 'darwin', packaged: false, resourcesPath: '/electron/Resources', mainDir: '/workspace/out/main' }))
-      .toBe(join('/workspace', '.cache/computer-driver/0.36.0/cua-driver'));
+      .toBe(join('/workspace', 'native/xopc-desktop-driver/target/release/xopc-desktop-driver'));
   });
 
-  it('resolves packaged resources outside app.asar, independent of the development cache', () => {
+  it('resolves packaged resources outside app.asar, independent of the development build', () => {
     expect(resolveComputerDriverPath({ platform: 'darwin', packaged: true, resourcesPath: '/Applications/xopc.app/Contents/Resources',
       mainDir: '/Applications/xopc.app/Contents/Resources/app.asar/out/main' }))
-      .toBe(join('/Applications/xopc.app/Contents/Resources', 'bin/cua-driver'));
-    expect(resolveComputerDriverPath({ packaged: true, resourcesPath: '/release', mainDir: '/unused', platform: 'darwin', useLocalBuild: true }))
-      .toBe(join('/release', 'bin/cua-driver'));
-  });
-
-  it('loads the packaged SDK from its real unpacked path so its dylib can be opened', () => {
-    expect(resolveComputerDriverSdkUrl({ packaged: true, resourcesPath: '/Applications/xopc.app/Contents/Resources' }))
-      .toBe(pathToFileURL(join('/Applications/xopc.app/Contents/Resources', 'app.asar.unpacked/node_modules/@trycua/cua-driver/dist/index.js')).href);
-    expect(resolveComputerDriverSdkUrl({ packaged: false, resourcesPath: '/workspace' })).toBeUndefined();
+      .toBe(join('/Applications/xopc.app/Contents/Resources', 'bin/xopc-desktop-driver'));
+    expect(resolveComputerDriverPath({ packaged: true, resourcesPath: '/release', mainDir: '/unused', platform: 'linux' }))
+      .toBe(join('/release', 'bin/xopc-desktop-driver'));
   });
 });
 

@@ -3,8 +3,8 @@ import { z } from 'zod';
 
 const ValidationActionSchema = z.enum(['unknown', 'activate', 'activate_sequence', 'batch', 'show_menu', 'set_value',
     'left_click', 'right_click', 'double_click', 'type', 'key', 'scroll', 'hscroll', 'wait',
-    'terminate', 'answer', 'interact', 'showMenu', 'click', 'drag', 'setValue', 'typeText',
-    'pressKeys', 'activateSequence', 'finished', 'takeover', 'button_plan']);
+    'terminate', 'answer', 'interact', 'showMenu', 'toggle', 'expand', 'focus', 'selectOption',
+    'click', 'hover', 'drag', 'setValue', 'typeText', 'pressKeys', 'activateSequence', 'finished', 'takeover', 'button_plan']);
 
 export const ComputerValidationSchema = z.object({
   action: ValidationActionSchema,
