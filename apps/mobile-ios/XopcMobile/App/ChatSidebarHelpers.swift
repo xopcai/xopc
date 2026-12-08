@@ -5,7 +5,11 @@ struct SidebarConversationButtonStyle: PrimitiveButtonStyle {
     let onLongPress: () -> Void
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.gesture(LongPressGesture(minimumDuration: 0.3, maximumDistance: 8).exclusively(before: TapGesture()).onEnded {
-            if case .first = $0 { onLongPress() } else { configuration.trigger() }
+            if case .first = $0 {
+                onLongPress()
+            } else {
+                configuration.trigger()
+            }
         })
     }
 }
@@ -15,6 +19,7 @@ struct SidebarConversationMenuLayout: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize {
         proposal.replacingUnspecifiedDimensions()
     }
+
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         guard let menu = subviews.first else { return }
         let width = min(220, max(1, bounds.width - 24))
@@ -32,8 +37,14 @@ struct SidebarConversationMenuLayout: Layout {
 struct SidebarSecondaryClick: UIViewRepresentable {
     var enabled: Bool
     let action: () -> Void
-    func makeUIView(context _: Context) -> Region { let region = Region(); region.isUserInteractionEnabled = false; return region }
-    func updateUIView(_ region: Region, context _: Context) { region.onClick = enabled ? action : nil }
+    func makeUIView(context _: Context) -> Region {
+        let region = Region(); region.isUserInteractionEnabled = false; return region
+    }
+
+    func updateUIView(_ region: Region, context _: Context) {
+        region.onClick = enabled ? action : nil
+    }
+
     final class Region: UIView, UIGestureRecognizerDelegate {
         var onClick: (() -> Void)?
         private lazy var secondaryTap: UITapGestureRecognizer = {
@@ -44,21 +55,28 @@ struct SidebarSecondaryClick: UIViewRepresentable {
             tap.delegate = self
             return tap
         }()
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
             secondaryTap.view?.removeGestureRecognizer(secondaryTap)
             window?.addGestureRecognizer(secondaryTap)
         }
+
         func gestureRecognizer(_: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard onClick != nil, bounds.contains(touch.location(in: self)) else { return false }
             var ancestor = superview
             while let view = ancestor {
-                if view.clipsToBounds, !view.bounds.contains(touch.location(in: view)) { return false }
+                if view.clipsToBounds, !view.bounds.contains(touch.location(in: view)) {
+                    return false
+                }
                 ancestor = view.superview
             }
             return true
         }
-        @objc private func activate() { onClick?() }
+
+        @objc private func activate() {
+            onClick?()
+        }
     }
 }
 
@@ -94,7 +112,7 @@ struct SidebarProjectGroupBlock<RowContent: View>: View {
                 totalCount: totalUnpinned, hasRunning: hasRunning, hasUnread: hasUnread,
                 onToggle: onToggleCollapsed
             )
-            if !isCollapsed && (!visible.isEmpty || canToggleMore) {
+            if !isCollapsed, !visible.isEmpty || canToggleMore {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(visible) { rowContent($0) }
                     if canToggleMore {
@@ -128,5 +146,50 @@ struct SidebarProjectGroupBlock<RowContent: View>: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+    }
+}
+
+struct SidebarConversationMenu: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    let conversation: ConversationSummary
+    let canMarkRead: Bool
+    let canDelete: Bool
+    let onAction: (SidebarConversationAction) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if conversation.status == "archived" {
+                actionButton(.unarchive, "取消归档", icon: "tray.and.arrow.up", conversation: conversation)
+                Divider().padding(.horizontal, 12)
+                actionButton(.delete, "删除", icon: "trash", conversation: conversation).disabled(!canDelete)
+            } else {
+                if canMarkRead {
+                    actionButton(.markRead, "标为已读", icon: "checkmark.circle", conversation: conversation)
+                }
+                if conversation.status == "pinned" {
+                    actionButton(.unpin, "取消置顶", icon: "pin.slash", conversation: conversation)
+                } else {
+                    actionButton(.pin, "置顶", icon: "pin", conversation: conversation)
+                }
+                actionButton(.rename, "重命名", icon: "pencil", conversation: conversation)
+                actionButton(.share, "分享", icon: "square.and.arrow.up", conversation: conversation)
+                actionButton(.archive, "归档", icon: "archivebox", conversation: conversation)
+                Divider().padding(.horizontal, 12)
+                actionButton(.delete, "删除", icon: "trash", conversation: conversation).disabled(!canDelete)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func actionButton(_ action: SidebarConversationAction, _ title: LocalizedStringKey, icon: String, conversation _: ConversationSummary) -> some View {
+        Button(role: action == .delete ? .destructive : nil) {
+            onAction(action)
+        } label: {
+            Label { Text(title) } icon: { Image(systemName: icon).frame(width: 22) }
+                .font(.body).foregroundStyle(action == .delete ? mobileTheme.danger : mobileTheme.foreground)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 14).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("chat-sidebar-action-\(action.rawValue)")
     }
 }

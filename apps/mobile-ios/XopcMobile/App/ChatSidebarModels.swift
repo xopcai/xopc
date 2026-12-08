@@ -112,7 +112,8 @@ enum SidebarPreferencesStore {
     static func readCollapseState(scope: String, defaults: UserDefaults = .standard) -> SidebarProjectCollapseState {
         let key = collapsePrefix + (scope.isEmpty ? "default" : scope)
         guard let data = defaults.data(forKey: key),
-              let stored = try? JSONDecoder().decode(StoredCollapse.self, from: data) else {
+              let stored = try? JSONDecoder().decode(StoredCollapse.self, from: data)
+        else {
             return SidebarProjectCollapseState()
         }
         let collapsed = Set(stored.collapsed)
@@ -133,9 +134,15 @@ enum SidebarPreferencesStore {
     static func isProjectCollapsed(
         projectID: String, index: Int, activeProjectID: String?, state: SidebarProjectCollapseState
     ) -> Bool {
-        if state.collapsed.contains(projectID) { return true }
-        if state.expanded.contains(projectID) { return false }
-        if let activeProjectID, activeProjectID == projectID { return false }
+        if state.collapsed.contains(projectID) {
+            return true
+        }
+        if state.expanded.contains(projectID) {
+            return false
+        }
+        if let activeProjectID, activeProjectID == projectID {
+            return false
+        }
         return index >= defaultExpandedProjectCount
     }
 }
@@ -186,7 +193,9 @@ enum SidebarOrdering {
             return mapped.sorted { lhs, rhs in
                 let leftPinned = lhs.project.pinnedAt != nil
                 let rightPinned = rhs.project.pinnedAt != nil
-                if leftPinned != rightPinned { return leftPinned }
+                if leftPinned != rightPinned {
+                    return leftPinned
+                }
                 return latestActivity(for: lhs) > latestActivity(for: rhs)
             }
         }
@@ -198,7 +207,7 @@ enum SidebarOrdering {
     ) -> [(period: SidebarRecentPeriod, items: [ConversationSummary])] {
         let startOfToday = calendar.startOfDay(for: now).timeIntervalSince1970
         let startOfYesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now))?
-            .timeIntervalSince1970 ?? (startOfToday - 86_400)
+            .timeIntervalSince1970 ?? (startOfToday - 86400)
         var buckets: [SidebarRecentPeriod: [ConversationSummary]] = [.today: [], .yesterday: [], .older: []]
         for conversation in conversations {
             let timestamp = parseTimestamp(conversation.updatedAt)
@@ -224,25 +233,33 @@ enum SidebarOrdering {
         let isZh = locale.language.languageCode?.identifier.hasPrefix("zh") ?? true
         let diffSeconds = max(0, now.timeIntervalSince1970 - timestamp)
         let diffMinutes = Int(diffSeconds / 60)
-        if diffMinutes < 1 { return isZh ? "刚刚" : "now" }
-        if diffMinutes < 60 { return "\(diffMinutes)m" }
+        if diffMinutes < 1 {
+            return isZh ? "刚刚" : "now"
+        }
+        if diffMinutes < 60 {
+            return "\(diffMinutes)m"
+        }
         let startOfToday = calendar.startOfDay(for: now).timeIntervalSince1970
         let startOfYesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now))?
-            .timeIntervalSince1970 ?? (startOfToday - 86_400)
+            .timeIntervalSince1970 ?? (startOfToday - 86400)
         if timestamp >= startOfToday {
             return "\(max(1, diffMinutes / 60))h"
         }
         if timestamp >= startOfYesterday {
             return isZh ? "昨天" : "1d"
         }
-        let days = max(2, Int((startOfToday - timestamp) / 86_400) + 1)
-        if days < 7 { return isZh ? "\(days)天" : "\(days)d" }
+        let days = max(2, Int((startOfToday - timestamp) / 86400) + 1)
+        if days < 7 {
+            return isZh ? "\(days)天" : "\(days)d"
+        }
         let date = Date(timeIntervalSince1970: timestamp)
         let comps = calendar.dateComponents([.year, .month, .day], from: date)
         let nowYear = calendar.component(.year, from: now)
         let month = comps.month ?? 1
         let day = comps.day ?? 1
-        if comps.year == nowYear { return "\(month)/\(day)" }
+        if comps.year == nowYear {
+            return "\(month)/\(day)"
+        }
         return "\(comps.year ?? nowYear)/\(month)"
     }
 
