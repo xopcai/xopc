@@ -93,6 +93,11 @@ export function resolveEffectiveAgentConfig(params: {
     ...((agent.models?.computerUse ?? defaults.models.computerUse)
       ? { computerUse: structuredClone(agent.models?.computerUse ?? defaults.models.computerUse) }
       : {}),
+    ...(agent.models?.computerGrounding === null
+      ? {}
+      : (agent.models?.computerGrounding ?? defaults.models.computerGrounding)
+        ? { computerGrounding: structuredClone(agent.models?.computerGrounding ?? defaults.models.computerGrounding) }
+        : {}),
     ...(agent.models?.imageUnderstanding === null
       ? {}
       : agent.models?.imageUnderstanding
@@ -117,6 +122,12 @@ export function resolveEffectiveAgentConfig(params: {
   if (agent.models?.computerUse) {
     clearSources('models.computerUse', sources);
     markObjectSources(agent.models.computerUse, 'agent', 'models.computerUse', sources);
+  }
+  if (agent.models && Object.hasOwn(agent.models, 'computerGrounding')) {
+    clearSources('models.computerGrounding', sources);
+    if (agent.models.computerGrounding) {
+      markObjectSources(agent.models.computerGrounding, 'agent', 'models.computerGrounding', sources);
+    }
   }
   if (agent.models && Object.hasOwn(agent.models, 'imageUnderstanding')) {
     clearSources('models.imageUnderstanding', sources);
