@@ -132,15 +132,17 @@ jobs:
           node-version: 26.12.1
           cache: pnpm
 
-      - name: Setup Rust toolchain (xopc-desktop-driver)
+      - name: Setup Rust toolchain (xopc-desktop-driver & xopc-link-daemon)
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust_targets }}
 
-      - name: Cache Rust desktop driver build
+      - name: Cache Rust desktop native builds
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: native/xopc-desktop-driver
+          workspaces: |
+            native/xopc-desktop-driver
+            native/xopc-link
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -166,8 +168,9 @@ jobs:
           ELECTRON_BUILDER_BINARIES_MIRROR: https://github.com/electron-userland/electron-builder-binaries/releases/download/
           # Avoid hard-link issues on some Windows runners when packaging.
           USE_HARD_LINKS: false
-          # Build exact Rust desktop driver slice(s) for this matrix job.
+          # Build exact Rust desktop driver and P2P daemon slice(s) for this matrix job.
           XOPC_DESKTOP_DRIVER_TARGETS: ${{ matrix.rust_targets }}
+          XOPC_LINK_DAEMON_TARGETS: ${{ matrix.rust_targets }}
           # Signing: only export CSC_* when BOTH secrets are set. Partial config (e.g. CSC_LINK
           # without CSC_KEY_PASSWORD) makes electron-builder attempt import and fail with
           # "empty password" and ".../xopc not a file" on the workspace path.
@@ -282,13 +285,17 @@ jobs:
               hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount_dir" -quiet
               app="$mount_dir/xopc.app"
               helper="$app/Contents/Resources/bin/xopc-desktop-driver"
+              p2p_daemon="$app/Contents/Resources/bin/xopc-link-daemon"
               expected_arch="$arch"
               if [[ "$arch" == x64 ]]; then expected_arch=x86_64; fi
               test "$(lipo -archs "$app/Contents/MacOS/xopc")" = "$expected_arch"
               test -x "$helper"
               test "$(lipo -archs "$helper")" = "$expected_arch"
               codesign --verify --strict "$helper"
-              echo "Verified xopc and xopc-desktop-driver Mach-O architecture: $expected_arch"
+              test -x "$p2p_daemon"
+              test "$(lipo -archs "$p2p_daemon")" = "$expected_arch"
+              codesign --verify --strict "$p2p_daemon"
+              echo "Verified xopc, xopc-desktop-driver, and xopc-link-daemon Mach-O architecture: $expected_arch"
               node scripts/verify-notarized-mac-artifact.mjs "$dmg" "$app" "$RUNNER_TEMP/xopc-notary-verification-$arch.json"
             )
           done
