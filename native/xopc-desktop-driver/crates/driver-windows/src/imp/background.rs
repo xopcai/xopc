@@ -5,13 +5,14 @@ use windows::Win32::UI::Accessibility::{
     UIA_EditControlTypeId, UIA_ValuePatternId,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
-    VK_SHIFT,
+    GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_BACK, VK_CONTROL, VK_LWIN, VK_MENU,
+    VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GUITHREADINFO, GetAncestor, GetForegroundWindow, GetGUIThreadInfo,
-    GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SMTO_BLOCK, SMTO_ERRORONEXIT, SendMessageTimeoutW,
-    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WindowFromPoint,
+    GetWindowThreadProcessId, RealGetWindowClassW, SMTO_ABORTIFHUNG, SMTO_BLOCK, SMTO_ERRORONEXIT,
+    SendMessageTimeoutW, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WindowFromPoint,
 };
 use windows::core::BSTR;
 use xopc_driver_core::{AxInspectOptions, DriverError, DriverResult, PlatformBackend};
@@ -81,6 +82,45 @@ fn require_editor_focus(element: &IUIAutomationElement) -> DriverResult<()> {
         return Err(not_dispatched("COMPUTER_OBSERVATION_CHANGED"));
     }
     Ok(())
+}
+
+fn recheck_key_recipient(
+    window: &WindowEntry,
+    root: HWND,
+    target: HWND,
+    element: &IUIAutomationElement,
+) -> DriverResult<()> {
+    if scoped_message_target(window, root, element).ok() != Some(target)
+        || require_editor_focus(element).is_err()
+    {
+        return Err(DriverError::Coded("COMPUTER_OBSERVATION_CHANGED"));
+    }
+    Ok(())
+}
+
+fn is_native_edit(window: HWND) -> bool {
+    let mut name = [0u16; 256];
+    let length = unsafe { RealGetWindowClassW(window, &mut name) } as usize;
+    let name = String::from_utf16_lossy(&name[..length]).to_ascii_lowercase();
+    if name == "edit" {
+        return true;
+    }
+    // WinForms registers a superclass of the standard Edit control.
+    let Some(suffix) = name.strip_prefix("windowsforms10.edit.app.0.") else {
+        return false;
+    };
+    let Some((id, runtime)) = suffix.split_once("_r") else {
+        return false;
+    };
+    let Some((runtime, domain)) = runtime.split_once("_ad") else {
+        return false;
+    };
+    !id.is_empty()
+        && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && !runtime.is_empty()
+        && runtime.bytes().all(|byte| byte.is_ascii_digit())
+        && !domain.is_empty()
+        && domain.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 impl WindowsBackend {
@@ -260,7 +300,7 @@ impl WindowsBackend {
                 ) {
                     return Err(not_dispatched(UNSUPPORTED));
                 }
-                let (element, _) =
+                let (element, value) =
                     self.background_editor(window, root, None, expected_focused_ref.as_deref())?;
                 let target = scoped_message_target(window, root, &element)?;
                 let mut info = GUITHREADINFO {
@@ -273,6 +313,17 @@ impl WindowsBackend {
                     return Err(not_dispatched("COMPUTER_WINDOW_NOT_FOCUSED"));
                 }
                 let vk = vk_from_key(key).ok_or_else(|| not_dispatched(UNSUPPORTED))?;
+                let before_backspace = if vk == VK_BACK && target != root {
+                    if !is_native_edit(target) {
+                        return Err(not_dispatched(UNSUPPORTED));
+                    }
+                    Some(
+                        unsafe { value.CurrentValue() }
+                            .map_err(|_| not_dispatched(EDITABLE_REQUIRED))?,
+                    )
+                } else {
+                    None
+                };
                 let scan = unsafe { MapVirtualKeyW(u32::from(vk.0), MAPVK_VK_TO_VSC_EX) };
                 if scan == 0 {
                     return Err(not_dispatched(UNSUPPORTED));
@@ -284,11 +335,26 @@ impl WindowsBackend {
                 check_active().map_err(|err| not_dispatched(err.code()))?;
                 let key = WPARAM(vk.0 as usize);
                 send_window_message(target, WM_KEYDOWN, key, LPARAM(parameter as isize))?;
-                if scoped_message_target(window, root, &element).ok() != Some(target)
-                    || require_editor_focus(&element).is_err()
-                {
-                    return Err(DriverError::Coded("COMPUTER_OBSERVATION_CHANGED"));
+                if let Some(before) = before_backspace {
+                    let current = unsafe { value.CurrentValue() }
+                        .map_err(|_| DriverError::Coded("COMPUTER_NATIVE_ACTION_FAILED"))?;
+                    if current == before {
+                        if !unsafe { value.CurrentIsReadOnly() }.is_ok_and(|flag| !flag.as_bool())
+                            || !unsafe { element.CurrentIsPassword() }
+                                .is_ok_and(|flag| !flag.as_bool())
+                            || !unsafe { element.CurrentIsEnabled() }
+                                .is_ok_and(|flag| flag.as_bool())
+                        {
+                            return Err(DriverError::Coded("COMPUTER_EDITABLE_TARGET_REQUIRED"));
+                        }
+                        modifiers_released().map_err(|err| DriverError::Coded(err.code()))?;
+                        recheck_key_recipient(window, root, target, &element)?;
+                        check_active()?;
+                        // Synchronous key messages bypass TranslateMessage, which supplies Backspace to Edit.
+                        send_window_message(target, WM_CHAR, key, LPARAM(parameter as isize))?;
+                    }
                 }
+                recheck_key_recipient(window, root, target, &element)?;
                 check_active()?;
                 send_window_message(
                     target,
