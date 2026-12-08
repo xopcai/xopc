@@ -12,28 +12,49 @@ import { fetchGlobalDefaults, updateGlobalDefaults } from '../global-defaults-ap
 
 /** Both settings destinations edit the same global binding and SWR cache. */
 export function ComputerModelSettings({ zh }: { zh: boolean }) {
-  const t = messages(zh ? 'zh' : 'en').computerSettings;
+  const { computerSettings: t, chat } = messages(zh ? 'zh' : 'en');
   const defaults = useSWR('settings-agent-defaults', fetchGlobalDefaults);
   const registry = useSWR(CONFIGURED_MODELS_SWR_KEY, fetchConfiguredModelsCached);
-  const saved = defaults.data?.defaults.models.computerUse?.primary ?? '';
-  const [model, setModel] = useState(saved);
+  const savedModel = defaults.data?.defaults.models.computerUse?.primary ?? '';
+  const savedGrounding = defaults.data?.defaults.models.computerGrounding?.primary ?? '';
+  const [model, setModel] = useState(savedModel);
+  const [grounding, setGrounding] = useState(savedGrounding);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [savedNotice, setSavedNotice] = useState(false);
-  useEffect(() => { setModel(saved); }, [saved]);
-  const compatible = !model || registry.data?.some(entry => entry.id === model && entry.computerUse);
+  const [savedNotice, setSavedNotice] = useState<'model' | 'grounding' | null>(null);
+  useEffect(() => { setModel(savedModel); }, [savedModel]);
+  useEffect(() => { setGrounding(savedGrounding); }, [savedGrounding]);
+  const modelChanged = model !== savedModel;
+  const groundingChanged = grounding !== savedGrounding;
+  const models = registry.data ?? [];
+  const canCheckModels = !registry.isLoading && !registry.error;
+  const compatible = !model || models.some(entry => entry.id === model && entry.computerUse);
+  const groundingCompatible = !grounding || models.some(entry => entry.id === grounding && entry.vision === true);
+  const canSave = (modelChanged || groundingChanged)
+    && (!modelChanged || !model || (canCheckModels && compatible))
+    && (!groundingChanged || !grounding || (canCheckModels && groundingCompatible));
 
   const save = async () => {
-    setBusy(true); setError(''); setSavedNotice(false);
+    if (busy || !canSave) return;
+    setBusy(true);
+    setError('');
+    setSavedNotice(null);
     try {
-      if (!compatible) throw new Error(t.modelUnavailable);
       const latest = await fetchGlobalDefaults();
-      const models = { ...latest.defaults.models };
-      if (model) models.computerUse = { primary: model, fallbacks: [] };
-      else delete models.computerUse;
-      const next = await updateGlobalDefaults({ ...latest.defaults, models });
+      const updatedModels = { ...latest.defaults.models };
+      if (modelChanged) {
+        if (model) updatedModels.computerUse = { primary: model, fallbacks: [] };
+        else delete updatedModels.computerUse;
+      }
+      if (groundingChanged) {
+        if (grounding) updatedModels.computerGrounding = { primary: grounding, fallbacks: [] };
+        else delete updatedModels.computerGrounding;
+      }
+      const next = await updateGlobalDefaults({ ...latest.defaults, models: updatedModels }, {
+        scope: 'models', expectedModels: latest.defaults.models,
+      });
       await defaults.mutate(next, false);
-      setSavedNotice(true);
+      setSavedNotice(groundingChanged ? 'grounding' : 'model');
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
   };
@@ -43,23 +64,32 @@ export function ComputerModelSettings({ zh }: { zh: boolean }) {
     {!defaults.data && !defaults.error ? <Skeleton className="h-52 w-full rounded-xl" /> : defaults.error ?
       <div role="alert" className="text-sm text-danger">{String(defaults.error)}<Button onClick={() => { void defaults.mutate().catch(() => {}); }}>{t.retry}</Button></div> :
       <div className="rounded-2xl border border-edge bg-surface-panel p-4 sm:p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="min-w-0 flex-1">
-            {registry.isLoading ? <Skeleton className="h-11 w-full rounded-lg" /> : <ModelSelector
-              value={model} onChange={value => { setModel(value); setSavedNotice(false); }} disabled={busy}
-              capabilitiesFilter="computer-use" models={registry.data ?? []} modelsError={registry.error}
-              placeholder={t.selectModel} searchPlaceholder={t.searchModel} noMatches={t.noModels}
-              registryEmptyHint={t.noModels} allowEmpty emptyLabel={t.noModel} ariaLabel={t.modelLabel}
-              className="w-full" contentAlign="start" />}
-          </div>
-          <Button variant="primary" disabled={busy || model === saved || !compatible || Boolean(registry.error) || registry.isLoading} onClick={() => { void save(); }}>{t.saveModel}</Button>
+        <div className="space-y-2">
+          {registry.isLoading ? <Skeleton className="h-11 w-full rounded-lg" /> : <ModelSelector
+            value={model} onChange={value => { setModel(value); setSavedNotice(null); }} disabled={busy}
+            capabilitiesFilter="computer-use" models={models} modelsError={registry.error}
+            placeholder={t.selectModel} searchPlaceholder={t.searchModel} noMatches={t.noModels}
+            registryEmptyHint={t.noModels} allowEmpty emptyLabel={t.noModel} ariaLabel={t.modelLabel}
+            className="w-full" contentAlign="start" />}
+          <p className="text-xs text-fg-muted">{t.modelDataUse}</p>
+          {!compatible && canCheckModels && <p role="status" className="text-sm text-warning">{t.modelUnavailable}</p>}
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-fg-muted">
-          <span>{t.modelDataUse}</span>
+        <div className="mt-4 space-y-2 border-t border-edge-subtle pt-4">
+          <p className="text-sm font-medium text-fg">{t.groundingModel}</p>
+          {registry.isLoading ? <Skeleton className="h-11 w-full rounded-lg" /> : <ModelSelector
+            value={grounding} onChange={value => { setGrounding(value); setSavedNotice(null); }} disabled={busy}
+            capabilitiesFilter="computer-grounding" models={models} modelsError={registry.error}
+            placeholder={t.groundingFallbackOption} searchPlaceholder={t.searchModel} noMatches={chat.modelNoMatches}
+            registryEmptyHint={t.noGroundingModels} allowEmpty emptyLabel={t.groundingFallbackOption} ariaLabel={t.groundingModel}
+            className="w-full" contentAlign="start" />}
+          <p className="text-xs text-fg-muted">{grounding ? t.groundingDataUse : t.groundingFallbackHint}</p>
+          {!groundingCompatible && canCheckModels && <p role="status" className="text-sm text-warning">{t.groundingUnavailable}</p>}
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-fg-muted">
           <Button asChild variant="ghost" className="h-auto p-0 text-xs"><Link to="/settings/capabilities/models?add=1">{t.manageModels}</Link></Button>
-          {savedNotice && <span role="status">{t.modelSaved}</span>}
+          {savedNotice && <span role="status">{savedNotice === 'model' ? t.modelSaved : t.groundingSaved}</span>}
+          <Button variant="primary" className="ms-auto" disabled={busy || !canSave} onClick={() => { void save(); }}>{t.saveModel}</Button>
         </div>
-        {!compatible && !registry.isLoading && !registry.error && <p role="status" className="mt-3 text-sm text-warning">{t.modelUnavailable}</p>}
         {registry.error && <p role="alert" className="mt-3 text-sm text-danger">{String(registry.error)}<Button onClick={() => { void registry.mutate().catch(() => {}); }}>{t.retry}</Button></p>}
         {error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
       </div>}
