@@ -4,6 +4,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use anyhow::{Context, Result};
@@ -11,10 +12,15 @@ use iroh::{
     Endpoint, RelayMap, RelayMode, RelayUrl, SecretKey,
     address_lookup::pkarr::{PkarrPublisher, PkarrResolver},
     dns::{DnsResolver, NameserverConfig},
-    endpoint::presets,
+    endpoint::{IdleTimeout, QuicTransportConfig, presets},
 };
 use rand::RngCore;
 use url::Url;
+
+/// QUIC keep-alive interval tuned to keep 4G/5G carrier NAT mappings alive.
+pub const QUIC_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
+/// QUIC max idle timeout preventing premature idle drops while avoiding zombie connections.
+pub const QUIC_MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Endpoint configuration shared by desktop daemon, mobile SDK, and benchmarks.
 #[derive(Debug, Clone)]
@@ -23,8 +29,11 @@ pub struct LinkEndpointConfig {
     /// Custom relay URLs (e.g. `https://relay.xopc.ai/`). When empty and `disable_relays` is false,
     /// falls back to Iroh's default relay map.
     pub relay_urls: Vec<RelayUrl>,
-    /// Optional custom Pkarr discovery URL (e.g. `https://discovery.xopc.ai/pkarr`).
+    /// Optional primary custom Pkarr discovery URL (e.g. `https://discovery.xopc.ai/pkarr`).
+    /// Kept for backward compatibility; merged with `pkarr_relay_urls` without duplicates.
     pub pkarr_relay_url: Option<Url>,
+    /// Additional custom Pkarr discovery URLs (e.g. primary + fallback discovery relays).
+    pub pkarr_relay_urls: Vec<Url>,
     /// Disables all relays (useful for deterministic localhost/LAN unit tests).
     pub disable_relays: bool,
     /// ALPN protocols advertised by this endpoint.
@@ -37,9 +46,28 @@ impl LinkEndpointConfig {
             secret_key: generate_secret_key(),
             relay_urls: Vec::new(),
             pkarr_relay_url: None,
+            pkarr_relay_urls: Vec::new(),
             disable_relays: true,
             alpns,
         }
+    }
+
+    /// Returns the deduplicated Pkarr discovery URLs in priority order,
+    /// combining the legacy `pkarr_relay_url` field with `pkarr_relay_urls`.
+    pub fn effective_pkarr_relay_urls(&self) -> Vec<Url> {
+        let mut urls = Vec::with_capacity(
+            self.pkarr_relay_urls.len() + usize::from(self.pkarr_relay_url.is_some()),
+        );
+        for url in self
+            .pkarr_relay_url
+            .iter()
+            .chain(self.pkarr_relay_urls.iter())
+        {
+            if !urls.contains(url) {
+                urls.push(url.clone());
+            }
+        }
+        urls
     }
 }
 
@@ -174,13 +202,26 @@ pub fn build_resilient_dns_resolver() -> DnsResolver {
         .build()
 }
 
+/// Builds the tuned QUIC transport configuration for xopc-link endpoints.
+pub fn build_quic_transport_config() -> Result<QuicTransportConfig> {
+    let max_idle_timeout: IdleTimeout = QUIC_MAX_IDLE_TIMEOUT
+        .try_into()
+        .context("invalid QUIC max_idle_timeout")?;
+    Ok(QuicTransportConfig::builder()
+        .keep_alive_interval(QUIC_KEEP_ALIVE_INTERVAL)
+        .max_idle_timeout(Some(max_idle_timeout))
+        .build())
+}
+
 /// Builds and binds an Iroh 1.6 `Endpoint` configured for xopc-link.
 pub async fn build_iroh_endpoint(cfg: &LinkEndpointConfig) -> Result<Endpoint> {
     let dns_resolver = build_resilient_dns_resolver();
+    let transport_config = build_quic_transport_config()?;
     let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(cfg.secret_key.clone())
         .alpns(cfg.alpns.clone())
-        .dns_resolver(dns_resolver.clone());
+        .dns_resolver(dns_resolver.clone())
+        .transport_config(transport_config);
 
     if cfg.disable_relays {
         builder = builder.relay_mode(RelayMode::Disabled);
@@ -191,12 +232,14 @@ pub async fn build_iroh_endpoint(cfg: &LinkEndpointConfig) -> Result<Endpoint> {
         builder = builder.relay_mode(RelayMode::Default);
     }
 
-    if let Some(pkarr_url) = &cfg.pkarr_relay_url {
+    for pkarr_url in cfg.effective_pkarr_relay_urls() {
         builder = builder
             .address_lookup(
                 PkarrPublisher::builder(pkarr_url.clone()).dns_resolver(dns_resolver.clone()),
             )
-            .address_lookup(PkarrResolver::builder(pkarr_url.clone()).dns_resolver(dns_resolver));
+            .address_lookup(
+                PkarrResolver::builder(pkarr_url).dns_resolver(dns_resolver.clone()),
+            );
     }
 
     let endpoint = builder.bind().await.context("failed to bind Iroh endpoint")?;
@@ -235,5 +278,47 @@ mod tests {
     #[test]
     fn resilient_dns_resolver_builds_cleanly() {
         let _resolver = build_resilient_dns_resolver();
+    }
+
+    #[test]
+    fn quic_transport_config_builds_with_tuned_timeouts() {
+        assert_eq!(QUIC_KEEP_ALIVE_INTERVAL, Duration::from_secs(15));
+        assert_eq!(QUIC_MAX_IDLE_TIMEOUT, Duration::from_secs(90));
+        let _cfg = build_quic_transport_config().expect("QUIC transport config should build");
+    }
+
+    #[test]
+    fn effective_pkarr_relay_urls_merges_and_deduplicates() {
+        let primary = Url::parse("https://discovery-primary.example/pkarr").unwrap();
+        let backup = Url::parse("https://discovery-backup.example/pkarr").unwrap();
+
+        let mut cfg = LinkEndpointConfig::random_local_only(vec![]);
+        assert!(cfg.effective_pkarr_relay_urls().is_empty());
+
+        cfg.pkarr_relay_url = Some(primary.clone());
+        assert_eq!(cfg.effective_pkarr_relay_urls(), vec![primary.clone()]);
+
+        cfg.pkarr_relay_urls = vec![primary.clone(), backup.clone(), backup.clone()];
+        assert_eq!(
+            cfg.effective_pkarr_relay_urls(),
+            vec![primary.clone(), backup.clone()]
+        );
+
+        cfg.pkarr_relay_url = None;
+        cfg.pkarr_relay_urls = vec![backup.clone(), primary.clone()];
+        assert_eq!(cfg.effective_pkarr_relay_urls(), vec![backup, primary]);
+    }
+
+    #[tokio::test]
+    async fn build_iroh_endpoint_accepts_multiple_pkarr_urls() {
+        let mut cfg = LinkEndpointConfig::random_local_only(vec![]);
+        cfg.pkarr_relay_urls = vec![
+            Url::parse("https://discovery-a.invalid/pkarr").unwrap(),
+            Url::parse("https://discovery-b.invalid/pkarr").unwrap(),
+        ];
+        let endpoint = build_iroh_endpoint(&cfg)
+            .await
+            .expect("endpoint with multiple Pkarr URLs should bind");
+        endpoint.close().await;
     }
 }

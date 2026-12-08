@@ -351,4 +351,175 @@ describe('P2pLinkService lifecycle hardening, IPC correlation, and SQLite allowl
       await service.stop();
     }
   });
+
+  it('enriches activePeers and pairedPeers with SQLite device metadata and exposes uptimeSecs/relayConnected', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xopc-p2p-meta-'));
+    dirs.push(dir);
+    resetXopcDatabaseSingletonForTest();
+    openXopcDatabase({ path: join(dir, 'xopc.db') });
+
+    const keys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const phone = createDevice({
+      displayName: 'Alice iPhone 16',
+      platform: 'ios',
+      publicKeyJwk: keys.publicKey.export({ format: 'jwk' }),
+      scopes: ['device.self'],
+    });
+    const peerEp = '33'.repeat(32);
+
+    const script = makeFakeDaemonScript(
+      dir,
+      'meta-daemon.mjs',
+      `
+      import { createInterface } from 'node:readline';
+      process.stdout.write(JSON.stringify({ event: 'ready', endpoint_id: '${'ab'.repeat(32)}', endpoint_addr: {} }) + '\\n');
+      const rl = createInterface({ input: process.stdin });
+      rl.on('line', (line) => {
+        const msg = JSON.parse(line);
+        if (msg.cmd === 'status') {
+          process.stdout.write(JSON.stringify({
+            id: msg.id,
+            event: 'status',
+            endpoint_id: '${'ab'.repeat(32)}',
+            allowed_peers: 1,
+            uptime_secs: 421,
+            relay_connected: true,
+            active_peers: [{
+              remote_endpoint_id: '${peerEp}',
+              selected_kind: 'direct_lan',
+              selected_remote_addr: 'Ip(192.168.1.20:51234)',
+              rtt_ms: 4,
+              paths: [],
+            }],
+          }) + '\\n');
+        } else if (msg.cmd === 'shutdown') {
+          process.stdout.write(JSON.stringify({ id: msg.id, event: 'ok', cmd: 'shutdown' }) + '\\n');
+          process.exit(0);
+        } else {
+          process.stdout.write(JSON.stringify({ id: msg.id, event: 'ok', cmd: msg.cmd }) + '\\n');
+        }
+      });
+      `,
+    );
+
+    const service = new P2pLinkService();
+    service.configure({
+      enabled: true,
+      disableRelays: true,
+      keyPath: join(dir, 'p2p-link.key'),
+      peersPath: join(dir, 'p2p-link-peers.json'),
+      binaryPath: script,
+    });
+
+    try {
+      await service.start(18790);
+      await service.allowDevicePeer(phone.id, peerEp);
+      const status = await service.refreshStatus();
+
+      expect(status.uptimeSecs).toBe(421);
+      expect(status.relayConnected).toBe(true);
+      expect(status.activePeers).toEqual([
+        expect.objectContaining({
+          remote_endpoint_id: peerEp,
+          deviceId: phone.id,
+          displayName: 'Alice iPhone 16',
+          platform: 'ios',
+          selected_kind: 'direct_lan',
+          rtt_ms: 4,
+        }),
+      ]);
+      expect(status.pairedPeers).toEqual([
+        expect.objectContaining({
+          deviceId: phone.id,
+          endpointId: peerEp,
+          displayName: 'Alice iPhone 16',
+          platform: 'ios',
+          active: true,
+        }),
+      ]);
+    } finally {
+      await service.stop();
+    }
+  });
+
+  it('forces daemon restart after 2 consecutive IPC watchdog probe failures and recovers', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xopc-p2p-watchdog-'));
+    dirs.push(dir);
+    const runCounterPath = join(dir, 'runs.txt');
+
+    // Run 1 hangs on all `status` commands (triggering 2 consecutive timeouts);
+    // Run 2 responds normally to `status`, proving the watchdog forced a restart and recovered.
+    const script = makeFakeDaemonScript(
+      dir,
+      'watchdog-daemon.mjs',
+      `
+      import { appendFileSync, readFileSync } from 'node:fs';
+      import { createInterface } from 'node:readline';
+      appendFileSync(${JSON.stringify(runCounterPath)}, '1\\n', 'utf8');
+      const runNumber = readFileSync(${JSON.stringify(runCounterPath)}, 'utf8').trim().split('\\n').length;
+      process.stdout.write(JSON.stringify({ event: 'ready', endpoint_id: '${'cd'.repeat(32)}', endpoint_addr: {} }) + '\\n');
+      const rl = createInterface({ input: process.stdin });
+      rl.on('line', (line) => {
+        const msg = JSON.parse(line);
+        if (msg.cmd === 'status') {
+          if (runNumber === 1) {
+            // Simulate hung IPC on run 1 by ignoring status probes.
+            return;
+          }
+          process.stdout.write(JSON.stringify({
+            id: msg.id,
+            event: 'status',
+            endpoint_id: '${'cd'.repeat(32)}',
+            allowed_peers: 0,
+            uptime_secs: 5,
+            relay_connected: false,
+            active_peers: [],
+          }) + '\\n');
+        } else if (msg.cmd === 'shutdown') {
+          process.stdout.write(JSON.stringify({ id: msg.id, event: 'ok', cmd: 'shutdown' }) + '\\n');
+          process.exit(0);
+        } else {
+          process.stdout.write(JSON.stringify({ id: msg.id, event: 'ok', cmd: msg.cmd }) + '\\n');
+        }
+      });
+      `,
+    );
+
+    const service = new P2pLinkService();
+    service.configure({
+      enabled: true,
+      disableRelays: true,
+      keyPath: join(dir, 'p2p-link.key'),
+      peersPath: join(dir, 'p2p-link-peers.json'),
+      binaryPath: script,
+      watchdogIntervalMs: 80,
+      commandTimeoutMs: 120,
+    });
+
+    const states: string[] = [];
+    service.on('p2p-link:status', (status) => {
+      states.push(status.state);
+    });
+
+    try {
+      const initial = await service.start(18790);
+      const initialPid = initial.pid;
+      expect(initialPid).toBeGreaterThan(0);
+
+      await vi.waitFor(
+        () => {
+          const current = service.getStatus();
+          expect(current.state).toBe('running');
+          expect(current.pid).toBeGreaterThan(0);
+          expect(current.pid).not.toBe(initialPid);
+          expect(current.uptimeSecs).toBe(5);
+        },
+        { timeout: 5_000, interval: 40 },
+      );
+
+      expect(states).toContain('reconnecting');
+    } finally {
+      await service.stop();
+    }
+  });
 });

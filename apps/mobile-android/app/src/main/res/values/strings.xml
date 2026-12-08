@@ -71,6 +71,13 @@
     <string name="gateways_route_public">Public tunnel (FRP)</string>
     <string name="gateways_route_p2p">XOPC Link</string>
     <string name="gateways_route_https">Custom HTTPS</string>
+    <string name="gateways_p2p_path_lan">LAN direct</string>
+    <string name="gateways_p2p_path_ipv6">IPv6 direct</string>
+    <string name="gateways_p2p_path_ipv4">P2P direct</string>
+    <string name="gateways_p2p_path_relay">Encrypted relay</string>
+    <string name="gateways_p2p_path_unknown">XOPC Link</string>
+    <string name="gateways_p2p_reprobe">Re-probe network</string>
+    <string name="gateways_p2p_reprobing">Probing network…</string>
     <string name="gateways_route_failed">That route could not connect. Your current route is still selected.</string>
     <string name="gateways_checking">Checking connection…</string>
     <string name="gateways_online">Connected</string>

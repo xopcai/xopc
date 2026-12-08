@@ -15,6 +15,18 @@ export type P2pLinkPeerPathSnapshot = {
   selected_remote_addr: string | null;
   rtt_ms: number | null;
   paths: P2pLinkPeerPathEntry[];
+  deviceId?: string | null;
+  displayName?: string | null;
+  platform?: string | null;
+};
+
+export type P2pLinkPairedPeer = {
+  deviceId: string;
+  endpointId: string;
+  boundAt: string;
+  displayName: string | null;
+  platform: string | null;
+  active: boolean;
 };
 
 export type P2pLinkStatusResponse = {
@@ -26,9 +38,12 @@ export type P2pLinkStatusResponse = {
   disableRelays: boolean;
   pid: number | null;
   startedAt: string | null;
+  uptimeSecs?: number | null;
+  relayConnected?: boolean | null;
   lastError: string | null;
   allowedPeerCount: number;
   activePeers: P2pLinkPeerPathSnapshot[];
+  pairedPeers?: P2pLinkPairedPeer[];
   binaryAvailable: boolean;
   config: {
     autoStart: boolean;
@@ -141,4 +156,31 @@ export async function triggerP2pLinkNetworkRefresh(): Promise<void> {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error ?? `Failed to re-probe P2P network (${res.status})`);
   }
+}
+
+export async function revokeP2pLinkPeer(deviceId: string): Promise<{
+  ok: true;
+  deviceId: string;
+  revoked: boolean;
+  status: P2pLinkStatusResponse;
+}> {
+  const res = await apiFetch(`/api/p2p-link/peers/${encodeURIComponent(deviceId)}/revoke`, {
+    method: 'POST',
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    deviceId?: string;
+    revoked?: boolean;
+    status?: P2pLinkStatusResponse;
+    error?: string;
+  };
+  if (!res.ok || !body.status) {
+    throw new Error(body.error ?? `Failed to revoke P2P peer (${res.status})`);
+  }
+  return {
+    ok: true,
+    deviceId: body.deviceId ?? deviceId,
+    revoked: body.revoked === true,
+    status: body.status,
+  };
 }

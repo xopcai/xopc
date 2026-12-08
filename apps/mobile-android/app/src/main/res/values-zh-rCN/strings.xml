@@ -70,6 +70,13 @@
     <string name="gateways_route_public">公网隧道（FRP）</string>
     <string name="gateways_route_p2p">XOPC Link</string>
     <string name="gateways_route_https">自定义 HTTPS</string>
+    <string name="gateways_p2p_path_lan">局域网直连</string>
+    <string name="gateways_p2p_path_ipv6">IPv6 直连</string>
+    <string name="gateways_p2p_path_ipv4">P2P 直连</string>
+    <string name="gateways_p2p_path_relay">加密中继</string>
+    <string name="gateways_p2p_path_unknown">XOPC Link</string>
+    <string name="gateways_p2p_reprobe">重新探测网络</string>
+    <string name="gateways_p2p_reprobing">正在探测网络…</string>
     <string name="gateways_route_failed">无法连接所选线路，仍使用当前线路。</string>
     <string name="gateways_checking">正在检查连接…</string>
     <string name="gateways_online">连接正常</string>

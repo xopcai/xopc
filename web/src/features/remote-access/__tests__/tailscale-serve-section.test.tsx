@@ -141,3 +141,9 @@ it('offers the official authorization link when the network needs Serve setup', 
   expect(container.querySelector('[role="alert"]')?.textContent).toContain('Serve is not enabled');
   expect(container.querySelector(`a[href="${setupUrl}"]`)).not.toBeNull();
 });
+
+it('renders Tailscale Serve title without a Recommended label in standalone mode', async () => {
+  await act(async () => root.render(<TailscaleServeSection />));
+  expect(container.textContent).toContain('Tailscale Serve');
+  expect(container.textContent?.toLowerCase()).not.toContain('recommended');
+});

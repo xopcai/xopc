@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Popover from '@radix-ui/react-popover';
-import { CheckCircle2, ChevronLeft, ChevronRight, Clock3, Download, ExternalLink, FolderOpen, Laptop, Loader2, Network, PanelRight, RefreshCw, Smartphone, X, type LucideIcon } from 'lucide-react';
+import { CheckCircle2, ChevronLeft, ChevronRight, Clock3, Download, ExternalLink, FolderOpen, Laptop, Loader2, Network, PanelRight, Radio, RefreshCw, Smartphone, X, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useSWR, { useSWRConfig } from 'swr';
@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { CopyTextRow } from '@/components/ui/copy-text-row';
 import { Skeleton } from '@/components/ui/skeleton';
 import { P2pLinkSection } from '@/features/remote-access/p2p-link-section';
+import { startP2pLink } from '@/features/remote-access/remote-access-api';
 import { TailscaleServeSection } from '@/features/remote-access/tailscale-serve-section';
 import { ReverseProxySection } from '@/features/remote-access/reverse-proxy-section';
 import {
@@ -504,6 +505,7 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
   onClose: () => void;
   onPaired?: () => void;
 }) {
+  const navigate = useNavigate();
   const { mutate } = useSWRConfig();
   const language = useLocaleStore(s => s.language);
   const m = messages(language);
@@ -516,6 +518,7 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
   const [setup, setSetup] = useState<DevicePairingSetup>();
   const [error, setError] = useState<'create' | 'decision' | 'background' | 'download' | null>(null);
   const [busy, setBusy] = useState(false);
+  const [enablingP2p, setEnablingP2p] = useState(false);
   const [clock, setClock] = useState(Date.now());
   const [alternative, setAlternative] = useState<'choices' | 'p2p-link' | 'tailscale' | 'https' | null>(null);
   const [preferLegacyQr, setPreferLegacyQr] = useState(false);
@@ -647,6 +650,28 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
     try { await downloadBrowserExtensionArchive(); }
     catch { setError('download'); }
     finally { if (mounted.current) setBusy(false); }
+  };
+  const enableDirectP2p = async () => {
+    setEnablingP2p(true);
+    setError(null);
+    try {
+      const next = await startP2pLink({ autoStart: true });
+      if (!mounted.current) return;
+      if (next.state !== 'running' || next.binaryAvailable === false) {
+        onClose();
+        navigate('/settings/remote-access?tab=p2p-link');
+        return;
+      }
+      void mutate('p2p-link-status', next, { revalidate: false });
+      void mutate('exposure-status');
+      await readiness.mutate();
+    } catch {
+      if (!mounted.current) return;
+      onClose();
+      navigate('/settings/remote-access?tab=p2p-link');
+    } finally {
+      if (mounted.current) setEnablingP2p(false);
+    }
   };
   return <Dialog.Portal>
     <Dialog.Overlay className={cn('xopc-dialog-overlay fixed inset-0 bg-scrim', SETTINGS_SHELL_OVERLAY_Z)} />
@@ -791,12 +816,53 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
             {alternative === 'p2p-link' ? <P2pLinkSection /> : alternative === 'tailscale' ? <TailscaleServeSection embedded /> : alternative === 'https' ? <ReverseProxySection /> : alternative === 'choices' ? <div className="space-y-3">
               {targetKind === 'mobile' ? (
                 <Button variant="secondary" className="w-full" onClick={() => setAlternative('p2p-link')}>
-                  {m.remoteAccess.p2pLink.title}
+                  <span>{m.remoteAccess.p2pLink.title}</span>
+                  <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg">
+                    {m.remoteAccess.guide.recommended}
+                  </span>
                 </Button>
               ) : null}
               <Button variant="secondary" className="w-full" onClick={() => setAlternative('tailscale')}>{copy.useTailscale}</Button>
               <Button variant="secondary" className="w-full" onClick={() => setAlternative('https')}>{copy.useOwnHttps}</Button>
-            </div> : <DevicePairingRouteSetup />}
+            </div> : (
+              <>
+                {targetKind === 'mobile' ? (
+                  <>
+                    <div className="mb-4 rounded-xl border border-accent/30 bg-accent-soft/40 p-4">
+                      <div className="flex items-start gap-3">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-fg">
+                          <Radio className="size-4" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-semibold text-fg">{m.remoteAccess.p2pLink.title}</p>
+                            <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg">
+                              {m.remoteAccess.guide.recommended}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs leading-5 text-fg-muted">{m.remoteAccess.p2pLink.wizardHint}</p>
+                        </div>
+                      </div>
+                      <Button
+                        className="mt-3 w-full"
+                        variant="primary"
+                        disabled={enablingP2p}
+                        onClick={() => void enableDirectP2p()}
+                      >
+                        {enablingP2p ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Radio className="size-4" aria-hidden="true" />}
+                        {enablingP2p ? m.remoteAccess.p2pLink.enabling : m.remoteAccess.p2pLink.oneClickEnable}
+                      </Button>
+                    </div>
+                    <div className="mb-4 flex items-center gap-2 text-xs text-fg-subtle">
+                      <span className="h-px flex-1 bg-edge-subtle" aria-hidden="true" />
+                      <span>{m.remoteAccess.p2pLink.otherMethodsDivider}</span>
+                      <span className="h-px flex-1 bg-edge-subtle" aria-hidden="true" />
+                    </div>
+                  </>
+                ) : null}
+                <DevicePairingRouteSetup />
+              </>
+            )}
             <Button variant="ghost" className="mt-3 w-full" onClick={() => setAlternative(alternative ? null : 'choices')}>{alternative ? f.back : f.existing}</Button>
           </div>}
       </div>

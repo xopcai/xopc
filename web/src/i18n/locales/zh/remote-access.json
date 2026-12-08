@@ -94,11 +94,12 @@
       "qrHint": "用同一 Wi-Fi 下的手机相机扫码，然后按网页提示登录网关。",
       "qrFailed": "无法生成二维码。可以复制上方地址，发到手机后在浏览器打开。",
       "pairTitle": "xopc 手机 App",
-      "pairHint": "添加手机 App 时，配对向导会检查可用的 HTTPS 连接。",
+      "pairHint": "添加手机 App 时，配对向导会优先使用内置直连（XOPC Link），或检查可用的 HTTPS 连接。",
+      "configureHttps": "配置内置直连或 HTTPS",
       "connectApp": "打开手机 App 配对向导"
     },
     "tailscale": {
-      "title": "Tailscale Serve（推荐）",
+      "title": "Tailscale Serve",
       "subtitle": "在 tailnet 上通过 HTTPS 暴露网关，进程仍绑定 loopback。",
       "statusLabel": "Serve 状态",
       "statusReady": "Tailscale 已连接，可以启用 Serve。",
@@ -142,9 +143,18 @@
       "coexistHint": "可与公网隧道（FRP）并行开启：手机优先直连，远程浏览器与老版本自动走公网隧道。",
       "binaryMissing": "未检测到 xopc-link-daemon 二进制文件，请先构建 native/xopc-link 或重新安装桌面端。",
       "enable": "启用内置直连",
+      "oneClickEnable": "一键启用内置直连",
+      "enabling": "正在启用内置直连…",
+      "wizardHint": "免装第三方 VPN 或公网隧道，本地一键启动后直接生成手机配对二维码。",
+      "otherMethodsDivider": "或配置其他连接方式",
       "disable": "停用",
       "refresh": "刷新状态",
       "reprobeNetwork": "重新探测网络",
+      "revokePeer": "移除",
+      "confirmRevokePeer": "确认移除",
+      "cancelRevoke": "取消",
+      "revokePeerFailed": "移除设备直连权限失败",
+      "unknownDevice": "未绑定设备",
       "useLegacyQr": "旧版 App？切换兼容二维码",
       "useDirectQr": "切回内置直连二维码",
       "endpointIdLabel": "本机 P2P 节点标识（EndpointId）",
@@ -229,8 +239,8 @@
       "waiting": "正在等待网关将此地址用于设备配对。",
       "readinessFailed": "无法读取设备配对状态。",
       "retry": "重试",
-      "httpsRequired": "xopc 手机 App 和远程浏览器扩展需要可访问的 HTTPS 地址。你仍可使用上方地址访问网页控制台。",
-      "configureHttps": "配置 Tailscale HTTPS"
+      "httpsRequired": "xopc 手机 App 支持内置直连（XOPC Link）或可访问的 HTTPS 地址；远程浏览器扩展需要 HTTPS。你仍可使用上方地址访问网页控制台。",
+      "configureHttps": "配置内置直连或 HTTPS"
     }
   }
 }

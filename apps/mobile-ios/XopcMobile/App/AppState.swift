@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+#if canImport(UIKit)
+    import UIKit
+#endif
 
 @MainActor
 @Observable
@@ -55,6 +58,7 @@ final class AppState {
     private var gatewayTokenExpiry: Date?
     private var gatewayTokenExpiries: [String: Date] = [:]
     private var resolvedGatewayConfigurations: [String: GatewayConfiguration] = [:]
+    private nonisolated(unsafe) var lifecycleObservers: [NSObjectProtocol] = []
 
     init(configurationStore: GatewayConfigurationStore = GatewayConfigurationStore()) {
         self.configurationStore = configurationStore
@@ -70,22 +74,12 @@ final class AppState {
         #endif
         selectionScope = ComposerDraftStore.accountScope(gatewayConfiguration)
         sessionConversations[ordinaryRootRoute.slotID] = .draft(agentId: "main")
+        registerLifecycleObservers()
     }
 
-    #if DEBUG
-        private static func bootstrapGatewayForE2EIfNeeded(store: GatewayConfigurationStore) -> GatewayConfiguration? {
-            let environment = ProcessInfo.processInfo.environment
-            guard let token = environment["XOPC_E2E_GATEWAY_TOKEN"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !token.isEmpty
-            else {
-                return nil
-            }
-            let baseURL = environment["XOPC_E2E_GATEWAY_URL"].flatMap(URL.init(string:)) ?? URL(string: "http://127.0.0.1:18790")!
-            let configuration = GatewayConfiguration(baseURL: baseURL, token: token)
-            try? store.save(configuration)
-            return configuration
-        }
-    #endif
+    deinit {
+        lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
 
     func pairGateway(link: String, onCode: @escaping @MainActor (String) -> Void) async throws {
         let connection = try await GatewayPairingService.shared.pair(link: link, onCode: onCode)
@@ -427,7 +421,16 @@ extension AppState {
         }
     }
 
+    func handleSceneDidEnterBackground() async {
+        await GatewayPairingService.shared.handleSceneDidEnterBackground()
+    }
+
+    func handleSceneWillEnterForeground() async {
+        await GatewayPairingService.shared.handleSceneWillEnterForeground()
+    }
+
     func refreshGatewayOnForeground() async {
+        await GatewayPairingService.shared.handleSceneWillEnterForeground()
         guard activeGatewayProfileID != nil else { return }
         if gatewayConfiguration.isUsableForNetwork,
            let gatewayTokenExpiry, gatewayTokenExpiry > Date().addingTimeInterval(120)
@@ -444,6 +447,33 @@ extension AppState {
 }
 
 private extension AppState {
+    #if DEBUG
+        static func bootstrapGatewayForE2EIfNeeded(store: GatewayConfigurationStore) -> GatewayConfiguration? {
+            let environment = ProcessInfo.processInfo.environment
+            guard let token = environment["XOPC_E2E_GATEWAY_TOKEN"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !token.isEmpty
+            else { return nil }
+            let baseURL = environment["XOPC_E2E_GATEWAY_URL"].flatMap(URL.init(string:)) ?? URL(string: "http://127.0.0.1:18790")!
+            let configuration = GatewayConfiguration(baseURL: baseURL, token: token)
+            try? store.save(configuration)
+            return configuration
+        }
+    #endif
+
+    func registerLifecycleObservers() {
+        #if canImport(UIKit)
+            let center = NotificationCenter.default
+            lifecycleObservers = [
+                center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+                    Task { await GatewayPairingService.shared.handleSceneDidEnterBackground() }
+                },
+                center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+                    Task { await GatewayPairingService.shared.handleSceneWillEnterForeground() }
+                }
+            ]
+        #endif
+    }
+
     func reusableResolvedConfiguration(for profileID: String) -> GatewayConfiguration? {
         guard let candidate = resolvedGatewayConfigurations[profileID],
               candidate.isUsableForNetwork

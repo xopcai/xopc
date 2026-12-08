@@ -257,6 +257,114 @@ enum GatewayRequestProof {
     }
 }
 
+enum StaggeredRouteRace {
+    static let defaultFallbackDelay: Duration = .milliseconds(1800)
+
+    private enum BranchOutcome<Value: Sendable>: Sendable {
+        case primarySuccess(Value)
+        case primaryFailure(Error)
+        case fallbackTimerFired
+        case timerCancelled
+        case fallbackSuccess(Value)
+        case fallbackFailure(Error)
+    }
+
+    // Starts `primary` immediately. If `primary` does not finish within `fallbackDelay`,
+    // starts `fallback` in parallel and returns whichever succeeds first, cancelling the slower branch.
+    // If `primary` fails with a non-fatal error before `fallbackDelay`, starts `fallback` immediately.
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
+    static func race<Value: Sendable>(
+        fallbackDelay: Duration = defaultFallbackDelay,
+        isFatal: @escaping @Sendable (Error) -> Bool = { _ in false },
+        primary: @escaping @Sendable () async throws -> Value,
+        fallback: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
+        try await withThrowingTaskGroup(of: BranchOutcome<Value>.self) { group in
+            group.addTask {
+                do {
+                    return try await .primarySuccess(primary())
+                } catch {
+                    return .primaryFailure(error)
+                }
+            }
+            group.addTask {
+                do {
+                    try await Task.sleep(for: fallbackDelay)
+                    return .fallbackTimerFired
+                } catch {
+                    return .timerCancelled
+                }
+            }
+
+            var primaryFailed = false
+            var fallbackStarted = false
+            var fallbackFailed = false
+            var lastError: Error?
+
+            while let outcome = try await group.next() {
+                switch outcome {
+                case let .primarySuccess(value), let .fallbackSuccess(value):
+                    group.cancelAll()
+                    return value
+                case let .primaryFailure(error):
+                    if error is CancellationError || isFatal(error) {
+                        group.cancelAll()
+                        throw error
+                    }
+                    primaryFailed = true
+                    lastError = error
+                    if fallbackFailed {
+                        group.cancelAll()
+                        throw error
+                    }
+                    if !fallbackStarted {
+                        fallbackStarted = true
+                        group.addTask {
+                            do {
+                                return try await .fallbackSuccess(fallback())
+                            } catch {
+                                return .fallbackFailure(error)
+                            }
+                        }
+                    }
+                case .fallbackTimerFired:
+                    guard !Task.isCancelled else {
+                        group.cancelAll()
+                        throw CancellationError()
+                    }
+                    if !fallbackStarted, !primaryFailed {
+                        fallbackStarted = true
+                        group.addTask {
+                            do {
+                                return try await .fallbackSuccess(fallback())
+                            } catch {
+                                return .fallbackFailure(error)
+                            }
+                        }
+                    }
+                case .timerCancelled:
+                    if Task.isCancelled {
+                        group.cancelAll()
+                        throw CancellationError()
+                    }
+                case let .fallbackFailure(error):
+                    if error is CancellationError || isFatal(error) {
+                        group.cancelAll()
+                        throw error
+                    }
+                    fallbackFailed = true
+                    lastError = error
+                    if primaryFailed {
+                        group.cancelAll()
+                        throw error
+                    }
+                }
+            }
+            throw lastError ?? CancellationError()
+        }
+    }
+}
+
 @MainActor
 // swiftlint:disable:next type_body_length
 final class GatewayPairingService {
@@ -443,6 +551,57 @@ final class GatewayPairingService {
         return stored.routes.map { GatewayConnectionRoute(url: $0, kind: stored.routeKinds[$0.absoluteString]) }
     }
 
+    func p2pLink(profileID: String) -> P2pLinkInvitation? {
+        storedPairing(profileID: profileID)?.p2pLink
+    }
+
+    func peerPathSnapshot(for profileID: String) async -> XopcLinkPathSnapshot? {
+        guard let peer = storedPairing(profileID: profileID)?.p2pLink else { return nil }
+        return await linkTransport.peerPathSnapshot(for: peer)
+    }
+
+    func notifyNetworkChanged() async {
+        await linkTransport.notifyNetworkChanged()
+    }
+
+    func handleSceneDidEnterBackground() async {
+        await linkTransport.handleSceneDidEnterBackground()
+    }
+
+    func handleSceneWillEnterForeground() async {
+        await linkTransport.handleSceneWillEnterForeground()
+    }
+
+    func invalidatePeerProxy(endpointId: String) async {
+        await linkTransport.invalidatePeerProxy(endpointId: endpointId)
+    }
+
+    func invalidatePeerProxy(for url: URL) async {
+        await linkTransport.invalidatePeerProxy(for: url)
+    }
+
+    static func happyEyeballsCandidatePair(
+        routes: [URL],
+        routeKinds: [String: String],
+        peer: P2pLinkInvitation?,
+        requiredOrigin: URL?
+    ) -> (p2p: URL, httpsFallback: URL)? {
+        guard requiredOrigin == nil,
+              let peer,
+              let first = routes.first,
+              first == peer.routeURL
+        else { return nil }
+        let allowedFallbackKinds: Set = ["xopc-secure-link", "tailscale", "custom-https"]
+        guard let httpsFallback = routes.dropFirst().first(where: { route in
+            guard route.scheme == "https" else { return false }
+            if let kind = routeKinds[route.absoluteString] {
+                return allowedFallbackKinds.contains(kind)
+            }
+            return true
+        }) else { return nil }
+        return (p2p: first, httpsFallback: httpsFallback)
+    }
+
     func refresh(profileID: String, requiredOrigin: URL? = nil) async throws -> GatewayPairedConnection? {
         while let previous = refreshTasks[profileID] {
             if requiredOrigin == nil {
@@ -556,6 +715,22 @@ final class GatewayPairingService {
         return "\(timestamp).\(nonce).\(bodyHash).\(signature)"
     }
 
+    private nonisolated static func isFatalProbeError(_ error: Error) -> Bool {
+        if case GatewayPairingError.identityMismatch = error {
+            return true
+        }
+        return false
+    }
+
+    private nonisolated static func isFatalRefreshError(_ error: Error) -> Bool {
+        switch error {
+        case GatewayPairingError.identityMismatch, GatewayPairingError.authenticationDenied:
+            true
+        default:
+            false
+        }
+    }
+
     private func resolveOrigin(_ route: URL, peer: P2pLinkInvitation?) async throws -> URL {
         if let peer, route == peer.routeURL {
             return try await linkTransport.ensurePeerProxy(for: peer).localBaseURL
@@ -564,25 +739,63 @@ final class GatewayPairingService {
         return route
     }
 
+    private func postToRoute(
+        _ body: [String: Any],
+        logicalOrigin: URL,
+        peer: P2pLinkInvitation?,
+        path: String
+    ) async throws -> (resolvedOrigin: URL, envelope: SignedEnvelope) {
+        let origin = try await resolveOrigin(logicalOrigin, peer: peer)
+        do {
+            return try await (origin, post(body, to: origin, path: path))
+        } catch {
+            guard let peer,
+                  logicalOrigin == peer.routeURL,
+                  XopcLinkLoopback.isLoopbackConnectionError(error, for: origin)
+            else { throw error }
+            await linkTransport.invalidatePeerProxy(endpointId: peer.endpointId)
+            let recreated = try await resolveOrigin(logicalOrigin, peer: peer)
+            return try await (recreated, post(body, to: recreated, path: path))
+        }
+    }
+
+    private func probeRoute(_ route: URL, invitation: GatewayPairingInvitation, peer: P2pLinkInvitation?) async throws -> URL {
+        let (_, envelope) = try await postToRoute(
+            ["pairingId": invitation.pairingID],
+            logicalOrigin: route,
+            peer: peer,
+            path: "/api/device-pairing/probe"
+        )
+        let proof: ProbeProof = try verify(envelope, publicKey: invitation.gatewayPublicKey)
+        guard proof.gatewayId == invitation.gatewayID,
+              proof.pairingId == invitation.pairingID,
+              abs(Date().timeIntervalSince1970 * 1000 - Double(proof.issuedAt)) < 300_000
+        else { throw GatewayPairingError.identityMismatch }
+        return route
+    }
+
     private func probe(_ invitation: GatewayPairingInvitation, useP2p: Bool) async throws -> URL {
         let peer = useP2p ? invitation.p2pLink : nil
-        for route in [peer?.routeURL].compactMap(\.self) + invitation.origins {
+        let orderedRoutes = [peer?.routeURL].compactMap(\.self) + invitation.origins
+        var remainingRoutes = orderedRoutes
+        if let pair = Self.happyEyeballsCandidatePair(routes: orderedRoutes, routeKinds: [:], peer: peer, requiredOrigin: nil) {
             do {
-                let origin = try await resolveOrigin(route, peer: peer)
-                let envelope = try await post(
-                    ["pairingId": invitation.pairingID], to: origin,
-                    path: "/api/device-pairing/probe"
+                return try await StaggeredRouteRace.race(
+                    isFatal: Self.isFatalProbeError,
+                    primary: { try await self.probeRoute(pair.p2p, invitation: invitation, peer: peer) },
+                    fallback: { try await self.probeRoute(pair.httpsFallback, invitation: invitation, peer: nil) }
                 )
-                let proof: ProbeProof = try verify(envelope, publicKey: invitation.gatewayPublicKey)
-                guard proof.gatewayId == invitation.gatewayID,
-                      proof.pairingId == invitation.pairingID,
-                      abs(Date().timeIntervalSince1970 * 1000 - Double(proof.issuedAt)) < 300_000
-                else { throw GatewayPairingError.identityMismatch }
-                return route
-            } catch GatewayPairingError.identityMismatch {
-                throw GatewayPairingError.identityMismatch
-            } catch is CancellationError {
-                throw CancellationError()
+            } catch let error where Self.isFatalProbeError(error) || error is CancellationError {
+                throw error
+            } catch {
+                remainingRoutes = orderedRoutes.filter { $0 != pair.p2p && $0 != pair.httpsFallback }
+            }
+        }
+        for route in remainingRoutes {
+            do {
+                return try await probeRoute(route, invitation: invitation, peer: peer)
+            } catch let error where Self.isFatalProbeError(error) || error is CancellationError {
+                throw error
             } catch { continue }
         }
         throw GatewayPairingError.noVerifiedRoute
@@ -602,8 +815,7 @@ final class GatewayPairingService {
         let proof = try GatewayPairingProof.message(action: action, body: body)
         body["signature"] = try deviceKey().signature(for: Data(proof.utf8)).rawRepresentation.base64URLEncodedString()
         let path = action == "request" ? "/api/device-pairing/requests" : "/api/device-pairing/requests/\(requestID)/\(action)"
-        let resolved = try await resolveOrigin(origin, peer: invitation.p2pLink)
-        let envelope = try await post(body, to: resolved, path: path)
+        let (_, envelope) = try await postToRoute(body, logicalOrigin: origin, peer: invitation.p2pLink, path: path)
         let result: PairingResponse = try verify(envelope, publicKey: invitation.gatewayPublicKey)
         guard result.nonce == nonce, result.gateway.id == invitation.gatewayID,
               result.request.requestId == requestID
@@ -611,8 +823,105 @@ final class GatewayPairingService {
         return result
     }
 
-    // Keep the signed refresh challenge and response validation together.
-    // swiftlint:disable:next function_body_length
+    private func verifyRefreshRoute(
+        logicalOrigin: URL,
+        gatewayID: String,
+        publicKey: String,
+        peer: P2pLinkInvitation?
+    ) async throws -> VerifiedRefreshRoute {
+        try Task.checkCancellation()
+        let nonce = random(24)
+        let (origin, challenge) = try await postToRoute(
+            ["nonce": nonce],
+            logicalOrigin: logicalOrigin,
+            peer: peer,
+            path: "/api/gateway-identity/challenge"
+        )
+        let route: RouteProof = try verify(challenge, publicKey: publicKey)
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let serverTime = route.serverTime ?? nowMs
+        guard route.purpose == "gateway-route-v1", route.gatewayId == gatewayID,
+              route.nonce == nonce, route.expiresAt > serverTime,
+              route.expiresAt <= serverTime + 60000
+        else { throw GatewayPairingError.identityMismatch }
+        let offset = Int(serverTime) - Int(Date().timeIntervalSince1970 * 1000)
+        return VerifiedRefreshRoute(logicalOrigin: logicalOrigin, resolvedOrigin: origin, proofOffset: offset)
+    }
+
+    private func completeRefresh(
+        verified: VerifiedRefreshRoute,
+        context: RefreshContext
+    ) async throws -> GatewayPairedConnection {
+        proofOffsets[context.gatewayID] = verified.proofOffset
+        let adjustedTimestamp = Int(Date().timeIntervalSince1970 * 1000) + verified.proofOffset
+        let adjustedProof = "xopc-device-refresh-v2\n\(context.credentialID)\n\(adjustedTimestamp)\n\(context.refreshNonce)\n\(context.requestID)\n\(context.nextToken)\nrequest-proof:1"
+        let body: [String: Any] = try [
+            "refreshToken": context.refreshToken,
+            "nextRefreshToken": context.nextToken,
+            "requestId": context.requestID,
+            "timestamp": adjustedTimestamp,
+            "nonce": context.refreshNonce,
+            "requestProofVersion": 1,
+            "signature": deviceKey().signature(for: Data(adjustedProof.utf8)).rawRepresentation.base64URLEncodedString()
+        ]
+        let envelope = try await post(body, to: verified.resolvedOrigin, path: "/api/device-auth/refresh")
+        let result: RefreshProof = try verify(envelope, publicKey: context.publicKey)
+        guard result.purpose == "device-refresh-v3", result.gatewayId == context.gatewayID,
+              result.nonce == context.refreshNonce, result.requestId == context.requestID,
+              result.tokens.refreshToken == context.nextToken,
+              result.tokens.accessTokenExpiresAt > adjustedTimestamp, result.requestProofVersion == 1
+        else { throw GatewayPairingError.identityMismatch }
+        registerProofContext(
+            token: result.tokens.accessToken,
+            gatewayID: context.gatewayID,
+            routes: context.routes,
+            origin: verified.resolvedOrigin
+        )
+        return GatewayPairedConnection(
+            name: context.name,
+            gatewayID: context.gatewayID,
+            baseURL: verified.resolvedOrigin,
+            accessToken: result.tokens.accessToken,
+            accessTokenExpiresAt: Date(timeIntervalSince1970: Double(result.tokens.accessTokenExpiresAt - Int64(verified.proofOffset)) / 1000),
+            refreshToken: context.nextToken,
+            gatewayPublicKey: context.publicKey,
+            routes: context.routes,
+            routeKinds: context.routeKinds,
+            logicalOrigin: verified.logicalOrigin,
+            p2pLink: context.peer
+        )
+    }
+
+    private enum RefreshRaceOutcome {
+        case connected(GatewayPairedConnection)
+        case fallback(remainingRoutes: [URL], lastError: Error)
+    }
+
+    private func raceRefreshPair(
+        pair: (p2p: URL, httpsFallback: URL),
+        candidateRoutes: [URL],
+        context: RefreshContext
+    ) async throws -> RefreshRaceOutcome {
+        do {
+            let winner = try await StaggeredRouteRace.race(
+                isFatal: Self.isFatalRefreshError,
+                primary: { try await self.verifyRefreshRoute(logicalOrigin: pair.p2p, gatewayID: context.gatewayID, publicKey: context.publicKey, peer: context.peer) },
+                fallback: { try await self.verifyRefreshRoute(logicalOrigin: pair.httpsFallback, gatewayID: context.gatewayID, publicKey: context.publicKey, peer: nil) }
+            )
+            do {
+                return try await .connected(completeRefresh(verified: winner, context: context))
+            } catch let error where Self.isFatalRefreshError(error) || error is CancellationError {
+                throw error
+            } catch {
+                return .fallback(remainingRoutes: candidateRoutes.filter { $0 != winner.logicalOrigin }, lastError: error)
+            }
+        } catch let error where Self.isFatalRefreshError(error) || error is CancellationError {
+            throw error
+        } catch {
+            return .fallback(remainingRoutes: candidateRoutes.filter { $0 != pair.p2p && $0 != pair.httpsFallback }, lastError: error)
+        }
+    }
+
     private func refresh(
         gatewayID: String, name: String, routes: [URL], publicKey: String, refreshToken: String,
         nextToken: String? = nil, requestID: String? = nil, routeKinds: [String: String] = [:], requiredOrigin: URL? = nil,
@@ -620,55 +929,35 @@ final class GatewayPairingService {
     ) async throws -> GatewayPairedConnection {
         let parts = refreshToken.dropFirst("xopc_rt_".count).split(separator: "_")
         guard let credentialID = parts.first else { throw GatewayPairingError.missingCredentials }
-        let nextToken = nextToken ?? "xopc_rt_\(UUID().uuidString.lowercased())_\(random(32))"
-        let requestID = requestID ?? UUID().uuidString.lowercased()
-        let refreshNonce = random(24)
-        let timestamp = Int(Date().timeIntervalSince1970 * 1000)
-        let proof = "xopc-device-refresh-v2\n\(credentialID)\n\(timestamp)\n\(refreshNonce)\n\(requestID)\n\(nextToken)\nrequest-proof:1"
-        var body: [String: Any] = try [
-            "refreshToken": refreshToken, "nextRefreshToken": nextToken,
-            "requestId": requestID, "timestamp": timestamp, "nonce": refreshNonce, "requestProofVersion": 1,
-            "signature": deviceKey().signature(for: Data(proof.utf8)).rawRepresentation.base64URLEncodedString()
-        ]
+        let context = RefreshContext(
+            gatewayID: gatewayID, name: name, routes: routes, routeKinds: routeKinds,
+            publicKey: publicKey, credentialID: String(credentialID), refreshToken: refreshToken,
+            nextToken: nextToken ?? "xopc_rt_\(UUID().uuidString.lowercased())_\(random(32))",
+            requestID: requestID ?? UUID().uuidString.lowercased(), refreshNonce: random(24), peer: peer
+        )
+        let candidateRoutes = requiredOrigin.map { [$0] } ?? routes
+        var remainingRoutes = candidateRoutes
         var lastError: Error = GatewayPairingError.noVerifiedRoute
-        for logicalOrigin in requiredOrigin.map({ [$0] }) ?? routes {
+        if let pair = Self.happyEyeballsCandidatePair(
+            routes: candidateRoutes, routeKinds: routeKinds, peer: peer, requiredOrigin: requiredOrigin
+        ) {
+            switch try await raceRefreshPair(pair: pair, candidateRoutes: candidateRoutes, context: context) {
+            case let .connected(connection):
+                return connection
+            case let .fallback(remaining, error):
+                remainingRoutes = remaining
+                lastError = error
+            }
+        }
+        for logicalOrigin in remainingRoutes {
             try Task.checkCancellation()
             do {
-                let origin = try await resolveOrigin(logicalOrigin, peer: peer)
-                let nonce = random(24)
-                let challenge = try await post(["nonce": nonce], to: origin, path: "/api/gateway-identity/challenge")
-                let route: RouteProof = try verify(challenge, publicKey: publicKey)
-                guard route.purpose == "gateway-route-v1", route.gatewayId == gatewayID,
-                      route.nonce == nonce, route.expiresAt > (route.serverTime ?? Int64(Date().timeIntervalSince1970 * 1000)),
-                      route.expiresAt <= (route.serverTime ?? Int64(Date().timeIntervalSince1970 * 1000)) + 60000
-                else { throw GatewayPairingError.identityMismatch }
-                let serverTime = route.serverTime ?? Int64(Date().timeIntervalSince1970 * 1000)
-                proofOffsets[gatewayID] = Int(serverTime) - Int(Date().timeIntervalSince1970 * 1000)
-                let adjustedTimestamp = Int(Date().timeIntervalSince1970 * 1000) + (proofOffsets[gatewayID] ?? 0)
-                body["timestamp"] = adjustedTimestamp
-                let adjustedProof = "xopc-device-refresh-v2\n\(credentialID)\n\(adjustedTimestamp)\n\(refreshNonce)\n\(requestID)\n\(nextToken)\nrequest-proof:1"
-                body["signature"] = try deviceKey().signature(for: Data(adjustedProof.utf8)).rawRepresentation.base64URLEncodedString()
-                let envelope = try await post(body, to: origin, path: "/api/device-auth/refresh")
-                let result: RefreshProof = try verify(envelope, publicKey: publicKey)
-                guard result.purpose == "device-refresh-v3", result.gatewayId == gatewayID,
-                      result.nonce == refreshNonce, result.requestId == requestID,
-                      result.tokens.refreshToken == nextToken,
-                      result.tokens.accessTokenExpiresAt > adjustedTimestamp, result.requestProofVersion == 1
-                else { throw GatewayPairingError.identityMismatch }
-                registerProofContext(token: result.tokens.accessToken, gatewayID: gatewayID, routes: routes, origin: origin)
-                return GatewayPairedConnection(
-                    name: name, gatewayID: gatewayID, baseURL: origin,
-                    accessToken: result.tokens.accessToken,
-                    accessTokenExpiresAt: Date(timeIntervalSince1970: Double(result.tokens.accessTokenExpiresAt - Int64(proofOffsets[gatewayID] ?? 0)) / 1000),
-                    refreshToken: nextToken, gatewayPublicKey: publicKey, routes: routes, routeKinds: routeKinds,
-                    logicalOrigin: logicalOrigin, p2pLink: peer
+                let verified = try await verifyRefreshRoute(
+                    logicalOrigin: logicalOrigin, gatewayID: gatewayID, publicKey: publicKey, peer: peer
                 )
-            } catch GatewayPairingError.identityMismatch {
-                throw GatewayPairingError.identityMismatch
-            } catch GatewayPairingError.authenticationDenied {
-                throw GatewayPairingError.authenticationDenied
-            } catch is CancellationError {
-                throw CancellationError()
+                return try await completeRefresh(verified: verified, context: context)
+            } catch let error where Self.isFatalRefreshError(error) || error is CancellationError {
+                throw error
             } catch {
                 lastError = error
             }
@@ -695,24 +984,38 @@ final class GatewayPairingService {
         request.timeoutInterval = 12
         XopcLinkLoopback.apply(to: &request)
         let session = XopcLinkLoopback.guardToken(for: origin) == nil ? URLSession.shared : XopcLinkLoopback.session
-        let (data, response) = try await session.data(for: request)
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            if XopcLinkLoopback.isLoopbackConnectionError(error, for: origin) {
+                await linkTransport.invalidatePeerProxy(for: origin)
+            }
+            throw error
+        }
         guard let http = response as? HTTPURLResponse else {
             throw GatewayPairingError.noVerifiedRoute
         }
-        if let failure = try? JSONDecoder().decode(PairingFailure.self, from: data) {
-            switch failure.error.code {
-            case "PAIRING_EXPIRED": throw GatewayPairingError.expired
-            case "PAIRING_DENIED", "PAIRING_IDENTITY_MISMATCH": throw GatewayPairingError.identityMismatch
-            case "PAIRING_REJECTED", "PAIRING_CANCELLED": throw GatewayPairingError.rejected
-            case "REFRESH_DENIED": throw GatewayPairingError.authenticationDenied
-            default: break
-            }
+        if let failure = try? JSONDecoder().decode(PairingFailure.self, from: data),
+           let mappedError = Self.mapPairingFailureCode(failure.error.code)
+        {
+            throw mappedError
         }
         if [401, 403].contains(http.statusCode) {
             throw GatewayPairingError.authenticationDenied
         }
         guard (200 ..< 300).contains(http.statusCode) else { throw GatewayPairingError.noVerifiedRoute }
         return try JSONDecoder().decode(SignedEnvelope.self, from: data)
+    }
+
+    private static func mapPairingFailureCode(_ code: String) -> GatewayPairingError? {
+        switch code {
+        case "PAIRING_EXPIRED": .expired
+        case "PAIRING_DENIED", "PAIRING_IDENTITY_MISMATCH": .identityMismatch
+        case "PAIRING_REJECTED", "PAIRING_CANCELLED": .rejected
+        case "REFRESH_DENIED": .authenticationDenied
+        default: nil
+        }
     }
 
     private func verify<T: Decodable>(_ envelope: SignedEnvelope, publicKey: String) throws -> T {
@@ -789,6 +1092,26 @@ final class GatewayPairingService {
         ]
         SecItemDelete(query as CFDictionary)
     }
+}
+
+private struct RefreshContext: Sendable {
+    let gatewayID: String
+    let name: String
+    let routes: [URL]
+    let routeKinds: [String: String]
+    let publicKey: String
+    let credentialID: String
+    let refreshToken: String
+    let nextToken: String
+    let requestID: String
+    let refreshNonce: String
+    let peer: P2pLinkInvitation?
+}
+
+private struct VerifiedRefreshRoute: Sendable {
+    let logicalOrigin: URL
+    let resolvedOrigin: URL
+    let proofOffset: Int
 }
 
 private struct StoredPairing: Codable {

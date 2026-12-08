@@ -94,11 +94,12 @@
       "qrHint": "Scan with the camera on a phone connected to the same Wi-Fi, then follow the gateway sign-in prompts.",
       "qrFailed": "Could not generate a QR code. Copy the address above to your phone and open it in a browser.",
       "pairTitle": "xopc mobile app",
-      "pairHint": "The xopc mobile app pairing wizard checks for an available HTTPS connection.",
+      "pairHint": "The xopc mobile app pairing wizard prefers Built-in Direct (XOPC Link) or checks for an available HTTPS connection.",
+      "configureHttps": "Set up Direct P2P or HTTPS",
       "connectApp": "Open mobile app pairing"
     },
     "tailscale": {
-      "title": "Tailscale Serve (recommended)",
+      "title": "Tailscale Serve",
       "subtitle": "Expose the gateway on your tailnet over HTTPS while keeping the process bound to loopback.",
       "statusLabel": "Serve status",
       "statusReady": "Tailscale is connected. You can enable Serve.",
@@ -142,9 +143,18 @@
       "coexistHint": "Runs concurrently with the public tunnel (FRP): mobile prefers direct P2P while remote browsers and fallback keep using FRP.",
       "binaryMissing": "xopc-link-daemon binary not found. Build native/xopc-link or reinstall the desktop app.",
       "enable": "Enable Direct P2P",
+      "oneClickEnable": "Enable Direct P2P (1-click)",
+      "enabling": "Enabling Direct P2P…",
+      "wizardHint": "Starts locally with zero VPN apps or public tunnel setup, then jumps straight to the pairing QR code.",
+      "otherMethodsDivider": "Or configure another route",
       "disable": "Disable",
       "refresh": "Refresh",
       "reprobeNetwork": "Re-probe network",
+      "revokePeer": "Revoke",
+      "confirmRevokePeer": "Confirm revoke",
+      "cancelRevoke": "Cancel",
+      "revokePeerFailed": "Failed to revoke peer access",
+      "unknownDevice": "Unbound device",
       "useLegacyQr": "Older mobile app? Switch to compatibility QR",
       "useDirectQr": "Switch back to Direct P2P QR",
       "endpointIdLabel": "Host P2P EndpointId",
@@ -229,8 +239,8 @@
       "waiting": "Waiting for the gateway to make this address available for pairing.",
       "readinessFailed": "Could not check device pairing.",
       "retry": "Try again",
-      "httpsRequired": "The xopc mobile app and remote browser extension require a reachable HTTPS address. You can use the address above to open the web console.",
-      "configureHttps": "Set up Tailscale HTTPS"
+      "httpsRequired": "The xopc mobile app supports Built-in Direct (XOPC Link) or a reachable HTTPS address; remote browser extensions require HTTPS. You can use the address above to open the web console.",
+      "configureHttps": "Set up Direct P2P or HTTPS"
     }
   }
 }

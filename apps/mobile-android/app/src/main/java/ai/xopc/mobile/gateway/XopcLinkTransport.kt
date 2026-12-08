@@ -9,10 +9,10 @@ import java.net.ProxySelector
 import java.net.SocketAddress
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
 import kotlin.concurrent.write
@@ -78,6 +78,111 @@ internal object XopcLinkLoopback {
   }
 }
 
+enum class XopcLinkPathKind(val wireValue: String) {
+  DIRECT_LAN("direct_lan"),
+  DIRECT_IPV6("direct_ipv6"),
+  DIRECT_IPV4("direct_ipv4"),
+  RELAY("relay"),
+  UNKNOWN("unknown");
+
+  companion object {
+    fun fromWire(value: String?): XopcLinkPathKind = when (value?.trim()?.lowercase()) {
+      "direct_lan", "directlan" -> DIRECT_LAN
+      "direct_ipv6", "directipv6" -> DIRECT_IPV6
+      "direct_ipv4", "directipv4" -> DIRECT_IPV4
+      "relay" -> RELAY
+      else -> UNKNOWN
+    }
+  }
+}
+
+data class XopcLinkPathEntry(
+  val kind: XopcLinkPathKind,
+  val selected: Boolean,
+  val remoteAddr: String,
+  val rttMs: Long,
+)
+
+data class XopcLinkPathSnapshot(
+  val remoteEndpointId: String,
+  val selectedKind: XopcLinkPathKind,
+  val selectedRemoteAddr: String? = null,
+  val rttMs: Long? = null,
+  val paths: List<XopcLinkPathEntry> = emptyList(),
+) {
+  companion object {
+    /** Parses the JSON envelope returned by `nativePeerPath`, or a bare snapshot object. */
+    fun parse(rawJson: String?): XopcLinkPathSnapshot? {
+      if (rawJson.isNullOrBlank()) return null
+      val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+      val payload = if (root.has("ok")) {
+        if (!root.optBoolean("ok") || root.isNull("path")) return null
+        root.optJSONObject("path") ?: return null
+      } else {
+        root
+      }
+      val remoteEndpointId = payload.optString("remote_endpoint_id")
+        .ifEmpty { payload.optString("remoteEndpointId") }
+      val selectedKindRaw = payload.optString("selected_kind")
+        .ifEmpty { payload.optString("selectedKind") }
+      if (remoteEndpointId.isBlank() && selectedKindRaw.isBlank()) return null
+      val selectedKind = XopcLinkPathKind.fromWire(selectedKindRaw)
+      val selectedRemoteAddr = when {
+        payload.has("selected_remote_addr") && !payload.isNull("selected_remote_addr") ->
+          payload.optString("selected_remote_addr").takeIf { it.isNotBlank() }
+        payload.has("selectedRemoteAddr") && !payload.isNull("selectedRemoteAddr") ->
+          payload.optString("selectedRemoteAddr").takeIf { it.isNotBlank() }
+        else -> null
+      }
+      val rttMs = when {
+        payload.has("rtt_ms") && !payload.isNull("rtt_ms") ->
+          runCatching { payload.getLong("rtt_ms") }.getOrNull()?.takeIf { it >= 0L }
+        payload.has("rttMs") && !payload.isNull("rttMs") ->
+          runCatching { payload.getLong("rttMs") }.getOrNull()?.takeIf { it >= 0L }
+        else -> null
+      }
+      val pathsArray = payload.optJSONArray("paths")
+      val entries = if (pathsArray != null) {
+        (0 until pathsArray.length()).mapNotNull { index ->
+          val item = pathsArray.optJSONObject(index) ?: return@mapNotNull null
+          val addr = item.optString("remote_addr").ifEmpty { item.optString("remoteAddr") }
+          val entryRtt = when {
+            item.has("rtt_ms") && !item.isNull("rtt_ms") ->
+              runCatching { item.getLong("rtt_ms") }.getOrDefault(0L)
+            item.has("rttMs") && !item.isNull("rttMs") ->
+              runCatching { item.getLong("rttMs") }.getOrDefault(0L)
+            else -> 0L
+          }
+          XopcLinkPathEntry(
+            kind = XopcLinkPathKind.fromWire(item.optString("kind")),
+            selected = item.optBoolean("selected"),
+            remoteAddr = addr,
+            rttMs = entryRtt.coerceAtLeast(0L),
+          )
+        }
+      } else {
+        emptyList()
+      }
+      return XopcLinkPathSnapshot(
+        remoteEndpointId = remoteEndpointId,
+        selectedKind = selectedKind,
+        selectedRemoteAddr = selectedRemoteAddr,
+        rttMs = rttMs,
+        paths = entries,
+      )
+    }
+  }
+}
+
+internal interface XopcLinkNativeBridge {
+  fun start(context: Context?, config: String, output: Array<String?>): Long
+  fun ensurePeerProxy(handle: Long, request: String): String?
+  fun peerPath(handle: Long, endpointId: String): String?
+  fun networkChanged(handle: Long)
+  fun generateSecret(): String?
+  fun close(handle: Long)
+}
+
 internal object AndroidXopcLinkNative {
   private val loadError: Throwable? = try {
     System.loadLibrary("xopc_link_mobile_ffi")
@@ -105,6 +210,9 @@ internal object AndroidXopcLinkNative {
   fun ensurePeerProxy(handle: Long, request: String): String? =
     invokeNative { nativeEnsurePeerProxy(handle, request) }
 
+  fun peerPath(handle: Long, endpointId: String): String? =
+    invokeNative { nativePeerPath(handle, endpointId) }
+
   fun networkChanged(handle: Long) {
     invokeNative { nativeNetworkChanged(handle) }
   }
@@ -118,18 +226,51 @@ internal object AndroidXopcLinkNative {
 
   external fun nativeStart(context: Context, config: String, output: Array<String?>): Long
   external fun nativeEnsurePeerProxy(handle: Long, request: String): String?
+  external fun nativePeerPath(handle: Long, endpointId: String): String
   external fun nativeNetworkChanged(handle: Long)
   external fun nativeGenerateSecret(): String?
   external fun nativeClose(handle: Long)
 }
 
-internal class XopcLinkTransport(private val context: Context, private val store: AndroidSecureStore) {
+private object AndroidXopcLinkNativeBridge : XopcLinkNativeBridge {
+  override fun start(context: Context?, config: String, output: Array<String?>): Long =
+    AndroidXopcLinkNative.start(checkNotNull(context) { "XOPC_LINK_UNAVAILABLE" }, config, output)
+
+  override fun ensurePeerProxy(handle: Long, request: String): String? =
+    AndroidXopcLinkNative.ensurePeerProxy(handle, request)
+
+  override fun peerPath(handle: Long, endpointId: String): String? =
+    AndroidXopcLinkNative.peerPath(handle, endpointId)
+
+  override fun networkChanged(handle: Long) = AndroidXopcLinkNative.networkChanged(handle)
+
+  override fun generateSecret(): String? = AndroidXopcLinkNative.generateSecret()
+
+  override fun close(handle: Long) = AndroidXopcLinkNative.close(handle)
+}
+
+internal class XopcLinkTransport internal constructor(
+  private val context: Context?,
+  private val store: AndroidSecureStore?,
+  private val nativeBridge: XopcLinkNativeBridge = AndroidXopcLinkNativeBridge,
+  private val secretProvider: (() -> String)? = null,
+  private val debounceMs: Long = NETWORK_CHANGE_DEBOUNCE_MS,
+  private val followUpDelayMs: Long = NETWORK_CHANGE_FOLLOW_UP_MS,
+  private val scheduler: ScheduledExecutorService = createNetworkScheduler(),
+) {
+  constructor(context: Context, store: AndroidSecureStore) : this(
+    context = context,
+    store = store,
+    nativeBridge = AndroidXopcLinkNativeBridge,
+  )
+
   private data class RuntimeKey(val relayUrl: String, val discoveryUrl: String)
 
   private class ManagedRuntime(
     val handle: Long,
     val localId: String,
     val guard: String,
+    private val nativeBridge: XopcLinkNativeBridge,
   ) {
     private val lock = ReentrantReadWriteLock()
     private var closed = false
@@ -146,33 +287,27 @@ internal class XopcLinkTransport(private val context: Context, private val store
         closed = true
         proxies.values.forEach { XopcLinkLoopback.unregister(it, guard) }
         proxies.clear()
-        runCatching { AndroidXopcLinkNative.close(handle) }
+        runCatching { nativeBridge.close(handle) }
       }
     }
   }
 
-  private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+  private val connectivity = context?.getSystemService(ConnectivityManager::class.java)
   private val stateLock = Any()
   private val secretLock = Any()
+  private val networkScheduleLock = Any()
   private val runtimes = LinkedHashMap<RuntimeKey, ManagedRuntime>()
   private val runtimeStartLocks = ConcurrentHashMap<RuntimeKey, Any>()
   private val peerProxyLocks = ConcurrentHashMap<Pair<RuntimeKey, String>, Any>()
   private var runtimeGeneration = 0L
   private var monitorRegistered = false
-  private val networkChangedPending = AtomicBoolean(false)
-  private val networkExecutor = ThreadPoolExecutor(
-    1,
-    1,
-    30L,
-    TimeUnit.SECONDS,
-    LinkedBlockingQueue(),
-  ) { runnable ->
-    Thread(runnable, "xopc-link-network").apply { isDaemon = true }
-  }.apply { allowCoreThreadTimeOut(true) }
+  private var networkScheduleGeneration = 0L
+  private var pendingDebounceTask: ScheduledFuture<*>? = null
+  private var pendingFollowUpTask: ScheduledFuture<*>? = null
 
   private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-    override fun onAvailable(network: Network) = dispatchNetworkChanged()
-    override fun onLost(network: Network) = dispatchNetworkChanged()
+    override fun onAvailable(network: Network) = scheduleNetworkChanged()
+    override fun onLost(network: Network) = scheduleNetworkChanged()
   }
 
   private fun normalizeSettings(peer: P2pLinkInvitation): Pair<RuntimeKey, Pair<String, String>> {
@@ -183,11 +318,13 @@ internal class XopcLinkTransport(private val context: Context, private val store
   }
 
   private fun loadOrCreateSecret(): String = synchronized(secretLock) {
-    store.read("p2p-link.secret") ?: checkNotNull(AndroidXopcLinkNative.generateSecret()) {
-      "XOPC_LINK_UNAVAILABLE"
-    }.also {
-      store.write("p2p-link.secret", it)
-    }
+    secretProvider?.invoke()
+      ?: store?.read("p2p-link.secret")
+      ?: checkNotNull(nativeBridge.generateSecret()) {
+        "XOPC_LINK_UNAVAILABLE"
+      }.also {
+        store?.write("p2p-link.secret", it)
+      }
   }
 
   private fun ensureRuntime(peer: P2pLinkInvitation): Pair<RuntimeKey, ManagedRuntime> {
@@ -201,7 +338,7 @@ internal class XopcLinkTransport(private val context: Context, private val store
       val config = JSONObject().put("secretKeyHex", secret)
         .put("relayUrls", JSONArray().put(selected.first)).put("discoveryUrl", selected.second)
       val output = arrayOfNulls<String>(1)
-      val started = AndroidXopcLinkNative.start(context, config.toString(), output)
+      val started = nativeBridge.start(context, config.toString(), output)
       val created = try {
         val result = JSONObject(checkNotNull(output[0]) { "XOPC_LINK_UNAVAILABLE" })
         check(started != 0L && result.optBoolean("ok")) { "XOPC_LINK_UNAVAILABLE" }
@@ -209,9 +346,10 @@ internal class XopcLinkTransport(private val context: Context, private val store
           handle = started,
           localId = result.getString("clientEndpointId"),
           guard = result.getString("localGuardToken"),
+          nativeBridge = nativeBridge,
         )
       } catch (failure: Exception) {
-        if (started != 0L) runCatching { AndroidXopcLinkNative.close(started) }
+        if (started != 0L) runCatching { nativeBridge.close(started) }
         throw failure
       }
       val installed = synchronized(stateLock) {
@@ -219,7 +357,7 @@ internal class XopcLinkTransport(private val context: Context, private val store
           false
         } else {
           runtimes[key] = created
-          if (!monitorRegistered) {
+          if (!monitorRegistered && connectivity != null) {
             monitorRegistered = runCatching {
               checkNotNull(connectivity).registerDefaultNetworkCallback(networkCallback)
             }.isSuccess
@@ -247,7 +385,7 @@ internal class XopcLinkTransport(private val context: Context, private val store
         val request = JSONObject()
           .put("endpointId", peer.endpointId)
           .put("relayUrl", peer.relayUrl.trim())
-        val rawResult = AndroidXopcLinkNative.ensurePeerProxy(handle, request.toString())
+        val rawResult = nativeBridge.ensurePeerProxy(handle, request.toString())
         val result = JSONObject(checkNotNull(rawResult) { "XOPC_LINK_UNAVAILABLE" })
         check(result.optBoolean("ok")) { "XOPC_LINK_UNAVAILABLE" }
         result.getString("localBaseUrl").also { localBaseUrl ->
@@ -258,7 +396,60 @@ internal class XopcLinkTransport(private val context: Context, private val store
     }
   }
 
+  /**
+   * Invalidates a cached loopback proxy for [peer] so the next [origin] call transparently
+   * recreates the local `127.0.0.1` listener after a `ConnectException`.
+   */
+  fun invalidatePeerProxy(peer: P2pLinkInvitation, failedOrigin: String? = null): Boolean {
+    val (key, _) = normalizeSettings(peer)
+    val runtime = synchronized(stateLock) { runtimes[key] } ?: return false
+    val peerLock = peerProxyLocks.computeIfAbsent(key to peer.endpointId) { Any() }
+    return synchronized(peerLock) {
+      val removed = if (failedOrigin != null) {
+        if (runtime.proxies.remove(peer.endpointId, failedOrigin)) failedOrigin else null
+      } else {
+        runtime.proxies.remove(peer.endpointId)
+      }
+      if (removed != null) {
+        XopcLinkLoopback.unregister(removed, runtime.guard)
+        true
+      } else {
+        false
+      }
+    }
+  }
+
+  /** Queries the current live path snapshot (direct LAN/IPv6/IPv4 vs relay + RTT) for [peer]. */
+  fun peerPath(peer: P2pLinkInvitation): XopcLinkPathSnapshot? {
+    val (key, _) = normalizeSettings(peer)
+    val runtime = synchronized(stateLock) { runtimes[key] } ?: return null
+    val raw = runCatching {
+      runtime.withHandle { handle -> nativeBridge.peerPath(handle, peer.endpointId) }
+    }.getOrNull() ?: return null
+    return XopcLinkPathSnapshot.parse(raw)
+  }
+
+  /** Triggers an immediate network re-probe followed by a 1.5s stabilization follow-up probe. */
+  fun reprobeNetwork() {
+    val gen = synchronized(networkScheduleLock) {
+      pendingDebounceTask?.cancel(false)
+      pendingDebounceTask = null
+      pendingFollowUpTask?.cancel(false)
+      pendingFollowUpTask = null
+      ++networkScheduleGeneration
+    }
+    notifyNetworkChanged()
+    scheduleFollowUpProbe(gen)
+  }
+
   fun close() {
+    synchronized(networkScheduleLock) {
+      networkScheduleGeneration++
+      pendingDebounceTask?.cancel(false)
+      pendingDebounceTask = null
+      pendingFollowUpTask?.cancel(false)
+      pendingFollowUpTask = null
+    }
     val toClose: List<ManagedRuntime>
     val shouldUnregister: Boolean
     synchronized(stateLock) {
@@ -274,15 +465,37 @@ internal class XopcLinkTransport(private val context: Context, private val store
     toClose.forEach { it.close() }
   }
 
-  private fun dispatchNetworkChanged() {
-    if (!networkChangedPending.compareAndSet(false, true)) return
-    runCatching {
-      networkExecutor.execute {
-        networkChangedPending.set(false)
-        notifyNetworkChanged()
-      }
-    }.onFailure {
-      networkChangedPending.set(false)
+  internal fun scheduleNetworkChanged() {
+    synchronized(networkScheduleLock) {
+      if (scheduler.isShutdown) return
+      val gen = ++networkScheduleGeneration
+      pendingDebounceTask?.cancel(false)
+      pendingFollowUpTask?.cancel(false)
+      pendingFollowUpTask = null
+      pendingDebounceTask = runCatching {
+        scheduler.schedule({
+          runDebouncedNetworkProbe(gen)
+        }, debounceMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+      }.getOrNull()
+    }
+  }
+
+  private fun runDebouncedNetworkProbe(gen: Long) {
+    if (synchronized(networkScheduleLock) { gen != networkScheduleGeneration }) return
+    notifyNetworkChanged()
+    scheduleFollowUpProbe(gen)
+  }
+
+  private fun scheduleFollowUpProbe(gen: Long) {
+    synchronized(networkScheduleLock) {
+      if (scheduler.isShutdown || gen != networkScheduleGeneration) return
+      pendingFollowUpTask = runCatching {
+        scheduler.schedule({
+          if (synchronized(networkScheduleLock) { gen == networkScheduleGeneration }) {
+            notifyNetworkChanged()
+          }
+        }, followUpDelayMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+      }.getOrNull()
     }
   }
 
@@ -290,12 +503,23 @@ internal class XopcLinkTransport(private val context: Context, private val store
     val snapshot = synchronized(stateLock) { runtimes.values.toList() }
     for (runtime in snapshot) {
       runCatching {
-        runtime.withHandle { handle -> AndroidXopcLinkNative.networkChanged(handle) }
+        runtime.withHandle { handle -> nativeBridge.networkChanged(handle) }
       }
     }
   }
 
-  private companion object {
+  internal companion object {
     const val DEFAULT_DISCOVERY_URL = "https://discovery.xopc.ai/pkarr"
+    const val NETWORK_CHANGE_DEBOUNCE_MS = 350L
+    const val NETWORK_CHANGE_FOLLOW_UP_MS = 1_500L
+
+    private fun createNetworkScheduler(): ScheduledExecutorService =
+      ScheduledThreadPoolExecutor(1) { runnable ->
+        Thread(runnable, "xopc-link-network").apply { isDaemon = true }
+      }.apply {
+        setKeepAliveTime(30L, TimeUnit.SECONDS)
+        allowCoreThreadTimeOut(true)
+        removeOnCancelPolicy = true
+      }
   }
 }

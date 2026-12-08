@@ -6,7 +6,8 @@ const mocks = vi.hoisted(() => {
   Object.assign(globalThis, { ObservedV2: (value: unknown) => value, Trace: () => undefined });
   return {
     create: vi.fn(), request: vi.fn(), watch: vi.fn(), networkId: 1, foreground: true, origin: '',
-    p2pOwnsOrigin: vi.fn(() => false), p2pHasActiveRuntime: vi.fn(() => false), p2pNotifyNetworkChanged: vi.fn(async () => {}),
+    p2pOwnsOrigin: vi.fn(() => false), p2pHasActiveRuntime: vi.fn(() => false),
+    p2pNotifyNetworkChanged: vi.fn(async () => {}), p2pScheduleNetworkChanged: vi.fn(),
   };
 });
 vi.mock('@kit.NetworkKit', () => ({
@@ -38,6 +39,7 @@ vi.mock('../entry/src/main/ets/service/xopcLinkNative.ets', () => ({
     ownsProxyOrigin: (origin: string) => mocks.p2pOwnsOrigin(origin),
     hasActiveRuntime: () => mocks.p2pHasActiveRuntime(),
     notifyNetworkChanged: () => mocks.p2pNotifyNetworkChanged(),
+    scheduleNetworkChanged: () => mocks.p2pScheduleNetworkChanged(),
   },
 }));
 import { APP_TOOL_NAME, APP_TOOL_REVISION, DEVICE_TOOL_REVISIONS } from '../entry/src/main/ets/common/deviceToolCatalog';
@@ -72,6 +74,7 @@ describe('Harmony realtime lifecycle', () => {
     mocks.p2pOwnsOrigin.mockReturnValue(false);
     mocks.p2pHasActiveRuntime.mockReturnValue(false);
     mocks.p2pNotifyNetworkChanged.mockResolvedValue(undefined);
+    mocks.p2pScheduleNetworkChanged.mockReset();
     network = new FakeNetworkWatch();
     mocks.watch.mockReturnValue(network);
     mocks.create.mockImplementation(() => { const socket = new FakeSocket(); sockets.push(socket); return socket; });
@@ -569,10 +572,11 @@ describe('Harmony realtime lifecycle', () => {
     expect(client.currentTransportState().phase).toBe('connected');
     mocks.request.mockRejectedValue(new Error('HTTP_503'));
 
-    // Network switch notifies xopcLinkTransport and uses remote 15s probe window (not 3s loopback).
+    // Network switch schedules debounced xopcLinkTransport network change and uses remote 15s probe window (not 3s loopback).
     mocks.networkId = 2;
     network.emit('netAvailable', 2);
-    expect(mocks.p2pNotifyNetworkChanged).toHaveBeenCalledTimes(1);
+    expect(mocks.p2pScheduleNetworkChanged).toHaveBeenCalledTimes(1);
+    expect(mocks.p2pNotifyNetworkChanged).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(3000);
     expect(socket.close).not.toHaveBeenCalled();
 
@@ -580,7 +584,7 @@ describe('Harmony realtime lifecycle', () => {
     mocks.networkId = 0;
     network.emit('netLost', 2);
     await vi.advanceTimersByTimeAsync(400);
-    expect(mocks.p2pNotifyNetworkChanged).toHaveBeenCalledTimes(2);
+    expect(mocks.p2pScheduleNetworkChanged).toHaveBeenCalledTimes(2);
     expect(client.currentTransportState().networkStatus).toBe('offline');
   });
 

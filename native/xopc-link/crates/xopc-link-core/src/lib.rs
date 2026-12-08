@@ -7,7 +7,10 @@ pub mod protocol;
 pub mod server;
 
 pub use client::XopcLinkClient;
-pub use config::{LinkEndpointConfig, generate_secret_key, load_or_create_secret_key};
+pub use config::{
+    LinkEndpointConfig, QUIC_KEEP_ALIVE_INTERVAL, QUIC_MAX_IDLE_TIMEOUT,
+    build_quic_transport_config, generate_secret_key, load_or_create_secret_key,
+};
 pub use gatekeeper::{PeerAccessRole, PeerGatekeeper};
 pub use guard::{LocalGuardToken, verify_and_strip_local_guard};
 pub use protocol::{
@@ -593,5 +596,188 @@ mod integration_tests {
 
         raw_client.close().await;
         server.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn idempotent_get_and_head_replay_once_after_server_connection_reset_but_post_does_not() {
+        use std::sync::atomic::AtomicBool;
+        use iroh::{
+            endpoint::{Connection, VarInt},
+            protocol::{AcceptError, ProtocolHandler, Router},
+        };
+
+        #[derive(Debug, Clone)]
+        struct ResettingPeerHandler {
+            drop_next_stream: Arc<AtomicBool>,
+            get_attempts: Arc<AtomicUsize>,
+            head_attempts: Arc<AtomicUsize>,
+            post_attempts: Arc<AtomicUsize>,
+            get_with_body_attempts: Arc<AtomicUsize>,
+        }
+
+        impl ProtocolHandler for ResettingPeerHandler {
+            async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+                while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 1024];
+                    while let Ok(Some(n)) = recv.read(&mut tmp).await {
+                        buf.extend_from_slice(&tmp[..n]);
+                        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+
+                    let head = String::from_utf8_lossy(&buf);
+                    let request_line = head.lines().next().unwrap_or("");
+                    if request_line.starts_with("GET /retry-get ") {
+                        self.get_attempts.fetch_add(1, Ordering::SeqCst);
+                    } else if request_line.starts_with("HEAD /retry-head ") {
+                        self.head_attempts.fetch_add(1, Ordering::SeqCst);
+                    } else if request_line.starts_with("POST /no-replay ") {
+                        self.post_attempts.fetch_add(1, Ordering::SeqCst);
+                    } else if request_line.starts_with("GET /get-with-body ") {
+                        self.get_with_body_attempts.fetch_add(1, Ordering::SeqCst);
+                    }
+
+                    if self.drop_next_stream.swap(false, Ordering::SeqCst) {
+                        // Simulate a stale connection reset BEFORE any response headers are sent.
+                        connection.close(VarInt::from_u32(1), b"simulated stale reset");
+                        break;
+                    }
+
+                    let response = if request_line.starts_with("HEAD ") {
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n"
+                            .as_slice()
+                    } else {
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+                            .as_slice()
+                    };
+                    let _ = send.write_all(response).await;
+                    let _ = send.finish();
+                }
+                Ok(())
+            }
+        }
+
+        let handler = ResettingPeerHandler {
+            drop_next_stream: Arc::new(AtomicBool::new(false)),
+            get_attempts: Arc::new(AtomicUsize::new(0)),
+            head_attempts: Arc::new(AtomicUsize::new(0)),
+            post_attempts: Arc::new(AtomicUsize::new(0)),
+            get_with_body_attempts: Arc::new(AtomicUsize::new(0)),
+        };
+
+        let server_ep =
+            config::build_iroh_endpoint(&LinkEndpointConfig::random_local_only(vec![
+                ALPN_HTTP1.to_vec(),
+            ]))
+            .await
+            .unwrap();
+        let server_addr = server_ep.addr();
+        let router = Router::builder(server_ep)
+            .accept(ALPN_HTTP1, handler.clone())
+            .spawn();
+
+        let client = XopcLinkClient::start(LinkEndpointConfig::random_local_only(vec![]))
+            .await
+            .unwrap();
+        let proxy_addr = client.ensure_peer_proxy(server_addr).await.unwrap();
+        let guard = client.local_guard_token();
+
+        // Warm up the cached QUIC connection.
+        let warmup = send_local_http(
+            proxy_addr,
+            &format!(
+                "GET /warmup HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Xopc-Link-Guard: {guard}\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(warmup.starts_with("HTTP/1.1 200"), "warmup failed: {warmup}");
+
+        // 1. Empty GET hitting a stale reset on cached connection replays once transparently.
+        handler.drop_next_stream.store(true, Ordering::SeqCst);
+        let get_resp = send_local_http(
+            proxy_addr,
+            &format!(
+                "GET /retry-get HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Xopc-Link-Guard: {guard}\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(
+            get_resp.starts_with("HTTP/1.1 200") && get_resp.ends_with("OK"),
+            "empty GET should transparently replay after reset, got: {get_resp}"
+        );
+        assert_eq!(handler.get_attempts.load(Ordering::SeqCst), 2);
+
+        // 2. Empty HEAD hitting a stale reset on cached connection also replays once transparently.
+        handler.drop_next_stream.store(true, Ordering::SeqCst);
+        let head_resp = send_local_http(
+            proxy_addr,
+            &format!(
+                "HEAD /retry-head HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Xopc-Link-Guard: {guard}\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(
+            head_resp.starts_with("HTTP/1.1 200"),
+            "empty HEAD should transparently replay after reset, got: {head_resp}"
+        );
+        assert_eq!(handler.head_attempts.load(Ordering::SeqCst), 2);
+
+        // 3. POST hitting a stale reset MUST NOT be replayed.
+        handler.drop_next_stream.store(true, Ordering::SeqCst);
+        let mut post_stream = TcpStream::connect(proxy_addr).await.unwrap();
+        post_stream
+            .write_all(
+                format!(
+                    "POST /no-replay HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Xopc-Link-Guard: {guard}\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut post_resp = String::new();
+        post_stream.read_to_string(&mut post_resp).await.unwrap();
+        assert!(
+            post_resp.starts_with("HTTP/1.1 502"),
+            "POST must not be replayed after reset, got: {post_resp}"
+        );
+        assert_eq!(handler.post_attempts.load(Ordering::SeqCst), 1);
+
+        // Re-warm cached connection before testing GET with non-empty body.
+        let warmup2 = send_local_http(
+            proxy_addr,
+            &format!(
+                "GET /warmup2 HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Xopc-Link-Guard: {guard}\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(warmup2.starts_with("HTTP/1.1 200"), "warmup2 failed: {warmup2}");
+
+        // 4. GET with a non-empty body MUST NOT be replayed.
+        handler.drop_next_stream.store(true, Ordering::SeqCst);
+        let mut get_body_stream = TcpStream::connect(proxy_addr).await.unwrap();
+        get_body_stream
+            .write_all(
+                format!(
+                    "GET /get-with-body HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Xopc-Link-Guard: {guard}\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndata"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut get_body_resp = String::new();
+        get_body_stream
+            .read_to_string(&mut get_body_resp)
+            .await
+            .unwrap();
+        assert!(
+            get_body_resp.starts_with("HTTP/1.1 502"),
+            "GET with non-empty body must not be replayed, got: {get_body_resp}"
+        );
+        assert_eq!(handler.get_with_body_attempts.load(Ordering::SeqCst), 1);
+
+        client.close().await;
+        router.shutdown().await.unwrap();
     }
 }
