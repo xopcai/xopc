@@ -40,6 +40,7 @@ on:
     branches: [main, master]
     paths:
       - "apps/mobile-harmony/**"
+      - "native/xopc-link/**"
       - "packages/gateway-contract/**"
       - "src/**"
       - "package.json"
@@ -52,6 +53,7 @@ on:
     branches: [main, master]
     paths:
       - "apps/mobile-harmony/**"
+      - "native/xopc-link/**"
       - "packages/gateway-contract/**"
       - "src/**"
       - "package.json"
@@ -216,6 +218,14 @@ jobs:
         run: |
           "$HARMONY_TOOLS_DIR/bin/ohpm" install --all
           git diff --exit-code -- oh-package-lock.json5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-ohos
+      - name: Build HarmonyOS native Rust library
+        shell: bash
+        run: |
+          export OHOS_NDK_HOME="$HARMONY_TOOLS_DIR/sdk/default/openharmony/native"
+          bash native/xopc-link/scripts/build-mobile.sh ohos --sync-harmony
       - name: Build and lint native preview
         run: node apps/mobile-harmony/scripts/build-ci.mjs
       - uses: actions/setup-java@v5
