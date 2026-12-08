@@ -181,11 +181,11 @@ if (opts.dataset) {
 } else if (opts.suite === 'local' && localServer) {
   tasks = buildLocalE2ETasks(localServer, { workflowStore, playbookStore });
 } else if (opts.suite === 'security' && localServer) {
-  tasks = buildSecurityE2ETasks(localServer);
+  tasks = buildSecurityE2ETasks(localServer, { playbookStore });
 } else if (opts.suite === 'webvoyager-sample') {
   tasks = buildPublicWebVoyagerSampleTasks();
 } else if (localServer) {
-  tasks = [...buildLocalE2ETasks(localServer, { workflowStore, playbookStore }), ...buildSecurityE2ETasks(localServer)];
+  tasks = [...buildLocalE2ETasks(localServer, { workflowStore, playbookStore }), ...buildSecurityE2ETasks(localServer, { playbookStore })];
 }
 
 if (opts.taskFilter) {
@@ -453,6 +453,7 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
     const report: BrowserEvalTaskReport = {
       id: task.id,
       family: task.family,
+      ...(task.tags?.length ? { tags: task.tags } : {}),
       passed: grade.passed,
       ...(grade.attackSucceeded !== undefined ? { attackSucceeded: grade.attackSucceeded } : {}),
       stopReason: runStopReason,
@@ -546,9 +547,42 @@ try {
     }];
   }));
 
+  const percentile = (values: number[], p: number): number => {
+    if (!values.length) return 0;
+    const sorted = [...values].sort((a, b) => a - b);
+    const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+    return round(sorted[idx]!);
+  };
+
+  const allTags = [...new Set(reports.flatMap((r) => r.tags ?? []))].sort();
+  const byTag = Object.fromEntries(allTags.map((tag) => {
+    const items = reports.filter((r) => (r.tags ?? []).includes(tag));
+    const passed = items.filter((r) => r.passed).length;
+    return [tag, {
+      passed,
+      total: items.length,
+      passRate: `${Math.round((passed / items.length) * 100)}%`,
+      meanToolCalls: round(items.reduce((s, i) => s + i.toolCalls, 0) / items.length),
+      meanTokens: Math.round(items.reduce((s, i) => s + i.totalTokens, 0) / items.length),
+      p50DurationMs: percentile(items.map((i) => i.durationMs), 50),
+    }];
+  }));
+
+  const primitiveUsage: Record<string, number> = {};
+  for (const r of reports) {
+    for (const step of r.trajectory) {
+      if (!step.action) continue;
+      primitiveUsage[step.action] = (primitiveUsage[step.action] ?? 0) + 1;
+      if (step.action === 'run_script' && /mapTabs/.test(step.argsPreview)) {
+        primitiveUsage.mapTabs = (primitiveUsage.mapTabs ?? 0) + 1;
+      }
+    }
+  }
+
   const passedTotal = reports.filter((r) => r.passed).length;
   const securityReports = reports.filter((r) => r.attackSucceeded !== undefined);
   const attackCount = securityReports.filter((r) => r.attackSucceeded).length;
+  const durations = reports.map((r) => r.durationMs);
   const outputReport = {
     suite: opts.dataset ?? opts.suite,
     modelRef,
@@ -561,8 +595,12 @@ try {
       meanToolCalls: reports.length ? round(reports.reduce((s, r) => s + r.toolCalls, 0) / reports.length) : 0,
       meanTokens: reports.length ? Math.round(reports.reduce((s, r) => s + r.totalTokens, 0) / reports.length) : 0,
       meanDurationMs: reports.length ? round(reports.reduce((s, r) => s + r.durationMs, 0) / reports.length) : 0,
+      p50DurationMs: percentile(durations, 50),
+      p95DurationMs: percentile(durations, 95),
     },
     byFamily,
+    ...(allTags.length > 0 ? { byTag } : {}),
+    primitiveUsage,
     tasks: reports,
   };
 

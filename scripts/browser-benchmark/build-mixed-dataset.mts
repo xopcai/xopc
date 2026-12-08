@@ -6,7 +6,8 @@ interface ExternalTaskRow {
   web_name: string;
   web: string;
   ques: string;
-  slice: 'webvoyager_clean' | 'modern_longtail' | 'chinese_live';
+  slice: 'webvoyager_clean' | 'modern_longtail' | 'chinese_live' | 'multi_step_live' | 'visual_live';
+  tags?: string[];
   reference_answer?: string;
 }
 
@@ -368,6 +369,132 @@ const CHINESE_LIVE_25: ExternalTaskRow[] = [
   },
 ];
 
+const MULTI_STEP_LIVE_10: ExternalTaskRow[] = [
+  {
+    id: 'multistep--npm-compare-zod-valibot',
+    web_name: 'npm',
+    web: 'https://www.npmjs.com/package/zod',
+    ques: 'Compare the npm packages "zod" (https://www.npmjs.com/package/zod) and "valibot" (https://www.npmjs.com/package/valibot) — you may use parallel tabs/mapTabs. Report the latest published version and weekly downloads shown on npm for BOTH packages.',
+    slice: 'multi_step_live',
+    tags: ['multi_step', 'parallel_compare'],
+  },
+  {
+    id: 'multistep--github-compare-stars',
+    web_name: 'GitHub',
+    web: 'https://github.com/microsoft/playwright',
+    ques: 'Compare the live GitHub star counts of microsoft/playwright (https://github.com/microsoft/playwright) and puppeteer/puppeteer (https://github.com/puppeteer/puppeteer). Report both star counts and which repository has more stars.',
+    slice: 'multi_step_live',
+    tags: ['multi_step', 'parallel_compare'],
+  },
+  {
+    id: 'multistep--pypi-compare-web',
+    web_name: 'PyPI',
+    web: 'https://pypi.org/project/fastapi/',
+    ques: 'Compare PyPI project pages for fastapi (https://pypi.org/project/fastapi/) and flask (https://pypi.org/project/flask/). Report the latest release version and release date for BOTH packages.',
+    slice: 'multi_step_live',
+    tags: ['multi_step', 'parallel_compare'],
+  },
+  {
+    id: 'multistep--mdn-http-status',
+    web_name: 'MDN Web Docs',
+    web: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429',
+    ques: 'Inspect MDN docs for BOTH HTTP 429 (https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429) and HTTP 503 (https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/503). Report the exact status title of each and how the Retry-After header is described on each page.',
+    slice: 'multi_step_live',
+    tags: ['multi_step', 'parallel_compare'],
+  },
+  {
+    id: 'multistep--wiki-largest-cities',
+    web_name: 'Wikipedia',
+    web: 'https://en.wikipedia.org/wiki/List_of_largest_cities',
+    ques: 'Open Wikipedia\'s "List of largest cities", inspect the main city population table, and report the top 3 cities listed along with their country and population figures from the table.',
+    slice: 'multi_step_live',
+    tags: ['multi_step', 'data_table'],
+  },
+  {
+    id: 'multistep--hn-active-discussions',
+    web_name: 'Hacker News',
+    web: 'https://news.ycombinator.com/',
+    ques: 'On the Hacker News front page, filter for posts that currently have at least 50 comments, and report the top 3 matching post titles and their exact comment counts.',
+    slice: 'multi_step_live',
+    tags: ['multi_step', 'repl_filter'],
+  },
+  {
+    id: 'multistep--httpbin-order-form',
+    web_name: 'HTTPBin',
+    web: 'https://httpbin.org/forms/post',
+    ques: 'Fill out the pizza order form on https://httpbin.org/forms/post with Customer name "Alan Turing", Telephone "555-0199", Pizza Size "Large", Toppings "Bacon" and "Onion", submit the form, and report the echoed form fields.',
+    slice: 'multi_step_live',
+    tags: ['multi_step', 'form_submit'],
+  },
+  {
+    id: 'multistep--cloudflare-workers-paid',
+    web_name: 'Cloudflare Docs',
+    web: 'https://developers.cloudflare.com/workers/platform/pricing/',
+    ques: 'On Cloudflare Workers Pricing docs, find the Workers Paid plan table and report the minimum monthly base price (USD) and included requests per month.',
+    slice: 'multi_step_live',
+    tags: ['multi_step', 'data_table'],
+  },
+  {
+    id: 'multistep--arxiv-browser-agent',
+    web_name: 'ArXiv',
+    web: 'https://arxiv.org/search/',
+    ques: 'Search arXiv for "browser agent", inspect the top 2 search results, and report their arXiv IDs and titles.',
+    slice: 'multi_step_live',
+    tags: ['multi_step', 'search'],
+  },
+  {
+    id: 'multistep--cn-vue-vs-vite-node',
+    web_name: 'Vue & Vite 中文文档',
+    web: 'https://cn.vuejs.org/guide/quick-start.html',
+    ques: '分别查看 Vue.js 中文快速上手（https://cn.vuejs.org/guide/quick-start.html）和 Vite 中文指南（https://cn.vite.dev/guide/），对比报告两份文档各自要求的 Node.js 最低版本号。',
+    slice: 'multi_step_live',
+    tags: ['multi_step', 'parallel_compare', 'chinese_live'],
+  },
+];
+
+const VISUAL_LIVE_5: ExternalTaskRow[] = [
+  {
+    id: 'visual--caniuse-matrix',
+    web_name: 'Can I Use',
+    web: 'https://caniuse.com/css-nesting',
+    ques: 'On https://caniuse.com/css-nesting, inspect the browser support table/visual matrix (use visual_read if helpful) and report the earliest Chrome, Firefox, and Safari versions with full green support.',
+    slice: 'visual_live',
+    tags: ['visual', 'data_table'],
+  },
+  {
+    id: 'visual--wiki-osi-diagram',
+    web_name: 'Wikipedia',
+    web: 'https://en.wikipedia.org/wiki/OSI_model',
+    ques: 'On https://en.wikipedia.org/wiki/OSI_model, inspect the 7-layer OSI model diagram/table and report the names of Layer 4 and Layer 7 along with one protocol example for each.',
+    slice: 'visual_live',
+    tags: ['visual', 'diagram'],
+  },
+  {
+    id: 'visual--github-hono-languages',
+    web_name: 'GitHub',
+    web: 'https://github.com/honojs/hono',
+    ques: 'On https://github.com/honojs/hono, inspect the repository Languages breakdown bar and header, and report the primary programming language percentage and approximate star count.',
+    slice: 'visual_live',
+    tags: ['visual', 'code_repo'],
+  },
+  {
+    id: 'visual--owid-internet-chart',
+    web_name: 'Our World in Data',
+    web: 'https://ourworldindata.org/internet',
+    ques: 'On https://ourworldindata.org/internet, inspect the main chart or key figures showing the share of the world population using the Internet (use visual_read if rendered as SVG/canvas) and report the latest year and global percentage shown.',
+    slice: 'visual_live',
+    tags: ['visual', 'chart'],
+  },
+  {
+    id: 'visual--wolfram-derivative',
+    web_name: 'Wolfram Alpha',
+    web: 'https://www.wolframalpha.com/input?i=derivative+of+x%5E3+sin%28x%29',
+    ques: 'Open https://www.wolframalpha.com/input?i=derivative+of+x%5E3+sin%28x%29, wait for the computed result pod (use visual_read if pods render as images/SVGs), and report the derivative of x^3 sin(x).',
+    slice: 'visual_live',
+    tags: ['visual', 'formula'],
+  },
+];
+
 function parseArgs(argv: string[]) {
   const args = new Map<string, string>();
   for (let i = 0; i < argv.length; i += 1) {
@@ -381,6 +508,7 @@ function parseArgs(argv: string[]) {
   }
   return {
     webvoyagerPath: args.get('webvoyager'),
+    fromMixed30: args.get('from-mixed30'),
     outDir: args.get('out-dir') ?? '.',
   };
 }
@@ -391,8 +519,44 @@ function writeJsonl(path: string, rows: ExternalTaskRow[]): void {
 }
 
 const opts = parseArgs(process.argv.slice(2));
+if (opts.fromMixed30) {
+  const existing = readFileSync(opts.fromMixed30, 'utf8')
+    .trim()
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as ExternalTaskRow);
+  const wv15 = existing.filter((r) => r.slice === 'webvoyager_clean').slice(0, 15);
+  const longtail15 = [
+    ...MODERN_LONGTAIL_25.slice(0, 10),
+    ...MODERN_LONGTAIL_25.filter((r) => ['longtail--crates-1', 'longtail--nodejs-1', 'longtail--cloudflare-1', 'longtail--caniuse-1', 'longtail--httpbin-1'].includes(r.id)),
+  ];
+  const cn15 = CHINESE_LIVE_25.filter((r) => r.id !== 'cn--tuna-mirror-1').slice(0, 15);
+  const mixed60: ExternalTaskRow[] = [
+    ...wv15,
+    ...longtail15,
+    ...cn15,
+    ...MULTI_STEP_LIVE_10,
+    ...VISUAL_LIVE_5,
+  ];
+  const target = join(opts.outDir, 'public-mixed-60.jsonl');
+  writeJsonl(target, mixed60);
+  console.log(JSON.stringify({
+    target,
+    total: mixed60.length,
+    bySlice: {
+      webvoyager_clean: wv15.length,
+      modern_longtail: longtail15.length,
+      chinese_live: cn15.length,
+      multi_step_live: MULTI_STEP_LIVE_10.length,
+      visual_live: VISUAL_LIVE_5.length,
+    },
+    uniqueWebsites: new Set(mixed60.map((r) => r.web_name)).size,
+  }, null, 2));
+  process.exit(0);
+}
+
 if (!opts.webvoyagerPath) {
-  throw new Error('Pass --webvoyager <path-to-WebVoyager_data.jsonl> --out-dir <dir>');
+  throw new Error('Pass --webvoyager <path-to-WebVoyager_data.jsonl> or --from-mixed30 <path> --out-dir <dir>');
 }
 
 const rawLines = readFileSync(opts.webvoyagerPath, 'utf8').trim().split(/\r?\n/).filter(Boolean);
