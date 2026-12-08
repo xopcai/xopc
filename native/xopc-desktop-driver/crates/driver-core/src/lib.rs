@@ -152,6 +152,34 @@ fn action_ax_options() -> AxInspectOptions {
     AxInspectOptions { max_elements: 2048, max_depth: 24, include_offscreen: true }
 }
 
+fn focused_editable(snapshot: &AxSnapshot) -> Option<&AxElement> {
+    let mut focused = snapshot.elements.iter().filter(|element| element.focused);
+    let element = focused.next()?;
+    (focused.next().is_none() && element.input_allowed && element.enabled && !element.password
+        && !element.read_only && !element.offscreen && !element.in_web_content
+        && matches!(element.role.as_str(), "AXTextField" | "AXTextArea" | "AXComboBox"))
+        .then_some(element)
+}
+
+fn is_field_edit(action: &GuiAction, index: usize) -> bool {
+    match action {
+        GuiAction::TypeText { point: None, .. } => true,
+        GuiAction::PressKeys { keys, .. } => match keys.as_slice() {
+            [modifier, key] if index == 0 && modifier == "cmd" && key == "a" => true,
+            [modifier, key] if modifier == "shift" => is_printable_key(key),
+            [key] => is_printable_key(key) || matches!(key.as_str(), "delete" | "backspace"),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn is_printable_key(key: &str) -> bool {
+    (key.len() == 1 && key.as_bytes()[0].is_ascii_alphanumeric())
+        || matches!(key, "space" | "minus" | "equal" | "bracketleft" | "bracketright" | "quote"
+            | "semicolon" | "backslash" | "comma" | "slash" | "period" | "grave")
+}
+
 pub fn diff_ax_snapshots(before: &AxSnapshot, after: &AxSnapshot) -> AxDiff {
     let before_map: HashMap<&str, &AxElement> = before
         .elements
@@ -562,6 +590,9 @@ impl<B: PlatformBackend> DriverEngine<B> {
                     .elements
                     .into_iter()
                     .filter(|e| {
+                        if p.ref_id.as_ref().is_some_and(|id| e.ref_id != *id) {
+                            return false;
+                        }
                         if let Some(role) = &p.role
                             && e.role != *role
                         {
@@ -887,7 +918,41 @@ impl<B: PlatformBackend> DriverEngine<B> {
                     self.assert_active_control()?;
                     receipts[index].dispatch = StepDispatch::Started;
                     match self.backend.perform_ax(&live_window, &binding, step, delivery_mode, &|| self.assert_active_control()) {
-                        Ok(()) => receipts[index].dispatch = StepDispatch::Completed,
+                        Ok(()) => {
+                            receipts[index].dispatch = StepDispatch::Completed;
+                            if let AxBatchStep::SetValue { text, .. } = step {
+                                let mut verified = false;
+                                for attempt in 0..3 {
+                                    if attempt > 0 {
+                                        thread::sleep(Duration::from_millis(40));
+                                    }
+                                    if let Err(error) = self.assert_active_control() {
+                                        failure_code = Some(error.code().to_string());
+                                        break;
+                                    }
+                                    if self.generation.load(Ordering::SeqCst) != start_gen {
+                                        failure_code = Some("COMPUTER_GRANT_REVOKED".to_string());
+                                        break;
+                                    }
+                                    if self.resolve_live_window(pid, window_id, Some(process_identity))
+                                        .and_then(|window| self.backend.inspect_ax(&window, &action_ax_options()))
+                                        .is_ok_and(|current| current.elements.iter().any(|field| {
+                                            field.ref_id == *ref_id && field.input_allowed && !field.password
+                                                && !field.read_only && !field.in_web_content && !field.offscreen && field.enabled
+                                                && field.value.as_deref() == Some(text.as_str())
+                                        }))
+                                    {
+                                        verified = true;
+                                        break;
+                                    }
+                                }
+                                if !verified {
+                                    failure_code.get_or_insert_with(|| "COMPUTER_SEMANTIC_ACTION_UNCONFIRMED".to_string());
+                                    receipts[index].error_code = failure_code.clone();
+                                    break;
+                                }
+                            }
+                        }
                         Err(err) => {
                             let code = err.code().to_string();
                             receipts[index].dispatch = StepDispatch::Unknown;
@@ -990,6 +1055,9 @@ impl<B: PlatformBackend> DriverEngine<B> {
         let start_gen = self.generation.load(Ordering::SeqCst);
         let mut failure_code: Option<String> = None;
         let mut last_window: Option<WindowEntry> = None;
+        let field_edit_batch = platform == "darwin" && delivery_mode == DeliveryMode::ManagedForeground
+            && actions.len() > 1 && actions.iter().enumerate().all(|(index, action)| is_field_edit(action, index));
+        let mut edit_binding: Option<(String, String, Option<Bounds>)> = None;
 
         for (index, action) in actions.iter().enumerate() {
             if let Err(err) = self.assert_active_control() {
@@ -1048,20 +1116,35 @@ impl<B: PlatformBackend> DriverEngine<B> {
             }
 
             let (layout_digest, frame_digest) = expected_digests;
-            let layout_matches = match layout_digest {
-                Some(expected) => self.backend.inspect_ax(&live_window, &action_ax_options())
-                    .is_ok_and(|snapshot| ax_layout_digest(&snapshot) == expected),
-                None => frame_digest.is_some(),
+            let ax = (layout_digest.is_some() || field_edit_batch)
+                .then(|| self.backend.inspect_ax(&live_window, &action_ax_options()).ok()).flatten();
+            let edit_field = ax.as_ref().and_then(focused_editable);
+            let field_binding = edit_field.map(|element| (element.ref_id.as_str(), element.role.as_str(), element.bounds));
+            // A text edit can change the field's pixels and label. Only a sequence of editing
+            // keys may reuse the original grant, and only while the exact native field stays focused.
+            let layout_matches = if let Some((reference, role, bounds)) = &edit_binding {
+                if field_binding != Some((reference.as_str(), role.as_str(), *bounds)) {
+                    failure_code = Some("COMPUTER_EDITABLE_TARGET_REQUIRED".to_string());
+                    receipts[index].error_code = failure_code.clone();
+                    break;
+                }
+                true
+            } else {
+                let layout_matches = layout_digest.map_or(frame_digest.is_some(), |expected|
+                    ax.as_ref().is_some_and(|snapshot| ax_layout_digest(snapshot) == expected));
+                layout_matches && frame_digest.is_none_or(|expected| {
+                    self.backend.capture_window(&live_window, &CaptureOptions {
+                        max_dimension: Some(1920), region: None, native_scale: false,
+                    }).is_ok_and(|frame| frame.sha256 == expected)
+                })
             };
-            let frame_matches = frame_digest.is_none_or(|expected| {
-                self.backend.capture_window(&live_window, &CaptureOptions {
-                    max_dimension: Some(1920), region: None, native_scale: false,
-                }).is_ok_and(|frame| frame.sha256 == expected)
-            });
-            if !layout_matches || !frame_matches {
+            if !layout_matches {
                 failure_code = Some("COMPUTER_OBSERVATION_CHANGED".to_string());
                 receipts[index].error_code = failure_code.clone();
                 break;
+            }
+            if field_edit_batch && index == 0 {
+                edit_binding = field_binding.map(|(reference, role, bounds)| (reference.to_owned(), role.to_owned(), bounds));
             }
             self.assert_active_control()?;
             receipts[index].dispatch = StepDispatch::Started;
@@ -1100,6 +1183,8 @@ mod tests {
         ax_calls: Mutex<Vec<String>>,
         gui_calls: Mutex<Vec<String>>,
         gui_failure: Mutex<Option<DriverError>>,
+        gui_edit_loses_focus: Mutex<Option<bool>>,
+        ignore_ax_value_write: AtomicBool,
     }
 
     impl MockBackend {
@@ -1188,6 +1273,8 @@ mod tests {
                 ax_calls: Mutex::new(vec![]),
                 gui_calls: Mutex::new(vec![]),
                 gui_failure: Mutex::new(None),
+                gui_edit_loses_focus: Mutex::new(None),
+                ignore_ax_value_write: AtomicBool::new(false),
             }
         }
     }
@@ -1230,7 +1317,9 @@ mod tests {
         fn perform_ax(&self, _: &WindowEntry, binding: &LiveElementBinding, step: &AxBatchStep, _: DeliveryMode, check_active: &dyn Fn() -> DriverResult<()>) -> DriverResult<()> {
             check_active()?;
             self.ax_calls.lock().unwrap().push(format!("{:?}", step));
-            if let AxBatchStep::SetValue { text, .. } = step {
+            if let AxBatchStep::SetValue { text, .. } = step
+                && !self.ignore_ax_value_write.load(Ordering::SeqCst)
+            {
                 let mut elems = self.elements.lock().unwrap();
                 if let Some(el) = elems.iter_mut().find(|e| e.element_index == binding.element_index) {
                     el.value = Some(text.clone());
@@ -1281,6 +1370,12 @@ mod tests {
                 return Err(error);
             }
             self.gui_calls.lock().unwrap().push(format!("{:?}", action));
+            if let Some(loses_focus) = self.gui_edit_loses_focus.lock().unwrap().take() {
+                let mut elements = self.elements.lock().unwrap();
+                let field = elements.iter_mut().find(|element| element.ref_id == "r1").unwrap();
+                field.label = Some("Updated title".into());
+                field.focused = !loses_focus;
+            }
             Ok(())
         }
         fn ocr_window(&self, _: &WindowEntry, _: Option<Bounds>) -> DriverResult<Vec<OcrBlock>> {
@@ -1289,6 +1384,48 @@ mod tests {
         fn arm_input_arbiter(&self, _: Arc<AtomicBool>, _: Arc<AtomicBool>) -> DriverResult<()> { Ok(()) }
         fn disarm_input_arbiter(&self) {}
         fn emergency_release_inputs(&self) {}
+    }
+
+    #[test]
+    fn verifies_ax_value_before_dispatching_the_suffix() {
+        let engine = DriverEngine::new(MockBackend::new(), "ai.xopc.xopc");
+        engine.handle_rpc(RpcRequest {
+            jsonrpc: "2.0".into(), id: json!(1), method: "set_scope".into(),
+            params: json!({ "allowedAppIds": ["com.example.editor"] }),
+        });
+        let window = engine.backend.window.lock().unwrap().clone();
+        let snapshot = engine.backend.inspect_ax(&window, &action_ax_options()).unwrap();
+        engine.register_snapshot_refs(&snapshot);
+        engine.backend.ignore_ax_value_write.store(true, Ordering::SeqCst);
+        let result = engine.execute_ax_batch(window.pid, &window.window_id, &window.process_identity,
+            Some(&ax_layout_digest(&snapshot)), &[
+                AxBatchStep::SetValue { ref_id: "r1".into(), text: "Updated".into() },
+                AxBatchStep::Activate { ref_id: "r2".into() },
+            ]).unwrap();
+        assert_eq!(result.error_code.as_deref(), Some("COMPUTER_SEMANTIC_ACTION_UNCONFIRMED"));
+        assert_eq!(result.steps[0].dispatch, StepDispatch::Completed);
+        assert_eq!(result.steps[1].dispatch, StepDispatch::NotStarted);
+        assert_eq!(engine.backend.ax_calls.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn field_edit_batch_accepts_changed_text_and_stops_on_changed_focus() {
+        for loses_focus in [false, true] {
+            let engine = DriverEngine::new(MockBackend::new(), "ai.xopc.xopc");
+            engine.handle_rpc(RpcRequest {
+                jsonrpc: "2.0".into(), id: json!(1), method: "set_scope".into(),
+                params: json!({ "allowedAppIds": ["com.example.editor"], "deliveryMode": "managedForeground" }),
+            });
+            let window = engine.backend.window.lock().unwrap().clone();
+            let snapshot = engine.backend.inspect_ax(&window, &action_ax_options()).unwrap();
+            *engine.backend.gui_edit_loses_focus.lock().unwrap() = Some(loses_focus);
+            let keys = |key: &str| GuiAction::PressKeys { keys: vec![key.into()], expected_focused_ref: None };
+            let result = engine.execute_gui_batch(window.pid, &window.window_id, &window.process_identity, window.bounds,
+                (Some(&ax_layout_digest(&snapshot)), Some(&sha256_hex(b"AAAA"))), &[keys("b"), keys("2")]).unwrap();
+            assert_eq!(result.steps[0].dispatch, StepDispatch::Completed);
+            assert_eq!(result.steps[1].dispatch, if loses_focus { StepDispatch::NotStarted } else { StepDispatch::Completed });
+            assert_eq!(result.error_code.as_deref(), loses_focus.then_some("COMPUTER_EDITABLE_TARGET_REQUIRED"));
+        }
     }
 
     #[test]
