@@ -515,7 +515,7 @@ impl PlatformBackend for WindowsBackend {
                 let editable_role = matches!(native_role, "AXTextField" | "AXTextArea");
                 let password = el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(editable_role);
                 let enabled = el.CurrentIsEnabled().map(|b| b.as_bool()).unwrap_or(false);
-                let offscreen = el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(false);
+                let offscreen = el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(editable_role);
                 if offscreen && !opts.include_offscreen && depth > 0 {
                     continue;
                 }
@@ -920,7 +920,7 @@ impl PlatformBackend for WindowsBackend {
                 }
                 Ok(())
             }
-            GuiAction::PressKeys { keys } => {
+            GuiAction::PressKeys { keys, .. } => {
                 require_keyboard_window(window)?;
                 let vks: Vec<VIRTUAL_KEY> = keys
                     .iter()
@@ -937,7 +937,7 @@ impl PlatformBackend for WindowsBackend {
                 send_keyboard_inputs(&inputs)?;
                 Ok(())
             }
-            GuiAction::TypeText { text, point } => {
+            GuiAction::TypeText { text, point, .. } => {
                 if let Some(pt) = point {
                     self.perform_gui(
                         window,

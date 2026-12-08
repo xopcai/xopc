@@ -38,6 +38,7 @@ export interface ComputerDriver {
   getPreparationState?(): { startedAt: number } | undefined;
   discover(query: string, signal: AbortSignal): Promise<Array<{ appId: string; name: string; running: boolean }>>;
   validateAction?(action: ComputerAction): void;
+  requiresStableEditableFocus?(): boolean;
   resolveTarget(appId: string, signal: AbortSignal, options: { prepare: boolean; windowRef?: string }): Promise<ComputerTarget>;
   observe(target: ComputerTarget, signal: AbortSignal): Promise<DriverObservation>;
   perform(target: ComputerTarget, action: ComputerAction, signal: AbortSignal,
@@ -494,6 +495,9 @@ export class ComputerBroker {
     if (points.some(point => point.x >= observed.imageWidth || point.y >= observed.imageHeight)) throw new Error('COMPUTER_COORDINATE_OUTSIDE_WINDOW');
     if (inputs.some(action => action.kind === 'typeText' && !action.point && !observed.focusedEditableRef)) throw new Error('COMPUTER_EDITABLE_TARGET_REQUIRED');
     this.driver.validateAction?.(e.action);
+    const bindEditableFocus = this.driver.requiresStableEditableFocus?.()
+      && inputs.some(action => action.kind === 'pressKeys' || action.kind === 'typeText' && !action.point);
+    if (bindEditableFocus && !observed.focusedEditableRef) throw new Error('COMPUTER_EDITABLE_TARGET_REQUIRED');
     if (e.action.kind !== 'wait') {
       if (!s.pending) {
         s.pending = { envelope: e, digest }; s.status = 'pending_action';
@@ -536,6 +540,7 @@ export class ComputerBroker {
         const sameTarget = JSON.stringify(current.target) === JSON.stringify(observed.target);
         if (!sameTarget || e.deadlineAt <= this.now()) break;
         if (observed.layoutDigest ? current.layoutDigest !== observed.layoutDigest : current.stateDigest !== observed.stateDigest) continue;
+        if (bindEditableFocus && current.focusedEditableRef !== observed.focusedEditableRef) continue;
         this.driver.validateAction?.(e.action);
         matched = true;
         break;

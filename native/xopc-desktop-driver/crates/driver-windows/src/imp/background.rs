@@ -4,11 +4,14 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationElement, IUIAutomationValuePattern, UIA_DocumentControlTypeId,
     UIA_EditControlTypeId, UIA_ValuePatternId,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC_EX, MapVirtualKeyW};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
+    VK_SHIFT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GUITHREADINFO, GetAncestor, GetForegroundWindow, GetGUIThreadInfo,
-    GetWindowThreadProcessId, PostMessageW, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WindowFromPoint,
+    GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SMTO_BLOCK, SMTO_ERRORONEXIT, SendMessageTimeoutW,
+    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WindowFromPoint,
 };
 use windows::core::BSTR;
 use xopc_driver_core::{AxInspectOptions, DriverError, DriverResult, PlatformBackend};
@@ -63,12 +66,30 @@ fn scoped_message_target(
     Ok(handle)
 }
 
+fn modifiers_released() -> DriverResult<()> {
+    if [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
+        .into_iter()
+        .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0)
+    {
+        return Err(not_dispatched(UNSUPPORTED));
+    }
+    Ok(())
+}
+
+fn require_editor_focus(element: &IUIAutomationElement) -> DriverResult<()> {
+    if !unsafe { element.CurrentHasKeyboardFocus() }.is_ok_and(|value| value.as_bool()) {
+        return Err(not_dispatched("COMPUTER_OBSERVATION_CHANGED"));
+    }
+    Ok(())
+}
+
 impl WindowsBackend {
     fn background_editor(
         &self,
         window: &WindowEntry,
         root: HWND,
         point: Option<Point>,
+        expected_focused_ref: Option<&str>,
     ) -> DriverResult<(IUIAutomationElement, IUIAutomationValuePattern)> {
         let snapshot = self
             .inspect_ax(window, &AxInspectOptions::default())
@@ -86,6 +107,9 @@ impl WindowsBackend {
             .ok_or_else(|| not_dispatched(EDITABLE_REQUIRED))?;
         if matches.next().is_some() {
             return Err(not_dispatched(EDITABLE_REQUIRED));
+        }
+        if point.is_none() && expected_focused_ref != Some(node.ref_id.as_str()) {
+            return Err(not_dispatched("COMPUTER_OBSERVATION_CHANGED"));
         }
         let rid = self
             .runtime_ids
@@ -154,11 +178,16 @@ impl WindowsBackend {
         let root = target_hwnd(window).map_err(|err| not_dispatched(err.code()))?;
         let thread = target_thread(window, root)?;
         match action {
-            GuiAction::TypeText { text, point } => {
+            GuiAction::TypeText {
+                text,
+                point,
+                expected_focused_ref,
+            } => {
                 if text.contains('\0') {
                     return Err(not_dispatched("COMPUTER_INVALID_INPUT"));
                 }
-                let (_, value) = self.background_editor(window, root, *point)?;
+                let (element, value) =
+                    self.background_editor(window, root, *point, expected_focused_ref.as_deref())?;
                 let existing = unsafe { value.CurrentValue() }
                     .map_err(|_| not_dispatched(EDITABLE_REQUIRED))?;
                 let mut combined = existing.to_string();
@@ -169,6 +198,9 @@ impl WindowsBackend {
                 combined.push_str(&text);
                 if !unsafe { value.CurrentValue() }.is_ok_and(|latest| latest == existing) {
                     return Err(not_dispatched("COMPUTER_OBSERVATION_CHANGED"));
+                }
+                if point.is_none() {
+                    require_editor_focus(&element)?;
                 }
                 target_thread(window, root)?;
                 check_active().map_err(|err| not_dispatched(err.code()))?;
@@ -182,7 +214,7 @@ impl WindowsBackend {
                 count: 1,
                 modifiers,
             } if modifiers.is_empty() => {
-                let (element, _) = self.background_editor(window, root, Some(*point))?;
+                let (element, _) = self.background_editor(window, root, Some(*point), None)?;
                 let target = scoped_message_target(window, root, &element)?;
                 let mut client = POINT {
                     x: (window.bounds.x + point.x).round() as i32,
@@ -197,18 +229,19 @@ impl WindowsBackend {
                 let x = i16::try_from(client.x).map_err(|_| not_dispatched(UNSUPPORTED))? as u16;
                 let y = i16::try_from(client.y).map_err(|_| not_dispatched(UNSUPPORTED))? as u16;
                 let parameter = LPARAM((u32::from(x) | (u32::from(y) << 16)) as isize);
+                modifiers_released()?;
                 check_active().map_err(|err| not_dispatched(err.code()))?;
-                post_pair(
-                    target,
-                    WM_LBUTTONDOWN,
-                    WPARAM(1),
-                    parameter,
-                    WM_LBUTTONUP,
-                    WPARAM(0),
-                    parameter,
-                )
+                send_window_message(target, WM_LBUTTONDOWN, WPARAM(1), parameter)?;
+                if scoped_message_target(window, root, &element).ok() != Some(target) {
+                    return Err(DriverError::Coded("COMPUTER_WINDOW_CHANGED"));
+                }
+                check_active()?;
+                send_window_message(target, WM_LBUTTONUP, WPARAM(0), parameter)
             }
-            GuiAction::PressKeys { keys } => {
+            GuiAction::PressKeys {
+                keys,
+                expected_focused_ref,
+            } => {
                 let [key] = keys.as_slice() else {
                     return Err(not_dispatched(UNSUPPORTED));
                 };
@@ -227,7 +260,8 @@ impl WindowsBackend {
                 ) {
                     return Err(not_dispatched(UNSUPPORTED));
                 }
-                let (element, _) = self.background_editor(window, root, None)?;
+                let (element, _) =
+                    self.background_editor(window, root, None, expected_focused_ref.as_deref())?;
                 let target = scoped_message_target(window, root, &element)?;
                 let mut info = GUITHREADINFO {
                     cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
@@ -245,14 +279,21 @@ impl WindowsBackend {
                 }
                 let parameter =
                     1 | ((scan & 0xff) << 16) | (u32::from(scan & 0xff00 == 0xe000) << 24);
+                modifiers_released()?;
+                require_editor_focus(&element)?;
                 check_active().map_err(|err| not_dispatched(err.code()))?;
-                post_pair(
+                let key = WPARAM(vk.0 as usize);
+                send_window_message(target, WM_KEYDOWN, key, LPARAM(parameter as isize))?;
+                if scoped_message_target(window, root, &element).ok() != Some(target)
+                    || require_editor_focus(&element).is_err()
+                {
+                    return Err(DriverError::Coded("COMPUTER_OBSERVATION_CHANGED"));
+                }
+                check_active()?;
+                send_window_message(
                     target,
-                    WM_KEYDOWN,
-                    WPARAM(vk.0 as usize),
-                    LPARAM(parameter as isize),
                     WM_KEYUP,
-                    WPARAM(vk.0 as usize),
+                    key,
                     LPARAM((parameter | 0xc000_0000) as isize),
                 )
             }
@@ -261,18 +302,21 @@ impl WindowsBackend {
     }
 }
 
-fn post_pair(
-    target: HWND,
-    down: u32,
-    down_key: WPARAM,
-    down_data: LPARAM,
-    up: u32,
-    up_key: WPARAM,
-    up_data: LPARAM,
-) -> DriverResult<()> {
-    // Post only to the scoped HWND. Success acknowledges delivery to its queue.
-    unsafe { PostMessageW(Some(target), down, down_key, down_data) }
-        .map_err(|_| not_dispatched("COMPUTER_DRIVER_KEY_REFUSED"))?;
-    unsafe { PostMessageW(Some(target), up, up_key, up_data) }
-        .map_err(|_| DriverError::Coded("COMPUTER_DRIVER_KEY_REFUSED"))
+fn send_window_message(target: HWND, message: u32, key: WPARAM, data: LPARAM) -> DriverResult<()> {
+    // A timeout after a send cannot prove that the target did not process it.
+    let result = unsafe {
+        SendMessageTimeoutW(
+            target,
+            message,
+            key,
+            data,
+            SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+            1_000,
+            None,
+        )
+    };
+    if result.0 == 0 {
+        return Err(DriverError::Coded("COMPUTER_NATIVE_ACTION_FAILED"));
+    }
+    Ok(())
 }

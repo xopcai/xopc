@@ -20,7 +20,6 @@ describe('NativeHcuDriver (Rust xopc-desktop-driver)', () => {
     const driver = new NativeHcuDriver(binary, 'fixture', 'win32', false);
     const point = { x: 10, y: 10 };
     expect(() => driver.validateAction({ kind: 'batch', actions: [
-      { kind: 'setValue', ref: 'field', text: 'seed' },
       { kind: 'typeText', text: 'append', point },
       { kind: 'click', button: 'left', count: 1, point },
       { kind: 'pressKeys', keys: ['End'] },
@@ -33,6 +32,68 @@ describe('NativeHcuDriver (Rust xopc-desktop-driver)', () => {
     expect(() => driver.validateAction({ kind: 'click', button: 'left', count: 2, point })).toThrow('COMPUTER_BACKGROUND_INPUT_UNSUPPORTED');
     expect(() => driver.validateAction({ kind: 'click', button: 'left', count: 1, point, modifiers: ['shift'] })).toThrow('COMPUTER_BACKGROUND_INPUT_UNSUPPORTED');
     expect(() => driver.validateAction({ kind: 'hover', point })).toThrow('COMPUTER_BACKGROUND_INPUT_UNSUPPORTED');
+  });
+
+  it('authorizes Windows setValue from the current AX observation and binds background keyboard input', async () => {
+    const driver = new NativeHcuDriver(binary, 'fixture', 'win32', false);
+    const target = { appId: 'fixture', pid: 1, windowId: '10', processIdentity: 'fixture', width: 800, height: 600, geometryRevision: '1' };
+    const window = { ...target, bounds: { x: 0, y: 0, width: 800, height: 600 }, title: 'Draft', isOnScreen: true, onCurrentSpace: true, layer: 0 };
+    const frame = { window, imageBase64: 'AQ==', mimeType: 'image/png', width: 800, height: 600, scaleFactor: 1,
+      imageToWindow: [1, 0, 0, 1, 0, 0], sha256: 'frame', capturedAtMs: 1 };
+    const writable = { ref: 'field', focused: true, inputAllowed: true, password: false, readOnly: false, enabled: true, semanticActions: ['setValue'] };
+    const ax = { window, elements: [writable, { ...writable, ref: 'password', password: true }, { ...writable, ref: 'readonly', readOnly: true },
+      { ...writable, ref: 'unverified', semanticActions: [] }, { ...writable, ref: 'disabled', enabled: false }],
+    elementsComplete: true, truncated: false, text: '', treeDigest: 'tree', layoutDigest: 'layout', capturedAtMs: 1 };
+    let failAx = false;
+    let failFrame = false;
+    const rpc = vi.fn(async (method: string) => {
+      if (method === 'ax_inspect') {
+        if (failAx) throw new Error('AX unavailable');
+        return ax;
+      }
+      if (method === 'gui_screenshot') {
+        if (failFrame) throw new Error('capture unavailable');
+        return frame;
+      }
+      return { ok: true, steps: [{ index: 0, dispatch: 'completed' }] };
+    });
+    Object.assign(driver, { ensureStarted: async () => {}, rpc });
+    const signal = new AbortController().signal;
+    const text = { kind: 'setValue' as const, ref: 'field', text: 'replacement' };
+    const point = { x: 10, y: 10 };
+    await expect(driver.observe(target, signal)).resolves.toMatchObject({ focusedEditableRef: 'field' });
+    expect(() => driver.validateAction(text)).not.toThrow();
+    for (const ref of ['password', 'readonly', 'unverified', 'disabled', 'absent']) {
+      const unsafe = { ...text, ref };
+      expect(() => driver.validateAction(unsafe)).toThrow('COMPUTER_EDITABLE_TARGET_REQUIRED');
+      expect(() => driver.validateAction({ kind: 'batch', actions: [text, unsafe] })).toThrow('COMPUTER_EDITABLE_TARGET_REQUIRED');
+      expect(() => driver.validateAction({ kind: 'batch', actions: [{ kind: 'wait', durationMs: 1 }, unsafe] })).toThrow('COMPUTER_EDITABLE_TARGET_REQUIRED');
+    }
+    await driver.perform(target, { kind: 'pressKeys', keys: ['end'] }, signal);
+    expect(rpc).toHaveBeenLastCalledWith('gui_batch', expect.objectContaining({
+      actions: [{ kind: 'pressKeys', keys: ['end'], expectedFocusedRef: 'field' }],
+    }), signal);
+    await driver.perform(target, { kind: 'typeText', text: 'text' }, signal);
+    expect(rpc).toHaveBeenLastCalledWith('gui_batch', expect.objectContaining({
+      actions: [{ kind: 'typeText', text: 'text', expectedFocusedRef: 'field' }],
+    }), signal);
+    await driver.perform(target, { kind: 'typeText', text: 'text', point }, signal);
+    expect(rpc).toHaveBeenLastCalledWith('gui_batch', expect.objectContaining({
+      actions: [{ kind: 'typeText', text: 'text', point }],
+    }), signal);
+    await driver.setDeliveryMode('managed_foreground', signal);
+    await driver.perform(target, { kind: 'pressKeys', keys: ['end'] }, signal);
+    expect(rpc).toHaveBeenLastCalledWith('gui_batch', expect.objectContaining({
+      actions: [{ kind: 'pressKeys', keys: ['end'] }],
+    }), signal);
+    failAx = true;
+    expect((await driver.observe(target, signal)).focusedEditableRef).toBeUndefined();
+    expect(() => driver.validateAction(text)).toThrow('COMPUTER_EDITABLE_TARGET_REQUIRED');
+    failAx = false;
+    await driver.observe(target, signal);
+    failFrame = true;
+    await expect(driver.observe(target, signal)).rejects.toThrow('capture unavailable');
+    expect(() => driver.validateAction(text)).toThrow('COMPUTER_EDITABLE_TARGET_REQUIRED');
   });
 
   it('requires a full native reply before reporting no Windows GUI dispatch', async () => {

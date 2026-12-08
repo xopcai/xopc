@@ -150,6 +150,7 @@ export class NativeHcuDriver implements ComputerDriver {
   private lastImageSize?: { width: number; height: number };
   private lastLayoutDigest?: string;
   private lastFrameDigest?: string;
+  private windowsInputObservation?: { writableRefs: ReadonlySet<string>; focusedRef?: string };
   private readonly referenceSalt = randomUUID();
 
   constructor(
@@ -325,6 +326,7 @@ export class NativeHcuDriver implements ComputerDriver {
     signal: AbortSignal,
     options: { prepare: boolean; windowRef?: string },
   ): Promise<ComputerTarget> {
+    this.windowsInputObservation = undefined;
     await this.ensureStarted();
     await this.syncScope([...new Set([...this.allowedAppIds, appId])], this.deliveryMode);
 
@@ -401,6 +403,7 @@ export class NativeHcuDriver implements ComputerDriver {
   }
 
   async observe(target: ComputerTarget, signal: AbortSignal): Promise<DriverObservation> {
+    this.windowsInputObservation = undefined;
     await this.ensureStarted();
     const [ax, frameRaw] = await Promise.all([
       this.inspectAx(target, signal).catch(() => undefined),
@@ -417,7 +420,22 @@ export class NativeHcuDriver implements ComputerDriver {
     this.lastWindowBounds = frame.window.bounds;
     this.lastImageSize = { width: frame.width, height: frame.height };
 
-    const focused = ax?.elements.find((e) => e.focused === true && e.inputAllowed === true);
+    let focusedEditableRef: string | undefined;
+    if (this.platform === 'win32') {
+      if (ax && [ax.window, frame.window].every(window => window.pid === target.pid && window.appId === target.appId
+        && window.windowId === target.windowId && window.processIdentity === target.processIdentity)) {
+        const writable = ax.elements.filter((element): element is typeof element & { ref: string } =>
+          typeof element.ref === 'string' && element.ref.length > 0 && element.inputAllowed === true
+          && element.password === false && element.readOnly === false && element.enabled === true
+          && Array.isArray(element.semanticActions) && element.semanticActions.includes('setValue'));
+        const focused = writable.filter(element => element.focused === true);
+        focusedEditableRef = focused.length === 1 ? focused[0].ref : undefined;
+        this.windowsInputObservation = { writableRefs: new Set(writable.map(element => element.ref)), focusedRef: focusedEditableRef };
+      }
+    } else {
+      const focus = ax?.elements.find(element => element.focused === true && element.inputAllowed === true)?.ref;
+      focusedEditableRef = typeof focus === 'string' ? focus : undefined;
+    }
     const [sx, , , sy, tx, ty] = frame.imageToWindow;
     const elements = (ax?.elements ?? []).map(element => {
       const bounds = WindowEntrySchema.shape.bounds.safeParse(element.bounds);
@@ -455,7 +473,7 @@ export class NativeHcuDriver implements ComputerDriver {
       target: updatedTarget,
       summary,
       fullSummary,
-      ...(typeof focused?.ref === 'string' ? { focusedEditableRef: focused.ref } : {}),
+      ...(focusedEditableRef ? { focusedEditableRef } : {}),
       stateDigest: hash(JSON.stringify([layoutDigest, ax?.treeDigest])),
       layoutDigest,
       scaleFactor: frame.scaleFactor,
@@ -551,9 +569,16 @@ export class NativeHcuDriver implements ComputerDriver {
     }, signal)).blocks;
   }
 
+  requiresStableEditableFocus(): boolean {
+    return this.platform === 'win32' && this.deliveryMode === 'background';
+  }
+
   validateAction(action: ComputerAction): void {
-    const windowsBackground = this.platform === 'win32' && this.deliveryMode === 'background';
+    const windowsBackground = this.requiresStableEditableFocus();
     for (const input of computerActionInputs(action)) {
+      if (this.platform === 'win32' && input.kind === 'setValue' && !this.windowsInputObservation?.writableRefs.has(input.ref)) {
+        throw new Error('COMPUTER_EDITABLE_TARGET_REQUIRED');
+      }
       if (input.kind === 'pressKeys') {
         const keys = normalizeComputerKeys(input.keys, this.platform);
         if (windowsBackground && (keys.length !== 1 || !windowsBackgroundEditingKeys.has(keys[0]))) {
@@ -610,14 +635,16 @@ export class NativeHcuDriver implements ComputerDriver {
       }
 
       const bounds = this.lastWindowBounds ?? { x: 0, y: 0, width: target.width, height: target.height };
+      const expectedFocusedRef = this.requiresStableEditableFocus() ? this.windowsInputObservation?.focusedRef : undefined;
+      const focusBinding = expectedFocusedRef === undefined ? {} : { expectedFocusedRef };
       const toGui = (item: ComputerPrimitiveAction) => {
         switch (item.kind) {
           case 'click': return { kind: 'click', point: this.toWindowPoint(item.point, target), button: item.button, count: item.count, modifiers: item.modifiers ?? [] };
           case 'hover': return { kind: 'hover', point: this.toWindowPoint(item.point, target) };
           case 'drag': return { kind: 'drag', from: this.toWindowPoint(item.from, target), to: this.toWindowPoint(item.to, target), durationMs: 350 };
           case 'scroll': return { kind: 'scroll', point: this.toWindowPoint(item.point, target), deltaX: item.deltaX, deltaY: item.deltaY };
-          case 'pressKeys': return { kind: 'pressKeys', keys: normalizeComputerKeys(item.keys, this.platform) };
-          case 'typeText': return { kind: 'typeText', text: item.text, ...(item.point ? { point: this.toWindowPoint(item.point, target) } : {}) };
+          case 'pressKeys': return { kind: 'pressKeys', keys: normalizeComputerKeys(item.keys, this.platform), ...focusBinding };
+          case 'typeText': return { kind: 'typeText', text: item.text, ...(item.point ? { point: this.toWindowPoint(item.point, target) } : focusBinding) };
           case 'wait': return { kind: 'wait', durationMs: item.durationMs };
           default: return undefined;
         }
@@ -711,6 +738,7 @@ export class NativeHcuDriver implements ComputerDriver {
       return;
     }
     this.lastTarget = undefined;
+    this.windowsInputObservation = undefined;
     clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
       void this.stop().catch((err) => log.warn({ err }, 'Idle NativeHcuDriver cleanup failed'));
@@ -721,6 +749,7 @@ export class NativeHcuDriver implements ComputerDriver {
   stop(): Promise<void> {
     clearTimeout(this.idleTimer);
     this.generation++;
+    this.windowsInputObservation = undefined;
     if (!this.stopping) {
       this.stopping = (async () => {
         const child = this.child;

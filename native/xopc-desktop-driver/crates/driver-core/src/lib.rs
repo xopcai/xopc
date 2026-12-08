@@ -960,8 +960,8 @@ impl<B: PlatformBackend> DriverEngine<B> {
                         }
                     }
                 }
-                GuiAction::PressKeys { keys } => validate_gui_keys(keys, platform)?,
-                GuiAction::TypeText { text, point } => {
+                GuiAction::PressKeys { keys, .. } => validate_gui_keys(keys, platform)?,
+                GuiAction::TypeText { text, point, .. } => {
                     if text.len() > 16_384 {
                         return Err(DriverError::Coded("COMPUTER_INPUT_LIMIT"));
                     }

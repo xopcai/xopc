@@ -357,6 +357,20 @@ describe('desktop computer authority', () => {
     expect((await f.broker.command(command)).receipt?.dispatch).toBe('unknown');
     await expect(f.broker.command(command)).rejects.toThrow('REVOKED'); expect(f.driver.perform).toHaveBeenCalledTimes(1);
   });
+  it('rejects focus-directed input when the authorized editable field changed without a layout change', async () => {
+    const f = fixture(true, false); await f.open();
+    f.driver.requiresStableEditableFocus = () => true;
+    const driverObservation = await f.driver.observe(target, new AbortController().signal);
+    vi.mocked(f.driver.observe)
+      .mockResolvedValueOnce({ ...driverObservation, image: new Uint8Array([1]), layoutDigest: 'same' })
+      .mockResolvedValueOnce({ ...driverObservation, image: new Uint8Array([1]), layoutDigest: 'same', focusedEditableRef: 'other-field' });
+    const obs = await f.broker.command({ op: 'observe', sessionId: 's', owner: 'o' });
+    const result = await f.broker.command({ op: 'act', sessionId: 's', owner: 'o',
+      envelope: { ...envelope(obs), action: { kind: 'pressKeys', keys: ['end'] } } });
+    expect(result).toMatchObject({ status: 'ready', errorCode: 'COMPUTER_OBSERVATION_CHANGED' });
+    expect(result.receipt).toBeUndefined();
+    expect(f.driver.perform).not.toHaveBeenCalled();
+  });
   it.each([
     [new Error('COMPUTER_BACKGROUND_INPUT_UNSUPPORTED'), 'unknown'],
     [new ComputerDriverNotDispatchedError('COMPUTER_BACKGROUND_INPUT_UNSUPPORTED'), 'notStarted'],
