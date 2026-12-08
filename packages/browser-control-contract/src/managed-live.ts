@@ -102,10 +102,10 @@ export type ManagedDataChannelClientMessage =
         | { kind: 'key'; key: string }
         | { kind: 'navigate'; action: 'back' | 'forward' | 'reload' };
     }
-  | { type: 'takeover' }
+  | { type: 'takeover'; browserSessionId?: string; assistanceId?: string }
   | { type: 'heartbeat'; epoch: number }
   | { type: 'release'; epoch?: number }
-  | { type: 'handback'; epoch?: number }
+  | { type: 'handback'; epoch?: number; browserSessionId?: string; assistanceId?: string }
   | { type: 'viewport'; preset: ManagedViewportPreset }
   | { type: 'stop_task' };
 

@@ -17,6 +17,7 @@ export interface BrowserAssistanceCheckpoint {
     origin: string;
     grantId?: string;
   };
+  extensionTab?: { endpointId: string; tabId: number; origin: string };
 }
 
 export interface BrowserAssistance {
@@ -73,7 +74,7 @@ export function browserAssistance(conversationId: string): BrowserAssistance | u
 
 export function isBrowserAssistanceSuspended(conversationId: string, runId: string): boolean {
   const wait = browserAssistance(conversationId);
-  return Boolean(wait && wait.originRunId === runId && wait.status === 'open');
+  return Boolean(wait && wait.originRunId === runId && ['open', 'queued', 'resuming'].includes(wait.status));
 }
 
 export function requireBrowserAssistance(

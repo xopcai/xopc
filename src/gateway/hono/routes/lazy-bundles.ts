@@ -828,6 +828,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
       '/api/browser/tabs',
       '/api/browser/managed/conv-1/viewport',
       '/api/browser/managed/conv-1/stop',
+      '/api/browser/extension/conv-1/assistance',
+      '/api/browser/extension/conv-1/handback',
     ],
     // `browser-install` and `browser-setup` above already matched their specialized paths;
     // this catches browser control and live preview availability.

@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import {
   BrowserWindow,
   WebContentsView,
@@ -9,6 +11,7 @@ import {
   type IpcMain,
   type IpcMainInvokeEvent,
 } from 'electron';
+import type { BrowserObservationDownload } from '@xopcai/browser-control-contract';
 import {
   EMBEDDED_BROWSER_MAX_RUN_TTL_MS,
   EMBEDDED_BROWSER_PENDING_TTL_MS,
@@ -22,6 +25,7 @@ import {
   type SiteSessionHandoffState,
 } from '@xopcai/browser-control-contract/embedded';
 
+import { resolveStateDir } from '../../src/config/paths.js';
 import { getShellWindowBackground } from '../generated/shell-tokens.js';
 import { getElectronShellColorScheme } from '../ipc/system-settings-ipc.js';
 import { assertTrustedRenderer } from '../ipc/trusted-renderer.js';
@@ -108,6 +112,12 @@ type Entry = {
   navigating: boolean;
   programmaticNavUrl?: string;
   hideDebounceTimer?: ReturnType<typeof setTimeout>;
+  managedDownloads?: {
+    sessionId: string;
+    accepting: boolean;
+    pending: Set<Promise<void>>;
+    files: BrowserObservationDownload[];
+  };
 };
 
 export class EmbeddedBrowserHost {
@@ -311,6 +321,7 @@ export class EmbeddedBrowserHost {
         navigateOnDragDrop: false,
       },
     });
+    view.setBounds({ x: 0, y: 0, width: 1280, height: 720 });
     view.setBackgroundColor(getShellWindowBackground(getElectronShellColorScheme(), nativeTheme.shouldUseDarkColors));
     view.setVisible(false);
     const tab: Entry = {
@@ -499,6 +510,11 @@ export class EmbeddedBrowserHost {
       const download = (_event: Electron.Event, item: Electron.DownloadItem, source: Electron.WebContents) => {
         const target = [...this.tabs.values()].find((t) => t.contents === source);
         if (!target) return;
+        const managed = target.managedDownloads;
+        if (managed?.accepting) {
+          this.stageManagedDownload(managed, item);
+          return;
+        }
         item.setSaveDialogOptions({ title: 'Save download' });
         this.update(target, { notice: `Downloading ${item.getFilename()}` });
         item.on('updated', () => {
@@ -521,6 +537,35 @@ export class EmbeddedBrowserHost {
     }
 
     return { ...tab.state };
+  }
+
+  private stageManagedDownload(downloads: NonNullable<Entry['managedDownloads']>, item: Electron.DownloadItem): void {
+    const filename = basename(item.getFilename()).replace(/[^\w.-]/g, '_').replace(/^[._-]+/, '') || 'download';
+    const directory = join(resolveStateDir(), 'runtime', 'browser-staging', 'downloads', randomUUID());
+    const path = join(directory, filename);
+    const record = (outcome: Pick<BrowserObservationDownload, 'sizeBytes' | 'failed'>) => {
+      downloads.files.push({ filename, path, ...outcome });
+      if (downloads.files.length > 20) downloads.files.shift();
+    };
+    try {
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+    } catch {
+      record({ failed: true });
+      item.cancel();
+      return;
+    }
+    item.setSavePath(path);
+    const pending = new Promise<void>(resolve => {
+      item.on('updated', (_event, state) => {
+        if (state === 'interrupted') item.cancel();
+      });
+      item.once('done', (_event, state) => {
+        record(state === 'completed' ? { sizeBytes: item.getReceivedBytes() } : { failed: true });
+        resolve();
+      });
+    });
+    downloads.pending.add(pending);
+    void pending.then(() => downloads.pending.delete(pending));
   }
 
   private getActiveControlGrant(tabId: string): EmbeddedTabGrantRecord | undefined {
@@ -1154,6 +1199,11 @@ export class EmbeddedBrowserHost {
           };
         }
 
+        if (tab.managedDownloads?.sessionId !== session.sessionId) {
+          tab.managedDownloads = { sessionId: session.sessionId, accepting: false, pending: new Set(), files: [] };
+        }
+        const downloads = tab.managedDownloads;
+        downloads.accepting = true;
         const result = await this.managedExecutor.execute(
           {
             tabId: tab.state.id,
@@ -1180,7 +1230,22 @@ export class EmbeddedBrowserHost {
           input,
           request.policy,
           signal,
-        );
+        ).finally(() => { downloads.accepting = false; });
+        if (downloads.pending.size) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await Promise.race([
+              Promise.all(downloads.pending),
+              new Promise<void>(resolve => { timer = setTimeout(resolve, 2000); }),
+            ]);
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+        const observation = result.ok ? result.receipt.observation : result.error.observation;
+        if (observation && downloads.files.length) {
+          observation.downloads = [...downloads.files];
+        }
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, result };
       }
 

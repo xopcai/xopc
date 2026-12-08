@@ -1,5 +1,9 @@
+import { join } from 'node:path';
+
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { BrowserActionInput, BrowserControlResult, BrowserExtractedText, BrowserObservation } from '@xopcai/browser-control-contract';
+import { turnOutcomeKindFromFileName, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
+import { resolveStateDir } from '../../../../config/paths.js';
 import { requireBrowserAssistance } from '../../../../browser/assistance.js';
 import {
   formatBrowserDomQuery,
@@ -23,6 +27,7 @@ import {
   type BrowserWorkflowStore,
 } from '../../../../browser/workflow/index.js';
 import { getEmbeddedExecutionRunId } from '../../../embedded/execution-context.js';
+import { publishArtifactPaths } from '../../publish-artifacts.js';
 
 import { BrowserUseSchema, browserUseInputError, decodeBrowserUseInput, type BrowserUseInput } from './schemas.js';
 
@@ -43,6 +48,7 @@ export function createBrowserUseTool(
 ): AgentTool<typeof BrowserUseSchema, Record<string, unknown>> {
   const deltaStateByTask = new Map<string, { documentId: string; consecutiveDeltas: number }>();
   const hintedOriginsByTask = new Map<string, Set<string>>();
+  const publishedDownloads = new Set<string>();
 
   function resolveObservationFormatOpts(
     taskId: string,
@@ -142,11 +148,15 @@ export function createBrowserUseTool(
           reason,
           url,
           title,
+          extensionTab: runtime.getExtensionAssistanceTarget?.(conversationId),
         });
         runtime.recordTakeover?.(conversationId, { browserSessionId, reason, url });
         return {
           content: [{ type: 'text', text: reason }],
-          details: { ok: true, kind: 'browser_assistance_required', waitId: wait.id, reason, browserSessionId, url },
+          details: {
+            ok: true, kind: 'browser_assistance_required', waitId: wait.id, reason, browserSessionId,
+            browserActivity: { sessionId: browserSessionId, driver: runtime.getHostFacts?.(conversationId)?.driverKind, site: browserSite(url) },
+          },
         };
       }
       if (params.action === 'click_visual') {
@@ -309,15 +319,59 @@ export function createBrowserUseTool(
       if (!input) return readPages(params, deps.getRuntime().getLastObservationForTask(deps.getTaskId()), executeAction, signal);
       const taskId = deps.getTaskId();
       const result = await executeAction(input, signal);
-      const formatOpts = resolveObservationFormatOpts(taskId, input.action, result);
-      const presented = presentResult(
+      const facts = deps.getRuntime().getHostFacts?.(taskId);
+      const observation = result.ok ? result.receipt.observation : result.error.observation;
+      const sessionId = observation?.sessionId ?? facts?.browserSessionId;
+      const excerpt = observation?.textExcerpt?.slice(0, 1200) ?? '';
+      const oauthError = observation?.siteIssue === 'oauth_redirect'
+        || (/"error"\s*:\s*"invalid_request"/i.test(excerpt) && /"error_description"\s*:\s*"[^"\n]*redirect_uri/i.test(excerpt));
+      const response = oauthError ? {
+        content: [{ type: 'text' as const, text: 'The sign-in page rejected the callback address (invalid_request, redirect_uri). The browser remains on that page.' }],
+        details: { ok: result.ok },
+      } : appendPlaybookHintIfNeeded(taskId, input.action, result, presentResult(
         result,
         input.action === 'navigate' && (input.maxChars !== undefined || Boolean(input.beforeHeading)),
-        formatOpts,
-      );
-      return appendPlaybookHintIfNeeded(taskId, input.action, result, presented);
+        resolveObservationFormatOpts(taskId, input.action, result),
+      ));
+      const issue = oauthError ? 'oauth_redirect' : result.ok ? undefined
+        : facts?.driverKind === 'extension' && result.error.message.startsWith('BROWSER_CONTROL_REVOKED:')
+          ? 'chrome_control_stopped' : result.error.code;
+      const downloads = facts?.driverKind === 'playwright' || facts?.driverKind === 'desktop'
+        ? (observation?.downloads ?? []).filter(({ path }) => !publishedDownloads.has(path))
+        : [];
+      const downloadsRoot = join(resolveStateDir(), 'runtime', 'browser-staging', 'downloads');
+      const completedPaths = downloads.filter(file => !file.failed).map(({ path }) => path);
+      const artifacts = completedPaths.length ? await publishArtifactPaths({
+        paths: completedPaths, baseDir: downloadsRoot, workspaceRoot: downloadsRoot, toolCallId,
+      }) : [];
+      artifacts.push(...downloads.filter(file => file.failed).map((file, index): TurnOutcomeDeliverable => ({
+        artifactId: `browser-download-failed:${toolCallId}:${index}`,
+        title: file.filename,
+        kind: turnOutcomeKindFromFileName(file.filename),
+        availability: 'failed',
+        location: 'external_host',
+        capabilities: ['regenerate'],
+      })));
+      for (const { path } of downloads) publishedDownloads.add(path);
+      return {
+        ...response,
+        details: {
+          ...response.details,
+          browserActivity: {
+            sessionId, driver: facts?.driverKind, site: browserSite(observation?.url ?? facts?.finalUrl),
+            issue,
+            verified: result.ok && result.receipt.businessOutcome === 'verified',
+          },
+          ...(artifacts.length ? { artifacts } : {}),
+        },
+      };
     },
   };
+}
+
+function browserSite(url?: string): string | undefined {
+  const target = url ? URL.parse(url) : null;
+  return target && ['http:', 'https:'].includes(target.protocol) ? target.host : undefined;
 }
 
 async function readPages(

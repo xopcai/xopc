@@ -87,6 +87,10 @@ export class BrowserPreviewRuntime {
       && this.activeRun(conversationId) === target.runId);
   }
 
+  currentTarget(conversationId: string): BrowserPreviewTarget | undefined {
+    return this.available(conversationId) ? this.targets.get(conversationId) : undefined;
+  }
+
   register(peer: Peer): () => void {
     if (peer.source) this.sources.set(peer.source.endpointId, peer);
     return () => {

@@ -287,7 +287,7 @@ export function formatBrowserObservation(
     pageLines.push('Downloads:');
     for (const dl of observation.downloads) {
       const sizeStr = typeof dl.sizeBytes === 'number' ? `${formatBytes(dl.sizeBytes)}, ` : '';
-      pageLines.push(`- ${dl.filename} (${sizeStr}${dl.path})`);
+      pageLines.push(dl.failed ? `- ${dl.filename} (download failed)` : `- ${dl.filename} (${sizeStr}${dl.path})`);
     }
   }
 

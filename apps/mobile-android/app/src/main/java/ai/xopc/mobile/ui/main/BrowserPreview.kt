@@ -694,12 +694,16 @@ private fun AndroidManagedBrowserPreview(
     if (busy || ended || privacyPaused) return
     busy = true
     seq.set(0)
-    if (sendDc(JSONObject().put("type", "takeover"))) {
+    val target = status
+    if (sendDc(JSONObject().put("type", "takeover").apply {
+        target?.browserSessionId?.let { put("browserSessionId", it) }
+        target?.assistanceId?.let { put("assistanceId", it) }
+      })) {
       scope.launch {
         delay(2500)
         if (busy && status?.ownControl != true) {
           try {
-            val next = access.managedTakeover(gatewayId, selection.conversationId, clientId)
+            val next = access.managedTakeover(gatewayId, selection.conversationId, clientId, target)
             status = next
             remoteFocus = next.focus
             privacyPaused = false
@@ -714,7 +718,7 @@ private fun AndroidManagedBrowserPreview(
     }
     scope.launch {
       try {
-        val next = access.managedTakeover(gatewayId, selection.conversationId, clientId)
+        val next = access.managedTakeover(gatewayId, selection.conversationId, clientId, target)
         status = next
         remoteFocus = next.focus
         privacyPaused = false
@@ -733,15 +737,18 @@ private fun AndroidManagedBrowserPreview(
     dragMode = false
     reticlePos = null
     fingerPos = null
-    val epoch = status?.controlEpoch
+    val target = status
+    val epoch = target?.controlEpoch
     if (sendDc(JSONObject().put("type", "handback").apply {
         if (epoch != null && epoch > 0) put("epoch", epoch)
+        target?.browserSessionId?.let { put("browserSessionId", it) }
+        target?.assistanceId?.let { put("assistanceId", it) }
       })) {
       scope.launch {
         delay(2500)
         if (busy) {
           try {
-            val next = access.managedHandback(gatewayId, selection.conversationId, clientId, epoch)
+            val next = access.managedHandback(gatewayId, selection.conversationId, clientId, epoch, target)
             if (next != null) status = next
           } catch (_: Exception) {
             /* User can retry handback if network dropped. */
@@ -754,7 +761,7 @@ private fun AndroidManagedBrowserPreview(
     }
     scope.launch {
       try {
-        val next = access.managedHandback(gatewayId, selection.conversationId, clientId, epoch)
+        val next = access.managedHandback(gatewayId, selection.conversationId, clientId, epoch, target)
         status = next
       } catch (_: Exception) {
         /* User can retry handback if network dropped. */

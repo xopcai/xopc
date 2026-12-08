@@ -1,5 +1,5 @@
 import { PROACTIVE_MESSAGE_TYPE, ProactiveProvenanceSchema, parseProactiveMessage, readRichUiDelivery, type ProactiveProvenance } from '@xopcai/gateway-contract';
-import { clarificationChoiceReceiptSchema, isUserTurnDocument, parseTurnOutcome, parseTaskResultDelivery, stripUserMessageForDisplay, TASK_RESULT_DELIVERY_TYPE,
+import { clarificationChoiceReceiptSchema, isUserTurnDocument, parseTurnOutcome, parseTaskResultDelivery, projectBrowserActivityDetails, toolActivityId, stripUserMessageForDisplay, TASK_RESULT_DELIVERY_TYPE,
   type ClarificationChoiceReceipt, type TaskResultDelivery, type TurnOutcome, type UserTurnDocument } from '@xopcai/gateway-contract';
 
 import type { Message } from './types.js';
@@ -124,6 +124,11 @@ function isUiSurfaceContinuation(metadata: unknown): boolean {
   return typeof clientMessageId === 'string' && /^ui-surface:hc_[0-9a-f-]{36}$/i.test(clientMessageId);
 }
 
+function isBrowserContinuation(metadata: unknown): boolean {
+  const clientMessageId = (metadata as { clientMessageId?: unknown } | null)?.clientMessageId;
+  return typeof clientMessageId === 'string' && /^browser-assistance:[0-9a-f-]{36}$/i.test(clientMessageId);
+}
+
 function sourceContextDisplayMetadata(metadata: unknown): ClientHistoryMessage['metadata'] {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return undefined;
   const record = metadata as Record<string, unknown>;
@@ -208,10 +213,26 @@ export function projectToolWaitDetails(value: unknown): { status: 'waiting'; kin
   return { status: 'waiting', kind: details.kind };
 }
 
-function projectToolHistoryDetails(details: unknown, isError?: boolean) {
+function projectToolHistoryDetails(tool: string, details: unknown, isError?: boolean) {
+  const toolId = toolActivityId(tool);
+  if (toolId === 'browser_use' || toolId === 'delegate_subagent') {
+    const browser = projectBrowserActivityDetails(details);
+    if (browser) return browser;
+  }
   const waiting = projectToolWaitDetails(details);
   const delivery = isError ? null : readRichUiDelivery(details);
   return delivery ? { ...waiting, delivery } : waiting;
+}
+
+function projectToolHistoryArgs(tool: string, args: unknown): unknown {
+  if (toolActivityId(tool) !== 'browser_use' || !args || typeof args !== 'object' || Array.isArray(args)) return args;
+  const input = args as Record<string, unknown>;
+  const url = typeof input.url === 'string' ? URL.parse(input.url) : null;
+  return {
+    ...(typeof input.action === 'string' ? { action: input.action } : {}),
+    ...(typeof input.operation === 'string' ? { operation: input.operation } : {}),
+    ...(url?.protocol === 'https:' || url?.protocol === 'http:' ? { url: url.origin } : {}),
+  };
 }
 
 function collectToolResults(messages: Message[]): Map<string, HistoryToolResult> {
@@ -296,11 +317,11 @@ function toolCallsWithResults(
   for (const call of toolCalls) {
     const res = call.id ? results.get(call.id) : undefined;
     if (!includeToolDetails) {
-      const details = projectToolHistoryDetails(res?.details, res?.isError);
+      const details = projectToolHistoryDetails(call.name, res?.details, res?.isError);
       out.push({
         id: call.id,
         name: call.name,
-        args: call.args,
+        args: projectToolHistoryArgs(call.name, call.args),
         ...(res
           ? {
               hasResult: true,
@@ -379,14 +400,16 @@ export function stripToolDetailsFromClientHistory(
     }
     return {
       ...message,
+      ...(message.rawContent ? { rawContent: rawAssistantContent(message.rawContent, false) ?? message.rawContent } : {}),
       ...(mediaIds.size ? { generatedMediaIds: [...mediaIds] } : {}),
       toolCalls: message.toolCalls.map((call) => {
         const hasResult = call.hasResult === true || call.result !== undefined || call.isError !== undefined;
-        const details = projectToolHistoryDetails(call.details, call.isError);
+        const details = projectToolHistoryDetails(call.name, call.details, call.isError);
+        const args = projectToolHistoryArgs(call.name, call.args);
         return {
           ...(call.id !== undefined ? { id: call.id } : {}),
           name: call.name,
-          ...(call.args !== undefined ? { args: call.args } : {}),
+          ...(args !== undefined ? { args } : {}),
           ...(hasResult ? { hasResult: true } : {}),
           ...(details ? { details } : {}),
           ...(call.isError !== undefined ? { isError: call.isError } : {}),
@@ -430,7 +453,7 @@ export function messagesToClientHistory(
 
     if (m.role === 'user' || m.role === 'system') {
       if ((m.metadata as { hiddenFromClient?: boolean } | undefined)?.hiddenFromClient === true
-        || isUiSurfaceContinuation(m.metadata)) {
+        || isUiSurfaceContinuation(m.metadata) || isBrowserContinuation(m.metadata)) {
         const turnId = (m as { turnId?: string }).turnId;
         const trigger = turnId && assistantTurnIds.has(turnId)
           ? taskTriggerFromMetadata(m.metadata) : undefined;
@@ -640,8 +663,15 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
-function rawAssistantContent(content: unknown): unknown[] | undefined {
-  return Array.isArray(content) ? content : undefined;
+function rawAssistantContent(content: unknown, includeToolDetails: boolean): unknown[] | undefined {
+  if (!Array.isArray(content)) return undefined;
+  if (includeToolDetails) return content;
+  return content.map((value: unknown) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    const block = value as Record<string, unknown>;
+    if (block.type !== 'toolCall' || typeof block.name !== 'string' || toolActivityId(block.name) !== 'browser_use') return value;
+    return { ...block, arguments: projectToolHistoryArgs(block.name, block.arguments) };
+  });
 }
 
 function bashRowToClientHistory(row: TranscriptStoredRow): ClientHistoryMessage | null {
@@ -984,7 +1014,7 @@ export function transcriptRowsToClientHistory(
 
     if (messageRow.role === 'user' || messageRow.role === 'system') {
       if ((messageRow.metadata as { hiddenFromClient?: boolean } | undefined)?.hiddenFromClient === true
-        || isUiSurfaceContinuation(messageRow.metadata)) {
+        || isUiSurfaceContinuation(messageRow.metadata) || isBrowserContinuation(messageRow.metadata)) {
         const trigger = messageRow.turnId && assistantTurnIds.has(messageRow.turnId)
           ? taskTriggerFromMetadata(messageRow.metadata)
             ?? opts?.taskUpdateTriggers?.get(messageRow.turnId) : undefined;
@@ -1013,7 +1043,7 @@ export function transcriptRowsToClientHistory(
       continue;
     }
 
-    const rawContent = rawAssistantContent(messageRow.content);
+    const rawContent = rawAssistantContent(messageRow.content, includeToolDetails);
     const transcriptEntryId = storedTranscriptEntryId(row);
     const rawToolCalls = collectMessageToolCalls(
       messageRow.content,

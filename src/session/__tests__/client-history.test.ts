@@ -12,6 +12,22 @@ import type { TranscriptStoredRow } from '../session-context-for-llm.js';
 import type { Message } from '../types.js';
 
 describe('messagesToClientHistory', () => {
+  it('keeps the browser origin and removes OAuth arguments from client history', () => {
+    const url = 'https://example.test/callback?code=oauth-secret#token';
+    const row = { role: 'assistant', content: [{
+      type: 'toolCall', id: 'browser-call-1', name: 'browser_use', arguments: { action: 'navigate', url },
+    }] } as never;
+    const histories = [
+      messagesToClientHistory([row], { includeToolDetails: false }),
+      transcriptRowsToClientHistory([row], { includeToolDetails: false }),
+      stripToolDetailsFromClientHistory(transcriptRowsToClientHistory([row], { includeToolDetails: true })),
+    ];
+    for (const history of histories) {
+      expect(history[0]?.toolCalls).toMatchObject([{ args: { action: 'navigate', url: 'https://example.test' } }]);
+      expect(JSON.stringify(history)).not.toContain('oauth-secret');
+    }
+  });
+
   it.each(['run', 'task run'])('removes generated %s trigger context while preserving user Markdown', run => {
     const markdown = '## 目标\n\n- 保留 **原文**\n- 保留 [链接](https://example.com)';
     const content = [

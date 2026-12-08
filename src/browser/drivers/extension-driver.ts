@@ -69,9 +69,11 @@ export class ExtensionDriver implements BrowserDriver {
   previewEndpoint(sessionId: string): string | undefined { return this.previewEndpoints.get(sessionId); }
 
   private async send(input: Parameters<ExtensionProvider['send']>[0], signal?: AbortSignal): Promise<BrowserControlResult> {
-    const response = await this.provider.send(input, this.timeoutMs, this.visualFallback, signal);
+    const endpointId = input.sessionId && this.previewEndpoints.get(input.sessionId);
+    const target = !input.target && endpointId ? { kind: 'endpoint' as const, endpointId } : input.target;
+    const response = await this.provider.send({ ...input, ...(target ? { target } : {}) }, this.timeoutMs, this.visualFallback, signal);
     if (input.sessionId) {
-      if (input.action === 'close' || input.target?.kind === 'attached_tab') this.previewEndpoints.delete(input.sessionId);
+      if (input.action === 'close') this.previewEndpoints.delete(input.sessionId);
       else if (response.result.ok && response.result.receipt.observation) this.previewEndpoints.set(input.sessionId, response.connectionId);
     }
     return response.result;

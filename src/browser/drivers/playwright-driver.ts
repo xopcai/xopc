@@ -2519,7 +2519,7 @@ export class PlaywrightDriver implements BrowserDriver {
       cdpTargets: new Map(),
       cdpFrameSessions: new WeakMap(),
     };
-    const pushBounded = (list: string[], entry: string, limit = MAX_DIAGNOSTICS) => {
+    const pushBounded = <T>(list: T[], entry: T, limit = MAX_DIAGNOSTICS) => {
       if (list.length >= limit) list.shift();
       list.push(entry);
     };
@@ -2602,20 +2602,17 @@ export class PlaywrightDriver implements BrowserDriver {
       const safeName = cleanedName || `download-${Date.now()}`;
       const baseDir = this.options.downloadsDir;
       if (!baseDir) return;
-      const targetDir = join(baseDir, sessionId);
+      const targetDir = join(baseDir, sessionId, randomUUID());
       mkdirSync(targetDir, { recursive: true });
       const targetPath = join(targetDir, safeName);
+      const details = { filename: safeName, path: targetPath, url: redactBrowserUrl(download.url?.() ?? '') };
       const task = download.saveAs(targetPath).then(() => {
         let sizeBytes: number | undefined;
         try { sizeBytes = statSync(targetPath).size; } catch { /* ignore */ }
-        if (state.downloads.length >= 20) state.downloads.shift();
-        state.downloads.push({
-          filename: safeName,
-          path: targetPath,
-          url: redactBrowserUrl(download.url?.() ?? ''),
-          ...(typeof sizeBytes === 'number' ? { sizeBytes } : {}),
-        });
-      }).catch(() => {}).finally(() => {
+        pushBounded(state.downloads, { ...details, ...(typeof sizeBytes === 'number' ? { sizeBytes } : {}) }, 20);
+      }, () => {
+        pushBounded(state.downloads, { ...details, failed: true }, 20);
+      }).finally(() => {
         state.pendingDownloads.delete(task);
       });
       state.pendingDownloads.add(task);

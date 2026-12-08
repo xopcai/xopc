@@ -23,6 +23,7 @@ import { AssistantStepsBlock } from '@/features/chat/messages/assistant-steps-bl
 import { AssistantTurnTasks } from '@/features/chat/messages/assistant-turn-tasks';
 import { buildAssistantTurnViewModel } from '@/features/chat/messages/assistant-turn-view-model';
 import { assistantVisibleMessage } from '@/features/chat/messages/assistant-visible-message';
+import { BrowserActivityCard } from '@/features/chat/messages/browser-activity-card';
 import { CloudEndpointTurnCards } from '@/features/chat/messages/cloud-endpoint-turn-cards';
 import { ChunkedContent } from '@/features/chat/messages/message-content-renderer';
 import { MessageContextAttachments } from '@/features/chat/messages/message-context-attachments';
@@ -564,6 +565,11 @@ export const MessageBubble = memo(function MessageBubble({
 
               {!personal ? assistantStepsBlock : null}
 
+              {assistantTurnView?.browserActivity ? (
+                <BrowserActivityCard activity={assistantTurnView.browserActivity} authToken={authToken} conversationId={conversationId}
+                  streaming={isStreaming} readonly={readonly} />
+              ) : null}
+
               {!personal
               && assistantTurnView
               && toolLabels && stepLabels && clusterLabels && cardLabels
@@ -584,6 +590,7 @@ export const MessageBubble = memo(function MessageBubble({
               {!isUser ? (
                 <AssistantSpaceDeliverables
                   message={message}
+                  excludeArtifactIds={assistantTurnView?.browserActivity?.files.map(file => file.artifactId)}
                   personal={personal}
                   spaceId={spaceId}
                   conversationId={conversationId}
