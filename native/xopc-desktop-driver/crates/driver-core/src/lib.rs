@@ -57,6 +57,7 @@ pub struct CaptureOptions {
 pub struct LiveElementBinding {
     pub pid: u32,
     pub window_id: String,
+    pub ref_id: String,
     pub element_index: u64,
     pub role: String,
     pub label: Option<String>,
@@ -86,6 +87,7 @@ pub trait PlatformBackend: Send + Sync {
         binding: &LiveElementBinding,
         step: &AxBatchStep,
         delivery_mode: DeliveryMode,
+        check_active: &dyn Fn() -> DriverResult<()>,
     ) -> DriverResult<()>;
     fn capture_window(&self, window: &WindowEntry, opts: &CaptureOptions) -> DriverResult<CaptureFrame>;
     fn perform_gui(
@@ -93,6 +95,7 @@ pub trait PlatformBackend: Send + Sync {
         window: &WindowEntry,
         action: &GuiAction,
         delivery_mode: DeliveryMode,
+        check_active: &dyn Fn() -> DriverResult<()>,
     ) -> DriverResult<()>;
     fn ocr_window(&self, window: &WindowEntry, region: Option<Bounds>) -> DriverResult<Vec<OcrBlock>>;
     fn arm_input_arbiter(&self, stop_flag: Arc<AtomicBool>, human_flag: Arc<AtomicBool>) -> DriverResult<()>;
@@ -131,22 +134,38 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+fn ax_layout_digest(snapshot: &AxSnapshot) -> String {
+    let visible: Vec<_> = snapshot.elements.iter().filter(|element| !element.offscreen).map(|element| {
+        let static_text = matches!(element.role.as_str(), "AXStaticText" | "AXAlert" | "AXSheet" | "AXDialog");
+        (
+            &element.ref_id, element.parent_index, &element.role, &element.label, element.bounds, element.enabled,
+            element.password, element.read_only, element.in_web_content, element.input_allowed,
+            &element.semantic_actions, if static_text { element.value.as_deref() } else { None },
+        )
+    }).collect();
+    sha256_hex(&serde_json::to_vec(&(snapshot.truncated, visible)).unwrap())
+}
+
+fn action_ax_options() -> AxInspectOptions {
+    AxInspectOptions { max_elements: 2048, max_depth: 24, include_offscreen: true }
+}
+
 pub fn diff_ax_snapshots(before: &AxSnapshot, after: &AxSnapshot) -> AxDiff {
-    let before_map: HashMap<u64, &AxElement> = before
+    let before_map: HashMap<&str, &AxElement> = before
         .elements
         .iter()
-        .map(|e| (e.element_index, e))
+        .map(|e| (e.ref_id.as_str(), e))
         .collect();
-    let after_map: HashMap<u64, &AxElement> = after
+    let after_map: HashMap<&str, &AxElement> = after
         .elements
         .iter()
-        .map(|e| (e.element_index, e))
+        .map(|e| (e.ref_id.as_str(), e))
         .collect();
 
     let mut added = Vec::new();
     let mut changed = Vec::new();
     for elem in &after.elements {
-        match before_map.get(&elem.element_index) {
+        match before_map.get(elem.ref_id.as_str()) {
             None => added.push(elem.clone()),
             Some(prev) => {
                 if prev.value != elem.value
@@ -173,12 +192,12 @@ pub fn diff_ax_snapshots(before: &AxSnapshot, after: &AxSnapshot) -> AxDiff {
     let removed: Vec<String> = before
         .elements
         .iter()
-        .filter(|e| !after_map.contains_key(&e.element_index))
+        .filter(|e| !after_map.contains_key(e.ref_id.as_str()))
         .map(|e| e.ref_id.clone())
         .collect();
 
-    let before_focus = before.elements.iter().find(|e| e.focused).map(|e| e.element_index);
-    let after_focus = after.elements.iter().find(|e| e.focused).map(|e| e.element_index);
+    let before_focus = before.elements.iter().find(|e| e.focused).map(|e| &e.ref_id);
+    let after_focus = after.elements.iter().find(|e| e.focused).map(|e| &e.ref_id);
 
     AxDiff {
         added,
@@ -352,6 +371,7 @@ impl<B: PlatformBackend> DriverEngine<B> {
                 LiveElementBinding {
                     pid: snapshot.window.pid,
                     window_id: snapshot.window.window_id.clone(),
+                    ref_id: elem.ref_id.clone(),
                     element_index: elem.element_index,
                     role: elem.role.clone(),
                     label: elem.label.clone(),
@@ -385,17 +405,18 @@ impl<B: PlatformBackend> DriverEngine<B> {
         Ok(window)
     }
 
-    pub fn stop_all(&self) {
+    pub fn request_stop(&self) {
         self.stop_flag.store(true, Ordering::SeqCst);
         self.generation.fetch_add(1, Ordering::SeqCst);
-        self.refs.lock().unwrap().clear();
-        self.backend.emergency_release_inputs();
-        self.backend.disarm_input_arbiter();
     }
 
-    pub fn reset_stop(&self) {
-        self.stop_flag.store(false, Ordering::SeqCst);
-        self.human_interference.store(false, Ordering::SeqCst);
+    pub fn stop_all(&self) {
+        self.request_stop();
+        self.refs.lock().unwrap().clear();
+        if self.current_delivery_mode() == DeliveryMode::ManagedForeground {
+            self.backend.emergency_release_inputs();
+        }
+        self.backend.disarm_input_arbiter();
     }
 
     pub fn handle_rpc(&self, req: RpcRequest) -> RpcResponse {
@@ -428,15 +449,14 @@ impl<B: PlatformBackend> DriverEngine<B> {
             "set_scope" => {
                 let scope: AuthorizedScope = serde_json::from_value(params)
                     .map_err(|_| DriverError::Coded("COMPUTER_INVALID_INPUT"))?;
-                self.reset_stop();
                 let mode = scope.delivery_mode;
-                *self.scope.lock().unwrap() = scope;
                 if mode == DeliveryMode::ManagedForeground {
                     self.backend
                         .arm_input_arbiter(Arc::clone(&self.stop_flag), Arc::clone(&self.human_interference))?;
                 } else {
                     self.backend.disarm_input_arbiter();
                 }
+                *self.scope.lock().unwrap() = scope;
                 Ok(json!({ "ok": true, "generation": self.generation.load(Ordering::SeqCst) }))
             }
             "list_apps" => {
@@ -524,20 +544,15 @@ impl<B: PlatformBackend> DriverEngine<B> {
                 };
                 let snapshot = self.backend.inspect_ax(&window, &opts)?;
                 self.register_snapshot_refs(&snapshot);
-                Ok(serde_json::to_value(snapshot).unwrap())
+                let mut result = serde_json::to_value(&snapshot).unwrap();
+                result["layoutDigest"] = json!(ax_layout_digest(&snapshot));
+                Ok(result)
             }
             "ax_query" => {
                 let p: AxQueryParams = serde_json::from_value(params)
                     .map_err(|_| DriverError::Coded("COMPUTER_INVALID_INPUT"))?;
-                let window = self.resolve_live_window(p.pid, &p.window_id, None)?;
-                let snapshot = self.backend.inspect_ax(
-                    &window,
-                    &AxInspectOptions {
-                        max_elements: 2048,
-                        max_depth: 24,
-                        include_offscreen: !p.only_visible,
-                    },
-                )?;
+                let window = self.resolve_live_window(p.pid, &p.window_id, Some(&p.process_identity))?;
+                let snapshot = self.backend.inspect_ax(&window, &action_ax_options())?;
                 self.register_snapshot_refs(&snapshot);
                 let label_needle = p.label_contains.as_deref().map(|s| s.to_ascii_lowercase());
                 let value_needle = p.value_contains.as_deref().map(|s| s.to_ascii_lowercase());
@@ -609,6 +624,7 @@ impl<B: PlatformBackend> DriverEngine<B> {
                     pid: u32,
                     window_id: String,
                     process_identity: String,
+                    expected_layout_digest: Option<String>,
                     steps: Vec<AxBatchStep>,
                 }
                 let p: Params = serde_json::from_value(params)
@@ -616,7 +632,7 @@ impl<B: PlatformBackend> DriverEngine<B> {
                 if p.steps.is_empty() || p.steps.len() > MAX_AX_BATCH_STEPS {
                     return Err(DriverError::Coded("COMPUTER_ACTION_BUDGET"));
                 }
-                let result = self.execute_ax_batch(p.pid, &p.window_id, &p.process_identity, &p.steps)?;
+                let result = self.execute_ax_batch(p.pid, &p.window_id, &p.process_identity, p.expected_layout_digest.as_deref(), &p.steps)?;
                 Ok(serde_json::to_value(result).unwrap())
             }
             "gui_screenshot" => {
@@ -685,6 +701,8 @@ impl<B: PlatformBackend> DriverEngine<B> {
                     window_id: String,
                     process_identity: String,
                     expected_bounds: Bounds,
+                    expected_layout_digest: Option<String>,
+                    expected_frame_digest: Option<String>,
                     actions: Vec<GuiAction>,
                 }
                 let p: Params = serde_json::from_value(params)
@@ -697,6 +715,7 @@ impl<B: PlatformBackend> DriverEngine<B> {
                     &p.window_id,
                     &p.process_identity,
                     p.expected_bounds,
+                    (p.expected_layout_digest.as_deref(), p.expected_frame_digest.as_deref()),
                     &p.actions,
                 )?;
                 Ok(serde_json::to_value(result).unwrap())
@@ -734,12 +753,17 @@ impl<B: PlatformBackend> DriverEngine<B> {
         pid: u32,
         window_id: &str,
         process_identity: &str,
+        expected_layout_digest: Option<&str>,
         steps: &[AxBatchStep],
     ) -> DriverResult<AxBatchResult> {
         self.assert_active_control()?;
         let delivery_mode = self.current_delivery_mode();
         let initial_window = self.resolve_live_window(pid, window_id, Some(process_identity))?;
-        let before = self.backend.inspect_ax(&initial_window, &AxInspectOptions::default())?;
+        let before = self.backend.inspect_ax(&initial_window, &action_ax_options())?;
+        let mutating = steps.iter().any(|step| !matches!(step, AxBatchStep::WaitUntil { .. }));
+        if mutating && expected_layout_digest != Some(ax_layout_digest(&before).as_str()) {
+            return Err(DriverError::Coded("COMPUTER_OBSERVATION_CHANGED"));
+        }
         let mut receipts: Vec<StepReceipt> = (0..steps.len())
             .map(|index| StepReceipt {
                 index,
@@ -783,7 +807,7 @@ impl<B: PlatformBackend> DriverEngine<B> {
                             failure_code = Some(err.code().to_string());
                             break;
                         }
-                        if let Ok(snap) = self.backend.inspect_ax(&live_window, &AxInspectOptions::default()) {
+                        if let Ok(snap) = self.backend.inspect_ax(&live_window, &action_ax_options()) {
                             self.register_snapshot_refs(&snap);
                             if check_ax_expect(&snap, expect) {
                                 satisfied = true;
@@ -832,18 +856,35 @@ impl<B: PlatformBackend> DriverEngine<B> {
                         receipts[index].error_code = failure_code.clone();
                         break;
                     }
-                    if binding.password || !binding.enabled {
+                    let live = if index == 0 {
+                        None
+                    } else {
+                        Some(self.backend.inspect_ax(&live_window, &action_ax_options())?)
+                    };
+                    let snapshot = live.as_ref().unwrap_or(&before);
+                    if expected_layout_digest != Some(ax_layout_digest(snapshot).as_str()) {
+                        failure_code = Some("COMPUTER_OBSERVATION_CHANGED".to_string());
+                        receipts[index].error_code = failure_code.clone();
+                        break;
+                    }
+                    let Some(element) = snapshot.elements.iter().find(|element| &element.ref_id == ref_id) else {
+                        failure_code = Some("COMPUTER_STALE_ELEMENT_REF".to_string());
+                        receipts[index].error_code = failure_code.clone();
+                        break;
+                    };
+                    if element.password || !element.enabled || element.offscreen || element.in_web_content {
                         failure_code = Some("COMPUTER_PROTECTED_OR_DISABLED_TARGET".to_string());
                         receipts[index].error_code = failure_code.clone();
                         break;
                     }
-                    if matches!(step, AxBatchStep::SetValue { .. }) && (!binding.input_allowed || binding.read_only) {
+                    if matches!(step, AxBatchStep::SetValue { .. }) && (!element.input_allowed || element.read_only) {
                         failure_code = Some("COMPUTER_EDITABLE_TARGET_REQUIRED".to_string());
                         receipts[index].error_code = failure_code.clone();
                         break;
                     }
+                    self.assert_active_control()?;
                     receipts[index].dispatch = StepDispatch::Started;
-                    match self.backend.perform_ax(&live_window, &binding, step, delivery_mode) {
+                    match self.backend.perform_ax(&live_window, &binding, step, delivery_mode, &|| self.assert_active_control()) {
                         Ok(()) => receipts[index].dispatch = StepDispatch::Completed,
                         Err(err) => {
                             let code = err.code().to_string();
@@ -860,7 +901,7 @@ impl<B: PlatformBackend> DriverEngine<B> {
         let after_window = self.resolve_live_window(pid, window_id, Some(process_identity)).ok();
         let after = after_window
             .as_ref()
-            .and_then(|w| self.backend.inspect_ax(w, &AxInspectOptions::default()).ok());
+            .and_then(|w| self.backend.inspect_ax(w, &action_ax_options()).ok());
         if let Some(ref snap) = after {
             self.register_snapshot_refs(snap);
         }
@@ -881,6 +922,7 @@ impl<B: PlatformBackend> DriverEngine<B> {
         window_id: &str,
         process_identity: &str,
         expected_bounds: Bounds,
+        expected_digests: (Option<&str>, Option<&str>),
         actions: &[GuiAction],
     ) -> DriverResult<GuiBatchResult> {
         self.assert_active_control()?;
@@ -1003,8 +1045,25 @@ impl<B: PlatformBackend> DriverEngine<B> {
                 continue;
             }
 
+            let (layout_digest, frame_digest) = expected_digests;
+            let layout_matches = match layout_digest {
+                Some(expected) => self.backend.inspect_ax(&live_window, &action_ax_options())
+                    .is_ok_and(|snapshot| ax_layout_digest(&snapshot) == expected),
+                None => frame_digest.is_some(),
+            };
+            let frame_matches = frame_digest.is_none_or(|expected| {
+                self.backend.capture_window(&live_window, &CaptureOptions {
+                    max_dimension: Some(1920), region: None, native_scale: false,
+                }).is_ok_and(|frame| frame.sha256 == expected)
+            });
+            if !layout_matches || !frame_matches {
+                failure_code = Some("COMPUTER_OBSERVATION_CHANGED".to_string());
+                receipts[index].error_code = failure_code.clone();
+                break;
+            }
+            self.assert_active_control()?;
             receipts[index].dispatch = StepDispatch::Started;
-            match self.backend.perform_gui(&live_window, action, delivery_mode) {
+            match self.backend.perform_gui(&live_window, action, delivery_mode, &|| self.assert_active_control()) {
                 Ok(()) => receipts[index].dispatch = StepDispatch::Completed,
                 Err(err) => {
                     let code = err.code().to_string();
@@ -1160,7 +1219,8 @@ mod tests {
                 captured_at_ms: now_ms(),
             })
         }
-        fn perform_ax(&self, _: &WindowEntry, binding: &LiveElementBinding, step: &AxBatchStep, _: DeliveryMode) -> DriverResult<()> {
+        fn perform_ax(&self, _: &WindowEntry, binding: &LiveElementBinding, step: &AxBatchStep, _: DeliveryMode, check_active: &dyn Fn() -> DriverResult<()>) -> DriverResult<()> {
+            check_active()?;
             self.ax_calls.lock().unwrap().push(format!("{:?}", step));
             if let AxBatchStep::SetValue { text, .. } = step {
                 let mut elems = self.elements.lock().unwrap();
@@ -1207,7 +1267,8 @@ mod tests {
                 captured_at_ms: now_ms(),
             })
         }
-        fn perform_gui(&self, _: &WindowEntry, action: &GuiAction, _: DeliveryMode) -> DriverResult<()> {
+        fn perform_gui(&self, _: &WindowEntry, action: &GuiAction, _: DeliveryMode, check_active: &dyn Fn() -> DriverResult<()>) -> DriverResult<()> {
+            check_active()?;
             self.gui_calls.lock().unwrap().push(format!("{:?}", action));
             Ok(())
         }
@@ -1257,6 +1318,7 @@ mod tests {
                 "pid": 4242,
                 "windowId": "101",
                 "processIdentity": "pid:4242:boot1",
+                "expectedLayoutDigest": snap.result.as_ref().unwrap()["layoutDigest"],
                 "steps": [
                     { "kind": "setValue", "ref": "r1", "text": "Final Title" },
                     { "kind": "activate", "ref": "r2" },
@@ -1278,6 +1340,9 @@ mod tests {
             jsonrpc: "2.0".into(), id: json!(1), method: "set_scope".into(),
             params: json!({ "allowedAppIds": ["com.example.editor"], "deliveryMode": "managedForeground" }),
         });
+        let layout = ax_layout_digest(&engine.backend.inspect_ax(
+            &engine.backend.window.lock().unwrap().clone(), &action_ax_options(),
+        ).unwrap());
 
         // Punctuation shortcut Cmd+, and Cmd+W are allowed inside authorized window
         let ok_keys = engine.handle_rpc(RpcRequest {
@@ -1285,6 +1350,7 @@ mod tests {
             params: json!({
                 "pid": 4242, "windowId": "101", "processIdentity": "pid:4242:boot1",
                 "expectedBounds": { "x": 100.0, "y": 100.0, "width": 800.0, "height": 600.0 },
+                "expectedLayoutDigest": layout,
                 "actions": [
                     { "kind": "pressKeys", "keys": ["cmd", "comma"] },
                     { "kind": "pressKeys", "keys": ["cmd", "w"] }
@@ -1292,6 +1358,20 @@ mod tests {
             }),
         });
         assert_eq!(ok_keys.result.unwrap()["ok"], true);
+
+        // A changed control in the same window also invalidates a visual action.
+        engine.backend.elements.lock().unwrap()[2].label = Some("Archive".into());
+        let changed = engine.handle_rpc(RpcRequest {
+            jsonrpc: "2.0".into(), id: json!(5), method: "gui_batch".into(),
+            params: json!({
+                "pid": 4242, "windowId": "101", "processIdentity": "pid:4242:boot1",
+                "expectedBounds": { "x": 100.0, "y": 100.0, "width": 800.0, "height": 600.0 },
+                "expectedLayoutDigest": layout,
+                "actions": [{ "kind": "hover", "point": { "x": 50.0, "y": 50.0 } }]
+            }),
+        }).result.unwrap();
+        assert_eq!(changed["errorCode"], "COMPUTER_OBSERVATION_CHANGED");
+        assert_eq!(changed["steps"][0]["dispatch"], "notStarted");
 
         // Stale window bounds rejected before dispatch
         let stale = engine.handle_rpc(RpcRequest {
@@ -1318,5 +1398,33 @@ mod tests {
             }),
         });
         assert!(interfered.error.is_some());
+    }
+
+    #[test]
+    fn stop_interrupts_a_native_wait_before_the_next_input() {
+        let engine = DriverEngine::new(MockBackend::new(), "ai.xopc.xopc");
+        engine.handle_rpc(RpcRequest {
+            jsonrpc: "2.0".into(), id: json!(1), method: "set_scope".into(),
+            params: json!({ "allowedAppIds": ["com.example.editor"] }),
+        });
+        let bounds = engine.backend.window.lock().unwrap().bounds;
+        let actions = [
+            GuiAction::Wait { duration_ms: 1000 },
+            GuiAction::Hover { point: Point { x: 10.0, y: 10.0 } },
+        ];
+        let started = Instant::now();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(50));
+                engine.request_stop();
+            });
+            let result = engine.execute_gui_batch(
+                4242, "101", "pid:4242:boot1", bounds, (None, None), &actions,
+            ).unwrap();
+            assert_eq!(result.error_code.as_deref(), Some("COMPUTER_EMERGENCY_STOPPED"));
+            assert_eq!(result.steps[1].dispatch, StepDispatch::NotStarted);
+        });
+        assert!(started.elapsed() < Duration::from_millis(900));
+        assert!(engine.backend.gui_calls.lock().unwrap().is_empty());
     }
 }

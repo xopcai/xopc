@@ -8,7 +8,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use image::{DynamicImage, GenericImageView, ImageFormat, RgbaImage};
-use windows::Win32::Foundation::{FILETIME, HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{FILETIME, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS,
     DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject,
@@ -44,7 +44,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetSystemMetrics, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    EnumWindows, GA_ROOT, GetAncestor, GetForegroundWindow, GetGUIThreadInfo, GUITHREADINFO,
+    GetSystemMetrics, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, WindowFromPoint,
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, PW_RENDERFULLCONTENT,
     SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
     SetForegroundWindow, ShowWindow, SW_RESTORE,
@@ -57,6 +58,40 @@ use xopc_driver_core::{
 use xopc_driver_protocol::*;
 
 const XOPC_WIN_EXTRA_INFO: usize = 0x584F_5043;
+
+fn target_hwnd(window: &WindowEntry) -> DriverResult<HWND> {
+    window.window_id.parse::<usize>().map(|raw| HWND(raw as *mut _))
+        .map_err(|_| DriverError::Coded("COMPUTER_INVALID_INPUT"))
+}
+
+fn require_keyboard_window(window: &WindowEntry) -> DriverResult<()> {
+    let hwnd = target_hwnd(window)?;
+    let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    if unsafe { GetForegroundWindow() == hwnd && GetGUIThreadInfo(0, &mut info).is_ok()
+        && (info.hwndFocus == hwnd || GetAncestor(info.hwndFocus, GA_ROOT) == hwnd) }
+    {
+        return Ok(());
+    }
+    Err(DriverError::Coded("COMPUTER_WINDOW_NOT_FOCUSED"))
+}
+
+fn require_mouse_window(window: &WindowEntry, x: f64, y: f64) -> DriverResult<()> {
+    let target = target_hwnd(window)?;
+    let hit = unsafe { WindowFromPoint(POINT { x: x.round() as i32, y: y.round() as i32 }) };
+    if hit == target || unsafe { GetAncestor(hit, GA_ROOT) } == target {
+        return Ok(());
+    }
+    Err(DriverError::Coded("COMPUTER_WINDOW_NOT_HIT"))
+}
+
+fn send_keyboard_inputs(inputs: &[INPUT]) -> DriverResult<()> {
+    let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
+    if sent as usize == inputs.len() {
+        Ok(())
+    } else {
+        Err(DriverError::Coded("COMPUTER_DRIVER_KEY_REFUSED"))
+    }
+}
 
 fn init_com() {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
@@ -210,7 +245,7 @@ fn send_mouse_abs(screen_x: f64, screen_y: f64, flags: windows::Win32::UI::Input
 }
 
 pub struct WindowsBackend {
-    runtime_ids: Mutex<HashMap<(u32, String, u64), Vec<i32>>>,
+    runtime_ids: Mutex<HashMap<(u32, String, String), Vec<i32>>>,
     arbiter_active: Arc<AtomicBool>,
 }
 
@@ -276,8 +311,6 @@ impl PlatformBackend for WindowsBackend {
             "gui.zoom.native.v1".into(),
             "gui.batch.v1".into(),
             "gui.stale_guard.v1".into(),
-            "input.arbiter.v1".into(),
-            "stop.global_hotkey.v1".into(),
             "scope.child_windows.v1".into(),
         ]
     }
@@ -461,7 +494,7 @@ impl PlatformBackend for WindowsBackend {
         };
 
         let mut elements = Vec::new();
-        let mut rids: HashMap<(u32, String, u64), Vec<i32>> = HashMap::new();
+        let mut rids = HashMap::new();
         let mut lines = Vec::new();
         let mut truncated = false;
         let mut truncation_reason = None;
@@ -535,13 +568,17 @@ impl PlatformBackend for WindowsBackend {
 
                 let idx = next_index;
                 next_index += 1;
-                let ref_id = if depth == 0 { "w1".into() } else { format!("r{}", idx - 1) };
-                if let Ok(rid) = el.GetRuntimeId() {
-                    let slice = read_and_free_safe_array_i32(rid);
-                    if !slice.is_empty() {
-                        rids.insert((window.pid, window.window_id.clone(), idx), slice);
+                let runtime_id = el.GetRuntimeId().ok().map(read_and_free_safe_array_i32)
+                    .filter(|id| !id.is_empty());
+                let ref_id = match runtime_id {
+                    Some(id) => {
+                        let fingerprint = serde_json::to_vec(&(&window.process_identity, &window.window_id, &id)).unwrap();
+                        let id_ref = format!("uia-{}", sha256_hex(&fingerprint));
+                        rids.insert((window.pid, window.window_id.clone(), id_ref.clone()), id);
+                        id_ref
                     }
-                }
+                    None => format!("unbound-{idx}"),
+                };
 
                 let indent = "  ".repeat(depth.min(16) as usize);
                 let mut line = format!("{indent}- [{ref_id}] {role}");
@@ -613,6 +650,7 @@ impl PlatformBackend for WindowsBackend {
         binding: &LiveElementBinding,
         step: &AxBatchStep,
         _delivery_mode: DeliveryMode,
+        check_active: &dyn Fn() -> DriverResult<()>,
     ) -> DriverResult<()> {
         let uia = create_uia()?;
         let raw: usize = window
@@ -623,11 +661,12 @@ impl PlatformBackend for WindowsBackend {
         let rid = {
             let guard = self.runtime_ids.lock().unwrap();
             guard
-                .get(&(window.pid, window.window_id.clone(), binding.element_index))
+                .get(&(window.pid, window.window_id.clone(), binding.ref_id.clone()))
                 .cloned()
                 .ok_or(DriverError::Coded("COMPUTER_STALE_ELEMENT_REF"))?
         };
         let el = self.find_element_by_runtime_id(&uia, hwnd, &rid)?;
+        check_active()?;
         unsafe {
             match step {
                 AxBatchStep::Activate { .. } => {
@@ -783,37 +822,53 @@ impl PlatformBackend for WindowsBackend {
         window: &WindowEntry,
         action: &GuiAction,
         delivery_mode: DeliveryMode,
+        check_active: &dyn Fn() -> DriverResult<()>,
     ) -> DriverResult<()> {
         if delivery_mode == DeliveryMode::Background {
             return Err(DriverError::Coded("COMPUTER_BACKGROUND_INPUT_UNSUPPORTED"));
         }
+        check_active()?;
         match action {
             GuiAction::Click { point, button, count, modifiers } => {
                 let sx = window.bounds.x + point.x;
                 let sy = window.bounds.y + point.y;
+                require_mouse_window(window, sx, sy)?;
                 let (down, up) = match button {
                     MouseButton::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
                     MouseButton::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
                     MouseButton::Middle => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
                 };
                 let mod_vks: Vec<VIRTUAL_KEY> = modifiers.iter().filter_map(|m| vk_from_key(m)).collect();
+                if !mod_vks.is_empty() {
+                    require_keyboard_window(window)?;
+                }
+                check_active()?;
                 for vk in &mod_vks {
                     let inp = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: *vk, dwExtraInfo: XOPC_WIN_EXTRA_INFO, ..Default::default() } } };
                     unsafe { let _ = SendInput(&[inp], std::mem::size_of::<INPUT>() as i32); }
                 }
-                for _ in 0..*count {
-                    send_mouse_abs(sx, sy, MOUSEEVENTF_MOVE | down, 0);
-                    send_mouse_abs(sx, sy, up, 0);
-                    thread::sleep(Duration::from_millis(25));
-                }
+                let clicked = (|| -> DriverResult<()> {
+                    for _ in 0..*count {
+                        require_mouse_window(window, sx, sy)?;
+                        check_active()?;
+                        send_mouse_abs(sx, sy, MOUSEEVENTF_MOVE | down, 0);
+                        send_mouse_abs(sx, sy, up, 0);
+                        thread::sleep(Duration::from_millis(25));
+                    }
+                    Ok(())
+                })();
                 for vk in mod_vks.iter().rev() {
                     let inp = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: *vk, dwFlags: KEYEVENTF_KEYUP, dwExtraInfo: XOPC_WIN_EXTRA_INFO, ..Default::default() } } };
                     unsafe { let _ = SendInput(&[inp], std::mem::size_of::<INPUT>() as i32); }
                 }
-                Ok(())
+                clicked
             }
             GuiAction::Hover { point } => {
-                send_mouse_abs(window.bounds.x + point.x, window.bounds.y + point.y, MOUSEEVENTF_MOVE, 0);
+                let x = window.bounds.x + point.x;
+                let y = window.bounds.y + point.y;
+                require_mouse_window(window, x, y)?;
+                check_active()?;
+                send_mouse_abs(x, y, MOUSEEVENTF_MOVE, 0);
                 Ok(())
             }
             GuiAction::Drag { from, to, duration_ms } => {
@@ -821,19 +876,32 @@ impl PlatformBackend for WindowsBackend {
                 let sy = window.bounds.y + from.y;
                 let ex = window.bounds.x + to.x;
                 let ey = window.bounds.y + to.y;
+                require_mouse_window(window, sx, sy)?;
+                require_mouse_window(window, ex, ey)?;
+                check_active()?;
                 send_mouse_abs(sx, sy, MOUSEEVENTF_MOVE | MOUSEEVENTF_LEFTDOWN, 0);
                 let steps = 16usize;
-                for i in 1..=steps {
-                    let t = i as f64 / steps as f64;
-                    send_mouse_abs(sx + (ex - sx) * t, sy + (ey - sy) * t, MOUSEEVENTF_MOVE, 0);
-                    thread::sleep(Duration::from_millis((*duration_ms / steps as u64).max(8)));
-                }
-                send_mouse_abs(ex, ey, MOUSEEVENTF_LEFTUP, 0);
-                Ok(())
+                let mut last = (sx, sy);
+                let moved = (|| -> DriverResult<()> {
+                    for i in 1..=steps {
+                        let t = i as f64 / steps as f64;
+                        let next = (sx + (ex - sx) * t, sy + (ey - sy) * t);
+                        require_mouse_window(window, next.0, next.1)?;
+                        check_active()?;
+                        send_mouse_abs(next.0, next.1, MOUSEEVENTF_MOVE, 0);
+                        last = next;
+                        thread::sleep(Duration::from_millis((*duration_ms / steps as u64).max(8)));
+                    }
+                    Ok(())
+                })();
+                send_mouse_abs(last.0, last.1, MOUSEEVENTF_LEFTUP, 0);
+                moved
             }
             GuiAction::Scroll { point, delta_x, delta_y } => {
                 let sx = window.bounds.x + point.x;
                 let sy = window.bounds.y + point.y;
+                require_mouse_window(window, sx, sy)?;
+                check_active()?;
                 if *delta_y != 0 {
                     send_mouse_abs(sx, sy, MOUSEEVENTF_MOVE | MOUSEEVENTF_WHEEL, (-*delta_y) as u32);
                 }
@@ -843,6 +911,7 @@ impl PlatformBackend for WindowsBackend {
                 Ok(())
             }
             GuiAction::PressKeys { keys } => {
+                require_keyboard_window(window)?;
                 let vks: Vec<VIRTUAL_KEY> = keys
                     .iter()
                     .map(|k| vk_from_key(k).ok_or(DriverError::Coded("COMPUTER_KEY_NOT_SUPPORTED")))
@@ -854,7 +923,8 @@ impl PlatformBackend for WindowsBackend {
                 for vk in vks.iter().rev() {
                     inputs.push(INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: *vk, dwFlags: KEYEVENTF_KEYUP, dwExtraInfo: XOPC_WIN_EXTRA_INFO, ..Default::default() } } });
                 }
-                unsafe { let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32); }
+                check_active()?;
+                send_keyboard_inputs(&inputs)?;
                 Ok(())
             }
             GuiAction::TypeText { text, point } => {
@@ -863,6 +933,7 @@ impl PlatformBackend for WindowsBackend {
                         window,
                         &GuiAction::Click { point: *pt, button: MouseButton::Left, count: 1, modifiers: vec![] },
                         delivery_mode,
+                        check_active,
                     )?;
                     thread::sleep(Duration::from_millis(30));
                 }
@@ -871,7 +942,11 @@ impl PlatformBackend for WindowsBackend {
                     inputs.push(INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wScan: unit, dwFlags: KEYEVENTF_UNICODE, dwExtraInfo: XOPC_WIN_EXTRA_INFO, ..Default::default() } } });
                     inputs.push(INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wScan: unit, dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, dwExtraInfo: XOPC_WIN_EXTRA_INFO, ..Default::default() } } });
                 }
-                unsafe { let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32); }
+                for chunk in inputs.chunks(40) {
+                    require_keyboard_window(window)?;
+                    check_active()?;
+                    send_keyboard_inputs(chunk)?;
+                }
                 Ok(())
             }
             GuiAction::Wait { .. } => Ok(()),
