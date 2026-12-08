@@ -199,6 +199,7 @@ pub struct AxDiff {
 pub struct AxQueryParams {
     pub pid: u32,
     pub window_id: String,
+    pub process_identity: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -229,7 +230,7 @@ pub enum AxExpect {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AxBatchStep {
     Activate {
         #[serde(rename = "ref")]
@@ -281,7 +282,7 @@ pub enum MouseButton {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum GuiAction {
     Click {
         point: Point,
@@ -319,6 +320,26 @@ pub enum GuiAction {
 
 fn default_drag_ms() -> u64 {
     350
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn deserializes_electron_action_fields() {
+        let scroll: GuiAction = serde_json::from_value(json!({
+            "kind": "scroll", "point": { "x": 30, "y": 60 }, "deltaX": 0, "deltaY": 120,
+        })).unwrap();
+        assert!(matches!(scroll, GuiAction::Scroll { delta_x: 0, delta_y: 120, .. }));
+        let wait: GuiAction = serde_json::from_value(json!({ "kind": "wait", "durationMs": 42 })).unwrap();
+        assert!(matches!(wait, GuiAction::Wait { duration_ms: 42 }));
+        let wait_until: AxBatchStep = serde_json::from_value(json!({
+            "kind": "waitUntil", "expect": { "kind": "text", "text": "Saved" }, "timeoutMs": 100,
+        })).unwrap();
+        assert!(matches!(wait_until, AxBatchStep::WaitUntil { timeout_ms: 100, .. }));
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

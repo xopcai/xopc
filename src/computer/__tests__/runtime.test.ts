@@ -29,6 +29,10 @@ function fixture(autoApprove = true, flowStore?: ComputerFlowRepository) {
   const images: Uint8Array[] = [];
   const driver = { discover: vi.fn(async () => [{ appId: 'fixture', name: '飞书', running: true }]),
     resolveTarget: vi.fn(async () => target), stop: vi.fn(async () => {}), perform: vi.fn(async () => {}),
+    inspectAxActionContext: vi.fn(async () => ({
+      layoutDigest: 'stable', summary: JSON.stringify({ elements: [{ ref: 'save', role: 'AXButton', label: 'Save' }] }),
+    })),
+    axBatch: vi.fn(async () => ({ ok: true, steps: [{ index: 0, dispatch: 'completed' as const }] })),
     observe: vi.fn(async () => {
       const image = new Uint8Array([1, 2, 3]); images.push(image);
       return { target, summary: 'fixture', stateDigest: 'fixed', image, mimeType: 'image/png' as const, imageWidth: 800, imageHeight: 600 };
@@ -68,6 +72,20 @@ function fixture(autoApprove = true, flowStore?: ComputerFlowRepository) {
     open: async (appRef: string, mode: 'observe' | 'control' = 'control') => runtime.execute('owner', { op: 'open', appRef, mode, prepare: false }) };
 }
 describe('agent to broker desktop lifecycle', () => {
+  it('shares the exec input budget between AX batches and ordinary actions', async () => {
+    const f = fixture();
+    bindComputerAgentTurn('owner', 'agent-run', { id: 'visual-main', provider: 'custom', baseUrl: 'https://main.test/v1', input: ['image'] } as any);
+    await f.runtime.execute('owner', { op: 'open', appRef: await f.discover(), mode: 'control', prepare: false, planner: 'agent' });
+    const result = await f.runtime.execute('owner', { op: 'exec', maxActions: 1, code: `
+      await ui.axBatch({ steps: [{ kind: 'activate', ref: 'save' }] });
+      const state = await ui.observe({});
+      await ui.act({ snapshotId: state.snapshotId, action: { kind: 'wait', durationMs: 0 } });
+    ` }, undefined, { toolCallId: 'ax-budget' });
+    expect(result).toMatchObject({ status: 'program_error', errorCode: 'COMPUTER_ACTION_BUDGET', receipts: [{ dispatch: 'completed' }] });
+    expect(f.driver.axBatch).toHaveBeenCalledTimes(1);
+    expect(f.driver.perform).not.toHaveBeenCalled();
+  });
+
   it('inspects a ready programmable window without acting or retaining its frame', async () => {
     const f = fixture();
     const appRef = await f.discover();
