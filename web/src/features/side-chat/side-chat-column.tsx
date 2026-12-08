@@ -451,6 +451,14 @@ export function SideChatConversation({
   const isCurrent = useCallback(() => activeRef.current && sameGateway(), [sameGateway]);
   useEffect(() => { activeRef.current = true; return () => { activeRef.current = false; }; }, []);
   const [running, setRunning] = useState(Boolean(initialRunId));
+  const [stopping, setStopping] = useState(false);
+  const stoppingRef = useRef(false);
+  useEffect(() => {
+    if (!running) {
+      stoppingRef.current = false;
+      setStopping(false);
+    }
+  }, [running]);
   useChatReadAloud(visible ? sideChatId : null, messages, running);
   const [runId, setRunId] = useState<string | undefined>(initialRunId);
   const [error, setError] = useState<string | null>(null);
@@ -808,11 +816,16 @@ export function SideChatConversation({
   };
 
   const stopRun = async () => {
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
+    setStopping(true);
     try {
       await abortSideChat(sideChatId, runId);
       if (isCurrent()) setClarify(null);
     } catch (cause) {
       if (!isCurrent()) return;
+      stoppingRef.current = false;
+      setStopping(false);
       const status = (cause as { status?: number }).status;
       if (status === 404 || status === 410) handleFailure(cause);
       else setError(sideChatErrorMessage(cause, sideChatMessages));
@@ -1137,6 +1150,7 @@ export function SideChatConversation({
               disabled={connectionUnavailable || agentSwitching || textBytes(draftText) > SIDE_CHAT_DRAFT_BYTES}
               voiceActive={false}
               runBusy={running}
+              stopping={stopping}
               hasDraft={Boolean(draftText.trim()) || attachments.attachments.length > 0}
               showSteeringInterrupt={false}
               chat={m.chat}

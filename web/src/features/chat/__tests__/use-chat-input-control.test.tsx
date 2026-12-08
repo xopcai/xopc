@@ -289,4 +289,33 @@ describe('unified input editing', () => {
     expect(inputStateGets).toBe(0);
   });
 
+  it('marks stopping immediately and ignores duplicate stopSession clicks without showing an error', async () => {
+    state = { ...state, activeRunId: 'active', revision: 1,
+      control: { version: 0, paused: false, phase: 'running', reviewRequired: false } };
+    rememberInputControl(id, state.control, 1);
+    let resolveStop!: (res: Response) => void;
+    const original = vi.mocked(apiFetch).getMockImplementation()!;
+    vi.mocked(apiFetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/input-control')) {
+        return new Promise<Response>((resolve) => { resolveStop = resolve; });
+      }
+      return original(url, init);
+    });
+    let firstStop!: Promise<void>;
+    await act(async () => {
+      firstStop = hook.stopSession();
+      await Promise.resolve();
+    });
+    expect(hook.stopping).toBe(true);
+    await act(async () => { await hook.stopSession(); });
+    expect(showComposerNotification).not.toHaveBeenCalled();
+    expect(vi.mocked(apiFetch).mock.calls.filter(([url]) => String(url).endsWith('/input-control'))).toHaveLength(1);
+    state = { ...state, activeRunId: undefined, revision: 2, control: { version: 1, paused: true, phase: 'idle', reviewRequired: false } };
+    await act(async () => {
+      resolveStop(Response.json({ payload: state }));
+      await firstStop;
+    });
+    expect(hook.stopping).toBe(false);
+  });
+
 });

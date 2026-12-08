@@ -11,6 +11,7 @@ export * from './project-comparison.js';
 export * from './ui-surface.js';
 export * from './project-operating.js';
 export * from './sessions.js';
+export * from './session-title.js';
 export * from './session-identity.js';
 export * from './conversation-identity.js';
 export * from './session-input-reliability.js';

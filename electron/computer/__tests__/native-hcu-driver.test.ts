@@ -96,10 +96,10 @@ describe('NativeHcuDriver (Rust xopc-desktop-driver)', () => {
     expect(() => driver.validateAction(text)).toThrow('COMPUTER_EDITABLE_TARGET_REQUIRED');
   });
 
-  it('requires a full native reply before reporting no Windows GUI dispatch', async () => {
-    const driver = new NativeHcuDriver(binary, 'fixture', 'win32', false);
+  it.each(['win32', 'darwin'] as const)('requires a full native reply before reporting no %s GUI dispatch', async platform => {
+    const driver = new NativeHcuDriver(binary, 'fixture', platform, false);
     const target = { appId: 'fixture', pid: 1, windowId: '10', processIdentity: 'fixture', width: 800, height: 600, geometryRevision: '1' };
-    const code = 'COMPUTER_BACKGROUND_INPUT_UNSUPPORTED';
+    const code = platform === 'win32' ? 'COMPUTER_BACKGROUND_INPUT_UNSUPPORTED' : 'COMPUTER_WINDOW_NOT_FOCUSED';
     const rpc = vi.fn();
     Object.assign(driver, { ensureStarted: async () => {}, lastTarget: target, rpc });
     const action = { kind: 'batch' as const, actions: [

@@ -201,6 +201,8 @@ pub struct AxQueryParams {
     pub window_id: String,
     pub process_identity: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub ref_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label_contains: Option<String>,
