@@ -17,7 +17,9 @@ import {
   WEBMCP_DISCOVER_SCRIPT,
   type BrowserActionInput,
   type BrowserControlResult,
+  type BrowserExtractInput,
   type BrowserExtractedText,
+  type BrowserNavigateInput,
   type BrowserNetworkEntry,
   type BrowserNode,
   type BrowserObservation,
@@ -221,7 +223,10 @@ function formatActionLabel(input: BrowserActionInput): string {
   }
 }
 
-const EXTRACT_PAGE_SCRIPT = (opts: { maxChars?: number; offset?: number; query?: string; beforeHeading?: string }) => `(() => {
+type BrowserTextOptions = Pick<BrowserExtractInput, 'maxChars' | 'offset' | 'query' | 'beforeHeading'>;
+type BrowserTextContent = Omit<BrowserExtractedText, 'sessionId' | 'tabId' | 'revision' | 'url' | 'title'>;
+
+const EXTRACT_PAGE_SCRIPT = (opts: BrowserTextOptions) => `(() => {
   const opts = ${JSON.stringify(opts)};
   const doc = document;
   const maxSourceChars = 48000;
@@ -975,6 +980,45 @@ export class ElectronManagedBrowserExecutor {
     }
   }
 
+  private async observeText(
+    target: ManagedWebContentsTarget,
+    sessionId: string,
+    input: BrowserExtractInput | BrowserNavigateInput,
+    startedAt: number,
+    policy?: DesktopManagedBrowserPolicy,
+    signal?: AbortSignal,
+  ): Promise<BrowserControlResult> {
+    const generation = target.documentGeneration();
+    const observation = await this.observeInternal(target, sessionId, {
+      maxNodes: policy?.maxNodes,
+      visual: input.action === 'navigate' ? 'auto' : 'never',
+      visualFallback: policy?.visualFallback,
+    });
+    const content = await this.runIsolated<BrowserTextContent>(target.contents, EXTRACT_PAGE_SCRIPT({
+      maxChars: input.maxChars,
+      beforeHeading: input.beforeHeading,
+      ...(input.action === 'extract' ? { offset: input.offset, query: input.query } : {}),
+    }));
+    signal?.throwIfAborted();
+    if (target.documentGeneration() !== generation) {
+      const fresh = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+      return fail('STALE_OBSERVATION', 'The page changed while reading its text. Retry on the current page.', fresh);
+    }
+
+    const { tabId, revision, url, title } = observation;
+    return {
+      ok: true,
+      receipt: {
+        action: input.action,
+        risk: 'read',
+        durationMs: Date.now() - startedAt,
+        verified: true,
+        observation,
+        extracted: { ...content, sessionId, tabId, revision, url: redactBrowserUrl(url), title },
+      },
+    };
+  }
+
   private async settleActionNetwork(wc: Electron.WebContents, signal?: AbortSignal): Promise<void> {
     if (wc.isDestroyed() || signal?.aborted) return;
     await new Promise((r) => setTimeout(r, 60));
@@ -1171,32 +1215,7 @@ export class ElectronManagedBrowserExecutor {
       }
 
       if (input.action === 'extract') {
-        await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(false)).catch(() => {});
-        try {
-          const extracted = await this.runIsolated<BrowserExtractedText>(
-            wc,
-            EXTRACT_PAGE_SCRIPT({
-              maxChars: input.maxChars,
-              offset: input.offset,
-              query: input.query,
-              beforeHeading: input.beforeHeading,
-            }),
-          );
-          const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
-          return {
-            ok: true,
-            receipt: {
-              action: 'extract',
-              risk: 'read',
-              durationMs: Date.now() - startedAt,
-              verified: true,
-              observation,
-              extracted,
-            },
-          };
-        } finally {
-          await this.runIsolated(wc, TOGGLE_PILL_VISIBILITY_SCRIPT(true)).catch(() => {});
-        }
+        return await this.observeText(target, sessionId, input, startedAt, policy, signal);
       }
 
       if (input.action === 'query_dom') {
@@ -1333,18 +1352,14 @@ export class ElectronManagedBrowserExecutor {
         if (cdpBlocked) return fail(cdpBlocked.code, cdpBlocked.reason);
         await this.waitForHydrationIfEmpty(wc);
         await this.updateFloatingPill(wc, label);
+        if (input.maxChars !== undefined || input.beforeHeading) {
+          return await this.observeText(target, sessionId, input, startedAt, policy, signal);
+        }
         const observation = await this.observeInternal(target, sessionId, {
           maxNodes: policy?.maxNodes,
           visual: 'auto',
           visualFallback: policy?.visualFallback,
         });
-        let extracted: BrowserExtractedText | undefined;
-        if (input.maxChars) {
-          extracted = await this.runIsolated<BrowserExtractedText>(
-            wc,
-            EXTRACT_PAGE_SCRIPT({ maxChars: input.maxChars }),
-          ).catch(() => undefined);
-        }
         return {
           ok: true,
           receipt: {
@@ -1353,7 +1368,6 @@ export class ElectronManagedBrowserExecutor {
             durationMs: Date.now() - startedAt,
             verified: true,
             observation,
-            ...(extracted ? { extracted } : {}),
           },
         };
       }
