@@ -333,6 +333,9 @@ importers:
       playwright-core:
         specifier: ^1.60.0
         version: 1.60.0
+      resedit:
+        specifier: 1.7.2
+        version: 1.7.2
       svgo:
         specifier: '>=4.1.0'
         version: 4.1.0
