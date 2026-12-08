@@ -111,6 +111,29 @@ function stageVoiceHotkeyHelper(repoRoot, packDirPath, target) {
   cpSync(source, join(destDir, name));
 }
 
+export function stageP2pLinkDaemon(repoRoot, packDirPath, target) {
+  const destDir = join(packDirPath, '_pack-resources', 'p2p-link');
+  mkdirSync(destDir, { recursive: true });
+  const name = target.platform === 'win32' ? 'xopc-link-daemon.exe' : 'xopc-link-daemon';
+  const explicit = process.env.XOPC_LINK_DAEMON_BIN?.trim();
+  const candidates = [
+    ...(explicit ? [explicit] : []),
+    join(repoRoot, 'native', 'xopc-link', 'target', 'release', name),
+    join(repoRoot, 'electron', 'resources', 'bin', name),
+  ];
+  const source = candidates.find((candidate) => existsSync(candidate));
+  if (!source) {
+    console.warn(`[prepare-electron-pack-dir] xopc-link-daemon not found for ${target.platform}-${target.arch}; skipping P2P sidecar staging`);
+    return false;
+  }
+  const dest = join(destDir, name);
+  cpSync(source, dest);
+  if (target.platform !== 'win32') {
+    chmodSync(dest, 0o755);
+  }
+  return true;
+}
+
 export function thinMacBinary(source, destination, arch, runLipo = spawnSync) {
   const slice = arch === 'x64' ? 'x86_64' : arch;
   if (slice !== 'arm64' && slice !== 'x86_64') {
@@ -182,6 +205,7 @@ export function prepareElectronPackDir(
   stageNodePtyRuntime(repoRoot, packDir, target);
   stageRipgrepBinary(packDir, target);
   stageVoiceHotkeyHelper(repoRoot, packDir, target);
+  stageP2pLinkDaemon(repoRoot, packDir, target);
   stageComputerDriver(repoRoot, packDir, target);
   rmSync(join(packDir, 'node_modules', '@vscode', `ripgrep-${target.platform}-${target.arch}`), {
     recursive: true,

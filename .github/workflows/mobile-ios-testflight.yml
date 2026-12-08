@@ -110,6 +110,14 @@ jobs:
         with:
           node-version: 26.12.1
           cache: pnpm
+      - name: Install Rust toolchain for iOS
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/xopc-link
       - name: Generate local math resources and Xcode project
         run: pnpm install --frozen-lockfile && pnpm run mobile:ios:generate
       - name: Verify generated project is committed
@@ -157,6 +165,14 @@ jobs:
         with:
           node-version: 26.12.1
           cache: pnpm
+      - name: Install Rust toolchain for iOS
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/xopc-link
       - name: Generate local math resources and Xcode project
         run: pnpm install --frozen-lockfile && pnpm run mobile:ios:generate
 

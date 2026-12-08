@@ -174,7 +174,7 @@ export function cancelDevicePairingSetup(id: string, now = Date.now()): void {
 }
 
 export function operateDevicePairingRequest(action: Exclude<DevicePairingAction, 'request'>, body: Record<string, unknown>, now = Date.now()): {
-  request: DevicePairingStatus; routes: DeviceRoute[]; scopes?: readonly string[];
+  request: DevicePairingStatus; routes: DeviceRoute[]; scopes?: readonly string[]; p2pEndpointId?: string;
 } {
   const setup = verifiedSetup(String(body.pairingToken), now);
   let row = requestRow(String(body.requestId), now);
@@ -209,11 +209,11 @@ export function operateDevicePairingRequest(action: Exclude<DevicePairingAction,
       db.prepare('UPDATE device_pairing_sessions SET consumed_at = ? WHERE pairing_id = ?').run(now, setup.pairing_id);
     });
   }
+  const device = devicePairingDeviceSchema.parse(JSON.parse(row.device_json));
   return {
     request: statusFromRow(requestRow(row.request_id, now), now),
     routes: JSON.parse(setup.routes_json) as DeviceRoute[],
-    ...(action === 'complete'
-      ? { scopes: scopesForPlatform(devicePairingDeviceSchema.parse(JSON.parse(row.device_json)).platform) }
-      : {}),
+    ...(action === 'complete' ? { scopes: scopesForPlatform(device.platform) } : {}),
+    ...(action !== 'status' && device.p2pEndpointId ? { p2pEndpointId: device.p2pEndpointId } : {}),
   };
 }

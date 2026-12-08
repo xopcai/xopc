@@ -1,0 +1,6 @@
+{
+  "name": "libxopc_link_napi.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "HarmonyOS N-API bridge for xopc-link Rust QUIC P2P transport"
+}

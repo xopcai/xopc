@@ -420,7 +420,7 @@ private extension NotesView {
     @MainActor
     func refreshPendingVoiceNote() async {
         do {
-            pendingVoiceNote = try await PendingVoiceNoteStore(gatewayURL: configuration.baseURL).load()
+            pendingVoiceNote = try await PendingVoiceNoteStore(configuration: configuration).load()
             pendingVoiceNoteLoadFailed = false
         } catch {
             pendingVoiceNoteLoadFailed = true

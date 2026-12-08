@@ -615,7 +615,10 @@ private struct SpaceLibraryDetail: View {
         do {
             if version.mimeType.hasPrefix("video/") {
                 let url = try await client.mediaPlaybackURL(path: version.contentPath(item.id))
-                try Task.checkCancellation()
+                guard !Task.isCancelled else {
+                    GatewayClient.cleanupTemporaryPlaybackURL(url)
+                    return
+                }
                 preview = url
                 return
             }
@@ -645,6 +648,7 @@ private extension SpaceLibraryDetail {
     func clearPreview() {
         text = nil
         if let preview, preview.isFileURL {
+            GatewayClient.cleanupTemporaryPlaybackURL(preview)
             try? FileManager.default.removeItem(at: preview.deletingLastPathComponent())
         }
         preview = nil

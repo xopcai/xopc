@@ -1,3 +1,6 @@
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
@@ -20,7 +23,30 @@ if (releaseRequested && missingReleaseSigningKeys.isNotEmpty()) {
     throw GradleException("Missing Android release signing properties: ${missingReleaseSigningKeys.joinToString()}")
 }
 
+val xopcNdkVersion = "27.1.12297006"
+val xopcLinkSource = rootProject.projectDir.resolve("../../native/xopc-link")
+abstract class BuildXopcLink : DefaultTask() {
+  @get:Inject abstract val execOperations: ExecOperations
+  @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val buildScript: RegularFileProperty
+  @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val cargoToml: RegularFileProperty
+  @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val cargoLock: RegularFileProperty
+  @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val cratesDir: DirectoryProperty
+  @get:Internal abstract val outputRoot: DirectoryProperty
+  @get:Internal abstract val ndkDirectory: DirectoryProperty
+  @get:OutputDirectory abstract val jniLibraries: DirectoryProperty
+
+  @TaskAction
+  fun buildNative() {
+    execOperations.exec {
+      commandLine("bash", buildScript.get().asFile.absolutePath, "android")
+      environment("OUT_DIR", outputRoot.get().asFile.absolutePath)
+      environment("ANDROID_NDK_HOME", ndkDirectory.get().asFile.absolutePath)
+    }
+  }
+}
+
 android {
+    ndkVersion = xopcNdkVersion
     namespace = "ai.xopc.mobile"
     compileSdk = 37
     defaultConfig {
@@ -94,6 +120,7 @@ dependencies {
   // Ed25519 is only in Android's platform JCA from API 33; verify pinned Gateway keys on API 26+.
   implementation(libs.bouncycastle)
   implementation(libs.okhttp)
+  implementation("org.rustls:rustls-platform-verifier:0.2.0")
   implementation(libs.firebase.messaging)
   implementation("com.caverock:androidsvg-aar:1.4")
   implementation(libs.zxing.core)
@@ -163,3 +190,19 @@ val generateChartAssets by tasks.registering(Exec::class) {
   outputs.dir(projectDir.resolve("src/main/assets/charts"))
 }
 tasks.named("preBuild").configure { dependsOn(generateChartAssets) }
+
+
+val buildXopcLink by tasks.registering(BuildXopcLink::class) {
+  val sdkDirectory = androidComponents.sdkComponents.sdkDirectory
+  val buildOutput = layout.buildDirectory.dir("generated/xopc-link")
+  buildScript.set(xopcLinkSource.resolve("scripts/build-mobile.sh"))
+  cargoToml.set(xopcLinkSource.resolve("Cargo.toml"))
+  cargoLock.set(xopcLinkSource.resolve("Cargo.lock"))
+  cratesDir.set(xopcLinkSource.resolve("crates"))
+  outputRoot.set(buildOutput)
+  ndkDirectory.set(sdkDirectory.map { it.dir("ndk/$xopcNdkVersion") })
+  jniLibraries.set(buildOutput.map { it.dir("android-jniLibs") })
+}
+androidComponents.onVariants { variant ->
+  variant.sources.jniLibs?.addGeneratedSourceDirectory(buildXopcLink, BuildXopcLink::jniLibraries)
+}

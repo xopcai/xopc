@@ -58,7 +58,7 @@ internal object DeviceDataTools {
   private var invocationId: String? = null
   private var cameraFile: File? = null
   private var cameraUri: Uri? = null
-  private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build()
+  private val http = OkHttpClient.Builder().withLoopbackNoProxy().followRedirects(false).followSslRedirects(false).build()
 
   fun init(context: Context) {
     appContext = context.applicationContext
@@ -444,11 +444,12 @@ internal object DeviceDataTools {
       val path = grant.getString("path")
       if (path != "/api/endpoint-tools/invocations/${request.getString("invocationId")}/files" || grant.getLong("expiresAt") <= System.currentTimeMillis()) throw SecurityException()
       val url = (auth.origin + path).toHttpUrl().newBuilder().addQueryParameter("name", fileName).build()
-      val upload = Request.Builder().url(url).header("Authorization", "Bearer ${auth.bearer}")
+      val uploadBuilder = Request.Builder().url(url).header("Authorization", "Bearer ${auth.bearer}")
         .header("x-endpoint-id", "android:${profile.deviceId}").header("x-endpoint-upload-token", grant.getString("token"))
         .header("X-Xopc-Proof", DeviceRequestProof.upload(auth.bearer, "POST", url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: ""), bytes,
           listOf(mime, "", "", "android:${profile.deviceId}", grant.getString("token"))))
-        .post(bytes.toRequestBody(mime.toMediaType())).build()
+      XopcLinkLoopback.guard(auth.origin)?.let { uploadBuilder.header(XopcLinkLoopback.GUARD_HEADER, it) }
+      val upload = uploadBuilder.post(bytes.toRequestBody(mime.toMediaType())).build()
       val result = suspendCancellableCoroutine<String> { continuation ->
         val call = http.newCall(upload); continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {

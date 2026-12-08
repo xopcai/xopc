@@ -2,9 +2,7 @@ package ai.xopc.mobile.gateway
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import java.net.URL
 import java.net.URLEncoder
-import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.runInterruptible
@@ -131,8 +129,7 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
     runInterruptible(Dispatchers.IO) {
       val auth = gateway.withActiveGateway(gatewayId) { gateway.voiceAuth() }
       val encodedClient = URLEncoder.encode(clientId, "UTF-8")
-      val connection = URL("${auth.origin.trimEnd('/')}/api/browser/managed/$conversationId/frame?after=$after&clientId=$encodedClient")
-        .openConnection() as HttpsURLConnection
+      val connection = openGatewayConnection(auth.origin, "/api/browser/managed/$conversationId/frame?after=$after&clientId=$encodedClient")
       try {
         connection.instanceFollowRedirects = false
         connection.useCaches = false
@@ -170,8 +167,7 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
   suspend fun snapshot(gatewayId: String, requestId: String, token: String, after: Long): Pair<Long, Bitmap>? =
     runInterruptible(Dispatchers.IO) {
       val auth = gateway.withActiveGateway(gatewayId) { gateway.voiceAuth() }
-      val connection = URL("${auth.origin.trimEnd('/')}/api/browser/preview/$requestId/snapshot?after=$after")
-        .openConnection() as HttpsURLConnection
+      val connection = openGatewayConnection(auth.origin, "/api/browser/preview/$requestId/snapshot?after=$after")
       try {
         connection.instanceFollowRedirects = false
         connection.useCaches = false

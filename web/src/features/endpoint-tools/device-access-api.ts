@@ -13,7 +13,7 @@ type DevicePairingSetupBase = {
 };
 
 export type DevicePairingSetup = DevicePairingSetupBase & (
-  | { targetKind: 'mobile'; universalLink: string }
+  | { targetKind: 'mobile'; universalLink: string; universalLinkV5?: string }
   | { targetKind: 'browser'; browserInvitation: string }
 );
 
@@ -32,6 +32,8 @@ export type DevicePairingDevicesSummary = {
 export type DevicePairingReadiness = {
   protocolVersion: 3;
   ready: boolean;
+  mobileReady?: boolean;
+  browserReady?: boolean;
   routes: DevicePairingSetup['routes'];
   devices?: DevicePairingDevicesSummary;
 };
@@ -44,6 +46,8 @@ export async function fetchDevicePairingReadiness(): Promise<DevicePairingReadin
   );
   return {
     ready: response.ready,
+    ...(response.mobileReady !== undefined ? { mobileReady: response.mobileReady } : {}),
+    ...(response.browserReady !== undefined ? { browserReady: response.browserReady } : {}),
     routes: response.routes,
     protocolVersion: response.protocolVersion,
     ...(response.devices ? { devices: response.devices } : {}),

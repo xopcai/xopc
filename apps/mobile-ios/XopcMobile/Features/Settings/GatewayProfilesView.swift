@@ -379,6 +379,7 @@ private struct GatewayProfileDetailView: View {
 
     private func routeLabel(_ route: GatewayConnectionRoute) -> LocalizedStringResource {
         switch route.kind {
+        case "p2p": "XOPC Link"
         case "tailscale": "Tailscale"
         case "xopc-secure-link": "公网隧道（FRP）"
         case "custom-https": "自定义 HTTPS"

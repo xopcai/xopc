@@ -25,7 +25,10 @@ actor DeviceEndpointPool {
             await existing.updateClient(client)
             return existing
         }
-        var removed = hosts.keys.filter { $0.baseURL == configuration.baseURL }.compactMap { hosts.removeValue(forKey: $0) }
+        var removed = hosts.keys.filter { existingKey in
+            existingKey.baseURL == configuration.baseURL
+                || (configuration.localIdentity != nil && existingKey.localIdentity == configuration.localIdentity)
+        }.compactMap { hosts.removeValue(forKey: $0) }
         if hosts.count >= 8, let evictedKey = hosts.keys.first, let evicted = hosts.removeValue(forKey: evictedKey) {
             removed.append(evicted)
         }

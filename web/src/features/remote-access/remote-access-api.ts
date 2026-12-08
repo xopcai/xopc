@@ -132,9 +132,13 @@ export async function stopP2pLink(): Promise<P2pLinkStatusResponse> {
 }
 
 export async function triggerP2pLinkNetworkRefresh(): Promise<void> {
-  await apiFetch('/api/p2p-link/network-changed', {
+  const res = await apiFetch('/api/p2p-link/network-changed', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ reason: 'web-ui-refresh' }),
   });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? `Failed to re-probe P2P network (${res.status})`);
+  }
 }

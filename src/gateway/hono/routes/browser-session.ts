@@ -6,7 +6,7 @@ import { browserCookieRequestAllowed, clearBrowserSessionCookie, readBrowserSess
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { getOrCreateGatewayIdentity } from '../../../storage/sqlite/gateway-identity-repository.js';
 import type { GatewayService } from '../../service.js';
-import { isTunnelIngress } from '../../security/tunnel-ingress.js';
+import { isRemoteIngress, isTunnelIngress } from '../../security/tunnel-ingress.js';
 import { consumeTunnelBrowserInvitation, getTunnelBrowserOrigin, TUNNEL_BROWSER_PREFIX } from '../../security/tunnel-browser.js';
 import { publicDeviceRateLimit } from '../middleware/public-device-rate-limit.js';
 import { logTunnelAudit } from '../../../tunnel/tunnel-audit.js';
@@ -51,7 +51,7 @@ export function registerBrowserSessionRoutes(app: Hono, deps: AuthenticatedRoute
     return c.json({ conversationId: `${getOrCreateGatewayIdentity().id}:${principal.principalId}`, ...(isTunnelIngress(c) && principal.browserSessionId ? { tunnel: true } : {}) });
   });
   app.post('/api/browser-session', deps.strictRateLimitMiddleware, (c) => {
-    if (isTunnelIngress(c)) return c.notFound();
+    if (isRemoteIngress(c)) return c.notFound();
     const principal = getGatewayPrincipal(c);
     if (principal.kind !== 'owner' || !browserCookieRequestAllowed(c)) return c.json({ error: 'Forbidden' }, 403);
     let session;
