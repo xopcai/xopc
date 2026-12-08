@@ -93,10 +93,12 @@ it('renders error state, updates live via p2p-link-status window event, and uses
 
   const grid = container.querySelector('.xl\\:grid-cols-6');
   expect(grid).not.toBeNull();
-  const p2pCard = Array.from(container.querySelectorAll('button')).find((b) =>
-    b.textContent?.includes('Built-in Direct'),
-  );
+  const cards = Array.from(container.querySelectorAll('button'));
+  const p2pCard = cards.find((b) => b.textContent?.includes('Built-in Direct'));
+  const tailscaleCard = cards.find((b) => b.textContent?.includes('Tailscale Serve'));
+  expect(p2pCard?.textContent).toContain('Recommended');
   expect(p2pCard?.textContent).toContain('Error');
+  expect(tailscaleCard?.textContent).not.toContain('Recommended');
 
   // Realtime p2p-link-status event flips the card to Active immediately.
   await act(async () => {

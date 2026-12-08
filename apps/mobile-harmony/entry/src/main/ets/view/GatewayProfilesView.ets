@@ -2,7 +2,9 @@ import { xopcConfirmDialog } from '../common/dialogActions';
 import { xopcClickEffect, xopcRevealTransition } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcProfile, XopcRoute } from '../model/gateway';
+import { gatewaySession } from '../service/gatewaySession';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
+import { XopcLinkPathKind, XopcLinkPathSnapshot } from '../service/xopcLinkTransport';
 import { connectionModel, XopcConnectionViewModel, XopcGatewayProbeState } from '../viewmodel/connectionViewModel';
 import { XOPC_PAGE_HEADER_HEIGHT_VP, XopcPageHeader } from './MobileComponents';
 
@@ -14,6 +16,69 @@ export struct XopcGatewayProfilesView {
   @Local editingId: string = '';
   @Local editedName: string = '';
   @Local expandedId: string = '';
+  @Local p2pPath?: XopcLinkPathSnapshot;
+  @Local reprobingP2p: boolean = false;
+  private p2pEpoch: number = 0;
+
+  aboutToAppear(): void {
+    void this.refreshP2pPath();
+  }
+
+  aboutToDisappear(): void {
+    this.p2pEpoch++;
+  }
+
+  @Monitor('connection.activeGatewayId', 'connection.activeRouteId')
+  onActiveRouteChanged(): void {
+    this.p2pPath = undefined;
+    void this.refreshP2pPath();
+  }
+
+  private isActiveP2pProfile(profile: XopcProfile): boolean {
+    if (profile.gatewayId !== this.connection.activeGatewayId) return false;
+    const selectedId = this.selectedRouteId(profile);
+    const activeRoute = profile.routes.find((route: XopcRoute): boolean => route.id === selectedId) ?? profile.routes[0];
+    return activeRoute?.kind === 'p2p' || activeRoute?.p2pLink !== undefined;
+  }
+
+  private p2pPathLabel(kind: XopcLinkPathKind): Resource {
+    if (kind === 'direct_lan') return $r('app.string.gateways_p2p_path_direct_lan');
+    if (kind === 'direct_ipv6') return $r('app.string.gateways_p2p_path_direct_ipv6');
+    if (kind === 'direct_ipv4') return $r('app.string.gateways_p2p_path_direct_ipv4');
+    if (kind === 'relay') return $r('app.string.gateways_p2p_path_relay');
+    return $r('app.string.gateways_p2p_path_unknown');
+  }
+
+  private p2pPathColor(kind: XopcLinkPathKind): Resource {
+    if (kind === 'direct_lan' || kind === 'direct_ipv6' || kind === 'direct_ipv4') return this.colors.success;
+    if (kind === 'relay') return this.colors.attentionForeground;
+    return this.colors.secondary;
+  }
+
+  private p2pRttText(snapshot: XopcLinkPathSnapshot | undefined): string {
+    if (snapshot?.rttMs === undefined || !Number.isFinite(snapshot.rttMs)) return '';
+    return Math.max(0, Math.round(snapshot.rttMs)).toString() + ' ms';
+  }
+
+  private async refreshP2pPath(): Promise<void> {
+    const epoch = ++this.p2pEpoch;
+    const snapshot = await gatewaySession.activeP2pPathSnapshot();
+    if (epoch !== this.p2pEpoch) return;
+    this.p2pPath = snapshot ?? undefined;
+  }
+
+  private async reprobeP2p(): Promise<void> {
+    if (this.reprobingP2p || this.connection.busy) return;
+    const epoch = ++this.p2pEpoch;
+    this.reprobingP2p = true;
+    try {
+      const snapshot = await gatewaySession.reprobeP2pNetwork();
+      if (epoch !== this.p2pEpoch) return;
+      this.p2pPath = snapshot ?? undefined;
+    } finally {
+      if (epoch === this.p2pEpoch) this.reprobingP2p = false;
+    }
+  }
 
   private formatRouteDisplay(url: string): string {
     if (url.startsWith('xopc-p2p://')) {
@@ -134,14 +199,30 @@ export struct XopcGatewayProfilesView {
               .backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(10)).maxLines(1)
           }
         }.width('100%').constraintSize({ minHeight: 24 })
+        if (this.isActiveP2pProfile(profile) && this.p2pPath) {
+          Row({ space: 6 }) {
+            Text(this.p2pPathLabel(this.p2pPath.selectedKind))
+              .id('gateway-p2p-path-' + profile.gatewayId)
+              .fontSize(12).fontWeight(FontWeight.Medium)
+              .fontColor(this.p2pPathColor(this.p2pPath.selectedKind))
+            if (this.p2pRttText(this.p2pPath)) {
+              Text('· ' + this.p2pRttText(this.p2pPath))
+                .fontSize(12).fontColor(this.colors.secondary)
+            }
+          }.width('100%')
+        }
       }.width('100%').padding(14)
     }.id('gateway-select-' + profile.gatewayId).width('100%').padding(0).backgroundColor(Color.Transparent)
       .borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
       .clickEffect(xopcClickEffect())
       .accessibilitySelected(profile.gatewayId === this.connection.activeGatewayId)
       .onClick((): void => {
-        this.expandedId = this.expandedId === profile.gatewayId ? '' : profile.gatewayId;
+        const expanding = this.expandedId !== profile.gatewayId;
+        this.expandedId = expanding ? profile.gatewayId : '';
         this.editingId = '';
+        if (expanding && this.isActiveP2pProfile(profile)) {
+          void this.refreshP2pPath();
+        }
       })
   }
 
@@ -171,6 +252,29 @@ export struct XopcGatewayProfilesView {
             this.detailValue($r('app.string.gateways_route'),
               this.formatRouteDisplay(this.connection.probeState(profile.gatewayId)?.result?.routeUrl ?? ''))
           }
+        }.width('100%').padding(12).backgroundColor(this.colors.input).borderRadius(this.colors.corner(12))
+      }
+      if (this.isActiveP2pProfile(profile)) {
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Text($r('app.string.gateways_p2p_path')).fontSize(12).fontColor(this.colors.secondary)
+            Row({ space: 6 }) {
+              Text(this.p2pPathLabel(this.p2pPath?.selectedKind ?? 'unknown'))
+                .fontSize(13).fontWeight(FontWeight.Medium)
+                .fontColor(this.p2pPathColor(this.p2pPath?.selectedKind ?? 'unknown'))
+              if (this.p2pRttText(this.p2pPath)) {
+                Text(this.p2pRttText(this.p2pPath))
+                  .fontSize(12).fontColor(this.colors.secondary)
+              }
+            }
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Button(this.reprobingP2p ? $r('app.string.gateways_p2p_reprobing') : $r('app.string.gateways_p2p_reprobe'))
+            .id('gateway-p2p-reprobe-' + profile.gatewayId)
+            .height(36).fontSize(12).fontColor(this.colors.accent)
+            .backgroundColor(this.colors.accentSoft)
+            .padding({ left: 12, right: 12 })
+            .enabled(!this.reprobingP2p && !this.connection.busy)
+            .onClick((): void => { void this.reprobeP2p(); })
         }.width('100%').padding(12).backgroundColor(this.colors.input).borderRadius(this.colors.corner(12))
       }
       if (profile.gatewayId === this.connection.activeGatewayId && profile.routes.length > 1) {
@@ -205,7 +309,11 @@ export struct XopcGatewayProfilesView {
         Button($r('app.string.gateways_check')).id('gateway-check-' + profile.gatewayId)
           .layoutWeight(1).height(44).fontSize(14).fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
           .enabled(this.connection.probeState(profile.gatewayId)?.phase !== 'checking' && !this.connection.busy)
-          .onClick((): void => { void this.connection.probeOne(profile.gatewayId); })
+          .onClick((): void => {
+            void this.connection.probeOne(profile.gatewayId).then((): void => {
+              if (this.isActiveP2pProfile(profile)) void this.refreshP2pPath();
+            });
+          })
       }.width('100%')
       if (this.editingId === profile.gatewayId) {
         TextInput({ text: this.editedName, placeholder: $r('app.string.gateways_name') })

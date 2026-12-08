@@ -11,8 +11,9 @@ import {
   resolveP2pLinkPeersPath,
   unbindDeviceP2pEndpoint,
 } from './p2p-link-peers.js';
-import { spawnP2pLinkDaemon, type P2pLinkProcessHandle } from './p2p-link-process.js';
+import { spawnP2pLinkDaemon, type DaemonEvent, type P2pLinkProcessHandle } from './p2p-link-process.js';
 import type {
+  P2pLinkPairedPeer,
   P2pLinkServiceConfig,
   P2pLinkState,
   P2pLinkStatus,
@@ -21,6 +22,8 @@ import type {
 
 const log = createLogger('P2pLink');
 const MAX_RESTART_DELAY_MS = 15_000;
+const DEFAULT_WATCHDOG_INTERVAL_MS = 30_000;
+const WATCHDOG_FAILURE_THRESHOLD = 2;
 const DEFAULT_RELAY_URLS = ['https://relay.xopc.ai/'];
 const DEFAULT_DISCOVERY_URL = 'https://discovery.xopc.ai/pkarr';
 
@@ -40,6 +43,8 @@ export class P2pLinkService extends EventEmitter {
   private state: P2pLinkState = 'stopped';
   private endpointId: string | null = null;
   private startedAt: string | null = null;
+  private uptimeSecs: number | null = null;
+  private relayConnected: boolean | null = null;
   private lastError: string | null = null;
   private activePeers: P2pPeerPathSnapshot[] = [];
   private gatewayPort: number | null = null;
@@ -47,6 +52,9 @@ export class P2pLinkService extends EventEmitter {
   private stopping = false;
   private restartAttempt = 0;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
+  private watchdogTimer: ReturnType<typeof setInterval> | null = null;
+  private watchdogProbeInFlight = false;
+  private consecutiveWatchdogFailures = 0;
   private startInFlight: Promise<P2pLinkStatus> | null = null;
 
   configure(cfg: Partial<P2pLinkServiceConfig>): void {
@@ -74,28 +82,79 @@ export class P2pLinkService extends EventEmitter {
     return this.ingressPort;
   }
 
-  private resolveActiveAllowedEndpointIds(): string[] {
+  private resolvePeerSummary(): {
+    allowedEndpointIds: string[];
+    activePeers: P2pPeerPathSnapshot[];
+    pairedPeers: P2pLinkPairedPeer[];
+  } {
     const peersPath = resolveP2pLinkPeersPath(this.cfg.peersPath);
     const bindings = loadP2pPeerBindings(peersPath);
-    if (bindings.length === 0) return [];
-    let activeDeviceIds: Set<string> | null = null;
+
+    let activeDevicesById: Map<string, { displayName: string; platform: string }> | null = null;
     try {
       const devices = listDevices();
-      activeDeviceIds = new Set(
-        devices.filter((d) => d.revokedAt === undefined).map((d) => d.id),
+      activeDevicesById = new Map(
+        devices
+          .filter((d) => d.revokedAt === undefined)
+          .map((d) => [d.id, { displayName: d.displayName, platform: d.platform }]),
       );
     } catch {
       // SQLite may be closed in standalone unit tests without a database.
-      activeDeviceIds = null;
+      activeDevicesById = null;
     }
-    const filtered = activeDeviceIds
-      ? bindings.filter((item) => activeDeviceIds.has(item.deviceId))
+
+    const activeBindings = activeDevicesById
+      ? bindings.filter((item) => activeDevicesById.has(item.deviceId))
       : bindings;
-    return [...new Set(filtered.map((item) => item.endpointId))];
+
+    const allowedEndpointIds = [...new Set(activeBindings.map((item) => item.endpointId))];
+
+    const endpointMeta = new Map<string, { deviceId: string; displayName: string | null; platform: string | null }>();
+    for (const binding of activeBindings) {
+      const dev = activeDevicesById?.get(binding.deviceId);
+      endpointMeta.set(binding.endpointId.toLowerCase(), {
+        deviceId: binding.deviceId,
+        displayName: dev?.displayName ?? null,
+        platform: dev?.platform ?? null,
+      });
+    }
+
+    const activeEndpointSet = new Set(
+      this.activePeers.map((peer) => peer.remote_endpoint_id.toLowerCase()),
+    );
+
+    const activePeers: P2pPeerPathSnapshot[] = this.activePeers.map((peer) => {
+      const meta = endpointMeta.get(peer.remote_endpoint_id.toLowerCase());
+      return {
+        ...peer,
+        deviceId: meta?.deviceId ?? null,
+        displayName: meta?.displayName ?? null,
+        platform: meta?.platform ?? null,
+      };
+    });
+
+    const pairedPeers: P2pLinkPairedPeer[] = activeBindings.map((binding) => {
+      const dev = activeDevicesById?.get(binding.deviceId);
+      return {
+        deviceId: binding.deviceId,
+        endpointId: binding.endpointId,
+        boundAt: binding.boundAt,
+        displayName: dev?.displayName ?? null,
+        platform: dev?.platform ?? null,
+        active: activeEndpointSet.has(binding.endpointId.toLowerCase()),
+      };
+    });
+
+    return { allowedEndpointIds, activePeers, pairedPeers };
+  }
+
+  private resolveActiveAllowedEndpointIds(): string[] {
+    return this.resolvePeerSummary().allowedEndpointIds;
   }
 
   getStatus(): P2pLinkStatus {
     const binaryAvailable = resolveP2pLinkDaemonBinary(this.cfg.binaryPath) !== null;
+    const summary = this.resolvePeerSummary();
     return {
       enabled: this.cfg.enabled,
       state: this.state,
@@ -105,9 +164,12 @@ export class P2pLinkService extends EventEmitter {
       disableRelays: this.cfg.disableRelays,
       pid: this.handle?.pid ?? null,
       startedAt: this.startedAt,
+      uptimeSecs: this.uptimeSecs,
+      relayConnected: this.relayConnected,
       lastError: this.lastError,
-      allowedPeerCount: this.resolveActiveAllowedEndpointIds().length,
-      activePeers: [...this.activePeers],
+      allowedPeerCount: summary.allowedEndpointIds.length,
+      activePeers: summary.activePeers,
+      pairedPeers: summary.pairedPeers,
       binaryAvailable,
       config: {
         autoStart: this.cfg.autoStart,
@@ -150,6 +212,7 @@ export class P2pLinkService extends EventEmitter {
   }
 
   private async startInternal(targetPort: number): Promise<P2pLinkStatus> {
+    this.clearWatchdogTimer();
     if (this.handle) {
       await this.handle.stop();
       this.handle = null;
@@ -182,6 +245,7 @@ export class P2pLinkService extends EventEmitter {
         discoveryUrl: this.cfg.discoveryUrl,
         disableRelays: this.cfg.disableRelays,
         allowPeers,
+        commandTimeoutMs: this.cfg.commandTimeoutMs,
         onExit: (code, signal) => {
           if (handle) {
             this.handleUnexpectedExit(handle, code, signal);
@@ -194,6 +258,8 @@ export class P2pLinkService extends EventEmitter {
         this.handle = null;
         this.activePeers = [];
         this.startedAt = null;
+        this.uptimeSecs = null;
+        this.relayConnected = null;
         this.state = 'stopped';
         this.emitStatus();
         return this.getStatus();
@@ -202,6 +268,8 @@ export class P2pLinkService extends EventEmitter {
       this.handle = handle;
       this.endpointId = handle.endpointId;
       this.startedAt = new Date().toISOString();
+      this.uptimeSecs = null;
+      this.relayConnected = null;
       this.state = 'running';
       this.lastError = null;
       this.restartAttempt = 0;
@@ -210,6 +278,12 @@ export class P2pLinkService extends EventEmitter {
       // window between reading peer state and the daemon becoming ready.
       await this.syncAllowedPeers();
       await this.syncPairingWindow();
+
+      if (this.stopping) {
+        return this.getStatus();
+      }
+
+      this.startWatchdog();
 
       log.info(
         { endpointId: handle.endpointId, pid: handle.pid, gatewayTarget, allowedPeers: this.resolveActiveAllowedEndpointIds().length },
@@ -222,6 +296,8 @@ export class P2pLinkService extends EventEmitter {
       this.state = 'error';
       this.lastError = em;
       this.handle = null;
+      this.uptimeSecs = null;
+      this.relayConnected = null;
       log.error({ err, gatewayTarget, errorMessage: em }, `Failed to start xopc-link daemon: ${em}`);
       this.emitStatus();
       throw err;
@@ -260,8 +336,11 @@ export class P2pLinkService extends EventEmitter {
     signal: NodeJS.Signals | null,
   ): void {
     if (this.handle !== exitedHandle) return;
+    this.clearWatchdogTimer();
     this.handle = null;
     this.activePeers = [];
+    this.uptimeSecs = null;
+    this.relayConnected = null;
 
     if (this.stopping) {
       this.state = 'stopped';
@@ -287,13 +366,129 @@ export class P2pLinkService extends EventEmitter {
     }
   }
 
+  private startWatchdog(): void {
+    this.clearWatchdogTimer();
+    const intervalMs = Math.max(50, this.cfg.watchdogIntervalMs ?? DEFAULT_WATCHDOG_INTERVAL_MS);
+    this.watchdogTimer = setInterval(() => {
+      void this.runWatchdogProbe();
+    }, intervalMs);
+    this.watchdogTimer.unref?.();
+  }
+
+  private clearWatchdogTimer(): void {
+    if (this.watchdogTimer) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+    this.watchdogProbeInFlight = false;
+    this.consecutiveWatchdogFailures = 0;
+  }
+
+  private applyStatusReply(reply: Extract<DaemonEvent, { event: 'status' }>): void {
+    this.endpointId = reply.endpoint_id;
+    this.activePeers = reply.active_peers;
+    this.uptimeSecs = typeof reply.uptime_secs === 'number' ? reply.uptime_secs : null;
+    this.relayConnected = typeof reply.relay_connected === 'boolean' ? reply.relay_connected : null;
+  }
+
+  private async runWatchdogProbe(): Promise<void> {
+    if (this.stopping || this.state !== 'running' || !this.handle || this.watchdogProbeInFlight) {
+      return;
+    }
+    const probedHandle = this.handle;
+    this.watchdogProbeInFlight = true;
+    try {
+      const reply = await probedHandle.sendCommand({ cmd: 'status' });
+      if (this.handle !== probedHandle || this.stopping) return;
+      if (reply.event === 'status') {
+        this.consecutiveWatchdogFailures = 0;
+        this.applyStatusReply(reply);
+        return;
+      }
+      throw new Error(reply.event === 'error' ? reply.message : `Unexpected watchdog status reply: ${reply.event}`);
+    } catch (err) {
+      if (this.handle !== probedHandle || this.stopping || this.state !== 'running') {
+        return;
+      }
+      const em = err instanceof Error ? err.message : String(err);
+      this.consecutiveWatchdogFailures += 1;
+      if (this.consecutiveWatchdogFailures < WATCHDOG_FAILURE_THRESHOLD) {
+        log.warn(
+          {
+            phase: 'watchdog_probe_failed',
+            pid: probedHandle.pid,
+            consecutiveFailures: this.consecutiveWatchdogFailures,
+            errorMessage: em,
+          },
+          `xopc-link daemon watchdog probe failed (${this.consecutiveWatchdogFailures}/${WATCHDOG_FAILURE_THRESHOLD}): ${em}`,
+        );
+        return;
+      }
+
+      const failures = this.consecutiveWatchdogFailures;
+      log.warn(
+        {
+          phase: 'watchdog_restart',
+          pid: probedHandle.pid,
+          consecutiveFailures: failures,
+          errorMessage: em,
+        },
+        `xopc-link daemon failed ${failures} consecutive watchdog probes; forcing restart`,
+      );
+      await this.forceRestartFromWatchdog(probedHandle, `Watchdog probe failed ${failures} times: ${em}`);
+    } finally {
+      this.watchdogProbeInFlight = false;
+    }
+  }
+
+  private async forceRestartFromWatchdog(
+    hungHandle: P2pLinkProcessHandle,
+    reason: string,
+  ): Promise<void> {
+    this.clearWatchdogTimer();
+    if (this.handle !== hungHandle || this.stopping) return;
+
+    const port = this.ingressPort ?? this.gatewayPort;
+    this.handle = null;
+    this.activePeers = [];
+    this.uptimeSecs = null;
+    this.relayConnected = null;
+    this.state = 'reconnecting';
+    this.lastError = reason;
+    this.emitStatus();
+
+    await hungHandle.stop().catch(() => {});
+
+    if (this.stopping) return;
+    if (!port || port <= 0) {
+      this.state = 'error';
+      this.emitStatus();
+      return;
+    }
+
+    try {
+      await this.start(port);
+    } catch (err) {
+      const em = err instanceof Error ? err.message : String(err);
+      log.warn(
+        { err, errorMessage: em, phase: 'watchdog_restart' },
+        `xopc-link daemon watchdog restart failed: ${em}`,
+      );
+      if (!this.stopping) {
+        this.scheduleRestart(port, em);
+      }
+    }
+  }
+
   async stop(): Promise<void> {
     this.stopping = true;
     this.clearRestartTimer();
+    this.clearWatchdogTimer();
     const inFlight = this.startInFlight;
     if (inFlight) {
       await inFlight.catch(() => {});
     }
+    this.clearWatchdogTimer();
     const current = this.handle;
     this.handle = null;
     if (current) {
@@ -301,6 +496,8 @@ export class P2pLinkService extends EventEmitter {
     }
     this.activePeers = [];
     this.startedAt = null;
+    this.uptimeSecs = null;
+    this.relayConnected = null;
     this.state = 'stopped';
     this.emitStatus();
   }
@@ -326,8 +523,9 @@ export class P2pLinkService extends EventEmitter {
 
   async allowDevicePeer(deviceId: string, endpointId: string): Promise<void> {
     const peersPath = resolveP2pLinkPeersPath(this.cfg.peersPath);
-    bindDeviceP2pEndpoint(deviceId, endpointId, peersPath);
+    const binding = bindDeviceP2pEndpoint(deviceId, endpointId, peersPath);
     await this.syncAllowedPeers();
+    log.info({ phase: 'peer_allowed', deviceId, endpointId: binding.endpointId }, 'P2P peer allowed');
     this.emitStatus();
   }
 
@@ -335,6 +533,15 @@ export class P2pLinkService extends EventEmitter {
     const peersPath = resolveP2pLinkPeersPath(this.cfg.peersPath);
     const removed = unbindDeviceP2pEndpoint(deviceId, peersPath);
     await this.syncAllowedPeers();
+    log.info(
+      {
+        phase: 'peer_revoked',
+        deviceId,
+        endpointId: removed?.endpointId ?? null,
+        removed: removed !== null,
+      },
+      removed ? 'P2P peer revoked' : 'P2P peer revoke requested for unbound device',
+    );
     this.emitStatus();
     return removed !== null;
   }
@@ -360,11 +567,13 @@ export class P2pLinkService extends EventEmitter {
 
   async openPairingWindow(ttlSecs = 600): Promise<void> {
     if (!this.handle) return;
+    const normalizedTtl = Math.max(1, Math.floor(ttlSecs));
     try {
-      await this.handle.sendCommand({ cmd: 'open_pairing_window', ttl_secs: Math.max(1, Math.floor(ttlSecs)) });
+      await this.handle.sendCommand({ cmd: 'open_pairing_window', ttl_secs: normalizedTtl });
+      log.info({ phase: 'pairing_window_opened', ttlSecs: normalizedTtl }, `Opened P2P pairing window (${normalizedTtl}s)`);
     } catch (err) {
       const em = err instanceof Error ? err.message : String(err);
-      log.warn({ ttlSecs, errorMessage: em }, `Failed to open P2P pairing window: ${em}`);
+      log.warn({ ttlSecs: normalizedTtl, errorMessage: em }, `Failed to open P2P pairing window: ${em}`);
     }
   }
 
@@ -372,6 +581,7 @@ export class P2pLinkService extends EventEmitter {
     if (!this.handle) return;
     try {
       await this.handle.sendCommand({ cmd: 'close_pairing_window' });
+      log.info({ phase: 'pairing_window_closed' }, 'Closed P2P pairing window');
     } catch (err) {
       const em = err instanceof Error ? err.message : String(err);
       log.warn({ errorMessage: em }, `Failed to close P2P pairing window: ${em}`);
@@ -396,8 +606,7 @@ export class P2pLinkService extends EventEmitter {
       try {
         const reply = await this.handle.sendCommand({ cmd: 'status' });
         if (reply.event === 'status') {
-          this.endpointId = reply.endpoint_id;
-          this.activePeers = reply.active_peers;
+          this.applyStatusReply(reply);
         }
       } catch (err) {
         const em = err instanceof Error ? err.message : String(err);
