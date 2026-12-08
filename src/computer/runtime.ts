@@ -6,7 +6,7 @@ import {
   COMPUTER_CONTROL_TOOL, REMOTE_COMPUTER_CONTROL_TOOL, computerActionInputCount, ComputerActionSchema,
   ComputerAxBatchStepSchema, ComputerAxQuerySchema, ComputerBoundsSchema, ComputerDeliveryModeSchema,
   ComputerOcrBlockSchema, ComputerTransportTimingSchema, ComputerAppSchema, ComputerWindowSchema, ComputerObservationSchema,
-  type ActionEnvelope, type ComputerCommand, type ComputerModelBinding,
+  type ActionEnvelope, type ComputerCommand, type ComputerModelBinding, type ComputerObservation,
 } from '@xopcai/computer-control-contract';
 import { hasReviewedDesktopExecutionStop, type ReviewedDesktopExecutionScope } from '../storage/sqlite/desktop-operation-repository.js';
 import { hasVerifiedDesktopExecutionStop } from '../storage/sqlite/desktop-execution-stop-repository.js';
@@ -21,10 +21,11 @@ import { enterComputerControl, leaveComputerControl } from './control-guard.js';
 import { computerModelProfile, ComputerServiceLimitsSchema, type ComputerServiceLimits } from './model-policy.js';
 import { groundComputerAction } from './semantic-actions.js';
 import { ComputerFlowCapture, ComputerFlowStore, computerFlowMetadata, computerFlowHint, type ComputerFlowRepository } from './flows.js';
-import { ComputerSessionDiagnostics, ComputerNativeTimingSchema, type ComputerNativeTiming, type ComputerSessionReport } from './diagnostics.js';
+import { ComputerSessionDiagnostics, ComputerNativeTimingSchema, type ComputerBatchCheckpoint, type ComputerNativeTiming, type ComputerSessionReport } from './diagnostics.js';
 import { computerAgentTurn, clearComputerFrames, retainComputerFrame } from './agent-context.js';
 import { executeComputerProgram, type ComputerProgramHost } from './program-runtime.js';
-import { executeComputerBatch } from './batch.js';
+import { ComputerProgramArgumentError, parseComputerProgramArguments } from './program-arguments.js';
+import { computerBatchCheckpointRecovery, executeComputerBatch } from './batch.js';
 import { selectNativeOption } from './popup.js';
 import { ComputerDiagnosticSchema, ComputerOperationError, computerDiagnostic, computerRecovery } from './errors.js';
 import { ComputerStabilityTracker } from './stability-diagnostics.js';
@@ -33,7 +34,7 @@ import { ComputerScreenshotRegionSchema, cropComputerScreenshot, type ComputerSc
 import { locateVisualElement, type GrounderLocateResult } from './grounder.js';
 import { invokeComputerCommand } from './endpoint-transport.js';
 import { createLogger } from '../utils/logger.js';
-import { ComputerExpectationSchema, ComputerTaskState, verifyComputerExpectation,
+import { ComputerExpectationSchema, ComputerTaskState, verifyComputerExpectation, verifyComputerFieldRef,
   type ComputerExpectation, type ComputerVerification } from './task-state.js';
 
 const log = createLogger('ComputerRuntime');
@@ -73,7 +74,7 @@ type Session = {
   flowCapture: ComputerFlowCapture; flowScope: string; flowPrincipalId?: string; lastFlowId?: string;
   diagnostics: ComputerSessionDiagnostics;
   executionScope?: ReviewedDesktopExecutionScope;
-  pendingContext?: { goal: string; before: z.infer<typeof ComputerObservationSchema>; expectation?: ComputerExpectation; flowId?: string };
+  pendingContext?: { goal: string; before: ComputerObservation; expectation?: ComputerExpectation; priorVerification?: ComputerVerification; flowId?: string };
   serviceLimits?: ComputerServiceLimits;
 };
 export const ComputerUseInputSchema = z.discriminatedUnion('op', [
@@ -117,6 +118,7 @@ export interface ComputerPublicResult {
   receipts?: Array<NonNullable<z.infer<typeof Reply>['receipt']>>;
   receipt?: z.infer<typeof Reply>['receipt']; claimedSuccess?: boolean; verified?: boolean;
   verification?: ComputerVerification;
+  checkpoint?: ComputerBatchCheckpoint;
   budget?: { actionsRemaining: number; modelRequestsRemaining: number; rescuesRemaining: number; expiresAt: number; serviceLimits?: ComputerServiceLimits };
   handoff?: { recentActions: Array<{ goal: string; action: string; dispatch: string; outcome: string; verification?: ComputerVerification }> };
   observation?: { id: string; width: number; height: number };
@@ -197,7 +199,8 @@ export class ComputerRuntime {
         : ['add_window', 'switch_window', 'set_delivery_mode', 'ax_query', 'ax_batch', 'gui_zoom', 'ocr_read', 'locate'].includes(input.op)
           ? await this.executeHcu(owner, input as Extract<ComputerUseInput, { op: 'add_window' | 'switch_window' | 'set_delivery_mode' | 'ax_query' | 'ax_batch' | 'gui_zoom' | 'ocr_read' | 'locate' }>, operationSignal, execution)
         : await this.executeInput(owner, input as Exclude<ComputerUseInput, { op: 'close' | 'report' | 'flows' | 'forget_flow' | 'run' | 'exec' | 'add_window' | 'switch_window' | 'set_delivery_mode' | 'ax_query' | 'ax_batch' | 'gui_zoom' | 'ocr_read' | 'locate' }>, operationSignal, diagnostics);
-      if (result.errorCode) diagnostics?.fail(new Error(result.errorCode), diagnostics.phase, result.receipt?.dispatch ?? 'notStarted');
+      if (result.errorCode) diagnostics?.fail(result.diagnostic ? new ComputerOperationError(result.diagnostic) : new Error(result.errorCode),
+        diagnostics.phase, result.receipt?.dispatch ?? 'notStarted');
       if (diagnostics && !this.sessions.has(owner)) this.retainReport(owner, diagnostics);
       return { ...result, ...(diagnostics ? { reportId: diagnostics.snapshot().reportId,
         ...(result.errorCode || result.receipt?.dispatch === 'unknown' ? { report: diagnostics.snapshot() } : {}) } : {}) };
@@ -228,6 +231,8 @@ export class ComputerRuntime {
     if (JSON.stringify(turn.binding) !== JSON.stringify(s.binding)) { await this.close(owner); throw new Error('COMPUTER_AGENT_MODEL_CHANGED'); }
     const combined = AbortSignal.any([signal, s.controller.signal]);
     let current: ObservationReply | undefined;
+    let checkpoint: ComputerBatchCheckpoint | undefined;
+    let awaitingFreshObservation: string | undefined;
     let actions = 0;
     const reserveInputs = (count: number) => {
       if (actions + count > (input.maxActions ?? 6) || count > this.budget(s).actionsRemaining) {
@@ -246,9 +251,11 @@ export class ComputerRuntime {
       current?.frame?.fill(0);
       current = await this.send(s, { op: 'observe', sessionId: s.id, owner }, observationSignal);
       if (current.value.status !== 'ready' || current.value.errorCode || !current.value.observation) {
+        if (current.value.diagnostic) throw new ComputerOperationError(current.value.diagnostic);
         throw new Error(current.value.errorCode ?? 'COMPUTER_NOT_READY');
       }
       const observation = current.value.observation;
+      if (observation.id !== awaitingFreshObservation) awaitingFreshObservation = undefined;
       let data: Record<string, unknown>;
       try { data = JSON.parse(observation.summary); }
       catch { data = { text: observation.summary, elements: [], truncated: true }; }
@@ -265,15 +272,17 @@ export class ComputerRuntime {
         if (!this.getConfig().computer.enabled || Date.now() - s.createdAt >= this.getConfig().computer.maxSessionDurationMs) throw new Error('COMPUTER_SESSION_BUDGET');
         if (JSON.stringify(computerAgentTurn(owner).binding) !== JSON.stringify(s.binding)) throw new Error('COMPUTER_AGENT_MODEL_CHANGED');
         await turn.authorize?.(method, args);
+        const parse = <Schema extends z.ZodType>(schema: Schema, value: unknown = args) => parseComputerProgramArguments(method, schema, value);
         const hostResult = await (async () => {
         if (method === 'axQuery') {
-          const query = ComputerAxQuerySchema.parse(args ?? {});
+          const query = parse(ComputerAxQuerySchema, args ?? {});
           const reply = await this.send(s, { op: 'ax_query', sessionId: s.id, owner, query }, callSignal);
           return reply.value.axQuery ?? { elementsComplete: false, elements: [] };
         }
         if (method === 'axBatch') {
           if (s.mode === 'observe') throw new Error('COMPUTER_READ_ONLY');
-          const value = z.object({ steps: z.array(ComputerAxBatchStepSchema).min(1).max(64) }).strict().parse(args);
+          if (awaitingFreshObservation) throw new Error('COMPUTER_BATCH_REOBSERVE_REQUIRED');
+          const value = parse(z.object({ steps: z.array(ComputerAxBatchStepSchema).min(1).max(64) }).strict());
           reserveInputs(value.steps.length);
           current?.frame?.fill(0);
           current = undefined;
@@ -284,7 +293,7 @@ export class ComputerRuntime {
           return reply;
         }
         if (method === 'zoom') {
-          const value = z.object({ region: ComputerBoundsSchema }).strict().parse(args);
+          const value = parse(z.object({ region: ComputerBoundsSchema }).strict());
           const reply = await this.send(s, { op: 'gui_zoom', sessionId: s.id, owner, region: value.region }, callSignal);
           try {
             if (reply.frame && reply.mimeType) {
@@ -300,17 +309,17 @@ export class ComputerRuntime {
           } finally { reply.frame?.fill(0); }
         }
         if (method === 'ocr') {
-          const value = z.object({ region: ComputerBoundsSchema.optional() }).strict().parse(args ?? {});
+          const value = parse(z.object({ region: ComputerBoundsSchema.optional() }).strict(), args ?? {});
           const reply = await this.send(s, { op: 'ocr_read', sessionId: s.id, owner, ...(value.region ? { region: value.region } : {}) }, callSignal);
           return { blocks: reply.value.ocrBlocks ?? [] };
         }
         if (method === 'locate') {
-          const value = z.object({ description: z.string().min(1).max(1000), region: ComputerBoundsSchema.optional() }).strict().parse(args);
+          const value = parse(z.object({ description: z.string().min(1).max(1000), region: ComputerBoundsSchema.optional() }).strict());
           const located = await this.locateOnSession(owner, s, value.description, value.region, callSignal, execution?.toolCallId);
           return located;
         }
         if (method === 'switchWindow') {
-          const value = z.object({ targetKey: z.string().min(1).max(200) }).strict().parse(args);
+          const value = parse(z.object({ targetKey: z.string().min(1).max(200) }).strict());
           const reply = await this.send(s, { op: 'switch_window', sessionId: s.id, owner, targetKey: value.targetKey }, callSignal);
           if (!reply.value.errorCode) {
             current?.frame?.fill(0);
@@ -321,7 +330,7 @@ export class ComputerRuntime {
           return { activeTargetKey: reply.value.activeTargetKey, boundTargets: reply.value.boundTargets };
         }
         if (method === 'remember') {
-          const value = z.object({ kind: z.enum(['requirement', 'progress']), text: z.string().min(1).max(600) }).strict().parse(args);
+          const value = parse(z.object({ kind: z.enum(['requirement', 'progress']), text: z.string().min(1).max(600) }).strict());
           s.task.addNote(value.kind, value.text);
           return { notes: s.task.notes };
         }
@@ -344,21 +353,24 @@ export class ComputerRuntime {
               catch { data = { text: observation.summary, elements: [], truncated: true }; }
               return { ...data, snapshotId: id };
             },
-            verify: expect => {
-              const verification = verifyComputerExpectation(expect, current?.value.observation);
-              s.diagnostics.verify(verification);
-              return verification;
+            verify: expect => this.verifyExpectation(s, expect, current?.value.observation, callSignal),
+            observation: () => ({ stateDigest: current?.value.observation?.stateDigest,
+              deliveryMode: current ? current.value.deliveryMode ?? 'background' : undefined }),
+            checkpoint: (value, verification) => {
+              checkpoint = value;
+              if (value.condition !== 'satisfied') awaitingFreshObservation = current?.value.observation?.id;
+              s.diagnostics.checkpoint(value, verification);
             },
           });
         }
         if (method === 'observe') {
-          const options = z.object({ visual: z.boolean().optional() }).strict().parse(args ?? {});
+          const options = parse(z.object({ visual: z.boolean().optional() }).strict(), args ?? {});
           const state = await observe(callSignal);
           if (options.visual && current?.frame && current.mimeType) retainFrame(current.frame, current.mimeType);
           return state;
         }
         if (method === 'emitScreenshot') {
-          const value = z.object({ snapshotId: z.string(), region: ComputerScreenshotRegionSchema.optional() }).strict().parse(args);
+          const value = parse(z.object({ snapshotId: z.string(), region: ComputerScreenshotRegionSchema.optional() }).strict());
           const observation = snapshot(value.snapshotId);
           if (!current?.frame || !current.mimeType) throw new Error('COMPUTER_FRAME_REQUIRED');
           if (!value.region) return retainFrame(current.frame, current.mimeType);
@@ -370,7 +382,7 @@ export class ComputerRuntime {
           } finally { crop.fill(0); }
         }
         if (method === 'resolve') {
-          const value = z.object({ snapshotId: z.string(), role: z.string().max(100), label: z.string().max(300) }).strict().parse(args);
+          const value = parse(z.object({ snapshotId: z.string(), role: z.string().max(100), label: z.string().max(300) }).strict());
           const data = JSON.parse(snapshot(value.snapshotId).summary);
           if (data.truncated || !Array.isArray(data.elements)) throw new Error('COMPUTER_ELEMENT_REF_REQUIRED');
           const candidates = data.elements.filter((e: Record<string, unknown>) => e.role === value.role && e.label === value.label && e.in_web_content !== true);
@@ -378,7 +390,7 @@ export class ComputerRuntime {
           return candidates[0];
         }
         if (method === 'verify' || method === 'waitFor') {
-          const value = z.object({ expect: ComputerExpectationSchema, timeoutMs: z.number().int().min(0).max(5000).optional(), fresh: z.boolean().optional() }).strict().parse(args);
+          const value = parse(z.object({ expect: ComputerExpectationSchema, timeoutMs: z.number().int().min(0).max(5000).optional(), fresh: z.boolean().optional() }).strict());
           const deadline = Date.now() + (method === 'waitFor' ? value.timeoutMs ?? 2000 : 0);
           for (let sample = 0; sample < 20; sample++) {
             const cached = current?.value.observation;
@@ -388,7 +400,7 @@ export class ComputerRuntime {
               try { state = { ...JSON.parse(cached.summary), snapshotId: cached.id }; }
               catch { state = { text: cached.summary, elements: [], truncated: true, snapshotId: cached.id }; }
             } else state = await observe(callSignal);
-            const verification = verifyComputerExpectation(value.expect, current!.value.observation);
+            const verification = await this.verifyExpectation(s, value.expect, current?.value.observation, callSignal);
             s.diagnostics.verify(verification);
             if (verification?.status === 'satisfied' || Date.now() >= deadline || sample === 19) return { ...state, verification, observationReused: Boolean(reuse) };
             await delay(Math.min(25 * 2 ** Math.min(sample, 3), 200, Math.max(0, deadline - Date.now())), undefined, { signal: callSignal });
@@ -396,16 +408,21 @@ export class ComputerRuntime {
         }
         if (method === 'act') {
           if (s.mode === 'observe') throw new Error('COMPUTER_READ_ONLY');
-          const value = z.object({ snapshotId: z.string(), action: ComputerActionSchema, expect: ComputerExpectationSchema.optional(),
-            visualTransition: z.boolean().optional() }).strict().parse(args);
+          const value = parse(z.object({ snapshotId: z.string(), action: ComputerActionSchema, expect: ComputerExpectationSchema.optional(),
+            visualTransition: z.boolean().optional() }).strict());
           const clickPoint = value.action.kind === 'click' && value.action.button === 'left' && value.action.count === 1
             ? value.action.point : undefined;
-          if (value.visualTransition && !clickPoint && value.action.kind !== 'activate') throw new Error('COMPUTER_INVALID_INPUT');
+          if (value.visualTransition && !clickPoint && value.action.kind !== 'activate') {
+            throw new ComputerProgramArgumentError('act', 'visualTransition requires a single left click or native activation');
+          }
           const before = snapshot(value.snapshotId);
+          if (awaitingFreshObservation) throw new Error('COMPUTER_BATCH_REOBSERVE_REQUIRED');
+          const priorVerification = value.expect?.kind === 'fieldRef' || value.expect?.kind === 'selected'
+            ? await this.verifyExpectation(s, value.expect, before, callSignal) : undefined;
           reserveInputs(computerActionInputCount(value.action));
           const action = groundComputerAction(value.action, before);
           s.task.assertProgress(action, before);
-          s.pendingContext = { goal: 'Authorized main-agent UI program', before, expectation: value.expect };
+          s.pendingContext = { goal: 'Authorized main-agent UI program', before, expectation: value.expect, priorVerification };
           const envelope: ActionEnvelope = { actionId: randomUUID(), sessionId: s.id, observationId: before.id,
             brokerEpoch: before.brokerEpoch, generation: before.generation, grantId: current!.value.grantId!,
             deadlineAt: Date.now() + 120_000, action };
@@ -419,7 +436,10 @@ export class ComputerRuntime {
             const reply = await this.dispatchAction(s, envelope, callSignal, context);
             current = context.observation;
             if (reply.receipt) receipts.push(reply.receipt);
-            if (reply.errorCode || reply.receipt?.dispatch !== 'completed') throw new Error(reply.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED');
+            if (reply.errorCode || reply.receipt?.dispatch !== 'completed') {
+              if (reply.diagnostic) throw new ComputerOperationError(reply.diagnostic);
+              throw new Error(reply.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED');
+            }
             const after = current?.value.observation;
             let visualTransition: 'attached' | 'unavailable' | undefined;
             if (value.visualTransition) {
@@ -441,7 +461,7 @@ export class ComputerRuntime {
             }
             let state: Record<string, unknown> = {};
             try { state = JSON.parse(after?.summary ?? '{}'); } catch { state = { truncated: true }; }
-            return { ...state, receipt: reply.receipt, verification: reply.verification, snapshotId: after?.id,
+            return { ...state, receipt: reply.receipt, verification: reply.verification, verified: reply.verified, snapshotId: after?.id,
               ...(visualTransition ? { visualTransition } : {}) };
           } finally { previousFrame?.fill(0); }
         }
@@ -451,8 +471,10 @@ export class ComputerRuntime {
         return checked ?? hostResult;
       };
       const result = await executeComputerProgram(input.code, host, s.programStore ??= Object.create(null), combined, input.timeoutMs);
-      if (result.status === 'program_error') { await this.close(owner); return { ...result, sessionId: s.id, receipts }; }
-      return { ...result, sessionId: s.id, receipts, ...attachment, budget: this.budget(s) };
+      const nextAction = checkpoint && awaitingFreshObservation ? computerBatchCheckpointRecovery(checkpoint) : undefined;
+      const checkpointDetails = checkpoint ? { checkpoint } : {};
+      if (result.status === 'program_error') { await this.close(owner); return { ...result, sessionId: s.id, receipts, ...checkpointDetails }; }
+      return { ...result, sessionId: s.id, receipts, ...checkpointDetails, ...(nextAction ? { nextAction } : {}), ...attachment, budget: this.budget(s) };
     } catch (error) {
       await this.close(owner);
       throw error;
@@ -759,7 +781,7 @@ export class ComputerRuntime {
         const observed = reuse ? cached : await this.send(s, { op: 'observe', sessionId: s.id, owner }, signal);
         try {
           if (observed.value.diagnostic && observed.value.errorCode) throw new ComputerOperationError(observed.value.diagnostic);
-          const verification = verifyComputerExpectation(input.expect, observed.value.observation);
+          const verification = await this.verifyExpectation(s, input.expect, observed.value.observation, signal);
           if (input.op === 'observe') s.diagnostics.verify(verification);
           if (input.op === 'observe' && !input.question) return { ...this.present(observed.value), verification, verified: verification?.status === 'satisfied', budget: this.budget(s) };
           if (goalContext && input.op === 'step' && input.expect?.kind === 'text' && verification?.status === 'satisfied') {
@@ -926,7 +948,8 @@ export class ComputerRuntime {
       return { ...this.present(reply.value), budget: this.budget(s) };
     }
     const context = s.pendingContext;
-    const verification = verifyComputerExpectation(context?.expectation, reply.value.observation, context?.before);
+    const verification = await this.verifyExpectation(s, context?.expectation, reply.value.observation, signal, context?.before);
+    if (verification?.status === 'satisfied' && context?.priorVerification?.status === 'satisfied') verification.preexisting = true;
     if (reply.value.receipt) s.diagnostics.record(reply.value.receipt, context?.before, reply.value.observation, verification);
     const failureCode = reply.value.errorCode ?? (reply.value.receipt?.dispatch === 'unknown' || reply.value.receipt?.dispatch === 'started'
       ? reply.value.receipt.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED' : undefined);
@@ -939,8 +962,29 @@ export class ComputerRuntime {
     if (!s.pending) s.pendingContext = undefined;
     if (reply.value.status === 'stopped') this.forget(s);
     return { ...this.present(reply.value), verification, verified: verification?.status === 'satisfied' && !verification.preexisting,
-      ...(verification?.preexisting ? { nextAction: 'The expected text was already visible before this action; it does not verify the requested change. Observe the selected control or page-specific result before claiming success.' } : {}),
+      ...(verification?.preexisting ? { nextAction: 'The expected condition was already satisfied before this action. Observe a result attributable to the action before claiming a change.' } : {}),
       ...(reply.value.status !== 'stopped' ? { budget: this.budget(s) } : {}) };
+  }
+  private async verifyExpectation(s: Session, expectation: ComputerExpectation | undefined,
+    observation: ComputerObservation | undefined, signal?: AbortSignal, before?: ComputerObservation) {
+    const compact = verifyComputerExpectation(expectation, observation, before);
+    if (!observation || (expectation?.kind !== 'fieldRef' && (expectation?.kind !== 'selected' || compact?.status !== 'unavailable'))) {
+      return compact;
+    }
+    const query = expectation.kind === 'fieldRef' ? { ref: expectation.ref, onlyVisible: true, maxResults: 2 }
+      : { labelContains: expectation.label, onlyVisible: true, maxResults: 256 };
+    const { value } = await this.send(s, { op: 'ax_query', sessionId: s.id, owner: s.owner,
+      query }, signal).catch(() => ({ value: undefined }));
+    const sameBinding = value?.status === 'ready' && value.brokerEpoch === observation.brokerEpoch
+      && value.generation === observation.generation
+      && value.activeTargetKey === `${observation.target.appId}:${observation.target.windowId}`;
+    const candidates = sameBinding ? value.axQuery : undefined;
+    if (expectation.kind === 'fieldRef') return verifyComputerFieldRef(expectation, candidates?.elements ?? []);
+    if (!candidates?.elementsComplete || candidates.elements.length >= query.maxResults) return compact;
+    const selected = candidates.elements.filter(element => element.label === expectation.label && element.inWebContent === false
+      && element.offscreen === false && element.enabled === true && element.password === false && typeof element.selected === 'boolean');
+    if (selected.length !== 1) return compact;
+    return { status: selected[0].selected ? 'satisfied' : 'not_met', source: 'accessibility', scope: 'expectation' } satisfies ComputerVerification;
   }
   private budget(s: Session) {
     const config = this.getConfig().computer;
