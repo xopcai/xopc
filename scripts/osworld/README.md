@@ -377,6 +377,15 @@ Formula Tool Bar when the box is outside edit focus. The matched control uses
 include the field in `worksheetNameBoxSteps`. Keep these runs separate from
 the initial holdout scores.
 
+Use `--worksheet-address-batch` on an attached xopc PyAutoGUI run to test a
+single decision that types a cell or range address into the observed Calc
+Name Box and presses Return. The next observation checks the selected range
+before another action. The step budget and `inputsDispatched` count both
+inputs. Compare `modelRequests`, duration and official scores with a fresh
+control using the same image, tasks and options with only this flag omitted.
+The candidate report records the option in the plan and counts completed
+batches in `worksheetAddressBatches`.
+
 Use `--toolbar-controls` for a separate experiment on direct toolbar
 commands. It surfaces enabled buttons from the active window when their
 labels match the task wording, along with nearby buttons in the same toolbar.

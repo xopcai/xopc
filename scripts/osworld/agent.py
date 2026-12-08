@@ -250,6 +250,9 @@ def screen_bounds(node, width, height):
     return None
 
 
+WORKSHEET_ADDRESS = re.compile(r"[A-Z]{1,3}[1-9][0-9]{0,6}(?::[A-Z]{1,3}[1-9][0-9]{0,6})?")
+
+
 def worksheet_name_box(window, width, height):
     state = f"{{{STATE_NS}}}"
     toolbars = window.findall(f".//tool-bar[@name='Formula Tool Bar'][@{state}showing='true']")
@@ -261,7 +264,7 @@ def worksheet_name_box(window, width, height):
     if len(fields) != 1 or fields[0].get(f"{state}focused") == "true":
         return None
     address = (fields[0].text or "").strip()
-    if not re.fullmatch(r"[A-Z]{1,3}[1-9][0-9]{0,6}(?::[A-Z]{1,3}[1-9][0-9]{0,6})?", address):
+    if not WORKSHEET_ADDRESS.fullmatch(address):
         return None
     if bounds := screen_bounds(fields[0], width, height):
         x, y, w, h = bounds
@@ -744,7 +747,7 @@ def foreground_choice_lists(window, width, height, instruction):
 
 def window_context(tree, width, height, *, terminal_text=False, document_text=False, previous_document=None,
                    presentation_review=False, presentation_text_review=False, foreground_controls=False, choice_lists=False, instruction="",
-                   worksheet_navigation=False, toolbar_controls=False):
+                   worksheet_navigation=False, toolbar_controls=False, worksheet_address_batch=False):
     """Expose AT-SPI observations without inventing native action refs."""
     context = {"platform": "linux", "elements": [], "truncated": True}
     if not isinstance(tree, str) or len(tree) > 2 * 1024 * 1024 or "<!" in tree:
@@ -760,6 +763,9 @@ def window_context(tree, width, height, *, terminal_text=False, document_text=Fa
     active_nodes = set(active_windows[0].iter()) if len(active_windows) == 1 else set()
     document_paragraphs = set(active_windows[0].findall(".//document-text/paragraph")) if document_text and active_nodes else set()
     formula_line = worksheet_formula_line(active_windows[0], width, height) if active_nodes else None
+    if worksheet_address_batch and active_nodes and active_windows[0].tag == "frame" and active_windows[0].get("name", "").endswith(" - LibreOffice Calc"):
+        if name_box := worksheet_name_box(active_windows[0], width, height):
+            context["worksheetAddressBox"] = name_box["bounds"]
     if toolbar_controls and active_nodes:
         if buttons := foreground_toolbar_buttons(active_windows[0], width, height, instruction):
             context["foregroundToolbarButtons"] = buttons
@@ -915,11 +921,23 @@ def typing_route(point, focused_fields, text):
 
 
 def action_code(action, width, height, *, focused_fields=(), file_manager_shortcut=False, application_menu_shortcut=False,
-                verbatim_text=False):
+                verbatim_text=False, worksheet_address_box=None):
     """Generate only fixed PyAutoGUI calls; model-authored code is never evaluated."""
     if not isinstance(action, dict):
         raise ValueError("OSWORLD_INVALID_ACTION")
     kind = action.get("kind")
+    if kind == "batch":
+        steps = action.get("actions")
+        if (worksheet_address_box is None or set(action) != {"kind", "actions"} or not isinstance(steps, list)
+                or len(steps) != 2 or not isinstance(steps[0], dict) or steps[0].get("kind") != "typeText"
+                or not isinstance(steps[0].get("text"), str) or not WORKSHEET_ADDRESS.fullmatch(steps[0]["text"])
+                or steps[1] != {"kind": "pressKeys", "keys": ["return"]}):
+            raise ValueError("OSWORLD_UNSUPPORTED_ACTION")
+        x, y = _point(steps[0].get("point"), width, height)
+        box = worksheet_address_box
+        if not (box["x"] <= x < box["x"] + box["width"] and box["y"] <= y < box["y"] + box["height"]):
+            raise ValueError("OSWORLD_UNSUPPORTED_ACTION")
+        return "; ".join(action_code(step, width, height, focused_fields=focused_fields, verbatim_text=verbatim_text) for step in steps)
     fields = {"click": {"point", "button", "count"}, "drag": {"from", "to"},
               "typeText": {"point", "text"}, "pressKeys": {"keys"},
               "scroll": {"point", "deltaX", "deltaY"}, "wait": {"durationMs"}}
@@ -987,7 +1005,7 @@ class XopcAgent:
                  presentation_review=False, presentation_text_review=False, compact_scroll_guidance=False, foreground_controls=False,
                  in_place_edit_guidance=False, save_receipt_guidance=False, document_format_guidance=False,
                  click_transition_evidence=False, choice_lists=False, worksheet_navigation=False, worksheet_name_box=False,
-                 toolbar_controls=False, presentation_text_auto_advance=False):
+                 toolbar_controls=False, presentation_text_auto_advance=False, worksheet_address_batch=False):
         self.model = model
         self.visual_feedback = visual_feedback
         self.terminal_text = terminal_text
@@ -1007,6 +1025,7 @@ class XopcAgent:
         self.choice_lists = choice_lists
         self.worksheet_navigation = worksheet_navigation
         self.worksheet_name_box = worksheet_navigation and worksheet_name_box
+        self.worksheet_address_batch = worksheet_address_batch
         self.toolbar_controls = toolbar_controls
         self.model_identity = None
         self.command = bridge_command or ["node", "--import", "tsx", str(Path(__file__).with_name("model-bridge.mts")), model]
@@ -1157,7 +1176,7 @@ class XopcAgent:
             self.feedback = {"image": base64.b64encode(crop).decode(), "afterInput": label,
                              "inputsAgo": 1, "beforeStamp": previous_stamp, "clipboard": copied}
 
-    def predict(self, instruction, obs):
+    def predict(self, instruction, obs, *, remaining_steps=1):
         step = self.observation_index
         self.observation_index += 1
         image = obs["screenshot"]
@@ -1167,7 +1186,8 @@ class XopcAgent:
                                  presentation_review=self.presentation_review, presentation_text_review=self.presentation_text_review,
                                  foreground_controls=self.foreground_controls,
                                  choice_lists=self.choice_lists, instruction=instruction,
-                                 worksheet_navigation=self.worksheet_name_box, toolbar_controls=self.toolbar_controls)
+                                 worksheet_navigation=self.worksheet_name_box, toolbar_controls=self.toolbar_controls,
+                                 worksheet_address_batch=self.worksheet_address_batch and remaining_steps >= 2)
         context = json.loads(summary)
         worksheet_cycle_input = self.observe_worksheet_transition(context)
         self.choice_list_steps += int("foregroundChoiceLists" in context)
@@ -1237,7 +1257,9 @@ class XopcAgent:
         repeated = (cycle_input is not None or repeated_pointer_actions(self.history, self.visual_history)
                     or repeated_single_input(self.history, self.visual_history))
         self.loop_hints += int(repeated)
-        goal = ("Operate this disposable Linux VM using the available tools. Observe after every primitive action. "
+        observation_rule = ("Observe after each action or validated worksheet address batch. " if "worksheetAddressBox" in context
+                            else "Observe after every primitive action. ")
+        goal = ("Operate this disposable Linux VM using the available tools. " + observation_rule +
                 "When an editor supports opening another required document, use its Open command and confirm the "
                 "new document title. Switch back to an already open window using the window switcher or a visible "
                 "window control before opening another copy of the application. "
@@ -1363,6 +1385,8 @@ class XopcAgent:
             raise ValueError("OSWORLD_GOAL_LIMIT")
         request = {"op": "predict", "goal": goal, "summary": summary, "width": width, "height": height,
                    "screenshotBase64": base64.b64encode(image).decode(), "history": self.history[-6:]}
+        if "worksheetAddressBox" in context:
+            request["worksheetAddressBatch"] = True
         if self.file_manager_shortcut:
             request["desktopFileManagerShortcut"] = True
         if self.application_menu_shortcut:
@@ -1438,7 +1462,7 @@ class XopcAgent:
         code = action_code(action, width, height, focused_fields=focused_fields,
                            file_manager_shortcut=self.file_manager_shortcut,
                            application_menu_shortcut=self.application_menu_shortcut,
-                           verbatim_text=self.document_text)
+                           verbatim_text=self.document_text, worksheet_address_box=context.get("worksheetAddressBox"))
         if slide and action == {"kind": "pressKeys", "keys": ["pagedown"]}:
             window, position, count = slide
             self.review_next_slide = window, position + 1, count

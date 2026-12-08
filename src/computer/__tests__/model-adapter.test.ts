@@ -150,6 +150,41 @@ it('offers only supported actions and enables typing when a grounded field is vi
   expect(JSON.stringify(complete.mock.calls[2][0].tool.parameters)).toContain('"const":"typeText"');
 });
 
+it('limits worksheet batches to the currently observed address field and two permitted inputs', async () => {
+  const bounds = { x: 10, y: 40, width: 40, height: 20 };
+  const field = { role: 'AXTextField', bounds };
+  const type = { kind: 'typeText', point: { x: 20, y: 50 }, text: 'B2:B30' };
+  const enter = { kind: 'pressKeys', keys: ['return'] };
+  const batch = (actions: unknown[]) => ({ kind: 'action', action: { kind: 'batch', actions } });
+  const complete = vi.fn<StructuredComputerCompletion>();
+  const adapter = new ChatCompletionsComputerAdapter({ modelId: 'm', baseUrl: 'https://example.com/v1', apiKey: 'test',
+    profile: 'structured-tools-v1' }, vi.fn(), complete);
+  const input = { goal: 'Select the worksheet range', image: new Uint8Array([1]), mimeType: 'image/png' as const,
+    width: 100, height: 100, interactionOnly: true, worksheetAddressBatch: true as const, maxPlanActions: 2,
+    actionKinds: ['click', 'typeText', 'pressKeys'] as const,
+    summary: JSON.stringify({ platform: 'linux', elements: [field], worksheetAddressBox: bounds }) };
+  const reply = (proposal: unknown) => [{ name: 'computer_proposal', arguments: { proposal } }];
+  complete.mockResolvedValue(reply(batch([type, enter])));
+  await expect(adapter.predict(input)).resolves.toEqual(batch([type, enter]));
+  expect(complete.mock.calls[0][0].systemPrompt).toContain('Read the resulting selection');
+
+  for (const proposed of [
+    batch([{ ...type, point: { x: 53, y: 50 } }, enter]),
+    batch([{ ...type, text: '=A1+B1' }, enter]),
+    batch([type, { ...enter, keys: ['ctrl', 'd'] }]),
+    batch([type, enter, enter]),
+  ]) {
+    complete.mockResolvedValueOnce(reply(proposed));
+    await expect(adapter.predict(input)).rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
+  }
+  for (const overrides of [{ maxPlanActions: 1 }, { formatCorrection: true }, {
+    summary: JSON.stringify({ platform: 'linux', elements: [field] }),
+  }]) {
+    await expect(adapter.predict({ ...input, ...overrides })).rejects.toThrow('COMPUTER_INVALID_MODEL_OUTPUT');
+    expect(JSON.stringify(complete.mock.lastCall?.[0].tool.parameters)).not.toContain('"const":"batch"');
+  }
+});
+
 it.each(['apostrophe', 'f13'])('steers a rejected structured keyboard proposal %s to a visible control', async key => {
   const click = { kind: 'action', action: { kind: 'click', point: { x: 20, y: 50 }, button: 'left', count: 1 } };
   const complete = vi.fn<StructuredComputerCompletion>()
