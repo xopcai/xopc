@@ -6,8 +6,7 @@ import { release } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { app } from 'electron';
 import type { ComputerAction, ComputerCommand } from '@xopcai/computer-control-contract';
-import { CuaComputerDriver } from '../../electron/computer/cua-driver.js';
-import { windowsAppIdentity } from '../../electron/computer/windows-apps.js';
+import { NativeHcuDriver } from '../../electron/computer/native-hcu-driver.js';
 import { ComputerBroker, type BrokerResult } from '../../src/computer/broker.js';
 import { classifyComputerFailure } from '../../src/computer/diagnostics.js';
 import { evaluateComputerRuns, type ComputerEvaluationRun } from '../../src/computer/evaluation.js';
@@ -21,13 +20,13 @@ async function main() {
   app.setPath('userData', join(output, 'electron'));
   await app.whenReady();
   const expectedPid = Number(pid), repetitions = Number(repeats);
-  const allowedApp = windowsAppIdentity({ bundleId: fixture, name: basename(fixture), pid: expectedPid, running: true, active: true })!.appId;
-  const driver = new CuaComputerDriver(binary, 'com.github.Electron');
+  const allowedApp = fixture;
+  const driver = new NativeHcuDriver(binary, 'com.github.Electron', 'win32');
   const broker = new ComputerBroker(driver, { isVisible: () => true,
     requestApproval: async request => (request.kind === 'session' ? request.appId : request.target.appId) === allowedApp,
   }, { enabled: true });
   const plan = { taskIds: WINDOWS_COMPUTER_TASKS.map(t => t.id), repetitions, modelRef: 'scripted/no-model',
-    environment: `windows-${release()}-${framework}-driver-0.36.0`, evidence: 'native' as const };
+    environment: `windows-${release()}-${framework}-xopc-hcu`, evidence: 'native' as const };
   const runs: ComputerEvaluationRun[] = [];
   const evidence: Record<string, string> = {};
   const probes: Array<Record<string, unknown>> = [];

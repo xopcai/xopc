@@ -1,10 +1,20 @@
-export const computerUseManual = `# Computer Use
+export const computerUseManual = `# Computer Use (xopc-HCU Three-Channel Architecture)
 
-Use device_use discover and select to choose an accessible execution desktop from any chat entry point. Selection does not grant permissions. The selected task target wins over the message source, and active sessions remain pinned to their connection. An offline target never falls back to another device. Close active control before choosing another desktop.
+Use device_use discover and select to choose an accessible execution desktop from any chat entry point. Selection does not grant permissions. The selected task target wins over the message source, and active sessions remain pinned to their connection.
 
-Use computer_use for a task that requires a desktop app's UI. Prefer existing structured browser or application tools when appropriate. Do not use shell or another tool to bypass a desktop refusal.
+## Three-Channel Priority (HCU Paradigm)
+Choose the fastest, highest-reliability channel for each step—they cooperate freely within the Task Capability Envelope without closing the desktop session:
+1. **Programmatic Channel**: Use authorized workspace file tools (read_file/write_file/edit_file) and browser_use for bulk data transforms, file verification, and web pages instead of manually clicking through UI. Never use arbitrary shell to bypass a desktop refusal.
+2. **Semantic Channel (HCU AX)**: Prefer ax_query (targeted search beyond the initial summary) and ax_batch (up to 64 native steps with activate/showMenu/setValue/toggle/selectOption/expand/focus/waitUntil, returning a compact AX Diff and per-step receipts).
+3. **Visual Channel (HCU GUI + OCR + Grounder)**: For custom canvases, Electron/WebView content, or dense toolbars, use gui_zoom (1:1 native physical Retina crop), ocr_read (native Vision/WinRT OCR), and locate (routes to dedicated models.computerGrounding when configured, or falls back to visual main model + Retina zoom).
 
-Programmable UI: a visual main model may open with planner:"agent" and use exec {code:"..."}, bypassing independent GUI-model prediction. Default planner:"gui" retains step/run. Close before changing planner/model. In agent mode use exec for visual observations; observe(question), step and run require the GUI planner.
+## Multi-Window Workspace & Delivery Modes
+- Use add_window to attach additional authorized applications/windows to the same session, and switch_window (targetKey) to switch active targets without tearing down the session or losing cross-window memory.
+- Default deliveryMode is "background" (non-intrusive). If an app explicitly returns COMPUTER_BACKGROUND_INPUT_UNSUPPORTED and the user authorizes foreground control, call set_delivery_mode with "managed_foreground". The native Input Arbiter immediately yields and pauses if the human moves the mouse or types, and the OS-level emergency Stop hotkey halts execution instantly.
+
+## Programmable UI (planner:"agent" + exec)
+Open with planner:"agent" and inspect:true to drive QuickJS exec directly with the visual main model. Available async ui.* methods: observe, resolve, axQuery, axBatch, zoom, ocr, locate, switchWindow, remember, act, batch, selectOption, waitFor, verify, emitScreenshot. Always await every ui.* call. Start each exec that acts with await ui.observe({}).
+
 
 Use inspect:true on a programmable open to receive the authorized window's initial accessibility context along with readiness. Plan the first exec from those labels. Start that exec with ui.observe to obtain the current snapshot and use its refs for all inputs. If the controls needed for the first action are clear from the opening context, perform that action in the first exec and verify its result there.
 

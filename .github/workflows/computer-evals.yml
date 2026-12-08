@@ -5,6 +5,8 @@ on:
   pull_request:
     paths:
       - 'src/computer/**'
+      - 'electron/computer/**'
+      - 'native/xopc-desktop-driver/**'
       - 'scripts/osworld/**'
       - 'scripts/compare-computer-evaluations.mts'
       - 'scripts/__tests__/computer-evaluation-cli.test.ts'
@@ -17,6 +19,8 @@ on:
     branches: [main, master]
     paths:
       - 'src/computer/**'
+      - 'electron/computer/**'
+      - 'native/xopc-desktop-driver/**'
       - 'scripts/osworld/**'
       - 'scripts/compare-computer-evaluations.mts'
       - 'scripts/__tests__/computer-evaluation-cli.test.ts'
@@ -43,8 +47,15 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/xopc-desktop-driver
       - run: pnpm install --frozen-lockfile
+      - name: Run Rust desktop driver workspace tests
+        run: cargo test --workspace
+        working-directory: native/xopc-desktop-driver
       - name: Check OSWorld protocol and reports without model or desktop calls
         run: pnpm run computer:osworld:check
-      - name: Check shared Computer Use adapters and native report comparisons
-        run: pnpm exec vitest run src/computer/__tests__/keyboard.test.ts src/computer/__tests__/model-adapter.test.ts src/computer/__tests__/evaluation.test.ts src/computer/__tests__/evaluation-harness.test.ts src/computer/__tests__/evaluation-comparison.test.ts scripts/__tests__/computer-evaluation-cli.test.ts scripts/__tests__/osworld-bridge.test.ts
+      - name: Check shared Computer Use adapters, HCU v2 runtime, and native report comparisons
+        run: pnpm exec vitest run src/computer/__tests__/keyboard.test.ts src/computer/__tests__/model-adapter.test.ts src/computer/__tests__/hcu-v2.test.ts src/computer/__tests__/evaluation.test.ts src/computer/__tests__/evaluation-harness.test.ts src/computer/__tests__/evaluation-comparison.test.ts electron/computer/__tests__/desktop-host.test.ts scripts/__tests__/computer-evaluation-cli.test.ts scripts/__tests__/osworld-bridge.test.ts

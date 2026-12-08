@@ -5,13 +5,14 @@ import { describe, expect, it } from 'vitest';
 import { dependencyRecords, windowsSigningBoundary, createDesktopInventory } from '../electron-dependency-inventory.mjs';
 
 describe('artifact dependency and signature boundaries', () => {
-  it.each(['resources/bin/cua-driver.exe', 'resources/bin/rg.exe', 'resources/app.asar.unpacked/node_modules/a/native.node', 'third-party.dll'])('does not authorize re-signing upstream %s', file => {
+  it.each(['resources/bin/rg.exe', 'resources/app.asar.unpacked/node_modules/a/native.node', 'third-party.dll'])('does not authorize re-signing upstream %s', file => {
     expect(windowsSigningBoundary(file)).toBe('third-party-do-not-resign');
   });
   it('requires explicit approval for launchers/installers and rejects traversal', () => {
     expect(windowsSigningBoundary('xopc.exe')).toContain('requires-approval');
     expect(windowsSigningBoundary('xopc-0.0.439-arm64.exe', 'installer')).toContain('requires-approval');
     expect(windowsSigningBoundary('resources/bin/voice-hotkey-helper.exe')).toBe('project-built-helper');
+    expect(windowsSigningBoundary('resources/bin/xopc-desktop-driver.exe')).toBe('project-built-helper');
     expect(windowsSigningBoundary('../xopc.exe')).toBe('reject');
   });
   it('retains source, version, declared licenses and actual notice text from bundle input packages', () => {
