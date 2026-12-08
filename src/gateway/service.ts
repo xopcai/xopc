@@ -222,7 +222,29 @@ export class GatewayService {
   };
   private readonly managedBrowserRuntimes = new Map<string, BrowserRuntime>();
   readonly embeddedBrowserGrants = new EmbeddedBrowserGrantRegistry();
-  readonly browserPreviews = new BrowserPreviewRuntime((conversationId) => this.agentRunner?.getActiveRunId(conversationId));
+  readonly browserPreviews = new BrowserPreviewRuntime(
+    (conversationId) => this.agentRunner?.getActiveRunId(conversationId),
+    (conversationId, target, available) => {
+      if (this.managedBrowserLive.available(conversationId)) return;
+      const payload = {
+        conversationId,
+        available,
+        mode: 'extension' as const,
+        interactive: false,
+        webrtcAvailable: available,
+        status: available ? ('running' as const) : ('ended' as const),
+        browserSessionId: target?.browserSessionId,
+        url: target?.origin ?? '',
+        title: target?.origin ?? '',
+        viewport: { width: 1280, height: 720, dpr: 1, preset: 'desktop' as const, version: 1 },
+        ownControl: false,
+        controlEpoch: 0,
+        privacyPaused: false,
+      };
+      this.realtime.broker.publish(`session:${conversationId}`, 'browser.live.updated', payload);
+      this.realtime.broker.publish('sessions', 'browser.live.updated', payload);
+    },
+  );
   readonly managedBrowserLive = new ManagedBrowserLiveRuntime({
     isRunActive: (conversationId) => Boolean(this.agentRunner?.getActiveRunId(conversationId)),
     waitForIdle: (conversationId) => this.managedBrowserRuntimes.get(conversationId)?.waitForIdle(conversationId) ?? Promise.resolve(),
