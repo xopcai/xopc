@@ -42,9 +42,14 @@ function shouldStripProxy(value) {
 
 const extra = process.argv.slice(2);
 const electronPlatform = extra.includes('--mac') ? 'darwin' : extra.includes('--win') ? 'win32' : extra.includes('--linux') ? 'linux' : process.platform;
+const electronArch = extra.includes('--arm64') ? 'arm64' : extra.includes('--x64') ? 'x64' : process.arch;
 const env = loadElectronSigningEnv(root, process.env, electronPlatform);
 if (electronPlatform === 'win32' && env.XOPC_WINDOWS_SIGNING_PROVIDER === 'signpath') {
   throw new Error('SignPath production signing is disabled until its artifact allowlist, reviewer approval and credentials are configured; no PFX fallback is allowed');
+}
+if (electronPlatform === 'win32' && electronArch === 'arm64') {
+  // The bundled NSIS extractor supports BCJ2 but skips executables encoded with 7-Zip's ARM64 filter.
+  env.ELECTRON_BUILDER_7Z_FILTER = 'BCJ2';
 }
 const yaml = requireRoot('js-yaml');
 const config = yaml.load(readFileSync(packConfig, 'utf8'));
@@ -72,7 +77,6 @@ const hasPublishFlag = extra.some((a) => a === '--publish' || a.startsWith('--pu
 const publishArgs =
   process.env['ELECTRON_PUBLISH'] === '1' || hasPublishFlag ? [] : ['--publish', 'never'];
 
-const electronArch = extra.includes('--arm64') ? 'arm64' : extra.includes('--x64') ? 'x64' : process.arch;
 const compatibility = spawnSync(process.execPath, [join(root, 'scripts/verify-electron-gateway-compatibility.mjs')], {
   stdio: 'inherit', cwd: root, env,
 });
