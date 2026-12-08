@@ -25,3 +25,11 @@ it('keeps inferred visual function-tool models in chat, vision and computer choi
     expect(buildPickerModels([model], filter, '')).toEqual([model]);
   }
 });
+
+it('includes dedicated grounders and ordinary vision models in visual grounding choices', () => {
+  const grounder: ConfiguredModel = { id: 'custom/grounder', name: 'Grounder', provider: 'custom', vision: true,
+    computerUse: { profile: 'grounder-v1', dedicated: true } };
+  const textOnly: ConfiguredModel = { id: 'custom/text', name: 'Text', provider: 'custom', vision: false };
+  expect(buildPickerModels([models[0], grounder, textOnly], 'computer-grounding', textOnly.id).map(model => model.id))
+    .toEqual(['xopc-cloud/advanced', grounder.id]);
+});

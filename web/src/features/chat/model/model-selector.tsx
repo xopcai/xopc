@@ -27,7 +27,7 @@ import {
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
 
-import { buildPickerModels } from './model-selector.utils';
+import { buildPickerModels, type ModelCapabilitiesFilter } from './model-selector.utils';
 
 function haystack(m: ConfiguredModel): string {
   return `${m.id} ${m.name} ${Object.values(m.displayNames ?? {}).join(' ')} ${m.provider}`.toLowerCase();
@@ -83,7 +83,7 @@ export function ModelSelector({
   models?: ConfiguredModel[];
   modelsLoading?: boolean;
   modelsError?: unknown;
-  capabilitiesFilter?: 'vision' | 'computer-use';
+  capabilitiesFilter?: ModelCapabilitiesFilter;
   outOfFilterNote?: string;
   registryEmptyHint?: string;
   /** Adds a first option that clears the current model selection. */
@@ -132,7 +132,7 @@ export function ModelSelector({
     [models, capabilitiesFilter, valueTrimmed],
   );
 
-  const showSearch = capabilitiesFilter === 'computer-use' || pickerModels.length > 10;
+  const showSearch = capabilitiesFilter === 'computer-use' || capabilitiesFilter === 'computer-grounding' || pickerModels.length > 10;
   const filtered = useMemo(
     () => modelsMatchingQuery(pickerModels, showSearch ? query : ''),
     [pickerModels, query, showSearch],
