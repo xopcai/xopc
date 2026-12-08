@@ -1,0 +1,13 @@
+[package]
+name = "xopc-driver-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+image = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+xopc-driver-core = { path = "../driver-core" }
+xopc-driver-protocol = { path = "../driver-protocol" }

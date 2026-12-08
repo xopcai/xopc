@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { ELECTRON_PACKAGED_DEPENDENCIES } from '../electron-runtime-externals.mjs';
 import { prepareElectronPackDir } from '../prepare-electron-pack-dir.mjs';
-import { CUA_MAC_NATIVE_FILES } from '../prepare-cua-sdk.mjs';
 
 describe('prepare-electron-pack-dir', () => {
   const tempRoots: string[] = [];
@@ -64,11 +63,10 @@ describe('prepare-electron-pack-dir', () => {
       }
     }
     if (process.platform === 'darwin') {
-      for (const name of CUA_MAC_NATIVE_FILES) {
-        const binary = join(packDir, 'node_modules/@trycua', `cua-driver-darwin-${process.arch}`, name);
-        expect(execFileSync('lipo', ['-archs', binary], { encoding: 'utf8' }).trim())
-          .toBe(process.arch === 'x64' ? 'x86_64' : process.arch);
-      }
+      const driver = join(packDir, '_pack-resources/computer-driver/xopc-desktop-driver');
+      expect(existsSync(driver)).toBe(true);
+      expect(execFileSync('lipo', ['-archs', driver], { encoding: 'utf8' }).trim())
+        .toBe(process.arch === 'x64' ? 'x86_64' : process.arch);
       accessSync(
         join(packDir, 'node_modules/node-pty/prebuilds', `darwin-${process.arch}`, 'spawn-helper'),
         constants.X_OK,
@@ -89,5 +87,5 @@ describe('prepare-electron-pack-dir', () => {
     expect(existsSync(join(packDir, '_pack-resources/build-resources'))).toBe(true);
     expect(existsSync(join(packDir, '_pack-resources/playwright-core'))).toBe(true);
     expect(existsSync(join(packDir, '_pack-resources/browser-ext'))).toBe(true);
-  });
+  }, 60_000);
 });

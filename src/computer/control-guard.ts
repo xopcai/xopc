@@ -1,8 +1,38 @@
-/** Process-local admission gate; authority itself remains in the desktop broker. */
+/**
+ * Task Capability Envelope for xopc-HCU three-channel collaboration.
+ * Allows controlled Programmatic (workspace file/data/browser/read-only) tools to cooperate
+ * with active Semantic (AX) and Visual (GUI) desktop sessions while still blocking unauthorized
+ * shell execution or raw internal driver bypasses.
+ */
 const owners = new Map<string, () => Promise<void>>();
-export function enterComputerControl(owner: string, close: () => Promise<void>): void { owners.set(owner, close); }
-export function leaveComputerControl(owner: string): void { owners.delete(owner); }
-export function isComputerControlActive(owner: string): boolean { return owners.has(owner); }
-/** Built-in manuals are static, read-only text; they cannot operate another surface. */
-export function isComputerLeaseTool(name: string): boolean { return ['computer_use', 'clarify', 'tool_manual'].includes(name); }
-export async function stopComputerControl(owner: string): Promise<void> { await owners.get(owner)?.(); }
+
+const CORE_LEASE_TOOLS = new Set(['computer_use', 'clarify', 'tool_manual']);
+const HCU_COOPERATIVE_TOOLS = new Set([
+  'read_file',
+  'write_file',
+  'edit_file',
+  'list_dir',
+  'find_files',
+  'grep_search',
+  'browser_use',
+]);
+
+export function enterComputerControl(owner: string, close: () => Promise<void>): void {
+  owners.set(owner, close);
+}
+export function leaveComputerControl(owner: string): void {
+  owners.delete(owner);
+}
+export function isComputerControlActive(owner: string): boolean {
+  return owners.has(owner);
+}
+
+export function isComputerLeaseTool(name: string, options?: { allowHybridEnvelope?: boolean }): boolean {
+  if (CORE_LEASE_TOOLS.has(name)) return true;
+  if (options?.allowHybridEnvelope !== false && HCU_COOPERATIVE_TOOLS.has(name)) return true;
+  return false;
+}
+
+export async function stopComputerControl(owner: string): Promise<void> {
+  await owners.get(owner)?.();
+}

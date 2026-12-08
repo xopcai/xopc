@@ -11,10 +11,7 @@ import {
 } from './electron-runtime-externals.mjs';
 import { prepareNodePtyPackage, resolveNodePtyPackage } from './prepare-node-pty.mjs';
 import { pruneElectronPdfjsRuntime } from './prune-electron-pdfjs-runtime.mjs';
-import { prepareCuaSdkRuntime } from './prepare-cua-sdk.mjs';
-import { COMPUTER_DRIVER_VERSION, computerDriverRelease } from './lib/computer-driver-release.mjs';
 import { createDesktopInventory } from './electron-dependency-inventory.mjs';
-import { createHash } from 'node:crypto';
 import { verifyStagedDesktopPackage } from './electron-package-layout.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -134,41 +131,62 @@ export function stageP2pLinkDaemon(repoRoot, packDirPath, target) {
   return true;
 }
 
-export function thinMacBinary(source, destination, arch, runLipo = spawnSync) {
-  const slice = arch === 'x64' ? 'x86_64' : arch;
-  if (slice !== 'arm64' && slice !== 'x86_64') {
-    throw new Error(`[prepare-electron-pack-dir] Unsupported macOS Computer Use architecture: ${arch}`);
+export function computerDriverRustTarget(platform, arch) {
+  if (platform === 'darwin') {
+    if (arch === 'arm64') return 'aarch64-apple-darwin';
+    if (arch === 'x64') return 'x86_64-apple-darwin';
   }
-  const result = runLipo('lipo', [source, '-thin', slice, '-output', destination], {
-    encoding: 'utf8',
-  });
-  if ((result.status ?? 1) !== 0) {
-    const reason = result.error?.message ?? result.stderr?.trim() ?? 'unknown lipo failure';
-    throw new Error(`[prepare-electron-pack-dir] Failed to thin Computer Use driver for ${arch}: ${reason}`);
+  if (platform === 'win32') {
+    if (arch === 'x64') return 'x86_64-pc-windows-msvc';
+    if (arch === 'arm64') return 'aarch64-pc-windows-msvc';
   }
-  chmodSync(destination, 0o755);
+  if (platform === 'linux') {
+    if (arch === 'x64') return 'x86_64-unknown-linux-gnu';
+    if (arch === 'arm64') return 'aarch64-unknown-linux-gnu';
+  }
+  throw new Error(`[prepare-electron-pack-dir] Unsupported Computer Use target: ${platform}-${arch}`);
 }
 
-export function stageComputerDriver(repoRoot, packDirPath, target, thinBinary = thinMacBinary) {
+export function stageComputerDriver(repoRoot, packDirPath, target, verifyMacArch = spawnSync) {
   const computerDriverDir = join(packDirPath, '_pack-resources', 'computer-driver');
   mkdirSync(computerDriverDir, { recursive: true });
-  if (target.platform === 'win32') {
-    if (target.arch !== 'x64') return;
-    const release = computerDriverRelease(target.platform, target.arch);
-    for (const [name, digest] of Object.entries(release.files)) {
-      const source = join(repoRoot, '.cache', 'computer-driver', COMPUTER_DRIVER_VERSION, release.cacheDirectory, name);
-      if (!existsSync(source)) throw new Error('Run node scripts/setup-computer-driver.mjs before packaging Windows Computer Use.');
-      if (createHash('sha256').update(readFileSync(source)).digest('hex') !== digest) throw new Error(`Computer driver checksum mismatch: ${name}`);
-      cpSync(source, join(computerDriverDir, name));
-    }
-    cpSync(join(repoRoot, 'electron/resources/computer-driver-LICENSE.txt'), join(computerDriverDir, 'computer-driver-LICENSE.txt'));
-    return;
+  const rustTarget = computerDriverRustTarget(target.platform, target.arch);
+  const binName = target.platform === 'win32' ? 'xopc-desktop-driver.exe' : 'xopc-desktop-driver';
+  const explicit = process.env.XOPC_DESKTOP_DRIVER_BIN?.trim();
+  const matchesHost = target.platform === process.platform && target.arch === process.arch;
+  const candidates = [
+    ...(explicit ? [explicit] : []),
+    join(repoRoot, 'native', 'xopc-desktop-driver', 'target', rustTarget, 'release', binName),
+    ...(matchesHost
+      ? [
+          join(repoRoot, 'native', 'xopc-desktop-driver', 'target', 'release', binName),
+          join(repoRoot, 'dist', 'electron', 'native', binName),
+        ]
+      : []),
+  ];
+  const source = candidates.find((candidate) => existsSync(candidate));
+  if (!source) {
+    throw new Error(
+      `[prepare-electron-pack-dir] Missing ${binName} for ${target.platform}-${target.arch} (${rustTarget}). Run pnpm run computer:driver:build -- --target ${rustTarget} before packaging.`,
+    );
   }
-  if (target.platform !== 'darwin') return;
-  const driver = join(repoRoot, '.cache', 'computer-driver', COMPUTER_DRIVER_VERSION, 'cua-driver');
-  if (!existsSync(driver)) throw new Error('Run node scripts/setup-computer-driver.mjs before packaging macOS Computer Use.');
-  thinBinary(driver, join(computerDriverDir, 'cua-driver'), target.arch);
-  cpSync(join(repoRoot, 'electron/resources/computer-driver-LICENSE.txt'), join(computerDriverDir, 'computer-driver-LICENSE.txt'));
+  const dest = join(computerDriverDir, binName);
+  cpSync(source, dest);
+  if (target.platform !== 'win32') {
+    chmodSync(dest, 0o755);
+  }
+  if (target.platform === 'darwin' && process.platform === 'darwin') {
+    const expectedSlice = target.arch === 'x64' ? 'x86_64' : target.arch;
+    const probe = verifyMacArch('lipo', ['-archs', dest], { encoding: 'utf8' });
+    if ((probe.status ?? 1) === 0) {
+      const slices = String(probe.stdout ?? '').trim().split(/\s+/).filter(Boolean);
+      if (!slices.includes(expectedSlice)) {
+        throw new Error(
+          `[prepare-electron-pack-dir] ${binName} slice mismatch for ${target.arch}: expected ${expectedSlice}, got ${slices.join(' ') || 'unknown'}`,
+        );
+      }
+    }
+  }
 }
 
 export function prepareElectronPackDir(
@@ -193,7 +211,6 @@ export function prepareElectronPackDir(
   writeFileSync(join(packDir, 'package.json'), `${JSON.stringify(minimalPkg, null, 2)}\n`);
 
   installRuntimeDeps(packDir, target);
-  prepareCuaSdkRuntime(packDir, target);
   pruneElectronPdfjsRuntime(packDir);
   // The packaged workbook engine loads Univer through CommonJS. The renderer already bundles its own modules.
   const univerRoot = join(packDir, 'node_modules', '@univerjs');

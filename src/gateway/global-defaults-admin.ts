@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { AgentDefaultsSchema, type AgentDefaults } from '../agent-config/index.js';
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { AgentCatalogService } from '../agent-catalog/service.js';
-import { validateComputerModelChange } from '../computer/model-config.js';
+import { validateComputerGroundingModelChange, validateComputerModelChange } from '../computer/model-config.js';
 import {
   GATEWAY_BUILTIN_TOOLS,
   type GatewayBuiltinToolSummary,
@@ -49,6 +49,7 @@ export function prepareUpdateGlobalDefaults(
   }
   try {
     validateComputerModelChange(parsed.data.models.computerUse, current.models.computerUse);
+    validateComputerGroundingModelChange(parsed.data.models.computerGrounding, current.models.computerGrounding);
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error), status: 400 };
   }

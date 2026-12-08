@@ -13,7 +13,10 @@ function computerWorkerUrl(): URL {
   return workerUrl;
 }
 
-const methods = ['observe', 'resolve', 'batch', 'selectOption', 'act', 'waitFor', 'verify', 'emitScreenshot'] as const;
+const methods = [
+  'observe', 'resolve', 'batch', 'selectOption', 'act', 'waitFor', 'verify', 'emitScreenshot',
+  'axQuery', 'axBatch', 'zoom', 'ocr', 'locate', 'switchWindow', 'remember',
+] as const;
 export type ComputerProgramMethod = typeof methods[number];
 export type ComputerProgramHost = (method: ComputerProgramMethod, args: unknown, signal: AbortSignal) => Promise<unknown>;
 

@@ -10,6 +10,7 @@ on:
       - 'electron/installer-quit.ts'
       - 'electron/gateway-process.ts'
       - 'electron/resources/**'
+      - 'native/xopc-desktop-driver/**'
       - 'scripts/*inventory*'
       - 'scripts/*windows*readiness*'
       - 'scripts/verify-windows-installer-ui.ps1'
@@ -45,6 +46,10 @@ jobs:
         with:
           node-version: 26.12.1
           cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/xopc-desktop-driver
       - run: pnpm install --frozen-lockfile
       - name: Installer process regressions and native legacy upgrade acceptance
         run: |

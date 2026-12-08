@@ -99,18 +99,23 @@ jobs:
           - os: macos-latest
             artifact_name: macos-x64-arm64
             electron_builder_args: '--mac --x64 --arm64'
+            rust_targets: 'x86_64-apple-darwin,aarch64-apple-darwin'
           - os: windows-latest
             artifact_name: windows-x64
             electron_builder_args: '--win --x64'
+            rust_targets: 'x86_64-pc-windows-msvc'
           - os: windows-11-arm
             artifact_name: windows-arm64
             electron_builder_args: '--win --arm64'
+            rust_targets: 'aarch64-pc-windows-msvc'
           - os: ubuntu-latest
             artifact_name: linux-x64
             electron_builder_args: '--linux --x64'
+            rust_targets: 'x86_64-unknown-linux-gnu'
           - os: ubuntu-24.04-arm
             artifact_name: linux-arm64
             electron_builder_args: '--linux appimage --arm64'
+            rust_targets: 'aarch64-unknown-linux-gnu'
 
     steps:
       - name: Checkout
@@ -126,6 +131,16 @@ jobs:
         with:
           node-version: 26.12.1
           cache: pnpm
+
+      - name: Setup Rust toolchain (xopc-desktop-driver)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - name: Cache Rust desktop driver build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/xopc-desktop-driver
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -151,6 +166,8 @@ jobs:
           ELECTRON_BUILDER_BINARIES_MIRROR: https://github.com/electron-userland/electron-builder-binaries/releases/download/
           # Avoid hard-link issues on some Windows runners when packaging.
           USE_HARD_LINKS: false
+          # Build exact Rust desktop driver slice(s) for this matrix job.
+          XOPC_DESKTOP_DRIVER_TARGETS: ${{ matrix.rust_targets }}
           # Signing: only export CSC_* when BOTH secrets are set. Partial config (e.g. CSC_LINK
           # without CSC_KEY_PASSWORD) makes electron-builder attempt import and fail with
           # "empty password" and ".../xopc not a file" on the workspace path.
@@ -249,6 +266,8 @@ jobs:
               exit 1
             fi
             codesign --verify --deep --strict "$app_path"
+            test -x "$app_path/Contents/Resources/bin/xopc-desktop-driver"
+            codesign --verify --strict "$app_path/Contents/Resources/bin/xopc-desktop-driver"
           fi
 
           if [[ "$VERIFY_RELEASE" == true && "${{ matrix.os }}" == windows* ]]; then

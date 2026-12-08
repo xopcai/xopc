@@ -146,6 +146,7 @@ export async function inspectSelfConfig(
               vision: models?.intents?.vision?.primary ?? null,
               imageGeneration: models?.imageGeneration?.primary ?? null,
               computerUse: models?.computerUse?.primary ?? null,
+              computerGrounding: models?.computerGrounding?.primary ?? null,
             },
             readiness: {
               vision: visionPlan?.status ?? 'unknown',

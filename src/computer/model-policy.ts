@@ -13,7 +13,7 @@ export const ComputerServiceLimitsSchema = z.object({
 });
 export type ComputerServiceLimits = z.infer<typeof ComputerServiceLimitsSchema>;
 
-/** OpenAI-compatible language APIs support function tools unless explicitly disabled. */
+/** Resolve the native Computer Use profile across OpenAI, Anthropic, Gemini, and Grounder APIs. */
 export function computerModelProfile(model: unknown) {
   if (!model || typeof model !== 'object') return undefined;
   const value = model as { provider?: string; baseUrl?: string; api?: unknown; input?: unknown; supportsTools?: boolean; computerUse?: { profile?: unknown } };
@@ -23,16 +23,36 @@ export function computerModelProfile(model: unknown) {
     if (!profile.success) return undefined;
     const compatible = profile.data === 'structured-tools-v1'
       ? value.api === 'openai-completions' || value.api === 'openai-responses'
-      : value.api === (profile.data === 'openai-responses-computer-v1' ? 'openai-responses' : 'openai-completions');
+      : profile.data === 'openai-responses-computer-v1'
+        ? value.api === 'openai-responses'
+        : profile.data === 'anthropic-computer-v1'
+          ? value.api === 'anthropic-messages'
+          : profile.data === 'gemini-computer-v1'
+            ? value.api === 'google-generative-ai' || value.api === 'google-gemini-cli' || value.api === 'google-vertex'
+            : profile.data === 'grounder-v1'
+              ? typeof value.api === 'string' && value.api.length > 0
+              : value.api === 'openai-completions';
     return compatible ? profile.data : undefined;
   }
   // Managed catalog and extension entries must declare their own supported protocol.
   if (value.provider === 'xopc-cloud' || value.baseUrl === EXTENSION_PROVIDER_BASE_URL || value.supportsTools === false) return undefined;
-  return value.api === 'openai-completions' || value.api === 'openai-responses' ? 'structured-tools-v1' : undefined;
+  if (value.api === 'openai-completions' || value.api === 'openai-responses') return 'structured-tools-v1';
+  if (value.api === 'anthropic-messages') return 'anthropic-computer-v1';
+  if (value.api === 'google-generative-ai' || value.api === 'google-gemini-cli' || value.api === 'google-vertex') return 'gemini-computer-v1';
+  return undefined;
 }
 
 export function isComputerModel(model: unknown): boolean {
   return computerModelProfile(model) !== undefined;
+}
+
+/** Any vision-capable language model or explicit grounder-v1 model can serve `models.computerGrounding`. */
+export function isComputerGroundingModel(model: unknown): boolean {
+  if (!model || typeof model !== 'object') return false;
+  const value = model as { input?: unknown; api?: unknown; computerUse?: { profile?: unknown } };
+  if (!Array.isArray(value.input) || !value.input.includes('image')) return false;
+  if (value.computerUse?.profile === 'grounder-v1') return true;
+  return typeof value.api === 'string' && value.api.length > 0;
 }
 
 /** Dedicated GUI models should not displace general-purpose models from chat and vision choices. */
@@ -42,5 +62,5 @@ export function isDedicatedComputerModel(model: unknown): boolean {
 }
 
 export function isDedicatedComputerProfile(profile: unknown): boolean {
-  return profile === 'gui-plus-2026-02-26' || profile === 'structured-tools-v1';
+  return profile === 'gui-plus-2026-02-26' || profile === 'structured-tools-v1' || profile === 'grounder-v1';
 }

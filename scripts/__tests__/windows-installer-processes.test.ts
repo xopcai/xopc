@@ -142,7 +142,7 @@ describe.skipIf(!available)('Windows installer PowerShell process handling', () 
   });
 
   it('detects and reaps an orphaned packaged helper without a main process', () => {
-    const helper = { ...processRow(2, join(directory, 'resources', 'bin', 'cua-driver.exe'), 1), Name: 'cua-driver.exe' };
+    const helper = { ...processRow(2, join(directory, 'resources', 'bin', 'xopc-desktop-driver.exe'), 1), Name: 'xopc-desktop-driver.exe' };
     expect(run('check', [helper]).status).toBe(10);
     const forced = run('force', [helper]);
     expect(forced.status).toBe(0);

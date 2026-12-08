@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import {
-  COMPUTER_CONTROL_TOOL, REMOTE_COMPUTER_CONTROL_TOOL, computerActionInputCount, ComputerActionSchema, ComputerTransportTimingSchema, ComputerAppSchema, ComputerWindowSchema, ComputerObservationSchema,
+  COMPUTER_CONTROL_TOOL, REMOTE_COMPUTER_CONTROL_TOOL, computerActionInputCount, ComputerActionSchema,
+  ComputerAxBatchStepSchema, ComputerAxQuerySchema, ComputerBoundsSchema, ComputerDeliveryModeSchema,
+  ComputerOcrBlockSchema, ComputerTransportTimingSchema, ComputerAppSchema, ComputerWindowSchema, ComputerObservationSchema,
   type ActionEnvelope, type ComputerCommand, type ComputerModelBinding,
 } from '@xopcai/computer-control-contract';
 import { hasReviewedDesktopExecutionStop, type ReviewedDesktopExecutionScope } from '../storage/sqlite/desktop-operation-repository.js';
@@ -28,6 +30,7 @@ import { ComputerDiagnosticSchema, ComputerOperationError, computerDiagnostic, c
 import { ComputerStabilityTracker } from './stability-diagnostics.js';
 import { computerTransitionImage } from './transition-image.js';
 import { ComputerScreenshotRegionSchema, cropComputerScreenshot, type ComputerScreenshotRegion } from './screenshot-region.js';
+import { locateVisualElement, type GrounderLocateResult } from './grounder.js';
 import { invokeComputerCommand } from './endpoint-transport.js';
 import { createLogger } from '../utils/logger.js';
 import { ComputerExpectationSchema, ComputerTaskState, verifyComputerExpectation,
@@ -38,13 +41,25 @@ const log = createLogger('ComputerRuntime');
 const Reply = z.object({
   status: z.enum(['pending_authorization', 'ready', 'running', 'pending_action', 'paused', 'stopped']),
   sessionId: z.string(), brokerEpoch: z.string(), generation: z.number().int().nonnegative(),
-  grantId: z.string().optional(), observation: ComputerObservationSchema.optional(),
+  grantId: z.string().optional(),
+  deliveryMode: ComputerDeliveryModeSchema.optional(),
+  activeTargetKey: z.string().optional(),
+  boundTargets: z.array(z.object({ targetKey: z.string(), appId: z.string(), windowId: z.string(), width: z.number(), height: z.number() }).strict()).optional(),
+  observation: ComputerObservationSchema.optional(),
   nativeMs: ComputerNativeTimingSchema.optional(),
   transportTiming: ComputerTransportTimingSchema.optional(),
   errorCode: z.string().optional(),
   diagnostic: ComputerDiagnosticSchema.optional(),
   apps: z.array(ComputerAppSchema).max(100).optional(), windows: z.array(ComputerWindowSchema).max(100).optional(),
-  receipt: z.object({ actionId: z.string(), inputCount: z.number().int().min(1).max(12).optional(), steps: z.array(z.object({ index: z.number().int().min(0).max(11), dispatch: z.enum(['notStarted', 'started', 'completed', 'unknown']) }).strict()).max(12).optional(), dispatch: z.enum(['notStarted', 'started', 'completed', 'unknown']), outcome: z.enum(['applied', 'notApplied', 'unknown']), verification: z.enum(['semantic', 'artifact', 'visual', 'none']), errorCode: z.string().optional() }).optional(),
+  axQuery: z.object({ elementsComplete: z.boolean(), elements: z.array(z.record(z.string(), z.unknown())) }).strict().optional(),
+  axDiff: z.record(z.string(), z.unknown()).optional(),
+  ocrBlocks: z.array(ComputerOcrBlockSchema).optional(),
+  zoom: z.object({
+    width: z.number().int().positive(), height: z.number().int().positive(), scaleFactor: z.number().positive(),
+    imageToWindow: z.tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()]),
+    region: ComputerBoundsSchema,
+  }).strict().optional(),
+  receipt: z.object({ actionId: z.string(), inputCount: z.number().int().min(1).max(64).optional(), steps: z.array(z.object({ index: z.number().int().min(0).max(63), dispatch: z.enum(['notStarted', 'started', 'completed', 'unknown']), errorCode: z.string().optional() }).strict()).max(64).optional(), dispatch: z.enum(['notStarted', 'started', 'completed', 'unknown']), outcome: z.enum(['applied', 'notApplied', 'unknown']), verification: z.enum(['semantic', 'artifact', 'visual', 'none']), errorCode: z.string().optional() }).optional(),
 }).strict();
 type ObservationReply = { value: z.infer<typeof Reply>; frame?: Uint8Array; mimeType?: 'image/png' | 'image/jpeg' };
 type GoalContext = { observation?: ObservationReply; observationsReused: number; stabilityObservations: number; actionsRemaining: number; nativeMs: ComputerNativeTiming };
@@ -65,10 +80,19 @@ export const ComputerUseInputSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('discover'), query: z.string().max(200) }).strict(),
   z.object({ op: z.literal('open'), appRef: z.string().min(1).max(200), windowRef: z.string().min(1).max(200).optional(),
     mode: z.enum(['observe', 'control']), prepare: z.boolean(), planner: z.enum(['gui', 'agent']).optional(),
+    deliveryMode: ComputerDeliveryModeSchema.optional(),
     inspect: z.boolean().optional() }).strict(),
+  z.object({ op: z.literal('add_window'), appRef: z.string().min(1).max(200), windowRef: z.string().min(1).max(200).optional(), prepare: z.boolean() }).strict(),
+  z.object({ op: z.literal('switch_window'), targetKey: z.string().min(1).max(200) }).strict(),
+  z.object({ op: z.literal('set_delivery_mode'), deliveryMode: ComputerDeliveryModeSchema }).strict(),
+  z.object({ op: z.literal('ax_query'), query: ComputerAxQuerySchema }).strict(),
+  z.object({ op: z.literal('ax_batch'), steps: z.array(ComputerAxBatchStepSchema).min(1).max(64) }).strict(),
+  z.object({ op: z.literal('gui_zoom'), region: ComputerBoundsSchema }).strict(),
+  z.object({ op: z.literal('ocr_read'), region: ComputerBoundsSchema.optional() }).strict(),
+  z.object({ op: z.literal('locate'), description: z.string().min(1).max(1000), region: ComputerBoundsSchema.optional() }).strict(),
   z.object({ op: z.literal('observe'), question: z.string().min(1).max(4000).optional(), expect: ComputerExpectationSchema.optional() }).strict(),
   z.object({ op: z.literal('step'), goal: z.string().min(1).max(4000), expect: ComputerExpectationSchema.optional(), flowId: z.uuid().optional() }).strict(),
-  z.object({ op: z.literal('exec'), code: z.string().max(65536), maxActions: z.number().int().min(1).max(12).optional(),
+  z.object({ op: z.literal('exec'), code: z.string().max(65536), maxActions: z.number().int().min(1).max(64).optional(),
     timeoutMs: z.number().int().min(100).max(120000).optional() }).strict(),
   z.object({ op: z.literal('run'), goal: z.string().min(1).max(4000), expect: ComputerExpectationSchema,
     maxActions: z.number().int().min(1).max(12).optional() }).strict(),
@@ -82,6 +106,14 @@ export interface ComputerPublicResult {
   status: string; sessionId: string; output?: string; scriptError?: string; scriptErrorMessage?: string; imageRef?: string; pending?: boolean; summary?: string;
   imageKind?: 'before_after' | 'region';
   imageRegion?: ComputerScreenshotRegion;
+  deliveryMode?: z.infer<typeof ComputerDeliveryModeSchema>;
+  activeTargetKey?: string;
+  boundTargets?: Array<{ targetKey: string; appId: string; windowId: string; width: number; height: number }>;
+  axQuery?: { elementsComplete: boolean; elements: Array<Record<string, unknown>> };
+  axDiff?: Record<string, unknown>;
+  ocrBlocks?: z.infer<typeof ComputerOcrBlockSchema>[];
+  zoom?: { width: number; height: number; scaleFactor: number; imageToWindow: [number, number, number, number, number, number]; region: z.infer<typeof ComputerBoundsSchema> };
+  located?: GrounderLocateResult;
   receipts?: Array<NonNullable<z.infer<typeof Reply>['receipt']>>;
   receipt?: z.infer<typeof Reply>['receipt']; claimedSuccess?: boolean; verified?: boolean;
   verification?: ComputerVerification;
@@ -162,7 +194,9 @@ export class ComputerRuntime {
       const operationSignal = signal ? AbortSignal.any([signal, operation.signal]) : operation.signal;
       const result = input.op === 'exec' ? await this.executeProgram(owner, input, operationSignal, execution)
         : input.op === 'run' ? await this.executeGoal(owner, input, operationSignal, diagnostics)
-        : await this.executeInput(owner, input, operationSignal, diagnostics);
+        : ['add_window', 'switch_window', 'set_delivery_mode', 'ax_query', 'ax_batch', 'gui_zoom', 'ocr_read', 'locate'].includes(input.op)
+          ? await this.executeHcu(owner, input as Extract<ComputerUseInput, { op: 'add_window' | 'switch_window' | 'set_delivery_mode' | 'ax_query' | 'ax_batch' | 'gui_zoom' | 'ocr_read' | 'locate' }>, operationSignal, execution)
+        : await this.executeInput(owner, input as Exclude<ComputerUseInput, { op: 'close' | 'report' | 'flows' | 'forget_flow' | 'run' | 'exec' | 'add_window' | 'switch_window' | 'set_delivery_mode' | 'ax_query' | 'ax_batch' | 'gui_zoom' | 'ocr_read' | 'locate' }>, operationSignal, diagnostics);
       if (result.errorCode) diagnostics?.fail(new Error(result.errorCode), diagnostics.phase, result.receipt?.dispatch ?? 'notStarted');
       if (diagnostics && !this.sessions.has(owner)) this.retainReport(owner, diagnostics);
       return { ...result, ...(diagnostics ? { reportId: diagnostics.snapshot().reportId,
@@ -226,6 +260,60 @@ export class ComputerRuntime {
         if (JSON.stringify(computerAgentTurn(owner).binding) !== JSON.stringify(s.binding)) throw new Error('COMPUTER_AGENT_MODEL_CHANGED');
         await turn.authorize?.(method, args);
         const hostResult = await (async () => {
+        if (method === 'axQuery') {
+          const query = ComputerAxQuerySchema.parse(args ?? {});
+          const reply = await this.send(s, { op: 'ax_query', sessionId: s.id, owner, query }, callSignal);
+          return reply.value.axQuery ?? { elementsComplete: false, elements: [] };
+        }
+        if (method === 'axBatch') {
+          if (s.mode === 'observe') throw new Error('COMPUTER_READ_ONLY');
+          const value = z.object({ steps: z.array(ComputerAxBatchStepSchema).min(1).max(64) }).strict().parse(args);
+          const statusReply = await this.send(s, { op: 'status', sessionId: s.id, owner }, callSignal);
+          if (!statusReply.value.grantId) throw new Error('COMPUTER_NOT_READY');
+          const reply = await this.send(s, {
+            op: 'ax_batch', sessionId: s.id, owner,
+            actionId: randomUUID(), generation: statusReply.value.generation, grantId: statusReply.value.grantId,
+            steps: value.steps,
+          }, callSignal);
+          if (reply.value.receipt) receipts.push(reply.value.receipt);
+          return { status: reply.value.status, axDiff: reply.value.axDiff, receipt: reply.value.receipt, ...(reply.value.errorCode ? { errorCode: reply.value.errorCode } : {}) };
+        }
+        if (method === 'zoom') {
+          const value = z.object({ region: ComputerBoundsSchema }).strict().parse(args);
+          const reply = await this.send(s, { op: 'gui_zoom', sessionId: s.id, owner, region: value.region }, callSignal);
+          try {
+            if (reply.frame && reply.mimeType) {
+              retainFrame(reply.frame, reply.mimeType, {
+                imageKind: 'region',
+                imageRegion: {
+                  x: Math.round(value.region.x), y: Math.round(value.region.y),
+                  width: Math.round(value.region.width), height: Math.round(value.region.height),
+                },
+              });
+            }
+            return { zoom: reply.value.zoom, attached: Boolean(reply.frame) };
+          } finally { reply.frame?.fill(0); }
+        }
+        if (method === 'ocr') {
+          const value = z.object({ region: ComputerBoundsSchema.optional() }).strict().parse(args ?? {});
+          const reply = await this.send(s, { op: 'ocr_read', sessionId: s.id, owner, ...(value.region ? { region: value.region } : {}) }, callSignal);
+          return { blocks: reply.value.ocrBlocks ?? [] };
+        }
+        if (method === 'locate') {
+          const value = z.object({ description: z.string().min(1).max(1000), region: ComputerBoundsSchema.optional() }).strict().parse(args);
+          const located = await this.locateOnSession(owner, s, value.description, value.region, callSignal, execution?.toolCallId);
+          return located;
+        }
+        if (method === 'switchWindow') {
+          const value = z.object({ targetKey: z.string().min(1).max(200) }).strict().parse(args);
+          const reply = await this.send(s, { op: 'switch_window', sessionId: s.id, owner, targetKey: value.targetKey }, callSignal);
+          return { activeTargetKey: reply.value.activeTargetKey, boundTargets: reply.value.boundTargets };
+        }
+        if (method === 'remember') {
+          const value = z.object({ kind: z.enum(['requirement', 'progress']), text: z.string().min(1).max(600) }).strict().parse(args);
+          s.task.addNote(value.kind, value.text);
+          return { notes: s.task.notes };
+        }
         if (method === 'selectOption') {
           if (s.mode === 'observe') throw new Error('COMPUTER_READ_ONLY');
           return selectNativeOption(args, host, {
@@ -395,7 +483,133 @@ export class ComputerRuntime {
       this.sessions.get(owner)?.adapter?.reset?.();
     }
   }
-  private async executeInput(owner: string, input: Exclude<ComputerUseInput, { op: 'close' | 'report' | 'flows' | 'forget_flow' | 'run' | 'exec' }>, signal: AbortSignal,
+  private async executeHcu(
+    owner: string,
+    input: Extract<ComputerUseInput, { op: 'add_window' | 'switch_window' | 'set_delivery_mode' | 'ax_query' | 'ax_batch' | 'gui_zoom' | 'ocr_read' | 'locate' }>,
+    signal: AbortSignal,
+    execution?: { toolCallId: string },
+  ): Promise<ComputerPublicResult> {
+    const s = this.sessions.get(owner);
+    if (!s) throw new Error('COMPUTER_OPEN_REQUIRED');
+    const combined = AbortSignal.any([signal, s.controller.signal]);
+    if (input.op === 'add_window') {
+      const reply = await this.send(s, { op: 'add_window', sessionId: s.id, owner, appRef: input.appRef, prepare: input.prepare, ...(input.windowRef ? { windowRef: input.windowRef } : {}) }, combined);
+      return { ...this.present(reply.value), budget: this.budget(s) };
+    }
+    if (input.op === 'switch_window') {
+      const reply = await this.send(s, { op: 'switch_window', sessionId: s.id, owner, targetKey: input.targetKey }, combined);
+      return { ...this.present(reply.value), budget: this.budget(s) };
+    }
+    if (input.op === 'set_delivery_mode') {
+      const reply = await this.send(s, { op: 'set_delivery_mode', sessionId: s.id, owner, deliveryMode: input.deliveryMode }, combined);
+      return { ...this.present(reply.value), budget: this.budget(s) };
+    }
+    if (input.op === 'ax_query') {
+      const reply = await this.send(s, { op: 'ax_query', sessionId: s.id, owner, query: input.query }, combined);
+      return { ...this.present(reply.value), budget: this.budget(s) };
+    }
+    if (input.op === 'ax_batch') {
+      if (s.mode === 'observe') throw new Error('COMPUTER_READ_ONLY');
+      const status = await this.send(s, { op: 'status', sessionId: s.id, owner }, combined);
+      if (status.value.status !== 'ready' || !status.value.grantId) return this.present(status.value);
+      const reply = await this.send(s, {
+        op: 'ax_batch', sessionId: s.id, owner,
+        actionId: randomUUID(), generation: status.value.generation, grantId: status.value.grantId,
+        steps: input.steps,
+      }, combined);
+      if (reply.value.receipt?.dispatch === 'completed') s.actions += input.steps.length;
+      return { ...this.present(reply.value), budget: this.budget(s) };
+    }
+    if (input.op === 'gui_zoom') {
+      const reply = await this.send(s, { op: 'gui_zoom', sessionId: s.id, owner, region: input.region }, combined);
+      try {
+        let imageRef: string | undefined;
+        if (reply.frame && reply.mimeType && execution?.toolCallId) {
+          try { imageRef = retainComputerFrame(owner, execution.toolCallId, reply.frame, reply.mimeType); } catch { /* Non-agent turn */ }
+        }
+        return {
+          ...this.present(reply.value),
+          ...(imageRef ? {
+            imageRef,
+            imageKind: 'region' as const,
+            imageRegion: {
+              x: Math.round(input.region.x), y: Math.round(input.region.y),
+              width: Math.round(input.region.width), height: Math.round(input.region.height),
+            },
+          } : {}),
+          budget: this.budget(s),
+        };
+      } finally { reply.frame?.fill(0); }
+    }
+    if (input.op === 'ocr_read') {
+      const reply = await this.send(s, { op: 'ocr_read', sessionId: s.id, owner, ...(input.region ? { region: input.region } : {}) }, combined);
+      return { ...this.present(reply.value), budget: this.budget(s) };
+    }
+    const located = await this.locateOnSession(owner, s, input.description, input.region, combined, execution?.toolCallId);
+    return {
+      status: located.result.status === 'grounded' ? 'ready' : 'observation_required',
+      sessionId: s.id,
+      located: located.result,
+      ...(located.imageRef ? { imageRef: located.imageRef } : {}),
+      ...(located.imageKind ? { imageKind: located.imageKind } : {}),
+      ...(located.imageRegion ? { imageRegion: located.imageRegion } : {}),
+      budget: this.budget(s),
+    };
+  }
+  private async locateOnSession(
+    owner: string,
+    s: Session,
+    description: string,
+    region: z.infer<typeof ComputerBoundsSchema> | undefined,
+    signal: AbortSignal,
+    toolCallId?: string,
+  ): Promise<{
+    result: GrounderLocateResult;
+    imageRef?: string;
+    imageKind?: 'region';
+    imageRegion?: ComputerScreenshotRegion;
+  }> {
+    const effective = resolveEffectiveAgentConfigForSession(owner).config;
+    const groundingModelRef = effective.models.computerGrounding?.primary;
+    const reply = region
+      ? await this.send(s, { op: 'gui_zoom', sessionId: s.id, owner, region }, signal)
+      : await this.send(s, { op: 'observe', sessionId: s.id, owner }, signal);
+    try {
+      if (!reply.frame || !reply.mimeType) throw new Error('COMPUTER_FRAME_REQUIRED');
+      const width = reply.value.zoom?.width ?? reply.value.observation?.imageWidth;
+      const height = reply.value.zoom?.height ?? reply.value.observation?.imageHeight;
+      if (!width || !height) throw new Error('COMPUTER_FRAME_REQUIRED');
+      const result = await locateVisualElement({
+        description,
+        image: reply.frame,
+        mimeType: reply.mimeType,
+        width,
+        height,
+        region,
+        groundingModelRef,
+      }, signal);
+      let imageRef: string | undefined;
+      if (result.status === 'fallback_main_model' && toolCallId) {
+        try { imageRef = retainComputerFrame(owner, toolCallId, reply.frame, reply.mimeType); } catch { /* Non-agent turn */ }
+      }
+      return {
+        result,
+        ...(imageRef ? {
+          imageRef,
+          ...(region ? {
+            imageKind: 'region' as const,
+            imageRegion: {
+              x: Math.round(region.x), y: Math.round(region.y),
+              width: Math.round(region.width), height: Math.round(region.height),
+            },
+          } : {}),
+        } : {}),
+      };
+    } finally {
+      reply.frame?.fill(0);
+    }
+  }
+  private async executeInput(owner: string, input: Exclude<ComputerUseInput, { op: 'close' | 'report' | 'flows' | 'forget_flow' | 'run' | 'exec' | 'add_window' | 'switch_window' | 'set_delivery_mode' | 'ax_query' | 'ax_batch' | 'gui_zoom' | 'ocr_read' | 'locate' }>, signal: AbortSignal,
     diagnostics?: ComputerSessionDiagnostics, goalContext?: GoalContext): Promise<ComputerPublicResult> {
     signal.throwIfAborted();
     const config = this.getConfig();
@@ -472,7 +686,7 @@ export class ComputerRuntime {
       if (input.op === 'open') {
         if ((input.planner === 'agent') !== ('planner' in s.binding) || input.appRef !== s.appRef || input.windowRef !== s.windowRef || input.mode !== s.mode || input.prepare !== s.prepare) throw new Error('COMPUTER_CLOSE_BEFORE_TARGET_CHANGE');
         let reply = await this.send(s, { op: 'open', sessionId: s.id, owner, appRef: s.appRef, mode: s.mode, prepare: s.prepare,
-          ...(s.windowRef ? { windowRef: s.windowRef } : {}), model: s.binding }, signal);
+          ...(s.windowRef ? { windowRef: s.windowRef } : {}), ...(input.deliveryMode ? { deliveryMode: input.deliveryMode } : {}), model: s.binding }, signal);
         if (reply.value.errorCode) s.diagnostics.fail(new Error(reply.value.errorCode), 'open', 'notStarted');
         try {
           if (input.inspect && reply.value.status === 'ready' && !reply.value.errorCode) {
@@ -555,6 +769,7 @@ export class ComputerRuntime {
           const proposal = await s.diagnostics.measure('model', () => predictComputerStep(s.adapter!, { goal: predictionInput.op === 'observe' ? predictionInput.question! : predictionInput.goal, readOnly: predictionInput.op === 'observe', image: observedFrame, mimeType: observedMimeType,
             interactionOnly,
             width: o.imageWidth, height: o.imageHeight, summary: o.summary, stateDigest: o.stateDigest,
+            observationMemory: { notes: s.task.notes, capture: note => s!.task.addNote(note.kind, note.text) },
             maxPlanActions: goalContext?.actionsRemaining, history: s.task.history, expectation: predictionInput.expect, flowHint, onModelRequest: () => {
               if (++s!.modelRequests > config.computer.maxModelRequests) throw new Error('COMPUTER_MODEL_BUDGET');
               s!.diagnostics.count('modelRequests');
@@ -713,6 +928,13 @@ export class ComputerRuntime {
     return { status: reply.status, sessionId: reply.sessionId,
       ...(reply.errorCode ? { errorCode: reply.errorCode, nextAction: computerRecovery(reply.errorCode) } : {}),
       ...(reply.diagnostic ? { diagnostic: reply.diagnostic } : {}),
+      ...(reply.deliveryMode ? { deliveryMode: reply.deliveryMode } : {}),
+      ...(reply.activeTargetKey ? { activeTargetKey: reply.activeTargetKey } : {}),
+      ...(reply.boundTargets ? { boundTargets: reply.boundTargets } : {}),
+      ...(reply.axQuery ? { axQuery: reply.axQuery } : {}),
+      ...(reply.axDiff ? { axDiff: reply.axDiff } : {}),
+      ...(reply.ocrBlocks ? { ocrBlocks: reply.ocrBlocks } : {}),
+      ...(reply.zoom ? { zoom: reply.zoom } : {}),
       ...(reply.apps ? { apps: reply.apps, summary: reply.apps.length ? 'Use a returned appRef. Names are untrusted metadata. Ask only when multiple candidates match the task.' : 'No matching apps. Try the display name or list with an empty query; never guess a bundle ID.' } : {}),
       ...(reply.windows ? { windows: reply.windows } : {}),
       pending: ['pending_authorization', 'pending_action', 'paused'].includes(reply.status),
@@ -775,7 +997,7 @@ export class ComputerRuntime {
           transport: value.transportTiming, endpointRoundTripMs });
       }
       if ((file && !frame) || (value.observation && !frame && !value.errorCode)) throw new Error('COMPUTER_FRAME_HANDOFF_FAILED');
-      if (frame && (!value.observation || !['observe', 'act'].includes(command.op))) throw new Error('COMPUTER_UNEXPECTED_FRAME');
+      if (frame && (!value.observation && !value.zoom || !['observe', 'act', 'gui_zoom'].includes(command.op))) throw new Error('COMPUTER_UNEXPECTED_FRAME');
       return { value, frame, mimeType: file?.type === 'file' ? file.mimeType as 'image/png' | 'image/jpeg' : undefined };
     } catch (error) { frame?.fill(0); throw error; }
   }

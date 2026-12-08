@@ -65,6 +65,7 @@ export const AgentModelsDefaultsSchema = z.preprocess(
     intents: ModelIntentRoutesSchema.default({}),
     imageUnderstanding: ModelRouteSchema.optional(),
     computerUse: ComputerModelRouteSchema.optional(),
+    computerGrounding: ComputerModelRouteSchema.optional(),
     imageGeneration: ImageGenerationRouteSchema.optional(),
   }).strict(),
 );
@@ -77,6 +78,7 @@ export const AgentModelsOverrideSchema = z.preprocess(
     intents: ModelIntentOverridesSchema.optional(),
     imageUnderstanding: ModelRouteSchema.nullable().optional(),
     computerUse: ComputerModelRouteSchema.nullable().optional(),
+    computerGrounding: ComputerModelRouteSchema.nullable().optional(),
     imageGeneration: ImageGenerationRouteSchema.nullable().optional(),
   }).strict(),
 );

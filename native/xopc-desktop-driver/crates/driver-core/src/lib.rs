@@ -1,0 +1,1322 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+use xopc_driver_protocol::*;
+
+#[derive(Debug, Error)]
+pub enum DriverError {
+    #[error("{0}")]
+    Coded(&'static str),
+    #[error("{code}: {detail}")]
+    Detailed { code: &'static str, detail: String },
+}
+
+impl DriverError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Coded(c) => c,
+            Self::Detailed { code, .. } => code,
+        }
+    }
+}
+
+pub type DriverResult<T> = Result<T, DriverError>;
+
+#[derive(Debug, Clone)]
+pub struct AxInspectOptions {
+    pub max_elements: usize,
+    pub max_depth: u32,
+    pub include_offscreen: bool,
+}
+
+impl Default for AxInspectOptions {
+    fn default() -> Self {
+        Self {
+            max_elements: 600,
+            max_depth: 16,
+            include_offscreen: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CaptureOptions {
+    pub max_dimension: Option<u32>,
+    pub region: Option<Bounds>,
+    pub native_scale: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct LiveElementBinding {
+    pub pid: u32,
+    pub window_id: String,
+    pub element_index: u64,
+    pub role: String,
+    pub label: Option<String>,
+    pub bounds: Option<Bounds>,
+    pub semantic_actions: Vec<String>,
+    pub password: bool,
+    pub read_only: bool,
+    pub enabled: bool,
+    pub in_web_content: bool,
+    pub input_allowed: bool,
+    pub generation: u64,
+}
+
+pub trait PlatformBackend: Send + Sync {
+    fn platform_name(&self) -> &'static str;
+    fn capabilities(&self) -> Vec<String>;
+    fn check_permissions(&self, host_bundle_id: &str) -> DriverResult<PermissionStatus>;
+    fn list_apps(&self, query: Option<&str>, running_only: bool) -> DriverResult<Vec<AppEntry>>;
+    fn list_windows(&self, pid: u32, include_child_surfaces: bool) -> DriverResult<Vec<WindowEntry>>;
+    fn process_identity(&self, pid: u32) -> DriverResult<String>;
+    fn prepare_app(&self, app_id: &str) -> DriverResult<()>;
+    fn focus_window(&self, window: &WindowEntry) -> DriverResult<()>;
+    fn inspect_ax(&self, window: &WindowEntry, opts: &AxInspectOptions) -> DriverResult<AxSnapshot>;
+    fn perform_ax(
+        &self,
+        window: &WindowEntry,
+        binding: &LiveElementBinding,
+        step: &AxBatchStep,
+        delivery_mode: DeliveryMode,
+    ) -> DriverResult<()>;
+    fn capture_window(&self, window: &WindowEntry, opts: &CaptureOptions) -> DriverResult<CaptureFrame>;
+    fn perform_gui(
+        &self,
+        window: &WindowEntry,
+        action: &GuiAction,
+        delivery_mode: DeliveryMode,
+    ) -> DriverResult<()>;
+    fn ocr_window(&self, window: &WindowEntry, region: Option<Bounds>) -> DriverResult<Vec<OcrBlock>>;
+    fn arm_input_arbiter(&self, stop_flag: Arc<AtomicBool>, human_flag: Arc<AtomicBool>) -> DriverResult<()>;
+    fn disarm_input_arbiter(&self);
+    fn emergency_release_inputs(&self);
+}
+
+pub fn is_denied_sensitive_app(app_id: &str) -> bool {
+    let lower = app_id.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "com.apple.terminal"
+            | "com.apple.systempreferences"
+            | "com.apple.keychainaccess"
+            | "com.googlecode.iterm2"
+            | "com.agilebits.onepassword7"
+            | "com.1password.1password"
+            | "com.bitwarden.desktop"
+            | "keepassxc"
+    ) || lower.contains("1password")
+        || lower.contains("bitwarden")
+        || lower.contains("keychain")
+        || lower.contains("keepass")
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn diff_ax_snapshots(before: &AxSnapshot, after: &AxSnapshot) -> AxDiff {
+    let before_map: HashMap<u64, &AxElement> = before
+        .elements
+        .iter()
+        .map(|e| (e.element_index, e))
+        .collect();
+    let after_map: HashMap<u64, &AxElement> = after
+        .elements
+        .iter()
+        .map(|e| (e.element_index, e))
+        .collect();
+
+    let mut added = Vec::new();
+    let mut changed = Vec::new();
+    for elem in &after.elements {
+        match before_map.get(&elem.element_index) {
+            None => added.push(elem.clone()),
+            Some(prev) => {
+                if prev.value != elem.value
+                    || prev.selected != elem.selected
+                    || prev.enabled != elem.enabled
+                    || prev.label != elem.label
+                {
+                    changed.push(AxElementChange {
+                        ref_id: elem.ref_id.clone(),
+                        role: elem.role.clone(),
+                        label: elem.label.clone(),
+                        before_value: prev.value.clone(),
+                        after_value: elem.value.clone(),
+                        before_selected: prev.selected,
+                        after_selected: elem.selected,
+                        before_enabled: prev.enabled,
+                        after_enabled: elem.enabled,
+                    });
+                }
+            }
+        }
+    }
+
+    let removed: Vec<String> = before
+        .elements
+        .iter()
+        .filter(|e| !after_map.contains_key(&e.element_index))
+        .map(|e| e.ref_id.clone())
+        .collect();
+
+    let before_focus = before.elements.iter().find(|e| e.focused).map(|e| e.element_index);
+    let after_focus = after.elements.iter().find(|e| e.focused).map(|e| e.element_index);
+
+    AxDiff {
+        added,
+        removed,
+        changed,
+        focus_changed: before_focus != after_focus,
+        window_bounds_changed: !before.window.bounds.approx_eq(&after.window.bounds, 1.0),
+    }
+}
+
+pub fn check_ax_expect(snapshot: &AxSnapshot, expect: &AxExpect) -> bool {
+    match expect {
+        AxExpect::Text { text } => {
+            if snapshot.text.contains(text) {
+                return true;
+            }
+            snapshot.elements.iter().any(|e| {
+                !e.password
+                    && (e.label.as_deref().is_some_and(|l| l.contains(text))
+                        || e.value.as_deref().is_some_and(|v| v.contains(text)))
+            })
+        }
+        AxExpect::Field { label, value } => {
+            let matches: Vec<&AxElement> = snapshot
+                .elements
+                .iter()
+                .filter(|e| {
+                    matches!(e.role.as_str(), "AXTextField" | "AXTextArea" | "Edit" | "Document")
+                        && e.label.as_deref() == Some(label.as_str())
+                        && !e.password
+                        && e.enabled
+                })
+                .collect();
+            matches.len() == 1 && matches[0].value.as_deref() == Some(value.as_str())
+        }
+        AxExpect::Selected { label } => {
+            if !snapshot.elements_complete {
+                return false;
+            }
+            let matches: Vec<&AxElement> = snapshot
+                .elements
+                .iter()
+                .filter(|e| e.label.as_deref() == Some(label.as_str()) && e.selected.is_some())
+                .collect();
+            matches.len() == 1 && matches[0].selected == Some(true)
+        }
+        AxExpect::ElementExists { role, label } => snapshot
+            .elements
+            .iter()
+            .any(|e| e.role == *role && e.label.as_deref() == Some(label.as_str()) && e.enabled),
+    }
+}
+
+fn validate_gui_keys(keys: &[String], platform: &str) -> DriverResult<()> {
+    if keys.is_empty() || keys.len() > 4 {
+        return Err(DriverError::Coded("COMPUTER_KEY_NOT_SUPPORTED"));
+    }
+    let modifiers: HashSet<&str> = ["cmd", "ctrl", "alt", "shift", "fn"].into_iter().collect();
+    let allowed_primary: HashSet<&str> = [
+        "return", "tab", "escape", "up", "down", "left", "right", "space", "delete", "backspace",
+        "home", "end", "pageup", "pagedown",
+        "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+        "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
+        "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z",
+        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+        "comma", "period", "semicolon", "slash", "minus", "equal",
+        "bracketleft", "bracketright", "quote", "backslash", "grave",
+    ]
+    .into_iter()
+    .collect();
+
+    let lower: Vec<String> = keys.iter().map(|k| k.to_ascii_lowercase()).collect();
+    for m in &lower[..lower.len() - 1] {
+        if !modifiers.contains(m.as_str()) {
+            return Err(DriverError::Coded("COMPUTER_KEY_NOT_SUPPORTED"));
+        }
+        if platform != "darwin" && (m == "cmd" || m == "fn") {
+            return Err(DriverError::Coded("COMPUTER_KEY_NOT_SUPPORTED"));
+        }
+    }
+    let main = lower.last().unwrap().as_str();
+    if !allowed_primary.contains(main) {
+        return Err(DriverError::Coded("COMPUTER_KEY_NOT_SUPPORTED"));
+    }
+    // Block OS-escape shortcuts while allowing in-window shortcuts (e.g. Cmd/Ctrl+W, Cmd+,).
+    let has_non_shift_mod = lower[..lower.len() - 1].iter().any(|m| m != "shift");
+    if has_non_shift_mod && matches!(main, "q" | "h" | "m" | "space" | "tab") {
+        return Err(DriverError::Coded("COMPUTER_KEY_SCOPE_UNSAFE"));
+    }
+    if platform == "win32" && lower.iter().any(|k| k == "alt") && matches!(main, "f4" | "delete") {
+        return Err(DriverError::Coded("COMPUTER_KEY_SCOPE_UNSAFE"));
+    }
+    Ok(())
+}
+
+pub struct DriverEngine<B: PlatformBackend> {
+    backend: Arc<B>,
+    host_bundle_id: String,
+    scope: Mutex<AuthorizedScope>,
+    refs: Mutex<HashMap<String, LiveElementBinding>>,
+    generation: AtomicU64,
+    stop_flag: Arc<AtomicBool>,
+    human_interference: Arc<AtomicBool>,
+    shutdown_requested: AtomicBool,
+}
+
+impl<B: PlatformBackend> DriverEngine<B> {
+    pub fn new(backend: B, host_bundle_id: impl Into<String>) -> Self {
+        Self {
+            backend: Arc::new(backend),
+            host_bundle_id: host_bundle_id.into(),
+            scope: Mutex::new(AuthorizedScope {
+                allowed_app_ids: Vec::new(),
+                allow_all_apps: false,
+                allow_child_surfaces: true,
+                delivery_mode: DeliveryMode::Background,
+            }),
+            refs: Mutex::new(HashMap::new()),
+            generation: AtomicU64::new(1),
+            stop_flag: Arc::new(AtomicBool::new(false)),
+            human_interference: Arc::new(AtomicBool::new(false)),
+            shutdown_requested: AtomicBool::new(false),
+        }
+    }
+
+    pub fn shutdown_requested(&self) -> bool {
+        self.shutdown_requested.load(Ordering::SeqCst)
+    }
+
+    pub fn stop_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.stop_flag)
+    }
+
+    pub fn human_interference_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.human_interference)
+    }
+
+    fn assert_active_control(&self) -> DriverResult<()> {
+        if self.stop_flag.load(Ordering::SeqCst) {
+            return Err(DriverError::Coded("COMPUTER_EMERGENCY_STOPPED"));
+        }
+        if self.human_interference.load(Ordering::SeqCst) {
+            return Err(DriverError::Coded("COMPUTER_HUMAN_INTERFERENCE"));
+        }
+        Ok(())
+    }
+
+    fn assert_app_authorized(&self, app_id: &str) -> DriverResult<()> {
+        if is_denied_sensitive_app(app_id) {
+            return Err(DriverError::Coded("COMPUTER_SENSITIVE_APP_DENIED"));
+        }
+        let scope = self.scope.lock().unwrap();
+        if scope.allow_all_apps || scope.allowed_app_ids.iter().any(|id| id == app_id) {
+            Ok(())
+        } else {
+            Err(DriverError::Coded("COMPUTER_APP_NOT_AUTHORIZED"))
+        }
+    }
+
+    fn current_delivery_mode(&self) -> DeliveryMode {
+        self.scope.lock().unwrap().delivery_mode
+    }
+
+    fn register_snapshot_refs(&self, snapshot: &AxSnapshot) {
+        let generation = self.generation.load(Ordering::SeqCst);
+        let mut guard = self.refs.lock().unwrap();
+        guard.retain(|_, v| !(v.pid == snapshot.window.pid && v.window_id == snapshot.window.window_id));
+        for elem in &snapshot.elements {
+            guard.insert(
+                elem.ref_id.clone(),
+                LiveElementBinding {
+                    pid: snapshot.window.pid,
+                    window_id: snapshot.window.window_id.clone(),
+                    element_index: elem.element_index,
+                    role: elem.role.clone(),
+                    label: elem.label.clone(),
+                    bounds: elem.bounds,
+                    semantic_actions: elem.semantic_actions.clone(),
+                    password: elem.password,
+                    read_only: elem.read_only,
+                    enabled: elem.enabled,
+                    in_web_content: elem.in_web_content,
+                    input_allowed: elem.input_allowed,
+                    generation,
+                },
+            );
+        }
+    }
+
+    fn resolve_live_window(&self, pid: u32, window_id: &str, expected_identity: Option<&str>) -> DriverResult<WindowEntry> {
+        let actual_identity = self.backend.process_identity(pid)?;
+        if let Some(expected) = expected_identity
+            && actual_identity != expected
+        {
+            return Err(DriverError::Coded("COMPUTER_PROCESS_CHANGED"));
+        }
+        let allow_children = self.scope.lock().unwrap().allow_child_surfaces;
+        let windows = self.backend.list_windows(pid, allow_children)?;
+        let window = windows
+            .into_iter()
+            .find(|w| w.window_id == window_id)
+            .ok_or(DriverError::Coded("COMPUTER_WINDOW_CHANGED"))?;
+        self.assert_app_authorized(&window.app_id)?;
+        Ok(window)
+    }
+
+    pub fn stop_all(&self) {
+        self.stop_flag.store(true, Ordering::SeqCst);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.refs.lock().unwrap().clear();
+        self.backend.emergency_release_inputs();
+        self.backend.disarm_input_arbiter();
+    }
+
+    pub fn reset_stop(&self) {
+        self.stop_flag.store(false, Ordering::SeqCst);
+        self.human_interference.store(false, Ordering::SeqCst);
+    }
+
+    pub fn handle_rpc(&self, req: RpcRequest) -> RpcResponse {
+        let id = req.id.clone();
+        match self.dispatch_method(&req.method, req.params) {
+            Ok(val) => RpcResponse::ok(id, val),
+            Err(err) => RpcResponse::err(id, -32000, err.to_string(), Some(err.code())),
+        }
+    }
+
+    fn dispatch_method(&self, method: &str, params: Value) -> DriverResult<Value> {
+        match method {
+            "metadata" => {
+                let meta = DriverMetadata {
+                    driver_version: env!("CARGO_PKG_VERSION").to_string(),
+                    protocol_version: PROTOCOL_VERSION.to_string(),
+                    platform: self.backend.platform_name().to_string(),
+                    arch: std::env::consts::ARCH.to_string(),
+                    pid: std::process::id(),
+                    host_bundle_id: self.host_bundle_id.clone(),
+                    embedded: true,
+                    capabilities: self.backend.capabilities(),
+                };
+                Ok(serde_json::to_value(meta).unwrap())
+            }
+            "check_permissions" => {
+                let status = self.backend.check_permissions(&self.host_bundle_id)?;
+                Ok(serde_json::to_value(status).unwrap())
+            }
+            "set_scope" => {
+                let scope: AuthorizedScope = serde_json::from_value(params)
+                    .map_err(|_| DriverError::Coded("COMPUTER_INVALID_INPUT"))?;
+                self.reset_stop();
+                let mode = scope.delivery_mode;
+                *self.scope.lock().unwrap() = scope;
+                if mode == DeliveryMode::ManagedForeground {
+                    self.backend
+                        .arm_input_arbiter(Arc::clone(&self.stop_flag), Arc::clone(&self.human_interference))?;
+                } else {
+                    self.backend.disarm_input_arbiter();
+                }
+                Ok(json!({ "ok": true, "generation": self.generation.load(Ordering::SeqCst) }))
+            }
+            "list_apps" => {
+                #[derive(Deserialize, Default)]
+                #[serde(rename_all = "camelCase")]
+                struct Params {
+                    query: Option<String>,
+                    #[serde(default)]
+                    running_only: bool,
+                }
+                let p: Params = serde_json::from_value(params).unwrap_or_default();
+                let apps: Vec<AppEntry> = self
+                    .backend
+                    .list_apps(p.query.as_deref(), p.running_only)?
+                    .into_iter()
+                    .filter(|a| !is_denied_sensitive_app(&a.app_id))
+                    .collect();
+                Ok(json!({ "apps": apps }))
+            }
+            "list_windows" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Params {
+                    pid: u32,
+                    #[serde(default = "default_true")]
+                    include_child_surfaces: bool,
+                }
+                fn default_true() -> bool {
+                    true
+                }
+                let p: Params = serde_json::from_value(params)
+                    .map_err(|_| DriverError::Coded("COMPUTER_INVALID_INPUT"))?;
+                let windows = self.backend.list_windows(p.pid, p.include_child_surfaces)?;
+                let filtered: Vec<WindowEntry> = windows
+                    .into_iter()
+                    .filter(|w| self.assert_app_authorized(&w.app_id).is_ok())
+                    .collect();
+                Ok(json!({ "windows": filtered }))
+            }
+            "prepare_app" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Params {
+                    app_id: String,
+                }
+                let p: Params = serde_json::from_value(params)
+                    .map_err(|_| DriverError::Coded("COMPUTER_INVALID_INPUT"))?;
+                self.assert_app_authorized(&p.app_id)?;
+                self.backend.prepare_app(&p.app_id)?;
+                Ok(json!({ "ok": true }))
+            }
+            "focus_window" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Params {
+                    pid: u32,
+                    window_id: String,
+                    process_identity: Option<String>,
+                }
+                let p: Params = serde_json::from_value(params)
+                    .map_err(|_| DriverError::Coded("COMPUTER_INVALID_INPUT"))?;
+                let window = self.resolve_live_window(p.pid, &p.window_id, p.process_identity.as_deref())?;
+                self.backend.focus_window(&window)?;
+                Ok(json!({ "ok": true, "window": window }))
+            }
+            "ax_inspect" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Params {
+                    pid: u32,
+                    window_id: String,
+                    process_identity: Option<String>,
+                    max_elements: Option<usize>,
+                    max_depth: Option<u32>,
+                    #[serde(default)]
+                    include_offscreen: bool,
+                }
+                let p: Params = serde_json::from_value(params)
+                    .map_err(|_| DriverError::Coded("COMPUTER_INVALID_INPUT"))?;
+                let window = self.resolve_live_window(p.pid, &p.window_id, p.process_identity.as_deref())?;
+                let opts = AxInspectOptions {
+                    max_elements: p.max_elements.unwrap_or(600).min(4096),
+                    max_depth: p.max_depth.unwrap_or(16).min(64),
+                    include_offscreen: p.include_offscreen,
+                };
+                let snapshot = self.backend.inspect_ax(&window, &opts)?;
+                self.register_snapshot_refs(&snapshot);
+                Ok(serde_json::to_value(snapshot).unwrap())
+            }
+            "ax_query" => {
+                let p: AxQueryParams = serde_json::from_value(params)
+                    .map_err(|_| DriverError::Coded("COMPUTER_INVALID_INPUT"))?;
+                let window = self.resolve_live_window(p.pid, &p.window_id, None)?;
+                let snapshot = self.backend.inspect_ax(
+                    &window,
+                    &AxInspectOptions {
+                        max_elements: 2048,
+                        max_depth: 24,
+                        include_offscreen: !p.only_visible,
+                    },
+                )?;
+                self.register_snapshot_refs(&snapshot);
+                let label_needle = p.label_contains.as_deref().map(|s| s.to_ascii_lowercase());
+                let value_needle = p.value_contains.as_deref().map(|s| s.to_ascii_lowercase());
+                let mut matches: Vec<AxElement> = snapshot
+                    .elements
+                    .into_iter()
+                    .filter(|e| {
+                        if let Some(role) = &p.role
+                            && e.role != *role
+                        {
+                            return false;
+                        }
+                        if let Some(needle) = &label_needle
+                            && !e
+                                .label
+                                .as_deref()
+                                .unwrap_or("")
+                                .to_ascii_lowercase()
+                                .contains(needle)
+                        {
+                            return false;
+                        }
+                        if let Some(needle) = &value_needle
+                            && (e.password
+                                || !e
+                                    .value
+                                    .as_deref()
+                                    .unwrap_or("")
+                                    .to_ascii_lowercase()
+                                    .contains(needle))
+                        {
+                            return false;
+                        }
+                        if p.only_actionable && e.semantic_actions.is_empty() && !e.input_allowed {
+                            return false;
+                        }
+                        if p.only_visible && e.offscreen {
+                            return false;
+                        }
+                        true
+                    })
+                    .collect();
+
+                if let Some(near) = p.near_point {
+                    matches.sort_by(|a, b| {
+                        let dist = |el: &AxElement| -> f64 {
+                            el.bounds
+                                .map(|b| {
+                                    let cx = b.x + b.width / 2.0;
+                                    let cy = b.y + b.height / 2.0;
+                                    (cx - near.x).hypot(cy - near.y)
+                                })
+                                .unwrap_or(f64::MAX)
+                        };
+                        dist(a).total_cmp(&dist(b))
+                    });
+                }
+                matches.truncate(p.max_results.clamp(1, 256));
+                Ok(json!({
+                    "window": snapshot.window,
+                    "elementsComplete": snapshot.elements_complete,
+                    "elements": matches,
+                }))
+            }
+            "ax_batch" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Params {
+                    pid: u32,
+                    window_id: String,
+                    process_identity: String,
+                    steps: Vec<AxBatchStep>,
+                }
+                let p: Params = serde_json::from_value(params)
+                    .map_err(|_| DriverError::Coded("COMPUTER_INVALID_INPUT"))?;
+                if p.steps.is_empty() || p.steps.len() > MAX_AX_BATCH_STEPS {
+                    return Err(DriverError::Coded("COMPUTER_ACTION_BUDGET"));
+                }
+                let result = self.execute_ax_batch(p.pid, &p.window_id, &p.process_identity, &p.steps)?;
+                Ok(serde_json::to_value(result).unwrap())
+            }
+            "gui_screenshot" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Params {
+                    pid: u32,
+                    window_id: String,
+                    process_identity: Option<String>,
+                    max_dimension: Option<u32>,
+                }
+                let p: Params = serde_json::from_value(params)
+                    .map_err(|_| DriverError::Coded("COMPUTER_INVALID_INPUT"))?;
+                let window = self.resolve_live_window(p.pid, &p.window_id, p.process_identity.as_deref())?;
+                if !window.is_on_screen {
+                    return Err(DriverError::Coded(if window.on_current_space {
+                        "COMPUTER_WINDOW_HIDDEN"
+                    } else {
+                        "COMPUTER_WINDOW_OTHER_SPACE"
+                    }));
+                }
+                let frame = self.backend.capture_window(
+                    &window,
+                    &CaptureOptions {
+                        max_dimension: p.max_dimension.or(Some(1920)),
+                        region: None,
+                        native_scale: false,
+                    },
+                )?;
+                Ok(serde_json::to_value(frame).unwrap())
+            }
+            "gui_zoom" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Params {
+                    pid: u32,
+                    window_id: String,
+                    process_identity: Option<String>,
+                    region: Bounds,
+                }
+                let p: Params = serde_json::from_value(params)
+                    .map_err(|_| DriverError::Coded("COMPUTER_INVALID_INPUT"))?;
+                if p.region.width <= 0.0
+                    || p.region.height <= 0.0
+                    || p.region.width > 1024.0
+                    || p.region.height > 1024.0
+                {
+                    return Err(DriverError::Coded("COMPUTER_INVALID_INPUT"));
+                }
+                let window = self.resolve_live_window(p.pid, &p.window_id, p.process_identity.as_deref())?;
+                let frame = self.backend.capture_window(
+                    &window,
+                    &CaptureOptions {
+                        max_dimension: None,
+                        region: Some(p.region),
+                        native_scale: true,
+                    },
+                )?;
+                Ok(serde_json::to_value(frame).unwrap())
+            }
+            "gui_batch" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Params {
+                    pid: u32,
+                    window_id: String,
+                    process_identity: String,
+                    expected_bounds: Bounds,
+                    actions: Vec<GuiAction>,
+                }
+                let p: Params = serde_json::from_value(params)
+                    .map_err(|_| DriverError::Coded("COMPUTER_INVALID_INPUT"))?;
+                if p.actions.is_empty() || p.actions.len() > MAX_GUI_BATCH_STEPS {
+                    return Err(DriverError::Coded("COMPUTER_ACTION_BUDGET"));
+                }
+                let result = self.execute_gui_batch(
+                    p.pid,
+                    &p.window_id,
+                    &p.process_identity,
+                    p.expected_bounds,
+                    &p.actions,
+                )?;
+                Ok(serde_json::to_value(result).unwrap())
+            }
+            "ocr_read" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Params {
+                    pid: u32,
+                    window_id: String,
+                    process_identity: Option<String>,
+                    region: Option<Bounds>,
+                }
+                let p: Params = serde_json::from_value(params)
+                    .map_err(|_| DriverError::Coded("COMPUTER_INVALID_INPUT"))?;
+                let window = self.resolve_live_window(p.pid, &p.window_id, p.process_identity.as_deref())?;
+                let blocks = self.backend.ocr_window(&window, p.region)?;
+                Ok(json!({ "window": window, "blocks": blocks }))
+            }
+            "stop_all" => {
+                self.stop_all();
+                Ok(json!({ "ok": true, "generation": self.generation.load(Ordering::SeqCst) }))
+            }
+            "shutdown" => {
+                self.stop_all();
+                self.shutdown_requested.store(true, Ordering::SeqCst);
+                Ok(json!({ "ok": true }))
+            }
+            _ => Err(DriverError::Coded("COMPUTER_DRIVER_UNKNOWN_METHOD")),
+        }
+    }
+
+    fn execute_ax_batch(
+        &self,
+        pid: u32,
+        window_id: &str,
+        process_identity: &str,
+        steps: &[AxBatchStep],
+    ) -> DriverResult<AxBatchResult> {
+        self.assert_active_control()?;
+        let delivery_mode = self.current_delivery_mode();
+        let initial_window = self.resolve_live_window(pid, window_id, Some(process_identity))?;
+        let before = self.backend.inspect_ax(&initial_window, &AxInspectOptions::default())?;
+        let mut receipts: Vec<StepReceipt> = (0..steps.len())
+            .map(|index| StepReceipt {
+                index,
+                dispatch: StepDispatch::NotStarted,
+                error_code: None,
+            })
+            .collect();
+
+        let start_gen = self.generation.load(Ordering::SeqCst);
+        let mut failure_code: Option<String> = None;
+
+        for (index, step) in steps.iter().enumerate() {
+            if let Err(err) = self.assert_active_control() {
+                failure_code = Some(err.code().to_string());
+                receipts[index].error_code = failure_code.clone();
+                break;
+            }
+            if self.generation.load(Ordering::SeqCst) != start_gen {
+                failure_code = Some("COMPUTER_GRANT_REVOKED".to_string());
+                receipts[index].error_code = failure_code.clone();
+                break;
+            }
+
+            let live_window = match self.resolve_live_window(pid, window_id, Some(process_identity)) {
+                Ok(w) => w,
+                Err(err) => {
+                    failure_code = Some(err.code().to_string());
+                    receipts[index].error_code = failure_code.clone();
+                    break;
+                }
+            };
+
+            match step {
+                AxBatchStep::WaitUntil { expect, timeout_ms } => {
+                    receipts[index].dispatch = StepDispatch::Started;
+                    let deadline = Instant::now() + Duration::from_millis((*timeout_ms).min(5000));
+                    let mut satisfied = false;
+                    let mut attempt = 0u32;
+                    while Instant::now() <= deadline {
+                        if let Err(err) = self.assert_active_control() {
+                            failure_code = Some(err.code().to_string());
+                            break;
+                        }
+                        if let Ok(snap) = self.backend.inspect_ax(&live_window, &AxInspectOptions::default()) {
+                            self.register_snapshot_refs(&snap);
+                            if check_ax_expect(&snap, expect) {
+                                satisfied = true;
+                                break;
+                            }
+                        }
+                        attempt += 1;
+                        if attempt >= 25 {
+                            break;
+                        }
+                        let sleep_ms = (25u64 * (1u64 << attempt.min(3))).min(200);
+                        thread::sleep(Duration::from_millis(sleep_ms));
+                    }
+                    if satisfied {
+                        receipts[index].dispatch = StepDispatch::Completed;
+                    } else {
+                        let code = failure_code.clone().unwrap_or_else(|| "COMPUTER_WAIT_CONDITION_TIMEOUT".to_string());
+                        receipts[index].dispatch = StepDispatch::Completed;
+                        receipts[index].error_code = Some(code.clone());
+                        failure_code = Some(code);
+                        break;
+                    }
+                }
+                _ => {
+                    let ref_id = match step {
+                        AxBatchStep::Activate { ref_id }
+                        | AxBatchStep::ShowMenu { ref_id }
+                        | AxBatchStep::SetValue { ref_id, .. }
+                        | AxBatchStep::Toggle { ref_id }
+                        | AxBatchStep::SelectOption { ref_id, .. }
+                        | AxBatchStep::Expand { ref_id }
+                        | AxBatchStep::Focus { ref_id } => ref_id,
+                        AxBatchStep::WaitUntil { .. } => unreachable!(),
+                    };
+                    let binding = {
+                        let guard = self.refs.lock().unwrap();
+                        guard.get(ref_id).cloned()
+                    };
+                    let Some(binding) = binding else {
+                        failure_code = Some("COMPUTER_ELEMENT_REF_REQUIRED".to_string());
+                        receipts[index].error_code = failure_code.clone();
+                        break;
+                    };
+                    if binding.pid != pid || binding.window_id != window_id || binding.generation != start_gen {
+                        failure_code = Some("COMPUTER_STALE_ELEMENT_REF".to_string());
+                        receipts[index].error_code = failure_code.clone();
+                        break;
+                    }
+                    if binding.password || !binding.enabled {
+                        failure_code = Some("COMPUTER_PROTECTED_OR_DISABLED_TARGET".to_string());
+                        receipts[index].error_code = failure_code.clone();
+                        break;
+                    }
+                    if matches!(step, AxBatchStep::SetValue { .. }) && (!binding.input_allowed || binding.read_only) {
+                        failure_code = Some("COMPUTER_EDITABLE_TARGET_REQUIRED".to_string());
+                        receipts[index].error_code = failure_code.clone();
+                        break;
+                    }
+                    receipts[index].dispatch = StepDispatch::Started;
+                    match self.backend.perform_ax(&live_window, &binding, step, delivery_mode) {
+                        Ok(()) => receipts[index].dispatch = StepDispatch::Completed,
+                        Err(err) => {
+                            let code = err.code().to_string();
+                            receipts[index].dispatch = StepDispatch::Unknown;
+                            receipts[index].error_code = Some(code.clone());
+                            failure_code = Some(code);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        let after_window = self.resolve_live_window(pid, window_id, Some(process_identity)).ok();
+        let after = after_window
+            .as_ref()
+            .and_then(|w| self.backend.inspect_ax(w, &AxInspectOptions::default()).ok());
+        if let Some(ref snap) = after {
+            self.register_snapshot_refs(snap);
+        }
+        let diff = after.as_ref().map(|a| diff_ax_snapshots(&before, a));
+
+        Ok(AxBatchResult {
+            ok: failure_code.is_none(),
+            steps: receipts,
+            diff,
+            after,
+            error_code: failure_code,
+        })
+    }
+
+    fn execute_gui_batch(
+        &self,
+        pid: u32,
+        window_id: &str,
+        process_identity: &str,
+        expected_bounds: Bounds,
+        actions: &[GuiAction],
+    ) -> DriverResult<GuiBatchResult> {
+        self.assert_active_control()?;
+        let delivery_mode = self.current_delivery_mode();
+        let platform = self.backend.platform_name();
+
+        // Pre-validate all actions before dispatching any input.
+        for action in actions {
+            match action {
+                GuiAction::Click { point, count, .. } => {
+                    if *count == 0 || *count > 3 || point.x < 0.0 || point.y < 0.0
+                        || point.x >= expected_bounds.width || point.y >= expected_bounds.height
+                    {
+                        return Err(DriverError::Coded("COMPUTER_COORDINATE_OUTSIDE_WINDOW"));
+                    }
+                }
+                GuiAction::Hover { point } | GuiAction::Scroll { point, .. } => {
+                    if point.x < 0.0 || point.y < 0.0
+                        || point.x >= expected_bounds.width || point.y >= expected_bounds.height
+                    {
+                        return Err(DriverError::Coded("COMPUTER_COORDINATE_OUTSIDE_WINDOW"));
+                    }
+                }
+                GuiAction::Drag { from, to, .. } => {
+                    if (from.x - to.x).abs() < 1.0 && (from.y - to.y).abs() < 1.0 {
+                        return Err(DriverError::Coded("COMPUTER_DRAG_REQUIRES_MOVEMENT"));
+                    }
+                    for pt in [from, to] {
+                        if pt.x < 0.0 || pt.y < 0.0
+                            || pt.x >= expected_bounds.width || pt.y >= expected_bounds.height
+                        {
+                            return Err(DriverError::Coded("COMPUTER_COORDINATE_OUTSIDE_WINDOW"));
+                        }
+                    }
+                }
+                GuiAction::PressKeys { keys } => validate_gui_keys(keys, platform)?,
+                GuiAction::TypeText { text, point } => {
+                    if text.len() > 16_384 {
+                        return Err(DriverError::Coded("COMPUTER_INPUT_LIMIT"));
+                    }
+                    if let Some(pt) = point
+                        && (pt.x < 0.0 || pt.y < 0.0 || pt.x >= expected_bounds.width || pt.y >= expected_bounds.height)
+                    {
+                        return Err(DriverError::Coded("COMPUTER_COORDINATE_OUTSIDE_WINDOW"));
+                    }
+                }
+                GuiAction::Wait { duration_ms } => {
+                    if *duration_ms > 5_000 {
+                        return Err(DriverError::Coded("COMPUTER_INPUT_LIMIT"));
+                    }
+                }
+            }
+        }
+
+        let mut receipts: Vec<StepReceipt> = (0..actions.len())
+            .map(|index| StepReceipt {
+                index,
+                dispatch: StepDispatch::NotStarted,
+                error_code: None,
+            })
+            .collect();
+
+        let start_gen = self.generation.load(Ordering::SeqCst);
+        let mut failure_code: Option<String> = None;
+        let mut last_window: Option<WindowEntry> = None;
+
+        for (index, action) in actions.iter().enumerate() {
+            if let Err(err) = self.assert_active_control() {
+                failure_code = Some(err.code().to_string());
+                receipts[index].error_code = failure_code.clone();
+                break;
+            }
+            if self.generation.load(Ordering::SeqCst) != start_gen {
+                failure_code = Some("COMPUTER_GRANT_REVOKED".to_string());
+                receipts[index].error_code = failure_code.clone();
+                break;
+            }
+
+            // Live Layout Stale-State Guard: verifies live process, window visibility, and geometry
+            // without brittle full-frame pixel SHA-256 comparison.
+            let live_window = match self.resolve_live_window(pid, window_id, Some(process_identity)) {
+                Ok(w) => w,
+                Err(err) => {
+                    failure_code = Some(err.code().to_string());
+                    receipts[index].error_code = failure_code.clone();
+                    break;
+                }
+            };
+            if !live_window.is_on_screen || !live_window.on_current_space {
+                failure_code = Some(if live_window.on_current_space {
+                    "COMPUTER_WINDOW_HIDDEN".to_string()
+                } else {
+                    "COMPUTER_WINDOW_OTHER_SPACE".to_string()
+                });
+                receipts[index].error_code = failure_code.clone();
+                break;
+            }
+            if !live_window.bounds.approx_eq(&expected_bounds, 2.0) {
+                failure_code = Some("COMPUTER_GUI_LAYOUT_STALE".to_string());
+                receipts[index].error_code = failure_code.clone();
+                break;
+            }
+            last_window = Some(live_window.clone());
+
+            if let GuiAction::Wait { duration_ms } = action {
+                receipts[index].dispatch = StepDispatch::Started;
+                let deadline = Instant::now() + Duration::from_millis(*duration_ms);
+                while Instant::now() < deadline {
+                    if let Err(err) = self.assert_active_control() {
+                        failure_code = Some(err.code().to_string());
+                        receipts[index].error_code = failure_code.clone();
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
+                if failure_code.is_some() {
+                    break;
+                }
+                receipts[index].dispatch = StepDispatch::Completed;
+                continue;
+            }
+
+            receipts[index].dispatch = StepDispatch::Started;
+            match self.backend.perform_gui(&live_window, action, delivery_mode) {
+                Ok(()) => receipts[index].dispatch = StepDispatch::Completed,
+                Err(err) => {
+                    let code = err.code().to_string();
+                    receipts[index].dispatch = StepDispatch::Unknown;
+                    receipts[index].error_code = Some(code.clone());
+                    failure_code = Some(code);
+                    break;
+                }
+            }
+        }
+
+        Ok(GuiBatchResult {
+            ok: failure_code.is_none(),
+            steps: receipts,
+            window: last_window,
+            error_code: failure_code,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct MockBackend {
+        window: Mutex<WindowEntry>,
+        elements: Mutex<Vec<AxElement>>,
+        ax_calls: Mutex<Vec<String>>,
+        gui_calls: Mutex<Vec<String>>,
+    }
+
+    impl MockBackend {
+        fn new() -> Self {
+            let win = WindowEntry {
+                window_id: "101".to_string(),
+                pid: 4242,
+                app_id: "com.example.editor".to_string(),
+                process_identity: "pid:4242:boot1".to_string(),
+                title: "Draft".to_string(),
+                bounds: Bounds { x: 100.0, y: 100.0, width: 800.0, height: 600.0 },
+                is_on_screen: true,
+                on_current_space: true,
+                layer: 0,
+                is_child_surface: false,
+                parent_window_id: None,
+            };
+            let elems = vec![
+                AxElement {
+                    ref_id: "w1".to_string(),
+                    element_index: 1,
+                    parent_index: None,
+                    role: "AXWindow".to_string(),
+                    native_role: Some("AXWindow".to_string()),
+                    depth: 0,
+                    label: Some("Draft".to_string()),
+                    value: None,
+                    value_description: None,
+                    enabled: true,
+                    selected: None,
+                    focused: false,
+                    password: false,
+                    read_only: false,
+                    in_web_content: false,
+                    offscreen: false,
+                    input_allowed: false,
+                    bounds: Some(Bounds { x: 0.0, y: 0.0, width: 800.0, height: 600.0 }),
+                    semantic_actions: vec![],
+                },
+                AxElement {
+                    ref_id: "r1".to_string(),
+                    element_index: 2,
+                    parent_index: Some(1),
+                    role: "AXTextField".to_string(),
+                    native_role: Some("AXTextField".to_string()),
+                    depth: 1,
+                    label: Some("Title".to_string()),
+                    value: Some("Old".to_string()),
+                    value_description: None,
+                    enabled: true,
+                    selected: None,
+                    focused: true,
+                    password: false,
+                    read_only: false,
+                    in_web_content: false,
+                    offscreen: false,
+                    input_allowed: true,
+                    bounds: Some(Bounds { x: 20.0, y: 40.0, width: 300.0, height: 28.0 }),
+                    semantic_actions: vec!["setValue".to_string()],
+                },
+                AxElement {
+                    ref_id: "r2".to_string(),
+                    element_index: 3,
+                    parent_index: Some(1),
+                    role: "AXButton".to_string(),
+                    native_role: Some("AXButton".to_string()),
+                    depth: 1,
+                    label: Some("Save".to_string()),
+                    value: None,
+                    value_description: None,
+                    enabled: true,
+                    selected: None,
+                    focused: false,
+                    password: false,
+                    read_only: false,
+                    in_web_content: false,
+                    offscreen: false,
+                    input_allowed: false,
+                    bounds: Some(Bounds { x: 340.0, y: 40.0, width: 80.0, height: 28.0 }),
+                    semantic_actions: vec!["activate".to_string()],
+                },
+            ];
+            Self {
+                window: Mutex::new(win),
+                elements: Mutex::new(elems),
+                ax_calls: Mutex::new(vec![]),
+                gui_calls: Mutex::new(vec![]),
+            }
+        }
+    }
+
+    impl PlatformBackend for MockBackend {
+        fn platform_name(&self) -> &'static str { "darwin" }
+        fn capabilities(&self) -> Vec<String> {
+            vec!["ax.complete_coverage.v1".to_string(), "ax.batch.64.v1".to_string(), "ax.diff.v1".to_string()]
+        }
+        fn check_permissions(&self, _: &str) -> DriverResult<PermissionStatus> {
+            Ok(PermissionStatus { platform: "darwin".into(), accessibility: true, screen_recording: true, uia: false, at_spi: false, host_attributed: true })
+        }
+        fn list_apps(&self, _: Option<&str>, _: bool) -> DriverResult<Vec<AppEntry>> {
+            Ok(vec![
+                AppEntry { app_id: "com.example.editor".into(), name: "Editor".into(), pid: 4242, running: true, active: true, bundle_path: None },
+                AppEntry { app_id: "com.apple.Terminal".into(), name: "Terminal".into(), pid: 9999, running: true, active: false, bundle_path: None },
+            ])
+        }
+        fn list_windows(&self, _: u32, _: bool) -> DriverResult<Vec<WindowEntry>> {
+            Ok(vec![self.window.lock().unwrap().clone()])
+        }
+        fn process_identity(&self, _: u32) -> DriverResult<String> {
+            Ok("pid:4242:boot1".into())
+        }
+        fn prepare_app(&self, _: &str) -> DriverResult<()> { Ok(()) }
+        fn focus_window(&self, _: &WindowEntry) -> DriverResult<()> { Ok(()) }
+        fn inspect_ax(&self, window: &WindowEntry, _: &AxInspectOptions) -> DriverResult<AxSnapshot> {
+            let elements = self.elements.lock().unwrap().clone();
+            Ok(AxSnapshot {
+                window: window.clone(),
+                text: elements.iter().filter_map(|e| e.value.clone()).collect::<Vec<_>>().join("\n"),
+                elements_complete: true,
+                truncated: false,
+                truncation_reason: None,
+                tree_digest: sha256_hex(serde_json::to_string(&elements).unwrap().as_bytes()),
+                elements,
+                captured_at_ms: now_ms(),
+            })
+        }
+        fn perform_ax(&self, _: &WindowEntry, binding: &LiveElementBinding, step: &AxBatchStep, _: DeliveryMode) -> DriverResult<()> {
+            self.ax_calls.lock().unwrap().push(format!("{:?}", step));
+            if let AxBatchStep::SetValue { text, .. } = step {
+                let mut elems = self.elements.lock().unwrap();
+                if let Some(el) = elems.iter_mut().find(|e| e.element_index == binding.element_index) {
+                    el.value = Some(text.clone());
+                }
+            }
+            if matches!(step, AxBatchStep::Activate { .. }) {
+                self.elements.lock().unwrap().push(AxElement {
+                    ref_id: "r3".into(),
+                    element_index: 4,
+                    parent_index: Some(1),
+                    role: "AXStaticText".into(),
+                    native_role: Some("AXStaticText".into()),
+                    depth: 1,
+                    label: Some("Saved".into()),
+                    value: Some("Saved".into()),
+                    value_description: None,
+                    enabled: true,
+                    selected: None,
+                    focused: false,
+                    password: false,
+                    read_only: false,
+                    in_web_content: false,
+                    offscreen: false,
+                    input_allowed: false,
+                    bounds: None,
+                    semantic_actions: vec![],
+                });
+            }
+            Ok(())
+        }
+        fn capture_window(&self, window: &WindowEntry, opts: &CaptureOptions) -> DriverResult<CaptureFrame> {
+            Ok(CaptureFrame {
+                window: window.clone(),
+                image_base64: "AAAA".into(),
+                mime_type: "image/png".into(),
+                width: 800,
+                height: 600,
+                scale_factor: if opts.native_scale { 2.0 } else { 1.0 },
+                image_to_window: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                region: opts.region,
+                sha256: sha256_hex(b"AAAA"),
+                captured_at_ms: now_ms(),
+            })
+        }
+        fn perform_gui(&self, _: &WindowEntry, action: &GuiAction, _: DeliveryMode) -> DriverResult<()> {
+            self.gui_calls.lock().unwrap().push(format!("{:?}", action));
+            Ok(())
+        }
+        fn ocr_window(&self, _: &WindowEntry, _: Option<Bounds>) -> DriverResult<Vec<OcrBlock>> {
+            Ok(vec![OcrBlock { text: "Save".into(), bounds: Bounds { x: 340.0, y: 40.0, width: 80.0, height: 28.0 }, confidence: 0.99 }])
+        }
+        fn arm_input_arbiter(&self, _: Arc<AtomicBool>, _: Arc<AtomicBool>) -> DriverResult<()> { Ok(()) }
+        fn disarm_input_arbiter(&self) {}
+        fn emergency_release_inputs(&self) {}
+    }
+
+    #[test]
+    fn filters_sensitive_apps_and_executes_ax_batch_with_diff() {
+        let engine = DriverEngine::new(MockBackend::new(), "ai.xopc.xopc");
+        let list = engine.handle_rpc(RpcRequest {
+            jsonrpc: "2.0".into(), id: json!(1), method: "list_apps".into(), params: json!({}),
+        });
+        let apps = list.result.unwrap()["apps"].as_array().unwrap().clone();
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0]["appId"], "com.example.editor");
+
+        // Unauthorized inspect fails closed
+        let denied = engine.handle_rpc(RpcRequest {
+            jsonrpc: "2.0".into(), id: json!(2), method: "ax_inspect".into(),
+            params: json!({ "pid": 4242, "windowId": "101" }),
+        });
+        assert!(denied.error.is_some());
+
+        // Authorize editor
+        let scope_res = engine.handle_rpc(RpcRequest {
+            jsonrpc: "2.0".into(), id: json!(3), method: "set_scope".into(),
+            params: json!({ "allowedAppIds": ["com.example.editor"], "allowChildSurfaces": true, "deliveryMode": "background" }),
+        });
+        assert!(scope_res.error.is_none());
+
+        // Inspect registers refs
+        let snap = engine.handle_rpc(RpcRequest {
+            jsonrpc: "2.0".into(), id: json!(4), method: "ax_inspect".into(),
+            params: json!({ "pid": 4242, "windowId": "101" }),
+        });
+        assert_eq!(snap.result.as_ref().unwrap()["elementsComplete"], true);
+
+        // Execute AX batch: setValue -> activate -> waitUntil
+        let batch = engine.handle_rpc(RpcRequest {
+            jsonrpc: "2.0".into(), id: json!(5), method: "ax_batch".into(),
+            params: json!({
+                "pid": 4242,
+                "windowId": "101",
+                "processIdentity": "pid:4242:boot1",
+                "steps": [
+                    { "kind": "setValue", "ref": "r1", "text": "Final Title" },
+                    { "kind": "activate", "ref": "r2" },
+                    { "kind": "waitUntil", "expect": { "kind": "text", "text": "Saved" }, "timeoutMs": 500 }
+                ]
+            }),
+        });
+        let res = batch.result.unwrap();
+        assert_eq!(res["ok"], true);
+        assert_eq!(res["diff"]["changed"].as_array().unwrap().len(), 1);
+        assert_eq!(res["diff"]["changed"][0]["afterValue"], "Final Title");
+        assert_eq!(res["diff"]["added"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn gui_stale_layout_guard_and_punctuation_keys() {
+        let engine = DriverEngine::new(MockBackend::new(), "ai.xopc.xopc");
+        engine.handle_rpc(RpcRequest {
+            jsonrpc: "2.0".into(), id: json!(1), method: "set_scope".into(),
+            params: json!({ "allowedAppIds": ["com.example.editor"], "deliveryMode": "managedForeground" }),
+        });
+
+        // Punctuation shortcut Cmd+, and Cmd+W are allowed inside authorized window
+        let ok_keys = engine.handle_rpc(RpcRequest {
+            jsonrpc: "2.0".into(), id: json!(2), method: "gui_batch".into(),
+            params: json!({
+                "pid": 4242, "windowId": "101", "processIdentity": "pid:4242:boot1",
+                "expectedBounds": { "x": 100.0, "y": 100.0, "width": 800.0, "height": 600.0 },
+                "actions": [
+                    { "kind": "pressKeys", "keys": ["cmd", "comma"] },
+                    { "kind": "pressKeys", "keys": ["cmd", "w"] }
+                ]
+            }),
+        });
+        assert_eq!(ok_keys.result.unwrap()["ok"], true);
+
+        // Stale window bounds rejected before dispatch
+        let stale = engine.handle_rpc(RpcRequest {
+            jsonrpc: "2.0".into(), id: json!(3), method: "gui_batch".into(),
+            params: json!({
+                "pid": 4242, "windowId": "101", "processIdentity": "pid:4242:boot1",
+                "expectedBounds": { "x": 200.0, "y": 100.0, "width": 800.0, "height": 600.0 },
+                "actions": [{ "kind": "hover", "point": { "x": 50.0, "y": 50.0 } }]
+            }),
+        });
+        let stale_res = stale.result.unwrap();
+        assert_eq!(stale_res["ok"], false);
+        assert_eq!(stale_res["errorCode"], "COMPUTER_GUI_LAYOUT_STALE");
+        assert_eq!(stale_res["steps"][0]["dispatch"], "notStarted");
+
+        // Human interference immediately halts next dispatch
+        engine.human_interference_flag().store(true, Ordering::SeqCst);
+        let interfered = engine.handle_rpc(RpcRequest {
+            jsonrpc: "2.0".into(), id: json!(4), method: "gui_batch".into(),
+            params: json!({
+                "pid": 4242, "windowId": "101", "processIdentity": "pid:4242:boot1",
+                "expectedBounds": { "x": 100.0, "y": 100.0, "width": 800.0, "height": 600.0 },
+                "actions": [{ "kind": "hover", "point": { "x": 50.0, "y": 50.0 } }]
+            }),
+        });
+        assert!(interfered.error.is_some());
+    }
+}

@@ -111,6 +111,7 @@ const DefaultsModelsPatchSchema = z.strictObject({
   image: ModelRouteInputSchema.optional(),
   imageGeneration: ModelRouteInputSchema.optional(),
   computerUse: ModelRouteInputSchema.optional(),
+  computerGrounding: ModelRouteInputSchema.optional(),
 }).refine((value) => Object.keys(value).length > 0, 'Provide at least one default model field.');
 
 const WebSearchPatchSchema = z.strictObject({
@@ -525,6 +526,11 @@ export class SelfConfigService {
       const route = normalizeModelRoute(patch.computerUse);
       changes.push({ field: 'models.computerUse', before: previousDefaults.models.computerUse?.primary ?? 'unset', after: route.primary });
       nextDefaults.models.computerUse = route;
+    }
+    if (patch.computerGrounding !== undefined) {
+      const route = normalizeModelRoute(patch.computerGrounding);
+      changes.push({ field: 'models.computerGrounding', before: previousDefaults.models.computerGrounding?.primary ?? 'unset', after: route.primary });
+      nextDefaults.models.computerGrounding = route;
     }
 
     const prepared = prepareUpdateGlobalDefaults({ defaults: nextDefaults, scope: 'models' });

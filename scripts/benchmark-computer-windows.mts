@@ -8,35 +8,29 @@ import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { build } from 'esbuild';
-import { COMPUTER_DRIVER_VERSION, computerDriverRelease } from './lib/computer-driver-release.mjs';
 import { WINDOWS_COMPUTER_BENCHMARK_VERSION, WINDOWS_COMPUTER_FRAMEWORKS, WINDOWS_COMPUTER_TASKS } from './computer-benchmark/suite.mjs';
 
 const { values } = parseArgs({ options: { list: { type: 'boolean' }, repetitions: { type: 'string', default: '3' }, output: { type: 'string' } } });
 if (values.list) {
   console.log(JSON.stringify({ version: WINDOWS_COMPUTER_BENCHMARK_VERSION, frameworks: WINDOWS_COMPUTER_FRAMEWORKS, tasks: WINDOWS_COMPUTER_TASKS }, null, 2));
 } else {
-  assert.equal(process.platform, 'win32', 'Use an interactive Windows x64 desktop');
-  assert.equal(process.arch, 'x64');
+  assert.equal(process.platform, 'win32', 'Use an interactive Windows desktop');
   const repetitions = Number(values.repetitions);
   assert.ok(Number.isInteger(repetitions) && repetitions >= 1 && repetitions <= 5, 'Use 1–5 repetitions');
   const repo = resolve(import.meta.dirname, '..');
   const output = resolve(values.output ?? join(repo, '.cache/computer-benchmark-windows', randomUUID()));
   await mkdir(dirname(output), { recursive: true });
   await mkdir(output); // Existing evidence must never be overwritten.
-  const driver = join(repo, '.cache/computer-driver', COMPUTER_DRIVER_VERSION, 'win32-x64/cua-driver.exe');
+  const driver = join(repo, 'native/xopc-desktop-driver/target/release/xopc-desktop-driver.exe');
   await access(driver);
   const sha = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
-  for (const [file, checksum] of Object.entries(computerDriverRelease('win32', 'x64').files)) {
-    assert.equal(sha(await readFile(join(dirname(driver), file))), checksum, `Driver checksum mismatch: ${file}`);
-  }
-  const files = ['electron/computer/cua-driver.ts', 'electron/computer/windows-input.ts', 'electron/computer/windows-native.ts',
-    'electron/computer/windows-reader.ts', 'electron/computer/windows-accessibility.ts',
+  const files = ['electron/computer/native-hcu-driver.ts',
     'src/computer/broker.ts', 'src/computer/task-state.ts', 'scripts/computer-input-fixture.cs', 'scripts/computer-wpf-fixture.cs',
     'scripts/benchmark-computer-windows.mts', 'scripts/computer-benchmark/suite.mts', 'scripts/computer-benchmark/windows-worker.mts', 'pnpm-lock.yaml'];
   const sourceHashes = Object.fromEntries(await Promise.all(files.map(async file => [file, sha(await readFile(join(repo, file)))])));
   const manifest = { version: WINDOWS_COMPUTER_BENCHMARK_VERSION, repetitions, frameworks: WINDOWS_COMPUTER_FRAMEWORKS,
-    tasks: WINDOWS_COMPUTER_TASKS, sourceHashes, driverVersion: COMPUTER_DRIVER_VERSION, startedAt: new Date().toISOString(),
-    evidence: 'native', modelRef: 'scripted/no-model', scope: 'Broker and native driver with app-owned oracle files; no model, Gateway network, Qt application, installer or production quality certification.' };
+    tasks: WINDOWS_COMPUTER_TASKS, sourceHashes, driverVersion: 'xopc-desktop-driver', startedAt: new Date().toISOString(),
+    evidence: 'native', modelRef: 'scripted/no-model', scope: 'Broker and native HCU driver with app-owned oracle files; no model, Gateway network, Qt application, installer or production quality certification.' };
   await writeFile(join(output, 'manifest.json'), JSON.stringify(manifest, null, 2));
   const children = new Set<ReturnType<typeof spawn>>();
   const results: Array<{ framework: string; summary: any; runs: any[]; probes: unknown[] }> = [];
@@ -54,7 +48,7 @@ if (values.list) {
     await writeFile(compile, `$ErrorActionPreference='Stop'; $wpf=Join-Path $env:SystemRoot 'Microsoft.NET/Framework64/v4.0.30319/WPF'; $refs=if($args[2] -eq 'wpf'){@('System.Web.Extensions',(Join-Path $wpf 'PresentationFramework.dll'),(Join-Path $wpf 'PresentationCore.dll'),(Join-Path $wpf 'WindowsBase.dll'),'System.Xaml')}else{@('System.Windows.Forms','System.Drawing','System.Web.Extensions')}; Add-Type -Path $args[0] -OutputAssembly $args[1] -OutputType WindowsApplication -ReferencedAssemblies $refs`);
     const entry = join(output, 'worker.mjs');
     await build({ entryPoints: [join(repo, 'scripts/computer-benchmark/windows-worker.mts')], outfile: entry,
-      bundle: true, platform: 'node', format: 'esm', external: ['electron', '@trycua/cua-driver', '@earendil-works/*'],
+      bundle: true, platform: 'node', format: 'esm', external: ['electron', '@earendil-works/*'],
       banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' } });
     for (const framework of WINDOWS_COMPUTER_FRAMEWORKS) {
       const root = join(output, framework); await mkdir(root);

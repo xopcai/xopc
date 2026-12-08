@@ -7,26 +7,49 @@ import { computerDiagnostic, computerRecovery, computerRecoveryDirective } from 
 import { buildSetupRecoveryHint } from '../../self-config/recovery.js';
 
 const Schema = Type.Object({
-  op: Type.Union(['discover', 'open', 'observe', 'step', 'run', 'exec', 'close', 'report', 'flows', 'forget_flow'].map(op => Type.Literal(op))),
-  code: Type.Optional(Type.String({ maxLength: 65536, description: 'For exec: UI-only JavaScript using ui.observe/resolve/act/batch/selectOption/waitFor/verify/emitScreenshot. Await EVERY ui.* call, including emitScreenshot. observe({visual:true}) already attaches the image. Start each exec that acts with await ui.observe({}); snapshotId and refs cannot be reused across exec calls. No Node, filesystem or network.' })),
+  op: Type.Union([
+    'discover', 'open', 'add_window', 'switch_window', 'set_delivery_mode',
+    'ax_query', 'ax_batch', 'gui_zoom', 'ocr_read', 'locate',
+    'observe', 'step', 'run', 'exec', 'close', 'report', 'flows', 'forget_flow',
+  ].map(op => Type.Literal(op))),
+  code: Type.Optional(Type.String({ maxLength: 65536, description: 'For exec: UI-only JavaScript using ui.observe/resolve/axQuery/axBatch/zoom/ocr/locate/switchWindow/remember/act/batch/selectOption/waitFor/verify/emitScreenshot. Await EVERY ui.* call. Start each exec that acts with await ui.observe({}); snapshotId and refs cannot be reused across exec calls. No Node, filesystem or network.' })),
   timeoutMs: Type.Optional(Type.Integer({ minimum: 100, maximum: 120000 })),
-  planner: Type.Optional(Type.Union([Type.Literal('gui'), Type.Literal('agent')], { description: 'For open: agent enables direct UI JavaScript with the current visual main model. Default gui uses the configured GUI model.' })),
+  planner: Type.Optional(Type.Union([Type.Literal('gui'), Type.Literal('agent')], { description: 'For open: agent enables direct HCU three-channel UI control with the current visual main model. Default gui uses the configured GUI model.' })),
+  deliveryMode: Type.Optional(Type.Union([Type.Literal('background'), Type.Literal('managed_foreground')], { description: 'For open or set_delivery_mode: background (default, non-intrusive) or managed_foreground (explicit foreground with human-interference Input Arbiter).' })),
+  targetKey: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: 'For switch_window: targetKey from boundTargets returned by open/add_window.' })),
+  description: Type.Optional(Type.String({ minLength: 1, maxLength: 1000, description: 'For locate: natural-language description of the visual UI element to ground.' })),
+  region: Type.Optional(Type.Object({
+    x: Type.Number(), y: Type.Number(), width: Type.Number({ exclusiveMinimum: 0 }), height: Type.Number({ exclusiveMinimum: 0 }),
+  }, { additionalProperties: false, description: 'For gui_zoom, ocr_read, or locate: window-coordinate region for 1:1 native physical Retina crop.' })),
+  steps: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Any()), { minItems: 1, maxItems: 64, description: 'For ax_batch: up to 64 native semantic AX steps (activate/showMenu/setValue/toggle/selectOption/expand/focus/waitUntil). Returns AX Diff and per-step receipts.' })),
   saveFlowAs: Type.Optional(Type.String({ minLength: 1, maxLength: 160, description: 'For close: explicitly save a verified native navigation flow under this non-sensitive title after control is released. No input values or screenshots are retained.' })),
   flowId: Type.Optional(Type.String({ format: 'uuid', description: 'For step: optional flow ID from flows, used only as untrusted planning hints. For forget_flow: flow to delete. Never authorizes an action or skips fresh observation.' })),
-  query: Type.Optional(Type.String({ maxLength: 200, description: 'For discover: app display name, or empty string to list available apps.' })),
-  appRef: Type.Optional(Type.String({ description: 'For open: exact appRef returned by discover, never invented.' })),
-  windowRef: Type.Optional(Type.String({ description: 'For open: optional windowRef returned with a window-selection error.' })),
+  query: Type.Optional(Type.Union([
+    Type.String({ maxLength: 200 }),
+    Type.Object({
+      role: Type.Optional(Type.String()),
+      labelContains: Type.Optional(Type.String()),
+      valueContains: Type.Optional(Type.String()),
+      onlyActionable: Type.Optional(Type.Boolean()),
+      onlyVisible: Type.Optional(Type.Boolean()),
+      nearPoint: Type.Optional(Type.Object({ x: Type.Number(), y: Type.Number() })),
+      maxResults: Type.Optional(Type.Integer({ minimum: 1, maximum: 256 })),
+    }, { additionalProperties: false }),
+  ], { description: 'For discover: app display name string (or empty string). For ax_query: structured filter object.' })),
+  appRef: Type.Optional(Type.String({ description: 'For open or add_window: exact appRef returned by discover, never invented.' })),
+  windowRef: Type.Optional(Type.String({ description: 'For open or add_window: optional windowRef returned with a window-selection error.' })),
   mode: Type.Optional(Type.Union([Type.Literal('observe'), Type.Literal('control')], { description: 'Required for open. Use observe for read-only tasks.' })),
-  prepare: Type.Optional(Type.Boolean({ description: 'Required for open. True only when the task authorizes starting/restoring the app; false for inspecting existing windows without desktop changes. Already-visible windows use background delivery without activation, even when true; keyboard focus is not required.' })),
-  inspect: Type.Optional(Type.Boolean({ description: 'For open: return the authorized window’s initial accessibility context in the same call. Prefer true with planner:"agent" when planning the first exec. Start exec with a new ui.observe to ground actions.' })),
+  prepare: Type.Optional(Type.Boolean({ description: 'Required for open/add_window. True only when the task authorizes starting/restoring the app; false for inspecting existing windows without desktop changes.' })),
+  inspect: Type.Optional(Type.Boolean({ description: 'For open: return the authorized window’s initial accessibility context in the same call. Prefer true with planner:"agent".' })),
   question: Type.Optional(Type.String({ minLength: 1, maxLength: 4000, description: 'For observe: optional question to answer visually without any input actions.' })),
-  goal: Type.Optional(Type.String({ minLength: 1, maxLength: 4000, description: 'Required for step or run. For run, one small authorized goal in the current window, including any consequential effects explicitly authorized by the user.' })),
-  maxActions: Type.Optional(Type.Integer({ minimum: 1, maximum: 12, description: 'For run or exec: maximum inputs across individual actions and mixed batches, including explicit waits; defaults to 6. Group predictable inputs with ui.batch and add observe checkpoints where a condition or visual decision is needed. The loop also yields after 120 seconds between completed actions.' })),
+  goal: Type.Optional(Type.String({ minLength: 1, maxLength: 4000, description: 'Required for step or run.' })),
+  maxActions: Type.Optional(Type.Integer({ minimum: 1, maximum: 64, description: 'For run or exec: maximum inputs across actions/batches (defaults to 6, max 64 in exec).' })),
   expect: Type.Optional(Type.Union([
     Type.Object({ kind: Type.Literal('text'), text: Type.String({ minLength: 1, maxLength: 1000 }) }, { additionalProperties: false }),
     Type.Object({ kind: Type.Literal('field'), label: Type.String({ minLength: 1, maxLength: 300 }), value: Type.String({ maxLength: 4000 }) }, { additionalProperties: false }),
     Type.Object({ kind: Type.Literal('selected'), label: Type.String({ minLength: 1, maxLength: 300 }) }, { additionalProperties: false }),
-  ], { description: 'Required for run; optional for observe or step: a native condition grounded in the user task. Text checks visible AX text; an already-visible navigation label does not prove a page change. Field checks an exact field value. Selected checks a uniquely labelled control with native selected=true. Does not prove unrelated business outcomes.' })),
+    Type.Object({ kind: Type.Literal('elementExists'), role: Type.String({ minLength: 1, maxLength: 100 }), label: Type.String({ minLength: 1, maxLength: 300 }) }, { additionalProperties: false }),
+  ], { description: 'Native condition grounded in the user task.' })),
 }, { additionalProperties: false });
 
 function openPlanningContext(result: ComputerPublicResult): ComputerPublicResult {
@@ -70,7 +93,7 @@ export function createComputerUseTool(deps: {
         throw new Error(JSON.stringify(details));
       };
       const invoke = async (input: z.infer<typeof ComputerUseInputSchema>) => {
-        try { return input.op === 'exec'
+        try { return ['exec', 'gui_zoom', 'locate'].includes(input.op)
           ? await deps.runtime.execute(context.conversationId, input, signal, { toolCallId })
           : await deps.runtime.execute(context.conversationId, input, signal); }
         catch (error) { return fail(error); }
@@ -79,7 +102,7 @@ export function createComputerUseTool(deps: {
       try { input = ComputerUseInputSchema.parse(raw); } catch (error) { return fail(error); }
       const interaction = getSessionInteractionPolicy(context.conversationId);
       const readOnlySession = interaction.mode === 'plan' || interaction.access === 'read-only';
-      if (readOnlySession && ((input.op === 'open' && input.mode === 'control') || input.op === 'step' || input.op === 'run' || input.op === 'exec')) {
+      if (readOnlySession && ((input.op === 'open' && input.mode === 'control') || ['step', 'run', 'exec', 'ax_batch', 'set_delivery_mode'].includes(input.op))) {
         return fail(new Error('COMPUTER_READ_ONLY'));
       }
       let result = await invoke(input);

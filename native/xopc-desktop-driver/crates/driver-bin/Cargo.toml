@@ -1,0 +1,23 @@
+[package]
+name = "xopc-desktop-driver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "xopc-desktop-driver"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { workspace = true }
+xopc-driver-core = { path = "../driver-core" }
+xopc-driver-protocol = { path = "../driver-protocol" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+xopc-driver-macos = { path = "../driver-macos" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+xopc-driver-windows = { path = "../driver-windows" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+xopc-driver-linux = { path = "../driver-linux" }
