@@ -5447,11 +5447,13 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             }
             Row(Modifier.align(Alignment.TopEnd),
               horizontalArrangement = Arrangement.spacedBy(if (onCloseProjectChat == null) 3.dp else 0.dp)) {
+              val browserPreviewStatus = LocalBrowserPreviewStatus.current
               LocalBrowserPreviewOpen.current?.let { openPreview ->
-                IconButton(onClick = openPreview,
-                  modifier = Modifier.background(headerPillColor, CircleShape).testTag("chat-header-browser-preview")) {
-                  Icon(painterResource(R.drawable.action_browser_preview), stringResource(R.string.browser_preview_open), Modifier.size(22.dp))
-                }
+                BrowserPreviewHeaderButton(
+                  onClick = openPreview,
+                  needsUser = browserPreviewStatus?.status == "needs_user",
+                  pillColor = headerPillColor,
+                )
               }
               IconButton(onClick = {
                 focusManager.clearFocus()
@@ -5520,14 +5522,17 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             },
             trailing = {
               val hasTrailingActions = LocalBrowserPreviewOpen.current != null
+              val browserPreviewStatus = LocalBrowserPreviewStatus.current
               if (hasTrailingActions) {
                 Row(horizontalArrangement = Arrangement.spacedBy(if (onCloseProjectChat == null) 4.dp else 0.dp),
                   verticalAlignment = Alignment.CenterVertically) {
                   LocalBrowserPreviewOpen.current?.let { openPreview ->
-                    IconButton(onClick = openPreview,
-                      modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("chat-header-browser-preview")) {
-                      Icon(painterResource(R.drawable.action_browser_preview), stringResource(R.string.browser_preview_open), Modifier.size(22.dp))
-                    }
+                    BrowserPreviewHeaderButton(
+                      onClick = openPreview,
+                      needsUser = browserPreviewStatus?.status == "needs_user",
+                      pillColor = headerPillColor,
+                      modifier = Modifier.size(44.dp),
+                    )
                   }
                 }
               }
@@ -5537,12 +5542,39 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       }
     }
   if (taskHeader) taskChrome({ onMessageSearchOpenChange(true) }, { optionsOpen = true })
+  val browserStatusBanner = LocalBrowserPreviewStatus.current
+  val browserTakeoverAction = LocalBrowserPreviewTakeover.current
+  val browserStopTaskAction = LocalBrowserPreviewStopTask.current
+  val showBrowserTakeoverBanner = browserStatusBanner?.available == true &&
+    browserStatusBanner.status == "needs_user" &&
+    browserTakeoverAction != null &&
+    browserStopTaskAction != null &&
+    connection.clarification == null &&
+    connection.activeSecretRequest == null
+  if (showBrowserTakeoverBanner) {
+    Box(
+      modifier = Modifier
+        .align(Alignment.BottomCenter)
+        .padding(
+          start = 16.dp,
+          end = 16.dp,
+          bottom = bottomChromeHeight + if (showConnectionWait) 112.dp else 8.dp,
+        ),
+    ) {
+      BrowserTakeoverBanner(
+        status = browserStatusBanner,
+        onTakeover = browserTakeoverAction,
+        onStopTask = browserStopTaskAction,
+      )
+    }
+  }
   if (showConnectionWait && connection.clarification == null && connection.activeSecretRequest == null) Box(modifier = Modifier.align(Alignment.BottomCenter)
     .padding(start = 16.dp, end = 16.dp, bottom = bottomChromeHeight + 8.dp)) {
     ConnectionWaitCard(connection.connectionWait, onRefreshConnectionWait, onConnectionWaitAction)
   }
   if (showJumpBottom) {
     val jumpLabel = stringResource(R.string.assistant_jump_bottom)
+    val bannerOffset = (if (showConnectionWait) 108.dp else 0.dp) + (if (showBrowserTakeoverBanner) 120.dp else 0.dp)
     IconButton(onClick = {
       if (jumpJob == null && !waitingForUserScrollEnd) {
         userScrolledTowardLatest = false
@@ -5561,7 +5593,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         job.start()
       }
     }, modifier = Modifier.align(Alignment.BottomCenter)
-      .padding(bottom = bottomChromeHeight + if (showConnectionWait) 108.dp else 4.dp)
+      .padding(bottom = bottomChromeHeight + if (bannerOffset > 0.dp) bannerOffset else 4.dp)
       .size(44.dp)
       .semantics { contentDescription = jumpLabel }.testTag("assistant-jump-bottom")) {
       Box(modifier = Modifier.size(36.dp)

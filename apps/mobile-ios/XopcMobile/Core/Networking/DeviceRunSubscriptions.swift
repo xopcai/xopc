@@ -217,7 +217,7 @@ struct DeviceRunSubscriptions: Sendable {
             }
             return
         }
-        if ["session.unread.updated", "spaces.layout.updated"].contains(event.name)
+        if ["session.unread.updated", "spaces.layout.updated", "browser.live.updated"].contains(event.name)
             || event.name.hasPrefix("local_app.")
         {
             publish(event, to: "sessions", conversationID: nil, globalSessionsOnly: true)

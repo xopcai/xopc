@@ -60,6 +60,9 @@ import { XopcChatPromptViewModel } from '../viewmodel/chatPromptViewModel';
 import { XopcConnectionWaitViewModel } from '../viewmodel/connectionWaitViewModel';
 import { XopcChatPrompt } from './ChatPrompt';
 import { XopcSecretRequestCard } from './SecretRequestCard';
+import { XopcBrowserTakeoverBanner } from './BrowserTakeoverBanner';
+import { BrowserLiveStatus } from '../common/browserLiveCoordinate';
+import { browserLiveController, XopcBrowserLiveController } from '../service/browserLiveAccess';
 import { XopcChatConnectionWait } from './ChatConnectionWait';
 import { chatReadAloud, XopcChatReadAloud } from '../service/chatReadAloud';
 import { chatSessionCache } from '../service/chatSessionCache';
@@ -123,6 +126,7 @@ interface XopcGeneratedMediaReply {
 @ComponentV2
 export struct XopcChatView {
   @Local generatedMedia: XopcGeneratedMediaViewModel = new XopcGeneratedMediaViewModel();
+  @Local browserLive: XopcBrowserLiveController = browserLiveController;
   @Local generatedVideo?: XopcGeneratedMediaCard;
   @Local generatedVideoOpen: boolean = false;
   @Local pinPlayingMusic: boolean = false;
@@ -157,6 +161,11 @@ export struct XopcChatView {
     const track = this.generatedMusic.track;
     return this.activePage && !!track && (track.conversationId !== this.chat.selectedId ||
       !this.generatedMedia.cards.some((card: XopcGeneratedMediaCard): boolean => card.item.id === track.id));
+  }
+  @Computed get activeBrowserStatus(): BrowserLiveStatus | undefined {
+    const _rev = this.browserLive.statusRevision;
+    if (_rev < 0) return undefined;
+    return this.browserLive.statusFor(this.chat.selectedId);
   }
   @Local colors: XopcThemeColors = appThemeColors;
   @Param requestedId: string = '';
@@ -1154,6 +1163,9 @@ export struct XopcChatView {
     this.voice.dismissError(); this.composerNotice.clear();
     this.connectionWait.start(this.chat.selectedId);
     this.scheduleVm.start(this.chat.selectedId);
+    if (this.visible && this.chat.selectedId) {
+      void this.browserLive.refreshStatus(this.chat.selectedId);
+    }
     if (!this.visible || !this.layout.foreground) {
       this.connectionWait.pause();
       this.scheduleVm.pause();
@@ -1161,7 +1173,12 @@ export struct XopcChatView {
   }
   @Monitor('chat.runId', 'chat.connection')
   onConnectionWaitRun(): void {
-    if (this.visible && !this.chat.loading) void this.connectionWait.refresh();
+    if (this.visible && !this.chat.loading) {
+      void this.connectionWait.refresh();
+      if (this.chat.selectedId) {
+        void this.browserLive.refreshStatus(this.chat.selectedId);
+      }
+    }
     if (this.visible && !this.chat.loading && this.chat.connection === 'connected' && this.chat.selectedId
       && !this.options.loading && (!!this.options.error || !this.options.modelId.trim())) {
       void this.options.load(this.chat.selectedId, this.chat.agentId, appSettings.effectiveLanguage());
@@ -2213,6 +2230,21 @@ export struct XopcChatView {
         })
       }.width('calc(100% - 24vp)').margin({ top: 4, bottom: 8 })
     }
+    if (this.activeBrowserStatus && this.activeBrowserStatus.available && this.activeBrowserStatus.status === 'needs_user') {
+      Column() {
+        XopcBrowserTakeoverBanner({
+          status: this.activeBrowserStatus,
+          busy: this.browserLive.busyAction !== '',
+          onTakeover: (): void => {
+            this.dismissComposer();
+            void this.browserLive.startTakeover(this.chat.selectedId);
+          },
+          onStopTask: (): void => {
+            void this.browserLive.stopTask(this.chat.selectedId);
+          }
+        })
+      }.width('calc(100% - 24vp)').margin({ top: 4, bottom: 8 })
+    }
     if (this.options.preparationError) {
       Button($r('app.string.chat_project_preparation_title'))
         .onClick((): void => { this.openSheet('preparation'); })
@@ -2691,8 +2723,44 @@ export struct XopcChatView {
   }
 
   @Builder
+  browserPreviewButton() {
+    if (this.activeBrowserStatus && this.activeBrowserStatus.available && this.activeBrowserStatus.status !== 'ended') {
+      Stack({ alignContent: Alignment.TopEnd }) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.desktop'))
+            .fontSize(20)
+            .fontColor([this.activeBrowserStatus.status === 'needs_user' ? this.colors.attentionForeground : this.colors.chat.action])
+        }
+        .id('chat-header-browser-live')
+        .width(44).height(44).padding(0)
+        .backgroundColor(this.activeBrowserStatus.status === 'needs_user' ? this.colors.attentionFill : this.colors.panel)
+        .accessibilityText($r('app.string.browser_live_open'))
+        .onClick((): void => {
+          this.dismissComposer();
+          if (this.activeBrowserStatus?.status === 'needs_user') {
+            void this.browserLive.startTakeover(this.chat.selectedId);
+          } else {
+            void this.browserLive.openWatch(this.chat.selectedId);
+          }
+        })
+        if (this.activeBrowserStatus.status === 'needs_user') {
+          Circle()
+            .width(10)
+            .height(10)
+            .fill(this.colors.attentionForeground)
+            .stroke(this.colors.surface)
+            .strokeWidth(1.5)
+            .margin({ top: 4, right: 4 })
+            .hitTestBehavior(HitTestMode.None)
+        }
+      }.width(44).height(44)
+    }
+  }
+
+  @Builder
   conversationActions() {
     Row({ space: 3 }) {
+      this.browserPreviewButton()
       if (this.assistantConversation) {
         this.voiceCallButton()
       }
@@ -2867,7 +2935,12 @@ export struct XopcChatView {
       }.constraintSize({ maxWidth: '100%' }).alignItems(HorizontalAlign.Center).justifyContent(FlexAlign.Center)
     }
     .id(this.sessionChat ? 'session-chat-header-title' : 'chat-header-identity')
-    .constraintSize({ minHeight: 44, maxWidth: '62%' })
+    .constraintSize({
+      minHeight: 44,
+      maxWidth: this.activeBrowserStatus && this.activeBrowserStatus.available && this.activeBrowserStatus.status !== 'ended'
+        ? '42%'
+        : '62%'
+    })
     .padding({ left: 16, right: 16, top: 4, bottom: 4 })
     .borderRadius(22)
     .clip(true)

@@ -432,6 +432,9 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/browser/setup')?.id).toBe('browser-setup');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/setup-other')?.id).not.toBe('browser-setup');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/status')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser/managed/conv-1/viewport')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser/managed/conv-1/stop')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser-other/managed/conv-1/viewport')).toBeUndefined();
   });
   it('maps runtime tool management without capturing neighboring prefixes', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/runtime-tools/status')?.id).toBe('runtime-tools');

@@ -47,11 +47,14 @@ targets:
     sources:
       - path: Shared
       - path: XopcMobile
-        excludes: [Resources/Math, Resources/Charts]
+        excludes: [Resources/Math, Resources/Charts, Resources/BrowserLive]
       - path: XopcMobile/Resources/Math
         type: folder
         buildPhase: resources
       - path: XopcMobile/Resources/Charts
+        type: folder
+        buildPhase: resources
+      - path: XopcMobile/Resources/BrowserLive
         type: folder
         buildPhase: resources
     settings:

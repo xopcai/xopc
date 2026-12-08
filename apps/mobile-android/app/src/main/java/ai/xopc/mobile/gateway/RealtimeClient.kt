@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -218,7 +219,9 @@ internal class RealtimeClient internal constructor(
   private var watchedRunSeq = 0L
   private var readySocket: WebSocket? = null
   private var browserPreviewSupported = false
+  private var browserManagedSupported = false
   val browserPreviewMessages = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64)
+  val browserLiveUpdates = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
   fun generation(): Long = currentGeneration
   fun transportState(): TransportStateSnapshot = transportSnapshot
@@ -293,7 +296,13 @@ internal class RealtimeClient internal constructor(
 
   @Synchronized
   fun sendBrowserPreview(payload: JSONObject): Boolean =
-    browserPreviewSupported && readySocket?.send(frame("browser.preview", payload)) == true
+    (browserPreviewSupported || browserManagedSupported) && readySocket?.send(frame("browser.preview", payload)) == true
+
+  @Synchronized
+  fun isBrowserPreviewSupported(): Boolean = browserPreviewSupported || browserManagedSupported
+
+  @Synchronized
+  fun isBrowserManagedSupported(): Boolean = browserManagedSupported
 
   fun watchRun(runId: String?) {
     val topic = runId?.takeIf(String::isNotBlank)?.let { "run:$it" }
@@ -815,6 +824,7 @@ internal class RealtimeClient internal constructor(
               .put("endpoint.tools.v3")
               .put("mobile.mcp-setup-card.v1")
               .put("browser.preview.v1")
+              .put("browser.managed.v1")
               .put("realtime.background-keepalive.v1")
               .put("endpoint.background-tools.v1"),
           )
@@ -911,7 +921,9 @@ internal class RealtimeClient internal constructor(
         if (attemptGen != currentGeneration) return AttemptResult.Disconnected
         readySocket = socket
         val negotiated = readyPayload.optJSONArray("negotiatedCapabilities") ?: JSONArray()
-        browserPreviewSupported = (0 until negotiated.length()).any { negotiated.optString(it) == "browser.preview.v1" }
+        val caps = (0 until negotiated.length()).mapTo(HashSet()) { negotiated.optString(it) }
+        browserPreviewSupported = "browser.preview.v1" in caps
+        browserManagedSupported = "browser.managed.v1" in caps
         watchedRunTopic?.let { topic ->
           val resumeCursor = cursorRegistry.snapshot(topic)?.cursor ?: watchedRunSeq
           cursorRegistry.subscribe(topic, afterSeq = resumeCursor)
@@ -1074,6 +1086,8 @@ internal class RealtimeClient internal constructor(
                         if (conversationId.isNotBlank()) onTaskResult(conversationId)
                       } else if (topic == "sessions" && eventName in unreadAndRunStatusEvents) {
                         // Handled directly by onTopicEventApplied without full list invalidation spam.
+                      } else if (eventName == "browser.live.updated") {
+                        if (dataObj != null) browserLiveUpdates.tryEmit(dataObj)
                       } else if (eventName == "spaces.layout.updated" || eventName.startsWith("local_app.")) {
                         // Handled directly by onTopicEventApplied without invalidating conversation list.
                       } else {

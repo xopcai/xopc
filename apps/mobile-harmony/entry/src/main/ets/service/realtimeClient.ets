@@ -100,14 +100,49 @@ export class XopcRealtimeClient {
   onEvent: (event: XopcEvent) => boolean | void = (_event: XopcEvent): void => {};
   onGap: (topic: string) => void | Promise<void> = (_topic: string): void => {};
   private sessionListeners: Set<(event: XopcEvent) => void> = new Set<(event: XopcEvent) => void>();
+  private browserPreviewListeners: Set<(payload: Object) => void> = new Set<(payload: Object) => void>();
+  private browserLiveListeners: Set<(event: XopcEvent) => void> = new Set<(event: XopcEvent) => void>();
 
   addSessionListener(listener: (event: XopcEvent) => void): () => void {
     this.sessionListeners.add(listener);
     return (): void => { this.sessionListeners.delete(listener); };
   }
 
+  addBrowserPreviewListener(listener: (payload: Object) => void): () => void {
+    this.browserPreviewListeners.add(listener);
+    return (): void => { this.browserPreviewListeners.delete(listener); };
+  }
+
+  addBrowserLiveListener(listener: (event: XopcEvent) => void): () => void {
+    this.browserLiveListeners.add(listener);
+    return (): void => { this.browserLiveListeners.delete(listener); };
+  }
+
+  sendBrowserPreview(payload: Object): boolean {
+    if (!this.ready || !this.socket) return false;
+    this.send('browser.preview', payload);
+    return true;
+  }
+
+  activeClientId(): string {
+    const profile = gatewaySession.currentProfile();
+    return profile?.deviceId ? 'harmonyos:' + profile.deviceId : '';
+  }
+
   private notifySessionListeners(event: XopcEvent): void {
     this.sessionListeners.forEach((listener: (ev: XopcEvent) => void): void => {
+      try { listener(event); } catch (_) {}
+    });
+  }
+
+  private notifyBrowserPreviewListeners(payload: Object): void {
+    this.browserPreviewListeners.forEach((listener: (frame: Object) => void): void => {
+      try { listener(payload); } catch (_) {}
+    });
+  }
+
+  private notifyBrowserLiveListeners(event: XopcEvent): void {
+    this.browserLiveListeners.forEach((listener: (ev: XopcEvent) => void): void => {
       try { listener(event); } catch (_) {}
     });
   }
@@ -652,7 +687,14 @@ export class XopcRealtimeClient {
         const hello: XopcHello = {
           ticket: response.payload.ticket, clientId, clientKind: 'mobile',
           subscriptions: this.cursors.snapshot(), endpoint,
-          capabilities: ['endpoint.tools.v3', 'mobile.mcp-setup-card.v1', 'realtime.background-keepalive.v1', 'endpoint.background-tools.v1']
+          capabilities: [
+            'endpoint.tools.v3',
+            'mobile.mcp-setup-card.v1',
+            'realtime.background-keepalive.v1',
+            'endpoint.background-tools.v1',
+            'browser.preview.v1',
+            'browser.managed.v1'
+          ]
         };
         this.send('realtime.hello', hello);
       });
@@ -822,6 +864,7 @@ export class XopcRealtimeClient {
         try {
           const applied = this.onEvent(event);
           if (event.topic === 'sessions') this.notifySessionListeners(event);
+          if (event.event === 'browser.live.updated') this.notifyBrowserLiveListeners(event);
           if (applied === false) return;
         } catch (error) {
           if (generation !== this.generation || this.stopped) return;
@@ -896,6 +939,8 @@ export class XopcRealtimeClient {
       } catch (error) {
         failGap(error as Error);
       }
+    } else if (frame.kind === 'browser.preview') {
+      this.notifyBrowserPreviewListeners(frame.payload);
     } else if (frame.kind === 'realtime.error') {
       const errPayload = frame.payload as XopcRealtimeError;
       if (errPayload.code === 'FORBIDDEN_TOPIC' || errPayload.code === 'TOO_MANY_SUBSCRIPTIONS') {

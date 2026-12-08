@@ -583,4 +583,38 @@ describe('Harmony realtime lifecycle', () => {
     expect(mocks.p2pNotifyNetworkChanged).toHaveBeenCalledTimes(2);
     expect(client.currentTransportState().networkStatus).toBe('offline');
   });
+
+  it('advertises browser preview capabilities and dispatches browser.preview and browser.live.updated frames', async () => {
+    client.subscribe('sessions');
+    const socket = await connect();
+    const helloCaps = socket.frames()[0].payload.capabilities as string[];
+    expect(helloCaps).toContain('browser.preview.v1');
+    expect(helloCaps).toContain('browser.managed.v1');
+
+    const previewFrames: Object[] = [];
+    const liveEvents: Object[] = [];
+    const unsubPreview = client.addBrowserPreviewListener((payload) => { previewFrames.push(payload); });
+    const unsubLive = client.addBrowserLiveListener((ev) => { liveEvents.push(ev); });
+
+    expect(client.sendBrowserPreview({ type: 'view', requestId: 'req-1', conversationId: 'conv-1', mode: 'managed' })).toBe(true);
+    expect(socket.frames().at(-1)).toMatchObject({
+      kind: 'browser.preview',
+      payload: { type: 'view', requestId: 'req-1', conversationId: 'conv-1', mode: 'managed' },
+    });
+
+    socket.frame('browser.preview', { type: 'accepted', requestId: 'req-1', mode: 'managed', dataChannel: true });
+    expect(previewFrames).toEqual([{ type: 'accepted', requestId: 'req-1', mode: 'managed', dataChannel: true }]);
+
+    socket.frame('realtime.event', {
+      topic: 'sessions',
+      seq: 1,
+      event: 'browser.live.updated',
+      data: { conversationId: 'conv-1', available: true, status: 'needs_user' },
+    });
+    expect(liveEvents).toHaveLength(1);
+    expect(liveEvents[0]).toMatchObject({ event: 'browser.live.updated' });
+
+    unsubPreview();
+    unsubLive();
+  });
 });
