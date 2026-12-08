@@ -88,8 +88,10 @@ export type { WindowConfig } from '../agent/memory/window.js';
 export {
   maybeApplyExternalSessionTitle,
   maybeSetProvisionalSessionTitle,
+  maybeGenerateEarlySessionTitle,
   maybeRefineSessionTitleWithLlm,
   generateSessionTitleFromMessages,
+  resolveSessionTitleModelRefs,
   sanitizeSessionTitle,
   sanitizeGeneratedSessionTitle,
   provisionalTitleFromUserText,

@@ -785,6 +785,12 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
           return;
         }
 
+        if (kind === 'session_info_update') {
+          const title = str(update.title).trim();
+          if (title) emit({ type: 'title_updated', title });
+          return;
+        }
+
         if (kind === 'agent_message_chunk') {
           const text = contentBlockText(update.content);
           if (!text) return;

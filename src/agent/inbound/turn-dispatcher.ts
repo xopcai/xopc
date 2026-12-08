@@ -82,6 +82,7 @@ export interface TurnDispatcherConfig {
   ) => Promise<MediaRef[] | undefined>;
   enqueueMaybeAutoTitleAfterPersist: (conversationId: string) => void;
   enqueueProvisionalSessionTitle?: (conversationId: string, userText: string) => void;
+  applyExternalSessionTitle?: (conversationId: string, rawTitle: string) => void;
   endDirectRequestContext: () => void;
   /** Gateway hook fired after assistant text lands on disk (UI refetch). */
   onSessionTranscriptUpdated?: (conversationId: string) => void;
@@ -116,19 +117,30 @@ export class TurnDispatcher {
     thinking?: string,
     options?: ProcessDirectOptions,
   ): Promise<string> {
+    if (content.trim()) {
+      this.cfg.enqueueProvisionalSessionTitle?.(conversationId, content);
+    }
     if (getExternalConversationAgent(conversationId)) {
-      const result = await runExternalDirectTurn({
-        conversationId,
-        content,
-        attachments,
-        thinking,
-        runId: options?.runId,
-        signal: options?.signal,
-        deadlineAtMs: options?.deadlineAtMs,
-        cfg: this.cfg.getConfig(),
-        sessionStore: this.cfg.sessionStore,
-        sessionConfigStore: this.cfg.sessionConfigStore,
-      });
+      let result: Awaited<ReturnType<typeof runExternalDirectTurn>> = null;
+      try {
+        result = await runExternalDirectTurn({
+          conversationId,
+          content,
+          attachments,
+          thinking,
+          runId: options?.runId,
+          signal: options?.signal,
+          deadlineAtMs: options?.deadlineAtMs,
+          cfg: this.cfg.getConfig(),
+          sessionStore: this.cfg.sessionStore,
+          sessionConfigStore: this.cfg.sessionConfigStore,
+          onTitleUpdated: (title) => {
+            this.cfg.applyExternalSessionTitle?.(conversationId, title);
+          },
+        });
+      } finally {
+        this.cfg.enqueueMaybeAutoTitleAfterPersist(conversationId);
+      }
       if (result) {
         this.cfg.onSessionTranscriptUpdated?.(conversationId);
         if (result.status !== 'succeeded') throw result.error;
