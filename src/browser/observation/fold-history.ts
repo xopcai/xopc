@@ -72,10 +72,15 @@ function isBrowserExtractResult(message: AgentMessage): boolean {
   return getMessageTextParts(message).some(isExtractedText);
 }
 
+function isDeltaBrowserDomResult(message: AgentMessage): boolean {
+  const text = getMessageText(message);
+  return text.includes('Delta interactive elements (');
+}
+
 function isFoldableBrowserDomResult(message: AgentMessage): boolean {
   if (message.role !== 'toolResult' || message.toolName !== 'browser_use') return false;
   const text = getMessageText(message);
-  return text.includes('<untrusted_page_observation>') || text.includes('Interactive elements:');
+  return text.includes('<untrusted_page_observation>') || text.includes('Interactive elements:') || text.includes('Delta interactive elements (');
 }
 
 /**
@@ -105,6 +110,18 @@ export function foldOlderBrowserObservations(
 
   const latestDomIdx = domIndices.length > 0 ? domIndices[domIndices.length - 1]! : -1;
   const keepDomCutoff = domIndices.length > 0 ? domIndices[Math.max(0, domIndices.length - keepFull)]! : Infinity;
+  // When the latest DOM observation is a compact delta, preserve the most recent full baseline
+  // observation right behind it so unchanged refs remain visible to the model.
+  let baselineFullDomIdx = -1;
+  if (latestDomIdx >= 0 && isDeltaBrowserDomResult(messages[latestDomIdx]!)) {
+    for (let k = domIndices.length - 2; k >= 0; k -= 1) {
+      const idx = domIndices[k]!;
+      if (!isDeltaBrowserDomResult(messages[idx]!)) {
+        baselineFullDomIdx = idx;
+        break;
+      }
+    }
+  }
   const keepExtractCutoff = extractIndices.length > 0
     ? extractIndices[Math.max(0, extractIndices.length - keepExtracts)]!
     : Infinity;
@@ -155,8 +172,8 @@ export function foldOlderBrowserObservations(
 
     if (!isFoldableBrowserDomResult(message)) return message;
 
-    // Older than the keepFull window: fold text AND drop images.
-    if (index < keepDomCutoff) {
+    // Older than the keepFull window (and not the active full baseline for a latest delta): fold text AND drop images.
+    if (index < keepDomCutoff && index !== baselineFullDomIdx) {
       mutated = true;
       const text = getMessageText(message);
       return {

@@ -17,7 +17,13 @@ import type { BrowserDriver, BrowserPrimitiveInput, ManagedBrowserLiveHandle } f
 import { classifyBrowserRisk, classifyVisualTargetRisk } from '../policy/browser-policy.js';
 import { BrowserScriptRepl } from '../repl/browser-script-repl.js';
 import { verifyBrowserExpectation } from '../verification/expectation.js';
-import { locateVisualTarget, type VisualGrounderFn } from '../vision/visual-grounder.js';
+import {
+  locateVisualTarget,
+  readVisualContent,
+  type VisualGrounderFn,
+  type VisualGroundingResult,
+  type VisualReaderFn,
+} from '../vision/visual-grounder.js';
 
 export interface BrowserRuntimeOptions {
   getConfig: () => Config['browser'];
@@ -36,8 +42,10 @@ export interface BrowserRuntimeOptions {
   isHumanControlled?: (taskKey: string) => boolean;
   resolveTarget?: (taskKey: string) => BrowserTarget | undefined;
   retainSessionsUntilStopped?: boolean;
-  /** Optional custom visual grounder override for `click_visual` (defaults to `locateVisualTarget`). */
+  /** Optional custom visual grounder override for `click_visual` / `hover_visual` / `drag_visual`. */
   visualGrounder?: VisualGrounderFn;
+  /** Optional custom visual reader override for `visual_read` (defaults to `readVisualContent`). */
+  visualReader?: VisualReaderFn;
   /** Optional full app config resolver for visual grounder model routing. */
   getAppConfig?: () => Config | undefined;
 }
@@ -148,6 +156,8 @@ export class BrowserRuntime {
           stepSignal,
         ),
         executeClickVisual: (visualReq, stepSignal) => this.executeClickVisual(taskKey, visualReq, stepSignal),
+        executeVisualRead: (readReq, stepSignal) => this.executeVisualRead(taskKey, readReq, stepSignal),
+        executeMapTabs: (mapReq, stepSignal) => this.executeMapTabs(taskKey, mapReq, stepSignal),
         signal,
       });
       if (outcome.result.ok && outcome.result.receipt.scriptResult?.stepsExecuted === 0) {
@@ -431,10 +441,70 @@ export class BrowserRuntime {
    * Locate a natural-language UI target via a dedicated Visual Grounder (UI-TARS / OmniParser / VLM)
    * and dispatch a trusted viewport click while enforcing BrowserRuntime risk, redirect, and HostFacts policies.
    */
+  private async groundVisualTargetWithZoom(params: {
+    target: string;
+    obs: BrowserObservation;
+    driver: BrowserDriver;
+    sessionId: string;
+    zoom?: boolean;
+    agentId?: string;
+    signal?: AbortSignal;
+  }): Promise<VisualGroundingResult> {
+    const { target, obs, driver, sessionId, zoom, agentId, signal } = params;
+    const viewport = {
+      width: obs.viewport?.width ?? obs.visual?.width ?? 1280,
+      height: obs.viewport?.height ?? obs.visual?.height ?? 720,
+    };
+    const grounder = this.options.visualGrounder ?? locateVisualTarget;
+    const coarse = await grounder({
+      target,
+      visual: obs.visual!,
+      viewport,
+      config: this.options.getAppConfig?.(),
+      grounderConfig: this.options.getConfig().visualGrounder,
+      agentId,
+      signal,
+    });
+    if (!coarse.found || typeof coarse.x !== 'number' || typeof coarse.y !== 'number') {
+      return coarse;
+    }
+    const shouldZoom = (zoom === true || (typeof coarse.confidence === 'number' && coarse.confidence < 0.72))
+      && typeof driver.captureRegion === 'function';
+    if (!shouldZoom) return coarse;
+
+    // 2-stage coarse-to-fine crop-and-ground for dense UIs (calendars, tables, icon toolbars).
+    const cropW = Math.min(viewport.width, Math.max(320, Math.round(viewport.width * 0.36)));
+    const cropH = Math.min(viewport.height, Math.max(220, Math.round(viewport.height * 0.42)));
+    const clipX = Math.max(0, Math.min(viewport.width - cropW, Math.round(coarse.x - cropW / 2)));
+    const clipY = Math.max(0, Math.min(viewport.height - cropH, Math.round(coarse.y - cropH / 2)));
+    const cropped = await driver.captureRegion?.(sessionId, { x: clipX, y: clipY, width: cropW, height: cropH }, signal).catch(() => undefined);
+    if (!cropped) return coarse;
+
+    const refined = await grounder({
+      target,
+      visual: cropped,
+      viewport: { width: cropped.width ?? cropW, height: cropped.height ?? cropH },
+      config: this.options.getAppConfig?.(),
+      grounderConfig: this.options.getConfig().visualGrounder,
+      agentId,
+      signal,
+    }).catch(() => undefined);
+
+    if (refined?.found && typeof refined.x === 'number' && typeof refined.y === 'number') {
+      return {
+        ...refined,
+        x: Math.max(1, Math.min(viewport.width - 1, clipX + refined.x)),
+        y: Math.max(1, Math.min(viewport.height - 1, clipY + refined.y)),
+      };
+    }
+    return coarse;
+  }
+
   async executeClickVisual(
     taskKey: string,
     params: {
       target: string;
+      zoom?: boolean;
       expect?: import('@xopcai/browser-control-contract').BrowserExpectation;
       sessionId?: string;
       agentId?: string;
@@ -462,7 +532,6 @@ export class BrowserRuntime {
       return failure('INVALID_INPUT', `Visual click target is denied by policy (${risk}): "${targetDesc}".`);
     }
 
-    // Step 1: Capture a live screenshot of the current tab.
     const obsRes = await this.execute(
       taskKey,
       { action: 'observe', visual: 'always', ...(params.sessionId ? { sessionId: params.sessionId } : {}) },
@@ -474,31 +543,6 @@ export class BrowserRuntime {
       return failure('DRIVER_UNAVAILABLE', 'Visual screenshot is unavailable on this browser; cannot run click_visual.', obs);
     }
 
-    // Step 2: Ask the Visual Grounder for exact viewport coordinates.
-    const viewport = {
-      width: obs.viewport?.width ?? obs.visual.width ?? 1280,
-      height: obs.viewport?.height ?? obs.visual.height ?? 720,
-    };
-    const grounder = this.options.visualGrounder ?? locateVisualTarget;
-    let grounded;
-    try {
-      grounded = await grounder({
-        target: targetDesc,
-        visual: obs.visual,
-        viewport,
-        config: this.options.getAppConfig?.(),
-        grounderConfig: this.options.getConfig().visualGrounder,
-        agentId: params.agentId,
-        signal,
-      });
-    } catch (error) {
-      return failureFromError(error, signal);
-    }
-    if (!grounded.found || typeof grounded.x !== 'number' || typeof grounded.y !== 'number') {
-      return failure('TARGET_NOT_FOUND', grounded.reason || `Visual grounder could not locate "${targetDesc}".`, obs);
-    }
-
-    // Step 3: Dispatch trusted viewport click directly via the active session/driver with full redirect & HostFacts verification.
     let session: RuntimeSession | null;
     let driver: BrowserDriver;
     try {
@@ -507,6 +551,24 @@ export class BrowserRuntime {
       driver = await this.getDriver();
     } catch (error) {
       return failureFromError(error, signal);
+    }
+
+    let grounded: VisualGroundingResult;
+    try {
+      grounded = await this.groundVisualTargetWithZoom({
+        target: targetDesc,
+        obs,
+        driver,
+        sessionId: session.id,
+        zoom: params.zoom,
+        agentId: params.agentId,
+        signal,
+      });
+    } catch (error) {
+      return failureFromError(error, signal);
+    }
+    if (!grounded.found || typeof grounded.x !== 'number' || typeof grounded.y !== 'number') {
+      return failure('TARGET_NOT_FOUND', grounded.reason || `Visual grounder could not locate "${targetDesc}".`, obs);
     }
 
     const clickInput: BrowserPrimitiveInput = {
@@ -536,6 +598,454 @@ export class BrowserRuntime {
       session.observation = checked.error.observation;
     }
     return checked;
+  }
+
+  async executeHoverVisual(
+    taskKey: string,
+    params: {
+      target: string;
+      zoom?: boolean;
+      expect?: import('@xopcai/browser-control-contract').BrowserExpectation;
+      sessionId?: string;
+      agentId?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<BrowserControlResult> {
+    this.evictExpiredSessions();
+    if (!this.options.getConfig().enabled) return failure('DRIVER_UNAVAILABLE', 'Browser Control is disabled.');
+    if (signal?.aborted) return failure('ABORTED', 'Operation was aborted.');
+    const targetDesc = params.target.trim();
+    if (!targetDesc) return failure('INVALID_INPUT', 'hover_visual requires a non-empty visual target description.');
+
+    const obsRes = await this.execute(
+      taskKey,
+      { action: 'observe', visual: 'always', ...(params.sessionId ? { sessionId: params.sessionId } : {}) },
+      signal,
+    );
+    if (!obsRes.ok) return obsRes;
+    const obs = obsRes.receipt.observation;
+    if (!obs?.visual) {
+      return failure('DRIVER_UNAVAILABLE', 'Visual screenshot is unavailable on this browser; cannot run hover_visual.', obs);
+    }
+
+    let session: RuntimeSession | null;
+    let driver: BrowserDriver;
+    try {
+      session = await this.resolveSession(taskKey, obs.sessionId);
+      if (!session || session.closing) return failure('SESSION_NOT_FOUND', 'The browser session is unavailable for this task.');
+      driver = await this.getDriver();
+    } catch (error) {
+      return failureFromError(error, signal);
+    }
+
+    const grounded = await this.groundVisualTargetWithZoom({
+      target: targetDesc,
+      obs,
+      driver,
+      sessionId: session.id,
+      zoom: params.zoom,
+      agentId: params.agentId,
+      signal,
+    }).catch((err) => ({ found: false, reason: err instanceof Error ? err.message : String(err) }) as VisualGroundingResult);
+    if (!grounded.found || typeof grounded.x !== 'number' || typeof grounded.y !== 'number') {
+      return failure('TARGET_NOT_FOUND', grounded.reason || `Visual grounder could not locate "${targetDesc}".`, obs);
+    }
+
+    const hoverInput: BrowserPrimitiveInput = {
+      action: 'hover_at',
+      sessionId: session.id,
+      x: grounded.x,
+      y: grounded.y,
+      ...(params.expect ? { expect: params.expect } : {}),
+    };
+    const raw = await driver.perform(session.id, hoverInput, signal).catch((err) => failureFromError(err, signal));
+    const checked = this.constrainResult(withRisk(raw, 'read'));
+    this.hostFacts.recordAction(taskKey, { sessionId: session.id, driverKind: driver.kind, input: hoverInput, result: checked });
+    if (checked.ok && checked.receipt.observation) session.observation = checked.receipt.observation;
+    return checked;
+  }
+
+  async executeDragVisual(
+    taskKey: string,
+    params: {
+      fromTarget: string;
+      toTarget?: string;
+      deltaX?: number;
+      deltaY?: number;
+      zoom?: boolean;
+      steps?: number;
+      expect?: import('@xopcai/browser-control-contract').BrowserExpectation;
+      sessionId?: string;
+      agentId?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<BrowserControlResult> {
+    this.evictExpiredSessions();
+    if (!this.options.getConfig().enabled) return failure('DRIVER_UNAVAILABLE', 'Browser Control is disabled.');
+    if (signal?.aborted) return failure('ABORTED', 'Operation was aborted.');
+    const fromDesc = params.fromTarget.trim();
+    if (!fromDesc) return failure('INVALID_INPUT', 'drag_visual requires a non-empty fromTarget description.');
+
+    const risk = classifyVisualTargetRisk(`${fromDesc} ${params.toTarget ?? ''}`);
+    const policyDecision = this.evaluateActionPolicy({ action: 'drag' }, risk);
+    if (policyDecision === 'ask') {
+      return failure('POLICY_REQUIRES_USER', `Visual drag requires user review (${risk}). Call request_user.`);
+    }
+    if (policyDecision === 'deny') {
+      return failure('INVALID_INPUT', `Visual drag is denied by policy (${risk}).`);
+    }
+
+    const obsRes = await this.execute(
+      taskKey,
+      { action: 'observe', visual: 'always', ...(params.sessionId ? { sessionId: params.sessionId } : {}) },
+      signal,
+    );
+    if (!obsRes.ok) return obsRes;
+    const obs = obsRes.receipt.observation;
+    if (!obs?.visual) {
+      return failure('DRIVER_UNAVAILABLE', 'Visual screenshot is unavailable on this browser; cannot run drag_visual.', obs);
+    }
+
+    let session: RuntimeSession | null;
+    let driver: BrowserDriver;
+    try {
+      session = await this.resolveSession(taskKey, obs.sessionId);
+      if (!session || session.closing) return failure('SESSION_NOT_FOUND', 'The browser session is unavailable for this task.');
+      driver = await this.getDriver();
+    } catch (error) {
+      return failureFromError(error, signal);
+    }
+
+    const fromGrounded = await this.groundVisualTargetWithZoom({
+      target: fromDesc,
+      obs,
+      driver,
+      sessionId: session.id,
+      zoom: params.zoom,
+      agentId: params.agentId,
+      signal,
+    }).catch((err) => ({ found: false, reason: err instanceof Error ? err.message : String(err) }) as VisualGroundingResult);
+    if (!fromGrounded.found || typeof fromGrounded.x !== 'number' || typeof fromGrounded.y !== 'number') {
+      return failure('TARGET_NOT_FOUND', fromGrounded.reason || `Could not locate drag source "${fromDesc}".`, obs);
+    }
+
+    let toX: number | undefined;
+    let toY: number | undefined;
+    if (params.toTarget?.trim()) {
+      const toGrounded = await this.groundVisualTargetWithZoom({
+        target: params.toTarget.trim(),
+        obs,
+        driver,
+        sessionId: session.id,
+        zoom: params.zoom,
+        agentId: params.agentId,
+        signal,
+      }).catch((err) => ({ found: false, reason: err instanceof Error ? err.message : String(err) }) as VisualGroundingResult);
+      if (!toGrounded.found || typeof toGrounded.x !== 'number' || typeof toGrounded.y !== 'number') {
+        return failure('TARGET_NOT_FOUND', toGrounded.reason || `Could not locate drag destination "${params.toTarget}".`, obs);
+      }
+      toX = toGrounded.x;
+      toY = toGrounded.y;
+    }
+
+    const dragInput: BrowserPrimitiveInput = {
+      action: 'drag',
+      sessionId: session.id,
+      fromX: fromGrounded.x,
+      fromY: fromGrounded.y,
+      ...(typeof toX === 'number' && typeof toY === 'number' ? { toX, toY } : {}),
+      ...(typeof params.deltaX === 'number' ? { deltaX: params.deltaX } : {}),
+      ...(typeof params.deltaY === 'number' ? { deltaY: params.deltaY } : {}),
+      ...(typeof params.steps === 'number' ? { steps: params.steps } : {}),
+      ...(params.expect ? { expect: params.expect } : {}),
+    };
+    const raw = await driver.perform(session.id, dragInput, signal).catch((err) => failureFromError(err, signal));
+    const checked = this.constrainResult(withRisk(this.validateRedirect(obs.url, raw, taskKey), risk));
+    this.hostFacts.recordAction(taskKey, { sessionId: session.id, driverKind: driver.kind, input: dragInput, result: checked });
+    if (checked.ok && checked.receipt.observation) session.observation = checked.receipt.observation;
+    return checked;
+  }
+
+  async executeVisualRead(
+    taskKey: string,
+    params: {
+      question: string;
+      region?: { x: number; y: number; width: number; height: number };
+      sessionId?: string;
+      agentId?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<BrowserControlResult> {
+    this.evictExpiredSessions();
+    if (!this.options.getConfig().enabled) return failure('DRIVER_UNAVAILABLE', 'Browser Control is disabled.');
+    if (signal?.aborted) return failure('ABORTED', 'Operation was aborted.');
+    const question = params.question.trim();
+    if (!question) return failure('INVALID_INPUT', 'visual_read requires a non-empty question.');
+
+    const obsRes = await this.execute(
+      taskKey,
+      { action: 'observe', visual: params.region ? 'never' : 'always', ...(params.sessionId ? { sessionId: params.sessionId } : {}) },
+      signal,
+    );
+    if (!obsRes.ok) return obsRes;
+    const obs = obsRes.receipt.observation;
+    if (!obs) return failure('DRIVER_UNAVAILABLE', 'Unable to observe current tab for visual_read.');
+
+    let visual = obs.visual;
+    if (params.region) {
+      const driver = await this.getDriver();
+      if (typeof driver.captureRegion === 'function') {
+        visual = await driver.captureRegion(obs.sessionId, params.region, signal).catch(() => undefined);
+      }
+      if (!visual) {
+        const fullObs = await this.execute(taskKey, { action: 'observe', visual: 'always', sessionId: obs.sessionId }, signal);
+        if (fullObs.ok) visual = fullObs.receipt.observation?.visual;
+      }
+    }
+    if (!visual) {
+      return failure('DRIVER_UNAVAILABLE', 'Visual screenshot is unavailable on this browser; cannot run visual_read.', obs);
+    }
+
+    const viewport = {
+      width: visual.width ?? obs.viewport?.width ?? 1280,
+      height: visual.height ?? obs.viewport?.height ?? 720,
+    };
+    const reader = this.options.visualReader ?? readVisualContent;
+    const startedAt = Date.now();
+    let result;
+    try {
+      result = await reader({
+        question,
+        visual,
+        viewport,
+        config: this.options.getAppConfig?.(),
+        grounderConfig: this.options.getConfig().visualGrounder,
+        agentId: params.agentId,
+        signal,
+      });
+    } catch (error) {
+      return failureFromError(error, signal);
+    }
+    if (!result.ok) {
+      return failure('DRIVER_UNAVAILABLE', result.reason || 'Visual reading failed.', obs);
+    }
+    return {
+      ok: true,
+      receipt: {
+        action: 'observe',
+        risk: 'read',
+        durationMs: Date.now() - startedAt,
+        verified: true,
+        observation: { ...obs, visual: undefined },
+        outputs: {
+          visualReadText: result.text,
+          ...(result.modelUsed ? { visualModel: result.modelUsed } : {}),
+        },
+      },
+    };
+  }
+
+  async executeMapTabs(
+    taskKey: string,
+    params: {
+      urls: string[];
+      concurrency?: number;
+      selector?: string;
+      fields?: Record<string, string>;
+      limit?: number;
+      maxChars?: number;
+      query?: string;
+      sessionId?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<{
+    ok: true;
+    results: Array<{
+      url: string;
+      ok: boolean;
+      finalUrl?: string;
+      title?: string;
+      text?: string;
+      items?: Array<Record<string, string>>;
+      totalMatched?: number;
+      error?: string;
+    }>;
+  } | { ok: false; error: import('@xopcai/browser-control-contract').BrowserControlError }> {
+    const failMap = (
+      code: import('@xopcai/browser-control-contract').BrowserControlError['code'],
+      message: string,
+    ): { ok: false; error: import('@xopcai/browser-control-contract').BrowserControlError } => ({
+      ok: false,
+      error: { code, message },
+    });
+
+    this.evictExpiredSessions();
+    if (!this.options.getConfig().enabled) return failMap('DRIVER_UNAVAILABLE', 'Browser Control is disabled.');
+    if (signal?.aborted) return failMap('ABORTED', 'Operation was aborted.');
+    const rawUrls = Array.isArray(params.urls) ? params.urls.filter((u): u is string => typeof u === 'string' && u.trim().length > 0) : [];
+    if (rawUrls.length === 0 || rawUrls.length > 6) {
+      return failMap('INVALID_INPUT', 'browser.mapTabs requires 1 to 6 URLs.');
+    }
+
+    let session: RuntimeSession | null;
+    let driver: BrowserDriver;
+    try {
+      session = await this.resolveSession(taskKey, params.sessionId);
+      if (!session || session.closing) return failMap('SESSION_NOT_FOUND', 'The browser session is unavailable for this task.');
+      driver = await this.getDriver();
+    } catch (error) {
+      const errRes = failureFromError(error, signal);
+      return errRes.ok ? failMap('DRIVER_UNAVAILABLE', 'Browser driver unavailable.') : errRes;
+    }
+
+    const baseUrl = session.observation?.url;
+    const resolvedUrls: string[] = [];
+    for (const raw of rawUrls) {
+      let href = raw.trim();
+      if (baseUrl && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href)) {
+        try { href = new URL(href, baseUrl).href; } catch { /* validated below */ }
+      }
+      const blocked = this.validateUrl(href, taskKey);
+      if (blocked) {
+        const err = failMap(blocked.code, blocked.reason);
+        this.hostFacts.recordAction(taskKey, {
+          sessionId: session.id,
+          driverKind: driver.kind,
+          input: { action: 'navigate', url: href },
+          result: err,
+        });
+        return err;
+      }
+      const cross = this.crossDomainPolicy(baseUrl, href);
+      if (cross === 'deny') return failMap('BLOCKED_URL', 'Cross-domain navigation is denied by policy.');
+      if (cross === 'ask') {
+        return failMap('POLICY_REQUIRES_USER', 'Cross-domain navigation requires user confirmation. Call request_user.');
+      }
+      resolvedUrls.push(href);
+    }
+
+    if (typeof driver.mapUrls === 'function') {
+      const mapped = await driver.mapUrls(session.id, {
+        urls: resolvedUrls,
+        concurrency: params.concurrency,
+        selector: params.selector,
+        fields: params.fields,
+        limit: params.limit,
+        maxChars: params.maxChars,
+        query: params.query,
+      }, signal);
+      for (const item of mapped) {
+        if (item.blockedCode) {
+          const blockedErr = failMap(item.blockedCode, item.error || 'Blocked redirect in parallel tab.');
+          this.hostFacts.recordAction(taskKey, {
+            sessionId: session.id,
+            driverKind: driver.kind,
+            input: { action: 'navigate', url: item.url },
+            result: blockedErr,
+          });
+          return blockedErr;
+        }
+        if (item.ok && item.finalUrl) {
+          const redirectBlocked = this.blockedRedirect(item.finalUrl, taskKey);
+          if (redirectBlocked) {
+            const blockedErr = failMap(redirectBlocked.code, redirectBlocked.reason);
+            this.hostFacts.recordAction(taskKey, {
+              sessionId: session.id,
+              driverKind: driver.kind,
+              input: { action: 'navigate', url: item.url },
+              result: blockedErr,
+            });
+            return blockedErr;
+          }
+          this.hostFacts.recordAction(taskKey, {
+            sessionId: session.id,
+            driverKind: driver.kind,
+            input: { action: 'navigate', url: item.url },
+            result: {
+              ok: true,
+              receipt: {
+                action: 'navigate',
+                risk: 'read',
+                durationMs: 0,
+                verified: true,
+                observation: {
+                  sessionId: session.id,
+                  tabId: 'parallel-worker',
+                  revision: session.observation?.revision ?? 0,
+                  documentId: 'parallel-worker',
+                  url: item.finalUrl,
+                  title: item.title ?? '',
+                  nodes: [],
+                  changes: { added: [], changed: [], removed: [] },
+                },
+              },
+            },
+          });
+        }
+      }
+      return { ok: true, results: mapped };
+    }
+
+    // Sequential fallback for drivers without native parallel worker tabs.
+    const results: Array<{
+      url: string;
+      ok: boolean;
+      finalUrl?: string;
+      title?: string;
+      text?: string;
+      items?: Array<Record<string, string>>;
+      totalMatched?: number;
+      error?: string;
+    }> = [];
+    for (const url of resolvedUrls) {
+      const nav = await this.execute(taskKey, { action: 'navigate', url, sessionId: session.id }, signal);
+      if (!nav.ok) {
+        if (nav.error.code === 'BLOCKED_URL' || nav.error.code === 'POLICY_REQUIRES_USER') return nav;
+        results.push({ url, ok: false, error: nav.error.message });
+        continue;
+      }
+      const obs = nav.receipt.observation;
+      if (params.selector) {
+        const q = await this.execute(taskKey, {
+          action: 'query_dom',
+          selector: params.selector,
+          ...(params.fields ? { fields: params.fields } : {}),
+          ...(params.limit ? { limit: params.limit } : {}),
+          sessionId: session.id,
+        }, signal);
+        if (q.ok && q.receipt.domQuery) {
+          results.push({
+            url,
+            ok: true,
+            finalUrl: q.receipt.domQuery.url,
+            title: q.receipt.domQuery.title,
+            items: q.receipt.domQuery.items,
+            totalMatched: q.receipt.domQuery.totalMatched,
+          });
+        } else {
+          results.push({ url, ok: false, finalUrl: obs?.url, title: obs?.title, error: q.ok ? 'No domQuery' : q.error.message });
+        }
+      } else {
+        const ex = await this.execute(taskKey, {
+          action: 'extract',
+          maxChars: params.maxChars ?? 2_500,
+          ...(params.query ? { query: params.query } : {}),
+          sessionId: session.id,
+        }, signal);
+        if (ex.ok && ex.receipt.extracted) {
+          results.push({
+            url,
+            ok: true,
+            finalUrl: ex.receipt.extracted.url,
+            title: ex.receipt.extracted.title,
+            text: ex.receipt.extracted.text,
+          });
+        } else {
+          results.push({ url, ok: false, finalUrl: obs?.url, title: obs?.title, error: ex.ok ? 'No extract' : ex.error.message });
+        }
+      }
+    }
+    return { ok: true, results };
   }
 
   private async executeSequence(

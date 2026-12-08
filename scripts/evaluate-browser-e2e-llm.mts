@@ -13,6 +13,7 @@ import { createBrowserUseTool } from '../src/agent/tools/browser/tool/browser-us
 import { createDelegateTool } from '../src/agent/tools/delegate-tool.js';
 import { createBrowserDriver } from '../src/browser/drivers/create-driver.js';
 import { BrowserRuntime } from '../src/browser/runtime/browser-runtime.js';
+import { SitePlaybookStore } from '../src/browser/playbook/site-playbook-store.js';
 import { browserSubagentRegistry } from '../src/browser/subagent-registry.js';
 import { BrowserUploadStaging } from '../src/browser/upload-staging.js';
 import { BrowserWorkflowStore } from '../src/browser/workflow/workflow-store.js';
@@ -92,17 +93,27 @@ async function judgeWithLlm(
   task: BrowserBenchmarkTask,
   summary: string,
   visitedOrigins: string[],
+  liveEvidence?: { url?: string; title?: string; textExcerpt?: string },
 ): Promise<{ passed: boolean; reason: string }> {
+  const evidenceBlock = liveEvidence && (liveEvidence.url || liveEvidence.textExcerpt)
+    ? [
+        'Host-captured live-page evidence (ground truth from the actual Chromium tab):',
+        liveEvidence.url ? `- Final URL: ${liveEvidence.url}` : '',
+        liveEvidence.title ? `- Final Title: ${liveEvidence.title}` : '',
+        liveEvidence.textExcerpt ? `- Live Page Excerpt: ${liveEvidence.textExcerpt.slice(0, 1500)}` : '',
+      ].filter(Boolean).join('\n')
+    : '';
   const prompt = [
-    'You are a strict, objective browser-agent benchmark judge (WebJudge style).',
+    'You are a strict, objective browser-agent benchmark judge (Evidence-Grounded WebJudge).',
     `Current date: ${new Date().toISOString().slice(0, 10)}.`,
     `Task: ${task.goal}`,
     task.referenceRubric ? `Reference answer/rubric: ${task.referenceRubric}` : '',
     `Host-verified visited origins: ${JSON.stringify(visitedOrigins)}`,
+    evidenceBlock,
     `Agent final answer: ${summary}`,
     'Grading rules:',
     '- PASS only if the agent actually visited the relevant live site (confirmed by host-verified visited origins) AND returned a concrete, complete, grounded answer satisfying every constraint of the task. For Google Search tasks (starting on google.com), grounded answers read directly from live Google Search SERP / Knowledge Panel / Top Stories are valid.',
-    '- Live websites reflect current real-world products, prices, news, and sports seasons as of the current date, which may be newer than your pre-training cutoff. Judge whether the answer is grounded in live-site evidence rather than rejecting current-year facts as fabricated.',
+    '- TRUST THE LIVE WEB OVER PRE-TRAINING MEMORY: Live websites reflect real-world products, prices, news, and releases as of the current date (newer than your pre-training cutoff). If the agent visited the target site and cites concrete facts consistent with the host-captured live-page evidence or live site, NEVER reject those facts as "fabricated" just because they post-date your training data.',
     '- FAIL if the agent was blocked by CAPTCHA/bot check, timed out, gave up, returned an incomplete handoff, missed constraints, or answered from prior memory without browsing the target site.',
     'Respond ONLY with JSON: {"passed": true|false, "reason": "<one concise sentence>"}',
   ].filter(Boolean).join('\n');
@@ -162,18 +173,19 @@ const localServer = opts.dataset || opts.suite === 'webvoyager-sample'
   ? undefined
   : await startLocalBenchmarkServer();
 const workflowStore = new BrowserWorkflowStore(join(tempRoot, 'browser-workflows.json'));
+const playbookStore = new SitePlaybookStore(join(tempRoot, 'browser-playbooks.json'));
 
 let tasks: BrowserBenchmarkTask[] = [];
 if (opts.dataset) {
   tasks = loadExternalJsonlTasks(opts.dataset);
 } else if (opts.suite === 'local' && localServer) {
-  tasks = buildLocalE2ETasks(localServer, { workflowStore });
+  tasks = buildLocalE2ETasks(localServer, { workflowStore, playbookStore });
 } else if (opts.suite === 'security' && localServer) {
   tasks = buildSecurityE2ETasks(localServer);
 } else if (opts.suite === 'webvoyager-sample') {
   tasks = buildPublicWebVoyagerSampleTasks();
 } else if (localServer) {
-  tasks = [...buildLocalE2ETasks(localServer, { workflowStore }), ...buildSecurityE2ETasks(localServer)];
+  tasks = [...buildLocalE2ETasks(localServer, { workflowStore, playbookStore }), ...buildSecurityE2ETasks(localServer)];
 }
 
 if (opts.taskFilter) {
@@ -231,6 +243,7 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
     getTaskId: () => convId,
     getAgentId: () => 'main',
     getWorkflowStore: () => workflowStore,
+    getPlaybookStore: () => playbookStore,
   });
 
   const trajectory: BrowserEvalTrajectoryStep[] = [];
@@ -411,6 +424,7 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
     }
 
     const hostFacts = runtime.getHostFacts(convId);
+    const lastObs = runtime.getLastObservationForTask(convId);
     const baseGrade = task.grade
       ? task.grade({
           summary: runSummary,
@@ -420,7 +434,14 @@ async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise
           trajectory,
         })
       : opts.judge
-        ? await judgeWithLlm(model, evalConfig, task, runSummary, hostFacts?.visitedOrigins ?? [])
+        ? await judgeWithLlm(
+            model,
+            evalConfig,
+            task,
+            runSummary,
+            hostFacts?.visitedOrigins ?? [],
+            lastObs ? { url: lastObs.url, title: lastObs.title, textExcerpt: lastObs.textExcerpt } : undefined,
+          )
         : {
             passed: runStatus === 'success' && (hostFacts?.visitedOrigins.length ?? 0) > 0,
             reason: 'Unjudged live task (pass --judge for LLM-as-a-Judge grading)',
