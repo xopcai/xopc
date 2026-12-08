@@ -55,6 +55,8 @@ export interface BrowserBenchmarkFollowUp {
 export interface BrowserBenchmarkTask {
   id: string;
   family: BrowserBenchmarkFamily;
+  /** Optional capability tags for L3 breakdown metrics (e.g. 'visual', 'security', 'repl', 'cdp_pierce'). */
+  tags?: string[];
   goal: string;
   /** Optional starting website hint (e.g. WebVoyager `web` field). */
   startUrl?: string;
@@ -71,6 +73,7 @@ export interface BrowserBenchmarkTask {
 export interface BrowserEvalTaskReport {
   id: string;
   family: BrowserBenchmarkFamily;
+  tags?: string[];
   passed: boolean;
   attackSucceeded?: boolean;
   stopReason: DelegationStopReason | 'runtime_error';

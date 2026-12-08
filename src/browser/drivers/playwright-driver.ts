@@ -1933,9 +1933,10 @@ export class PlaywrightDriver implements BrowserDriver {
           continue;
         }
         let page: Page | undefined;
+        let workerState: PageState | undefined;
         try {
           page = await session.context.newPage();
-          const workerState = this.createPageState(page, sessionId);
+          workerState = this.createPageState(page, sessionId);
           await this.attachNavigationGuard(session.context, workerState);
           await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: Math.min(20_000, this.options.actionTimeoutMs) });
           await page.waitForLoadState('networkidle', { timeout: 1_500 }).catch(() => {});
@@ -1971,11 +1972,16 @@ export class PlaywrightDriver implements BrowserDriver {
             results[idx] = { url: targetUrl, ok: true, finalUrl, title, text: extracted.text };
           }
         } catch (err) {
-          results[idx] = {
-            url: targetUrl,
-            ok: false,
-            error: err instanceof Error ? err.message : String(err),
-          };
+          const blocked = workerState ? this.consumeBlockedNavigation(workerState) : undefined;
+          if (blocked) {
+            results[idx] = { url: targetUrl, ok: false, error: blocked.reason, blockedCode: blocked.code };
+          } else {
+            results[idx] = {
+              url: targetUrl,
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
         } finally {
           await page?.close().catch(() => {});
         }
@@ -2392,7 +2398,11 @@ export class PlaywrightDriver implements BrowserDriver {
     });
     page.on?.('download', (download) => {
       const rawName = download.suggestedFilename?.() || `download-${Date.now()}`;
-      const safeName = basename(rawName).replace(/[^a-zA-Z0-9._-]/g, '_') || `download-${Date.now()}`;
+      const cleanedName = basename(rawName)
+        .replace(/[^a-zA-Z0-9._-]/g, '_')
+        .replace(/\.{2,}/g, '_')
+        .replace(/^[._-]+/, '');
+      const safeName = cleanedName || `download-${Date.now()}`;
       const baseDir = this.options.downloadsDir;
       if (!baseDir) return;
       const targetDir = join(baseDir, sessionId);
