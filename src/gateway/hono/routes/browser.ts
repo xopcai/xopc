@@ -15,6 +15,7 @@ import { isRemoteIngress } from '../../security/tunnel-ingress.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { hasGatewayScope } from '../../security/gateway-scopes.js';
+import { browserAssistance, BrowserAssistanceError } from '../../../browser/assistance.js';
 import { getDevice } from '../../../storage/sqlite/device-access-repository.js';
 import {
   deleteBrowserTabBinding,
@@ -152,6 +153,8 @@ function canViewBrowserPreview(c: Context): boolean {
 const managedClientIdSchema = z.string().min(1).max(160);
 const managedTakeoverBodySchema = z.strictObject({
   clientId: managedClientIdSchema,
+  browserSessionId: z.string().min(1).max(160).optional(),
+  assistanceId: z.string().min(1).max(160).optional(),
 });
 const managedEpochBodySchema = z.strictObject({
   clientId: managedClientIdSchema,
@@ -161,6 +164,7 @@ const managedOptionalEpochBodySchema = z.strictObject({
   clientId: managedClientIdSchema,
   epoch: z.number().int().positive().optional(),
 });
+const managedHandbackBodySchema = managedTakeoverBodySchema.extend({ epoch: z.number().int().positive().optional() });
 const managedViewportBodySchema = z.strictObject({
   clientId: managedClientIdSchema,
   preset: z.enum(['mobile', 'desktop']),
@@ -231,8 +235,62 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     const actorKey = clientId ? `${getGatewayPrincipal(c).principalId}:${clientId}` : undefined;
     const managed = service.managedBrowserLive?.status(conversationId, actorKey);
     if (managed) return c.json(managed);
-    const available = service.browserPreviews.available(conversationId);
-    return c.json(available ? { available: true, mode: 'extension' as const } : { available: false });
+    const wait = browserAssistance(conversationId);
+    if (wait?.status === 'open' && wait.checkpoint.extensionTab) {
+      const target = wait.checkpoint.extensionTab;
+      return c.json({
+        available: true, mode: 'extension' as const, status: 'needs_user' as const,
+        browserSessionId: wait.checkpoint.browserSessionId, assistanceId: wait.id,
+        url: target.origin, sourceDevice: service.endpointTools.registry.get(target.endpointId)?.displayName,
+      });
+    }
+    const target = service.browserPreviews.currentTarget(conversationId);
+    if (!target) return c.json({ available: false });
+    return c.json({
+      available: true,
+      mode: 'extension' as const,
+      browserSessionId: target.browserSessionId,
+      url: target.origin,
+      sourceDevice: service.endpointTools.registry.get(target.endpointId)?.displayName,
+    });
+  });
+
+  const extensionWait = (c: Context) => {
+    const principal = chromeDevicePrincipal(c);
+    if (!principal || !hasGatewayScope(principal.scopes, 'sessions.read') || !hasGatewayScope(principal.scopes, 'agents.run')) return undefined;
+    const wait = browserAssistance(c.req.param('conversationId') ?? '');
+    const target = wait?.checkpoint.extensionTab;
+    if (!wait || !target) return undefined;
+    const endpoint = service.endpointTools.registry.get(target.endpointId);
+    if (endpoint?.kind !== 'browser' || endpoint.principalId !== principal.deviceId) return undefined;
+    return { wait, target };
+  };
+
+  authenticated.get('/api/browser/extension/:conversationId/assistance', (c) => {
+    c.header('Cache-Control', 'no-store');
+    const current = extensionWait(c);
+    return c.json({ payload: current?.wait.status === 'open' ? {
+      waitId: current.wait.id, tabId: current.target.tabId, origin: current.target.origin,
+    } : null });
+  });
+
+  authenticated.post('/api/browser/extension/:conversationId/handback', bodyLimit({ maxSize: 4096 }), async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const current = extensionWait(c);
+    if (!current) return c.json({ error: { message: 'The original Chrome tab is unavailable.' } }, 404);
+    const input = z.strictObject({ waitId: z.uuid(), tabId: z.number().int().positive(), origin: z.string().max(600) })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: { message: 'Invalid Chrome handback.' } }, 400);
+    if (input.data.waitId !== current.wait.id || input.data.tabId !== current.target.tabId || input.data.origin !== current.target.origin) {
+      return c.json({ error: { message: 'Return to the original site in the same Chrome tab.' } }, 409);
+    }
+    try {
+      service.resumeBrowserAssistance(current.wait.conversationId, current.wait.id);
+      return c.json({ ok: true });
+    } catch (error) {
+      if (!(error instanceof BrowserAssistanceError)) throw error;
+      return c.json({ error: { code: error.code, message: error.message } }, { status: error.status as 409 });
+    }
   });
 
   authenticated.get('/api/browser/managed/:conversationId/frame', async (c) => {
@@ -265,7 +323,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     const parsed = managedTakeoverBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid takeover request.' } }, 400);
     try {
-      const payload = await service.managedBrowserLive.takeover(c.req.param('conversationId'), managedActor(c, parsed.data.clientId));
+      const payload = await service.managedBrowserLive.takeover(c.req.param('conversationId'), managedActor(c, parsed.data.clientId), parsed.data.browserSessionId, parsed.data.assistanceId);
       return c.json({ ok: true, payload });
     } catch (error) {
       return managedErrorResponse(c, error);
@@ -299,11 +357,11 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
   authenticated.post('/api/browser/managed/:conversationId/handback', async (c) => {
     c.header('Cache-Control', 'no-store');
     if (!canViewBrowserPreview(c) || !service.managedBrowserLive) return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Browser handback is not authorized.' } }, 403);
-    const parsed = managedOptionalEpochBodySchema.safeParse(await c.req.json().catch(() => null));
+    const parsed = managedHandbackBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid handback request.' } }, 400);
     try {
       const actor = managedActor(c, parsed.data.clientId);
-      const payload = service.managedBrowserLive.handback(c.req.param('conversationId'), actor.actorKey, parsed.data.epoch);
+      const payload = service.managedBrowserLive.handback(c.req.param('conversationId'), actor.actorKey, parsed.data.epoch, parsed.data.browserSessionId, parsed.data.assistanceId);
       return c.json({ ok: true, payload });
     } catch (error) {
       return managedErrorResponse(c, error);

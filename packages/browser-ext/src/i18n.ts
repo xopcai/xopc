@@ -56,7 +56,7 @@ export function t(key: string, substitutions?: string | string[]): string {
 
 export function extensionLocale(): string {
   if (activeLocale) return activeLocale;
-  return typeof chrome === 'undefined' ? 'en' : chrome.i18n.getUILanguage().replaceAll('_', '-');
+  return (typeof chrome === 'undefined' ? undefined : chrome.i18n?.getUILanguage?.())?.replaceAll('_', '-') ?? 'en';
 }
 
 export async function loadExtensionLocalePreference(): Promise<ExtensionLocale> {

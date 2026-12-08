@@ -429,7 +429,7 @@ const SOM_OVERLAY_SCRIPT = (show: boolean) => `(() => {
 
 function normalizeRef(ref: string): string {
   const trimmed = ref.trim();
-  if (/^e\d+$/i.test(trimmed)) return `xopc-${trimmed.toLowerCase()}`;
+  if (/^(?:xopc-)?e\d+$/i.test(trimmed)) return trimmed.toLowerCase().replace(/^xopc-/, '');
   if (/^ax\d+$/i.test(trimmed)) return `xopc-${trimmed.toLowerCase()}`;
   return trimmed;
 }
@@ -959,6 +959,16 @@ export class ElectronManagedBrowserExecutor {
         ? await (wc.executeJavaScript(WEBMCP_DISCOVER_SCRIPT, true) as Promise<BrowserWebMcpTool[]>).catch(() => [] as BrowserWebMcpTool[])
         : [];
 
+      const siteIssue = mergedNodes.length === 0 ? await this.runIsolated<'oauth_redirect' | undefined>(wc, `(() => {
+        const text = document.querySelector('pre')?.textContent ?? document.body?.innerText ?? '';
+        if (!text || text.length > 1200) return;
+        try {
+          const body = JSON.parse(text);
+          if (body?.error === 'invalid_request' && typeof body.error_description === 'string'
+            && /redirect_uri/i.test(body.error_description)) return 'oauth_redirect';
+        } catch { /* A non-JSON response has no structured OAuth error. */ }
+      })()`).catch(() => undefined) : undefined;
+
       return {
         sessionId,
         tabId: target.tabId,
@@ -966,6 +976,7 @@ export class ElectronManagedBrowserExecutor {
         documentId,
         url: raw.url,
         title: raw.title,
+        ...(siteIssue ? { siteIssue } : {}),
         ...(raw.focused ? { focused: raw.focused } : {}),
         nodes: mergedNodes,
         changes,
@@ -1101,6 +1112,13 @@ export class ElectronManagedBrowserExecutor {
   }
 
   private async dispatchClickCoords(wc: Electron.WebContents, x: number, y: number): Promise<void> {
+    if (wc.debugger?.isAttached()) {
+      const point = { x: Math.max(0, x), y: Math.max(0, y) };
+      await wc.debugger.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mouseMoved' });
+      await wc.debugger.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1 });
+      await wc.debugger.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1 });
+      return;
+    }
     const zoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
     const px = Math.max(0, Math.round(x * zoom));
     const py = Math.max(0, Math.round(y * zoom));

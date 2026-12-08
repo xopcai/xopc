@@ -13,7 +13,7 @@ import {
 
 import { browserPreviewIce } from '../realtime/browser-preview-ice.js';
 import { createLogger } from '../utils/logger.js';
-import { browserAssistance, cancelBrowserAssistance } from './assistance.js';
+import { browserAssistance, cancelBrowserAssistance, type BrowserAssistanceCheckpoint } from './assistance.js';
 import type {
   BrowserInteractiveInput,
   BrowserInteractiveKey,
@@ -48,7 +48,9 @@ export interface ManagedBrowserLiveSnapshot {
   webrtcAvailable: boolean;
   status: 'running' | 'needs_user' | 'human' | 'ended';
   browserSessionId?: string;
+  browserTabId?: string;
   assistanceId?: string;
+  assistanceStatus?: 'open' | 'queued' | 'resuming';
   reason?: string;
   url: string;
   title: string;
@@ -115,6 +117,7 @@ interface ManagedLiveEntry {
   title: string;
   controlEpoch: number;
   controlOwner?: ControlLease;
+  takeoverPending?: boolean;
   latestFocus?: RemoteFocusInfo;
   focusProbeStop?: () => Promise<void>;
   screencastStop?: () => Promise<void>;
@@ -140,6 +143,7 @@ export interface ManagedBrowserLiveRuntimeDeps {
   pinSession: (conversationId: string) => void;
   unpinSession: (conversationId: string) => void;
   setHumanControlled?: (conversationId: string, active: boolean) => void;
+  suspendForTakeover?: (conversationId: string, checkpoint: BrowserAssistanceCheckpoint) => void;
   resumeBrowserAssistance: (conversationId: string, waitId: string) => void;
   abortRun?: (conversationId: string) => Promise<void> | void;
   onStatusChanged?: (conversationId: string, status: ManagedBrowserLiveSnapshot) => void;
@@ -301,13 +305,14 @@ export class ManagedBrowserLiveRuntime {
     if (!entry || entry.closed || !this.available(conversationId)) return undefined;
     this.expireControlLeaseIfNeeded(entry);
     const wait = browserAssistance(conversationId);
-    const openWait = wait && ['open', 'queued'].includes(wait.status) ? wait : undefined;
+    const openWait = wait?.checkpoint.browserSessionId === entry.browserSessionId
+      && (wait.status === 'open' || wait.status === 'queued' || wait.status === 'resuming') ? wait : undefined;
     const owner = entry.controlOwner;
     const ownControl = Boolean(owner && actorKey && owner.actorKey === actorKey);
     const privacyPaused = Boolean(owner && (!actorKey || owner.actorKey !== actorKey));
     const state: ManagedBrowserLiveSnapshot['status'] = owner
       ? 'human'
-      : openWait
+      : openWait?.status === 'open'
         ? 'needs_user'
         : 'running';
     return {
@@ -317,7 +322,9 @@ export class ManagedBrowserLiveRuntime {
       webrtcAvailable: typeof entry.handle.createWebRtcPublisher === 'function',
       status: state,
       browserSessionId: entry.browserSessionId,
+      browserTabId: entry.handle.getActiveTabId?.(),
       assistanceId: openWait?.id,
+      assistanceStatus: openWait?.status as ManagedBrowserLiveSnapshot['assistanceStatus'],
       reason: openWait?.checkpoint.reason,
       url: entry.handle.getUrl() || entry.url,
       title: entry.title,
@@ -443,24 +450,38 @@ export class ManagedBrowserLiveRuntime {
     }
   }
 
-  async takeover(conversationId: string, actor: ManagedBrowserActor): Promise<ManagedBrowserLiveSnapshot> {
+  async takeover(conversationId: string, actor: ManagedBrowserActor, browserSessionId?: string, assistanceId?: string): Promise<ManagedBrowserLiveSnapshot> {
     const entry = this.requireLiveEntry(conversationId);
+    this.checkTarget(entry, browserSessionId, assistanceId);
     this.expireControlLeaseIfNeeded(entry);
     if (entry.controlOwner && entry.controlOwner.actorKey !== actor.actorKey) {
       throw new ManagedBrowserLiveError('BROWSER_CONTROL_BUSY', `${entry.controlOwner.deviceName} is currently controlling this browser.`, 409);
     }
-    this.deps.pinSession(conversationId);
-    await this.deps.waitForIdle(conversationId);
-    if (entry.closed) {
-      throw new ManagedBrowserLiveError('BROWSER_SESSION_CLOSED', 'The managed browser session has ended.', 404);
-    }
-    this.expireControlLeaseIfNeeded(entry);
-    if (entry.controlOwner && entry.controlOwner.actorKey !== actor.actorKey) {
-      throw new ManagedBrowserLiveError('BROWSER_CONTROL_BUSY', `${entry.controlOwner.deviceName} is currently controlling this browser.`, 409);
-    }
-    if (entry.controlOwner && entry.controlOwner.actorKey === actor.actorKey) {
+    if (entry.controlOwner) {
       entry.controlOwner.leaseExpiresAt = Date.now() + MANAGED_BROWSER_CONTROL_LEASE_MS;
-    } else {
+      return this.status(conversationId, actor.actorKey)!;
+    }
+    if (entry.takeoverPending) throw new ManagedBrowserLiveError('BROWSER_CONTROL_BUSY', 'Browser control is being transferred.', 409);
+    entry.takeoverPending = true;
+    this.deps.pinSession(conversationId);
+    this.deps.setHumanControlled?.(conversationId, true);
+    try {
+      try {
+        await this.deps.waitForIdle(conversationId);
+      } catch (error) {
+        throw new ManagedBrowserLiveError('BROWSER_CONTROL_BUSY', error instanceof Error ? error.message : 'A browser action is still in progress.', 409);
+      }
+      if (entry.closed) throw new ManagedBrowserLiveError('BROWSER_SESSION_CLOSED', 'The managed browser session has ended.', 404);
+      this.checkTarget(entry, browserSessionId, assistanceId);
+      const wait = browserAssistance(conversationId);
+      if (wait?.status !== 'open' || wait.checkpoint.browserSessionId !== entry.browserSessionId) {
+        this.deps.suspendForTakeover?.(conversationId, {
+          browserSessionId: entry.browserSessionId,
+          reason: 'The user took control of the browser.',
+          url: entry.handle.getUrl() || entry.url,
+          title: entry.title,
+        });
+      }
       entry.controlEpoch += 1;
       entry.controlOwner = {
         actorKey: actor.actorKey,
@@ -470,9 +491,14 @@ export class ManagedBrowserLiveRuntime {
         leaseExpiresAt: Date.now() + MANAGED_BROWSER_CONTROL_LEASE_MS,
         lastSeq: 0,
       };
-      this.deps.setHumanControlled?.(conversationId, true);
       this.notifyPrivacyPauseToOthers(entry, actor.actorKey, actor.deviceName);
       this.startFocusProbe(entry);
+    } finally {
+      entry.takeoverPending = false;
+      if (!entry.closed && !entry.controlOwner) {
+        this.deps.setHumanControlled?.(conversationId, false);
+        if (!this.isSessionPinned(conversationId)) this.deps.unpinSession(conversationId);
+      }
     }
     void this.ensureScreencast(entry).catch((err) => {
       log.warn({ err, conversationId }, 'Failed to start managed browser screencast during takeover');
@@ -509,12 +535,22 @@ export class ManagedBrowserLiveRuntime {
     return this.status(conversationId, actorKey);
   }
 
-  handback(conversationId: string, actorKey: string, epoch?: number): ManagedBrowserLiveSnapshot {
+  handback(conversationId: string, actorKey: string, epoch?: number, browserSessionId?: string, assistanceId?: string): ManagedBrowserLiveSnapshot {
     const entry = this.requireLiveEntry(conversationId);
+    this.checkTarget(entry, browserSessionId, assistanceId);
     this.expireControlLeaseIfNeeded(entry);
+    if (browserSessionId && (!entry.controlOwner || epoch !== entry.controlOwner.epoch)) {
+      const wait = browserAssistance(conversationId);
+      const status = this.status(conversationId, actorKey);
+      if (status && assistanceId && wait?.id === assistanceId && (wait.status === 'queued' || wait.status === 'resuming')) return status;
+      throw new ManagedBrowserLiveError('BROWSER_CONTROL_LOST', 'Browser control is no longer active. Take over again to continue.', 409);
+    }
     if (entry.controlOwner) {
       if (entry.controlOwner.actorKey !== actorKey || (epoch !== undefined && entry.controlOwner.epoch !== epoch)) {
         throw new ManagedBrowserLiveError('BROWSER_CONTROL_BUSY', `${entry.controlOwner.deviceName} is currently controlling this browser.`, 409);
+      }
+      if (entry.pendingInputs > 0) {
+        throw new ManagedBrowserLiveError('BROWSER_CONTROL_BUSY', 'Input is still being applied. Try returning control again.', 409);
       }
       entry.controlOwner = undefined;
     }
@@ -523,7 +559,7 @@ export class ManagedBrowserLiveRuntime {
     this.clearPrivacyPauseForAll(entry);
     entry.handle.invalidateRefs();
     const wait = browserAssistance(conversationId);
-    if (wait && wait.status === 'open') {
+    if (wait?.status === 'open' && wait.checkpoint.browserSessionId === entry.browserSessionId) {
       this.deps.resumeBrowserAssistance(conversationId, wait.id);
     }
     this.deps.unpinSession(conversationId);
@@ -543,6 +579,14 @@ export class ManagedBrowserLiveRuntime {
     };
     this.emitStatusChanged(conversationId);
     return snapshot;
+  }
+
+  private checkTarget(entry: ManagedLiveEntry, browserSessionId?: string, assistanceId?: string): void {
+    const wait = assistanceId ? browserAssistance(entry.conversationId) : undefined;
+    if ((browserSessionId && browserSessionId !== entry.browserSessionId)
+      || (assistanceId && (wait?.id !== assistanceId || wait.checkpoint.browserSessionId !== entry.browserSessionId))) {
+      throw new ManagedBrowserLiveError('BROWSER_TARGET_CHANGED', 'The browser target changed. Open the current browser to continue.', 409);
+    }
   }
 
   async setViewportPreset(
@@ -701,7 +745,7 @@ export class ManagedBrowserLiveRuntime {
         await this.input(entry.conversationId, actor.actorKey, message.epoch, message.seq, validated);
         send({ type: 'ack', seq: message.seq });
       } else if (message.type === 'takeover') {
-        const snapshot = await this.takeover(entry.conversationId, actor);
+        const snapshot = await this.takeover(entry.conversationId, actor, message.browserSessionId ?? entry.browserSessionId, message.assistanceId);
         send({ type: 'status', snapshot: snapshot as unknown as Record<string, unknown> });
       } else if (message.type === 'heartbeat') {
         const snapshot = this.heartbeat(entry.conversationId, actor.actorKey, message.epoch);
@@ -710,7 +754,7 @@ export class ManagedBrowserLiveRuntime {
         const snapshot = this.release(entry.conversationId, actor.actorKey, message.epoch);
         if (snapshot) send({ type: 'status', snapshot: snapshot as unknown as Record<string, unknown> });
       } else if (message.type === 'handback') {
-        const snapshot = this.handback(entry.conversationId, actor.actorKey, message.epoch);
+        const snapshot = this.handback(entry.conversationId, actor.actorKey, message.epoch, message.browserSessionId, message.assistanceId);
         send({ type: 'status', snapshot: snapshot as unknown as Record<string, unknown> });
       } else if (message.type === 'viewport') {
         if (message.preset !== 'mobile' && message.preset !== 'desktop') {
@@ -856,10 +900,11 @@ export class ManagedBrowserLiveRuntime {
   }
 
   private clearPrivacyPauseForAll(entry: ManagedLiveEntry): void {
+    // Frames captured under the human lease are visible only to its owner.
+    entry.latestFrame = undefined;
     for (const viewer of entry.webrtcViewers.values()) {
       if (!viewer.closed) {
         viewer.publisher?.setPrivacyPaused(false);
-        if (entry.latestFrame) viewer.publisher?.pushFrame(entry.latestFrame);
       }
     }
   }

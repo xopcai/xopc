@@ -77,6 +77,9 @@ function scheduleReconnectAlarm(): void {
 }
 
 const preview = installBrowserPreview(message => realtime?.sendBrowserPreview(message));
+chrome.debugger.onDetach.addListener((_target, reason) => {
+  if (reason === 'canceled_by_user') preview?.stop();
+});
 
 const browserToolRegistry = new EndpointToolRegistry([{
   descriptor: BROWSER_CONTROL_ENDPOINT_DESCRIPTOR as unknown as EndpointToolDescriptor,
@@ -149,7 +152,16 @@ async function connect(generation: number): Promise<void> {
       return { ticket: body.payload.ticket, realtime: body.payload.realtime,
         connectionProof: await createBrowserRequestProof(profile, new Request(`${profile.gatewayUrl}/api/realtime/v1/ws`), body.payload.ticket, 'CONNECT') };
     },
-    onBrowserPreview: message => preview?.receive(message),
+    onBrowserPreview: message => {
+      if (message.type !== 'requested') {
+        preview?.receive(message);
+        return;
+      }
+      void isControlPaused().then(paused => {
+        if (paused) realtime?.sendBrowserPreview({ type: 'close', requestId: message.requestId });
+        else preview?.receive(message);
+      }).catch(() => realtime?.sendBrowserPreview({ type: 'close', requestId: message.requestId }));
+    },
     createWebSocket: (url) => new WebSocket(url) as unknown as RealtimeWebSocket,
     onStateChange: (state, error) => {
       lastConnectionError = error;

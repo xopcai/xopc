@@ -319,7 +319,8 @@ final class BrowserLiveStore {
         do {
             let snapshot = try await GatewayClient(configuration: configuration).takeoverManagedBrowser(
                 conversationID: conversationID,
-                clientID: clientID
+                clientID: clientID,
+                target: activeStatus
             )
             applyAuthoritativeStatus(snapshot, for: conversationID)
             ownsControlLease = snapshot.isOwnControl || snapshot.controlEpoch != nil
@@ -391,7 +392,8 @@ final class BrowserLiveStore {
             let snapshot = try await GatewayClient(configuration: configuration).handbackManagedBrowser(
                 conversationID: conversationID,
                 clientID: clientID,
-                epoch: epochToHandback
+                epoch: epochToHandback,
+                target: activeStatus
             )
             ownsControlLease = false
             applyAuthoritativeStatus(snapshot, for: conversationID)

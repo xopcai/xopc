@@ -3,26 +3,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { apiFetch, fetchJson } from '@/lib/fetch';
+import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
 
-export interface ManagedBrowserStatus {
-  available: boolean;
-  mode: 'managed';
-  interactive: boolean;
-  status: 'running' | 'needs_user' | 'human' | 'ended';
-  browserSessionId?: string;
-  assistanceId?: string;
-  reason?: string;
-  url: string;
-  title: string;
-  viewport: { width: number; height: number; version: number };
-  ownControl: boolean;
-  controlOwner?: string;
-  controlEpoch: number;
-  privacyPaused: boolean;
-}
+import { useManagedBrowserControl } from './managed-browser-control';
 
 const ALLOWED_SPECIAL_KEYS = new Set([
   'Enter', 'Backspace', 'Tab', 'Escape', 'Delete', 'Home', 'End',
@@ -55,89 +40,38 @@ function normalizedCoords(img: HTMLImageElement, clientX: number, clientY: numbe
 
 export function ManagedBrowserView({ conversationId }: { conversationId: string }) {
   const zh = useLocaleStore(state => state.language === 'zh');
-  const clientId = useMemo(() => crypto.randomUUID(), []);
+  const { status, statusRef, clientId, refresh, release, changeControl, busy, error } =
+    useManagedBrowserControl(conversationId, `browser-preview:${conversationId}`);
   const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const seqRef = useRef(0);
   const draggingRef = useRef(false);
-  const epochRef = useRef(0);
-  const ownControlRef = useRef(false);
-  const [status, setStatus] = useState<ManagedBrowserStatus | null>(null);
+  const lastEpoch = useRef(0);
   const [frameUrl, setFrameUrl] = useState('');
-  const [privacyPaused, setPrivacyPaused] = useState(false);
+  const [framePrivacyPaused, setPrivacyPaused] = useState(false);
+  const privacyPaused = framePrivacyPaused || status?.privacyPaused === true;
   const [ended, setEnded] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   const [textDraft, setTextDraft] = useState('');
 
-  const applyStatus = useCallback((next: ManagedBrowserStatus | null) => {
-    setStatus(next);
-    const activeOwn = Boolean(next?.ownControl);
-    ownControlRef.current = activeOwn;
-    if (activeOwn && next?.controlEpoch) {
-      if (epochRef.current !== next.controlEpoch) seqRef.current = 0;
-      epochRef.current = next.controlEpoch;
-    }
-    if (next?.privacyPaused) setPrivacyPaused(true);
-    else if (next) setPrivacyPaused(false);
-    if (!next?.available) setEnded(true);
-    else setEnded(false);
-  }, []);
-
-  const refreshStatus = useCallback(async () => {
-    try {
-      const data = await fetchJson<ManagedBrowserStatus | { available: false }>(
-        apiUrl(`/api/browser/preview/${encodeURIComponent(conversationId)}?clientId=${encodeURIComponent(clientId)}`),
-      );
-      if ('mode' in data && data.mode === 'managed' && data.available) {
-        applyStatus(data);
-      } else {
-        applyStatus(null);
-      }
-    } catch {
-      /* Transient status poll failure; frame stream handles disconnect. */
-    }
-  }, [applyStatus, clientId, conversationId]);
-
   const sendInput = useCallback(async (event: Record<string, unknown>) => {
-    if (!ownControlRef.current || !epochRef.current) return;
-    seqRef.current += 1;
-    const seq = seqRef.current;
+    const current = statusRef.current;
+    if (!current?.ownControl) return;
+    const epoch = current.controlEpoch;
+    if (lastEpoch.current !== epoch) {
+      lastEpoch.current = epoch;
+      seqRef.current = 0;
+    }
     try {
       const res = await apiFetch(apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/input`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clientId, epoch: epochRef.current, seq, event }),
+        body: JSON.stringify({ clientId, epoch, seq: ++seqRef.current, event }),
       });
-      if (res.status === 409) {
-        await refreshStatus();
-      }
+      if (res.status === 409) await refresh();
     } catch {
       /* Next heartbeat/status poll reconciles control state. */
     }
-  }, [clientId, conversationId, refreshStatus]);
-
-  const releaseControl = useCallback(async (keepalive = false) => {
-    if (!ownControlRef.current) return;
-    ownControlRef.current = false;
-    const epoch = epochRef.current || undefined;
-    try {
-      await apiFetch(apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/release`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clientId, ...(epoch ? { epoch } : {}) }),
-        keepalive,
-      });
-    } catch { /* Best-effort release; 10s lease still expires server-side. */ }
-    if (!keepalive) await refreshStatus();
-  }, [clientId, conversationId, refreshStatus]);
-
-  // Status poll
-  useEffect(() => {
-    void refreshStatus();
-    const timer = setInterval(() => { void refreshStatus(); }, 2000);
-    return () => clearInterval(timer);
-  }, [refreshStatus]);
+  }, [clientId, conversationId, refresh, statusRef]);
 
   // Immediate-wakeup frame long-poll
   useEffect(() => {
@@ -193,75 +127,10 @@ export function ManagedBrowserView({ conversationId }: { conversationId: string 
     };
   }, [clientId, conversationId]);
 
-  // Control lease heartbeat + auto-release on background/leave
   useEffect(() => {
-    if (!status?.ownControl || !status.controlEpoch) return;
-    const epoch = status.controlEpoch;
-    const timer = setInterval(() => {
-      void apiFetch(apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/heartbeat`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clientId, epoch }),
-      }).then(res => {
-        if (!res.ok) void refreshStatus();
-      }).catch(() => {});
-    }, 3000);
-    const onHidden = () => { if (document.hidden) void releaseControl(true); };
-    const onPageHide = () => { void releaseControl(true); };
-    document.addEventListener('visibilitychange', onHidden);
-    window.addEventListener('pagehide', onPageHide);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', onHidden);
-      window.removeEventListener('pagehide', onPageHide);
-    };
-  }, [clientId, conversationId, refreshStatus, releaseControl, status?.controlEpoch, status?.ownControl]);
-
-  useEffect(() => () => { void releaseControl(true); }, [releaseControl]);
-
-  const handleTakeover = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      const res = await fetchJson<{ ok: boolean; payload?: ManagedBrowserStatus; error?: { message?: string } }>(
-        apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/takeover`),
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ clientId }),
-        },
-      );
-      if (res.payload) {
-        applyStatus(res.payload);
-        stageRef.current?.focus();
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : (zh ? '无法接管浏览器' : 'Could not take over browser'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleHandback = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      const epoch = epochRef.current || undefined;
-      const res = await fetchJson<{ ok: boolean; payload?: ManagedBrowserStatus }>(
-        apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/handback`),
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ clientId, ...(epoch ? { epoch } : {}) }),
-        },
-      );
-      applyStatus(res.payload ?? null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : (zh ? '无法交还控制权' : 'Could not hand back control'));
-    } finally {
-      setBusy(false);
-    }
-  };
+    if (status?.ownControl) stageRef.current?.focus();
+    else setTextDraft('');
+  }, [status?.ownControl]);
 
   const handleSendText = async () => {
     const value = textDraft;
@@ -333,10 +202,10 @@ export function ManagedBrowserView({ conversationId }: { conversationId: string 
             {status?.reason || (zh ? '需要你手动完成登录或确认，再交还给 AI 继续。' : 'Manual login or confirmation is needed before continuing.')}
           </span>
           <div className="flex shrink-0 items-center gap-1.5">
-            <Button variant="primary" className="h-7 px-2.5 text-xs" disabled={busy} onClick={() => { void handleTakeover(); }}>
+            <Button variant="primary" className="h-7 px-2.5 text-xs" disabled={busy || !status?.browserSessionId || status.assistanceStatus === 'queued' || status.assistanceStatus === 'resuming'} onClick={() => { void changeControl('takeover'); }}>
               {zh ? '接管浏览器' : 'Take over'}
             </Button>
-            <Button variant="secondary" className="h-7 px-2.5 text-xs" disabled={busy} onClick={() => { void handleHandback(); }}>
+            <Button variant="secondary" className="h-7 px-2.5 text-xs" disabled={busy} onClick={() => { void changeControl('handback'); }}>
               {zh ? '已完成，继续' : 'Done, continue'}
             </Button>
           </div>
@@ -441,11 +310,11 @@ export function ManagedBrowserView({ conversationId }: { conversationId: string 
                 </Button>
               </form>
               <div className="flex shrink-0 items-center gap-1.5">
-                <Button variant="secondary" className="h-7 px-2.5 text-xs" disabled={busy} onClick={() => { void releaseControl(); }}>
+                <Button variant="secondary" className="h-7 px-2.5 text-xs" disabled={busy} onClick={() => { void release(); }}>
                   {zh ? '暂离' : 'Pause'}
                 </Button>
-                <Button variant="primary" className="h-7 px-3 text-xs" disabled={busy} onClick={() => { void handleHandback(); }}>
-                  {zh ? '完成，继续任务' : 'Done, continue task'}
+                <Button variant="primary" className="h-7 px-3 text-xs" disabled={busy} onClick={() => { void changeControl('handback'); }}>
+                  {zh ? '交还给 Agent' : 'Return control to Agent'}
                 </Button>
               </div>
             </>
@@ -454,10 +323,10 @@ export function ManagedBrowserView({ conversationId }: { conversationId: string 
               <span className="text-xs text-fg-muted">
                 {needsUser
                   ? (zh ? '等待人工接管' : 'Waiting for manual takeover')
-                  : (zh ? '只读观看中' : 'Viewing (read-only)')}
+                  : (zh ? 'Agent 正在操作' : 'Agent is operating the browser')}
               </span>
-              <Button variant="secondary" className="h-7 px-3 text-xs" disabled={busy} onClick={() => { void handleTakeover(); }}>
-                {zh ? '接管浏览器' : 'Take over browser'}
+              <Button variant="secondary" className="h-7 px-3 text-xs" disabled={busy || !status?.browserSessionId || status.assistanceStatus === 'queued' || status.assistanceStatus === 'resuming'} onClick={() => { void changeControl('takeover'); }}>
+                {zh ? '我来操作' : 'Take over'}
               </Button>
             </>
           )}

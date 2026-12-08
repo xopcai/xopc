@@ -4,6 +4,7 @@ import { BROWSER_PREVIEW_LEASE_MS, BROWSER_PREVIEW_REQUEST_MS, type BrowserPrevi
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useBrowserPreviewStatus } from './managed-browser-control';
 import { ManagedBrowserView } from '@/features/browser-preview/managed-browser-view';
 import { listenGatewayBrowserPreview, sendGatewayBrowserPreview } from '@/features/gateway/gateway-realtime';
 import { apiFetch } from '@/lib/fetch';
@@ -16,6 +17,20 @@ type Status = 'connecting' | 'waiting' | 'ready' | 'snapshot' | 'unavailable' | 
 
 export function BrowserPreviewPanel({ conversationId, mode = 'extension' }: { conversationId: string; mode?: 'extension' | 'managed' }) {
   if (mode === 'managed') return <ManagedBrowserView conversationId={conversationId} />;
+  return <ExtensionBrowserActivityPanel conversationId={conversationId} />;
+}
+
+function ExtensionBrowserActivityPanel({ conversationId }: { conversationId: string }) {
+  const { data } = useBrowserPreviewStatus(conversationId);
+  const zh = useLocaleStore(state => state.language === 'zh');
+  if (data?.mode === 'extension' && data.status === 'needs_user') {
+    return <section role="status" className="space-y-2 p-4 text-sm">
+      <p className="font-medium">{zh ? '请在 Chrome 中操作网页' : 'Continue in Chrome'}</p>
+      <p className="text-fg-muted">{[data.sourceDevice, data.url].filter(Boolean).join(' · ')}</p>
+      <p className="text-fg-muted">{zh ? '在源设备的 xopc 扩展中打开此聊天，完成后选择「交还给 Agent」。'
+        : 'Open this chat in the xopc extension on the source device. When you finish, choose Return control to Agent.'}</p>
+    </section>;
+  }
   return <ExtensionBrowserPreviewPanel conversationId={conversationId} />;
 }
 

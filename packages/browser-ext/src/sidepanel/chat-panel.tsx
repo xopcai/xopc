@@ -18,6 +18,7 @@ import {
   type BrowserChatSnapshot,
   type BrowserNextTurnSuggestion,
 } from './chat-client';
+import { BrowserHandoff } from './browser-handoff';
 import {
   activeTabId,
   activeTabSummary,
@@ -1265,6 +1266,10 @@ export function ChatPanel({ gatewayId, deviceId }: { gatewayId: string; deviceId
             </div>
           ) : null}
         </div>
+      ) : null}
+      {snapshot.conversationId && !snapshot.isDraftSession && gatewayId && deviceId ? (
+        <BrowserHandoff key={snapshot.conversationId} conversationId={snapshot.conversationId}
+          gatewayId={gatewayId} deviceId={deviceId} zh={extensionLocale() === 'zh-CN'} />
       ) : null}
       {connectionProblem ? (
         <div className="connection-banner" role="alert">

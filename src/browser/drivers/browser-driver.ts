@@ -83,6 +83,7 @@ export interface ManagedBrowserLiveHandle {
   readonly sessionId: string;
   getViewport(): ManagedBrowserViewport;
   getUrl(): string;
+  getActiveTabId?(): string | undefined;
   getTitle(): Promise<string>;
   startScreencast(onFrame: (frame: ManagedBrowserFrame) => void): Promise<() => Promise<void>>;
   dispatchInput(input: BrowserInteractiveInput): Promise<void>;

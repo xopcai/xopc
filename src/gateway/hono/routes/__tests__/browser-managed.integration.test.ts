@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -6,16 +7,18 @@ import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { expect, it, vi } from 'vitest';
 
-import { browserAssistance, requireBrowserAssistance } from '../../../../browser/assistance.js';
+import { browserAssistance, queueBrowserAssistance, requireBrowserAssistance } from '../../../../browser/assistance.js';
 import type { BrowserInteractiveInput, ManagedBrowserFrame, ManagedBrowserLiveHandle } from '../../../../browser/drivers/browser-driver.js';
 import { ManagedBrowserLiveRuntime } from '../../../../browser/managed-live-runtime.js';
 import { ConfigSchema } from '../../../../config/schema.js';
 import { BrowserPreviewRuntime } from '../../../../realtime/browser-preview.js';
+import { createDevice, issueDeviceTokenPair } from '../../../../storage/sqlite/device-access-repository.js';
+import { signedDeviceHeaders } from '../../../security/__tests__/signed-device-headers.js';
 import { createConversation } from '../../../../storage/sqlite/conversation-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../../../storage/sqlite/connection.js';
 import { createHonoApp } from '../../app.js';
 import type { GatewayService } from '../../../service.js';
-import { DEFAULT_MOBILE_SCOPES, hasGatewayScope, requiredGatewayScope } from '../../../security/gateway-scopes.js';
+import { DEFAULT_BROWSER_EXTENSION_SCOPES, DEFAULT_MOBILE_SCOPES, hasGatewayScope, requiredGatewayScope } from '../../../security/gateway-scopes.js';
 
 it('completes the managed browser live view, privacy-isolated takeover, input, and handback loop over authenticated Gateway HTTP', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'xopc-managed-browser-route-'));
@@ -72,12 +75,31 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     title: 'Portal Login',
   });
 
+  const chromeId = 'a'.repeat(32);
+  const keys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const chrome = createDevice({
+    platform: 'chrome', extensionId: chromeId, displayName: 'Fixture Chrome',
+    publicKeyJwk: keys.publicKey.export({ format: 'jwk' }), scopes: [...DEFAULT_BROWSER_EXTENSION_SCOPES],
+  });
+  const otherChrome = createDevice({
+    platform: 'chrome', extensionId: chromeId, displayName: 'Other Chrome',
+    publicKeyJwk: keys.publicKey.export({ format: 'jwk' }), scopes: [...DEFAULT_BROWSER_EXTENSION_SCOPES],
+  });
+  const extensionConversation = createConversation({ agentId: 'main', channel: 'webchat', chatId: 'extension-wait' });
+  const extensionWait = requireBrowserAssistance(extensionConversation.key, 'chrome-run', 'chrome-call', {
+    browserSessionId: 'chrome-session', reason: 'Finish fixture login',
+    url: 'https://portal.example.test/login?code=fixture-secret', title: 'Fixture',
+    extensionTab: { endpointId: 'chrome-endpoint', tabId: 17, origin: 'https://portal.example.test' },
+  });
   const service = {
     get currentConfig() { return config; },
     getResolvedAuth: () => auth,
     getEffectiveListenPort: () => 18790,
     browserPreviews: new BrowserPreviewRuntime(() => undefined),
     managedBrowserLive,
+    endpointTools: { registry: { get: (id: string) => id === 'chrome-endpoint'
+      ? { kind: 'browser', principalId: chrome.id, displayName: 'Fixture Chrome' } : undefined } },
+    resumeBrowserAssistance: queueBrowserAssistance,
     getExtensionLoader: () => null,
     isGatewayReady: () => true,
     getHealth: () => ({ status: 'healthy' }),
@@ -107,6 +129,12 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
       reason: 'Please complete login and CAPTCHA',
     });
 
+    const staleTakeover = await fetch(`${base}/api/browser/managed/${conversation.key}/takeover`, {
+      method: 'POST', headers,
+      body: JSON.stringify({ clientId: 'phone-1', browserSessionId: 'previous-session', assistanceId: wait.id }),
+    });
+    expect(staleTakeover.status).toBe(409);
+
     // Viewer receives initial JPEG frame immediately.
     const frameRes = await fetch(`${base}/api/browser/managed/${conversation.key}/frame?after=0&clientId=phone-1`, { headers });
     expect(frameRes.status).toBe(200);
@@ -117,7 +145,7 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     const takeoverRes = await fetch(`${base}/api/browser/managed/${conversation.key}/takeover`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ clientId: 'phone-1' }),
+      body: JSON.stringify({ clientId: 'phone-1', browserSessionId: 'pw-session-1', assistanceId: wait.id }),
     });
     expect(takeoverRes.status).toBe(200);
     const { payload: taken } = await takeoverRes.json() as { payload: { controlEpoch: number; ownControl: boolean } };
@@ -182,12 +210,38 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     const handbackRes = await fetch(`${base}/api/browser/managed/${conversation.key}/handback`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ clientId: 'phone-1', epoch: 1 }),
+      body: JSON.stringify({ clientId: 'phone-1', epoch: 1, browserSessionId: 'pw-session-1', assistanceId: wait.id }),
     });
     expect(handbackRes.status).toBe(200);
     expect(invalidateRefs).toHaveBeenCalledOnce();
     expect(resumeBrowserAssistance).toHaveBeenCalledWith(conversation.key, wait.id);
     expect(browserAssistance(conversation.key)?.id).toBe(wait.id);
+
+    const chromePath = `/api/browser/extension/${extensionConversation.key}`;
+    const credential = issueDeviceTokenPair(chrome.id).accessToken;
+    const otherCredential = issueDeviceTokenPair(otherChrome.id).accessToken;
+    const requestChrome = (suffix: string, method: string, payload?: object, authToken = credential) => {
+      const path = `${chromePath}/${suffix}`;
+      const body = payload ? JSON.stringify(payload) : undefined;
+      return fetch(base + path, {
+        method, body,
+        headers: signedDeviceHeaders(keys.privateKey, authToken, path, method, body ?? '', {
+          Origin: `chrome-extension://${chromeId}`,
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        }),
+      });
+    };
+    const target = { waitId: extensionWait.id, tabId: 17, origin: 'https://portal.example.test' };
+    expect((await fetch(base + chromePath + '/assistance')).status).toBe(401);
+    await expect((await requestChrome('assistance', 'GET')).json()).resolves.toEqual({ payload: target });
+    await expect((await requestChrome('assistance', 'GET', undefined, otherCredential)).json()).resolves.toEqual({ payload: null });
+    expect((await requestChrome('handback', 'POST', { ...target, tabId: 18 })).status).toBe(409);
+    expect((await requestChrome('handback', 'POST', { ...target, origin: 'https://other.example.test' })).status).toBe(409);
+    expect((await requestChrome('handback', 'POST', target)).status).toBe(200);
+    const queuedInputId = browserAssistance(extensionConversation.key)?.queuedInputId;
+    expect(queuedInputId).toBeTruthy();
+    expect((await requestChrome('handback', 'POST', target)).status).toBe(200);
+    expect(browserAssistance(extensionConversation.key)?.queuedInputId).toBe(queuedInputId);
   } finally {
     managedBrowserLive.close();
     gateway.close();
