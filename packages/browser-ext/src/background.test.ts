@@ -58,6 +58,7 @@ beforeEach(() => {
       onStartup: { addListener: vi.fn() }, sendMessage: vi.fn().mockResolvedValue(undefined) },
     sidePanel: { setPanelBehavior: vi.fn().mockResolvedValue(undefined) },
     contextMenus: { onClicked: { addListener: vi.fn() } },
+    debugger: { onDetach: { addListener: vi.fn() } },
     alarms: { get: vi.fn().mockResolvedValue(undefined), create: createAlarm, clear: clearAlarm,
       onAlarm: { addListener: (listener: typeof alarmListener) => { alarmListener = listener; } } },
     storage: { local: { get: vi.fn().mockResolvedValue({ 'xopc.browser.background-client-id': 'client' }) },
