@@ -49,6 +49,7 @@ struct AssistantView<Dock: View>: View {
     @Environment(\.locale) private var locale
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(BrowserLiveStore.self) private var browserLive: BrowserLiveStore?
 
     @FocusState private var composerFocused: Bool
     @State var state = AssistantState()
@@ -143,6 +144,11 @@ struct AssistantView<Dock: View>: View {
                 timestampReferenceDate = Date()
             }
             .task(id: desktopTargetObservationKey) { await observeDesktopTarget() }
+            .task(id: browserLiveObservationKey) {
+                if isActive, scenePhase == .active, let conversation, !conversation.isDraft {
+                    browserLive?.observeConversation(conversation.id, activeRun: state.isRunActive)
+                }
+            }
             .onChange(of: state.isRunActive, initial: true) { onRunningStateChanged?(state.isRunActive) }
             .onChange(of: assistantReadTarget, initial: true) { onAssistantReadTargetChanged(assistantReadTarget) }
             .onChange(of: sessionReadTarget, initial: true) { onSessionReadTargetChanged(sessionReadTarget) }
@@ -191,6 +197,24 @@ struct AssistantView<Dock: View>: View {
 
     private var desktopTargetObservationKey: String {
         "\(ComposerDraftStore.accountScope(configuration))|\(conversation?.id ?? "")|\(isActive && scenePhase == .active)|\(desktopTargetRetry)"
+    }
+
+    private var browserLiveObservationKey: String {
+        "\(ComposerDraftStore.accountScope(configuration))|\(conversation?.id ?? "")|\(isActive && scenePhase == .active)|\(state.isRunActive)"
+    }
+
+    private var activeBrowserLiveStatus: BrowserPreviewStatus? {
+        guard let conversation, !conversation.isDraft else { return nil }
+        return browserLive?.status(for: conversation.id)
+    }
+
+    private func openBrowserLiveFromHeader() {
+        guard let conversation, !conversation.isDraft, let browserLive else { return }
+        if activeBrowserLiveStatus?.resolvedStatus == .needsUser {
+            browserLive.openTakeoverDirectly(conversationID: conversation.id)
+        } else {
+            browserLive.openViewer(conversationID: conversation.id, preferMiniPiP: true)
+        }
     }
 
     private func observeDesktopTarget() async {
@@ -343,6 +367,25 @@ struct AssistantView<Dock: View>: View {
                 if conversation != nil {
                     if let conversation, !conversation.isDraft, isActive {
                         ConversationMcpAction(configuration: configuration, conversationID: conversation.id, activeRun: state.isRunActive)
+                    }
+                    if let conversation, !conversation.isDraft,
+                       let browserStatus = activeBrowserLiveStatus,
+                       browserStatus.available,
+                       browserStatus.resolvedStatus == .needsUser
+                    {
+                        BrowserTakeoverBanner(
+                            status: browserStatus,
+                            isBusy: browserLive?.isBusy == true,
+                            onTakeover: {
+                                composerFocused = false
+                                browserLive?.openTakeoverDirectly(conversationID: conversation.id)
+                            },
+                            onStop: {
+                                Task { await browserLive?.stopTask(conversationID: conversation.id) }
+                            }
+                        )
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
                     }
                     if state.clarification != nil {
                         clarificationCard
@@ -2143,6 +2186,9 @@ struct AssistantView<Dock: View>: View {
                                 .accessibilityIdentifier("chat-header-sidebar")
                         }
                         Spacer(minLength: 0)
+                        if let browserStatus = activeBrowserLiveStatus, browserStatus.available {
+                            BrowserLiveHeaderButton(status: browserStatus, action: openBrowserLiveFromHeader)
+                        }
                         headerButton("语音通话", icon: Image(systemName: "phone"), action: startRealtimeVoice)
                             .disabled(!canStartRealtimeVoice)
                             .accessibilityIdentifier("chat-header-voice-call")
@@ -2165,7 +2211,11 @@ struct AssistantView<Dock: View>: View {
                         sessionSheetDestination = .actions
                         showingSessionActions = true
                     }
-                    HStack(spacing: 8) {}
+                    HStack(spacing: 8) {
+                        if let browserStatus = activeBrowserLiveStatus, browserStatus.available {
+                            BrowserLiveHeaderButton(status: browserStatus, action: openBrowserLiveFromHeader)
+                        }
+                    }
                 }
             }
         }

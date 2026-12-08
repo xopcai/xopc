@@ -4,6 +4,7 @@ export * from './query-dom.js';
 export * from './network.js';
 export * from './ax-tree.js';
 export * from './webmcp.js';
+export * from './managed-live.js';
 export { redactBrowserUrl, SENSITIVE_URL_PARAM_PATTERN } from './url-redact.js';
 import type { BrowserSemanticTarget } from './dom.js';
 export type BrowserRiskLevel = 'read' | 'draft' | 'external_effect' | 'destructive' | 'sensitive';

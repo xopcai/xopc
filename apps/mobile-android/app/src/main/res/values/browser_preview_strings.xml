@@ -24,4 +24,21 @@
   <string name="browser_preview_enter_key">Enter</string>
   <string name="browser_preview_back">Back</string>
   <string name="browser_preview_reload">Reload</string>
+  <string name="browser_preview_stop_task">Stop</string>
+  <string name="browser_preview_stop_task_full">Stop task</string>
+  <string name="browser_preview_stop_confirm_title">Stop browser task?</string>
+  <string name="browser_preview_stop_confirm_body">This will abort the current agent run and close browser control.</string>
+  <string name="browser_preview_stop_confirm_action">Stop task</string>
+  <string name="browser_preview_cancel">Cancel</string>
+  <string name="browser_preview_viewport_mobile">Mobile</string>
+  <string name="browser_preview_viewport_desktop">Desktop</string>
+  <string name="browser_preview_drag_mode">Drag</string>
+  <string name="browser_preview_drag_mode_hint">Drag slider mode active — aim crosshair above finger</string>
+  <string name="browser_preview_keyboard">Keyboard</string>
+  <string name="browser_preview_key_tab">Tab</string>
+  <string name="browser_preview_key_backspace">⌫</string>
+  <string name="browser_preview_key_paste">Paste</string>
+  <string name="browser_preview_key_hide">Hide</string>
+  <string name="browser_preview_reset_zoom">Reset zoom</string>
+  <string name="browser_preview_banner_title">Browser needs your help</string>
 </resources>

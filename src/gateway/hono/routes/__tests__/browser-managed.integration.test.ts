@@ -15,6 +15,7 @@ import { createConversation } from '../../../../storage/sqlite/conversation-repo
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../../../storage/sqlite/connection.js';
 import { createHonoApp } from '../../app.js';
 import type { GatewayService } from '../../../service.js';
+import { DEFAULT_MOBILE_SCOPES, hasGatewayScope, requiredGatewayScope } from '../../../security/gateway-scopes.js';
 
 it('completes the managed browser live view, privacy-isolated takeover, input, and handback loop over authenticated Gateway HTTP', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'xopc-managed-browser-route-'));
@@ -25,18 +26,26 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
   const config = ConfigSchema.parse({ browser: { enabled: true, driver: { kind: 'playwright', headless: true } } });
 
   let emitFrame: ((frame: ManagedBrowserFrame) => void) | undefined;
+  let currentViewport = { width: 390, height: 844, dpr: 2, preset: 'mobile' as 'mobile' | 'desktop', version: 1 };
   const inputs: BrowserInteractiveInput[] = [];
   const invalidateRefs = vi.fn();
   const resumeBrowserAssistance = vi.fn();
+  const abortRun = vi.fn();
   const handle: ManagedBrowserLiveHandle = {
     sessionId: 'pw-session-1',
-    getViewport: () => ({ width: 1280, height: 720, version: 1 }),
+    getViewport: () => currentViewport,
     getUrl: () => 'https://portal.example.test/login',
     getTitle: async () => 'Portal Login',
     startScreencast: async (onFrame) => {
       emitFrame = onFrame;
-      onFrame({ bytes: Uint8Array.from([0xff, 0xd8, 1, 2, 0xff, 0xd9]), width: 1280, height: 720, timestamp: Date.now() });
+      onFrame({ bytes: Uint8Array.from([0xff, 0xd8, 1, 2, 0xff, 0xd9]), width: currentViewport.width, height: currentViewport.height, timestamp: Date.now() });
       return async () => {};
+    },
+    setViewportPreset: async (preset) => {
+      currentViewport = preset === 'desktop'
+        ? { width: 1280, height: 720, dpr: 1, preset: 'desktop', version: currentViewport.version + 1 }
+        : { width: 390, height: 844, dpr: 2, preset: 'mobile', version: currentViewport.version + 1 };
+      return currentViewport;
     },
     dispatchInput: async (input) => { inputs.push(input); },
     invalidateRefs,
@@ -48,6 +57,7 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     pinSession: () => {},
     unpinSession: () => {},
     resumeBrowserAssistance,
+    abortRun,
   });
   managedBrowserLive.setSource(conversation.key, {
     browserSessionId: 'pw-session-1',
@@ -122,18 +132,45 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     });
     expect(pcTakeover.status).toBe(409);
 
-    // Phone sends click + login text + Enter.
+    // Phone sends touch click + slider drag + login text.
     expect((await fetch(`${base}/api/browser/managed/${conversation.key}/input`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ clientId: 'phone-1', epoch: 1, seq: 1, event: { kind: 'pointer', phase: 'click', x: 0.4, y: 0.3 } }),
+      body: JSON.stringify({ clientId: 'phone-1', epoch: 1, seq: 1, event: { kind: 'pointer', phase: 'click', x: 0.4, y: 0.3, inputMode: 'touch' } }),
     })).status).toBe(204);
     expect((await fetch(`${base}/api/browser/managed/${conversation.key}/input`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ clientId: 'phone-1', epoch: 1, seq: 2, event: { kind: 'text', text: 'alice@example.test' } }),
+      body: JSON.stringify({ clientId: 'phone-1', epoch: 1, seq: 2, event: { kind: 'pointer', phase: 'down', x: 0.2, y: 0.5, inputMode: 'touch' } }),
     })).status).toBe(204);
-    expect(inputs).toHaveLength(2);
+    expect((await fetch(`${base}/api/browser/managed/${conversation.key}/input`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ clientId: 'phone-1', epoch: 1, seq: 3, event: { kind: 'pointer', phase: 'move', x: 0.7, y: 0.5, inputMode: 'touch' } }),
+    })).status).toBe(204);
+    expect((await fetch(`${base}/api/browser/managed/${conversation.key}/input`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ clientId: 'phone-1', epoch: 1, seq: 4, event: { kind: 'pointer', phase: 'up', x: 0.7, y: 0.5, inputMode: 'touch' } }),
+    })).status).toBe(204);
+    expect((await fetch(`${base}/api/browser/managed/${conversation.key}/input`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ clientId: 'phone-1', epoch: 1, seq: 5, event: { kind: 'text', text: 'alice@example.test' } }),
+    })).status).toBe(204);
+    expect(inputs).toHaveLength(5);
+
+    // Phone switches viewport dynamically from mobile to desktop without losing session.
+    const vpRes = await fetch(`${base}/api/browser/managed/${conversation.key}/viewport`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ clientId: 'phone-1', preset: 'desktop', epoch: 1 }),
+    });
+    expect(vpRes.status).toBe(200);
+    await expect(vpRes.json()).resolves.toMatchObject({
+      ok: true,
+      payload: { viewport: { width: 1280, height: 720, preset: 'desktop', version: 2 } },
+    });
 
     // Emit next frame and confirm controlling phone still receives live frames.
     emitFrame?.({ bytes: Uint8Array.from([0xff, 0xd8, 3, 4, 0xff, 0xd9]), width: 1280, height: 720, timestamp: Date.now() });
@@ -157,5 +194,23 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     closeXopcDatabase();
     resetXopcDatabaseSingletonForTest();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('grants paired mobile clients access to every managed browser takeover endpoint', () => {
+  const routes: Array<[string, string]> = [
+    ['GET', '/api/browser/managed/conv-1/frame'],
+    ['POST', '/api/browser/managed/conv-1/takeover'],
+    ['POST', '/api/browser/managed/conv-1/heartbeat'],
+    ['POST', '/api/browser/managed/conv-1/release'],
+    ['POST', '/api/browser/managed/conv-1/handback'],
+    ['POST', '/api/browser/managed/conv-1/input'],
+    ['POST', '/api/browser/managed/conv-1/viewport'],
+    ['POST', '/api/browser/managed/conv-1/stop'],
+  ];
+  for (const [method, path] of routes) {
+    const scope = requiredGatewayScope(method, path);
+    expect(scope).toBeDefined();
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, scope!)).toBe(true);
   }
 });

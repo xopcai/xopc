@@ -140,4 +140,98 @@ describe('ManagedBrowserLiveRuntime', () => {
       f.runtime.close();
     }
   });
+
+  it('streams WebRTC frames, routes DataChannel control/viewport/focus/privacy, and supports stop_task', async () => {
+    const f = createFixture();
+    const sentToPeer: unknown[] = [];
+    const controlToViewer: unknown[] = [];
+    const pushedFrames: ManagedBrowserFrame[] = [];
+    const setPrivacyPaused = vi.fn();
+    const closePublisher = vi.fn().mockResolvedValue(undefined);
+    let onControl: ((msg: any) => void) | undefined;
+    let onFocus: ((focus: any) => void) | undefined;
+    let viewport = { width: 390, height: 844, dpr: 2, preset: 'mobile' as const, version: 1 };
+    const abortRun = vi.fn();
+
+    const handle: ManagedBrowserLiveHandle = {
+      ...f.handle,
+      getViewport: () => viewport,
+      setViewportPreset: vi.fn(async (preset) => {
+        viewport = preset === 'desktop'
+          ? { width: 1280, height: 720, dpr: 1, preset: 'desktop', version: viewport.version + 1 }
+          : { width: 390, height: 844, dpr: 2, preset: 'mobile', version: viewport.version + 1 };
+        return viewport;
+      }),
+      startFocusProbe: vi.fn(async (cb) => {
+        onFocus = cb;
+        return async () => {};
+      }),
+      createWebRtcPublisher: vi.fn(async (_ice, callbacks) => {
+        onControl = callbacks.onControl;
+        return {
+          handleSignal: vi.fn().mockResolvedValue(undefined),
+          pushFrame: (frame) => pushedFrames.push(frame),
+          setQuality: vi.fn(),
+          setPrivacyPaused,
+          sendControl: (msg) => controlToViewer.push(msg),
+          close: closePublisher,
+        };
+      }),
+    };
+
+    const rt = new ManagedBrowserLiveRuntime({
+      isRunActive: () => true,
+      waitForIdle: async () => {},
+      pinSession: f.pinSession,
+      unpinSession: f.unpinSession,
+      setHumanControlled: f.setHumanControlled,
+      resumeBrowserAssistance: f.resumeBrowserAssistance,
+      abortRun,
+    });
+    try {
+      rt.setSource(f.conversationId, {
+        browserSessionId: 'browser-sess-1',
+        handle,
+        url: 'https://app.example.test/login',
+        title: 'Sign in',
+      });
+      const opened = await rt.openWebRtcViewer(f.conversationId, 'req-1', {
+        peerId: 'conn-ios-1',
+        actor: { actorKey: 'ios-1:c1', principalId: 'ios-1', deviceName: 'iPhone 17 Pro' },
+        isActive: () => true,
+        send: (msg) => sentToPeer.push(msg),
+      });
+      expect(opened).toBe(true);
+      expect(sentToPeer).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: 'accepted', requestId: 'req-1', mode: 'managed', dataChannel: true }),
+      ]));
+
+      f.emitFrame(9);
+      expect(pushedFrames.length).toBeGreaterThanOrEqual(1);
+
+      // Takeover via DataChannel starts focus probe and returns status with ownControl=true.
+      onControl?.({ type: 'takeover' });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(rt.isHumanControlled(f.conversationId)).toBe(true);
+      onFocus?.({ editable: true, inputType: 'password', autocomplete: 'current-password', rect: { x: 0.1, y: 0.4, width: 0.8, height: 0.06 } });
+      expect(controlToViewer).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: 'focus', focus: expect.objectContaining({ editable: true, inputType: 'password' }) }),
+      ]));
+
+      // Switch viewport via DataChannel
+      onControl?.({ type: 'viewport', preset: 'desktop' });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(viewport.width).toBe(1280);
+
+      // Stop task via DataChannel
+      onControl?.({ type: 'stop_task' });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(abortRun).toHaveBeenCalledWith(f.conversationId);
+      rt.closeWebRtcPeer('conn-ios-1');
+      expect(closePublisher).toHaveBeenCalledOnce();
+    } finally {
+      rt.close();
+      f.runtime.close();
+    }
+  });
 });

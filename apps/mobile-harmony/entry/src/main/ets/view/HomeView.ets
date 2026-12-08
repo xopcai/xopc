@@ -135,6 +135,7 @@ import { XopcDiscussionRecordingPanelView } from './DiscussionRecordingPanel';
 import { generatedMusicPlayback, XopcGeneratedMusicPlayback } from '../service/generatedMusicPlayback';
 import { XopcMusicMiniPlayer } from './MusicPlaybackView';
 import { voiceCall, XopcVoiceCall } from '../service/voiceCall';
+import { browserLiveController } from '../service/browserLiveAccess';
 
 class XopcMoreCard {
   readonly label: Resource;
@@ -967,6 +968,9 @@ export struct XopcHomeView {
     for (const item of plan.routes) {
       if (item.page === 'session-chat') this.sessionChatId = item.itemId;
       this.placeDestination(stack, item, false, false);
+    }
+    if (route.target.kind === 'browser_takeover' && route.target.conversationId) {
+      void browserLiveController.startTakeover(route.target.conversationId);
     }
   }
 

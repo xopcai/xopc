@@ -1,0 +1,254 @@
+import SwiftUI
+import UIKit
+
+/// Native hidden UITextField proxy that dynamically adapts to `RemoteFocusInfo`
+/// (enabling iOS Keychain password autofill and SMS `.oneTimeCode` autofill)
+/// without retaining any entered secrets in local memory.
+struct BrowserHiddenTextInput: UIViewRepresentable {
+    let isFocused: Bool
+    let focusInfo: RemoteFocusInfo?
+    let onText: (String) -> Void
+    let onKey: (String) -> Void
+    let onDismiss: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIView(context: Context) -> BrowserProxyTextField {
+        let field = BrowserProxyTextField(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        field.delegate = context.coordinator
+        field.onDeleteBackward = { [weak coordinator = context.coordinator] in
+            coordinator?.handleDeleteBackward()
+        }
+        field.tintColor = .clear
+        field.textColor = .clear
+        field.backgroundColor = .clear
+        field.borderStyle = .none
+        field.alpha = 0.01
+        field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.smartQuotesType = .no
+        field.smartDashesType = .no
+        field.smartInsertDeleteType = .no
+        field.inputAccessoryView = context.coordinator.makeAccessoryToolbar()
+        field.addTarget(
+            context.coordinator,
+            action: #selector(Coordinator.editingChanged(_:)),
+            for: .editingChanged
+        )
+        applyFocusConfiguration(to: field, focus: focusInfo)
+        return field
+    }
+
+    func updateUIView(_ field: BrowserProxyTextField, context: Context) {
+        context.coordinator.parent = self
+        let configChanged = applyFocusConfiguration(to: field, focus: focusInfo)
+        if configChanged, field.isFirstResponder {
+            field.reloadInputViews()
+        }
+        if isFocused {
+            if !field.isFirstResponder, field.window != nil {
+                DispatchQueue.main.async {
+                    if context.coordinator.parent.isFocused, !field.isFirstResponder, field.window != nil {
+                        field.becomeFirstResponder()
+                    }
+                }
+            }
+        } else if field.isFirstResponder {
+            DispatchQueue.main.async {
+                if !context.coordinator.parent.isFocused, field.isFirstResponder {
+                    field.resignFirstResponder()
+                }
+            }
+        }
+    }
+
+    static func dismantleUIView(_ field: BrowserProxyTextField, coordinator _: Coordinator) {
+        if field.isFirstResponder {
+            field.resignFirstResponder()
+        }
+        field.text = ""
+    }
+
+    @discardableResult
+    private func applyFocusConfiguration(to field: UITextField, focus: RemoteFocusInfo?) -> Bool {
+        let targetKeyboard: UIKeyboardType = switch focus?.inputType {
+        case "email": .emailAddress
+        case "tel": .phonePad
+        case "number": .decimalPad
+        case "url": .URL
+        case "search": .webSearch
+        default:
+            focus?.autocomplete == "one-time-code" ? .numberPad
+                : focus?.autocomplete == "email" ? .emailAddress
+                : focus?.autocomplete == "tel" ? .phonePad
+                : .default
+        }
+
+        let targetSecure = focus?.isPasswordField == true
+
+        let targetContentType: UITextContentType? = switch focus?.autocomplete {
+        case "one-time-code": .oneTimeCode
+        case "username": .username
+        case "current-password": .password
+        case "new-password": .newPassword
+        case "email": .emailAddress
+        case "tel": .telephoneNumber
+        default:
+            if focus?.inputType == "password" {
+                .password
+            } else if focus?.inputType == "email" {
+                .emailAddress
+            } else if focus?.inputType == "tel" {
+                .telephoneNumber
+            } else {
+                nil
+            }
+        }
+
+        let targetReturnKey: UIReturnKeyType = switch focus?.inputType {
+        case "search": .search
+        case "url": .go
+        default: .default
+        }
+
+        let disableAuto = targetSecure
+            || focus?.inputType == "email"
+            || focus?.inputType == "url"
+            || focus?.autocomplete == "username"
+            || focus?.autocomplete == "one-time-code"
+        let targetAutocap: UITextAutocapitalizationType = disableAuto ? .none : .sentences
+
+        var changed = false
+        if field.keyboardType != targetKeyboard {
+            field.keyboardType = targetKeyboard
+            changed = true
+        }
+        if field.isSecureTextEntry != targetSecure {
+            field.isSecureTextEntry = targetSecure
+            changed = true
+        }
+        if field.textContentType != targetContentType {
+            field.textContentType = targetContentType
+            changed = true
+        }
+        if field.returnKeyType != targetReturnKey {
+            field.returnKeyType = targetReturnKey
+            changed = true
+        }
+        if field.autocapitalizationType != targetAutocap {
+            field.autocapitalizationType = targetAutocap
+            changed = true
+        }
+        return changed
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: BrowserHiddenTextInput
+        private var suppressNextDeleteBackward = false
+
+        init(_ parent: BrowserHiddenTextInput) {
+            self.parent = parent
+        }
+
+        func makeAccessoryToolbar() -> UIToolbar {
+            let toolbar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+            toolbar.barStyle = .default
+            toolbar.sizeToFit()
+
+            let tabItem = UIBarButtonItem(title: "Tab", style: .plain, target: self, action: #selector(tapTab))
+            let backspaceItem = UIBarButtonItem(
+                image: UIImage(systemName: "delete.left"),
+                style: .plain,
+                target: self,
+                action: #selector(tapBackspace)
+            )
+            let enterItem = UIBarButtonItem(title: "回车", style: .plain, target: self, action: #selector(tapEnter))
+            let pasteItem = UIBarButtonItem(title: "粘贴", style: .plain, target: self, action: #selector(tapPaste))
+            let spacer = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
+            let dismissItem = UIBarButtonItem(title: "收起", style: .done, target: self, action: #selector(tapDismiss))
+
+            toolbar.items = [tabItem, backspaceItem, enterItem, pasteItem, spacer, dismissItem]
+            return toolbar
+        }
+
+        @objc private func tapTab() {
+            parent.onKey("Tab")
+        }
+
+        @objc private func tapBackspace() {
+            parent.onKey("Backspace")
+        }
+
+        @objc private func tapEnter() {
+            parent.onKey("Enter")
+        }
+
+        @objc private func tapPaste() {
+            guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
+            parent.onText(String(text.prefix(1024)))
+        }
+
+        @objc private func tapDismiss() {
+            parent.onDismiss()
+        }
+
+        func handleDeleteBackward() {
+            if suppressNextDeleteBackward {
+                suppressNextDeleteBackward = false
+                return
+            }
+            parent.onKey("Backspace")
+        }
+
+        @objc func editingChanged(_ textField: UITextField) {
+            // Wait for Chinese/Japanese/Korean IME composition to finalize before committing text.
+            guard textField.markedTextRange == nil else { return }
+            guard let committed = textField.text, !committed.isEmpty else { return }
+            // Immediately clear local field so secrets/OTPs are never retained.
+            textField.text = ""
+            parent.onText(committed)
+        }
+
+        func textField(
+            _ textField: UITextField,
+            shouldChangeCharactersIn range: NSRange,
+            replacementString string: String
+        ) -> Bool {
+            if textField.markedTextRange != nil {
+                return true
+            }
+            // Empty string deletion when field has no uncommitted composition text.
+            if string.isEmpty, range.length == 0 {
+                suppressNextDeleteBackward = true
+                parent.onKey("Backspace")
+                return false
+            }
+            // Handle newline directly as Enter.
+            if string == "\n" {
+                parent.onKey("Enter")
+                return false
+            }
+            return true
+        }
+
+        func textFieldShouldReturn(_: UITextField) -> Bool {
+            parent.onKey("Enter")
+            return false
+        }
+    }
+}
+
+final class BrowserProxyTextField: UITextField {
+    var onDeleteBackward: (() -> Void)?
+
+    override func deleteBackward() {
+        let hadText = !(text?.isEmpty ?? true)
+        super.deleteBackward()
+        if !hadText {
+            onDeleteBackward?()
+        }
+    }
+}

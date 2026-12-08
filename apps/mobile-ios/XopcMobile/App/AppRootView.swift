@@ -12,6 +12,7 @@ struct AppRootView: View {
     @State private var appState = AppState()
     @State private var push = MobilePush.shared
     @State private var realtimeVoiceCall = RealtimeVoiceCall()
+    @State private var browserLive = BrowserLiveStore()
     @State private var projectChat = ProjectChatPresentation()
     @State private var assistantAgent = AssistantAgentState()
     @State private var unreadState = ConversationUnreadState()
@@ -103,7 +104,10 @@ struct AppRootView: View {
             }
             .mobileSheetPreset(.large)
         }
-        .onChange(of: appState.gatewayConfiguration) { music.validateScope(appState.gatewayConfiguration) }
+        .onChange(of: appState.gatewayConfiguration, initial: true) {
+            music.validateScope(appState.gatewayConfiguration)
+            browserLive.configure(configuration: appState.gatewayConfiguration)
+        }
         .onChange(of: unreadState.spacesSyncRevision) { _, _ in
             Task { await appState.refreshSpaces() }
         }
@@ -183,6 +187,7 @@ struct AppRootView: View {
             }
         }
         .onChange(of: scenePhase) {
+            browserLive.handleScenePhaseChange(scenePhase)
             Task {
                 await DeviceEndpointPool.shared.notifyAppLifecycle(
                     active: scenePhase == .active,
@@ -223,9 +228,13 @@ struct AppRootView: View {
                 Task { await realtimeVoiceCall.resumeAfterInterruption() }
             }
         }
+        .overlay {
+            BrowserLiveHost(store: browserLive)
+        }
         .environment(\.mobileTheme, mobileTheme)
         .environment(projectChat)
         .environment(realtimeVoiceCall)
+        .environment(browserLive)
         .tint(mobileTheme.action)
         .foregroundStyle(mobileTheme.foreground)
     }
@@ -247,6 +256,7 @@ struct AppRootView: View {
             || tabEditorRequest != nil
             || messageLinks.destination != nil
             || music.expanded
+            || browserLive.isFullScreen
             || (realtimeVoiceCall.phase != .idle && realtimeVoiceCall.expanded)
     }
 
@@ -2051,7 +2061,10 @@ struct AppRootView: View {
         let configuration = appState.gatewayConfiguration
         let assistantID = assistantAgent.record(using: configuration)?.conversationId
         appState.openPushTarget(target, assistantConversationID: assistantID, defaultAgentID: defaultAgentID)
-        if target.kind == "chat" || target.kind == "work_discovery",
+        if target.isBrowserTakeover, let id = target.conversationId, MobilePushClick.validID(id) {
+            browserLive.openTakeoverDirectly(conversationID: id)
+        }
+        if target.kind == "chat" || target.kind == "work_discovery" || target.isBrowserTakeover,
            let id = target.conversationId, MobilePushClick.validID(id),
            id != assistantID, id != appState.assistantConversation?.id
         {

@@ -1,0 +1,199 @@
+package ai.xopc.mobile.ui.main
+
+import ai.xopc.mobile.gateway.BrowserManagedInputEvents
+import ai.xopc.mobile.gateway.NormalizedRect
+import ai.xopc.mobile.gateway.RemoteFocusInfo
+import ai.xopc.mobile.gateway.parseBrowserPreviewStatus
+import ai.xopc.mobile.gateway.parseRemoteFocusInfo
+import androidx.compose.ui.unit.IntSize
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BrowserPreviewUnitTest {
+
+  @Test
+  fun normalizedImagePointMapsUnzoomedExactFitAndLetterbox() {
+    // Exact fit 400x800
+    val center = normalizedImagePoint(IntSize(400, 800), 400, 800, 200f, 400f)
+    assertNotNull(center)
+    assertEquals(0.5, center!!.first, 1e-6)
+    assertEquals(0.5, center.second, 1e-6)
+
+    // 16:9 desktop (1280x720) inside 400x800 portrait box -> drawW=400, drawH=225, offsetY=287.5
+    val topBarOutside = normalizedImagePoint(IntSize(400, 800), 1280, 720, 200f, 100f)
+    assertNull(topBarOutside)
+
+    val topBarClamped = normalizedImagePoint(IntSize(400, 800), 1280, 720, 200f, 100f, clampToBounds = true)
+    assertNotNull(topBarClamped)
+    assertEquals(0.5, topBarClamped!!.first, 1e-6)
+    assertEquals(0.0, topBarClamped.second, 1e-6)
+
+    val topLeftContent = normalizedImagePoint(IntSize(400, 800), 1280, 720, 0f, 287.5f)
+    assertNotNull(topLeftContent)
+    assertEquals(0.0, topLeftContent!!.first, 1e-5)
+    assertEquals(0.0, topLeftContent.second, 1e-5)
+
+    val bottomRightContent = normalizedImagePoint(IntSize(400, 800), 1280, 720, 400f, 512.5f)
+    assertNotNull(bottomRightContent)
+    assertEquals(1.0, bottomRightContent!!.first, 1e-5)
+    assertEquals(1.0, bottomRightContent.second, 1e-5)
+  }
+
+  @Test
+  fun normalizedImagePointInvertsZoomAndPanExactly() {
+    val box = IntSize(400, 800)
+    // Exact-aspect content zoomed 2x with no pan
+    val zoomedCenter = normalizedImagePoint(box, 400, 800, 200f, 400f, scale = 2f, panX = 0f, panY = 0f)
+    assertNotNull(zoomedCenter)
+    assertEquals(0.5, zoomedCenter!!.first, 1e-6)
+    assertEquals(0.5, zoomedCenter.second, 1e-6)
+
+    // Touch at (300, 400) under 2x zoom -> unzoomedX = (300 - 200)/2 + 200 = 250 -> relX = 0.625
+    val zoomedRight = normalizedImagePoint(box, 400, 800, 300f, 400f, scale = 2f, panX = 0f, panY = 0f)
+    assertNotNull(zoomedRight)
+    assertEquals(0.625, zoomedRight!!.first, 1e-6)
+    assertEquals(0.5, zoomedRight.second, 1e-6)
+
+    // Round-trip a tiny link at normalized (0.85, 0.20) on a letterboxed 1280x720 desktop page at 3x zoom + pan!
+    val scale = 3f
+    val panX = -180f
+    val panY = 65f
+    val drawW = 400f
+    val drawH = 400f / (1280f / 720f) // 225f
+    val offsetY = (800f - drawH) / 2f // 287.5f
+    val targetRelX = 0.85f
+    val targetRelY = 0.20f
+    val unzoomedX = targetRelX * drawW
+    val unzoomedY = offsetY + targetRelY * drawH
+    // Forward transform matching Compose graphicsLayer (TransformOrigin.Center)
+    val screenX = (unzoomedX - box.width / 2f) * scale + box.width / 2f + panX
+    val screenY = (unzoomedY - box.height / 2f) * scale + box.height / 2f + panY
+
+    val inverted = normalizedImagePoint(box, 1280, 720, screenX, screenY, scale = scale, panX = panX, panY = panY)
+    assertNotNull(inverted)
+    assertEquals(targetRelX.toDouble(), inverted!!.first, 1e-5)
+    assertEquals(targetRelY.toDouble(), inverted.second, 1e-5)
+  }
+
+  @Test
+  fun clampViewportPanBoundsPanToScaledMargins() {
+    val box = IntSize(400, 800)
+    assertEquals(0f to 0f, clampViewportPan(box, 1f, 50f, -50f))
+    // At 2x zoom: maxX = 400 * 1 / 2 = 200, maxY = 800 * 1 / 2 = 400
+    assertEquals(200f to -400f, clampViewportPan(box, 2f, 999f, -999f))
+    assertEquals(-75f to 120f, clampViewportPan(box, 2f, -75f, 120f))
+  }
+
+  @Test
+  fun parseBrowserPreviewStatusReadsWebRtcViewportPresetDprAndFocus() {
+    val json = JSONObject(
+      """
+      {
+        "available": true,
+        "mode": "managed",
+        "interactive": true,
+        "webrtcAvailable": true,
+        "status": "human",
+        "assistanceId": "wait-123",
+        "reason": "Sign in to continue",
+        "url": "https://accounts.example.com/login?next=/home",
+        "title": "Sign in",
+        "viewport": {
+          "width": 390,
+          "height": 844,
+          "version": 3,
+          "dpr": 2,
+          "preset": "mobile"
+        },
+        "ownControl": true,
+        "controlOwner": "Pixel 9",
+        "controlEpoch": 4,
+        "privacyPaused": false,
+        "focus": {
+          "editable": true,
+          "inputType": "password",
+          "autocomplete": "current-password",
+          "rect": { "x": 0.1, "y": 0.42, "width": 0.8, "height": 0.06 }
+        }
+      }
+      """.trimIndent(),
+    )
+
+    val parsed = parseBrowserPreviewStatus(json)
+    assertTrue(parsed.available)
+    assertEquals("managed", parsed.mode)
+    assertTrue(parsed.interactive)
+    assertTrue(parsed.webrtcAvailable)
+    assertEquals("human", parsed.status)
+    assertEquals("wait-123", parsed.assistanceId)
+    assertEquals("Sign in to continue", parsed.reason)
+    assertEquals("https://accounts.example.com/login?next=/home", parsed.url)
+    assertEquals("Sign in", parsed.title)
+    assertEquals(390, parsed.viewportWidth)
+    assertEquals(844, parsed.viewportHeight)
+    assertEquals("mobile", parsed.viewportPreset)
+    assertEquals(2, parsed.viewportDpr)
+    assertTrue(parsed.ownControl)
+    assertEquals("Pixel 9", parsed.controlOwner)
+    assertEquals(4, parsed.controlEpoch)
+    assertFalse(parsed.privacyPaused)
+    assertEquals(
+      RemoteFocusInfo(
+        editable = true,
+        inputType = "password",
+        autocomplete = "current-password",
+        rect = NormalizedRect(0.1, 0.42, 0.8, 0.06),
+      ),
+      parsed.focus,
+    )
+  }
+
+  @Test
+  fun parseBrowserPreviewStatusProvidesSensibleDefaultsWhenFieldsOmitted() {
+    val parsed = parseBrowserPreviewStatus(JSONObject().put("available", false))
+    assertFalse(parsed.available)
+    assertEquals("extension", parsed.mode)
+    assertFalse(parsed.webrtcAvailable)
+    assertEquals(1280, parsed.viewportWidth)
+    assertEquals(720, parsed.viewportHeight)
+    assertEquals("desktop", parsed.viewportPreset)
+    assertEquals(1, parsed.viewportDpr)
+    assertNull(parsed.focus)
+    assertNull(parseRemoteFocusInfo(null))
+  }
+
+  @Test
+  fun inputEventBuildersIncludeInputModeAndClampCoordinates() {
+    val touchClick = BrowserManagedInputEvents.pointer("click", 1.5, -0.2, inputMode = "touch")
+    assertEquals("pointer", touchClick.getString("kind"))
+    assertEquals("click", touchClick.getString("phase"))
+    assertEquals(1.0, touchClick.getDouble("x"), 1e-6)
+    assertEquals(0.0, touchClick.getDouble("y"), 1e-6)
+    assertEquals("touch", touchClick.getString("inputMode"))
+
+    val mouseMove = BrowserManagedInputEvents.pointer("move", 0.4, 0.6, inputMode = "mouse")
+    assertEquals("mouse", mouseMove.getString("inputMode"))
+
+    val wheel = BrowserManagedInputEvents.wheel(0.5, 0.5, 5000.0, -5000.0)
+    assertEquals(2000.0, wheel.getDouble("deltaX"), 1e-6)
+    assertEquals(-2000.0, wheel.getDouble("deltaY"), 1e-6)
+
+    assertNull(BrowserManagedInputEvents.text(""))
+    val longText = BrowserManagedInputEvents.text("a".repeat(2000))
+    assertEquals(1024, longText!!.getString("text").length)
+  }
+
+  @Test
+  fun trustedHostAndResponsiveAspectRatioHelpersWork() {
+    assertEquals("accounts.google.com", extractTrustedHost("https://accounts.google.com/v3/signin?foo=bar"))
+    assertEquals("127.0.0.1:8080", extractTrustedHost("http://127.0.0.1:8080/test"))
+    assertEquals(390f / 844f, responsivePreviewAspectRatio(390, 844, "mobile"), 1e-4f)
+    assertEquals(16f / 9f, responsivePreviewAspectRatio(1280, 720, "desktop"), 1e-4f)
+    assertEquals(9f / 19.5f, responsivePreviewAspectRatio(0, 0, "mobile"), 1e-4f)
+  }
+}

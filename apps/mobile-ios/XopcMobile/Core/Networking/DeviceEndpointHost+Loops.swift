@@ -139,7 +139,14 @@ extension DeviceEndpointHost {
         try await send("realtime.hello", [
             "ticket": ticket, "clientId": endpointId, "clientKind": "mobile", "subscriptions": [],
             "endpoint": endpoint,
-            "capabilities": ["endpoint.tools.v3", "mobile.mcp-setup-card.v1", "realtime.background-keepalive.v1", "endpoint.background-tools.v1"]
+            "capabilities": [
+                "endpoint.tools.v3",
+                "mobile.mcp-setup-card.v1",
+                "realtime.background-keepalive.v1",
+                "endpoint.background-tools.v1",
+                "browser.preview.v1",
+                "browser.managed.v1"
+            ]
         ])
         let timeout = Task {
             try? await Task.sleep(for: .seconds(10))
@@ -314,6 +321,7 @@ extension DeviceEndpointHost {
                 let (frame, data) = try await receive(socket)
                 guard self.socket === socket else { return }
                 markInboundFrameReceived(kind: frame["kind"] as? String)
+                dispatchBrowserLiveFrame(frame, data: data)
                 if let topic = try runSubscriptions.receive(frame, data: data) {
                     try await send("realtime.unsubscribe", ["topics": [topic]])
                 }

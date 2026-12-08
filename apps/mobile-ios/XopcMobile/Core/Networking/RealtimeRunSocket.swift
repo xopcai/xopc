@@ -11,6 +11,10 @@ actor RealtimeRunSocket {
     private let initialSequence: Int
     let ownerGeneration: Int
     private let onAccept: (@Sendable (RunStreamEvent) async throws -> Bool)?
+    private let onBrowserPreviewFrame: (@Sendable (BrowserPreviewFrameMessage) async -> Void)?
+    private let onBrowserLiveUpdated: (@Sendable (BrowserLiveUpdatedEvent) async -> Void)?
+    private var browserPreviewObservers: [UUID: AsyncStream<BrowserPreviewFrameMessage>.Continuation] = [:]
+    private var browserLiveObservers: [UUID: AsyncStream<BrowserLiveUpdatedEvent>.Continuation] = [:]
     private var socket: URLSessionWebSocketTask?
     private(set) var committedSequence: Int
     private(set) var syncState: SubscriptionSyncState = .synchronizing
@@ -24,7 +28,9 @@ actor RealtimeRunSocket {
         conversationID: String? = nil,
         initialSequence: Int = 0,
         ownerGeneration: Int = 1,
-        onAccept: (@Sendable (RunStreamEvent) async throws -> Bool)? = nil
+        onAccept: (@Sendable (RunStreamEvent) async throws -> Bool)? = nil,
+        onBrowserPreviewFrame: (@Sendable (BrowserPreviewFrameMessage) async -> Void)? = nil,
+        onBrowserLiveUpdated: (@Sendable (BrowserLiveUpdatedEvent) async -> Void)? = nil
     ) {
         self.configuration = configuration
         self.session = session
@@ -35,7 +41,61 @@ actor RealtimeRunSocket {
         self.initialSequence = initialSequence
         self.ownerGeneration = ownerGeneration
         self.onAccept = onAccept
+        self.onBrowserPreviewFrame = onBrowserPreviewFrame
+        self.onBrowserLiveUpdated = onBrowserLiveUpdated
         committedSequence = initialSequence
+    }
+
+    func browserPreviewFrames() -> AsyncStream<BrowserPreviewFrameMessage> {
+        let (stream, continuation) = AsyncStream<BrowserPreviewFrameMessage>.makeStream(bufferingPolicy: .bufferingNewest(64))
+        let id = UUID()
+        browserPreviewObservers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeBrowserPreviewObserver(id) }
+        }
+        return stream
+    }
+
+    func browserLiveUpdates() -> AsyncStream<BrowserLiveUpdatedEvent> {
+        let (stream, continuation) = AsyncStream<BrowserLiveUpdatedEvent>.makeStream(bufferingPolicy: .bufferingNewest(32))
+        let id = UUID()
+        browserLiveObservers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeBrowserLiveObserver(id) }
+        }
+        return stream
+    }
+
+    private func removeBrowserPreviewObserver(_ id: UUID) {
+        browserPreviewObservers.removeValue(forKey: id)
+    }
+
+    private func removeBrowserLiveObserver(_ id: UUID) {
+        browserLiveObservers.removeValue(forKey: id)
+    }
+
+    nonisolated func sendBrowserPreview(_ payload: [String: Any]) async throws {
+        let payloadData = try JSONSerialization.data(withJSONObject: payload, options: [])
+        try await sendBrowserPreviewPayloadData(payloadData)
+    }
+
+    func sendBrowserPreviewPayloadData(_ payloadData: Data) async throws {
+        guard let socket else { throw GatewayClientError.transport }
+        guard let payloadObject = try JSONSerialization.jsonObject(with: payloadData) as? [String: Any] else {
+            throw GatewayClientError.invalidResponse
+        }
+        let envelope: [String: Any] = [
+            "protocolVersion": 2,
+            "messageId": UUID().uuidString.lowercased(),
+            "sentAt": Int(Date().timeIntervalSince1970 * 1000),
+            "kind": "browser.preview",
+            "payload": payloadObject
+        ]
+        let frameData = try JSONSerialization.data(withJSONObject: envelope, options: [])
+        guard let text = String(data: frameData, encoding: .utf8) else {
+            throw GatewayClientError.invalidResponse
+        }
+        try await socket.send(.string(text))
     }
 
     func consume(into continuation: AsyncThrowingStream<RunStreamEvent, Error>.Continuation) async throws {
@@ -53,6 +113,23 @@ actor RealtimeRunSocket {
                 try await socket.receiveFrameData()
             } onCancel: {
                 socket.cancel(with: .goingAway, reason: nil)
+            }
+            if let previewMessage = BrowserPreviewFrameMessage.decode(fromFrameData: data) {
+                for observer in browserPreviewObservers.values {
+                    observer.yield(previewMessage)
+                }
+                if let onBrowserPreviewFrame {
+                    await onBrowserPreviewFrame(previewMessage)
+                }
+                continue
+            }
+            if let liveEvent = BrowserLiveUpdatedEvent.decode(fromFrameData: data) {
+                for observer in browserLiveObservers.values {
+                    observer.yield(liveEvent)
+                }
+                if let onBrowserLiveUpdated {
+                    await onBrowserLiveUpdated(liveEvent)
+                }
             }
             let frame = try JSONDecoder().decode(RealtimeServerFrame.self, from: data)
             try validate(frame)
@@ -117,7 +194,7 @@ actor RealtimeRunSocket {
         }
         if let conversationID {
             guard ["run.started", "run.completed", "session.task-result", "session.agent-reaction", "session.agent-reaction.preference",
-                   "session.next-turn-suggestion.changed", "session.schedule.updated"].contains(eventName),
+                   "session.next-turn-suggestion.changed", "session.schedule.updated", "browser.live.updated"].contains(eventName),
                 frame.payload.data?.conversationId == conversationID
             else {
                 return nil
@@ -156,7 +233,7 @@ actor RealtimeRunSocket {
                 clientId: clientID,
                 clientKind: "mobile",
                 subscriptions: [.init(topic: topic, afterSeq: initialSequence, view: "compact")],
-                capabilities: ["realtime.capability-negotiation.v1"]
+                capabilities: ["realtime.capability-negotiation.v1", "browser.preview.v1", "browser.managed.v1"]
             ))
         )
     }

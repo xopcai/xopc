@@ -23,6 +23,8 @@ actor DeviceEndpointHost {
     var lastPingSentAt = Date()
     private(set) var inboundFrameCount = 0
     var pongWaiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+    var browserPreviewObservers: [UUID: AsyncStream<BrowserPreviewFrameMessage>.Continuation] = [:]
+    var browserLiveObservers: [UUID: AsyncStream<BrowserLiveUpdatedEvent>.Continuation] = [:]
     private var backgroundedAtMs: Int64?
     private var backgroundLeaseExpired = false
     var lastCloseCode: Int?
@@ -81,6 +83,14 @@ actor DeviceEndpointHost {
         retired = true
         cachedBootstrap = nil
         stopConnectionTracking()
+        for observer in browserPreviewObservers.values {
+            observer.finish()
+        }
+        browserPreviewObservers.removeAll()
+        for observer in browserLiveObservers.values {
+            observer.finish()
+        }
+        browserLiveObservers.removeAll()
         teardownSocketResources(failSubscriptions: true, error: CancellationError())
         Task { await endBackgroundLease() }
     }

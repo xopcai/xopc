@@ -11,6 +11,7 @@ import { compactRunEvent } from './compact-run-event.js';
 import {
   BACKGROUND_KEEPALIVE_CAPABILITY,
   BACKGROUND_TOOLS_CAPABILITY,
+  BROWSER_MANAGED_LIVE_CAPABILITY,
   BROWSER_PREVIEW_CAPABILITY,
   REALTIME_BACKGROUND_HEARTBEAT_TIMEOUT_MS,
   REALTIME_CAPABILITIES,
@@ -47,6 +48,7 @@ import { isLoopbackHost } from '../gateway/host.js';
 import { isLoopbackClientIp } from '../gateway/security/loopback.js';
 import { hasGatewayScope, type GatewayScope } from '../gateway/security/gateway-scopes.js';
 import type { BrowserPreviewRuntime } from './browser-preview.js';
+import type { ManagedBrowserLiveRuntime, ManagedWebRtcViewerPeer } from '../browser/managed-live-runtime.js';
 import { RealtimeBroker, type RealtimeEvent, type RealtimeSubscriptionHandle } from './broker.js';
 import { RealtimeTicketStore } from './tickets.js';
 import { ToolOutputHub, type ToolOutputTarget } from './tool-output-hub.js';
@@ -149,8 +151,12 @@ export class RealtimeRuntime {
   private closed = false;
   private previewSweep?: ReturnType<typeof setInterval>;
 
-  constructor(private readonly endpointTools?: EndpointToolRuntime, private readonly isPrincipalActive: (id: string) => boolean = () => true,
-    private readonly browserPreviews?: BrowserPreviewRuntime) {
+  constructor(
+    private readonly endpointTools?: EndpointToolRuntime,
+    private readonly isPrincipalActive: (id: string) => boolean = () => true,
+    private readonly browserPreviews?: BrowserPreviewRuntime,
+    private readonly managedBrowserLive?: ManagedBrowserLiveRuntime,
+  ) {
     if (browserPreviews) this.previewSweep = setInterval(() => browserPreviews.sweep(), 1000).unref();
     this.wss.on('connection', (socket, request) => this.handleConnection(socket, request));
     this.wss.on('error', (err) => log.error({ err }, 'Realtime WebSocket server failed'));
@@ -232,6 +238,7 @@ export class RealtimeRuntime {
     let executionPrincipalId: string | undefined;
     let grantedScopes: readonly GatewayScope[] = [];
     let previewPeer: Parameters<BrowserPreviewRuntime['receive']>[0] | undefined;
+    let managedViewerFactory: ((clientId?: string) => ManagedWebRtcViewerPeer) | undefined;
     let unregisterPreview: (() => void) | undefined;
     let previewMessages = 0;
     let previewWindowAt = Date.now();
@@ -527,30 +534,56 @@ export class RealtimeRuntime {
           ...(message.payload.capabilities ? { negotiatedCapabilities } : {}),
           ...(endpointReady ? { endpoint: endpointReady } : {}),
         })), 'critical');
-        if (this.browserPreviews && negotiatedCapabilities?.includes(BROWSER_PREVIEW_CAPABILITY) && !desktopBinding) {
+        const previewCapable = Boolean(
+          negotiatedCapabilities?.includes(BROWSER_PREVIEW_CAPABILITY)
+          || negotiatedCapabilities?.includes(BROWSER_MANAGED_LIVE_CAPABILITY),
+        );
+        if ((this.browserPreviews || this.managedBrowserLive) && previewCapable && !desktopBinding) {
           const previewSource = claim.clientKind === 'browser_extension' && device?.platform === 'chrome'
             && endpointId && this.endpointTools?.registry.get(endpointId)?.principalId === device.id ? endpointId : undefined;
+          const mobilePlatformAllowed = device?.platform === 'android'
+            || device?.platform === 'ios'
+            || device?.platform === 'harmonyos';
           // The Web UI can register its local tools on the same owner-authenticated socket.
           const previewViewer = ((!device && ['web', 'desktop'].includes(claim.clientKind))
-            || claim.clientKind === 'mobile' && device?.platform === 'android'
+            || claim.clientKind === 'mobile' && mobilePlatformAllowed
               && (!endpointId || this.endpointTools?.registry.get(endpointId)?.principalId === device.id))
             && hasGatewayScope(claim.scopes, 'sessions.read') && hasGatewayScope(claim.scopes, 'agents.run');
           if (previewSource || previewViewer) {
             const activeConnection = connectionId;
+            const viewerName = device?.displayName || (claim.clientKind === 'mobile' ? 'Mobile' : 'xopc');
+            const isPeerActive = () => {
+              const current = device && getDevice(device.id);
+              return socket.readyState === 1 && this.isPrincipalActive(claim.principalId)
+                && (!device || Boolean(current && current.revokedAt === undefined
+                  && (!claim.accessSessionId || isDeviceAccessSessionActive(device.id, claim.accessSessionId))));
+            };
+            const sendPreview = (payload: Parameters<NonNullable<typeof previewPeer>['send']>[0]) => {
+              if (socket.readyState === 1) writer.enqueue(serverMessage('browser.preview', payload), 'critical');
+            };
             previewPeer = {
               principalId: claim.principalId,
               ...(previewSource ? { source: { endpointId: previewSource,
                 isCurrent: () => Boolean(this.endpointTools?.registry.isCurrentConnection(previewSource, activeConnection)) } } : {}),
-              ...(previewViewer ? { viewer: device?.displayName || (claim.clientKind === 'mobile' ? 'Mobile' : 'xopc') } : {}),
-              isActive: () => {
-                const current = device && getDevice(device.id);
-                return socket.readyState === 1 && this.isPrincipalActive(claim.principalId)
-                  && (!device || Boolean(current && current.revokedAt === undefined
-                    && (!claim.accessSessionId || isDeviceAccessSessionActive(device.id, claim.accessSessionId))));
-              },
-              send: payload => { if (socket.readyState === 1) writer.enqueue(serverMessage('browser.preview', payload), 'critical'); },
+              ...(previewViewer ? { viewer: viewerName } : {}),
+              isActive: isPeerActive,
+              send: sendPreview,
             };
-            unregisterPreview = this.browserPreviews.register(previewPeer);
+            if (previewViewer) {
+              managedViewerFactory = (clientId?: string): ManagedWebRtcViewerPeer => ({
+                peerId: activeConnection,
+                actor: {
+                  actorKey: `${claim.principalId}:${clientId || claim.clientId}`,
+                  principalId: claim.principalId,
+                  deviceName: viewerName,
+                },
+                isActive: isPeerActive,
+                send: sendPreview,
+              });
+            }
+            if (this.browserPreviews) {
+              unregisterPreview = this.browserPreviews.register(previewPeer);
+            }
           }
         }
         desktopReady = true;
@@ -585,13 +618,38 @@ export class RealtimeRuntime {
       } else if (message.kind === 'browser.preview') {
         if (Date.now() - previewWindowAt >= 1000) { previewWindowAt = Date.now(); previewMessages = 0; }
         if (++previewMessages > 100) { socket.close(4408, 'Browser preview signaling rate exceeded'); return; }
+        const payload = message.payload;
+        if (payload.type === 'view' && managedViewerFactory && this.managedBrowserLive) {
+          const preferManaged = payload.mode === 'managed'
+            || (!payload.mode && this.managedBrowserLive.available(payload.conversationId));
+          if (preferManaged) {
+            void this.managedBrowserLive.openWebRtcViewer(
+              payload.conversationId,
+              payload.requestId,
+              managedViewerFactory(payload.clientId),
+            );
+            return;
+          }
+        }
+        if (payload.type !== 'view' && connectionId && this.managedBrowserLive?.hasWebRtcRequest(payload.requestId)) {
+          if (payload.type === 'signal') {
+            void this.managedBrowserLive.handleWebRtcSignal(payload.requestId, connectionId, payload.signal);
+          } else if (payload.type === 'renew') {
+            this.managedBrowserLive.renewWebRtcViewer(payload.requestId, connectionId);
+          } else if (payload.type === 'quality') {
+            this.managedBrowserLive.setWebRtcQuality(payload.requestId, connectionId, payload.quality);
+          } else if (payload.type === 'close') {
+            this.managedBrowserLive.closeWebRtcViewer(payload.requestId, connectionId);
+          }
+          return;
+        }
         if (!previewPeer || !this.browserPreviews) {
-          if (message.payload.type === 'view') writer.enqueue(scopedFrame(serverMessage('browser.preview', {
-            type: 'closed', requestId: message.payload.requestId, reason: 'unavailable',
+          if (payload.type === 'view') writer.enqueue(scopedFrame(serverMessage('browser.preview', {
+            type: 'closed', requestId: payload.requestId, reason: 'unavailable',
           })), 'critical');
           return;
         }
-        this.browserPreviews.receive(previewPeer, message.payload);
+        this.browserPreviews.receive(previewPeer, payload);
       } else if (!endpointId || !connectionId || !this.endpointTools) {
         sendError('ENDPOINT_NOT_REGISTERED', 'Endpoint messages require an endpoint identity');
       } else {
@@ -619,6 +677,7 @@ export class RealtimeRuntime {
       releaseBudget();
       writer.close();
       unregisterPreview?.();
+      if (connectionId) this.managedBrowserLive?.closeWebRtcPeer(connectionId);
       for (const handle of subscriptions.values()) handle.unsubscribe();
       subscriptions.clear();
       toolOutputSequences.clear();

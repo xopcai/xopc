@@ -115,6 +115,12 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
     canConfigureEndpoint: (endpointId) => deps.realtime.canConfigureEndpoint(endpointId),
     deliverOutbound: (msg) => deps.channelManager.send(msg, { skipPersist: true, requireDelivery: true }),
     emitBrowserEvent: (type, payload) => {
+      if (type === 'browser.assistance.required') {
+        const { conversationId } = payload as { conversationId?: string };
+        if (conversationId) deps.managedBrowserLive.notifyNeedsUser(conversationId);
+        deps.emit(type, payload);
+        return;
+      }
       if (type === 'browser.managed.live') {
         const { conversationId, source, runtime } = payload as {
           conversationId: string;

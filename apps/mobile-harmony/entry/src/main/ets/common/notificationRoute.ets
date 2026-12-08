@@ -7,7 +7,8 @@ export function notificationRoute(json: string, gatewayId: string): XopcNotifica
     if (!route || route.gatewayId !== gatewayId || typeof route.eventId !== 'string' || route.eventId.length > 160 || !route.target) return undefined;
     const target = route.target;
     if (target.kind === 'home') return route;
-    const id = target.kind === 'chat' || target.kind === 'work_discovery' ? target.conversationId
+    const id = target.kind === 'chat' || target.kind === 'work_discovery' || target.kind === 'browser_takeover'
+      ? target.conversationId
       : target.kind === 'task' ? target.taskId : target.kind === 'automation_run' ? target.runId : undefined;
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(id)) return undefined;
     return route;

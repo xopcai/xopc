@@ -7,6 +7,7 @@ import type {
   BrowserRiskLevel,
   BrowserSequenceInput,
   BrowserTarget,
+  ManagedViewportPreset,
 } from '@xopcai/browser-control-contract';
 
 import type { Config } from '../../config/schema.js';
@@ -41,6 +42,7 @@ export interface BrowserRuntimeOptions {
   isSessionPinned?: (taskKey: string) => boolean;
   isHumanControlled?: (taskKey: string) => boolean;
   resolveTarget?: (taskKey: string) => BrowserTarget | undefined;
+  resolvePreferredViewport?: (taskKey: string) => ManagedViewportPreset | undefined;
   retainSessionsUntilStopped?: boolean;
   /** Optional custom visual grounder override for `click_visual` / `hover_visual` / `drag_visual`. */
   visualGrounder?: VisualGrounderFn;
@@ -83,6 +85,7 @@ export class BrowserRuntime {
 
   recordTakeover(taskKey: string, event: { browserSessionId: string; reason: string; url: string }): void {
     this.hostFacts.recordTakeover(taskKey, event);
+    this.options.emit?.('browser.assistance.required', { conversationId: taskKey, ...event });
   }
 
   getUploadStaging(): BrowserUploadStaging | undefined {
@@ -1238,7 +1241,8 @@ export class BrowserRuntime {
     const driver = await this.getDriver();
     this.pendingSessionTaskKeys.set(session.id, taskKey);
     try {
-      await driver.createSession(session.id);
+      const viewportPreset = this.options.resolvePreferredViewport?.(taskKey);
+      await driver.createSession(session.id, viewportPreset ? { viewportPreset } : undefined);
     } finally {
       this.pendingSessionTaskKeys.delete(session.id);
     }
