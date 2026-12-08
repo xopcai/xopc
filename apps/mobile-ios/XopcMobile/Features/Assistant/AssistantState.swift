@@ -660,34 +660,38 @@ final class AssistantState {
                     await refreshSecretRequests(conversationID: currentID, using: gateway)
                 }
             } else if let currentID = loadedConversationID {
-                // Fallback reconciliation when abort returns 202 (idle=false) in case the
-                // realtime terminal event is delayed or dropped during transport recovery.
-                for _ in 0 ..< 40 {
-                    do { try await Task.sleep(for: .milliseconds(400)) } catch { break }
-                    guard !Task.isCancelled, isStopping, runID == targetRunID, loadedConversationID == currentID else {
-                        break
-                    }
-                    if let active = try? await gateway.fetchActiveRun(conversationID: currentID) {
-                        guard !Task.isCancelled, isStopping, runID == targetRunID, loadedConversationID == currentID else {
-                            break
-                        }
-                        if !active.active || active.runId != targetRunID {
-                            cancelRunObservation()
-                            runID = active.active ? active.runId : nil
-                            activityLabel = nil
-                            isSending = false
-                            isStopping = false
-                            await refreshSecretRequests(conversationID: currentID, using: gateway)
-                            break
-                        }
-                    }
-                }
+                await reconcileStoppedRun(targetRunID, conversationID: currentID, using: gateway)
             }
         } catch {
             if runID == targetRunID || runID == nil {
                 isStopping = false
             }
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func reconcileStoppedRun(_ targetRunID: String, conversationID currentID: String, using gateway: any GatewayServing) async {
+        // Fallback reconciliation when abort returns 202 (idle=false) in case the
+        // realtime terminal event is delayed or dropped during transport recovery.
+        for _ in 0 ..< 40 {
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { break }
+            guard !Task.isCancelled, isStopping, runID == targetRunID, loadedConversationID == currentID else {
+                break
+            }
+            if let active = try? await gateway.fetchActiveRun(conversationID: currentID) {
+                guard !Task.isCancelled, isStopping, runID == targetRunID, loadedConversationID == currentID else {
+                    break
+                }
+                if !active.active || active.runId != targetRunID {
+                    cancelRunObservation()
+                    runID = active.active ? active.runId : nil
+                    activityLabel = nil
+                    isSending = false
+                    isStopping = false
+                    await refreshSecretRequests(conversationID: currentID, using: gateway)
+                    break
+                }
+            }
         }
     }
 }
