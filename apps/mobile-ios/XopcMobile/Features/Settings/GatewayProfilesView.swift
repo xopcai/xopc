@@ -13,10 +13,19 @@ struct GatewayProfilesView: View {
     let onSelectRoute: (String, URL) async throws -> Void
     let onRename: (String, String) -> Void
     let onRemove: (String) -> Void
+    var onPathSnapshot: (String) async -> XopcLinkPathSnapshot? = {
+        await GatewayPairingService.shared.peerPathSnapshot(for: $0)
+    }
+
+    var onReprobeNetwork: () async -> Void = {
+        await GatewayPairingService.shared.notifyNetworkChanged()
+    }
 
     @Environment(\.dismiss) private var dismiss
     @State private var probeStates: [String: GatewayProbeState] = [:]
     @State private var probeRequests: [String: UUID] = [:]
+    @State private var pathSnapshots: [String: XopcLinkPathSnapshot] = [:]
+    @State private var reprobingProfiles: Set<String> = []
     @State private var editing = false
     @State private var activationProfile: GatewayProfile?
     @State private var deleteProfile: GatewayProfile?
@@ -39,8 +48,12 @@ struct GatewayProfilesView: View {
                             GatewayProfileRow(
                                 profile: profile,
                                 isActive: profile.id == activeProfileID,
+                                isP2pActive: isActiveP2pProfile(profile),
                                 probe: probeStates[profile.id],
+                                pathSnapshot: pathSnapshots[profile.id],
+                                isReprobingNetwork: reprobingProfiles.contains(profile.id),
                                 onProbe: { Task { _ = await probe(profile) } },
+                                onReprobeNetwork: { Task { await reprobeNetwork(for: profile) } },
                                 onActivate: {
                                     guard activationProfile == nil else { return }
                                     activationProfile = profile
@@ -61,16 +74,21 @@ struct GatewayProfilesView: View {
             }
             .mobilePageTitle(Text("Gateway 管理"))
             .navigationDestination(item: $detailProfile) { profile in
+                let currentProfile = profiles.first(where: { $0.id == profile.id }) ?? profile
                 GatewayProfileDetailView(
-                    profile: profiles.first(where: { $0.id == profile.id }) ?? profile,
-                    isActive: profile.id == activeProfileID,
-                    probe: probeStates[profile.id],
-                    routes: onRoutes(profile.id),
-                    onProbe: { Task { _ = await probe(profile) } },
-                    onSelectRoute: { try await onSelectRoute(profile.id, $0) },
+                    profile: currentProfile,
+                    isActive: currentProfile.id == activeProfileID,
+                    isP2pActive: isActiveP2pProfile(currentProfile),
+                    probe: probeStates[currentProfile.id],
+                    pathSnapshot: pathSnapshots[currentProfile.id],
+                    isReprobingNetwork: reprobingProfiles.contains(currentProfile.id),
+                    routes: onRoutes(currentProfile.id),
+                    onProbe: { Task { _ = await probe(currentProfile) } },
+                    onReprobeNetwork: { Task { await reprobeNetwork(for: currentProfile) } },
+                    onSelectRoute: { try await onSelectRoute(currentProfile.id, $0) },
                     onRename: {
-                        renameText = profile.name
-                        renameProfile = profile
+                        renameText = currentProfile.name
+                        renameProfile = currentProfile
                     }
                 )
             }
@@ -131,7 +149,47 @@ struct GatewayProfilesView: View {
                 }
             }
             .task(id: profiles.map { "\($0.id)|\($0.baseURL.absoluteString)" }) { await probeAll() }
+            .task(id: "\(activeProfileID ?? "")|\(profiles.first(where: { $0.id == activeProfileID })?.baseURL.absoluteString ?? "")") {
+                if let active = profiles.first(where: { $0.id == activeProfileID }) {
+                    await refreshPathSnapshot(for: active)
+                }
+            }
         }
+    }
+
+    private func isActiveP2pProfile(_ profile: GatewayProfile) -> Bool {
+        guard profile.id == activeProfileID else { return false }
+        if profile.baseURL.scheme == "xopc-p2p" {
+            return true
+        }
+        return onRoutes(profile.id).first(where: { $0.url == profile.baseURL })?.kind == "p2p"
+    }
+
+    @MainActor private func refreshPathSnapshot(for profile: GatewayProfile) async {
+        guard isActiveP2pProfile(profile) else {
+            pathSnapshots.removeValue(forKey: profile.id)
+            return
+        }
+        let snapshot = await onPathSnapshot(profile.id)
+        guard !Task.isCancelled else { return }
+        if let snapshot {
+            pathSnapshots[profile.id] = snapshot
+        } else {
+            pathSnapshots.removeValue(forKey: profile.id)
+        }
+    }
+
+    @MainActor private func reprobeNetwork(for profile: GatewayProfile) async {
+        guard !reprobingProfiles.contains(profile.id) else { return }
+        reprobingProfiles.insert(profile.id)
+        defer { reprobingProfiles.remove(profile.id) }
+        await onReprobeNetwork()
+        try? await Task.sleep(for: .milliseconds(350))
+        guard !Task.isCancelled else { return }
+        await refreshPathSnapshot(for: profile)
+        _ = await probe(profile)
+        guard !Task.isCancelled else { return }
+        await refreshPathSnapshot(for: profile)
     }
 
     @MainActor private func probeAll() async {
@@ -139,6 +197,7 @@ struct GatewayProfilesView: View {
         let activeIDs = Set(entries.map(\.id))
         probeStates = probeStates.filter { activeIDs.contains($0.key) }
         probeRequests = probeRequests.filter { activeIDs.contains($0.key) }
+        pathSnapshots = pathSnapshots.filter { activeIDs.contains($0.key) }
         let checks = entries.map { profile in Task { await probe(profile) } }
         await withTaskCancellationHandler {
             for check in checks {
@@ -169,10 +228,16 @@ struct GatewayProfilesView: View {
                     version: version?.isEmpty == false ? version : nil
                 )
             }
+            if isActiveP2pProfile(profile) {
+                await refreshPathSnapshot(for: profile)
+            }
             return true
         } catch {
             if !Task.isCancelled, probeRequests[profile.id] == request {
                 probeStates[profile.id] = .offline(error.localizedDescription, checkedAt: .now)
+            }
+            if !Task.isCancelled, isActiveP2pProfile(profile) {
+                await refreshPathSnapshot(for: profile)
             }
             return false
         }
@@ -227,14 +292,23 @@ enum GatewayProbeState: Equatable {
 private struct GatewayProfileRow: View {
     let profile: GatewayProfile
     let isActive: Bool
+    let isP2pActive: Bool
     let probe: GatewayProbeState?
+    let pathSnapshot: XopcLinkPathSnapshot?
+    let isReprobingNetwork: Bool
     let onProbe: () -> Void
+    let onReprobeNetwork: () -> Void
     let onActivate: () -> Void
     let onRename: () -> Void
     let onDetails: () -> Void
     let onRemove: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
     @State private var expanded = false
+
+    private var isChinese: Bool {
+        locale.identifier.hasPrefix("zh")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -276,6 +350,26 @@ private struct GatewayProfileRow: View {
                 Button("探测", action: onProbe)
             }
             .mobileTextStyle(.caption)
+            if isP2pActive {
+                HStack(spacing: 8) {
+                    if let pathSnapshot {
+                        P2pPathBadge(snapshot: pathSnapshot)
+                    }
+                    Spacer()
+                    Button(action: onReprobeNetwork) {
+                        HStack(spacing: 4) {
+                            if isReprobingNetwork {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "antenna.radiowaves.left.and.right")
+                            }
+                            Text(isChinese ? "重新探测网络" : "Re-probe network")
+                        }
+                    }
+                    .disabled(isReprobingNetwork)
+                }
+                .mobileTextStyle(.caption)
+            }
             if expanded {
                 Divider()
                 Text(profile.baseURL.absoluteString)
@@ -304,13 +398,22 @@ private struct GatewayProfileRow: View {
 private struct GatewayProfileDetailView: View {
     let profile: GatewayProfile
     let isActive: Bool
+    let isP2pActive: Bool
     let probe: GatewayProbeState?
+    let pathSnapshot: XopcLinkPathSnapshot?
+    let isReprobingNetwork: Bool
     let routes: [GatewayConnectionRoute]
     let onProbe: () -> Void
+    let onReprobeNetwork: () -> Void
     let onSelectRoute: (URL) async throws -> Void
     let onRename: () -> Void
+    @Environment(\.locale) private var locale
     @State private var switchingRoute: URL?
     @State private var routeSwitchFailed = false
+
+    private var isChinese: Bool {
+        locale.identifier.hasPrefix("zh")
+    }
 
     var body: some View {
         List {
@@ -327,6 +430,11 @@ private struct GatewayProfileDetailView: View {
             }
             Section("连接") {
                 ProbeLabel(state: probe)
+                if isP2pActive, let pathSnapshot {
+                    LabeledContent(isChinese ? "当前路径" : "Live Path") {
+                        P2pPathBadge(snapshot: pathSnapshot)
+                    }
+                }
                 if let checkedAt = probe?.checkedAt {
                     LabeledContent("上次检查") {
                         Text(checkedAt, format: .dateTime.month().day().hour().minute().second())
@@ -334,6 +442,19 @@ private struct GatewayProfileDetailView: View {
                 }
                 Button("重新探测", systemImage: "arrow.clockwise", action: onProbe)
                     .disabled(switchingRoute != nil)
+                if isP2pActive {
+                    Button(action: onReprobeNetwork) {
+                        HStack(spacing: 8) {
+                            if isReprobingNetwork {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "antenna.radiowaves.left.and.right")
+                            }
+                            Text(isChinese ? "重新探测网络" : "Re-probe network")
+                        }
+                    }
+                    .disabled(switchingRoute != nil || isReprobingNetwork)
+                }
             }
             if isActive, routes.count > 1 {
                 Section("连接线路") {
@@ -385,6 +506,57 @@ private struct GatewayProfileDetailView: View {
         case "custom-https": "自定义 HTTPS"
         default: route.url.host?.hasSuffix(".ts.net") == true ? "Tailscale" : "HTTPS"
         }
+    }
+}
+
+private struct P2pPathBadge: View {
+    let snapshot: XopcLinkPathSnapshot
+    @Environment(\.locale) private var locale
+
+    private var isChinese: Bool {
+        locale.identifier.hasPrefix("zh")
+    }
+
+    private var label: String {
+        let base: String = switch snapshot.selectedKind {
+        case .directLan: isChinese ? "局域网直连" : "LAN Direct"
+        case .directIpv6: isChinese ? "IPv6 直连" : "IPv6 Direct"
+        case .directIpv4: isChinese ? "P2P 直连" : "P2P Direct"
+        case .relay: isChinese ? "加密中继" : "Encrypted Relay"
+        case .unknown: isChinese ? "P2P 连接" : "P2P Link"
+        }
+        if let rttMs = snapshot.rttMs {
+            return "\(base) · \(rttMs) ms"
+        }
+        return base
+    }
+
+    private var iconName: String {
+        switch snapshot.selectedKind {
+        case .directLan: "wifi"
+        case .directIpv6: "bolt.fill"
+        case .directIpv4: "point.3.connected.trianglepath.dotted"
+        case .relay: "lock.shield.fill"
+        case .unknown: "network"
+        }
+    }
+
+    private var tint: Color {
+        switch snapshot.selectedKind {
+        case .directLan, .directIpv6: .green
+        case .directIpv4: .blue
+        case .relay: .orange
+        case .unknown: .secondary
+        }
+    }
+
+    var body: some View {
+        Label(label, systemImage: iconName)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(tint.opacity(0.12), in: .capsule)
     }
 }
 

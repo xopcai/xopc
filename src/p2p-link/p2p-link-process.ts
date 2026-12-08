@@ -18,7 +18,15 @@ export type DaemonAdminCommand =
 
 export type DaemonEvent =
   | { id?: number; event: 'ready'; endpoint_id: string; endpoint_addr: unknown }
-  | { id?: number; event: 'status'; endpoint_id: string; allowed_peers: number; active_peers: P2pPeerPathSnapshot[] }
+  | {
+      id?: number;
+      event: 'status';
+      endpoint_id: string;
+      allowed_peers: number;
+      active_peers: P2pPeerPathSnapshot[];
+      uptime_secs?: number;
+      relay_connected?: boolean;
+    }
   | { id?: number; event: 'ok'; cmd: string; detail?: string | null }
   | { id?: number; event: 'error'; message: string };
 
@@ -57,6 +65,7 @@ export type SpawnP2pLinkDaemonOptions = {
   disableRelays?: boolean;
   allowPeers?: string[];
   readyTimeoutMs?: number;
+  commandTimeoutMs?: number;
   onExit?: (code: number | null, signal: NodeJS.Signals | null) => void;
 };
 
@@ -220,6 +229,8 @@ export async function spawnP2pLinkDaemon(
 
   const ready = await readyPromise;
 
+  const commandTimeoutMs = Math.max(50, opts.commandTimeoutMs ?? 5_000);
+
   const sendCommand = (cmd: DaemonAdminCommand): Promise<DaemonEvent> => {
     if (closed || !child.stdin?.writable) {
       return Promise.reject(new Error('xopc-link-daemon is not running'));
@@ -229,7 +240,7 @@ export async function spawnP2pLinkDaemon(
       const timer = setTimeout(() => {
         pendingReplies.delete(id);
         reject(new Error(`xopc-link-daemon command timed out: ${cmd.cmd}`));
-      }, 5_000);
+      }, commandTimeoutMs);
       pendingReplies.set(id, { resolve, reject, timer });
       try {
         child.stdin!.write(`${JSON.stringify({ id, ...cmd })}\n`);

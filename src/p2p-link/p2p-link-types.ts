@@ -20,12 +20,24 @@ export type P2pPeerPathSnapshot = {
   selected_remote_addr: string | null;
   rtt_ms: number | null;
   paths: P2pPeerPathEntry[];
+  deviceId?: string | null;
+  displayName?: string | null;
+  platform?: string | null;
 };
 
 export type P2pLinkPeerBinding = {
   deviceId: string;
   endpointId: string;
   boundAt: string;
+};
+
+export type P2pLinkPairedPeer = {
+  deviceId: string;
+  endpointId: string;
+  boundAt: string;
+  displayName: string | null;
+  platform: string | null;
+  active: boolean;
 };
 
 export type P2pLinkStatus = {
@@ -37,9 +49,12 @@ export type P2pLinkStatus = {
   disableRelays: boolean;
   pid: number | null;
   startedAt: string | null;
+  uptimeSecs: number | null;
+  relayConnected: boolean | null;
   lastError: string | null;
   allowedPeerCount: number;
   activePeers: P2pPeerPathSnapshot[];
+  pairedPeers: P2pLinkPairedPeer[];
   binaryAvailable: boolean;
   config: {
     autoStart: boolean;
@@ -59,4 +74,6 @@ export type P2pLinkServiceConfig = {
   keyPath?: string;
   peersPath?: string;
   binaryPath?: string;
+  watchdogIntervalMs?: number;
+  commandTimeoutMs?: number;
 };

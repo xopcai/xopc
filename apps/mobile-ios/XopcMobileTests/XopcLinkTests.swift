@@ -1,4 +1,6 @@
+// swiftlint:disable file_length
 import Foundation
+import os
 import Testing
 @testable import XopcMobile
 
@@ -291,5 +293,237 @@ struct XopcLinkTests {
         let utf8 = Array(value.utf8)
         bytes.append(contentsOf: [UInt8((utf8.count >> 8) & 0xFF), UInt8(utf8.count & 0xFF)])
         bytes.append(contentsOf: utf8)
+    }
+}
+
+extension XopcLinkTests {
+    @Test func staggeredHappyEyeballsPrefersFastP2pWithoutRunningFallback() async throws {
+        let fallbackStarted = OSAllocatedUnfairLock(initialState: false)
+        let started = ContinuousClock.now
+        let winner = try await StaggeredRouteRace.race(
+            fallbackDelay: .milliseconds(1800),
+            primary: {
+                try await Task.sleep(for: .milliseconds(40))
+                return "p2p"
+            },
+            fallback: {
+                fallbackStarted.withLock { $0 = true }
+                return "https"
+            }
+        )
+        let elapsed = started.duration(to: .now)
+        #expect(winner == "p2p")
+        #expect(fallbackStarted.withLock { $0 } == false)
+        #expect(elapsed < .milliseconds(500))
+    }
+
+    @Test func staggeredHappyEyeballsFallsBackToHttpsUnderTwoAndHalfSecondsWhenP2pStalls() async throws {
+        let primaryCancelled = OSAllocatedUnfairLock(initialState: false)
+        let started = ContinuousClock.now
+        let winner = try await StaggeredRouteRace.race(
+            fallbackDelay: StaggeredRouteRace.defaultFallbackDelay,
+            primary: {
+                do {
+                    try await Task.sleep(for: .seconds(10))
+                    return "p2p"
+                } catch is CancellationError {
+                    primaryCancelled.withLock { $0 = true }
+                    throw CancellationError()
+                }
+            },
+            fallback: {
+                try await Task.sleep(for: .milliseconds(50))
+                return "https"
+            }
+        )
+        let elapsed = started.duration(to: .now)
+        #expect(winner == "https")
+        #expect(elapsed >= .milliseconds(1700))
+        #expect(elapsed < .milliseconds(2500))
+        #expect(primaryCancelled.withLock { $0 } == true)
+    }
+
+    @Test func staggeredHappyEyeballsStartsFallbackImmediatelyOnFastPrimaryFailure() async throws {
+        let started = ContinuousClock.now
+        let winner: String = try await StaggeredRouteRace.race(
+            fallbackDelay: StaggeredRouteRace.defaultFallbackDelay,
+            primary: {
+                try await Task.sleep(for: .milliseconds(20))
+                throw GatewayPairingError.noVerifiedRoute
+            },
+            fallback: {
+                try await Task.sleep(for: .milliseconds(30))
+                return "https"
+            }
+        )
+        let elapsed = started.duration(to: .now)
+        #expect(winner == "https")
+        #expect(elapsed < .milliseconds(500))
+    }
+
+    @Test func staggeredHappyEyeballsPropagatesFatalErrorImmediately() async {
+        let fallbackStarted = OSAllocatedUnfairLock(initialState: false)
+        await #expect(throws: GatewayPairingError.self) {
+            let _: String = try await StaggeredRouteRace.race(
+                fallbackDelay: .milliseconds(100),
+                isFatal: { error in
+                    if case GatewayPairingError.identityMismatch = error {
+                        return true
+                    }
+                    return false
+                },
+                primary: {
+                    throw GatewayPairingError.identityMismatch
+                },
+                fallback: {
+                    fallbackStarted.withLock { $0 = true }
+                    return "https"
+                }
+            )
+        }
+        #expect(fallbackStarted.withLock { $0 } == false)
+    }
+
+    @MainActor
+    @Test func happyEyeballsCandidatePairSelectsP2pAndFirstHttpsFallback() throws {
+        let peer = try P2pLinkInvitation(
+            endpointId: String(repeating: "ab", count: 32),
+            relayUrl: #require(URL(string: "https://relay.xopc.ai/")),
+            discoveryUrl: nil
+        )
+        let httpsFrp = try #require(URL(string: "https://gw.example.com"))
+        let httpsTailscale = try #require(URL(string: "https://gw.ts.net"))
+        let routeKinds = [
+            peer.routeURL.absoluteString: "p2p",
+            httpsFrp.absoluteString: "xopc-secure-link",
+            httpsTailscale.absoluteString: "tailscale"
+        ]
+
+        let pair = GatewayPairingService.happyEyeballsCandidatePair(
+            routes: [peer.routeURL, httpsFrp, httpsTailscale],
+            routeKinds: routeKinds,
+            peer: peer,
+            requiredOrigin: nil
+        )
+        #expect(pair?.p2p == peer.routeURL)
+        #expect(pair?.httpsFallback == httpsFrp)
+
+        // Explicit route selection disables racing.
+        #expect(GatewayPairingService.happyEyeballsCandidatePair(
+            routes: [peer.routeURL, httpsFrp],
+            routeKinds: routeKinds,
+            peer: peer,
+            requiredOrigin: peer.routeURL
+        ) == nil)
+
+        // HTTPS-first ordering does not race P2P.
+        #expect(GatewayPairingService.happyEyeballsCandidatePair(
+            routes: [httpsFrp, peer.routeURL],
+            routeKinds: routeKinds,
+            peer: peer,
+            requiredOrigin: nil
+        ) == nil)
+
+        // P2P-only route has no fallback to race.
+        #expect(GatewayPairingService.happyEyeballsCandidatePair(
+            routes: [peer.routeURL],
+            routeKinds: routeKinds,
+            peer: peer,
+            requiredOrigin: nil
+        ) == nil)
+    }
+
+    @Test func networkChangeDebounceCoalescesBurstsAndHonorsLifecycleThresholds() async throws {
+        let clock = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_000_000))
+        let probeCount = OSAllocatedUnfairLock(initialState: 0)
+        let transport = XopcLinkTransport(
+            networkChangeDebounce: .milliseconds(60),
+            networkChangeFollowUpDelay: .milliseconds(120),
+            nowProvider: { clock.withLock { $0 } },
+            onNetworkChangedHook: { probeCount.withLock { $0 += 1 } }
+        )
+
+        // Five rapid network changes coalesce into 1 debounced probe + 1 follow-up probe.
+        for _ in 0 ..< 5 {
+            await transport.scheduleNetworkChangeNotification()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try await Task.sleep(for: .milliseconds(90))
+        #expect(probeCount.withLock { $0 } == 1)
+        try await Task.sleep(for: .milliseconds(160))
+        #expect(probeCount.withLock { $0 } == 2)
+
+        // Backgrounded > 60s suppresses redundant network probes.
+        await transport.handleSceneDidEnterBackground()
+        clock.withLock { $0 = $0.addingTimeInterval(65) }
+        await transport.scheduleNetworkChangeNotification()
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(probeCount.withLock { $0 } == 2)
+
+        // Returning to foreground after > 5s triggers a clean debounced probe (+ follow-up).
+        await transport.handleSceneWillEnterForeground()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(probeCount.withLock { $0 } == 3)
+        try await Task.sleep(for: .milliseconds(160))
+        #expect(probeCount.withLock { $0 } == 4)
+
+        // Short background (<= 5s) does not trigger a redundant foreground probe.
+        await transport.handleSceneDidEnterBackground()
+        clock.withLock { $0 = $0.addingTimeInterval(3) }
+        await transport.handleSceneWillEnterForeground()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(probeCount.withLock { $0 } == 4)
+
+        await transport.stop()
+    }
+
+    @Test func invalidatePeerProxyClearsCachedProxyAndLoopbackGuard() async throws {
+        let transport = XopcLinkTransport()
+        let peerA = try P2pLinkInvitation(
+            endpointId: String(repeating: "aa", count: 32),
+            relayUrl: #require(URL(string: "https://relay.xopc.ai/")),
+            discoveryUrl: nil
+        )
+        let peerB = try P2pLinkInvitation(
+            endpointId: String(repeating: "bb", count: 32),
+            relayUrl: #require(URL(string: "https://relay.xopc.ai/")),
+            discoveryUrl: nil
+        )
+        let proxyURLA = try #require(URL(string: "http://127.0.0.1:44101"))
+        let wsURLA = try #require(URL(string: "ws://127.0.0.1:44101"))
+        let proxyURLB = try #require(URL(string: "http://127.0.0.1:44102"))
+        let wsURLB = try #require(URL(string: "ws://127.0.0.1:44102"))
+        let token = String(repeating: "d", count: 64)
+
+        let proxyA = XopcLinkPeerProxy(localBaseURL: proxyURLA, localWsURL: wsURLA, localGuardToken: token)
+        let proxyB = XopcLinkPeerProxy(localBaseURL: proxyURLB, localWsURL: wsURLB, localGuardToken: token)
+        try await transport.seedPeerProxyForTesting(proxyA, for: peerA)
+        try await transport.seedPeerProxyForTesting(proxyB, for: peerB)
+        defer { XopcLinkLoopback.unregister(token: token) }
+
+        #expect(await transport.cachedPeerProxy(for: peerA)?.localBaseURL == proxyURLA)
+        #expect(XopcLinkLoopback.guardToken(for: proxyURLA) == token)
+        #expect(XopcLinkLoopback.guardToken(for: proxyURLB) == token)
+
+        // Verify loopback error classification.
+        #expect(XopcLinkLoopback.isLoopbackConnectionError(URLError(.cannotConnectToHost), for: proxyURLA))
+        #expect(XopcLinkLoopback.isLoopbackConnectionError(URLError(.networkConnectionLost), for: proxyURLA))
+        #expect(!XopcLinkLoopback.isLoopbackConnectionError(URLError(.timedOut), for: proxyURLA))
+        let remoteHTTPS = try #require(URL(string: "https://gateway.example.com"))
+        #expect(!XopcLinkLoopback.isLoopbackConnectionError(URLError(.cannotConnectToHost), for: remoteHTTPS))
+
+        // Invalidating peer A clears peer A's cached proxy and guard while preserving peer B.
+        await transport.invalidatePeerProxy(endpointId: peerA.endpointId)
+        #expect(await transport.cachedPeerProxy(for: peerA) == nil)
+        #expect(XopcLinkLoopback.guardToken(for: proxyURLA) == nil)
+        #expect(await transport.cachedPeerProxy(for: peerB)?.localBaseURL == proxyURLB)
+        #expect(XopcLinkLoopback.guardToken(for: proxyURLB) == token)
+
+        // Invalidating by local URL clears peer B as well.
+        await transport.invalidatePeerProxy(for: proxyURLB.appending(path: "/api/status"))
+        #expect(await transport.cachedPeerProxy(for: peerB) == nil)
+        #expect(XopcLinkLoopback.guardToken(for: proxyURLB) == nil)
+
+        await transport.stop()
     }
 }

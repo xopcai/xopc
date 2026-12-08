@@ -1,10 +1,19 @@
-use std::{net::SocketAddr, path::PathBuf, time::Duration};
+use std::{
+    net::SocketAddr,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use iroh::{EndpointId, RelayUrl};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    sync::watch,
+    task::JoinHandle,
+    time::MissedTickBehavior,
+};
 use tracing::{info, warn};
 use url::Url;
 use xopc_link_core::{
@@ -12,6 +21,8 @@ use xopc_link_core::{
 };
 
 const NETWORK_CHANGE_TIMEOUT: Duration = Duration::from_secs(8);
+const HEALTH_WATCHDOG_INTERVAL: Duration = Duration::from_secs(15);
+const HEALTH_WATCHDOG_DISCONNECT_THRESHOLD: u32 = 2;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -32,9 +43,13 @@ struct Args {
     #[arg(long = "relay-url", default_value = "https://relay.xopc.ai/")]
     relay_urls: Vec<String>,
 
-    /// Optional Pkarr discovery URL (e.g. https://discovery.xopc.ai/pkarr).
-    #[arg(long, default_value = "https://discovery.xopc.ai/pkarr")]
-    discovery_url: Option<String>,
+    /// Optional Pkarr discovery URL(s), repeatable or comma-separated (e.g. https://discovery.xopc.ai/pkarr).
+    #[arg(
+        long = "discovery-url",
+        value_delimiter = ',',
+        default_value = "https://discovery.xopc.ai/pkarr"
+    )]
+    discovery_urls: Vec<String>,
 
     /// Disable all relays and public Pkarr discovery (LAN/localhost only).
     #[arg(long, default_value_t = false)]
@@ -88,6 +103,8 @@ enum DaemonEvent {
         endpoint_id: String,
         allowed_peers: usize,
         active_peers: Vec<PeerPathSnapshot>,
+        uptime_secs: u64,
+        relay_connected: bool,
     },
     Ok {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -102,18 +119,118 @@ enum DaemonEvent {
     },
 }
 
-fn resolve_pkarr_url(disable_relays: bool, discovery_url: Option<&str>) -> Result<Option<Url>> {
+fn resolve_pkarr_urls(disable_relays: bool, discovery_urls: &[String]) -> Result<Vec<Url>> {
     if disable_relays {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    match discovery_url.map(str::trim) {
-        Some(raw) if !raw.is_empty() => {
-            Ok(Some(Url::parse(raw).with_context(|| {
-                format!("invalid discovery URL: {raw}")
-            })?))
+    let mut urls = Vec::new();
+    for entry in discovery_urls {
+        for raw in entry.split(',') {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let parsed =
+                Url::parse(trimmed).with_context(|| format!("invalid discovery URL: {trimmed}"))?;
+            if !urls.contains(&parsed) {
+                urls.push(parsed);
+            }
         }
-        _ => Ok(None),
     }
+    Ok(urls)
+}
+
+fn is_relay_connected(addr: &EndpointAddr, disable_relays: bool) -> bool {
+    disable_relays || addr.relay_urls().next().is_some()
+}
+
+#[derive(Debug, Default)]
+struct HealthWatchdogState {
+    consecutive_disconnected: u32,
+}
+
+impl HealthWatchdogState {
+    /// Records one health check sample and returns `true` when the disconnect threshold is reached
+    /// and a `network_change` self-heal should be triggered.
+    fn record_check(&mut self, relay_connected: bool) -> bool {
+        if relay_connected {
+            self.consecutive_disconnected = 0;
+            return false;
+        }
+        self.consecutive_disconnected = self.consecutive_disconnected.saturating_add(1);
+        if self.consecutive_disconnected >= HEALTH_WATCHDOG_DISCONNECT_THRESHOLD {
+            self.consecutive_disconnected = 0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+async fn wait_watch_shutdown(rx: &mut watch::Receiver<bool>) {
+    if *rx.borrow() {
+        return;
+    }
+    while rx.changed().await.is_ok() {
+        if *rx.borrow() {
+            return;
+        }
+    }
+}
+
+fn spawn_health_watchdog(
+    endpoint: Endpoint,
+    mut shutdown_rx: watch::Receiver<bool>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(HEALTH_WATCHDOG_INTERVAL);
+        interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        // Wait one full interval after startup before checking relay connectivity.
+        interval.tick().await;
+
+        let mut state = HealthWatchdogState::default();
+        loop {
+            tokio::select! {
+                _ = wait_watch_shutdown(&mut shutdown_rx) => break,
+                _ = interval.tick() => {
+                    let connected = endpoint.addr().relay_urls().next().is_some();
+                    let was_disconnected = state.consecutive_disconnected;
+                    if connected && was_disconnected > 0 {
+                        info!(missed_checks = was_disconnected, "relay connectivity restored");
+                    }
+                    let should_heal = state.record_check(connected);
+                    if !connected && !should_heal {
+                        warn!(
+                            consecutive_disconnected = state.consecutive_disconnected,
+                            threshold = HEALTH_WATCHDOG_DISCONNECT_THRESHOLD,
+                            "relay connectivity missing during health check"
+                        );
+                    }
+                    if should_heal {
+                        warn!(
+                            threshold = HEALTH_WATCHDOG_DISCONNECT_THRESHOLD,
+                            "relay disconnected for consecutive checks; triggering network_change self-heal"
+                        );
+                        let heal = tokio::select! {
+                            _ = wait_watch_shutdown(&mut shutdown_rx) => break,
+                            res = tokio::time::timeout(NETWORK_CHANGE_TIMEOUT, endpoint.network_change()) => res,
+                        };
+                        match heal {
+                            Ok(()) => {
+                                info!("health watchdog network_change completed");
+                            }
+                            Err(_) => {
+                                warn!(
+                                    "health watchdog network_change timed out after {}s",
+                                    NETWORK_CHANGE_TIMEOUT.as_secs()
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    })
 }
 
 async fn emit(stdout: &mut tokio::io::Stdout, event: &DaemonEvent) -> Result<()> {
@@ -186,16 +303,18 @@ async fn main() -> Result<()> {
             .collect::<Result<Vec<_>>>()?
     };
 
-    let pkarr_relay_url = resolve_pkarr_url(args.disable_relays, args.discovery_url.as_deref())?;
+    let pkarr_relay_urls = resolve_pkarr_urls(args.disable_relays, &args.discovery_urls)?;
 
     let cfg = LinkEndpointConfig {
         secret_key,
         relay_urls,
-        pkarr_relay_url,
+        pkarr_relay_url: pkarr_relay_urls.first().cloned(),
+        pkarr_relay_urls,
         disable_relays: args.disable_relays,
         alpns: vec![ALPN_HTTP1.to_vec()],
     };
 
+    let started_at = Instant::now();
     let server =
         XopcLinkServer::start_with_allowed_peers(cfg, args.gateway_target, initial_allowed_peers)
             .await?;
@@ -207,6 +326,16 @@ async fn main() -> Result<()> {
     if !args.disable_relays {
         let _ = tokio::time::timeout(Duration::from_secs(10), server.wait_online()).await;
     }
+
+    let (watchdog_shutdown_tx, watchdog_shutdown_rx) = watch::channel(false);
+    let watchdog_handle = if !args.disable_relays {
+        Some(spawn_health_watchdog(
+            server.endpoint().clone(),
+            watchdog_shutdown_rx,
+        ))
+    } else {
+        None
+    };
 
     let endpoint_id = server.endpoint_id().to_string();
     let endpoint_addr = serde_json::to_value(server.endpoint_addr())?;
@@ -305,11 +434,15 @@ async fn main() -> Result<()> {
                         }
                     }
                     Ok(AdminEnvelope { id, command: AdminCommand::Status }) => {
+                        let relay_connected =
+                            is_relay_connected(&server.endpoint_addr(), args.disable_relays);
                         emit(&mut stdout, &DaemonEvent::Status {
                             id,
                             endpoint_id: endpoint_id.clone(),
                             allowed_peers: server.gatekeeper().allowed_peer_count(),
                             active_peers: server.active_peers(),
+                            uptime_secs: started_at.elapsed().as_secs(),
+                            relay_connected,
                         }).await?;
                     }
                     Ok(AdminEnvelope { id, command: AdminCommand::Shutdown }) => {
@@ -325,6 +458,10 @@ async fn main() -> Result<()> {
         }
     }
 
+    let _ = watchdog_shutdown_tx.send(true);
+    if let Some(handle) = watchdog_handle {
+        let _ = handle.await;
+    }
     server.shutdown().await?;
     Ok(())
 }
@@ -335,14 +472,137 @@ mod tests {
 
     #[test]
     fn disable_relays_disables_pkarr_discovery() {
-        let disabled = resolve_pkarr_url(true, Some("https://discovery.xopc.ai/pkarr")).unwrap();
-        assert!(disabled.is_none());
+        let urls = vec!["https://discovery.xopc.ai/pkarr".to_string()];
+        let disabled = resolve_pkarr_urls(true, &urls).unwrap();
+        assert!(disabled.is_empty());
 
-        let enabled = resolve_pkarr_url(false, Some("https://discovery.xopc.ai/pkarr")).unwrap();
+        let enabled = resolve_pkarr_urls(false, &urls).unwrap();
         assert_eq!(
-            enabled.as_ref().map(Url::as_str),
-            Some("https://discovery.xopc.ai/pkarr")
+            enabled.iter().map(Url::as_str).collect::<Vec<_>>(),
+            vec!["https://discovery.xopc.ai/pkarr"]
         );
+    }
+
+    #[test]
+    fn cli_supports_single_repeated_and_comma_separated_discovery_urls() {
+        let default_args =
+            Args::try_parse_from(["xopc-link-daemon", "--key-path", "/tmp/k"]).unwrap();
+        assert_eq!(
+            resolve_pkarr_urls(false, &default_args.discovery_urls)
+                .unwrap()
+                .iter()
+                .map(Url::as_str)
+                .collect::<Vec<_>>(),
+            vec!["https://discovery.xopc.ai/pkarr"]
+        );
+
+        let single_args = Args::try_parse_from([
+            "xopc-link-daemon",
+            "--key-path",
+            "/tmp/k",
+            "--discovery-url",
+            "https://d1.example/pkarr",
+        ])
+        .unwrap();
+        assert_eq!(
+            resolve_pkarr_urls(false, &single_args.discovery_urls)
+                .unwrap()
+                .iter()
+                .map(Url::as_str)
+                .collect::<Vec<_>>(),
+            vec!["https://d1.example/pkarr"]
+        );
+
+        let repeated_args = Args::try_parse_from([
+            "xopc-link-daemon",
+            "--key-path",
+            "/tmp/k",
+            "--discovery-url",
+            "https://d1.example/pkarr",
+            "--discovery-url",
+            "https://d2.example/pkarr",
+        ])
+        .unwrap();
+        assert_eq!(
+            resolve_pkarr_urls(false, &repeated_args.discovery_urls)
+                .unwrap()
+                .iter()
+                .map(Url::as_str)
+                .collect::<Vec<_>>(),
+            vec!["https://d1.example/pkarr", "https://d2.example/pkarr"]
+        );
+
+        let csv_args = Args::try_parse_from([
+            "xopc-link-daemon",
+            "--key-path",
+            "/tmp/k",
+            "--discovery-url",
+            "https://d1.example/pkarr,https://d2.example/pkarr,https://d1.example/pkarr",
+        ])
+        .unwrap();
+        assert_eq!(
+            resolve_pkarr_urls(false, &csv_args.discovery_urls)
+                .unwrap()
+                .iter()
+                .map(Url::as_str)
+                .collect::<Vec<_>>(),
+            vec!["https://d1.example/pkarr", "https://d2.example/pkarr"]
+        );
+
+        let empty_args = Args::try_parse_from([
+            "xopc-link-daemon",
+            "--key-path",
+            "/tmp/k",
+            "--discovery-url",
+            "",
+        ])
+        .unwrap();
+        assert!(
+            resolve_pkarr_urls(false, &empty_args.discovery_urls)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn health_watchdog_triggers_after_two_consecutive_disconnects() {
+        let mut state = HealthWatchdogState::default();
+        assert!(!state.record_check(true));
+        assert!(!state.record_check(false));
+        assert_eq!(state.consecutive_disconnected, 1);
+        // Recovery resets counter.
+        assert!(!state.record_check(true));
+        assert_eq!(state.consecutive_disconnected, 0);
+        // Two consecutive misses trigger self-heal and reset.
+        assert!(!state.record_check(false));
+        assert!(state.record_check(false));
+        assert_eq!(state.consecutive_disconnected, 0);
+    }
+
+    #[test]
+    fn status_event_includes_uptime_and_relay_connected() {
+        let ev = serde_json::to_value(DaemonEvent::Status {
+            id: Some(serde_json::json!(7)),
+            endpoint_id: "abc".into(),
+            allowed_peers: 2,
+            active_peers: vec![],
+            uptime_secs: 123,
+            relay_connected: true,
+        })
+        .unwrap();
+        assert_eq!(ev["event"], "status");
+        assert_eq!(ev["id"], 7);
+        assert_eq!(ev["uptime_secs"], 123);
+        assert_eq!(ev["relay_connected"], true);
+
+        let id = xopc_link_core::generate_secret_key().public();
+        let addr_without_relay = EndpointAddr::new(id);
+        assert!(!is_relay_connected(&addr_without_relay, false));
+        assert!(is_relay_connected(&addr_without_relay, true));
+
+        let addr_with_relay =
+            addr_without_relay.with_relay_url("https://relay.xopc.ai/".parse().unwrap());
+        assert!(is_relay_connected(&addr_with_relay, false));
     }
 
     #[test]

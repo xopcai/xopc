@@ -14,9 +14,14 @@ const mocks = vi.hoisted(() => ({
   keys: new Map<string, unknown>(),
   request: vi.fn(),
   p2pAvailable: false,
+  p2pHasActiveRuntime: false,
   p2pStart: vi.fn(),
   p2pEnsureProxy: vi.fn(),
   p2pPeerProxy: vi.fn(),
+  p2pInvalidatePeerProxy: vi.fn(),
+  p2pPeerPath: vi.fn(),
+  p2pNotifyNetworkChanged: vi.fn(),
+  p2pScheduleNetworkChanged: vi.fn(),
   p2pGenerateKey: vi.fn(),
   p2pClose: vi.fn(),
 }));
@@ -60,9 +65,14 @@ vi.mock('../entry/src/main/ets/service/transport.ets', () => ({
 vi.mock('../entry/src/main/ets/service/xopcLinkNative.ets', () => ({
   xopcLinkTransport: {
     isNativeAvailable: () => mocks.p2pAvailable,
+    hasActiveRuntime: () => mocks.p2pHasActiveRuntime,
     start: (...args: unknown[]) => mocks.p2pStart(...args),
     ensurePeerProxy: (...args: unknown[]) => mocks.p2pEnsureProxy(...args),
     peerProxy: (...args: unknown[]) => mocks.p2pPeerProxy(...args),
+    invalidatePeerProxy: (...args: unknown[]) => mocks.p2pInvalidatePeerProxy(...args),
+    peerPath: (...args: unknown[]) => mocks.p2pPeerPath(...args),
+    notifyNetworkChanged: (...args: unknown[]) => mocks.p2pNotifyNetworkChanged(...args),
+    scheduleNetworkChanged: (...args: unknown[]) => mocks.p2pScheduleNetworkChanged(...args),
     generateSecretKeyHex: () => mocks.p2pGenerateKey(),
     close: () => mocks.p2pClose(),
     ownsProxyOrigin: () => false,
@@ -88,12 +98,20 @@ describe('native session against real Gateway pairing/auth routes', () => {
     process.env.XOPC_LOG_LEVEL = 'fatal';
     mocks.records.clear(); mocks.keys.clear(); mocks.request.mockReset(); buckets.resetAllForTests();
     mocks.p2pAvailable = false;
+    mocks.p2pHasActiveRuntime = false;
     mocks.p2pStart.mockReset();
     mocks.p2pEnsureProxy.mockReset();
     mocks.p2pPeerProxy.mockReset();
+    mocks.p2pInvalidatePeerProxy.mockReset();
+    mocks.p2pPeerPath.mockReset();
+    mocks.p2pNotifyNetworkChanged.mockReset();
+    mocks.p2pScheduleNetworkChanged.mockReset();
     mocks.p2pGenerateKey.mockReset();
     mocks.p2pClose.mockReset();
     mocks.p2pClose.mockResolvedValue(undefined);
+    mocks.p2pInvalidatePeerProxy.mockReturnValue(false);
+    mocks.p2pPeerPath.mockResolvedValue(null);
+    mocks.p2pNotifyNetworkChanged.mockResolvedValue(undefined);
     mocks.p2pGenerateKey.mockReturnValue('22'.repeat(32));
     mocks.p2pStart.mockResolvedValue({ clientEndpointId: '11'.repeat(32), localGuardToken: 'guard-tok', runtimeKey: 'rt-1' });
     mocks.p2pEnsureProxy.mockResolvedValue({ localBaseUrl: 'http://127.0.0.1:45678', localWsUrl: 'ws://127.0.0.1:45678', localGuardToken: 'guard-tok' });
@@ -258,5 +276,151 @@ describe('native session against real Gateway pairing/auth routes', () => {
     await session.disconnect();
     expect(mocks.p2pClose).toHaveBeenCalledOnce();
     expect(mocks.records.has('xopc-link-key')).toBe(false);
+  });
+
+  it('races P2P vs HTTPS with 1800ms Happy Eyeballs stagger in refresh() and probeProfile() while keeping healthy P2P first', async () => {
+    app.get('/api/status', (c) => c.json({ status: 'ok', version: '2.1.0' }));
+    mocks.p2pAvailable = true;
+    mocks.p2pHasActiveRuntime = true;
+
+    const v4 = readMobilePairingInvitation(await invitation(), Date.now());
+    const p2pLink = { endpointId: 'ab'.repeat(32), relayUrl: 'https://relay.xopc.ai/', discoveryUrl: 'https://discovery.xopc.ai/pkarr' };
+    const v5Link = formatMobilePairingInvitationV5({
+      version: 5,
+      pairingToken: v4.pairingToken,
+      gatewayId: v4.gatewayId,
+      gatewayPublicKey: v4.gatewayPublicKey,
+      origins: v4.origins,
+      p2pLink,
+      expiresAt: v4.expiresAt,
+    });
+    const profile = await session.pair(v5Link, () => {});
+    expect(profile.activeRouteId).toBe('xopc-link');
+
+    const baseTransport = mocks.request.getMockImplementation()!;
+    const p2pOrigin = 'http://127.0.0.1:45678';
+    const httpsOrigin = 'https://gateway.example.com';
+
+    // 1) Healthy P2P wins probeProfile without touching HTTPS fallback
+    mocks.request.mockClear();
+    const fastProbe = await session.probeProfile(profile.gatewayId);
+    expect(fastProbe.routeUrl).toBe('xopc-p2p://' + p2pLink.endpointId);
+    expect(mocks.request.mock.calls.some((call) => call[0] === httpsOrigin)).toBe(false);
+
+    // 2) Stalled P2P in refresh() triggers HTTPS fallback at 1800ms and adopts HTTPS cleanly
+    vi.useFakeTimers();
+    try {
+      const freshSession = new XopcGatewaySession();
+      await freshSession.restore();
+      const restored = freshSession.currentProfile()!;
+      restored.activeRouteId = 'xopc-link';
+
+      let releaseStalledP2p!: () => void;
+      mocks.request.mockImplementation((...args: unknown[]) => {
+        if (args[0] === p2pOrigin) {
+          return new Promise<string>((resolve) => {
+            releaseStalledP2p = () => { void baseTransport(...args).then(resolve); };
+          });
+        }
+        return baseTransport(...args);
+      });
+
+      const refreshPromise = freshSession.accessToken();
+      await vi.advanceTimersByTimeAsync(1700);
+      expect(mocks.request.mock.calls.some((call) => call[0] === httpsOrigin)).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(150);
+      const token = await refreshPromise;
+      expect(token).toMatch(/^xopc_at_/);
+      expect(freshSession.currentProfile()?.activeRouteId).not.toBe('xopc-link');
+      expect(freshSession.activeOrigin()).toBe(httpsOrigin);
+
+      // Releasing the late P2P call must not overwrite the winning route
+      releaseStalledP2p();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(freshSession.activeOrigin()).toBe(httpsOrigin);
+
+      // 3) Stalled P2P in probeProfile() (with cached token) also races HTTPS at 1800ms
+      restored.activeRouteId = 'xopc-link';
+      mocks.request.mockClear();
+      const probePromise = freshSession.probeProfile(restored.gatewayId);
+      await vi.advanceTimersByTimeAsync(1700);
+      expect(mocks.request.mock.calls.some((call) => call[0] === httpsOrigin)).toBe(false);
+      await vi.advanceTimersByTimeAsync(150);
+      const probed = await probePromise;
+      expect(probed.routeUrl).toBe(httpsOrigin);
+      expect(restored.activeRouteId).not.toBe('xopc-link');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('self-heals dead loopback proxy via invalidatePeerProxy on NETWORK_UNREACHABLE and exposes live P2P path snapshot & reprobe', async () => {
+    app.get('/api/status', (c) => c.json({ status: 'ok', version: '2.2.0' }));
+    mocks.p2pAvailable = true;
+    mocks.p2pHasActiveRuntime = true;
+
+    const v4 = readMobilePairingInvitation(await invitation(), Date.now());
+    const p2pLink = { endpointId: 'ab'.repeat(32), relayUrl: 'https://relay.xopc.ai/', discoveryUrl: 'https://discovery.xopc.ai/pkarr' };
+    const v5Link = formatMobilePairingInvitationV5({
+      version: 5,
+      pairingToken: v4.pairingToken,
+      gatewayId: v4.gatewayId,
+      gatewayPublicKey: v4.gatewayPublicKey,
+      origins: v4.origins,
+      p2pLink,
+      expiresAt: v4.expiresAt,
+    });
+    const profile = await session.pair(v5Link, () => {});
+    profile.activeRouteId = 'xopc-link';
+
+    // Simulate cached dead loopback proxy on port 45678 that self-heals to port 49999
+    let cachedProxy: { localBaseUrl: string; localWsUrl: string; localGuardToken: string } | undefined = {
+      localBaseUrl: 'http://127.0.0.1:45678',
+      localWsUrl: 'ws://127.0.0.1:45678',
+      localGuardToken: 'guard-tok',
+    };
+    mocks.p2pPeerProxy.mockImplementation(() => cachedProxy);
+    mocks.p2pInvalidatePeerProxy.mockImplementation((endpointId: string) => {
+      if (endpointId === p2pLink.endpointId && cachedProxy) {
+        cachedProxy = undefined;
+        return true;
+      }
+      return false;
+    });
+    mocks.p2pEnsureProxy.mockImplementation(async () => {
+      cachedProxy = {
+        localBaseUrl: 'http://127.0.0.1:49999',
+        localWsUrl: 'ws://127.0.0.1:49999',
+        localGuardToken: 'guard-tok',
+      };
+      return cachedProxy;
+    });
+
+    const baseTransport = mocks.request.getMockImplementation()!;
+    mocks.request.mockImplementation((...args: unknown[]) => {
+      if (args[0] === 'http://127.0.0.1:45678') {
+        throw new Error('NETWORK_UNREACHABLE');
+      }
+      return baseTransport(...args);
+    });
+
+    const status = await session.request('/api/status');
+    expect(JSON.parse(status)).toMatchObject({ status: 'ok', version: '2.2.0' });
+    expect(mocks.p2pInvalidatePeerProxy).toHaveBeenCalledWith(p2pLink.endpointId);
+    expect(session.activeOrigin()).toBe('http://127.0.0.1:49999');
+    expect(profile.activeRouteId).toBe('xopc-link');
+
+    // activeP2pPathSnapshot() and reprobeP2pNetwork()
+    mocks.p2pPeerPath
+      .mockResolvedValueOnce({ remoteEndpointId: p2pLink.endpointId, selectedKind: 'relay', rttMs: 68 })
+      .mockResolvedValueOnce({ remoteEndpointId: p2pLink.endpointId, selectedKind: 'direct_lan', rttMs: 4 });
+
+    const initialPath = await session.activeP2pPathSnapshot();
+    expect(initialPath).toEqual({ remoteEndpointId: p2pLink.endpointId, selectedKind: 'relay', rttMs: 68 });
+
+    const upgradedPath = await session.reprobeP2pNetwork();
+    expect(mocks.p2pNotifyNetworkChanged).toHaveBeenCalledTimes(1);
+    expect(upgradedPath).toEqual({ remoteEndpointId: p2pLink.endpointId, selectedKind: 'direct_lan', rttMs: 4 });
   });
 });

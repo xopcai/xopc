@@ -1,6 +1,8 @@
 use std::{
     collections::HashMap,
     convert::Infallible,
+    error::Error as StdError,
+    io::ErrorKind,
     net::SocketAddr,
     sync::{Arc, RwLock},
     time::Duration,
@@ -9,9 +11,10 @@ use std::{
 use anyhow::{Context, Result};
 use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
 use hyper::{
-    Request, Response, StatusCode, Version,
-    body::{Bytes, Incoming},
+    HeaderMap, Method, Request, Response, StatusCode, Uri, Version,
+    body::{Body, Bytes, Incoming},
     header::{self, HeaderValue},
+    http::request::Parts,
     service::service_fn,
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -37,6 +40,8 @@ use crate::{
 
 const MAX_LOCAL_CONNECTIONS: usize = 256;
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
+/// Header-only read timeout on the local loopback proxy. Body streaming (SSE, AI streaming,
+/// WebSocket upgrades, large media transfers) is intentionally unbounded.
 const LOCAL_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_LOCAL_HEAD_BYTES: usize = 64 * 1024;
 const PEER_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -258,6 +263,128 @@ impl XopcLinkClient {
     }
 }
 
+#[derive(Clone)]
+struct ReplayableRequestHead {
+    method: Method,
+    uri: Uri,
+    version: Version,
+    headers: HeaderMap,
+}
+
+impl ReplayableRequestHead {
+    fn from_parts(parts: &Parts) -> Self {
+        Self {
+            method: parts.method.clone(),
+            uri: parts.uri.clone(),
+            version: parts.version,
+            headers: parts.headers.clone(),
+        }
+    }
+
+    fn into_empty_request(self) -> Request<Full<Bytes>> {
+        let mut req = Request::new(Full::new(Bytes::new()));
+        *req.method_mut() = self.method;
+        *req.uri_mut() = self.uri;
+        *req.version_mut() = self.version;
+        *req.headers_mut() = self.headers;
+        req
+    }
+}
+
+enum ForwardError {
+    Handshake(hyper::Error),
+    Send(hyper::Error),
+}
+
+impl ForwardError {
+    fn hyper_error(&self) -> &hyper::Error {
+        match self {
+            Self::Handshake(err) | Self::Send(err) => err,
+        }
+    }
+
+    fn stage(&self) -> &'static str {
+        match self {
+            Self::Handshake(_) => "HTTP/1.1 handshake over QUIC stream",
+            Self::Send(_) => "forwarding request over QUIC stream",
+        }
+    }
+}
+
+fn is_idempotent_empty_head(method: &Method, headers: &HeaderMap, body_is_empty: bool) -> bool {
+    if !matches!(*method, Method::GET | Method::HEAD) {
+        return false;
+    }
+    if headers.contains_key(header::TRANSFER_ENCODING) {
+        return false;
+    }
+    if let Some(cl) = headers.get(header::CONTENT_LENGTH) {
+        let is_zero = cl.to_str().ok().is_some_and(|s| s.trim() == "0");
+        if !is_zero {
+            return false;
+        }
+    }
+    body_is_empty
+}
+
+fn is_retryable_hyper_error(err: &hyper::Error) -> bool {
+    if err.is_closed() || err.is_incomplete_message() || err.is_canceled() {
+        return true;
+    }
+    let mut source = StdError::source(err);
+    while let Some(cause) = source {
+        if let Some(io_err) = cause.downcast_ref::<std::io::Error>()
+            && matches!(
+                io_err.kind(),
+                ErrorKind::ConnectionReset
+                    | ErrorKind::UnexpectedEof
+                    | ErrorKind::BrokenPipe
+                    | ErrorKind::ConnectionAborted
+                    | ErrorKind::NotConnected
+            )
+        {
+            return true;
+        }
+        source = cause.source();
+    }
+    false
+}
+
+fn is_retryable_connection_error(err: &hyper::Error, quic_conn: &Connection) -> bool {
+    quic_conn.close_reason().is_some() || is_retryable_hyper_error(err)
+}
+
+async fn forward_over_quic_stream<B>(
+    peer_id: EndpointId,
+    quic_send: SendStream,
+    quic_recv: RecvStream,
+    request: Request<B>,
+    mut shutdown_rx: watch::Receiver<bool>,
+) -> std::result::Result<Response<Incoming>, ForwardError>
+where
+    B: Body<Data = Bytes> + Send + 'static,
+    B::Error: Into<Box<dyn StdError + Send + Sync>>,
+{
+    let quic_duplex = tokio::io::join(quic_recv, quic_send);
+    let (mut sender, upstream_conn) = hyper::client::conn::http1::Builder::new()
+        .handshake(TokioIo::new(quic_duplex))
+        .await
+        .map_err(ForwardError::Handshake)?;
+
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = wait_shutdown(&mut shutdown_rx) => {}
+            res = upstream_conn.with_upgrades() => {
+                if let Err(err) = res {
+                    debug!(%peer_id, %err, "remote QUIC HTTP stream closed");
+                }
+            }
+        }
+    });
+
+    sender.send_request(request).await.map_err(ForwardError::Send)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn handle_local_request(
     mut request: Request<Incoming>,
@@ -282,6 +409,8 @@ async fn handle_local_request(
     };
 
     let (mut parts, body) = request.into_parts();
+    let can_replay = is_idempotent_empty_head(&parts.method, &parts.headers, body.is_end_stream());
+
     if !is_upgrade {
         remove_hop_headers(&mut parts.headers);
         parts
@@ -295,52 +424,98 @@ async fn handle_local_request(
             .insert(header::HOST, HeaderValue::from_static("127.0.0.1"));
     }
     parts.version = Version::HTTP_11;
-    let upstream_req = Request::from_parts(parts, body);
 
-    let (quic_conn, quic_send, quic_recv) =
+    let (quic_conn, quic_send, quic_recv, used_cached_conn) =
         match open_bi_with_retry(endpoint, peer_addr_rw, conn_holder, conn_snapshot).await {
-            Ok(triple) => triple,
+            Ok(quad) => quad,
             Err(err) => {
                 warn!(%peer_id, %err, "failed opening QUIC stream to peer");
                 return proxy_status(StatusCode::BAD_GATEWAY, true);
             }
         };
 
-    let quic_duplex = tokio::io::join(quic_recv, quic_send);
-    let (mut sender, upstream_conn) = match hyper::client::conn::http1::Builder::new()
-        .handshake(TokioIo::new(quic_duplex))
+    let mut response = if can_replay {
+        drop(body);
+        let replay_head = ReplayableRequestHead::from_parts(&parts);
+        match forward_over_quic_stream(
+            peer_id,
+            quic_send,
+            quic_recv,
+            replay_head.clone().into_empty_request(),
+            shutdown_rx.clone(),
+        )
         .await
-    {
-        Ok(pair) => pair,
-        Err(err) => {
-            if quic_conn.close_reason().is_some() {
+        {
+            Ok(resp) => resp,
+            Err(first_err)
+                if used_cached_conn
+                    && is_retryable_connection_error(first_err.hyper_error(), &quic_conn) =>
+            {
+                debug!(
+                    %peer_id,
+                    method = %replay_head.method,
+                    uri = %replay_head.uri,
+                    err = %first_err.hyper_error(),
+                    "idempotent request failed on stale cached QUIC connection, reconnecting and replaying once"
+                );
                 clear_connection_if_matching(&quic_conn, conn_holder, conn_snapshot).await;
-            }
-            warn!(%peer_id, %err, "HTTP/1.1 handshake over QUIC stream failed");
-            return proxy_status(StatusCode::BAD_GATEWAY, true);
-        }
-    };
-
-    let mut upstream_shutdown_rx = shutdown_rx.clone();
-    tokio::spawn(async move {
-        tokio::select! {
-            _ = wait_shutdown(&mut upstream_shutdown_rx) => {}
-            res = upstream_conn.with_upgrades() => {
-                if let Err(err) = res {
-                    debug!(%peer_id, %err, "remote QUIC HTTP stream closed");
+                let (fresh_conn, fresh_send, fresh_recv) =
+                    match open_bi_after_clear(endpoint, peer_addr_rw, conn_holder, conn_snapshot)
+                        .await
+                    {
+                        Ok(triple) => triple,
+                        Err(err) => {
+                            warn!(%peer_id, %err, "failed reconnecting QUIC stream for idempotent replay");
+                            return proxy_status(StatusCode::BAD_GATEWAY, true);
+                        }
+                    };
+                match forward_over_quic_stream(
+                    peer_id,
+                    fresh_send,
+                    fresh_recv,
+                    replay_head.into_empty_request(),
+                    shutdown_rx.clone(),
+                )
+                .await
+                {
+                    Ok(resp) => resp,
+                    Err(err) => {
+                        if is_retryable_connection_error(err.hyper_error(), &fresh_conn) {
+                            clear_connection_if_matching(&fresh_conn, conn_holder, conn_snapshot)
+                                .await;
+                        }
+                        warn!(%peer_id, err = %err.hyper_error(), "{} failed after replay", err.stage());
+                        return proxy_status(StatusCode::BAD_GATEWAY, true);
+                    }
                 }
             }
-        }
-    });
-
-    let mut response = match sender.send_request(upstream_req).await {
-        Ok(resp) => resp,
-        Err(err) => {
-            if quic_conn.close_reason().is_some() {
-                clear_connection_if_matching(&quic_conn, conn_holder, conn_snapshot).await;
+            Err(err) => {
+                if is_retryable_connection_error(err.hyper_error(), &quic_conn) {
+                    clear_connection_if_matching(&quic_conn, conn_holder, conn_snapshot).await;
+                }
+                warn!(%peer_id, err = %err.hyper_error(), "{} failed", err.stage());
+                return proxy_status(StatusCode::BAD_GATEWAY, true);
             }
-            warn!(%peer_id, %err, "forwarding request over QUIC stream failed");
-            return proxy_status(StatusCode::BAD_GATEWAY, true);
+        }
+    } else {
+        let upstream_req = Request::from_parts(parts, body);
+        match forward_over_quic_stream(
+            peer_id,
+            quic_send,
+            quic_recv,
+            upstream_req,
+            shutdown_rx.clone(),
+        )
+        .await
+        {
+            Ok(resp) => resp,
+            Err(err) => {
+                if is_retryable_connection_error(err.hyper_error(), &quic_conn) {
+                    clear_connection_if_matching(&quic_conn, conn_holder, conn_snapshot).await;
+                }
+                warn!(%peer_id, err = %err.hyper_error(), "{} failed", err.stage());
+                return proxy_status(StatusCode::BAD_GATEWAY, true);
+            }
         }
     };
 
@@ -421,12 +596,12 @@ async fn get_or_reconnect(
     peer_addr_rw: &RwLock<EndpointAddr>,
     holder: &Mutex<Option<Connection>>,
     snapshot: &RwLock<Option<Connection>>,
-) -> Result<Connection> {
+) -> Result<(Connection, bool)> {
     let mut guard = holder.lock().await;
     if let Some(conn) = guard.as_ref()
         && conn.close_reason().is_none()
     {
-        return Ok(conn.clone());
+        return Ok((conn.clone(), true));
     }
     let peer_addr = peer_addr_rw
         .read()
@@ -435,7 +610,7 @@ async fn get_or_reconnect(
     let fresh = connect_peer(endpoint, &peer_addr).await?;
     *guard = Some(fresh.clone());
     *snapshot.write().expect("conn_snapshot lock poisoned") = Some(fresh.clone());
-    Ok(fresh)
+    Ok((fresh, false))
 }
 
 async fn clear_connection_if_matching(
@@ -460,28 +635,99 @@ async fn clear_connection_if_matching(
     }
 }
 
-async fn open_bi_with_retry(
+async fn open_bi_bounded(conn: &Connection) -> Result<(SendStream, RecvStream)> {
+    timeout(PEER_CONNECT_TIMEOUT, conn.open_bi())
+        .await
+        .map_err(|_| anyhow::anyhow!("timed out opening QUIC stream to {}", conn.remote_id()))?
+        .with_context(|| format!("open_bi failed for {}", conn.remote_id()))
+}
+
+async fn open_bi_after_clear(
     endpoint: &Endpoint,
     peer_addr_rw: &RwLock<EndpointAddr>,
     holder: &Mutex<Option<Connection>>,
     snapshot: &RwLock<Option<Connection>>,
 ) -> Result<(Connection, SendStream, RecvStream)> {
-    let conn = get_or_reconnect(endpoint, peer_addr_rw, holder, snapshot).await?;
-    match conn.open_bi().await {
-        Ok((send, recv)) => Ok((conn, send, recv)),
-        Err(first_err) => {
+    let (fresh, _) = get_or_reconnect(endpoint, peer_addr_rw, holder, snapshot).await?;
+    let (send, recv) = open_bi_bounded(&fresh)
+        .await
+        .with_context(|| format!("open_bi failed after reconnect to {}", fresh.remote_id()))?;
+    Ok((fresh, send, recv))
+}
+
+async fn open_bi_with_retry(
+    endpoint: &Endpoint,
+    peer_addr_rw: &RwLock<EndpointAddr>,
+    holder: &Mutex<Option<Connection>>,
+    snapshot: &RwLock<Option<Connection>>,
+) -> Result<(Connection, SendStream, RecvStream, bool)> {
+    let (conn, from_cache) = get_or_reconnect(endpoint, peer_addr_rw, holder, snapshot).await?;
+    match open_bi_bounded(&conn).await {
+        Ok((send, recv)) => Ok((conn, send, recv, from_cache)),
+        Err(first_err) if from_cache => {
             debug!(
                 peer_id = %conn.remote_id(),
                 err = %first_err,
                 "open_bi failed on cached connection, reconnecting once"
             );
             clear_connection_if_matching(&conn, holder, snapshot).await;
-            let fresh = get_or_reconnect(endpoint, peer_addr_rw, holder, snapshot).await?;
-            let (send, recv) = fresh
-                .open_bi()
-                .await
-                .with_context(|| format!("open_bi failed after reconnect to {}", fresh.remote_id()))?;
-            Ok((fresh, send, recv))
+            let (fresh, send, recv) =
+                open_bi_after_clear(endpoint, peer_addr_rw, holder, snapshot).await?;
+            Ok((fresh, send, recv, false))
         }
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idempotent_empty_head_allows_only_empty_get_and_head() {
+        let empty_headers = HeaderMap::new();
+        assert!(is_idempotent_empty_head(&Method::GET, &empty_headers, true));
+        assert!(is_idempotent_empty_head(
+            &Method::HEAD,
+            &empty_headers,
+            true
+        ));
+        assert!(!is_idempotent_empty_head(
+            &Method::GET,
+            &empty_headers,
+            false
+        ));
+        assert!(!is_idempotent_empty_head(
+            &Method::POST,
+            &empty_headers,
+            true
+        ));
+        assert!(!is_idempotent_empty_head(
+            &Method::PUT,
+            &empty_headers,
+            true
+        ));
+        assert!(!is_idempotent_empty_head(
+            &Method::PATCH,
+            &empty_headers,
+            true
+        ));
+        assert!(!is_idempotent_empty_head(
+            &Method::DELETE,
+            &empty_headers,
+            true
+        ));
+
+        let mut zero_cl = HeaderMap::new();
+        zero_cl.insert(header::CONTENT_LENGTH, HeaderValue::from_static("0"));
+        assert!(is_idempotent_empty_head(&Method::GET, &zero_cl, true));
+
+        let mut non_zero_cl = HeaderMap::new();
+        non_zero_cl.insert(header::CONTENT_LENGTH, HeaderValue::from_static("4"));
+        assert!(!is_idempotent_empty_head(&Method::GET, &non_zero_cl, true));
+
+        let mut chunked = HeaderMap::new();
+        chunked.insert(header::TRANSFER_ENCODING, HeaderValue::from_static("chunked"));
+        assert!(!is_idempotent_empty_head(&Method::GET, &chunked, true));
     }
 }

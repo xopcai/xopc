@@ -3,6 +3,9 @@ package ai.xopc.mobile.ui.main
 import ai.xopc.mobile.theme.themedCorners
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.GatewayProfile
+import ai.xopc.mobile.gateway.GatewaySession
+import ai.xopc.mobile.gateway.XopcLinkPathKind
+import ai.xopc.mobile.gateway.XopcLinkPathSnapshot
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,17 +43,43 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun GatewayProfilesScreen(state: ConnectionUiState, insets: PaddingValues,
   onBack: () -> Unit, onAdd: () -> Unit,
   onProbe: (String) -> Unit, onActivate: (String) -> Unit,
   onSelectRoute: (String, String) -> Unit,
-  onRename: (String, String) -> Unit, onRemove: (String) -> Unit) {
+  onRename: (String, String) -> Unit, onRemove: (String) -> Unit,
+  onReprobeP2pNetwork: () -> Unit = { GatewaySession.reprobeActiveP2pNetwork() },
+  p2pPathProvider: (String) -> XopcLinkPathSnapshot? = { gatewayId ->
+    GatewaySession.activeP2pPathSnapshot(gatewayId)
+  }) {
   var expandedId by rememberSaveable { mutableStateOf("") }
   var editingId by rememberSaveable { mutableStateOf("") }
   var editedName by rememberSaveable { mutableStateOf("") }
   var removingId by rememberSaveable { mutableStateOf("") }
+  val scope = rememberCoroutineScope()
+  var activeP2pPath by remember { mutableStateOf<XopcLinkPathSnapshot?>(null) }
+  var reprobingP2p by remember { mutableStateOf(false) }
+  val activeP2pGatewayId = state.profile?.takeIf { activeProfile ->
+    activeProfile.p2pLink != null &&
+      activeProfile.routes.firstOrNull { it.id == activeProfile.activeRouteId }?.kind == "p2p"
+  }?.gatewayId
+  val activeProbeCheckedAt = activeP2pGatewayId?.let { state.gatewayProbes[it]?.result?.checkedAt }
+  LaunchedEffect(activeP2pGatewayId, activeProbeCheckedAt) {
+    if (activeP2pGatewayId == null) {
+      activeP2pPath = null
+      return@LaunchedEffect
+    }
+    val liveSnapshot = withContext(Dispatchers.IO) {
+      runCatching { p2pPathProvider(activeP2pGatewayId) }.getOrNull()
+    }
+    activeP2pPath = liveSnapshot ?: state.gatewayProbes[activeP2pGatewayId]?.result?.p2pPath
+  }
   LaunchedEffect(state.gatewayProfiles) {
     if (editingId.isNotEmpty() && state.gatewayProfiles.firstOrNull { it.gatewayId == editingId }
         ?.name == editedName.trim()) editingId = ""
@@ -78,6 +109,10 @@ internal fun GatewayProfilesScreen(state: ConnectionUiState, insets: PaddingValu
         val id = profile.gatewayId
         val active = state.profile?.gatewayId == id
         val probe = state.gatewayProbes[id]
+        val isActiveP2p = active &&
+          profile.p2pLink != null &&
+          profile.routes.firstOrNull { it.id == profile.activeRouteId }?.kind == "p2p"
+        val p2pPath = if (isActiveP2p) activeP2pPath ?: probe?.result?.p2pPath else null
         Column(Modifier.fillMaxWidth().background(if (active) MaterialTheme.colorScheme.primaryContainer
           else MaterialTheme.colorScheme.surfaceContainerLow, themedCorners(18))
           .padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -111,6 +146,16 @@ internal fun GatewayProfilesScreen(state: ConnectionUiState, insets: PaddingValu
             style = MaterialTheme.typography.bodySmall,
             color = if (probe?.phase == "offline") MaterialTheme.colorScheme.error
               else MaterialTheme.colorScheme.onSurfaceVariant)
+          if (p2pPath != null) {
+            val pathLabel = stringResource(p2pPathKindStringRes(p2pPath.selectedKind))
+            Text(
+              formatP2pPathSummary(pathLabel, p2pPath.rttMs),
+              style = MaterialTheme.typography.labelMedium,
+              color = if (p2pPath.selectedKind == XopcLinkPathKind.RELAY) MaterialTheme.colorScheme.onSurfaceVariant
+                else MaterialTheme.colorScheme.primary,
+              modifier = Modifier.testTag("gateway-p2p-path-$id"),
+            )
+          }
           if (expandedId == id) {
             if (probe?.phase == "offline") Text(stringResource(when (probe.error) {
               "DEVICE_AUTH_DENIED", "NOT_PAIRED" -> R.string.gateways_probe_auth
@@ -150,6 +195,38 @@ internal fun GatewayProfilesScreen(state: ConnectionUiState, insets: PaddingValu
               enabled = !state.gatewayBusy && probe?.phase != "checking",
               modifier = Modifier.fillMaxWidth().testTag("gateway-check-$id")) {
               Text(stringResource(R.string.gateways_check))
+            }
+            if (isActiveP2p) {
+              OutlinedButton(
+                onClick = {
+                  if (!reprobingP2p) {
+                    reprobingP2p = true
+                    scope.launch {
+                      try {
+                        withContext(Dispatchers.IO) {
+                          runCatching { onReprobeP2pNetwork() }
+                        }
+                        onProbe(id)
+                        val immediate = withContext(Dispatchers.IO) {
+                          runCatching { p2pPathProvider(id) }.getOrNull()
+                        }
+                        if (immediate != null) activeP2pPath = immediate
+                        delay(1_600L)
+                        val followUp = withContext(Dispatchers.IO) {
+                          runCatching { p2pPathProvider(id) }.getOrNull()
+                        }
+                        if (followUp != null) activeP2pPath = followUp
+                      } finally {
+                        reprobingP2p = false
+                      }
+                    }
+                  }
+                },
+                enabled = !state.gatewayBusy && !reprobingP2p,
+                modifier = Modifier.fillMaxWidth().testTag("gateway-p2p-reprobe-$id"),
+              ) {
+                Text(stringResource(if (reprobingP2p) R.string.gateways_p2p_reprobing else R.string.gateways_p2p_reprobe))
+              }
             }
             if (editingId == id) {
               OutlinedTextField(editedName, { editedName = it.take(80) },
@@ -212,3 +289,14 @@ internal fun formatGatewayRouteUrl(url: String): String {
   }
   return url.removePrefix("https://")
 }
+
+internal fun p2pPathKindStringRes(kind: XopcLinkPathKind): Int = when (kind) {
+  XopcLinkPathKind.DIRECT_LAN -> R.string.gateways_p2p_path_lan
+  XopcLinkPathKind.DIRECT_IPV6 -> R.string.gateways_p2p_path_ipv6
+  XopcLinkPathKind.DIRECT_IPV4 -> R.string.gateways_p2p_path_ipv4
+  XopcLinkPathKind.RELAY -> R.string.gateways_p2p_path_relay
+  XopcLinkPathKind.UNKNOWN -> R.string.gateways_p2p_path_unknown
+}
+
+internal fun formatP2pPathSummary(kindLabel: String, rttMs: Long?): String =
+  if (rttMs != null) "$kindLabel · $rttMs ms" else kindLabel

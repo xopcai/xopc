@@ -22,6 +22,7 @@ export {
   resetP2pLinkServiceForTests,
 } from './p2p-link-service.js';
 export type {
+  P2pLinkPairedPeer,
   P2pLinkPeerBinding,
   P2pLinkServiceConfig,
   P2pLinkState,

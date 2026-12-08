@@ -19,6 +19,7 @@ import { buckets } from '../../../rate-limit/index.js';
 import { setGatewayPrincipal, type GatewayPrincipal } from '../../../security/gateway-principal.js';
 import { requiredGatewayScope } from '../../../security/gateway-scopes.js';
 import type { AuthenticatedRouteDeps } from '../deps.js';
+import { findAuthenticatedLazyRouteBundle } from '../lazy-bundles.js';
 import { registerP2pLinkRoutes } from '../p2p-link.js';
 
 describe('p2p-link routes & schema', () => {
@@ -173,5 +174,64 @@ describe('p2p-link routes & schema', () => {
     expect((await app.request('/api/p2p-link/stop', { method: 'POST' })).status).toBe(429);
     // FRP tunnelMutate bucket must remain untouched.
     expect(buckets.tunnelMutate().consume('gateway-owner').allowed).toBe(true);
+  });
+
+  it('revokes a bound peer via POST /api/p2p-link/peers/:deviceId/revoke and enriches status with device metadata', async () => {
+    expect(requiredGatewayScope('POST', '/api/p2p-link/peers/dev-1/revoke')).toBe('gateway.admin');
+    expect(findAuthenticatedLazyRouteBundle('/api/p2p-link/peers/dev-1/revoke')?.id).toBe('p2p-link');
+
+    const keys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const mobile = createDevice({
+      displayName: 'Bob Pixel',
+      platform: 'android',
+      publicKeyJwk: keys.publicKey.export({ format: 'jwk' }),
+      scopes: ['device.self'],
+    });
+
+    const p2pLink = getP2pLinkService();
+    const peerEp = '44'.repeat(32);
+    await p2pLink.allowDevicePeer(mobile.id, peerEp);
+
+    // Status exposes pairedPeers enriched with displayName & platform from SQLite.
+    const statusRes = await app.request('/api/p2p-link/status');
+    expect(statusRes.status).toBe(200);
+    const statusJson = (await statusRes.json()) as {
+      allowedPeerCount: number;
+      pairedPeers: Array<{ deviceId: string; displayName: string | null; platform: string | null }>;
+    };
+    expect(statusJson.allowedPeerCount).toBe(1);
+    expect(statusJson.pairedPeers).toEqual([
+      expect.objectContaining({
+        deviceId: mobile.id,
+        displayName: 'Bob Pixel',
+        platform: 'android',
+      }),
+    ]);
+
+    // Non-admin device principal is forbidden from revoking peers.
+    principal = { kind: 'device', principalId: mobile.id, deviceId: mobile.id, scopes: ['device.self'] };
+    const forbiddenRes = await app.request(`/api/p2p-link/peers/${mobile.id}/revoke`, { method: 'POST' });
+    expect(forbiddenRes.status).toBe(403);
+
+    // Owner revokes the peer cleanly.
+    principal = { kind: 'owner', principalId: 'gateway-owner', scopes: ['gateway.admin'] };
+    const revokeRes = await app.request(`/api/p2p-link/peers/${mobile.id}/revoke`, { method: 'POST' });
+    expect(revokeRes.status).toBe(200);
+    const revokeJson = (await revokeRes.json()) as {
+      ok: boolean;
+      deviceId: string;
+      revoked: boolean;
+      status: { allowedPeerCount: number; pairedPeers: unknown[] };
+    };
+    expect(revokeJson.ok).toBe(true);
+    expect(revokeJson.deviceId).toBe(mobile.id);
+    expect(revokeJson.revoked).toBe(true);
+    expect(revokeJson.status.allowedPeerCount).toBe(0);
+    expect(revokeJson.status.pairedPeers).toEqual([]);
+
+    // Re-revoking an already-unbound device returns revoked: false.
+    const secondRes = await app.request(`/api/p2p-link/peers/${mobile.id}/revoke`, { method: 'POST' });
+    expect(secondRes.status).toBe(200);
+    expect(((await secondRes.json()) as { revoked: boolean }).revoked).toBe(false);
   });
 });

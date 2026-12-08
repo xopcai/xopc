@@ -2,12 +2,13 @@
 
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { SWRConfig } from 'swr';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
+import { startP2pLink } from '@/features/remote-access/remote-access-api';
 import {
   cancelDevicePairingSetup,
   createDevicePairingSetup,
@@ -44,6 +45,11 @@ vi.mock('../device-pairing-route-setup', () => ({
 
 vi.mock('@/features/tunnel/mobile-pair-qr', () => ({
   encodeMobilePairQr: vi.fn().mockResolvedValue('data:image/png;base64,abc'),
+}));
+
+vi.mock('@/features/remote-access/remote-access-api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/features/remote-access/remote-access-api')>(),
+  startP2pLink: vi.fn(),
 }));
 
 let container: HTMLDivElement;
@@ -417,5 +423,132 @@ describe('DevicePairingWizard chooser & state awareness', () => {
       await Promise.resolve();
     });
     expect(document.body.textContent).toContain(copy.browserPrepareTitle);
+  });
+
+  it('places Built-in Direct (XOPC Link) first with 1-click enable and advances straight to QR generation', async () => {
+    const m = messages(useLocaleStore.getState().language);
+    vi.mocked(fetchDevicePairingReadiness)
+      .mockResolvedValueOnce({ protocolVersion: 3, ready: false, mobileReady: false, browserReady: false, routes: [] })
+      .mockResolvedValue({ protocolVersion: 3, ready: true, mobileReady: true, browserReady: false, routes: [] });
+    vi.mocked(startP2pLink).mockResolvedValueOnce({
+      enabled: true,
+      state: 'running',
+      endpointId: 'ab'.repeat(32),
+      relayUrls: ['https://relay.xopc.ai/'],
+      discoveryUrl: 'https://discovery.xopc.ai/pkarr',
+      disableRelays: false,
+      pid: 4321,
+      startedAt: new Date().toISOString(),
+      lastError: null,
+      allowedPeerCount: 0,
+      activePeers: [],
+      binaryAvailable: true,
+      config: {
+        autoStart: true,
+        relayUrls: ['https://relay.xopc.ai/'],
+        discoveryUrl: 'https://discovery.xopc.ai/pkarr',
+        disableRelays: false,
+      },
+    });
+    const universalLinkV5 = 'https://link.xopc.ai/c#v5-oneclick';
+    vi.mocked(createDevicePairingSetup).mockResolvedValueOnce({
+      kind: 'ready',
+      setup: {
+        id: 'p2p-oneclick-setup',
+        targetKind: 'mobile',
+        universalLink: universalLinkV5,
+        universalLinkV5,
+        expiresAt: Date.now() + 600_000,
+        routes: [],
+      },
+    });
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false }}>
+            <DevicePairingWizard open onOpenChange={() => {}} targetKind="mobile" />
+          </SWRConfig>
+        </MemoryRouter>,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const dialog = document.body.querySelector('[role="dialog"]');
+    const text = dialog?.textContent ?? '';
+    expect(text).toContain(m.remoteAccess.p2pLink.title);
+    expect(text).toContain(m.remoteAccess.guide.recommended);
+
+    const oneClickBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((btn) =>
+      btn.textContent?.includes(m.remoteAccess.p2pLink.oneClickEnable),
+    );
+    expect(oneClickBtn).toBeDefined();
+
+    await act(async () => {
+      oneClickBtn!.click();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => {
+      expect(startP2pLink).toHaveBeenCalledWith({ autoStart: true });
+      expect(createDevicePairingSetup).toHaveBeenCalledWith('mobile');
+      expect(encodeMobilePairQr).toHaveBeenCalledWith(universalLinkV5);
+    });
+  });
+
+  it('falls back to /settings/remote-access?tab=p2p-link when 1-click Direct P2P start fails', async () => {
+    const m = messages(useLocaleStore.getState().language);
+    vi.mocked(fetchDevicePairingReadiness).mockResolvedValue({
+      protocolVersion: 3,
+      ready: false,
+      mobileReady: false,
+      browserReady: false,
+      routes: [],
+    });
+    vi.mocked(startP2pLink).mockRejectedValueOnce(new Error('xopc-link-daemon binary not found'));
+
+    const onOpenChange = vi.fn();
+    let currentLocation = '';
+    function LocationProbe() {
+      const loc = useLocation();
+      currentLocation = `${loc.pathname}${loc.search}`;
+      return null;
+    }
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/settings/devices']}>
+          <SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false }}>
+            <LocationProbe />
+            <DevicePairingWizard open onOpenChange={onOpenChange} targetKind="mobile" />
+          </SWRConfig>
+        </MemoryRouter>,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const oneClickBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((btn) =>
+      btn.textContent?.includes(m.remoteAccess.p2pLink.oneClickEnable),
+    );
+    expect(oneClickBtn).toBeDefined();
+
+    await act(async () => {
+      oneClickBtn!.click();
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => {
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+      expect(currentLocation).toBe('/settings/remote-access?tab=p2p-link');
+    });
   });
 });

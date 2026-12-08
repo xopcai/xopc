@@ -138,7 +138,7 @@ export function RemoteAccessConnectionGuide({ method, addresses, addressPicker, 
         <p className="text-sm text-fg-muted">{secureOrigin ? t.pairHint : method === 'lan' ? m.remoteAccess.lan.pairHint : t.httpsRequired}</p>
         {secureOrigin ? <DevicePairingLinks key={secureOrigin} origin={secureOrigin} /> : (
           <Link
-            to={method === 'lan' ? '/settings/devices?startDevicePairing=mobile' : '/settings/remote-access?tab=tailscale'}
+            to={method === 'lan' ? '/settings/devices?startDevicePairing=mobile' : '/settings/remote-access?tab=p2p-link'}
             className="touch-target inline-flex items-center gap-1.5 text-sm font-medium text-accent-fg hover:underline"
           >
             {method === 'lan' ? m.remoteAccess.lan.connectApp : t.configureHttps}<ArrowRight className="size-4" aria-hidden />

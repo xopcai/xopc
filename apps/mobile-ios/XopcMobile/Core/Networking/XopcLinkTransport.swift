@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import Foundation
 import Network
 import os
@@ -14,7 +15,7 @@ enum XopcLinkPathKind: String, Codable, Sendable {
     case unknown
 }
 
-struct XopcLinkPathSnapshot: Codable, Sendable {
+struct XopcLinkPathSnapshot: Codable, Equatable, Sendable {
     let remoteEndpointId: String
     let selectedKind: XopcLinkPathKind
     let selectedRemoteAddr: String?
@@ -82,6 +83,18 @@ enum XopcLinkLoopback {
         guards.withLock { $0 = $0.filter { $0.value != token } }
     }
 
+    static func unregister(_ url: URL) {
+        guard let origin = origin(of: url) else { return }
+        guards.withLock { _ = $0.removeValue(forKey: origin) }
+    }
+
+    static func isLoopbackConnectionError(_ error: Error, for url: URL) -> Bool {
+        guard url.scheme == "http", url.host == "127.0.0.1", url.port != nil,
+              let urlError = error as? URLError
+        else { return false }
+        return urlError.code == .cannotConnectToHost || urlError.code == .networkConnectionLost
+    }
+
     static func guardToken(for url: URL) -> String? {
         guard let origin = origin(of: url) else { return nil }
         return guards.withLock { $0[origin] }
@@ -120,6 +133,10 @@ actor XopcLinkTransport {
     static let localGuardHeader = "X-Xopc-Link-Guard"
     static let defaultRelayURLs = ["https://relay.xopc.ai/"]
     static let defaultDiscoveryURL = "https://discovery.xopc.ai/pkarr"
+    static let defaultNetworkChangeDebounce: Duration = .milliseconds(350)
+    static let defaultNetworkChangeFollowUpDelay: Duration = .milliseconds(1500)
+    static let foregroundWakeThreshold: TimeInterval = 5
+    static let backgroundSuppressThreshold: TimeInterval = 60
 
     static var isNativeAvailable: Bool {
         #if canImport(XopcLinkFFI)
@@ -193,19 +210,39 @@ actor XopcLinkTransport {
         let handle: FFIHandleBox
         let clientEndpointId: String
         let localGuardToken: String
-        var proxies: [String: XopcLinkPeerProxy] = [:]
     }
 
     private static let keychainService = "ai.xopc.mobile.p2p-link"
     private static let keychainAccount = "iroh-client-secret-key"
 
+    private let networkChangeDebounce: Duration
+    private let networkChangeFollowUpDelay: Duration
+    private let nowProvider: @Sendable () -> Date
+    private let onNetworkChangedHook: (@Sendable () async -> Void)?
+
     private var runtimes: [RuntimeKey: RuntimeEntry] = [:]
     private var startingRuntimes: [RuntimeKey: Task<RuntimeEntry, Error>] = [:]
+    private var cachedProxies: [PeerProxyKey: XopcLinkPeerProxy] = [:]
     private var pendingProxies: [PeerProxyKey: Task<XopcLinkPeerProxy, Error>] = [:]
     private var generation: UInt64 = 0
     private var pathMonitor: NWPathMonitor?
+    private var networkChangeDebounceTask: Task<Void, Never>?
+    private var networkChangeFollowUpTask: Task<Void, Never>?
+    private var backgroundedAt: Date?
     private let monitorQueue = DispatchQueue(label: "ai.xopc.mobile.xopc-link.netmonitor")
     private let ffiQueue = DispatchQueue(label: "ai.xopc.mobile.xopc-link.ffi", qos: .userInitiated)
+
+    init(
+        networkChangeDebounce: Duration = XopcLinkTransport.defaultNetworkChangeDebounce,
+        networkChangeFollowUpDelay: Duration = XopcLinkTransport.defaultNetworkChangeFollowUpDelay,
+        nowProvider: @escaping @Sendable () -> Date = Date.init,
+        onNetworkChangedHook: (@Sendable () async -> Void)? = nil
+    ) {
+        self.networkChangeDebounce = networkChangeDebounce
+        self.networkChangeFollowUpDelay = networkChangeFollowUpDelay
+        self.nowProvider = nowProvider
+        self.onNetworkChangedHook = onNetworkChangedHook
+    }
 
     func start(
         relayURLs: [String] = XopcLinkTransport.defaultRelayURLs,
@@ -222,10 +259,10 @@ actor XopcLinkTransport {
     func ensurePeerProxy(for peer: P2pLinkInvitation) async throws -> XopcLinkPeerProxy {
         let key = RuntimeKey(for: peer)
         let entry = try await startRuntime(for: key)
-        if let proxy = runtimes[key]?.proxies[peer.endpointId] {
+        let proxyKey = PeerProxyKey(runtimeKey: key, endpointId: peer.endpointId)
+        if let proxy = cachedProxies[proxyKey] {
             return proxy
         }
-        let proxyKey = PeerProxyKey(runtimeKey: key, endpointId: peer.endpointId)
         if let inflight = pendingProxies[proxyKey] {
             return try await inflight.value
         }
@@ -239,47 +276,10 @@ actor XopcLinkTransport {
             let proxy = try await task.value
             guard generation == startGeneration, runtimes[key] != nil else { throw CancellationError() }
             try XopcLinkLoopback.register(proxy.localBaseURL, token: entry.localGuardToken)
-            runtimes[key]?.proxies[peer.endpointId] = proxy
+            cachedProxies[proxyKey] = proxy
             return proxy
         #else
             throw XopcLinkTransportError.runtimeFailed("XopcLinkFFI is unavailable in this build")
-        #endif
-    }
-
-    func notifyNetworkChanged() async {
-        #if canImport(XopcLinkFFI)
-            let handles = runtimes.values.map(\.handle)
-            guard !handles.isEmpty else { return }
-            await Self.runOnQueue(ffiQueue) {
-                for box in handles {
-                    box.withPointerIfOpen { pointer in
-                        if let ptr = xopc_link_client_network_changed(pointer) {
-                            xopc_link_string_free(ptr)
-                        }
-                    }
-                }
-            }
-        #endif
-    }
-
-    func peerPathSnapshot(endpointId: String) async -> XopcLinkPathSnapshot? {
-        #if canImport(XopcLinkFFI)
-            let candidateBoxes: [FFIHandleBox] = if let matched = runtimes.values.first(where: { $0.proxies[endpointId] != nil }) {
-                [matched.handle]
-            } else {
-                runtimes.values.map(\.handle)
-            }
-            guard !candidateBoxes.isEmpty else { return nil }
-            return await Self.runOnQueue(ffiQueue) {
-                for box in candidateBoxes {
-                    if let snapshot = Self.queryPeerPath(box: box, endpointId: endpointId) {
-                        return snapshot
-                    }
-                }
-                return nil
-            }
-        #else
-            return nil
         #endif
     }
 
@@ -287,10 +287,17 @@ actor XopcLinkTransport {
         generation &+= 1
         pathMonitor?.cancel()
         pathMonitor = nil
+        cancelPendingNetworkChangeTasks()
+        backgroundedAt = nil
         startingRuntimes.values.forEach { $0.cancel() }
         startingRuntimes.removeAll()
         pendingProxies.values.forEach { $0.cancel() }
         pendingProxies.removeAll()
+        let proxies = Array(cachedProxies.values)
+        cachedProxies.removeAll()
+        for proxy in proxies {
+            XopcLinkLoopback.unregister(proxy.localBaseURL)
+        }
         let entries = Array(runtimes.values)
         runtimes.removeAll()
         for entry in entries {
@@ -344,7 +351,7 @@ actor XopcLinkTransport {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] _ in
             guard let self else { return }
-            Task { await self.notifyNetworkChanged() }
+            Task { await self.scheduleNetworkChangeNotification() }
         }
         monitor.start(queue: monitorQueue)
         pathMonitor = monitor
@@ -353,6 +360,160 @@ actor XopcLinkTransport {
     private struct PathEnvelope: Decodable { let ok: Bool; let path: XopcLinkPathSnapshot? }
     private struct StartEnvelope: Decodable { let ok: Bool; let clientEndpointId: String?; let localGuardToken: String? }
     private struct ProxyEnvelope: Decodable { let ok: Bool; let localBaseUrl: String?; let localWsUrl: String? }
+}
+
+extension XopcLinkTransport {
+    /// Clears a cached loopback proxy entry and its guard so the next resolve recreates it cleanly.
+    func invalidatePeerProxy(endpointId: String) {
+        let matchingPending = pendingProxies.keys.filter { $0.endpointId == endpointId }
+        for key in matchingPending {
+            pendingProxies.removeValue(forKey: key)?.cancel()
+        }
+        let matchingCached = cachedProxies.keys.filter { $0.endpointId == endpointId }
+        for key in matchingCached {
+            if let removed = cachedProxies.removeValue(forKey: key) {
+                XopcLinkLoopback.unregister(removed.localBaseURL)
+            }
+        }
+    }
+
+    /// Clears any cached loopback proxy matching a local proxy URL after a loopback connection error.
+    func invalidatePeerProxy(for url: URL) {
+        guard let targetOrigin = XopcLinkLoopback.origin(of: url) else { return }
+        let matchingKeys = cachedProxies.compactMap { key, proxy -> PeerProxyKey? in
+            XopcLinkLoopback.origin(of: proxy.localBaseURL) == targetOrigin ? key : nil
+        }
+        for key in matchingKeys {
+            pendingProxies.removeValue(forKey: key)?.cancel()
+            if let removed = cachedProxies.removeValue(forKey: key) {
+                XopcLinkLoopback.unregister(removed.localBaseURL)
+            }
+        }
+    }
+
+    func cachedPeerProxy(for peer: P2pLinkInvitation) -> XopcLinkPeerProxy? {
+        cachedProxies[PeerProxyKey(runtimeKey: RuntimeKey(for: peer), endpointId: peer.endpointId)]
+    }
+
+    func seedPeerProxyForTesting(_ proxy: XopcLinkPeerProxy, for peer: P2pLinkInvitation) throws {
+        try XopcLinkLoopback.register(proxy.localBaseURL, token: proxy.localGuardToken)
+        cachedProxies[PeerProxyKey(runtimeKey: RuntimeKey(for: peer), endpointId: peer.endpointId)] = proxy
+    }
+
+    func handleSceneDidEnterBackground() {
+        if backgroundedAt == nil {
+            backgroundedAt = nowProvider()
+        }
+    }
+
+    func handleSceneWillEnterForeground() {
+        let departedAt = backgroundedAt
+        backgroundedAt = nil
+        guard let departedAt,
+              nowProvider().timeIntervalSince(departedAt) > Self.foregroundWakeThreshold
+        else { return }
+        scheduleNetworkChangeNotification()
+    }
+
+    /// Coalesces rapid interface transitions with a 350ms debounce and schedules a 1.5s follow-up probe
+    /// so cellular IPv6 / route-table stabilization completes and QUIC migrates cleanly.
+    func scheduleNetworkChangeNotification() {
+        if isBackgroundProbeSuppressed() {
+            cancelPendingNetworkChangeTasks()
+            return
+        }
+        cancelPendingNetworkChangeTasks()
+        let scheduledGeneration = generation
+        let debounce = networkChangeDebounce
+        networkChangeDebounceTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: debounce)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            await executeDebouncedNetworkChange(expectedGeneration: scheduledGeneration)
+        }
+    }
+
+    func notifyNetworkChanged() async {
+        await onNetworkChangedHook?()
+        #if canImport(XopcLinkFFI)
+            let handles = runtimes.values.map(\.handle)
+            guard !handles.isEmpty else { return }
+            await Self.runOnQueue(ffiQueue) {
+                for box in handles {
+                    box.withPointerIfOpen { pointer in
+                        if let ptr = xopc_link_client_network_changed(pointer) {
+                            xopc_link_string_free(ptr)
+                        }
+                    }
+                }
+            }
+        #endif
+    }
+
+    func peerPathSnapshot(for peer: P2pLinkInvitation) async -> XopcLinkPathSnapshot? {
+        await peerPathSnapshot(endpointId: peer.endpointId)
+    }
+
+    func peerPathSnapshot(endpointId: String) async -> XopcLinkPathSnapshot? {
+        #if canImport(XopcLinkFFI)
+            let matchedRuntimeKeys = Set(cachedProxies.keys.filter { $0.endpointId == endpointId }.map(\.runtimeKey))
+            let candidateBoxes: [FFIHandleBox] = if !matchedRuntimeKeys.isEmpty {
+                matchedRuntimeKeys.compactMap { runtimes[$0]?.handle }
+            } else {
+                runtimes.values.map(\.handle)
+            }
+            guard !candidateBoxes.isEmpty else { return nil }
+            return await Self.runOnQueue(ffiQueue) {
+                for box in candidateBoxes {
+                    if let snapshot = Self.queryPeerPath(box: box, endpointId: endpointId) {
+                        return snapshot
+                    }
+                }
+                return nil
+            }
+        #else
+            return nil
+        #endif
+    }
+
+    private func isBackgroundProbeSuppressed() -> Bool {
+        guard let backgroundedAt else { return false }
+        return nowProvider().timeIntervalSince(backgroundedAt) > Self.backgroundSuppressThreshold
+    }
+
+    func cancelPendingNetworkChangeTasks() {
+        networkChangeDebounceTask?.cancel()
+        networkChangeDebounceTask = nil
+        networkChangeFollowUpTask?.cancel()
+        networkChangeFollowUpTask = nil
+    }
+
+    private func executeDebouncedNetworkChange(expectedGeneration: UInt64) async {
+        networkChangeDebounceTask = nil
+        guard generation == expectedGeneration, !isBackgroundProbeSuppressed() else { return }
+        await notifyNetworkChanged()
+        guard generation == expectedGeneration, !isBackgroundProbeSuppressed() else { return }
+        let followUpDelay = networkChangeFollowUpDelay
+        networkChangeFollowUpTask?.cancel()
+        networkChangeFollowUpTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: followUpDelay)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            await executeFollowUpNetworkChange(expectedGeneration: expectedGeneration)
+        }
+    }
+
+    private func executeFollowUpNetworkChange(expectedGeneration: UInt64) async {
+        networkChangeFollowUpTask = nil
+        guard generation == expectedGeneration, !isBackgroundProbeSuppressed() else { return }
+        await notifyNetworkChanged()
+    }
 }
 
 private extension XopcLinkTransport {

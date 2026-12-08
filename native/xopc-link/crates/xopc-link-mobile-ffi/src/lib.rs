@@ -105,6 +105,8 @@ struct StartConfig {
     relay_urls: Vec<String>,
     discovery_url: Option<String>,
     #[serde(default)]
+    discovery_urls: Vec<String>,
+    #[serde(default)]
     disable_relays: bool,
 }
 
@@ -253,6 +255,17 @@ pub unsafe extern "C" fn xopc_link_client_start(
                     _ => None,
                 }
             };
+            let pkarr_relay_urls: Vec<Url> = if parsed.disable_relays {
+                Vec::new()
+            } else {
+                parsed
+                    .discovery_urls
+                    .iter()
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| Url::parse(s).with_context(|| format!("invalid discovery URL: {s}")))
+                    .collect::<Result<Vec<_>>>()?
+            };
 
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
@@ -264,6 +277,7 @@ pub unsafe extern "C" fn xopc_link_client_start(
                 secret_key,
                 relay_urls,
                 pkarr_relay_url,
+                pkarr_relay_urls,
                 disable_relays: parsed.disable_relays,
                 alpns: Vec::new(),
             };

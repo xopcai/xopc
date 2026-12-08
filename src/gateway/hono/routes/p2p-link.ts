@@ -76,7 +76,22 @@ export function registerP2pLinkRoutes(authenticated: Hono, deps: AuthenticatedRo
       endpointId: status.endpointId,
       allowedPeerCount: status.allowedPeerCount,
       activePeers: status.activePeers,
+      pairedPeers: status.pairedPeers,
     });
+  });
+
+  authenticated.post('/api/p2p-link/peers/:deviceId/revoke', mutationLimit, async (c) => {
+    if (!isAdminPrincipal(c)) {
+      return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    }
+    const deviceId = c.req.param('deviceId')?.trim();
+    if (!deviceId) {
+      return c.json({ ok: false, error: 'Invalid deviceId' }, 400);
+    }
+    const revoked = await p2pLink.revokeDevicePeer(deviceId);
+    const status = await p2pLink.refreshStatus();
+    c.header('Cache-Control', 'no-store');
+    return c.json({ ok: true, deviceId, revoked, status });
   });
 
   authenticated.post('/api/p2p-link/start', mutationLimit, async (c) => {

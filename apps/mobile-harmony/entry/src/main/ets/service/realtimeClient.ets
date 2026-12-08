@@ -469,7 +469,7 @@ export class XopcRealtimeClient {
     const previous = this.networkId;
     this.networkId = id;
     if (xopcLinkTransport.hasActiveRuntime()) {
-      void xopcLinkTransport.notifyNetworkChanged().catch((_error: Error): void => {});
+      xopcLinkTransport.scheduleNetworkChanged();
     }
     const status = this.currentNetworkStatus();
     if (status === 'offline') {

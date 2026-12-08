@@ -12,6 +12,7 @@ export type PageTabItem<T extends string> = {
   label: ReactNode;
   icon?: LucideIcon;
   count?: ReactNode;
+  badge?: string;
   suffix?: ReactNode;
   title?: string;
 };
@@ -103,7 +104,7 @@ export function PageTabs<T extends string>({
       }}
     >
       <SlidingIndicator bounds={indicator} className={cn('rounded-lg', buttonClassName, selectedClassName)} />
-      {items.map(({ id, icon: Icon, label, count, suffix, title }) => {
+      {items.map(({ id, icon: Icon, label, count, badge, suffix, title }) => {
         const selected = id === activeTab;
         const dragging = draggedId === id;
         const dropBefore = dropTarget?.id === id && dropTarget.position === 'before';
@@ -168,6 +169,11 @@ export function PageTabs<T extends string>({
             ) : null}
             {Icon ? <Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden /> : null}
             <span>{label}</span>
+            {badge ? (
+              <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium leading-none text-accent-fg">
+                {badge}
+              </span>
+            ) : null}
             {count !== undefined && count !== null ? (
               <span className={cn('rounded-full bg-surface-hover px-1.5 py-0.5 text-xs tabular-nums text-fg-muted', countClassName)}>
                 {count}

@@ -106,6 +106,7 @@ export function RemoteAccessStatusStrip({ onOpenTab }: { onOpenTab: (tab: Remote
     tab: RemoteAccessTabId;
     icon: typeof Globe;
     title: string;
+    recommended?: boolean;
     kind: StatusKind;
     statusLabel: string;
   }> = [
@@ -113,6 +114,7 @@ export function RemoteAccessStatusStrip({ onOpenTab }: { onOpenTab: (tab: Remote
       tab: 'p2p-link',
       icon: Radio,
       title: g.p2pLinkCardTitle,
+      recommended: true,
       kind: p2pActive ? 'active' : p2pConnecting ? 'connecting' : p2pError ? 'error' : 'off',
       statusLabel: p2pActive
         ? g.statusActive
@@ -184,7 +186,14 @@ export function RemoteAccessStatusStrip({ onOpenTab }: { onOpenTab: (tab: Remote
               <Icon className="size-4" strokeWidth={1.75} aria-hidden />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-fg">{item.title}</span>
+              <span className="flex items-center gap-1.5">
+                <span className="truncate text-sm font-medium text-fg">{item.title}</span>
+                {item.recommended ? (
+                  <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium leading-none text-accent-fg">
+                    {g.recommended}
+                  </span>
+                ) : null}
+              </span>
               <StatusPill label={item.statusLabel} kind={item.kind} />
             </span>
           </button>
