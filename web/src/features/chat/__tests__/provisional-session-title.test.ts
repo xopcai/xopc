@@ -33,4 +33,12 @@ describe('provisionalTitleFromUserText (web)', () => {
       'make a tiny space rover pet',
     );
   });
+
+  it('humanizes slash commands and GitHub PR URLs cleanly', () => {
+    expect(
+      provisionalTitleFromUserText(
+        '/acme-cloud-code-review https://github.com/acme-labs/acme-cloud/pull/4821',
+      ),
+    ).toBe('Code review: acme-cloud PR #4821');
+  });
 });

@@ -88,6 +88,10 @@ export interface InboundLoopConfig {
   /** Pre-turn auto-compaction (only used by system messages). */
   /** Fire-and-forget auto-title (no-ops for cron/heartbeat keys). */
   enqueueMaybeAutoTitleAfterPersist: (conversationId: string) => void;
+  /** Fire-and-forget provisional + early title from first user text. */
+  enqueueProvisionalSessionTitle?: (conversationId: string, userText: string) => void;
+  /** Apply a native title emitted by an external runtime (Codex / ACP). */
+  applyExternalSessionTitle?: (conversationId: string, rawTitle: string) => void;
   /** Effective merged config snapshot. */
   getConfig: () => Config | undefined;
   /** Archive transcript + new session id (freshness / reset trigger rollover). */
@@ -351,20 +355,30 @@ export class InboundLoop {
           this.cfg.sessionState.beginInboundTurn(sessionContext.conversationId);
           inboundTurnArmed = true;
           try {
+            if (inboundMsg.content.trim()) {
+              this.cfg.enqueueProvisionalSessionTitle?.(sessionContext.conversationId, inboundMsg.content);
+            }
             if (getExternalConversationAgent(sessionContext.conversationId)) {
-              const extResult = await runExternalDirectTurn({
-                conversationId: sessionContext.conversationId,
-                content: inboundMsg.content,
-                attachments: inboundMsg.attachments,
-                cfg: this.cfg.getConfig(),
-                sessionStore: this.cfg.sessionStore,
-                onTextUpdate: (fullText) => {
-                  this.cfg.streamManager.update(fullText);
-                },
-              });
-              if (extResult) {
-                this.cfg.sessionState.setLastAssistantText(sessionContext.conversationId, extResult.text);
-                if (extResult.status !== 'succeeded') busProcessFailed = extResult.error.message;
+              try {
+                const extResult = await runExternalDirectTurn({
+                  conversationId: sessionContext.conversationId,
+                  content: inboundMsg.content,
+                  attachments: inboundMsg.attachments,
+                  cfg: this.cfg.getConfig(),
+                  sessionStore: this.cfg.sessionStore,
+                  onTitleUpdated: (title) => {
+                    this.cfg.applyExternalSessionTitle?.(sessionContext.conversationId, title);
+                  },
+                  onTextUpdate: (fullText) => {
+                    this.cfg.streamManager.update(fullText);
+                  },
+                });
+                if (extResult) {
+                  this.cfg.sessionState.setLastAssistantText(sessionContext.conversationId, extResult.text);
+                  if (extResult.status !== 'succeeded') busProcessFailed = extResult.error.message;
+                }
+              } finally {
+                this.cfg.enqueueMaybeAutoTitleAfterPersist(sessionContext.conversationId);
               }
             } else {
               await this.cfg.agentOrchestrator.process(inboundMsg, sessionContext, verifiedChannelInbound(msg));

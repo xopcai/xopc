@@ -501,9 +501,7 @@ export async function *runGatewayAgent(
         try {
           if (externalAgent) {
             emit('session.transcript_updated', { key: conversationId });
-            if (!mergedSignal.aborted && !streamError) {
-              agentService.enqueueAutoSessionTitleAfterTurn(conversationId);
-            }
+            agentService.enqueueAutoSessionTitleAfterTurn(conversationId);
           }
           const completionPayload = {
             conversationId,
