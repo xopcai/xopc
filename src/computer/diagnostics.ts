@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { ComputerInputTimingSchema, ComputerTransportTimingSchema, type ComputerAction, type ComputerObservation, type ComputerReceipt } from '@xopcai/computer-control-contract';
+import { ComputerDeliveryModeSchema, ComputerInputTimingSchema, ComputerTransportTimingSchema, type ComputerAction, type ComputerObservation, type ComputerReceipt } from '@xopcai/computer-control-contract';
 import { ComputerDiagnosticSchema, computerDiagnostic } from './errors.js';
 import type { ComputerVerification } from './task-state.js';
 
@@ -24,12 +24,13 @@ const categories: Record<string, ComputerFailure['category']> = Object.create(nu
 for (const code of ['NATIVE_BATCH_FAILED', 'NATIVE_BATCH_REFUSED', 'DRIVER_INVALID_BATCH_RESULT']) categories[`COMPUTER_${code}`] = 'native';
 for (const code of ['AGENT_MODEL_REQUIRED', 'AGENT_MODEL_CHANGED', 'PLANNER_MISMATCH']) categories[`COMPUTER_${code}`] = 'model';
 for (const code of ['PROGRAM_BUDGET', 'PROGRAM_STORE_LIMIT']) categories[`COMPUTER_${code}`] = 'budget';
+categories.COMPUTER_BATCH_REOBSERVE_REQUIRED = 'observation';
 categories.COMPUTER_PROGRAM_POLICY_REFUSED = 'permission';
 categories.COMPUTER_PROGRAM_FAILED = 'harness';
 categories.COMPUTER_PROGRAM_UNAWAITED_CALL = 'harness';
 for (const [category, codes] of Object.entries({
   permission: ['DISABLED', 'READ_ONLY', 'LOCAL_UI_REQUIRED', 'CONTROL_PAUSED', 'APP_NOT_AUTHORIZED', 'OS_PERMISSION_REQUIRED', 'SELF_CONTROL_DENIED', 'SENSITIVE_APP_MANUAL_ONLY', 'REVOKED', 'GRANT_REVOKED', 'KEY_SCOPE_UNSAFE', 'WINDOWS_TEXT_INPUT_UNVERIFIED', 'WINDOWS_KEY_INPUT_UNVERIFIED', 'WINDOWS_KEY_TARGET_REQUIRED', 'PLATFORM_UNSUPPORTED'],
-  target: ['APP_NOT_FOUND', 'APP_NOT_RUNNING', 'APP_PREPARATION_REFUSED', 'APP_ID_INVALID', 'APP_REF_EXPIRED', 'APP_INSTANCE_AMBIGUOUS', 'WINDOW_REQUIRED', 'WINDOW_HIDDEN', 'WINDOW_READY_TIMEOUT', 'WINDOW_OTHER_SPACE', 'WINDOW_AMBIGUOUS', 'WINDOW_CHANGED', 'WINDOW_APP_CHANGED', 'NATIVE_IDENTITY_UNAVAILABLE', 'WINDOW_ID_UNSUPPORTED', 'PROCESS_CHANGED', 'PROCESS_EXITED', 'ELEMENT_REF_REQUIRED', 'ELEMENT_TARGET_CHANGED', 'TARGET_CHANGED', 'TARGET_MISMATCH', 'CLOSE_BEFORE_TARGET_CHANGE', 'FLOW_TARGET_MISMATCH', 'FLOW_NOT_FOUND', 'DESKTOP_BINDING_REQUIRED', 'DESKTOP_UPGRADE_REQUIRED'],
+  target: ['APP_NOT_FOUND', 'APP_NOT_RUNNING', 'APP_PREPARATION_REFUSED', 'APP_ID_INVALID', 'APP_REF_EXPIRED', 'APP_INSTANCE_AMBIGUOUS', 'WINDOW_REQUIRED', 'WINDOW_HIDDEN', 'WINDOW_READY_TIMEOUT', 'WINDOW_OTHER_SPACE', 'WINDOW_AMBIGUOUS', 'WINDOW_CHANGED', 'WINDOW_APP_CHANGED', 'WINDOW_NOT_FOCUSED', 'WINDOW_NOT_HIT', 'NATIVE_IDENTITY_UNAVAILABLE', 'WINDOW_ID_UNSUPPORTED', 'PROCESS_CHANGED', 'PROCESS_EXITED', 'ELEMENT_REF_REQUIRED', 'ELEMENT_TARGET_CHANGED', 'TARGET_CHANGED', 'TARGET_MISMATCH', 'CLOSE_BEFORE_TARGET_CHANGE', 'FLOW_TARGET_MISMATCH', 'FLOW_NOT_FOUND', 'DESKTOP_BINDING_REQUIRED', 'DESKTOP_UPGRADE_REQUIRED'],
   observation: ['OBSERVATION_CHANGED', 'STALE_OBSERVATION', 'STALE_ACTION', 'UI_UNSTABLE', 'FRAME_REQUIRED', 'CAPTURE_REQUIRED', 'CAPTURE_UNAVAILABLE', 'CAPTURE_TARGET_MISMATCH', 'FRAME_HANDOFF_FAILED', 'UNEXPECTED_FRAME', 'SESSION_MISMATCH', 'AMBIGUOUS_WINDOW_TREE', 'OBSERVE_FAILED'],
   model: ['MODEL_REQUIRED', 'MODEL_KEY_MISSING', 'MODEL_CAPABILITY_REQUIRED', 'INVALID_MODEL_OUTPUT', 'EXPECTED_SINGLE_ACTION', 'READ_ONLY_MODEL_OUTPUT', 'MODEL_FAILED', 'MODEL_EMPTY_RESPONSE', 'MODEL_INCOMPLETE_RESPONSE', 'MODEL_INVALID_JSON', 'MODEL_PROTOCOL_MISMATCH', 'MODEL_REQUIRES_HTTPS_ORIGIN', 'UNSUPPORTED_MODEL_HEADER', 'DEPLOYMENT_UNAVAILABLE'],
   transport: ['RECEIPT_MISMATCH', 'DISPATCH_FAILED', 'RELEASE_UNCONFIRMED', 'SESSION_NOT_FOUND', 'BUSY', 'DEVICE_BUSY', 'NOT_READY', 'ACTION_ID_REUSED', 'ACTION_PENDING', 'DIFFERENT_ACTION_PENDING'],
@@ -60,6 +61,18 @@ export function classifyComputerFailure(error: unknown, phase: ComputerFailurePh
 }
 
 const Count = z.number().int().nonnegative();
+const Condition = z.enum(['satisfied', 'not_met', 'unavailable']);
+export const ComputerBatchCheckpointSchema = z.object({
+  step: Count.max(23),
+  condition: Condition,
+  beforeCondition: Condition.optional(),
+  samples: Count.min(1).max(20),
+  deliveryMode: ComputerDeliveryModeSchema.optional(),
+  observationChanged: z.boolean().optional(),
+  dispatch: z.enum(['notStarted', 'started', 'completed', 'unknown']).optional(),
+  inputCount: Count.min(1).max(64).optional(),
+}).strict();
+export type ComputerBatchCheckpoint = z.infer<typeof ComputerBatchCheckpointSchema>;
 export const ComputerNativeTimingSchema = z.object({ precheckMs: Count, inputMs: Count, postObserveMs: Count,
   inputDetail: ComputerInputTimingSchema.optional(), precheckSamples: Count.optional(),
 }).strict();
@@ -83,6 +96,7 @@ export const ComputerSessionReportSchema = z.object({
     transport: ComputerTransportTimingSchema.optional(), endpointRoundTripMs: z.number().finite().nonnegative(),
   }).strict()).max(256).optional(),
   timingsTruncated: z.boolean().optional(),
+  recentCheckpoints: z.array(ComputerBatchCheckpointSchema).max(12).optional(),
   recentActions: z.array(z.object({
     kind: z.enum(['activate', 'activateSequence', 'batch', 'showMenu', 'toggle', 'expand', 'focus', 'selectOption', 'click', 'hover', 'drag', 'setValue', 'typeText', 'pressKeys', 'scroll', 'wait']),
     dispatch: z.enum(['notStarted', 'started', 'completed', 'unknown']),
@@ -146,6 +160,12 @@ export class ComputerSessionDiagnostics {
   }
   verify(verification?: ComputerVerification): void {
     if (verification?.status === 'satisfied' && !verification.preexisting) this.count('verifiedConditions');
+  }
+  checkpoint(checkpoint: ComputerBatchCheckpoint, verification?: ComputerVerification): void {
+    this.verify(verification);
+    const values = this.data.recentCheckpoints ??= [];
+    values.push(checkpoint);
+    if (values.length > 12) values.shift();
   }
   fail(error: unknown, phase = this.phase, dispatch?: ComputerFailure['dispatch'], aborted = false): void {
     if (this.data.failure) return;

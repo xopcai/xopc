@@ -501,6 +501,7 @@ export class NativeHcuDriver implements ComputerDriver {
 
   async axQuery(target: ComputerTarget, query: ComputerAxQuery, signal: AbortSignal) {
     await this.ensureStarted();
+    const { ref, ...filters } = query;
     return z.object({
       elementsComplete: z.boolean(),
       elements: z.array(z.record(z.string(), z.unknown())),
@@ -508,7 +509,8 @@ export class NativeHcuDriver implements ComputerDriver {
       pid: target.pid,
       windowId: target.windowId,
       processIdentity: target.processIdentity,
-      ...query,
+      ...filters,
+      refId: ref,
     }, signal));
   }
 
@@ -666,7 +668,7 @@ export class NativeHcuDriver implements ComputerDriver {
         for (const step of res.steps) onProgress?.(step.index, step.dispatch);
         if (!res.ok) {
           const code = res.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED';
-          if (this.platform === 'win32' && guiBatchDidNotDispatch(res, inputs.length)) throw new ComputerDriverNotDispatchedError(code);
+          if (guiBatchDidNotDispatch(res, inputs.length)) throw new ComputerDriverNotDispatchedError(code);
           throw new Error(code);
         }
         completed = true;
@@ -693,12 +695,10 @@ export class NativeHcuDriver implements ComputerDriver {
             const res = GuiBatchOutcomeSchema.parse(raw);
             if (!res.ok) {
               const code = res.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED';
-              if (this.platform === 'win32') {
-                const receipt = GuiBatchResponseSchema.safeParse(raw);
-                if (receipt.success && guiBatchDidNotDispatch(receipt.data, 1)) {
-                  failureDispatch = 'notStarted';
-                  if (idx === 0) throw new ComputerDriverNotDispatchedError(code);
-                }
+              const receipt = GuiBatchResponseSchema.safeParse(raw);
+              if (receipt.success && guiBatchDidNotDispatch(receipt.data, 1)) {
+                failureDispatch = 'notStarted';
+                if (idx === 0) throw new ComputerDriverNotDispatchedError(code);
               }
               throw new Error(code);
             }

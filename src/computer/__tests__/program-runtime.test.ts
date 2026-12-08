@@ -1,4 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import { computerUseManual } from '../../agent/tool-manuals/computer.js';
+import { ComputerBatchSchema } from '../batch.js';
+import { ComputerOperationError, type ComputerDiagnosticSchema } from '../errors.js';
+import { parseComputerProgramArguments } from '../program-arguments.js';
 import { executeComputerProgram } from '../program-runtime.js';
 
 describe('UI-only QuickJS runtime', () => {
@@ -22,6 +28,50 @@ describe('UI-only QuickJS runtime', () => {
     expect(result).toMatchObject({ status: 'program_error', errorCode: 'COMPUTER_PROGRAM_FAILED' });
     expect(result.scriptErrorMessage).toContain('missingVariable');
     expect(result.scriptErrorMessage.length).toBeLessThanOrEqual(1000);
+  });
+  it('reports allowlisted UI fields and the accepted shape without echoing private keys or values', async () => {
+    const schema = z.object({ snapshotId: z.string(), action: z.object({ keys: z.array(z.string()).min(1) }).strict() }).strict();
+    let calls = 0;
+    const result = await executeComputerProgram(`
+      try { await ui.act({snapshotId:'private-snapshot', action:{keys:[]},
+        target:'private-target', 'private-field-name':'private-value'}); } catch {}
+      await ui.act({snapshotId:'fresh', action:{keys:['return']}});
+    `, async (method, args) => {
+      calls++;
+      return parseComputerProgramArguments(method, schema, args);
+    }, {}, new AbortController().signal);
+    expect(result).toMatchObject({ status: 'program_error', errorCode: 'COMPUTER_INVALID_INPUT', scriptError: 'invalid_arguments' });
+    expect(result.scriptErrorMessage).toContain('ui.act');
+    expect(result.scriptErrorMessage).toContain('action.keys');
+    expect(result.scriptErrorMessage).toContain('target is not supported');
+    expect(result.scriptErrorMessage).toContain('{snapshotId, action, expect?, visualTransition?}');
+    expect(JSON.stringify(result)).not.toContain('private-');
+    expect(calls).toBe(1);
+  });
+  it('runs the documented worksheet address example with the current batch schema', async () => {
+    const code = computerUseManual.match(/```js\n([\s\S]*?)\n```/)?.[1];
+    expect(code).toBeDefined();
+    const result = await executeComputerProgram(code!, async (method, args) => {
+      if (method === 'observe') return { snapshotId: 'current' };
+      expect(method).toBe('batch');
+      expect(ComputerBatchSchema.parse(args)).toMatchObject({ snapshotId: 'current', steps: [
+        { kind: 'action', action: { kind: 'typeText', text: 'B2:B30' }, target: { role: 'AXTextField', label: 'Worksheet address' } },
+        { kind: 'action', action: { kind: 'pressKeys', keys: ['return'] } },
+        { kind: 'observe', expect: { kind: 'text', text: 'Selected range B2:B30' } },
+      ] });
+      return { status: 'batch_completed' };
+    }, {}, new AbortController().signal);
+    expect(result).toMatchObject({ status: 'program_completed' });
+    expect(result.output).toContain('batch_completed');
+  });
+  it('preserves a bounded native diagnostic for a failed UI call', async () => {
+    const diagnostic: z.infer<typeof ComputerDiagnosticSchema> = { errorCode: 'COMPUTER_OBSERVATION_CHANGED', phase: 'dispatch',
+      diagnosticId: 'f2e53b2d-19c2-4274-9e08-70a82d0694e7',
+      stability: { stage: 'pre_dispatch', samples: 1, action: 'batch', changes: ['window_geometry'], changedElementIndices: [] } };
+    const result = await executeComputerProgram('await ui.act({});', async () => {
+      throw new ComputerOperationError(diagnostic);
+    }, {}, new AbortController().signal);
+    expect(result).toMatchObject({ status: 'program_error', errorCode: diagnostic.errorCode, diagnostic });
   });
   it('rejects parallel UI input before starting a second host operation', async () => {
     let calls = 0;
