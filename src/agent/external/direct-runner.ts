@@ -26,6 +26,10 @@ export interface RunExternalDirectTurnInput {
   sessionConfigStore?: SessionConfigStore;
   /** Called with cumulative visible assistant text during streaming (e.g. Telegram draft stream). */
   onTextUpdate?: (fullText: string) => void;
+  /** Optional hook when the external runtime emits a native session title update. */
+  onTitleUpdated?: (title: string) => void;
+  /** Optional listener notified when this runner persists a session title update directly. */
+  onSessionTitleUpdated?: (conversationId: string, name: string) => void;
 }
 
 export type ExternalDirectTurnResult =
@@ -90,8 +94,15 @@ export async function runExternalDirectTurn(
       serviceTierOverride: sessionConfig?.serviceTierOverride,
       workspaceOverride,
       onTitleUpdated: (title) => {
-        if (input.sessionStore) {
-          void maybeApplyExternalSessionTitle(input.sessionStore, input.conversationId, title);
+        if (input.onTitleUpdated) {
+          input.onTitleUpdated(title);
+        } else if (input.sessionStore) {
+          void maybeApplyExternalSessionTitle(
+            input.sessionStore,
+            input.conversationId,
+            title,
+            input.onSessionTitleUpdated,
+          );
         }
       },
       content: input.content,

@@ -250,7 +250,15 @@ rl.on('line', (line) => {
         },
       },
     });
-    // 6. Assistant message chunks
+    // 6. Assistant message chunks + native ACP session title update
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: sid,
+        update: { sessionUpdate: 'session_info_update', title: 'Inspect workspace layout' },
+      },
+    });
     send({
       jsonrpc: '2.0',
       method: 'session/update',
@@ -327,6 +335,7 @@ it('registers agy driver and runs multi-turn ACP session with resume across SQLi
   const session = createConversation({ agentId: 'agy-coder', projectId: project.id }, root);
   expect(hasExternalSessionBinding(session.key)).toBe(false);
 
+  const receivedTitles: string[] = [];
   const run = (runId: string) => Array.fromAsync(runExternalProjectTurn({
     conversationId: session.key,
     transcriptId: session.transcriptId!,
@@ -336,10 +345,12 @@ it('registers agy driver and runs multi-turn ACP session with resume across SQLi
     runId,
     content: 'Inspect workspace',
     hasAttachmentsOrContext: false,
+    onTitleUpdated: (title) => receivedTitles.push(title),
     signal: new AbortController().signal,
   }));
 
   const firstEvents = await run('agy-run-1');
+  expect(receivedTitles).toContain('Inspect workspace layout');
   expect(firstEvents.map(event => event.type)).toEqual([
     'user_message',
     'message_start',
