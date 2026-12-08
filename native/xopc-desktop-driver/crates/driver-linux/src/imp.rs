@@ -27,37 +27,6 @@ impl Default for LinuxBackend {
     }
 }
 
-fn xdotool_key(key: &str) -> &str {
-    match key {
-        "return" => "Return",
-        "escape" => "Escape",
-        "tab" => "Tab",
-        "space" => "space",
-        "backspace" => "BackSpace",
-        "delete" => "Delete",
-        "up" => "Up",
-        "down" => "Down",
-        "left" => "Left",
-        "right" => "Right",
-        "home" => "Home",
-        "end" => "End",
-        "pageup" => "Prior",
-        "pagedown" => "Next",
-        "ctrl" => "ctrl",
-        "alt" => "alt",
-        "shift" => "shift",
-        "comma" => "comma",
-        "period" => "period",
-        "semicolon" => "semicolon",
-        "slash" => "slash",
-        "minus" => "minus",
-        "equal" => "equal",
-        "bracketleft" => "bracketleft",
-        "bracketright" => "bracketright",
-        other => other,
-    }
-}
-
 impl PlatformBackend for LinuxBackend {
     fn platform_name(&self) -> &'static str {
         "linux"
@@ -65,13 +34,8 @@ impl PlatformBackend for LinuxBackend {
 
     fn capabilities(&self) -> Vec<String> {
         vec![
-            "ax.complete_coverage.v1".into(),
-            "ax.batch.64.v1".into(),
-            "ax.diff.v1".into(),
             "ax.query.v1".into(),
             "gui.zoom.native.v1".into(),
-            "gui.batch.v1".into(),
-            "gui.stale_guard.v1".into(),
         ]
     }
 
@@ -236,6 +200,7 @@ impl PlatformBackend for LinuxBackend {
         _binding: &LiveElementBinding,
         _step: &AxBatchStep,
         _delivery_mode: DeliveryMode,
+        _check_active: &dyn Fn() -> DriverResult<()>,
     ) -> DriverResult<()> {
         Err(DriverError::Coded("COMPUTER_SEMANTIC_ACTION_UNSUPPORTED"))
     }
@@ -284,58 +249,15 @@ impl PlatformBackend for LinuxBackend {
 
     fn perform_gui(
         &self,
-        window: &WindowEntry,
-        action: &GuiAction,
-        _delivery_mode: DeliveryMode,
+        _window: &WindowEntry,
+        _action: &GuiAction,
+        delivery_mode: DeliveryMode,
+        _check_active: &dyn Fn() -> DriverResult<()>,
     ) -> DriverResult<()> {
-        match action {
-            GuiAction::Click { point, button, count, .. } => {
-                let x = (window.bounds.x + point.x).round() as i32;
-                let y = (window.bounds.y + point.y).round() as i32;
-                let btn = match button {
-                    MouseButton::Left => "1",
-                    MouseButton::Middle => "2",
-                    MouseButton::Right => "3",
-                };
-                let _ = Command::new("xdotool")
-                    .args(["mousemove", &x.to_string(), &y.to_string(), "click", "--repeat", &count.to_string(), btn])
-                    .status();
-                Ok(())
-            }
-            GuiAction::Hover { point } => {
-                let x = (window.bounds.x + point.x).round() as i32;
-                let y = (window.bounds.y + point.y).round() as i32;
-                let _ = Command::new("xdotool").args(["mousemove", &x.to_string(), &y.to_string()]).status();
-                Ok(())
-            }
-            GuiAction::Drag { from, to, .. } => {
-                let sx = (window.bounds.x + from.x).round() as i32;
-                let sy = (window.bounds.y + from.y).round() as i32;
-                let ex = (window.bounds.x + to.x).round() as i32;
-                let ey = (window.bounds.y + to.y).round() as i32;
-                let _ = Command::new("xdotool")
-                    .args(["mousemove", &sx.to_string(), &sy.to_string(), "mousedown", "1", "mousemove", &ex.to_string(), &ey.to_string(), "mouseup", "1"])
-                    .status();
-                Ok(())
-            }
-            GuiAction::Scroll { point, delta_y, .. } => {
-                let x = (window.bounds.x + point.x).round() as i32;
-                let y = (window.bounds.y + point.y).round() as i32;
-                let btn = if *delta_y > 0 { "5" } else { "4" };
-                let _ = Command::new("xdotool").args(["mousemove", &x.to_string(), &y.to_string(), "click", btn]).status();
-                Ok(())
-            }
-            GuiAction::PressKeys { keys } => {
-                let combo = keys.iter().map(|k| xdotool_key(k)).collect::<Vec<_>>().join("+");
-                let _ = Command::new("xdotool").args(["key", &combo]).status();
-                Ok(())
-            }
-            GuiAction::TypeText { text, .. } => {
-                let _ = Command::new("xdotool").args(["type", "--clearmodifiers", "--delay", "5", text]).status();
-                Ok(())
-            }
-            GuiAction::Wait { .. } => Ok(()),
-        }
+        Err(DriverError::Coded(match delivery_mode {
+            DeliveryMode::Background => "COMPUTER_BACKGROUND_INPUT_UNSUPPORTED",
+            DeliveryMode::ManagedForeground => "COMPUTER_DRIVER_CAPABILITY_UNSUPPORTED",
+        }))
     }
 
     fn ocr_window(&self, _window: &WindowEntry, _region: Option<Bounds>) -> DriverResult<Vec<OcrBlock>> {
@@ -343,7 +265,7 @@ impl PlatformBackend for LinuxBackend {
     }
 
     fn arm_input_arbiter(&self, _stop_flag: Arc<AtomicBool>, _human_flag: Arc<AtomicBool>) -> DriverResult<()> {
-        Ok(())
+        Err(DriverError::Coded("COMPUTER_DRIVER_CAPABILITY_UNSUPPORTED"))
     }
 
     fn disarm_input_arbiter(&self) {}

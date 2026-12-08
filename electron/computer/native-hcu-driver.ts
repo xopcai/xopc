@@ -58,6 +58,7 @@ const AxSnapshotSchema = z.object({
   truncationReason: z.string().nullable().optional(),
   text: z.string(),
   treeDigest: z.string(),
+  layoutDigest: z.string().optional(),
   capturedAtMs: z.number(),
 });
 
@@ -73,6 +74,29 @@ const CaptureFrameSchema = z.object({
   sha256: z.string(),
   capturedAtMs: z.number(),
 });
+
+function serializeObservation(platform: NodeJS.Platform, snapshot: z.infer<typeof AxSnapshotSchema> | undefined, elements: Array<Record<string, unknown>>) {
+  const context = {
+    platform,
+    truncated: snapshot?.truncated ?? true,
+    elementsComplete: snapshot?.elementsComplete ?? false,
+    text: snapshot?.text ?? '',
+  };
+  const fullSummary = JSON.stringify({ ...context, elements });
+  if (fullSummary.length <= 24_000) return { summary: fullSummary, fullSummary };
+  const bounded = { ...context, text: context.text.slice(0, 2_000), truncated: true, elementsComplete: false };
+  const budget = 24_000 - JSON.stringify({ ...bounded, elements: [] }).length;
+  const retained: Array<Record<string, unknown>> = [];
+  let used = 0;
+  for (const element of elements) {
+    const encoded = JSON.stringify(element);
+    const cost = encoded.length + (retained.length > 0 ? 1 : 0);
+    if (used + cost > budget) break;
+    retained.push(element);
+    used += cost;
+  }
+  return { summary: JSON.stringify({ ...bounded, elements: retained }), fullSummary };
+}
 
 export interface HcuAxBatchResponse {
   ok: boolean;
@@ -107,6 +131,8 @@ export class NativeHcuDriver implements ComputerDriver {
   private lastWindowBounds?: { x: number; y: number; width: number; height: number };
   private lastTarget?: ComputerTarget;
   private lastImageSize?: { width: number; height: number };
+  private lastLayoutDigest?: string;
+  private lastFrameDigest?: string;
   private readonly referenceSalt = randomUUID();
 
   constructor(
@@ -131,8 +157,8 @@ export class NativeHcuDriver implements ComputerDriver {
   private async ensureStarted(): Promise<void> {
     clearTimeout(this.idleTimer);
     if (this.stopping) throw new Error('COMPUTER_DRIVER_STOPPING');
-    if (this.child && !this.child.killed) return;
     if (this.starting) return this.starting;
+    if (this.child && !this.child.killed) return;
     const gen = this.generation;
     this.starting = this.spawnDriver(gen).finally(() => {
       this.starting = undefined;
@@ -172,13 +198,16 @@ export class NativeHcuDriver implements ComputerDriver {
         log.warn({ err }, 'Malformed JSON-RPC line from NativeHcuDriver');
       }
     });
-    child.on('exit', () => {
+    const onOffline = () => {
+      if (this.child !== child) return;
       for (const [, entry] of this.pending) {
         entry.reject(new Error('COMPUTER_DRIVER_OFFLINE'));
       }
       this.pending.clear();
-      if (this.child === child) this.child = undefined;
-    });
+      this.child = undefined;
+    };
+    child.once('exit', onOffline);
+    child.once('error', onOffline);
 
     const meta = z.object({
       protocolVersion: z.string(),
@@ -245,25 +274,25 @@ export class NativeHcuDriver implements ComputerDriver {
 
   async syncScope(allowedAppIds: string[], deliveryMode: ComputerDeliveryMode): Promise<void> {
     await this.ensureStarted();
-    this.allowedAppIds = new Set(allowedAppIds);
-    this.deliveryMode = deliveryMode;
     await this.rpc('set_scope', {
-      allowedAppIds: [...this.allowedAppIds],
+      allowedAppIds,
       allowAllApps: false,
       allowChildSurfaces: true,
       deliveryMode: deliveryMode === 'managed_foreground' ? 'managedForeground' : 'background',
     });
+    this.allowedAppIds = new Set(allowedAppIds);
+    this.deliveryMode = deliveryMode;
   }
 
   async setDeliveryMode(deliveryMode: ComputerDeliveryMode, signal?: AbortSignal): Promise<void> {
     await this.ensureStarted();
-    this.deliveryMode = deliveryMode;
     await this.rpc('set_scope', {
       allowedAppIds: [...this.allowedAppIds],
       allowAllApps: false,
       allowChildSurfaces: true,
       deliveryMode: deliveryMode === 'managed_foreground' ? 'managedForeground' : 'background',
     }, signal);
+    this.deliveryMode = deliveryMode;
   }
 
   async discover(query: string, signal: AbortSignal): Promise<Array<{ appId: string; name: string; running: boolean }>> {
@@ -280,8 +309,7 @@ export class NativeHcuDriver implements ComputerDriver {
     options: { prepare: boolean; windowRef?: string },
   ): Promise<ComputerTarget> {
     await this.ensureStarted();
-    this.allowedAppIds.add(appId);
-    await this.syncScope([...this.allowedAppIds], this.deliveryMode);
+    await this.syncScope([...new Set([...this.allowedAppIds, appId])], this.deliveryMode);
 
     let apps = z.object({
       apps: z.array(z.object({ appId: z.string(), name: z.string(), pid: z.number().int().positive(), running: z.boolean() })),
@@ -307,7 +335,7 @@ export class NativeHcuDriver implements ComputerDriver {
     ).windows;
 
     const refOf = (w: z.infer<typeof WindowEntrySchema>) =>
-      hash(`${this.referenceSalt}:${w.pid}:${w.windowId}`).slice(0, 24);
+      hash(`${this.referenceSalt}:${w.processIdentity}:${w.windowId}`).slice(0, 24);
     const candidates = rawWindows.map((w) => ({
       windowRef: refOf(w),
       title: w.title || appId,
@@ -357,14 +385,8 @@ export class NativeHcuDriver implements ComputerDriver {
 
   async observe(target: ComputerTarget, signal: AbortSignal): Promise<DriverObservation> {
     await this.ensureStarted();
-    const [axRaw, frameRaw] = await Promise.all([
-      this.rpc('ax_inspect', {
-        pid: target.pid,
-        windowId: target.windowId,
-        processIdentity: target.processIdentity,
-        maxElements: 600,
-        maxDepth: 16,
-      }, signal).catch(() => undefined),
+    const [ax, frameRaw] = await Promise.all([
+      this.inspectAx(target, signal).catch(() => undefined),
       this.rpc('gui_screenshot', {
         pid: target.pid,
         windowId: target.windowId,
@@ -374,21 +396,19 @@ export class NativeHcuDriver implements ComputerDriver {
     ]);
 
     const frame = CaptureFrameSchema.parse(frameRaw);
-    const ax = axRaw ? AxSnapshotSchema.safeParse(axRaw).data : undefined;
     const image = Buffer.from(frame.imageBase64, 'base64');
     this.lastWindowBounds = frame.window.bounds;
     this.lastImageSize = { width: frame.width, height: frame.height };
 
     const focused = ax?.elements.find((e) => e.focused === true && e.inputAllowed === true);
-    const summaryObj = {
-      platform: this.platform,
-      truncated: ax ? ax.truncated : true,
-      elementsComplete: ax ? ax.elementsComplete : false,
-      text: ax?.text ?? '',
-      elements: ax?.elements ?? [],
-      ...(!ax?.elements.length ? { notice: 'Accessibility tree sparse or unavailable; use gui.zoom or ocr_read for visual grounding.' } : {}),
-    };
-    const summary = JSON.stringify(summaryObj).slice(0, 24_000);
+    const [sx, , , sy, tx, ty] = frame.imageToWindow;
+    const elements = (ax?.elements ?? []).map(element => {
+      const bounds = WindowEntrySchema.shape.bounds.safeParse(element.bounds);
+      if (!bounds.success || sx <= 0 || sy <= 0) return element;
+      const { x, y, width, height } = bounds.data;
+      return { ...element, bounds: { x: (x - tx) / sx, y: (y - ty) / sy, width: width / sx, height: height / sy } };
+    });
+    const { summary, fullSummary } = serializeObservation(this.platform, ax, elements);
 
     const updatedTarget: ComputerTarget = {
       appId: frame.window.appId,
@@ -402,9 +422,14 @@ export class NativeHcuDriver implements ComputerDriver {
     this.lastTarget = updatedTarget;
 
     // Separate layout/semantic digest from raw pixel hash so animated UIs do not false-fail.
+    this.lastLayoutDigest = ax?.layoutDigest;
+    this.lastFrameDigest = !ax?.layoutDigest || ax.truncated ||
+      !ax.elements.some(element => Array.isArray(element.semanticActions) && element.semanticActions.length > 0)
+      ? frame.sha256 : undefined;
     const layoutDigest = hash(JSON.stringify({
       target: updatedTarget,
-      treeDigest: ax?.treeDigest ?? 'no-ax',
+      semantic: this.lastLayoutDigest,
+      frame: this.lastFrameDigest,
       width: frame.width,
       height: frame.height,
     }));
@@ -412,8 +437,9 @@ export class NativeHcuDriver implements ComputerDriver {
     return {
       target: updatedTarget,
       summary,
+      fullSummary,
       ...(typeof focused?.ref === 'string' ? { focusedEditableRef: focused.ref } : {}),
-      stateDigest: layoutDigest,
+      stateDigest: hash(JSON.stringify([layoutDigest, ax?.treeDigest])),
       layoutDigest,
       scaleFactor: frame.scaleFactor,
       imageToWindow: frame.imageToWindow,
@@ -424,6 +450,20 @@ export class NativeHcuDriver implements ComputerDriver {
     };
   }
 
+  private async inspectAx(target: ComputerTarget, signal: AbortSignal) {
+    await this.ensureStarted();
+    return AxSnapshotSchema.parse(await this.rpc('ax_inspect', {
+      pid: target.pid, windowId: target.windowId, processIdentity: target.processIdentity,
+      maxElements: 2048, maxDepth: 24, includeOffscreen: true,
+    }, signal));
+  }
+
+  async inspectAxActionContext(target: ComputerTarget, signal: AbortSignal) {
+    const snapshot = await this.inspectAx(target, signal);
+    if (!snapshot.layoutDigest) throw new Error('COMPUTER_DRIVER_CAPABILITY_UNSUPPORTED');
+    return { layoutDigest: snapshot.layoutDigest, summary: serializeObservation(this.platform, snapshot, snapshot.elements).fullSummary };
+  }
+
   async axQuery(target: ComputerTarget, query: ComputerAxQuery, signal: AbortSignal) {
     await this.ensureStarted();
     return z.object({
@@ -432,16 +472,18 @@ export class NativeHcuDriver implements ComputerDriver {
     }).parse(await this.rpc('ax_query', {
       pid: target.pid,
       windowId: target.windowId,
+      processIdentity: target.processIdentity,
       ...query,
     }, signal));
   }
 
-  async axBatch(target: ComputerTarget, steps: ComputerAxBatchStep[], signal: AbortSignal): Promise<HcuAxBatchResponse> {
+  async axBatch(target: ComputerTarget, steps: ComputerAxBatchStep[], signal: AbortSignal, expectedLayoutDigest?: string): Promise<HcuAxBatchResponse> {
     await this.ensureStarted();
     const raw = await this.rpc('ax_batch', {
       pid: target.pid,
       windowId: target.windowId,
       processIdentity: target.processIdentity,
+      expectedLayoutDigest,
       steps,
     }, signal);
     return z.object({
@@ -524,13 +566,18 @@ export class NativeHcuDriver implements ComputerDriver {
     let completed = false;
     try {
       const inputs = computerActionInputs(action);
+      if (this.lastTarget?.processIdentity !== target.processIdentity || this.lastTarget?.windowId !== target.windowId) {
+        throw new Error('COMPUTER_STALE_OBSERVATION');
+      }
+      const expectedLayoutDigest = this.lastLayoutDigest;
+      const expectedFrameDigest = this.lastFrameDigest;
       const isPureAx = inputs.every((i) =>
         ['activate', 'showMenu', 'setValue', 'toggle', 'expand', 'focus', 'selectOption'].includes(i.kind),
       );
       if (isPureAx) {
         const axSteps: ComputerAxBatchStep[] = inputs.map((i) => i as ComputerAxBatchStep);
         for (let idx = 0; idx < axSteps.length; idx++) onProgress?.(idx, 'started');
-        const res = await timer.measure('sdkCallMs', () => this.axBatch(target, axSteps, signal));
+        const res = await timer.measure('sdkCallMs', () => this.axBatch(target, axSteps, signal, expectedLayoutDigest));
         for (const step of res.steps) onProgress?.(step.index, step.dispatch);
         if (!res.ok) throw new Error(res.errorCode ?? 'COMPUTER_SEMANTIC_ACTION_UNCONFIRMED');
         completed = true;
@@ -559,6 +606,8 @@ export class NativeHcuDriver implements ComputerDriver {
           windowId: target.windowId,
           processIdentity: target.processIdentity,
           expectedBounds: bounds,
+          expectedLayoutDigest,
+          expectedFrameDigest,
           actions: inputs.map((i) => toGui(i)!),
         }, signal));
         const res = z.object({
@@ -584,12 +633,14 @@ export class NativeHcuDriver implements ComputerDriver {
               windowId: target.windowId,
               processIdentity: target.processIdentity,
               expectedBounds: this.lastWindowBounds ?? bounds,
+              expectedLayoutDigest,
+              expectedFrameDigest,
               actions: [gui],
             }, signal);
             const res = z.object({ ok: z.boolean(), errorCode: z.string().optional() }).parse(raw);
             if (!res.ok) throw new Error(res.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED');
           } else {
-            const res = await this.axBatch(target, [item as ComputerAxBatchStep], signal);
+            const res = await this.axBatch(target, [item as ComputerAxBatchStep], signal, expectedLayoutDigest);
             if (!res.ok) throw new Error(res.errorCode ?? 'COMPUTER_SEMANTIC_ACTION_UNCONFIRMED');
           }
           onProgress?.(idx, 'completed');
@@ -619,7 +670,7 @@ export class NativeHcuDriver implements ComputerDriver {
   }
 
   async idle(): Promise<void> {
-    if (this.starting || this.stopping) {
+    if (this.starting || this.stopping || this.allowedAppIds.size) {
       await this.stop();
       return;
     }
@@ -637,21 +688,23 @@ export class NativeHcuDriver implements ComputerDriver {
     if (!this.stopping) {
       this.stopping = (async () => {
         const child = this.child;
-        if (child && !child.killed) {
-          await this.rpc('stop_all', {}).catch(() => {});
-          await this.rpc('shutdown', {}).catch(() => {});
-          await Promise.race([
-            new Promise<void>((resolve) => child.once('exit', () => resolve())),
-            delay(500),
-          ]);
-          if (!child.killed && child.exitCode === null) {
+        if (child && child.exitCode === null && child.signalCode === null) {
+          const exited = new Promise<boolean>(resolve => child.once('exit', () => resolve(true)));
+          void this.rpc('shutdown', {}).catch(() => {});
+          if (!await Promise.race([exited, delay(500, false)])) {
             child.kill('SIGKILL');
+            if (!await Promise.race([exited, delay(500, false)])) {
+              throw new Error('COMPUTER_DRIVER_CLEANUP_UNCONFIRMED');
+            }
           }
         }
         this.rl?.close();
         this.rl = undefined;
         this.child = undefined;
         this.lastTarget = undefined;
+        this.lastLayoutDigest = undefined;
+        this.lastFrameDigest = undefined;
+        this.deliveryMode = 'background';
         this.allowedAppIds.clear();
       })().finally(() => {
         this.stopping = undefined;
