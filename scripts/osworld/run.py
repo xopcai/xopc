@@ -383,6 +383,8 @@ def main():
                         help="Retain observed Calc worksheet range endpoints and select them through the Name Box.")
     parser.add_argument("--worksheet-name-box", action="store_true",
                         help="Include the Name Box, visible sheet labels and sampled cell text in worksheet observations.")
+    parser.add_argument("--worksheet-address-batch", action="store_true",
+                        help="Allow one model decision to enter and confirm a Calc address in its observed Name Box.")
     presentation_review = parser.add_mutually_exclusive_group()
     presentation_review.add_argument("--presentation-review", action="store_true",
                                      help="Retain visible notes observations while reviewing the same presentation.")
@@ -450,6 +452,9 @@ def main():
         parser.error("--worksheet-navigation requires the xopc surface and --document-text")
     if args.worksheet_name_box and not args.worksheet_navigation:
         parser.error("--worksheet-name-box requires --worksheet-navigation")
+    if args.worksheet_address_batch and (args.surface != "xopc" or args.observation != "screenshot_a11y_tree"
+                                         or not args.attach_local_docker or args.terminal_text or args.hcu_dispatch):
+        parser.error("--worksheet-address-batch requires the xopc surface and an attached AT-SPI guest using PyAutoGUI")
     if args.terminal_text and (not args.attach_local_docker or args.observation != "screenshot_a11y_tree"):
         parser.error("--terminal-text requires an attached disposable guest and accessibility observations")
     if args.file_manager_shortcut and not args.attach_local_docker:
@@ -494,6 +499,7 @@ def main():
                        document_format_guidance=args.document_format_guidance,
                        worksheet_navigation=args.worksheet_navigation,
                        worksheet_name_box=args.worksheet_name_box,
+                       worksheet_address_batch=args.worksheet_address_batch,
                        click_transition_evidence=args.click_transition_evidence,
                        choice_lists=args.choice_lists,
                        **guest_capabilities)
@@ -537,6 +543,8 @@ def main():
             plan["applicationMenuShortcut"] = "super+space"
         if args.hcu_binary:
             plan["hcuFrameBinarySha256"] = hashlib.sha256(args.hcu_binary.read_bytes()).hexdigest()
+        if args.worksheet_address_batch:
+            plan["worksheetAddressBatch"] = True
         report = {"version": 1, "plan": plan, "fingerprint": fingerprint(plan), "runs": [], "interrupted": False,
                   "executionPath": ("shared-model-adapter/hcu-gui-vm" if args.hcu_dispatch
                                     else "shared-model-adapter/pyautogui-vm" if args.surface == "xopc"
@@ -593,6 +601,7 @@ def main():
                     agent.reset()
                     started = time.monotonic()
                     steps = inputs_dispatched = observation_refreshes = 0
+                    address_batches = 0
                     phase = "setup"
                     row = {"taskId": task["id"], "repetition": repetition, "score": None, "status": "error",
                            "steps": 0, "durationMs": 0, "modelRequests": 0, "claimedSuccess": False, "takeover": False}
@@ -608,10 +617,18 @@ def main():
                                              require_accessibility=require_accessibility)
                         phase = "model"
                         for step in range(plan["maxSteps"]):
+                            remaining_steps = plan["maxSteps"] - steps
+                            if remaining_steps <= 0:
+                                break
                             (directory / f"step-{step:03d}.png").write_bytes(obs["screenshot"])
-                            proposal, actions = agent.predict(configs[task["id"]]["instruction"], obs)
+                            prediction_budget = {"remaining_steps": remaining_steps} if args.worksheet_address_batch else {}
+                            proposal, actions = agent.predict(configs[task["id"]]["instruction"], obs, **prediction_budget)
                             if len(actions) != 1:
                                 raise ValueError("OSWORLD_EXPECTED_ONE_ACTION")
+                            action = proposal["action"] if proposal["kind"] == "action" else None
+                            batch = bool(action and action["kind"] == "batch")
+                            if batch and (not args.worksheet_address_batch or remaining_steps < 2):
+                                raise ValueError("OSWORLD_UNSUPPORTED_ACTION")
                             with (directory / "trajectory.jsonl").open("a", encoding="utf-8") as stream:
                                 stream.write(json.dumps({"step": step, "proposal": proposal}, ensure_ascii=False) + "\n")
                             phase = "dispatch"
@@ -620,10 +637,11 @@ def main():
                                 obs, done = step_with_hcu(env, hcu, proposal, actions[0], plan["sleepAfterExecution"], obs)
                             else:
                                 obs, done = step_task(env, actions[0], plan["sleepAfterExecution"], obs)
-                            steps += 1
-                            delivered_input = proposal["kind"] == "action" and proposal["action"]["kind"] != "wait"
+                            steps += 2 if batch else 1
+                            address_batches += int(batch)
+                            delivered_input = action is not None and action["kind"] != "wait"
                             if delivered_input:
-                                inputs_dispatched += 1
+                                inputs_dispatched += 2 if batch else 1
                             phase = "observe"
                             obs = require_observation(obs, require_accessibility=require_accessibility)
                             if args.refresh_unchanged and delivered_input:
@@ -674,6 +692,8 @@ def main():
                             row["pivotLayoutSteps"] = agent.pivot_layout_steps
                             row["pivotDataFieldSteps"] = agent.pivot_data_field_steps
                             row["pivotDisplayedValueSteps"] = agent.pivot_displayed_value_steps
+                        if args.worksheet_address_batch:
+                            row["worksheetAddressBatches"] = address_batches
                         if args.toolbar_controls:
                             row["toolbarControlSteps"] = agent.toolbar_control_steps
                         if getattr(agent, "normalized_inputs", 0):

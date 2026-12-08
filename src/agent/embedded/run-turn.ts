@@ -1310,7 +1310,11 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           }
         }),
         timeoutMs,
-        { timeoutExtensionMs: params.timeoutExtensionMs, onTimeout: reason => turnDeadline.abort(reason) },
+        {
+          abortSignal: runAbortSignal,
+          timeoutExtensionMs: params.timeoutExtensionMs,
+          onTimeout: reason => turnDeadline.abort(reason),
+        },
       );
 
       if (browserStopped) {

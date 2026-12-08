@@ -2,6 +2,9 @@ import { CodemodeSandbox } from '@earendil-works/pi-codemode';
 import { z } from 'zod';
 import { existsSync, readFileSync } from 'node:fs';
 
+import { computerDiagnostic } from './errors.js';
+import { ComputerProgramArgumentError } from './program-arguments.js';
+
 let workerUrl: URL | undefined;
 function computerWorkerUrl(): URL {
   if (workerUrl) return workerUrl;
@@ -28,6 +31,8 @@ export async function executeComputerProgram(code: string, host: ComputerProgram
   let calls = 0;
   let ended = false;
   let hostErrorCode: string | undefined;
+  let hostDiagnostic: ReturnType<typeof computerDiagnostic>;
+  let argumentError: ComputerProgramArgumentError | undefined;
   let cancelledHostCall = false;
   const lifetime = new AbortController();
   const combined = AbortSignal.any([signal, lifetime.signal]);
@@ -43,7 +48,12 @@ export async function executeComputerProgram(code: string, host: ComputerProgram
         inFlight.add(operation);
         try { return await operation; }
         catch (error) {
-          if (error instanceof Error && /^COMPUTER_[A-Z_0-9]{1,80}$/.test(error.message)) hostErrorCode = error.message;
+          if (error instanceof ComputerProgramArgumentError) argumentError = error;
+          else {
+            hostDiagnostic = computerDiagnostic(error);
+            if (hostDiagnostic) hostErrorCode = hostDiagnostic.errorCode;
+            else if (error instanceof Error && /^COMPUTER_[A-Z_0-9]{1,80}$/.test(error.message)) hostErrorCode = error.message;
+          }
           lifetime.abort(); throw error;
         }
         finally {
@@ -59,7 +69,11 @@ export async function executeComputerProgram(code: string, host: ComputerProgram
     lifetime.abort();
     await Promise.allSettled([...inFlight]);
     const text = result.output.filter(item => item.type === 'text').map(item => item.text).join('\n').slice(0, 16_000);
-    if (hostErrorCode) return { status: 'program_error' as const, output: text, errorCode: hostErrorCode, scriptError: 'aborted' };
+    if (argumentError) return { status: 'program_error' as const, output: text, errorCode: 'COMPUTER_INVALID_INPUT',
+      scriptError: 'invalid_arguments', scriptErrorMessage: argumentError.message,
+      nextAction: 'Correct the reported UI call. Inspect earlier receipts and reopen with a fresh observation. Continue only with actions still needed after verifying the current state.' };
+    if (hostErrorCode) return { status: 'program_error' as const, output: text, errorCode: hostErrorCode, scriptError: 'aborted',
+      ...(hostDiagnostic ? { diagnostic: hostDiagnostic } : {}) };
     if (result.ok === false) return { status: 'program_error' as const, output: text,
       errorCode: hostErrorCode ?? 'COMPUTER_PROGRAM_FAILED', scriptError: result.error.kind,
       scriptErrorMessage: result.error.message.slice(0, 1000) };

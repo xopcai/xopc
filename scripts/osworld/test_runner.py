@@ -188,15 +188,16 @@ class RunnerTest(unittest.TestCase):
 
     def execute(self, input_failure=False, cleanup_failure=False, preflight=False, oracle_failure=False, attached=False,
                 enable_feedback=False, file_manager=False, application_menu=False, capture_memory=False, document_text=False,
-                presentation_review=False, presentation_text_review=False, auto_advance=False):
+                presentation_review=False, presentation_text_review=False, auto_advance=False, address_batch=False):
         expect_text_review = presentation_text_review
+        budgets = []
         class Agent:
             def __init__(self, model, *, visual_feedback, terminal_text, file_manager_shortcut,
                          application_menu_shortcut, observation_memory=False, document_text=False, presentation_review=False,
                          presentation_text_review=False, presentation_text_auto_advance=False,
                          compact_scroll_guidance=False, foreground_controls=False, in_place_edit_guidance=False,
                          save_receipt_guidance=False, document_format_guidance=False, worksheet_navigation=False,
-                         worksheet_name_box=False,
+                         worksheet_name_box=False, worksheet_address_batch=False,
                          toolbar_controls=False,
                          click_transition_evidence=False,
                          choice_lists=False):
@@ -214,6 +215,8 @@ class RunnerTest(unittest.TestCase):
                     raise AssertionError("Runner did not pass the selected slide text review mode")
                 if presentation_text_auto_advance != auto_advance:
                     raise AssertionError("Runner did not pass the selected slide advance mode")
+                if worksheet_address_batch != address_batch:
+                    raise AssertionError("Runner did not pass the selected worksheet batch mode")
                 self.model_requests = 0
                 self.requests_unknown = False
                 self.claimed_success = False
@@ -235,8 +238,15 @@ class RunnerTest(unittest.TestCase):
             def close(self):
                 pass
 
-            def predict(self, instruction, obs):
+            def predict(self, instruction, obs, *, remaining_steps=None):
                 self.model_requests += 1
+                if address_batch:
+                    budgets.append(remaining_steps)
+                    if self.model_requests == 1:
+                        return {"kind": "action", "action": {"kind": "batch", "actions": [
+                            {"kind": "typeText", "point": {"x": 20, "y": 10}, "text": "A1:A30"},
+                            {"kind": "pressKeys", "keys": ["return"]},
+                        ]}}, ["validated-worksheet-address"]
                 self.claimed_success = not input_failure
                 return {"kind": "finished", "claimedSuccess": True}, ["fixed-generated-input" if input_failure else "DONE"]
 
@@ -262,7 +272,7 @@ class RunnerTest(unittest.TestCase):
             def step(self, action, pause):
                 if action != "DONE":
                     self.controller.execute_python_command(action)
-                return self._get_obs(), 0, True, {}
+                return self._get_obs(), 0, not address_batch or action == "DONE", {}
 
             def evaluate(self):
                 self.evaluations += 1
@@ -299,6 +309,8 @@ class RunnerTest(unittest.TestCase):
             args += ["--presentation-text-review"]
         if auto_advance:
             args += ["--presentation-text-auto-advance"]
+        if address_batch:
+            args += ["--worksheet-address-batch"]
         configs = {task["id"]: {"instruction": "offline fixture"} for task in self.tasks}
         with patch.object(sys, "argv", args), patch.object(sys, "path", list(sys.path)), patch.object(run, "verify_tasks", return_value=(self.tasks, configs)), \
                 patch.object(run, "XopcAgent", Agent), patch.dict(sys.modules, {"desktop_env.desktop_env": module}), \
@@ -306,6 +318,8 @@ class RunnerTest(unittest.TestCase):
                 patch.object(docker_host, "install_attached_docker_provider", return_value="attached-fixture"), \
                 patch.object(run.time, "sleep"), patch("builtins.print"):
             code = run.main()
+        if address_batch:
+            self.assertEqual(budgets, [30, 28])
         return code, Environment.instance
 
     def test_official_oracle_overrides_model_success_and_checkpoint_is_private(self):
@@ -325,6 +339,15 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(code, 0)
         report = json.loads((self.output / "report.json").read_text())
         self.assertTrue(report["visualFeedbackEnabled"])
+
+    def test_address_batch_charges_both_inputs_and_one_model_decision(self):
+        code, env = self.execute(attached=True, address_batch=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(env.input_calls, 1)
+        report = json.loads((self.output / "report.json").read_text())
+        self.assertIs(report["plan"]["worksheetAddressBatch"], True)
+        row = report["runs"][0]
+        self.assertEqual((row["steps"], row["inputsDispatched"], row["modelRequests"], row["worksheetAddressBatches"]), (3, 2, 2, 1))
 
     def test_reports_observation_memory_counters_without_note_contents(self):
         code, _ = self.execute(capture_memory=True)

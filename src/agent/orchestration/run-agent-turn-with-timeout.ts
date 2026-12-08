@@ -18,6 +18,7 @@ export const MAX_AGENT_TURN_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 /** Default per-turn timeout (4 hours). */
 export const DEFAULT_AGENT_TURN_TIMEOUT_MS = 4 * 60 * 60 * 1000;
 export const DEFAULT_AGENT_ABORT_GRACE_MS = 5_000;
+export const DEFAULT_USER_ABORT_GRACE_MS = 2_500;
 
 export class AgentTurnUnsettledError extends AgentRunDeadlineError {
   constructor(readonly timeoutMs: number, readonly abortGraceMs: number) {
@@ -45,9 +46,17 @@ export async function runAgentTurnWithTimeout(
   agent: Agent,
   runTurn: () => Promise<void>,
   timeoutMs: number,
-  options: { abortGraceMs?: number; timeoutExtensionMs?: () => number; onTimeout?: (reason: AgentRunDeadlineError) => void } = {},
+  options: {
+    abortGraceMs?: number;
+    userAbortGraceMs?: number;
+    abortSignal?: AbortSignal;
+    timeoutExtensionMs?: () => number;
+    onTimeout?: (reason: AgentRunDeadlineError) => void;
+  } = {},
 ): Promise<void> {
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  let userAbortGraceId: ReturnType<typeof setTimeout> | undefined;
+  let removeUserAbortListener: (() => void) | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
     let extended = false;
     let effectiveTimeoutMs = timeoutMs;
@@ -65,7 +74,26 @@ export async function runAgentTurnWithTimeout(
     };
     timeoutId = setTimeout(expire, timeoutMs);
   });
+  const userAbortGracePromise = options.abortSignal
+    ? new Promise<void>((resolve) => {
+        const signal = options.abortSignal!;
+        const graceMs = options.userAbortGraceMs ?? DEFAULT_USER_ABORT_GRACE_MS;
+        const arm = () => {
+          if (isAgentTurnTimeoutError(signal.reason)) return;
+          agent.abort();
+          userAbortGraceId = setTimeout(resolve, graceMs);
+          userAbortGraceId.unref?.();
+        };
+        if (signal.aborted) {
+          arm();
+        } else {
+          signal.addEventListener('abort', arm, { once: true });
+          removeUserAbortListener = () => signal.removeEventListener('abort', arm);
+        }
+      })
+    : undefined;
   const runTurnPromise = Promise.resolve().then(runTurn);
+  void runTurnPromise.catch(() => {});
 
   try {
     await Promise.race([
@@ -75,6 +103,7 @@ export async function runAgentTurnWithTimeout(
         }
       }),
       timeoutPromise,
+      ...(userAbortGracePromise ? [userAbortGracePromise] : []),
     ]);
   } catch (err) {
     if (isAgentTurnTimeoutError(err)) {
@@ -99,5 +128,9 @@ export async function runAgentTurnWithTimeout(
       }
     }
     throw err;
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+    if (userAbortGraceId !== undefined) clearTimeout(userAbortGraceId);
+    removeUserAbortListener?.();
   }
 }

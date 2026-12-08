@@ -23,7 +23,7 @@ const CLOUD_FRAME_BYTES = 512 * 1024;
 const FEEDBACK_MAX_BYTES = 32 * 1024;
 const guestActions = ['click', 'drag', 'typeText', 'pressKeys', 'scroll', 'wait'] as const;
 const History = z.object({
-  goal: z.string().max(1000), action: z.enum(guestActions),
+  goal: z.string().max(1000), action: z.enum([...guestActions, 'batch']),
   actionPreview: z.string().max(1000), dispatch: z.literal('completed'), outcome: z.literal('unknown'),
   after: z.string().max(2000), afterStateDigest: z.string().max(100),
 }).strict();
@@ -33,6 +33,7 @@ const Request = z.discriminatedUnion('op', [
     width: z.number().int().positive().max(16384), height: z.number().int().positive().max(16384),
     screenshotBase64: z.string().min(1).max(Math.ceil(COMPUTER_FRAME_MAX_BYTES / 3) * 4),
     history: z.array(History).max(6),
+    worksheetAddressBatch: z.literal(true).optional(),
     observationNotes: ComputerObservationNotesSchema.optional(),
     desktopDocumentEvidence: z.literal(true).optional(),
     desktopPresentationReview: z.literal(true).optional(),
@@ -139,7 +140,9 @@ for await (const line of lines) {
     const predictionInput: ComputerPredictionInput = {
       goal: request.goal, image: encodedPixels ?? pixels, mimeType: encodedPixels ? 'image/jpeg' : 'image/png',
       width: request.width, height: request.height,
-      summary: request.summary, history: request.history, flowHint: request.recovery, maxPlanActions: 1, interactionOnly: true,
+      summary: request.summary, history: request.history, flowHint: request.recovery,
+      maxPlanActions: request.worksheetAddressBatch ? 2 : 1, interactionOnly: true,
+      worksheetAddressBatch: request.worksheetAddressBatch,
       desktopFileManagerShortcut: request.desktopFileManagerShortcut,
       desktopApplicationMenuShortcut: request.desktopApplicationMenuShortcut,
       desktopDocumentEvidence: request.desktopDocumentEvidence,

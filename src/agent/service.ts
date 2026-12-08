@@ -1,5 +1,6 @@
 import { configureTracing, flushTracing } from '../observability/runtime.js';
 import { drainEmbeddedSessionRunnerShutdowns } from './embedded/session-runner.js';
+import { getExternalConversationAgent } from './external/session-binding.js';
 import { abortAllExternalTurns } from './external/turn-runner.js';
 import { resolveAgentIdFromConversationId } from '../routing/agent-session-key.js';
 import type { AgentEvent, AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
@@ -8,8 +9,10 @@ import type { MessageBus } from '../infra/bus/index.js';
 import { type Config, getAgentDefaultModelRef } from '../config/schema.js';
 import {
   maybeApplyExternalSessionTitle,
+  maybeGenerateEarlySessionTitle,
   maybeRefineSessionTitleWithLlm,
   maybeSetProvisionalSessionTitle,
+  resolveSessionTitleModelRefs,
 } from '../session/session-title.js';
 import type { ChannelManager } from '../channels/manager.js';
 import { readFile } from 'node:fs/promises';
@@ -482,6 +485,7 @@ export class AgentService {
       prepareInboundAttachments: (sk, att) => this.prepareInboundAttachments(sk, att),
       enqueueMaybeAutoTitleAfterPersist: (sk) => this.enqueueMaybeAutoTitleAfterPersist(sk),
       enqueueProvisionalSessionTitle: (sk, text) => this.enqueueProvisionalSessionTitle(sk, text),
+      applyExternalSessionTitle: (sk, title) => this.applyExternalSessionTitle(sk, title),
       endDirectRequestContext: () => this.endDirectRequestContext(),
       onSessionTranscriptUpdated: this.onSessionTranscriptUpdated,
       resetSession: (sk) => this.resetSession(sk),
@@ -508,6 +512,8 @@ export class AgentService {
       sessionHydrator: this.sessionHydrator,
       getLastAssistantPlainText: (sk) => this.getLastAssistantPlainText(sk),
       enqueueMaybeAutoTitleAfterPersist: (sk) => this.enqueueMaybeAutoTitleAfterPersist(sk),
+      enqueueProvisionalSessionTitle: (sk, text) => this.enqueueProvisionalSessionTitle(sk, text),
+      applyExternalSessionTitle: (sk, title) => this.applyExternalSessionTitle(sk, title),
       getConfig: () => this.effectiveAppConfig(),
       resetSession: (sk) => this.resetSession(sk),
       setStreamHandle: (handle) => this.setStreamHandle(handle),
@@ -884,7 +890,31 @@ export class AgentService {
     this.onSessionMetadataUpdated?.(conversationId, { name });
   }
 
-  /** Fire-and-forget provisional title from first user text (webchat sidebar). */
+  private resolveAutoTitleModelRefs(conversationId: string): string[] {
+    let agentId: string | undefined;
+    try {
+      agentId = resolveAgentIdFromConversationId(conversationId);
+    } catch {
+      agentId = undefined;
+    }
+    const isExternal = Boolean(getExternalConversationAgent(conversationId));
+    let sessionModelRef: string | undefined;
+    if (!isExternal) {
+      try {
+        sessionModelRef = this.modelManager.getModelForSession(conversationId);
+      } catch {
+        sessionModelRef = undefined;
+      }
+    }
+    return resolveSessionTitleModelRefs({
+      config: this.effectiveAppConfig(),
+      agentId: isExternal ? undefined : agentId,
+      fallbackModelRef: this.config.model,
+      sessionModelRef,
+    });
+  }
+
+  /** Fire-and-forget provisional title + early LLM titling from first user text. */
   enqueueProvisionalSessionTitle(conversationId: string, userText: string): void {
     void (async () => {
       try {
@@ -894,13 +924,23 @@ export class AgentService {
           userText,
           (sk, name) => this.notifySessionTitleUpdated(sk, name),
         );
+        const modelRefs = this.resolveAutoTitleModelRefs(conversationId);
+        if (modelRefs.length > 0 && userText.trim()) {
+          await maybeGenerateEarlySessionTitle(
+            this.sessionStore,
+            conversationId,
+            userText,
+            modelRefs,
+            (sk, name) => this.notifySessionTitleUpdated(sk, name),
+          );
+        }
       } catch (err) {
         log.warn({ err, conversationId }, 'Provisional session title failed');
       }
     })();
   }
 
-  /** Apply a title emitted by an external runtime (e.g. Codex thread/name/updated). */
+  /** Apply a title emitted by an external runtime (e.g. Codex thread/name/updated or ACP session_info_update). */
   applyExternalSessionTitle(conversationId: string, rawTitle: string): void {
     void (async () => {
       try {
@@ -927,19 +967,11 @@ export class AgentService {
   private enqueueMaybeAutoTitleAfterPersist(conversationId: string): void {
     void (async () => {
       try {
-        let modelRef =
-          getAgentDefaultModelRef() ?? this.config.model;
-        if (!modelRef?.trim()) {
-          try {
-            modelRef = this.modelManager.getModelForSession(conversationId);
-          } catch {
-            modelRef = undefined;
-          }
-        }
+        const modelRefs = this.resolveAutoTitleModelRefs(conversationId);
         await maybeRefineSessionTitleWithLlm(
           this.sessionStore,
           conversationId,
-          modelRef?.trim() || undefined,
+          modelRefs,
           (sk, name) => this.notifySessionTitleUpdated(sk, name),
         );
       } catch (err) {

@@ -73,6 +73,33 @@ describe('runAgentTurnWithTimeout', () => {
       vi.useRealTimers();
     }
   });
+
+  it('bounds user abort settlement when the active turn ignores AbortSignal', async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      const agent = {
+        abort: vi.fn(),
+        waitForIdle: vi.fn().mockResolvedValue(undefined),
+      } as any;
+      let settled = false;
+      const promise = runAgentTurnWithTimeout(agent, () => new Promise(() => {}), 60_000, {
+        abortSignal: controller.signal,
+        userAbortGraceMs: 250,
+      }).then(() => {
+        settled = true;
+      });
+      controller.abort(new Error('user_cancelled'));
+      expect(agent.abort).toHaveBeenCalledOnce();
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(250);
+      await promise;
+      expect(settled).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('handoff deadline extension', () => {

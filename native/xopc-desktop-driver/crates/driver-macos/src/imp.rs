@@ -740,7 +740,8 @@ impl PlatformBackend for MacOsBackend {
             let value = if is_password {
                 None
             } else {
-                ax_attr_string(raw, "AXValue").filter(|s| !s.is_empty())
+                ax_attr_string(raw, "AXValue")
+                    .filter(|s| !s.is_empty() || matches!(role.as_str(), "AXTextField" | "AXTextArea" | "AXComboBox"))
             };
             let value_description = ax_attr_string(raw, "AXValueDescription");
             let enabled = ax_attr_bool(raw, "AXEnabled").unwrap_or(true);
@@ -1168,7 +1169,8 @@ impl PlatformBackend for MacOsBackend {
                 Ok(())
             }
             GuiAction::PressKeys { keys, .. } => {
-                require_keyboard_window(window, delivery_mode)?;
+                require_keyboard_window(window, delivery_mode)
+                    .map_err(|_| DriverError::NotDispatched("COMPUTER_WINDOW_NOT_FOCUSED"))?;
                 check_active()?;
                 let main = keys.last().ok_or(DriverError::Coded("COMPUTER_KEY_NOT_SUPPORTED"))?;
                 let code = macos_keycode(main).ok_or(DriverError::Coded("COMPUTER_KEY_NOT_SUPPORTED"))?;
@@ -1199,8 +1201,15 @@ impl PlatformBackend for MacOsBackend {
                     thread::sleep(Duration::from_millis(30));
                 }
                 let utf16: Vec<u16> = text.encode_utf16().collect();
-                for chunk in utf16.chunks(20) {
-                    require_keyboard_window(window, delivery_mode)?;
+                for (index, chunk) in utf16.chunks(20).enumerate() {
+                    require_keyboard_window(window, delivery_mode).map_err(|err| {
+                        // A click or an earlier text chunk may already have reached the window.
+                        if index == 0 && point.is_none() {
+                            DriverError::NotDispatched("COMPUTER_WINDOW_NOT_FOCUSED")
+                        } else {
+                            err
+                        }
+                    })?;
                     check_active()?;
                     let down = CGEvent::new_keyboard_event(source.clone(), 0, true)
                         .map_err(|_| DriverError::Coded("COMPUTER_DRIVER_KEY_REFUSED"))?;

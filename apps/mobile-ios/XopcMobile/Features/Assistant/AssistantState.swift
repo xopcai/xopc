@@ -450,6 +450,7 @@ final class AssistantState {
                 runID = run.active ? run.runId : nil
                 await refreshHistory(conversation, using: gateway, retainLive: run.active)
                 if !run.active {
+                    isStopping = false
                     activityLabel = nil; return
                 }
                 try await Task.sleep(for: .seconds(1))
@@ -657,6 +658,29 @@ final class AssistantState {
                 isStopping = false
                 if let currentID = loadedConversationID {
                     await refreshSecretRequests(conversationID: currentID, using: gateway)
+                }
+            } else if let currentID = loadedConversationID {
+                // Fallback reconciliation when abort returns 202 (idle=false) in case the
+                // realtime terminal event is delayed or dropped during transport recovery.
+                for _ in 0 ..< 40 {
+                    do { try await Task.sleep(for: .milliseconds(400)) } catch { break }
+                    guard !Task.isCancelled, isStopping, runID == targetRunID, loadedConversationID == currentID else {
+                        break
+                    }
+                    if let active = try? await gateway.fetchActiveRun(conversationID: currentID) {
+                        guard !Task.isCancelled, isStopping, runID == targetRunID, loadedConversationID == currentID else {
+                            break
+                        }
+                        if !active.active || active.runId != targetRunID {
+                            cancelRunObservation()
+                            runID = active.active ? active.runId : nil
+                            activityLabel = nil
+                            isSending = false
+                            isStopping = false
+                            await refreshSecretRequests(conversationID: currentID, using: gateway)
+                            break
+                        }
+                    }
                 }
             }
         } catch {

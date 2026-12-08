@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 
 import type { ComputerProgramHost } from './program-runtime.js';
+import { parseComputerProgramArguments } from './program-arguments.js';
 
 const Input = z.object({ snapshotId: z.string().min(1).max(200), ref: z.string().min(1).max(200),
   label: z.string().min(1).max(300) }).strict();
@@ -19,7 +20,7 @@ function nativeActivation(e: z.infer<typeof Element>): boolean {
 export async function selectNativeOption(args: unknown, host: ComputerProgramHost, options: {
   signal: AbortSignal; remainingInputs: number; state: (id: string) => unknown;
 }) {
-  const input = Input.parse(args);
+  const input = parseComputerProgramArguments('selectOption', Input, args);
   let observed = options.state(input.snapshotId);
   const finish = (status: 'selected' | 'observation_required') => ({ ...observed as object, status });
   const initial = State.safeParse(observed);

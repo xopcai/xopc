@@ -59,7 +59,7 @@ import type { UserTurnAttachment, UserTurnInput } from '../user-turn-input.js';
 import type { AgentSourceContext, TurnContextRef } from '../../agent/source-context/types.js';
 import { fitSourceContextsToBudget } from '../../agent/source-context/budget.js';
 import { AgentRunCancelledError } from '../../agent/orchestration/run-termination.js';
-import { reserveEmbeddedRunCancellation } from '../../agent/embedded/runs.js';
+import { abortEmbeddedRun, reserveEmbeddedRunCancellation } from '../../agent/embedded/runs.js';
 import { createLogger } from '../../utils/logger.js';
 import { listActiveSessionInputExecutions, listActiveSessionInputRuns } from '../../storage/sqlite/index.js';
 import { runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
@@ -488,9 +488,15 @@ export class GatewayAgentRunner {
         .catch(() => {});
     }
     c.abort(new AgentRunCancelledError());
-    const { abortEmbeddedRun } = await import('../../agent/embedded/runs.js');
-    await Promise.all(keysToMark.map((conversationId) => abortEmbeddedRun(conversationId, 'user_cancelled', runId).catch(() => false)));
-    await completion;
+    const embeddedAbort = Promise.all(
+      keysToMark.map((conversationId) => abortEmbeddedRun(conversationId, 'user_cancelled', runId).catch(() => false)),
+    );
+    if (completion) {
+      void embeddedAbort.catch(() => {});
+      await completion;
+    } else {
+      await embeddedAbort;
+    }
     return { aborted: true, idle: true };
   }
 

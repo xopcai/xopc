@@ -250,7 +250,15 @@ rl.on('line', (line) => {
         },
       },
     });
-    // 6. Assistant message chunks
+    // 6. Assistant message chunks + native ACP session title update
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: sid,
+        update: { sessionUpdate: 'session_info_update', title: 'Inspect workspace layout' },
+      },
+    });
     send({
       jsonrpc: '2.0',
       method: 'session/update',
@@ -327,6 +335,7 @@ it('registers agy driver and runs multi-turn ACP session with resume across SQLi
   const session = createConversation({ agentId: 'agy-coder', projectId: project.id }, root);
   expect(hasExternalSessionBinding(session.key)).toBe(false);
 
+  const receivedTitles: string[] = [];
   const run = (runId: string) => Array.fromAsync(runExternalProjectTurn({
     conversationId: session.key,
     transcriptId: session.transcriptId!,
@@ -336,10 +345,12 @@ it('registers agy driver and runs multi-turn ACP session with resume across SQLi
     runId,
     content: 'Inspect workspace',
     hasAttachmentsOrContext: false,
+    onTitleUpdated: (title) => receivedTitles.push(title),
     signal: new AbortController().signal,
   }));
 
   const firstEvents = await run('agy-run-1');
+  expect(receivedTitles).toContain('Inspect workspace layout');
   expect(firstEvents.map(event => event.type)).toEqual([
     'user_message',
     'message_start',
@@ -481,6 +492,70 @@ it('sends session/cancel on abort and settles turn as partial/aborted', async ()
 
   const logged = readFileSync(rpcLog, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   expect(logged.some(entry => entry.method === 'session/cancel' && entry.params?.sessionId === 'agy-session-1')).toBe(true);
+});
+
+it('settles abort promptly even when an ACP server ignores session/cancel', async () => {
+  root = mkdtempSync(join(tmpdir(), 'xopc-agy-stuck-cancel-'));
+  const binPath = join(root, 'fake-agy-stuck.mjs');
+  writeFileSync(binPath, `#!/usr/bin/env node
+import { createInterface } from 'node:readline';
+
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+const rl = createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+    return;
+  }
+  if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'agy-stuck-1' } });
+    return;
+  }
+  if (msg.method === 'session/prompt') {
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'agy-stuck-1',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Working...' } },
+      },
+    });
+    // Intentionally ignore session/cancel and never reply to session/prompt.
+  }
+});
+`);
+  chmodSync(binPath, 0o755);
+
+  openXopcDatabase({ path: join(root, 'xopc.db') });
+  const project = new ProjectStore().create({ name: 'AGY stuck cancel', workspaceRoot: root });
+  const session = createConversation({ agentId: 'agy-coder', projectId: project.id }, root);
+
+  const controller = new AbortController();
+  let abortStartedAt = 0;
+  const events: Array<{ type: string; [key: string]: unknown }> = [];
+  for await (const event of runExternalProjectTurn({
+    conversationId: session.key,
+    transcriptId: session.transcriptId!,
+    agentId: 'agy-coder',
+    execution: { kind: 'agy', binaryPath: binPath },
+    runId: 'stuck-cancel-run',
+    content: 'Hang forever',
+    hasAttachmentsOrContext: false,
+    signal: controller.signal,
+  })) {
+    events.push(event);
+    if (!abortStartedAt && event.type === 'message_update') {
+      abortStartedAt = Date.now();
+      controller.abort();
+    }
+  }
+  const elapsedMs = Date.now() - abortStartedAt;
+  const outcome = events.find(event => event.type === 'turn_outcome')?.outcome as { status?: string; summary?: string } | undefined;
+  expect(outcome?.status).toBe('partial');
+  expect(outcome?.summary).toBe('aborted');
+  expect(elapsedMs).toBeLessThan(2_500);
 });
 
 it('probes AGY readiness, discovered models, unauthenticated state, and missing binary', async () => {
