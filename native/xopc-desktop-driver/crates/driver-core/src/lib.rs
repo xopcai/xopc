@@ -14,6 +14,8 @@ use xopc_driver_protocol::*;
 pub enum DriverError {
     #[error("{0}")]
     Coded(&'static str),
+    #[error("{0}")]
+    NotDispatched(&'static str),
     #[error("{code}: {detail}")]
     Detailed { code: &'static str, detail: String },
 }
@@ -21,7 +23,7 @@ pub enum DriverError {
 impl DriverError {
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Coded(c) => c,
+            Self::Coded(c) | Self::NotDispatched(c) => c,
             Self::Detailed { code, .. } => code,
         }
     }
@@ -958,8 +960,8 @@ impl<B: PlatformBackend> DriverEngine<B> {
                         }
                     }
                 }
-                GuiAction::PressKeys { keys } => validate_gui_keys(keys, platform)?,
-                GuiAction::TypeText { text, point } => {
+                GuiAction::PressKeys { keys, .. } => validate_gui_keys(keys, platform)?,
+                GuiAction::TypeText { text, point, .. } => {
                     if text.len() > 16_384 {
                         return Err(DriverError::Coded("COMPUTER_INPUT_LIMIT"));
                     }
@@ -1067,7 +1069,11 @@ impl<B: PlatformBackend> DriverEngine<B> {
                 Ok(()) => receipts[index].dispatch = StepDispatch::Completed,
                 Err(err) => {
                     let code = err.code().to_string();
-                    receipts[index].dispatch = StepDispatch::Unknown;
+                    receipts[index].dispatch = if matches!(err, DriverError::NotDispatched(_)) {
+                        StepDispatch::NotStarted
+                    } else {
+                        StepDispatch::Unknown
+                    };
                     receipts[index].error_code = Some(code.clone());
                     failure_code = Some(code);
                     break;
@@ -1093,6 +1099,7 @@ mod tests {
         elements: Mutex<Vec<AxElement>>,
         ax_calls: Mutex<Vec<String>>,
         gui_calls: Mutex<Vec<String>>,
+        gui_failure: Mutex<Option<DriverError>>,
     }
 
     impl MockBackend {
@@ -1180,6 +1187,7 @@ mod tests {
                 elements: Mutex::new(elems),
                 ax_calls: Mutex::new(vec![]),
                 gui_calls: Mutex::new(vec![]),
+                gui_failure: Mutex::new(None),
             }
         }
     }
@@ -1269,6 +1277,9 @@ mod tests {
         }
         fn perform_gui(&self, _: &WindowEntry, action: &GuiAction, _: DeliveryMode, check_active: &dyn Fn() -> DriverResult<()>) -> DriverResult<()> {
             check_active()?;
+            if let Some(error) = self.gui_failure.lock().unwrap().take() {
+                return Err(error);
+            }
             self.gui_calls.lock().unwrap().push(format!("{:?}", action));
             Ok(())
         }
@@ -1398,6 +1409,35 @@ mod tests {
             }),
         });
         assert!(interfered.error.is_some());
+    }
+
+    #[test]
+    fn distinguishes_platform_refusal_before_dispatch_from_uncertain_delivery() {
+        let engine = DriverEngine::new(MockBackend::new(), "ai.xopc.xopc");
+        engine.handle_rpc(RpcRequest {
+            jsonrpc: "2.0".into(), id: json!(1), method: "set_scope".into(),
+            params: json!({ "allowedAppIds": ["com.example.editor"] }),
+        });
+        let window = engine.backend.window.lock().unwrap().clone();
+        let layout = ax_layout_digest(&engine.backend.inspect_ax(&window, &action_ax_options()).unwrap());
+        let actions = [
+            GuiAction::Hover { point: Point { x: 10.0, y: 10.0 } },
+            GuiAction::Hover { point: Point { x: 20.0, y: 20.0 } },
+        ];
+        const CODE: &str = "COMPUTER_BACKGROUND_INPUT_UNSUPPORTED";
+        for (error, expected) in [
+            (DriverError::NotDispatched(CODE), StepDispatch::NotStarted),
+            (DriverError::Coded(CODE), StepDispatch::Unknown),
+        ] {
+            *engine.backend.gui_failure.lock().unwrap() = Some(error);
+            let result = engine.execute_gui_batch(
+                window.pid, &window.window_id, &window.process_identity, window.bounds,
+                (Some(&layout), None), &actions,
+            ).unwrap();
+            assert_eq!(result.error_code.as_deref(), Some(CODE));
+            assert_eq!(result.steps[0].dispatch, expected);
+            assert_eq!(result.steps[1].dispatch, StepDispatch::NotStarted);
+        }
     }
 
     #[test]

@@ -307,11 +307,15 @@ pub enum GuiAction {
     },
     PressKeys {
         keys: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expected_focused_ref: Option<String>,
     },
     TypeText {
         text: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         point: Option<Point>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expected_focused_ref: Option<String>,
     },
     Wait {
         duration_ms: u64,
@@ -335,6 +339,12 @@ mod wire_tests {
         assert!(matches!(scroll, GuiAction::Scroll { delta_x: 0, delta_y: 120, .. }));
         let wait: GuiAction = serde_json::from_value(json!({ "kind": "wait", "durationMs": 42 })).unwrap();
         assert!(matches!(wait, GuiAction::Wait { duration_ms: 42 }));
+        let keyboard: GuiAction = serde_json::from_value(json!({
+            "kind": "pressKeys", "keys": ["end"], "expectedFocusedRef": "editor",
+        })).unwrap();
+        assert!(matches!(keyboard, GuiAction::PressKeys { expected_focused_ref: Some(ref reference), .. } if reference == "editor"));
+        let text: GuiAction = serde_json::from_value(json!({ "kind": "typeText", "text": "draft" })).unwrap();
+        assert!(matches!(text, GuiAction::TypeText { expected_focused_ref: None, .. }));
         let wait_until: AxBatchStep = serde_json::from_value(json!({
             "kind": "waitUntil", "expect": { "kind": "text", "text": "Saved" }, "timeoutMs": 100,
         })).unwrap();
