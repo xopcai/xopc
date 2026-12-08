@@ -162,7 +162,7 @@ final class BrowserLiveStore {
             while !Task.isCancelled {
                 await refreshStatus(for: conversationID)
                 let current = statusesByConversation[conversationID]
-                let intervalSeconds = if activeRun && current?.available != true {
+                let intervalSeconds = if activeRun, current?.available != true {
                     2.5
                 } else if current?.available == true || activeRun || activeConversationID == conversationID {
                     4.0
