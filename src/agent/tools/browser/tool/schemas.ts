@@ -37,6 +37,24 @@ const ClickAt = action('click_at', {
   y: Type.Number({ minimum: 0, maximum: 4096, description: 'Viewport Y pixel coordinate (visual fallback for canvas/map/unlabeled controls).' }),
   expect: Expectation,
 });
+const HoverAt = action('hover_at', {
+  x: Type.Number({ minimum: 0, maximum: 4096 }),
+  y: Type.Number({ minimum: 0, maximum: 4096 }),
+  expect: Expectation,
+});
+const Drag = action('drag', {
+  revision: Type.Optional(Revision),
+  fromRef: Type.Optional(Ref),
+  toRef: Type.Optional(Ref),
+  fromX: Type.Optional(Type.Number({ minimum: 0, maximum: 4096 })),
+  fromY: Type.Optional(Type.Number({ minimum: 0, maximum: 4096 })),
+  toX: Type.Optional(Type.Number({ minimum: 0, maximum: 4096 })),
+  toY: Type.Optional(Type.Number({ minimum: 0, maximum: 4096 })),
+  deltaX: Type.Optional(Type.Number({ minimum: -4096, maximum: 4096 })),
+  deltaY: Type.Optional(Type.Number({ minimum: -4096, maximum: 4096 })),
+  steps: Type.Optional(Type.Integer({ minimum: 4, maximum: 30 })),
+  expect: Expectation,
+});
 const History = action('history', {
   direction: Type.Union([Type.Literal('back'), Type.Literal('forward'), Type.Literal('reload')]),
   expect: Expectation,
@@ -135,6 +153,8 @@ export const BrowserUseActionSchema = Type.Union([
   Navigate,
   Click,
   ClickAt,
+  HoverAt,
+  Drag,
   History,
   Hover,
   Fill,
@@ -181,6 +201,11 @@ export const BrowserUseSchema = Type.Object({
     Type.Literal('click'),
     Type.Literal('click_at'),
     Type.Literal('click_visual'),
+    Type.Literal('hover_at'),
+    Type.Literal('hover_visual'),
+    Type.Literal('drag'),
+    Type.Literal('drag_visual'),
+    Type.Literal('visual_read'),
     Type.Literal('history'),
     Type.Literal('hover'),
     Type.Literal('fill'),
@@ -197,6 +222,7 @@ export const BrowserUseSchema = Type.Object({
     Type.Literal('network'),
     Type.Literal('webmcp_call'),
     Type.Literal('workflow'),
+    Type.Literal('playbook'),
     Type.Literal('read_pages'),
     Type.Literal('request_user'),
     Type.Literal('close'),
@@ -212,10 +238,28 @@ export const BrowserUseSchema = Type.Object({
   value: Type.Optional(Type.String()),
   submit: Type.Optional(Type.Boolean()),
   key: Type.Optional(Type.String({ minLength: 1 })),
+  deltaX: Type.Optional(Type.Number({ minimum: -4096, maximum: 4096, description: 'Horizontal drag offset in pixels (for sliders, maps, drag/drag_visual).' })),
   deltaY: Type.Optional(Type.Number()),
   x: Type.Optional(Type.Number({ minimum: 0, maximum: 4096 })),
   y: Type.Optional(Type.Number({ minimum: 0, maximum: 4096 })),
-  target: Type.Optional(Type.String({ minLength: 1, maxLength: 240, description: 'Visual target description for action="click_visual" (routed to a visual grounder for calendars, maps, canvas, or icon-only controls).' })),
+  fromRef: Type.Optional(Ref),
+  toRef: Type.Optional(Ref),
+  fromX: Type.Optional(Type.Number({ minimum: 0, maximum: 4096 })),
+  fromY: Type.Optional(Type.Number({ minimum: 0, maximum: 4096 })),
+  toX: Type.Optional(Type.Number({ minimum: 0, maximum: 4096 })),
+  toY: Type.Optional(Type.Number({ minimum: 0, maximum: 4096 })),
+  dragSteps: Type.Optional(Type.Integer({ minimum: 4, maximum: 30, description: 'Pointer interpolation steps for drag / drag_visual (default 12).' })),
+  target: Type.Optional(Type.String({ minLength: 1, maxLength: 240, description: 'Visual target description for click_visual or hover_visual.' })),
+  fromTarget: Type.Optional(Type.String({ minLength: 1, maxLength: 240, description: 'Visual source description for action="drag_visual".' })),
+  toTarget: Type.Optional(Type.String({ minLength: 1, maxLength: 240, description: 'Visual destination description for action="drag_visual" (optional if deltaX/deltaY is set).' })),
+  zoom: Type.Optional(Type.Boolean({ description: 'Enable 2-stage coarse-to-fine cropped zoom grounding for dense UIs (calendars, tables, toolbars).' })),
+  question: Type.Optional(Type.String({ minLength: 1, maxLength: 600, description: 'Focused visual extraction question for action="visual_read" (math formulas, SVG/image pods, charts, calendars, PDFs).' })),
+  region: Type.Optional(Type.Object({
+    x: Type.Number({ minimum: 0, maximum: 4096 }),
+    y: Type.Number({ minimum: 0, maximum: 4096 }),
+    width: Type.Number({ minimum: 10, maximum: 4096 }),
+    height: Type.Number({ minimum: 10, maximum: 4096 }),
+  }, { additionalProperties: false, description: 'Optional viewport crop region for action="visual_read".' })),
   toolName: Type.Optional(Type.String({ minLength: 1, maxLength: 80, description: 'Site-declared WebMCP tool name for action="webmcp_call".' })),
   args: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: 'JSON arguments for action="webmcp_call".' })),
   direction: Type.Optional(Type.Union([Type.Literal('back'), Type.Literal('forward'), Type.Literal('reload')])),
@@ -232,6 +276,7 @@ export const BrowserUseSchema = Type.Object({
     Type.Literal('create'),
     Type.Literal('activate'),
     Type.Literal('close'),
+    Type.Literal('get'),
     Type.Literal('save'),
     Type.Literal('run'),
     Type.Literal('delete'),
@@ -251,7 +296,7 @@ export const BrowserUseSchema = Type.Object({
   statusMax: Type.Optional(Type.Integer({ minimum: 100, maximum: 599, description: 'Maximum HTTP status filter for action="network".' })),
   includeBody: Type.Optional(Type.Boolean({ description: 'Include redacted JSON/text bodies in action="network" (default true).' })),
   maxBodyChars: Type.Optional(Type.Integer({ minimum: 200, maximum: 16_000, description: 'Per-entry body char cap for action="network" (default 4000).' })),
-  code: Type.Optional(Type.String({ minLength: 1, maxLength: 16_000, description: 'Isolated async JS body (NO document/window/fetch). Use browser.* helpers: navigate(url), observe()->{url,title,revision,nodes}, extract({query,offset,maxChars})->{text,hasMore,nextOffset}, queryDom(sel,fields?,limit?)->{items,totalMatched}, network({urlIncludes,method,limit})->{entries,totalBuffered}, click(ref), fill(ref,val,{submit}), select(ref,val), press(key,ref?), scroll(deltaY), wait(cond,opts), history(dir), tabs(op,{tabId,url}); plus persistent `state`, log(...args), sleep(ms), parseUrl(url). Return a JSON value.' })),
+  code: Type.Optional(Type.String({ minLength: 1, maxLength: 16_000, description: 'Isolated async JS body (NO document/window/fetch). Use browser.* helpers: navigate(url), observe()->{url,title,revision,nodes}, extract({query,offset,maxChars})->{text,hasMore,nextOffset}, queryDom(sel,fields?,limit?)->{items,totalMatched}, network({urlIncludes,method,limit})->{entries,totalBuffered}, mapTabs(urls,{selector,fields,maxChars,concurrency}), visualRead(question), downloads(), click(ref), drag(fromRef,toRef|{deltaX,deltaY}), fill(ref,val,{submit}), select(ref,val), press(key,ref?), scroll(deltaY), wait(cond,opts), history(dir), tabs(op,{tabId,url}); plus persistent `state`, log(...args), sleep(ms), parseUrl(url). Return a JSON value.' })),
   workflowId: Type.Optional(Type.String({ minLength: 1, maxLength: 80, description: 'Workflow slug ID for action="workflow" (save/run/delete).' })),
   name: Type.Optional(Type.String({ minLength: 1, maxLength: 120, description: 'Human-readable name for action="workflow", operation="save".' })),
   goal: Type.Optional(Type.String({ minLength: 1, maxLength: 2_000, description: 'Natural-language goal stored for self-healing when saving a workflow.' })),
@@ -259,6 +304,10 @@ export const BrowserUseSchema = Type.Object({
   expectKeys: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 80 }), { maxItems: 20, description: 'Required return object keys validated on deterministic workflow replay.' })),
   expectNonEmpty: Type.Optional(Type.Boolean({ description: 'Require non-empty return value on deterministic workflow replay.' })),
   params: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: 'Runtime parameters exposed as `params` / `state.params` when replaying a workflow.' })),
+  searchUrlTemplate: Type.Optional(Type.String({ minLength: 1, maxLength: 220, description: 'Search URL template for action="playbook", operation="save".' })),
+  usefulSelectors: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 160 }), { maxItems: 8, description: 'Useful CSS selectors for action="playbook", operation="save".' })),
+  apiHints: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 160 }), { maxItems: 6, description: 'Useful XHR/API URL hints for action="playbook", operation="save".' })),
+  quirks: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 160 }), { maxItems: 6, description: 'Site UI quirks/tips for action="playbook", operation="save".' })),
   reason: Type.Optional(Type.String({ minLength: 1, maxLength: 400, description: 'Reason for request_user takeover (login, CAPTCHA, MFA, payment).' })),
 }, { additionalProperties: false });
 
@@ -269,6 +318,8 @@ const ACTION_FIELDS = {
   navigate: ['url', 'maxChars', 'beforeHeading', 'expect'],
   click: ['revision', 'ref', 'expect'],
   click_at: ['x', 'y', 'expect'],
+  hover_at: ['x', 'y', 'expect'],
+  drag: ['revision', 'fromRef', 'toRef', 'fromX', 'fromY', 'toX', 'toY', 'deltaX', 'deltaY', 'expect'],
   history: ['direction', 'expect'],
   hover: ['revision', 'ref', 'expect'],
   fill: ['revision', 'ref', 'value', 'submit', 'expect'],
@@ -329,11 +380,14 @@ export function decodeBrowserUseInput(value: unknown): BrowserActionInput | null
       const steps = fieldValue.map(decodeSequenceStep);
       if (steps.some((step) => step === null)) return null;
       candidate.steps = steps;
-    } else if ((field === 'ref' || field === 'tabId' || field === 'url') && fieldValue === '') {
+    } else if ((field === 'ref' || field === 'fromRef' || field === 'toRef' || field === 'tabId' || field === 'url') && fieldValue === '') {
       continue;
     } else {
       candidate[field] = fieldValue;
     }
+  }
+  if (value.action === 'drag' && typeof value.dragSteps === 'number' && Number.isInteger(value.dragSteps)) {
+    candidate.steps = value.dragSteps;
   }
   if (value.action === 'tabs' && candidate.operation === undefined) {
     candidate.operation = 'list';
