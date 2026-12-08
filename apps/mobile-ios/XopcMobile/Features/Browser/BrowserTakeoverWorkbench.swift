@@ -1,8 +1,9 @@
+// swiftlint:disable file_length
 import SwiftUI
 import UIKit
 
-/// Full-screen Takeover & Full-Watch Workbench hosting the native GPU gesture canvas,
-/// hidden Keychain/OTP text input proxy, viewport/slider/keyboard controls, and privacy shield.
+// Full-screen browser workbench with the native gesture canvas, input proxy and privacy shield.
+// swiftlint:disable:next type_body_length
 struct BrowserTakeoverWorkbench<MediaContent: View>: View {
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -182,7 +183,9 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
 
     private var displayTitle: String {
         let domain = status?.displayDomain.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !domain.isEmpty { return domain }
+        if !domain.isEmpty {
+            return domain
+        }
         return "受管浏览器"
     }
 
@@ -332,8 +335,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
     }
 
     private func handleTap(at location: CGPoint, containerSize: CGSize, contentSize: CGSize) {
-        guard isTakeover else { return }
-        guard let normalized = BrowserCoordinateMapper.normalizedPoint(
+        guard isTakeover, let normalized = BrowserCoordinateMapper.normalizedPoint(
             viewPoint: location,
             containerSize: containerSize,
             contentSize: contentSize,
@@ -353,6 +355,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
         showTapRipple(at: location)
     }
 
+    // swiftlint:disable:next function_body_length
     private func handleDragChanged(_ value: DragGesture.Value, containerSize: CGSize, contentSize: CGSize) {
         if store.isSliderDragMode, isTakeover {
             let targetPoint = CGPoint(
@@ -411,12 +414,12 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
 
         guard isTakeover else { return }
         let previous = lastDragLocation ?? value.startLocation
-        let dx = value.location.x - previous.x
-        let dy = value.location.y - previous.y
+        let deltaX = value.location.x - previous.x
+        let deltaY = value.location.y - previous.y
         lastDragLocation = value.location
 
         let now = CACurrentMediaTime()
-        guard now - lastMoveSentAt >= (1.0 / 30.0), abs(dx) + abs(dy) >= 2 else { return }
+        guard now - lastMoveSentAt >= (1.0 / 30.0), abs(deltaX) + abs(deltaY) >= 2 else { return }
         lastMoveSentAt = now
 
         guard let normalized = BrowserCoordinateMapper.normalizedPoint(
@@ -432,8 +435,8 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
         store.sendInput(.wheel(
             x: normalized.x,
             y: normalized.y,
-            deltaX: Double(-dx * 2.2),
-            deltaY: Double(-dy * 2.2)
+            deltaX: Double(-deltaX * 2.2),
+            deltaY: Double(-deltaY * 2.2)
         ))
     }
 

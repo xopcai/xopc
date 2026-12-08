@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import CoreGraphics
 import Foundation
 import Observation
@@ -22,6 +23,7 @@ enum BrowserStreamPhase: Equatable, Sendable {
 
 @MainActor
 @Observable
+// swiftlint:disable:next type_body_length
 final class BrowserLiveStore {
     let clientID: String
     let webBridge = BrowserLiveWebBridge()
@@ -158,11 +160,11 @@ final class BrowserLiveStore {
         conversationPollTask = Task { [weak self] in
             guard let self else { return }
             while !Task.isCancelled {
-                await self.refreshStatus(for: conversationID)
-                let current = self.statusesByConversation[conversationID]
-                let intervalSeconds: Double = if activeRun && current?.available != true {
+                await refreshStatus(for: conversationID)
+                let current = statusesByConversation[conversationID]
+                let intervalSeconds = if activeRun && current?.available != true {
                     2.5
-                } else if current?.available == true || activeRun || self.activeConversationID == conversationID {
+                } else if current?.available == true || activeRun || activeConversationID == conversationID {
                     4.0
                 } else {
                     12.0
@@ -540,14 +542,14 @@ final class BrowserLiveStore {
         globalObserverTask = Task { [weak self] in
             for await event in client.streamBrowserLiveUpdates() {
                 guard !Task.isCancelled, let self else { break }
-                self.applyBroadcastStatus(event.status, for: event.conversationId)
+                applyBroadcastStatus(event.status, for: event.conversationId)
             }
         }
 
         previewSignalTask = Task { [weak self] in
             for await frame in client.streamBrowserPreviewFrames() {
                 guard !Task.isCancelled, let self else { break }
-                self.handleInboundPreviewFrame(frame)
+                handleInboundPreviewFrame(frame)
             }
         }
     }
@@ -570,31 +572,31 @@ final class BrowserLiveStore {
 
         Task { [weak self] in
             guard let self else { return }
-            await self.refreshStatus(for: conversationID)
-            guard self.activeConversationID == conversationID else { return }
-            let status = self.statusesByConversation[conversationID]
-            self.activePreviewMode = status?.mode ?? .managed
+            await refreshStatus(for: conversationID)
+            guard activeConversationID == conversationID else { return }
+            let status = statusesByConversation[conversationID]
+            activePreviewMode = status?.mode ?? .managed
 
             if status?.available == false {
-                self.streamPhase = .closed("当前没有活跃的浏览器会话")
+                streamPhase = .closed("当前没有活跃的浏览器会话")
                 return
             }
 
             if status?.isManaged == true, status?.isWebRtcAvailable == false {
-                self.streamPhase = .snapshot
-                self.startManagedSnapshotLoop(conversationID: conversationID)
+                streamPhase = .snapshot
+                startManagedSnapshotLoop(conversationID: conversationID)
                 return
             }
 
             let requestID = UUID().uuidString.lowercased()
-            self.activeRequestID = requestID
-            self.activeSnapshotToken = nil
-            await self.sendViewRequest(
+            activeRequestID = requestID
+            activeSnapshotToken = nil
+            await sendViewRequest(
                 requestID: requestID,
                 conversationID: conversationID,
                 mode: status?.mode ?? .managed
             )
-            self.startLeaseRenewLoop(requestID: requestID)
+            startLeaseRenewLoop(requestID: requestID)
         }
     }
 
@@ -627,8 +629,8 @@ final class BrowserLiveStore {
                 } catch {
                     return
                 }
-                guard let self, self.activeRequestID == requestID,
-                      let configuration = self.configuration, configuration.isUsableForNetwork
+                guard let self, activeRequestID == requestID,
+                      let configuration, configuration.isUsableForNetwork
                 else {
                     return
                 }
@@ -649,21 +651,21 @@ final class BrowserLiveStore {
                 } catch {
                     return
                 }
-                guard let self, self.ownsControlLease,
-                      self.activeConversationID == conversationID,
-                      self.controlEpoch > 0,
-                      let configuration = self.configuration, configuration.isUsableForNetwork
+                guard let self, ownsControlLease,
+                      activeConversationID == conversationID,
+                      controlEpoch > 0,
+                      let configuration, configuration.isUsableForNetwork
                 else {
                     return
                 }
 
-                if self.dataChannelOpen {
+                if dataChannelOpen {
                     struct HeartbeatFrame: Encodable {
                         let type = "heartbeat"
                         let epoch: Int
                     }
-                    if let data = try? JSONEncoder().encode(HeartbeatFrame(epoch: self.controlEpoch)) {
-                        self.webBridge.sendDataChannelPayload(data)
+                    if let data = try? JSONEncoder().encode(HeartbeatFrame(epoch: controlEpoch)) {
+                        webBridge.sendDataChannelPayload(data)
                         continue
                     }
                 }
@@ -671,10 +673,10 @@ final class BrowserLiveStore {
                 do {
                     let snapshot = try await GatewayClient(configuration: configuration).heartbeatManagedBrowser(
                         conversationID: conversationID,
-                        clientID: self.clientID,
-                        epoch: self.controlEpoch
+                        clientID: clientID,
+                        epoch: controlEpoch
                     )
-                    self.applyAuthoritativeStatus(snapshot, for: conversationID)
+                    applyAuthoritativeStatus(snapshot, for: conversationID)
                 } catch GatewayClientError.http(statusCode: 409, message: let message) {
                     self.handleControlLost(message: message)
                     return
@@ -685,13 +687,14 @@ final class BrowserLiveStore {
         }
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     private func startManagedSnapshotLoop(conversationID: String) {
         snapshotPollTask?.cancel()
         snapshotPollTask = Task { [weak self] in
             var afterSeq = 0
             while !Task.isCancelled {
-                guard let self, self.activeConversationID == conversationID,
-                      let configuration = self.configuration, configuration.isUsableForNetwork
+                guard let self, activeConversationID == conversationID,
+                      let configuration, configuration.isUsableForNetwork
                 else {
                     return
                 }
@@ -699,30 +702,30 @@ final class BrowserLiveStore {
                     let response = try await GatewayClient(configuration: configuration).fetchManagedBrowserFrame(
                         conversationID: conversationID,
                         after: afterSeq,
-                        clientID: self.clientID
+                        clientID: clientID
                     )
-                    guard !Task.isCancelled, self.activeConversationID == conversationID else { return }
+                    guard !Task.isCancelled, activeConversationID == conversationID else { return }
                     switch response {
                     case let .frame(data, seq, width, height):
                         afterSeq = max(afterSeq, seq)
                         if let image = UIImage(data: data) {
-                            self.fallbackFrameImage = image
+                            fallbackFrameImage = image
                         }
                         if let width, let height, width > 0, height > 0 {
-                            self.videoSize = CGSize(width: width, height: height)
+                            videoSize = CGSize(width: width, height: height)
                         }
-                        if self.streamPhase != .playing {
-                            self.streamPhase = .snapshot
+                        if streamPhase != .playing {
+                            streamPhase = .snapshot
                         }
                     case .empty:
                         try await Task.sleep(for: .milliseconds(120))
                     case .privacyPaused:
-                        self.streamPhase = .privacyPaused
+                        streamPhase = .privacyPaused
                         try await Task.sleep(for: .milliseconds(800))
                     case .unavailable:
-                        await self.refreshStatus(for: conversationID)
-                        if self.statusesByConversation[conversationID]?.available != true {
-                            self.streamPhase = .closed("浏览器会话已结束")
+                        await refreshStatus(for: conversationID)
+                        if statusesByConversation[conversationID]?.available != true {
+                            streamPhase = .closed("浏览器会话已结束")
                             return
                         }
                         try await Task.sleep(for: .milliseconds(600))
@@ -741,8 +744,8 @@ final class BrowserLiveStore {
         snapshotPollTask = Task { [weak self] in
             var afterSeq = 0
             while !Task.isCancelled {
-                guard let self, self.activeRequestID == requestID,
-                      let configuration = self.configuration, configuration.isUsableForNetwork
+                guard let self, activeRequestID == requestID,
+                      let configuration, configuration.isUsableForNetwork
                 else {
                     return
                 }
@@ -752,21 +755,21 @@ final class BrowserLiveStore {
                         token: token,
                         after: afterSeq
                     )
-                    guard !Task.isCancelled, self.activeRequestID == requestID else { return }
+                    guard !Task.isCancelled, activeRequestID == requestID else { return }
                     switch response {
                     case let .frame(data, seq, _, _):
                         afterSeq = max(afterSeq, seq)
                         if let image = UIImage(data: data) {
-                            self.fallbackFrameImage = image
+                            fallbackFrameImage = image
                         }
-                        self.streamPhase = .snapshot
+                        streamPhase = .snapshot
                     case .empty:
                         try await Task.sleep(for: .milliseconds(350))
                     case .privacyPaused:
-                        self.streamPhase = .privacyPaused
+                        streamPhase = .privacyPaused
                         try await Task.sleep(for: .milliseconds(800))
                     case .unavailable:
-                        self.streamPhase = .closed("浏览器预览已结束")
+                        streamPhase = .closed("浏览器预览已结束")
                         return
                     }
                 } catch is CancellationError {
@@ -780,6 +783,7 @@ final class BrowserLiveStore {
 
     // MARK: - Inbound WS & WKWebView Message Routing
 
+    // swiftlint:disable:next cyclomatic_complexity
     private func handleInboundPreviewFrame(_ frame: BrowserPreviewFrameMessage) {
         guard let activeRequestID, frame.requestId == activeRequestID else { return }
 
@@ -828,6 +832,7 @@ final class BrowserLiveStore {
         }
     }
 
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func handleWebBridgeEvent(_ event: BrowserWebBridgeEvent) {
         switch event {
         case .ready:
@@ -890,6 +895,7 @@ final class BrowserLiveStore {
         }
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     private func handleDataChannelMessage(_ data: Data) {
         struct BaseMessage: Decodable {
             let type: String
