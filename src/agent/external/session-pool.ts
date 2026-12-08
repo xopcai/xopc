@@ -103,6 +103,23 @@ function startTrackedDisposal(
 }
 
 /**
+ * Register an externally-initiated process disposal so subsequent checkouts and shutdowns
+ * await its exit without blocking an interactive abort response.
+ */
+export function trackExternalSessionDisposal(
+  conversationId: string,
+  disposal: Promise<void> | undefined,
+  nativeSessionId?: string,
+): Promise<void> {
+  const tracked = Promise.resolve(disposal).catch((error) => {
+    log.debug({ err: error, conversationId, nativeSessionId }, 'Tracked external runtime disposal failed');
+  });
+  trackInFlight(inFlightByConversation, conversationId, tracked);
+  trackInFlight(inFlightByNativeId, nativeSessionId, tracked);
+  return tracked;
+}
+
+/**
  * Attempt to check out a warm external runtime process for `conversationId`.
  * Waits for any in-flight disposal of the same conversation or native session before returning,
  * preventing a newly spawned process from racing a shutting-down writer process.

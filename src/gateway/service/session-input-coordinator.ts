@@ -247,7 +247,7 @@ export class SessionInputCoordinator {
         .then(async () => {
           if (settled) await settled;
         });
-      const STOP_HTTP_WAIT_MS = 1_500;
+      const STOP_HTTP_WAIT_MS = 400;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timedOut = await Promise.race([
         cancellation.then(() => false),

@@ -31,6 +31,7 @@ import {
   checkinPooledExternalSession,
   checkoutPooledExternalSession,
   disposePooledExternalSession,
+  trackExternalSessionDisposal,
 } from '../session-pool.js';
 import type {
   ExternalAgentDriver,
@@ -45,7 +46,7 @@ import type {
 } from '../types.js';
 import { AcpJsonRpcClient, AcpRpcError, asRecord, type AcpRecord } from './json-rpc-client.js';
 
-const STOP_TIMEOUT_MS = 5_000;
+const STOP_TIMEOUT_MS = 1_000;
 const PROBE_TIMEOUT_MS = 15_000;
 const AVAILABLE_COMMANDS_SETTLE_MS = 1_000;
 
@@ -763,9 +764,11 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
       };
 
       const onAbort = () => {
+        acceptingPromptUpdates = false;
         stopTimer = setTimeout(() => {
           promptAbort.abort(signal.reason);
         }, STOP_TIMEOUT_MS);
+        stopTimer.unref?.();
         sendCancel();
       };
 
@@ -1207,9 +1210,12 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
             isAlive: () => pooledClient.isAlive(),
             dispose: (force) => pooledClient.close(force),
           });
+        } else if (signal.aborted) {
+          void disposePooledExternalSession(context.conversationId, true);
+          if (client) trackExternalSessionDisposal(context.conversationId, client.close(true), sessionId);
         } else {
           await disposePooledExternalSession(context.conversationId, true);
-          await client?.close(Boolean(failed || signal.aborted));
+          await client?.close(Boolean(failed));
         }
       }
     },

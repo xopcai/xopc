@@ -1037,9 +1037,25 @@ class GatewayViewModel internal constructor(application: Application, private va
       val cid = data.optString("conversationId")
       if (cid.isBlank()) return
       val active = eventName == "run.started"
+      val completedRunId = data.optString("runId")
       val current = mutableState.value
-      if (cid == current.selectedConversationId && current.activeRunId == null && !current.sending) {
-        if (active) refreshRunState(cid) else refreshSelectedHistory(cid)
+      if (cid == current.selectedConversationId) {
+        if (!active && current.activeRunId != null && (completedRunId.isBlank() || completedRunId == current.activeRunId)) {
+          val settledStatus = data.optString("status").ifBlank { if (current.stoppingRun) "cancelled" else "success" }
+          realtime.watchRun(null)
+          mutableState.update {
+            it.copy(
+              activeRunId = null,
+              stoppingRun = false,
+              stopError = false,
+              runProgress = it.runProgress.copy(status = settledStatus),
+            )
+          }
+          refreshSelectedHistory(cid)
+          refreshSecretRequests()
+        } else if (current.activeRunId == null && !current.sending) {
+          if (active) refreshRunState(cid) else refreshSelectedHistory(cid)
+        }
       }
       val adaCid = mutableState.value.me.agent?.conversationId
       if (cid == adaCid) {
@@ -5622,7 +5638,7 @@ class GatewayViewModel internal constructor(application: Application, private va
         wakeRealtimeIfAuthBlocked()
         if (mutableState.value.selectedConversationId == id && mutableState.value.activeRunId == previousRunId) {
           mutableState.update {
-            it.copy(activeRunId = runId, stoppingRun = false, stopError = false,
+            it.copy(activeRunId = runId, stoppingRun = if (runId != null && runId == previousRunId) it.stoppingRun else false, stopError = false,
               runError = if (runId != it.activeRunId) false else it.runError,
               runProgress = if (runId != null) it.runProgress.forRun(runId).restore(it.messages) else it.runProgress,
               liveMessages = if (runId == null || runId == it.activeRunId) it.liveMessages else emptyList())
@@ -6929,7 +6945,32 @@ class GatewayViewModel internal constructor(application: Application, private va
             refreshSelectedHistory(id)
           } else {
             mutableState.update { it.copy(runProgress = it.runProgress.forRun(runId).copy(status = "cancelled")) }
-            if (latest.realtimeStatus != "connected") refreshRunState(id)
+            // Poll active run briefly in case the realtime terminal event is delayed or dropped.
+            repeat(40) {
+              delay(400)
+              val state = mutableState.value
+              if (state.selectedConversationId != id || state.activeRunId != runId || !state.stoppingRun) return@launch
+              val currentRunId = runCatching { runInterruptible(Dispatchers.IO) { conversations.activeRun(id) } }.getOrNull()
+              val after = mutableState.value
+              if (after.selectedConversationId != id || after.activeRunId != runId || !after.stoppingRun) return@launch
+              if (currentRunId == null || currentRunId != runId) {
+                realtime.watchRun(currentRunId)
+                mutableState.update {
+                  it.copy(
+                    activeRunId = currentRunId,
+                    stoppingRun = false,
+                    stopError = false,
+                    runProgress = it.runProgress.forRun(runId).copy(status = "cancelled"),
+                  )
+                }
+                refreshSelectedHistory(id)
+                refreshSecretRequests()
+                return@launch
+              }
+            }
+            if (mutableState.value.selectedConversationId == id && mutableState.value.activeRunId == runId) {
+              refreshRunState(id)
+            }
           }
         }
       } catch (error: CancellationException) {
