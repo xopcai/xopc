@@ -16,7 +16,7 @@ import {
   type ComputerPrimitiveAction,
   type ComputerTarget,
 } from '@xopcai/computer-control-contract';
-import type { ComputerDriver, DriverObservation } from '../../src/computer/broker.js';
+import { ComputerDriverNotDispatchedError, type ComputerDriver, type DriverObservation } from '../../src/computer/broker.js';
 import { ComputerTargetError } from '../../src/computer/errors.js';
 import { normalizeComputerKeys } from '../../src/computer/keyboard.js';
 import { ComputerInputTimer } from '../../src/computer/native-timing.js';
@@ -24,6 +24,23 @@ import { createLogger } from '../../src/utils/logger.js';
 
 const log = createLogger('NativeHcuDriver');
 const hash = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
+const windowsBackgroundEditingKeys = new Set(['home', 'end', 'left', 'right', 'up', 'down', 'pageup', 'pagedown', 'delete', 'backspace']);
+
+const GuiBatchOutcomeSchema = z.object({
+  ok: z.boolean(),
+  errorCode: z.string().optional(),
+});
+const GuiBatchResponseSchema = GuiBatchOutcomeSchema.extend({
+  steps: z.array(z.object({
+    index: z.number().int().nonnegative(),
+    dispatch: z.enum(['notStarted', 'started', 'completed', 'unknown']),
+  })),
+});
+
+function guiBatchDidNotDispatch(response: z.infer<typeof GuiBatchResponseSchema>, expectedSteps: number): boolean {
+  return response.steps.length === expectedSteps
+    && response.steps.every((step, index) => step.index === index && step.dispatch === 'notStarted');
+}
 
 const RpcResponseSchema = z.object({
   jsonrpc: z.literal('2.0'),
@@ -133,6 +150,7 @@ export class NativeHcuDriver implements ComputerDriver {
   private lastImageSize?: { width: number; height: number };
   private lastLayoutDigest?: string;
   private lastFrameDigest?: string;
+  private windowsInputObservation?: { writableRefs: ReadonlySet<string>; focusedRef?: string };
   private readonly referenceSalt = randomUUID();
 
   constructor(
@@ -308,6 +326,7 @@ export class NativeHcuDriver implements ComputerDriver {
     signal: AbortSignal,
     options: { prepare: boolean; windowRef?: string },
   ): Promise<ComputerTarget> {
+    this.windowsInputObservation = undefined;
     await this.ensureStarted();
     await this.syncScope([...new Set([...this.allowedAppIds, appId])], this.deliveryMode);
 
@@ -384,6 +403,7 @@ export class NativeHcuDriver implements ComputerDriver {
   }
 
   async observe(target: ComputerTarget, signal: AbortSignal): Promise<DriverObservation> {
+    this.windowsInputObservation = undefined;
     await this.ensureStarted();
     const [ax, frameRaw] = await Promise.all([
       this.inspectAx(target, signal).catch(() => undefined),
@@ -400,7 +420,22 @@ export class NativeHcuDriver implements ComputerDriver {
     this.lastWindowBounds = frame.window.bounds;
     this.lastImageSize = { width: frame.width, height: frame.height };
 
-    const focused = ax?.elements.find((e) => e.focused === true && e.inputAllowed === true);
+    let focusedEditableRef: string | undefined;
+    if (this.platform === 'win32') {
+      if (ax && [ax.window, frame.window].every(window => window.pid === target.pid && window.appId === target.appId
+        && window.windowId === target.windowId && window.processIdentity === target.processIdentity)) {
+        const writable = ax.elements.filter((element): element is typeof element & { ref: string } =>
+          typeof element.ref === 'string' && element.ref.length > 0 && element.inputAllowed === true
+          && element.password === false && element.readOnly === false && element.enabled === true
+          && Array.isArray(element.semanticActions) && element.semanticActions.includes('setValue'));
+        const focused = writable.filter(element => element.focused === true);
+        focusedEditableRef = focused.length === 1 ? focused[0].ref : undefined;
+        this.windowsInputObservation = { writableRefs: new Set(writable.map(element => element.ref)), focusedRef: focusedEditableRef };
+      }
+    } else {
+      const focus = ax?.elements.find(element => element.focused === true && element.inputAllowed === true)?.ref;
+      focusedEditableRef = typeof focus === 'string' ? focus : undefined;
+    }
     const [sx, , , sy, tx, ty] = frame.imageToWindow;
     const elements = (ax?.elements ?? []).map(element => {
       const bounds = WindowEntrySchema.shape.bounds.safeParse(element.bounds);
@@ -438,7 +473,7 @@ export class NativeHcuDriver implements ComputerDriver {
       target: updatedTarget,
       summary,
       fullSummary,
-      ...(typeof focused?.ref === 'string' ? { focusedEditableRef: focused.ref } : {}),
+      ...(focusedEditableRef ? { focusedEditableRef } : {}),
       stateDigest: hash(JSON.stringify([layoutDigest, ax?.treeDigest])),
       layoutDigest,
       scaleFactor: frame.scaleFactor,
@@ -534,10 +569,25 @@ export class NativeHcuDriver implements ComputerDriver {
     }, signal)).blocks;
   }
 
+  requiresStableEditableFocus(): boolean {
+    return this.platform === 'win32' && this.deliveryMode === 'background';
+  }
+
   validateAction(action: ComputerAction): void {
+    const windowsBackground = this.requiresStableEditableFocus();
     for (const input of computerActionInputs(action)) {
+      if (this.platform === 'win32' && input.kind === 'setValue' && !this.windowsInputObservation?.writableRefs.has(input.ref)) {
+        throw new Error('COMPUTER_EDITABLE_TARGET_REQUIRED');
+      }
       if (input.kind === 'pressKeys') {
-        normalizeComputerKeys(input.keys, this.platform);
+        const keys = normalizeComputerKeys(input.keys, this.platform);
+        if (windowsBackground && (keys.length !== 1 || !windowsBackgroundEditingKeys.has(keys[0]))) {
+          throw new Error('COMPUTER_BACKGROUND_INPUT_UNSUPPORTED');
+        }
+      }
+      if (windowsBackground && (input.kind === 'hover' || input.kind === 'drag' || input.kind === 'scroll'
+        || input.kind === 'click' && (input.button !== 'left' || input.count !== 1 || input.modifiers?.length))) {
+        throw new Error('COMPUTER_BACKGROUND_INPUT_UNSUPPORTED');
       }
       if (input.kind === 'drag' && input.from.x === input.to.x && input.from.y === input.to.y) {
         throw new Error('COMPUTER_DRAG_REQUIRES_MOVEMENT');
@@ -585,14 +635,16 @@ export class NativeHcuDriver implements ComputerDriver {
       }
 
       const bounds = this.lastWindowBounds ?? { x: 0, y: 0, width: target.width, height: target.height };
+      const expectedFocusedRef = this.requiresStableEditableFocus() ? this.windowsInputObservation?.focusedRef : undefined;
+      const focusBinding = expectedFocusedRef === undefined ? {} : { expectedFocusedRef };
       const toGui = (item: ComputerPrimitiveAction) => {
         switch (item.kind) {
           case 'click': return { kind: 'click', point: this.toWindowPoint(item.point, target), button: item.button, count: item.count, modifiers: item.modifiers ?? [] };
           case 'hover': return { kind: 'hover', point: this.toWindowPoint(item.point, target) };
           case 'drag': return { kind: 'drag', from: this.toWindowPoint(item.from, target), to: this.toWindowPoint(item.to, target), durationMs: 350 };
           case 'scroll': return { kind: 'scroll', point: this.toWindowPoint(item.point, target), deltaX: item.deltaX, deltaY: item.deltaY };
-          case 'pressKeys': return { kind: 'pressKeys', keys: normalizeComputerKeys(item.keys, this.platform) };
-          case 'typeText': return { kind: 'typeText', text: item.text, ...(item.point ? { point: this.toWindowPoint(item.point, target) } : {}) };
+          case 'pressKeys': return { kind: 'pressKeys', keys: normalizeComputerKeys(item.keys, this.platform), ...focusBinding };
+          case 'typeText': return { kind: 'typeText', text: item.text, ...(item.point ? { point: this.toWindowPoint(item.point, target) } : focusBinding) };
           case 'wait': return { kind: 'wait', durationMs: item.durationMs };
           default: return undefined;
         }
@@ -610,13 +662,13 @@ export class NativeHcuDriver implements ComputerDriver {
           expectedFrameDigest,
           actions: inputs.map((i) => toGui(i)!),
         }, signal));
-        const res = z.object({
-          ok: z.boolean(),
-          steps: z.array(z.object({ index: z.number(), dispatch: z.enum(['notStarted', 'started', 'completed', 'unknown']) })),
-          errorCode: z.string().optional(),
-        }).parse(raw);
+        const res = GuiBatchResponseSchema.parse(raw);
         for (const step of res.steps) onProgress?.(step.index, step.dispatch);
-        if (!res.ok) throw new Error(res.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED');
+        if (!res.ok) {
+          const code = res.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED';
+          if (this.platform === 'win32' && guiBatchDidNotDispatch(res, inputs.length)) throw new ComputerDriverNotDispatchedError(code);
+          throw new Error(code);
+        }
         completed = true;
         return;
       }
@@ -625,6 +677,7 @@ export class NativeHcuDriver implements ComputerDriver {
       for (const [idx, item] of inputs.entries()) {
         signal.throwIfAborted();
         onProgress?.(idx, 'started');
+        let failureDispatch: 'notStarted' | 'unknown' = 'unknown';
         try {
           const gui = toGui(item);
           if (gui) {
@@ -637,15 +690,25 @@ export class NativeHcuDriver implements ComputerDriver {
               expectedFrameDigest,
               actions: [gui],
             }, signal);
-            const res = z.object({ ok: z.boolean(), errorCode: z.string().optional() }).parse(raw);
-            if (!res.ok) throw new Error(res.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED');
+            const res = GuiBatchOutcomeSchema.parse(raw);
+            if (!res.ok) {
+              const code = res.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED';
+              if (this.platform === 'win32') {
+                const receipt = GuiBatchResponseSchema.safeParse(raw);
+                if (receipt.success && guiBatchDidNotDispatch(receipt.data, 1)) {
+                  failureDispatch = 'notStarted';
+                  if (idx === 0) throw new ComputerDriverNotDispatchedError(code);
+                }
+              }
+              throw new Error(code);
+            }
           } else {
             const res = await this.axBatch(target, [item as ComputerAxBatchStep], signal, expectedLayoutDigest);
             if (!res.ok) throw new Error(res.errorCode ?? 'COMPUTER_SEMANTIC_ACTION_UNCONFIRMED');
           }
           onProgress?.(idx, 'completed');
         } catch (err) {
-          onProgress?.(idx, 'unknown');
+          onProgress?.(idx, failureDispatch);
           throw err;
         }
       }
@@ -675,6 +738,7 @@ export class NativeHcuDriver implements ComputerDriver {
       return;
     }
     this.lastTarget = undefined;
+    this.windowsInputObservation = undefined;
     clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
       void this.stop().catch((err) => log.warn({ err }, 'Idle NativeHcuDriver cleanup failed'));
@@ -685,6 +749,7 @@ export class NativeHcuDriver implements ComputerDriver {
   stop(): Promise<void> {
     clearTimeout(this.idleTimer);
     this.generation++;
+    this.windowsInputObservation = undefined;
     if (!this.stopping) {
       this.stopping = (async () => {
         const child = this.child;
