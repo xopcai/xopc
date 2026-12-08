@@ -48,7 +48,11 @@ export function windowsSigningBoundary(path, kind = 'payload') {
   if (value.includes('..') || value.startsWith('/') || value.includes(':')) return 'reject';
   if (kind === 'installer' && /^xopc-\d+\.\d+\.\d+-(x64|arm64)\.exe$/.test(value)) return 'project-installer-requires-approval';
   if (value === 'xopc.exe') return 'electron-launcher-requires-approval';
-  if (value === 'resources/bin/voice-hotkey-helper.exe' || value === 'resources/bin/xopc-desktop-driver.exe') return 'project-built-helper';
+  if (
+    value === 'resources/bin/voice-hotkey-helper.exe' ||
+    value === 'resources/bin/xopc-desktop-driver.exe' ||
+    value === 'resources/bin/xopc-link-daemon.exe'
+  ) return 'project-built-helper';
   if (/^Uninstall xopc\.exe$/i.test(value)) return 'generated-uninstaller-requires-approval';
   return 'third-party-do-not-resign';
 }
@@ -91,7 +95,8 @@ export function createDesktopInventory(packDir, root, target) {
       if (/\.(exe|dll|node)$/i.test(entry.name)) {
         // extraResources paths become resources/bin in the installed application.
         const installed = rel.startsWith('_pack-resources/voice-hotkey/') ? rel.replace('_pack-resources/voice-hotkey/', 'resources/bin/')
-          : rel.startsWith('_pack-resources/computer-driver/') ? rel.replace('_pack-resources/computer-driver/', 'resources/bin/') : rel;
+          : rel.startsWith('_pack-resources/computer-driver/') ? rel.replace('_pack-resources/computer-driver/', 'resources/bin/')
+            : rel.startsWith('_pack-resources/p2p-link/') ? rel.replace('_pack-resources/p2p-link/', 'resources/bin/') : rel;
         binaries.push({ file: rel, installedPath: installed, sha256: digest(bytes), signing: windowsSigningBoundary(installed) });
       }
     }
@@ -117,7 +122,7 @@ export function createDesktopInventory(packDir, root, target) {
   writeFileSync(join(output, 'dependency-inventory.json'), JSON.stringify(inventory, null, 2) + '\n');
   writeFileSync(join(output, 'THIRD-PARTY-NOTICES.txt'), list.map(p => `${p.name}@${p.version}\nDeclared license: ${p.license}\nSource: ${JSON.stringify(p.repository)}\n${p.notices.map(n => `${n.file}\n${n.text}`).join('\n')}\n`).join('\n----------------\n'));
   writeFileSync(join(output, 'signing-boundary.json'), JSON.stringify({ schemaVersion: 1, signPathEnabled: false, signPathReady: false,
-    ownFiles: ['xopc.exe (approval required)', 'resources/bin/voice-hotkey-helper.exe', 'resources/bin/xopc-desktop-driver.exe', 'generated NSIS installer/uninstaller (approval required)'],
+    ownFiles: ['xopc.exe (approval required)', 'resources/bin/voice-hotkey-helper.exe', 'resources/bin/xopc-desktop-driver.exe', 'resources/bin/xopc-link-daemon.exe', 'generated NSIS installer/uninstaller (approval required)'],
     thirdPartyPolicy: 'Preserve upstream bytes and signatures; never blanket-sign DLLs, Node addons or upstream helpers', binaries }, null, 2) + '\n');
   // Retain the actual isolated install resolution without machine paths or registry credentials.
   const lock = join(packDir, 'pnpm-lock.yaml');

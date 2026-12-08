@@ -13,6 +13,7 @@ describe('artifact dependency and signature boundaries', () => {
     expect(windowsSigningBoundary('xopc-0.0.439-arm64.exe', 'installer')).toContain('requires-approval');
     expect(windowsSigningBoundary('resources/bin/voice-hotkey-helper.exe')).toBe('project-built-helper');
     expect(windowsSigningBoundary('resources/bin/xopc-desktop-driver.exe')).toBe('project-built-helper');
+    expect(windowsSigningBoundary('resources/bin/xopc-link-daemon.exe')).toBe('project-built-helper');
     expect(windowsSigningBoundary('../xopc.exe')).toBe('reject');
   });
   it('retains source, version, declared licenses and actual notice text from bundle input packages', () => {
