@@ -46,26 +46,37 @@ export class BrowserPreviewRuntime {
   private readonly sources = new Map<string, Peer>();
   private readonly watches = new Map<string, Watching>();
 
-  constructor(private readonly activeRun: (conversationId: string) => string | undefined) {}
+  constructor(
+    private readonly activeRun: (conversationId: string) => string | undefined,
+    private readonly onTargetChanged?: (conversationId: string, target: BrowserPreviewTarget | undefined, available: boolean) => void,
+  ) {}
 
   setTarget(target: BrowserPreviewTarget): void {
     if (this.activeRun(target.conversationId) !== target.runId) return;
     const previous = this.targets.get(target.conversationId);
     if (previous && previous.runId === target.runId && previous.browserSessionId === target.browserSessionId
       && previous.endpointId === target.endpointId && previous.tabId === target.tabId && previous.origin === target.origin) return;
-    this.removeTarget(target.conversationId);
+    this.removeTarget(target.conversationId, false);
     this.sweep();
-    if (this.targets.size < 100) this.targets.set(target.conversationId, target);
+    if (this.targets.size < 100) {
+      this.targets.set(target.conversationId, target);
+      if (this.available(target.conversationId)) {
+        this.onTargetChanged?.(target.conversationId, target, true);
+      }
+    }
   }
 
   clearTarget(conversationId: string, runId: string): void {
     if (this.targets.get(conversationId)?.runId === runId) this.removeTarget(conversationId);
   }
 
-  private removeTarget(conversationId: string): void {
-    this.targets.delete(conversationId);
+  private removeTarget(conversationId: string, notify: boolean = true): void {
+    const existed = this.targets.delete(conversationId);
     for (const watch of this.watches.values()) {
       if (watch.target.conversationId === conversationId) this.closeWatch(watch, 'ended');
+    }
+    if (notify && existed) {
+      this.onTargetChanged?.(conversationId, undefined, false);
     }
   }
 
