@@ -230,8 +230,22 @@ export class GatewayService {
     unpinSession: (conversationId) => this.managedBrowserRuntimes.get(conversationId)?.unpinSession(conversationId),
     setHumanControlled: (conversationId, active) => this.managedBrowserRuntimes.get(conversationId)?.setHumanControlled(conversationId, active),
     resumeBrowserAssistance: (conversationId, waitId) => this.resumeBrowserAssistance(conversationId, waitId),
+    abortRun: async (conversationId) => {
+      const activeRunId = this.agentRunner?.getActiveRunId(conversationId);
+      if (activeRunId) await this.agentRunner?.abortAgentRun(activeRunId).catch(() => {});
+    },
+    onStatusChanged: (conversationId, snapshot) => {
+      const payload = { conversationId, ...snapshot };
+      this.realtime.broker.publish(`session:${conversationId}`, 'browser.live.updated', payload);
+      this.realtime.broker.publish('sessions', 'browser.live.updated', payload);
+    },
   });
-  readonly realtime = new RealtimeRuntime(this.endpointTools, this.isRealtimePrincipalActive, this.browserPreviews);
+  readonly realtime = new RealtimeRuntime(
+    this.endpointTools,
+    this.isRealtimePrincipalActive,
+    this.browserPreviews,
+    this.managedBrowserLive,
+  );
   readonly discussionLiveStreams = new DiscussionLiveStreamGateway({
     getConfig: () => this.config,
     principalActive: this.isRealtimePrincipalActive,

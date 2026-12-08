@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export const BROWSER_PREVIEW_CAPABILITY = 'browser.preview.v1' as const;
+export const BROWSER_MANAGED_LIVE_CAPABILITY = 'browser.managed.v1' as const;
 export const BROWSER_PREVIEW_LEASE_MS = 10_000;
 export const BROWSER_PREVIEW_REQUEST_MS = 60_000;
 
@@ -29,7 +30,13 @@ const signal = z.discriminatedUnion('type', [
 ]);
 
 export const browserPreviewClientSchema = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('view'), requestId, conversationId }),
+  z.strictObject({
+    type: z.literal('view'),
+    requestId,
+    conversationId,
+    mode: z.enum(['extension', 'managed']).optional(),
+    clientId: z.string().min(1).max(160).optional(),
+  }),
   z.strictObject({ type: z.literal('accept'), requestId }),
   z.strictObject({ type: z.literal('renew'), requestId }),
   z.strictObject({ type: z.literal('close'), requestId }),
@@ -44,7 +51,13 @@ export const browserPreviewServerSchema = z.discriminatedUnion('type', [
     viewer: z.string().min(1).max(160),
   }),
   z.strictObject({ type: z.literal('waiting'), requestId, origin }),
-  z.strictObject({ type: z.literal('accepted'), requestId, ice: ice.optional() }),
+  z.strictObject({
+    type: z.literal('accepted'),
+    requestId,
+    ice: ice.optional(),
+    mode: z.enum(['extension', 'managed']).optional(),
+    dataChannel: z.boolean().optional(),
+  }),
   z.strictObject({ type: z.literal('quality'), requestId, quality, snapshotToken: z.uuid().optional() }),
   z.strictObject({ type: z.literal('lease'), requestId }),
   z.strictObject({ type: z.literal('signal'), requestId, signal }),

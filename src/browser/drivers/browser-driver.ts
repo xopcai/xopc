@@ -7,7 +7,12 @@ import type {
   BrowserTabsInput,
   BrowserTarget,
   BrowserVisual,
+  ManagedDataChannelClientMessage,
+  ManagedDataChannelServerMessage,
+  ManagedViewportPreset,
+  RemoteFocusInfo,
 } from '@xopcai/browser-control-contract';
+import type { BrowserPreviewIce, BrowserPreviewQuality, BrowserPreviewSignal } from '@xopcai/realtime-protocol';
 
 export type BrowserPrimitiveInput = Exclude<
   BrowserActionInput,
@@ -31,7 +36,14 @@ export type BrowserInteractiveKey =
   | 'ArrowRight';
 
 export type BrowserInteractiveInput =
-  | { kind: 'pointer'; phase: 'down' | 'move' | 'up' | 'cancel' | 'click'; x: number; y: number; button?: 'left' | 'right' | 'middle' }
+  | {
+      kind: 'pointer';
+      phase: 'down' | 'move' | 'up' | 'cancel' | 'click';
+      x: number;
+      y: number;
+      button?: 'left' | 'right' | 'middle';
+      inputMode?: 'touch' | 'mouse';
+    }
   | { kind: 'wheel'; x: number; y: number; deltaX: number; deltaY: number }
   | { kind: 'text'; text: string }
   | { kind: 'key'; key: BrowserInteractiveKey }
@@ -48,6 +60,23 @@ export interface ManagedBrowserViewport {
   width: number;
   height: number;
   version: number;
+  dpr?: number;
+  preset?: ManagedViewportPreset;
+}
+
+export interface ManagedWebRtcPublisherSession {
+  handleSignal(signal: BrowserPreviewSignal): Promise<void>;
+  pushFrame(frame: ManagedBrowserFrame): void;
+  setQuality(quality: BrowserPreviewQuality): void;
+  setPrivacyPaused(active: boolean, controlOwner?: string): void;
+  sendControl(message: ManagedDataChannelServerMessage): void;
+  close(): Promise<void>;
+}
+
+export interface ManagedWebRtcPublisherCallbacks {
+  onSignal: (signal: BrowserPreviewSignal) => void;
+  onControl: (message: ManagedDataChannelClientMessage) => void;
+  onClosed: (reason: 'ended' | 'expired') => void;
 }
 
 export interface ManagedBrowserLiveHandle {
@@ -57,7 +86,17 @@ export interface ManagedBrowserLiveHandle {
   getTitle(): Promise<string>;
   startScreencast(onFrame: (frame: ManagedBrowserFrame) => void): Promise<() => Promise<void>>;
   dispatchInput(input: BrowserInteractiveInput): Promise<void>;
+  setViewportPreset?(preset: ManagedViewportPreset): Promise<ManagedBrowserViewport>;
+  startFocusProbe?(onFocus: (focus: RemoteFocusInfo) => void): Promise<() => Promise<void>>;
+  createWebRtcPublisher?(
+    ice: BrowserPreviewIce,
+    callbacks: ManagedWebRtcPublisherCallbacks,
+  ): Promise<ManagedWebRtcPublisherSession | undefined>;
   invalidateRefs(): void;
+}
+
+export interface BrowserCreateSessionOptions {
+  viewportPreset?: ManagedViewportPreset;
 }
 
 export interface BrowserDriver {
@@ -97,7 +136,7 @@ export interface BrowserDriver {
   }>>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
-  createSession(sessionId: string): Promise<void>;
+  createSession(sessionId: string, options?: BrowserCreateSessionOptions): Promise<void>;
   closeSession(sessionId: string, target?: BrowserTarget): Promise<void>;
   navigate(sessionId: string, input: BrowserNavigateInput, signal?: AbortSignal): Promise<BrowserControlResult>;
   observe(sessionId: string, input: BrowserObserveInput, signal?: AbortSignal): Promise<BrowserObservation>;

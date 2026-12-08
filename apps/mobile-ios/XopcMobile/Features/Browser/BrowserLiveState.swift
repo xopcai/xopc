@@ -1,0 +1,1002 @@
+import CoreGraphics
+import Foundation
+import Observation
+import SwiftUI
+import UIKit
+
+enum BrowserLivePresentation: Equatable, Sendable {
+    case hidden
+    case miniPiP
+    case fullWatch
+    case takeover
+}
+
+enum BrowserStreamPhase: Equatable, Sendable {
+    case idle
+    case connecting
+    case playing
+    case snapshot
+    case privacyPaused
+    case closed(String?)
+}
+
+@MainActor
+@Observable
+final class BrowserLiveStore {
+    let clientID: String
+    let webBridge = BrowserLiveWebBridge()
+
+    private(set) var configuration: GatewayConfiguration?
+    private(set) var statusesByConversation: [String: BrowserPreviewStatus] = [:]
+    private(set) var activeConversationID: String?
+    private(set) var presentation: BrowserLivePresentation = .hidden
+    private(set) var streamPhase: BrowserStreamPhase = .idle
+    private(set) var videoSize: CGSize?
+    private(set) var dataChannelOpen = false
+    private(set) var fallbackFrameImage: UIImage?
+    private(set) var remoteFocus: RemoteFocusInfo?
+    private(set) var controlEpoch = 0
+    private(set) var ownsControlLease = false
+    private(set) var isBusy = false
+    private(set) var errorMessage: String?
+    private(set) var isAppInactive = false
+    private(set) var webViewSessionID = UUID()
+
+    var isSliderDragMode = false
+    var isKeyboardForcedOpen = false
+
+    private var activeRequestID: String?
+    private var activeSnapshotToken: String?
+    private var activePreviewMode: BrowserLiveMode = .managed
+    private var inputSequence = 0
+    private var observedConversationID: String?
+    private var globalObserverTask: Task<Void, Never>?
+    private var previewSignalTask: Task<Void, Never>?
+    private var conversationPollTask: Task<Void, Never>?
+    private var leaseRenewTask: Task<Void, Never>?
+    private var controlHeartbeatTask: Task<Void, Never>?
+    private var snapshotPollTask: Task<Void, Never>?
+
+    init(clientID: String = "ios-\(UUID().uuidString.lowercased())") {
+        self.clientID = clientID
+        webBridge.onEvent = { [weak self] event in
+            self?.handleWebBridgeEvent(event)
+        }
+    }
+
+    var isPresented: Bool {
+        presentation != .hidden && activeConversationID != nil
+    }
+
+    var isFullScreen: Bool {
+        (presentation == .fullWatch || presentation == .takeover) && activeConversationID != nil
+    }
+
+    var activeStatus: BrowserPreviewStatus? {
+        guard let activeConversationID else { return nil }
+        return statusesByConversation[activeConversationID]
+    }
+
+    var effectiveContentSize: CGSize {
+        if let videoSize, videoSize.width > 0, videoSize.height > 0 {
+            return videoSize
+        }
+        if let image = fallbackFrameImage, image.size.width > 0, image.size.height > 0 {
+            return image.size
+        }
+        return activeStatus?.viewport?.size ?? CGSize(width: 1280, height: 720)
+    }
+
+    var activeViewportPreset: BrowserViewportPreset {
+        if let preset = activeStatus?.viewport?.resolvedPreset {
+            return preset
+        }
+        let size = effectiveContentSize
+        return size.height > size.width ? .mobile : .desktop
+    }
+
+    var shouldShowPrivacyShield: Bool {
+        if isAppInactive, presentation == .takeover || ownsControlLease {
+            return true
+        }
+        if !ownsControlLease, activeStatus?.isPrivacyPaused == true || streamPhase == .privacyPaused {
+            return true
+        }
+        return false
+    }
+
+    var shouldActivateKeyboard: Bool {
+        presentation == .takeover
+            && ownsControlLease
+            && !isAppInactive
+            && (isKeyboardForcedOpen || remoteFocus?.editable == true)
+    }
+
+    func status(for conversationID: String?) -> BrowserPreviewStatus? {
+        guard let conversationID, !conversationID.isEmpty else { return nil }
+        return statusesByConversation[conversationID]
+    }
+
+    func configure(configuration: GatewayConfiguration) {
+        let scopeChanged = self.configuration.map(ComposerDraftStore.accountScope) != ComposerDraftStore.accountScope(configuration)
+            || self.configuration?.baseURL != configuration.baseURL
+        self.configuration = configuration
+
+        if !configuration.isUsableForNetwork {
+            stopGlobalStreams()
+            if scopeChanged {
+                closeViewer(releaseRemoteControl: false)
+                statusesByConversation.removeAll()
+            }
+            return
+        }
+
+        if scopeChanged {
+            closeViewer(releaseRemoteControl: false)
+            statusesByConversation.removeAll()
+            startGlobalStreams(for: configuration)
+        } else if globalObserverTask == nil || previewSignalTask == nil {
+            startGlobalStreams(for: configuration)
+        }
+    }
+
+    func observeConversation(_ conversationID: String?, activeRun: Bool = false) {
+        observedConversationID = conversationID
+        conversationPollTask?.cancel()
+        conversationPollTask = nil
+        guard let conversationID, !conversationID.isEmpty,
+              let configuration, configuration.isUsableForNetwork
+        else {
+            return
+        }
+        conversationPollTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                await self.refreshStatus(for: conversationID)
+                let current = self.statusesByConversation[conversationID]
+                let intervalSeconds: Double = if current?.available == true || activeRun || self.activeConversationID == conversationID {
+                    4.0
+                } else {
+                    12.0
+                }
+                do {
+                    try await Task.sleep(for: .seconds(intervalSeconds))
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+
+    func refreshStatus(for conversationID: String) async {
+        guard let configuration, configuration.isUsableForNetwork else { return }
+        do {
+            let fetched = try await GatewayClient(configuration: configuration)
+                .fetchBrowserPreviewStatus(conversationID: conversationID, clientID: clientID)
+            applyAuthoritativeStatus(fetched, for: conversationID)
+        } catch {
+            // Keep last known state on transient network hiccups.
+        }
+    }
+
+    func openViewer(conversationID: String, preferMiniPiP: Bool = true) {
+        guard !conversationID.isEmpty else { return }
+        let switchingConversation = activeConversationID != conversationID
+        errorMessage = nil
+
+        if switchingConversation, activeConversationID != nil {
+            closeViewer(releaseRemoteControl: true)
+        }
+
+        activeConversationID = conversationID
+        presentation = preferMiniPiP ? .miniPiP : .fullWatch
+
+        if switchingConversation || activeRequestID == nil {
+            webViewSessionID = UUID()
+            startMediaSession(for: conversationID)
+        }
+    }
+
+    func openTakeoverDirectly(conversationID: String) {
+        guard !conversationID.isEmpty else { return }
+        let switchingConversation = activeConversationID != conversationID
+        errorMessage = nil
+
+        if switchingConversation, activeConversationID != nil {
+            closeViewer(releaseRemoteControl: true)
+        }
+
+        activeConversationID = conversationID
+        presentation = .takeover
+        if switchingConversation || activeRequestID == nil {
+            webViewSessionID = UUID()
+            startMediaSession(for: conversationID)
+        }
+        Task {
+            await takeover()
+        }
+    }
+
+    func expandToFullWatch() {
+        guard activeConversationID != nil else { return }
+        if ownsControlLease {
+            presentation = .takeover
+        } else {
+            presentation = .fullWatch
+        }
+    }
+
+    func minimizeToPiP() {
+        guard activeConversationID != nil else { return }
+        isKeyboardForcedOpen = false
+        isSliderDragMode = false
+        if ownsControlLease {
+            Task { await release(minimizeAfter: true) }
+        } else {
+            presentation = .miniPiP
+        }
+    }
+
+    func closeViewer(releaseRemoteControl: Bool = true) {
+        let closingConversation = activeConversationID
+        let closingRequestID = activeRequestID
+        let shouldRelease = releaseRemoteControl && ownsControlLease
+
+        leaseRenewTask?.cancel()
+        leaseRenewTask = nil
+        controlHeartbeatTask?.cancel()
+        controlHeartbeatTask = nil
+        snapshotPollTask?.cancel()
+        snapshotPollTask = nil
+
+        webBridge.tearDown()
+
+        activeRequestID = nil
+        activeSnapshotToken = nil
+        dataChannelOpen = false
+        videoSize = nil
+        fallbackFrameImage = nil
+        remoteFocus = nil
+        isSliderDragMode = false
+        isKeyboardForcedOpen = false
+        errorMessage = nil
+        streamPhase = .idle
+        presentation = .hidden
+        activeConversationID = nil
+        let previousEpoch = controlEpoch
+        ownsControlLease = false
+        controlEpoch = 0
+        inputSequence = 0
+
+        if let closingRequestID, let configuration, configuration.isUsableForNetwork {
+            Task {
+                try? await GatewayClient(configuration: configuration).sendBrowserPreview([
+                    "type": "close",
+                    "requestId": closingRequestID
+                ])
+            }
+        }
+        if shouldRelease, let closingConversation, let configuration, configuration.isUsableForNetwork {
+            Task {
+                _ = try? await GatewayClient(configuration: configuration).releaseManagedBrowser(
+                    conversationID: closingConversation,
+                    clientID: clientID,
+                    epoch: previousEpoch > 0 ? previousEpoch : nil
+                )
+            }
+        }
+    }
+
+    // MARK: - Human Control Actions
+
+    func takeover() async {
+        guard let conversationID = activeConversationID,
+              let configuration, configuration.isUsableForNetwork,
+              !isBusy
+        else { return }
+        isBusy = true
+        errorMessage = nil
+        defer { isBusy = false }
+
+        do {
+            let snapshot = try await GatewayClient(configuration: configuration).takeoverManagedBrowser(
+                conversationID: conversationID,
+                clientID: clientID
+            )
+            applyAuthoritativeStatus(snapshot, for: conversationID)
+            ownsControlLease = snapshot.isOwnControl || snapshot.controlEpoch != nil
+            controlEpoch = snapshot.controlEpoch ?? max(1, controlEpoch)
+            inputSequence = 0
+            presentation = .takeover
+            startControlHeartbeat(conversationID: conversationID)
+            if streamPhase == .snapshot || (!snapshot.isWebRtcAvailable && snapshotPollTask == nil) {
+                startManagedSnapshotLoop(conversationID: conversationID)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func release(minimizeAfter: Bool = true) async {
+        guard let conversationID = activeConversationID,
+              let configuration, configuration.isUsableForNetwork
+        else {
+            ownsControlLease = false
+            controlHeartbeatTask?.cancel()
+            controlHeartbeatTask = nil
+            if minimizeAfter, activeConversationID != nil {
+                presentation = .miniPiP
+            }
+            return
+        }
+        let epochToRelease = controlEpoch > 0 ? controlEpoch : nil
+        controlHeartbeatTask?.cancel()
+        controlHeartbeatTask = nil
+        ownsControlLease = false
+        isKeyboardForcedOpen = false
+        isSliderDragMode = false
+        remoteFocus = nil
+
+        if minimizeAfter {
+            presentation = .miniPiP
+        }
+
+        do {
+            if let snapshot = try await GatewayClient(configuration: configuration).releaseManagedBrowser(
+                conversationID: conversationID,
+                clientID: clientID,
+                epoch: epochToRelease
+            ) {
+                applyAuthoritativeStatus(snapshot, for: conversationID)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func handback() async {
+        guard let conversationID = activeConversationID,
+              let configuration, configuration.isUsableForNetwork,
+              !isBusy
+        else { return }
+        isBusy = true
+        errorMessage = nil
+        let epochToHandback = controlEpoch > 0 ? controlEpoch : nil
+        controlHeartbeatTask?.cancel()
+        controlHeartbeatTask = nil
+        isKeyboardForcedOpen = false
+        isSliderDragMode = false
+        remoteFocus = nil
+        defer { isBusy = false }
+
+        do {
+            let snapshot = try await GatewayClient(configuration: configuration).handbackManagedBrowser(
+                conversationID: conversationID,
+                clientID: clientID,
+                epoch: epochToHandback
+            )
+            ownsControlLease = false
+            applyAuthoritativeStatus(snapshot, for: conversationID)
+            if snapshot.available {
+                presentation = .miniPiP
+            } else {
+                closeViewer(releaseRemoteControl: false)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            if ownsControlLease {
+                startControlHeartbeat(conversationID: conversationID)
+            }
+        }
+    }
+
+    func toggleViewportPreset() async {
+        guard let conversationID = activeConversationID,
+              let configuration, configuration.isUsableForNetwork,
+              !isBusy
+        else { return }
+        let nextPreset = activeViewportPreset.toggled
+        isBusy = true
+        errorMessage = nil
+        defer { isBusy = false }
+
+        do {
+            let snapshot = try await GatewayClient(configuration: configuration).setManagedBrowserViewport(
+                conversationID: conversationID,
+                clientID: clientID,
+                preset: nextPreset,
+                epoch: ownsControlLease && controlEpoch > 0 ? controlEpoch : nil
+            )
+            applyAuthoritativeStatus(snapshot, for: conversationID)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func stopTask(conversationID explicitID: String? = nil) async {
+        guard let conversationID = explicitID ?? activeConversationID,
+              let configuration, configuration.isUsableForNetwork,
+              !isBusy
+        else { return }
+        isBusy = true
+        errorMessage = nil
+        defer { isBusy = false }
+
+        do {
+            try await GatewayClient(configuration: configuration).stopManagedBrowserTask(
+                conversationID: conversationID,
+                clientID: clientID
+            )
+            statusesByConversation.removeValue(forKey: conversationID)
+            if activeConversationID == conversationID {
+                closeViewer(releaseRemoteControl: false)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func sendInput(_ event: BrowserInteractiveEvent) {
+        guard let conversationID = activeConversationID,
+              ownsControlLease, controlEpoch > 0
+        else { return }
+
+        inputSequence += 1
+        let seq = inputSequence
+        let epoch = controlEpoch
+
+        if dataChannelOpen {
+            struct DataChannelInputFrame: Encodable {
+                let type = "input"
+                let epoch: Int
+                let seq: Int
+                let event: BrowserInteractiveEvent
+            }
+            if let data = try? JSONEncoder().encode(DataChannelInputFrame(epoch: epoch, seq: seq, event: event)) {
+                webBridge.sendDataChannelPayload(data)
+                return
+            }
+        }
+
+        guard let configuration, configuration.isUsableForNetwork else { return }
+        Task {
+            do {
+                try await GatewayClient(configuration: configuration).sendManagedBrowserInput(
+                    conversationID: conversationID,
+                    clientID: clientID,
+                    epoch: epoch,
+                    seq: seq,
+                    event: event
+                )
+            } catch GatewayClientError.http(statusCode: 409, message: let message) {
+                self.handleControlLost(message: message)
+            } catch {
+                // Ignore transient input drops.
+            }
+        }
+    }
+
+    func clearError() {
+        errorMessage = nil
+    }
+
+    // MARK: - App Lifecycle & Privacy
+
+    func handleScenePhaseChange(_ phase: ScenePhase) {
+        isAppInactive = phase != .active
+        if phase != .active {
+            webBridge.sendPrivacy(active: true)
+            if phase == .background {
+                snapshotPollTask?.cancel()
+                snapshotPollTask = nil
+                leaseRenewTask?.cancel()
+                leaseRenewTask = nil
+                if ownsControlLease {
+                    Task { await release(minimizeAfter: false) }
+                }
+            }
+        } else {
+            let remotePrivacy = !ownsControlLease && activeStatus?.isPrivacyPaused == true
+            webBridge.sendPrivacy(active: remotePrivacy)
+            if let activeConversationID {
+                Task {
+                    await refreshStatus(for: activeConversationID)
+                    if self.activeRequestID != nil, self.leaseRenewTask == nil {
+                        self.startLeaseRenewLoop(requestID: self.activeRequestID!)
+                    }
+                    if self.streamPhase == .snapshot, self.snapshotPollTask == nil {
+                        self.startManagedSnapshotLoop(conversationID: activeConversationID)
+                    }
+                }
+            } else if let observedConversationID {
+                Task { await refreshStatus(for: observedConversationID) }
+            }
+        }
+    }
+
+    // MARK: - Private Signaling & Media Helpers
+
+    private func startGlobalStreams(for configuration: GatewayConfiguration) {
+        stopGlobalStreams()
+        let client = GatewayClient(configuration: configuration)
+
+        globalObserverTask = Task { [weak self] in
+            for await event in client.streamBrowserLiveUpdates() {
+                guard !Task.isCancelled, let self else { break }
+                self.applyBroadcastStatus(event.status, for: event.conversationId)
+            }
+        }
+
+        previewSignalTask = Task { [weak self] in
+            for await frame in client.streamBrowserPreviewFrames() {
+                guard !Task.isCancelled, let self else { break }
+                self.handleInboundPreviewFrame(frame)
+            }
+        }
+    }
+
+    private func stopGlobalStreams() {
+        globalObserverTask?.cancel()
+        globalObserverTask = nil
+        previewSignalTask?.cancel()
+        previewSignalTask = nil
+    }
+
+    private func startMediaSession(for conversationID: String) {
+        leaseRenewTask?.cancel()
+        leaseRenewTask = nil
+        snapshotPollTask?.cancel()
+        snapshotPollTask = nil
+        dataChannelOpen = false
+        fallbackFrameImage = nil
+        streamPhase = .connecting
+
+        Task { [weak self] in
+            guard let self else { return }
+            await self.refreshStatus(for: conversationID)
+            guard self.activeConversationID == conversationID else { return }
+            let status = self.statusesByConversation[conversationID]
+            self.activePreviewMode = status?.mode ?? .managed
+
+            if status?.available == false {
+                self.streamPhase = .closed("当前没有活跃的浏览器会话")
+                return
+            }
+
+            if status?.isManaged == true, status?.isWebRtcAvailable == false {
+                self.streamPhase = .snapshot
+                self.startManagedSnapshotLoop(conversationID: conversationID)
+                return
+            }
+
+            let requestID = UUID().uuidString.lowercased()
+            self.activeRequestID = requestID
+            self.activeSnapshotToken = nil
+            await self.sendViewRequest(
+                requestID: requestID,
+                conversationID: conversationID,
+                mode: status?.mode ?? .managed
+            )
+            self.startLeaseRenewLoop(requestID: requestID)
+        }
+    }
+
+    private func sendViewRequest(requestID: String, conversationID: String, mode: BrowserLiveMode) async {
+        guard let configuration, configuration.isUsableForNetwork else { return }
+        do {
+            try await GatewayClient(configuration: configuration).sendBrowserPreview([
+                "type": "view",
+                "requestId": requestID,
+                "conversationId": conversationID,
+                "mode": mode.rawValue,
+                "clientId": clientID
+            ])
+        } catch {
+            if mode == .managed, activeConversationID == conversationID {
+                streamPhase = .snapshot
+                startManagedSnapshotLoop(conversationID: conversationID)
+            } else {
+                streamPhase = .closed(error.localizedDescription)
+            }
+        }
+    }
+
+    private func startLeaseRenewLoop(requestID: String) {
+        leaseRenewTask?.cancel()
+        leaseRenewTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .milliseconds(4500))
+                } catch {
+                    return
+                }
+                guard let self, self.activeRequestID == requestID,
+                      let configuration = self.configuration, configuration.isUsableForNetwork
+                else {
+                    return
+                }
+                try? await GatewayClient(configuration: configuration).sendBrowserPreview([
+                    "type": "renew",
+                    "requestId": requestID
+                ])
+            }
+        }
+    }
+
+    private func startControlHeartbeat(conversationID: String) {
+        controlHeartbeatTask?.cancel()
+        controlHeartbeatTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(3))
+                } catch {
+                    return
+                }
+                guard let self, self.ownsControlLease,
+                      self.activeConversationID == conversationID,
+                      self.controlEpoch > 0,
+                      let configuration = self.configuration, configuration.isUsableForNetwork
+                else {
+                    return
+                }
+
+                if self.dataChannelOpen {
+                    struct HeartbeatFrame: Encodable {
+                        let type = "heartbeat"
+                        let epoch: Int
+                    }
+                    if let data = try? JSONEncoder().encode(HeartbeatFrame(epoch: self.controlEpoch)) {
+                        self.webBridge.sendDataChannelPayload(data)
+                        continue
+                    }
+                }
+
+                do {
+                    let snapshot = try await GatewayClient(configuration: configuration).heartbeatManagedBrowser(
+                        conversationID: conversationID,
+                        clientID: self.clientID,
+                        epoch: self.controlEpoch
+                    )
+                    self.applyAuthoritativeStatus(snapshot, for: conversationID)
+                } catch GatewayClientError.http(statusCode: 409, message: let message) {
+                    self.handleControlLost(message: message)
+                    return
+                } catch {
+                    // Retry on next 3s beat.
+                }
+            }
+        }
+    }
+
+    private func startManagedSnapshotLoop(conversationID: String) {
+        snapshotPollTask?.cancel()
+        snapshotPollTask = Task { [weak self] in
+            var afterSeq = 0
+            while !Task.isCancelled {
+                guard let self, self.activeConversationID == conversationID,
+                      let configuration = self.configuration, configuration.isUsableForNetwork
+                else {
+                    return
+                }
+                do {
+                    let response = try await GatewayClient(configuration: configuration).fetchManagedBrowserFrame(
+                        conversationID: conversationID,
+                        after: afterSeq,
+                        clientID: self.clientID
+                    )
+                    guard !Task.isCancelled, self.activeConversationID == conversationID else { return }
+                    switch response {
+                    case let .frame(data, seq, width, height):
+                        afterSeq = max(afterSeq, seq)
+                        if let image = UIImage(data: data) {
+                            self.fallbackFrameImage = image
+                        }
+                        if let width, let height, width > 0, height > 0 {
+                            self.videoSize = CGSize(width: width, height: height)
+                        }
+                        if self.streamPhase != .playing {
+                            self.streamPhase = .snapshot
+                        }
+                    case .empty:
+                        try await Task.sleep(for: .milliseconds(120))
+                    case .privacyPaused:
+                        self.streamPhase = .privacyPaused
+                        try await Task.sleep(for: .milliseconds(800))
+                    case .unavailable:
+                        await self.refreshStatus(for: conversationID)
+                        if self.statusesByConversation[conversationID]?.available != true {
+                            self.streamPhase = .closed("浏览器会话已结束")
+                            return
+                        }
+                        try await Task.sleep(for: .milliseconds(600))
+                    }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    try? await Task.sleep(for: .milliseconds(600))
+                }
+            }
+        }
+    }
+
+    private func startExtensionSnapshotLoop(requestID: String, token: String) {
+        snapshotPollTask?.cancel()
+        snapshotPollTask = Task { [weak self] in
+            var afterSeq = 0
+            while !Task.isCancelled {
+                guard let self, self.activeRequestID == requestID,
+                      let configuration = self.configuration, configuration.isUsableForNetwork
+                else {
+                    return
+                }
+                do {
+                    let response = try await GatewayClient(configuration: configuration).fetchExtensionPreviewSnapshot(
+                        requestID: requestID,
+                        token: token,
+                        after: afterSeq
+                    )
+                    guard !Task.isCancelled, self.activeRequestID == requestID else { return }
+                    switch response {
+                    case let .frame(data, seq, _, _):
+                        afterSeq = max(afterSeq, seq)
+                        if let image = UIImage(data: data) {
+                            self.fallbackFrameImage = image
+                        }
+                        self.streamPhase = .snapshot
+                    case .empty:
+                        try await Task.sleep(for: .milliseconds(350))
+                    case .privacyPaused:
+                        self.streamPhase = .privacyPaused
+                        try await Task.sleep(for: .milliseconds(800))
+                    case .unavailable:
+                        self.streamPhase = .closed("浏览器预览已结束")
+                        return
+                    }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    try? await Task.sleep(for: .milliseconds(600))
+                }
+            }
+        }
+    }
+
+    // MARK: - Inbound WS & WKWebView Message Routing
+
+    private func handleInboundPreviewFrame(_ frame: BrowserPreviewFrameMessage) {
+        guard let activeRequestID, frame.requestId == activeRequestID else { return }
+
+        switch frame.type {
+        case "waiting":
+            streamPhase = .connecting
+        case "accepted":
+            if frame.mode == "extension" {
+                activePreviewMode = .extension
+            } else if frame.mode == "managed" {
+                activePreviewMode = .managed
+            }
+            webBridge.sendRawJSON(frame.rawPayloadJSON)
+        case "signal":
+            webBridge.sendRawJSON(frame.rawPayloadJSON)
+        case "quality":
+            if frame.quality == "snapshot" {
+                streamPhase = .snapshot
+                if let token = frame.snapshotToken, activePreviewMode == .extension {
+                    activeSnapshotToken = token
+                    startExtensionSnapshotLoop(requestID: activeRequestID, token: token)
+                } else if let conversationID = activeConversationID {
+                    startManagedSnapshotLoop(conversationID: conversationID)
+                }
+            }
+        case "closed":
+            leaseRenewTask?.cancel()
+            leaseRenewTask = nil
+            dataChannelOpen = false
+            self.activeRequestID = nil
+            if frame.reason == "unavailable",
+               activePreviewMode == .managed,
+               let conversationID = activeConversationID,
+               statusesByConversation[conversationID]?.available == true
+            {
+                streamPhase = .snapshot
+                startManagedSnapshotLoop(conversationID: conversationID)
+            } else {
+                streamPhase = .closed(closeReasonText(frame.reason))
+                if let conversationID = activeConversationID {
+                    Task { await refreshStatus(for: conversationID) }
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    private func handleWebBridgeEvent(_ event: BrowserWebBridgeEvent) {
+        switch event {
+        case .ready:
+            if isAppInactive || shouldShowPrivacyShield {
+                webBridge.sendPrivacy(active: true)
+            }
+        case let .signal(signalData):
+            guard let requestID = activeRequestID,
+                  let configuration, configuration.isUsableForNetwork,
+                  let signalObject = try? JSONSerialization.jsonObject(with: signalData)
+            else { return }
+            let envelope: [String: Any] = [
+                "type": "signal",
+                "requestId": requestID,
+                "signal": signalObject
+            ]
+            if let payloadData = try? JSONSerialization.data(withJSONObject: envelope, options: []) {
+                Task {
+                    try? await GatewayClient(configuration: configuration).sendBrowserPreviewPayloadData(payloadData)
+                }
+            }
+        case .playing:
+            streamPhase = .playing
+            snapshotPollTask?.cancel()
+            snapshotPollTask = nil
+        case let .videoSize(width, height):
+            videoSize = CGSize(width: width, height: height)
+        case let .quality(quality):
+            if quality == "snapshot" {
+                streamPhase = .snapshot
+                if activePreviewMode == .managed, let conversationID = activeConversationID {
+                    startManagedSnapshotLoop(conversationID: conversationID)
+                }
+            }
+            if let requestID = activeRequestID,
+               let configuration, configuration.isUsableForNetwork
+            {
+                Task {
+                    try? await GatewayClient(configuration: configuration).sendBrowserPreview([
+                        "type": "quality",
+                        "requestId": requestID,
+                        "quality": quality
+                    ])
+                }
+            }
+        case .dataChannelOpen:
+            dataChannelOpen = true
+        case .dataChannelClose:
+            dataChannelOpen = false
+        case let .dataChannelMessage(data):
+            handleDataChannelMessage(data)
+        case .processTerminated:
+            dataChannelOpen = false
+            if activePreviewMode == .managed, let conversationID = activeConversationID {
+                streamPhase = .snapshot
+                startManagedSnapshotLoop(conversationID: conversationID)
+            } else {
+                streamPhase = .closed("视频渲染进程已重启")
+            }
+        }
+    }
+
+    private func handleDataChannelMessage(_ data: Data) {
+        struct BaseMessage: Decodable {
+            let type: String
+            let active: Bool?
+            let code: String?
+            let message: String?
+            let focus: RemoteFocusInfo?
+            let snapshot: BrowserPreviewStatus?
+        }
+
+        guard let message = try? JSONDecoder().decode(BaseMessage.self, from: data) else { return }
+        switch message.type {
+        case "status":
+            if let snapshot = message.snapshot, let conversationID = activeConversationID {
+                applyAuthoritativeStatus(snapshot, for: conversationID)
+            }
+        case "focus":
+            if let focus = message.focus {
+                remoteFocus = focus
+            }
+        case "privacy_pause":
+            let active = message.active == true
+            if active, !ownsControlLease {
+                streamPhase = .privacyPaused
+            } else if !active, streamPhase == .privacyPaused {
+                streamPhase = dataChannelOpen ? .playing : .connecting
+            }
+        case "error":
+            if message.code == "BROWSER_CONTROL_LOST" || message.code == "BROWSER_CONTROL_BUSY" {
+                handleControlLost(message: message.message)
+            } else if let text = message.message, !text.isEmpty {
+                errorMessage = text
+            }
+        default:
+            break
+        }
+    }
+
+    private func applyAuthoritativeStatus(_ status: BrowserPreviewStatus, for conversationID: String) {
+        if !status.available || status.resolvedStatus == .ended {
+            statusesByConversation.removeValue(forKey: conversationID)
+            if activeConversationID == conversationID {
+                closeViewer(releaseRemoteControl: false)
+            }
+            return
+        }
+
+        statusesByConversation[conversationID] = status
+        guard activeConversationID == conversationID else { return }
+
+        if status.isOwnControl {
+            ownsControlLease = true
+            if let epoch = status.controlEpoch, epoch > 0 {
+                controlEpoch = epoch
+            }
+            if let focus = status.focus {
+                remoteFocus = focus
+            }
+        } else if ownsControlLease {
+            handleControlLost(message: nil)
+        }
+
+        webBridge.sendPrivacy(active: shouldShowPrivacyShield)
+    }
+
+    private func applyBroadcastStatus(_ status: BrowserPreviewStatus, for conversationID: String) {
+        if !status.available || status.resolvedStatus == .ended {
+            statusesByConversation.removeValue(forKey: conversationID)
+            if activeConversationID == conversationID {
+                closeViewer(releaseRemoteControl: false)
+            }
+            return
+        }
+
+        // Gateway broadcasts `browser.live.updated` neutrally (without actorKey), so preserve our
+        // local ownership when the broadcast matches our active control epoch.
+        let preserved: BrowserPreviewStatus
+        if activeConversationID == conversationID,
+           ownsControlLease,
+           status.resolvedStatus == .human,
+           let epoch = status.controlEpoch,
+           epoch == controlEpoch
+        {
+            preserved = status.updatingOwnControl(
+                ownControl: true,
+                privacyPaused: false,
+                focus: remoteFocus ?? status.focus
+            )
+        } else {
+            preserved = status
+            if activeConversationID == conversationID, ownsControlLease,
+               status.resolvedStatus != .human || status.controlEpoch != controlEpoch
+            {
+                handleControlLost(message: nil)
+            }
+        }
+
+        statusesByConversation[conversationID] = preserved
+        if activeConversationID == conversationID {
+            webBridge.sendPrivacy(active: shouldShowPrivacyShield)
+        }
+    }
+
+    private func handleControlLost(message: String?) {
+        controlHeartbeatTask?.cancel()
+        controlHeartbeatTask = nil
+        ownsControlLease = false
+        isKeyboardForcedOpen = false
+        isSliderDragMode = false
+        remoteFocus = nil
+        if presentation == .takeover {
+            presentation = .fullWatch
+        }
+        if let message, !message.isEmpty {
+            errorMessage = message
+        }
+    }
+
+    private func closeReasonText(_ reason: String?) -> String {
+        switch reason {
+        case "busy": "当前预览通道繁忙，请稍后重试"
+        case "expired": "浏览器预览连接已过期"
+        case "unavailable": "浏览器实时画面暂不可用"
+        default: "浏览器实时画面已结束"
+        }
+    }
+}

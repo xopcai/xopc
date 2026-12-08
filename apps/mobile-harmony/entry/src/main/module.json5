@@ -73,6 +73,7 @@
       { "name": "ohos.permission.VIBRATE" },
       { "name": "ohos.permission.GET_NETWORK_INFO" },
       { "name": "ohos.permission.KEEP_BACKGROUND_RUNNING" },
+      { "name": "ohos.permission.PRIVACY_WINDOW" },
       { "name": "ohos.permission.MICROPHONE", "reason": "$string:microphone_reason",
         "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" } }
     ]

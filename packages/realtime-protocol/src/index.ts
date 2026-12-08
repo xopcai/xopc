@@ -6,7 +6,12 @@ import {
 } from '@xopcai/endpoint-tools-protocol';
 import { z } from 'zod';
 
-import { BROWSER_PREVIEW_CAPABILITY, browserPreviewClientSchema, browserPreviewServerSchema } from './browser-preview.js';
+import {
+  BROWSER_MANAGED_LIVE_CAPABILITY,
+  BROWSER_PREVIEW_CAPABILITY,
+  browserPreviewClientSchema,
+  browserPreviewServerSchema,
+} from './browser-preview.js';
 
 export * from './browser-preview.js';
 
@@ -20,7 +25,7 @@ export const ENDPOINT_V3_CAPABILITY = 'endpoint.tools.v3' as const;
 export const MOBILE_MCP_SETUP_CARD_CAPABILITY = 'mobile.mcp-setup-card.v1' as const;
 export const BACKGROUND_KEEPALIVE_CAPABILITY = 'realtime.background-keepalive.v1' as const;
 export const BACKGROUND_TOOLS_CAPABILITY = 'endpoint.background-tools.v1' as const;
-export const REALTIME_CAPABILITIES = [ENDPOINT_V3_CAPABILITY, 'realtime.capability-negotiation.v1', BACKGROUND_KEEPALIVE_CAPABILITY, BACKGROUND_TOOLS_CAPABILITY, 'desktop.device-frames.v1', 'desktop.durable-execution.v1', 'desktop.operation-status.v1', 'desktop.terminal.v1', 'desktop.computer.v1', 'desktop.browser.v1', MOBILE_MCP_SETUP_CARD_CAPABILITY, BROWSER_PREVIEW_CAPABILITY] as const;
+export const REALTIME_CAPABILITIES = [ENDPOINT_V3_CAPABILITY, 'realtime.capability-negotiation.v1', BACKGROUND_KEEPALIVE_CAPABILITY, BACKGROUND_TOOLS_CAPABILITY, 'desktop.device-frames.v1', 'desktop.durable-execution.v1', 'desktop.operation-status.v1', 'desktop.terminal.v1', 'desktop.computer.v1', 'desktop.browser.v1', MOBILE_MCP_SETUP_CARD_CAPABILITY, BROWSER_PREVIEW_CAPABILITY, BROWSER_MANAGED_LIVE_CAPABILITY] as const;
 export type RealtimeCapability = (typeof REALTIME_CAPABILITIES)[number];
 export const REALTIME_COMPATIBILITY_ERROR_CODES = [
   'CLIENT_UPDATE_REQUIRED',

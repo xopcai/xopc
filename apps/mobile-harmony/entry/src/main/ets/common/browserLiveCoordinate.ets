@@ -1,0 +1,400 @@
+export type BrowserViewportPreset = 'mobile' | 'desktop';
+export type BrowserLiveMode = 'managed' | 'extension';
+export type BrowserLiveStatusKind = 'running' | 'needs_user' | 'human' | 'ended';
+export type BrowserLiveDisplayMode = 'closed' | 'mini' | 'watch' | 'takeover';
+export type BrowserLiveQuality = 'normal' | 'low' | 'snapshot';
+
+export type RemoteFocusInputType =
+  | 'text'
+  | 'password'
+  | 'email'
+  | 'tel'
+  | 'number'
+  | 'search'
+  | 'url'
+  | 'textarea';
+
+export type RemoteFocusAutocomplete =
+  | 'one-time-code'
+  | 'username'
+  | 'current-password'
+  | 'new-password'
+  | 'email'
+  | 'tel';
+
+export interface RemoteFocusRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface RemoteFocusInfo {
+  editable: boolean;
+  inputType?: RemoteFocusInputType;
+  autocomplete?: RemoteFocusAutocomplete;
+  rect?: RemoteFocusRect;
+}
+
+export interface BrowserLiveViewport {
+  preset: BrowserViewportPreset;
+  width: number;
+  height: number;
+  dpr: number;
+  isMobile: boolean;
+  hasTouch: boolean;
+}
+
+export interface BrowserLiveStatus {
+  available: boolean;
+  mode: BrowserLiveMode;
+  interactive: boolean;
+  webrtcAvailable: boolean;
+  status: BrowserLiveStatusKind;
+  browserSessionId?: string;
+  assistanceId?: string;
+  reason?: string;
+  url: string;
+  title: string;
+  viewport: BrowserLiveViewport;
+  ownControl: boolean;
+  controlOwner?: string;
+  controlEpoch: number;
+  privacyPaused: boolean;
+  focus?: RemoteFocusInfo;
+}
+
+export interface BrowserLiveEventUpdate {
+  conversationId: string;
+  status: BrowserLiveStatus;
+}
+
+export interface BrowserLiveSurfaceTransform {
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+export interface NormalizedPoint {
+  x: number;
+  y: number;
+}
+
+export interface BrowserContentRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface PipCornerPoint {
+  x: number;
+  y: number;
+}
+
+export const MOBILE_VIEWPORT_WIDTH: number = 390;
+export const MOBILE_VIEWPORT_HEIGHT: number = 844;
+export const DESKTOP_VIEWPORT_WIDTH: number = 1280;
+export const DESKTOP_VIEWPORT_HEIGHT: number = 720;
+export const BROWSER_MIN_ZOOM: number = 1;
+export const BROWSER_MAX_ZOOM: number = 4;
+
+const VALID_INPUT_TYPES: string[] = [
+  'text', 'password', 'email', 'tel', 'number', 'search', 'url', 'textarea'
+];
+const VALID_AUTOCOMPLETE_VALUES: string[] = [
+  'one-time-code', 'username', 'current-password', 'new-password', 'email', 'tel'
+];
+
+export function defaultViewportForPreset(preset: BrowserViewportPreset): BrowserLiveViewport {
+  if (preset === 'desktop') {
+    return {
+      preset: 'desktop',
+      width: DESKTOP_VIEWPORT_WIDTH,
+      height: DESKTOP_VIEWPORT_HEIGHT,
+      dpr: 1,
+      isMobile: false,
+      hasTouch: false
+    };
+  }
+  return {
+    preset: 'mobile',
+    width: MOBILE_VIEWPORT_WIDTH,
+    height: MOBILE_VIEWPORT_HEIGHT,
+    dpr: 2,
+    isMobile: true,
+    hasTouch: true
+  };
+}
+
+export function aspectRatioForViewport(
+  viewport?: BrowserLiveViewport,
+  videoWidth: number = 0,
+  videoHeight: number = 0
+): number {
+  if (videoWidth > 0 && videoHeight > 0 && Number.isFinite(videoWidth) && Number.isFinite(videoHeight)) {
+    return videoWidth / videoHeight;
+  }
+  if (viewport && viewport.width > 0 && viewport.height > 0) {
+    return viewport.width / viewport.height;
+  }
+  return MOBILE_VIEWPORT_WIDTH / MOBILE_VIEWPORT_HEIGHT;
+}
+
+export function computeContainedContentRect(
+  containerWidth: number,
+  containerHeight: number,
+  contentWidth: number,
+  contentHeight: number
+): BrowserContentRect {
+  if (
+    !Number.isFinite(containerWidth) || !Number.isFinite(containerHeight)
+    || containerWidth <= 0 || containerHeight <= 0
+  ) {
+    return { left: 0, top: 0, width: 0, height: 0 };
+  }
+  const safeContentW = Number.isFinite(contentWidth) && contentWidth > 0 ? contentWidth : containerWidth;
+  const safeContentH = Number.isFinite(contentHeight) && contentHeight > 0 ? contentHeight : containerHeight;
+  const containerAspect = containerWidth / containerHeight;
+  const contentAspect = safeContentW / safeContentH;
+  if (contentAspect > containerAspect) {
+    const fittedWidth = containerWidth;
+    const fittedHeight = containerWidth / contentAspect;
+    return {
+      left: 0,
+      top: (containerHeight - fittedHeight) / 2,
+      width: fittedWidth,
+      height: fittedHeight
+    };
+  }
+  const fittedHeight = containerHeight;
+  const fittedWidth = containerHeight * contentAspect;
+  return {
+    left: (containerWidth - fittedWidth) / 2,
+    top: 0,
+    width: fittedWidth,
+    height: fittedHeight
+  };
+}
+
+export function clampSurfaceTransform(
+  scale: number,
+  offsetX: number,
+  offsetY: number,
+  containerWidth: number,
+  containerHeight: number,
+  minScale: number = BROWSER_MIN_ZOOM,
+  maxScale: number = BROWSER_MAX_ZOOM
+): BrowserLiveSurfaceTransform {
+  const safeScale = Number.isFinite(scale)
+    ? Math.max(minScale, Math.min(maxScale, scale))
+    : minScale;
+  if (safeScale <= 1.0001 || containerWidth <= 0 || containerHeight <= 0) {
+    return { scale: 1, offsetX: 0, offsetY: 0 };
+  }
+  const maxPanX = (containerWidth * (safeScale - 1)) / 2;
+  const maxPanY = (containerHeight * (safeScale - 1)) / 2;
+  const clampedX = Number.isFinite(offsetX) ? Math.max(-maxPanX, Math.min(maxPanX, offsetX)) : 0;
+  const clampedY = Number.isFinite(offsetY) ? Math.max(-maxPanY, Math.min(maxPanY, offsetY)) : 0;
+  return { scale: safeScale, offsetX: clampedX, offsetY: clampedY };
+}
+
+/**
+ * Inverse-maps a touch point inside the gesture container (with center-anchored GPU zoom & pan)
+ * to normalized [0, 1] browser viewport coordinates accounting for object-fit: contain letterboxing.
+ */
+export function mapTouchToNormalizedViewport(
+  touchX: number,
+  touchY: number,
+  containerWidth: number,
+  containerHeight: number,
+  contentWidth: number,
+  contentHeight: number,
+  transform: BrowserLiveSurfaceTransform,
+  clampToEdges: boolean = false
+): NormalizedPoint | undefined {
+  if (
+    !Number.isFinite(touchX) || !Number.isFinite(touchY)
+    || !Number.isFinite(containerWidth) || !Number.isFinite(containerHeight)
+    || containerWidth <= 0 || containerHeight <= 0
+  ) {
+    return undefined;
+  }
+  const rect = computeContainedContentRect(containerWidth, containerHeight, contentWidth, contentHeight);
+  if (rect.width <= 0 || rect.height <= 0) {
+    return undefined;
+  }
+  const scale = Number.isFinite(transform.scale) && transform.scale > 0 ? transform.scale : 1;
+  const offsetX = Number.isFinite(transform.offsetX) ? transform.offsetX : 0;
+  const offsetY = Number.isFinite(transform.offsetY) ? transform.offsetY : 0;
+  const centerX = containerWidth / 2;
+  const centerY = containerHeight / 2;
+  const localX = centerX + (touchX - centerX - offsetX) / scale;
+  const localY = centerY + (touchY - centerY - offsetY) / scale;
+  const normX = (localX - rect.left) / rect.width;
+  const normY = (localY - rect.top) / rect.height;
+  if (!clampToEdges && (normX < 0 || normX > 1 || normY < 0 || normY > 1)) {
+    return undefined;
+  }
+  return {
+    x: Math.max(0, Math.min(1, normX)),
+    y: Math.max(0, Math.min(1, normY))
+  };
+}
+
+export function snapPipCorner(
+  x: number,
+  y: number,
+  cardWidth: number,
+  cardHeight: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  topInset: number,
+  bottomInset: number,
+  margin: number = 12
+): PipCornerPoint {
+  const minX = margin;
+  const maxX = Math.max(minX, viewportWidth - cardWidth - margin);
+  const minY = Math.max(margin, topInset + margin);
+  const maxY = Math.max(minY, viewportHeight - bottomInset - cardHeight - margin);
+  const centerX = x + cardWidth / 2;
+  const centerY = y + cardHeight / 2;
+  const snappedX = centerX < viewportWidth / 2 ? minX : maxX;
+  const snappedY = centerY < viewportHeight / 2 ? minY : maxY;
+  return { x: snappedX, y: snappedY };
+}
+
+export function extractDisplayDomain(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  const schemeIdx = trimmed.indexOf('://');
+  let rest = schemeIdx >= 0 ? trimmed.slice(schemeIdx + 3) : trimmed;
+  const slashIdx = rest.indexOf('/');
+  if (slashIdx >= 0) rest = rest.slice(0, slashIdx);
+  const queryIdx = rest.indexOf('?');
+  if (queryIdx >= 0) rest = rest.slice(0, queryIdx);
+  const hashIdx = rest.indexOf('#');
+  if (hashIdx >= 0) rest = rest.slice(0, hashIdx);
+  const atIdx = rest.lastIndexOf('@');
+  if (atIdx >= 0) rest = rest.slice(atIdx + 1);
+  return rest || trimmed;
+}
+
+function asRecord(value: Object | undefined | null): Record<string, Object | undefined | null> | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  return value as Record<string, Object | undefined | null>;
+}
+
+function readString(rec: Record<string, Object | undefined | null>, key: string): string | undefined {
+  const val = rec[key];
+  return typeof val === 'string' ? val : undefined;
+}
+
+function readBoolean(rec: Record<string, Object | undefined | null>, key: string): boolean | undefined {
+  const val = rec[key];
+  return typeof val === 'boolean' ? val : undefined;
+}
+
+function readNumber(rec: Record<string, Object | undefined | null>, key: string): number | undefined {
+  const val = rec[key];
+  return typeof val === 'number' && Number.isFinite(val) ? val : undefined;
+}
+
+export function parseRemoteFocusInfo(raw: Object | undefined | null): RemoteFocusInfo | undefined {
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  const editable = readBoolean(rec, 'editable');
+  if (editable === undefined) return undefined;
+
+  const focus: RemoteFocusInfo = { editable };
+  const inputType = readString(rec, 'inputType');
+  if (inputType && VALID_INPUT_TYPES.includes(inputType)) {
+    focus.inputType = inputType as RemoteFocusInputType;
+  }
+  const autocomplete = readString(rec, 'autocomplete');
+  if (autocomplete && VALID_AUTOCOMPLETE_VALUES.includes(autocomplete)) {
+    focus.autocomplete = autocomplete as RemoteFocusAutocomplete;
+  }
+  const rectRec = asRecord(rec['rect']);
+  if (rectRec) {
+    const x = readNumber(rectRec, 'x');
+    const y = readNumber(rectRec, 'y');
+    const width = readNumber(rectRec, 'width');
+    const height = readNumber(rectRec, 'height');
+    if (x !== undefined && y !== undefined && width !== undefined && height !== undefined) {
+      focus.rect = {
+        x: Math.max(0, Math.min(1, x)),
+        y: Math.max(0, Math.min(1, y)),
+        width: Math.max(0, Math.min(1, width)),
+        height: Math.max(0, Math.min(1, height))
+      };
+    }
+  }
+  return focus;
+}
+
+export function parseBrowserLiveViewport(raw: Object | undefined | null): BrowserLiveViewport {
+  const rec = asRecord(raw);
+  if (!rec) return defaultViewportForPreset('mobile');
+  const rawPreset = readString(rec, 'preset');
+  const width = readNumber(rec, 'width');
+  const height = readNumber(rec, 'height');
+  const inferredPreset: BrowserViewportPreset = rawPreset === 'desktop'
+    ? 'desktop'
+    : rawPreset === 'mobile'
+      ? 'mobile'
+      : (width !== undefined && height !== undefined && width > height ? 'desktop' : 'mobile');
+  const fallback = defaultViewportForPreset(inferredPreset);
+  return {
+    preset: inferredPreset,
+    width: width !== undefined && width > 0 ? width : fallback.width,
+    height: height !== undefined && height > 0 ? height : fallback.height,
+    dpr: readNumber(rec, 'dpr') ?? fallback.dpr,
+    isMobile: readBoolean(rec, 'isMobile') ?? fallback.isMobile,
+    hasTouch: readBoolean(rec, 'hasTouch') ?? fallback.hasTouch
+  };
+}
+
+export function parseBrowserLiveStatus(raw: Object | undefined | null): BrowserLiveStatus | undefined {
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  const available = readBoolean(rec, 'available');
+  if (available === undefined) return undefined;
+  const modeRaw = readString(rec, 'mode');
+  const mode: BrowserLiveMode = modeRaw === 'extension' ? 'extension' : 'managed';
+  const statusRaw = readString(rec, 'status');
+  const statusKind: BrowserLiveStatusKind =
+    statusRaw === 'needs_user' || statusRaw === 'human' || statusRaw === 'ended' || statusRaw === 'running'
+      ? statusRaw
+      : (available ? 'running' : 'ended');
+  const epochRaw = readNumber(rec, 'controlEpoch');
+  const parsed: BrowserLiveStatus = {
+    available,
+    mode,
+    interactive: readBoolean(rec, 'interactive') ?? (mode === 'managed' && available),
+    webrtcAvailable: readBoolean(rec, 'webrtcAvailable') ?? false,
+    status: statusKind,
+    browserSessionId: readString(rec, 'browserSessionId'),
+    assistanceId: readString(rec, 'assistanceId'),
+    reason: readString(rec, 'reason'),
+    url: readString(rec, 'url') ?? '',
+    title: readString(rec, 'title') ?? '',
+    viewport: parseBrowserLiveViewport(rec['viewport']),
+    ownControl: readBoolean(rec, 'ownControl') ?? false,
+    controlOwner: readString(rec, 'controlOwner'),
+    controlEpoch: epochRaw !== undefined && epochRaw >= 0 ? Math.floor(epochRaw) : 0,
+    privacyPaused: readBoolean(rec, 'privacyPaused') ?? false,
+    focus: parseRemoteFocusInfo(rec['focus'])
+  };
+  return parsed;
+}
+
+export function parseBrowserLiveUpdatedEvent(raw: Object | undefined | null): BrowserLiveEventUpdate | undefined {
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  const conversationId = readString(rec, 'conversationId')?.trim() ?? '';
+  if (!conversationId) return undefined;
+  const status = parseBrowserLiveStatus(raw);
+  if (!status) return undefined;
+  return { conversationId, status };
+}

@@ -533,6 +533,14 @@ export class AgentToolsFactory {
             runtime: this.browserRuntime,
           });
         },
+        resolvePreferredViewport: () => {
+          const origin = this.deps.getCurrentContext()?.origin;
+          if (origin?.type === 'endpoint') {
+            const endpoint = this.deps.endpointTools?.registry.get(origin.endpointId);
+            if (endpoint?.kind === 'mobile') return 'mobile';
+          }
+          return 'desktop';
+        },
         resolveTarget: (conversationId) => this.resolveBrowserEndpointTarget(conversationId),
       });
     }

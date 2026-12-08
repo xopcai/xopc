@@ -33,6 +33,10 @@ struct MobilePushTarget: Decodable, Equatable, Sendable {
         self.runId = runId
         self.conversationId = conversationId
     }
+
+    var isBrowserTakeover: Bool {
+        kind == "browser_takeover"
+    }
 }
 
 private struct MobilePushRegistration: Encodable {
