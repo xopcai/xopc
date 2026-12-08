@@ -67,6 +67,11 @@ extraResources:
     filter:
       - voice-hotkey-helper
       - voice-hotkey-helper.exe
+  - from: _pack-resources/p2p-link
+    to: bin
+    filter:
+      - xopc-link-daemon
+      - xopc-link-daemon.exe
   # Playwright Chromium install + CDP (must stay a real package tree; not esbuild-bundled).
   # types/ is .d.ts only; lib/vite/ is the Trace Viewer UI we never invoke.
   - from: _pack-resources/playwright-core

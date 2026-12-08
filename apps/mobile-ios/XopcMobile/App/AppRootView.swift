@@ -166,10 +166,12 @@ struct AppRootView: View {
         // State initializers also run for discarded view values; refresh only the mounted view.
         .onAppear { registerMobileAppToolBridge() }
         .task { await appState.refreshGatewayOnForeground() }
-        .task(id: appState.activeGatewayProfileID) {
+        .task(id: "\(appState.activeGatewayProfileID ?? "")|\(appState.gatewayConfiguration.baseURL.absoluteString)") {
+            guard appState.gatewayConfiguration.isUsableForNetwork else { return }
             await push.restore(appState.gatewayConfiguration)
         }
-        .task(id: push.token) {
+        .task(id: "\(push.token ?? "")|\(appState.gatewayConfiguration.baseURL.absoluteString)") {
+            guard appState.gatewayConfiguration.isUsableForNetwork else { return }
             await push.sync(appState.gatewayConfiguration)
         }
         .task(id: push.pending.first) {
@@ -190,7 +192,9 @@ struct AppRootView: View {
             if scenePhase == .active {
                 Task {
                     await appState.refreshGatewayOnForeground()
-                    await push.restore(appState.gatewayConfiguration)
+                    if appState.gatewayConfiguration.isUsableForNetwork {
+                        await push.restore(appState.gatewayConfiguration)
+                    }
                 }
                 Task { await realtimeVoiceCall.resumeAfterInterruption() }
             } else if scenePhase == .background {
@@ -447,7 +451,7 @@ struct AppRootView: View {
         .task(id: unreadRealtimeKey) {
             guard scenePhase == .active else { return }
             let configuration = appState.gatewayConfiguration
-            guard !configuration.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            guard configuration.isUsableForNetwork else { return }
             await appState.refreshSpaces()
             await unreadState.refreshSummary(
                 using: configuration,
@@ -493,7 +497,7 @@ struct AppRootView: View {
         }
         .task(id: assistantUnreadLoad) {
             let load = assistantUnreadLoad
-            guard load.foreground else { return }
+            guard load.foreground, load.configuration.isUsableForNetwork else { return }
             await unreadState.acknowledgeIfViewed(
                 using: load.configuration,
                 viewedAssistant: load.viewed,
@@ -501,7 +505,8 @@ struct AppRootView: View {
             )
         }
         .task(id: sessionReadAckKey) {
-            guard scenePhase == .active, let viewed = activeSessionReadTarget else { return }
+            guard scenePhase == .active, let viewed = activeSessionReadTarget,
+                  appState.gatewayConfiguration.isUsableForNetwork else { return }
             await unreadState.acknowledgeIfViewed(
                 using: appState.gatewayConfiguration,
                 viewedAssistant: assistantUnreadLoad.viewed,
@@ -510,6 +515,7 @@ struct AppRootView: View {
         }
         .task(id: SidebarAttentionLoad(configuration: appState.gatewayConfiguration, language: language)) {
             let configuration = appState.gatewayConfiguration
+            guard configuration.isUsableForNetwork else { return }
             while !Task.isCancelled {
                 await loadAttention(using: configuration)
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
@@ -518,17 +524,19 @@ struct AppRootView: View {
         .task(id: PendingRecordingLoad(configuration: appState.gatewayConfiguration, active: scenePhase == .active)) {
             guard scenePhase == .active else { return }
             let configuration = appState.gatewayConfiguration
-            let pending = try? await PendingVoiceNoteStore(gatewayURL: configuration.baseURL).load()
+            let pending = try? await PendingVoiceNoteStore(configuration: configuration).load()
             guard !Task.isCancelled, configuration == appState.gatewayConfiguration else { return }
             hasPendingRecording = pending != nil
         }
         .task(id: appState.gatewayConfiguration) {
+            guard appState.gatewayConfiguration.isUsableForNetwork else { return }
             await loadDefaultAgent(using: appState.gatewayConfiguration)
         }
         .task(id: HomeChatLoad(configuration: appState.gatewayConfiguration,
                                needsSelection: appState.assistantConversation == nil, retry: homeRetry))
         {
             let configuration = appState.gatewayConfiguration
+            guard configuration.isUsableForNetwork else { return }
             await assistantAgent.refresh(using: configuration)
             guard !Task.isCancelled, configuration == appState.gatewayConfiguration else { return }
             if let record = assistantAgent.record(using: configuration), record.isReady {
@@ -542,6 +550,7 @@ struct AppRootView: View {
             guard sidebarPresented else { return }
             let configuration = appState.gatewayConfiguration
             sidebarStore.configure(scope: ComposerDraftStore.accountScope(configuration))
+            guard configuration.isUsableForNetwork else { return }
             async let agents: Void = loadDefaultAgent(using: configuration)
             async let attention: Void = loadAttention(using: configuration)
             await loadSidebarHistory(refresh: true)
@@ -1284,7 +1293,7 @@ struct AppRootView: View {
     }
 
     private var unreadRealtimeKey: String {
-        "\(ComposerDraftStore.accountScope(appState.gatewayConfiguration))|\(scenePhase == .active)"
+        "\(ComposerDraftStore.accountScope(appState.gatewayConfiguration))|\(appState.gatewayConfiguration.baseURL.absoluteString)|\(scenePhase == .active)"
     }
 
     private var activeSessionReadTarget: AssistantReadTarget? {

@@ -8,6 +8,7 @@ import useSWR, { useSWRConfig } from 'swr';
 import { Button } from '@/components/ui/button';
 import { CopyTextRow } from '@/components/ui/copy-text-row';
 import { Skeleton } from '@/components/ui/skeleton';
+import { P2pLinkSection } from '@/features/remote-access/p2p-link-section';
 import { TailscaleServeSection } from '@/features/remote-access/tailscale-serve-section';
 import { ReverseProxySection } from '@/features/remote-access/reverse-proxy-section';
 import {
@@ -451,10 +452,15 @@ function LocalBrowserPairingContent({
   </Dialog.Portal>;
 }
 
-function MobilePairingRoutes({ routes }: { routes: DevicePairingSetup['routes'] }) {
+function MobilePairingRoutes({ routes, p2p }: { routes: DevicePairingSetup['routes']; p2p: boolean }) {
   const language = useLocaleStore((state) => state.language);
-  const copy = messages(language).endpointToolsSettings.deviceAccess.mobileRoutes;
-  const [first, ...fallbacks] = routes;
+  const m = messages(language);
+  const copy = m.endpointToolsSettings.deviceAccess.mobileRoutes;
+  const [httpsFirst, ...httpsFallbacks] = routes;
+  const first = p2p ? { name: m.remoteAccess.p2pLink.title } : httpsFirst && {
+    name: copy.kind[httpsFirst.kind], url: httpsFirst.url, tailscale: httpsFirst.kind === 'tailscale',
+  };
+  const fallbacks = p2p ? routes : httpsFallbacks;
   if (!first) return null;
 
   return (
@@ -464,10 +470,10 @@ function MobilePairingRoutes({ routes }: { routes: DevicePairingSetup['routes'] 
         <div className="min-w-0 space-y-0.5">
           <p className="flex flex-wrap items-baseline gap-x-2 text-xs text-fg-muted">
             {fallbacks.length > 0 ? copy.first : copy.title}
-            <span className="text-sm font-medium text-fg">{copy.kind[first.kind]}</span>
+            <span className="text-sm font-medium text-fg">{first.name}</span>
           </p>
-          <p className="break-all font-mono text-xs text-fg-muted">{first.url}</p>
-          {first.kind === 'tailscale' ? <p className="text-xs leading-relaxed text-fg-muted">{copy.tailscaleHint}</p> : null}
+          {'url' in first ? <p className="break-all font-mono text-xs text-fg-muted">{first.url}</p> : null}
+          {'tailscale' in first && first.tailscale ? <p className="text-xs leading-relaxed text-fg-muted">{copy.tailscaleHint}</p> : null}
         </div>
       </div>
       {fallbacks.length > 0 ? (
@@ -511,7 +517,8 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
   const [error, setError] = useState<'create' | 'decision' | 'background' | 'download' | null>(null);
   const [busy, setBusy] = useState(false);
   const [clock, setClock] = useState(Date.now());
-  const [alternative, setAlternative] = useState<'choices' | 'tailscale' | 'https' | null>(null);
+  const [alternative, setAlternative] = useState<'choices' | 'p2p-link' | 'tailscale' | 'https' | null>(null);
+  const [preferLegacyQr, setPreferLegacyQr] = useState(false);
   const mounted = useRef(true);
   const activeSetup = useRef<string | null>(null);
   const creating = useRef(false);
@@ -521,7 +528,23 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
   const credentialsCommitted = request?.status === 'completed';
   const connected = credentialsCommitted && request.connectedAt !== undefined;
   const background = useSWR(connected && window.electronAPI?.system ? 'system-behavior' : null, () => window.electronAPI!.system!.getBehavior());
-  const mobileInvitation = setup?.targetKind === 'mobile' ? setup.universalLink : '';
+  const targetReady = Boolean(
+    readiness.data && (
+      targetKind === 'browser'
+        ? (readiness.data.browserReady ?? readiness.data.routes.length > 0)
+        : (readiness.data.mobileReady ?? readiness.data.ready)
+    ),
+  );
+  const hasLegacyFallback = Boolean(
+    setup?.targetKind === 'mobile'
+    && setup.universalLinkV5
+    && setup.universalLink
+    && setup.universalLink !== setup.universalLinkV5,
+  );
+  const usingLegacyQr = preferLegacyQr && hasLegacyFallback;
+  const mobileInvitation = setup?.targetKind === 'mobile'
+    ? (usingLegacyQr ? setup.universalLink : (setup.universalLinkV5 ?? setup.universalLink))
+    : '';
   const qr = useAsyncResource(() => encodeMobilePairQr(mobileInvitation), [mobileInvitation], {
     enabled: Boolean(mobileInvitation), initial: null as string | null, errorData: null,
   });
@@ -542,18 +565,30 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
     creating.current = true; setBusy(true); setError(null);
     try {
       if (activeSetup.current) await cancelDevicePairingSetup(activeSetup.current);
-      activeSetup.current = null; setSetup(undefined);
+      activeSetup.current = null; setSetup(undefined); setPreferLegacyQr(false);
       const result = await createDevicePairingSetup(targetKind);
       if (result.kind === 'ready') {
         if (!mounted.current) { await cancelDevicePairingSetup(result.setup.id); return; }
         activeSetup.current = result.setup.id; setSetup(result.setup);
-      } else await readiness.mutate();
+      } else {
+        await readiness.mutate(
+          (prev) => (prev
+            ? {
+                ...prev,
+                ready: targetKind === 'mobile' ? false : prev.ready,
+                mobileReady: targetKind === 'mobile' ? false : prev.mobileReady,
+                browserReady: targetKind === 'browser' ? false : prev.browserReady,
+              }
+            : prev),
+          { revalidate: true },
+        );
+      }
     } catch { if (mounted.current) setError('create'); }
     finally { creating.current = false; if (mounted.current) setBusy(false); }
   }, [readiness, targetKind]);
   useEffect(() => {
-    if (readiness.data?.ready && !setup && error !== 'create' && !creating.current) void create();
-  }, [readiness.data, setup, error, create]);
+    if (targetReady && !setup && error !== 'create' && !creating.current) void create();
+  }, [targetReady, setup, error, create]);
   useEffect(() => {
     if (connected && !delivered.current) {
       delivered.current = true;
@@ -588,7 +623,7 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
   };
   const preparationTitle = copy.browserPrepareTitle;
   const preparationHint = copy.browserPrepareHint;
-  const needsRouteSetup = Boolean(started && readiness.data && !readiness.data.ready && !setup && !connected && !request && !ended && !expired);
+  const needsRouteSetup = Boolean(started && readiness.data && !targetReady && !setup && !connected && !request && !ended && !expired);
   const title = !started
     ? preparationTitle
     : connected
@@ -708,7 +743,7 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
             <p className="mt-3 text-xs text-fg-muted">{f.compare}</p>
             <details className="mt-6 text-xs text-fg-muted"><summary className="cursor-pointer py-2">{f.access}</summary><p>{f.accessHint}</p></details>
           </> : setup?.targetKind === 'mobile' ? <>
-            <MobilePairingRoutes routes={setup.routes} />
+            <MobilePairingRoutes routes={setup.routes} p2p={Boolean(setup.universalLinkV5) && !usingLegacyQr} />
             <div className="my-3 flex flex-col items-center">
               <div className="rounded-[1.75rem] border border-edge bg-surface-hover/55 p-2.5 shadow-surface">
                 <div className="rounded-[1.25rem] bg-white p-2 shadow-sm ring-1 ring-black/5">
@@ -724,15 +759,24 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
                 <Clock3 className="size-3.5" aria-hidden="true" />
                 {expiryLabel}
               </p> : null}
+              {hasLegacyFallback ? (
+                <button
+                  type="button"
+                  className="mt-1.5 cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-accent-fg transition-colors hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  onClick={() => setPreferLegacyQr((prev) => !prev)}
+                >
+                  {usingLegacyQr ? m.remoteAccess.p2pLink.useDirectQr : m.remoteAccess.p2pLink.useLegacyQr}
+                </button>
+              ) : null}
             </div>
             {qr.error ? <p role="status" className="text-center text-sm text-warning">{f.qrFailed}</p> : null}
-            {qr.error ? <div className="mt-5"><CopyTextRow text={setup.universalLink} labels={{ copy: copy.copy, copied: copy.copied, copyFailed: m.clipboard.copyFailed }} /></div>
+            {qr.error ? <div className="mt-5"><CopyTextRow text={mobileInvitation} labels={{ copy: copy.copy, copied: copy.copied, copyFailed: m.clipboard.copyFailed }} /></div>
               : <details className="group mx-auto mt-1 w-full max-w-sm rounded-xl border border-edge bg-surface-panel text-xs text-fg-muted">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-3.5 transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
                   <span>{f.fallback}</span>
                   <ChevronRight className="size-3.5 shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
                 </summary>
-                <div className="border-t border-edge-subtle p-3"><CopyTextRow text={setup.universalLink} labels={{ copy: copy.copy, copied: copy.copied, copyFailed: m.clipboard.copyFailed }} /></div>
+                <div className="border-t border-edge-subtle p-3"><CopyTextRow text={mobileInvitation} labels={{ copy: copy.copy, copied: copy.copied, copyFailed: m.clipboard.copyFailed }} /></div>
               </details>}
           </> : setup ? <>
             <ol className="mt-7 space-y-2 text-sm leading-6 text-fg-muted">
@@ -742,9 +786,14 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
             </ol>
             <div className="mt-6"><CopyTextRow text={setup.browserInvitation} labels={{ copy: copy.copy, copied: copy.copied, copyFailed: m.clipboard.copyFailed }} /></div>
             <p className="mt-3 text-center text-xs text-fg-muted">{setup.expiresAt - serverNow < 60_000 ? `${Math.max(0, Math.ceil((setup.expiresAt - serverNow) / 1000))}s` : f.valid}</p>
-          </> : readiness.data.ready ? <div className="mt-8"><Skeleton className="mx-auto size-[216px]" /></div> :
+          </> : targetReady ? <div className="mt-8"><Skeleton className="mx-auto size-[216px]" /></div> :
           <div className="mt-6 flex flex-1 flex-col">
-            {alternative === 'tailscale' ? <TailscaleServeSection embedded /> : alternative === 'https' ? <ReverseProxySection /> : alternative === 'choices' ? <div className="space-y-3">
+            {alternative === 'p2p-link' ? <P2pLinkSection /> : alternative === 'tailscale' ? <TailscaleServeSection embedded /> : alternative === 'https' ? <ReverseProxySection /> : alternative === 'choices' ? <div className="space-y-3">
+              {targetKind === 'mobile' ? (
+                <Button variant="secondary" className="w-full" onClick={() => setAlternative('p2p-link')}>
+                  {m.remoteAccess.p2pLink.title}
+                </Button>
+              ) : null}
               <Button variant="secondary" className="w-full" onClick={() => setAlternative('tailscale')}>{copy.useTailscale}</Button>
               <Button variant="secondary" className="w-full" onClick={() => setAlternative('https')}>{copy.useOwnHttps}</Button>
             </div> : <DevicePairingRouteSetup />}

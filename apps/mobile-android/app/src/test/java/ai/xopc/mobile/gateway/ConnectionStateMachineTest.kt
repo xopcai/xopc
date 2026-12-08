@@ -76,6 +76,35 @@ class ConnectionStateMachineTest {
   }
 
   @Test
+  fun p2pLoopbackAndSchemeOriginsClassifyAsRemoteNotLoopback() {
+    val p2pScheme = "xopc-p2p://" + "a".repeat(64)
+    assertFalse(ConnectionStateMachine.isLoopbackOrigin(p2pScheme))
+    assertEquals(RouteKind.REMOTE, ConnectionStateMachine.classifyRouteKind(p2pScheme))
+    assertEquals(
+      NetworkStatus.OFFLINE,
+      ConnectionStateMachine.resolveNetworkStatus(NetworkStatus.OFFLINE, p2pScheme),
+    )
+
+    val loopbackOrigin = "http://127.0.0.1:45678"
+    val guardToken = "0123456789abcdef".repeat(4)
+    XopcLinkLoopback.register(loopbackOrigin, guardToken)
+    try {
+      assertFalse(ConnectionStateMachine.isLoopbackOrigin(loopbackOrigin))
+      assertEquals(RouteKind.REMOTE, ConnectionStateMachine.classifyRouteKind(loopbackOrigin))
+      assertEquals(
+        NetworkStatus.OFFLINE,
+        ConnectionStateMachine.resolveNetworkStatus(NetworkStatus.OFFLINE, loopbackOrigin),
+      )
+      assertEquals(
+        RouteKind.REMOTE,
+        ConnectionStateMachine.classifyRouteKind("$loopbackOrigin/api/realtime/v1/ws"),
+      )
+    } finally {
+      XopcLinkLoopback.unregister(loopbackOrigin, guardToken)
+    }
+  }
+
+  @Test
   fun probePlanMatchesUnifiedTimeoutsAndSilentCheckPolicy() {
     val active = ProbePlan.specFor(WakeupReason.APPLICATION_ACTIVE, RouteKind.REMOTE)!!
     assertEquals(15_000L, active.timeoutMs)

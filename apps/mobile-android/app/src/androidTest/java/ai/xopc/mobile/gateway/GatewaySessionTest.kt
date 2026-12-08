@@ -5,6 +5,9 @@ import android.content.Context
 import ai.xopc.mobile.ui.main.GatewayViewModel
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import android.util.Log
+import org.junit.Assume.assumeTrue
 import java.nio.ByteBuffer
 import java.math.BigInteger
 import java.security.AlgorithmParameters
@@ -41,9 +44,51 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GatewaySessionTest {
+  @Test fun pairsThroughDiscoveryAndRelay() {
+    val link = InstrumentationRegistry.getArguments().getString("xopcP2pIntegrationLink")
+    assumeTrue(link != null)
+    val invitation = PairingProtocol.readInvitation(checkNotNull(link))
+    val peer = checkNotNull(invitation.p2pLink)
+    assertTrue(invitation.origins.isEmpty())
+    val app = ApplicationProvider.getApplicationContext<Context>()
+    val suffix = UUID.randomUUID().toString()
+    val store = AndroidSecureStore(app, "p2p-integration-$suffix", "xopc.p2p.integration")
+    val identity = DeviceIdentity("xopc.p2p.integration.device")
+    val transport = XopcLinkTransport(app, store)
+    val localId = transport.endpointId(peer)
+    try {
+      val proxy = transport.origin(peer)
+      val rejection = assertThrows(GatewayHttpException::class.java) {
+        GatewayTransport().request(proxy, "/api/sessions")
+      }
+      assertEquals(403, rejection.status)
+      assertTrue(rejection.body.isNullOrEmpty())
+    } finally {
+      transport.close()
+    }
+    try {
+      val paired = GatewaySession(app, GatewayTransport(), identity, store, transport).pair(checkNotNull(link))
+      assertEquals(listOf(peer.routeOrigin), paired.routes.map(GatewayRoute::url))
+      transport.close()
+      val restored = GatewaySession(app, GatewayTransport(), identity, store, transport)
+      assertEquals(paired, restored.restore())
+      assertEquals(localId, transport.endpointId(peer))
+      restored.request("/api/sessions")
+      Log.i("XopcP2pTest", "authenticated $localId")
+      repeat(20) {
+        Thread.sleep(500)
+        if (runCatching { restored.request("/api/sessions") }.isFailure) return
+      }
+      error("Revoked device could still access the sessions route")
+    } finally {
+      transport.close()
+    }
+  }
+
   @Test fun fileAndVoiceRecordingUploadsUseTheScopedGatewayContracts() = runBlocking {
     val app = ApplicationProvider.getApplicationContext<Context>()
     val store = AndroidSecureStore(app, "product_media_credentials_test", "xopc.product.media.test")

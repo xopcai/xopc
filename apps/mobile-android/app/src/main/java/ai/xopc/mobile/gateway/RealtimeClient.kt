@@ -22,7 +22,6 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -142,7 +141,7 @@ internal class RealtimeClient internal constructor(
     gateway: GatewaySession,
     deviceTools: DeviceTools? = null,
     identity: DeviceIdentity = DeviceIdentity("xopc.gateway.endpoint.p256.v1"),
-    http: OkHttpClient = OkHttpClient.Builder().followRedirects(false).pingInterval(25, TimeUnit.SECONDS).build(),
+    http: OkHttpClient = OkHttpClient.Builder().withLoopbackNoProxy().followRedirects(false).pingInterval(25, TimeUnit.SECONDS).build(),
   ) : this(
     hostGateway = SessionGatewayAdapter(gateway),
     webSocketFactory = http,
@@ -869,8 +868,7 @@ internal class RealtimeClient internal constructor(
       hostGateway.connectionProof(origin, "/api/realtime/v1/ws", ticketPayload.getString("ticket"))
     }
     val socket = webSocketFactory.newWebSocket(
-      Request.Builder()
-        .url(origin.replaceFirst("https:", "wss:") + "/api/realtime/v1/ws")
+      XopcLinkLoopback.socketRequest(origin, "/api/realtime/v1/ws")
         .header("X-Xopc-Proof", connectionProof)
         .build(),
       listener,

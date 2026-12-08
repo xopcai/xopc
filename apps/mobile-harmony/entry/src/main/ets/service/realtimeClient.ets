@@ -11,7 +11,8 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { XopcDeviceCrypto } from './deviceCrypto';
 import { gatewaySession } from './gatewaySession';
-import { XopcHttpError } from './transport';
+import { xopcLinkTransport } from './xopcLinkNative';
+import { gatewayWebSocketOrigin, XopcHttpError } from './transport';
 import { xopcAppVersion } from '../common/appInfo';
 import {
   BACKOFF_RESET_AFTER_MS, BlockedReason, classifyRouteKind, computeRetryDelayMs, ConnectingStage,
@@ -120,11 +121,16 @@ export class XopcRealtimeClient {
     try { return gatewaySession.activeOrigin(); } catch (_) { return ''; }
   }
 
+  private isP2pProxyOrigin(origin: string): boolean {
+    return origin.length > 0 && xopcLinkTransport.ownsProxyOrigin(origin);
+  }
+
   private currentNetworkStatus(): NetworkStatus {
     const raw: NetworkStatus = this.networkId === 0
       ? 'offline'
       : this.networkId !== undefined && this.networkId > 0 ? 'online' : 'unknown';
-    return resolveNetworkStatus(raw, isLoopbackOrigin(this.activeOriginSafe()));
+    const origin = this.activeOriginSafe();
+    return resolveNetworkStatus(raw, isLoopbackOrigin(origin, this.isP2pProxyOrigin(origin)));
   }
 
   currentTransportState(): XopcTransportState {
@@ -313,7 +319,8 @@ export class XopcRealtimeClient {
     this.silentCheckRunning = false;
     if (generation !== this.generation || probeSeq !== this.activeProbeSeq || this.stopped || !this.ready) return;
     if (this.inboundFrames > framesBefore) return;
-    const routeKind = classifyRouteKind(this.activeOriginSafe());
+    const origin = this.activeOriginSafe();
+    const routeKind = classifyRouteKind(origin, this.isP2pProxyOrigin(origin));
     const answersQuickly = routeKind === 'loopback' || routeKind === 'lan';
     if (!answersQuickly && !this.activeProbeLongResume) {
       const elapsed = Date.now() - this.activeProbeStartedAt;
@@ -348,7 +355,8 @@ export class XopcRealtimeClient {
 
   private probeRoute(reason: WakeupReason = 'application-active-probe'): void {
     if (!this.ready || !this.socket || this.stopped) return;
-    const routeKind = classifyRouteKind(this.activeOriginSafe());
+    const origin = this.activeOriginSafe();
+    const routeKind = classifyRouteKind(origin, this.isP2pProxyOrigin(origin));
     const timeoutMs = probeTimeoutMs(reason, routeKind, this.currentNetworkStatus());
     const now = Date.now();
     const candidateDeadline = now + timeoutMs;
@@ -425,6 +433,9 @@ export class XopcRealtimeClient {
     if (id === this.networkId) return;
     const previous = this.networkId;
     this.networkId = id;
+    if (xopcLinkTransport.hasActiveRuntime()) {
+      void xopcLinkTransport.notifyNetworkChanged().catch((_error: Error): void => {});
+    }
     const status = this.currentNetworkStatus();
     if (status === 'offline') {
       if (this.ready && this.socket) {
@@ -555,7 +566,7 @@ export class XopcRealtimeClient {
       const profile = gatewaySession.currentProfile();
       if (!profile) throw new Error('NOT_PAIRED');
       let health: string = '';
-      if (recovering) {
+      if (recovering || !this.activeOriginSafe()) {
         // Resolve a reachable route with a read before requesting a one-time ticket.
         phase = 'route';
         health = await gatewaySession.request('/api/health');
@@ -706,7 +717,7 @@ export class XopcRealtimeClient {
         }
       }, 5000);
       phase = 'socket';
-      const socketUrl = socketOrigin.replace(/^https:/, 'wss:') + '/api/realtime/v1/ws';
+      const socketUrl = gatewayWebSocketOrigin(socketOrigin) + '/api/realtime/v1/ws';
       const header = await connectionProof(socketUrl, response.payload.ticket);
       if (generation !== this.generation) return;
       await socket.connect(socketUrl, { header });

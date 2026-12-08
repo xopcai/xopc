@@ -245,6 +245,10 @@ export class DeviceRefreshRateLimitError extends Error {
   constructor(readonly retryAfterMs: number) { super('Too many device refresh requests'); }
 }
 
+export class DeviceRefreshReuseError extends Error {
+  constructor(readonly deviceId: string) { super('Refresh credential reuse detected'); }
+}
+
 export function rotateDeviceRefreshToken(input: {
   refreshToken: string;
   timestamp: number;
@@ -263,7 +267,7 @@ export function rotateDeviceRefreshToken(input: {
     throw new Error('Refresh proof expired');
   }
 
-  const result = runSqliteWriteTransaction((db): DeviceTokenPair | 'reused' => {
+  const result = runSqliteWriteTransaction((db): DeviceTokenPair | { reusedDeviceId: string } => {
     const credential = db.prepare(`
       SELECT credential_id, device_id, token_hash, expires_at, replaced_by,
              rotation_request_id, revoked_at
@@ -315,7 +319,7 @@ export function rotateDeviceRefreshToken(input: {
         .run(now, credential.device_id);
       db.prepare('UPDATE device_refresh_credentials SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL')
         .run(now, credential.device_id);
-      return 'reused';
+      return { reusedDeviceId: credential.device_id };
     }
     if (credential.expires_at <= now) throw new Error('Refresh credential expired');
     const access = issueAccessToken(credential.device_id, now);
@@ -336,7 +340,7 @@ export function rotateDeviceRefreshToken(input: {
       refreshTokenExpiresAt,
     };
   });
-  if (result === 'reused') throw new Error('Refresh credential reuse detected');
+  if ('reusedDeviceId' in result) throw new DeviceRefreshReuseError(result.reusedDeviceId);
   return result;
 }
 
