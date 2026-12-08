@@ -519,6 +519,7 @@ describe('lazy route bundles', () => {
   it('maps every home intelligence route without capturing neighboring paths', () => {
     for (const path of [
       '/api/home',
+      '/api/home/welcome-readiness',
       '/api/home/follow-ups',
       '/api/home/follow-ups/id/command',
       '/api/home/observation/command',

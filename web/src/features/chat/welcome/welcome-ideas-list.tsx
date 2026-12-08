@@ -4,10 +4,12 @@ import {
   Clock,
   Compass,
   FileSearch,
+  FolderKanban,
   FolderOpen,
   Globe,
   LayoutGrid,
   MessageCircle,
+  Monitor,
   Plug,
   SlidersHorizontal,
   Sparkles,
@@ -23,6 +25,7 @@ import type { StoredLanguage } from '@/lib/storage';
 const IDEA_ICON_MAP: Record<WelcomeIdeaIcon, LucideIcon> = {
   context: Compass,
   folder: FolderOpen,
+  project: FolderKanban,
   research: FileSearch,
   app: LayoutGrid,
   schedule: Clock,
@@ -31,6 +34,7 @@ const IDEA_ICON_MAP: Record<WelcomeIdeaIcon, LucideIcon> = {
   channel: MessageCircle,
   search: Globe,
   skills: Sparkles,
+  browser: Monitor,
   voice: AudioLines,
   customize: SlidersHorizontal,
 };
@@ -38,6 +42,7 @@ const IDEA_ICON_MAP: Record<WelcomeIdeaIcon, LucideIcon> = {
 const IDEA_ICON_COLOR: Record<WelcomeIdeaIcon, string> = {
   context: 'text-accent',
   folder: 'text-fg-muted',
+  project: 'text-fg-muted group-hover:text-fg',
   research: 'text-accent',
   app: 'text-fg-muted group-hover:text-fg',
   schedule: 'text-fg-muted group-hover:text-fg',
@@ -46,6 +51,7 @@ const IDEA_ICON_COLOR: Record<WelcomeIdeaIcon, string> = {
   channel: 'text-fg-muted group-hover:text-fg',
   search: 'text-accent',
   skills: 'text-accent',
+  browser: 'text-accent',
   voice: 'text-fg-muted group-hover:text-fg',
   customize: 'text-fg-muted group-hover:text-fg',
 };

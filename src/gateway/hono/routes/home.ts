@@ -9,12 +9,24 @@ import {
   HomeOpportunityActionRequestSchema,
   HomeOpportunityFeedbackRequestSchema,
 } from '@xopcai/gateway-contract';
+import { listAgentEntries } from '../../../agent/agent-scope.js';
+import { listAutomations } from '../../../automations/storage/index.js';
+import {
+  buildChannelCatalogForConfig,
+  buildChannelCatalogFromSnapshot,
+  getChannelSetupStatus,
+} from '../../../channels/catalog/channel-catalog-service.js';
 import { resumeApprovedConnectorAction } from '../../../connectors/approval-resume.js';
+import { listConnectorInstances } from '../../../connectors/instances.js';
+import { normalizeConfiguredMcpServers } from '../../../config/mcp-config-normalize.js';
+import type { Config } from '../../../config/schema.js';
+import { inspectSelfConfig } from '../../../self-config/inspect.js';
 
 
 import {
   acknowledgeHomeAttention,
   decideConnectorApproval,
+  listConnectorConnections,
 } from '../../../storage/sqlite/index.js';
 import { acknowledgeWorkbenchFollowUp, listUnreadWorkbenchFollowUps } from '../../../proactive-hub/proactivity/one-shot/queries.js';
 import { getAssistantOwnerId } from '../../security/gateway-principal.js';
@@ -37,6 +49,136 @@ export function registerHomeRoutes(authenticated: Hono, deps: AuthenticatedRoute
     return c.json({ ...await home.getSnapshot(locale, c.req.query('attention') === 'all'),
       observation: service.currentConfig.userContext.enabled && service.currentConfig.userContext.homeIntelligence.enabled
         ? service.homeIntelligence.getObservation() : undefined });
+  });
+
+  authenticated.get('/api/home/welcome-readiness', async (c) => {
+    const config = service.currentConfig as Config;
+    const ownerId = getAssistantOwnerId(c) ?? 'local-owner';
+    const [inspection, notesResult] = await Promise.all([
+      inspectSelfConfig(config, { domain: 'all', ownerId }),
+      (async () => {
+        try {
+          return await service.notesServiceInstance?.listNotes({ limit: 1 });
+        } catch {
+          return null;
+        }
+      })(),
+    ]);
+
+    const byDomain = new Map(inspection.domains.map((entry) => [entry.domain, entry]));
+    const webSearch = byDomain.get('web_search');
+    const channels = byDomain.get('channels');
+    const voice = byDomain.get('voice');
+    const browser = byDomain.get('browser');
+    const computer = byDomain.get('computer');
+
+    const mcpServers = normalizeConfiguredMcpServers(config.mcp?.servers);
+    const hasMcpServers = Object.keys(mcpServers).length > 0;
+    const hasConnectorInstances = (() => {
+      try {
+        return listConnectorInstances(config).some((instance) => instance.enabled !== false);
+      } catch {
+        return false;
+      }
+    })();
+    const hasActiveConnectorConnections = (() => {
+      try {
+        return listConnectorConnections({ principalId: ownerId }).some((conn) => conn.status === 'active');
+      } catch {
+        return false;
+      }
+    })();
+
+    const voiceDetails = voice?.details as {
+      tts?: { enabled?: boolean; provider?: string; trigger?: string; readiness?: string };
+      stt?: { enabled?: boolean; readiness?: string };
+    } | undefined;
+    const realtimeOmniKey = config.voice?.realtime?.omni?.apiKey;
+    const hasRealtimeVoice = Boolean(
+      (typeof realtimeOmniKey === 'string' && realtimeOmniKey.trim().length > 0)
+      || config.voice?.realtime?.boson,
+    );
+    const hasSttReady = voiceDetails?.stt?.enabled === true && voiceDetails?.stt?.readiness === 'ready';
+    const hasExplicitTts =
+      voiceDetails?.tts?.enabled === true
+      && voiceDetails?.tts?.readiness === 'ready'
+      && (voiceDetails.tts.trigger !== 'off' || voiceDetails.tts.provider !== 'edge');
+
+    const hasCustomSkills = (() => {
+      try {
+        return service.marketplace.getSkillsApi().catalog.some(
+          (skill) => skill.source !== 'builtin' && skill.enabled !== false,
+        );
+      } catch {
+        return false;
+      }
+    })();
+
+    const hasAutomations = (() => {
+      try {
+        return listAutomations().length > 0;
+      } catch {
+        return false;
+      }
+    })();
+
+    const hasLocalApps = (() => {
+      try {
+        return service.localApps.list().length > 0;
+      } catch {
+        return false;
+      }
+    })();
+
+    const hasProjects = (() => {
+      try {
+        return service.projects.list({ status: 'active', limit: 1 }).total > 0;
+      } catch {
+        return false;
+      }
+    })();
+
+    const agentCount = (() => {
+      try {
+        return listAgentEntries().filter((entry) => entry.enabled !== false).length;
+      } catch {
+        return 1;
+      }
+    })();
+
+    const hasCatalogChannelReady = (() => {
+      try {
+        const loader = typeof service.getExtensionLoader === 'function' ? service.getExtensionLoader() : undefined;
+        const snapshot = loader?.getManifestSnapshot();
+        const catalog = snapshot
+          ? buildChannelCatalogFromSnapshot(snapshot)
+          : buildChannelCatalogForConfig(config);
+        return catalog.entries.some((entry) => {
+          const status = getChannelSetupStatus(config, entry.id, entry);
+          return status.enabled && status.ready;
+        });
+      } catch {
+        return false;
+      }
+    })();
+
+    return c.json({
+      ok: true,
+      payload: {
+        hasWebSearch: webSearch?.configured === true,
+        hasConnectedTools: hasMcpServers || hasConnectorInstances || hasActiveConnectorConnections,
+        hasChannels: channels?.ready === true || channels?.configured === true || hasCatalogChannelReady,
+        hasVoice: hasRealtimeVoice || hasSttReady || hasExplicitTts,
+        hasBrowser: browser?.configured === true,
+        hasComputer: computer?.configured === true,
+        hasCustomSkills,
+        hasAutomations,
+        hasNotes: (notesResult?.total ?? 0) > 0,
+        hasLocalApps,
+        hasProjects,
+        agentCount,
+      },
+    });
   });
 
   authenticated.get('/api/home/follow-ups',(c)=>c.json({items:service.homeIntelligence.followUps.list()}));

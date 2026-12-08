@@ -3,70 +3,153 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
-  extractWelcomeConfigReadiness,
+  extractWelcomeReadinessResponse,
   loadDismissedWelcomeIdeaKeys,
   persistDismissedWelcomeIdeaKey,
   selectWelcomeIdeas,
   type WelcomeConfigReadiness,
 } from '@/features/chat/welcome/welcome-ideas';
 
+function makeReadiness(overrides: Partial<WelcomeConfigReadiness> = {}): WelcomeConfigReadiness {
+  return {
+    loaded: true,
+    hasConnectedTools: false,
+    hasChannels: false,
+    hasWebSearch: false,
+    hasVoice: false,
+    hasBrowser: false,
+    hasComputer: false,
+    hasCustomSkills: false,
+    hasAutomations: false,
+    hasNotes: false,
+    hasLocalApps: false,
+    hasProjects: false,
+    agentCount: 1,
+    ...overrides,
+  };
+}
+
 describe('welcome-ideas', () => {
   beforeEach(() => {
     localStorage.clear();
   });
 
-  it('extracts capability readiness from /api/config payload', () => {
-    const readiness = extractWelcomeConfigReadiness({
+  it('extracts authoritative readiness from /api/home/welcome-readiness payload', () => {
+    const readiness = extractWelcomeReadinessResponse({
       ok: true,
       payload: {
-        config: {
-          mcp: { servers: { github: { url: 'https://mcp.example.com' } } },
-          channels: {
-            telegram: { enabled: true, configured: true },
-            weixin: { enabled: false, configured: false },
-          },
-          tools: {
-            web: {
-              search: {
-                providers: [{ type: 'tavily', apiKey: '••••', url: '', disabled: false }],
-              },
-            },
-          },
-          tts: { enabled: true },
-          agents: { list: [{ id: 'main' }, { id: 'coder' }] },
-        },
+        hasWebSearch: true,
+        hasConnectedTools: true,
+        hasChannels: true,
+        hasVoice: false,
+        hasBrowser: true,
+        hasComputer: false,
+        hasCustomSkills: true,
+        hasAutomations: true,
+        hasNotes: false,
+        hasLocalApps: false,
+        hasProjects: true,
+        agentCount: 2,
       },
     });
 
     expect(readiness).toEqual({
       loaded: true,
-      hasMcpServers: true,
-      hasChannels: true,
       hasWebSearch: true,
-      hasVoice: true,
+      hasConnectedTools: true,
+      hasChannels: true,
+      hasVoice: false,
+      hasBrowser: true,
+      hasComputer: false,
+      hasCustomSkills: true,
+      hasAutomations: true,
+      hasNotes: false,
+      hasLocalApps: false,
+      hasProjects: true,
       agentCount: 2,
     });
   });
 
-  it('selects 2 capability ideas and 1 guided setup idea on an empty chat', () => {
+  it('does not guess unverified setup recommendations before readiness loads', () => {
     const items = selectWelcomeIdeas({
       language: 'zh',
       surface: 'chat',
     });
 
     expect(items).toHaveLength(3);
-    expect(items[0].category).toBe('capability');
-    expect(items[0].submitMode).toBe('prefill');
-    expect(items[1].category).toBe('capability');
-    expect(items[2].category).toBe('setup');
+    expect(items.every((item) => item.category === 'capability')).toBe(true);
+    expect(items.some((item) => item.id.startsWith('setup:'))).toBe(false);
+  });
+
+  it('never recommends web search setup when web search is already configured (e.g. XOPC Cloud)', () => {
+    const readiness = makeReadiness({
+      hasConnectedTools: true,
+      hasChannels: true,
+      hasWebSearch: true,
+    });
+
+    const items = selectWelcomeIdeas({
+      language: 'zh',
+      surface: 'chat',
+      readiness,
+    });
+
+    expect(items).toHaveLength(3);
+    expect(items.map((item) => item.id)).not.toContain('setup:web-search');
+    expect(items[2].id).toBe('setup:discover-skills');
     expect(items[2].submitMode).toBe('send');
-    expect(items[2].id).toBe('setup:connect-mcp');
+  });
+
+  it('prioritizes unexplored capabilities ahead of already-used ones', () => {
+    const readiness = makeReadiness({
+      hasConnectedTools: true,
+      hasChannels: true,
+      hasWebSearch: true,
+      hasNotes: true,
+      hasAutomations: true,
+      hasLocalApps: false,
+      hasProjects: false,
+    });
+
+    const items = selectWelcomeIdeas({
+      language: 'zh',
+      surface: 'chat',
+      readiness,
+    });
+
+    expect(items.map((item) => item.id)).toEqual([
+      'idea:interactive-app',
+      'idea:start-project',
+      'setup:discover-skills',
+    ]);
+  });
+
+  it('omits setup ideas altogether once every guided setup area is already configured', () => {
+    const allReady = makeReadiness({
+      hasConnectedTools: true,
+      hasChannels: true,
+      hasWebSearch: true,
+      hasCustomSkills: true,
+      hasBrowser: true,
+      hasVoice: true,
+      agentCount: 2,
+    });
+
+    const items = selectWelcomeIdeas({
+      language: 'zh',
+      surface: 'home',
+      readiness: allReady,
+    });
+
+    expect(items).toHaveLength(3);
+    expect(items.every((item) => item.category === 'capability')).toBe(true);
   });
 
   it('places an explicit contextual recommendation in slot 1 followed by capability and setup', () => {
     const items = selectWelcomeIdeas({
       language: 'zh',
       surface: 'chat',
+      readiness: makeReadiness(),
       recommendation: {
         id: 'project-failure',
         title: '解决最近的失败：类型检查失败',
@@ -87,58 +170,7 @@ describe('welcome-ideas', () => {
     expect(items[0].dismissKey).toBeUndefined();
     expect(items[1].category).toBe('capability');
     expect(items[2].category).toBe('setup');
-  });
-
-  it('uses project overview or workspace exploration in slot 1 when chat has scope without blockers', () => {
-    const projectItems = selectWelcomeIdeas({
-      language: 'en',
-      surface: 'chat',
-      projectName: 'today-cloud',
-    });
-    expect(projectItems[0].title).toContain('today-cloud');
-    expect(projectItems[0].category).toBe('context');
-
-    const workspaceItems = selectWelcomeIdeas({
-      language: 'en',
-      surface: 'chat',
-      workspaceName: 'today-cloud',
-    });
-    expect(workspaceItems[0].title).toContain('today-cloud');
-    expect(workspaceItems[0].category).toBe('context');
-  });
-
-  it('rotates setup recommendations based on config readiness', () => {
-    const withMcp: WelcomeConfigReadiness = {
-      loaded: true,
-      hasMcpServers: true,
-      hasChannels: false,
-      hasWebSearch: false,
-      hasVoice: false,
-      agentCount: 1,
-    };
-    expect(selectWelcomeIdeas({ language: 'zh', surface: 'home', readiness: withMcp })[2].id).toBe(
-      'setup:connect-channel',
-    );
-
-    const withMcpAndChannel: WelcomeConfigReadiness = {
-      ...withMcp,
-      hasChannels: true,
-    };
-    expect(selectWelcomeIdeas({ language: 'zh', surface: 'home', readiness: withMcpAndChannel })[2].id).toBe(
-      'setup:web-search',
-    );
-
-    const allConfigured: WelcomeConfigReadiness = {
-      loaded: true,
-      hasMcpServers: true,
-      hasChannels: true,
-      hasWebSearch: true,
-      hasVoice: true,
-      agentCount: 2,
-    };
-    expect(selectWelcomeIdeas({ language: 'zh', surface: 'home', readiness: allConfigured })[2].id).toBe(
-      'setup:discover-skills',
-    );
+    expect(items[2].id).toBe('setup:connect-mcp');
   });
 
   it('respects dismissed keys and persists them in localStorage', () => {
@@ -151,6 +183,7 @@ describe('welcome-ideas', () => {
     const items = selectWelcomeIdeas({
       language: 'zh',
       surface: 'home',
+      readiness: makeReadiness(),
       dismissedKeys: new Set(persisted),
     });
 

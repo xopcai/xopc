@@ -3,7 +3,7 @@ import useSWR from 'swr';
 
 import {
   DEFAULT_WELCOME_READINESS,
-  extractWelcomeConfigReadiness,
+  extractWelcomeReadinessResponse,
   loadDismissedWelcomeIdeaKeys,
   MAX_WELCOME_IDEAS,
   persistDismissedWelcomeIdeaKey,
@@ -62,9 +62,9 @@ export function useWelcomeIdeas({
     };
   }, []);
 
-  const { data: configPayload } = useSWR(
-    enabled && hasSession ? ['welcome-ideas-config', baseUrl, sessionNamespace] : null,
-    () => fetchJson<unknown>(apiUrl('/api/config')),
+  const { data: readinessPayload, mutate: mutateReadiness } = useSWR(
+    enabled && hasSession ? ['welcome-ideas-readiness', baseUrl, sessionNamespace] : null,
+    () => fetchJson<unknown>(apiUrl('/api/home/welcome-readiness')),
     {
       revalidateOnFocus: false,
       shouldRetryOnError: false,
@@ -72,9 +72,18 @@ export function useWelcomeIdeas({
     },
   );
 
+  useEffect(() => {
+    if (!enabled || !hasSession || typeof window === 'undefined') return;
+    const onConfigReload = () => {
+      void mutateReadiness();
+    };
+    window.addEventListener('config-reload', onConfigReload);
+    return () => window.removeEventListener('config-reload', onConfigReload);
+  }, [enabled, hasSession, mutateReadiness]);
+
   const readiness = useMemo(
-    () => (configPayload ? extractWelcomeConfigReadiness(configPayload) : DEFAULT_WELCOME_READINESS),
-    [configPayload],
+    () => (readinessPayload ? extractWelcomeReadinessResponse(readinessPayload) : DEFAULT_WELCOME_READINESS),
+    [readinessPayload],
   );
 
   const dismissedKeySet = useMemo(() => new Set(dismissedKeys), [dismissedKeys]);
