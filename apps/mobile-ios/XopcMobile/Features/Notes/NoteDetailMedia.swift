@@ -229,7 +229,7 @@ extension NoteDetailView {
         while !Task.isCancelled {
             do {
                 let next = try await GatewayClient(configuration: configuration).fetchDiscussion(noteID: targetID)
-                let store = PendingVoiceNoteStore(gatewayURL: configuration.baseURL)
+                let store = PendingVoiceNoteStore(configuration: configuration)
                 if next.discussion.audioAttachmentId != nil {
                     _ = try? await store.clearIfUploaded(noteID: targetID)
                 }
@@ -273,7 +273,7 @@ extension NoteDetailView {
     @MainActor
     private func retryLocalRecording() async {
         guard let targetID = activeNoteID else { return }
-        let store = PendingVoiceNoteStore(gatewayURL: configuration.baseURL)
+        let store = PendingVoiceNoteStore(configuration: configuration)
         isRetryingDiscussion = true
         defer { isRetryingDiscussion = false }
         do {

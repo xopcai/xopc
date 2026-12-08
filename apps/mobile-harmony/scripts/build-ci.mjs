@@ -17,6 +17,14 @@ if (product?.compatibleSdkVersion !== '6.1.0(23)' || product?.targetSdkVersion !
 if (profile.app.signingConfigs.length) {
   throw new Error('Unsigned CI must not load local signing material.');
 }
+const nativeFfiSo = join(project, 'entry/libs/arm64-v8a/libxopc_link_mobile_ffi.so');
+const allowStub = process.env.XOPC_LINK_ALLOW_STUB === '1';
+if (!existsSync(nativeFfiSo)) {
+  if (!allowStub) {
+    throw new Error(`Missing native Rust FFI library at ${nativeFfiSo}. Build it via native/xopc-link/scripts/build-mobile.sh ohos or set XOPC_LINK_ALLOW_STUB=1 explicitly.`);
+  }
+  console.warn(`Warning: ${nativeFfiSo} is missing; building with XOPC_LINK_ALLOW_STUB=1.`);
+}
 
 function run(name, args) {
   console.log(`Running ${name} ${args.join(' ')}`);

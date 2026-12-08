@@ -14,10 +14,11 @@ import {
   MOBILE_PAIRING_INVITATION_V5_VERSION,
   MOBILE_PAIRING_INVITATION_VERSION,
 } from '@xopcai/gateway-contract';
-import { getP2pLinkService } from '../../../p2p-link/index.js';
+import { getP2pLinkService, type P2pLinkStatus } from '../../../p2p-link/index.js';
 
 import {
   DeviceRefreshRateLimitError,
+  DeviceRefreshReuseError,
   listDevices,
   revokeDevice,
   rotateDeviceRefreshToken,
@@ -61,6 +62,26 @@ const pairingSetupSchema = z.strictObject({
   targetKind: z.enum(['mobile', 'browser']),
 });
 
+function resolveP2pPairingDescriptor(p2pStatus: P2pLinkStatus): {
+  endpointId: string;
+  relayUrl: string;
+  discoveryUrl?: string;
+} | undefined {
+  if (
+    p2pStatus.state !== 'running'
+    || !p2pStatus.endpointId
+    || p2pStatus.disableRelays
+    || !p2pStatus.relayUrls[0]
+  ) {
+    return undefined;
+  }
+  return {
+    endpointId: p2pStatus.endpointId,
+    relayUrl: p2pStatus.relayUrls[0],
+    ...(p2pStatus.discoveryUrl ? { discoveryUrl: p2pStatus.discoveryUrl } : {}),
+  };
+}
+
 export function registerDeviceAuthPublicRoutes(app: Hono, options?: PairingPublicRouteOptions & { onDesktopExecutionStopped?(deviceId: string): void }): void {
   registerDesktopExecutionStopPublicRoutes(app, { ...options, onStopped: options?.onDesktopExecutionStopped });
   app.post('/api/gateway-identity/challenge', publicDeviceRateLimit('challenge', options), bodyLimit({ maxSize: 512 }), async (c) => {
@@ -90,6 +111,10 @@ export function registerDeviceAuthPublicRoutes(app: Hono, options?: PairingPubli
         expiresAt: Date.now() + 30_000, requestProofVersion: parsed.data.requestProofVersion, tokens })).toString('base64url');
       return c.json({ ok: true, signedPayload, signature: signGatewayPayload(signedPayload) });
     } catch (error) {
+      if (error instanceof DeviceRefreshReuseError) {
+        await getP2pLinkService().revokeDevicePeer(error.deviceId);
+        options?.onDesktopExecutionStopped?.(error.deviceId);
+      }
       if (error instanceof DeviceRefreshRateLimitError) {
         c.header('Retry-After', String(Math.max(1, Math.ceil(error.retryAfterMs / 1000))));
         return c.json({ ok: false, error: { code: 'RATE_LIMITED', message: 'Too many requests' } }, 429);
@@ -134,8 +159,10 @@ export function registerDeviceRoutes(authenticated: Hono, deps: AuthenticatedRou
     c.header('Cache-Control', 'no-store');
     const routes = resolveSecureDeviceRoutes(deps.service.currentConfig);
     const p2pStatus = getP2pLinkService().getStatus();
-    const p2pActive = p2pStatus.state === 'running' && Boolean(p2pStatus.endpointId);
-    const hasAnyRoute = routes.length > 0 || p2pActive;
+    const p2pDescriptor = resolveP2pPairingDescriptor(p2pStatus);
+    const p2pActive = Boolean(p2pDescriptor);
+    const mobileReady = routes.length > 0 || p2pActive;
+    const browserReady = routes.length > 0;
     const activeEndpoints = deps.service.endpointTools?.registry.list() ?? [];
     const browserEndpoints = activeEndpoints.filter((item) => item.kind === 'browser');
     const localBrowserConnected = browserEndpoints.some((item) => item.localTransport === true);
@@ -148,17 +175,19 @@ export function registerDeviceRoutes(authenticated: Hono, deps: AuthenticatedRou
     ).length;
     return c.json({
       ok: true,
-      ready: hasAnyRoute,
+      ready: mobileReady,
+      mobileReady,
+      browserReady,
       routes,
       p2pLink: {
         active: p2pActive,
-        endpointId: p2pActive ? p2pStatus.endpointId : null,
-        relayUrls: p2pStatus.relayUrls,
-        discoveryUrl: p2pStatus.discoveryUrl,
+        endpointId: p2pDescriptor?.endpointId ?? null,
+        relayUrls: p2pStatus.disableRelays ? [] : p2pStatus.relayUrls,
+        discoveryUrl: p2pStatus.disableRelays ? null : p2pStatus.discoveryUrl,
       },
       protocolVersion: 3,
-      routeState: hasAnyRoute ? 'configured' : 'missing',
-      nextAction: hasAnyRoute ? 'scan' : 'configure-route',
+      routeState: mobileReady ? 'configured' : 'missing',
+      nextAction: mobileReady ? 'scan' : 'configure-route',
       serverTime: Date.now(),
       devices: {
         mobileCount: Math.max(pairedMobileCount, onlineMobilePrincipals.size),
@@ -177,17 +206,9 @@ export function registerDeviceRoutes(authenticated: Hono, deps: AuthenticatedRou
     }
     const routes = resolveSecureDeviceRoutes(deps.service.currentConfig);
     const p2pStatus = getP2pLinkService().getStatus();
-    const p2pDescriptor =
-      parsed.data.targetKind === 'mobile' &&
-      p2pStatus.state === 'running' &&
-      p2pStatus.endpointId &&
-      p2pStatus.relayUrls[0]
-        ? {
-            endpointId: p2pStatus.endpointId,
-            relayUrl: p2pStatus.relayUrls[0],
-            ...(p2pStatus.discoveryUrl ? { discoveryUrl: p2pStatus.discoveryUrl } : {}),
-          }
-        : undefined;
+    const p2pDescriptor = parsed.data.targetKind === 'mobile'
+      ? resolveP2pPairingDescriptor(p2pStatus)
+      : undefined;
 
     if (routes.length === 0 && !p2pDescriptor) {
       return c.json({
@@ -203,8 +224,7 @@ export function registerDeviceRoutes(authenticated: Hono, deps: AuthenticatedRou
       allowEmptyRoutes: Boolean(p2pDescriptor),
     });
     if (p2pDescriptor) {
-      const ttlSecs = Math.max(60, Math.ceil((setup.expiresAt - Date.now()) / 1_000));
-      await getP2pLinkService().openPairingWindow(ttlSecs);
+      await getP2pLinkService().syncPairingWindow();
     }
     const identity = getOrCreateGatewayIdentity();
     const gatewayPublicKey = getGatewayIdentityPublicKeyRaw(identity);
@@ -271,7 +291,7 @@ export function registerDeviceRoutes(authenticated: Hono, deps: AuthenticatedRou
       : c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Device not found' } }, 404);
   });
 
-  authenticated.delete('/api/devices/me', (c) => {
+  authenticated.delete('/api/devices/me', async (c) => {
     const principal = getGatewayPrincipal(c);
     if (principal.kind !== 'device' || !principal.deviceId) {
       return c.json({ ok: false, error: { code: 'DEVICE_REQUIRED', message: 'Device access required' } }, 403);
@@ -281,7 +301,7 @@ export function registerDeviceRoutes(authenticated: Hono, deps: AuthenticatedRou
       deps.service.endpointTools.registry.revokePrincipal(principal.deviceId);
       deps.service.realtime.disconnectPrincipal(principal.deviceId);
       deps.service.voiceRealtime.disconnectPrincipal(principal.deviceId);
-      void getP2pLinkService().revokeDevicePeer(principal.deviceId);
+      await getP2pLinkService().revokeDevicePeer(principal.deviceId);
     }
     return c.json({ ok: true, revoked });
   });

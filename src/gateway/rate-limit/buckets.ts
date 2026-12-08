@@ -82,6 +82,7 @@ class BucketRegistry {
   private xopcCloudPollLimiter?: RateLimiter;
   private channelApiLimiter?: RateLimiter;
   private tunnelMutateLimiter?: RateLimiter;
+  private p2pMutateLimiter?: RateLimiter;
   private pairingExchangeLimiter?: FailureLimiter;
   private sharePublicShortLimiter?: RateLimiter;
   private sharePublicLongLimiter?: RateLimiter;
@@ -186,6 +187,17 @@ class BucketRegistry {
     return this.tunnelMutateLimiter;
   }
 
+  /** P2P link mutation calls — 12 req / 5 min per principal, isolated from FRP tunnel mutations. */
+  p2pMutate(): RateLimiter {
+    if (!this.p2pMutateLimiter) {
+      this.p2pMutateLimiter = new RateLimiter({
+        maxRequests: 12,
+        windowMs: 5 * 60_000,
+      });
+    }
+    return this.p2pMutateLimiter;
+  }
+
   /** Failed pairing-exchange attempts — 30 failures / 5 min per client IP. */
   pairingExchange(): FailureLimiter {
     if (!this.pairingExchangeLimiter) {
@@ -234,6 +246,7 @@ class BucketRegistry {
     this.xopcCloudPollLimiter?.destroy();
     this.channelApiLimiter?.destroy();
     this.tunnelMutateLimiter?.destroy();
+    this.p2pMutateLimiter?.destroy();
     this.pairingExchangeLimiter?.destroy();
     this.sharePublicShortLimiter?.destroy();
     this.sharePublicLongLimiter?.destroy();
@@ -249,6 +262,7 @@ class BucketRegistry {
     this.xopcCloudPollLimiter = undefined;
     this.channelApiLimiter = undefined;
     this.tunnelMutateLimiter = undefined;
+    this.p2pMutateLimiter = undefined;
     this.pairingExchangeLimiter = undefined;
     this.sharePublicShortLimiter = undefined;
     this.sharePublicLongLimiter = undefined;
@@ -269,6 +283,7 @@ class BucketRegistry {
     this.xopcCloudPollLimiter?.resetForTests();
     this.channelApiLimiter?.resetForTests();
     this.tunnelMutateLimiter?.resetForTests();
+    this.p2pMutateLimiter?.resetForTests();
     this.pairingExchangeLimiter?.resetForTests();
     this.sharePublicShortLimiter?.resetForTests();
     this.sharePublicLongLimiter?.resetForTests();

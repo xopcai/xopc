@@ -15,7 +15,8 @@ import { handleSiteShareUpgrade } from '../share/site-share-router.js';
 import { configureTunnelFromGatewayConfig } from '../tunnel/gateway-lifecycle.js';
 import { getTunnelService } from '../tunnel/tunnel-service.js';
 import { loadTunnelState } from '../tunnel/tunnel-state.js';
-import { isLegacyTunnelHost, markTunnelUpgrade, TUNNEL_INGRESS } from './security/tunnel-ingress.js';
+import { getP2pLinkService } from '../p2p-link/p2p-link-service.js';
+import { isLegacyTunnelHost, markTunnelUpgrade, P2P_INGRESS, TUNNEL_INGRESS } from './security/tunnel-ingress.js';
 
 export interface GatewayServerConfig {
   port: number;
@@ -32,6 +33,7 @@ export interface GatewayServerConfig {
 export class GatewayServer {
   private server?: ServerType;
   private tunnelServer?: ServerType;
+  private p2pServer?: ServerType;
   private extraServers: ServerType[] = [];
   private readonly serverSockets = new Map<ServerType, Set<Socket>>();
   private stopPromise: Promise<void> | null = null;
@@ -92,7 +94,7 @@ export class GatewayServer {
     const app = createHonoApp({ service: this.service, listenHost: bindHost });
 
     const primaryHost = listenHosts[0] ?? bindHost;
-    const attachUpgrade = (server: ServerType, tunnelIngress = false): void => {
+    const attachUpgrade = (server: ServerType, ingressMode: 'local' | 'tunnel' | 'p2p' = 'local'): void => {
       // `@hono/node-server`'s `serve()` returns the underlying `http.Server`.
       const inner = server as unknown as {
         on(event: 'connection', listener: (socket: Socket) => void): void;
@@ -106,16 +108,22 @@ export class GatewayServer {
       });
       inner.on('upgrade', (req, socket, head) => {
         try {
-          if (tunnelIngress) markTunnelUpgrade(req);
-          else if (isLegacyTunnelHost(req.headers.host, loadTunnelState()?.publicUrl)) {
+          if (ingressMode === 'tunnel' || ingressMode === 'p2p') {
+            markTunnelUpgrade(req);
+          } else if (isLegacyTunnelHost(req.headers.host, loadTunnelState()?.publicUrl)) {
             socket.destroy();
             return;
           }
           if (this.service.voiceRealtime.handleUpgrade(req, socket, head)) return;
-          if (this.service.discussionLiveStreams.handleUpgrade(req, socket, head)) return;
+          if (ingressMode !== 'p2p' && this.service.discussionLiveStreams.handleUpgrade(req, socket, head)) return;
           if (this.service.realtime.handleUpgrade(req, socket, head)) return;
-          if ((!tunnelIngress || !isLegacyTunnelHost(req.headers.host, loadTunnelState()?.publicUrl))
-            && handleSiteShareUpgrade(this.service, req, socket, head)) return;
+          if (
+            ingressMode !== 'p2p'
+            && (ingressMode !== 'tunnel' || !isLegacyTunnelHost(req.headers.host, loadTunnelState()?.publicUrl))
+            && handleSiteShareUpgrade(this.service, req, socket, head)
+          ) {
+            return;
+          }
           socket.destroy();
         } catch (err) {
           console.error('[GatewayServer] WebSocket upgrade error:', err);
@@ -142,7 +150,24 @@ export class GatewayServer {
         });
         tunnelServer.once('error', reject);
         this.tunnelServer = tunnelServer;
-        attachUpgrade(tunnelServer, true);
+        attachUpgrade(tunnelServer, 'tunnel');
+      });
+
+      // Dedicated loopback remote-ingress listener for xopc-link-daemon so P2P works
+      // regardless of `gateway.bind` and never inherits loopback trust.
+      await new Promise<void>((resolve, reject) => {
+        const p2pServer = serve({
+          fetch: (request, env) => app.fetch(request, { ...env, [P2P_INGRESS]: true }),
+          port: 0,
+          hostname: '127.0.0.1',
+        }, (address) => {
+          p2pServer.off('error', reject);
+          getP2pLinkService().setIngressPort(address.port);
+          resolve();
+        });
+        p2pServer.once('error', reject);
+        this.p2pServer = p2pServer;
+        attachUpgrade(p2pServer, 'p2p');
       });
     } catch (err) {
       await this.stop();
@@ -215,7 +240,11 @@ export class GatewayServer {
     };
 
     const primaryServer = this.server;
-    const extraServers = this.tunnelServer ? [...this.extraServers, this.tunnelServer] : this.extraServers;
+    const extraServers = [
+      ...this.extraServers,
+      ...(this.tunnelServer ? [this.tunnelServer] : []),
+      ...(this.p2pServer ? [this.p2pServer] : []),
+    ];
     const closePromises = [closeServer(primaryServer), ...extraServers.map(closeServer)];
     const activeServers = [primaryServer, ...extraServers].filter(
       (server): server is ServerType => server !== undefined,
@@ -227,6 +256,9 @@ export class GatewayServer {
       if (this.tunnelServer) await getTunnelService().shutdown().catch((err) => {
         console.error('[GatewayServer] Tunnel shutdown failed:', err);
       });
+      if (this.p2pServer) await getP2pLinkService().shutdown().catch((err) => {
+        console.error('[GatewayServer] P2P link shutdown failed:', err);
+      });
       await this.service.stop();
     } finally {
       for (const server of activeServers) forceCloseServer(server);
@@ -236,6 +268,7 @@ export class GatewayServer {
 
     this.server = undefined;
     this.tunnelServer = undefined;
+    this.p2pServer = undefined;
     this.extraServers = [];
 
     console.log('[GatewayServer] Gateway server stopped');
@@ -252,6 +285,7 @@ export class GatewayServer {
 
     close(this.server);
     close(this.tunnelServer);
+    close(this.p2pServer);
     for (const extra of this.extraServers) {
       close(extra);
     }

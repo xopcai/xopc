@@ -23,7 +23,7 @@ import { chatMediaSource } from '../common/chatMediaSource';
 import { generatedMediaTime } from '../common/generatedMedia';
 import { xopcFormatCaptureTime } from '../common/discussionAudio';
 import { clampVideoTime, fittedVideoFrame, XopcVideoFrameSize } from '../common/videoPreview';
-import { gatewayMediaPlaybackUrl } from '../service/generatedMediaFile';
+import { gatewayMediaPlaybackUrl, removeGeneratedMediaFile, resolveVideoPlaybackSource } from '../service/generatedMediaFile';
 
 @ComponentV2
 export struct XopcPreviewVideo {
@@ -352,10 +352,25 @@ export struct XopcChatMediaView {
     try {
       if (this.inlinePreview && this.activeFile().uri.startsWith('xopc-space:') && (kind === 'audio' || kind === 'video')) {
         const source = chatMediaSource(this.activeFile().uri, this.conversationId);
-        const url = await gatewayMediaPlaybackUrl(source.path);
-        if (generation !== this.generation) return;
-        this.playbackPath = url;
-        if (kind === 'audio') await this.audioPlayer.openUrl(url);
+        if (kind === 'video') {
+          const videoSource = await resolveVideoPlaybackSource(
+            source.path,
+            context.cacheDir,
+            (): boolean => generation === this.generation,
+            'chat-media',
+            '.mp4'
+          );
+          if (generation !== this.generation) {
+            if (videoSource && !/^https?:\/\//i.test(videoSource)) await removeGeneratedMediaFile(videoSource);
+            return;
+          }
+          this.playbackPath = videoSource;
+        } else {
+          const url = await gatewayMediaPlaybackUrl(source.path);
+          if (generation !== this.generation) return;
+          this.playbackPath = url;
+          await this.audioPlayer.openUrl(url);
+        }
         return;
       }
       const bytes = await readChatMedia(this.activeFile(), this.conversationId, context);

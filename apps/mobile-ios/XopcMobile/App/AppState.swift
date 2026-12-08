@@ -54,6 +54,7 @@ final class AppState {
     private var gatewayRefreshTask: Task<Void, Never>?
     private var gatewayTokenExpiry: Date?
     private var gatewayTokenExpiries: [String: Date] = [:]
+    private var resolvedGatewayConfigurations: [String: GatewayConfiguration] = [:]
 
     init(configurationStore: GatewayConfigurationStore = GatewayConfigurationStore()) {
         self.configurationStore = configurationStore
@@ -89,9 +90,9 @@ final class AppState {
     func pairGateway(link: String, onCode: @escaping @MainActor (String) -> Void) async throws {
         let connection = try await GatewayPairingService.shared.pair(link: link, onCode: onCode)
         try Task.checkCancellation()
-        let configuration = GatewayConfiguration(baseURL: connection.baseURL, token: connection.accessToken)
+        let configuration = GatewayConfiguration(baseURL: connection.storedOrigin, token: connection.accessToken)
         if gatewayProfiles.contains(where: {
-            $0.baseURL == connection.baseURL
+            $0.baseURL == connection.storedOrigin
                 && GatewayPairingService.shared.gatewayID(profileID: $0.id) != nil
                 && GatewayPairingService.shared.gatewayID(profileID: $0.id) != connection.gatewayID
         }) {
@@ -100,7 +101,7 @@ final class AppState {
         let previousProfile = gatewayProfiles.first {
             let pairedGatewayID = GatewayPairingService.shared.gatewayID(profileID: $0.id)
             return pairedGatewayID == connection.gatewayID
-                || (pairedGatewayID == nil && $0.baseURL == connection.baseURL)
+                || (pairedGatewayID == nil && $0.baseURL == connection.storedOrigin)
         }
         let profile: GatewayProfile = if let previousProfile {
             try configurationStore.updateProfile(
@@ -117,7 +118,10 @@ final class AppState {
                 await RecentConversationsStore.shared.remove(scope: scope)
                 listCacheRevision += 1
             }
-            gatewayConfiguration = try configurationStore.activateProfile(id: profile.id)
+            _ = try configurationStore.activateProfile(id: profile.id)
+            let resolved = connection.configuration(profileID: profile.id)
+            resolvedGatewayConfigurations[profile.id] = resolved
+            gatewayConfiguration = resolved
             gatewayProfiles = configurationStore.loadProfiles()
             activeGatewayProfileID = profile.id
             connectionStorageError = nil
@@ -158,18 +162,20 @@ final class AppState {
         }
         _ = try configurationStore.updateProfile(
             id: id, name: gatewayProfiles.first(where: { $0.id == id })?.name ?? connection.name,
-            configuration: GatewayConfiguration(baseURL: connection.baseURL, token: connection.accessToken)
+            configuration: GatewayConfiguration(baseURL: connection.storedOrigin, token: connection.accessToken)
         )
+        let resolved = connection.configuration(profileID: id)
+        resolvedGatewayConfigurations[id] = resolved
         gatewayProfiles = configurationStore.loadProfiles()
         gatewayTokenExpiries[id] = connection.accessTokenExpiresAt
         if id == activeGatewayProfileID {
-            gatewayConfiguration = configurationStore.load()
+            gatewayConfiguration = resolved
             if requiredOrigin != nil {
                 connectionStorageError = nil
             }
             scheduleGatewayRefresh(expiry: connection.accessTokenExpiresAt)
         }
-        return GatewayConfiguration(baseURL: connection.baseURL, token: connection.accessToken, localIdentity: id)
+        return resolved
     }
 
     private func refreshActiveGateway() async {
@@ -180,19 +186,6 @@ final class AppState {
         } catch {
             connectionStorageError = error.localizedDescription
         }
-    }
-
-    func refreshGatewayOnForeground() async {
-        guard activeGatewayProfileID != nil else { return }
-        if let gatewayTokenExpiry, gatewayTokenExpiry > Date().addingTimeInterval(120) {
-            do {
-                _ = try await GatewayClient(configuration: gatewayConfiguration).fetchAgents()
-                return
-            } catch is CancellationError {
-                return
-            } catch {}
-        }
-        await refreshActiveGateway()
     }
 
     private func scheduleGatewayRefresh(expiry: Date) {
@@ -209,11 +202,12 @@ final class AppState {
     func activateGatewayProfile(id: String) -> Bool {
         guard id != activeGatewayProfileID else { return false }
         do {
-            gatewayConfiguration = try configurationStore.activateProfile(id: id)
+            let stored = try configurationStore.activateProfile(id: id)
+            gatewayConfiguration = reusableResolvedConfiguration(for: id) ?? stored
             activeGatewayProfileID = id
             connectionStorageError = nil
             clearAllStacksForGatewaySwitch()
-            if let expiry = gatewayTokenExpiries[id] {
+            if let expiry = gatewayTokenExpiries[id], gatewayConfiguration.isUsableForNetwork {
                 scheduleGatewayRefresh(expiry: expiry)
             } else {
                 Task { await refreshActiveGateway() }
@@ -239,9 +233,10 @@ final class AppState {
             Task { await RecentConversationsStore.shared.remove(scope: scope) }
             GatewayPairingService.shared.remove(profileID: id)
             gatewayTokenExpiries.removeValue(forKey: id)
+            resolvedGatewayConfigurations.removeValue(forKey: id)
             gatewayProfiles = configurationStore.loadProfiles()
             activeGatewayProfileID = configurationStore.activeProfileID()
-            gatewayConfiguration = configurationStore.load()
+            gatewayConfiguration = activeGatewayProfileID.flatMap(reusableResolvedConfiguration(for:)) ?? configurationStore.load()
             if wasActive {
                 clearAllStacksForGatewaySwitch()
             }
@@ -250,10 +245,11 @@ final class AppState {
         } catch {
             gatewayProfiles = configurationStore.loadProfiles()
             activeGatewayProfileID = configurationStore.activeProfileID()
-            gatewayConfiguration = configurationStore.load()
+            gatewayConfiguration = activeGatewayProfileID.flatMap(reusableResolvedConfiguration(for:)) ?? configurationStore.load()
             if !gatewayProfiles.contains(where: { $0.id == id }) {
                 GatewayPairingService.shared.remove(profileID: id)
                 gatewayTokenExpiries.removeValue(forKey: id)
+                resolvedGatewayConfigurations.removeValue(forKey: id)
             }
             if wasActive {
                 clearAllStacksForGatewaySwitch()
@@ -339,7 +335,7 @@ extension AppState {
     func refreshSpaces() async {
         loadCachedSpaces()
         let config = gatewayConfiguration
-        guard !config.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard config.isUsableForNetwork else { return }
         let client = GatewayClient(configuration: config)
         async let fetchedSpaces = try? client.fetchSpaces()
         async let fetchedLayout = try? client.fetchSpacesLayout()
@@ -430,9 +426,34 @@ extension AppState {
             connectionStorageError = error.localizedDescription
         }
     }
+
+    func refreshGatewayOnForeground() async {
+        guard activeGatewayProfileID != nil else { return }
+        if gatewayConfiguration.isUsableForNetwork,
+           let gatewayTokenExpiry, gatewayTokenExpiry > Date().addingTimeInterval(120)
+        {
+            do {
+                _ = try await GatewayClient(configuration: gatewayConfiguration).fetchAgents()
+                return
+            } catch is CancellationError {
+                return
+            } catch {}
+        }
+        await refreshActiveGateway()
+    }
 }
 
 private extension AppState {
+    func reusableResolvedConfiguration(for profileID: String) -> GatewayConfiguration? {
+        guard let candidate = resolvedGatewayConfigurations[profileID],
+              candidate.isUsableForNetwork
+        else { return nil }
+        if candidate.baseURL.scheme?.lowercased() == "https" {
+            return candidate
+        }
+        return XopcLinkLoopback.guardToken(for: candidate.baseURL) != nil ? candidate : nil
+    }
+
     func handleGatewayScopeChangeIfNeeded() {
         let scope = ComposerDraftStore.accountScope(gatewayConfiguration)
         guard scope != selectionScope else { return }

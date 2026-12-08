@@ -112,6 +112,7 @@
 		55655885580B957F064BDAE4 /* ConfirmedAnswerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E544E250A14760B5021EDF66 /* ConfirmedAnswerView.swift */; };
 		556F77443BA8346C7D6243B4 /* GatewayClient+Conversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A21ADCB00C6EC5E7859AE32 /* GatewayClient+Conversation.swift */; };
 		55B7DD1306B5B77297E1CE34 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5A904020C27A972B2AB0E31 /* ProfileView.swift */; };
+		563D184BE1FDDD5AB6BD0055 /* XopcLinkFFI.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 918DA07BC29FD7CB4CFAE200 /* XopcLinkFFI.xcframework */; };
 		56A88A5A30A85A778ED0FF1F /* SecretRequestCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 334B54F700E476B9690DCD54 /* SecretRequestCard.swift */; };
 		5822D695F90E6C3187380139 /* AssistantActionPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F182FC3B26A99EE1F41200A /* AssistantActionPanel.swift */; };
 		583C391F9A424C0309F8DB45 /* VoiceNoteSubmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27C3D981C742DEDAF82F956D /* VoiceNoteSubmission.swift */; };
@@ -198,6 +199,7 @@
 		A2782D63508D91F609C9853D /* GatewayPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E928EFA202655C95A0A39C2 /* GatewayPairing.swift */; };
 		A4634B3A857F8F523302E9DA /* GatewayRealtimeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DCADC3BB0092C83B51AC7D8 /* GatewayRealtimeModels.swift */; };
 		A4689CCC595F0C862649C6D4 /* SubscriptionCursorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BB0B080189D526D515C95AF /* SubscriptionCursorTests.swift */; };
+		A4F294291A69D02355C3F0AB /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B910EE37D16E3FC9A3A9C82A /* SystemConfiguration.framework */; };
 		A55CD67811F9A8378ECC7408 /* SpaceQuickSettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BCB79F68334F31B4786B59E /* SpaceQuickSettingsSheet.swift */; };
 		A6983AEEFFB88A14E3ABF5A1 /* SpaceOfflineRecordsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B7B7252E0A4659D6F965615 /* SpaceOfflineRecordsStore.swift */; };
 		A6A69590BE314D5487153752 /* ProjectTaskRoundTripUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 605A9AB9937FE45A97DB7F1B /* ProjectTaskRoundTripUITests.swift */; };
@@ -302,6 +304,7 @@
 		F567A3D8263D2CA2F82AE02E /* ToolApprovalUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86396613790F083C70E92374 /* ToolApprovalUITests.swift */; };
 		F6B9C197D9174116F295F8B6 /* TransientComposerFeedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADF506A4793672A00D0798A7 /* TransientComposerFeedback.swift */; };
 		F70561A5CED65FBC673C7BE9 /* ClarificationWizard.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEA8CB4D8C0DB90A3B30F28C /* ClarificationWizard.swift */; };
+		F889A3CF6E624399901AB663 /* libresolv.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 68BF38C1F77A7638FF8DA7C3 /* libresolv.tbd */; };
 		F9065B5A8ED7BC4C38261110 /* FileTransferPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E9A2F253F1027DFD2F82C1 /* FileTransferPolicy.swift */; };
 		F9485C98DBE7F3F8B3066CDD /* AssistantAvatar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8186761B62DDE65967E51F04 /* AssistantAvatar.swift */; };
 		F9DFA59647FD9FAC1AD8898D /* NoteMarkdownLineMatchers.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC5460F58A6B6751E261B33E /* NoteMarkdownLineMatchers.swift */; };
@@ -499,6 +502,7 @@
 		65101BB9679A52D58EB62AB5 /* ChatImageGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatImageGalleryView.swift; sourceTree = "<group>"; };
 		652621B0564862C06CE9301A /* LoopiIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopiIcon.swift; sourceTree = "<group>"; };
 		66D14A958D5D2CB04CF92AD4 /* PendingVoiceNoteStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingVoiceNoteStore.swift; sourceTree = "<group>"; };
+		68BF38C1F77A7638FF8DA7C3 /* libresolv.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libresolv.tbd; path = usr/lib/libresolv.tbd; sourceTree = SDKROOT; };
 		68D6DBEE6BD1748EC46E67BC /* SpaceBuildTrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceBuildTrackerTests.swift; sourceTree = "<group>"; };
 		69285CF7E1AE830317E3C5DE /* SpaceNativeBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceNativeBridge.swift; sourceTree = "<group>"; };
 		6B06DB8F51F36496D895AC83 /* BottomTabEditorSlotIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BottomTabEditorSlotIcon.swift; sourceTree = "<group>"; };
@@ -539,6 +543,7 @@
 		8EBCC506DE1790000C1526D1 /* NoteMarkdownOperations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteMarkdownOperations.swift; sourceTree = "<group>"; };
 		8FDDA0C2E058A5B28288921F /* ChatImageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatImageLoader.swift; sourceTree = "<group>"; };
 		90227F2F1C9C630E0A6B7AD9 /* DeviceRunSubscriptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceRunSubscriptions.swift; sourceTree = "<group>"; };
+		918DA07BC29FD7CB4CFAE200 /* XopcLinkFFI.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = XopcLinkFFI.xcframework; path = "../../native/xopc-link/dist-mobile/XopcLinkFFI.xcframework"; sourceTree = "<group>"; };
 		926FC63015A024A945849E35 /* ChatSidebarModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSidebarModelsTests.swift; sourceTree = "<group>"; };
 		92A7021BC4A3E77A6449D0CD /* ShareExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ShareExtension.entitlements; sourceTree = "<group>"; };
 		92CDFF585F39B886EE771ED4 /* ConversationsState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationsState.swift; sourceTree = "<group>"; };
@@ -595,6 +600,7 @@
 		B7E9A2F253F1027DFD2F82C1 /* FileTransferPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileTransferPolicy.swift; sourceTree = "<group>"; };
 		B879B5CE4527BAAFD6BF2532 /* AssistantModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantModels.swift; sourceTree = "<group>"; };
 		B90E87E89858B919861655C4 /* SpacesAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpacesAPIClient.swift; sourceTree = "<group>"; };
+		B910EE37D16E3FC9A3A9C82A /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
 		BB35E1B9D6D13305AA2E3C0A /* ExternalIntakeSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalIntakeSheet.swift; sourceTree = "<group>"; };
 		BBF31D5A622F5FAA38FBFABB /* AssistantTaskResults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantTaskResults.swift; sourceTree = "<group>"; };
 		BC7C95F8FE1594E14E57A0EA /* AutomationsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationsView.swift; sourceTree = "<group>"; };
@@ -682,6 +688,9 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				563D184BE1FDDD5AB6BD0055 /* XopcLinkFFI.xcframework in Frameworks */,
+				A4F294291A69D02355C3F0AB /* SystemConfiguration.framework in Frameworks */,
+				F889A3CF6E624399901AB663 /* libresolv.tbd in Frameworks */,
 				EE9CE2E50E27939C0B4B2BF8 /* SwiftDraw in Frameworks */,
 				020B02128615E5E42F520FF4 /* A2UISwiftCore in Frameworks */,
 				B381EE3DC385792FA19D7210 /* A2UISwiftUI in Frameworks */,
@@ -949,6 +958,16 @@
 			path = XopcMobileUITests;
 			sourceTree = "<group>";
 		};
+		5DFC5683EAC5E4DA104875CE /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				68BF38C1F77A7638FF8DA7C3 /* libresolv.tbd */,
+				B910EE37D16E3FC9A3A9C82A /* SystemConfiguration.framework */,
+				918DA07BC29FD7CB4CFAE200 /* XopcLinkFFI.xcframework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 		6C482596A0478CD11EAA5058 /* Models */ = {
 			isa = PBXGroup;
 			children = (
@@ -1100,6 +1119,7 @@
 				29BEE33080CC9F4D8C81B95F /* XopcMobile */,
 				515B638F6516FAFD0CD30B93 /* XopcMobileTests */,
 				5DF46241615F105BC1CDAF72 /* XopcMobileUITests */,
+				5DFC5683EAC5E4DA104875CE /* Frameworks */,
 				C4A2368BF06AC325565BE0E1 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -1699,16 +1719,20 @@
 				CODE_SIGN_ENTITLEMENTS = "$(XOPC_APP_ENTITLEMENTS)";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CURRENT_PROJECT_VERSION = 1;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"../../native/xopc-link/dist-mobile\"",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = XopcMobile/Resources/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = xopc;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking = YES;
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "授权后，助手可在 xopc 前台读取指定时间范围内的日历事件。";
 				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "确认后，助手可以创建日程。";
 				INFOPLIST_KEY_NSCameraUsageDescription = "用于拍摄并发送给助手的图片。";
 				INFOPLIST_KEY_NSContactsUsageDescription = "授权后，助手可以在 xopc 前台按姓名查找联系人。";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "用于通过局域网连接你已配对的 xopc 电脑。";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "授权后，助手可在 xopc 前台使用当前位置查询天气或附近地点。";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于实时语音、语音助手、语音消息和语音笔记。";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "授权后，助手可读取可访问的照片，并在你确认后将照片加入相册。";
@@ -1816,6 +1840,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(BUILT_PRODUCTS_DIR)/include";
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 6.0;
@@ -1869,16 +1894,20 @@
 				"CODE_SIGN_STYLE[sdk=iphoneos*]" = "$(XOPC_IOS_CODE_SIGN_STYLE)";
 				CURRENT_PROJECT_VERSION = 1;
 				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = "$(XOPC_IOS_DEVELOPMENT_TEAM)";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"../../native/xopc-link/dist-mobile\"",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = XopcMobile/Resources/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = xopc;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking = YES;
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "授权后，助手可在 xopc 前台读取指定时间范围内的日历事件。";
 				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "确认后，助手可以创建日程。";
 				INFOPLIST_KEY_NSCameraUsageDescription = "用于拍摄并发送给助手的图片。";
 				INFOPLIST_KEY_NSContactsUsageDescription = "授权后，助手可以在 xopc 前台按姓名查找联系人。";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "用于通过局域网连接你已配对的 xopc 电脑。";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "授权后，助手可在 xopc 前台使用当前位置查询天气或附近地点。";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于实时语音、语音助手、语音消息和语音笔记。";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "授权后，助手可读取可访问的照片，并在你确认后将照片加入相册。";
@@ -2006,6 +2035,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(BUILT_PRODUCTS_DIR)/include";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 6.0;

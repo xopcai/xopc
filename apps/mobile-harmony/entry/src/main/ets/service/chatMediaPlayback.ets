@@ -1,6 +1,7 @@
 import { media } from '@kit.MediaKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { audio } from '@kit.AudioKit';
+import { xopcLinkTransport } from './xopcLinkNative';
 
 export type XopcChatMediaPlaybackResult = 'completed' | 'failed' | 'interrupted';
 
@@ -92,8 +93,15 @@ export class XopcChatMediaPlayback {
             event.hintType === audio.InterruptHint.INTERRUPT_HINT_STOP)) options.onInterrupt?.();
         });
       }
-      if (remote) player.url = source;
-      else if (this.file) player.fdSrc = { fd: this.file.fd, offset: 0, length };
+      if (remote) {
+        const guardHeaders = xopcLinkTransport.applyLocalGuardHeaders(source, {});
+        if (Object.keys(guardHeaders).length > 0) {
+          const mediaSource = media.createMediaSourceWithUrl(source, guardHeaders);
+          await player.setMediaSource(mediaSource);
+        } else {
+          player.url = source;
+        }
+      } else if (this.file) player.fdSrc = { fd: this.file.fd, offset: 0, length };
     } catch (error) { this.fail(error as Error, generation, options); }
   }
 

@@ -17,10 +17,36 @@ export type DaemonAdminCommand =
   | { cmd: 'shutdown' };
 
 export type DaemonEvent =
-  | { event: 'ready'; endpoint_id: string; endpoint_addr: unknown }
-  | { event: 'status'; endpoint_id: string; allowed_peers: number; active_peers: P2pPeerPathSnapshot[] }
-  | { event: 'ok'; cmd: string; detail?: string | null }
-  | { event: 'error'; message: string };
+  | { id?: number; event: 'ready'; endpoint_id: string; endpoint_addr: unknown }
+  | { id?: number; event: 'status'; endpoint_id: string; allowed_peers: number; active_peers: P2pPeerPathSnapshot[] }
+  | { id?: number; event: 'ok'; cmd: string; detail?: string | null }
+  | { id?: number; event: 'error'; message: string };
+
+const DAEMON_ENV_ALLOWLIST = [
+  'PATH',
+  'HOME',
+  'USERPROFILE',
+  'RUST_LOG',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'no_proxy',
+  'SSL_CERT_FILE',
+  ...(process.platform === 'win32' ? ['SystemRoot', 'SYSTEMROOT', 'TMP', 'TEMP'] : []),
+] as const;
+
+export function buildDaemonProcessEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const filtered: NodeJS.ProcessEnv = {};
+  for (const key of DAEMON_ENV_ALLOWLIST) {
+    const value = source[key];
+    if (value !== undefined) {
+      filtered[key] = value;
+    }
+  }
+  return filtered;
+}
 
 export type SpawnP2pLinkDaemonOptions = {
   binaryPath: string;
@@ -68,7 +94,7 @@ export async function spawnP2pLinkDaemon(
     args.push('--allow-peer', peer);
   }
 
-  const child = spawnStdioProcess({ program: opts.binaryPath, args });
+  const child = spawnStdioProcess({ program: opts.binaryPath, args, env: buildDaemonProcessEnv() });
 
   if (!child.stdin || !child.stdout || !child.stderr) {
     child.kill('SIGKILL');
@@ -88,15 +114,17 @@ export async function spawnP2pLinkDaemon(
     timer: ReturnType<typeof setTimeout>;
   };
 
-  const pendingReplies: PendingReply[] = [];
+  const pendingReplies = new Map<number, PendingReply>();
+  let nextCmdId = 1;
   let closed = false;
+  let readyReceived = false;
 
   const failAllPending = (reason: string) => {
-    while (pendingReplies.length > 0) {
-      const next = pendingReplies.shift()!;
+    for (const next of pendingReplies.values()) {
       clearTimeout(next.timer);
       next.reject(new Error(reason));
     }
+    pendingReplies.clear();
   };
 
   let readyResolve: ((ev: Extract<DaemonEvent, { event: 'ready' }>) => void) | null = null;
@@ -130,6 +158,7 @@ export async function spawnP2pLinkDaemon(
     }
 
     if (parsed.event === 'ready' && readyResolve) {
+      readyReceived = true;
       clearTimeout(readyTimeout);
       const resolve = readyResolve;
       readyResolve = null;
@@ -138,8 +167,23 @@ export async function spawnP2pLinkDaemon(
       return;
     }
 
-    const waiter = pendingReplies.shift();
-    if (waiter) {
+    if (typeof parsed.id === 'number') {
+      const waiter = pendingReplies.get(parsed.id);
+      if (waiter) {
+        pendingReplies.delete(parsed.id);
+        clearTimeout(waiter.timer);
+        waiter.resolve(parsed);
+      } else {
+        log.debug({ pid: child.pid, id: parsed.id, event: parsed.event }, 'Ignoring unmatched/late xopc-link-daemon reply');
+      }
+      return;
+    }
+
+    // Legacy fallback when an older daemon omits the correlation id.
+    const oldest = pendingReplies.entries().next();
+    if (!oldest.done) {
+      const [id, waiter] = oldest.value;
+      pendingReplies.delete(id);
       clearTimeout(waiter.timer);
       waiter.resolve(parsed);
     }
@@ -169,7 +213,9 @@ export async function spawnP2pLinkDaemon(
       reject(new Error(`xopc-link-daemon exited before ready (code=${code ?? 'null'}, signal=${signal ?? 'null'})`));
     }
     failAllPending(`xopc-link-daemon exited (code=${code ?? 'null'}, signal=${signal ?? 'null'})`);
-    opts.onExit?.(code, signal);
+    if (readyReceived) {
+      opts.onExit?.(code, signal);
+    }
   });
 
   const ready = await readyPromise;
@@ -178,18 +224,17 @@ export async function spawnP2pLinkDaemon(
     if (closed || !child.stdin?.writable) {
       return Promise.reject(new Error('xopc-link-daemon is not running'));
     }
+    const id = nextCmdId++;
     return new Promise<DaemonEvent>((resolve, reject) => {
       const timer = setTimeout(() => {
-        const idx = pendingReplies.findIndex((p) => p.timer === timer);
-        if (idx >= 0) pendingReplies.splice(idx, 1);
+        pendingReplies.delete(id);
         reject(new Error(`xopc-link-daemon command timed out: ${cmd.cmd}`));
       }, 5_000);
-      pendingReplies.push({ resolve, reject, timer });
+      pendingReplies.set(id, { resolve, reject, timer });
       try {
-        child.stdin!.write(`${JSON.stringify(cmd)}\n`);
+        child.stdin!.write(`${JSON.stringify({ id, ...cmd })}\n`);
       } catch (err) {
-        const idx = pendingReplies.findIndex((p) => p.timer === timer);
-        if (idx >= 0) pendingReplies.splice(idx, 1);
+        pendingReplies.delete(id);
         clearTimeout(timer);
         reject(err instanceof Error ? err : new Error(String(err)));
       }

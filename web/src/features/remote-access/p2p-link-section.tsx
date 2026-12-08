@@ -1,11 +1,12 @@
-import { ArrowRight, Loader2, Power, Radio, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
+import { ArrowRight, Loader2, Power, Radio, RefreshCw, ShieldCheck, Smartphone, Wifi } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import useSWR from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
 
 import { Button } from '@/components/ui/button';
 import { CopyTextRow } from '@/components/ui/copy-text-row';
 import { Skeleton } from '@/components/ui/skeleton';
+import { DEVICE_PAIRING_READINESS_KEY } from '@/features/endpoint-tools/device-access-api';
 import {
   fetchP2pLinkStatus,
   startP2pLink,
@@ -52,7 +53,9 @@ export function P2pLinkSection({ showConnectionGuide = false }: { showConnection
     [language, t.copyEndpointId, t.copied],
   );
   const hasToken = Boolean(useGatewayStore((s) => s.conversationId));
+  const { mutate: mutateGlobal } = useSWRConfig();
   const [busy, setBusy] = useState(false);
+  const [probing, setProbing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const { data, error: statusError, mutate, isLoading, isValidating } = useSWR(
@@ -66,6 +69,9 @@ export function P2pLinkSection({ showConnectionGuide = false }: { showConnection
     const handler = (event: Event) => {
       const detail = (event as CustomEvent<P2pLinkStatusResponse>).detail;
       if (detail && typeof detail.state === 'string') {
+        if (detail.state === 'running') {
+          setError(null);
+        }
         void mutate(detail, { revalidate: false });
       }
     };
@@ -104,13 +110,15 @@ export function P2pLinkSection({ showConnectionGuide = false }: { showConnection
           autoStart: autoStart ?? data?.config.autoStart ?? true,
         });
         await mutate(next, { revalidate: false });
+        void mutateGlobal('exposure-status');
+        void mutateGlobal(DEVICE_PAIRING_READINESS_KEY);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
         setBusy(false);
       }
     },
-    [data?.config.autoStart, mutate],
+    [data?.config.autoStart, mutate, mutateGlobal],
   );
 
   const onStop = useCallback(async () => {
@@ -119,22 +127,36 @@ export function P2pLinkSection({ showConnectionGuide = false }: { showConnection
     try {
       const next = await stopP2pLink();
       await mutate(next, { revalidate: false });
+      void mutateGlobal('exposure-status');
+      void mutateGlobal(DEVICE_PAIRING_READINESS_KEY);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
-  }, [mutate]);
+  }, [mutate, mutateGlobal]);
 
-  const onRefresh = useCallback(async () => {
+  const onRefreshStatus = useCallback(async () => {
     setError(null);
     try {
-      if (running) await triggerP2pLinkNetworkRefresh();
       await mutate();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [mutate, running]);
+  }, [mutate]);
+
+  const onReprobeNetwork = useCallback(async () => {
+    setProbing(true);
+    setError(null);
+    try {
+      await triggerP2pLinkNetworkRefresh();
+      await mutate();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setProbing(false);
+    }
+  }, [mutate]);
 
   const onToggleAutoStart = useCallback(async () => {
     if (!data) return;
@@ -207,15 +229,25 @@ export function P2pLinkSection({ showConnectionGuide = false }: { showConnection
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   variant="ghost"
-                  disabled={busy || isValidating}
-                  onClick={() => void onRefresh()}
+                  disabled={busy || probing || isValidating}
+                  onClick={() => void onRefreshStatus()}
                 >
                   <RefreshCw className={cn('size-3.5', isValidating && 'animate-spin')} aria-hidden />
                   {t.refresh}
                 </Button>
+                {running ? (
+                  <Button
+                    variant="ghost"
+                    disabled={busy || probing}
+                    onClick={() => void onReprobeNetwork()}
+                  >
+                    {probing ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Wifi className="size-3.5" aria-hidden />}
+                    {t.reprobeNetwork}
+                  </Button>
+                ) : null}
                 {running || connecting ? (
                   <Button variant="secondary" disabled={busy} onClick={() => void onStop()}>
                     {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Power className="size-3.5" aria-hidden />}

@@ -38,15 +38,30 @@ extension DeviceDataTools {
         return root.resolvingSymlinksInPath()
     }
 
-    private static func artifactHTTPURL(_ rawURL: String?) -> URL? {
+    nonisolated static func artifactHTTPURL(_ rawURL: String?) -> URL? {
         guard let rawURL, let url = URL(string: rawURL),
-              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https"
+              let scheme = url.scheme?.lowercased(), url.host != nil,
+              url.user == nil, url.password == nil
         else { return nil }
-        return url
+        if scheme == "https" {
+            return url
+        }
+        // Only allow cleartext HTTP when targeting a registered XOPC Link loopback proxy.
+        if scheme == "http", XopcLinkLoopback.guardToken(for: url) != nil {
+            return url
+        }
+        return nil
     }
 
     private static func artifactSuccess(_ result: [String: Any]) throws -> Data {
         try JSONSerialization.data(withJSONObject: ["type": "json", "value": ["ok": true, "result": result]])
+    }
+
+    private static func sendArtifactRequest(_ request: URLRequest, url: URL) async throws -> (Data, URLResponse) {
+        var prepared = request
+        XopcLinkLoopback.apply(to: &prepared)
+        let session = XopcLinkLoopback.guardToken(for: url) == nil ? noRedirectSession : XopcLinkLoopback.session
+        return try await session.data(for: prepared)
     }
 
     private static func expectedArtifactDigest(_ arguments: DeviceDataRequest.Arguments) -> String? {
@@ -96,7 +111,7 @@ extension DeviceDataTools {
         put.httpBody = data
         put.setValue(mimeType, forHTTPHeaderField: "Content-Type")
         put.setValue(digest, forHTTPHeaderField: "X-Artifact-Sha256")
-        let (_, response) = try await Self.noRedirectSession.data(for: put)
+        let (_, response) = try await Self.sendArtifactRequest(put, url: uploadURL)
         guard let httpRes = response as? HTTPURLResponse, (200 ... 299).contains(httpRes.statusCode) else {
             return try JSONSerialization.data(withJSONObject: ["type": "json", "value": ["ok": false, "error": "ARTIFACT_UPLOAD_FAILED"]])
         }
@@ -136,7 +151,7 @@ extension DeviceDataTools {
         }
         var getReq = URLRequest(url: downloadURL)
         getReq.httpMethod = "GET"
-        guard let (data, response) = try? await Self.noRedirectSession.data(for: getReq),
+        guard let (data, response) = try? await Self.sendArtifactRequest(getReq, url: downloadURL),
               let httpRes = response as? HTTPURLResponse, (200 ... 299).contains(httpRes.statusCode)
         else {
             return try JSONSerialization.data(withJSONObject: ["type": "json", "value": ["ok": false, "error": "ARTIFACT_DOWNLOAD_FAILED"]])

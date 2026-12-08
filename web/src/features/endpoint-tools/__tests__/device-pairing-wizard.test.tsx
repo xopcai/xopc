@@ -21,6 +21,7 @@ import {
   openBrowserExtension,
 } from '@/features/settings/browser/browser-control-api';
 import { DevicePairingWizard } from '../device-pairing-wizard';
+import { encodeMobilePairQr } from '@/features/tunnel/mobile-pair-qr';
 
 vi.mock('../device-access-api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../device-access-api')>(),
@@ -74,6 +75,88 @@ afterEach(() => {
 });
 
 describe('DevicePairingWizard chooser & state awareness', () => {
+  it('uses the v5 invitation and lists XOPC Link first while HTTPS is also configured', async () => {
+    const routes: DevicePairingReadiness['routes'] = [
+      { id: 'public', kind: 'xopc-secure-link', url: 'https://gateway.frp.xopc.ai' },
+    ];
+    const universalLinkV5 = 'https://link.xopc.ai/c#v5';
+    vi.mocked(createDevicePairingSetup).mockResolvedValueOnce({
+      kind: 'ready',
+      setup: { id: 'p2p-setup', targetKind: 'mobile', universalLink: 'https://link.xopc.ai/c#v4',
+        universalLinkV5, expiresAt: Date.now() + 600_000, routes },
+    });
+
+    await renderWizard({ protocolVersion: 3, ready: true, routes }, 'mobile');
+
+    expect(encodeMobilePairQr).toHaveBeenCalledWith(universalLinkV5);
+    const m = messages(useLocaleStore.getState().language);
+    const routeSection = document.body.querySelector('section[aria-label="' + m.endpointToolsSettings.deviceAccess.mobileRoutes.title + '"]');
+    expect(routeSection?.querySelector('p')?.textContent).toContain(m.remoteAccess.p2pLink.title);
+    expect(routeSection?.querySelector('details')?.textContent).toContain(routes[0].url);
+
+    // Clicking the legacy v4 fallback toggle switches QR to universalLink and back.
+    const toggleBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((btn) =>
+      btn.textContent?.includes(m.remoteAccess.p2pLink.useLegacyQr),
+    );
+    expect(toggleBtn).toBeDefined();
+    await act(async () => {
+      toggleBtn!.click();
+      await Promise.resolve();
+    });
+    expect(encodeMobilePairQr).toHaveBeenLastCalledWith('https://link.xopc.ai/c#v4');
+    expect(toggleBtn?.textContent).toContain(m.remoteAccess.p2pLink.useDirectQr);
+  });
+
+  it('does not enter an infinite setup loop for remote Chrome when only P2P is active', async () => {
+    await renderWizard({
+      protocolVersion: 3,
+      ready: true,
+      mobileReady: true,
+      browserReady: false,
+      routes: [],
+      devices: {
+        mobileCount: 0,
+        mobileOnlineCount: 0,
+        localBrowserConnected: true,
+        browserConnectedCount: 1,
+        remoteBrowserConnectedCount: 0,
+      },
+    });
+    const copy = messages(useLocaleStore.getState().language).endpointToolsSettings.deviceAccess;
+    const remoteBrowserBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((btn) =>
+      btn.textContent?.includes(copy.remoteBrowserTitle),
+    );
+    expect(remoteBrowserBtn).toBeDefined();
+    await act(async () => {
+      remoteBrowserBtn!.click();
+      await Promise.resolve();
+    });
+    const continueBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((btn) =>
+      btn.textContent?.includes(copy.browserReady),
+    );
+    expect(continueBtn).toBeDefined();
+    await act(async () => {
+      continueBtn!.click();
+      await Promise.resolve();
+    });
+    expect(createDevicePairingSetup).not.toHaveBeenCalled();
+    expect(document.body.querySelector('[data-testid="route-setup-mock"]')).not.toBeNull();
+  });
+
+  it('offers Direct P2P in alternative route choices when no mobile route is configured', async () => {
+    const m = messages(useLocaleStore.getState().language);
+    await renderWizard({ protocolVersion: 3, ready: false, mobileReady: false, browserReady: false, routes: [] }, 'mobile');
+    const existingBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((btn) =>
+      btn.textContent?.includes(m.endpointToolsSettings.deviceAccess.flow.existing),
+    );
+    expect(existingBtn).toBeDefined();
+    await act(async () => {
+      existingBtn!.click();
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain(m.remoteAccess.p2pLink.title);
+  });
+
   it('describes the routes encoded in the mobile invitation in their attempted order', async () => {
     const copy = messages(useLocaleStore.getState().language).endpointToolsSettings.deviceAccess;
     const routes: DevicePairingReadiness['routes'] = [

@@ -144,3 +144,4 @@ apps/mobile-harmony/entry/.cxx/
 
 # Rust native xopc-link build artifacts
 /native/xopc-link/target/
+/native/xopc-link/dist-mobile/

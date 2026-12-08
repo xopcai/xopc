@@ -68,6 +68,7 @@
     <string name="gateways_route_current">当前线路</string>
     <string name="gateways_route_tailscale">Tailscale</string>
     <string name="gateways_route_public">公网隧道（FRP）</string>
+    <string name="gateways_route_p2p">XOPC Link</string>
     <string name="gateways_route_https">自定义 HTTPS</string>
     <string name="gateways_route_failed">无法连接所选线路，仍使用当前线路。</string>
     <string name="gateways_checking">正在检查连接…</string>

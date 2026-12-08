@@ -7,6 +7,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { realtimeClient } from '../service/realtimeClient';
 import { gatewaySession } from '../service/gatewaySession';
+import { xopcLinkTransport } from '../service/xopcLinkNative';
 import { appSettings } from '../service/settings';
 import { xopcSurfaceBackgroundHex } from '../common/themePalette';
 import { voiceCapture } from '../service/voiceCapture';
@@ -27,6 +28,7 @@ export default class EntryAbility extends UIAbility {
   private mainWindow?: window.Window;
   private suspendDelayId: number = -1;
   private suspendFallbackTimer: number = -1;
+  private wasBackgrounded: boolean = false;
   private cancelSuspendDelay(): void {
     clearTimeout(this.suspendFallbackTimer);
     this.suspendFallbackTimer = -1;
@@ -94,6 +96,12 @@ export default class EntryAbility extends UIAbility {
     this.cancelSuspendDelay();
     gatewaySession.setForeground(true);
     layoutState.foreground = true;
+    if (this.wasBackgrounded) {
+      this.wasBackgrounded = false;
+      if (xopcLinkTransport.hasActiveRuntime()) {
+        void xopcLinkTransport.notifyNetworkChanged().catch((_error: Error): void => {});
+      }
+    }
     generatedMusicPlayback.onForeground();
     voiceCall.onForeground();
     if (gatewaySession.currentProfile()) realtimeClient.onAppForegroundChanged(true);
@@ -101,6 +109,7 @@ export default class EntryAbility extends UIAbility {
     notificationNavigation.flush();
   }
   onBackground(): void {
+    this.wasBackgrounded = true;
     generatedMusicPlayback.checkpoint();
     const locationPermission: boolean = hasActiveDeviceLocationPermissionRequest();
     const deviceDataInteraction: boolean = hasActiveDeviceDataPicker();
@@ -141,6 +150,7 @@ export default class EntryAbility extends UIAbility {
     this.cancelSuspendDelay();
     void generatedMusicPlayback.shutdown();
     voiceCall.end(); realtimeClient.reset(); voiceCapture.cancel(); chatReadAloud.stop();
+    void xopcLinkTransport.close().catch((_error: Error): void => {});
   }
   onWindowStageCreate(stage: window.WindowStage): void {
     this.restoreAndLoad(stage);

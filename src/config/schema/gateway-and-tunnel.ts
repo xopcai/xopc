@@ -134,6 +134,13 @@ export const P2pLinkConfigSchema = z
     discoveryUrl: P2pLinkHttpsUrlSchema.default('https://discovery.xopc.ai/pkarr'),
     disableRelays: z.boolean().default(false),
   })
+  .refine(
+    (cfg) => cfg.disableRelays || cfg.relayUrls.length > 0,
+    {
+      message: 'At least one HTTPS relay URL is required unless disableRelays is true',
+      path: ['relayUrls'],
+    },
+  )
   .prefault({});
 
 export type P2pLinkConfig = z.infer<typeof P2pLinkConfigSchema>;

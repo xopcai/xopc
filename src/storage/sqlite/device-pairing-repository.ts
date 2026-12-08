@@ -75,3 +75,18 @@ export function isDevicePairingSetupActive(pairingId: string, now = Date.now()):
   `).get(pairingId, now);
   return Boolean(row);
 }
+
+/** Returns the latest expiry timestamp among active mobile pairing setups, or null if none remain. */
+export function getMaxActiveMobilePairingExpiresAt(now = Date.now()): number | null {
+  const row = getSqliteDatabase().prepare(`
+    SELECT MAX(s.expires_at) AS max_expires_at
+    FROM device_pairing_sessions s
+    LEFT JOIN device_pairing_requests r ON r.pairing_id = s.pairing_id
+    WHERE s.target_kind = 'mobile'
+      AND s.consumed_at IS NULL
+      AND s.attempts_remaining > 0
+      AND s.expires_at > ?
+      AND (r.request_id IS NULL OR r.status IN ('pending', 'approved'))
+  `).get(now) as { max_expires_at: number | null } | undefined;
+  return typeof row?.max_expires_at === 'number' ? row.max_expires_at : null;
+}

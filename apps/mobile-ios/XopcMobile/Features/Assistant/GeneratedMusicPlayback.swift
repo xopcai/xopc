@@ -51,8 +51,13 @@ final class GeneratedMusicPlayback {
     @ObservationIgnored private var downloader: (() async throws -> URL)?
     @ObservationIgnored private var playWhenReady = true
     @ObservationIgnored private var remoteTargets: [(MPRemoteCommand, Any)] = []
+    @ObservationIgnored private nonisolated(unsafe) var temporaryPlaybackURL: URL?
 
     private init() {}
+
+    deinit {
+        GatewayClient.cleanupTemporaryPlaybackURL(temporaryPlaybackURL)
+    }
 
     func play(_ track: GeneratedMusicTrack, streaming: @escaping () async throws -> URL,
               downloading: @escaping () async throws -> URL)
@@ -158,37 +163,55 @@ final class GeneratedMusicPlayback {
         phase = .loading
         playWhenReady = true
         load = Task {
+            var fetchedURL: URL?
             do {
                 let url = try await stream()
+                fetchedURL = url
                 try Task.checkCancellation()
-                let item = AVPlayerItem(url: url)
-                let audio = AVPlayer(playerItem: item)
-                player = audio
-                observeCompletion(of: item)
-                // Readiness includes remote metadata, which may require a request near the end of the file.
-                while item.status == .unknown {
-                    try await Task.sleep(for: .milliseconds(100))
-                }
-                guard item.status == .readyToPlay else { throw GatewayClientError.invalidResponse }
-                let seconds = item.duration.seconds
-                if seconds.isFinite, seconds > 0 {
-                    duration = seconds
-                }
-                let saved = UserDefaults.standard.double(forKey: "music.position.\(track.key)")
-                position = saved < duration ? saved : 0
-                if position > 0 {
-                    await audio.seek(to: CMTime(seconds: position, preferredTimescale: 600))
-                }
-                try Task.checkCancellation()
-                phase = .paused
-                if playWhenReady {
-                    resume()
-                }
+                try await activateLoadedTrack(track, url: url)
             } catch {
-                if !Task.isCancelled {
+                if Task.isCancelled {
+                    cleanupCancelledLoad(url: fetchedURL)
+                } else {
                     fail()
                 }
             }
+        }
+    }
+
+    private func activateLoadedTrack(_ track: GeneratedMusicTrack, url: URL) async throws {
+        temporaryPlaybackURL = url.isFileURL ? url : nil
+        let item = AVPlayerItem(url: url)
+        let audio = AVPlayer(playerItem: item)
+        player = audio
+        observeCompletion(of: item)
+        // Readiness includes remote metadata, which may require a request near the end of the file.
+        while item.status == .unknown {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard item.status == .readyToPlay else { throw GatewayClientError.invalidResponse }
+        let seconds = item.duration.seconds
+        if seconds.isFinite, seconds > 0 {
+            duration = seconds
+        }
+        let saved = UserDefaults.standard.double(forKey: "music.position.\(track.key)")
+        position = saved < duration ? saved : 0
+        if position > 0 {
+            await audio.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+        }
+        try Task.checkCancellation()
+        phase = .paused
+        if playWhenReady {
+            resume()
+        }
+    }
+
+    private func cleanupCancelledLoad(url: URL?) {
+        guard let url else { return }
+        if temporaryPlaybackURL == url {
+            releasePlayer()
+        } else {
+            GatewayClient.cleanupTemporaryPlaybackURL(url)
         }
     }
 
@@ -290,6 +313,8 @@ final class GeneratedMusicPlayback {
         observers.removeAll()
         player?.pause()
         player = nil
+        GatewayClient.cleanupTemporaryPlaybackURL(temporaryPlaybackURL)
+        temporaryPlaybackURL = nil
     }
 
     private func savePosition() {

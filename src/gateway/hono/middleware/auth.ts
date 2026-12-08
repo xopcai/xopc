@@ -28,7 +28,7 @@ import {
 import { isChromeExtensionOrigin } from '../../security/origin-check.js';
 import { authenticateMediaPlaybackTicket } from '../../security/media-playback-ticket.js';
 import { setGatewayPrincipal } from '../../security/gateway-principal.js';
-import { isTunnelIngress } from '../../security/tunnel-ingress.js';
+import { isP2pIngress, isTunnelIngress, resolveP2pIngressPeerId } from '../../security/tunnel-ingress.js';
 import { getTunnelBrowserOrigin, TUNNEL_BROWSER_PREFIX } from '../../security/tunnel-browser.js';
 import { createLogger, logAuthEvent } from '../../../utils/logger.js';
 
@@ -138,7 +138,9 @@ export function auth(config?: AuthConfig) {
   const { getGatewayAuth: readGatewayAuth, getResolvedAuth, getTrustedProxyContext, isPublicTunnelEnabled } = config || {};
   return createMiddleware(async (c, next) => {
     const tunnelIngress = isTunnelIngress(c);
-    const publicTunnel = tunnelIngress || isPublicTunnelEnabled?.() === true;
+    const p2pIngress = isP2pIngress(c);
+    const remoteIngress = tunnelIngress || p2pIngress;
+    const publicTunnel = remoteIngress || isPublicTunnelEnabled?.() === true;
     const getGatewayAuth = () => {
       const current = readGatewayAuth?.();
       return publicTunnel
@@ -155,7 +157,7 @@ export function auth(config?: AuthConfig) {
       return c.json({ error: 'Unauthorized', code: 'unsafe_tunnel_auth' }, 401);
     }
 
-    if (!tunnelIngress && authMode === 'trusted-proxy') {
+    if (!remoteIngress && authMode === 'trusted-proxy') {
       const proxyContext = getTrustedProxyContext?.();
       const trustedProxies = proxyContext?.trustedProxies;
       const trustedProxyConfig = resolvedAuth?.trustedProxy;
@@ -214,7 +216,7 @@ export function auth(config?: AuthConfig) {
       return;
     }
 
-    if (!tunnelIngress && authMode === 'none') {
+    if (!remoteIngress && authMode === 'none') {
       setGatewayPrincipal(c, {
         kind: 'owner',
         principalId: 'gateway-owner',
@@ -224,13 +226,18 @@ export function auth(config?: AuthConfig) {
     }
 
     const expectedCredential = resolveExpectedCredential(resolvedAuth);
-    if (!tunnelIngress && !expectedCredential) {
+    if (!remoteIngress && !expectedCredential) {
       log.error({ path: c.req.path, method: c.req.method, authMode }, 'HTTP auth rejected: credential is unavailable');
       return c.json({ error: 'Unauthorized', code: 'auth_unconfigured' }, 401);
     }
 
     const proxyContext = getTrustedProxyContext?.();
-    const clientIp = tunnelIngress ? resolveMiddlewareClientIp(c) : resolveMiddlewareClientIp(c, proxyContext?.trustedProxies, proxyContext?.allowRealIpFallback);
+    const p2pPeerId = resolveP2pIngressPeerId(c);
+    const clientIp = p2pPeerId
+      ? `p2p:${p2pPeerId}`
+      : remoteIngress
+        ? resolveMiddlewareClientIp(c)
+        : resolveMiddlewareClientIp(c, proxyContext?.trustedProxies, proxyContext?.allowRealIpFallback);
     const origin = c.req.header('origin');
     const rl = buildRateLimitContext(getGatewayAuth, clientIp, origin, publicTunnel);
 
@@ -241,7 +248,7 @@ export function auth(config?: AuthConfig) {
       setGatewayPrincipal(c, principal);
       return next();
     }
-    const browserCookie = readBrowserSessionCookie(c);
+    const browserCookie = p2pIngress ? undefined : readBrowserSessionCookie(c);
     if (!authHeader && browserCookie) {
       if (!browserCookieRequestAllowed(c)) return c.json({ error: 'Forbidden', code: 'csrf_rejected' }, 403);
       const tunnelOrigin = tunnelIngress ? getTunnelBrowserOrigin() : undefined;
@@ -267,7 +274,7 @@ export function auth(config?: AuthConfig) {
 
     const browserExtensionOrigin = isChromeExtensionOrigin(origin) ? origin!.toLowerCase() : undefined;
 
-    if (!tunnelIngress && expectedCredential && providedCredential && validateCredential(providedCredential, expectedCredential)) {
+    if (!remoteIngress && expectedCredential && providedCredential && validateCredential(providedCredential, expectedCredential)) {
       if (browserExtensionOrigin) {
         return c.json({ error: 'Forbidden', code: 'device_credential_required' }, 403);
       }
@@ -286,7 +293,7 @@ export function auth(config?: AuthConfig) {
       : undefined;
     if (deviceIdentity) {
       const device = getDevice(deviceIdentity.deviceId);
-      if (tunnelIngress && (!device || deviceIdentity.scopes.includes('gateway.admin'))) {
+      if (remoteIngress && (!device || deviceIdentity.scopes.includes('gateway.admin'))) {
         return c.json({ error: 'Forbidden', code: 'device_credential_required' }, 403);
       }
       if (browserExtensionOrigin && (

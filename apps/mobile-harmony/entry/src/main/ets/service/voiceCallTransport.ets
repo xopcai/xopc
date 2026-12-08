@@ -1,4 +1,6 @@
 import { connectionProof } from './requestProof';
+import { xopcLinkTransport } from './xopcLinkNative';
+import { gatewayWebSocketOrigin } from './transport';
 import { connection, webSocket } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { systemDateTime } from '@kit.BasicServicesKit';
@@ -70,14 +72,15 @@ export class XopcVoiceCallTransport {
   constructor(callbacks: XopcVoiceTransportCallbacks) { this.callbacks = callbacks; }
 
   async connect(origin: string, session: XopcVoiceSession, preferProxy: boolean = false): Promise<void> {
-    if (!origin.startsWith('https://') || session.protocolVersion !== XOPC_VOICE_PROTOCOL_VERSION
+    if (session.protocolVersion !== XOPC_VOICE_PROTOCOL_VERSION
       || session.inputFormat.sampleRate !== 16000 || session.websocketPath !== '/api/voice/realtime/v3/ws') throw new Error('SECURE_ROUTE_REQUIRED');
+    const socketOrigin = gatewayWebSocketOrigin(origin);
     await this.close();
     const generation = ++this.generation;
     this.sessionStartSent = false; this.closed = false; this.ready = false; this.session = session; this.eventSeq = 0; this.audioSeq = 0;
     this.inputMuted = true; this.rotateUtterance(); this.lastPing = 0;
-    const direct = origin.replace(/^https:/, 'wss:') + session.websocketPath;
-    const proxy = origin.replace(/^https:/, 'wss:') + XOPC_VOICE_PROXY_WS_PATH;
+    const direct = socketOrigin + session.websocketPath;
+    const proxy = socketOrigin + XOPC_VOICE_PROXY_WS_PATH;
     try { await this.open(preferProxy ? proxy : direct, generation); }
     catch (error) {
       if (generation !== this.generation) throw new Error('CANCELLED');
@@ -294,6 +297,9 @@ export class XopcVoiceCallTransport {
         if (!hadNetwork) return;
         const started = systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false);
         hilog.info(0x0000, 'XopcVoice', 'Voice default network changed');
+        if (xopcLinkTransport.hasActiveRuntime()) {
+          void xopcLinkTransport.notifyNetworkChanged().catch((_error: Error): void => {});
+        }
         this.ping(started);
         clearTimeout(this.pathProbe);
         this.pathProbe = setTimeout((): void => {

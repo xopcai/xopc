@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -58,7 +59,7 @@ function saveP2pPeerBindings(bindings: P2pLinkPeerBinding[], peersPath: string):
   const dir = dirname(peersPath);
   mkdirSync(dir, { recursive: true });
   const payload: PeersFilePayload = { version: 1, bindings };
-  const tmpPath = `${peersPath}.${process.pid}.${Date.now()}.tmp`;
+  const tmpPath = `${peersPath}.${process.pid}.${randomUUID()}.tmp`;
   writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
   renameSync(tmpPath, peersPath);
   try {

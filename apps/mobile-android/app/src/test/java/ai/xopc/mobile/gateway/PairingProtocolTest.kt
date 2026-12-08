@@ -108,6 +108,24 @@ class PairingProtocolTest {
     assertEquals(null, p2pOnly.p2pLink?.discoveryUrl)
   }
 
+  @Test fun acceptsIpv6SecureUrlsWithoutPortAndValidatesExplicitPorts() {
+    assertEquals("https://[2001:db8::0]/pkarr", PairingProtocol.secureHttpsUrl("https://[2001:db8::0]/pkarr"))
+    assertEquals("https://[2001:db8::1]/", PairingProtocol.secureHttpsUrl("https://[2001:db8::1]/"))
+    assertEquals("https://[2001:db8::0]:8443/pkarr", PairingProtocol.secureHttpsUrl("https://[2001:db8::0]:8443/pkarr"))
+    assertEquals("https://[2001:db8::0]", PairingProtocol.secureOrigin("https://[2001:db8::0]"))
+    assertEquals("https://[2001:db8::0]:8443", PairingProtocol.secureOrigin("https://[2001:db8::0]:8443/"))
+
+    assertThrows(IllegalArgumentException::class.java) {
+      PairingProtocol.secureHttpsUrl("https://[2001:db8::0]:0/pkarr")
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      PairingProtocol.secureHttpsUrl("https://[2001:db8::0]:70000/pkarr")
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      PairingProtocol.secureOrigin("https://[2001:db8::0]:0")
+    }
+  }
+
   private fun link(origin: String = "https://gateway.example:8443"): String {
     val originBytes = origin.toByteArray(StandardCharsets.US_ASCII)
     val bytes = ByteBuffer.allocate(102 + 2 + originBytes.size)

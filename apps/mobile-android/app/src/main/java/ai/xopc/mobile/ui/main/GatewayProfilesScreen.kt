@@ -118,7 +118,7 @@ internal fun GatewayProfilesScreen(state: ConnectionUiState, insets: PaddingValu
               else -> R.string.gateways_probe_network
             }), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             probe?.result?.let { result ->
-              Text(result.routeUrl, style = MaterialTheme.typography.bodySmall,
+              Text(formatGatewayRouteUrl(result.routeUrl), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
             }
@@ -135,11 +135,12 @@ internal fun GatewayProfilesScreen(state: ConnectionUiState, insets: PaddingValu
                   modifier = Modifier.fillMaxWidth().testTag("gateway-route-${route.id}")) {
                   Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(stringResource(when (route.kind) {
+                      "p2p" -> R.string.gateways_route_p2p
                       "tailscale" -> R.string.gateways_route_tailscale
                       "xopc-secure-link" -> R.string.gateways_route_public
                       else -> R.string.gateways_route_https
                     }) + if (selected) " · ${stringResource(R.string.gateways_route_current)}" else "")
-                    Text(route.url, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                    Text(formatGatewayRouteUrl(route.url), style = MaterialTheme.typography.bodySmall, maxLines = 2,
                       overflow = TextOverflow.Ellipsis)
                   }
                 }
@@ -200,5 +201,14 @@ internal fun GatewayProfilesScreen(state: ConnectionUiState, insets: PaddingValu
   )
 }
 
-private fun gatewayOrigin(profile: GatewayProfile): String = profile.routes
-  .firstOrNull { it.id == profile.activeRouteId }?.url.orEmpty().removePrefix("https://")
+private fun gatewayOrigin(profile: GatewayProfile): String = formatGatewayRouteUrl(
+  profile.routes.firstOrNull { it.id == profile.activeRouteId }?.url.orEmpty(),
+)
+
+internal fun formatGatewayRouteUrl(url: String): String {
+  if (url.startsWith("xopc-p2p://")) {
+    val id = url.removePrefix("xopc-p2p://")
+    return if (id.length > 16) "XOPC Link · ${id.take(8)}…${id.takeLast(6)}" else "XOPC Link · $id"
+  }
+  return url.removePrefix("https://")
+}

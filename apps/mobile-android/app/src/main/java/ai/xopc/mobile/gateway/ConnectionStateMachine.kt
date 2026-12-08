@@ -200,7 +200,19 @@ object ConnectionStateMachine {
     return host.removeSurrounding("[", "]").lowercase()
   }
 
+  fun isP2pLinkOrigin(origin: String?): Boolean {
+    val raw = origin?.trim()?.takeIf(String::isNotEmpty) ?: return false
+    if (raw.startsWith("xopc-p2p://", ignoreCase = true)) return true
+    val normalized = raw.trimEnd('/')
+    if (XopcLinkLoopback.guard(normalized) != null) return true
+    val uri = runCatching { URI(raw) }.getOrNull() ?: return false
+    val scheme = uri.scheme ?: return false
+    val authority = uri.rawAuthority ?: return false
+    return XopcLinkLoopback.guard("$scheme://$authority") != null
+  }
+
   fun isLoopbackOrigin(origin: String?): Boolean {
+    if (isP2pLinkOrigin(origin)) return false
     val host = extractHost(origin) ?: return false
     return host == "localhost" ||
       host.endsWith(".localhost") ||
@@ -211,6 +223,7 @@ object ConnectionStateMachine {
   }
 
   fun classifyRouteKind(origin: String?): RouteKind {
+    if (isP2pLinkOrigin(origin)) return RouteKind.REMOTE
     val host = extractHost(origin) ?: return RouteKind.REMOTE
     if (isLoopbackOrigin(origin)) return RouteKind.LOOPBACK
     if (host.endsWith(".local")) return RouteKind.LAN

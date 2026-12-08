@@ -47,7 +47,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
-import okhttp3.Request
+import ai.xopc.mobile.gateway.XopcLinkLoopback
+import ai.xopc.mobile.gateway.withLoopbackNoProxy
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -89,7 +90,7 @@ internal class RealtimeVoiceController(private val context: Context, private val
   var activity by mutableStateOf(""); private set
   var hasReply by mutableStateOf(false); private set
 
-  private val client = OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS).build()
+  private val client = OkHttpClient.Builder().withLoopbackNoProxy().followRedirects(false).pingInterval(15, TimeUnit.SECONDS).build()
   @Volatile private var generation = 0
   @Volatile private var connection: VoiceCallConnection? = null
   @Volatile private var socket: WebSocket? = null
@@ -261,8 +262,6 @@ internal class RealtimeVoiceController(private val context: Context, private val
 
   private suspend fun connect(session: VoiceCallConnection, path: String, current: Int, started: AtomicBoolean) {
     val ready = CompletableDeferred<Unit>()
-    val url = session.origin.trimEnd('/').replaceFirst("https://", "wss://") + path
-    require(url.startsWith("wss://")) { "SECURE_ROUTE_REQUIRED" }
     var socketForAttempt: WebSocket? = null
     val attemptClosed = AtomicBoolean(false)
     val listener = object : WebSocketListener() {
@@ -320,7 +319,7 @@ internal class RealtimeVoiceController(private val context: Context, private val
       }
     }
     val connectionProof = withContext(Dispatchers.IO) { DeviceRequestProof.connection(session.origin, path, session.ticket) }
-    val attempt = client.newWebSocket(Request.Builder().url(url)
+    val attempt = client.newWebSocket(XopcLinkLoopback.socketRequest(session.origin, path)
       .header("X-Xopc-Proof", connectionProof).build(), listener)
     socketForAttempt = attempt
     socket = attempt

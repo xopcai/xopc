@@ -1,10 +1,12 @@
 import { EventEmitter } from 'node:events';
 
+import { listDevices } from '../storage/sqlite/device-access-repository.js';
+import { getMaxActiveMobilePairingExpiresAt } from '../storage/sqlite/device-pairing-repository.js';
 import { createLogger } from '../utils/logger.js';
 import { resolveP2pLinkDaemonBinary } from './p2p-link-binary.js';
 import {
   bindDeviceP2pEndpoint,
-  listAllowedP2pEndpointIds,
+  loadP2pPeerBindings,
   resolveP2pLinkKeyPath,
   resolveP2pLinkPeersPath,
   unbindDeviceP2pEndpoint,
@@ -41,21 +43,58 @@ export class P2pLinkService extends EventEmitter {
   private lastError: string | null = null;
   private activePeers: P2pPeerPathSnapshot[] = [];
   private gatewayPort: number | null = null;
+  private ingressPort: number | undefined;
   private stopping = false;
   private restartAttempt = 0;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private startInFlight: Promise<P2pLinkStatus> | null = null;
 
   configure(cfg: Partial<P2pLinkServiceConfig>): void {
+    const nextDisableRelays = cfg.disableRelays ?? this.cfg.disableRelays;
+    const nextRelayUrls =
+      cfg.relayUrls !== undefined
+        ? cfg.relayUrls.length > 0 || nextDisableRelays
+          ? [...cfg.relayUrls]
+          : this.cfg.relayUrls
+        : this.cfg.relayUrls;
     this.cfg = {
       ...this.cfg,
       ...cfg,
-      relayUrls: cfg.relayUrls && cfg.relayUrls.length > 0 ? [...cfg.relayUrls] : this.cfg.relayUrls,
+      relayUrls: nextRelayUrls,
+      disableRelays: nextDisableRelays,
     };
   }
 
-  getStatus(): P2pLinkStatus {
+  /** Sets the dedicated loopback remote-ingress port managed by GatewayServer. */
+  setIngressPort(port: number | undefined): void {
+    this.ingressPort = port;
+  }
+
+  getIngressPort(): number | undefined {
+    return this.ingressPort;
+  }
+
+  private resolveActiveAllowedEndpointIds(): string[] {
     const peersPath = resolveP2pLinkPeersPath(this.cfg.peersPath);
+    const bindings = loadP2pPeerBindings(peersPath);
+    if (bindings.length === 0) return [];
+    let activeDeviceIds: Set<string> | null = null;
+    try {
+      const devices = listDevices();
+      activeDeviceIds = new Set(
+        devices.filter((d) => d.revokedAt === undefined).map((d) => d.id),
+      );
+    } catch {
+      // SQLite may be closed in standalone unit tests without a database.
+      activeDeviceIds = null;
+    }
+    const filtered = activeDeviceIds
+      ? bindings.filter((item) => activeDeviceIds.has(item.deviceId))
+      : bindings;
+    return [...new Set(filtered.map((item) => item.endpointId))];
+  }
+
+  getStatus(): P2pLinkStatus {
     const binaryAvailable = resolveP2pLinkDaemonBinary(this.cfg.binaryPath) !== null;
     return {
       enabled: this.cfg.enabled,
@@ -67,7 +106,7 @@ export class P2pLinkService extends EventEmitter {
       pid: this.handle?.pid ?? null,
       startedAt: this.startedAt,
       lastError: this.lastError,
-      allowedPeerCount: listAllowedP2pEndpointIds(peersPath).length,
+      allowedPeerCount: this.resolveActiveAllowedEndpointIds().length,
       activePeers: [...this.activePeers],
       binaryAvailable,
       config: {
@@ -83,24 +122,34 @@ export class P2pLinkService extends EventEmitter {
     this.emit('p2p-link:status', this.getStatus());
   }
 
-  async start(gatewayPort: number): Promise<P2pLinkStatus> {
+  async start(gatewayPort?: number): Promise<P2pLinkStatus> {
     if (this.startInFlight) return this.startInFlight;
-    if (this.handle && this.state === 'running' && this.gatewayPort === gatewayPort) {
+    const targetPort = this.ingressPort ?? gatewayPort ?? this.gatewayPort ?? undefined;
+    if (!targetPort || targetPort <= 0) {
+      throw new Error('P2P ingress port is not configured');
+    }
+    if (this.handle && this.state === 'running' && this.gatewayPort === targetPort) {
       return this.getStatus();
     }
 
-    this.gatewayPort = gatewayPort;
+    this.gatewayPort = targetPort;
     this.stopping = false;
     this.clearRestartTimer();
 
-    const task = this.startInternal(gatewayPort).finally(() => {
+    const task = this.startInternal(targetPort).finally(() => {
       if (this.startInFlight === task) this.startInFlight = null;
     });
     this.startInFlight = task;
     return task;
   }
 
-  private async startInternal(gatewayPort: number): Promise<P2pLinkStatus> {
+  async restart(gatewayPort?: number): Promise<P2pLinkStatus> {
+    const targetPort = this.ingressPort ?? gatewayPort ?? this.gatewayPort ?? undefined;
+    await this.stop();
+    return this.start(targetPort);
+  }
+
+  private async startInternal(targetPort: number): Promise<P2pLinkStatus> {
     if (this.handle) {
       await this.handle.stop();
       this.handle = null;
@@ -119,13 +168,13 @@ export class P2pLinkService extends EventEmitter {
     this.emitStatus();
 
     const keyPath = resolveP2pLinkKeyPath(this.cfg.keyPath);
-    const peersPath = resolveP2pLinkPeersPath(this.cfg.peersPath);
-    const allowPeers = listAllowedP2pEndpointIds(peersPath);
-    const gatewayHost = this.cfg.gatewayHost ?? '127.0.0.1';
-    const gatewayTarget = `${gatewayHost}:${gatewayPort}`;
+    const allowPeers = this.resolveActiveAllowedEndpointIds();
+    const gatewayHost = this.ingressPort !== undefined ? '127.0.0.1' : (this.cfg.gatewayHost ?? '127.0.0.1');
+    const gatewayTarget = `${gatewayHost}:${targetPort}`;
 
+    let handle: P2pLinkProcessHandle | null = null;
     try {
-      const handle = await spawnP2pLinkDaemon({
+      handle = await spawnP2pLinkDaemon({
         binaryPath,
         gatewayTarget,
         keyPath,
@@ -134,9 +183,21 @@ export class P2pLinkService extends EventEmitter {
         disableRelays: this.cfg.disableRelays,
         allowPeers,
         onExit: (code, signal) => {
-          this.handleUnexpectedExit(handle, code, signal);
+          if (handle) {
+            this.handleUnexpectedExit(handle, code, signal);
+          }
         },
       });
+
+      if (this.stopping) {
+        await handle.stop().catch(() => {});
+        this.handle = null;
+        this.activePeers = [];
+        this.startedAt = null;
+        this.state = 'stopped';
+        this.emitStatus();
+        return this.getStatus();
+      }
 
       this.handle = handle;
       this.endpointId = handle.endpointId;
@@ -144,8 +205,14 @@ export class P2pLinkService extends EventEmitter {
       this.state = 'running';
       this.lastError = null;
       this.restartAttempt = 0;
+
+      // Reconcile allowlist and pairing window immediately after startup to eliminate any
+      // window between reading peer state and the daemon becoming ready.
+      await this.syncAllowedPeers();
+      await this.syncPairingWindow();
+
       log.info(
-        { endpointId: handle.endpointId, pid: handle.pid, gatewayTarget, allowedPeers: allowPeers.length },
+        { endpointId: handle.endpointId, pid: handle.pid, gatewayTarget, allowedPeers: this.resolveActiveAllowedEndpointIds().length },
         'xopc-link daemon started',
       );
       this.emitStatus();
@@ -159,6 +226,32 @@ export class P2pLinkService extends EventEmitter {
       this.emitStatus();
       throw err;
     }
+  }
+
+  private scheduleRestart(port: number, lastError: string): void {
+    if (this.stopping) return;
+    this.restartAttempt += 1;
+    const delayMs = computeRestartDelayMs(this.restartAttempt);
+    this.state = 'reconnecting';
+    this.lastError = lastError;
+    log.warn(
+      { attempt: this.restartAttempt, delayMs, lastError },
+      `xopc-link daemon restart scheduled in ${delayMs}ms`,
+    );
+    this.emitStatus();
+
+    this.clearRestartTimer();
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      if (this.stopping) return;
+      void this.start(port).catch((err) => {
+        const em = err instanceof Error ? err.message : String(err);
+        log.warn({ err, attempt: this.restartAttempt, errorMessage: em }, `xopc-link daemon restart attempt failed: ${em}`);
+        if (!this.stopping) {
+          this.scheduleRestart(port, em);
+        }
+      });
+    }, delayMs);
   }
 
   private handleUnexpectedExit(
@@ -176,27 +269,15 @@ export class P2pLinkService extends EventEmitter {
       return;
     }
 
-    this.restartAttempt += 1;
-    const delayMs = computeRestartDelayMs(this.restartAttempt);
-    this.state = 'reconnecting';
-    this.lastError = `xopc-link-daemon exited unexpectedly (code=${code ?? 'null'}, signal=${signal ?? 'null'})`;
-    log.warn(
-      { code, signal, attempt: this.restartAttempt, delayMs },
-      `xopc-link daemon exited unexpectedly; restarting in ${delayMs}ms`,
-    );
-    this.emitStatus();
-
-    const port = this.gatewayPort;
-    if (port === null) return;
-    this.clearRestartTimer();
-    this.restartTimer = setTimeout(() => {
-      this.restartTimer = null;
-      if (this.stopping) return;
-      void this.start(port).catch((err) => {
-        const em = err instanceof Error ? err.message : String(err);
-        log.warn({ err, errorMessage: em }, `xopc-link daemon restart attempt failed: ${em}`);
-      });
-    }, delayMs);
+    const port = this.ingressPort ?? this.gatewayPort;
+    const reason = `xopc-link-daemon exited unexpectedly (code=${code ?? 'null'}, signal=${signal ?? 'null'})`;
+    if (port === null) {
+      this.state = 'error';
+      this.lastError = reason;
+      this.emitStatus();
+      return;
+    }
+    this.scheduleRestart(port, reason);
   }
 
   private clearRestartTimer(): void {
@@ -209,6 +290,10 @@ export class P2pLinkService extends EventEmitter {
   async stop(): Promise<void> {
     this.stopping = true;
     this.clearRestartTimer();
+    const inFlight = this.startInFlight;
+    if (inFlight) {
+      await inFlight.catch(() => {});
+    }
     const current = this.handle;
     this.handle = null;
     if (current) {
@@ -220,34 +305,57 @@ export class P2pLinkService extends EventEmitter {
     this.emitStatus();
   }
 
-  async allowDevicePeer(deviceId: string, endpointId: string): Promise<void> {
-    const peersPath = resolveP2pLinkPeersPath(this.cfg.peersPath);
-    const binding = bindDeviceP2pEndpoint(deviceId, endpointId, peersPath);
+  async shutdown(): Promise<void> {
+    this.ingressPort = undefined;
+    await this.stop();
+  }
+
+  /** Reconciles the daemon allowlist with active (non-revoked) devices in SQLite + peer bindings. */
+  async syncAllowedPeers(): Promise<string[]> {
+    const endpointIds = this.resolveActiveAllowedEndpointIds();
     if (this.handle) {
       try {
-        await this.handle.sendCommand({ cmd: 'allow_peer', endpoint_id: binding.endpointId });
+        await this.handle.sendCommand({ cmd: 'replace_allowed_peers', endpoint_ids: endpointIds });
       } catch (err) {
         const em = err instanceof Error ? err.message : String(err);
-        log.warn({ deviceId, errorMessage: em }, `Failed to push allow_peer to daemon: ${em}`);
+        log.warn({ count: endpointIds.length, errorMessage: em }, `Failed to sync allowed peers to daemon: ${em}`);
       }
     }
+    return endpointIds;
+  }
+
+  async allowDevicePeer(deviceId: string, endpointId: string): Promise<void> {
+    const peersPath = resolveP2pLinkPeersPath(this.cfg.peersPath);
+    bindDeviceP2pEndpoint(deviceId, endpointId, peersPath);
+    await this.syncAllowedPeers();
     this.emitStatus();
   }
 
   async revokeDevicePeer(deviceId: string): Promise<boolean> {
     const peersPath = resolveP2pLinkPeersPath(this.cfg.peersPath);
     const removed = unbindDeviceP2pEndpoint(deviceId, peersPath);
-    if (!removed) return false;
-    if (this.handle) {
-      try {
-        await this.handle.sendCommand({ cmd: 'revoke_peer', endpoint_id: removed.endpointId });
-      } catch (err) {
-        const em = err instanceof Error ? err.message : String(err);
-        log.warn({ deviceId, errorMessage: em }, `Failed to push revoke_peer to daemon: ${em}`);
-      }
-    }
+    await this.syncAllowedPeers();
     this.emitStatus();
-    return true;
+    return removed !== null;
+  }
+
+  /** Reconciles the daemon pairing window with remaining active mobile pairing setups in SQLite. */
+  async syncPairingWindow(now = Date.now()): Promise<boolean> {
+    if (!this.handle) return false;
+    let maxExpiresAt: number | null = null;
+    try {
+      maxExpiresAt = getMaxActiveMobilePairingExpiresAt(now);
+    } catch {
+      // SQLite may be closed in standalone unit tests without a database.
+      return false;
+    }
+    if (maxExpiresAt !== null && maxExpiresAt > now) {
+      const ttlSecs = Math.max(1, Math.ceil((maxExpiresAt - now) / 1_000));
+      await this.openPairingWindow(ttlSecs);
+      return true;
+    }
+    await this.closePairingWindow();
+    return false;
   }
 
   async openPairingWindow(ttlSecs = 600): Promise<void> {

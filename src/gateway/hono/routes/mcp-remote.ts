@@ -26,6 +26,7 @@ import {
 import { PACKAGE_VERSION } from '../../../package-version.js';
 import { createLogger } from '../../../utils/logger.js';
 import { isLoopbackIpAddress, isTrustedProxyAddress } from '../../client-ip.js';
+import { isP2pIngress } from '../../security/tunnel-ingress.js';
 import { getGatewayFileSpaceService } from '../../file-space-service.js';
 import type { GatewayService } from '../../service.js';
 import { createGatewayMcpDispatcher } from '../lib/mcp-dispatcher.js';
@@ -58,6 +59,7 @@ function applyMcpCorsHeaders(c: Context, resource: URL, allowedOrigins: readonly
 }
 
 function resourceRequestAllowed(c: Context, resource: URL, config: RemoteMcpConfig, trustedProxies: string[] | undefined): boolean {
+  if (isP2pIngress(c)) return false;
   const origin = c.req.header('Origin');
   if (c.req.header('Host')?.toLowerCase() !== resource.host || !isAllowedOrigin(origin, resource, config.allowedOrigins)) {
     return false;

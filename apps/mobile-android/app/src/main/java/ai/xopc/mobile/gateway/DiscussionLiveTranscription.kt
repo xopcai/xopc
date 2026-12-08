@@ -14,7 +14,6 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -77,8 +76,7 @@ internal class DiscussionLiveTranscription(
       } ?: return false
       val events = Channel<String>(64)
       val request = runInterruptible(Dispatchers.IO) {
-        val url = PairingProtocol.secureOrigin(opened.origin).replaceFirst("https://", "wss://") + opened.websocketPath
-        Request.Builder().url(url)
+        XopcLinkLoopback.socketRequest(opened.origin, opened.websocketPath)
           .header("X-Xopc-Proof", DeviceRequestProof.connection(opened.origin, opened.websocketPath, opened.ticket))
           .build()
       }
@@ -182,6 +180,6 @@ internal class DiscussionLiveTranscription(
     JSONObject().put("sessionId", call.sessionId).put("ticket", call.ticket)
 
   private companion object {
-    val client = OkHttpClient.Builder().followRedirects(false).pingInterval(15, TimeUnit.SECONDS).build()
+    val client = OkHttpClient.Builder().withLoopbackNoProxy().followRedirects(false).pingInterval(15, TimeUnit.SECONDS).build()
   }
 }

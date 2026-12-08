@@ -4,12 +4,16 @@ import { createMiddleware } from 'hono/factory';
 
 import { buckets } from '../../rate-limit/index.js';
 import { resolveClientIpFromRequest } from '../../client-ip.js';
+import { isP2pIngress, resolveP2pIngressPeerId } from '../../security/tunnel-ingress.js';
 
 export type PairingPublicRouteOptions = {
   getTrustedProxyContext?: () => { trustedProxies?: string[]; allowRealIpFallback?: boolean };
 };
 
 export function pairingClientKey(c: Context, options?: PairingPublicRouteOptions): string {
+  const p2pPeerId = resolveP2pIngressPeerId(c);
+  if (p2pPeerId) return `p2p:${p2pPeerId}`;
+  if (isP2pIngress(c)) return 'p2p:unknown';
   let remoteAddress: string | undefined;
   try { remoteAddress = getConnInfo(c).remote.address; }
   catch { remoteAddress = undefined; }

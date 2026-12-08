@@ -5,6 +5,14 @@ struct GatewayConfiguration: Hashable, Sendable {
     var token: String
     var localIdentity: String?
 
+    var hasUnresolvedP2pURL: Bool {
+        baseURL.scheme?.lowercased() == "xopc-p2p"
+    }
+
+    var isUsableForNetwork: Bool {
+        !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasUnresolvedP2pURL
+    }
+
     static let local = GatewayConfiguration(
         baseURL: URL(string: "http://127.0.0.1:18790")!,
         token: ""

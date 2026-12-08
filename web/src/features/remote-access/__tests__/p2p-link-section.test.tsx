@@ -12,18 +12,23 @@ const fixture = vi.hoisted((): {
   data: P2pLinkStatusResponse | undefined;
   error: unknown;
   mutate: ReturnType<typeof vi.fn>;
+  globalMutate: ReturnType<typeof vi.fn>;
   start: ReturnType<typeof vi.fn>;
   stop: ReturnType<typeof vi.fn>;
+  reprobe: ReturnType<typeof vi.fn>;
 } => ({
   data: undefined,
   error: undefined,
   mutate: vi.fn(),
+  globalMutate: vi.fn(),
   start: vi.fn(),
   stop: vi.fn(),
+  reprobe: vi.fn(),
 }));
 
 vi.mock('swr', () => ({
   default: () => ({ ...fixture, isLoading: false, isValidating: false }),
+  useSWRConfig: () => ({ mutate: fixture.globalMutate }),
 }));
 vi.mock('@/stores/gateway-store', () => ({
   useGatewayStore: (selector: (state: { conversationId: string }) => unknown) => selector({ conversationId: 'token' }),
@@ -33,9 +38,10 @@ vi.mock('@/features/remote-access/remote-access-api', async (importOriginal) => 
   fetchP2pLinkStatus: vi.fn(),
   startP2pLink: fixture.start,
   stopP2pLink: fixture.stop,
-  triggerP2pLinkNetworkRefresh: vi.fn(),
+  triggerP2pLinkNetworkRefresh: fixture.reprobe,
 }));
 
+import { DEVICE_PAIRING_READINESS_KEY } from '@/features/endpoint-tools/device-access-api';
 import { P2pLinkSection } from '../p2p-link-section';
 
 let container: HTMLDivElement;
@@ -49,8 +55,10 @@ beforeEach(() => {
   root = createRoot(container);
   fixture.error = undefined;
   fixture.mutate.mockReset();
+  fixture.globalMutate.mockReset();
   fixture.start.mockReset();
   fixture.stop.mockReset();
+  fixture.reprobe.mockReset();
 });
 
 afterEach(() => {
@@ -148,4 +156,80 @@ it('shows binary missing warning and disables Enable when daemon is unavailable'
   );
   expect(enableBtn?.disabled).toBe(true);
   expect(container.textContent).toContain('xopc-link-daemon binary not found');
+});
+
+it('separates status refresh from network re-probe, invalidates global SWR keys on start/stop, and clears error on running event', async () => {
+  const runningData: P2pLinkStatusResponse = {
+    enabled: true,
+    state: 'running',
+    endpointId: 'ab'.repeat(32),
+    relayUrls: ['https://relay.xopc.ai/'],
+    discoveryUrl: 'https://discovery.xopc.ai/pkarr',
+    disableRelays: false,
+    pid: 99,
+    startedAt: new Date().toISOString(),
+    lastError: null,
+    allowedPeerCount: 0,
+    activePeers: [],
+    binaryAvailable: true,
+    config: {
+      autoStart: true,
+      relayUrls: ['https://relay.xopc.ai/'],
+      discoveryUrl: 'https://discovery.xopc.ai/pkarr',
+      disableRelays: false,
+    },
+  };
+  fixture.data = runningData;
+  fixture.reprobe.mockRejectedValueOnce(new Error('Reprobe failed'));
+  fixture.stop.mockResolvedValueOnce({ ...runningData, enabled: false, state: 'stopped', pid: null });
+
+  act(() => {
+    root.render(
+      <MemoryRouter>
+        <P2pLinkSection />
+      </MemoryRouter>,
+    );
+  });
+
+  // Clicking Refresh only mutates status without triggering network_changed().
+  const refreshBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+    b.textContent?.trim() === 'Refresh',
+  );
+  expect(refreshBtn).toBeDefined();
+  await act(async () => {
+    refreshBtn!.click();
+    await Promise.resolve();
+  });
+  expect(fixture.mutate).toHaveBeenCalledTimes(1);
+  expect(fixture.reprobe).not.toHaveBeenCalled();
+
+  // Clicking Re-probe network triggers reprobe and surfaces error on failure.
+  const reprobeBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+    b.textContent?.includes('Re-probe network'),
+  );
+  expect(reprobeBtn).toBeDefined();
+  await act(async () => {
+    reprobeBtn!.click();
+    await Promise.resolve();
+  });
+  expect(fixture.reprobe).toHaveBeenCalledTimes(1);
+  expect(container.textContent).toContain('Reprobe failed');
+
+  // Receiving a realtime 'running' event clears the local error banner.
+  act(() => {
+    window.dispatchEvent(new CustomEvent('p2p-link-status', { detail: runningData }));
+  });
+  expect(container.textContent).not.toContain('Reprobe failed');
+
+  // Stopping invalidates exposure-status and device-pairing-readiness.
+  const disableBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+    b.textContent?.includes('Disable'),
+  );
+  expect(disableBtn).toBeDefined();
+  await act(async () => {
+    disableBtn!.click();
+    await Promise.resolve();
+  });
+  expect(fixture.globalMutate).toHaveBeenCalledWith('exposure-status');
+  expect(fixture.globalMutate).toHaveBeenCalledWith(DEVICE_PAIRING_READINESS_KEY);
 });

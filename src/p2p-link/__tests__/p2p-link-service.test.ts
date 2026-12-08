@@ -1,10 +1,18 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { generateKeyPairSync } from 'node:crypto';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  closeXopcDatabase,
+  createDevice,
+  openXopcDatabase,
+  resetXopcDatabaseSingletonForTest,
+  revokeDevice,
+} from '../../storage/sqlite/index.js';
 import {
   bindDeviceP2pEndpoint,
   getDeviceP2pEndpointId,
@@ -14,6 +22,7 @@ import {
   resolveP2pLinkDaemonBinary,
   unbindDeviceP2pEndpoint,
 } from '../index.js';
+import { buildDaemonProcessEnv, spawnP2pLinkDaemon } from '../p2p-link-process.js';
 
 describe('p2p-link peer bindings', () => {
   const dirs: string[] = [];
@@ -108,6 +117,238 @@ describe('P2pLinkService integration with xopc-link-daemon', () => {
     } finally {
       await service.stop();
       await new Promise<void>((resolve) => mockGateway.close(() => resolve()));
+    }
+  });
+});
+
+describe('P2pLinkService lifecycle hardening, IPC correlation, and SQLite allowlist reconciliation', () => {
+  const dirs: string[] = [];
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    closeXopcDatabase();
+    resetXopcDatabaseSingletonForTest();
+    while (dirs.length > 0) {
+      rmSync(dirs.pop()!, { recursive: true, force: true });
+    }
+  });
+
+  function makeFakeDaemonScript(dir: string, filename: string, body: string): string {
+    const scriptPath = join(dir, filename);
+    writeFileSync(scriptPath, `#!/usr/bin/env node\n${body}\n`, 'utf8');
+    chmodSync(scriptPath, 0o755);
+    return scriptPath;
+  }
+
+  it('filters child process env to the strict allowlist (never leaking secrets)', () => {
+    const filtered = buildDaemonProcessEnv({
+      PATH: '/usr/bin',
+      HOME: '/tmp/home',
+      RUST_LOG: 'info',
+      HTTPS_PROXY: 'http://127.0.0.1:7890',
+      OPENAI_API_KEY: 'sk-secret',
+      ANTHROPIC_API_KEY: 'sk-ant-secret',
+      XOPC_GATEWAY_TOKEN: 'owner-secret',
+    });
+    expect(filtered.PATH).toBe('/usr/bin');
+    expect(filtered.HOME).toBe('/tmp/home');
+    expect(filtered.RUST_LOG).toBe('info');
+    expect(filtered.HTTPS_PROXY).toBe('http://127.0.0.1:7890');
+    expect(filtered.OPENAI_API_KEY).toBeUndefined();
+    expect(filtered.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(filtered.XOPC_GATEWAY_TOKEN).toBeUndefined();
+  });
+
+  it('does not throw TDZ ReferenceError when daemon exits immediately before ready', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xopc-p2p-tdz-'));
+    dirs.push(dir);
+    const script = makeFakeDaemonScript(dir, 'crash-early.mjs', 'process.exit(1);');
+    const onExit = vi.fn();
+
+    await expect(
+      spawnP2pLinkDaemon({
+        binaryPath: script,
+        gatewayTarget: '127.0.0.1:18790',
+        keyPath: join(dir, 'p2p-link.key'),
+        relayUrls: [],
+        disableRelays: true,
+        onExit,
+      }),
+    ).rejects.toThrow(/exited before ready/);
+    expect(onExit).not.toHaveBeenCalled();
+
+    const service = new P2pLinkService();
+    service.configure({
+      enabled: true,
+      disableRelays: true,
+      keyPath: join(dir, 'p2p-link.key'),
+      peersPath: join(dir, 'p2p-link-peers.json'),
+      binaryPath: script,
+    });
+    await expect(service.start(18790)).rejects.toThrow(/exited before ready/);
+    expect(service.getStatus().state).toBe('error');
+  });
+
+  it('correlates IPC replies by monotonic id and ignores stale/unmatched ids', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xopc-p2p-ipc-'));
+    dirs.push(dir);
+    const script = makeFakeDaemonScript(
+      dir,
+      'ipc-daemon.mjs',
+      `
+      import { createInterface } from 'node:readline';
+      process.stdout.write(JSON.stringify({ event: 'ready', endpoint_id: '${'ab'.repeat(32)}', endpoint_addr: {} }) + '\\n');
+      const rl = createInterface({ input: process.stdin });
+      rl.on('line', (line) => {
+        const msg = JSON.parse(line);
+        if (msg.cmd === 'shutdown') {
+          process.stdout.write(JSON.stringify({ id: msg.id, event: 'ok', cmd: 'shutdown' }) + '\\n');
+          process.exit(0);
+        }
+        // Emit an unmatched stale reply first, then the matching reply.
+        process.stdout.write(JSON.stringify({ id: 99999, event: 'ok', cmd: 'stale' }) + '\\n');
+        process.stdout.write(JSON.stringify({ id: msg.id, event: 'ok', cmd: msg.cmd, detail: 'matched-' + msg.id }) + '\\n');
+      });
+      `,
+    );
+
+    const handle = await spawnP2pLinkDaemon({
+      binaryPath: script,
+      gatewayTarget: '127.0.0.1:18790',
+      keyPath: join(dir, 'p2p-link.key'),
+      relayUrls: [],
+      disableRelays: true,
+    });
+    try {
+      const reply1 = await handle.sendCommand({ cmd: 'network_changed' });
+      expect(reply1).toMatchObject({ event: 'ok', cmd: 'network_changed', detail: 'matched-1' });
+      const reply2 = await handle.sendCommand({ cmd: 'close_pairing_window' });
+      expect(reply2).toMatchObject({ event: 'ok', cmd: 'close_pairing_window', detail: 'matched-2' });
+    } finally {
+      await handle.stop();
+    }
+  });
+
+  it('handles start()/stop() race without leaking a running daemon', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xopc-p2p-race-'));
+    dirs.push(dir);
+    const script = makeFakeDaemonScript(
+      dir,
+      'slow-ready.mjs',
+      `
+      import { createInterface } from 'node:readline';
+      setTimeout(() => {
+        process.stdout.write(JSON.stringify({ event: 'ready', endpoint_id: '${'cd'.repeat(32)}', endpoint_addr: {} }) + '\\n');
+      }, 150);
+      const rl = createInterface({ input: process.stdin });
+      rl.on('line', (line) => {
+        const msg = JSON.parse(line);
+        if (msg.cmd === 'shutdown') {
+          process.stdout.write(JSON.stringify({ id: msg.id, event: 'ok', cmd: 'shutdown' }) + '\\n');
+          process.exit(0);
+        }
+        process.stdout.write(JSON.stringify({ id: msg.id, event: 'ok', cmd: msg.cmd }) + '\\n');
+      });
+      `,
+    );
+
+    const service = new P2pLinkService();
+    service.configure({
+      enabled: true,
+      disableRelays: true,
+      keyPath: join(dir, 'p2p-link.key'),
+      peersPath: join(dir, 'p2p-link-peers.json'),
+      binaryPath: script,
+    });
+
+    const startPromise = service.start(18790);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await service.stop();
+    await startPromise;
+
+    const status = service.getStatus();
+    expect(status.state).toBe('stopped');
+    expect(status.pid).toBeNull();
+  });
+
+  it('reconciles allowlist via replace_allowed_peers on re-bind, shared endpointId, and SQLite revocation', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xopc-p2p-reconcile-'));
+    dirs.push(dir);
+    resetXopcDatabaseSingletonForTest();
+    openXopcDatabase({ path: join(dir, 'xopc.db') });
+
+    const keys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const devA = createDevice({
+      displayName: 'Phone A',
+      platform: 'ios',
+      publicKeyJwk: keys.publicKey.export({ format: 'jwk' }),
+      scopes: ['device.self'],
+    });
+    const devB = createDevice({
+      displayName: 'Phone B',
+      platform: 'android',
+      publicKeyJwk: keys.publicKey.export({ format: 'jwk' }),
+      scopes: ['device.self'],
+    });
+
+    const script = makeFakeDaemonScript(
+      dir,
+      'reconcile-daemon.mjs',
+      `
+      import { createInterface } from 'node:readline';
+      let allowed = [];
+      process.stdout.write(JSON.stringify({ event: 'ready', endpoint_id: '${'ef'.repeat(32)}', endpoint_addr: {} }) + '\\n');
+      const rl = createInterface({ input: process.stdin });
+      rl.on('line', (line) => {
+        const msg = JSON.parse(line);
+        if (msg.cmd === 'replace_allowed_peers') {
+          allowed = msg.endpoint_ids;
+          process.stdout.write(JSON.stringify({ id: msg.id, event: 'ok', cmd: msg.cmd, detail: JSON.stringify(allowed) }) + '\\n');
+        } else if (msg.cmd === 'status') {
+          process.stdout.write(JSON.stringify({ id: msg.id, event: 'status', endpoint_id: '${'ef'.repeat(32)}', allowed_peers: allowed.length, active_peers: [] }) + '\\n');
+        } else if (msg.cmd === 'shutdown') {
+          process.stdout.write(JSON.stringify({ id: msg.id, event: 'ok', cmd: 'shutdown' }) + '\\n');
+          process.exit(0);
+        } else {
+          process.stdout.write(JSON.stringify({ id: msg.id, event: 'ok', cmd: msg.cmd }) + '\\n');
+        }
+      });
+      `,
+    );
+
+    const service = new P2pLinkService();
+    service.configure({
+      enabled: true,
+      disableRelays: true,
+      keyPath: join(dir, 'p2p-link.key'),
+      peersPath: join(dir, 'p2p-link-peers.json'),
+      binaryPath: script,
+    });
+
+    const ep1 = '11'.repeat(32);
+    const ep2 = '22'.repeat(32);
+
+    try {
+      await service.start(18790);
+
+      // Re-bind devA from ep1 -> ep2 removes stale ep1.
+      await service.allowDevicePeer(devA.id, ep1);
+      expect(await service.syncAllowedPeers()).toEqual([ep1]);
+      await service.allowDevicePeer(devA.id, ep2);
+      expect(await service.syncAllowedPeers()).toEqual([ep2]);
+
+      // Shared endpointId between devA and devB: revoking devA keeps ep2 active for devB.
+      await service.allowDevicePeer(devB.id, ep2);
+      revokeDevice(devA.id);
+      await service.revokeDevicePeer(devA.id);
+      expect(await service.syncAllowedPeers()).toEqual([ep2]);
+
+      // Revoking devB removes ep2 completely.
+      revokeDevice(devB.id);
+      await service.revokeDevicePeer(devB.id);
+      expect(await service.syncAllowedPeers()).toEqual([]);
+    } finally {
+      await service.stop();
     }
   });
 });

@@ -39,7 +39,7 @@ export class XopcGatewayProfiles {
   private validate(profile: XopcProfile): void {
     if (!profile || typeof profile.gatewayId !== 'string' || !profile.gatewayId || !profile.deviceId
       || !profile.gatewayPublicKey || typeof profile.name !== 'string') throw new Error('INVALID_PROFILE');
-    profile.routes = validateRoutes(profile.routes);
+    profile.routes = validateRoutes(profile.routes, true);
     if (!profile.routes.some((route): boolean => route.id === profile.activeRouteId)) throw new Error('INVALID_PROFILE');
   }
 

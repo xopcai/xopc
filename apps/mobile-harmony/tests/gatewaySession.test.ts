@@ -13,6 +13,12 @@ const mocks = vi.hoisted(() => ({
   records: new Map<string, string>(),
   keys: new Map<string, unknown>(),
   request: vi.fn(),
+  p2pAvailable: false,
+  p2pStart: vi.fn(),
+  p2pEnsureProxy: vi.fn(),
+  p2pPeerProxy: vi.fn(),
+  p2pGenerateKey: vi.fn(),
+  p2pClose: vi.fn(),
 }));
 
 vi.mock('../entry/src/main/ets/service/secureStore.ets', () => ({
@@ -51,9 +57,24 @@ vi.mock('../entry/src/main/ets/service/transport.ets', () => ({
   XopcTransport: class { request(...args: unknown[]) { return mocks.request(...args); } },
 }));
 
+vi.mock('../entry/src/main/ets/service/xopcLinkNative.ets', () => ({
+  xopcLinkTransport: {
+    isNativeAvailable: () => mocks.p2pAvailable,
+    start: (...args: unknown[]) => mocks.p2pStart(...args),
+    ensurePeerProxy: (...args: unknown[]) => mocks.p2pEnsureProxy(...args),
+    peerProxy: (...args: unknown[]) => mocks.p2pPeerProxy(...args),
+    generateSecretKeyHex: () => mocks.p2pGenerateKey(),
+    close: () => mocks.p2pClose(),
+    ownsProxyOrigin: () => false,
+    applyLocalGuardHeaders: (_url: string, headers: Record<string, string>) => ({ ...headers }),
+    setOnOriginsClosed: () => {},
+  },
+}));
+
 import { XopcGatewaySession } from '../entry/src/main/ets/service/gatewaySession.ets';
 import { XopcHttpError } from '../entry/src/main/ets/service/transport.ets';
 import { gatewayCredentialKey } from '../entry/src/main/ets/service/gatewayProfiles.ets';
+import { formatMobilePairingInvitationV5, readMobilePairingInvitation } from '../entry/src/main/ets/common/protocol.ets';
 
 describe('native session against real Gateway pairing/auth routes', () => {
   let app: Hono;
@@ -66,6 +87,16 @@ describe('native session against real Gateway pairing/auth routes', () => {
   beforeEach(() => {
     process.env.XOPC_LOG_LEVEL = 'fatal';
     mocks.records.clear(); mocks.keys.clear(); mocks.request.mockReset(); buckets.resetAllForTests();
+    mocks.p2pAvailable = false;
+    mocks.p2pStart.mockReset();
+    mocks.p2pEnsureProxy.mockReset();
+    mocks.p2pPeerProxy.mockReset();
+    mocks.p2pGenerateKey.mockReset();
+    mocks.p2pClose.mockReset();
+    mocks.p2pClose.mockResolvedValue(undefined);
+    mocks.p2pGenerateKey.mockReturnValue('22'.repeat(32));
+    mocks.p2pStart.mockResolvedValue({ clientEndpointId: '11'.repeat(32), localGuardToken: 'guard-tok', runtimeKey: 'rt-1' });
+    mocks.p2pEnsureProxy.mockResolvedValue({ localBaseUrl: 'http://127.0.0.1:45678', localWsUrl: 'ws://127.0.0.1:45678', localGuardToken: 'guard-tok' });
     stateDir = mkdtempSync(join(tmpdir(), 'xopc-harmony-auth-'));
     resetXopcDatabaseSingletonForTest(); openXopcDatabase({ path: join(stateDir, 'xopc.db') });
     app = new Hono(); approve = true; loseRefreshResponse = false; loseCompleteResponse = false;
@@ -175,5 +206,57 @@ describe('native session against real Gateway pairing/auth routes', () => {
     const completions = mocks.request.mock.calls.filter((call) => call[1].endsWith('/complete')).map((call) => JSON.parse(call[3]));
     expect(completions).toHaveLength(2);
     expect(completions.every((call) => call.idempotencyKey === before.idempotencyKey && call.initialRefreshToken === before.initialRefreshToken)).toBe(true);
+  });
+
+  it('persists dual P2P + HTTPS routes even when v5 probe falls back to HTTPS, passes relayUrl, falls back on pre-send POST/transferAuth, returns canonical probe routeUrl, and cleans up on disconnect', async () => {
+    app.get('/api/status', (c) => c.json({ status: 'ok', version: '2.0.0' }));
+    app.post('/api/test-mutation', (c) => c.json({ ok: true }));
+    mocks.p2pAvailable = true;
+    // Simulate corrupt stored P2P key to verify validation & regeneration.
+    mocks.records.set('xopc-link-key', 'corrupt-short-key');
+
+    const v4 = readMobilePairingInvitation(await invitation(), Date.now());
+    const p2pLink = { endpointId: 'ab'.repeat(32), relayUrl: 'https://relay.xopc.ai/', discoveryUrl: 'https://discovery.xopc.ai/pkarr' };
+    const v5Link = formatMobilePairingInvitationV5({
+      version: 5,
+      pairingToken: v4.pairingToken,
+      gatewayId: v4.gatewayId,
+      gatewayPublicKey: v4.gatewayPublicKey,
+      origins: v4.origins,
+      p2pLink,
+      expiresAt: v4.expiresAt,
+    });
+
+    // Fail P2P proxy during initial pairing probe so probe falls back to HTTPS.
+    mocks.p2pEnsureProxy.mockRejectedValueOnce(new Error('P2P_TEMP_UNREACHABLE'));
+    const profile = await session.pair(v5Link, () => {});
+    expect(mocks.p2pEnsureProxy).toHaveBeenCalledWith(p2pLink, 'rt-1');
+    expect(mocks.records.get('xopc-link-key')).toBe('22'.repeat(32));
+    expect(profile.routes.map((r) => r.kind)).toContain('p2p');
+    expect(profile.routes.length).toBeGreaterThanOrEqual(2);
+    const pairReqCall = mocks.request.mock.calls.find((call) => call[1] === '/api/device-pairing/requests');
+    expect(pairReqCall).toBeTruthy();
+    expect(JSON.parse(pairReqCall![3]).device.p2pEndpointId).toBe('11'.repeat(32));
+
+    // Switch activeRouteId to P2P and verify pre-send resolveRoute failure falls back on POST and transferAuth.
+    profile.activeRouteId = 'xopc-link';
+    mocks.p2pEnsureProxy.mockRejectedValueOnce(new Error('P2P_DIAL_FAILED'));
+    await expect(session.request('/api/test-mutation', 'POST', '{}')).resolves.toBe('{"ok":true}');
+
+    profile.activeRouteId = 'xopc-link';
+    mocks.p2pEnsureProxy.mockRejectedValueOnce(new Error('P2P_DIAL_FAILED'));
+    const auth = await session.transferAuth();
+    expect(auth.origin).toBe('https://gateway.example.com');
+
+    // When P2P succeeds, probeProfile returns canonical xopc-p2p://<endpointId> (never http://127.0.0.1:<port>).
+    profile.activeRouteId = 'xopc-link';
+    mocks.p2pEnsureProxy.mockResolvedValueOnce({ localBaseUrl: 'http://127.0.0.1:45678', localWsUrl: 'ws://127.0.0.1:45678', localGuardToken: 'guard-tok' });
+    const probed = await session.probeProfile(profile.gatewayId);
+    expect(probed.routeUrl).toBe('xopc-p2p://' + 'ab'.repeat(32));
+
+    // disconnect() closes P2P transport and removes xopc-link-key.
+    await session.disconnect();
+    expect(mocks.p2pClose).toHaveBeenCalledOnce();
+    expect(mocks.records.has('xopc-link-key')).toBe(false);
   });
 });

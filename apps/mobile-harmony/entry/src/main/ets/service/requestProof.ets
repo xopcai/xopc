@@ -1,8 +1,8 @@
 import { http } from '@kit.NetworkKit';
 import { XopcDeviceCrypto } from './deviceCrypto';
+import { xopcLinkTransport } from './xopcLinkNative';
 
 interface ProofBinding { gatewayId: string; crypto: XopcDeviceCrypto; offsetMs: number; }
-interface ProofHeaders { 'X-Xopc-Proof': string; }
 const tokenBindings: Map<string, ProofBinding> = new Map<string, ProofBinding>();
 const originBindings: Map<string, ProofBinding> = new Map<string, ProofBinding>();
 
@@ -13,6 +13,17 @@ export function registerRequestProof(token: string, gatewayId: string, origins: 
   if (tokenBindings.size > 128) { const current = tokenBindings.get(token)!; tokenBindings.clear(); tokenBindings.set(token, current); }
 }
 
+export function unregisterRequestProofOrigins(origins: string[]): void {
+  origins.forEach((origin: string): void => {
+    const normalized = origin.replace(/^ws(s?):/, 'http$1:').replace(/\/$/, '');
+    originBindings.delete(normalized);
+  });
+}
+
+xopcLinkTransport.setOnOriginsClosed((origins: string[]): void => {
+  unregisterRequestProofOrigins(origins);
+});
+
 async function makeProof(binding: ProofBinding, credential: string, method: string, path: string,
   bytes: Uint8Array, headers: string[]): Promise<string> {
   const timestamp = Date.now() + binding.offsetMs; const nonce = await binding.crypto.nonce(); const bodyHash = await binding.crypto.digest(bytes);
@@ -21,12 +32,15 @@ async function makeProof(binding: ProofBinding, credential: string, method: stri
   return timestamp + '.' + nonce + '.' + bodyHash + '.' + await binding.crypto.sign(message);
 }
 
-export async function connectionProof(url: string, ticket: string): Promise<ProofHeaders> {
-  const origin = url.replace(/^wss:/, 'https:').split('/').slice(0, 3).join('/');
+export async function connectionProof(url: string, ticket: string): Promise<Record<string, string>> {
+  const origin = url.replace(/^ws(s?):/, 'http$1:').split('/').slice(0, 3).join('/');
   const binding = originBindings.get(origin);
   if (!binding) throw new Error('DEVICE_PROOF_CONTEXT_MISSING');
   const path = '/' + url.split('/').slice(3).join('/');
-  return { 'X-Xopc-Proof': await makeProof(binding, ticket, 'CONNECT', path, new Uint8Array(0), ['', '', '', '', '']) };
+  const headers: Record<string, string> = {
+    'X-Xopc-Proof': await makeProof(binding, ticket, 'CONNECT', path, new Uint8Array(0), ['', '', '', '', ''])
+  };
+  return xopcLinkTransport.applyLocalGuardHeaders(url, headers);
 }
 
 function multipart(parts: http.MultiFormData[], boundary: string, crypto: XopcDeviceCrypto): Uint8Array {
@@ -50,9 +64,14 @@ function multipart(parts: http.MultiFormData[], boundary: string, crypto: XopcDe
 
 /** Signs finalized bytes so the native multipart encoder cannot change the digest. */
 export async function signedHttpRequest(connection: http.HttpRequest, url: string, options: http.HttpRequestOptions): Promise<http.HttpResponse> {
-  const headers = options.header as Record<string, string>;
-  const authorization = headers ? (headers['Authorization'] ?? headers['authorization'] ?? '') : '';
+  const inputHeaders = options.header as Record<string, string> | undefined;
+  const headers = xopcLinkTransport.applyLocalGuardHeaders(url, inputHeaders ?? {});
+  if (inputHeaders !== undefined || Object.keys(headers).length > 0) {
+    options.header = headers;
+  }
+  const authorization = headers['Authorization'] ?? headers['authorization'] ?? '';
   if (!authorization.startsWith('Bearer xopc_at_')) return connection.request(url, options);
+  options.header = headers;
   const token = authorization.slice(7); const binding = tokenBindings.get(token);
   if (!binding) throw new Error('DEVICE_PROOF_CONTEXT_MISSING');
   const origin = url.split('/').slice(0, 3).join('/');

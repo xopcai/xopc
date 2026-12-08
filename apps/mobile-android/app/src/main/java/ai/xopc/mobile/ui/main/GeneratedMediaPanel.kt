@@ -3,6 +3,7 @@ package ai.xopc.mobile.ui.main
 import android.media.MediaPlayer
 import android.net.Uri
 import android.widget.VideoView
+import ai.xopc.mobile.gateway.XopcLinkLoopback
 import java.io.File
 import java.util.Locale
 
@@ -305,12 +306,31 @@ private fun GeneratedVideoPlayer(
   modifier: Modifier = Modifier,
 ) {
   val zh = LocalConfiguration.current.locales[0].language == "zh"
+  val context = LocalContext.current
   var retry by remember(item.id) { mutableIntStateOf(0) }
   var failed by remember(conversationId, item.id, retry) { mutableStateOf(false) }
   var uri by remember(conversationId, item.id, retry) { mutableStateOf<Uri?>(null) }
+  var tempFile by remember(conversationId, item.id, retry) { mutableStateOf<File?>(null) }
+  DisposableEffect(tempFile) {
+    val cached = tempFile
+    onDispose { cached?.delete() }
+  }
   LaunchedEffect(access, conversationId, item.id, retry) {
     try {
-      uri = Uri.parse(access.playbackUrl(item.kind, conversationId, item.id))
+      val url = access.playbackUrl(item.kind, conversationId, item.id)
+      if (XopcLinkLoopback.isLoopbackUrl(url)) {
+        val cached = File.createTempFile("xopc-video-", ".mp4", context.cacheDir)
+        try {
+          access.download(conversationId, item, cached)
+        } catch (failure: Throwable) {
+          cached.delete()
+          throw failure
+        }
+        tempFile = cached
+        uri = Uri.fromFile(cached)
+      } else {
+        uri = Uri.parse(url)
+      }
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) {
@@ -466,7 +486,8 @@ internal fun PreviewVideo(
                   completed = true
                   if (durationMs > 0) positionMs = durationMs
                 }
-                setVideoURI(uri)
+                val headers = XopcLinkLoopback.mediaHeaders(uri.toString())
+                if (headers.isEmpty()) setVideoURI(uri) else setVideoURI(uri, headers)
               }
             },
             onRelease = {

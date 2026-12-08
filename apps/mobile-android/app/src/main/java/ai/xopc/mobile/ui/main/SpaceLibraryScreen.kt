@@ -11,6 +11,7 @@ import ai.xopc.mobile.gateway.LibraryOrigin
 import ai.xopc.mobile.gateway.LibraryShare
 import ai.xopc.mobile.gateway.LibraryVersion
 import ai.xopc.mobile.gateway.SpaceLibraryAccess
+import ai.xopc.mobile.gateway.XopcLinkLoopback
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -538,20 +539,40 @@ private fun ColumnScope.LibraryDetail(id: String, summary: LibraryItem?, profile
 @Composable
 private fun SpaceVersionPreview(modifier: Modifier, id: String, version: LibraryVersion, profile: GatewayProfile,
   access: SpaceLibraryAccess, zh: Boolean) {
+  val context = LocalContext.current
   val media = version.mimeType.startsWith("video/")
   val bitmap = isBitmapPreview(version.fileName, version.mimeType)
   var bytes by remember(profile.gatewayId, version.id) { mutableStateOf<ByteArray?>(null) }
   var stream by remember(profile.gatewayId, version.id) { mutableStateOf<Uri?>(null) }
+  var tempFile by remember(profile.gatewayId, version.id) { mutableStateOf<File?>(null) }
   var failed by remember(profile.gatewayId, version.id) { mutableStateOf(false) }
   var retry by remember(profile.gatewayId, version.id) { mutableStateOf(0) }
   val name = version.fileName
   val mime = version.mimeType
+  DisposableEffect(tempFile) {
+    val cached = tempFile
+    onDispose { cached?.delete() }
+  }
   LaunchedEffect(access, profile, id, version.id, retry) {
     failed = false
     stream = null
+    tempFile = null
     try {
       if (media) {
-        stream = Uri.parse(access.playbackUrl(profile, id, version))
+        val url = access.playbackUrl(profile, id, version)
+        if (XopcLinkLoopback.isLoopbackUrl(url)) {
+          val cached = File.createTempFile("xopc-space-video-", ".mp4", context.cacheDir)
+          try {
+            access.download(profile, id, version, cached)
+          } catch (failure: Throwable) {
+            cached.delete()
+            throw failure
+          }
+          tempFile = cached
+          stream = Uri.fromFile(cached)
+        } else {
+          stream = Uri.parse(url)
+        }
       } else if ((bitmap || previewFileKind(name, mime) != PreviewFileKind.BINARY) && version.sizeBytes <= 16 * 1024 * 1024) {
         bytes = access.content(profile, id, version)
       } else failed = true

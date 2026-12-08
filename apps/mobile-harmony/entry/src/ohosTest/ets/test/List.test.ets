@@ -6,5 +6,6 @@ import richChatTest from './RichChat.test';
 import chartMarkdownTest from './ChartMarkdown.test';
 import mathMarkdownTest from './MathMarkdown.test';
 import discussionRecordingPanelTest from './DiscussionRecordingPanel.test';
+import p2pLinkTest from './P2pLink.test';
 
-export default function testsuite(): void { waitingReplyTest(); securityTest(); uiSmokeTest(); pairingTest(); richChatTest(); mathMarkdownTest(); chartMarkdownTest(); discussionRecordingPanelTest(); }
+export default function testsuite(): void { waitingReplyTest(); securityTest(); uiSmokeTest(); pairingTest(); richChatTest(); mathMarkdownTest(); chartMarkdownTest(); discussionRecordingPanelTest(); p2pLinkTest(); }

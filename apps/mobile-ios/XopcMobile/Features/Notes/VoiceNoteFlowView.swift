@@ -45,7 +45,7 @@ private struct VoiceNoteCaptureView: View {
     init(configuration: GatewayConfiguration, onSaved: @escaping (String) -> Void) {
         self.configuration = configuration
         self.onSaved = onSaved
-        draftStore = PendingVoiceNoteStore(gatewayURL: configuration.baseURL)
+        draftStore = PendingVoiceNoteStore(configuration: configuration)
     }
 
     var body: some View {

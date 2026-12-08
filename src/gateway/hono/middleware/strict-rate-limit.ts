@@ -9,6 +9,7 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 
 import { buckets } from '../../rate-limit/index.js';
 import { resolveClientIpFromRequest } from '../../client-ip.js';
+import { isP2pIngress, resolveP2pIngressPeerId } from '../../security/tunnel-ingress.js';
 import { createLogger } from '../../../utils/logger.js';
 
 const log = createLogger('Hono:StrictRateLimit');
@@ -21,8 +22,11 @@ export type StrictRateLimitDeps = {
 };
 
 function resolveClientIp(c: Context, deps: StrictRateLimitDeps): string {
+  const p2pPeerId = resolveP2pIngressPeerId(c);
+  if (p2pPeerId) return `p2p:${p2pPeerId}`;
+  if (isP2pIngress(c)) return 'p2p:unknown';
   const { trustedProxies, allowRealIpFallback } = deps.getTrustedProxyContext();
-    let remoteAddress: string | undefined;
+  let remoteAddress: string | undefined;
   try {
     remoteAddress = getConnInfo(c).remote.address;
   } catch {
