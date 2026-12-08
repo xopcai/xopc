@@ -115,6 +115,7 @@ export function RemoteAccessHub() {
   const tabItems: PageTabItem<RemoteAccessTabId>[] = REMOTE_ACCESS_TABS.filter((tab) => showAdvanced || (tab !== 'ssh' && tab !== 'reverse-proxy') || tab === activeTab).map((tab) => ({
     id: tab,
     label: tabLabel(ra, tab),
+    badge: tab === 'p2p-link' ? ra.guide.recommended : undefined,
   }));
 
   return (

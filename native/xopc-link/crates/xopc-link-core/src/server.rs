@@ -32,7 +32,9 @@ use crate::{
 const MAX_GLOBAL_STREAMS: usize = 512;
 const MAX_PAIRING_STREAMS: usize = 16;
 const MAX_STREAMS_PER_CONNECTION: usize = 64;
-const FULL_DEVICE_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// Header-only read timeout for FullDevice HTTP streams. Response/request body streaming
+/// (SSE, AI token streams, WebSocket upgrades, large media transfers) is intentionally unbounded.
+const FULL_DEVICE_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
 const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_FULL_DEVICE_HEAD_BYTES: usize = 64 * 1024;
 
@@ -367,6 +369,10 @@ impl XopcLinkServer {
 
     pub fn endpoint_addr(&self) -> EndpointAddr {
         self.endpoint.addr()
+    }
+
+    pub fn endpoint(&self) -> &Endpoint {
+        &self.endpoint
     }
 
     pub async fn wait_online(&self) {

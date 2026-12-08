@@ -91,6 +91,7 @@ fn build_cfg(cli: &Cli, alpns: Vec<Vec<u8>>, secret_key: iroh::SecretKey) -> Res
         secret_key,
         relay_urls,
         pkarr_relay_url,
+        pkarr_relay_urls: Vec::new(),
         disable_relays: false,
         alpns,
     })

@@ -1,4 +1,4 @@
-import { ArrowRight, Loader2, Power, Radio, RefreshCw, ShieldCheck, Smartphone, Wifi } from 'lucide-react';
+import { ArrowRight, Loader2, Power, Radio, RefreshCw, ShieldCheck, Smartphone, UserX, Wifi } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import useSWR, { useSWRConfig } from 'swr';
@@ -9,6 +9,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { DEVICE_PAIRING_READINESS_KEY } from '@/features/endpoint-tools/device-access-api';
 import {
   fetchP2pLinkStatus,
+  revokeP2pLinkPeer,
   startP2pLink,
   stopP2pLink,
   triggerP2pLinkNetworkRefresh,
@@ -41,9 +42,27 @@ function shortEndpointId(id: string): string {
   return id.length > 20 ? `${id.slice(0, 10)}…${id.slice(-8)}` : id;
 }
 
+function formatPeerPlatform(platform: string | null | undefined): string | null {
+  if (!platform) return null;
+  switch (platform.toLowerCase()) {
+    case 'ios':
+      return 'iOS';
+    case 'android':
+      return 'Android';
+    case 'harmonyos':
+    case 'harmony':
+      return 'HarmonyOS';
+    case 'macos':
+      return 'macOS';
+    default:
+      return platform;
+  }
+}
+
 export function P2pLinkSection({ showConnectionGuide = false }: { showConnectionGuide?: boolean }) {
   const language = useLocaleStore((s) => s.language);
-  const t = messages(language).remoteAccess.p2pLink;
+  const ra = messages(language).remoteAccess;
+  const t = ra.p2pLink;
   const copyLabels = useMemo(
     () => ({
       copy: t.copyEndpointId,
@@ -56,6 +75,8 @@ export function P2pLinkSection({ showConnectionGuide = false }: { showConnection
   const { mutate: mutateGlobal } = useSWRConfig();
   const [busy, setBusy] = useState(false);
   const [probing, setProbing] = useState(false);
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+  const [revokingDeviceId, setRevokingDeviceId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const { data, error: statusError, mutate, isLoading, isValidating } = useSWR(
@@ -172,6 +193,21 @@ export function P2pLinkSection({ showConnectionGuide = false }: { showConnection
     }
   }, [data, mutate]);
 
+  const onRevokePeer = useCallback(async (deviceId: string) => {
+    setRevokingDeviceId(deviceId);
+    setError(null);
+    try {
+      const result = await revokeP2pLinkPeer(deviceId);
+      setConfirmRevokeId(null);
+      await mutate(result.status, { revalidate: false });
+      void mutateGlobal('exposure-status');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.revokePeerFailed);
+    } finally {
+      setRevokingDeviceId(null);
+    }
+  }, [mutate, mutateGlobal, t.revokePeerFailed]);
+
   if (!hasToken) return null;
 
   return (
@@ -181,6 +217,11 @@ export function P2pLinkSection({ showConnectionGuide = false }: { showConnection
           icon={Radio}
           title={t.title}
           subtitle={t.subtitle}
+          titleAccessory={(
+            <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg">
+              {ra.guide.recommended}
+            </span>
+          )}
         />
 
         {isLoading && !data ? (
@@ -321,22 +362,75 @@ export function P2pLinkSection({ showConnectionGuide = false }: { showConnection
                 </div>
                 {data && data.activePeers.length > 0 ? (
                   <ul className="mt-3 flex flex-col gap-2">
-                    {data.activePeers.map((peer) => (
-                      <li
-                        key={peer.remote_endpoint_id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-hover/35 px-3 py-2 text-xs"
-                      >
-                        <span className="font-mono text-fg">{shortEndpointId(peer.remote_endpoint_id)}</span>
-                        <div className="flex items-center gap-2">
-                          <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', pathBadgeStyle(peer.selected_kind))}>
-                            {pathLabel(peer.selected_kind)}
-                          </span>
-                          {peer.rtt_ms !== null ? (
-                            <span className="font-mono text-fg-muted">{peer.rtt_ms} ms</span>
-                          ) : null}
-                        </div>
-                      </li>
-                    ))}
+                    {data.activePeers.map((peer) => {
+                      const platformLabel = formatPeerPlatform(peer.platform);
+                      const deviceId = peer.deviceId ?? null;
+                      const confirming = deviceId !== null && confirmRevokeId === deviceId;
+                      const revoking = deviceId !== null && revokingDeviceId === deviceId;
+                      return (
+                        <li
+                          key={peer.remote_endpoint_id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-hover/35 px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-medium text-fg">
+                                {peer.displayName || t.unknownDevice}
+                              </span>
+                              {platformLabel ? (
+                                <span className="rounded-full bg-surface-hover px-1.5 py-0.5 text-[10px] font-medium text-fg-muted">
+                                  {platformLabel}
+                                </span>
+                              ) : null}
+                            </div>
+                            <span className="font-mono text-[11px] text-fg-subtle">
+                              {shortEndpointId(peer.remote_endpoint_id)}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', pathBadgeStyle(peer.selected_kind))}>
+                              {pathLabel(peer.selected_kind)}
+                            </span>
+                            {peer.rtt_ms !== null ? (
+                              <span className="font-mono text-fg-muted">{peer.rtt_ms} ms</span>
+                            ) : null}
+                            {deviceId ? (
+                              confirming ? (
+                                <span className="inline-flex items-center gap-1">
+                                  <Button
+                                    variant="secondary"
+                                    className="h-7 px-2 text-xs text-danger"
+                                    disabled={revoking}
+                                    onClick={() => void onRevokePeer(deviceId)}
+                                  >
+                                    {revoking ? <Loader2 className="size-3 animate-spin" aria-hidden /> : null}
+                                    {t.confirmRevokePeer}
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    className="h-7 px-2 text-xs"
+                                    disabled={revoking}
+                                    onClick={() => setConfirmRevokeId(null)}
+                                  >
+                                    {t.cancelRevoke}
+                                  </Button>
+                                </span>
+                              ) : (
+                                <Button
+                                  variant="ghost"
+                                  className="h-7 px-2 text-xs text-fg-muted hover:text-danger"
+                                  disabled={revokingDeviceId !== null}
+                                  onClick={() => setConfirmRevokeId(deviceId)}
+                                >
+                                  <UserX className="size-3.5" aria-hidden />
+                                  {t.revokePeer}
+                                </Button>
+                              )
+                            ) : null}
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 ) : (
                   <p className="mt-2 text-xs text-fg-muted">{t.noActivePeers}</p>

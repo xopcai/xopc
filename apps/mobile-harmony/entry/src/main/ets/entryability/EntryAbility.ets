@@ -25,11 +25,13 @@ import { discussionCapture } from '../service/discussionCapture';
 import { MUSIC_OPEN_URI } from '../model/musicPlayback';
 import { browserLiveController } from '../service/browserLiveAccess';
 
+const P2P_FOREGROUND_REPROBE_AFTER_MS: number = 5000;
+
 export default class EntryAbility extends UIAbility {
   private mainWindow?: window.Window;
   private suspendDelayId: number = -1;
   private suspendFallbackTimer: number = -1;
-  private wasBackgrounded: boolean = false;
+  private backgroundedAtMs: number = 0;
   private cancelSuspendDelay(): void {
     clearTimeout(this.suspendFallbackTimer);
     this.suspendFallbackTimer = -1;
@@ -98,11 +100,10 @@ export default class EntryAbility extends UIAbility {
     this.cancelSuspendDelay();
     gatewaySession.setForeground(true);
     layoutState.foreground = true;
-    if (this.wasBackgrounded) {
-      this.wasBackgrounded = false;
-      if (xopcLinkTransport.hasActiveRuntime()) {
-        void xopcLinkTransport.notifyNetworkChanged().catch((_error: Error): void => {});
-      }
+    const backgroundDurationMs = this.backgroundedAtMs > 0 ? Date.now() - this.backgroundedAtMs : 0;
+    this.backgroundedAtMs = 0;
+    if (backgroundDurationMs > P2P_FOREGROUND_REPROBE_AFTER_MS && xopcLinkTransport.hasActiveRuntime()) {
+      xopcLinkTransport.scheduleNetworkChanged();
     }
     generatedMusicPlayback.onForeground();
     voiceCall.onForeground();
@@ -111,7 +112,7 @@ export default class EntryAbility extends UIAbility {
     notificationNavigation.flush();
   }
   onBackground(): void {
-    this.wasBackgrounded = true;
+    this.backgroundedAtMs = Date.now();
     generatedMusicPlayback.checkpoint();
     const locationPermission: boolean = hasActiveDeviceLocationPermissionRequest();
     const deviceDataInteraction: boolean = hasActiveDeviceDataPicker();

@@ -262,4 +262,96 @@ describe('HarmonyOS v4/v5 mobile pairing protocol & XopcLinkTransport', () => {
     expect(probeTimeoutMs('network-changed', classifyRouteKind(proxyOrigin, true), 'online')).toBe(15000);
     expect(probeTimeoutMs('application-active-probe', classifyRouteKind(proxyOrigin, true), 'online')).toBe(15000);
   });
+
+  it('debounces scheduleNetworkChanged (350ms + 1500ms follow-up) and clears timers on close', async () => {
+    vi.useFakeTimers();
+    try {
+      const mockNative: XopcLinkNativeModule = {
+        start: vi.fn(async () => JSON.stringify({ ok: true, clientEndpointId: '11'.repeat(32), localGuardToken: 'guard' })),
+        ensurePeerProxy: vi.fn(async () => JSON.stringify({
+          ok: true,
+          localBaseUrl: 'http://127.0.0.1:45678',
+          localWsUrl: 'ws://127.0.0.1:45678',
+        })),
+        notifyNetworkChanged: vi.fn(async () => '{"ok":true}'),
+        peerPath: vi.fn(async () => '{"ok":true,"path":null}'),
+        close: vi.fn(async () => {}),
+      };
+      const transport = new XopcLinkTransport(mockNative);
+      // No-op before start
+      transport.scheduleNetworkChanged();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(mockNative.notifyNetworkChanged).not.toHaveBeenCalled();
+
+      await transport.start('22'.repeat(32));
+
+      // Burst of network changes coalesces into a single 350ms trigger + 1500ms follow-up
+      transport.scheduleNetworkChanged();
+      await vi.advanceTimersByTimeAsync(200);
+      transport.scheduleNetworkChanged();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(mockNative.notifyNetworkChanged).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(150);
+      expect(mockNative.notifyNetworkChanged).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1499);
+      expect(mockNative.notifyNetworkChanged).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mockNative.notifyNetworkChanged).toHaveBeenCalledTimes(2);
+
+      // Direct notifyNetworkChanged fires immediately
+      await transport.notifyNetworkChanged();
+      expect(mockNative.notifyNetworkChanged).toHaveBeenCalledTimes(3);
+
+      // close() cancels pending debounce and follow-up timers
+      transport.scheduleNetworkChanged();
+      await vi.advanceTimersByTimeAsync(100);
+      await transport.close();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(mockNative.notifyNetworkChanged).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('invalidates a dead peer proxy, unregisters its origins, and recreates cleanly on next ensurePeerProxy', async () => {
+    let port = 45678;
+    const mockNative: XopcLinkNativeModule = {
+      start: vi.fn(async () => JSON.stringify({ ok: true, clientEndpointId: '11'.repeat(32), localGuardToken: 'guard-tok' })),
+      ensurePeerProxy: vi.fn(async () => {
+        const current = port++;
+        return JSON.stringify({
+          ok: true,
+          localBaseUrl: `http://127.0.0.1:${current}`,
+          localWsUrl: `ws://127.0.0.1:${current}`,
+        });
+      }),
+      notifyNetworkChanged: vi.fn(async () => '{"ok":true}'),
+      peerPath: vi.fn(async () => '{"ok":true,"path":null}'),
+      close: vi.fn(async () => {}),
+    };
+    const closedOrigins: string[][] = [];
+    const transport = new XopcLinkTransport(mockNative, (origins) => { closedOrigins.push(origins); });
+    const started = await transport.start('22'.repeat(32));
+    const endpointId = 'ab'.repeat(32);
+
+    const first = await transport.ensurePeerProxy({ endpointId, relayUrl: 'https://relay.xopc.ai/' }, started.runtimeKey);
+    expect(first.localBaseUrl).toBe('http://127.0.0.1:45678');
+    expect(transport.ownsProxyOrigin(first.localBaseUrl)).toBe(true);
+    expect(transport.peerProxy(endpointId, started.runtimeKey)).toEqual(first);
+
+    expect(transport.invalidatePeerProxy(endpointId)).toBe(true);
+    expect(transport.invalidatePeerProxy(endpointId)).toBe(false);
+    expect(transport.peerProxy(endpointId, started.runtimeKey)).toBeUndefined();
+    expect(transport.ownsProxyOrigin(first.localBaseUrl)).toBe(false);
+    expect(transport.applyLocalGuardHeaders(first.localBaseUrl + '/api/status', {})[XOPC_LINK_LOCAL_GUARD_HEADER]).toBeUndefined();
+    expect(closedOrigins).toEqual([['http://127.0.0.1:45678', 'ws://127.0.0.1:45678']]);
+
+    const second = await transport.ensurePeerProxy({ endpointId, relayUrl: 'https://relay.xopc.ai/' }, started.runtimeKey);
+    expect(second.localBaseUrl).toBe('http://127.0.0.1:45679');
+    expect(transport.ownsProxyOrigin(second.localBaseUrl)).toBe(true);
+    expect(transport.applyLocalGuardHeaders(second.localBaseUrl + '/api/status', {})[XOPC_LINK_LOCAL_GUARD_HEADER]).toBe('guard-tok');
+  });
 });

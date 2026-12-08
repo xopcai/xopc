@@ -16,6 +16,7 @@ const fixture = vi.hoisted((): {
   start: ReturnType<typeof vi.fn>;
   stop: ReturnType<typeof vi.fn>;
   reprobe: ReturnType<typeof vi.fn>;
+  revokePeer: ReturnType<typeof vi.fn>;
 } => ({
   data: undefined,
   error: undefined,
@@ -24,6 +25,7 @@ const fixture = vi.hoisted((): {
   start: vi.fn(),
   stop: vi.fn(),
   reprobe: vi.fn(),
+  revokePeer: vi.fn(),
 }));
 
 vi.mock('swr', () => ({
@@ -39,6 +41,7 @@ vi.mock('@/features/remote-access/remote-access-api', async (importOriginal) => 
   startP2pLink: fixture.start,
   stopP2pLink: fixture.stop,
   triggerP2pLinkNetworkRefresh: fixture.reprobe,
+  revokeP2pLinkPeer: fixture.revokePeer,
 }));
 
 import { DEVICE_PAIRING_READINESS_KEY } from '@/features/endpoint-tools/device-access-api';
@@ -59,6 +62,7 @@ beforeEach(() => {
   fixture.start.mockReset();
   fixture.stop.mockReset();
   fixture.reprobe.mockReset();
+  fixture.revokePeer.mockReset();
 });
 
 afterEach(() => {
@@ -66,8 +70,8 @@ afterEach(() => {
   container.remove();
 });
 
-it('renders running P2P status, endpointId, and live peer path badges', () => {
-  fixture.data = {
+it('renders running P2P status, Recommended badge, device metadata, peer path badges, and revokes a peer', async () => {
+  const initialStatus: P2pLinkStatusResponse = {
     enabled: true,
     state: 'running',
     endpointId: 'ab'.repeat(32),
@@ -85,6 +89,9 @@ it('renders running P2P status, endpointId, and live peer path badges', () => {
         selected_remote_addr: 'Ip(192.168.1.46:50411)',
         rtt_ms: 2,
         paths: [],
+        deviceId: 'dev-iphone',
+        displayName: 'Alice iPhone',
+        platform: 'ios',
       },
       {
         remote_endpoint_id: 'ef'.repeat(32),
@@ -92,6 +99,9 @@ it('renders running P2P status, endpointId, and live peer path badges', () => {
         selected_remote_addr: 'Relay(https://relay.xopc.ai/)',
         rtt_ms: 48,
         paths: [],
+        deviceId: 'dev-android',
+        displayName: 'Bob Pixel',
+        platform: 'android',
       },
     ],
     binaryAvailable: true,
@@ -102,6 +112,17 @@ it('renders running P2P status, endpointId, and live peer path badges', () => {
       disableRelays: false,
     },
   };
+  fixture.data = initialStatus;
+  fixture.revokePeer.mockResolvedValueOnce({
+    ok: true,
+    deviceId: 'dev-iphone',
+    revoked: true,
+    status: {
+      ...initialStatus,
+      allowedPeerCount: 1,
+      activePeers: [initialStatus.activePeers[1]],
+    },
+  });
 
   act(() => {
     root.render(
@@ -112,13 +133,41 @@ it('renders running P2P status, endpointId, and live peer path badges', () => {
   });
 
   const text = container.textContent ?? '';
+  expect(text).toContain('Recommended');
   expect(text).toContain('XOPC Link active');
   expect(text).toContain('2 authorized');
   expect(text).toContain('https://relay.xopc.ai/');
+  expect(text).toContain('Alice iPhone');
+  expect(text).toContain('iOS');
   expect(text).toContain('LAN Direct');
   expect(text).toContain('2 ms');
+  expect(text).toContain('Bob Pixel');
+  expect(text).toContain('Android');
   expect(text).toContain('Encrypted Relay');
   expect(text).toContain('48 ms');
+
+  // Clicking Revoke asks for inline confirmation, then calls revokeP2pLinkPeer.
+  const revokeBtns = Array.from(container.querySelectorAll('button')).filter((b) =>
+    b.textContent?.trim() === 'Revoke',
+  );
+  expect(revokeBtns.length).toBe(2);
+  await act(async () => {
+    revokeBtns[0].click();
+    await Promise.resolve();
+  });
+
+  const confirmBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+    b.textContent?.trim() === 'Confirm revoke',
+  );
+  expect(confirmBtn).toBeDefined();
+  await act(async () => {
+    confirmBtn!.click();
+    await Promise.resolve();
+  });
+
+  expect(fixture.revokePeer).toHaveBeenCalledWith('dev-iphone');
+  expect(fixture.mutate).toHaveBeenCalledTimes(1);
+  expect(fixture.globalMutate).toHaveBeenCalledWith('exposure-status');
 });
 
 it('shows binary missing warning and disables Enable when daemon is unavailable', () => {

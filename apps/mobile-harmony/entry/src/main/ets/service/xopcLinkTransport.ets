@@ -3,6 +3,8 @@ import { XopcP2pLinkInvitation } from '../model/gateway';
 export const XOPC_LINK_LOCAL_GUARD_HEADER: string = 'X-Xopc-Link-Guard';
 export const XOPC_LINK_DEFAULT_RELAY_URL: string = 'https://relay.xopc.ai/';
 export const XOPC_LINK_DEFAULT_DISCOVERY_URL: string = 'https://discovery.xopc.ai/pkarr';
+export const XOPC_LINK_NETWORK_DEBOUNCE_MS: number = 350;
+export const XOPC_LINK_NETWORK_FOLLOWUP_MS: number = 1500;
 
 export type XopcLinkPathKind = 'direct_lan' | 'direct_ipv6' | 'direct_ipv4' | 'relay' | 'unknown';
 
@@ -112,6 +114,8 @@ export class XopcLinkTransport {
   private originGuards: Map<string, string> = new Map<string, string>();
   private lastRuntimeKey: string = '';
   private epoch: number = 0;
+  private networkChangeDebounceTimer: number = -1;
+  private networkChangeFollowupTimer: number = -1;
   private onOriginsClosed?: (origins: string[]) => void;
 
   constructor(nativeModule: XopcLinkNativeModule | null = null, onOriginsClosed?: (origins: string[]) => void) {
@@ -262,6 +266,14 @@ export class XopcLinkTransport {
         localWsUrl: parsed.localWsUrl,
         localGuardToken: guardToken
       };
+      const previous = this.proxies.get(request.endpointId);
+      if (previous && (previous.localBaseUrl !== proxy.localBaseUrl || previous.localWsUrl !== proxy.localWsUrl)) {
+        this.originGuards.delete(previous.localBaseUrl);
+        this.originGuards.delete(previous.localWsUrl);
+        if (this.onOriginsClosed) {
+          this.onOriginsClosed([previous.localBaseUrl, previous.localWsUrl]);
+        }
+      }
       this.proxies.set(request.endpointId, proxy);
       this.proxyRuntimeKeys.set(request.endpointId, key);
       this.originGuards.set(proxy.localBaseUrl, guardToken);
@@ -296,6 +308,51 @@ export class XopcLinkTransport {
     };
   }
 
+  invalidatePeerProxy(endpointId: string): boolean {
+    const proxy = this.proxies.get(endpointId);
+    const ownerKey = this.proxyRuntimeKeys.get(endpointId);
+    if (ownerKey !== undefined) {
+      this.proxyTasks.delete(ownerKey + '|' + endpointId);
+    }
+    if (!proxy) return false;
+    const removedOrigins: string[] = [proxy.localBaseUrl, proxy.localWsUrl];
+    this.originGuards.delete(proxy.localBaseUrl);
+    this.originGuards.delete(proxy.localWsUrl);
+    this.proxies.delete(endpointId);
+    this.proxyRuntimeKeys.delete(endpointId);
+    if (this.onOriginsClosed) {
+      this.onOriginsClosed(removedOrigins);
+    }
+    return true;
+  }
+
+  private clearNetworkChangeTimers(): void {
+    if (this.networkChangeDebounceTimer !== -1) {
+      clearTimeout(this.networkChangeDebounceTimer);
+      this.networkChangeDebounceTimer = -1;
+    }
+    if (this.networkChangeFollowupTimer !== -1) {
+      clearTimeout(this.networkChangeFollowupTimer);
+      this.networkChangeFollowupTimer = -1;
+    }
+  }
+
+  scheduleNetworkChanged(runtimeKey?: string): void {
+    if (!this.nativeModule || this.runtimes.size === 0) return;
+    this.clearNetworkChangeTimers();
+    const epoch = this.epoch;
+    this.networkChangeDebounceTimer = setTimeout((): void => {
+      this.networkChangeDebounceTimer = -1;
+      if (this.epoch !== epoch || !this.nativeModule || this.runtimes.size === 0) return;
+      void this.notifyNetworkChanged(runtimeKey).catch((_error: Error): void => {});
+      this.networkChangeFollowupTimer = setTimeout((): void => {
+        this.networkChangeFollowupTimer = -1;
+        if (this.epoch !== epoch || !this.nativeModule || this.runtimes.size === 0) return;
+        void this.notifyNetworkChanged(runtimeKey).catch((_error: Error): void => {});
+      }, XOPC_LINK_NETWORK_FOLLOWUP_MS);
+    }, XOPC_LINK_NETWORK_DEBOUNCE_MS);
+  }
+
   async notifyNetworkChanged(runtimeKey?: string): Promise<void> {
     if (!this.nativeModule || this.runtimes.size === 0) return;
     await this.nativeModule.notifyNetworkChanged(runtimeKey);
@@ -315,6 +372,7 @@ export class XopcLinkTransport {
     const removedOrigins: string[] = [];
     if (runtimeKey === undefined) {
       this.epoch++;
+      this.clearNetworkChangeTimers();
       this.originGuards.forEach((_token: string, origin: string): void => {
         removedOrigins.push(origin);
       });
@@ -351,6 +409,9 @@ export class XopcLinkTransport {
           nextKey = key;
         });
         this.lastRuntimeKey = nextKey;
+      }
+      if (this.runtimes.size === 0) {
+        this.clearNetworkChangeTimers();
       }
     }
     if (removedOrigins.length > 0 && this.onOriginsClosed) {
