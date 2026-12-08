@@ -1,11 +1,21 @@
 import { createHash } from 'node:crypto';
 
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
+import { resolveWebSearchConfig } from '../agent/tools/search/resolve-config.js';
 import { buildCapabilityPlansForConfig } from '../capabilities/readiness/from-config.js';
+import {
+  buildChannelCatalogForConfig,
+  getChannelSetupStatus,
+} from '../channels/catalog/channel-catalog-service.js';
 import { inspectWeixinChannelState } from '../channels/weixin/outbound-targets.js';
 import type { Config } from '../config/schema.js';
 import { getAssistant } from '../assistant/repository.js';
-import { getConfiguredProviders } from '../providers/index.js';
+import {
+  getConfiguredProviders,
+  getProviderAuthState,
+  isProviderConfiguredSync,
+} from '../providers/index.js';
+import { getModelCatalogStore } from '../providers/model-catalog-store.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/index.js';
 import { readUserAvatar } from '../user-context/user-avatar.js';
 import type {
@@ -40,9 +50,15 @@ function safeAgentCatalogSnapshot(): ReturnType<AgentCatalogRepository['snapshot
   }
 }
 
-function safeCapabilityPlans(config: Config) {
+function safeCapabilityPlans(config: Config, xopcCloudConnected: boolean) {
   try {
-    return buildCapabilityPlansForConfig(config);
+    return buildCapabilityPlansForConfig(config, {
+      providerReady: (providerId) => (
+        providerId === 'xopc-cloud'
+          ? xopcCloudConnected
+          : isProviderConfiguredSync(providerId)
+      ),
+    });
   } catch {
     return null;
   }
@@ -95,14 +111,32 @@ export async function inspectSelfConfig(
 ): Promise<SelfConfigInspectResult> {
   const requestedDomain: SelfConfigDomain = options.domain ?? 'all';
   const catalog = safeAgentCatalogSnapshot();
-  const plans = safeCapabilityPlans(config);
-  const configuredProviders = await (async (): Promise<string[]> => {
+  const [configuredProviders, xopcCloudAuth] = await Promise.all([
+    (async (): Promise<string[]> => {
+      try {
+        return await getConfiguredProviders();
+      } catch {
+        return [];
+      }
+    })(),
+    (async () => {
+      try {
+        return await getProviderAuthState('xopc-cloud');
+      } catch {
+        return null;
+      }
+    })(),
+  ]);
+  const xopcCloudConnected = xopcCloudAuth?.authStatus === 'connected';
+  const cloudSearchAvailable = (() => {
+    if (!xopcCloudConnected) return false;
     try {
-      return await getConfiguredProviders();
+      return Boolean(getModelCatalogStore().getSource('xopc-cloud')?.search);
     } catch {
-      return [];
+      return false;
     }
   })();
+  const plans = safeCapabilityPlans(config, xopcCloudConnected);
 
   const userAvatar = await readUserAvatar();
   const personalRecord = (() => {
@@ -208,7 +242,8 @@ export async function inspectSelfConfig(
 
       case 'web_search': {
         const web = config.tools?.web;
-        const providers = (web?.search?.providers ?? []).map((entry) => ({
+        const resolved = resolveWebSearchConfig(web);
+        const providers = resolved.providers.map((entry) => ({
           type: entry.type,
           disabled: entry.disabled === true,
           hasApiKey: typeof entry.apiKey === 'string' && entry.apiKey.trim().length > 0,
@@ -217,22 +252,32 @@ export async function inspectSelfConfig(
         const activeManual = providers.filter(
           (p) => !p.disabled && (p.type === 'searxng' ? p.hasUrl : p.hasApiKey),
         );
+        const configured = activeManual.length > 0 || cloudSearchAvailable;
+        const effectiveSource = activeManual.length > 0
+          ? 'manual'
+          : cloudSearchAvailable
+            ? 'xopc-cloud'
+            : 'html-fallback';
         const blockers: string[] = [];
-        if (activeManual.length === 0) {
+        if (!configured) {
           blockers.push('No manual search provider API key configured (falling back to HTML search).');
         }
         return {
           domain: 'web_search',
-          configured: activeManual.length > 0,
+          configured,
           ready: true,
           blockers,
           summary: activeManual.length > 0
-            ? `Configured search providers: ${activeManual.map((p) => p.type).join(', ')} (maxResults=${web?.search?.maxResults ?? 5}).`
-            : `No dedicated search API configured; using region=${web?.region ?? 'global'} HTML fallback.`,
+            ? `Configured search providers: ${activeManual.map((p) => p.type).join(', ')} (maxResults=${resolved.maxResults}).`
+            : cloudSearchAvailable
+              ? `Using XOPC Cloud automatic web search (region=${resolved.region}, maxResults=${resolved.maxResults}).`
+              : `No dedicated search API configured; using region=${resolved.region} HTML fallback.`,
           details: {
-            region: web?.region ?? 'global',
-            maxResults: web?.search?.maxResults ?? 5,
+            region: resolved.region,
+            maxResults: resolved.maxResults,
             providers,
+            cloudSearchAvailable,
+            effectiveSource,
           },
           settingsSection: 'capabilities/web-search',
           setupScene: 'web_search',
@@ -245,7 +290,20 @@ export async function inspectSelfConfig(
       case 'channels': {
         const telegram = summarizeChannel(config.channels?.telegram);
         const weixin = inspectWeixinChannelState(config);
-        const configured = telegram.enabled || weixin.enabled;
+        const otherReadyChannels = (() => {
+          try {
+            return buildChannelCatalogForConfig(config).entries
+              .filter((entry) => entry.id !== 'telegram' && entry.id !== 'weixin')
+              .filter((entry) => {
+                const status = getChannelSetupStatus(config, entry.id, entry);
+                return status.enabled && status.ready;
+              })
+              .map((entry) => entry.id);
+          } catch {
+            return [] as string[];
+          }
+        })();
+        const configured = telegram.enabled || weixin.enabled || otherReadyChannels.length > 0;
         const blockers: string[] = [];
         if (telegram.enabled && !telegram.hasCredential && !process.env.TELEGRAM_BOT_TOKEN) {
           blockers.push('Telegram is enabled without a bot token.');
@@ -253,13 +311,18 @@ export async function inspectSelfConfig(
         if (weixin.enabled && !weixin.hasCredential) {
           blockers.push('Weixin is enabled without a logged-in account.');
         }
+        const ready = (
+          (telegram.enabled && (telegram.hasCredential || Boolean(process.env.TELEGRAM_BOT_TOKEN)))
+          || (weixin.enabled && weixin.hasCredential)
+          || otherReadyChannels.length > 0
+        ) && blockers.length === 0;
         return {
           domain: 'channels',
           configured,
-          ready: configured && blockers.length === 0,
+          ready,
           blockers,
-          summary: `Telegram: ${telegram.enabled ? 'enabled' : 'disabled'}; Weixin: ${weixin.enabled ? `enabled (${weixin.deliverableRecipientCount} deliverable recipient(s))` : 'disabled'}.`,
-          details: { telegram, weixin },
+          summary: `Telegram: ${telegram.enabled ? 'enabled' : 'disabled'}; Weixin: ${weixin.enabled ? `enabled (${weixin.deliverableRecipientCount} deliverable recipient(s))` : 'disabled'}${otherReadyChannels.length > 0 ? `; other ready: ${otherReadyChannels.join(', ')}` : ''}.`,
+          details: { telegram, weixin, otherReadyChannels },
           settingsSection: 'channels',
           setupScene: 'channels',
           ...(!configured || blockers.length > 0
