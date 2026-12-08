@@ -1,5 +1,7 @@
+import { join } from 'node:path';
 import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
 
+import { resolveStateDir } from '../../config/paths.js';
 import type { Config } from '../../config/schema.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
 import { createLogger } from '../../utils/logger.js';
@@ -15,6 +17,16 @@ import type { BrowserDriver } from './browser-driver.js';
 import { PlaywrightDriver, type PlaywrightConnection } from './playwright-driver.js';
 
 const log = createLogger('BrowserDriverFactory');
+
+function resolveNamedProfileStoragePath(config: Config['browser'], explicitPath?: string): string | undefined {
+  if (explicitPath) return explicitPath;
+  const rawName = (process.env.XOPC_BROWSER_PROFILE ?? config.profile?.name ?? 'ephemeral').trim();
+  if (!rawName || rawName === 'ephemeral' || !/^[a-z0-9][a-z0-9._-]{0,47}$/i.test(rawName)) {
+    return undefined;
+  }
+  const baseDir = config.profile?.dir?.trim() || join(resolveStateDir(), 'browser-profiles');
+  return join(baseDir, `${rawName}.storage-state.json`);
+}
 
 function hasConnectedExtensionEndpoint(endpointTools: EndpointToolRuntime | undefined): boolean {
   return endpointTools?.registry.list().some((endpoint) => endpoint.kind === 'browser'
@@ -103,7 +115,7 @@ export async function createBrowserDriver(
     visualFallback: config.observation.visualFallback,
     actionTimeoutMs: limits.actionTimeoutMs,
     downloadsDir: options?.downloadsDir,
-    storageStatePath: driver.kind === 'playwright' ? options?.storageStatePath : undefined,
+    storageStatePath: driver.kind === 'playwright' ? resolveNamedProfileStoragePath(config, options?.storageStatePath) : undefined,
     environment: config.environment,
     validateNavigationUrl: (url) => {
       try {

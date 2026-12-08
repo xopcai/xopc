@@ -48,9 +48,29 @@ export interface RunBrowserScriptParams {
   initialObservation?: BrowserObservation;
   executeStep: BrowserScriptStepExecutor;
   executeClickVisual?: (
-    req: { target: string; expect?: BrowserExpectation; sessionId?: string },
+    req: { target: string; zoom?: boolean; expect?: BrowserExpectation; sessionId?: string },
     signal?: AbortSignal,
   ) => Promise<BrowserControlResult>;
+  executeVisualRead?: (
+    req: { question: string; region?: { x: number; y: number; width: number; height: number }; sessionId?: string },
+    signal?: AbortSignal,
+  ) => Promise<BrowserControlResult>;
+  executeMapTabs?: (
+    req: {
+      urls: string[];
+      concurrency?: number;
+      selector?: string;
+      fields?: Record<string, string>;
+      limit?: number;
+      maxChars?: number;
+      query?: string;
+      sessionId?: string;
+    },
+    signal?: AbortSignal,
+  ) => Promise<
+    | { ok: true; results: Array<Record<string, unknown>> }
+    | { ok: false; error: BrowserControlError }
+  >;
   signal?: AbortSignal;
 }
 
@@ -342,6 +362,10 @@ export class BrowserScriptRepl {
           click(ref, opts) { return callHost('click', [ref, opts]); },
           clickAt(x, y, opts) { return callHost('click_at', [x, y, opts]); },
           clickVisual(target, opts) { return callHost('click_visual', [target, opts]); },
+          visualRead(question, opts) { return callHost('visual_read', [question, opts]); },
+          drag(fromOrOpts, toOrDelta, opts) { return callHost('drag', [fromOrOpts, toOrDelta, opts]); },
+          downloads() { return callHost('downloads', []); },
+          mapTabs(urls, opts) { return callHost('map_tabs', [urls, opts]); },
           hover(ref, opts) { return callHost('hover', [ref, opts]); },
           fill(ref, value, opts) { return callHost('fill', [ref, value, opts]); },
           select(ref, value, opts) { return callHost('select', [ref, value, opts]); },
@@ -509,6 +533,7 @@ export class BrowserScriptRepl {
             getStepsExecuted: () => stepsExecuted,
             incrementSteps: () => { stepsExecuted += 1; },
             getLatestRevision: () => latestRevision,
+            getLatestObservation: () => lastObservation,
             updateFromResult: (res) => {
               if (res.ok) {
                 if (riskRank(res.receipt.risk) > riskRank(highestRisk)) highestRisk = res.receipt.risk;
@@ -529,6 +554,8 @@ export class BrowserScriptRepl {
             },
             executeStep: params.executeStep,
             executeClickVisual: params.executeClickVisual,
+            executeVisualRead: params.executeVisualRead,
+            executeMapTabs: params.executeMapTabs,
           });
 
           if (outcome.fatal) {
@@ -637,9 +664,12 @@ export class BrowserScriptRepl {
       getStepsExecuted: () => number;
       incrementSteps: () => void;
       getLatestRevision: () => number;
+      getLatestObservation: () => BrowserObservation | undefined;
       updateFromResult: (res: BrowserControlResult) => void;
       executeStep: BrowserScriptStepExecutor;
       executeClickVisual?: RunBrowserScriptParams['executeClickVisual'];
+      executeVisualRead?: RunBrowserScriptParams['executeVisualRead'];
+      executeMapTabs?: RunBrowserScriptParams['executeMapTabs'];
     },
   ): Promise<{ ok: boolean; payloadJson: string; errCode?: string; fatal?: BrowserControlError }> {
     let args: unknown[] = [];
@@ -698,6 +728,78 @@ export class BrowserScriptRepl {
           message: `Browser script exceeded the limit of ${MAX_BROWSER_STEPS} browser actions per run_script call.`,
         },
       };
+    }
+
+    if (call.op === 'downloads') {
+      const obs = ctx.getLatestObservation();
+      if (obs) {
+        return { ok: true, payloadJson: JSON.stringify(obs.downloads ?? []) };
+      }
+      ctx.incrementSteps();
+      const obsRes = await ctx.executeStep(
+        { action: 'observe', visual: 'never', ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}) },
+        ctx.signal,
+      );
+      ctx.updateFromResult(obsRes);
+      return {
+        ok: true,
+        payloadJson: JSON.stringify(obsRes.ok ? (obsRes.receipt.observation?.downloads ?? []) : []),
+      };
+    }
+
+    if (call.op === 'visual_read') {
+      if (!ctx.executeVisualRead) {
+        return { ok: false, payloadJson: 'visual_read is unavailable in this runtime.', errCode: 'DRIVER_UNAVAILABLE' };
+      }
+      const firstObj = args[0] && typeof args[0] === 'object' && !Array.isArray(args[0]) ? args[0] as Record<string, unknown> : {};
+      const question = typeof args[0] === 'string' ? args[0].trim() : typeof firstObj.question === 'string' ? firstObj.question.trim() : '';
+      if (!question) {
+        return { ok: false, payloadJson: 'browser.visualRead(question, opts?) requires a non-empty question string.', errCode: 'INVALID_INPUT' };
+      }
+      const opts = typeof args[0] === 'string' && args[1] && typeof args[1] === 'object' ? args[1] as Record<string, unknown> : firstObj;
+      ctx.incrementSteps();
+      const res = await ctx.executeVisualRead({
+        question,
+        sessionId: ctx.sessionId,
+        ...(opts.region && typeof opts.region === 'object' ? { region: opts.region as { x: number; y: number; width: number; height: number } } : {}),
+      }, ctx.signal);
+      ctx.updateFromResult(res);
+      if (!res.ok) {
+        return { ok: false, payloadJson: `[${res.error.code}] ${res.error.message}`, errCode: res.error.code };
+      }
+      return {
+        ok: true,
+        payloadJson: JSON.stringify({ text: res.receipt.outputs?.visualReadText ?? '' }),
+      };
+    }
+
+    if (call.op === 'map_tabs') {
+      if (!ctx.executeMapTabs) {
+        return { ok: false, payloadJson: 'browser.mapTabs is unavailable in this runtime.', errCode: 'DRIVER_UNAVAILABLE' };
+      }
+      const urls = Array.isArray(args[0]) ? args[0].filter((u): u is string => typeof u === 'string' && u.trim().length > 0) : [];
+      if (urls.length === 0 || urls.length > 6) {
+        return { ok: false, payloadJson: 'browser.mapTabs(urls, opts?) requires an array of 1 to 6 URLs.', errCode: 'INVALID_INPUT' };
+      }
+      const opts = args[1] && typeof args[1] === 'object' && !Array.isArray(args[1]) ? args[1] as Record<string, unknown> : {};
+      ctx.incrementSteps();
+      const res = await ctx.executeMapTabs({
+        urls,
+        sessionId: ctx.sessionId,
+        ...(typeof opts.concurrency === 'number' ? { concurrency: Math.trunc(opts.concurrency) } : {}),
+        ...(typeof opts.selector === 'string' ? { selector: opts.selector } : {}),
+        ...(opts.fields && typeof opts.fields === 'object' && !Array.isArray(opts.fields) ? { fields: opts.fields as Record<string, string> } : {}),
+        ...(typeof opts.limit === 'number' ? { limit: Math.trunc(opts.limit) } : {}),
+        ...(typeof opts.maxChars === 'number' ? { maxChars: Math.trunc(opts.maxChars) } : {}),
+        ...(typeof opts.query === 'string' ? { query: opts.query } : {}),
+      }, ctx.signal);
+      if (!res.ok) {
+        if (FATAL_ERROR_CODES.has(res.error.code)) {
+          return { ok: false, payloadJson: res.error.message, errCode: res.error.code, fatal: res.error };
+        }
+        return { ok: false, payloadJson: `[${res.error.code}] ${res.error.message}`, errCode: res.error.code };
+      }
+      return { ok: true, payloadJson: JSON.stringify(res.results) };
     }
 
     if (call.op === 'click_visual') {
@@ -944,6 +1046,43 @@ export class BrowserScriptRepl {
         const opts = typeof args[0] === 'string' ? asObj(args[1]) : firstObj;
         const revision = typeof opts.revision === 'number' ? opts.revision : await this.ensureRevision(ctx);
         return { input: { ...base, action: 'hover', revision, ref } };
+      }
+      case 'drag': {
+        const firstObj = asObj(args[0]);
+        const isRefFirst = typeof args[0] === 'string';
+        const fromRef = isRefFirst ? normRef(args[0]) : normRef(firstObj.fromRef ?? firstObj.ref);
+        const toRef = isRefFirst && typeof args[1] === 'string' ? normRef(args[1]) : normRef(firstObj.toRef);
+        const secondObj = isRefFirst ? asObj(args[1]) : firstObj;
+        const thirdObj = isRefFirst && typeof args[1] === 'string' ? asObj(args[2]) : secondObj;
+        const fromX = typeof firstObj.fromX === 'number' ? firstObj.fromX : undefined;
+        const fromY = typeof firstObj.fromY === 'number' ? firstObj.fromY : undefined;
+        const toX = typeof thirdObj.toX === 'number' ? thirdObj.toX : undefined;
+        const toY = typeof thirdObj.toY === 'number' ? thirdObj.toY : undefined;
+        const deltaX = typeof thirdObj.deltaX === 'number' ? thirdObj.deltaX : undefined;
+        const deltaY = typeof thirdObj.deltaY === 'number' ? thirdObj.deltaY : undefined;
+        const steps = typeof thirdObj.steps === 'number' ? Math.trunc(thirdObj.steps) : undefined;
+        if (!fromRef && (fromX === undefined || fromY === undefined)) {
+          return { error: 'browser.drag requires fromRef or { fromX, fromY }.' };
+        }
+        const revision = fromRef || toRef
+          ? (typeof thirdObj.revision === 'number' ? thirdObj.revision : await this.ensureRevision(ctx))
+          : undefined;
+        return {
+          input: {
+            ...base,
+            action: 'drag',
+            ...(revision !== undefined ? { revision } : {}),
+            ...(fromRef ? { fromRef } : {}),
+            ...(toRef ? { toRef } : {}),
+            ...(fromX !== undefined ? { fromX } : {}),
+            ...(fromY !== undefined ? { fromY } : {}),
+            ...(toX !== undefined ? { toX } : {}),
+            ...(toY !== undefined ? { toY } : {}),
+            ...(deltaX !== undefined ? { deltaX } : {}),
+            ...(deltaY !== undefined ? { deltaY } : {}),
+            ...(steps !== undefined ? { steps } : {}),
+          },
+        };
       }
       case 'fill': {
         const firstObj = asObj(args[0]);

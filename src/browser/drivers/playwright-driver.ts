@@ -19,7 +19,7 @@ import {
   type RawWebMcpExecResult,
 } from '@xopcai/browser-control-contract';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -91,6 +91,7 @@ interface PageState {
   failedRequests: string[];
   dialogs: string[];
   downloads: BrowserObservationDownload[];
+  pendingDownloads: Set<Promise<void>>;
   networkEntries: BrowserNetworkEntry[];
   networkOrigin?: string;
   pendingNetworkReads: Set<Promise<void>>;
@@ -1143,6 +1144,9 @@ export class PlaywrightDriver implements BrowserDriver {
     const hasDiagnostics = state.consoleErrors.length > 0 || state.failedRequests.length > 0;
     const webMcpTools = await this.evaluateWithNavRetry(state.page, WEBMCP_DISCOVER_SCRIPT, signal)
       .catch(() => [] as BrowserWebMcpTool[]);
+    const visualHint = (textExcerpt?.length ?? 0) < 320
+      ? await this.detectSparseVisualHint(state.page, signal)
+      : undefined;
     return {
       sessionId,
       tabId: state.id,
@@ -1157,6 +1161,7 @@ export class PlaywrightDriver implements BrowserDriver {
       ...(textExcerpt ? { textExcerpt } : {}),
       changes,
       visual,
+      ...(visualHint ? { visualHint } : {}),
       ...(hasDiagnostics ? {
         diagnostics: {
           consoleErrors: [...state.consoleErrors],
@@ -1291,7 +1296,7 @@ export class PlaywrightDriver implements BrowserDriver {
           return { ok: false, error: { code: 'INVALID_INPUT', message: 'webmcp_call requires a non-empty toolName.' } };
         }
         state.blockedNavigation = undefined;
-        const settleWebMcpNetwork = this.startActionNetworkTracker(state.page);
+        const settleWebMcpNetwork = this.startActionNetworkTracker(state);
         const raw = await this.evaluateWithNavRetry(
           state.page,
           buildWebMcpExecuteScript(toolName, input.args ?? {}),
@@ -1333,7 +1338,7 @@ export class PlaywrightDriver implements BrowserDriver {
           },
         };
       }
-      if ('revision' in input && input.revision !== state.revision) {
+      if ('revision' in input && typeof input.revision === 'number' && input.revision !== state.revision) {
         return stale(await this.observePage(sessionId, state, 'never', signal));
       }
       const handle = 'ref' in input && input.ref ? await this.resolveRefHandle(state, input.ref) : undefined;
@@ -1349,7 +1354,7 @@ export class PlaywrightDriver implements BrowserDriver {
           || input.action === 'check'
           || input.action === 'press'
           || (input.action === 'fill' && Boolean(input.submit));
-        const settleCdpNetwork = shouldSettleCdp ? this.startActionNetworkTracker(state.page) : undefined;
+        const settleCdpNetwork = shouldSettleCdp ? this.startActionNetworkTracker(state) : undefined;
         try {
           await performCdpPiercedAction(state.page, cdpTarget, input, this.options.actionTimeoutMs, signal);
         } catch (cdpErr) {
@@ -1379,11 +1384,12 @@ export class PlaywrightDriver implements BrowserDriver {
       state.blockedNavigation = undefined;
       const shouldSettleNetwork = input.action === 'click'
         || input.action === 'click_at'
+        || input.action === 'drag'
         || input.action === 'select'
         || input.action === 'check'
         || input.action === 'press'
         || (input.action === 'fill' && Boolean(input.submit));
-      const settleActionNetwork = shouldSettleNetwork ? this.startActionNetworkTracker(state.page) : undefined;
+      const settleActionNetwork = shouldSettleNetwork ? this.startActionNetworkTracker(state) : undefined;
       try {
       switch (input.action) {
         case 'click':
@@ -1402,6 +1408,54 @@ export class PlaywrightDriver implements BrowserDriver {
         case 'click_at':
           await state.page.mouse.click(Math.round(input.x), Math.round(input.y));
           break;
+        case 'hover_at':
+          await state.page.mouse.move(Math.round(input.x), Math.round(input.y));
+          break;
+        case 'drag': {
+          const resolvePoint = async (ref?: string, x?: number, y?: number): Promise<{ x: number; y: number } | null> => {
+            if (typeof x === 'number' && Number.isFinite(x) && typeof y === 'number' && Number.isFinite(y)) {
+              return { x: Math.round(x), y: Math.round(y) };
+            }
+            if (ref) {
+              const elHandle = await this.resolveRefHandle(state, ref);
+              if (elHandle) {
+                await elHandle.scrollIntoViewIfNeeded?.().catch(() => {});
+                const box = await elHandle.boundingBox().catch(() => null);
+                if (box && box.width > 0 && box.height > 0) {
+                  return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+                }
+              }
+              const lastNode = state.lastNodes.find((n) => n.ref === normalizeAxRef(ref));
+              if (lastNode?.bounds && lastNode.bounds.width > 0 && lastNode.bounds.height > 0) {
+                const b = lastNode.bounds;
+                return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+              }
+            }
+            return null;
+          };
+          const fromPt = await resolvePoint(input.fromRef, input.fromX, input.fromY);
+          if (!fromPt) {
+            await settleActionNetwork?.(signal, true);
+            return targetNotFound(input.fromRef ?? 'drag source');
+          }
+          let toPt = await resolvePoint(input.toRef, input.toX, input.toY);
+          if (!toPt && (typeof input.deltaX === 'number' || typeof input.deltaY === 'number')) {
+            toPt = {
+              x: Math.round(fromPt.x + (Number.isFinite(input.deltaX) ? Number(input.deltaX) : 0)),
+              y: Math.round(fromPt.y + (Number.isFinite(input.deltaY) ? Number(input.deltaY) : 0)),
+            };
+          }
+          if (!toPt) {
+            await settleActionNetwork?.(signal, true);
+            return targetNotFound(input.toRef ?? 'drag destination');
+          }
+          const steps = Math.min(30, Math.max(4, Math.trunc(input.steps ?? 12)));
+          await state.page.mouse.move(fromPt.x, fromPt.y);
+          await state.page.mouse.down();
+          await state.page.mouse.move(toPt.x, toPt.y, { steps });
+          await state.page.mouse.up();
+          break;
+        }
         case 'history':
           if (input.direction === 'back') {
             await state.page.goBack({ waitUntil: 'domcontentloaded', timeout: this.options.actionTimeoutMs }).catch(() => {});
@@ -1743,7 +1797,8 @@ export class PlaywrightDriver implements BrowserDriver {
     };
   }
 
-  private startActionNetworkTracker(page: Page): (signal?: AbortSignal, cleanupOnly?: boolean) => Promise<void> {
+  private startActionNetworkTracker(state: PageState): (signal?: AbortSignal, cleanupOnly?: boolean) => Promise<void> {
+    const page = state.page;
     if (typeof page.on !== 'function' || typeof page.off !== 'function') {
       return async () => {};
     }
@@ -1766,13 +1821,19 @@ export class PlaywrightDriver implements BrowserDriver {
     return async (signal?: AbortSignal, cleanupOnly = false) => {
       try {
         if (cleanupOnly || signal?.aborted) return;
-        // Brief micro-settle so click/submit handlers can initiate fetch()/XHR or synchronous DOM updates.
+        // Brief micro-settle so click/submit handlers can initiate fetch()/XHR, downloads, or DOM updates.
         await delay(45, undefined, { signal }).catch(() => {});
         if (inFlight.size > 0) {
           const deadline = Date.now() + Math.min(1_500, this.options.actionTimeoutMs);
           while (inFlight.size > 0 && Date.now() < deadline && !signal?.aborted) {
             await delay(30, undefined, { signal }).catch(() => {});
           }
+        }
+        if (state.pendingDownloads.size > 0 && !signal?.aborted) {
+          await Promise.race([
+            Promise.allSettled([...state.pendingDownloads]),
+            delay(3_000, undefined, { signal }).catch(() => {}),
+          ]);
         }
         if (sawAnyRequest && !signal?.aborted) {
           // Allow async fetch().then() / React render flush to update the DOM before observing.
@@ -1803,6 +1864,148 @@ export class PlaywrightDriver implements BrowserDriver {
       changes: diffNodes(observation.documentId === documentId ? lastNodes : [], observation.nodes),
       visual: await this.captureVisual(state.page, 'auto', observation.nodes.length, observation.nodes),
     };
+  }
+
+  async captureRegion(
+    sessionId: string,
+    clip: { x: number; y: number; width: number; height: number },
+    signal?: AbortSignal,
+  ): Promise<BrowserObservation['visual']> {
+    throwIfAborted(signal);
+    const state = await this.activeState(sessionId);
+    const vp = state.page.viewportSize() ?? { width: 1280, height: 720 };
+    const x = Math.max(0, Math.min(vp.width - 10, Math.round(clip.x)));
+    const y = Math.max(0, Math.min(vp.height - 10, Math.round(clip.y)));
+    const width = Math.max(10, Math.min(vp.width - x, Math.round(clip.width)));
+    const height = Math.max(10, Math.min(vp.height - y, Math.round(clip.height)));
+    const data = await state.page.screenshot({
+      type: 'jpeg',
+      quality: 85,
+      fullPage: false,
+      scale: 'css',
+      clip: { x, y, width, height },
+    });
+    return {
+      mimeType: 'image/jpeg',
+      data: data.toString('base64'),
+      width,
+      height,
+    };
+  }
+
+  async mapUrls(
+    sessionId: string,
+    params: {
+      urls: string[];
+      concurrency?: number;
+      selector?: string;
+      fields?: Record<string, string>;
+      limit?: number;
+      maxChars?: number;
+      query?: string;
+    },
+    signal?: AbortSignal,
+  ) {
+    throwIfAborted(signal);
+    const session = await this.session(sessionId);
+    const urls = params.urls.slice(0, 6);
+    const concurrency = Math.min(4, Math.max(1, Math.trunc(params.concurrency ?? 3)));
+    const results: Array<{
+      url: string;
+      ok: boolean;
+      finalUrl?: string;
+      title?: string;
+      text?: string;
+      items?: Array<Record<string, string>>;
+      totalMatched?: number;
+      error?: string;
+      blockedCode?: 'BLOCKED_URL' | 'POLICY_REQUIRES_USER';
+    }> = new Array(urls.length);
+
+    let nextIdx = 0;
+    const worker = async () => {
+      while (true) {
+        const idx = nextIdx++;
+        if (idx >= urls.length) return;
+        const targetUrl = urls[idx]!;
+        if (signal?.aborted) {
+          results[idx] = { url: targetUrl, ok: false, error: 'Aborted' };
+          continue;
+        }
+        let page: Page | undefined;
+        try {
+          page = await session.context.newPage();
+          const workerState = this.createPageState(page, sessionId);
+          await this.attachNavigationGuard(session.context, workerState);
+          await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: Math.min(20_000, this.options.actionTimeoutMs) });
+          await page.waitForLoadState('networkidle', { timeout: 1_500 }).catch(() => {});
+          const blocked = this.consumeBlockedNavigation(workerState);
+          if (blocked) {
+            results[idx] = { url: targetUrl, ok: false, error: blocked.reason, blockedCode: blocked.code };
+            continue;
+          }
+          const finalUrl = redactBrowserUrl(page.url());
+          const title = await page.title().catch(() => '');
+          if (params.selector) {
+            const norm = normalizeQueryDomOptions({
+              selector: params.selector,
+              fields: params.fields,
+              limit: params.limit ?? 30,
+            });
+            if ('error' in norm) {
+              results[idx] = { url: targetUrl, ok: false, finalUrl, title, error: norm.error };
+            } else {
+              const raw = await this.evaluateWithNavRetry(page, buildQueryDomScript(norm), signal) as RawQueryDomEvalResult;
+              if (raw.error) {
+                results[idx] = { url: targetUrl, ok: false, finalUrl, title, error: raw.error };
+              } else {
+                const items = sanitizeQueryDomItems(raw.items ?? []);
+                results[idx] = { url: targetUrl, ok: true, finalUrl, title, items, totalMatched: raw.totalMatched ?? items.length };
+              }
+            }
+          } else {
+            const { extracted } = await this.extractText(sessionId, workerState, {
+              maxChars: Math.min(8_000, Math.max(500, params.maxChars ?? 2_500)),
+              ...(params.query ? { query: params.query } : {}),
+            }, signal);
+            results[idx] = { url: targetUrl, ok: true, finalUrl, title, text: extracted.text };
+          }
+        } catch (err) {
+          results[idx] = {
+            url: targetUrl,
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        } finally {
+          await page?.close().catch(() => {});
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, urls.length) }, () => worker()));
+    return results;
+  }
+
+  private async detectSparseVisualHint(page: Page, signal?: AbortSignal): Promise<string | undefined> {
+    const info = await this.evaluateWithNavRetry(
+      page,
+      `(() => {
+        const bodyText = (document.body?.innerText || '').trim();
+        if (bodyText.length >= 420) return null;
+        let largeVisuals = 0;
+        for (const el of Array.from(document.querySelectorAll('img, svg, canvas'))) {
+          const r = el.getBoundingClientRect();
+          if (r.width >= 160 && r.height >= 60 && r.bottom >= 0 && r.top <= (window.innerHeight || 720)) {
+            largeVisuals += 1;
+            if (largeVisuals >= 2) break;
+          }
+        }
+        return largeVisuals > 0 ? { largeVisuals, textLen: bodyText.length } : null;
+      })()`,
+      signal,
+    ).catch(() => null) as { largeVisuals: number; textLen: number } | null;
+    if (!info) return undefined;
+    return `Page has sparse text (${info.textLen} chars) with ${info.largeVisuals}+ large rendered image/SVG/canvas visuals (e.g. formulas, charts, maps, or result pods). Call action="visual_read" with a question to transcribe visual content.`;
   }
 
   private async captureVisual(
@@ -2107,6 +2310,7 @@ export class PlaywrightDriver implements BrowserDriver {
       failedRequests: [],
       dialogs: [],
       downloads: [],
+      pendingDownloads: new Set(),
       networkEntries: [],
       pendingNetworkReads: new Set(),
       cdpTargets: new Map(),
@@ -2194,14 +2398,20 @@ export class PlaywrightDriver implements BrowserDriver {
       const targetDir = join(baseDir, sessionId);
       mkdirSync(targetDir, { recursive: true });
       const targetPath = join(targetDir, safeName);
-      void download.saveAs(targetPath).then(() => {
+      const task = download.saveAs(targetPath).then(() => {
+        let sizeBytes: number | undefined;
+        try { sizeBytes = statSync(targetPath).size; } catch { /* ignore */ }
         if (state.downloads.length >= 20) state.downloads.shift();
         state.downloads.push({
           filename: safeName,
           path: targetPath,
           url: redactBrowserUrl(download.url?.() ?? ''),
+          ...(typeof sizeBytes === 'number' ? { sizeBytes } : {}),
         });
-      }).catch(() => {});
+      }).catch(() => {}).finally(() => {
+        state.pendingDownloads.delete(task);
+      });
+      state.pendingDownloads.add(task);
     });
     return state;
   }

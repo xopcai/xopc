@@ -185,11 +185,38 @@ export function formatBrowserScriptResult(
   ].join('\n');
 }
 
-export function formatBrowserObservation(observation: BrowserObservation): string {
+export interface FormatBrowserObservationOptions {
+  /** Emit a compact delta when matching the last full snapshot's documentId and changes are small. */
+  deltaFromDocumentId?: string;
+  /** Force full interactive element list (e.g. on explicit observe, navigate, or error recovery). */
+  forceFull?: boolean;
+}
+
+export function shouldEmitDeltaObservation(
+  observation: BrowserObservation,
+  opts?: FormatBrowserObservationOptions,
+): boolean {
+  if (!opts || opts.forceFull || !opts.deltaFromDocumentId) return false;
+  if (opts.deltaFromDocumentId !== observation.documentId) return false;
+  if (observation.nodes.length < 25) return false;
+  const deltaCount = observation.changes.added.length + observation.changes.changed.length;
+  return deltaCount <= Math.floor(observation.nodes.length * 0.45);
+}
+
+export function formatBrowserObservation(
+  observation: BrowserObservation,
+  opts?: FormatBrowserObservationOptions,
+): string {
+  const isDelta = shouldEmitDeltaObservation(observation, opts);
+  const { added, changed, removed } = observation.changes;
+  const unchangedCount = Math.max(0, observation.nodes.length - added.length - changed.length);
+
   const headerLines = [
     `Session: ${observation.sessionId}`,
     `Tab: ${observation.tabId}${observation.tabCount && observation.tabCount > 1 ? ` (${observation.tabCount} open tabs)` : ''}`,
-    `Revision: ${observation.revision}`,
+    isDelta
+      ? `Revision: ${observation.revision} (delta; ${unchangedCount} unchanged elements omitted — call observe for full list)`
+      : `Revision: ${observation.revision}`,
   ];
   if (observation.viewport && observation.viewport.scrollHeight > observation.viewport.height + 20) {
     const vp = observation.viewport;
@@ -202,7 +229,34 @@ export function formatBrowserObservation(observation: BrowserObservation): strin
     `Title: ${observation.title}`,
   ];
 
-  if (observation.nodes.length === 0) {
+  if (isDelta) {
+    pageLines.push(`Delta interactive elements (+${added.length} ~${changed.length} -${removed.length}; ${unchangedCount} unchanged):`);
+    let linkBudget = 1600;
+    const emittedRefs = new Set<string>();
+    const emitDeltaNode = (prefix: '+' | '~' | '*', node: BrowserNode) => {
+      if (emittedRefs.has(node.ref)) return;
+      emittedRefs.add(node.ref);
+      const target = formatLinkTarget(node.href, observation.url);
+      const link = target.length <= linkBudget ? target : '';
+      linkBudget -= link.length;
+      pageLines.push(`${prefix} ${formatNode(node, link).slice(2)}`);
+    };
+    for (const node of added) emitDeltaNode('+', node);
+    for (const node of changed) emitDeltaNode('~', node);
+    // Always surface active live-region status/alert nodes and focused control for immediate feedback.
+    for (const node of observation.nodes) {
+      if (node.role === 'status' || node.role === 'alert' || (observation.focused && node.ref === observation.focused)) {
+        emitDeltaNode('*', node);
+      }
+    }
+    if (emittedRefs.size === 0) {
+      pageLines.push('(No interactive element changes.)');
+    }
+    if (removed.length > 0) {
+      const shown = removed.slice(0, 16).join(', ');
+      pageLines.push(`Removed refs: ${shown}${removed.length > 16 ? ` (+${removed.length - 16} more)` : ''}`);
+    }
+  } else if (observation.nodes.length === 0) {
     pageLines.push('Interactive elements: none');
   } else {
     pageLines.push('Interactive elements:');
@@ -220,8 +274,7 @@ export function formatBrowserObservation(observation: BrowserObservation): strin
     pageLines.push(observation.textExcerpt);
   }
 
-  const { added, changed, removed } = observation.changes;
-  if (added.length || changed.length || removed.length) {
+  if (!isDelta && (added.length || changed.length || removed.length)) {
     pageLines.push(`Changes: +${added.length} ~${changed.length} -${removed.length}`);
   }
 
@@ -232,7 +285,10 @@ export function formatBrowserObservation(observation: BrowserObservation): strin
 
   if (observation.downloads?.length) {
     pageLines.push('Downloads:');
-    for (const dl of observation.downloads) pageLines.push(`- ${dl.filename} (${dl.path})`);
+    for (const dl of observation.downloads) {
+      const sizeStr = typeof dl.sizeBytes === 'number' ? `${formatBytes(dl.sizeBytes)}, ` : '';
+      pageLines.push(`- ${dl.filename} (${sizeStr}${dl.path})`);
+    }
   }
 
   if (observation.webMcpTools?.length) {
@@ -261,6 +317,7 @@ export function formatBrowserObservation(observation: BrowserObservation): strin
 
   const footerLines: string[] = [];
   if (observation.visual) footerLines.push('Visual screenshot attached.');
+  if (observation.visualHint) footerLines.push(`Visual hint: ${observation.visualHint}`);
   if (observation.truncation) {
     const omitted = observation.truncation.omittedNodeCount;
     footerLines.push(`Transport note: observation was reduced for delivery${omitted ? `; ${omitted} interactive elements omitted` : ''}.`);
@@ -298,4 +355,10 @@ function formatNode(node: BrowserNode, link: string): string {
   const value = node.value ? ` value=${JSON.stringify(node.value)}` : '';
   const context = !node.name && node.description ? ` context=${JSON.stringify(node.description.slice(0, 120))}` : '';
   return `- ${node.ref} ${node.role} ${JSON.stringify(node.name)}${context}${value}${state}${link}`;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }

@@ -975,6 +975,49 @@ export class ElectronManagedBrowserExecutor {
     }
   }
 
+  private async settleActionNetwork(wc: Electron.WebContents, signal?: AbortSignal): Promise<void> {
+    if (wc.isDestroyed() || signal?.aborted) return;
+    await new Promise((r) => setTimeout(r, 60));
+    const netBuf = this.networkBuffers.get(wc);
+    if (netBuf && netBuf.pending.size > 0) {
+      const deadline = Date.now() + 1_500;
+      while (netBuf.pending.size > 0 && Date.now() < deadline && !wc.isDestroyed() && !signal?.aborted) {
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      if (!wc.isDestroyed() && !signal?.aborted) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
+  }
+
+  private async dispatchDragCoords(
+    wc: Electron.WebContents,
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    steps = 12,
+  ): Promise<void> {
+    const zoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
+    const sx = Math.round(fromX * zoom);
+    const sy = Math.round(fromY * zoom);
+    const ex = Math.round(toX * zoom);
+    const ey = Math.round(toY * zoom);
+    wc.sendInputEvent({ type: 'mouseMove', x: sx, y: sy });
+    wc.sendInputEvent({ type: 'mouseDown', x: sx, y: sy, button: 'left', clickCount: 1 });
+    const count = Math.min(30, Math.max(4, Math.trunc(steps)));
+    for (let i = 1; i <= count; i += 1) {
+      const t = i / count;
+      wc.sendInputEvent({
+        type: 'mouseMove',
+        x: Math.round(sx + (ex - sx) * t),
+        y: Math.round(sy + (ey - sy) * t),
+      });
+      await new Promise((r) => setTimeout(r, 12));
+    }
+    wc.sendInputEvent({ type: 'mouseUp', x: ex, y: ey, button: 'left', clickCount: 1 });
+  }
+
   private async waitForLoad(wc: Electron.WebContents, timeoutMs: number, signal?: AbortSignal): Promise<void> {
     if (!wc.isLoading()) return;
     await new Promise<void>((resolve, reject) => {
@@ -1382,7 +1425,7 @@ export class ElectronManagedBrowserExecutor {
           })()`,
         );
         await this.dispatchClickCoords(wc, coords.x, coords.y);
-        await new Promise((r) => setTimeout(r, 220));
+        await this.settleActionNetwork(wc, signal);
         if (wc.isLoading()) await this.waitForLoad(wc, 8_000, signal);
         const cdpBlocked = this.blockedNavigations.get(wc);
         this.blockedNavigations.delete(wc);
@@ -1391,6 +1434,53 @@ export class ElectronManagedBrowserExecutor {
         return {
           ok: true,
           receipt: { action: 'click_at', risk: 'draft', durationMs: Date.now() - startedAt, verified: true, observation },
+        };
+      }
+
+      if (input.action === 'hover_at') {
+        const zoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
+        wc.sendInputEvent({ type: 'mouseMove', x: Math.round(input.x * zoom), y: Math.round(input.y * zoom) });
+        await new Promise((r) => setTimeout(r, 120));
+        const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+        return {
+          ok: true,
+          receipt: { action: 'hover_at', risk: 'read', durationMs: Date.now() - startedAt, verified: true, observation },
+        };
+      }
+
+      if (input.action === 'drag') {
+        const resolvePoint = async (ref?: string, x?: number, y?: number): Promise<{ x: number; y: number } | null> => {
+          if (typeof x === 'number' && Number.isFinite(x) && typeof y === 'number' && Number.isFinite(y)) {
+            return { x: Math.round(x), y: Math.round(y) };
+          }
+          if (ref) {
+            const norm = normalizeRef(ref);
+            const cachedNode = this.caches.get(target.tabId)?.nodes.find((n) => n.ref === norm);
+            if (cachedNode?.bounds && cachedNode.bounds.width > 0 && cachedNode.bounds.height > 0) {
+              const b = cachedNode.bounds;
+              return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+            }
+            const info = await this.runIsolated<EmbeddedDomInspectResult>(wc, buildEmbeddedDomScript({ op: 'inspect', ref: norm }));
+            if (info?.found && info.center) return info.center;
+          }
+          return null;
+        };
+        const fromPt = await resolvePoint(input.fromRef, input.fromX, input.fromY);
+        if (!fromPt) return fail('TARGET_NOT_FOUND', `Drag source "${input.fromRef ?? ''}" was not found.`);
+        let toPt = await resolvePoint(input.toRef, input.toX, input.toY);
+        if (!toPt && (typeof input.deltaX === 'number' || typeof input.deltaY === 'number')) {
+          toPt = {
+            x: Math.round(fromPt.x + (Number.isFinite(input.deltaX) ? Number(input.deltaX) : 0)),
+            y: Math.round(fromPt.y + (Number.isFinite(input.deltaY) ? Number(input.deltaY) : 0)),
+          };
+        }
+        if (!toPt) return fail('TARGET_NOT_FOUND', `Drag destination "${input.toRef ?? ''}" was not found.`);
+        await this.dispatchDragCoords(wc, fromPt.x, fromPt.y, toPt.x, toPt.y, input.steps);
+        await this.settleActionNetwork(wc, signal);
+        const observation = await this.observeInternal(target, sessionId, { maxNodes: policy?.maxNodes, visual: 'never' });
+        return {
+          ok: true,
+          receipt: { action: 'drag', risk: 'draft', durationMs: Date.now() - startedAt, verified: true, observation },
         };
       }
 
@@ -1441,7 +1531,28 @@ export class ElectronManagedBrowserExecutor {
         this.blockedNavigations.delete(wc);
         await this.dispatchClickCoords(wc, inspected.center.x, inspected.center.y);
       } else if (input.action === 'fill' && normalizedRef) {
-        await this.runIsolated(wc, buildEmbeddedDomScript({ op: 'prepare_fill', ref: normalizedRef }));
+        const isCombo = inspected?.role === 'combobox';
+        if (isCombo && inspected?.center) {
+          await this.dispatchClickCoords(wc, inspected.center.x, inspected.center.y);
+          await new Promise((r) => setTimeout(r, 140));
+          const focusMoved = await this.runIsolated<boolean>(
+            wc,
+            `(() => {
+              const target = document.querySelector('[data-xopc-ref="' + ${JSON.stringify(normalizedRef)} + '"]');
+              const active = document.activeElement;
+              if (!active || active === target) return false;
+              const tag = String(active.tagName || '').toUpperCase();
+              return tag === 'INPUT' || tag === 'TEXTAREA' || active.isContentEditable === true;
+            })()`,
+          ).catch(() => false);
+          if (focusMoved) {
+            await this.runIsolated(wc, `(() => { const a = document.activeElement; if (a && 'select' in a) a.select(); })()`).catch(() => {});
+          } else {
+            await this.runIsolated(wc, buildEmbeddedDomScript({ op: 'prepare_fill', ref: normalizedRef }));
+          }
+        } else {
+          await this.runIsolated(wc, buildEmbeddedDomScript({ op: 'prepare_fill', ref: normalizedRef }));
+        }
         if (input.value) {
           await wc.insertText(input.value);
         }
@@ -1502,7 +1613,7 @@ export class ElectronManagedBrowserExecutor {
         await dbg.sendCommand('DOM.setFileInputFiles', { nodeId: q.nodeId, files: input.paths });
       }
 
-      await new Promise((r) => setTimeout(r, 200));
+      await this.settleActionNetwork(wc, signal);
       if (wc.isLoading()) await this.waitForLoad(wc, 8_000, signal);
       const cdpBlocked = this.blockedNavigations.get(wc);
       this.blockedNavigations.delete(wc);
