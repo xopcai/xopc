@@ -57,7 +57,9 @@ final class ChatSidebarStore: ObservableObject {
         guard groupBy != next else { return }
         groupBy = next
         SidebarPreferencesStore.writeGroupBy(next)
-        if archivedOnly { archivedOnly = false }
+        if archivedOnly {
+            archivedOnly = false
+        }
     }
 
     func setSortBy(_ next: SidebarSortBy) {
@@ -146,7 +148,9 @@ final class ChatSidebarStore: ObservableObject {
             let filteredInbox = response.inbox.items.filter { $0.key != assistantID && $0.status != "archived" }
             inboxSessions = orderedInbox(filteredInbox)
             var names = projectNames
-            for group in projectGroups { names[group.project.id] = group.project.name }
+            for group in projectGroups {
+                names[group.project.id] = group.project.name
+            }
             projectNames = names
         } catch {
             guard projectsRequestID == requestID, !Task.isCancelled else { return }
@@ -160,7 +164,9 @@ final class ChatSidebarStore: ObservableObject {
             let page = try await gateway.fetchProjects()
             guard !Task.isCancelled else { return }
             var names = projectNames
-            for project in page.items { names[project.id] = project.name }
+            for project in page.items {
+                names[project.id] = project.name
+            }
             projectNames = names
         } catch {
             // Optional subtitle metadata; leave empty on failure.
@@ -198,13 +204,17 @@ final class ChatSidebarStore: ObservableObject {
 
     func loadArchived(gateway: GatewayClient, refresh: Bool, assistantID: String?) async {
         let offset = refresh ? 0 : (archivedNextOffset ?? 0)
-        if !refresh && archivedNextOffset == nil { return }
+        if !refresh, archivedNextOffset == nil {
+            return
+        }
         let requestID = UUID()
         archivedRequestID = requestID
         archivedLoading = true
         archivedError = false
         defer {
-            if archivedRequestID == requestID { archivedLoading = false }
+            if archivedRequestID == requestID {
+                archivedLoading = false
+            }
         }
         do {
             let page = try await gateway.fetchArchivedConversations(offset: offset)
@@ -268,7 +278,9 @@ private extension ChatSidebarStore {
             projectGroups = SidebarOrdering.orderProjectGroups(groups, sortBy: sortBy, layouts: [:])
             inboxSessions = unassigned
             var names = projectNames
-            for project in page.items { names[project.id] = project.name }
+            for project in page.items {
+                names[project.id] = project.name
+            }
             projectNames = names
         } catch {
             projectsError = true
@@ -277,7 +289,9 @@ private extension ChatSidebarStore {
 
     func orderedInbox(_ items: [ConversationSummary]) -> [ConversationSummary] {
         let sorted = items.sorted { SidebarOrdering.parseTimestamp($0.updatedAt) > SidebarOrdering.parseTimestamp($1.updatedAt) }
-        if sortBy == .recent { return sorted }
+        if sortBy == .recent {
+            return sorted
+        }
         return SidebarOrdering.orderItems(sorted, order: layouts["inbox"]?.itemIds, idOf: \.key)
     }
 
@@ -315,9 +329,15 @@ private extension ChatSidebarStore {
     }
 
     func updateName(id: String, name: String) {
-        if let idx = pinnedSessions.firstIndex(where: { $0.id == id }) { pinnedSessions[idx].name = name }
-        if let idx = inboxSessions.firstIndex(where: { $0.id == id }) { inboxSessions[idx].name = name }
-        if let idx = archivedConversations.firstIndex(where: { $0.id == id }) { archivedConversations[idx].name = name }
+        if let idx = pinnedSessions.firstIndex(where: { $0.id == id }) {
+            pinnedSessions[idx].name = name
+        }
+        if let idx = inboxSessions.firstIndex(where: { $0.id == id }) {
+            inboxSessions[idx].name = name
+        }
+        if let idx = archivedConversations.firstIndex(where: { $0.id == id }) {
+            archivedConversations[idx].name = name
+        }
         for idx in projectGroups.indices {
             if let sIdx = projectGroups[idx].sessions.firstIndex(where: { $0.id == id }) {
                 projectGroups[idx].sessions[sIdx].name = name

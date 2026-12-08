@@ -6,13 +6,23 @@ enum SidebarConversationAction: String {
 }
 
 private struct SidebarConversationMenuAnchor: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? { nil }
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = nextValue() ?? value }
+    static var defaultValue: Anchor<CGRect>? {
+        nil
+    }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
 }
 
 private struct SidebarDisplayOptionsAnchor: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? { nil }
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = nextValue() ?? value }
+    static var defaultValue: Anchor<CGRect>? {
+        nil
+    }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
 }
 
 struct ChatSidebarView: View {
@@ -50,7 +60,9 @@ struct ChatSidebarView: View {
     }
 
     private var allVisibleConversations: [ConversationSummary] {
-        if store.archivedOnly { return store.archivedConversations }
+        if store.archivedOnly {
+            return store.archivedConversations
+        }
         if store.groupBy == .projects {
             return store.pinnedSessions + store.projectGroups.flatMap(\.sessions) + store.inboxSessions
         }
@@ -87,12 +99,18 @@ struct ChatSidebarView: View {
             conversationMenuOverlay(anchor: anchor)
         }
         .accessibilityAction(.escape) {
-            if displayOptionsOpen { displayOptionsOpen = false }
-            else if menuConversationID != nil { dismissConversationMenu() }
-            else { onClose() }
+            if displayOptionsOpen {
+                displayOptionsOpen = false
+            } else if menuConversationID != nil {
+                dismissConversationMenu()
+            } else {
+                onClose()
+            }
         }
         .onChange(of: allVisibleConversations.map(\.id)) { _, ids in
-            if let menuConversationID, !ids.contains(menuConversationID) { self.menuConversationID = nil }
+            if let menuConversationID, !ids.contains(menuConversationID) {
+                self.menuConversationID = nil
+            }
         }
     }
 
@@ -196,9 +214,9 @@ struct ChatSidebarView: View {
         .padding(.top, 8)
         .padding(.bottom, 2)
 
-        if store.projectsLoading && store.projectGroups.isEmpty && store.inboxSessions.isEmpty {
+        if store.projectsLoading, store.projectGroups.isEmpty, store.inboxSessions.isEmpty {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 44)
-        } else if store.projectsError && store.projectGroups.isEmpty && store.inboxSessions.isEmpty {
+        } else if store.projectsError, store.projectGroups.isEmpty, store.inboxSessions.isEmpty {
             row("重试", symbol: "arrow.clockwise", action: onReloadProjects)
         } else {
             ForEach(Array(store.projectGroups.enumerated()), id: \.element.id) { idx, group in
@@ -229,41 +247,9 @@ struct ChatSidebarView: View {
                     }
                 }
             }
-            if store.projectGroups.isEmpty && inbox.isEmpty && pinned.isEmpty {
+            if store.projectGroups.isEmpty, inbox.isEmpty, pinned.isEmpty {
                 Text("暂无对话").font(.subheadline).foregroundStyle(mobileTheme.secondary).padding(.horizontal, 10).padding(.vertical, 12)
             }
-        }
-    }
-
-    private func projectGroupView(group: SidebarProjectGroup, index: Int, pinnedIDs: Set<String>) -> some View {
-        let unpinned = group.sessions.filter { !pinnedIDs.contains($0.key) }
-        return SidebarProjectGroupBlock(
-            group: group,
-            isCollapsed: store.isProjectCollapsed(group.id, index: index, activeProjectID: activeProjectID),
-            isExpanded: store.expandedProjectIDs.contains(group.id),
-            isLoadingMore: store.loadingProjectIDs.contains(group.id),
-            unpinned: unpinned,
-            selectedConversationID: selectedConversationID,
-            hasRunning: unpinned.contains { isRunning($0) },
-            hasUnread: unpinned.contains { unreadCount(for: $0) > 0 },
-            onToggleCollapsed: { store.toggleProjectCollapsed(group.id, index: index, activeProjectID: activeProjectID) },
-            onToggleExpanded: { onToggleProjectExpanded(group.id) },
-            rowContent: { historyRow($0, showProjectSubtitle: false) }
-        )
-    }
-
-    @ViewBuilder
-    private var archivedContent: some View {
-        sectionHeader("已归档", trailingOptions: true)
-        ForEach(store.archivedConversations) { historyRow($0, showProjectSubtitle: true) }
-        if store.archivedLoading {
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 44)
-        } else if store.archivedError {
-            row("重试", symbol: "arrow.clockwise", action: onRetryArchived)
-        } else if let next = store.archivedNextOffset {
-            row("加载更多", symbol: "chevron.down", action: onLoadMoreArchived).onAppear(perform: onLoadMoreArchived).id(next)
-        } else if store.archivedConversations.isEmpty {
-            Text("暂无已归档对话").font(.subheadline).foregroundStyle(mobileTheme.secondary).padding(.horizontal, 10).padding(.vertical, 12)
         }
     }
 
@@ -292,13 +278,47 @@ struct ChatSidebarView: View {
         HStack(spacing: 4) {
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(mobileTheme.secondary).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
-            if trailingOptions { displayOptionsTrigger }
+            if trailingOptions {
+                displayOptionsTrigger
+            }
         }
         .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 2)
     }
 }
 
 private extension ChatSidebarView {
+    func projectGroupView(group: SidebarProjectGroup, index: Int, pinnedIDs: Set<String>) -> some View {
+        let unpinned = group.sessions.filter { !pinnedIDs.contains($0.key) }
+        return SidebarProjectGroupBlock(
+            group: group,
+            isCollapsed: store.isProjectCollapsed(group.id, index: index, activeProjectID: activeProjectID),
+            isExpanded: store.expandedProjectIDs.contains(group.id),
+            isLoadingMore: store.loadingProjectIDs.contains(group.id),
+            unpinned: unpinned,
+            selectedConversationID: selectedConversationID,
+            hasRunning: unpinned.contains { isRunning($0) },
+            hasUnread: unpinned.contains { unreadCount(for: $0) > 0 },
+            onToggleCollapsed: { store.toggleProjectCollapsed(group.id, index: index, activeProjectID: activeProjectID) },
+            onToggleExpanded: { onToggleProjectExpanded(group.id) },
+            rowContent: { historyRow($0, showProjectSubtitle: false) }
+        )
+    }
+
+    @ViewBuilder
+    var archivedContent: some View {
+        sectionHeader("已归档", trailingOptions: true)
+        ForEach(store.archivedConversations) { historyRow($0, showProjectSubtitle: true) }
+        if store.archivedLoading {
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 44)
+        } else if store.archivedError {
+            row("重试", symbol: "arrow.clockwise", action: onRetryArchived)
+        } else if let next = store.archivedNextOffset {
+            row("加载更多", symbol: "chevron.down", action: onLoadMoreArchived).onAppear(perform: onLoadMoreArchived).id(next)
+        } else if store.archivedConversations.isEmpty {
+            Text("暂无已归档对话").font(.subheadline).foregroundStyle(mobileTheme.secondary).padding(.horizontal, 10).padding(.vertical, 12)
+        }
+    }
+
     func historyRow(_ conversation: ConversationSummary, showProjectSubtitle: Bool) -> some View {
         let selected = selectedConversationID == conversation.key
         let menuTarget = menuConversationID == conversation.key
@@ -347,7 +367,6 @@ private extension ChatSidebarView {
         .accessibilityIdentifier("chat-sidebar-conversation-\(conversation.key)")
     }
 
-    @ViewBuilder
     func displayOptionsOverlay(anchor: Anchor<CGRect>?) -> some View {
         GeometryReader { geometry in
             if let anchor, displayOptionsOpen {
@@ -374,16 +393,21 @@ private extension ChatSidebarView {
         .allowsHitTesting(displayOptionsOpen)
     }
 
-    @ViewBuilder
     func conversationMenuOverlay(anchor: Anchor<CGRect>?) -> some View {
         GeometryReader { geometry in
             if let anchor, let menu = allVisibleConversations.first(where: { $0.key == menuConversationID }) {
                 let row = geometry[anchor]
                 Color.clear.contentShape(Rectangle()).onTapGesture { dismissConversationMenu() }.accessibilityHidden(true)
                 SidebarConversationMenuLayout(row: row) {
+                    let menuContent = SidebarConversationMenu(
+                        conversation: menu,
+                        canMarkRead: canMarkRead(menu),
+                        canDelete: canDelete(menu),
+                        onAction: { performConversationAction($0, conversation: menu) }
+                    )
                     ViewThatFits(in: .vertical) {
-                        conversationMenu(menu)
-                        ScrollView { conversationMenu(menu) }
+                        menuContent
+                        ScrollView { menuContent }
                     }
                     .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(18)))
                     .accessibilityElement(children: .contain)
@@ -444,7 +468,9 @@ private extension ChatSidebarView {
     func openConversationMenu(_ conversation: ConversationSummary, haptic: Bool) {
         guard menuConversationID == nil, !menuClosing else { return }
         displayOptionsOpen = false
-        if haptic { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        if haptic {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
         MobileMotion.perform(MobileMotion.exitDuration, reduceMotion: reduceMotion) { menuConversationID = conversation.key }
     }
 
@@ -457,41 +483,13 @@ private extension ChatSidebarView {
         }
     }
 
-    func conversationMenu(_ conversation: ConversationSummary) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if conversation.status == "archived" {
-                menuAction(.unarchive, "取消归档", icon: "tray.and.arrow.up", conversation: conversation)
-                Divider().padding(.horizontal, 12)
-                menuAction(.delete, "删除", icon: "trash", conversation: conversation).disabled(!canDelete(conversation))
-            } else {
-                if canMarkRead(conversation) { menuAction(.markRead, "标为已读", icon: "checkmark.circle", conversation: conversation) }
-                if conversation.status == "pinned" { menuAction(.unpin, "取消置顶", icon: "pin.slash", conversation: conversation) }
-                else { menuAction(.pin, "置顶", icon: "pin", conversation: conversation) }
-                menuAction(.rename, "重命名", icon: "pencil", conversation: conversation)
-                menuAction(.share, "分享", icon: "square.and.arrow.up", conversation: conversation)
-                menuAction(.archive, "归档", icon: "archivebox", conversation: conversation)
-                Divider().padding(.horizontal, 12)
-                menuAction(.delete, "删除", icon: "trash", conversation: conversation).disabled(!canDelete(conversation))
-            }
+    func performConversationAction(_ action: SidebarConversationAction, conversation: ConversationSummary) {
+        switch action {
+        case .markRead, .pin, .unpin, .archive, .unarchive:
+            onConversationAction(action, conversation)
+            dismissConversationMenu()
+        case .rename, .share, .delete:
+            dismissConversationMenu { onConversationAction(action, conversation) }
         }
-        .padding(.vertical, 6)
-    }
-
-    func menuAction(_ action: SidebarConversationAction, _ title: LocalizedStringKey, icon: String, conversation: ConversationSummary) -> some View {
-        Button(role: action == .delete ? .destructive : nil) {
-            switch action {
-            case .markRead, .pin, .unpin, .archive, .unarchive:
-                onConversationAction(action, conversation)
-                dismissConversationMenu()
-            case .rename, .share, .delete:
-                dismissConversationMenu { onConversationAction(action, conversation) }
-            }
-        } label: {
-            Label { Text(title) } icon: { Image(systemName: icon).frame(width: 22) }
-                .font(.body).foregroundStyle(action == .delete ? mobileTheme.danger : mobileTheme.foreground)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 14).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("chat-sidebar-action-\(action.rawValue)")
     }
 }

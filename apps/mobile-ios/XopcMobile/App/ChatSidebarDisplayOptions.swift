@@ -63,7 +63,7 @@ struct SidebarDisplayOptionsMenu: View {
                 }
             }
 
-            if groupBy == .projects && !archivedOnly {
+            if groupBy == .projects, !archivedOnly {
                 expandableRow(
                     title: "排序方式",
                     value: sortBy == .manual ? "手动排序" : "最近活动",
@@ -101,7 +101,7 @@ struct SidebarDisplayOptionsMenu: View {
             .padding(.horizontal, 12)
             .frame(minHeight: 40)
 
-            if groupBy == .projects && !archivedOnly && canToggleCollapseAll {
+            if groupBy == .projects, !archivedOnly, canToggleCollapseAll {
                 Divider().padding(.horizontal, 10).padding(.vertical, 2)
                 Button {
                     onToggleCollapseAll()

@@ -379,7 +379,6 @@ export struct XopcChatSidebar {
     }.id('chat-sidebar-conversation-menu').width(this.menuWidth).height(this.menuHeight)
       .backgroundColor(this.colors.panel).scrollBar(BarState.Off)
       .borderRadius(this.colors.corner(18)).clip(true)
-      .border({ width: 0.5, color: this.colors.border })
       .position({ x: this.menuOffsetX, y: this.menuOffsetY })
       .transition(this.menuTransition())
   }
@@ -500,7 +499,6 @@ export struct XopcChatSidebar {
 
       // Collapse / Expand all projects
       if (this.display.groupBy === 'projects' && !this.display.archivedOnly && this.display.projectGroups.length > 1) {
-        Divider().color(this.colors.border).strokeWidth(0.5).margin({ top: 2, bottom: 2 })
         Button({ type: ButtonType.Normal }) {
           Row() {
             Text(this.display.allProjectsCollapsed(this.activeProjectId())
@@ -516,8 +514,6 @@ export struct XopcChatSidebar {
       }
     }.id('chat-sidebar-display-options-card').width(236).padding({ top: 6, bottom: 6 })
       .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16)).clip(true)
-      .border({ width: 0.5, color: this.colors.border })
-      .shadow({ radius: 16, color: this.colors.cardShadow, offsetX: 0, offsetY: 6 })
       .position({ x: this.displayOptionsOffsetX, y: this.displayOptionsOffsetY })
       .transition(this.menuTransition())
   }
@@ -693,7 +689,6 @@ export struct XopcChatSidebar {
           }
         }.width('100%').padding({ left: 8 })
           .margin({ left: 13 })
-          .border({ width: { left: 1 }, color: this.colors.border })
       }
     }.width('100%')
   }
@@ -764,9 +759,6 @@ export struct XopcChatSidebar {
               ForEach(this.activePinnedItems(),
                 (item: XopcSessionItem): void => { ListItem() { this.historyEntry(item, true) } },
                 (item: XopcSessionItem): string => 'pinned:' + item.key)
-              ListItem() {
-                Divider().color(this.colors.border).strokeWidth(0.5).margin({ left: 10, right: 10, top: 6, bottom: 2 })
-              }
             }
 
             ListItem() {
@@ -809,9 +801,6 @@ export struct XopcChatSidebar {
 
             if (this.display.inboxSessions.length > 0) {
               ListItem() {
-                Divider().color(this.colors.border).strokeWidth(0.5).margin({ left: 10, right: 10, top: 8, bottom: 2 })
-              }
-              ListItem() {
                 Button({ type: ButtonType.Normal }) {
                   Row({ space: 6 }) {
                     SymbolGlyph($r('sys.symbol.chevron_right'))
@@ -853,9 +842,6 @@ export struct XopcChatSidebar {
               ForEach(this.activePinnedItems(),
                 (item: XopcSessionItem): void => { ListItem() { this.historyEntry(item, true) } },
                 (item: XopcSessionItem): string => 'pinned:' + item.key)
-              ListItem() {
-                Divider().color(this.colors.border).strokeWidth(0.5).margin({ left: 10, right: 10, top: 6, bottom: 2 })
-              }
             }
 
             if (this.unpinnedRecentItems().length > 0 || this.activePinnedItems().length === 0) {
