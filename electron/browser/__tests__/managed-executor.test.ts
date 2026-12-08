@@ -104,3 +104,77 @@ describe('Electron managed browser first document', () => {
     expect(steps).toEqual([]);
   });
 });
+
+describe('Electron managed browser text receipts', () => {
+  const requestedUrl = 'https://example.com/start';
+  const articleUrl = 'https://example.com/article?token=%5BREDACTED%5D';
+  const nextUrl = 'https://example.com/next';
+  const articleTitle = 'Managed article';
+
+  function articleTarget(navigateDuringExtraction = false) {
+    let url = requestedUrl;
+    let generation = 1;
+    const textOptions: unknown[] = [];
+    const target: ManagedWebContentsTarget = {
+      tabId: 'article-tab',
+      contents: {
+        isDestroyed: () => false,
+        isLoading: () => false,
+        getURL: () => url,
+        loadURL: vi.fn(async () => { url = articleUrl; generation += 1; }),
+        executeJavaScriptInIsolatedWorld: vi.fn(async (_world: number, [{ code }]: Array<{ code: string }>) => {
+          if (code.includes('"op":"observe"')) {
+            return { url, title: articleTitle, nodes: [], omittedNodeCount: 0 };
+          }
+          const options = code.match(/const opts = (.+);/);
+          if (!options) return false;
+          textOptions.push(JSON.parse(options[1]!));
+          if (navigateDuringExtraction) { url = nextUrl; generation += 1; }
+          return { text: 'Readable content', offset: 0, totalChars: 640, returnedChars: 16, hasMore: true, nextOffset: 16 };
+        }),
+      } as unknown as Electron.WebContents,
+      documentGeneration: () => generation,
+      markProgrammaticNavigation: vi.fn(),
+      setActionLabel: vi.fn(),
+    };
+    return { target, textOptions };
+  }
+
+  it('returns the committed document identity in navigate(maxChars) and subsequent extract receipts', async () => {
+    const { target, textOptions } = articleTarget();
+    const executor = new ElectronManagedBrowserExecutor();
+    const identity = { sessionId: 'session', tabId: target.tabId, url: articleUrl, title: articleTitle };
+
+    const navigation = await executor.execute(target, 'session', { action: 'navigate', url: requestedUrl, maxChars: 600 });
+    expect(navigation).toMatchObject({ ok: true, receipt: {
+      observation: { ...identity, revision: 1 },
+      extracted: { ...identity, revision: 1, text: 'Readable content', nextOffset: 16 },
+    } });
+
+    const extract = await executor.execute(target, 'session', { action: 'extract', offset: 16, query: 'article' });
+    expect(extract).toMatchObject({ ok: true, receipt: {
+      observation: { ...identity, revision: 2 },
+      extracted: { ...identity, revision: 2 },
+    } });
+    expect(textOptions).toEqual([{ maxChars: 600 }, { offset: 16, query: 'article' }]);
+  });
+
+  it('honors a heading boundary without a maxChars override', async () => {
+    const { target, textOptions } = articleTarget();
+    const result = await new ElectronManagedBrowserExecutor().execute(target, 'session', {
+      action: 'navigate', url: requestedUrl, beforeHeading: 'Related articles',
+    });
+
+    expect(result).toMatchObject({ ok: true, receipt: { extracted: { url: articleUrl, title: articleTitle } } });
+    expect(textOptions).toEqual([{ beforeHeading: 'Related articles' }]);
+  });
+
+  it('rejects text when the document changes between observation and extraction', async () => {
+    const { target } = articleTarget(true);
+    const result = await new ElectronManagedBrowserExecutor().execute(target, 'session', {
+      action: 'navigate', url: requestedUrl, maxChars: 600,
+    });
+
+    expect(result).toMatchObject({ ok: false, error: { code: 'STALE_OBSERVATION', observation: { url: nextUrl } } });
+  });
+});
