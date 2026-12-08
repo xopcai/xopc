@@ -310,6 +310,8 @@ struct BrowserLiveTests {
         let pointerObject = try #require(try JSONSerialization.jsonObject(with: pointerData) as? [String: Any])
         #expect(pointerObject["kind"] as? String == "pointer")
         #expect(pointerObject["phase"] as? String == "click")
+        #expect(pointerObject["x"] as? Double == 0.42)
+        #expect(pointerObject["y"] as? Double == 0.73)
         #expect(pointerObject["button"] as? String == "left")
         #expect(pointerObject["inputMode"] as? String == "touch")
 

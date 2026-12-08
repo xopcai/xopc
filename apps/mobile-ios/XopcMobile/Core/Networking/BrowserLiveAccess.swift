@@ -342,7 +342,7 @@ enum BrowserInteractiveEvent: Encodable, Equatable, Sendable {
     case navigate(NavigateAction)
 
     private enum CodingKeys: String, CodingKey {
-        case kind, phase, pointX, pointY, button, inputMode, deltaX, deltaY, text, key, action
+        case kind, phase, x, y, button, inputMode, deltaX, deltaY, text, key, action
     }
 
     // swiftlint:enable identifier_name
