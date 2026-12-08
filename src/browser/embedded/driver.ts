@@ -85,7 +85,13 @@ export class EmbeddedTabBrowserDriver implements BrowserDriver {
         },
       });
     }
-    if (input.action === 'query_dom' || input.action === 'network' || input.action === 'webmcp_call') {
+    if (
+      input.action === 'query_dom'
+      || input.action === 'network'
+      || input.action === 'webmcp_call'
+      || input.action === 'drag'
+      || input.action === 'hover_at'
+    ) {
       return Promise.resolve({
         ok: false,
         error: {
