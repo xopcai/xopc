@@ -15,7 +15,7 @@ const Schema = Type.Object({
   code: Type.Optional(Type.String({ maxLength: 65536, description: 'For exec: UI-only JavaScript using ui.observe/resolve/axQuery/axBatch/zoom/ocr/locate/switchWindow/remember/act/batch/selectOption/waitFor/verify/emitScreenshot. Await EVERY ui.* call. Start each exec that acts with await ui.observe({}); snapshotId and refs cannot be reused across exec calls. No Node, filesystem or network.' })),
   timeoutMs: Type.Optional(Type.Integer({ minimum: 100, maximum: 120000 })),
   planner: Type.Optional(Type.Union([Type.Literal('gui'), Type.Literal('agent')], { description: 'For open: agent enables direct HCU three-channel UI control with the current visual main model. Default gui uses the configured GUI model.' })),
-  deliveryMode: Type.Optional(Type.Union([Type.Literal('background'), Type.Literal('managed_foreground')], { description: 'For open or set_delivery_mode: background (default, non-intrusive) or managed_foreground (explicit foreground with human-interference Input Arbiter).' })),
+  deliveryMode: Type.Optional(Type.Union([Type.Literal('background'), Type.Literal('managed_foreground')], { description: 'For open or set_delivery_mode: background (default) or managed_foreground (explicit foreground on supported hosts, with window focus and hit checks).' })),
   targetKey: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: 'For switch_window: targetKey from boundTargets returned by open/add_window.' })),
   description: Type.Optional(Type.String({ minLength: 1, maxLength: 1000, description: 'For locate: natural-language description of the visual UI element to ground.' })),
   region: Type.Optional(Type.Object({

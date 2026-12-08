@@ -128,7 +128,7 @@ export class DesktopEndpointHost {
     session: this.broker.snapshot(),
     platform: process.platform,
     capabilities: { supported: process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux', delivery: 'hybrid',
-      textInput: process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux' },
+      textInput: process.platform === 'darwin' || process.platform === 'win32' },
     permissions: { accessibility: process.platform === 'darwin' && systemPreferences.isTrustedAccessibilityClient(false),
       screenRecording: process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'unknown' } }; }
   async focusComputer(conversationId: string, previewId: string): Promise<void> {
@@ -196,17 +196,14 @@ export class DesktopEndpointHost {
   }
   async setComputerAllAppAccess(allowed: boolean) {
     await this.accessPolicy.setAll(allowed);
-    if (!allowed) {
-      const appId = this.broker.snapshot().appId;
-      if (appId && !await this.accessPolicy.allows(appId)) await this.broker.stop();
-    }
+    if (!allowed) await this.broker.revokeUnauthorizedApps(appId => this.accessPolicy.allows(appId));
     return this.computerAccess();
   }
   async setComputerAppAccess(appId: string, allowed: boolean) {
     const apps = allowed ? await this.broker.listAppsForSettings() : [];
     if (allowed && !apps.some(item => item.appId === appId)) throw new Error('COMPUTER_APP_NOT_FOUND');
     const authorizedAppIds = await this.accessPolicy.set(appId, allowed);
-    if (!allowed && this.broker.snapshot().appId === appId) await this.broker.stop();
+    if (!allowed) await this.broker.revokeUnauthorizedApps(boundAppId => this.accessPolicy.allows(boundAppId));
     return { authorizedAppIds, apps };
   }
   async deviceFolders() {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { assessComputerActionRisk } from '../action-safety.js';
 import { bindComputerAgentTurn, computerImagesForRequest, endComputerAgentTurn, retainComputerFrame } from '../agent-context.js';
-import { ComputerBroker, type ComputerDriver } from '../broker.js';
+import { ComputerBroker, type ComputerApproval, type ComputerDriver } from '../broker.js';
 import { isComputerLeaseTool } from '../control-guard.js';
 import { locateVisualElement } from '../grounder.js';
 import { normalizeComputerKeys } from '../keyboard.js';
@@ -137,6 +137,7 @@ describe('xopc-HCU v2 Architecture', () => {
     const target1 = { appId: 'com.app.one', pid: 100, processIdentity: 'p100', windowId: 'w1', width: 800, height: 600, geometryRevision: 'g1' };
     const target2 = { appId: 'com.app.two', pid: 200, processIdentity: 'p200', windowId: 'w2', width: 800, height: 600, geometryRevision: 'g2' };
     let observeCalls = 0;
+    let layoutChanged = false;
     const driver: ComputerDriver = {
       discover: vi.fn().mockResolvedValue([
         { appId: 'com.app.one', name: 'App One', running: true },
@@ -149,7 +150,7 @@ describe('xopc-HCU v2 Architecture', () => {
           target,
           summary: JSON.stringify({ elements: [{ ref: 'r1', role: 'AXTextField', label: 'Title' }], truncated: false }),
           stateDigest: `pixel-changes-every-frame-${observeCalls}`,
-          layoutDigest: `stable-layout-${target.windowId}`,
+          layoutDigest: `${layoutChanged ? 'changed' : 'stable'}-layout-${target.windowId}`,
           image: new Uint8Array([1, 2, 3]),
           mimeType: 'image/png',
           imageWidth: 800,
@@ -158,6 +159,10 @@ describe('xopc-HCU v2 Architecture', () => {
       }),
       perform: vi.fn().mockResolvedValue(undefined),
       axQuery: vi.fn().mockResolvedValue({ elementsComplete: true, elements: [{ ref: 'r1', role: 'AXButton', label: 'Save' }] }),
+      inspectAxActionContext: vi.fn().mockResolvedValue({
+        layoutDigest: 'fresh-ax-layout',
+        summary: JSON.stringify({ elements: [{ ref: 'r1', role: 'AXButton', label: 'Save' }] }),
+      }),
       axBatch: vi.fn().mockResolvedValue({
         ok: true,
         steps: [{ index: 0, dispatch: 'completed' }],
@@ -169,8 +174,9 @@ describe('xopc-HCU v2 Architecture', () => {
       }),
       stop: vi.fn().mockResolvedValue(undefined),
     };
+    const requestApproval = vi.fn(async (_request: ComputerApproval) => true);
     const broker = new ComputerBroker(driver, {
-      requestApproval: async () => true,
+      requestApproval,
       isVisible: () => true,
     }, { enabled: true });
 
@@ -187,6 +193,14 @@ describe('xopc-HCU v2 Architecture', () => {
     const obs = await broker.command({ op: 'observe', sessionId: 's1', owner: 'o1' });
     expect(observeCalls).toBe(1);
     expect(obs.observation?.layoutDigest).toBe('stable-layout-w1');
+    layoutChanged = true;
+    const stale = await broker.command({ op: 'act', owner: 'o1', sessionId: 's1', envelope: {
+      actionId: 'stale', sessionId: 's1', observationId: obs.observation!.id,
+      brokerEpoch: obs.brokerEpoch, generation: obs.generation, grantId: obs.grantId!,
+      deadlineAt: Date.now() + 5000, action: { kind: 'click', point: { x: 10, y: 10 }, button: 'left', count: 1 },
+    } });
+    expect(stale.errorCode).toBe('COMPUTER_OBSERVATION_CHANGED');
+    expect(driver.perform).not.toHaveBeenCalled();
 
     // Multi-window attach + switch without closing session
     const added = await broker.command({ op: 'add_window', sessionId: 's1', owner: 'o1', appRef: ref2, prepare: false });
@@ -202,6 +216,15 @@ describe('xopc-HCU v2 Architecture', () => {
     });
     expect(batch.receipt?.dispatch).toBe('completed');
     expect(batch.axDiff).toBeDefined();
+    expect(requestApproval).toHaveBeenLastCalledWith(expect.objectContaining({
+      target: target1, observationSummary: expect.stringContaining('Save'),
+    }), expect.any(AbortSignal));
+    expect(driver.axBatch).toHaveBeenLastCalledWith(target1, [{ kind: 'activate', ref: 'r1' }], expect.any(AbortSignal), 'fresh-ax-layout');
+    await expect(broker.command({
+      op: 'ax_batch', sessionId: 's1', owner: 'o1', actionId: 'stale-ref', generation: opened.generation, grantId: opened.grantId!,
+      steps: [{ kind: 'activate', ref: 'unknown' }],
+    })).rejects.toThrow('COMPUTER_STALE_ELEMENT_REF');
+    expect(driver.axBatch).toHaveBeenCalledTimes(1);
 
     // Native Retina gui_zoom returns 1:1 frame
     const zoomed = await broker.command({

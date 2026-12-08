@@ -229,6 +229,12 @@ export class ComputerRuntime {
     const combined = AbortSignal.any([signal, s.controller.signal]);
     let current: ObservationReply | undefined;
     let actions = 0;
+    const reserveInputs = (count: number) => {
+      if (actions + count > (input.maxActions ?? 6) || count > this.budget(s).actionsRemaining) {
+        throw new Error('COMPUTER_ACTION_BUDGET');
+      }
+      actions += count;
+    };
     const receipts: Array<NonNullable<ComputerPublicResult['receipt']>> = [];
     type Attachment = Pick<ComputerPublicResult, 'imageRef' | 'imageKind' | 'imageRegion'>;
     let attachment: Attachment | undefined;
@@ -268,15 +274,14 @@ export class ComputerRuntime {
         if (method === 'axBatch') {
           if (s.mode === 'observe') throw new Error('COMPUTER_READ_ONLY');
           const value = z.object({ steps: z.array(ComputerAxBatchStepSchema).min(1).max(64) }).strict().parse(args);
-          const statusReply = await this.send(s, { op: 'status', sessionId: s.id, owner }, callSignal);
-          if (!statusReply.value.grantId) throw new Error('COMPUTER_NOT_READY');
-          const reply = await this.send(s, {
-            op: 'ax_batch', sessionId: s.id, owner,
-            actionId: randomUUID(), generation: statusReply.value.generation, grantId: statusReply.value.grantId,
-            steps: value.steps,
-          }, callSignal);
-          if (reply.value.receipt) receipts.push(reply.value.receipt);
-          return { status: reply.value.status, axDiff: reply.value.axDiff, receipt: reply.value.receipt, ...(reply.value.errorCode ? { errorCode: reply.value.errorCode } : {}) };
+          reserveInputs(value.steps.length);
+          current?.frame?.fill(0);
+          current = undefined;
+          clearComputerFrames(owner);
+          attachment = undefined;
+          const reply = await this.dispatchAxBatch(s, value.steps, callSignal);
+          if (reply.receipt) receipts.push(reply.receipt);
+          return reply;
         }
         if (method === 'zoom') {
           const value = z.object({ region: ComputerBoundsSchema }).strict().parse(args);
@@ -307,6 +312,12 @@ export class ComputerRuntime {
         if (method === 'switchWindow') {
           const value = z.object({ targetKey: z.string().min(1).max(200) }).strict().parse(args);
           const reply = await this.send(s, { op: 'switch_window', sessionId: s.id, owner, targetKey: value.targetKey }, callSignal);
+          if (!reply.value.errorCode) {
+            current?.frame?.fill(0);
+            current = undefined;
+            clearComputerFrames(owner);
+            attachment = undefined;
+          }
           return { activeTargetKey: reply.value.activeTargetKey, boundTargets: reply.value.boundTargets };
         }
         if (method === 'remember') {
@@ -391,7 +402,7 @@ export class ComputerRuntime {
             ? value.action.point : undefined;
           if (value.visualTransition && !clickPoint && value.action.kind !== 'activate') throw new Error('COMPUTER_INVALID_INPUT');
           const before = snapshot(value.snapshotId);
-          if ((actions += computerActionInputCount(value.action)) > (input.maxActions ?? 6)) throw new Error('COMPUTER_ACTION_BUDGET');
+          reserveInputs(computerActionInputCount(value.action));
           const action = groundComputerAction(value.action, before);
           s.task.assertProgress(action, before);
           s.pendingContext = { goal: 'Authorized main-agent UI program', before, expectation: value.expect };
@@ -491,6 +502,11 @@ export class ComputerRuntime {
   ): Promise<ComputerPublicResult> {
     const s = this.sessions.get(owner);
     if (!s) throw new Error('COMPUTER_OPEN_REQUIRED');
+    const config = this.getConfig().computer;
+    if (!config.enabled || Date.now() - s.createdAt >= config.maxSessionDurationMs) {
+      await this.close(owner);
+      throw new Error(config.enabled ? 'COMPUTER_SESSION_BUDGET' : 'COMPUTER_DISABLED');
+    }
     const combined = AbortSignal.any([signal, s.controller.signal]);
     if (input.op === 'add_window') {
       const reply = await this.send(s, { op: 'add_window', sessionId: s.id, owner, appRef: input.appRef, prepare: input.prepare, ...(input.windowRef ? { windowRef: input.windowRef } : {}) }, combined);
@@ -509,16 +525,7 @@ export class ComputerRuntime {
       return { ...this.present(reply.value), budget: this.budget(s) };
     }
     if (input.op === 'ax_batch') {
-      if (s.mode === 'observe') throw new Error('COMPUTER_READ_ONLY');
-      const status = await this.send(s, { op: 'status', sessionId: s.id, owner }, combined);
-      if (status.value.status !== 'ready' || !status.value.grantId) return this.present(status.value);
-      const reply = await this.send(s, {
-        op: 'ax_batch', sessionId: s.id, owner,
-        actionId: randomUUID(), generation: status.value.generation, grantId: status.value.grantId,
-        steps: input.steps,
-      }, combined);
-      if (reply.value.receipt?.dispatch === 'completed') s.actions += input.steps.length;
-      return { ...this.present(reply.value), budget: this.budget(s) };
+      return this.dispatchAxBatch(s, input.steps, combined);
     }
     if (input.op === 'gui_zoom') {
       const reply = await this.send(s, { op: 'gui_zoom', sessionId: s.id, owner, region: input.region }, combined);
@@ -555,6 +562,23 @@ export class ComputerRuntime {
       ...(located.imageRegion ? { imageRegion: located.imageRegion } : {}),
       budget: this.budget(s),
     };
+  }
+  private async dispatchAxBatch(s: Session, steps: z.infer<typeof ComputerAxBatchStepSchema>[], signal: AbortSignal): Promise<ComputerPublicResult> {
+    if (s.mode === 'observe') throw new Error('COMPUTER_READ_ONLY');
+    if (steps.length > this.budget(s).actionsRemaining) throw new Error('COMPUTER_ACTION_BUDGET');
+    const status = await this.send(s, { op: 'status', sessionId: s.id, owner: s.owner }, signal);
+    if (status.value.status !== 'ready' || !status.value.grantId) {
+      throw new Error(status.value.errorCode ?? 'COMPUTER_NOT_READY');
+    }
+    const actionId = randomUUID();
+    s.actions += steps.length;
+    const { value } = await this.send(s, {
+      op: 'ax_batch', sessionId: s.id, owner: s.owner, actionId,
+      generation: status.value.generation, grantId: status.value.grantId, steps,
+    }, signal);
+    if (value.receipt && value.receipt.actionId !== actionId) throw new Error('COMPUTER_RECEIPT_MISMATCH');
+    if (value.status === 'stopped') this.forget(s);
+    return { ...this.present(value), ...(value.status !== 'stopped' ? { budget: this.budget(s) } : {}) };
   }
   private async locateOnSession(
     owner: string,
