@@ -1148,6 +1148,7 @@ export function ChatPage({
                 onComposerHydrated: followUp.markComposerHydrated,
                 onReacquireEdit: handleReacquireEdit,
                 inputControl: followUp.control,
+                stopping: followUp.stopping,
                 onResumeQueue: () => void followUp.resumeQueue().catch(() => {}),
                 editingUserTurnId: editingUserTurn?.turnId,
                 onCancelUserMessageEdit: followUp.cancelEditor,

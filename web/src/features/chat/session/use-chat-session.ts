@@ -582,7 +582,7 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
       retryUserMessageRound,
     },
     followUp: {
-      composerMode: fq.composerMode, control: fq.control, controlPending: fq.controlPending,
+      composerMode: fq.composerMode, control: fq.control, controlPending: fq.controlPending, stopping: fq.stopping,
       beginEditTurn: fq.beginEditTurn, cancelEditor: fq.cancelEditor, restoreEditor: fq.restoreEditor, markComposerHydrated: fq.markComposerHydrated, resumeQueue: fq.resumeQueue, sendQueuedInput: fq.sendQueuedInput,
       addPendingFollowUp: fq.addPendingFollowUp,
       pendingFollowUps: fq.pendingFollowUps,

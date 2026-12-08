@@ -35,6 +35,7 @@ export type ChatFollowUpClarifyApi = {
   composerMode: ComposerMode;
   control: SessionInputControlView;
   controlPending: boolean;
+  stopping: boolean;
   stopSession: () => Promise<void>;
   resumeQueue: () => Promise<void>;
   sendQueuedInput: (id: string) => Promise<void>;
@@ -189,6 +190,8 @@ export function useChatFollowUpClarify(options: {
   const [control, setControl] = useState<SessionInputControlView>(() => readInputControl(conversationId ?? ''));
   const [controlPending, setControlPending] = useState(false);
   const controlPendingRef = useRef(false);
+  const [stopping, setStopping] = useState(false);
+  const stoppingRef = useRef(false);
   const stopWaitersRef = useRef<Set<() => void>>(new Set());
   const wakeStopWaiters = useCallback(() => {
     for (const wake of stopWaitersRef.current) wake();
@@ -268,6 +271,8 @@ export function useChatFollowUpClarify(options: {
     emptyResumeAttemptRef.current = null;
     controlPendingRef.current = false;
     setControlPending(false);
+    stoppingRef.current = false;
+    setStopping(false);
     setSteeringFollowUpId(null);
     clarificationRefreshRef.current++;
     setControl(readInputControl(conversationId ?? ''));
@@ -418,17 +423,23 @@ export function useChatFollowUpClarify(options: {
 
   const changeControl = useCallback(async (action: SessionInputControlCommand['action'], target?: { inputId?: string; inputVersion?: number; turnId?: string; onlyIfEmpty?: true }) => {
     const key = conversationIdRef.current;
-    if (!key || controlPendingRef.current) throw new Error('Wait for the current operation');
+    if (!key) throw new Error('Wait for the current operation');
+    if (action === 'stop' && stoppingRef.current) return;
+    if (controlPendingRef.current) throw new Error('Wait for the current operation');
     const isCurrentScope = captureScope();
     const assertScope = () => { if (!isCurrentScope()) throw new DOMException('Conversation changed', 'AbortError'); };
     controlPendingRef.current = true;
     setControlPending(true);
+    if (action === 'stop') {
+      stoppingRef.current = true;
+      setStopping(true);
+    }
     try {
       let transcriptId = await readSessionTranscript(key);
       assertScope();
       const confirmationDeadline = Date.now() + 15_000;
       while (!transcriptId && action === 'stop' && Date.now() < confirmationDeadline) {
-        await new Promise(resolve => setTimeout(resolve, 100));
+        await new Promise(resolve => setTimeout(resolve, 50));
         transcriptId = await readSessionTranscript(key);
         assertScope();
       }
@@ -480,7 +491,14 @@ export function useChatFollowUpClarify(options: {
       if (!target?.onlyIfEmpty) showComposerNotification('error', error instanceof Error ? error.message : String(error));
       throw error;
     } finally {
-      if (isCurrentScope()) { controlPendingRef.current = false; setControlPending(false); }
+      if (isCurrentScope()) {
+        controlPendingRef.current = false;
+        setControlPending(false);
+        if (action === 'stop') {
+          stoppingRef.current = false;
+          setStopping(false);
+        }
+      }
     }
   }, [applyState, captureScope, conversationIdRef, refreshState]);
 
@@ -671,7 +689,7 @@ export function useChatFollowUpClarify(options: {
     pendingFollowUps,
     pendingFollowUpsRef,
     steeringFollowUpId,
-    composerMode, control, controlPending, stopSession, resumeQueue, sendQueuedInput, beginEditTurn, cancelEditor: cancelEditFollowUp, restoreEditor: setComposerMode, markComposerHydrated,
+    composerMode, control, controlPending, stopping, stopSession, resumeQueue, sendQueuedInput, beginEditTurn, cancelEditor: cancelEditFollowUp, restoreEditor: setComposerMode, markComposerHydrated,
     editingFollowUpId,
     addPendingFollowUp,
     beginEditFollowUp,

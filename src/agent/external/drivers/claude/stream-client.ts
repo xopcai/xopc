@@ -81,6 +81,8 @@ export class ClaudeStreamClient {
       args,
       cwd,
       env: buildClaudeEnv(options.configDir),
+      detached: process.platform !== 'win32',
+      windowsHide: true,
     });
     this.closedPromise = new Promise<void>((resolve) => {
       this.child.once('close', () => resolve());
