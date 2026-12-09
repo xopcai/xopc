@@ -11,19 +11,18 @@ import { util } from '@kit.ArkTS';
 import { webview } from '@kit.ArkWeb';
 import { XopcHistoryMedia } from '../model/chat';
 import { XopcMobileRoute } from '../model/home';
-import { clearChatMediaCache, openChatMedia, readChatMedia, saveChatMedia } from '../service/chatMedia';
+import { chatAttachmentPlaybackUrl, clearChatMediaCache, openChatMedia, readChatMedia, saveChatMedia } from '../service/chatMedia';
 import { XopcFileDocumentViewModel } from '../viewmodel/fileDocumentViewModel';
-import { XopcChatMediaPlayback } from '../service/chatMediaPlayback';
+import { XopcChatMediaPlayback, XopcChatMediaPlaybackOptions } from '../service/chatMediaPlayback';
 import { chatMediaShareRequest, createChatMediaShare, shareChatLink, shareReachabilityText } from '../service/chatMediaShare';
 import { copyChatMessage } from '../service/chatMessageActions';
 import { appSettings } from '../service/settings';
 import { XopcMarkdownView } from './MarkdownView';
 import { filePreviewKind, htmlPreviewTextLimit, normalizedFileMimeType, previewTextLimit, safeHtmlPreview, XopcFilePreviewKind } from '../common/filePreview';
-import { chatMediaSource } from '../common/chatMediaSource';
 import { generatedMediaTime } from '../common/generatedMedia';
 import { xopcFormatCaptureTime } from '../common/discussionAudio';
 import { clampVideoTime, fittedVideoFrame, XopcVideoFrameSize } from '../common/videoPreview';
-import { gatewayMediaPlaybackUrl, removeGeneratedMediaFile, resolveVideoPlaybackSource } from '../service/generatedMediaFile';
+import { xopcLinkTransport } from '../service/xopcLinkNative';
 
 @ComponentV2
 export struct XopcPreviewVideo {
@@ -38,20 +37,57 @@ export struct XopcPreviewVideo {
   @Local completed: boolean = false;
   @Local muted: boolean = false;
   @Local fullscreen: boolean = false;
+  @Local guardedFullscreen: boolean = false;
   @Local duration: number = 0;
   @Local currentTime: number = 0;
   @Local scrub: number = -1;
   @Local stageWidth: number = 0;
   @Local stageHeight: number = 0;
+  @Local detectedRatio: number = 0;
+  private guardedPlayer: XopcChatMediaPlayback = new XopcChatMediaPlayback();
+  private surface: XComponentController = new XComponentController();
+  private fullscreenSurface: XComponentController = new XComponentController();
+  private surfaceId: string = '';
+
+  @Computed get guarded(): boolean { return xopcLinkTransport.ownsProxyOrigin(this.source); }
+
+  aboutToDisappear(): void {
+    this.surfaceId = '';
+    void this.guardedPlayer.stop();
+  }
 
   @Monitor('source')
   onSourceChanged(): void {
     this.playing = false;
     this.completed = false;
     this.fullscreen = false;
+    this.guardedFullscreen = false;
     this.duration = 0;
     this.currentTime = 0;
     this.scrub = -1;
+    this.detectedRatio = 0;
+    if (this.guarded && this.surfaceId) this.openGuardedVideo();
+  }
+
+  private openGuardedVideo(): void {
+    if (!this.surfaceId || !this.guarded) return;
+    const options: XopcChatMediaPlaybackOptions = {
+      surfaceId: this.surfaceId,
+      onState: (state: string): void => {
+        this.playing = state === 'playing';
+        this.completed = state === 'completed';
+        if (this.completed) this.currentTime = this.duration;
+        if (state === 'prepared') this.guardedPlayer.setMuted(this.muted);
+        if (state === 'error') this.onError();
+      },
+      onPosition: (seconds: number): void => { this.currentTime = seconds; },
+      onVideoSize: (videoWidth: number, videoHeight: number): void => {
+        if (videoWidth > 0 && videoHeight > 0) this.detectedRatio = videoWidth / videoHeight;
+      }
+    };
+    void this.guardedPlayer.openUrl(this.source, this.autoplay, (seconds: number): void => {
+      this.duration = Math.max(0, seconds);
+    }, options);
   }
 
   @Computed get displayPosition(): number {
@@ -60,7 +96,7 @@ export struct XopcPreviewVideo {
   }
 
   @Computed get videoFrame(): XopcVideoFrameSize | undefined {
-    return fittedVideoFrame(this.stageWidth, this.stageHeight, this.ratio);
+    return fittedVideoFrame(this.stageWidth, this.stageHeight, this.detectedRatio || this.ratio);
   }
 
   @Computed get videoWidth(): Length {
@@ -72,6 +108,11 @@ export struct XopcPreviewVideo {
   }
 
   private togglePlayback(): void {
+    if (this.guarded) {
+      if (this.completed) this.guardedPlayer.seek(0);
+      void this.guardedPlayer.toggle();
+      return;
+    }
     if (this.playing) {
       this.controller.pause();
       return;
@@ -88,111 +129,158 @@ export struct XopcPreviewVideo {
     const target = clampVideoTime(value, this.duration);
     this.currentTime = target;
     if (this.duration > 0 && target < this.duration) this.completed = false;
-    this.controller.setCurrentTime(target, SeekMode.Accurate);
+    if (this.guarded) this.guardedPlayer.seek(target);
+    else this.controller.setCurrentTime(target, SeekMode.Accurate);
+  }
+
+  @Builder
+  guardedVideoCover() {
+    Column({ space: 12 }) {
+      Stack({ alignContent: Alignment.TopEnd }) {
+        XComponent({ id: this.videoId + '-fullscreen-surface', type: XComponentType.TEXTURE, controller: this.fullscreenSurface })
+          .width('100%').height('100%')
+          .onLoad((): void => { this.guardedPlayer.setVideoSurface(this.fullscreenSurface.getXComponentSurfaceId()); })
+          .onClick((): void => { this.togglePlayback(); })
+      }.width('100%').layoutWeight(1)
+      this.videoControls(true)
+    }.width('100%').height('100%').padding({ bottom: 16 }).backgroundColor(Color.Black)
+  }
+
+  @Builder
+  videoControls(cover: boolean) {
+    Column({ space: 6 }) {
+      Row({ space: 10 }) {
+        Text(generatedMediaTime(this.displayPosition))
+          .fontSize(12).fontColor(this.colors.secondary).constraintSize({ minWidth: 36 }).textAlign(TextAlign.Start)
+        Slider({ value: this.displayPosition, min: 0, max: Math.max(1, this.duration), step: 1 })
+          .id(this.videoId + (cover ? '-fullscreen-progress' : '-progress')).layoutWeight(1).height(28).trackThickness(4).blockSize({ width: 14, height: 14 })
+          .trackColor(this.colors.border).selectedColor(this.colors.chat.action).blockColor(this.colors.chat.action)
+          .enabled(this.duration > 0)
+          .accessibilityText($r('app.string.music_progress'))
+          .onChange((value: number, mode: SliderChangeMode): void => {
+            if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving) this.scrub = value;
+            if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) { this.seekTo(value); this.scrub = -1; }
+          })
+        Text(this.duration > 0 ? generatedMediaTime(this.duration) : '–:–')
+          .fontSize(12).fontColor(this.colors.secondary).constraintSize({ minWidth: 36 }).textAlign(TextAlign.End)
+      }.width('100%').alignItems(VerticalAlign.Center)
+
+      Row() {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(this.playing ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+            .fontSize(18).fontColor([this.colors.chat.onAction])
+        }.id(this.videoId + (cover ? '-cover-toggle' : '-toggle')).width(44).height(44).padding(0)
+          .backgroundColor(this.colors.chat.action)
+          .accessibilityText(this.playing ? $r('app.string.pause') : $r('app.string.chat_media_play'))
+          .onClick((): void => { this.togglePlayback(); })
+
+        Blank().layoutWeight(1)
+
+        Row({ space: 4 }) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(this.muted ? $r('sys.symbol.speaker_slash') : $r('sys.symbol.speaker_wave_2'))
+              .fontSize(18).fontColor([this.colors.foreground])
+          }.id(this.videoId + (cover ? '-cover-mute' : '-mute')).width(44).height(44).padding(0)
+            .backgroundColor(Color.Transparent)
+            .accessibilityText(this.muted ? $r('app.string.video_unmute') : $r('app.string.video_mute'))
+            .onClick((): void => {
+              this.muted = !this.muted;
+              if (this.guarded) this.guardedPlayer.setMuted(this.muted);
+            })
+
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(cover ? $r('sys.symbol.xmark') : $r('sys.symbol.arrow_up_left_and_arrow_down_right'))
+              .fontSize(18).fontColor([this.colors.foreground])
+          }.id(this.videoId + (cover ? '-cover-fullscreen' : '-fullscreen')).width(44).height(44).padding(0)
+            .backgroundColor(Color.Transparent)
+            .enabled(!this.guarded || this.duration > 0)
+            .accessibilityText(cover ? $r('app.string.close') : $r('app.string.video_fullscreen'))
+            .onClick((): void => {
+              if (this.guarded) this.guardedFullscreen = !cover;
+              else this.controller.requestFullscreen(true);
+            })
+        }
+      }.width('100%').alignItems(VerticalAlign.Center)
+    }.id(this.videoId + (cover ? '-cover-controls' : '-controls')).width('100%').constraintSize({ maxWidth: 480 })
+      .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+      .backgroundColor(this.colors.chat.card).borderRadius(this.colors.corner(18))
   }
 
   build() {
     Column({ space: 12 }) {
       Stack({ alignContent: Alignment.Center }) {
-        Video({ src: this.source, controller: this.controller, posterOptions: { showFirstFrame: true } })
-          .id(this.videoId)
-          .width(this.videoWidth)
-          .height(this.videoHeight)
-          .constraintSize({ maxWidth: '100%', maxHeight: '100%' })
-          .autoPlay(this.autoplay)
-          .muted(this.muted)
-          .controls(this.fullscreen)
-          .objectFit(ImageFit.Contain)
-          .borderRadius(this.colors.corner(16))
-          .clip(true)
-          .onClick((): void => {
-            if (!this.fullscreen) this.togglePlayback();
-          })
-          .onPrepared((event: PreparedInfo): void => {
-            this.duration = Math.max(0, event.duration);
-          })
-          .onStart((): void => {
-            this.playing = true;
-            this.completed = false;
-          })
-          .onPause((): void => {
-            this.playing = false;
-          })
-          .onStop((): void => {
-            this.playing = false;
-            this.currentTime = 0;
-          })
-          .onFinish((): void => {
-            this.playing = false;
-            this.completed = true;
-            if (this.duration > 0) this.currentTime = this.duration;
-          })
-          .onUpdate((event: PlaybackInfo): void => {
-            if (this.scrub < 0) this.currentTime = clampVideoTime(event.time, this.duration);
-          })
-          .onSeeked((event: PlaybackInfo): void => {
-            this.currentTime = clampVideoTime(event.time, this.duration);
-          })
-          .onFullscreenChange((event: FullscreenInfo): void => {
-            this.fullscreen = event.fullscreen;
-          })
-          .onError((): void => { this.onError(); })
+        if (this.guarded) {
+          XComponent({ id: this.videoId + '-surface', type: XComponentType.TEXTURE, controller: this.surface })
+            .id(this.videoId)
+            .width(this.videoWidth).height(this.videoHeight)
+            .constraintSize({ maxWidth: '100%', maxHeight: '100%' })
+            .borderRadius(this.colors.corner(16)).clip(true)
+            .onLoad((): void => {
+              this.surfaceId = this.surface.getXComponentSurfaceId();
+              this.openGuardedVideo();
+            })
+            .onDestroy((): void => {
+              this.surfaceId = '';
+              void this.guardedPlayer.stop();
+            })
+            .onClick((): void => { this.togglePlayback(); })
+        } else {
+          Video({ src: this.source, controller: this.controller, posterOptions: { showFirstFrame: true } })
+            .id(this.videoId)
+            .width(this.videoWidth)
+            .height(this.videoHeight)
+            .constraintSize({ maxWidth: '100%', maxHeight: '100%' })
+            .autoPlay(this.autoplay)
+            .muted(this.muted)
+            .controls(this.fullscreen)
+            .objectFit(ImageFit.Contain)
+            .borderRadius(this.colors.corner(16))
+            .clip(true)
+            .onClick((): void => {
+              if (!this.fullscreen) this.togglePlayback();
+            })
+            .onPrepared((event: PreparedInfo): void => {
+              this.duration = Math.max(0, event.duration);
+            })
+            .onStart((): void => {
+              this.playing = true;
+              this.completed = false;
+            })
+            .onPause((): void => {
+              this.playing = false;
+            })
+            .onStop((): void => {
+              this.playing = false;
+              this.currentTime = 0;
+            })
+            .onFinish((): void => {
+              this.playing = false;
+              this.completed = true;
+              if (this.duration > 0) this.currentTime = this.duration;
+            })
+            .onUpdate((event: PlaybackInfo): void => {
+              if (this.scrub < 0) this.currentTime = clampVideoTime(event.time, this.duration);
+            })
+            .onSeeked((event: PlaybackInfo): void => {
+              this.currentTime = clampVideoTime(event.time, this.duration);
+            })
+            .onFullscreenChange((event: FullscreenInfo): void => {
+              this.fullscreen = event.fullscreen;
+            })
+            .onError((): void => { this.onError(); })
+        }
       }.width('100%').layoutWeight(1)
         .onAreaChange((_previous: Area, current: Area): void => {
           this.stageWidth = Number(current.width);
           this.stageHeight = Number(current.height);
         })
 
-      Column({ space: 6 }) {
-        Row({ space: 10 }) {
-          Text(generatedMediaTime(this.displayPosition))
-            .fontSize(12).fontColor(this.colors.secondary).constraintSize({ minWidth: 36 }).textAlign(TextAlign.Start)
-          Slider({ value: this.displayPosition, min: 0, max: Math.max(1, this.duration), step: 1 })
-            .id(this.videoId + '-progress').layoutWeight(1).height(28).trackThickness(4).blockSize({ width: 14, height: 14 })
-            .trackColor(this.colors.border).selectedColor(this.colors.chat.action).blockColor(this.colors.chat.action)
-            .enabled(this.duration > 0)
-            .accessibilityText($r('app.string.music_progress'))
-            .onChange((value: number, mode: SliderChangeMode): void => {
-              if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving) this.scrub = value;
-              if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) { this.seekTo(value); this.scrub = -1; }
-            })
-          Text(this.duration > 0 ? generatedMediaTime(this.duration) : '–:–')
-            .fontSize(12).fontColor(this.colors.secondary).constraintSize({ minWidth: 36 }).textAlign(TextAlign.End)
-        }.width('100%').alignItems(VerticalAlign.Center)
-
-        Row() {
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph(this.playing ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
-              .fontSize(18).fontColor([this.colors.chat.onAction])
-          }.id(this.videoId + '-toggle').width(44).height(44).padding(0)
-            .backgroundColor(this.colors.chat.action)
-            .accessibilityText(this.playing ? $r('app.string.pause') : $r('app.string.chat_media_play'))
-            .onClick((): void => { this.togglePlayback(); })
-
-          Blank().layoutWeight(1)
-
-          Row({ space: 4 }) {
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph(this.muted ? $r('sys.symbol.speaker_slash') : $r('sys.symbol.speaker_wave_2'))
-                .fontSize(18).fontColor([this.colors.foreground])
-            }.id(this.videoId + '-mute').width(44).height(44).padding(0)
-              .backgroundColor(Color.Transparent)
-              .accessibilityText(this.muted ? $r('app.string.video_unmute') : $r('app.string.video_mute'))
-              .onClick((): void => { this.muted = !this.muted; })
-
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
-                .fontSize(18).fontColor([this.colors.foreground])
-            }.id(this.videoId + '-fullscreen').width(44).height(44).padding(0)
-              .backgroundColor(Color.Transparent)
-              .accessibilityText($r('app.string.video_fullscreen'))
-              .onClick((): void => { this.controller.requestFullscreen(true); })
-          }
-        }.width('100%').alignItems(VerticalAlign.Center)
-      }.id(this.videoId + '-controls').width('100%').constraintSize({ maxWidth: 480 })
-        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-        .backgroundColor(this.colors.chat.card).borderRadius(this.colors.corner(18))
+      this.videoControls(false)
     }.width('100%').height('100%').alignItems(HorizontalAlign.Center)
+      .bindContentCover(this.guardedFullscreen, this.guardedVideoCover, {
+        onWillDismiss: (_action: DismissContentCoverAction): void => { this.guardedFullscreen = false; },
+        onDisappear: (): void => { this.guardedPlayer.setVideoSurface(this.surfaceId); }
+      })
   }
 }
 
@@ -243,6 +331,7 @@ export struct XopcChatMediaView {
   @Local htmlError: boolean = false;
   @Local playbackPath: string = '';
   @Local audioPlayer: XopcChatMediaPlayback = new XopcChatMediaPlayback();
+  @Local audioScrub: number = -1;
   @Local zoom: number = 1;
   @Local galleryFile?: XopcHistoryMedia;
   private resetImageTransform(): void { this.zoom = 1; }
@@ -323,6 +412,7 @@ export struct XopcChatMediaView {
   private async clearPlayback(): Promise<void> {
     try { this.controller.stop(); } catch (_) {}
     const path = this.playbackPath; this.playbackPath = '';
+    this.audioScrub = -1;
     await this.audioPlayer.stop();
     if (path && !/^https?:\/\//i.test(path)) { try { await fs.unlink(path); } catch (_) {} }
   }
@@ -350,28 +440,14 @@ export struct XopcChatMediaView {
     this.sourceIdentity = this.sourceKey();
     const generation = ++this.generation; this.busy = true; this.error = '';
     try {
-      if (this.inlinePreview && this.activeFile().uri.startsWith('xopc-space:') && (kind === 'audio' || kind === 'video')) {
-        const source = chatMediaSource(this.activeFile().uri, this.conversationId);
-        if (kind === 'video') {
-          const videoSource = await resolveVideoPlaybackSource(
-            source.path,
-            context.cacheDir,
-            (): boolean => generation === this.generation,
-            'chat-media',
-            '.mp4'
-          );
-          if (generation !== this.generation) {
-            if (videoSource && !/^https?:\/\//i.test(videoSource)) await removeGeneratedMediaFile(videoSource);
-            return;
-          }
-          this.playbackPath = videoSource;
-        } else {
-          const url = await gatewayMediaPlaybackUrl(source.path);
-          if (generation !== this.generation) return;
+      if (kind === 'audio' || kind === 'video') {
+        const url = await chatAttachmentPlaybackUrl(this.activeFile(), this.conversationId);
+        if (generation !== this.generation) return;
+        if (url) {
           this.playbackPath = url;
-          await this.audioPlayer.openUrl(url);
+          if (kind === 'audio') await this.audioPlayer.openUrl(url);
+          return;
         }
-        return;
       }
       const bytes = await readChatMedia(this.activeFile(), this.conversationId, context);
       if (generation !== this.generation) return;
@@ -480,7 +556,7 @@ export struct XopcChatMediaView {
   private inlineAudioDuration(): number { return this.audioPlayer.duration || this.activeFile().duration || 0; }
   private async toggleInlineAudio(): Promise<void> {
     if (this.busy) return;
-    if (this.playbackPath && !(this.noteRecordingLabel && this.audioPlayer.error)) {
+    if (this.playbackPath && !this.audioPlayer.error) {
       await this.audioPlayer.toggle();
       return;
     }
@@ -491,6 +567,13 @@ export struct XopcChatMediaView {
     try {
       if (this.playbackPath) await this.clearPlayback();
       if (generation !== this.generation) return;
+      const url = await chatAttachmentPlaybackUrl(this.activeFile(), this.conversationId);
+      if (generation !== this.generation) return;
+      if (url) {
+        this.playbackPath = url;
+        await this.audioPlayer.openUrl(url, true);
+        return;
+      }
       const bytes = await readChatMedia(this.activeFile(), this.conversationId, context);
       if (generation !== this.generation) return;
       const path = context.cacheDir + '/chat-voice-' + util.generateRandomUUID() + '.audio';
@@ -590,6 +673,21 @@ export struct XopcChatMediaView {
   }
 
   @Builder
+  audioProgress() {
+    Slider({ value: this.audioScrub < 0 ? this.audioPlayer.position : this.audioScrub,
+      min: 0, max: this.audioPlayer.duration, step: 1 })
+      .id('chat-audio-progress-' + this.activeFile().id).width('100%')
+      .accessibilityText($r('app.string.music_progress'))
+      .onChange((seconds: number, mode: SliderChangeMode): void => {
+        if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving) this.audioScrub = seconds;
+        if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+          this.audioPlayer.seek(seconds);
+          this.audioScrub = -1;
+        }
+      })
+  }
+
+  @Builder
   noteRecordingContent() {
     Row({ space: 10 }) {
       Row() {
@@ -646,6 +744,7 @@ export struct XopcChatMediaView {
           .accessibilityText(this.noteRecordingLabel && (this.error || this.audioPlayer.error) ? $r('app.string.retry') :
             this.audioPlayer.state === 'playing' ? $r('app.string.pause') : $r('app.string.chat_media_play'))
           .onClick((): void => { this.toggleInlineAudio(); })
+        if (this.audioPlayer.duration > 0) this.audioProgress()
       } else if (this.compact && this.resultCapsule) {
         if (this.showLibraryActions && this.document.resource?.kind === 'file') {
           Button($r('app.string.file_view_in_library'), { type: ButtonType.Normal }).height(44).padding(0)
@@ -856,6 +955,7 @@ export struct XopcChatMediaView {
             Text('/ ' + this.timeLabel(this.audioPlayer.duration)).id('chat-media-duration').fontSize(14).fontColor(this.colors.secondary)
           }
         }.width('100%')
+        if (this.audioPlayer.duration > 0) this.audioProgress()
       } else if (this.playbackPath) {
         Stack({ alignContent: Alignment.Center }) {
           XopcPreviewVideo({ source: this.playbackPath, controller: this.controller,

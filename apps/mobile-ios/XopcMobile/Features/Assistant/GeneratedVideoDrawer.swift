@@ -92,21 +92,17 @@ extension GatewayClient {
     }
 
     func mediaPlaybackURL(path: String) async throws -> URL {
-        if XopcLinkLoopback.guardToken(for: configuration.baseURL) != nil {
-            // AVPlayer's URL initializer does not send the loopback guard header.
-            return try await downloadGeneratedMedia(path: path, fileName: nil)
-        }
         struct Input: Encodable { let path: String }
         struct Ticket: Decodable { let path: String }
         let ticket: Ticket = try await request(path: "/api/media/playback-ticket", method: "POST",
                                                body: encoder.encode(Input(path: path)))
-        let prefix = path + "?playbackTicket="
+        let prefix = path + (path.contains("?") ? "&" : "?") + "playbackTicket="
         guard ticket.path.hasPrefix(prefix) else { throw GatewayClientError.invalidResponse }
         let value = String(ticket.path.dropFirst(prefix.count))
         guard value.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
             throw GatewayClientError.invalidResponse
         }
-        return try makeURL(path: path, queryItems: [URLQueryItem(name: "playbackTicket", value: value)])
+        return try mediaURL(target: ticket.path)
     }
 
     func downloadGeneratedMedia(_ card: GeneratedMediaCard, conversationID: String) async throws -> URL {
@@ -115,7 +111,7 @@ extension GatewayClient {
     }
 
     func downloadGeneratedMedia(path: String, fileName: String?) async throws -> URL {
-        var request = try URLRequest(url: makeURL(path: path, queryItems: []))
+        var request = try URLRequest(url: mediaURL(target: path))
         request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
         let (temporaryURL, response) = try await session.download(for: GatewayPairingService.shared.signedRequest(request))
         defer { try? FileManager.default.removeItem(at: temporaryURL) }
@@ -127,9 +123,24 @@ extension GatewayClient {
         let directory = FileManager.default.temporaryDirectory.appending(path: "xopc-generation-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let ext = http.mimeType.flatMap { UTType(mimeType: $0)?.preferredFilenameExtension }
-        let destination = directory.appending(path: fileName ?? ext.map { "media.\($0)" } ?? "media")
+        let name = fileName.map { URL(fileURLWithPath: $0).lastPathComponent }
+        let safeName = name.flatMap { ["", ".", "..", "/"].contains($0) ? nil : $0 }
+        let destination = directory.appending(path: safeName ?? ext.map { "media.\($0)" } ?? "media")
         do { try FileManager.default.moveItem(at: temporaryURL, to: destination) }
         catch { try? FileManager.default.removeItem(at: directory); throw error }
         return destination
+    }
+
+    private func mediaURL(target: String) throws -> URL {
+        guard target.hasPrefix("/api/"), !target.contains("\\"), let suffix = URLComponents(string: target),
+              suffix.fragment == nil, !suffix.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
+              var url = URLComponents(url: configuration.baseURL, resolvingAgainstBaseURL: false)
+        else { throw GatewayClientError.invalidURL }
+        let base = url.percentEncodedPath
+        let prefix = base.hasSuffix("/") ? String(base.dropLast()) : base
+        url.percentEncodedPath = prefix + suffix.percentEncodedPath
+        url.percentEncodedQuery = suffix.percentEncodedQuery
+        guard let result = url.url else { throw GatewayClientError.invalidURL }
+        return result
     }
 }

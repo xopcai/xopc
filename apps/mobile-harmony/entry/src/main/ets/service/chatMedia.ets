@@ -7,6 +7,7 @@ import { gatewaySession } from './gatewaySession';
 import { XopcChatAttachment, XopcHistoryMedia } from '../model/chat';
 import { XopcHttpError } from './transport';
 import { CHAT_MEDIA_LIMIT, chatMediaSource } from '../common/chatMediaSource';
+import { gatewayMediaPlaybackUrl } from './generatedMediaFile';
 import { normalizedFileMimeType } from '../common/filePreview';
 import { XopcFileSpaceResult, XopcFileResult } from '../model/files';
 
@@ -134,9 +135,7 @@ export async function readChatMedia(file: XopcHistoryMedia, conversationId: stri
   return pending.then((bytes: ArrayBuffer): ArrayBuffer => bytes.slice(0));
 }
 
-async function fetchChatMedia(file: XopcHistoryMedia, conversationId: string): Promise<ArrayBuffer> {
-  const revision = gatewaySession.connectionRevision();
-  if (file.size > CHAT_MEDIA_LIMIT) throw new Error('INVALID_MEDIA_OR_TOO_LARGE');
+async function resolveChatMediaUri(file: XopcHistoryMedia, conversationId: string, revision: number): Promise<string> {
   let uri = file.uri;
   if (!uri && file.workspaceRelativePath && conversationId) {
     const space = JSON.parse(await gatewaySession.request('/api/files/contexts/session/' + encodeURIComponent(conversationId))) as XopcFileSpaceResult;
@@ -146,6 +145,30 @@ async function fetchChatMedia(file: XopcHistoryMedia, conversationId: string): P
     gatewaySession.assertConnection(revision);
     uri = 'xopc-file:' + encodeURIComponent(result.resource.id);
   }
+  return uri;
+}
+
+export async function chatAttachmentPlaybackUrl(file: XopcHistoryMedia, conversationId: string): Promise<string> {
+  const revision = gatewaySession.connectionRevision();
+  const uri = await resolveChatMediaUri(file, conversationId, revision);
+  if (uri.startsWith('data:')) return '';
+  const source = chatMediaSource(uri, conversationId);
+  if (source.external) return source.path;
+  try {
+    gatewaySession.assertConnection(revision);
+    const url = await gatewayMediaPlaybackUrl(source.path);
+    gatewaySession.assertConnection(revision);
+    return url;
+  } catch (error) {
+    if (error instanceof XopcHttpError && (error.status === 403 || error.status === 404) && file.size <= CHAT_MEDIA_LIMIT) return '';
+    throw error as Error;
+  }
+}
+
+async function fetchChatMedia(file: XopcHistoryMedia, conversationId: string): Promise<ArrayBuffer> {
+  const revision = gatewaySession.connectionRevision();
+  if (file.size > CHAT_MEDIA_LIMIT) throw new Error('INVALID_MEDIA_OR_TOO_LARGE');
+  const uri = await resolveChatMediaUri(file, conversationId, revision);
   const source = chatMediaSource(uri, conversationId);
   if (source.data) return source.data;
   const auth = source.external ? undefined : await gatewaySession.transferAuth();

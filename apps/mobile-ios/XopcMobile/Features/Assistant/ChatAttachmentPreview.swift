@@ -3,6 +3,7 @@ import AVKit
 import Combine
 import QuickLook
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 struct MobilePreview<Actions: View, Content: View>: View {
@@ -62,6 +63,7 @@ struct PreviewVideo: View {
     var autoplay = false
     var onError: (() -> Void)?
     @State private var player: AVPlayer?
+    @State private var playbackItem: GatewayPlaybackItem?
 
     var body: some View {
         Group {
@@ -81,13 +83,15 @@ struct PreviewVideo: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).padding(16)
         .task(id: url) {
-            let media = AVPlayer(url: url)
+            let source = GatewayPlaybackItem(url: url)
+            let media = AVPlayer(playerItem: source.item)
+            playbackItem = source
             player = media
             if autoplay {
                 media.play()
             }
         }
-        .onDisappear { player?.pause(); player = nil }
+        .onDisappear { player?.pause(); player = nil; playbackItem = nil }
     }
 }
 
@@ -100,6 +104,10 @@ struct ChatAttachmentPreview: View {
 
     @State private var previewURL: URL?
     @State private var temporaryDirectory: URL?
+    @State private var exportedMedia: FileShareItem?
+    @State private var isExporting = false
+    @State private var videoFailed = false
+    @State private var videoRetry = 0
     @State private var isLoading = false
     @State private var error: String?
     @State private var showsPreview = false
@@ -175,23 +183,36 @@ struct ChatAttachmentPreview: View {
             ManagedFileShareSheet(item: item) { share = nil }
                 .mobileSheetPreset(.medium)
         }
+        .onDisappear { GatewayClient.cleanupTemporaryPlaybackURL(exportedMedia?.url) }
         .sheet(isPresented: $showsPreview, onDismiss: {
             removeTemporaryFile()
             previewURL = nil
             previewText = nil
+            videoFailed = false
         }) {
             MobilePreview(title: attachment.name ?? String(localized: "附件"), heightFraction: 0.95,
                           onClose: { showsPreview = false })
             {
-                if let previewURL {
+                if let previewURL, previewURL.isFileURL || !Self.isTicketURL(previewURL) {
                     ShareLink(item: previewURL) { Label("分享媒体", systemImage: "square.and.arrow.up") }
+                } else if previewURL != nil || attachment.isAudio {
+                    Button("分享媒体", systemImage: "square.and.arrow.up", action: exportMedia).disabled(isExporting)
                 } else if let previewText {
                     ShareLink(item: previewText) { Label("分享文本", systemImage: "square.and.arrow.up") }
                 }
             } content: {
-                if let previewURL {
-                    if attachment.mimeType?.hasPrefix("video/") == true {
-                        PreviewVideo(url: previewURL)
+                if attachment.isAudio {
+                    ChatAudioAttachmentView(attachment: attachment, configuration: configuration, conversationID: conversationID)
+                        .padding(16).frame(maxHeight: .infinity, alignment: .top)
+                } else if videoFailed {
+                    Button("无法播放，重试") {
+                        videoFailed = false
+                        videoRetry += 1
+                        Task { await open() }
+                    }.frame(maxHeight: .infinity)
+                } else if let previewURL {
+                    if attachment.isVideo {
+                        PreviewVideo(url: previewURL) { videoFailed = true }.id(videoRetry)
                     } else {
                         SpaceQuickLook(url: previewURL)
                     }
@@ -199,6 +220,9 @@ struct ChatAttachmentPreview: View {
                     PreviewText(text: previewText ?? "", html: isHTML, markdown: isMarkdown,
                                 configuration: configuration, conversationID: conversationID)
                 }
+            }
+            .sheet(item: $exportedMedia) { item in
+                FileShareSheet(url: item.url).onDisappear { GatewayClient.cleanupTemporaryPlaybackURL(item.url) }
             }
         }
         .alert("无法预览附件", isPresented: Binding(
@@ -218,6 +242,10 @@ struct ChatAttachmentPreview: View {
     // swiftlint:disable:next function_body_length
     @MainActor private func open() async {
         guard !isLoading else { return }
+        if attachment.isAudio {
+            showsPreview = true
+            return
+        }
         if (attachment.uri ?? "").isEmpty, !isManaged,
            attachment.extractedText?.isEmpty == false
         {
@@ -229,6 +257,13 @@ struct ChatAttachmentPreview: View {
         defer { isLoading = false }
         do {
             let loader = ChatAttachmentLoader(configuration: configuration)
+            if attachment.isVideo,
+               let url = try await loader.playbackURL(attachment, conversationID: conversationID) {
+                try Task.checkCancellation()
+                previewURL = url
+                showsPreview = true
+                return
+            }
             let resource = showLibraryActions && isManaged && isTextPreview
                 ? try await loader.resolveManagedFile(attachment, conversationID: conversationID)
                 : nil
@@ -270,6 +305,23 @@ struct ChatAttachmentPreview: View {
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    private func exportMedia() {
+        isExporting = true
+        Task {
+            defer { isExporting = false }
+            do {
+                exportedMedia = FileShareItem(url: try await ChatAttachmentLoader(configuration: configuration)
+                    .downloadMedia(attachment, conversationID: conversationID))
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private static func isTicketURL(_ url: URL) -> Bool {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "playbackTicket" } == true
     }
 
     private func removeTemporaryFile() {
@@ -316,6 +368,51 @@ struct ChatAttachmentLoader: Sendable {
     static let byteLimit = ChatImageSource.byteLimit
     let configuration: GatewayConfiguration
     var session: URLSession = .shared
+
+    func playbackURL(_ attachment: HistoryAttachment, conversationID: String?) async throws -> URL? {
+        let uri = try await resolvedURI(attachment, conversationID: conversationID)
+        guard !uri.hasPrefix("data:") else { return nil }
+        let gateway = GatewayClient(configuration: configuration, session: session)
+        switch ChatImageSource.resolve(uri, conversationID: conversationID) {
+        case let .external(url): return url
+        case let .gateway(path, query):
+            do {
+                return try await gateway.mediaPlaybackURL(path: mediaTarget(path, query: query))
+            } catch let GatewayClientError.http(statusCode, _) where [403, 404].contains(statusCode) && (attachment.size ?? 0) <= Self.byteLimit {
+                return nil
+            }
+        default: return nil
+        }
+    }
+
+    func downloadMedia(_ attachment: HistoryAttachment, conversationID: String?) async throws -> URL {
+        let uri = try await resolvedURI(attachment, conversationID: conversationID)
+        if uri.hasPrefix("data:") { return try await localAudioPlaybackURL(attachment, conversationID: conversationID) }
+        guard case let .gateway(path, query) = ChatImageSource.resolve(uri, conversationID: conversationID) else {
+            throw ChatAttachmentPreviewError.unavailable
+        }
+        return try await GatewayClient(configuration: configuration, session: session)
+            .downloadGeneratedMedia(path: mediaTarget(path, query: query), fileName: attachment.name)
+    }
+
+    func localAudioPlaybackURL(_ attachment: HistoryAttachment, conversationID: String?) async throws -> URL {
+        let data = try await load(attachment, conversationID: conversationID)
+        try Task.checkCancellation()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "xopc-generation-\(UUID().uuidString)")
+        let ext = attachment.mimeType.flatMap { UTType(mimeType: $0)?.preferredFilenameExtension }
+        let url = directory.appending(path: ext.map { "audio.\($0)" } ?? "audio")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        do { try data.write(to: url) }
+        catch { try? FileManager.default.removeItem(at: directory); throw error }
+        return url
+    }
+
+    private func mediaTarget(_ path: String, query: [URLQueryItem]) -> String {
+        var target = URLComponents()
+        target.percentEncodedPath = path
+        target.queryItems = query.isEmpty ? nil : query
+        return target.string ?? path
+    }
 
     func load(_ attachment: HistoryAttachment, conversationID: String?, matching resource: FileResource? = nil) async throws -> Data {
         let uri: String = if let resource {

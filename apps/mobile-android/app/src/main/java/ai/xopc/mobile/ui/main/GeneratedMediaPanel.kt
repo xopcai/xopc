@@ -1,9 +1,7 @@
 package ai.xopc.mobile.ui.main
 
-import android.media.MediaPlayer
 import android.net.Uri
-import android.widget.VideoView
-import ai.xopc.mobile.gateway.XopcLinkLoopback
+import android.view.TextureView
 import java.io.File
 import java.util.Locale
 
@@ -14,6 +12,10 @@ import ai.xopc.mobile.gateway.GeneratedMediaItem
 import ai.xopc.mobile.gateway.GeneratedMediaKind
 import ai.xopc.mobile.gateway.GeneratedMediaScope
 import ai.xopc.mobile.playback.MusicPlayback
+import ai.xopc.mobile.playback.createVideoPreviewPlayer
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import ai.xopc.mobile.playback.MusicTrack
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.xopc.mobile.theme.CHAT_MESSAGE_WIDTH
@@ -306,31 +308,12 @@ private fun GeneratedVideoPlayer(
   modifier: Modifier = Modifier,
 ) {
   val zh = LocalConfiguration.current.locales[0].language == "zh"
-  val context = LocalContext.current
   var retry by remember(item.id) { mutableIntStateOf(0) }
   var failed by remember(conversationId, item.id, retry) { mutableStateOf(false) }
   var uri by remember(conversationId, item.id, retry) { mutableStateOf<Uri?>(null) }
-  var tempFile by remember(conversationId, item.id, retry) { mutableStateOf<File?>(null) }
-  DisposableEffect(tempFile) {
-    val cached = tempFile
-    onDispose { cached?.delete() }
-  }
   LaunchedEffect(access, conversationId, item.id, retry) {
     try {
-      val url = access.playbackUrl(item.kind, conversationId, item.id)
-      if (XopcLinkLoopback.isLoopbackUrl(url)) {
-        val cached = File.createTempFile("xopc-video-", ".mp4", context.cacheDir)
-        try {
-          access.download(conversationId, item, cached)
-        } catch (failure: Throwable) {
-          cached.delete()
-          throw failure
-        }
-        tempFile = cached
-        uri = Uri.fromFile(cached)
-      } else {
-        uri = Uri.parse(url)
-      }
+      uri = Uri.parse(access.playbackUrl(item.kind, conversationId, item.id))
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) {
@@ -372,7 +355,7 @@ private fun fitVideoSize(maxWidth: Dp, maxHeight: Dp, aspectRatio: Float): Pair<
   return width to height
 }
 
-private fun videoPlaybackTime(milliseconds: Int): String {
+internal fun videoPlaybackTime(milliseconds: Int): String {
   val seconds = milliseconds.coerceAtLeast(0) / 1000
   return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
 }
@@ -397,10 +380,11 @@ internal fun PreviewVideo(
   onError: () -> Unit,
 ) {
   androidx.compose.runtime.key(uri) {
-    var videoView by remember { mutableStateOf<VideoView?>(null) }
-    var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    val context = LocalContext.current
+    val player = remember(context, uri) { createVideoPreviewPlayer(context, uri) }
     var aspectRatio by remember { mutableFloatStateOf(initialAspectRatio ?: (16f / 9f)) }
     var prepared by remember { mutableStateOf(false) }
+    var buffering by remember { mutableStateOf(true) }
     var playing by remember { mutableStateOf(false) }
     var completed by remember { mutableStateOf(false) }
     var muted by remember { mutableStateOf(false) }
@@ -409,30 +393,49 @@ internal fun PreviewVideo(
     var draggingMs by remember { mutableStateOf<Float?>(null) }
     val latestOnError by rememberUpdatedState(onError)
 
-    fun togglePlayback() {
-      val view = videoView ?: return
-      if (!prepared) return
-      if (playing) {
-        runCatching { view.pause() }
-        playing = false
-      } else {
-        if (completed) {
-          completed = false
-          positionMs = 0
-          runCatching { view.seekTo(0) }
+    DisposableEffect(player) {
+      val listener = object : Player.Listener {
+        override fun onVideoSizeChanged(size: VideoSize) {
+          if (size.width > 0 && size.height > 0) {
+            aspectRatio = size.width * size.pixelWidthHeightRatio / size.height
+          }
         }
-        runCatching { view.start() }
-        playing = true
+
+        override fun onEvents(active: Player, events: Player.Events) {
+          buffering = active.playbackState == Player.STATE_BUFFERING
+          completed = active.playbackState == Player.STATE_ENDED
+          playing = active.playWhenReady && !completed
+          if (active.playbackState == Player.STATE_READY) prepared = true
+          durationMs = active.duration.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+          if (draggingMs == null) positionMs = active.currentPosition.coerceIn(0L, durationMs.toLong()).toInt()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+          latestOnError()
+        }
+      }
+      player.addListener(listener)
+      player.playWhenReady = autoplay
+      player.prepare()
+      onDispose {
+        player.removeListener(listener)
+        player.release()
+      }
+    }
+
+    fun togglePlayback() {
+      if (!prepared) return
+      if (playing) player.pause()
+      else {
+        if (completed) player.seekTo(0)
+        player.play()
       }
     }
     val latestToggle by rememberUpdatedState(::togglePlayback)
 
-    LaunchedEffect(playing) {
+    LaunchedEffect(player, playing) {
       while (playing) {
-        val current = runCatching { videoView?.currentPosition }.getOrNull()
-        if (current != null && draggingMs == null) {
-          positionMs = current.coerceIn(0, durationMs.coerceAtLeast(current))
-        }
+        if (draggingMs == null) positionMs = player.currentPosition.coerceIn(0L, durationMs.toLong()).toInt()
         delay(200L)
       }
     }
@@ -454,49 +457,15 @@ internal fun PreviewVideo(
           contentAlignment = Alignment.Center,
         ) {
           AndroidView(
-            factory = { context ->
-              VideoView(context).apply {
-                videoView = this
+            factory = { viewContext ->
+              TextureView(viewContext).apply {
+                player.setVideoTextureView(this)
                 setOnClickListener { latestToggle() }
-                setOnErrorListener { _, _, _ ->
-                  playing = false
-                  latestOnError()
-                  true
-                }
-                setOnPreparedListener { mp ->
-                  mediaPlayer = mp
-                  val level = if (muted) 0f else 1f
-                  runCatching { mp.setVolume(level, level) }
-                  if (mp.videoWidth > 0 && mp.videoHeight > 0) {
-                    aspectRatio = mp.videoWidth.toFloat() / mp.videoHeight.toFloat()
-                  }
-                  durationMs = mp.duration.coerceAtLeast(0)
-                  prepared = true
-                  if (autoplay) {
-                    start()
-                    playing = true
-                    completed = false
-                  } else {
-                    seekTo(1)
-                    playing = false
-                  }
-                }
-                setOnCompletionListener {
-                  playing = false
-                  completed = true
-                  if (durationMs > 0) positionMs = durationMs
-                }
-                val headers = XopcLinkLoopback.mediaHeaders(uri.toString())
-                if (headers.isEmpty()) setVideoURI(uri) else setVideoURI(uri, headers)
               }
-            },
-            onRelease = {
-              it.stopPlayback()
-              if (videoView === it) videoView = null
-              mediaPlayer = null
             },
             modifier = Modifier.fillMaxSize(),
           )
+          if (!prepared || buffering && playing) BrandLoadingIndicator()
         }
       }
 
@@ -527,8 +496,7 @@ internal fun PreviewVideo(
                 val target = (draggingMs ?: displayMs.toFloat()).toInt().coerceIn(0, durationMs.coerceAtLeast(0))
                 draggingMs = null
                 positionMs = target
-                if (durationMs > 0 && target < durationMs) completed = false
-                runCatching { videoView?.seekTo(target) }
+                player.seekTo(target.toLong())
               },
               valueRange = 0f..durationMs.coerceAtLeast(1).toFloat(),
               enabled = prepared && durationMs > 0,
@@ -569,8 +537,7 @@ internal fun PreviewVideo(
             IconButton(
               onClick = {
                 muted = !muted
-                val level = if (muted) 0f else 1f
-                runCatching { mediaPlayer?.setVolume(level, level) }
+                player.volume = if (muted) 0f else 1f
               },
               modifier = Modifier.size(44.dp).testTag("video-player-mute"),
             ) {

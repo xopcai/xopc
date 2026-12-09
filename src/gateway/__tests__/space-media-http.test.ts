@@ -1,12 +1,13 @@
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { serve } from '@hono/node-server';
 import { expect, it, vi } from 'vitest';
 
+import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { saveMediaBuffer } from '../../media/store.js';
 import { getShareStore, resetShareStoreForTests } from '../../share/share-store.js';
@@ -16,6 +17,7 @@ import { createConversation } from '../../storage/sqlite/conversation-repository
 import { createDevice, issueDeviceTokenPair, revokeDevice } from '../../storage/sqlite/device-access-repository.js';
 import { getOrCreateGatewayIdentity } from '../../storage/sqlite/gateway-identity-repository.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/index.js';
+import { getGatewayFileSpaceService } from '../file-space-service.js';
 import { createHonoApp } from '../hono/app.js';
 import { proofDigest, requestProofMessage } from '../security/device-request-proof.js';
 import type { GatewayService } from '../service.js';
@@ -24,13 +26,23 @@ it('streams a scoped library version and shares it with one view across multiple
   const directory = await mkdtemp(join(tmpdir(), 'xopc-library-media-http-'));
   vi.stubEnv('XOPC_STATE_DIR', directory);
   const { db } = openXopcDatabase({ path: join(directory, 'gateway.db') });
+  seedTestAgentCatalog();
   const token = randomUUID();
+  const conversationId = randomUUID();
+  let chatMediaUri: string;
+  const noteMedia = join(directory, 'note.mp3');
   const service = {
     currentConfig: ConfigSchema.parse({ gateway: { auth: { mode: 'token', token } } }),
     getResolvedAuth: () => ({ mode: 'token', token }),
     getAuthToken: () => token,
     isGatewayReady: () => true,
     getExtensionLoader: () => null,
+    sessionIndexInstance: { loadMessages: async (id: string) => id === conversationId ? [{ uri: chatMediaUri }] : [] },
+    sessions: { getEffectiveWorkspacePath: async () => directory },
+    notesServiceInstance: {
+      getAttachmentPath: async (note: string, attachment: string) => note === 'note-1' && attachment === 'media-1'
+        ? { filePath: noteMedia, mimeType: 'audio/mpeg', fileName: 'note.mp3' } : null,
+    },
   } as unknown as GatewayService;
   const server = serve({ fetch: createHonoApp({ service }).fetch, hostname: '127.0.0.1', port: 0 });
   try {
@@ -38,10 +50,10 @@ it('streams a scoped library version and shares it with one view across multiple
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Missing listener');
     const origin = `http://127.0.0.1:${address.port}`;
-    const conversationId = randomUUID();
     createConversation({ agentId: 'main', name: 'Test media' }, directory, conversationId);
     const bytes = Buffer.from('0123456789');
     const media = await saveMediaBuffer(bytes, { bucket: 'outbound', originalFilename: 'fixture.mp3', contentType: 'audio/mpeg' });
+    chatMediaUri = media.uri;
     const itemId = archiveSpaceContent(db, {
       key: 'test:media', kind: 'chat', conversationId, createdAt: Date.now(),
     }, 'test:media', '音乐', {
@@ -56,14 +68,14 @@ it('streams a scoped library version and shares it with one view across multiple
       publicKeyJwk: keys.publicKey.export({ format: 'jwk' }) as Parameters<typeof createDevice>[0]['publicKeyJwk'],
       scopes: ['workspace.read'] });
     const credential = issueDeviceTokenPair(device.id).accessToken;
-    function issue(target: string) {
+    function issue(target: string, accessToken = credential) {
       const body = JSON.stringify({ path: target });
       const proof = { timestamp: Date.now(), nonce: randomBytes(24).toString('base64url'), digest: proofDigest(body) };
-      const message = requestProofMessage({ gatewayId: getOrCreateGatewayIdentity().id, credential,
+      const message = requestProofMessage({ gatewayId: getOrCreateGatewayIdentity().id, credential: accessToken,
         method: 'POST', target: issuer, headers: name => name === 'content-type' ? 'application/json' : undefined, proof });
       const signed = sign('sha256', Buffer.from(message), { key: keys.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
       return fetch(origin + issuer, { method: 'POST', body, headers: {
-        authorization: `Bearer ${credential}`, 'content-type': 'application/json',
+        authorization: `Bearer ${accessToken}`, 'content-type': 'application/json',
         'X-Xopc-Proof': `${proof.timestamp}.${proof.nonce}.${proof.digest}.${signed}`,
       } });
     }
@@ -84,6 +96,37 @@ it('streams a scoped library version and shares it with one view across multiple
     expect(await partial.text()).toBe('01');
     expect((await fetch(origin + ticketPath.replace(versionId, randomUUID()))).status).toBe(401);
     expect((await fetch(origin + ticketPath + '&download=1')).status).toBe(401);
+
+    const chatReadPath = `/api/media/read?uri=${encodeURIComponent(media.uri)}&conversationId=${conversationId}`;
+    expect((await issue(chatReadPath)).status).toBe(403);
+    const chatDevice = createDevice({ id: randomUUID(), displayName: 'Chat fixture', platform: 'android',
+      publicKeyJwk: keys.publicKey.export({ format: 'jwk' }) as Parameters<typeof createDevice>[0]['publicKeyJwk'],
+      scopes: ['sessions.write'] });
+    const chatCredential = issueDeviceTokenPair(chatDevice.id).accessToken;
+    expect((await issue(`${chatReadPath}&conversationId=${randomUUID()}`, chatCredential)).status).toBe(403);
+    const chatIssue = await issue(chatReadPath, chatCredential);
+    expect(chatIssue.status).toBe(201);
+    const chatTicket = (await chatIssue.json() as { path: string }).path;
+    expect((await fetch(origin + chatTicket.replace(conversationId, randomUUID()))).status).toBe(401);
+    expect((await fetch(origin + chatTicket.replace(encodeURIComponent(media.uri), encodeURIComponent('media://outbound/other.mp3')))).status).toBe(401);
+    expect((await fetch(origin + chatTicket + '&taskId=other')).status).toBe(401);
+    expect((await fetch(origin + chatTicket, { method: 'HEAD' })).headers.get('content-length')).toBe('10');
+    const chatSeek = await fetch(origin + chatTicket, { headers: { Range: 'bytes=8-' } });
+    expect(chatSeek.status).toBe(206);
+    expect(await chatSeek.text()).toBe('89');
+
+    await writeFile(noteMedia, bytes);
+    const files = getGatewayFileSpaceService(service);
+    const space = await files.forContext('session', conversationId);
+    const { resource } = await files.resolveLocalResource(space, noteMedia);
+    for (const attachmentPath of [`/api/files/${resource.id}/content`, '/api/notes/note-1/media/media-1']) {
+      const grant = await issue(attachmentPath);
+      expect(grant.status).toBe(201);
+      const attachmentTicket = (await grant.json() as { path: string }).path;
+      const seek = await fetch(origin + attachmentTicket, { headers: { Range: 'bytes=5-7' } });
+      expect(seek.status).toBe(206);
+      expect(await seek.text()).toBe('567');
+    }
     revokeDevice(device.id);
     expect((await fetch(origin + ticketPath)).status).toBe(401);
 

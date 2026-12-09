@@ -37,11 +37,16 @@ export async function listFileVersions(absolutePath: string): Promise<FileVersio
   return versions.sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id));
 }
 
-export async function loadFileVersion(absolutePath: string, id: string) {
+export async function resolveFileVersion(absolutePath: string, id: string) {
   const directory = join(versionRoot(absolutePath), id);
   const version = await readVersion(directory);
   if (!version) throw new FileServiceError(404, 'File version not found');
-  return { version, content: await readFile(join(directory, 'content')) };
+  return { version, contentPath: join(directory, 'content') };
+}
+
+export async function loadFileVersion(absolutePath: string, id: string) {
+  const { version, contentPath } = await resolveFileVersion(absolutePath, id);
+  return { version, content: await readFile(contentPath) };
 }
 
 export async function saveFileVersion(

@@ -302,6 +302,10 @@ struct HistoryAttachment: Decodable, Equatable, Identifiable, Sendable {
     var isAudio: Bool {
         type == "audio" || type == "voice" || mimeType?.hasPrefix("audio/") == true
     }
+
+    var isVideo: Bool {
+        type == "video" || mimeType?.hasPrefix("video/") == true
+    }
 }
 
 extension HistoryAttachment {

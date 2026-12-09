@@ -7,7 +7,7 @@ import { generatedImagePath, generatedMediaTime, isGeneratedMediaInProgress } fr
 import { parseVideoAspectRatio } from '../common/videoPreview';
 import { XopcHistoryMedia } from '../model/chat';
 import { XopcGeneratedImageArtifact, XopcGeneratedMediaCard, XopcGeneratedMediaKind } from '../model/generatedMedia';
-import { downloadGeneratedMedia, generatedMediaContentPath, removeGeneratedMediaFile, resolveVideoPlaybackSource } from '../service/generatedMediaFile';
+import { downloadGeneratedMedia, gatewayMediaPlaybackUrl, generatedMediaContentPath, removeGeneratedMediaFile } from '../service/generatedMediaFile';
 import { XopcGeneratedMusicPlayback } from '../service/generatedMusicPlayback';
 import { XopcMusicPlayButton, XopcPreviewHeader } from './MusicPlaybackView';
 
@@ -238,38 +238,16 @@ export struct XopcGeneratedVideoDrawer {
   aboutToDisappear(): void {
     this.mounted = false; this.request++;
     if (this.path) this.video.stop();
-    const oldPath = this.path;
     this.path = '';
-    this.clearLocalPath(oldPath);
-  }
-
-  private clearLocalPath(path: string): void {
-    if (path && !/^https?:\/\//i.test(path)) {
-      void removeGeneratedMediaFile(path);
-    }
   }
 
   private async load(): Promise<void> {
     if (!this.mounted || this.loading) return;
-    const context = this.getUIContext().getHostContext();
-    if (!context) { this.failed = true; return; }
     const request = ++this.request;
     this.loading = true; this.failed = false;
     try {
-      const source = await resolveVideoPlaybackSource(
-        generatedMediaContentPath('video', this.conversationId, this.card.item.id),
-        context.cacheDir,
-        (): boolean => this.mounted && request === this.request,
-        'generated-video-play',
-        '.mp4'
-      );
-      if (this.mounted && request === this.request) {
-        const previous = this.path;
-        this.path = source;
-        if (previous !== source) this.clearLocalPath(previous);
-      } else {
-        this.clearLocalPath(source);
-      }
+      const source = await gatewayMediaPlaybackUrl(generatedMediaContentPath('video', this.conversationId, this.card.item.id));
+      if (this.mounted && request === this.request) this.path = source;
     } catch (_) {
       if (request === this.request) this.failed = true;
     } finally {
@@ -312,9 +290,7 @@ export struct XopcGeneratedVideoDrawer {
           Column({ space: 8 }) {
             Text(this.zh ? '无法播放这段视频' : 'Unable to play this video').fontColor(this.colors.danger)
             Button($r('app.string.refresh')).height(44).onClick((): void => {
-              const oldPath = this.path;
               this.path = '';
-              this.clearLocalPath(oldPath);
               void this.load();
             })
           }

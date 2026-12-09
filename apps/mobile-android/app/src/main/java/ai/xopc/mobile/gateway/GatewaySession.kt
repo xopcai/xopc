@@ -353,15 +353,17 @@ class GatewaySession internal constructor(
   fun requestBytes(path: String): ByteArray = readMedia { origin, bearer -> http.requestBytes(origin, path, bearer) }
 
   internal fun mediaPlaybackUrl(path: String, expectedGatewayId: String? = null): String {
+    val gatewayId = expectedGatewayId ?: scopedGatewayId.get() ?: synchronized(this) { checkNotNull(profile).gatewayId }
     val body = JSONObject().put("path", path).toString()
-    val response = JSONObject(request("/api/media/playback-ticket", "POST", body, expectedGatewayId = expectedGatewayId))
+    val response = JSONObject(request("/api/media/playback-ticket", "POST", body, expectedGatewayId = gatewayId))
     val playbackPath = response.getString("path")
-    require(playbackPath.startsWith("$path?playbackTicket=") &&
-      playbackPath.substringAfter("?playbackTicket=").matches(Regex("[A-Za-z0-9_-]{43}"))) { "INVALID_PLAYBACK_URL" }
+    val separator = if ('?' in path) '&' else '?'
+    val prefix = "$path${separator}playbackTicket="
+    require(playbackPath.startsWith(prefix) &&
+      playbackPath.removePrefix(prefix).matches(Regex("[A-Za-z0-9_-]{43}"))) { "INVALID_PLAYBACK_URL" }
     val (current, route) = synchronized(this) {
       val active = checkNotNull(profile)
-      val requiredGatewayId = expectedGatewayId ?: scopedGatewayId.get()
-      check(requiredGatewayId == null || active.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+      check(active.gatewayId == gatewayId) { "GATEWAY_CHANGED" }
       active to active.routes.first { it.id == active.activeRouteId }
     }
     val origin = verifyRoute(current, route)
