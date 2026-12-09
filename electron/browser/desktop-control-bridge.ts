@@ -376,6 +376,11 @@ export class DesktopEmbeddedBrowserControlBridge implements EmbeddedBrowserContr
       signedAt,
       signature,
     }).catch(() => ({ ok: false, status: 0, data: null }));
+    if (!res.ok) {
+      const error = (res.data?.error as { message?: string } | undefined)?.message
+        ?? 'Local tab was paused, but notifying the Gateway failed. Retry or stop the task.';
+      return { ok: false, error };
+    }
     const waitId = (res.data?.payload as { waitId?: string } | undefined)?.waitId;
     if (waitId) {
       host.markGrantNeedsUser(input.tabId, waitId, reason);

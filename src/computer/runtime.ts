@@ -730,7 +730,9 @@ export class ComputerRuntime {
       s.diagnostics.bind(s.id);
       s.releaseTarget = this.endpoints.targets.hold(owner, `computer:${s.id}`);
       this.sessions.set(owner, s);
-      enterComputerControl(owner, async () => { await this.close(owner); });
+      enterComputerControl(owner, async () => { await this.close(owner); }, {
+        takeoverEligible: s.mode === 'control' && 'runId' in s.binding,
+      });
     }
     if (!s) throw new Error('COMPUTER_OPEN_REQUIRED');
     signal = signal ? AbortSignal.any([signal, s.controller.signal]) : s.controller.signal;

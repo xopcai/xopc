@@ -88,10 +88,37 @@ describe('Computer Takeover Realtime', () => {
     f.connect();
     if (event === 'disconnect') f.closeViewer();
     else f.advance(COMPUTER_TAKEOVER_LEASE_MS + 1);
-    expect(f.desktop.send).toHaveBeenLastCalledWith({ type: 'closed', requestId: f.requestId,
-      reason: event === 'disconnect' ? 'ended' : 'expired' });
-    expect(f.cancel).toHaveBeenCalledExactlyOnceWith({ conversationId: f.conversationId, assistanceId: f.assistanceId });
+    const reason = event === 'disconnect' ? 'ended' : 'expired';
+    expect(f.desktop.send).toHaveBeenLastCalledWith({ type: 'closed', requestId: f.requestId, reason });
+    expect(f.cancel).toHaveBeenCalledExactlyOnceWith({ conversationId: f.conversationId, assistanceId: f.assistanceId, reason });
     f.runtime.receive(f.desktop, { type: 'released', requestId: f.requestId });
     expect(f.resume).not.toHaveBeenCalled();
+  });
+
+  it('pushes availability updates, activates immediately on notifySuspended, and relays active-phase ICE restarts', () => {
+    const f = fixture();
+    const inspectId = randomUUID();
+    f.runtime.receive(f.viewer, { type: 'inspect', requestId: inspectId, conversationId: f.conversationId });
+    f.viewer.send.mockClear();
+    f.runtime.notifyAvailability(f.conversationId);
+    expect(f.viewer.send).toHaveBeenCalledWith({
+      type: 'availability',
+      requestId: inspectId,
+      conversationId: f.conversationId,
+      available: true,
+    });
+
+    f.connect();
+    expect(f.desktop.send).not.toHaveBeenCalledWith({ type: 'activate', requestId: f.requestId });
+    f.setSuspended();
+    f.runtime.notifySuspended(f.conversationId);
+    expect(f.desktop.send).toHaveBeenCalledWith({ type: 'activate', requestId: f.requestId });
+
+    const restartOffer = { type: 'signal' as const, requestId: f.requestId, signal: { type: 'offer' as const, sdp: 'restart-offer' } };
+    const restartAnswer = { type: 'signal' as const, requestId: f.requestId, signal: { type: 'answer' as const, sdp: 'restart-answer' } };
+    f.runtime.receive(f.viewer, restartOffer);
+    expect(f.desktop.send).toHaveBeenCalledWith(restartOffer);
+    f.runtime.receive(f.desktop, restartAnswer);
+    expect(f.viewer.send).toHaveBeenCalledWith(restartAnswer);
   });
 });

@@ -532,7 +532,7 @@ export class DesktopEndpointHost {
     const clientId = randomUUID();
     const realtime = new RealtimeClient({ clientId, clientKind: 'desktop', createMessageId: randomUUID,
       onComputerTakeover: message => {
-        if (process.platform === 'darwin' && this.client === realtime && this.claim) {
+        if ((process.platform === 'darwin' || process.platform === 'win32') && this.client === realtime && this.claim) {
           this.takeovers.receive(message, payload => realtime.sendComputerTakeover(payload));
         }
       },

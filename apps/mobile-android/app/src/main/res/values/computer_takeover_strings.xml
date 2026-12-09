@@ -12,4 +12,6 @@
     <string name="computer_takeover_busy">The desktop is handling another takeover</string>
     <string name="computer_takeover_unavailable">No desktop window is available for takeover</string>
     <string name="computer_takeover_ended">Desktop takeover has ended</string>
+    <string name="computer_takeover_input_placeholder">Type text to send to desktop</string>
+    <string name="computer_takeover_send">Send</string>
 </resources>

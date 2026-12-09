@@ -1163,7 +1163,17 @@ export class ElectronManagedBrowserExecutor {
         : Promise.resolve(undefined),
     ]);
     // Remote viewers map input in CSS pixels; downscale HiDPI captures to keep frames small and fast.
-    const cssWidth = await this.runIsolated<number>(wc, '(() => window.innerWidth || 0)()').catch(() => 0);
+    const now = Date.now();
+    let cachedBounds = this.interactiveBoundsCache.get(wc);
+    if (!cachedBounds || now - cachedBounds.at > 250) {
+      const measured = await this.runIsolated<{ w: number; h: number }>(
+        wc,
+        '(() => ({ w: window.innerWidth || 0, h: window.innerHeight || 0 }))()',
+      ).catch(() => ({ w: cachedBounds?.w ?? 0, h: cachedBounds?.h ?? 0 }));
+      cachedBounds = { w: measured.w || cachedBounds?.w || 0, h: measured.h || cachedBounds?.h || 0, at: now };
+      this.interactiveBoundsCache.set(wc, cachedBounds);
+    }
+    const cssWidth = cachedBounds.w;
     const raw = captured.getSize();
     const targetWidth = Math.min(1280, cssWidth > 0 ? cssWidth : raw.width);
     const image = raw.width > targetWidth && targetWidth > 0 ? captured.resize({ width: targetWidth, quality: 'good' }) : captured;
@@ -1179,17 +1189,26 @@ export class ElectronManagedBrowserExecutor {
     };
   }
 
+  private readonly interactiveBoundsCache = new WeakMap<Electron.WebContents, { w: number; h: number; at: number }>();
+
   async dispatchInteractiveInput(wc: Electron.WebContents, event: Record<string, unknown>): Promise<void> {
     if (wc.isDestroyed()) return;
     const kind = String(event.kind ?? '');
-    const bounds = await this.runIsolated<{ w: number; h: number }>(
-      wc,
-      '(() => ({ w: window.innerWidth || 1280, h: window.innerHeight || 720 }))()',
-    ).catch(() => ({ w: 1280, h: 720 }));
+    const now = Date.now();
+    let bounds = this.interactiveBoundsCache.get(wc);
+    if (!bounds || now - bounds.at > 250) {
+      const measured = await this.runIsolated<{ w: number; h: number }>(
+        wc,
+        '(() => ({ w: window.innerWidth || 1280, h: window.innerHeight || 720 }))()',
+      ).catch(() => ({ w: bounds?.w ?? 1280, h: bounds?.h ?? 720 }));
+      bounds = { ...measured, at: now };
+      this.interactiveBoundsCache.set(wc, bounds);
+    }
+    const zoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
     const clamp = (v: unknown) => Math.max(0, Math.min(1, Number(v) || 0));
     if (kind === 'pointer') {
-      const x = Math.round(clamp(event.x) * bounds.w);
-      const y = Math.round(clamp(event.y) * bounds.h);
+      const x = Math.round(clamp(event.x) * bounds.w * zoom);
+      const y = Math.round(clamp(event.y) * bounds.h * zoom);
       const button = event.button === 'right' ? 'right' : event.button === 'middle' ? 'middle' : 'left';
       const phase = String(event.phase ?? '');
       if (phase === 'click') {
@@ -1207,8 +1226,8 @@ export class ElectronManagedBrowserExecutor {
         wc.sendInputEvent({ type: 'mouseUp', x, y, button, clickCount: 1 });
       }
     } else if (kind === 'wheel') {
-      const x = Math.round(clamp(event.x) * bounds.w);
-      const y = Math.round(clamp(event.y) * bounds.h);
+      const x = Math.round(clamp(event.x) * bounds.w * zoom);
+      const y = Math.round(clamp(event.y) * bounds.h * zoom);
       wc.sendInputEvent({
         type: 'mouseWheel',
         x,

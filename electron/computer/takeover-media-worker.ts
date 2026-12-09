@@ -86,11 +86,13 @@ ipcRenderer.once('computer-takeover:media', (event, input: { sourceId: string; i
     const track = stream?.getVideoTracks()[0];
     if (!transceiver || !stream || !track) throw new Error('Missing desktop video track');
     transceiver.direction = 'sendonly';
-    await transceiver.sender.replaceTrack(track);
-    transceiver.sender.setStreams(stream);
-    const codecs = RTCRtpSender.getCapabilities('video')?.codecs ?? [];
-    const h264 = codecs.filter(codec => codec.mimeType.toLowerCase() === 'video/h264');
-    if (h264.length) transceiver.setCodecPreferences([...h264, ...codecs.filter(codec => !h264.includes(codec))]);
+    if (transceiver.sender.track !== track) {
+      await transceiver.sender.replaceTrack(track);
+      transceiver.sender.setStreams(stream);
+      const codecs = RTCRtpSender.getCapabilities('video')?.codecs ?? [];
+      const h264 = codecs.filter(codec => codec.mimeType.toLowerCase() === 'video/h264');
+      if (h264.length) transceiver.setCodecPreferences([...h264, ...codecs.filter(codec => !h264.includes(codec))]);
+    }
     await peer.setLocalDescription(await peer.createAnswer());
     if (!closed && peer.localDescription) port.postMessage({ type: 'signal', signal: { type: 'answer', sdp: peer.localDescription.sdp } });
   }
@@ -106,14 +108,20 @@ ipcRenderer.once('computer-takeover:media', (event, input: { sourceId: string; i
     stream = captured;
     const track = stream.getVideoTracks()[0];
     if (!track) throw new Error('Missing desktop video track');
-    if ('contentHint' in track) track.contentHint = 'motion';
+    if ('contentHint' in track) track.contentHint = 'detail';
     track.addEventListener('ended', fail, { once: true });
-    const { width = 640, height = 360 } = track.getSettings();
-    const scale = Math.min(1, 640 / Math.max(width, height));
+    const { width = 1280, height = 720 } = track.getSettings();
+    const scale = Math.min(1, 1280 / Math.max(width, height));
     await track.applyConstraints({
-      width: { exact: Math.round(width * scale / 2) * 2 }, height: { exact: Math.round(height * scale / 2) * 2 },
+      width: { exact: Math.max(2, Math.round(width * scale / 2) * 2) },
+      height: { exact: Math.max(2, Math.round(height * scale / 2) * 2) },
       frameRate: { min: 15, ideal: 30, max: 30 },
     }).catch(() => {});
+    captureVideo.addEventListener('resize', () => {
+      if (!closed && captureVideo.videoWidth > 0 && captureVideo.videoHeight > 0) {
+        port.postMessage({ type: 'capture_size', width: captureVideo.videoWidth, height: captureVideo.videoHeight });
+      }
+    });
     captureVideo.srcObject = captured;
     document.body.append(captureVideo);
     await captureVideo.play();

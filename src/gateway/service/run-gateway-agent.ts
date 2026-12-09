@@ -433,14 +433,15 @@ export async function *runGatewayAgent(
         const secretSuspended = isSecretRequestSuspended(conversationId, runId);
         const browserSuspended = isBrowserAssistanceSuspended(conversationId, runId);
         const computerSuspended = isComputerAssistanceSuspended(conversationId, runId);
-        const suspended = connectionSuspended || clarificationSuspended || secretSuspended || browserSuspended || computerSuspended;
-        const cancelled = mergedSignal.aborted || embeddedAborted;
+        const assistanceSuspended = browserSuspended || computerSuspended;
+        const suspended = connectionSuspended || clarificationSuspended || secretSuspended || assistanceSuspended;
+        const cancelled = !assistanceSuspended && (mergedSignal.aborted || embeddedAborted);
         const endStatus = cancelled ? 'cancelled' : suspended ? 'suspended' : streamError ? 'error' : 'success';
         const endSummary = cancelled
           ? 'Interrupted'
           : connectionSuspended
             ? 'Waiting for connection'
-            : clarificationSuspended || secretSuspended || browserSuspended || computerSuspended
+            : clarificationSuspended || secretSuspended || assistanceSuspended
               ? 'Waiting for user input'
               : streamError ?? 'Message processed successfully';
         taskRunStatus = cancelled ? 'cancelled' : streamError ? 'failed' : 'succeeded';
@@ -455,6 +456,17 @@ export async function *runGatewayAgent(
         };
       } catch (error) {
         if (mergedSignal.aborted) {
+          const assistanceSuspended = isBrowserAssistanceSuspended(conversationId, runId)
+            || isComputerAssistanceSuspended(conversationId, runId);
+          if (assistanceSuspended) {
+            terminalStatus = 'suspended';
+            taskRunStatus = 'succeeded';
+            taskRunSummary = 'Waiting for user input';
+            yield* emitAndYield(mapper.end('suspended', 'Waiting for user input'));
+            completeRealtimeTopic(runTopic);
+            runTopicCompleted = true;
+            return { status: 'suspended', summary: 'Waiting for user input' };
+          }
           terminalStatus = 'cancelled';
           taskRunStatus = 'cancelled';
           taskRunSummary = 'Interrupted';

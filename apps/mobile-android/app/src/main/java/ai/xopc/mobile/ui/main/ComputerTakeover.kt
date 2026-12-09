@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -100,6 +102,24 @@ private class ComputerTakeoverState(
     deadline = SystemClock.elapsedRealtime() + 12_000
     dispatch(JSONObject().put("type", "disable_input"))
     if (!send("return")) fail("unavailable")
+  }
+
+  fun sendText(text: String) {
+    if (phase != TakeoverPhase.Active || text.isEmpty()) return
+    dispatch(
+      JSONObject()
+        .put("type", "takeover_input")
+        .put("input", JSONObject().put("type", "type").put("text", text.take(512))),
+    )
+  }
+
+  fun sendKey(key: String) {
+    if (phase != TakeoverPhase.Active || key.isEmpty()) return
+    dispatch(
+      JSONObject()
+        .put("type", "takeover_input")
+        .put("input", JSONObject().put("type", "key").put("key", key)),
+    )
   }
 
   fun receive(payload: JSONObject) {
@@ -255,7 +275,15 @@ internal fun ComputerTakeoverHost(
   CompositionLocalProvider(LocalComputerTakeoverState provides state, content = content)
   if (state != null && state.phase != TakeoverPhase.Hidden) {
     Dialog(onDismissRequest = state::dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-      ComputerTakeoverContent(state.phase, state.reason, state.clickRefused, state::dismiss, state::returnToAgent) {
+      ComputerTakeoverContent(
+        state.phase,
+        state.reason,
+        state.clickRefused,
+        state::dismiss,
+        state::returnToAgent,
+        state::sendText,
+        state::sendKey,
+      ) {
         ComputerTakeoverPlayer(state, Modifier.fillMaxSize())
       }
     }
@@ -281,8 +309,11 @@ private fun ComputerTakeoverContent(
   clickRefused: Boolean,
   onClose: () -> Unit,
   onReturn: () -> Unit,
+  onSendText: (String) -> Unit,
+  onSendKey: (String) -> Unit,
   player: @Composable () -> Unit,
 ) {
+  var draftText by remember { mutableStateOf("") }
   val status = when (phase) {
     TakeoverPhase.Requesting -> R.string.computer_takeover_approve
     TakeoverPhase.Connecting -> R.string.computer_takeover_connecting
@@ -314,6 +345,48 @@ private fun ComputerTakeoverContent(
     Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
       if (phase == TakeoverPhase.Connecting || phase == TakeoverPhase.Active || phase == TakeoverPhase.Returning) player()
       else Text(stringResource(status), color = Color.White, modifier = Modifier.padding(16.dp))
+    }
+    if (phase == TakeoverPhase.Active) {
+      Column(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Row(
+          Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          OutlinedTextField(
+            value = draftText,
+            onValueChange = { draftText = it },
+            singleLine = true,
+            placeholder = { Text(stringResource(R.string.computer_takeover_input_placeholder)) },
+            modifier = Modifier.weight(1f).testTag("computer-takeover-text-input"),
+          )
+          Button(
+            onClick = {
+              if (draftText.isNotEmpty()) {
+                onSendText(draftText)
+                draftText = ""
+              }
+            },
+            enabled = draftText.isNotEmpty(),
+            modifier = Modifier.testTag("computer-takeover-send-text"),
+          ) {
+            Text(stringResource(R.string.computer_takeover_send))
+          }
+        }
+        Row(
+          Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          listOf("Enter" to "Enter", "⌫" to "Backspace", "Tab" to "Tab", "Esc" to "Escape").forEach { (label, key) ->
+            OutlinedButton(onClick = { onSendKey(key) }) {
+              Text(label)
+            }
+          }
+        }
+      }
     }
     if (phase == TakeoverPhase.Connecting || phase == TakeoverPhase.Active || phase == TakeoverPhase.Returning) {
       Text(stringResource(status), modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))

@@ -35,13 +35,71 @@ export const computerTakeoverServerSchema = z.discriminatedUnion('type', [
   signal,
 ]);
 
+const seq = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const normalizedCoord = z.number().min(0).lt(1);
+const scrollDelta = z.number().finite().min(-2000).max(2000);
+
+export const COMPUTER_TAKEOVER_ALLOWED_KEYS = [
+  'Enter',
+  'Backspace',
+  'Tab',
+  'Escape',
+  'Delete',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Space',
+] as const;
+
 export const computerTakeoverClickSchema = z.strictObject({
   type: z.literal('click'),
   requestId,
-  seq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  x: z.number().min(0).lt(1),
-  y: z.number().min(0).lt(1),
+  seq,
+  x: normalizedCoord,
+  y: normalizedCoord,
+  button: z.enum(['left', 'right']).optional(),
+  count: z.union([z.literal(1), z.literal(2)]).optional(),
 });
+
+export const computerTakeoverInputSchema = z.discriminatedUnion('type', [
+  computerTakeoverClickSchema,
+  z.strictObject({
+    type: z.literal('scroll'),
+    requestId,
+    seq,
+    x: normalizedCoord,
+    y: normalizedCoord,
+    deltaX: scrollDelta,
+    deltaY: scrollDelta,
+  }),
+  z.strictObject({
+    type: z.literal('drag'),
+    requestId,
+    seq,
+    fromX: normalizedCoord,
+    fromY: normalizedCoord,
+    toX: normalizedCoord,
+    toY: normalizedCoord,
+  }),
+  z.strictObject({
+    type: z.literal('type'),
+    requestId,
+    seq,
+    text: z.string().min(1).max(512),
+  }),
+  z.strictObject({
+    type: z.literal('key'),
+    requestId,
+    seq,
+    key: z.enum(COMPUTER_TAKEOVER_ALLOWED_KEYS),
+  }),
+]);
 
 export type ComputerTakeoverClientMessage = z.infer<typeof computerTakeoverClientSchema>;
 export type ComputerTakeoverServerMessage = z.infer<typeof computerTakeoverServerSchema>;
+export type ComputerTakeoverInputMessage = z.infer<typeof computerTakeoverInputSchema>;

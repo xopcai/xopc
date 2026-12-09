@@ -8,6 +8,12 @@ const log = createLogger('BrowserPreview');
 let lastInvalidTurnSignature: string | undefined;
 
 export function browserPreviewIce(env: NodeJS.ProcessEnv = process.env, now = Date.now()): BrowserPreviewIce {
+  const rawStun = env.XOPC_BROWSER_PREVIEW_STUN_URLS?.trim() ?? '';
+  const stunUrls = rawStun ? rawStun.split(',').map(url => url.trim()).filter(Boolean) : [];
+  const validStun = stunUrls.length > 0 && stunUrls.length <= 8
+    && stunUrls.every(url => /^stuns?:[a-zA-Z\d.:[\]-]+(?::\d+)?$/.test(url) && url.length <= 512);
+  const stunServers: BrowserPreviewIce['iceServers'] = validStun ? [{ urls: stunUrls }] : [];
+
   const rawUrls = env.XOPC_BROWSER_PREVIEW_TURN_URLS?.trim() ?? '';
   const urls = rawUrls ? rawUrls.split(',').map(url => url.trim()).filter(Boolean) : [];
   const secret = env.XOPC_BROWSER_PREVIEW_TURN_SECRET;
@@ -22,12 +28,15 @@ export function browserPreviewIce(env: NodeJS.ProcessEnv = process.env, now = Da
         log.warn({ reason, urlCount: urls.length }, `Browser preview TURN configuration ignored (${reason}); falling back to direct ICE`);
       }
     }
-    return { iceServers: [], iceTransportPolicy: 'all' };
+    return { iceServers: stunServers, iceTransportPolicy: 'all' };
   }
   lastInvalidTurnSignature = undefined;
   const username = `${Math.floor(now / 1000) + 600}:${randomUUID()}`;
   return {
-    iceServers: [{ urls, username, credential: createHmac('sha1', secret).update(username).digest('base64') }],
+    iceServers: [
+      ...stunServers,
+      { urls, username, credential: createHmac('sha1', secret).update(username).digest('base64') },
+    ],
     iceTransportPolicy: env.XOPC_BROWSER_PREVIEW_FORCE_RELAY === '1' ? 'relay' : 'all',
   };
 }

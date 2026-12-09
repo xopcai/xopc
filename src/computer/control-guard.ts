@@ -4,7 +4,19 @@
  * with active Semantic (AX) and Visual (GUI) desktop sessions while still blocking unauthorized
  * shell execution or raw internal driver bypasses.
  */
-const owners = new Map<string, () => Promise<void>>();
+type ComputerControlEntry = {
+  close: () => Promise<void>;
+  takeoverEligible: boolean;
+};
+
+const owners = new Map<string, ComputerControlEntry>();
+const listeners = new Set<(owner: string) => void>();
+
+function notifyControlChanged(owner: string): void {
+  for (const listener of listeners) {
+    try { listener(owner); } catch { /* Ignore observer errors. */ }
+  }
+}
 
 const CORE_LEASE_TOOLS = new Set(['computer_use', 'clarify', 'tool_manual']);
 const HCU_COOPERATIVE_TOOLS = new Set([
@@ -17,14 +29,26 @@ const HCU_COOPERATIVE_TOOLS = new Set([
   'browser_use',
 ]);
 
-export function enterComputerControl(owner: string, close: () => Promise<void>): void {
-  owners.set(owner, close);
+export function enterComputerControl(
+  owner: string,
+  close: () => Promise<void>,
+  options?: { takeoverEligible?: boolean },
+): void {
+  owners.set(owner, { close, takeoverEligible: options?.takeoverEligible ?? false });
+  notifyControlChanged(owner);
 }
 export function leaveComputerControl(owner: string): void {
-  owners.delete(owner);
+  if (owners.delete(owner)) notifyControlChanged(owner);
 }
 export function isComputerControlActive(owner: string): boolean {
   return owners.has(owner);
+}
+export function isComputerTakeoverEligible(owner: string): boolean {
+  return owners.get(owner)?.takeoverEligible === true;
+}
+export function onComputerControlChanged(listener: (owner: string) => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
 }
 
 export function isComputerLeaseTool(name: string, options?: { allowHybridEnvelope?: boolean }): boolean {
@@ -34,5 +58,5 @@ export function isComputerLeaseTool(name: string, options?: { allowHybridEnvelop
 }
 
 export async function stopComputerControl(owner: string): Promise<void> {
-  await owners.get(owner)?.();
+  await owners.get(owner)?.close();
 }

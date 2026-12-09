@@ -1,7 +1,7 @@
 import { dialog, type BrowserWindow } from 'electron';
 import {
   COMPUTER_TAKEOVER_LEASE_MS,
-  computerTakeoverClickSchema,
+  computerTakeoverInputSchema,
   type BrowserPreviewSignal,
   type ComputerTakeoverClientMessage,
   type ComputerTakeoverServerMessage,
@@ -35,8 +35,11 @@ type Pending = {
   lastClickError?: string;
 };
 
+const PREAUTH_TTL_MS = 10 * 60_000;
+
 export class ComputerTakeoverHost {
   private session?: Pending;
+  private preAuth?: { conversationId: string; viewer: string; appId: string; expiresAt: number };
 
   constructor(private readonly input: {
     broker: ComputerBroker;
@@ -73,6 +76,7 @@ export class ComputerTakeoverHost {
   }
 
   close(notify = true): void {
+    this.preAuth = undefined;
     if (this.session) void this.finish(this.session, false, notify);
   }
 
@@ -90,17 +94,32 @@ export class ComputerTakeoverHost {
     this.session = session;
     const zh = this.input.language().startsWith('zh');
     try {
-      const answer = await dialog.showMessageBox(window, { type: 'question',
-        title: zh ? '允许手机接管窗口？' : 'Allow the phone to control this window?',
-        message: zh ? `允许「${message.viewer}」查看并点击「${authority.appName}」当前窗口？`
-          : `Allow ${message.viewer} to view and click the current ${authority.appName} window?`,
-        buttons: zh ? ['取消', '允许接管'] : ['Cancel', 'Allow takeover'],
-        defaultId: 0, cancelId: 0, noLink: true, signal: session.controller.signal });
-      if (answer.response !== 1 || !this.input.available() || session.controller.signal.aborted) {
-        await this.finish(session, false, true);
-        return;
+      const preAuthorized = this.preAuth
+        && this.preAuth.expiresAt > Date.now()
+        && this.preAuth.conversationId === message.conversationId
+        && this.preAuth.viewer === message.viewer
+        && this.preAuth.appId === authority.target.appId;
+      if (!preAuthorized) {
+        const answer = await dialog.showMessageBox(window, { type: 'question',
+          title: zh ? '允许手机接管窗口？' : 'Allow the phone to control this window?',
+          message: zh ? `允许「${message.viewer}」查看并操作「${authority.appName}」当前窗口？`
+            : `Allow ${message.viewer} to view and control the current ${authority.appName} window?`,
+          buttons: zh ? ['取消', '允许本次', '允许 10 分钟'] : ['Cancel', 'Allow once', 'Allow for 10 min'],
+          defaultId: 0, cancelId: 0, noLink: true, signal: session.controller.signal });
+        if ((answer.response !== 1 && answer.response !== 2) || !this.input.available() || session.controller.signal.aborted) {
+          await this.finish(session, false, true);
+          return;
+        }
+        if (answer.response === 2) {
+          this.preAuth = {
+            conversationId: message.conversationId,
+            viewer: message.viewer,
+            appId: authority.target.appId,
+            expiresAt: Date.now() + PREAUTH_TTL_MS,
+          };
+        }
       }
-      const reservation = await this.input.broker.reserveTakeover(authority);
+      const reservation = await this.input.broker.reserveTakeover(authority, session.controller.signal);
       if (session.controller.signal.aborted) { await reservation.release(); return; }
       session.reservation = reservation;
       reservation.signal.addEventListener('abort', () => { void this.finish(session, false, true); }, { once: true });
@@ -168,22 +187,29 @@ export class ComputerTakeoverHost {
     if (session.finishing || !session.active || !this.input.available() || reservation.signal.aborted) return;
     let command: unknown;
     try { command = JSON.parse(text); } catch { return; }
-    const parsed = computerTakeoverClickSchema.safeParse(command);
+    const parsed = computerTakeoverInputSchema.safeParse(command);
     if (!parsed.success || parsed.data.requestId !== session.id || parsed.data.seq <= session.sequence) return;
     session.sequence = parsed.data.seq;
     const reply = (ok: boolean) => session.media?.sendControl(JSON.stringify({ type: 'ack', seq: parsed.data.seq, ok }));
-    if (session.clicking || performance.now() - session.lastClickAt < 50) { reply(false); return; }
+    const minIntervalMs = parsed.data.type === 'scroll' ? 20 : 25;
+    if (session.clicking || performance.now() - session.lastClickAt < minIntervalMs) { reply(false); return; }
     session.clicking = true;
     session.lastClickAt = performance.now();
     try {
-      await this.input.driver.clickTakeoverWindow(reservation.target, parsed.data, session.controller.signal);
+      if (typeof this.input.driver.dispatchTakeoverInput === 'function') {
+        await this.input.driver.dispatchTakeoverInput(reservation.target, parsed.data, session.controller.signal);
+      } else if (parsed.data.type === 'click') {
+        await this.input.driver.clickTakeoverWindow(reservation.target, parsed.data, session.controller.signal);
+      } else {
+        throw new Error('COMPUTER_INVALID_INPUT');
+      }
       reply(true);
     } catch (error) {
       const code = error instanceof Error && /^COMPUTER_[A-Z_]+$/.test(error.message)
         ? error.message : 'COMPUTER_NATIVE_ACTION_FAILED';
       if (session.lastClickError !== code) {
         session.lastClickError = code;
-        log.warn({ requestId: session.id, code }, `Desktop takeover click refused (${code})`);
+        log.warn({ requestId: session.id, code, inputType: parsed.data.type }, `Desktop takeover input refused (${code})`);
       }
       reply(false);
     } finally {

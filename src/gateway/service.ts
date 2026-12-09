@@ -21,7 +21,7 @@ import { CalendarService } from '../calendar/index.js';
 import { bootstrapApplicationStateSync } from '../bootstrap/application-state.js';
 import { requireBrowserAssistance } from '../browser/assistance.js';
 import { beginComputerAssistance, computerTakeoverSuspension } from '../computer/assistance.js';
-import { isComputerControlActive } from '../computer/control-guard.js';
+import { isComputerTakeoverEligible, onComputerControlChanged } from '../computer/control-guard.js';
 import { currentDeviceExecutionActor } from '../endpoint-tools/execution-actor.js';
 import { ManagedBrowserLiveRuntime } from '../browser/managed-live-runtime.js';
 import type { BrowserRuntime } from '../browser/runtime/browser-runtime.js';
@@ -279,17 +279,20 @@ export class GatewayService {
     getTarget: (conversationId, deviceId) => {
       const runId = this.agentRunner?.getActiveRunId(conversationId);
       const binding = this.endpointTools.targets.get(conversationId);
-      if (!runId || !isComputerControlActive(conversationId) || !binding) return;
+      if (!runId || !isComputerTakeoverEligible(conversationId) || !binding) return;
       if (binding.actorPrincipalId && binding.actorPrincipalId !== deviceId
         && currentDeviceExecutionActor(conversationId, runId)?.kind !== 'owner') return;
       const endpoint = this.endpointTools.targets.resolve(conversationId);
-      if (endpoint?.kind !== 'desktop' || !endpoint.localTransport || endpoint.platform !== 'darwin') return;
+      if (endpoint?.kind !== 'desktop' || !endpoint.localTransport || (endpoint.platform !== 'darwin' && endpoint.platform !== 'win32')) return;
       return { runId, endpointId: endpoint.endpointId, connectionId: endpoint.connectionId };
     },
     begin: beginComputerAssistance,
     suspended: computerTakeoverSuspension,
     resume: (input) => this.agentRunner.inputs.resumeComputerFromTakeover(input),
-    cancel: ({ conversationId, assistanceId }) => this.agentRunner.inputs.cancelComputerFromTakeover(conversationId, assistanceId),
+    cancel: ({ conversationId, assistanceId, reason }) => this.agentRunner.inputs.cancelComputerFromTakeover(conversationId, assistanceId, reason),
+    onWaitingForSuspension: (_conversationId, runId) => {
+      void this.agentRunner?.abortAgentRun(runId).catch(() => {});
+    },
   });
   readonly realtime = new RealtimeRuntime(
     this.endpointTools,
@@ -328,6 +331,7 @@ export class GatewayService {
   private notificationService: NotificationService | null = null;
   private stopTaskResultQueued: (() => void) | null = null;
   private stopRealtimeLogBridge: (() => void) | null = null;
+  private stopComputerControlListener: (() => void) | null = null;
   private readonly lastPublishedUnreadFingerprint = new Map<string, string>();
 
   readonly agentRunner: GatewayAgentRunner;
@@ -447,6 +451,9 @@ export class GatewayService {
     this.channelExtensionCoordinator.initializeExtensionLoader();
 
     this.sessionIndex = new SessionIndex({ config: this.config });
+    this.stopComputerControlListener = onComputerControlChanged((conversationId) => {
+      this.computerTakeovers.notifyAvailability(conversationId);
+    });
     this.automationService = new AutomationService();
     this.calendarService = new CalendarService({
       onCalendarUpdated: (event) => {
@@ -1277,6 +1284,8 @@ export class GatewayService {
     this.channelManager.setStatusChangeListener(undefined);
     this.stopRealtimeLogBridge?.();
     this.stopRealtimeLogBridge = null;
+    this.stopComputerControlListener?.();
+    this.stopComputerControlListener = null;
 
     log.debug('Stopping gateway service...');
     await this._workDiscovery?.stop();
@@ -1580,6 +1589,9 @@ export class GatewayService {
           ? 'task_result'
           : 'assistant_reply';
       this.publishConversationUnread(event.key, reason);
+    }
+    if (type === 'session.input-suspended' && payload && typeof payload === 'object' && typeof (payload as { conversationId?: unknown }).conversationId === 'string') {
+      this.computerTakeovers.notifySuspended((payload as { conversationId: string }).conversationId);
     }
     if (type === 'assistant.unread.updated' && payload && typeof payload === 'object' && typeof (payload as { conversationId?: unknown }).conversationId === 'string') {
       this.publishConversationUnread((payload as { conversationId: string }).conversationId, 'marked_read', 'assistant');
