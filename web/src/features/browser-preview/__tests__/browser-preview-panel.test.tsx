@@ -2,6 +2,7 @@
 import type { BrowserPreviewServerMessage } from '@xopcai/realtime-protocol';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { BrowserActivityCard } from '@/features/chat/messages/browser-activity-card';
@@ -68,7 +69,9 @@ it('follows Chrome navigation with a fresh request and pauses at sensitive pages
     expect(container.querySelector('video, button')).toBeNull();
 
     await act(async () => root.render(
-      <BrowserActivityCard conversationId="conversation" runId="run-1" streaming readonly={false} />,
+      <MemoryRouter>
+        <BrowserActivityCard conversationId="conversation" runId="run-1" streaming readonly={false} />
+      </MemoryRouter>,
     ));
     expect(container.textContent).toMatch(/Chrome 预览已暂停|Chrome preview paused/);
     expect(container.querySelector('button')?.textContent).toMatch(/查看操作指引|View instructions/);
