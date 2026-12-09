@@ -11,6 +11,7 @@ import { cloudCreditBudgetStopMessage, isCloudCreditBudgetExhausted } from '../p
 import { createLogger } from '../utils/logger.js';
 import { runXopcEmbeddedTurn } from './embedded/run-turn.js';
 import { evictEmbeddedSessionRunner } from './embedded/session-runner.js';
+import { getXopcToolMetadata, setXopcToolMetadata } from './embedded/tool-metadata.js';
 import { InMemoryTranscriptRuntime, type EmbeddedTranscriptRuntime } from './embedded/transcript-runtime.js';
 import { createAgentTurnPolicy } from './orchestration/agent-turn-policy.js';
 import { createDelegationBudgetPolicy, resolveDelegationBudget, type DelegationBudgetTier, type DelegationStopReason } from './orchestration/delegation-budget.js';
@@ -127,10 +128,22 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
         model: options.model, agentId: options.agentId, getConfig: options.getConfig,
         toolExecutorConfig: options.toolExecutorConfig,
         conversationId,
-      }).filter(tool => allow.has(tool.name)).map(tool => tool.name === 'data_batch' ? {
-        ...tool, execute: (id: string, args: unknown, signal?: AbortSignal, onUpdate?: AgentToolUpdateCallback) =>
-          withDataToolPermissions(allow, () => tool.execute(id, args, signal, onUpdate)),
-      } : tool);
+      }).filter(tool => allow.has(tool.name)).map(tool => {
+        if (options.mode === 'browser' && tool.name === 'browser_use') {
+          const metadata = getXopcToolMetadata(tool);
+          // Browser delegation has no tool_search permission, so expose its already granted tool directly.
+          if (metadata?.exposure === 'deferred') {
+            return setXopcToolMetadata({ ...tool }, { ...metadata, exposure: 'direct' });
+          }
+        }
+        if (tool.name === 'data_batch') {
+          return {
+            ...tool, execute: (id: string, args: unknown, signal?: AbortSignal, onUpdate?: AgentToolUpdateCallback) =>
+              withDataToolPermissions(allow, () => tool.execute(id, args, signal, onUpdate)),
+          };
+        }
+        return tool;
+      });
       const budget = createDelegationBudgetPolicy(resolveDelegationBudget(options.budgetTier, options.maxIterations, options.timeoutMs), {
         finalizeFromEvidence: options.mode === 'browser',
         isComplete: options.isComplete, authorizeToolCall: async (context, signal) =>
