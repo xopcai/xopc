@@ -208,8 +208,10 @@ final class BrowserLiveStore {
         }
     }
 
-    func openTakeoverDirectly(conversationID: String) {
-        guard !conversationID.isEmpty else { return }
+    func openTakeoverDirectly(conversationID: String, target: BrowserPreviewStatus? = nil) {
+        guard !conversationID.isEmpty, let target = target ?? status(for: conversationID),
+              target.mode == .managed, let sessionID = target.browserSessionId, !sessionID.isEmpty
+        else { return }
         clearDismissedAutoOpen(for: conversationID)
         let switchingConversation = activeConversationID != conversationID
         errorMessage = nil
@@ -225,7 +227,8 @@ final class BrowserLiveStore {
             startMediaSession(for: conversationID)
         }
         Task {
-            await takeover()
+            guard activeConversationID == conversationID else { return }
+            await takeover(target: target)
         }
     }
 
@@ -307,10 +310,10 @@ final class BrowserLiveStore {
 
     // MARK: - Human Control Actions
 
-    func takeover() async {
+    func takeover(target: BrowserPreviewStatus? = nil) async {
         guard let conversationID = activeConversationID,
               let configuration, configuration.isUsableForNetwork,
-              !isBusy
+              !isBusy, let target = target ?? activeStatus, target.browserSessionId?.isEmpty == false
         else { return }
         isBusy = true
         errorMessage = nil
@@ -320,10 +323,16 @@ final class BrowserLiveStore {
             let snapshot = try await GatewayClient(configuration: configuration).takeoverManagedBrowser(
                 conversationID: conversationID,
                 clientID: clientID,
-                target: activeStatus
+                target: target
             )
+            guard activeConversationID == conversationID else {
+                try? await GatewayClient(configuration: configuration).releaseManagedBrowser(
+                    conversationID: conversationID, clientID: clientID, epoch: snapshot.controlEpoch
+                )
+                return
+            }
             applyAuthoritativeStatus(snapshot, for: conversationID)
-            ownsControlLease = snapshot.isOwnControl || snapshot.controlEpoch != nil
+            ownsControlLease = snapshot.isOwnControl
             controlEpoch = snapshot.controlEpoch ?? max(1, controlEpoch)
             inputSequence = 0
             presentation = .takeover
@@ -433,7 +442,7 @@ final class BrowserLiveStore {
         }
     }
 
-    func stopTask(conversationID explicitID: String? = nil) async {
+    func stopTask(conversationID explicitID: String? = nil, target: BrowserPreviewStatus? = nil) async {
         guard let conversationID = explicitID ?? activeConversationID,
               let configuration, configuration.isUsableForNetwork,
               !isBusy
@@ -445,7 +454,7 @@ final class BrowserLiveStore {
         do {
             try await GatewayClient(configuration: configuration).stopManagedBrowserTask(
                 conversationID: conversationID,
-                clientID: clientID
+                clientID: clientID, target: target ?? status(for: conversationID)
             )
             statusesByConversation.removeValue(forKey: conversationID)
             clearDismissedAutoOpen(for: conversationID)
@@ -952,9 +961,7 @@ final class BrowserLiveStore {
         guard observedConversationID == conversationID,
               presentation == .hidden,
               status.available,
-              status.resolvedStatus != .ended,
-              // Chrome-extension handoffs happen on the source computer; there is no remote stream to show.
-              !(status.mode == .extension && status.resolvedStatus == .needsUser)
+              status.resolvedStatus == .running, status.assistanceId == nil
         else { return }
         let key = autoOpenKey(for: conversationID, status: status)
         guard !dismissedAutoOpenKeys.contains(key) else { return }

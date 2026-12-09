@@ -210,10 +210,11 @@ struct AssistantView<Dock: View>: View {
 
     private func openBrowserLiveFromHeader() {
         guard let conversation, !conversation.isDraft, let browserLive else { return }
-        if activeBrowserLiveStatus?.resolvedStatus == .needsUser {
-            browserLive.openTakeoverDirectly(conversationID: conversation.id)
+        if let status = activeBrowserLiveStatus, status.resolvedStatus == .needsUser {
+            guard status.mode == .managed else { return }
+            browserLive.openTakeoverDirectly(conversationID: conversation.id, target: status)
         } else {
-            browserLive.openViewer(conversationID: conversation.id, preferMiniPiP: true)
+            browserLive.openViewer(conversationID: conversation.id, preferMiniPiP: false)
         }
     }
 
@@ -367,25 +368,6 @@ struct AssistantView<Dock: View>: View {
                 if conversation != nil {
                     if let conversation, !conversation.isDraft, isActive {
                         ConversationMcpAction(configuration: configuration, conversationID: conversation.id, activeRun: state.isRunActive)
-                    }
-                    if let conversation, !conversation.isDraft,
-                       let browserStatus = activeBrowserLiveStatus,
-                       browserStatus.available,
-                       browserStatus.resolvedStatus == .needsUser
-                    {
-                        BrowserTakeoverBanner(
-                            status: browserStatus,
-                            isBusy: browserLive?.isBusy == true,
-                            onTakeover: {
-                                composerFocused = false
-                                browserLive?.openTakeoverDirectly(conversationID: conversation.id)
-                            },
-                            onStop: {
-                                Task { await browserLive?.stopTask(conversationID: conversation.id) }
-                            }
-                        )
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 8)
                     }
                     if state.clarification != nil {
                         clarificationCard
@@ -1309,6 +1291,25 @@ struct AssistantView<Dock: View>: View {
             generatedMediaRows(unanchored, maximumWidth: maximumMessageWidth, viewportHeight: viewportHeight)
         }
         timelineActivity
+        if let conversation, !conversation.isDraft, let status = activeBrowserLiveStatus,
+           status.available, status.resolvedStatus != .ended
+        {
+            ChatBrowserActivityCard(
+                status: status,
+                isBusy: browserLive?.isBusy == true,
+                onOpen: {
+                    composerFocused = false
+                    browserLive?.openViewer(conversationID: conversation.id, preferMiniPiP: false)
+                },
+                onTakeover: {
+                    composerFocused = false
+                    browserLive?.openTakeoverDirectly(conversationID: conversation.id, target: status)
+                },
+                onStop: {
+                    Task { await browserLive?.stopTask(conversationID: conversation.id, target: status) }
+                }
+            )
+        }
         ForEach(state.answeredSecretRequests) { secretRequest in
             SecretRequestAnsweredRow(request: secretRequest)
         }

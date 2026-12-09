@@ -4660,6 +4660,12 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val showConnectionWait = connection.connectionWait.gatewayId == connection.profile?.gatewayId &&
     connection.connectionWait.conversationId == connection.selectedConversationId &&
     connection.connectionWait.snapshot?.wait?.phase?.let { it != "ready" } == true
+  val browserStatus = LocalBrowserPreviewStatus.current
+  val browserOpenAction = LocalBrowserPreviewOpen.current
+  val browserTakeoverAction = LocalBrowserPreviewTakeover.current
+  val browserStopTaskAction = LocalBrowserPreviewStopTask.current
+  val showBrowserActivity = browserStatus?.available == true && browserStatus.status != "ended" &&
+    (browserStatus.status != "needs_user" || shouldShowBrowserTakeoverBanner(browserStatus, browserTakeoverAction != null))
   val messageListState = readingPosition.listState
   var positionedAtLatest by readingPosition.positionedAtLatest
   var followBottom by readingPosition.followBottom
@@ -4688,7 +4694,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val leadingRows = (if (hasHandoffIncoming) 1 else 0) + (if (connection.historyBefore != null) 1 else 0)
   val latestRowIndex = leadingRows + displayMessages.size + (if (hasUnanchoredMedia) 1 else 0) +
     (if (showStagedProgress || showAssistantWaiting) 1 else 0) + answeredSecrets.size +
-    (if (hasHandoffOutgoing) 1 else 0)
+    (if (hasHandoffOutgoing) 1 else 0) + (if (showBrowserActivity) 1 else 0)
   var lastTranscript by readingPosition.transcriptId
   LaunchedEffect(connection.historyTranscriptId) {
     val transcript = connection.historyTranscriptId ?: return@LaunchedEffect
@@ -5337,6 +5343,14 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             }
           }
         }
+        if (showBrowserActivity && browserStatus != null) item(key = "assistant-browser-activity") {
+          BrowserActivityCard(
+            status = browserStatus,
+            onOpen = browserOpenAction,
+            onTakeover = browserTakeoverAction,
+            onStopTask = browserStopTaskAction,
+          )
+        }
         item(key = "assistant-latest") { Spacer(Modifier.height(1.dp)) }
       }
           if (timelineAlpha < 1f) {
@@ -5542,39 +5556,13 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       }
     }
   if (taskHeader) taskChrome({ onMessageSearchOpenChange(true) }, { optionsOpen = true })
-  val browserStatusBanner = LocalBrowserPreviewStatus.current
-  val browserTakeoverAction = LocalBrowserPreviewTakeover.current
-  val browserStopTaskAction = LocalBrowserPreviewStopTask.current
-  val showBrowserTakeoverBanner = shouldShowBrowserTakeoverBanner(
-    browserStatusBanner,
-    hasManagedActions = browserTakeoverAction != null && browserStopTaskAction != null,
-  ) &&
-    connection.clarification == null &&
-    connection.activeSecretRequest == null
-  if (showBrowserTakeoverBanner && browserStatusBanner != null) {
-    Box(
-      modifier = Modifier
-        .align(Alignment.BottomCenter)
-        .padding(
-          start = 16.dp,
-          end = 16.dp,
-          bottom = bottomChromeHeight + if (showConnectionWait) 112.dp else 8.dp,
-        ),
-    ) {
-      BrowserTakeoverBanner(
-        status = browserStatusBanner,
-        onTakeover = browserTakeoverAction,
-        onStopTask = browserStopTaskAction,
-      )
-    }
-  }
   if (showConnectionWait && connection.clarification == null && connection.activeSecretRequest == null) Box(modifier = Modifier.align(Alignment.BottomCenter)
     .padding(start = 16.dp, end = 16.dp, bottom = bottomChromeHeight + 8.dp)) {
     ConnectionWaitCard(connection.connectionWait, onRefreshConnectionWait, onConnectionWaitAction)
   }
   if (showJumpBottom) {
     val jumpLabel = stringResource(R.string.assistant_jump_bottom)
-    val bannerOffset = (if (showConnectionWait) 108.dp else 0.dp) + (if (showBrowserTakeoverBanner) 120.dp else 0.dp)
+    val bannerOffset = if (showConnectionWait) 108.dp else 0.dp
     IconButton(onClick = {
       if (jumpJob == null && !waitingForUserScrollEnd) {
         userScrolledTowardLatest = false

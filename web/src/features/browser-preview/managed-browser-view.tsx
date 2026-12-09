@@ -39,9 +39,18 @@ function normalizedCoords(img: HTMLImageElement, clientX: number, clientY: numbe
 }
 
 export function ManagedBrowserView({ conversationId }: { conversationId: string }) {
+  const control = useManagedBrowserControl(conversationId, `browser-preview:${conversationId}`);
+  return <ManagedBrowserSurface conversationId={conversationId} control={control} />;
+}
+
+export function ManagedBrowserSurface({ conversationId, control, embedded = false }: {
+  conversationId: string;
+  control: ReturnType<typeof useManagedBrowserControl>;
+  embedded?: boolean;
+}) {
   const zh = useLocaleStore(state => state.language === 'zh');
-  const { status, statusRef, clientId, refresh, release, changeControl, busy, error } =
-    useManagedBrowserControl(conversationId, `browser-preview:${conversationId}`);
+  const { status, statusRef, clientId, refresh, release, changeControl, busy, error } = control;
+  const liveSessionId = status?.browserSessionId;
   const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const seqRef = useRef(0);
@@ -75,6 +84,7 @@ export function ManagedBrowserView({ conversationId }: { conversationId: string 
 
   // Immediate-wakeup frame long-poll
   useEffect(() => {
+    if (!liveSessionId) return;
     const controller = new AbortController();
     let currentUrl = '';
     let after = 0;
@@ -125,7 +135,7 @@ export function ManagedBrowserView({ conversationId }: { conversationId: string 
       controller.abort();
       clearFrame();
     };
-  }, [clientId, conversationId]);
+  }, [clientId, conversationId, liveSessionId]);
 
   useEffect(() => {
     if (status?.ownControl) stageRef.current?.focus();
@@ -149,6 +159,7 @@ export function ManagedBrowserView({ conversationId }: { conversationId: string 
 
   const ownControl = Boolean(status?.ownControl);
   const needsUser = status?.status === 'needs_user';
+  const resuming = status?.assistanceStatus === 'queued' || status?.assistanceStatus === 'resuming';
 
   const compactUrl = useMemo(() => {
     if (!status?.url) return '';
@@ -164,7 +175,7 @@ export function ManagedBrowserView({ conversationId }: { conversationId: string 
 
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface-base">
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-edge-subtle bg-surface-inset px-2 text-xs text-fg-muted">
+      {!embedded ? <div className="flex h-10 shrink-0 items-center gap-1 border-b border-edge-subtle bg-surface-inset px-2 text-xs text-fg-muted">
         {ownControl ? (
           <>
             <button type="button" onClick={() => { void sendInput({ kind: 'navigate', action: 'back' }); }}
@@ -194,21 +205,11 @@ export function ManagedBrowserView({ conversationId }: { conversationId: string 
             </button>
           ) : null}
         </div>
-      </div>
+      </div> : null}
 
-      {needsUser && !ownControl ? (
-        <div role="status" className="flex items-center justify-between gap-3 border-b border-edge bg-surface-panel px-3 py-2 text-xs">
-          <span className="min-w-0 truncate text-fg">
-            {status?.reason || (zh ? '需要你手动完成登录或确认，再交还给 AI 继续。' : 'Manual login or confirmation is needed before continuing.')}
-          </span>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Button variant="primary" className="h-7 px-2.5 text-xs" disabled={busy || !status?.browserSessionId || status.assistanceStatus === 'queued' || status.assistanceStatus === 'resuming'} onClick={() => { void changeControl('takeover'); }}>
-              {zh ? '接管浏览器' : 'Take over'}
-            </Button>
-            <Button variant="secondary" className="h-7 px-2.5 text-xs" disabled={busy} onClick={() => { void changeControl('handback'); }}>
-              {zh ? '已完成，继续' : 'Done, continue'}
-            </Button>
-          </div>
+      {!embedded && needsUser && !ownControl && status?.reason ? (
+        <div role="status" className="break-words border-b border-edge bg-surface-panel px-3 py-2 text-xs text-fg">
+          {status.reason}
         </div>
       ) : null}
 
@@ -286,14 +287,14 @@ export function ManagedBrowserView({ conversationId }: { conversationId: string 
         ) : (
           <div role="status" className="mx-auto flex w-full max-w-md flex-col items-center gap-4 p-5 text-center">
             <Skeleton className="aspect-video w-full rounded-lg" />
-            <p className="text-sm text-fg-muted">{zh ? '正在连接服务器浏览器' : 'Connecting to server browser'}</p>
+            <p className="text-sm text-fg-muted">{zh ? '正在连接浏览器' : 'Connecting to browser'}</p>
           </div>
         )}
       </div>
 
-      {error ? <div className="border-t border-edge px-3 py-1.5 text-xs text-red-500">{error}</div> : null}
+      {!embedded && error ? <div role="alert" className="border-t border-edge px-3 py-1.5 text-xs text-red-500">{error}</div> : null}
 
-      {!ended && !privacyPaused ? (
+      {!embedded && !ended && !privacyPaused ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-edge bg-surface-panel px-3 py-2">
           {ownControl ? (
             <>
@@ -321,11 +322,11 @@ export function ManagedBrowserView({ conversationId }: { conversationId: string 
           ) : (
             <>
               <span className="text-xs text-fg-muted">
-                {needsUser
+                {resuming ? (zh ? '正在恢复浏览器操作' : 'Resuming browser operation') : needsUser
                   ? (zh ? '等待人工接管' : 'Waiting for manual takeover')
                   : (zh ? 'Agent 正在操作' : 'Agent is operating the browser')}
               </span>
-              <Button variant="secondary" className="h-7 px-3 text-xs" disabled={busy || !status?.browserSessionId || status.assistanceStatus === 'queued' || status.assistanceStatus === 'resuming'} onClick={() => { void changeControl('takeover'); }}>
+              <Button variant={needsUser ? 'primary' : 'secondary'} className="h-7 px-3 text-xs" disabled={busy || !liveSessionId || resuming} onClick={() => { void changeControl('takeover'); }}>
                 {zh ? '我来操作' : 'Take over'}
               </Button>
             </>

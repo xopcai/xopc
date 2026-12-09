@@ -13,6 +13,7 @@ export interface BrowserPreviewStatus {
   available: boolean;
   mode?: 'managed' | 'extension';
   status?: 'running' | 'needs_user' | 'human' | 'ended';
+  runId?: string;
   browserSessionId?: string;
   browserTabId?: string;
   assistanceId?: string;
@@ -22,6 +23,7 @@ export interface BrowserPreviewStatus {
   title?: string;
   controlOwner?: string;
   sourceDevice?: string;
+  privacyPaused?: boolean;
 }
 
 export interface ManagedBrowserStatus extends BrowserPreviewStatus {
@@ -59,7 +61,7 @@ export function useBrowserPreviewStatus(conversationId?: string | null, interval
 export function openBrowserActivity(conversationId: string, preview: BrowserPreviewStatus, takeOver = false) {
   const target = preview.browserSessionId;
   const nativeTabs = Object.values(useEmbeddedBrowserStore.getState().tabs);
-  const native = (takeOver || preview.status === 'human') && preview.mode === 'managed' && window.electronAPI?.browser && nativeTabs.find(
+  const native = preview.mode === 'managed' && window.electronAPI?.browser && nativeTabs.find(
     tab => target && preview.browserTabId === tab.id && tab.managed?.sessionId === target && tab.managed.conversationId === conversationId
       && tab.managed.status !== 'idle' && !tab.crashed,
   );
@@ -161,6 +163,7 @@ export function useManagedBrowserControl(conversationId: string, workspaceTabId:
   const changeControl = useCallback(async (action: 'takeover' | 'handback', requested?: TakeoverRequest) => {
     if (inFlight.current) return;
     const current = statusRef.current;
+    if (action === 'handback' && !current?.ownControl) return;
     const browserSessionId = requested?.sessionId ?? current?.browserSessionId;
     if (!browserSessionId || (expectedSession && expectedSession !== browserSessionId)) return;
     inFlight.current = true;
@@ -191,12 +194,10 @@ export function useManagedBrowserControl(conversationId: string, workspaceTabId:
   useEffect(() => {
     if (!enabled || !request || request.workspaceTabId !== workspaceTabId || document.hidden) return;
     if (expectedSession && expectedSession !== request.sessionId) return;
-    useTakeoverRequests.setState(state => {
-      if (state[conversationId] !== request) return state;
-      const next = { ...state };
-      delete next[conversationId];
-      return next;
-    }, true);
+    if (useTakeoverRequests.getState()[conversationId] !== request) return;
+    const next = { ...useTakeoverRequests.getState() };
+    delete next[conversationId];
+    useTakeoverRequests.setState(next, true);
     void changeControl('takeover', request);
   }, [changeControl, conversationId, enabled, expectedSession, request, workspaceTabId]);
 
