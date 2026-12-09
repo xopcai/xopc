@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, expect, it, vi } from 'vitest';
 
+import { BrowserActivityCard } from '@/features/chat/messages/browser-activity-card';
 import { useGatewayRealtimeStore } from '@/stores/gateway-realtime-store';
 
 import { BrowserPreviewPanel } from '../browser-preview-panel';
@@ -62,8 +63,15 @@ it('follows Chrome navigation with a fresh request and pauses at sensitive pages
     preview.data = { ...target, previewTargetId: 'page-3', privacyPaused: true };
     await render();
     expect(requests()).toHaveLength(2);
-    expect(container.textContent).toMatch(/敏感输入|sensitive inputs/);
+    expect(container.textContent).toMatch(/保护敏感信息|protect sensitive information/);
+    expect(container.textContent).toMatch(/对话会显示接管入口|the chat will show how to take over/);
     expect(container.querySelector('video, button')).toBeNull();
+
+    await act(async () => root.render(
+      <BrowserActivityCard conversationId="conversation" runId="run-1" streaming readonly={false} />,
+    ));
+    expect(container.textContent).toMatch(/Chrome 预览已暂停|Chrome preview paused/);
+    expect(container.querySelector('button')?.textContent).toMatch(/查看操作指引|View instructions/);
   } finally {
     await act(async () => root.unmount());
     useGatewayRealtimeStore.setState({ connectionState: 'disconnected' });
