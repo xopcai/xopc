@@ -34,11 +34,12 @@ XopcLinkHandle *xopc_link_client_start(const char *config_json, char **out_json)
  *   }
  * Returns newly allocated JSON string (free via `xopc_link_string_free`):
  *   { "ok": true, "localBaseUrl": "http://127.0.0.1:<port>", "localWsUrl": "ws://127.0.0.1:<port>" }
+ * Success indicates that the proxy is listening. The caller must still verify the remote Gateway.
  */
 char *xopc_link_client_ensure_peer_proxy(XopcLinkHandle *handle, const char *peer_json);
 
 /**
- * Notifies Iroh that the OS network interface changed (Wi-Fi <-> 5G / roaming).
+ * Notifies Iroh of the OS network change and schedules recovery for existing proxies.
  * Returns newly allocated JSON string (free via `xopc_link_string_free`).
  */
 char *xopc_link_client_network_changed(XopcLinkHandle *handle);

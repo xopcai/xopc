@@ -99,8 +99,12 @@ enum RouteKind: String, Equatable, Sendable {
         return false
     }
 
+    static func isP2pLink(url: URL) -> Bool {
+        url.scheme?.lowercased() == "xopc-p2p" || XopcLinkLoopback.guardToken(for: url) != nil
+    }
+
     static func classify(url: URL) -> RouteKind {
-        if url.scheme?.lowercased() == "xopc-p2p" || XopcLinkLoopback.guardToken(for: url) != nil {
+        if isP2pLink(url: url) {
             return .remote
         }
         guard let host = url.host?.lowercased() else { return .remote }
@@ -189,6 +193,7 @@ struct ProbePlan: Equatable, Sendable {
     static let silentRecheckEveryMs: Int64 = 1000
     static let frameCheckEveryMs: Int64 = 100
     static let remoteSilentFloorMs: Int64 = 2500
+    static let p2pSilentFloorMs: Int64 = 1200
     static let longBackgroundThresholdMs: Int64 = 30000
 
     let timeoutMs: Int64
@@ -201,8 +206,10 @@ struct ProbePlan: Equatable, Sendable {
     static func forWakeup(
         _ reason: WakeupReason,
         routeKind: RouteKind,
-        networkStatus: NetworkStatus = .unknown
+        networkStatus: NetworkStatus = .unknown,
+        isP2pLink: Bool = false
     ) -> ProbePlan? {
+        let silentFloor: Int64? = routeKind.answersQuickly ? nil : (isP2pLink ? p2pSilentFloorMs : remoteSilentFloorMs)
         switch reason {
         case .applicationActive:
             return ProbePlan(
@@ -217,18 +224,18 @@ struct ProbePlan: Equatable, Sendable {
                 remoteSilentFloorMs: nil, isLongResume: true
             )
         case .applicationActiveProbe, .retryRequested:
-            let timeout = (reason == .retryRequested || routeKind.answersQuickly) ? quickTimeoutMs : foregroundTimeoutMs
+            let timeout = (reason == .retryRequested || routeKind.answersQuickly || isP2pLink) ? quickTimeoutMs : foregroundTimeoutMs
             return ProbePlan(
                 timeoutMs: timeout, toleratesMiss: false,
                 silentCheckAfterMs: silentCheckAfterMs, silentRecheckEveryMs: silentRecheckEveryMs,
-                remoteSilentFloorMs: routeKind.answersQuickly ? nil : remoteSilentFloorMs, isLongResume: false
+                remoteSilentFloorMs: silentFloor, isLongResume: false
             )
         case .networkChanged:
-            let timeout = (networkStatus == .offline || routeKind.answersQuickly) ? quickTimeoutMs : foregroundTimeoutMs
+            let timeout = (networkStatus == .offline || routeKind.answersQuickly || isP2pLink) ? quickTimeoutMs : foregroundTimeoutMs
             return ProbePlan(
                 timeoutMs: timeout, toleratesMiss: false,
                 silentCheckAfterMs: silentCheckAfterMs, silentRecheckEveryMs: silentRecheckEveryMs,
-                remoteSilentFloorMs: routeKind.answersQuickly ? nil : remoteSilentFloorMs, isLongResume: false
+                remoteSilentFloorMs: silentFloor, isLongResume: false
             )
         case .credentialsChanged, .applicationFocused:
             return nil

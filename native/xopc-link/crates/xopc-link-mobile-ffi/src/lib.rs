@@ -249,9 +249,9 @@ pub unsafe extern "C" fn xopc_link_client_start(
                 None
             } else {
                 match parsed.discovery_url.as_deref().map(str::trim) {
-                    Some(s) if !s.is_empty() => Some(
-                        Url::parse(s).with_context(|| format!("invalid discovery URL: {s}"))?,
-                    ),
+                    Some(s) if !s.is_empty() => {
+                        Some(Url::parse(s).with_context(|| format!("invalid discovery URL: {s}"))?)
+                    }
                     _ => None,
                 }
             };
@@ -345,7 +345,8 @@ pub unsafe extern "C" fn xopc_link_client_start(
     }
 }
 
-/// Ensures a local loopback proxy for the peer described by `peer_json`.
+/// Starts the local loopback proxy and warms the peer connection asynchronously.
+/// The caller still needs to verify the Gateway over the returned origin.
 ///
 /// # Safety
 /// `peer_json` must be a valid NUL-terminated UTF-8 C string. `handle` must be null or an
@@ -365,10 +366,10 @@ pub unsafe extern "C" fn xopc_link_client_ensure_peer_proxy(
             let local_addr = entry.rt().block_on(async {
                 tokio::time::timeout(
                     ENSURE_PEER_PROXY_TIMEOUT,
-                    entry.client.ensure_peer_proxy(peer_addr),
+                    entry.client.prepare_peer_proxy(peer_addr),
                 )
                 .await
-                .context("peer connection timed out")?
+                .context("loopback proxy setup timed out")?
             })?;
             Ok(ProxyResponse {
                 ok: true,
@@ -386,7 +387,7 @@ pub unsafe extern "C" fn xopc_link_client_ensure_peer_proxy(
     outcome.unwrap_or_else(|_| json_err("internal panic in xopc_link_client_ensure_peer_proxy"))
 }
 
-/// Notifies Iroh that the OS network interface changed.
+/// Notifies Iroh of an OS network change and schedules recovery for existing proxies.
 ///
 /// # Safety
 /// `handle` must be null or an opaque handle returned by `xopc_link_client_start`.
@@ -519,6 +520,33 @@ mod tests {
         let net_str = take_c_string(unsafe { xopc_link_client_network_changed(handle) });
         assert_eq!(net_str, r#"{"ok":true}"#);
 
+        unsafe { xopc_link_client_close(handle) };
+    }
+
+    #[test]
+    fn ffi_keeps_the_same_proxy_origin_before_the_remote_peer_is_reachable() {
+        let cfg = CString::new(r#"{"disableRelays":true}"#).unwrap();
+        let mut out = ptr::null_mut();
+        let handle = unsafe { xopc_link_client_start(cfg.as_ptr(), &mut out) };
+        assert!(!handle.is_null());
+        let _ = take_c_string(out);
+        let peer = CString::new(
+            serde_json::json!({"endpointId": generate_secret_key().public().to_string()})
+                .to_string(),
+        )
+        .unwrap();
+        let ensure =
+            || take_c_string(unsafe { xopc_link_client_ensure_peer_proxy(handle, peer.as_ptr()) });
+        let first = ensure();
+        let result: serde_json::Value = serde_json::from_str(&first).unwrap();
+        assert_eq!(result["ok"], true);
+        let origin = Url::parse(result["localBaseUrl"].as_str().unwrap()).unwrap();
+        std::net::TcpStream::connect(("127.0.0.1", origin.port().unwrap())).unwrap();
+        assert_eq!(
+            take_c_string(unsafe { xopc_link_client_network_changed(handle) }),
+            r#"{"ok":true}"#
+        );
+        assert_eq!(ensure(), first);
         unsafe { xopc_link_client_close(handle) };
     }
 

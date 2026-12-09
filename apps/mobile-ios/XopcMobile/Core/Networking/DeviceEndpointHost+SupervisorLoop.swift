@@ -321,7 +321,8 @@ extension DeviceEndpointHost {
         guard let plan = ProbePlan.forWakeup(
             reason,
             routeKind: connectionState.supervisor.routeKind,
-            networkStatus: connectionState.supervisor.effectiveNetwork
+            networkStatus: connectionState.supervisor.effectiveNetwork,
+            isP2pLink: RouteKind.isP2pLink(url: client.configuration.baseURL)
         ) else {
             return true
         }

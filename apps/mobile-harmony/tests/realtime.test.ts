@@ -105,6 +105,7 @@ describe('Harmony realtime protocol', () => {
     expect(probeTimeoutMs('application-active-probe', 'remote')).toBe(15000);
     expect(probeTimeoutMs('network-changed', 'remote')).toBe(15000);
     expect(probeTimeoutMs('network-changed', 'remote', 'online')).toBe(15000);
+    expect(probeTimeoutMs('network-changed', 'remote', 'online', true)).toBe(3000);
     expect(probeTimeoutMs('network-changed', 'remote', 'offline')).toBe(3000);
     expect(probeTimeoutMs('network-changed', 'lan', 'online')).toBe(3000);
     expect(probeTimeoutMs('network-changed', 'loopback', 'unknown')).toBe(3000);
