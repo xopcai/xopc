@@ -7,6 +7,9 @@ enum BrowserWebBridgeEvent: Sendable {
     case ready
     case signal(Data)
     case playing
+    case presented
+    case health
+    case failed
     case videoSize(width: Int, height: Int)
     case quality(String)
     case dataChannelOpen
@@ -21,6 +24,9 @@ final class BrowserLiveWebBridge: NSObject, WKScriptMessageHandler, WKNavigation
     private(set) var isReady = false
     private var pendingMessages: [String] = []
     var onEvent: ((BrowserWebBridgeEvent) -> Void)?
+    var acceptsTouches = false {
+        didSet { retainedWebView?.isUserInteractionEnabled = acceptsTouches }
+    }
 
     /// Returns the single live `WKWebView` for the active browser session, creating and loading
     /// `BrowserLive/managed-browser-rtc.html` once so Mini PiP <-> Full Watch <-> Takeover
@@ -42,7 +48,7 @@ final class BrowserLiveWebBridge: NSObject, WKScriptMessageHandler, WKNavigation
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.translatesAutoresizingMaskIntoConstraints = false
-        webView.isUserInteractionEnabled = false
+        webView.isUserInteractionEnabled = acceptsTouches
         webView.isOpaque = true
         let surfaceColor = UIColor(red: 11.0 / 255.0, green: 13.0 / 255.0, blue: 16.0 / 255.0, alpha: 1.0)
         webView.backgroundColor = surfaceColor
@@ -148,6 +154,12 @@ final class BrowserLiveWebBridge: NSObject, WKScriptMessageHandler, WKNavigation
             markReady()
         case "playing":
             onEvent?(.playing)
+        case "presented":
+            onEvent?(.presented)
+        case "health":
+            onEvent?(.health)
+        case "failed":
+            onEvent?(.failed)
         case "video_size":
             if let width = object["width"] as? Int, let height = object["height"] as? Int, width > 0, height > 0 {
                 onEvent?(.videoSize(width: width, height: height))
@@ -182,7 +194,9 @@ final class BrowserLiveWebBridge: NSObject, WKScriptMessageHandler, WKNavigation
     // MARK: - WKScriptMessageHandler & WKNavigationDelegate
 
     func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == "xopcBrowserLive", let raw = message.body as? String else { return }
+        guard message.name == "xopcBrowserLive", message.frameInfo.isMainFrame,
+              let retainedWebView, message.webView === retainedWebView,
+              let raw = message.body as? String else { return }
         handleJSMessageString(raw)
     }
 
@@ -201,7 +215,8 @@ final class BrowserLiveWebBridge: NSObject, WKScriptMessageHandler, WKNavigation
         decisionHandler(navigationAction.request.url?.standardizedFileURL == expected ? .allow : .cancel)
     }
 
-    func webViewWebContentProcessDidTerminate(_: WKWebView) {
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === retainedWebView else { return }
         isReady = false
         onEvent?(.processTerminated)
     }
@@ -210,14 +225,17 @@ final class BrowserLiveWebBridge: NSObject, WKScriptMessageHandler, WKNavigation
 /// Zero-interaction H.264 WebRTC WKWebView host container. All touch/pinch/drag gestures are handled natively in SwiftUI.
 struct BrowserLiveWebView: UIViewRepresentable {
     let bridge: BrowserLiveWebBridge
+    var allowsTouches = false
 
     func makeUIView(context _: Context) -> BrowserWebViewContainer {
         let container = BrowserWebViewContainer()
+        container.isUserInteractionEnabled = allowsTouches
         container.attach(bridge.ensureWebView())
         return container
     }
 
     func updateUIView(_ container: BrowserWebViewContainer, context _: Context) {
+        container.isUserInteractionEnabled = allowsTouches
         container.attach(bridge.ensureWebView())
     }
 

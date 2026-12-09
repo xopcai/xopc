@@ -197,5 +197,22 @@ sequenceDiagram
 
 - 已接通 `computer.takeover.v1`。鸿蒙设备的取票和 WebSocket 必须经过绑定到该设备的同一 xopc Link peer。macOS Electron 仅在本地注册桌面端上批准接管，锁定当前 `planner: "agent"` 的原生窗口。鸿蒙复用 ArkWeb 播放器，等待首帧呈现和 DataChannel 打开后，由桌面端激活输入。
 - 当前输入范围为左键单击。桌面驱动核对应用、进程、原生窗口、几何、前台焦点和点位命中。手机每 2 秒续租，桌面输入租约 12 秒。交还先停止媒体和人工输入，经驱动确认后才插入唯一续跑输入。续跑绑定原窗口，强制进行一次新的原生观察。
-- Developer ID 签名的 Electron 已使用实际 Agent 工具打开原生夹具。鸿蒙签名调试包 `0.1.100` 已安装运行。隔离 Gateway 首次收到了真机的 Link 配对请求，重启后的配对恢复受阻。真机 `XopcNativeP2pPairingLifecycle` 使用独立凭据复测，在配对探测阶段返回 `NO_VERIFIED_ROUTE`。应用内端到端点击、交还和强制 TURN 仍待验收。
+- 真机上的固定 DoH 解析器无法解析 Link 发现服务，代理返回 502，配对界面显示 `NO_VERIFIED_ROUTE`。鸿蒙现在优先经系统解析器查找 Link 发现和中继主机。修复后，真机经 Link 访问隔离 Gateway 的 `/api/health` 返回 200，环回代理守卫和未配对的业务路由校验均返回 403，正式 App 随后完成配对并建立认证 WebSocket。
+- 签名版以原生夹具窗口实测。鸿蒙 ArkWeb 的媒体直连选中 `host ↔ prflx`，强制 TURN 选中 `relay ↔ relay`。交还触发新一轮 Agent 执行，Agent 按原进程与窗口重新观察，读到了点击后更新的夹具状态。macOS 驱动用 PID 激活目标，窗口命中时识别系统光标绘制层，并通过辅助功能核实透明 Dock 区域的实际命中。桌面默认构建生成打包器优先选择的主机目标产物。
 - 独立媒体探针记录了签名 Electron 到鸿蒙真机系统浏览器的 LAN 和强制 TURN 60 次样本。该测量使用测试窗口和 USB 转发信令。 [探针复测说明](../../../scripts/computer-takeover-media/README.md)
+
+正式 App 产品链路验收使用 HBN-AL00、HarmonyOS API 26、Developer ID 签名的 Electron 45、软件 H.264 和同一局域网内的 coturn。信令经认证的 xopc Link。首帧与 DataChannel 从鸿蒙端开始 WebRTC 协商计时。点击延迟使用同一手机时钟，从可信点击进入 ArkWeb 到视频帧回调检测到夹具颜色变化。
+
+| 媒体路径 | 首帧 | DataChannel | 点击成功 | 点击到画面变化 P50 | P95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| LAN 直连 | 298.9 ms | 106.1 ms | 30/30 | 117.4 ms | 144.3 ms |
+| 强制 TURN | 350.6 ms | 265.8 ms | 30/30 | 126.4 ms | 173.2 ms |
+
+两轮分别以 320 × 252 和 480 × 378 像素呈现首帧。数据反映本次局域网运行，公网 TURN 和默认硬件编码的时延仍待测量。
+
+### iOS 与 Android 接入
+
+- 两端从当前聊天的「接管电脑窗口」进入。Gateway 对三端执行同一套校验，包括配对设备身份、实际 xopc Link 入口、会话读取及执行权限与前台状态。桌面仍需逐次批准，接管目标仍为 Computer Use 当前绑定的原生窗口。
+- iOS 使用 WKWebView，Android 使用 WebView，两端复用同一份本地 WebRTC 播放器。实际呈现首帧、DataChannel 打开且 Electron 激活输入后，点击才会发往桌面。交还立即关闭手机输入，Electron 确认释放后由 Gateway 在原聊天中启动续跑，Agent 重新绑定并观察同一窗口。
+- Android 调试包和单元测试、iOS 模拟器和设备架构构建、Gateway 与 Electron 接管回归均通过。两端模拟器已从 App 完成 xopc Link 配对。移动端接管媒体、点击和交还的端到端结果仍待验收。
+- iOS 与 Android 真机验收待设备可用后执行。各端用签名 Electron 分别跑 WebRTC 直连和强制 TURN，从手机开始协商记录首帧及 DataChannel 就绪时间。按实际选中的 ICE 候选对分组，每组至少测 30 次可信点击到夹具画面变化的时间，记录成功率、P50 和 P95。每轮记录释放确认、唯一的续跑输入和 Agent 在同一窗口上的新观察。

@@ -3,7 +3,7 @@ import { EndpointContextStore } from '../../endpoint-tools/context-store.js';
 import { createEndpointPrincipal } from '../../storage/sqlite/endpoint-principal-repository.js';
 import { getSessionInputById } from '../../storage/sqlite/session-input-repository.js';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,6 +25,13 @@ import { ProjectService } from '../../projects/project-service.js';
 import { SessionEnvironmentService } from '../../execution-environments/session-environment-service.js';
 import { createHonoApp } from '../hono/app.js';
 import type { GatewayService } from '../service.js';
+
+import { resolveMediaBufferPath, saveMediaBuffer } from '../../media/store.js';
+import { SessionIndex } from '../../session/index.js';
+import { createConversation } from '../../storage/sqlite/conversation-repository.js';
+import { resetSessionRecord } from '../../storage/sqlite/session-repository.js';
+import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
+import { GatewaySessionsApi } from '../service/sessions-api.js';
 
 vi.mock('../../providers/index.js', async importOriginal => ({ ...await importOriginal<object>(), resolveModel: () => ({ id: 'model' }) }));
 vi.mock('../../providers/model-thinking.js', () => ({ getModelThinking: () => ({ options: ['off'] }) }));
@@ -314,3 +321,66 @@ it('receives strict first inputs through a listening authenticated Gateway, repl
     closeXopcDatabase(); resetXopcDatabaseSingletonForTest(); rmSync(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+it('acknowledges authenticated deletion and cleans media retained in the deleted history', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xopc-delete-http-'));
+  vi.stubEnv('XOPC_STATE_DIR', dir);
+  resetXopcDatabaseSingletonForTest();
+  openXopcDatabase({ path: join(dir, 'xopc.db') });
+  const token = 'session-delete-test-token';
+  const config = ConfigSchema.parse({ gateway: { auth: { mode: 'token', token } } });
+  const sessionIndex = new SessionIndex({ config });
+  const evictSessionAgent = vi.fn();
+  const sessions = new GatewaySessionsApi({
+    sessionIndex,
+    getAgentService: () => ({ evictSessionAgent }) as GatewayService['agentService'],
+    getActiveWebchatRunId: () => undefined,
+    listActiveWebchatRuns: () => [],
+    listActiveExecutions: () => [],
+  });
+  const service = {
+    currentConfig: config,
+    getResolvedAuth: () => ({ mode: 'token', token }),
+    getAuthToken: () => token,
+    isGatewayReady: () => true,
+    getExtensionLoader: () => null,
+    sessions,
+  } as unknown as GatewayService;
+  const app = createHonoApp({ service });
+  const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
+  try {
+    if (!server.listening) await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing listener');
+    const id = randomUUID();
+    const sharedId = randomUUID();
+    createConversation({ agentId: 'main' }, dir, id);
+    createConversation({ agentId: 'main' }, dir, sharedId);
+    const retired = await saveMediaBuffer(Buffer.from('attachment from before reset'), { bucket: 'inbound', originalFilename: 'retired.txt' });
+    const shared = await saveMediaBuffer(Buffer.from('attachment shared with another session'), { bucket: 'inbound', originalFilename: 'shared.txt' });
+    appendTranscriptEntry(id, { role: 'user', content: [
+      { type: 'text', text: shared.uri },
+      { type: 'text', text: retired.uri },
+    ] });
+    resetSessionRecord(id, dir);
+    appendTranscriptEntry(id, { role: 'user', content: shared.uri });
+    appendTranscriptEntry(sharedId, { role: 'user', content: shared.uri });
+
+    const url = `http://127.0.0.1:${address.port}/api/sessions/${id}`;
+    expect((await fetch(url, { method: 'DELETE' })).status).toBe(401);
+    const response = await fetch(url, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(await response.json()).toEqual({ deleted: true });
+    expect(getSessionMetadata(id)).toBeNull();
+    expect(evictSessionAgent).toHaveBeenCalledWith(id);
+
+    await vi.waitFor(() => expect(existsSync(resolveMediaBufferPath(retired.id, 'inbound'))).toBe(false));
+    expect(existsSync(resolveMediaBufferPath(shared.id, 'inbound'))).toBe(true);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    closeXopcDatabase();
+    resetXopcDatabaseSingletonForTest();
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

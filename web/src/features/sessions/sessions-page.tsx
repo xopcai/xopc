@@ -19,6 +19,7 @@ import useSWR from 'swr';
 
 import { PageTabs } from '@/components/ui/page-tabs';
 import { SettingsPageFrame, SettingsPageHeader } from '@/features/settings/settings-page-layout';
+import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
 import { SessionCard, type SessionCardAction } from '@/features/sessions/session-card';
 import { agentOptionFromOptions, resolveSessionAgentId } from '@/features/sessions/session-agent-resolve';
@@ -27,7 +28,6 @@ import { SessionConfigSection } from '@/features/settings/session-config-section
 import { SessionDetailDrawer } from '@/features/sessions/session-detail-drawer';
 import {
   archiveSession,
-  deleteSession,
   exportSessionJson,
   getSessionDetail,
   getSessionStats,
@@ -36,6 +36,7 @@ import {
   unarchiveSession,
   unpinSession,
 } from '@/features/sessions/session-api';
+import { deleteSessionOptimistically, useSessionDeletions } from '@/features/sessions/session-deletions';
 import type { SessionDetail, SessionMetadata, SessionStats } from '@/features/sessions/session.types';
 import { Button } from '@/components/ui/button';
 import {
@@ -219,6 +220,12 @@ export function SessionsPage() {
     confirmOpen,
     confirmKey,
   } = ui;
+  const deletions = useSessionDeletions();
+  const visibleSessions = deletions.size ? sessions.filter((row) => !deletions.has(row.key)) : sessions;
+  // Pending deletions still occupy an offset until the gateway acknowledges them.
+  const nextOffset = deletions.size
+    ? sessions.filter((row) => deletions.get(row.key) !== 'deleted').length
+    : sessions.length;
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -312,9 +319,14 @@ export function SessionsPage() {
 
   useEffect(() => {
     if (!hasToken || activeTab !== 'sessions') return;
-    void getSessionStats()
-      .then((st) => dispatch({ type: 'patch', patch: { stats: st } }))
-      .catch(() => {});
+    const refreshStats = () => {
+      void getSessionStats()
+        .then((st) => dispatch({ type: 'patch', patch: { stats: st } }))
+        .catch(() => {});
+    };
+    refreshStats();
+    window.addEventListener('session-deleted', refreshStats);
+    return () => window.removeEventListener('session-deleted', refreshStats);
   }, [hasToken, activeTab]);
 
   useEffect(() => {
@@ -354,14 +366,14 @@ export function SessionsPage() {
     try {
       const result = await listSessions({
         limit: PAGE_LIMIT,
-        offset: sessions.length,
+        offset: nextOffset,
         ...(debouncedSearch ? { search: debouncedSearch } : {}),
         ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
         ...(channelFilter ? { channel: channelFilter } : {}),
       });
       dispatch({
         type: 'patch',
-        patch: { sessions: [...sessions, ...result.items], hasMore: result.hasMore },
+        patch: { sessions: [...new Map([...sessions, ...result.items].map((row) => [row.key, row])).values()], hasMore: result.hasMore },
       });
     } catch (e) {
       dispatch({ type: 'patch', patch: { error: e instanceof Error ? e.message : s.loadError } });
@@ -372,7 +384,8 @@ export function SessionsPage() {
     hasToken,
     loading,
     hasMore,
-    sessions.length,
+    nextOffset,
+    sessions,
     debouncedSearch,
     statusFilter,
     channelFilter,
@@ -467,20 +480,9 @@ export function SessionsPage() {
 
   const runDelete = async (key: string) => {
     try {
-      await deleteSession(key);
-      dispatch({
-        type: 'patch',
-        patch: {
-          sessions: sessions.filter((row) => row.key !== key),
-          detailSession: detailSession?.key === key ? null : detailSession,
-          ...(detailSession?.key === key ? { detailOpen: false } : {}),
-        },
-      });
-      void getSessionStats()
-        .then((st) => dispatch({ type: 'patch', patch: { stats: st } }))
-        .catch(() => {});
+      await deleteSessionOptimistically(key);
     } catch {
-      /* ignore */
+      showComposerNotification('warning', s.deleteError);
     }
   };
 
@@ -663,7 +665,7 @@ export function SessionsPage() {
         ) : null}
 
         <div className="flex items-center justify-between gap-2">
-          <p className="text-xs text-fg-muted">{interpolate(s.sessionCount, { count: sessions.length })}</p>
+          <p className="text-xs text-fg-muted">{interpolate(s.sessionCount, { count: visibleSessions.length })}</p>
           <SlidingTabList className={segmentedTrackClassName} role="group" aria-label={s.layoutToggleGroup} indicatorClassName="rounded-pill bg-surface-panel shadow-sm dark:ring-1 dark:ring-edge-strong/40">
             <Button
               type="button"
@@ -698,7 +700,7 @@ export function SessionsPage() {
           </SlidingTabList>
         </div>
 
-        {loading && sessions.length === 0 ? (
+        {loading && visibleSessions.length === 0 ? (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {Array.from({ length: 6 }).map((_, i) => (
               <div
@@ -707,7 +709,7 @@ export function SessionsPage() {
               />
             ))}
           </div>
-        ) : sessions.length === 0 ? (
+        ) : visibleSessions.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-2xl bg-surface-base py-16 text-center dark:bg-surface-hover/25">
             <FolderOpen className="mb-3 size-12 text-fg-disabled" strokeWidth={1.25} aria-hidden />
             <p className="text-base font-semibold text-fg">{s.noSessions}</p>
@@ -731,7 +733,7 @@ export function SessionsPage() {
               )}
               data-debounced-query={debouncedSearch || undefined}
             >
-              {sessions.map((session) => {
+              {visibleSessions.map((session) => {
                 const sessionAgentId = resolveSessionAgentId(session, defaultAgentId);
                 const sessionAgent = agentOptionFromOptions(sessionAgentId, agentItems);
                 return (
@@ -750,15 +752,15 @@ export function SessionsPage() {
                 );
               })}
             </div>
-            {hasMore ? (
-              <div className="flex justify-center pt-2">
-                <Button type="button" variant="secondary" disabled={loading} onClick={() => void loadMore()}>
-                  {s.loadMore}
-                </Button>
-              </div>
-            ) : null}
           </>
         )}
+        {hasMore ? (
+          <div className="flex justify-center pt-2">
+            <Button type="button" variant="secondary" disabled={loading} onClick={() => void loadMore()}>
+              {s.loadMore}
+            </Button>
+          </div>
+        ) : null}
         </SessionsTabPanel>
       </SettingsPageFrame>
 
@@ -767,7 +769,7 @@ export function SessionsPage() {
         const detailAgent = detailAgentId ? agentOptionFromOptions(detailAgentId, agentItems) : undefined;
         return (
           <SessionDetailDrawer
-            open={detailOpen}
+            open={detailOpen && !(detailSession && deletions.has(detailSession.key))}
             loading={detailLoading}
             session={detailSession}
             sessionAgentId={detailAgentId}

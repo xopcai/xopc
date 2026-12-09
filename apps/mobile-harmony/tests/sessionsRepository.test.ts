@@ -52,12 +52,30 @@ describe('session manager Gateway requests', () => {
     expect(mock.request.mock.calls.map(([path]) =>
       Object.fromEntries(new URL(path, 'https://gateway.invalid').searchParams)).filter(query => !query.status)).toEqual(
       ['0', '4', '10'].map(offset => ({ limit: '20', offset, rootConversationsOnly: 'true', excludeArchived: 'true',
-        excludeAutomationRuns: 'true', sortBy: 'updatedAt', sortOrder: 'desc', search: '' })));
+        excludeAutomationRuns: 'true', sortBy: 'updatedAt', sortOrder: 'desc', search: '',
+        ...(offset === '0' ? { view: 'mobile', sidebar: 'true' } : {}) })));
     expect(mock.request.mock.calls.map(([path]) =>
       Object.fromEntries(new URL(path, 'https://gateway.invalid').searchParams)).find(query => query.status))
       .toMatchObject({ offset: '0', status: 'pinned', rootConversationsOnly: 'true', excludeAutomationRuns: 'true' });
     expect(mock.cacheWrite).toHaveBeenCalledWith('gateway', 'device', page);
     expect(mock.cacheWrite).toHaveBeenCalledTimes(1);
+  });
+  it('uses one request for a mobile sidebar page and forwards the cursor', async () => {
+    mock.currentProfile.mockReturnValue({ gatewayId: 'gateway', deviceId: 'device' });
+    const row = (key: string, status: string) => ({ key, status, messageCount: 1, updatedAt: '2026-11-17T00:00:00Z' });
+    const first = [row('pinned', 'pinned'), row('first', 'active')];
+    mock.request.mockResolvedValueOnce(JSON.stringify({ view: 'mobile', items: first, hasMore: true, nextCursor: 'page-two' }))
+      .mockResolvedValueOnce(JSON.stringify({ view: 'mobile', items: [row('second', 'active')], hasMore: false, nextCursor: null }));
+    mock.cacheWrite.mockResolvedValue(undefined);
+    const repo = new XopcChatRepository();
+    const page = await repo.refreshRecent('assistant');
+    expect(mock.request).toHaveBeenCalledTimes(1);
+    expect(page).toMatchObject({ items: first, nextOffset: 2, nextCursor: 'page-two' });
+    const next = await repo.recentPage(page.nextOffset!, page.nextCursor!, 'assistant');
+    expect(next).toMatchObject({ items: [{ key: 'second' }], nextOffset: null });
+    const query = new URL(mock.request.mock.calls[1][0], 'https://gateway.invalid').searchParams;
+    expect(Object.fromEntries(query)).toMatchObject({ view: 'mobile', sidebar: 'true', cursor: 'page-two', excludeConversationId: 'assistant' });
+    expect(query.has('status')).toBe(false);
   });
   it('combines scoped history filters and search on the Gateway', async () => {
     const repo = new XopcChatRepository();
@@ -95,12 +113,15 @@ describe('session manager Gateway requests', () => {
     }
   });
   it('encodes stable conversation ids and uses the existing action API without new routes', async () => {
+    mock.request.mockResolvedValueOnce('{}').mockResolvedValueOnce('{"deleted":true}');
     const repo = new XopcChatRepository(); await repo.rename('id/a?', 'Renamed'); await repo.action('id/a?', 'delete'); await repo.action('id/a?', 'unarchive');
     expect(mock.request.mock.calls).toEqual([
       ['/api/sessions/id%2Fa%3F/rename', 'POST', '{"name":"Renamed"}'],
       ['/api/sessions/id%2Fa%3F', 'DELETE', '{}'],
       ['/api/sessions/id%2Fa%3F/unarchive', 'POST', '{}'],
     ]);
+    mock.request.mockResolvedValueOnce('{"deleted":false}');
+    await expect(repo.action('id', 'delete')).rejects.toThrow('DELETE_FAILED');
     await expect(repo.action('id', 'arbitrary')).rejects.toThrow('INVALID_ACTION');
   });
 });

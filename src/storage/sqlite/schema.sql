@@ -3533,6 +3533,9 @@ CREATE INDEX idx_sessions_agent_updated ON sessions(agent_id, updated_at DESC);
 
 CREATE INDEX idx_sessions_last_interaction ON sessions(last_interaction_at DESC);
 
+CREATE INDEX idx_sessions_mobile_recent ON sessions(updated_at DESC, conversation_id ASC)
+  WHERE hidden_from_session_list = 0 AND status != 'archived' AND message_count > 0;
+
 CREATE INDEX idx_sessions_parent ON sessions(parent_conversation_id);
 
 CREATE INDEX idx_sessions_project ON sessions(project_id, updated_at DESC);

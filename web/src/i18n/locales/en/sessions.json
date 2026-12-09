@@ -37,6 +37,7 @@
     "renameFailed": "Could not rename the conversation.",
     "export": "Export JSON",
     "delete": "Delete",
+    "deleteError": "Could not delete conversation",
     "deleteSessionTitle": "Delete session?",
     "deleteSessionMessage": "Delete “{{name}}”? This cannot be undone.",
     "cancel": "Cancel",

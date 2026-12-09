@@ -42,6 +42,8 @@ type AXError = i32;
 const K_AX_ERROR_SUCCESS: AXError = 0;
 const K_AX_VALUE_CGPOINT_TYPE: u32 = 1;
 const K_AX_VALUE_CGSIZE_TYPE: u32 = 2;
+const CG_DOCK_WINDOW_LEVEL_KEY: i32 = 7;
+const CG_CURSOR_WINDOW_LEVEL_KEY: i32 = 19;
 
 const XOPC_SYNTHETIC_EVENT_TAG: i64 = 0x584F_5043; // "XOPC"
 
@@ -81,6 +83,9 @@ unsafe extern "C" {
     fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
     fn AXUIElementCreateSystemWide() -> AXUIElementRef;
     fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> AXError;
+    fn AXUIElementCopyElementAtPosition(
+        application: AXUIElementRef, x: f32, y: f32, element: *mut AXUIElementRef,
+    ) -> AXError;
     fn AXUIElementCopyAttributeValue(
         element: AXUIElementRef,
         attribute: *const c_void,
@@ -101,6 +106,7 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
     fn CGWindowListCopyWindowInfo(option: u32, relative_to: CGWindowID) -> CFTypeRef;
+    fn CGWindowLevelForKey(key: i32) -> i32;
     fn CGEventPostToPid(pid: i32, event: *mut c_void);
     fn CGEventKeyboardSetUnicodeString(event: *mut c_void, len: usize, chars: *const u16);
     fn CGEventCreateScrollWheelEvent2(
@@ -307,10 +313,56 @@ fn require_mouse_window(window: &WindowEntry, point: CGPoint, mode: DeliveryMode
                 && dict_i64(&dict, "kCGWindowNumber").is_some_and(|id| Ok(id) == window.window_id.parse::<i64>()) {
                 return Ok(());
             }
+            if let (Some(pid), Some(layer)) = (pid.and_then(|value| i32::try_from(value).ok()), dict_i64(&dict, "kCGWindowLayer")) {
+                // WindowServer draws the cursor without receiving clicks there.
+                if layer == i64::from(unsafe { CGWindowLevelForKey(CG_CURSOR_WINDOW_LEVEL_KEY) })
+                    && owns_system_window(pid, b"/System/Library/PrivateFrameworks/SkyLight.framework/", b"/Resources/WindowServer")
+                {
+                    continue;
+                }
+                // The Dock can report full-display bounds even where it does not receive input.
+                if layer == i64::from(unsafe { CGWindowLevelForKey(CG_DOCK_WINDOW_LEVEL_KEY) })
+                    && owns_system_window(pid, b"/System/Library/CoreServices/Dock.app/", b"/Contents/MacOS/Dock")
+                    && ax_hit_matches(window, point)
+                {
+                    continue;
+                }
+            }
             break;
         }
     }
     Err(DriverError::Coded("COMPUTER_WINDOW_NOT_HIT"))
+}
+
+fn ax_hit_matches(window: &WindowEntry, point: CGPoint) -> bool {
+    let system = OwnedAxRef::take(unsafe { AXUIElementCreateSystemWide() });
+    if system.as_ptr().is_null() {
+        return false;
+    }
+    let mut hit = ptr::null();
+    let result = unsafe { AXUIElementCopyElementAtPosition(system.as_ptr(), point.x as f32, point.y as f32, &mut hit) };
+    if result != K_AX_ERROR_SUCCESS || hit.is_null() {
+        return false;
+    }
+    let hit = OwnedAxRef::take(hit);
+    let mut pid = 0;
+    if unsafe { AXUIElementGetPid(hit.as_ptr(), &mut pid) } != K_AX_ERROR_SUCCESS || pid as u32 != window.pid {
+        return false;
+    }
+    let id = ax_copy_attr(hit.as_ptr(), "AXWindow")
+        .and_then(|parent| ax_window_id(parent.as_CFTypeRef()))
+        .or_else(|| ax_window_id(hit.as_ptr()));
+    id.is_some_and(|id| Ok(id) == window.window_id.parse::<u32>())
+}
+
+fn owns_system_window(pid: i32, directory: &[u8], executable_suffix: &[u8]) -> bool {
+    let mut path = [0; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let length = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+    if length <= 0 {
+        return false;
+    }
+    let path = path.split(|byte| *byte == 0).next().unwrap_or_default();
+    path.starts_with(directory) && path.ends_with(executable_suffix)
 }
 
 fn dict_string(dict: &CFDictionary<CFString, CFType>, key: &str) -> Option<String> {
@@ -680,12 +732,23 @@ impl PlatformBackend for MacOsBackend {
             .parse()
             .map_err(|_| DriverError::Coded("COMPUTER_INVALID_INPUT"))?;
         let ax_win = self.find_ax_window(window.pid, wid)?;
+        let app = OwnedAxRef::take(unsafe { AXUIElementCreateApplication(window.pid as i32) });
+        if app.as_ptr().is_null() {
+            return Err(DriverError::Coded("COMPUTER_WINDOW_NOT_FOCUSED"));
+        }
+        let frontmost = CFString::new("AXFrontmost");
         let action = CFString::new("AXRaise");
-        let _ = unsafe {
+        let raised = unsafe {
+            AXUIElementSetAttributeValue(
+                app.as_ptr(), frontmost.as_concrete_TypeRef() as *const c_void,
+                CFBoolean::true_value().as_CFTypeRef(),
+            );
             AXUIElementPerformAction(ax_win.as_ptr(), action.as_concrete_TypeRef() as *const c_void)
         };
-        let _ = self.prepare_app(&window.app_id);
-        Ok(())
+        if raised == K_AX_ERROR_SUCCESS {
+            return Ok(());
+        }
+        require_keyboard_window(window, DeliveryMode::ManagedForeground)
     }
 
     fn inspect_ax(&self, window: &WindowEntry, opts: &AxInspectOptions) -> DriverResult<AxSnapshot> {

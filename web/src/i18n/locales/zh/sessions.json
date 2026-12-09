@@ -37,6 +37,7 @@
     "renameFailed": "无法重命名对话。",
     "export": "导出 JSON",
     "delete": "删除",
+    "deleteError": "删除会话失败",
     "deleteSessionTitle": "删除会话？",
     "deleteSessionMessage": "确定删除「{{name}}」吗？此操作不可恢复。",
     "cancel": "取消",

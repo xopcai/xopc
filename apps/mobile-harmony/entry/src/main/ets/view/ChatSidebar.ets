@@ -54,6 +54,7 @@ export struct XopcChatSidebar {
   @Param drawerWidth: number = 0;
   @Param interactive: boolean = false;
   @Param recentConversations: XopcSessionItem[] = [];
+  @Param hiddenConversationIds: string[] = [];
   @Param selectedConversationId: string = '';
   @Param recentLoading: boolean = false;
   @Param recentHasMore: boolean = false;
@@ -172,15 +173,19 @@ export struct XopcChatSidebar {
     return !this.hasActiveRunFor(item);
   }
 
+  private visibleItems(items: XopcSessionItem[]): XopcSessionItem[] {
+    return items.filter((item: XopcSessionItem): boolean => !this.hiddenConversationIds.includes(item.key));
+  }
+
   private activePinnedItems(): XopcSessionItem[] {
     if (this.display.groupBy === 'projects' && this.display.projectsLoaded) {
-      return this.display.pinnedSessions;
+      return this.visibleItems(this.display.pinnedSessions);
     }
-    return this.recentConversations.filter((item: XopcSessionItem): boolean => item.status === 'pinned');
+    return this.visibleItems(this.recentConversations).filter((item: XopcSessionItem): boolean => item.status === 'pinned');
   }
 
   private unpinnedRecentItems(): XopcSessionItem[] {
-    return this.recentConversations.filter((item: XopcSessionItem): boolean => item.status !== 'pinned');
+    return this.visibleItems(this.recentConversations).filter((item: XopcSessionItem): boolean => item.status !== 'pinned');
   }
 
   private recentPeriodRows(): XopcSidebarRecentRow[] {
@@ -197,6 +202,16 @@ export struct XopcChatSidebar {
 
   private activeProjectId(): string {
     return this.display.activeProjectIdFor(this.selectedConversationId, this.recentConversations);
+  }
+
+  private visibleProjectGroup(group: XopcSidebarProjectGroup): XopcSidebarProjectGroup {
+    const sessions = this.visibleItems(group.sessions);
+    return {
+      project: group.project,
+      sessions,
+      sessionTotal: Math.max(sessions.length, group.sessionTotal - (group.sessions.length - sessions.length)),
+      sessionHasMore: group.sessionHasMore,
+    };
   }
 
   private visibleProjectSessions(group: XopcSidebarProjectGroup, activeProjectId: string): XopcSessionItem[] {
@@ -728,7 +743,7 @@ export struct XopcChatSidebar {
         List({ space: 2 }) {
           if (this.display.archivedOnly) {
             ListItem() { this.sectionHeading($r('app.string.sessions_archived'), true, false) }
-            ForEach(this.display.archivedConversations,
+            ForEach(this.visibleItems(this.display.archivedConversations),
               (item: XopcSessionItem): void => { ListItem() { this.historyEntry(item, true) } },
               (item: XopcSessionItem): string => 'archived:' + item.key)
             if (this.display.archivedLoading) {
@@ -747,7 +762,7 @@ export struct XopcChatSidebar {
                     else this.onLoadMoreArchived();
                   })
               }
-            } else if (this.display.archivedConversations.length === 0) {
+            } else if (this.visibleItems(this.display.archivedConversations).length === 0) {
               ListItem() {
                 Text($r('app.string.sidebar_archived_empty')).fontSize(14).fontColor(this.colors.secondary)
                   .width('100%').padding({ left: 12, right: 12, top: 14 })
@@ -774,7 +789,7 @@ export struct XopcChatSidebar {
               (group: XopcSidebarProjectGroup, index: number): void => {
                 ListItem() {
                   this.projectGroupBlock(
-                    group,
+                    this.visibleProjectGroup(group),
                     index,
                     this.activeProjectId(),
                     new Set<string>(this.activePinnedItems().map((p: XopcSessionItem): string => p.key)),
@@ -799,7 +814,7 @@ export struct XopcChatSidebar {
               }
             }
 
-            if (this.display.inboxSessions.length > 0) {
+            if (this.visibleItems(this.display.inboxSessions).length > 0) {
               ListItem() {
                 Button({ type: ButtonType.Normal }) {
                   Row({ space: 6 }) {
@@ -811,7 +826,7 @@ export struct XopcChatSidebar {
                       .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
                       .layoutWeight(1).textAlign(TextAlign.Start)
                     if (this.display.inboxCollapsed) {
-                      Text(String(this.display.inboxSessions.length)).fontSize(11.5).fontColor(this.colors.tertiary)
+                      Text(String(this.visibleItems(this.display.inboxSessions).length)).fontSize(11.5).fontColor(this.colors.tertiary)
                     }
                   }.width('100%').alignItems(VerticalAlign.Center)
                 }.id('chat-sidebar-standalone-toggle').width('100%').height(34)
@@ -820,7 +835,7 @@ export struct XopcChatSidebar {
               }
               if (!this.display.inboxCollapsed) {
                 ForEach(
-                  this.display.inboxSessions.filter((item: XopcSessionItem): boolean => item.status !== 'pinned'),
+                  this.visibleItems(this.display.inboxSessions).filter((item: XopcSessionItem): boolean => item.status !== 'pinned'),
                   (item: XopcSessionItem): void => { ListItem() { this.historyEntry(item, false) } },
                   (item: XopcSessionItem): string => 'inbox:' + item.key,
                 )
@@ -828,7 +843,7 @@ export struct XopcChatSidebar {
             }
 
             if (!this.display.projectsLoading && this.display.projectsError.length === 0
-              && this.display.projectGroups.length === 0 && this.display.inboxSessions.length === 0
+              && this.display.projectGroups.length === 0 && this.visibleItems(this.display.inboxSessions).length === 0
               && this.activePinnedItems().length === 0) {
               ListItem() {
                 Text($r('app.string.sidebar_no_conversations')).fontSize(14).fontColor(this.colors.secondary)

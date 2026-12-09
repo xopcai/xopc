@@ -1,4 +1,5 @@
 import { rmSync } from 'node:fs';
+import { setImmediate } from 'node:timers/promises';
 
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { TASK_RESULT_DELIVERY_TYPE, TurnOutcomeDeliverableSchema, parseTaskResultDelivery } from '@xopcai/gateway-contract';
@@ -149,6 +150,24 @@ export async function deleteMediaUris(uris: Iterable<string>, options?: { strict
     } catch (error) {
       if (options?.strict) throw error;
     }
+  }
+}
+
+export async function deleteMediaForDeletedConversation(conversationId: string): Promise<void> {
+  // Deletion archives transcript rows, so cleanup can read them after the HTTP response.
+  await setImmediate();
+  if (!isXopcDatabaseOpen()) return;
+  const rows = getSqliteDatabase().prepare(
+    `SELECT e.payload_json FROM transcripts t
+     JOIN transcript_entries e ON e.transcript_id = t.transcript_id
+     WHERE t.conversation_id = ? AND t.archive_reason IN ('delete', 'reset', 'stale')
+       AND instr(e.payload_json, 'media://') > 0`,
+  ).all(conversationId) as Array<{ payload_json: string }>;
+  const uris = collectMediaUrisFromValues(rows.map((row) => JSON.parse(row.payload_json)));
+  for (const uri of uris) {
+    await setImmediate();
+    if (!isXopcDatabaseOpen()) return;
+    await deleteMediaUris([uri]);
   }
 }
 

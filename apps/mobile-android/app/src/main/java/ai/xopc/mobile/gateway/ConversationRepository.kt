@@ -43,8 +43,10 @@ data class ConversationTaskChild(val taskId: String, val title: String, val phas
   val runStatus: String?, val activeConversationId: String?)
 data class ConversationTaskGroup(val total: Int, val activeCount: Int, val items: List<ConversationTaskChild>)
 data class ConversationPage(val items: List<ConversationSummary>, val remoteCount: Int, val hasMore: Boolean,
-  val taskGroups: Map<String, ConversationTaskGroup> = emptyMap())
-internal data class RecentConversationPage(val items: List<ConversationSummary>, val nextOffset: Int?)
+  val taskGroups: Map<String, ConversationTaskGroup> = emptyMap(), val mobileView: Boolean = false,
+  val nextCursor: String? = null)
+internal data class RecentConversationPage(val items: List<ConversationSummary>, val nextOffset: Int?,
+  val nextCursor: String? = null)
 data class ConversationShareMessage(val id: String, val role: String, val markdown: String)
 data class ConversationShareAttachment(val id: String, val fileName: String)
 data class ConversationSharePreview(val conversationId: String, val transcriptId: String,
@@ -743,7 +745,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
   }
 
   fun list(search: String = "", offset: Int = 0, limit: Int = 20,
-    scope: ConversationHistoryScope? = null, pinnedOnly: Boolean = false): ConversationPage {
+    scope: ConversationHistoryScope? = null, pinnedOnly: Boolean = false, mobileView: Boolean = false,
+    cursor: String? = null, sidebar: Boolean = false, excludedId: String? = null): ConversationPage {
     require(offset >= 0 && limit in 1..100)
     val roots = if (search.isBlank() || scope is ConversationHistoryScope.Expert) "&rootConversationsOnly=true" else ""
     val filters = when (scope) {
@@ -754,19 +757,34 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       is ConversationHistoryScope.Expert -> "&excludeArchived=true&sources=workbench&purposes=chat&activity=manual&agentId=" + encode(scope.id)
     }
     val status = if (pinnedOnly) "&status=pinned" else ""
-    val query = "?limit=$limit&offset=$offset$filters$roots$status&sortBy=updatedAt&sortOrder=desc&search=${encode(search.trim())}"
+    val query = buildString {
+      append("?limit=$limit&offset=$offset$filters$roots$status&sortBy=updatedAt&sortOrder=desc&search=${encode(search.trim())}")
+      if (mobileView) {
+        append("&view=mobile")
+        if (sidebar) append("&sidebar=true")
+        cursor?.let { append("&cursor=").append(encode(it)) }
+        excludedId?.let { append("&excludeConversationId=").append(encode(it)) }
+      }
+    }
     val remote = parseList(gateway.request("/api/sessions$query"))
+    require(cursor == null || (remote.mobileView && cursor != remote.nextCursor)) { "INVALID_SESSION_LIST_CURSOR" }
     val items = if (scope is ConversationHistoryScope.Expert) remote.items.filterNot { it.agentSetup } else remote.items
     return remote.copy(items = (if (offset == 0 && scope == null) localDrafts(search) else emptyList()) + items)
   }
 
-  internal suspend fun recent(startOffset: Int = 0): RecentConversationPage {
+  internal suspend fun recent(startOffset: Int = 0, cursor: String? = null, excludedId: String? = null): RecentConversationPage {
     val recent = mutableListOf<ConversationSummary>()
     val seen = mutableSetOf<String>()
     var offset = startOffset
     var hasMore: Boolean
     do {
-      val page = runInterruptible(Dispatchers.IO) { list(offset = offset, scope = ConversationHistoryScope.Recent) }
+      val page = runInterruptible(Dispatchers.IO) {
+        list(offset = offset, scope = ConversationHistoryScope.Recent, mobileView = offset == 0 || cursor != null,
+          cursor = cursor, sidebar = true, excludedId = excludedId)
+      }
+      if (page.mobileView) {
+        return RecentConversationPage(page.items, (offset + page.remoteCount).takeIf { page.hasMore }, page.nextCursor)
+      }
       recent += page.items.filter { it.isRecentSidebarCandidate && seen.add(it.id) }
       offset += page.remoteCount
       hasMore = page.hasMore && page.remoteCount > 0
@@ -1715,7 +1733,11 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         }
         taskGroups[id] = ConversationTaskGroup(total, activeCount, children)
       }
-      return ConversationPage(parsed, parsed.size, root.getBoolean("hasMore") && parsed.isNotEmpty(), taskGroups)
+      val mobileView = root.optString("view") == "mobile"
+      val nextCursor = (root.opt("nextCursor") as? String)?.takeIf(String::isNotBlank)
+      val hasMore = root.getBoolean("hasMore") && parsed.isNotEmpty()
+      require(!mobileView || hasMore == (nextCursor != null)) { "INVALID_SESSION_LIST" }
+      return ConversationPage(parsed, parsed.size, hasMore, taskGroups, mobileView, nextCursor)
     }
 
     fun parseSharePreview(conversationId: String, raw: String): ConversationSharePreview {

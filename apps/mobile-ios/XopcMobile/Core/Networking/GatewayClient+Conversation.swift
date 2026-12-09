@@ -3,6 +3,7 @@ import Foundation
 struct RecentConversationPage {
     let items: [ConversationSummary]
     let nextOffset: Int?
+    var nextCursor: String?
 }
 
 extension GatewayServing {
@@ -24,7 +25,13 @@ extension GatewayServing {
 }
 
 extension GatewayClient {
-    func fetchSidebarConversations(startOffset: Int) async throws -> RecentConversationPage {
+    func fetchSidebarConversations(startOffset: Int, cursor: String? = nil, excluding: String? = nil) async throws -> RecentConversationPage {
+        if (startOffset == 0 || cursor != nil), let page = try await fetchMobileConversations(
+            scope: .recent, cursor: cursor, sidebar: true, excluding: excluding
+        ) {
+            return RecentConversationPage(items: page.items, nextOffset: page.hasMore ? startOffset + page.items.count : nil,
+                                          nextCursor: page.nextCursor)
+        }
         guard startOffset == 0 else { return try await fetchRecentConversations(startOffset: startOffset) }
         async let recents = fetchRecentConversations()
         var pinned: [ConversationSummary] = []
@@ -294,7 +301,8 @@ extension GatewayClient {
     }
 
     func deleteConversation(id: String) async throws {
-        let _: IgnoredResponse = try await request(path: "/api/sessions/\(id)", method: "DELETE")
+        let response: ConversationDeleteResponse = try await request(path: "/api/sessions/\(id)", method: "DELETE")
+        guard response.deleted else { throw GatewayClientError.server("无法删除对话") }
     }
 
     func handoffConversation(
@@ -331,6 +339,10 @@ private struct TaskConversationCreation: Decodable {
 struct ProjectEnvironmentOptions: Decodable, Sendable {
     let localAvailable: Bool
     let worktreeUnavailableReason: String?
+}
+
+private struct ConversationDeleteResponse: Decodable {
+    let deleted: Bool
 }
 
 private struct ProjectEnvironmentOptionsResponse: Decodable {

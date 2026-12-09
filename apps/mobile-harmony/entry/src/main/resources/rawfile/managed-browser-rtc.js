@@ -173,6 +173,7 @@
     lastVideoWidth = 0;
     lastVideoHeight = 0;
     takeoverId = '';
+    document.body.style.cursor = '';
     takeoverActive = false;
     takeoverPresented = false;
     takeoverSequence = 0;
@@ -183,6 +184,7 @@
   async function start(ice, enableDataChannel, desktopRequest) {
     if (peer) return;
     takeoverId = desktopRequest || '';
+    document.body.style.cursor = takeoverId ? 'pointer' : '';
     setPrivacy(false);
     peer = new RTCPeerConnection(ice || { iceServers: [] });
     const transceiver = peer.addTransceiver('video', { direction: 'recvonly' });

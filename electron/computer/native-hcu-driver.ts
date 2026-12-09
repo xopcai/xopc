@@ -69,8 +69,7 @@ const WindowEntrySchema = z.object({
 
 function matchesTakeoverWindow(window: z.infer<typeof WindowEntrySchema>, target: ComputerTarget): boolean {
   return window.pid === target.pid && window.appId === target.appId && window.processIdentity === target.processIdentity
-    && window.windowId === target.windowId && window.isOnScreen && window.onCurrentSpace && !window.isChildSurface
-    && hash(JSON.stringify(window.bounds)) === target.geometryRevision;
+    && window.windowId === target.windowId && window.isOnScreen && window.onCurrentSpace && !window.isChildSurface;
 }
 
 const AxSnapshotSchema = z.object({
@@ -748,21 +747,26 @@ export class NativeHcuDriver implements ComputerDriver {
     await this.readTakeoverWindow(target, signal);
   }
 
-  private async readTakeoverWindow(target: ComputerTarget, signal: AbortSignal) {
+  private async readTakeoverWindow(target: ComputerTarget, signal: AbortSignal, requireOriginalGeometry = true) {
     await this.ensureStarted();
     const { windows } = z.object({ windows: z.array(WindowEntrySchema) }).parse(
       await this.rpc('list_windows', { pid: target.pid, includeChildSurfaces: false }, signal),
     );
     const window = windows.find(candidate => matchesTakeoverWindow(candidate, target));
-    if (!window) throw new Error('COMPUTER_TAKEOVER_TARGET_CHANGED');
+    if (!window || requireOriginalGeometry && hash(JSON.stringify(window.bounds)) !== target.geometryRevision) {
+      throw new Error('COMPUTER_TAKEOVER_TARGET_CHANGED');
+    }
     return window;
   }
 
   async resolveTakeoverTarget(target: ComputerTarget, signal: AbortSignal): Promise<ComputerTarget> {
-    const windowRef = hash(`${this.referenceSalt}:${target.processIdentity}:${target.windowId}`).slice(0, 24);
-    const current = await this.resolveTarget(target.appId, signal, { prepare: false, windowRef });
-    if (current.pid !== target.pid || current.appId !== target.appId || current.processIdentity !== target.processIdentity
-      || current.windowId !== target.windowId) throw new Error('COMPUTER_TAKEOVER_TARGET_CHANGED');
+    this.windowsInputObservation = undefined;
+    await this.syncScope([...new Set([...this.allowedAppIds, target.appId])], this.deliveryMode);
+    const window = await this.readTakeoverWindow(target, signal, false);
+    const current = { ...target, width: Math.round(window.bounds.width), height: Math.round(window.bounds.height),
+      geometryRevision: hash(JSON.stringify(window.bounds)) };
+    this.lastWindowBounds = window.bounds;
+    this.lastTarget = current;
     return current;
   }
 

@@ -16,6 +16,28 @@ const binary = join(
 );
 
 describe('NativeHcuDriver (Rust xopc-desktop-driver)', () => {
+  it('reopens the handed-back window by the original PID even with duplicate bundle IDs', async () => {
+    const driver = new NativeHcuDriver(binary, 'fixture', 'darwin', false);
+    const target = { appId: 'com.example.Editor', pid: 12, windowId: '42', processIdentity: 'original',
+      width: 800, height: 600, geometryRevision: 'original-geometry' };
+    const window = { ...target, bounds: { x: 20, y: 30, width: 900, height: 650 },
+      title: 'Original', isOnScreen: true, onCurrentSpace: true, layer: 0 };
+    const rpc = vi.fn(async (method: string) => method === 'list_windows'
+      ? { windows: [{ ...window, pid: 13, processIdentity: 'duplicate' }, window] }
+      : { ok: true });
+    Object.assign(driver, { ensureStarted: async () => {}, rpc });
+    const signal = new AbortController().signal;
+
+    await expect(driver.resolveTakeoverTarget(target, signal)).resolves.toMatchObject({
+      pid: target.pid, processIdentity: target.processIdentity, windowId: target.windowId, width: 900, height: 650,
+    });
+    expect(rpc).toHaveBeenLastCalledWith('list_windows', { pid: target.pid, includeChildSurfaces: false }, signal);
+    expect(rpc.mock.calls.map(([method]) => method)).not.toContain('list_apps');
+
+    rpc.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ windows: [{ ...window, processIdentity: 'reused-pid' }] });
+    await expect(driver.resolveTakeoverTarget(target, signal)).rejects.toThrow('COMPUTER_TAKEOVER_TARGET_CHANGED');
+  });
+
   it('validates Windows background shapes before dispatch', () => {
     const driver = new NativeHcuDriver(binary, 'fixture', 'win32', false);
     const point = { x: 10, y: 10 };

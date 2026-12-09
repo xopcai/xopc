@@ -1952,42 +1952,37 @@ final class GatewayPairingE2EUITests: XCTestCase {
                                         method: "POST", body: ["targetKind": "mobile"])
         let setup = try XCTUnwrap(created["setup"] as? [String: Any])
         let setupID = try XCTUnwrap(setup["id"] as? String)
-        let link = try XCTUnwrap(setup["universalLink"] as? String)
+        let link = try XCTUnwrap((setup["universalLinkV5"] ?? setup["universalLink"]) as? String)
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["XOPC_UI_TEST_LANGUAGE"] = "chinese"
         app.launch()
-        XCTAssertTrue(app.navigationBars["连接 Gateway"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["chat-header-sidebar"].exists)
-        if app.buttons["粘贴连接链接"].exists {
-            app.buttons["粘贴连接链接"].tap()
-        }
         let field = app.descendants(matching: .any)["gateway-pairing-link"]
+        if !field.exists {
+            let manual = app.descendants(matching: .any)["gateway-pairing-manual"]
+            XCTAssertTrue(manual.waitForExistence(timeout: 10))
+            manual.tap()
+        }
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         if let existing = field.value as? String, !existing.isEmpty {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
         }
         field.typeText(link)
-        app.buttons["连接 Gateway"].tap()
+        app.descendants(matching: .any)["gateway-pairing-submit"].tap()
 
         var pending: [String: Any]?
-        for _ in 0 ..< 15 {
+        for _ in 0 ..< 30 {
             let status = try await request(baseURL: baseURL, token: token,
                                            path: "/api/device-pairing/setups/\(setupID)")
             pending = status["request"] as? [String: Any]
             if pending != nil {
                 break
             }
-            let keychainError = app.staticTexts.matching(NSPredicate(
-                format: "label BEGINSWITH %@", "无法保存设备凭据"
-            )).firstMatch
-            if keychainError.exists {
-                XCTFail(keychainError.label)
-                return
-            }
-            if app.staticTexts["设备凭据已丢失，请重新扫码连接。"].exists {
-                XCTFail("The app lost its pairing credentials before submitting the request")
+            let pairingError = app.descendants(matching: .any)["gateway-pairing-error"]
+            if pairingError.exists {
+                XCTFail(pairingError.label)
                 return
             }
             try await Task.sleep(for: .seconds(1))
@@ -2010,10 +2005,6 @@ final class GatewayPairingE2EUITests: XCTestCase {
             try await Task.sleep(for: .seconds(1))
         }
         XCTAssertEqual(result?["status"] as? String, "completed")
-        let editorDismissed = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == false"), object: app.navigationBars["连接 Gateway"]
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [editorDismissed], timeout: 10), .completed)
         XCTAssertTrue(app.buttons["chat-header-sidebar"].waitForExistence(timeout: 10))
         let testDeviceID = try XCTUnwrap(result?["deviceId"] as? String)
         _ = try await request(baseURL: baseURL, token: token,

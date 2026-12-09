@@ -210,6 +210,33 @@ extension DeviceEndpointHost {
         }
     }
 
+    func computerTakeoverFrames() -> AsyncStream<ComputerTakeoverSocketEvent> {
+        let (stream, continuation) = AsyncStream<ComputerTakeoverSocketEvent>.makeStream(bufferingPolicy: .bufferingNewest(64))
+        guard !retired else { continuation.finish(); return stream }
+        let id = UUID()
+        computerTakeoverObservers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeComputerTakeoverObserver(id) }
+        }
+        return stream
+    }
+
+    private func removeComputerTakeoverObserver(_ id: UUID) {
+        computerTakeoverObservers.removeValue(forKey: id)
+    }
+
+    func sendComputerTakeover(_ data: Data) async -> Bool {
+        guard computerTakeoverEnabled, claim != nil,
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return false }
+        do {
+            try await send("computer.takeover", payload)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     func browserPreviewFrames() -> AsyncStream<BrowserPreviewFrameMessage> {
         let (stream, continuation) = AsyncStream<BrowserPreviewFrameMessage>.makeStream(bufferingPolicy: .bufferingNewest(64))
         guard !retired else { continuation.finish(); return stream }

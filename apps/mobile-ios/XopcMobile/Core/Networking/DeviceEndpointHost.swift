@@ -25,6 +25,8 @@ actor DeviceEndpointHost {
     var pongWaiters: [UUID: CheckedContinuation<Void, Error>] = [:]
     var browserPreviewObservers: [UUID: AsyncStream<BrowserPreviewFrameMessage>.Continuation] = [:]
     var browserLiveObservers: [UUID: AsyncStream<BrowserLiveUpdatedEvent>.Continuation] = [:]
+    var computerTakeoverObservers: [UUID: AsyncStream<ComputerTakeoverSocketEvent>.Continuation] = [:]
+    var computerTakeoverEnabled = false
     private var backgroundedAtMs: Int64?
     private var backgroundLeaseExpired = false
     var lastCloseCode: Int?
@@ -91,6 +93,8 @@ actor DeviceEndpointHost {
             observer.finish()
         }
         browserLiveObservers.removeAll()
+        for observer in computerTakeoverObservers.values { observer.finish() }
+        computerTakeoverObservers.removeAll()
         teardownSocketResources(failSubscriptions: true, error: CancellationError())
         Task { await endBackgroundLease() }
     }
@@ -160,6 +164,8 @@ actor DeviceEndpointHost {
     }
 
     func teardownSocketResources(failSubscriptions: Bool = true, error: Error? = nil) {
+        computerTakeoverEnabled = false
+        for observer in computerTakeoverObservers.values { observer.yield(.disconnected) }
         claim = nil
         pairedDeviceID = nil
         if failSubscriptions {

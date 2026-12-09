@@ -15,10 +15,20 @@ final class ConversationsState {
     var scope: ConversationHistoryScope = .recent
     private var activeScope: ConversationHistoryScope = .recent
     var assistantConversationID: String?
-    var cacheScope: String?
+    var cacheScope: String? {
+        didSet {
+            if oldValue != cacheScope {
+                pendingDeleteID = nil
+                deletedIDs = []
+            }
+        }
+    }
     private var activeSearch = ""
     private var generation = 0
     private var nextOffset = 0
+    private var nextCursor: String?
+    private var pendingDeleteID: String?
+    private var deletedIDs: Set<String> = []
 
     var isAwaitingResults: Bool {
         isLoading || normalizedSearch != activeSearch || scope != activeScope
@@ -46,7 +56,7 @@ final class ConversationsState {
     }
 
     private func isVisible(_ row: ConversationSummary) -> Bool {
-        guard row.messageCount > 0, row.id != assistantConversationID, row.status != "archived" else { return false }
+        guard row.id != pendingDeleteID, !deletedIDs.contains(row.id), row.messageCount > 0, row.id != assistantConversationID, row.status != "archived" else { return false }
         if case .expert = activeScope {
             return row.customData?.agentSetup != true
         }
@@ -62,6 +72,7 @@ final class ConversationsState {
             conversations = []
             childrenByConversationID = [:]
             nextOffset = 0
+            nextCursor = nil
             hasMore = false
         }
         activeSearch = query
@@ -81,17 +92,29 @@ final class ConversationsState {
 
         do {
             var batch = LoadedHistoryBatch()
-            if query.isEmpty {
-                try await fetchPinnedRows(scope: requestedScope, current: current, into: &batch, using: gateway)
-                guard current == generation, !Task.isCancelled else { return }
+            if query.isEmpty, let page = try await gateway.fetchMobileConversations(
+                scope: requestedScope, cursor: nil, sidebar: false, excluding: assistantConversationID
+            ) {
+                batch.regular = page.items
+                batch.groups = page.childrenByConversationId ?? [:]
+                batch.offset = page.items.count
+                batch.hasMore = page.hasMore
+                batch.total = page.total
+                batch.nextCursor = page.nextCursor
+            } else {
+                if query.isEmpty {
+                    try await fetchPinnedRows(scope: requestedScope, current: current, into: &batch, using: gateway)
+                    guard current == generation, !Task.isCancelled else { return }
+                }
+                try await fetchRegularPages(query: query, scope: requestedScope, current: current, into: &batch, using: gateway)
             }
-            try await fetchRegularPages(query: query, scope: requestedScope, current: current, into: &batch, using: gateway)
             guard current == generation, !Task.isCancelled else { return }
-            let rows = batch.pinned + batch.regular
+            let rows = (batch.pinned + batch.regular).filter { !deletedIDs.contains($0.id) }
             cacheInitialSnapshot(rows: rows, batch: batch, query: query, scope: requestedScope, requestedAt: requestedAt)
             conversations = rows
             childrenByConversationID = batch.groups
             nextOffset = batch.offset
+            nextCursor = batch.nextCursor
             hasMore = batch.hasMore
         } catch is CancellationError {
             return
@@ -126,12 +149,20 @@ final class ConversationsState {
         do {
             let visibleCount = visibleConversations.count
             repeat {
-                let page = try await gateway.fetchConversationHistory(search: activeSearch, offset: nextOffset, scope: activeScope)
+                let page: ConversationPage
+                if let nextCursor, let mobile = try await gateway.fetchMobileConversations(
+                    scope: activeScope, cursor: nextCursor, sidebar: false, excluding: assistantConversationID
+                ) {
+                    page = mobile
+                } else {
+                    page = try await gateway.fetchConversationHistory(search: activeSearch, offset: nextOffset, scope: activeScope)
+                }
                 guard current == generation, !Task.isCancelled else { return }
                 let existing = Set(conversations.map(\.id))
                 conversations.append(contentsOf: page.items.filter { !existing.contains($0.id) })
                 childrenByConversationID.merge(page.childrenByConversationId ?? [:]) { _, new in new }
                 nextOffset += page.items.count
+                nextCursor = page.nextCursor
                 hasMore = page.hasMore && !page.items.isEmpty
             } while hasMore && visibleConversations.count == visibleCount
         } catch is CancellationError {
@@ -176,8 +207,22 @@ final class ConversationsState {
 
     func delete(_ conversation: ConversationSummary, using gateway: any GatewayServing) async -> Bool {
         await perform(on: conversation.id) {
-            try await gateway.deleteConversation(id: conversation.id)
-            await removeCachedConversation(conversation.id)
+            let id = conversation.id
+            let requestedScope = cacheScope
+            pendingDeleteID = id
+            defer { pendingDeleteID = nil }
+            try await gateway.deleteConversation(id: id)
+            if let requestedScope {
+                MobileListCache.shared.remove(.conversations, scope: requestedScope)
+                Task { await RecentConversationsStore.shared.removeConversation(id, scope: requestedScope) }
+            }
+            guard cacheScope == requestedScope else { throw CancellationError() }
+            deletedIDs.insert(id)
+            // Overlap one row on the next page if this row came from the separate pinned list.
+            if nextCursor == nil, conversations.contains(where: { $0.id == id }) {
+                nextOffset = max(0, nextOffset - 1)
+            }
+            conversations.removeAll { $0.id == id }
         }
     }
 
@@ -197,6 +242,8 @@ final class ConversationsState {
         do {
             try await operation()
             return true
+        } catch is CancellationError {
+            return false
         } catch {
             errorMessage = error.localizedDescription
             return false
@@ -212,6 +259,7 @@ private struct LoadedHistoryBatch {
     var offset = 0
     var hasMore = false
     var total = 0
+    var nextCursor: String?
 }
 
 private extension ConversationsState {

@@ -82,6 +82,10 @@ let recentLoad: Promise<XopcRecentConversationPage> | undefined;
 let recentConnection: number = -1;
 const SIDEBAR_MIN_CONVERSATIONS = 7;
 
+interface XopcConversationDeleteResponse {
+  deleted: boolean;
+}
+
 export class XopcChatRepository {
   async ensureTaskConversation(taskId: string): Promise<string> {
     const result = JSON.parse(await gatewaySession.request('/api/tasks/' + encodeURIComponent(taskId)
@@ -151,20 +155,15 @@ export class XopcChatRepository {
     return cached;
   }
 
-  refreshRecent(): Promise<XopcRecentConversationPage> {
+  refreshRecent(excludedId: string = ''): Promise<XopcRecentConversationPage> {
     const profile = gatewaySession.currentProfile();
     if (!profile) return Promise.reject(new Error('NOT_PAIRED'));
     const connection = gatewaySession.connectionRevision();
     if (recentLoad && recentConnection === connection) return recentLoad;
     recentConnection = connection;
-    const request = Promise.all([this.recentPage(0), this.pinnedRecent()]).then((pages): XopcRecentConversationPage => {
+    const request = this.recentPage(0, undefined, excludedId).then(async (recent: XopcRecentConversationPage): Promise<XopcRecentConversationPage> => {
+      const page = recent.view === 'mobile' ? recent : await this.mergeLegacyPinned(recent);
       gatewaySession.assertConnection(connection);
-      const recent = pages[0];
-      const pinned = pages[1];
-      const pinnedIds = new Set<string>(pinned.map((item: XopcSessionItem): string => item.key));
-      const page: XopcRecentConversationPage = { items: pinned.concat(recent.items.filter(
-        (item: XopcSessionItem): boolean => !pinnedIds.has(item.key))),
-        total: recent.total, hasMore: recent.hasMore, nextOffset: recent.nextOffset };
       if (recentLoad === request) {
         void chatSessionCache.write(profile.gatewayId, profile.deviceId, page).catch((): void => {});
       }
@@ -172,6 +171,13 @@ export class XopcChatRepository {
     }).finally((): void => { if (recentLoad === request) recentLoad = undefined; });
     recentLoad = request;
     return request;
+  }
+
+  private async mergeLegacyPinned(recent: XopcRecentConversationPage): Promise<XopcRecentConversationPage> {
+    const pinned = await this.pinnedRecent();
+    const ids = new Set<string>(pinned.map((item: XopcSessionItem): string => item.key));
+    return { items: pinned.concat(recent.items.filter((item: XopcSessionItem): boolean => !ids.has(item.key))),
+      total: recent.total, hasMore: recent.hasMore, nextOffset: recent.nextOffset };
   }
 
   private async pinnedRecent(): Promise<XopcSessionItem[]> {
@@ -190,7 +196,7 @@ export class XopcChatRepository {
     return items;
   }
 
-  async recentPage(startOffset: number): Promise<XopcRecentConversationPage> {
+  async recentPage(startOffset: number, cursor?: string, excludedId: string = ''): Promise<XopcRecentConversationPage> {
     const connection = gatewaySession.connectionRevision();
     const items: XopcSessionItem[] = [];
     const seen = new Set<string>();
@@ -198,8 +204,12 @@ export class XopcChatRepository {
     let page: XopcSessionList;
     let hasMore = false;
     do {
-      page = await this.historyList('', offset, {});
+      page = await this.historyList('', offset, {}, offset === 0 || !!cursor, cursor, true, excludedId);
       gatewaySession.assertConnection(connection);
+      if (page.view === 'mobile') {
+        return { items: page.items, total: page.total, hasMore: page.hasMore, view: page.view,
+          nextCursor: page.nextCursor, nextOffset: page.hasMore ? offset + page.items.length : null };
+      }
       for (const item of page.items) {
         if (item.messageCount > 0 && item.status !== 'archived' && !seen.has(item.key)) {
           seen.add(item.key);
@@ -221,8 +231,20 @@ export class XopcChatRepository {
       + (scope.unassigned ? '&unassigned=true' : '');
   }
 
-  async historyList(search: string, offset: number, scope: XopcSessionHistoryScope): Promise<XopcSessionList> {
-    return this.list(search, offset, 20, '', !search || !!scope.expertId, this.historyScopeFilters(scope));
+  async historyList(search: string, offset: number, scope: XopcSessionHistoryScope, mobileView: boolean = false,
+    cursor?: string, sidebar: boolean = false, excludedId: string = ''): Promise<XopcSessionList> {
+    const view = mobileView ? '&view=mobile' + (sidebar ? '&sidebar=true' : '')
+      + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '')
+      + (excludedId ? '&excludeConversationId=' + encodeURIComponent(excludedId) : '') : '';
+    const page = await this.list(search, offset, 20, '', !search || !!scope.expertId, this.historyScopeFilters(scope) + view);
+    if (cursor && page.view !== 'mobile') throw new Error('SESSION_LIST_CURSOR_UNSUPPORTED');
+    if (page.view === 'mobile') {
+      if (page.hasMore !== !!page.nextCursor || (page.hasMore && page.items.length === 0) || (cursor && cursor === page.nextCursor)) {
+        throw new Error('INVALID_SESSION_LIST');
+      }
+      page.total = page.items.length;
+    }
+    return page;
   }
 
   async pinnedHistoryList(scope: XopcSessionHistoryScope): Promise<XopcSessionList> {
@@ -761,17 +783,23 @@ export class XopcChatRepository {
     if (!['pin', 'unpin', 'archive', 'unarchive', 'reset', 'delete'].includes(action)) throw new Error('INVALID_ACTION');
     const gatewayId = gatewaySession.currentProfile()?.gatewayId || '';
     const connection = gatewaySession.connectionRevision();
-    // Invalidate before mutation so an ambiguous response cannot resurrect a reset/deleted head.
-    if (gatewayId && (action === 'delete' || action === 'reset')) await chatHistoryCache.remove(gatewayId, id);
+    if (gatewayId && action === 'reset') await chatHistoryCache.remove(gatewayId, id);
     const path = '/api/sessions/' + encodeURIComponent(id);
     gatewaySession.assertConnection(connection);
     try {
-      await gatewaySession.request(action === 'delete' ? path : path + '/' + action, action === 'delete' ? 'DELETE' : 'POST', '{}');
+      const raw = await gatewaySession.request(action === 'delete' ? path : path + '/' + action,
+        action === 'delete' ? 'DELETE' : 'POST', '{}');
       gatewaySession.assertConnection(connection);
+      if (action === 'delete' && (JSON.parse(raw) as XopcConversationDeleteResponse).deleted !== true) {
+        throw new Error('DELETE_FAILED');
+      }
       if (action === 'pin' || action === 'unpin' || action === 'delete' || action === 'unarchive') recentLoad = undefined;
       if (action === 'delete' || action === 'archive' || action === 'reset') this.removeCachedRecent(id);
     } finally {
-      if (gatewayId && (action === 'delete' || action === 'reset')) await chatHistoryCache.remove(gatewayId, id);
+      if (gatewayId && action === 'delete') {
+        void chatHistoryCache.remove(gatewayId, id).catch((): void => {});
+      }
+      if (gatewayId && action === 'reset') await chatHistoryCache.remove(gatewayId, id);
     }
   }
 }

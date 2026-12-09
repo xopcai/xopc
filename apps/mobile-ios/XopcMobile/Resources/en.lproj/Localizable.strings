@@ -1619,3 +1619,19 @@
 "会话授权仅适用于相同命令和运行目录。" = "Session approval applies to the same command and directory.";
 "本会话内允许" = "Allow for this session";
 "仅允许本次" = "Allow once";
+
+"无法删除对话" = "Could not delete the conversation";
+
+"computer_takeover_open" = "Control desktop window";
+"computer_takeover_window" = "Desktop window";
+"computer_takeover_close" = "Close";
+"computer_takeover_return" = "Return to agent";
+"computer_takeover_approve" = "Approve takeover on the desktop";
+"computer_takeover_connecting" = "Connecting to the desktop window";
+"computer_takeover_tap" = "Tap the image to click in the desktop window";
+"computer_takeover_refused" = "Click refused. Check that the desktop window is visible";
+"computer_takeover_returning" = "Returning control to the agent";
+"computer_takeover_denied" = "The desktop declined takeover";
+"computer_takeover_busy" = "The desktop is handling another takeover";
+"computer_takeover_unavailable" = "No desktop window is available for takeover";
+"computer_takeover_ended" = "Desktop takeover has ended";

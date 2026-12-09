@@ -6,8 +6,9 @@ import { SWRConfig } from 'swr';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { useChatRunPresenceStore } from '@/features/chat/session/chat-run-presence-store';
+import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import type { Project } from '@/features/projects/api';
-import { archiveSession, fetchSidebarChatList, listSessions, unarchiveSession } from '@/features/sessions/session-api';
+import { archiveSession, deleteSession, fetchSidebarChatList, listSessions, unarchiveSession } from '@/features/sessions/session-api';
 import type { SessionMetadata } from '@/features/sessions/session.types';
 
 import { SidebarTaskList } from '../sidebar-task-list';
@@ -300,4 +301,71 @@ describe('sidebar project collapse persistence, status bubbling, and archive', (
     expect(archiveSession).toHaveBeenCalledWith('s1');
     expect(container.querySelector('[data-testid="location"]')?.textContent).toBe('/chat/new?projectScope=none');
   });
+  it('hides a deletion immediately, restores on failure, and ignores stale results after success', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    localStorage.setItem('xopc-web-sidebar-session-view', 'projects');
+    const project = { id: 'p-delete', name: 'Deletion project', status: 'active' } as Project;
+    const session = makeSession('delete-target', 'Delete me', project.id);
+    vi.mocked(fetchSidebarChatList).mockResolvedValue({
+      ok: true,
+      projects: {
+        items: [{ project, sessions: [session], sessionTotal: 1, sessionHasMore: false }],
+        total: 1, limit: 12, offset: 0, hasMore: false,
+      },
+      inbox: { items: [], total: 0, limit: 20, offset: 0, hasMore: false },
+      pinned: [],
+      layouts: {},
+      childrenByConversationId: {},
+    });
+    vi.mocked(listSessions).mockResolvedValue({ items: [session], total: 1, limit: 20, offset: 0, hasMore: false });
+    let rejectDeletion!: (error: Error) => void;
+    let confirmDeletionResponse!: () => void;
+    const failure = new Promise<void>((_resolve, reject) => { rejectDeletion = reject; });
+    const success = new Promise<void>((resolve) => { confirmDeletionResponse = resolve; });
+    vi.mocked(deleteSession).mockReturnValueOnce(failure).mockReturnValueOnce(success);
+
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
+          <MemoryRouter initialEntries={['/chat/delete-target']}>
+            <SidebarTaskList />
+            <LocationProbe />
+          </MemoryRouter>
+        </SWRConfig>,
+      );
+    });
+
+    const row = () => container.querySelector('a[href="/chat/delete-target"]');
+    const location = () => container.querySelector('[data-testid="location"]')?.textContent;
+    const clickButton = async (label: string) => {
+      const button = [...document.body.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === label);
+      expect(button).toBeDefined();
+      await act(async () => button!.click());
+    };
+    const confirmDeletion = async () => {
+      await act(async () => row()!.parentElement!.querySelector<HTMLButtonElement>('[aria-label="Session actions"]')!.click());
+      await clickButton('Delete chat');
+      await clickButton('Delete');
+    };
+
+    expect(row()).not.toBeNull();
+    await confirmDeletion();
+    expect(row()).toBeNull();
+    expect(location()).toBe('/chat/delete-target');
+    await act(async () => rejectDeletion(new Error('Delete refused')));
+    expect(row()).not.toBeNull();
+    expect(location()).toBe('/chat/delete-target');
+    expect(showComposerNotification).toHaveBeenCalledWith('warning', 'Could not delete conversation');
+
+    await confirmDeletion();
+    expect(row()).toBeNull();
+    await act(async () => confirmDeletionResponse());
+    expect(deleteSession).toHaveBeenCalledTimes(2);
+    expect(location()).toBe('/chat/new?projectScope=none');
+    expect(row()).toBeNull();
+  });
+
 });
