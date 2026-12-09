@@ -11,7 +11,10 @@ export function createMcpSetupContinuationGuard(conversationId: string, discover
     if (discoveryAvailable) pi.on('tool_result', event => {
       if (event.isError) return;
       const content = event.content.filter(block => block.type === 'text').map(block => block.text).join('\n');
-      const empty = event.toolName === 'codemode' && /searchTools\s*\(/.test(JSON.stringify(event.input)) && /Output:\s*\[\]\s*$/.test(content)
+      const empty = event.toolName === 'codemode' && (
+        /searchTools\s*\(/.test(JSON.stringify(event.input)) && /Output:\s*\[\]\s*$/.test(content)
+        || /\bapi\s*\(/.test(JSON.stringify(event.input)) && /\/\/\s*(?:nothing matches|no namespace named)\b/.test(content)
+      )
         || event.toolName === 'tool_search' && /no (?:matching |relevant )?tools|0 tools/i.test(content);
       const runId = getEmbeddedExecutionRunId();
       const input = runId ? findSessionInputByRunId(conversationId, runId) : undefined;

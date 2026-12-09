@@ -51,6 +51,20 @@ describe('model-call', () => {
     expect(options).toEqual({ maxTokens: 1000, apiKey: 'oauth-token', temperature: 0.2 });
   });
 
+  it('adds a Bearer Authorization header for google-interactions models', async () => {
+    const options = await resolveModelCallOptions(
+      model({ provider: 'google-ai-ultra', id: 'gemini-4-hydrogen', api: 'google-interactions' as Api }),
+      { maxTokens: 1000 },
+    );
+
+    expect(getApiKey).toHaveBeenCalledWith('google-ai-ultra');
+    expect(options).toEqual({
+      maxTokens: 1000,
+      apiKey: 'oauth-token',
+      headers: { Authorization: 'Bearer oauth-token' },
+    });
+  });
+
   it('uses the extension provider bridge instead of pi-ai HTTP completion', async () => {
     const message = { role: 'assistant', content: [], stopReason: 'stop' };
     const result = vi.fn(async () => message);

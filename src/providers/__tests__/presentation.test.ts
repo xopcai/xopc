@@ -32,6 +32,14 @@ describe('provider presentation catalog', () => {
     expect(recommendations.some(model => model.id === 'qwen3.8-max')).toBe(true);
   });
 
+  it('exposes google-ai-ultra with its Gemini 4 and Gemini 3.5 Flash-Lite recommendations', () => {
+    const provider = 'google-ai-ultra';
+    expect(getAllProviders()).toContain(provider);
+    expect(PROVIDER_META[provider]).toMatchObject({ category: 'oauth', supportsOAuth: true, supportsApiKey: false });
+    const recommendedIds = getRecommendedModelsForProvider(provider).map(model => model.id);
+    expect(recommendedIds).toEqual(['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-3.5-flash-lite']);
+  });
+
   it('does not recommend a GUI actor even when its public alias matches a chat recommendation', () => {
     expect(modelToCatalogView({ provider: 'openai', id: 'gpt-5', name: 'GUI alias', api: 'openai-completions',
       input: ['text', 'image'], computerUse: { profile: 'structured-tools-v1' } } as never).recommended).toBe(false);

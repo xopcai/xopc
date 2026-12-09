@@ -70,7 +70,11 @@ export function buildCliOAuthCallbacks(params: {
         message: prompt.message,
         validate: prompt.allowEmpty ? undefined : (value: string) => value.trim().length > 0 || 'Required',
       }, { signal: prompt.signal }),
-    onManualCodeInput: params.provider.usesCallbackServer && params.provider.id !== 'openai' ? promptForManualCode : undefined,
+    onManualCodeInput: params.provider.usesCallbackServer
+      && params.provider.id !== 'openai'
+      && params.provider.id !== 'google-ai-ultra'
+      ? promptForManualCode
+      : undefined,
     onProgress: (message) => {
       params.onProgress?.(message);
     },

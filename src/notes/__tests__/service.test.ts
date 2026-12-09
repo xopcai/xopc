@@ -17,7 +17,7 @@ import type { Note, NoteSnapshot, NoteSnapshotEntry, SnapshotTrigger } from '../
 import { ConfigSchema, type Config } from '../../config/schema.js';
 import { listAutomationEvents } from '../../automations/events/index.js';
 
-function configWithGlobalModel(model = 'anthropic/claude-sonnet-4-5'): Config {
+function configWithGlobalModel(model = 'anthropic/claude-sonnet-4-6'): Config {
   const repository = new AgentCatalogRepository();
   const settings = repository.getSettings();
   repository.updateDefaults({

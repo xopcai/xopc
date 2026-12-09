@@ -17,6 +17,7 @@ export type SetupSnapshot = {
   voice?: SetupVoiceState;
 };
 const preferred: Record<string, { fast: string[]; reasoning: string[] }> = {
+  'google-ai-ultra': { fast: ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-3.5-flash-lite'], reasoning: ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon'] },
   'qwen-token-plan-cn': { fast: ['qwen3.8-flash', 'qwen3.7-plus', 'qwen3.6-flash'], reasoning: ['qwen3.8-max', 'deepseek-v4-pro-0813', 'deepseek-v4-pro'] },
   'xopc-cloud': { fast: ['auto'], reasoning: ['advanced', 'auto'] },
   'xiaomi-token-plan-cn': { fast: ['mimo-v2.6-flash', 'mimo-v2.6-pro'], reasoning: ['mimo-v2.6-pro', 'mimo-v2.6-flash'] },

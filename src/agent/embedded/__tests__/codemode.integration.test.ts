@@ -336,7 +336,8 @@ it('allows host-approved MCP reads in scripts with structured output and gateway
     external: { toolRef: 'extension:docs:search', revision: 'v1', readOnly: true } }));
   const authorize = vi.fn(async (_context: BeforeToolCallContext) => undefined);
   params.turnPolicy = createAgentTurnPolicy({ authorizeToolCall: authorize });
-  const result = await runScript(params, 'text(await searchTools("documentation")); text(await tools.extension__docs__search({}));');
+  const result = await runScript(params, 'text(await api("extension__docs")); text(await searchTools("documentation")); text(await tools.extension__docs__search({}));');
+  expect(JSON.stringify(result.result.content)).toContain('extension__docs__search');
   expect(JSON.stringify(result.result.content)).toContain('records');
   expect(JSON.stringify(result.result.content)).toContain('7');
   expect(JSON.stringify(result.result.content)).not.toContain('plain content');

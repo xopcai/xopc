@@ -58,7 +58,7 @@ import { messages } from '@/i18n/messages';
 import { type DefaultModelTarget } from './default-model-candidates';
 import { DefaultModelSuccessStep } from './default-model-success-step';
 import { ProviderSetupPanel } from './provider-setup-panel';
-import { ProviderConnectionStatus, ProviderAuthMethodPicker } from './provider-auth-method';
+import { ProviderConnectionStatus, ProviderAuthMethodPicker, resolvePairedAuthProviders } from './provider-auth-method';
 
 
 export interface ProviderManageDialogMessages {
@@ -122,10 +122,10 @@ export function ProviderManageDialog({
   onSaved,
 }: ProviderManageDialogProps) {
   const returnFocus = useRef<HTMLElement | null>(null);
-  const [subscriptionSetup, setSubscriptionSetup] = useState(false);
+  const [subscriptionSetupProviderId, setSubscriptionSetupProviderId] = useState<string | null>(null);
   const [successTarget, setSuccessTarget] = useState<DefaultModelTarget | null>(null);
   const handleOpenChange = (next: boolean) => {
-    if (!next) { setSuccessTarget(null); setSubscriptionSetup(false); }
+    if (!next) { setSuccessTarget(null); setSubscriptionSetupProviderId(null); }
     onOpenChange(next);
   };
   return (
@@ -151,14 +151,14 @@ export function ProviderManageDialog({
         >
           {successTarget ? (
             <DefaultModelSuccessStep target={successTarget} zh={language === 'zh'} onDone={() => handleOpenChange(false)} />
-          ) : !isCustom && subscriptionSetup ? (
+          ) : !isCustom && subscriptionSetupProviderId ? (
             <ProviderSetupPanel
-              providerId={providerId}
+              providerId={subscriptionSetupProviderId}
               existingConnection
-              row={builtinRows.find(row => row.id === providerId)}
+              row={builtinRows.find(row => row.id === subscriptionSetupProviderId)}
               language={language}
               onApplied={onSaved}
-              onBack={() => setSubscriptionSetup(false)}
+              onBack={() => setSubscriptionSetupProviderId(null)}
               onDone={() => handleOpenChange(false)}
             />
           ) : isCustom ? (
@@ -181,7 +181,7 @@ export function ProviderManageDialog({
               language={language}
               onClose={() => onOpenChange(false)}
               onSaved={onSaved}
-              onQuickSetup={() => setSubscriptionSetup(true)}
+              onQuickSetup={(targetId) => setSubscriptionSetupProviderId(targetId)}
             />
           )}
         </Dialog.Content>
@@ -209,11 +209,22 @@ function ManageBuiltinProvider({
   language: StoredLanguage;
   onClose: () => void;
   onSaved: () => void;
-  onQuickSetup?: () => void;
+  onQuickSetup?: (targetProviderId: string) => void;
 }) {
-  const row = builtinRows.find((r) => r.id === providerId);
-  const enrichment = PROVIDER_ENRICHMENT[providerId];
-  const providerModels = allModels.filter((m) => m.provider === providerId);
+  const initialRow = builtinRows.find((r) => r.id === providerId);
+  const pairedAuth = resolvePairedAuthProviders(initialRow, builtinRows);
+  const initialSupportsApiKey = initialRow?.supportsApiKey !== false;
+  const [authMethod, setAuthMethod] = useState<'api-key' | 'oauth'>(
+    pairedAuth
+      ? (providerId === pairedAuth.oauthProvider.id ? 'oauth' : 'api-key')
+      : (initialRow?.authMode === 'oauth' || !initialSupportsApiKey ? 'oauth' : 'api-key'),
+  );
+  const activeProviderId = pairedAuth
+    ? (authMethod === 'oauth' ? pairedAuth.oauthProvider.id : pairedAuth.apiKeyProvider.id)
+    : providerId;
+  const row = builtinRows.find((r) => r.id === activeProviderId) ?? initialRow;
+  const enrichment = PROVIDER_ENRICHMENT[activeProviderId];
+  const providerModels = allModels.filter((m) => m.provider === activeProviderId);
   const [computerOnly, setComputerOnly] = useState(false);
 
   const [apiKey, setApiKey] = useState(row?.apiKey ?? '');
@@ -222,11 +233,23 @@ function ManageBuiltinProvider({
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const providerLabels = messages(language).providersSettings;
-  const supportsApiKey = row?.supportsApiKey !== false;
-  const supportsOAuth = row?.supportsOAuth === true;
-  const [authMethod, setAuthMethod] = useState<'api-key' | 'oauth'>(
-    row?.authMode === 'oauth' || !supportsApiKey ? 'oauth' : 'api-key',
-  );
+  const supportsApiKey = Boolean(pairedAuth) || row?.supportsApiKey !== false;
+  const supportsOAuth = Boolean(pairedAuth) || row?.supportsOAuth === true;
+  const pairedHint = pairedAuth
+    ? (language === 'zh'
+      ? `选择接入方式：API Key（${pairedAuth.apiKeyProvider.name}）按量计费；账号登录（${pairedAuth.oauthProvider.setupProfile?.name ?? pairedAuth.oauthProvider.name}）使用套餐月度额度。`
+      : `Choose how to connect: API Key (${pairedAuth.apiKeyProvider.name}) bills per use; Account OAuth (${pairedAuth.oauthProvider.setupProfile?.name ?? pairedAuth.oauthProvider.name}) uses your plan allowance.`)
+    : undefined;
+  const handleAuthMethodChange = (next: 'api-key' | 'oauth') => {
+    setAuthMethod(next);
+    if (pairedAuth) {
+      const nextRow = next === 'oauth' ? pairedAuth.oauthProvider : pairedAuth.apiKeyProvider;
+      setApiKey(nextRow.apiKey ?? '');
+      setSaved(false);
+      setError(null);
+      setConfirmRemove(false);
+    }
+  };
   const isOAuthConnected = row?.authMode === 'oauth' && row.authStatus === 'connected';
   const canRemoveProviderCredential =
     row?.configured === true &&
@@ -247,8 +270,8 @@ function ManageBuiltinProvider({
   const oauthLoading = oauthStatus === 'waiting' || oauthStatus === 'waiting_code';
 
   const apiKeyLinks = useMemo(
-    () => getOrderedApiKeyLinks(providerId, language),
-    [providerId, language],
+    () => getOrderedApiKeyLinks(activeProviderId, language),
+    [activeProviderId, language],
   );
 
   const dirty = apiKey !== (row?.apiKey ?? '');
@@ -259,7 +282,7 @@ function ManageBuiltinProvider({
     setSaving(true);
     setError(null);
     try {
-      await patchProviderApiKeys({ [providerId]: trimmed });
+      await patchProviderApiKeys({ [activeProviderId]: trimmed });
       setSaved(true);
       window.setTimeout(() => {
         onSaved();
@@ -308,7 +331,7 @@ function ManageBuiltinProvider({
             oauthPopupRef.current = null;
             setOAuthSessionId(null);
             setOAuthStatus('error');
-            const rejectedGrant = providerId === 'openai' && /"error"\s*:\s*"invalid_grant"/.test(status.error ?? '');
+            const rejectedGrant = (activeProviderId === 'openai' || activeProviderId === 'google-ai-ultra') && /invalid_grant/.test(status.error ?? '');
             setOAuthMessage(rejectedGrant
               ? providerLabels.oauthGrantRejected
               : status.error ?? status.message ?? providerLabels.revokeFailed);
@@ -322,7 +345,7 @@ function ManageBuiltinProvider({
       active = false;
       window.clearInterval(intervalId);
     };
-  }, [oauthSessionId, oauthLoading, onClose, onSaved, providerId, providerLabels.oauthGrantRejected, providerLabels.revokeFailed, providerLabels.saved]);
+  }, [oauthSessionId, oauthLoading, onClose, onSaved, activeProviderId, providerLabels.oauthGrantRejected, providerLabels.revokeFailed, providerLabels.saved]);
 
   useEffect(() => {
     return () => {
@@ -339,7 +362,7 @@ function ManageBuiltinProvider({
 
   const handleRemove = async () => {
     try {
-      await deleteProviderApiKey(providerId);
+      await deleteProviderApiKey(activeProviderId);
       onSaved();
       onClose();
     } catch {
@@ -359,7 +382,7 @@ function ManageBuiltinProvider({
     setCodeInput('');
     setError(null);
     try {
-      const result = await startAsyncOAuthLogin(providerId);
+      const result = await startAsyncOAuthLogin(activeProviderId);
       setOAuthSessionId(result.sessionId);
     } catch (e) {
       closeOAuthAuthorizationWindow(oauthPopupRef.current);
@@ -401,7 +424,7 @@ function ManageBuiltinProvider({
 
   const disconnectOAuth = async () => {
     try {
-      await revokeOAuth(providerId);
+      await revokeOAuth(activeProviderId);
       onSaved();
       onClose();
     } catch (e) {
@@ -413,7 +436,7 @@ function ManageBuiltinProvider({
     <>
       <div className="flex shrink-0 items-center justify-between border-b border-edge-subtle px-5 py-4">
         <Dialog.Title className="text-base font-semibold text-fg">
-          {row?.name ?? providerId}
+          {row?.name ?? activeProviderId}
         </Dialog.Title>
         <Dialog.Close asChild>
           <button
@@ -432,12 +455,12 @@ function ManageBuiltinProvider({
 
         <ProviderConnectionStatus row={row} language={language} />
         {supportsApiKey && supportsOAuth ? (
-          <ProviderAuthMethodPicker value={authMethod} onChange={setAuthMethod} language={language} disabled={oauthLoading || saving} />
+          <ProviderAuthMethodPicker value={authMethod} onChange={handleAuthMethodChange} language={language} disabled={oauthLoading || saving} hint={pairedHint} />
         ) : null}
 
         {supportsApiKey && authMethod === 'api-key' ? (
           <ProviderApiKeyField
-            providerId={providerId}
+            providerId={activeProviderId}
             inputId="manage-api-key"
             value={apiKey}
             onChange={(next) => {
@@ -612,7 +635,7 @@ function ManageBuiltinProvider({
           <p className="text-xs text-fg-subtle">{labels.noModels}</p>
         )}
 
-        {onQuickSetup ? <Button variant="secondary" disabled={dirty || oauthLoading || row?.authStatus !== 'connected'} onClick={onQuickSetup}>{language === 'zh' ? '配置模型用途' : 'Configure model uses'}</Button> : null}
+        {onQuickSetup ? <Button variant="secondary" disabled={dirty || oauthLoading || row?.authStatus !== 'connected'} onClick={() => onQuickSetup(activeProviderId)}>{language === 'zh' ? '配置模型用途' : 'Configure model uses'}</Button> : null}
 
         {error ? (
           <p className="text-sm text-red-600 dark:text-red-400">{error}</p>

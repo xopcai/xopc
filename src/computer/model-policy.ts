@@ -28,7 +28,7 @@ export function computerModelProfile(model: unknown) {
         : profile.data === 'anthropic-computer-v1'
           ? value.api === 'anthropic-messages'
           : profile.data === 'gemini-computer-v1'
-            ? value.api === 'google-generative-ai' || value.api === 'google-gemini-cli' || value.api === 'google-vertex'
+            ? value.api === 'google-generative-ai' || value.api === 'google-gemini-cli' || value.api === 'google-interactions' || value.api === 'google-vertex'
             : profile.data === 'grounder-v1'
               ? typeof value.api === 'string' && value.api.length > 0
               : value.api === 'openai-completions';
@@ -38,7 +38,7 @@ export function computerModelProfile(model: unknown) {
   if (value.provider === 'xopc-cloud' || value.baseUrl === EXTENSION_PROVIDER_BASE_URL || value.supportsTools === false) return undefined;
   if (value.api === 'openai-completions' || value.api === 'openai-responses') return 'structured-tools-v1';
   if (value.api === 'anthropic-messages') return 'anthropic-computer-v1';
-  if (value.api === 'google-generative-ai' || value.api === 'google-gemini-cli' || value.api === 'google-vertex') return 'gemini-computer-v1';
+  if (value.api === 'google-generative-ai' || value.api === 'google-gemini-cli' || value.api === 'google-interactions' || value.api === 'google-vertex') return 'gemini-computer-v1';
   return undefined;
 }
 
