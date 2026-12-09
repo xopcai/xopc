@@ -60,8 +60,9 @@ export function findDesktopManagedBrowserEndpoint(endpointTools: EndpointToolRun
  */
 export class DesktopManagedBrowserDriver implements BrowserDriver {
   readonly kind = 'desktop' as const;
-  private readonly sessions = new Map<string, { url: string; title: string; width: number; height: number; tabId?: string }>();
-  private readonly focusListeners = new Map<string, Set<(focus: RemoteFocusInfo) => void>>();
+  private readonly sessions = new Map<string, {
+    url: string; title: string; width: number; height: number; tabId?: string; liveHandle?: ManagedBrowserLiveHandle;
+  }>();
 
   constructor(private readonly options: DesktopManagedBrowserDriverOptions) {}
 
@@ -119,42 +120,38 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
   }
 
   getLiveHandle(sessionId: string): ManagedBrowserLiveHandle | undefined {
-    if (!this.sessions.has(sessionId)) return undefined;
+    const session = this.sessions.get(sessionId);
+    if (!session) return undefined;
+    if (session.liveHandle) return session.liveHandle;
     const getViewport = (): ManagedBrowserViewport => {
       const state = this.sessions.get(sessionId);
       return { width: state?.width ?? 1280, height: state?.height ?? 720, version: 1 };
     };
-    const focusListeners = this.focusListeners;
-    let lastFocusSignature = '';
-    const deliverFocus = (focus: RemoteFocusInfo | undefined) => {
-      if (!focus) return;
-      const signature = JSON.stringify(focus);
-      if (signature === lastFocusSignature) return;
-      lastFocusSignature = signature;
-      for (const listener of focusListeners.get(sessionId) ?? []) listener(focus);
-    };
+    const focusSubscriptions = new Set<{ listener: (focus: RemoteFocusInfo) => void; signature?: string }>();
     const capture = async () => {
-      const wantsFocus = (focusListeners.get(sessionId)?.size ?? 0) > 0;
+      const subscriptions = [...focusSubscriptions];
       const reply = await this.invoke({
         version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
         op: 'captureFrame',
         sessionId,
-        ...(wantsFocus ? { includeFocus: true } : {}),
+        ...(subscriptions.length ? { includeFocus: true } : {}),
       });
-      if (reply.ok && reply.frame) {
-        const state = this.sessions.get(sessionId);
-        if (state) {
-          state.url = reply.frame.url;
-          state.title = reply.frame.title;
-          state.width = reply.frame.width;
-          state.height = reply.frame.height;
+      if (reply.ok && reply.frame && this.sessions.get(sessionId) === session) {
+        const { url, title, width, height, focus } = reply.frame;
+        Object.assign(session, { url, title, width, height });
+        if (focus) {
+          const signature = JSON.stringify(focus);
+          for (const subscription of subscriptions) {
+            if (!focusSubscriptions.has(subscription) || subscription.signature === signature) continue;
+            subscription.signature = signature;
+            subscription.listener(focus);
+          }
         }
-        if (wantsFocus) deliverFocus(reply.frame.focus);
       }
       return reply;
     };
     let screencastActive = false;
-    return {
+    session.liveHandle = {
       sessionId,
       getViewport,
       getUrl: () => this.sessions.get(sessionId)?.url ?? '',
@@ -164,10 +161,10 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
         let stopped = false;
         screencastActive = true;
         const poll = async () => {
-          while (!stopped && this.sessions.has(sessionId)) {
+          while (!stopped && this.sessions.get(sessionId) === session) {
             try {
               const reply = await capture();
-              if (stopped) break;
+              if (stopped || this.sessions.get(sessionId) !== session) break;
               if (reply.ok && reply.frame) {
                 onFrame({
                   bytes: Buffer.from(reply.frame.data, 'base64'),
@@ -186,21 +183,19 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
         return async () => { stopped = true; screencastActive = false; };
       },
       startFocusProbe: async (onFocus: (focus: RemoteFocusInfo) => void) => {
-        let set = focusListeners.get(sessionId);
-        if (!set) { set = new Set(); focusListeners.set(sessionId, set); }
-        set.add(onFocus);
-        lastFocusSignature = '';
+        const subscription = { listener: onFocus };
+        focusSubscriptions.add(subscription);
         // Focus normally rides on screencast frames; poll on its own only when no viewer is streaming.
-        let stopped = false;
+        let polling = false;
         const timer = setInterval(() => {
-          if (stopped || screencastActive) return;
-          void capture().catch(() => {});
+          if (polling || screencastActive || this.sessions.get(sessionId) !== session) return;
+          polling = true;
+          void capture().catch(() => {}).finally(() => { polling = false; });
         }, 400);
         timer.unref?.();
         return async () => {
-          stopped = true;
           clearInterval(timer);
-          focusListeners.get(sessionId)?.delete(onFocus);
+          focusSubscriptions.delete(subscription);
         };
       },
       dispatchInput: async (input: BrowserInteractiveInput) => {
@@ -215,6 +210,7 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
         // Native WebContentsView refreshes refs on next observe automatically.
       },
     };
+    return session.liveHandle;
   }
 
   private buildPolicy(): DesktopManagedBrowserPolicy {

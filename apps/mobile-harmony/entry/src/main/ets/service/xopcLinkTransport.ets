@@ -16,16 +16,20 @@ export interface XopcLinkPathSnapshot {
 }
 
 function normalizeLinkUrl(url: string): string {
-  return url.trim().replace(/\/+$/, '').toLowerCase();
+  const value = url.trim();
+  const parts = /^([a-z][a-z0-9+.-]*:\/\/)(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:[0-9]+)?(.*)$/i.exec(value);
+  if (!parts) return value;
+  const path = parts[4] === '/' ? '' : parts[4];
+  return parts[1].toLowerCase() + parts[2].toLowerCase() + (parts[3] ?? '') + path;
 }
 
 /**
- * Runtimes are keyed by identity + relay set + discovery. URLs are normalized (trim, trailing slash, case) so
- * equivalent configs never spawn two clients that share one EndpointId and evict each other on the relay.
+ * Runtimes are keyed by identity, relay set and discovery URL. Preserve the path and query so distinct
+ * discovery endpoints cannot share a runtime. Treat the empty HTTP path and root slash as equivalent.
  */
 export function xopcLinkRuntimeKey(secretKeyHex: string, relayUrls: string[], discoveryUrl: string): string {
   const relays = Array.from(new Set(relayUrls.map(normalizeLinkUrl).filter((item: string): boolean => item.length > 0))).sort();
-  return secretKeyHex.toLowerCase() + '|' + relays.join(',') + '|' + normalizeLinkUrl(discoveryUrl);
+  return JSON.stringify([secretKeyHex.toLowerCase(), relays, normalizeLinkUrl(discoveryUrl)]);
 }
 
 export interface XopcLinkStartResult {

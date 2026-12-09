@@ -41,4 +41,5 @@
   <string name="browser_preview_key_hide">Hide</string>
   <string name="browser_preview_reset_zoom">Reset zoom</string>
   <string name="browser_preview_banner_title">Browser needs your help</string>
+  <string name="browser_preview_chrome_handoff_hint">Finish this step in Chrome on the source computer, then select Return control to Agent in the xopc extension.</string>
 </resources>
