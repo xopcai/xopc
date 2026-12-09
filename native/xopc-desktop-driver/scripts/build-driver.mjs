@@ -77,12 +77,21 @@ for (const target of targets) {
   }
 }
 
-if (!noStage && hostBuiltPath) {
+if (hostBuiltPath) {
   const binName = hostIsWin ? 'xopc-desktop-driver.exe' : 'xopc-desktop-driver';
-  const stageDir = join(repoRoot, 'dist', 'electron', 'native');
-  mkdirSync(stageDir, { recursive: true });
-  const stagedPath = join(stageDir, binName);
-  copyFileSync(hostBuiltPath, stagedPath);
-  if (!hostIsWin) chmodSync(stagedPath, 0o755);
-  console.log(`[xopc-desktop-driver] Staged host binary at ${stagedPath}`);
+  const defaultProfileDir = join(driverRoot, 'target', profile);
+  const defaultProfilePath = join(defaultProfileDir, binName);
+  if (hostBuiltPath !== defaultProfilePath) {
+    mkdirSync(defaultProfileDir, { recursive: true });
+    copyFileSync(hostBuiltPath, defaultProfilePath);
+    if (!hostIsWin) chmodSync(defaultProfilePath, 0o755);
+  }
+  if (!noStage) {
+    const stageDir = join(repoRoot, 'dist', 'electron', 'native');
+    mkdirSync(stageDir, { recursive: true });
+    const stagedPath = join(stageDir, binName);
+    copyFileSync(hostBuiltPath, stagedPath);
+    if (!hostIsWin) chmodSync(stagedPath, 0o755);
+    console.log(`[xopc-desktop-driver] Staged host binary at ${stagedPath}`);
+  }
 }

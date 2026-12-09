@@ -11,6 +11,7 @@ import {
 } from '../storage/sqlite/session-input-repository.js';
 import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
+import { TaskRunRepository } from '../tasks/task-run-repository.js';
 
 export const COMPUTER_ASSISTANCE_INPUT_PREFIX = 'computer-assistance:';
 
@@ -32,6 +33,7 @@ type ComputerAssistance = ComputerAssistanceBinding & {
   transcriptId: string;
   objectiveInputId: string;
   sourceEndpointId?: string;
+  taskRunId?: string;
 } & (
   | { status: 'waiting' }
   | { status: 'cancelled' }
@@ -39,6 +41,51 @@ type ComputerAssistance = ComputerAssistanceBinding & {
 );
 
 const waits = new DurableState<ComputerAssistance>('computer.assistance');
+
+function markTaskWaiting(wait: ComputerAssistance): void {
+  if (!wait.taskRunId) return;
+  const runs = new TaskRunRepository();
+  const run = runs.get(wait.taskRunId);
+  if (run?.status !== 'running') return;
+  if (!runs.listActiveWaits(run.taskId).some(item => item.taskRunId === run.id && item.condition.computerAssistanceId === wait.id)) {
+    runs.createWait({
+      taskId: run.taskId,
+      taskRunId: run.id,
+      kind: 'user_input',
+      reason: 'Desktop requires manual operation',
+      condition: { computerAssistanceId: wait.id, computerSessionId: wait.computerSessionId },
+    });
+  }
+  runs.setStatus({ runId: run.id, expectedVersion: run.version, from: ['running'], to: 'waiting', actor: { kind: 'system' } });
+}
+
+function cancelTaskWaiting(wait: ComputerAssistance): void {
+  if (!wait.taskRunId || !['waiting', 'queued', 'resuming'].includes(wait.status)) return;
+  const runs = new TaskRunRepository();
+  const run = runs.get(wait.taskRunId);
+  if (!run || !['queued', 'running', 'waiting', 'verifying'].includes(run.status)) return;
+  for (const item of runs.listActiveWaits(run.taskId)) {
+    if (item.condition.computerAssistanceId === wait.id) {
+      runs.resolveWait({ waitId: item.id, actor: { kind: 'user' }, resolution: { cancelled: true } });
+    }
+  }
+  runs.finalize({
+    runId: run.id,
+    expectedVersion: run.version,
+    actor: { kind: 'user' },
+    terminalCode: 'cancelled_by_user',
+    receipt: {
+      status: 'cancelled',
+      summary: 'Desktop takeover ended without resuming',
+      changes: [],
+      evidence: [],
+      verification: { status: 'unverified', checks: [] },
+      remainingWork: [],
+      needsUser: false,
+      completionVerdict: 'not_achieved',
+    },
+  });
+}
 
 export function getComputerAssistance(conversationId: string): ComputerAssistance | undefined {
   if (!isXopcDatabaseOpen()) return undefined;
@@ -54,12 +101,27 @@ export function beginComputerAssistance(binding: ComputerAssistanceBinding): Com
     if (existing?.status === 'waiting' && existing.originRunId === originRunId
       && existing.computerSessionId === binding.computerSessionId && existing.deviceId === binding.deviceId
       && existing.desktopConnectionId === binding.desktopConnectionId && existing.targetReference === binding.targetReference) return existing;
-    if (existing && ['waiting', 'queued', 'resuming'].includes(existing.status)) throw new Error('COMPUTER_ASSISTANCE_BUSY');
+    const supersedingResume = existing?.status === 'resuming' && existing.resumeRunId === originRunId;
+    if (existing && !supersedingResume && ['waiting', 'queued', 'resuming'].includes(existing.status)) {
+      throw new Error('COMPUTER_ASSISTANCE_BUSY');
+    }
     const transcriptId = readCurrentTranscriptId(getSqliteDatabase(), conversationId);
     const objective = findSessionInputByRunId(conversationId, originRunId);
     if (!transcriptId || objective?.status !== 'running') throw new Error('COMPUTER_ASSISTANCE_RUN_CHANGED');
-    const wait: ComputerAssistance = { ...binding, transcriptId, objectiveInputId: objective.id, id: randomUUID(), status: 'waiting',
-      ...(objective.origin.type === 'endpoint' ? { sourceEndpointId: objective.origin.endpointId } : {}) };
+    const objectiveInputId = supersedingResume ? existing.objectiveInputId : objective.id;
+    const sourceEndpointId = objective.origin.type === 'endpoint'
+      ? objective.origin.endpointId
+      : supersedingResume ? existing.sourceEndpointId : undefined;
+    const wait: ComputerAssistance = {
+      ...binding,
+      transcriptId,
+      objectiveInputId,
+      id: randomUUID(),
+      status: 'waiting',
+      ...(sourceEndpointId ? { sourceEndpointId } : {}),
+      ...(objective.taskRunId ? { taskRunId: objective.taskRunId } : {}),
+    };
+    markTaskWaiting(wait);
     waits.set(conversationId, wait);
     return wait;
   });
@@ -75,7 +137,7 @@ export function computerTakeoverSuspension({ conversationId, runId, assistanceId
 }): 'pending' | 'suspended' | 'ended' {
   const wait = getComputerAssistance(conversationId);
   if (wait?.status !== 'waiting' || wait.id !== assistanceId || wait.originRunId !== runId) return 'ended';
-  const origin = getSessionInputById(conversationId, wait.objectiveInputId);
+  const origin = findSessionInputByRunId(conversationId, runId) ?? getSessionInputById(conversationId, wait.objectiveInputId);
   if (origin?.status === 'running') return 'pending';
   return origin?.status === 'suspended' ? 'suspended' : 'ended';
 }
@@ -101,7 +163,8 @@ export function queueComputerAssistanceResume(input: {
     }
     if (wait.status !== 'waiting') return wait.resumeInputId;
     const objective = getSessionInputById(wait.conversationId, wait.objectiveInputId);
-    if (objective?.status !== 'suspended') throw new Error('COMPUTER_ASSISTANCE_NOT_SUSPENDED');
+    const suspendedInput = findSessionInputByRunId(wait.conversationId, wait.originRunId) ?? objective;
+    if (!objective || suspendedInput?.status !== 'suspended') throw new Error('COMPUTER_ASSISTANCE_NOT_SUSPENDED');
     const resume = insertSessionInput({
       id: randomUUID(),
       conversationId: wait.conversationId,
@@ -134,6 +197,17 @@ export function consumeComputerAssistanceResume(input: SessionInput): boolean {
     const wait = getComputerAssistance(input.conversationId);
     if (wait?.status !== 'queued' || wait.resumeInputId !== input.id || !input.runId
       || input.clientMessageId !== COMPUTER_ASSISTANCE_INPUT_PREFIX + wait.id) return false;
+    if (wait.taskRunId) {
+      const runs = new TaskRunRepository();
+      const run = runs.get(wait.taskRunId);
+      if (!run || run.status !== 'waiting') return false;
+      const active = runs.listActiveWaits(run.taskId).filter(item => item.taskRunId === run.id);
+      if (active.some(item => item.condition.computerAssistanceId !== wait.id)) return false;
+      for (const item of active) {
+        runs.resolveWait({ waitId: item.id, actor: { kind: 'system' }, resolution: { computerAssistanceId: wait.id } });
+      }
+      runs.setStatus({ runId: run.id, expectedVersion: run.version, from: ['waiting'], to: 'running', actor: { kind: 'system' } });
+    }
     waits.set(input.conversationId, { ...wait, status: 'resuming', resumeRunId: input.runId });
     return true;
   });
@@ -148,13 +222,31 @@ export function finishComputerAssistanceResume(input: SessionInput, completed: b
   });
 }
 
-export function cancelComputerAssistance(conversationId: string): void {
-  if (!isXopcDatabaseOpen()) return;
-  runSqliteWriteTransaction(() => {
+export function failStaleComputerAssistanceQueue(conversationId: string, resumeInputId: string): boolean {
+  if (!isXopcDatabaseOpen()) return false;
+  return runSqliteWriteTransaction(() => {
     const wait = getComputerAssistance(conversationId);
-    if (wait && (wait.status === 'waiting' || wait.status === 'queued' || wait.status === 'resuming')) {
+    if (wait?.status !== 'queued' || wait.resumeInputId !== resumeInputId) return false;
+    const input = getSessionInputById(conversationId, resumeInputId);
+    if (input?.status === 'queued') return false;
+    cancelTaskWaiting(wait);
+    waits.set(conversationId, { ...wait, status: 'failed' });
+    return true;
+  });
+}
+
+export function cancelComputerAssistance(conversationId: string, assistanceId?: string): boolean {
+  if (!isXopcDatabaseOpen()) return false;
+  return runSqliteWriteTransaction(() => {
+    const wait = getComputerAssistance(conversationId);
+    if (!wait) return false;
+    if (assistanceId !== undefined && (wait.id !== assistanceId || wait.status !== 'waiting')) return false;
+    if (wait.status === 'waiting' || wait.status === 'queued' || wait.status === 'resuming') {
+      cancelTaskWaiting(wait);
       waits.set(conversationId, { ...wait, status: 'cancelled' });
+      return true;
     }
+    return false;
   });
 }
 
@@ -165,10 +257,17 @@ export function reconcileComputerAssistance(): string[] {
     for (const wait of waits.values()) {
       if (getComputerAssistance(wait.conversationId)?.id !== wait.id) {
         waits.delete(wait.conversationId);
+      } else if (wait.status === 'waiting') {
+        cancelTaskWaiting(wait);
+        waits.set(wait.conversationId, { ...wait, status: 'cancelled' });
+        ready.push(wait.conversationId);
       } else if (wait.status === 'queued' || wait.status === 'resuming') {
         const input = getSessionInputById(wait.conversationId, wait.resumeInputId);
         if (wait.status === 'queued' && input?.status === 'queued') ready.push(wait.conversationId);
-        else waits.set(wait.conversationId, { ...wait, status: 'failed' });
+        else {
+          cancelTaskWaiting(wait);
+          waits.set(wait.conversationId, { ...wait, status: 'failed' });
+        }
       }
     }
     return ready;

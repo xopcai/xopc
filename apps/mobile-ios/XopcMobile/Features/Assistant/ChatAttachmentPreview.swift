@@ -105,6 +105,7 @@ struct ChatAttachmentPreview: View {
     @State private var previewURL: URL?
     @State private var temporaryDirectory: URL?
     @State private var exportedMedia: FileShareItem?
+    @State private var exportTask: Task<Void, Never>?
     @State private var isExporting = false
     @State private var videoFailed = false
     @State private var videoRetry = 0
@@ -183,8 +184,17 @@ struct ChatAttachmentPreview: View {
             ManagedFileShareSheet(item: item) { share = nil }
                 .mobileSheetPreset(.medium)
         }
-        .onDisappear { GatewayClient.cleanupTemporaryPlaybackURL(exportedMedia?.url) }
+        .onDisappear {
+            exportTask?.cancel()
+            exportTask = nil
+            GatewayClient.cleanupTemporaryPlaybackURL(exportedMedia?.url)
+            exportedMedia = nil
+        }
         .sheet(isPresented: $showsPreview, onDismiss: {
+            exportTask?.cancel()
+            exportTask = nil
+            GatewayClient.cleanupTemporaryPlaybackURL(exportedMedia?.url)
+            exportedMedia = nil
             removeTemporaryFile()
             previewURL = nil
             previewText = nil
@@ -195,6 +205,8 @@ struct ChatAttachmentPreview: View {
             {
                 if let previewURL, previewURL.isFileURL || !Self.isTicketURL(previewURL) {
                     ShareLink(item: previewURL) { Label("分享媒体", systemImage: "square.and.arrow.up") }
+                } else if let externalAudioURL {
+                    ShareLink(item: externalAudioURL) { Label("分享媒体", systemImage: "square.and.arrow.up") }
                 } else if previewURL != nil || attachment.isAudio {
                     Button("分享媒体", systemImage: "square.and.arrow.up", action: exportMedia).disabled(isExporting)
                 } else if let previewText {
@@ -206,6 +218,7 @@ struct ChatAttachmentPreview: View {
                         .padding(16).frame(maxHeight: .infinity, alignment: .top)
                 } else if videoFailed {
                     Button("无法播放，重试") {
+                        previewURL = nil
                         videoFailed = false
                         videoRetry += 1
                         Task { await open() }
@@ -216,6 +229,8 @@ struct ChatAttachmentPreview: View {
                     } else {
                         SpaceQuickLook(url: previewURL)
                     }
+                } else if isLoading {
+                    ProgressView().frame(maxHeight: .infinity)
                 } else {
                     PreviewText(text: previewText ?? "", html: isHTML, markdown: isMarkdown,
                                 configuration: configuration, conversationID: conversationID)
@@ -224,9 +239,21 @@ struct ChatAttachmentPreview: View {
             .sheet(item: $exportedMedia) { item in
                 FileShareSheet(url: item.url).onDisappear { GatewayClient.cleanupTemporaryPlaybackURL(item.url) }
             }
+            .alert("无法预览附件", isPresented: Binding(
+                get: { showsPreview && error != nil },
+                set: {
+                    if !$0 {
+                        error = nil
+                    }
+                }
+            )) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(error ?? "未知错误")
+            }
         }
         .alert("无法预览附件", isPresented: Binding(
-            get: { error != nil },
+            get: { !showsPreview && error != nil },
             set: {
                 if !$0 {
                     error = nil
@@ -311,14 +338,34 @@ private extension ChatAttachmentPreview {
         return fileURL
     }
 
+    private var externalAudioURL: URL? {
+        guard attachment.isAudio, let uri = attachment.uri,
+              case let .external(url) = ChatImageSource.resolve(uri, conversationID: conversationID)
+        else {
+            return nil
+        }
+        return url
+    }
+
     private func exportMedia() {
+        exportTask?.cancel()
         isExporting = true
-        Task {
-            defer { isExporting = false }
+        exportTask = Task {
+            defer {
+                isExporting = false
+                exportTask = nil
+            }
             do {
-                exportedMedia = try await FileShareItem(url: ChatAttachmentLoader(configuration: configuration)
-                    .downloadMedia(attachment, conversationID: conversationID))
+                let url = try await ChatAttachmentLoader(configuration: configuration)
+                    .downloadMedia(attachment, conversationID: conversationID)
+                guard showsPreview, !Task.isCancelled else {
+                    GatewayClient.cleanupTemporaryPlaybackURL(url)
+                    return
+                }
+                exportedMedia = FileShareItem(url: url)
+            } catch is CancellationError {
             } catch {
+                guard showsPreview else { return }
                 self.error = error.localizedDescription
             }
         }

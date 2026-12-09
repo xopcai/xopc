@@ -74,4 +74,19 @@ describe('Computer Use continuation', () => {
     expect(getComputerAssistance(conversationId)).toBeUndefined();
     expect(() => queueComputerAssistanceResume(request)).toThrow('CHANGED');
   });
+
+  it('cancels waiting takeover records on startup reconciliation and supports a second takeover during a resumed run', () => {
+    const first = begin();
+    expect(reconcileComputerAssistance()).toEqual([conversationId]);
+    expect(getComputerAssistance(conversationId)?.status).toBe('cancelled');
+
+    const second = beginComputerAssistance({ ...binding, targetReference: 'second-ref' });
+    expect(finishSessionInputRun(conversationId, binding.originRunId, 'suspended')).toBe(true);
+    const resumeId = queueComputerAssistanceResume({ ...binding, targetReference: 'second-ref', assistanceId: second.id });
+    const resume = claimNextSessionInput(conversationId, 'resumed-run', resumeId, true)!;
+    expect(consumeComputerAssistanceResume(resume)).toBe(true);
+    const nested = beginComputerAssistance({ ...binding, originRunId: 'resumed-run', targetReference: 'nested-ref' });
+    expect(nested.status).toBe('waiting');
+    expect(nested.id).not.toBe(first.assistanceId);
+  });
 });

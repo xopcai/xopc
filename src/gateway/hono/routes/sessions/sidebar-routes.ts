@@ -125,12 +125,13 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
       }),
     );
     const inboxLayout = getSidebarLayout('inbox');
-    const inboxPageSize = Math.min(inboxLimit, Math.max(0, 5000 - inboxOffset));
+    const hasInboxLayout = inboxLayout.itemIds.length > 0;
+    const inboxPageSize = hasInboxLayout ? Math.min(inboxLimit, Math.max(0, 5000 - inboxOffset)) : inboxLimit;
     const inboxPage = await service.sessions.listSessions({
       unassigned: true,
       limit: inboxPageSize,
-      offset: Math.min(inboxOffset, 5000),
-      sidebarContainerId: inboxLayout.itemIds.length ? inboxLayout.containerId : undefined,
+      offset: hasInboxLayout ? Math.min(inboxOffset, 5000) : inboxOffset,
+      sidebarContainerId: hasInboxLayout ? inboxLayout.containerId : undefined,
       updatedAfter,
       includePinned: true,
       includeConversationId,
@@ -139,11 +140,12 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
       sortBy: 'updatedAt',
       sortOrder: 'desc',
     });
+    const inboxEffectiveTotal = hasInboxLayout ? Math.min(inboxPage.total, 5000) : inboxPage.total;
     const inbox = {
       ...inboxPage,
       limit: inboxLimit,
       offset: inboxOffset,
-      hasMore: inboxOffset + inboxLimit < inboxPage.total,
+      hasMore: inboxOffset + inboxLimit < inboxEffectiveTotal,
     };
     const pinnedLayout = getSidebarLayout('pinned');
     const pinnedResult = await service.sessions.listSessions({

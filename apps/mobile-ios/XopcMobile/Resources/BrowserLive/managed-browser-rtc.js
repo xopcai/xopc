@@ -25,8 +25,11 @@
   let lastVideoHeight = 0;
   let takeoverId = '';
   let takeoverActive = false;
+  let takeoverInputDisabled = false;
   let takeoverPresented = false;
+  let takeoverFramePending = false;
   let takeoverSequence = 0;
+  let sessionToken = 0;
   const localCandidates = [];
   const remoteCandidates = [];
   let messageQueue = Promise.resolve();
@@ -72,17 +75,24 @@
     video.style.visibility = privacyPaused ? 'hidden' : 'visible';
   }
 
-  async function offer(iceRestart) {
+  async function offer(iceRestart, token) {
+    const currentPeer = peer;
+    if (!currentPeer || token !== sessionToken) return;
     offered = false;
-    await peer.setLocalDescription(await peer.createOffer({ iceRestart: Boolean(iceRestart) }));
-    sendToHost({ type: 'signal', signal: { type: 'offer', sdp: peer.localDescription.sdp } });
+    const desc = await currentPeer.createOffer({ iceRestart: Boolean(iceRestart) });
+    if (token !== sessionToken || peer !== currentPeer) return;
+    await currentPeer.setLocalDescription(desc);
+    if (token !== sessionToken || peer !== currentPeer || !currentPeer.localDescription) return;
+    sendToHost({ type: 'signal', signal: { type: 'offer', sdp: currentPeer.localDescription.sdp } });
     offered = true;
     for (const candidate of localCandidates.splice(0)) {
       sendToHost({ type: 'signal', signal: candidate });
     }
   }
 
-  function failed() {
+  function failed(token) {
+    if (token !== undefined && token !== sessionToken) return;
+    if (!peer && !takeoverId) return;
     if (takeoverId) {
       cleanup();
       sendToHost({ type: 'failed' });
@@ -90,9 +100,10 @@
     }
     if (mode === 'snapshot') return;
     if (peer && peer.remoteDescription && peer.signalingState === 'stable' && !restarted) {
+      const currentToken = sessionToken;
       restarted = true;
-      armTimeout(() => quality('snapshot'), 3500);
-      void offer(true).catch(() => quality('snapshot'));
+      armTimeout(() => { if (currentToken === sessionToken) quality('snapshot'); }, 3500);
+      void offer(true, currentToken).catch(() => { if (currentToken === sessionToken) quality('snapshot'); });
       return;
     }
     quality('snapshot');
@@ -154,28 +165,47 @@
   }
 
   function cleanup() {
+    sessionToken += 1;
     clearTimeout(timer);
     clearInterval(monitor);
     timer = null;
     monitor = null;
     if (controlChannel) {
+      controlChannel.onopen = null;
+      controlChannel.onclose = null;
+      controlChannel.onerror = null;
+      controlChannel.onmessage = null;
       try { controlChannel.close(); } catch {}
       controlChannel = null;
     }
     video.srcObject = null;
     if (peer) {
+      peer.ontrack = null;
+      peer.onicecandidate = null;
+      peer.onconnectionstatechange = null;
       try { peer.close(); } catch {}
       peer = null;
     }
+    mode = 'normal';
     playing = false;
     offered = false;
     restarted = false;
+    checking = false;
+    bad = 0;
+    good = 0;
+    freezes = 0;
+    frames = 0;
+    packets = null;
+    recovery = 0;
+    recoveryDeadline = 0;
     lastVideoWidth = 0;
     lastVideoHeight = 0;
     takeoverId = '';
     document.body.style.cursor = '';
     takeoverActive = false;
+    takeoverInputDisabled = false;
     takeoverPresented = false;
+    takeoverFramePending = false;
     takeoverSequence = 0;
     localCandidates.length = 0;
     remoteCandidates.length = 0;
@@ -183,26 +213,31 @@
 
   async function start(ice, enableDataChannel, desktopRequest) {
     if (peer) return;
+    const token = ++sessionToken;
     takeoverId = desktopRequest || '';
+    takeoverInputDisabled = false;
+    takeoverFramePending = false;
     document.body.style.cursor = takeoverId ? 'pointer' : '';
     setPrivacy(false);
-    peer = new RTCPeerConnection(ice || { iceServers: [] });
-    const transceiver = peer.addTransceiver('video', { direction: 'recvonly' });
+    const currentPeer = new RTCPeerConnection(ice || { iceServers: [] });
+    peer = currentPeer;
+    const transceiver = currentPeer.addTransceiver('video', { direction: 'recvonly' });
     const codecs = (window.RTCRtpReceiver && RTCRtpReceiver.getCapabilities && RTCRtpReceiver.getCapabilities('video')?.codecs) || [];
     const h264 = codecs.filter((codec) => String(codec.mimeType || '').toLowerCase() === 'video/h264');
     if (h264.length && transceiver.setCodecPreferences) {
       transceiver.setCodecPreferences([...h264, ...codecs.filter((codec) => String(codec.mimeType || '').toLowerCase() !== 'video/h264')]);
     }
     if (enableDataChannel) {
-      controlChannel = peer.createDataChannel('control', { ordered: true });
-      controlChannel.onopen = () => sendToHost({ type: 'dc_open' });
-      controlChannel.onclose = () => sendToHost({ type: 'dc_close' });
-      controlChannel.onerror = () => sendToHost({ type: 'dc_close' });
+      controlChannel = currentPeer.createDataChannel('control', { ordered: true });
+      controlChannel.onopen = () => { if (token === sessionToken) sendToHost({ type: 'dc_open' }); };
+      controlChannel.onclose = () => { if (token === sessionToken) sendToHost({ type: 'dc_close' }); };
+      controlChannel.onerror = () => { if (token === sessionToken) sendToHost({ type: 'dc_close' }); };
       controlChannel.onmessage = (ev) => {
+        if (token !== sessionToken) return;
         if (typeof ev.data !== 'string' || ev.data.length > 65536) return;
         try {
           const parsed = JSON.parse(ev.data);
-          if (takeoverId && parsed?.type === 'active' && parsed.requestId === takeoverId) takeoverActive = true;
+          if (takeoverId && !takeoverInputDisabled && parsed?.type === 'active' && parsed.requestId === takeoverId) takeoverActive = true;
           if (parsed && parsed.type === 'privacy_pause') {
             setPrivacy(Boolean(parsed.active));
           }
@@ -212,30 +247,32 @@
         }
       };
     }
-    peer.ontrack = (event) => {
+    currentPeer.ontrack = (event) => {
+      if (token !== sessionToken) return;
       video.srcObject = (event.streams && event.streams[0]) || new MediaStream([event.track]);
-      void video.play().catch(failed);
+      void video.play().catch(() => failed(token));
     };
-    peer.onicecandidate = ({ candidate }) => {
-      if (!candidate) return;
+    currentPeer.onicecandidate = ({ candidate }) => {
+      if (token !== sessionToken || !candidate) return;
       const signal = { type: 'candidate', ...candidate.toJSON(), candidate: candidate.candidate };
       if (offered) sendToHost({ type: 'signal', signal });
       else if (localCandidates.length < 64) localCandidates.push(signal);
     };
-    peer.onconnectionstatechange = () => {
-      if (!peer) return;
-      if (peer.connectionState === 'failed') failed();
-      else if (peer.connectionState === 'disconnected') armTimeout(failed, 2500);
-      else if (peer.connectionState === 'connected' && playing) clearTimeout(timer);
+    currentPeer.onconnectionstatechange = () => {
+      if (token !== sessionToken || peer !== currentPeer) return;
+      if (currentPeer.connectionState === 'failed') failed(token);
+      else if (currentPeer.connectionState === 'disconnected') armTimeout(() => failed(token), 2500);
+      else if (currentPeer.connectionState === 'connected' && playing) clearTimeout(timer);
     };
-    armTimeout(failed, 6000);
+    armTimeout(() => failed(token), 6000);
     monitor = setInterval(() => {
+      if (token !== sessionToken) return;
       if (!takeoverId) { void sampleStats().catch(() => {}); return; }
       if (!document.hidden && takeoverPresented && peer?.connectionState === 'connected' && controlChannel?.readyState === 'open') {
         sendToHost({ type: 'health' });
       }
     }, 1000);
-    await offer(false);
+    await offer(false, token);
   }
 
   async function handleHostMessage(raw) {
@@ -246,6 +283,7 @@
       return;
     }
     if (message.type === 'disable_input') {
+      takeoverInputDisabled = true;
       takeoverActive = false;
       return;
     }
@@ -255,7 +293,7 @@
     }
     if (message.type === 'dc_send') {
       if (controlChannel && controlChannel.readyState === 'open' && message.payload) {
-        controlChannel.send(JSON.stringify(message.payload));
+        try { controlChannel.send(JSON.stringify(message.payload)); } catch {}
       }
       return;
     }
@@ -264,15 +302,19 @@
       return;
     }
     if (message.type === 'signal' && peer && message.signal) {
+      const currentPeer = peer;
+      const token = sessionToken;
       const signal = message.signal;
       if (signal.type === 'answer') {
-        await peer.setRemoteDescription(signal);
+        await currentPeer.setRemoteDescription(signal);
+        if (token !== sessionToken || peer !== currentPeer) return;
         for (const candidate of remoteCandidates.splice(0)) {
-          await peer.addIceCandidate(candidate).catch(() => {});
+          if (token !== sessionToken || peer !== currentPeer) return;
+          await currentPeer.addIceCandidate(candidate).catch(() => {});
         }
       } else if (signal.type === 'candidate') {
-        if (peer.remoteDescription && peer.signalingState === 'stable') {
-          await peer.addIceCandidate(signal).catch(() => {});
+        if (currentPeer.remoteDescription && currentPeer.signalingState === 'stable') {
+          await currentPeer.addIceCandidate(signal).catch(() => {});
         } else if (remoteCandidates.length < 64) {
           remoteCandidates.push(signal);
         }
@@ -281,15 +323,22 @@
   }
 
   function enqueueHostMessage(raw) {
-    messageQueue = messageQueue.then(() => handleHostMessage(raw)).catch(failed);
+    messageQueue = messageQueue.then(() => handleHostMessage(raw)).catch(() => {
+      if (peer || takeoverId) failed(sessionToken);
+    });
   }
 
   video.addEventListener('playing', () => {
     if (takeoverId) {
+      clearTimeout(timer);
+      if (takeoverPresented || takeoverFramePending) return;
+      const token = sessionToken;
       const request = takeoverId;
-      if (typeof video.requestVideoFrameCallback !== 'function') { failed(); return; }
+      if (typeof video.requestVideoFrameCallback !== 'function') { failed(token); return; }
+      takeoverFramePending = true;
       video.requestVideoFrameCallback(() => {
-        if (takeoverId !== request) return;
+        takeoverFramePending = false;
+        if (token !== sessionToken || takeoverId !== request || takeoverPresented) return;
         takeoverPresented = true;
         playing = true;
         clearTimeout(timer);
@@ -317,7 +366,9 @@
     const x = (event.clientX - viewport.left - (viewport.width - w) / 2) / w;
     const y = (event.clientY - viewport.top - (viewport.height - h) / 2) / h;
     if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x >= 1 || y < 0 || y >= 1) return;
-    controlChannel.send(JSON.stringify({ type: 'click', requestId: takeoverId, seq: ++takeoverSequence, x, y }));
+    try {
+      controlChannel.send(JSON.stringify({ type: 'click', requestId: takeoverId, seq: ++takeoverSequence, x, y }));
+    } catch {}
   });
 
   // Android WebView & HarmonyOS ArkWeb bridge via WebMessageChannel

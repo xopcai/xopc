@@ -116,6 +116,7 @@ final class ConversationsState {
             conversations = cached.items
             childrenByConversationID = cached.childrenByConversationId ?? [:]
             nextOffset = cached.items.count
+            nextCursor = cached.nextCursor
             hasMore = cached.hasMore && !cached.items.isEmpty
         }
     }
@@ -326,7 +327,8 @@ private extension ConversationsState {
             items: rows,
             total: max(batch.total, rows.count),
             hasMore: batch.hasMore,
-            childrenByConversationId: batch.groups.isEmpty ? nil : batch.groups
+            childrenByConversationId: batch.groups.isEmpty ? nil : batch.groups,
+            nextCursor: batch.nextCursor
         )
         MobileListCache.shared.write(snapshot, to: .conversations, scope: cacheScope, requestedAt: requestedAt)
     }

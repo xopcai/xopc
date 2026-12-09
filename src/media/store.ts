@@ -54,6 +54,11 @@ const MIME_BY_EXT: Record<string, string> = {
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
   '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.mkv': 'video/x-matroska',
 };
 
 function sanitizeFilename(name: string): string {
@@ -75,6 +80,11 @@ function extFromMime(mimeType: string | undefined, fallbackName?: string): strin
     if (m === 'audio/wav') return '.wav';
     if (m === 'audio/webm') return '.webm';
     if (m === 'audio/mp4') return '.m4a';
+    if (m === 'audio/aac') return '.aac';
+    if (m === 'audio/flac') return '.flac';
+    if (m === 'video/mp4') return '.mp4';
+    if (m === 'video/quicktime') return '.mov';
+    if (m === 'video/x-matroska') return '.mkv';
     if (m === 'text/plain') return '.txt';
     if (m === 'text/markdown') return '.md';
     if (m === 'text/html') return '.html';

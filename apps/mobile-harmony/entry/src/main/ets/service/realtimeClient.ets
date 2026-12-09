@@ -841,7 +841,8 @@ export class XopcRealtimeClient {
     this.lastReceived = Date.now();
     if (frame.kind === 'realtime.ready') {
       const payload = frame.payload as XopcReady;
-      this.takeoverSupported = payload.negotiatedCapabilities?.includes('computer.takeover.v1') ?? false;
+      this.takeoverSupported = (payload.negotiatedCapabilities?.includes('computer.takeover.v1') ?? false)
+        && this.isP2pProxyOrigin(this.activeOriginSafe());
       if (!payload.endpoint?.turnToken || !payload.endpoint.endpointId) throw new Error('MISSING_ENDPOINT_CLAIM');
       this.foregroundTimeoutMs = payload.heartbeatTimeoutMs > 0 ? payload.heartbeatTimeoutMs : 45000;
       this.backgroundTimeoutMs = payload.backgroundHeartbeatTimeoutMs && payload.backgroundHeartbeatTimeoutMs > 0
