@@ -18,6 +18,26 @@ import {
 
 export const HAPPY_EYEBALLS_FALLBACK_DELAY_MS: number = 1800;
 
+// Refresh tokens rotate one-shot; any two sessions of the same Gateway (active + isolated probe/activation
+// candidates) must never present the same token concurrently, or the Gateway revokes the device.
+const refreshLocks: Map<string, Promise<void>> = new Map<string, Promise<void>>();
+const probeTasks: Map<string, Promise<XopcGatewayProbe>> = new Map<string, Promise<XopcGatewayProbe>>();
+
+async function withRefreshLock<T>(gatewayId: string, job: () => Promise<T>): Promise<T> {
+  const previous = refreshLocks.get(gatewayId) ?? Promise.resolve();
+  let release: () => void = (): void => {};
+  const gate = new Promise<void>((resolve: () => void): void => { release = resolve; });
+  const tail = previous.then((): Promise<void> => gate);
+  refreshLocks.set(gatewayId, tail);
+  try {
+    await previous;
+    return await job();
+  } finally {
+    release();
+    if (refreshLocks.get(gatewayId) === tail) refreshLocks.delete(gatewayId);
+  }
+}
+
 interface XopcStatusPayload { status: string; version?: string; }
 interface XopcRefreshCandidate { route: XopcRoute; origin: string; tokens: XopcTokens; }
 interface XopcRequestCandidate { route: XopcRoute; result: string; }
@@ -169,7 +189,17 @@ export class XopcGatewaySession {
   }
   savedProfiles(): XopcProfile[] { return this.profiles.list(); }
 
-  async probeProfile(gatewayId: string): Promise<XopcGatewayProbe> {
+  probeProfile(gatewayId: string): Promise<XopcGatewayProbe> {
+    const inFlight = probeTasks.get(gatewayId);
+    if (inFlight) return inFlight;
+    const task = this.probeProfileOnce(gatewayId);
+    probeTasks.set(gatewayId, task);
+    const clear = (): void => { if (probeTasks.get(gatewayId) === task) probeTasks.delete(gatewayId); };
+    task.then(clear, clear);
+    return task;
+  }
+
+  private async probeProfileOnce(gatewayId: string): Promise<XopcGatewayProbe> {
     const target = this.profiles.list().find((item: XopcProfile): boolean => item.gatewayId === gatewayId);
     if (!target) throw new Error('NOT_PAIRED');
     const session = this.profile?.gatewayId === gatewayId ? this : new XopcGatewaySession(this.store, this.crypto, this.transport);
@@ -577,6 +607,12 @@ export class XopcGatewaySession {
   }
 
   private async refresh(): Promise<string> {
+    const profile = this.profile;
+    if (!profile) throw new Error('NOT_PAIRED');
+    return withRefreshLock(profile.gatewayId, (): Promise<string> => this.refreshExclusive());
+  }
+
+  private async refreshExclusive(): Promise<string> {
     const profile = this.profile;
     const generation = this.generation;
     if (!profile) throw new Error('NOT_PAIRED');

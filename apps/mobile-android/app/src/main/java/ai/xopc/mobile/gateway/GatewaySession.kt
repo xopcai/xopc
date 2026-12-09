@@ -6,9 +6,11 @@ import java.net.ConnectException
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -444,6 +446,12 @@ class GatewaySession internal constructor(
     val current = profile ?: throw IllegalStateException("NOT_PAIRED")
     val now = System.currentTimeMillis() + clockOffsetMs
     accessToken?.let { if (accessExpiresAt > now + 30_000) return@synchronized it }
+    // Refresh tokens rotate one-shot: isolated probe/activation sessions of the same Gateway must never
+    // present the same token concurrently, or the Gateway revokes the device.
+    synchronized(refreshLockFor(current.gatewayId)) { refreshAccessToken(current) }
+  }
+
+  private fun refreshAccessToken(current: GatewayProfile): String {
     val refreshKey = "refresh.${current.gatewayId}"
     val saved = store.read(refreshKey) ?: throw IllegalStateException("NOT_PAIRED")
     val attemptKey = "refresh-attempt.${current.gatewayId}"
@@ -512,7 +520,7 @@ class GatewaySession internal constructor(
           current.routes.filterNot { it.kind == "p2p" } + route.copy(url = origin), identity, clockOffsetMs)
         accessToken = access
         accessExpiresAt = tokens.getLong("accessTokenExpiresAt")
-        return@synchronized access
+        return access
       } catch (error: Exception) {
         if (error is GatewayHttpException && error.status in setOf(401, 403)) throw IllegalStateException("DEVICE_AUTH_DENIED", error)
         last = error
@@ -552,6 +560,25 @@ class GatewaySession internal constructor(
 
   /** Checks the candidate without publishing it as the active Gateway. */
   fun probeProfile(gatewayId: String): GatewayProbe {
+    // Concurrent probes of one Gateway (page re-open, retry taps) share a single in-flight probe.
+    val task = FutureTask<GatewayProbe> { probeProfileOnce(gatewayId) }
+    val existing = probeTasks.putIfAbsent(gatewayId, task)
+    if (existing != null) return awaitProbe(existing)
+    try {
+      task.run()
+      return awaitProbe(task)
+    } finally {
+      probeTasks.remove(gatewayId, task)
+    }
+  }
+
+  private fun awaitProbe(task: FutureTask<GatewayProbe>): GatewayProbe = try {
+    task.get()
+  } catch (error: ExecutionException) {
+    throw (error.cause as? Exception ?: error)
+  }
+
+  private fun probeProfileOnce(gatewayId: String): GatewayProbe {
     val target = synchronized(this) {
       readCatalog().profiles.firstOrNull { it.gatewayId == gatewayId }
         ?: throw IllegalStateException("NOT_PAIRED")
@@ -999,6 +1026,10 @@ class GatewaySession internal constructor(
   companion object {
     internal const val HAPPY_EYEBALLS_STAGGER_MS = 1_800L
     @Volatile private var primarySessionRef: WeakReference<GatewaySession>? = null
+    private val refreshLocks = ConcurrentHashMap<String, Any>()
+    private val probeTasks = ConcurrentHashMap<String, FutureTask<GatewayProbe>>()
+
+    internal fun refreshLockFor(gatewayId: String): Any = refreshLocks.computeIfAbsent(gatewayId) { Any() }
 
     internal fun activeP2pPathSnapshot(gatewayId: String): XopcLinkPathSnapshot? {
       val session = primarySessionRef?.get() ?: return null
