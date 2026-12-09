@@ -117,8 +117,12 @@ export function formatWatcherStateSummary(raw: string | undefined): string {
 export function formatScheduleStatusLabel(status: XopcChatScheduleStatus | string, mode: XopcChatScheduleMode | string, language: string): string {
   const zh = language.toLowerCase().startsWith('zh');
   if (status === 'active') {
-    if (mode === 'watch') return zh ? '外挂监听中' : 'Watching';
+    if (mode === 'watch') return zh ? '跟进中' : 'Watching';
     return zh ? '定时发送中' : 'Scheduled';
+  }
+  if (zh && mode === 'watch') {
+    if (status === 'paused') return '跟进已暂停';
+    if (status === 'draft') return '待开启跟进';
   }
   if (status === 'paused') return zh ? '已暂停' : 'Paused';
   if (status === 'draft') return zh ? '待确认提案' : 'Draft proposal';

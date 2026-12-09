@@ -44,7 +44,7 @@ export struct XopcChatScheduleDock {
     const lang = appSettings.effectiveLanguage();
     const zh = lang.toLowerCase().startsWith('zh');
     const modeLabel = draft.mode === 'watch'
-      ? (zh ? '待确认外挂监听' : 'Draft sidecar watch')
+      ? (zh ? formatScheduleStatusLabel('draft', draft.mode, lang) : 'Draft sidecar watch')
       : (zh ? '待确认定时发送' : 'Draft schedule');
     return modeLabel + ' · ' + formatScheduleCadence(draft.schedule, lang);
   }

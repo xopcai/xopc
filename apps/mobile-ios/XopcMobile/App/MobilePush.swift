@@ -26,16 +26,18 @@ struct MobilePushTarget: Decodable, Equatable, Sendable {
     let taskId: String?
     let runId: String?
     let conversationId: String?
+    let browserWaitId: String?
 
-    init(kind: String, taskId: String? = nil, runId: String? = nil, conversationId: String? = nil) {
+    init(kind: String, taskId: String? = nil, runId: String? = nil, conversationId: String? = nil, browserWaitId: String? = nil) {
         self.kind = kind
         self.taskId = taskId
         self.runId = runId
         self.conversationId = conversationId
+        self.browserWaitId = browserWaitId
     }
 
     var isBrowserTakeover: Bool {
-        kind == "browser_takeover"
+        kind == "browser_takeover" || (kind == "chat" && browserWaitId.map(MobilePushClick.validID) == true)
     }
 }
 

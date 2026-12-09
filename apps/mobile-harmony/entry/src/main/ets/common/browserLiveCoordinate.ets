@@ -51,6 +51,7 @@ export interface BrowserLiveStatus {
   interactive: boolean;
   webrtcAvailable: boolean;
   status: BrowserLiveStatusKind;
+  outcome?: string;
   browserSessionId?: string;
   assistanceId?: string;
   handoffBrowser?: string;
@@ -375,6 +376,7 @@ export function parseBrowserLiveStatus(raw: Object | undefined | null): BrowserL
     interactive: readBoolean(rec, 'interactive') ?? (mode === 'managed' && available),
     webrtcAvailable: readBoolean(rec, 'webrtcAvailable') ?? false,
     status: statusKind,
+    outcome: readString(rec, 'outcome'),
     browserSessionId: readString(rec, 'browserSessionId'),
     assistanceId: readString(rec, 'assistanceId'),
     handoffBrowser: readString(rec, 'handoffBrowser'),

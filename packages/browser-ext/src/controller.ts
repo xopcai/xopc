@@ -145,6 +145,7 @@ async function execute(
   }
   if (input.action === 'navigate') {
     const tabId = attached?.tabId ?? await getActiveTabId(sessionId);
+    await cdp.assertTabControl(tabId);
     await chrome.tabs.update(tabId, { url: input.url });
     await waitForTabLoad(tabId, timeoutMs);
     if (!attached) resetWindowIdleTimer(sessionId);
@@ -341,11 +342,13 @@ async function tabs(
   } else if (input.operation === 'activate') {
     const tabId = Number(input.tabId);
     if (!Number.isInteger(tabId) || !session.tabIds.includes(tabId)) return fail('TARGET_NOT_FOUND', `Tab ${input.tabId ?? ''} was not found.`);
+    await cdp.assertTabControl(tabId);
     session.activeTabId = tabId;
     await chrome.tabs.update(tabId, { active: true });
   } else if (input.operation === 'close') {
     const tabId = Number(input.tabId);
     if (!Number.isInteger(tabId) || !session.tabIds.includes(tabId)) return fail('TARGET_NOT_FOUND', `Tab ${input.tabId ?? ''} was not found.`);
+    await cdp.assertTabControl(tabId);
     await chrome.tabs.remove(tabId);
     session.tabIds = session.tabIds.filter((id) => id !== tabId);
     session.activeTabId = session.tabIds[0] ?? null;

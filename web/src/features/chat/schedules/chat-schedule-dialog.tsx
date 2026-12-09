@@ -298,7 +298,7 @@ export function ChatScheduleDialog({
     if (!effectivePrompt) {
       setError(
         scheduleMode === 'watch'
-          ? (zh ? '请填写监听内容或发送消息' : 'Enter a watch check or message')
+          ? (zh ? '请填写检查内容或发送消息' : 'Enter a watch check or message')
           : (zh ? '请填写发送消息' : 'Enter a message to send'),
       );
       return;
@@ -369,7 +369,7 @@ export function ChatScheduleDialog({
       showComposerNotification(
         'info',
         scheduleMode === 'watch'
-          ? (zh ? '已开启外挂监听' : 'Watch enabled')
+          ? (zh ? '已开启跟进' : 'Watch enabled')
           : (zh ? '已开启定时发送' : 'Schedule enabled'),
       );
       onOpenChange(false);
@@ -607,7 +607,7 @@ export function ChatScheduleDialog({
                         rows={2}
                         value={stopCondition}
                         onChange={(e) => setStopCondition(e.target.value)}
-                        placeholder={zh ? '满足什么条件后自动结束监听' : 'Condition to automatically stop watching'}
+                        placeholder={zh ? '满足什么条件后自动结束跟进' : 'Condition to automatically stop watching'}
                         className="w-full resize-none rounded-xl border border-edge bg-surface-panel px-3.5 py-2 text-[13px] leading-[1.6] text-fg placeholder:text-fg-subtle transition-[border-color,box-shadow] focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/15"
                       />
                       {!stopCondition.trim() ? (
@@ -653,7 +653,7 @@ export function ChatScheduleDialog({
                           : 'text-fg-muted hover:text-fg',
                       )}
                     >
-                      {zh ? '外挂监听' : 'Sidecar Watch'}
+                      {zh ? '跟进' : 'Sidecar Watch'}
                     </button>
                     <button
                       type="button"
@@ -786,7 +786,7 @@ export function ChatScheduleDialog({
                         <div className="space-y-2.5">
                           <div>
                             <span className="mb-1 block text-[11px] text-fg-subtle">
-                              {zh ? '监听 Agent' : 'Watcher Agent'}
+                              {zh ? '检查助手' : 'Watcher Agent'}
                             </span>
                             {agentsLoading && nativeAgents.length === 0 ? (
                               <Skeleton className="h-9 w-full rounded-lg" />
@@ -794,7 +794,7 @@ export function ChatScheduleDialog({
                               <Select
                                 value={watcherAgentId}
                                 onChange={(e) => setWatcherAgentId(e.target.value)}
-                                aria-label={zh ? '监听 Agent' : 'Watcher Agent'}
+                                aria-label={zh ? '检查助手' : 'Watcher Agent'}
                               >
                                 <SelectOption value="">{zh ? '默认' : 'Default'}</SelectOption>
                                 {nativeAgents.map((agent) => (
@@ -807,7 +807,7 @@ export function ChatScheduleDialog({
                           </div>
                           <div>
                             <span className="mb-1 block text-[11px] text-fg-subtle">
-                              {zh ? '监听模型' : 'Watcher Model'}
+                              {zh ? '检查模型' : 'Watcher Model'}
                             </span>
                             {modelsLoading && (!modelsList || modelsList.length === 0) ? (
                               <Skeleton className="h-9 w-full rounded-lg" />
@@ -815,7 +815,7 @@ export function ChatScheduleDialog({
                               <Select
                                 value={watcherModel}
                                 onChange={(e) => setWatcherModel(e.target.value)}
-                                aria-label={zh ? '监听模型' : 'Watcher Model'}
+                                aria-label={zh ? '检查模型' : 'Watcher Model'}
                               >
                                 <SelectOption value="">{zh ? '默认后台模型' : 'Default background'}</SelectOption>
                                 {(modelsList ?? []).map((model) => {
@@ -887,7 +887,7 @@ export function ChatScheduleDialog({
                   <div className="rounded-xl bg-surface-grouped px-3.5 py-2.5 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-medium text-fg">
-                        {schedule.mode === 'watch' ? (zh ? '外挂监听' : 'Sidecar Watch') : (zh ? '定时直发' : 'Direct')}
+                        {schedule.mode === 'watch' ? (zh ? '跟进' : 'Sidecar Watch') : (zh ? '定时直发' : 'Direct')}
                         {' · '}
                         {formatScheduleCadence(schedule.schedule, language)}
                       </span>

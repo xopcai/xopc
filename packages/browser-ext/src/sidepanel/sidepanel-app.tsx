@@ -69,6 +69,7 @@ interface SidePanelAppProps {
 
 export function SidePanelApp({ initialLocale, initialTheme }: SidePanelAppProps) {
   const [controlPaused, setControlPaused] = useState(false);
+  const [activeTab, setActiveTab] = useState<{ id: number; paused: boolean }>();
   const [preview, setPreview] = useState<{
     origin: string;
     sharing: boolean;
@@ -76,8 +77,10 @@ export function SidePanelApp({ initialLocale, initialTheme }: SidePanelAppProps)
   }>();
   useEffect(() => {
     const refresh = () => {
-      void chrome.runtime.sendMessage({ type: 'browser/get-status' }).then(status => {
+      void chrome.tabs.query({ active: true, currentWindow: true }).then(async ([tab]) => {
+        const status = await chrome.runtime.sendMessage({ type: 'browser/get-status', tabId: tab?.id });
         setControlPaused(status?.controlPaused === true);
+        setActiveTab(tab?.id == null ? undefined : { id: tab.id, paused: status?.tabControlPaused === true });
         setPreview(status?.preview);
       }).catch(() => {});
     };
@@ -290,6 +293,22 @@ export function SidePanelApp({ initialLocale, initialTheme }: SidePanelAppProps)
                       <RefreshIcon />
                       <span>{t('reconnect')}</span>
                     </button>
+                    {!controlPaused ? (
+                      activeTab && !activeTab.paused ? <button type="button" onClick={() => {
+                        setSettingsOpen(false);
+                        void chrome.runtime.sendMessage({ type: 'browser/pause-tab', tabId: activeTab.id }).then(result => {
+                          if (result?.ok) setActiveTab(current => current?.id === activeTab.id ? { ...current, paused: true } : current);
+                        }).catch(() => {});
+                      }}>{t('browserControlPauseTab')}</button> : null
+                    ) : null}
+                    {!controlPaused ? (
+                      <button type="button" onClick={() => {
+                        setSettingsOpen(false);
+                        void chrome.runtime.sendMessage({ type: 'browser/pause-control' }).then(result => {
+                          if (result?.ok) setControlPaused(true);
+                        }).catch(() => {});
+                      }}>{t('browserControlPause')}</button>
+                    ) : null}
                   </div>
                 </div>
               ) : null}
@@ -373,6 +392,18 @@ export function SidePanelApp({ initialLocale, initialTheme }: SidePanelAppProps)
             >
               {t('browserControlResume')}
             </button>
+          </div>
+        </section>
+      ) : null}
+      {!controlPaused && activeTab?.paused ? (
+        <section className="notice-banner warning" role="status">
+          <div className="notice-banner-body"><p>{t('browserControlTabStopped')}</p></div>
+          <div className="notice-banner-actions">
+            <button className="primary" type="button" onClick={() => {
+              void chrome.runtime.sendMessage({ type: 'browser/resume-tab', tabId: activeTab.id }).then(result => {
+                if (result?.ok) setActiveTab(current => current?.id === activeTab.id ? { ...current, paused: false } : current);
+              }).catch(() => {});
+            }}>{t('browserControlResumeTab')}</button>
           </div>
         </section>
       ) : null}

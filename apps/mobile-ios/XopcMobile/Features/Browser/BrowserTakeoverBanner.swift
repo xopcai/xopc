@@ -65,6 +65,12 @@ struct ChatBrowserActivityCard: View {
     }
 
     private var title: LocalizedStringKey {
+        switch status.outcome {
+        case "stopped": return "Browser task stopped"
+        case "completed": return "Browser task finished"
+        case "incomplete": return "Browser task incomplete"
+        default: break
+        }
         if waiting {
             return "浏览器需要你接管"
         }
@@ -123,7 +129,7 @@ struct ChatBrowserActivityCard: View {
                 Spacer(minLength: 0)
             }
 
-            if !needsSourceDevice, !status.isPrivacyPaused {
+            if status.available, !needsSourceDevice, !status.isPrivacyPaused {
                 HStack(spacing: 8) {
                     Button(action: waiting ? onTakeover : onOpen) {
                         Text(waiting ? "接管浏览器" : "查看实时浏览器")
@@ -137,7 +143,7 @@ struct ChatBrowserActivityCard: View {
                     .disabled(isBusy)
                     .accessibilityIdentifier("browser-banner-takeover")
 
-                    if waiting {
+                    if status.isManaged {
                         Button(action: onStop) {
                             Text("终止任务")
                                 .font(.caption.weight(.semibold))

@@ -61,7 +61,7 @@ export function ChatScheduleDock({
     try {
       await activateChatScheduleDraft(conversationId, draft.id);
       onStateMutated?.();
-      showComposerNotification('info', zh ? '定时监听已开启' : 'Scheduled watch enabled');
+      showComposerNotification('info', zh ? '定时跟进已开启' : 'Scheduled watch enabled');
     } catch (err) {
       showComposerNotification(
         'warning',
@@ -201,7 +201,7 @@ export function ChatScheduleDock({
             <span className="min-w-0 flex-1 truncate">
               <span className="font-medium text-fg">
                 {draft.mode === 'watch'
-                  ? (zh ? '待开启外挂监听' : 'Pending sidecar watch')
+                  ? (zh ? '待开启跟进' : 'Pending sidecar watch')
                   : (zh ? '待开启定时发送' : 'Pending schedule')}
               </span>
               <span className="mx-1.5 text-fg-subtle">·</span>
@@ -277,7 +277,7 @@ export function ChatScheduleDock({
                 <>
                   <span className="font-medium text-fg">
                     {isWatch
-                      ? (zh ? '外挂监听中' : 'Watching')
+                      ? (zh ? '跟进中' : 'Watching')
                       : (zh ? '定时发送中' : 'Scheduled')}
                   </span>
                   <span className="mx-1.5 text-fg-subtle">·</span>
@@ -314,7 +314,7 @@ export function ChatScheduleDock({
               ) : isPaused ? (
                 <>
                   <span className="font-medium text-fg">
-                    {isWatch ? (zh ? '外挂监听已暂停' : 'Watch paused') : (zh ? '定时发送已暂停' : 'Schedule paused')}
+                    {isWatch ? (zh ? '跟进已暂停' : 'Watch paused') : (zh ? '定时发送已暂停' : 'Schedule paused')}
                   </span>
                   <span className="mx-1.5 text-fg-subtle">·</span>
                   <span className="text-fg-muted">{cadence}</span>
@@ -329,8 +329,8 @@ export function ChatScheduleDock({
                 <>
                   <span className="font-medium text-fg">
                     {schedule.status === 'expired'
-                      ? (zh ? '定时监听已过期' : 'Watch expired')
-                      : (zh ? '定时监听已自动停止' : 'Watch stopped')}
+                      ? (zh ? '定时跟进已过期' : 'Watch expired')
+                      : (zh ? '定时跟进已自动停止' : 'Watch stopped')}
                   </span>
                   {schedule.stoppedReason ? (
                     <>

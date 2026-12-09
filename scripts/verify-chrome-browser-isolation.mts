@@ -44,10 +44,15 @@ try {
   });
   const worker = context.serviceWorkers().find(item => item.url().endsWith('/background.js'))
     ?? await context.waitForEvent('serviceworker', { predicate: item => item.url().endsWith('/background.js'), timeout: 15_000 });
+  const deadline = setTimeout(() => void context?.close(), 35_000);
   const result = await worker.evaluate(async origin => {
     const cdp = (globalThis as unknown as { fixtureCdp: {
       ensureAttached(tabId: number): Promise<void>;
       isControlPaused(): Promise<boolean>;
+      pauseControl(): Promise<void>;
+      resumeControl(): Promise<void>;
+      pauseTabControl(tabId: number): Promise<void>;
+      resumeTabControl(tabId: number): Promise<void>;
       evaluate(tabId: number, expression: string): Promise<unknown>;
     } }).fixtureCdp;
     const ids: Array<{ windowId: number; tabId: number }> = [];
@@ -71,14 +76,30 @@ try {
     const aTitle = await cdp.evaluate(aTab, 'document.title');
     const bTitle = await cdp.evaluate(bTab, 'document.title');
     const sharedCookie = await cdp.evaluate(bTab, 'document.cookie');
+    await cdp.pauseTabControl(aTab);
+    const blockedTab = await cdp.evaluate(aTab, 'document.title').then(() => false, (error: Error) => error.message.includes('BROWSER_CONTROL_REVOKED'));
+    const otherTab = await cdp.evaluate(bTab, 'document.title');
+    await cdp.resumeTabControl(aTab);
+    const resumedTab = await cdp.evaluate(aTab, 'document.title');
     await chrome.windows.remove(a.windowId);
     const afterClose = await cdp.evaluate(bTab, 'document.querySelector("button").click(); document.querySelector("button").textContent');
-    return { aTitle, bTitle, sharedCookie, afterClose, paused: await cdp.isControlPaused() };
-  }, `http://127.0.0.1:${address.port}`);
+    const pausedAfterClose = await cdp.isControlPaused();
+    await Promise.race([cdp.pauseControl(), new Promise((_, reject) => setTimeout(() => reject(new Error('Chrome fixture stalled during pause')), 8000))]);
+    const blockedByPause = await cdp.evaluate(bTab, 'document.title').then(() => false, (error: Error) => error.message.includes('BROWSER_CONTROL_REVOKED'));
+    await Promise.race([cdp.resumeControl(), new Promise((_, reject) => setTimeout(() => reject(new Error('Chrome fixture stalled during resume')), 8000))]);
+    const afterResume = await Promise.race([cdp.evaluate(bTab, 'document.title'), new Promise((_, reject) => setTimeout(() => reject(new Error('Chrome fixture stalled during reattach')), 8000))]);
+    return { aTitle, bTitle, sharedCookie, blockedTab, otherTab, resumedTab, afterClose, pausedAfterClose, blockedByPause, afterResume };
+  }, `http://127.0.0.1:${address.port}`).finally(() => clearTimeout(deadline));
   assert.deepEqual(result, {
-    aTitle: 'Window A', bTitle: 'Window B', sharedCookie: 'xopc_profile_fixture=shared', afterClose: 'Done B', paused: false,
+    aTitle: 'Window A', bTitle: 'Window B', sharedCookie: 'xopc_profile_fixture=shared', afterClose: 'Done B',
+    blockedTab: true, otherTab: 'Window B', resumedTab: 'Window A',
+    pausedAfterClose: false, blockedByPause: true, afterResume: 'Window B',
   });
-  console.log(JSON.stringify({ passed: true, checks: ['distinct windows using the same profile', 'closing A preserves actual CDP control of B'] }));
+  console.log(JSON.stringify({ passed: true, checks: [
+    'distinct windows using the same profile', 'closing A preserves actual CDP control of B',
+    'explicit Chrome pause blocks dispatch and resume restores control',
+    'pausing one tab leaves the other tab controllable and restores the original tab on resume',
+  ] }));
 } finally {
   await context?.close();
   site.closeAllConnections();
