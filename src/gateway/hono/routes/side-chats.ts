@@ -158,7 +158,7 @@ export function registerSideChatRoutes(authenticated: Hono, deps: AuthenticatedR
     bodySchema: sideChatInputsBodySchema,
     bodyParseMode: 'lenient-json',
     onInvalidRequest: invalidSideChatRequest,
-    handler: ({ c, body }) => {
+    handler: async ({ c, body }) => {
       try {
         const contentError = validateWebchatContent(body.content);
         if (contentError) throw new SideChatError(contentError, 'INVALID_REQUEST');
@@ -167,11 +167,19 @@ export function registerSideChatRoutes(authenticated: Hono, deps: AuthenticatedR
         if (!body.content.trim() && !body.attachments?.length) {
           throw new SideChatError('content or attachments are required', 'INVALID_REQUEST');
         }
-        const result = service.sideChatRuns.submit(
-          c.req.param('sideChatId'),
-          readClientInstanceId(c, body.clientInstanceId),
-          { content: body.content, attachments: body.attachments as UserTurnAttachment[] | undefined },
-        );
+        const sideChatId = c.req.param('sideChatId');
+        const clientInstanceId = readClientInstanceId(c, body.clientInstanceId);
+        const input = {
+          content: body.content,
+          attachments: body.attachments as UserTurnAttachment[] | undefined,
+          ...(body.clientMessageId ? { clientMessageId: body.clientMessageId } : {}),
+        };
+        const result = body.delivery === 'steer'
+          ? await service.sideChatRuns.steer(sideChatId, clientInstanceId, input)
+          : {
+              ...service.sideChatRuns.submit(sideChatId, clientInstanceId, input),
+              delivery: 'next' as const,
+            };
         return c.json({ ok: true, payload: result }, 202);
       } catch (error) {
         return respondSideChatError(c, error);

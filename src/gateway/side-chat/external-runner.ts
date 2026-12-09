@@ -18,16 +18,24 @@ import {
   type ExternalRuntimeUsage,
   type ExternalSessionBinding,
   type ExternalStoredAgent,
+  type ExternalTurnSteerHandler,
 } from '../../agent/external/index.js';
 import { resolveExternalContextAccess } from '../../agent/external/mcp-bridge.js';
 import { getSessionInteractionPolicy } from '../../agent/session/interaction-policy-state.js';
 import { getProjectForSession } from '../../projects/workspace.js';
 import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import type { UserTurnAttachment } from '../user-turn-input.js';
-import type { SideChatExternalBindingState } from './manager.js';
+import { SideChatError, type SideChatExternalBindingState } from './manager.js';
 
 const MAX_EXTERNAL_CONTEXT_CHARS = 24_000;
 const MAX_MESSAGE_SNIPPET_CHARS = 4_000;
+const NATIVE_STEER_READY_TIMEOUT_MS = 5_000;
+
+export interface SideChatExternalSteerInput {
+  content: string;
+  attachments?: UserTurnAttachment[];
+  clientMessageId?: string;
+}
 
 export interface RunSideChatExternalTurnInput {
   executionConversationId: string;
@@ -37,6 +45,7 @@ export interface RunSideChatExternalTurnInput {
   workspacePath: string;
   content: string;
   attachments?: UserTurnAttachment[];
+  clientMessageId?: string;
   modelRef?: string;
   thinkingLevel?: ThinkingLevel;
   serviceTier?: string;
@@ -45,6 +54,7 @@ export interface RunSideChatExternalTurnInput {
   onBindingUpdated: (state: SideChatExternalBindingState | undefined) => void;
   abortSignal: AbortSignal;
   onEvent: (event: { type: string; [key: string]: unknown }) => void;
+  registerSteerHandler?: (handler: ((input: SideChatExternalSteerInput) => Promise<boolean>) | null) => void;
 }
 
 export interface RunSideChatExternalTurnResult {
@@ -167,6 +177,10 @@ export async function runSideChatExternalTurn(
     attachments: input.attachments,
     cwd,
   });
+  const attachmentCleanups: Array<() => Promise<void>> = [preparedAttachments.cleanup];
+  const cleanupAttachments = async () => {
+    await Promise.allSettled(attachmentCleanups.map((cleanup) => cleanup()));
+  };
 
   const project = isXopcDatabaseOpen() ? getProjectForSession(parentConversationId) : null;
   const sessionPolicy = getSessionInteractionPolicy(parentConversationId);
@@ -212,6 +226,7 @@ export async function runSideChatExternalTurn(
   const finishedTools = new Set<string>();
   const finishedMessages = new Set<string>();
   const finishedThoughts = new Set<string>();
+  let attemptSeq = 0;
   let planUpdateSeq = 0;
   let fullText = '';
   let lastTextId: string | undefined;
@@ -220,7 +235,8 @@ export async function runSideChatExternalTurn(
   let interrupted = false;
   let latestBinding: ExternalSessionBinding | undefined = existingBinding;
 
-  const entryId = (suffix: string) => `${execution.kind}:${runId}:${suffix}`;
+  const entryId = (suffix: string) =>
+    `${execution.kind}:${runId}:${attemptSeq > 0 ? `r${attemptSeq}:` : ''}${suffix}`;
 
   const startBubble = () => {
     if (bubbleStarted) return;
@@ -444,46 +460,222 @@ export async function runSideChatExternalTurn(
       })
     : '';
   const effectiveInstructions = [externalAgent.profile?.instructions?.trim(), warmBrief].filter(Boolean).join('\n\n') || undefined;
-  const promptContent = contextPrompt
+  const steeringMode = driver.capabilities.steeringMode ?? 'interrupt_restart';
+  let acceptingSteers = true;
+  let nativeSteerHandler: ExternalTurnSteerHandler | null = null;
+  let nativeSteerWaiters: Array<() => void> = [];
+  const notifyNativeSteerState = () => {
+    const waiters = nativeSteerWaiters;
+    nativeSteerWaiters = [];
+    for (const wake of waiters) wake();
+  };
+  let currentAttemptAbort: AbortController | null = null;
+  const pendingRestartSteers: SideChatExternalSteerInput[] = [];
+
+  const emitAndPersistSteeredUser = (
+    steer: SideChatExternalSteerInput,
+    closeOpenBubble = true,
+  ) => {
+    if (closeOpenBubble) {
+      flushAllThinking();
+      for (const id of [...messages.keys()]) finishMessage(id);
+      closeActiveBubble('stop');
+    }
+    const steeredMedia = steer.attachments?.filter((attachment) => attachment.uri);
+    const metadata = {
+      steered: true as const,
+      ...(steer.clientMessageId ? { clientMessageId: steer.clientMessageId } : {}),
+    };
+    const steeredUser: UserMessage & {
+      media?: UserTurnAttachment[];
+      turnId: string;
+      metadata: { steered: true; clientMessageId?: string };
+    } = {
+      role: 'user',
+      content: steer.content,
+      ...(steeredMedia?.length ? { media: steeredMedia } : {}),
+      timestamp: Date.now(),
+      turnId: runId,
+      metadata,
+    };
+    sessionManager.appendMessage(steeredUser);
+    onEvent({
+      type: 'user_message',
+      content: steeredUser.content,
+      media: steer.attachments?.map(({ data: _data, ...attachment }) => attachment),
+      timestamp: steeredUser.timestamp,
+      metadata,
+    });
+  };
+
+  const handleSteerRequest = async (steerInput: SideChatExternalSteerInput): Promise<boolean> => {
+    if (!acceptingSteers || abortSignal.aborted) return false;
+    if (!driver.capabilities.supportsAttachments && steerInput.attachments?.length) {
+      throw new SideChatError(`${driver.label} sessions currently accept text messages only.`, 'INVALID_REQUEST');
+    }
+    const steerText = steerInput.content.trim();
+    if (!steerText && !steerInput.attachments?.length) return false;
+
+    if (steeringMode === 'native') {
+      if (!nativeSteerHandler && acceptingSteers && !abortSignal.aborted) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(() => {
+            nativeSteerWaiters = nativeSteerWaiters.filter((fn) => fn !== wake);
+            resolve();
+          }, NATIVE_STEER_READY_TIMEOUT_MS);
+          timer.unref?.();
+          const wake = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          nativeSteerWaiters.push(wake);
+        });
+      }
+      if (!nativeSteerHandler || !acceptingSteers || abortSignal.aborted) return false;
+
+      const preparedSteerAttachments = await prepareExternalAttachments({
+        attachments: steerInput.attachments,
+        cwd,
+      });
+      if (!nativeSteerHandler || !acceptingSteers || abortSignal.aborted) {
+        await preparedSteerAttachments.cleanup().catch(() => {});
+        return false;
+      }
+      attachmentCleanups.push(preparedSteerAttachments.cleanup);
+      try {
+        await nativeSteerHandler({
+          content: steerText,
+          attachments: preparedSteerAttachments.attachments,
+          clientMessageId: steerInput.clientMessageId,
+        });
+      } catch {
+        return false;
+      }
+
+      emitAndPersistSteeredUser({
+        content: steerText,
+        attachments: steerInput.attachments,
+        clientMessageId: steerInput.clientMessageId,
+      });
+      return true;
+    }
+
+    pendingRestartSteers.push({
+      content: steerText,
+      attachments: steerInput.attachments,
+      clientMessageId: steerInput.clientMessageId,
+    });
+    currentAttemptAbort?.abort();
+    return true;
+  };
+
+  let activeContent = contextPrompt
     ? `${contextPrompt}\n\n<current_user_request>\n${input.content}\n</current_user_request>`
     : input.content;
+  let activeAttachments = preparedAttachments.attachments;
+  let activeClientMessageId = input.clientMessageId;
 
+  input.registerSteerHandler?.(handleSteerRequest);
   try {
-    await driver.runTurn({
-      conversationId: executionConversationId,
-      transcriptId: transcriptRuntime.transcriptId,
-      agentId: externalAgent.id,
-      execution,
-      permissionMode,
-      sessionPolicy,
-      modelOverride: sanitizedModelOverride,
-      thinkingLevel: input.thinkingLevel,
-      serviceTierOverride: input.serviceTier,
-      runId,
-      cwd,
-      content: promptContent,
-      attachments: preparedAttachments.attachments,
-      ...(mcpServers.length > 0 ? { mcpServers } : {}),
-      instructions: effectiveInstructions,
-      existingBinding,
-      signal: abortSignal,
-      emit: handleEvent,
-      requestInteraction: (request) => waitForExternalInteraction({
-        conversationId: executionConversationId,
-        transcriptId: transcriptRuntime.transcriptId,
-        runId,
-        request,
-        signal: abortSignal,
-        emitClarifyEvent: onEvent,
-      }),
-    });
+    while (!abortSignal.aborted) {
+      const attemptAbort = new AbortController();
+      currentAttemptAbort = attemptAbort;
+      const attemptSignal = AbortSignal.any([abortSignal, attemptAbort.signal]);
+      let attemptFailure: string | undefined;
+
+      try {
+        await driver.runTurn({
+          conversationId: executionConversationId,
+          transcriptId: transcriptRuntime.transcriptId,
+          agentId: externalAgent.id,
+          execution,
+          permissionMode,
+          sessionPolicy,
+          modelOverride: sanitizedModelOverride,
+          thinkingLevel: input.thinkingLevel,
+          serviceTierOverride: input.serviceTier,
+          runId,
+          clientMessageId: activeClientMessageId,
+          cwd,
+          content: activeContent,
+          attachments: activeAttachments,
+          ...(mcpServers.length > 0 ? { mcpServers } : {}),
+          instructions: effectiveInstructions,
+          existingBinding: latestBinding,
+          signal: attemptSignal,
+          emit: handleEvent,
+          requestInteraction: (request) => waitForExternalInteraction({
+            conversationId: executionConversationId,
+            transcriptId: transcriptRuntime.transcriptId,
+            runId,
+            request,
+            signal: attemptSignal,
+            emitClarifyEvent: onEvent,
+          }),
+          registerSteerHandler: (handler) => {
+            nativeSteerHandler = handler;
+            notifyNativeSteerState();
+          },
+        });
+      } catch (error) {
+        if (!attemptSignal.aborted) {
+          attemptFailure = error instanceof Error ? error.message : String(error);
+        }
+      } finally {
+        nativeSteerHandler = null;
+        currentAttemptAbort = null;
+        cancelExternalInteractionsForConversation(executionConversationId);
+      }
+
+      if (!abortSignal.aborted && pendingRestartSteers.length > 0) {
+        const nextSteer = pendingRestartSteers.shift()!;
+        flushAllThinking();
+        for (const id of [...messages.keys()]) finishMessage(id, undefined, 'aborted');
+        for (const id of [...tools.keys()]) finishTool(id, undefined);
+        closeActiveBubble('aborted');
+
+        messages.clear();
+        thoughts.clear();
+        tools.clear();
+        finishedTools.clear();
+        finishedMessages.clear();
+        finishedThoughts.clear();
+        interrupted = false;
+        failure = undefined;
+        attemptSeq += 1;
+
+        const restartContextPrompt = !latestBinding
+          ? buildSideChatExternalContextPrompt(transcriptRuntime)
+          : undefined;
+        emitAndPersistSteeredUser(nextSteer, false);
+
+        const preparedNext = await prepareExternalAttachments({
+          attachments: nextSteer.attachments,
+          cwd,
+        });
+        attachmentCleanups.push(preparedNext.cleanup);
+        activeContent = restartContextPrompt
+          ? `${restartContextPrompt}\n\n<current_user_request>\n${nextSteer.content}\n</current_user_request>`
+          : nextSteer.content;
+        activeAttachments = preparedNext.attachments;
+        activeClientMessageId = nextSteer.clientMessageId;
+        continue;
+      }
+
+      if (attemptFailure) failure = attemptFailure;
+      break;
+    }
   } catch (error) {
     if (!abortSignal.aborted) {
       failure = error instanceof Error ? error.message : String(error);
     }
   } finally {
+    acceptingSteers = false;
+    nativeSteerHandler = null;
+    notifyNativeSteerState();
+    input.registerSteerHandler?.(null);
     cancelExternalInteractionsForConversation(executionConversationId);
-    await preparedAttachments.cleanup().catch(() => {});
+    await cleanupAttachments();
   }
 
   interrupted ||= abortSignal.aborted;

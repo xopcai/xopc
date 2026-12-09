@@ -80,4 +80,19 @@ describe('prompt tool capability boundaries', () => {
     });
     expect(webchat).toContain('xopc://workspace/file?path=<workspace-relative-path>');
   });
+
+  it('guides parallel/background delegation and wait_async only when those tools are registered', () => {
+    const withoutAsync = buildSystemPrompt('/ws', { toolNames: ['read_file', 'exec_command'] });
+    expect(withoutAsync).not.toContain('wait_async');
+    expect(withoutAsync).not.toContain('delegate_subagent');
+
+    const withAsync = buildSystemPrompt('/ws', {
+      toolNames: ['read_file', 'exec_command', 'managed_job', 'delegate_subagent', 'wait_async'],
+    });
+    expect(withAsync).toContain('Run independent calls in parallel');
+    expect(withAsync).toContain('`background: true`');
+    expect(withAsync).toContain('call `wait_async`');
+    expect(withAsync).toContain('`wakeOn="any"|"all"`');
+    expect(withAsync).toContain('interrupted post-restart handles');
+  });
 });

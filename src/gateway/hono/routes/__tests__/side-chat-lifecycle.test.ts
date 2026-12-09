@@ -70,6 +70,47 @@ describe('side chat lifecycle routes', () => {
     await manager.disposeAll();
   });
 
+  it('routes delivery=steer inputs to sideChatRuns.steer and forwards clientMessageId', async () => {
+    const manager = new EphemeralSideChatManager({
+      startSweepTimer: false,
+      getParentMetadata: async () => ({ transcriptId: 'parent-id', key: 'parent' }) as SessionMetadata,
+      loadParentMessages: async () => [],
+      getDefaultModelRef: () => 'openai/test',
+      getWorkspacePath: () => '/tmp',
+    });
+    const steer = vi.fn(async () => ({ runId: 'run-1', delivery: 'steer' as const }));
+    const submit = vi.fn(() => ({ runId: 'run-2' }));
+    const app = new Hono();
+    registerSideChatRoutes(app, {
+      service: { sideChats: manager, sideChatRuns: { submit, steer } },
+      chatRateLimitMiddleware: async (_c, next) => { await next(); },
+    } as unknown as AuthenticatedRouteDeps);
+    const chat = await manager.create({ parentConversationId: 'parent', clientInstanceId: 'owner' });
+
+    const response = await app.request(`/api/side-chats/${chat.id}/inputs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-xopc-client-instance-id': 'owner' },
+      body: JSON.stringify({
+        content: 'change direction',
+        delivery: 'steer',
+        clientMessageId: 'cm-steer-1',
+      }),
+    });
+
+    expect(response.status).toBe(202);
+    expect(steer).toHaveBeenCalledWith(chat.id, 'owner', {
+      content: 'change direction',
+      attachments: undefined,
+      clientMessageId: 'cm-steer-1',
+    });
+    expect(submit).not.toHaveBeenCalled();
+    expect(await response.json()).toEqual({
+      ok: true,
+      payload: { runId: 'run-1', delivery: 'steer' },
+    });
+    await manager.disposeAll();
+  });
+
   it('promotes a side chat with client ownership and preserves idempotent status', async () => {
     const promote = vi.fn(async () => ({
       conversationId: 'side-1',

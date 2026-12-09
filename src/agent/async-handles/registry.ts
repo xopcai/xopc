@@ -4,6 +4,8 @@ import {
   type CommandResult,
   type CommandStatus,
 } from '../commands/command-registry.js';
+import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
+import { DurableState } from '../../storage/sqlite/durable-state.js';
 import { resolveGlobalSingleton } from '../../utils/global-singleton.js';
 
 export type AsyncHandleKind = 'command' | 'subagent';
@@ -27,9 +29,22 @@ export interface AsyncHandleSnapshot {
   durationMs: number;
   detached: boolean;
   acknowledged: boolean;
+  dismissed?: boolean;
   summary?: string;
   error?: string;
   details?: Record<string, unknown>;
+}
+
+export interface SessionAsyncHandlesSnapshot {
+  conversationId: string;
+  activeCount: number;
+  running: AsyncHandleSnapshot[];
+  interrupted: AsyncHandleSnapshot[];
+  recentSettled: AsyncHandleSnapshot[];
+}
+
+export interface AsyncHandleRegistryOptions {
+  persist?: boolean;
 }
 
 export interface RegisterAsyncHandleInput {
@@ -71,6 +86,8 @@ export type AsyncHandleChangeListener = (owner: string, handle: AsyncHandleSnaps
 export type AsyncHandleWakeupListener = (owner: string, handle: AsyncHandleSnapshot) => void;
 
 const MAX_SETTLED_PER_OWNER = 50;
+const MAX_PERSISTED_SETTLED_PER_OWNER = 500;
+const PERSISTED_RETENTION_MS = 7 * 24 * 60 * 60_000;
 const MAX_WAIT_TIMEOUT_MS = 120_000;
 const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
 const SUMMARY_TAIL_CHARS = 1_500;
@@ -175,9 +192,13 @@ export class AsyncHandleRegistry {
   private readonly ownerWaiters = new Map<string, Set<OwnerWaiter>>();
   private readonly changeListeners = new Set<AsyncHandleChangeListener>();
   private readonly wakeupListeners = new Set<AsyncHandleWakeupListener>();
+  private readonly persistedPrunedAt = new Map<string, number>();
+  private readonly dismissedMemory = new Map<string, Set<string>>();
   private readonly unsubscribeCommands?: () => void;
+  private readonly persist: boolean;
 
-  constructor(private readonly commands?: CommandRegistry) {
+  constructor(private readonly commands?: CommandRegistry, options?: AsyncHandleRegistryOptions) {
+    this.persist = options?.persist ?? true;
     if (commands) {
       this.unsubscribeCommands = commands.onComplete((owner, result) => {
         this.handleCommandCompleted(owner, result);
@@ -225,6 +246,8 @@ export class AsyncHandleRegistry {
       waiters: new Set(),
     };
     this.entries.set(input.id, entry);
+    this.persistSubagentSnapshot(snapshot);
+    this.prunePersistedSubagents(input.owner);
     this.emitChanged(input.owner, this.materialize(entry));
     return this.materialize(entry);
   }
@@ -293,6 +316,7 @@ export class AsyncHandleRegistry {
     const entry = this.entries.get(id);
     if (!entry || entry.snapshot.owner !== owner) return undefined;
     entry.snapshot = { ...entry.snapshot, detached, updatedAtMs: Date.now() };
+    this.persistSubagentSnapshot(entry.snapshot);
     const materialized = this.materialize(entry);
     this.emitChanged(owner, materialized);
     return materialized;
@@ -313,6 +337,7 @@ export class AsyncHandleRegistry {
       ...(patch.summary !== undefined ? { summary: patch.summary } : {}),
       ...(patch.details !== undefined ? { details: { ...entry.snapshot.details, ...patch.details } } : {}),
     };
+    this.persistSubagentSnapshot(entry.snapshot);
     const materialized = this.materialize(entry);
     this.emitChanged(owner, materialized);
     return materialized;
@@ -333,7 +358,10 @@ export class AsyncHandleRegistry {
     const entry = this.entries.get(id);
     if (!entry || entry.snapshot.owner !== owner) return undefined;
     if (isTerminalAsyncStatus(entry.snapshot.status)) {
-      if (update.acknowledged) entry.snapshot.acknowledged = true;
+      if (update.acknowledged) {
+        entry.snapshot.acknowledged = true;
+        this.persistSubagentSnapshot(entry.snapshot);
+      }
       return this.materialize(entry);
     }
     const now = Date.now();
@@ -348,7 +376,9 @@ export class AsyncHandleRegistry {
       ...(update.error !== undefined ? { error: update.error } : {}),
       ...(update.details !== undefined ? { details: update.details } : {}),
     };
+    this.persistSubagentSnapshot(entry.snapshot);
     this.pruneSettled(owner);
+    this.prunePersistedSubagents(owner);
     this.notifySettlement(entry);
     return this.materialize(entry);
   }
@@ -358,6 +388,7 @@ export class AsyncHandleRegistry {
       const entry = this.entries.get(id);
       if (entry && entry.snapshot.owner === owner) {
         entry.snapshot = { ...entry.snapshot, acknowledged: true };
+        this.persistSubagentSnapshot(entry.snapshot);
       }
     }
   }
@@ -399,10 +430,16 @@ export class AsyncHandleRegistry {
   get(owner: string, id: string): AsyncHandleSnapshot | undefined {
     const entry = this.entries.get(id);
     if (entry) {
-      return entry.snapshot.owner === owner ? this.materialize(entry) : undefined;
+      return entry.snapshot.owner === owner ? this.withDismissed(owner, this.materialize(entry)) : undefined;
+    }
+    const persisted = this.readPersistedSubagent(owner, id);
+    if (persisted) {
+      return this.withDismissed(owner, persisted);
     }
     const cmd = this.commands?.get(owner, id);
-    return cmd ? commandResultToAsyncHandleSnapshot(owner, cmd, { detached: true, acknowledged: true }) : undefined;
+    return cmd
+      ? this.withDismissed(owner, commandResultToAsyncHandleSnapshot(owner, cmd, { detached: true, acknowledged: true }))
+      : undefined;
   }
 
   list(owner: string, options?: { status?: 'running' | 'settled' | 'all' }): AsyncHandleSnapshot[] {
@@ -410,12 +447,20 @@ export class AsyncHandleRegistry {
     const byId = new Map<string, AsyncHandleSnapshot>();
     for (const entry of this.entries.values()) {
       if (entry.snapshot.owner !== owner) continue;
-      byId.set(entry.snapshot.id, this.materialize(entry));
+      byId.set(entry.snapshot.id, this.withDismissed(owner, this.materialize(entry)));
+    }
+    for (const persisted of this.listPersistedSubagents(owner)) {
+      if (!byId.has(persisted.id)) {
+        byId.set(persisted.id, this.withDismissed(owner, persisted));
+      }
     }
     if (this.commands) {
       for (const cmd of this.commands.list(owner)) {
         if (!byId.has(cmd.id)) {
-          byId.set(cmd.id, commandResultToAsyncHandleSnapshot(owner, cmd, { detached: true, acknowledged: true }));
+          byId.set(
+            cmd.id,
+            this.withDismissed(owner, commandResultToAsyncHandleSnapshot(owner, cmd, { detached: true, acknowledged: true })),
+          );
         }
       }
     }
@@ -431,6 +476,43 @@ export class AsyncHandleRegistry {
 
   listRunning(owner: string): AsyncHandleSnapshot[] {
     return this.list(owner, { status: 'running' });
+  }
+
+  listInterrupted(owner: string): AsyncHandleSnapshot[] {
+    return this.list(owner, { status: 'settled' })
+      .filter((item) => item.status === 'interrupted' && !item.dismissed);
+  }
+
+  snapshotForSession(conversationId: string): SessionAsyncHandlesSnapshot {
+    const all = this.list(conversationId);
+    const running = all.filter((item) => item.status === 'running');
+    const interrupted = all.filter((item) => item.status === 'interrupted' && !item.dismissed);
+    const recentSettled = all
+      .filter((item) => isTerminalAsyncStatus(item.status) && item.status !== 'interrupted')
+      .slice(0, 5);
+    return {
+      conversationId,
+      activeCount: running.length,
+      running,
+      interrupted,
+      recentSettled,
+    };
+  }
+
+  dismiss(owner: string, id: string): AsyncHandleSnapshot | undefined {
+    const existing = this.get(owner, id);
+    if (!existing || existing.status === 'running') return existing;
+    const entry = this.entries.get(id);
+    if (entry && entry.snapshot.owner === owner) {
+      entry.snapshot = { ...entry.snapshot, dismissed: true, acknowledged: true };
+      this.persistSubagentSnapshot(entry.snapshot);
+    } else if (existing.kind === 'subagent') {
+      this.persistSubagentSnapshot({ ...existing, dismissed: true, acknowledged: true });
+    }
+    this.recordDismissed(owner, id);
+    const next = { ...existing, dismissed: true, acknowledged: true };
+    this.emitChanged(owner, next);
+    return next;
   }
 
   listUnacknowledgedSettled(owner: string): AsyncHandleSnapshot[] {
@@ -738,6 +820,131 @@ export class AsyncHandleRegistry {
       .sort((a, b) => (b.snapshot.completedAtMs ?? b.snapshot.updatedAtMs) - (a.snapshot.completedAtMs ?? a.snapshot.updatedAtMs));
     for (const entry of settled.slice(MAX_SETTLED_PER_OWNER)) {
       this.entries.delete(entry.snapshot.id);
+    }
+  }
+
+  private subagentStore(owner: string): DurableState<AsyncHandleSnapshot> | undefined {
+    if (!this.persist || !isXopcDatabaseOpen()) return undefined;
+    return new DurableState<AsyncHandleSnapshot>('async-subagent-handles', owner);
+  }
+
+  private dismissedStore(owner: string): DurableState<boolean> | undefined {
+    if (!this.persist || !isXopcDatabaseOpen()) return undefined;
+    return new DurableState<boolean>('async-handle-dismissed', owner);
+  }
+
+  private isDismissed(owner: string, id: string): boolean {
+    if (this.dismissedMemory.get(owner)?.has(id)) return true;
+    try {
+      return this.dismissedStore(owner)?.get(id) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  private recordDismissed(owner: string, id: string): void {
+    let set = this.dismissedMemory.get(owner);
+    if (!set) {
+      set = new Set();
+      this.dismissedMemory.set(owner, set);
+    }
+    set.add(id);
+    try {
+      this.dismissedStore(owner)?.set(id, true);
+    } catch {
+      // Ignore persistence failures on dismiss.
+    }
+  }
+
+  private withDismissed(owner: string, snapshot: AsyncHandleSnapshot): AsyncHandleSnapshot {
+    if (snapshot.dismissed || !this.isDismissed(owner, snapshot.id)) return snapshot;
+    return { ...snapshot, dismissed: true };
+  }
+
+  private persistSubagentSnapshot(snapshot: AsyncHandleSnapshot): void {
+    if (snapshot.kind !== 'subagent') return;
+    try {
+      this.subagentStore(snapshot.owner)?.set(snapshot.id, snapshot);
+    } catch {
+      // Durable persistence is best-effort and must not break in-memory execution.
+    }
+  }
+
+  private recoverPersistedSubagent(owner: string, stored: AsyncHandleSnapshot): AsyncHandleSnapshot {
+    if (stored.status !== 'running') {
+      return { ...stored, acknowledged: true };
+    }
+    const now = Date.now();
+    const details = { ...(stored.details ?? {}) };
+    const mode = typeof details.mode === 'string' ? details.mode : undefined;
+    const resumeId = typeof details.resumeId === 'string' ? details.resumeId : undefined;
+    const goal = typeof details.goal === 'string' ? details.goal : undefined;
+    const environmentId = typeof details.environmentId === 'string' ? details.environmentId : undefined;
+    const workspace = typeof details.workspace === 'string' ? details.workspace : undefined;
+
+    let summary: string;
+    if (mode === 'research' && resumeId) {
+      details.resumable = true;
+      summary = `Sub-agent interrupted after restart. Research checkpoint ${resumeId} is saved; resume with delegate_subagent({ mode: "research", resumeId: "${resumeId}"${goal ? `, goal: ${JSON.stringify(goal)}` : ''} }).`;
+    } else if (mode === 'implement' && environmentId && workspace) {
+      details.resumable = false;
+      summary = `Sub-agent interrupted after restart. Partial changes may remain in worktree ${workspace} (${environmentId}); inspect before retrying.`;
+    } else {
+      details.resumable = false;
+      summary = 'Sub-agent interrupted after restart. Runtime ownership was lost; inspect before retrying.';
+    }
+
+    const recovered: AsyncHandleSnapshot = {
+      ...stored,
+      status: 'interrupted',
+      updatedAtMs: now,
+      completedAtMs: now,
+      durationMs: Math.max(stored.durationMs, now - stored.createdAtMs),
+      acknowledged: true,
+      summary,
+      details,
+    };
+    this.persistSubagentSnapshot(recovered);
+    return recovered;
+  }
+
+  private readPersistedSubagent(owner: string, id: string): AsyncHandleSnapshot | undefined {
+    try {
+      const stored = this.subagentStore(owner)?.get(id);
+      if (!stored) return undefined;
+      return this.recoverPersistedSubagent(owner, stored);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private listPersistedSubagents(owner: string): AsyncHandleSnapshot[] {
+    try {
+      const store = this.subagentStore(owner);
+      if (!store) return [];
+      return store.values().map((stored) => this.recoverPersistedSubagent(owner, stored));
+    } catch {
+      return [];
+    }
+  }
+
+  private prunePersistedSubagents(owner: string): void {
+    if (Date.now() - (this.persistedPrunedAt.get(owner) ?? 0) < 60_000) return;
+    this.persistedPrunedAt.set(owner, Date.now());
+    try {
+      const store = this.subagentStore(owner);
+      if (!store) return;
+      const now = Date.now();
+      const settled = store.values()
+        .filter((item) => !this.entries.has(item.id) && item.status !== 'running')
+        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      for (const [index, item] of settled.entries()) {
+        if (index < MAX_PERSISTED_SETTLED_PER_OWNER && now - item.createdAtMs < PERSISTED_RETENTION_MS) continue;
+        store.delete(item.id);
+        this.dismissedStore(owner)?.delete(item.id);
+      }
+    } catch {
+      // Ignore background pruning errors.
     }
   }
 }

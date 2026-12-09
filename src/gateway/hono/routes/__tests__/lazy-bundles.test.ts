@@ -104,6 +104,24 @@ describe('lazy route bundles', () => {
     }
   });
 
+  it('loads async-handles endpoints without capturing neighboring session routes', () => {
+    for (const path of [
+      '/api/sessions/session-1/async-handles',
+      '/api/sessions/session-1/async-handles/handle-1/cancel',
+      '/api/sessions/session-1/async-handles/handle-1/dismiss',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('async-handles');
+    }
+    for (const path of [
+      '/api/sessions/session-1',
+      '/api/sessions/session-1/async-handles/handle-1',
+      '/api/sessions/session-1/async-handles/handle-1/unknown',
+      '/api/sessions/session-1/input-control',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('async-handles');
+    }
+  });
+
   it('loads the task retry endpoint without capturing neighboring task routes', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/tasks/task-id/retry')?.id).toBe('task-retry');
     expect(findAuthenticatedLazyRouteBundle('/api/tasks/task-id/commands')?.id).not.toBe('task-retry');
