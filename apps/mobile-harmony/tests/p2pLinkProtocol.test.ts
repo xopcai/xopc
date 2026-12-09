@@ -252,6 +252,28 @@ describe('HarmonyOS v4/v5 mobile pairing protocol & XopcLinkTransport', () => {
     expect(mockNative.ensurePeerProxy).toHaveBeenCalledTimes(3);
   });
 
+  it('shares one runtime for equivalent relay/discovery URLs and splits different relays', async () => {
+    let startCount = 0;
+    const mockNative: XopcLinkNativeModule = {
+      start: vi.fn(async () => JSON.stringify({ ok: true, clientEndpointId: '11'.repeat(32), localGuardToken: `guard-${++startCount}` })),
+      ensurePeerProxy: vi.fn(async () => '{"ok":false}'),
+      notifyNetworkChanged: vi.fn(async () => '{"ok":true}'),
+      peerPath: vi.fn(async () => '{"ok":true,"path":null}'),
+      close: vi.fn(async () => {}),
+    };
+    const transport = new XopcLinkTransport(mockNative);
+    const key = '22'.repeat(32);
+    const a = await transport.start(key, ['https://relay.xopc.ai/'], 'https://discovery.xopc.ai/pkarr');
+    const b = await transport.start(key.toUpperCase(), ['https://relay.xopc.ai'], 'https://discovery.xopc.ai/pkarr/');
+    const c = await transport.start(key, [' https://RELAY.xopc.ai/ '], 'https://discovery.xopc.ai/pkarr');
+    expect(b.runtimeKey).toBe(a.runtimeKey);
+    expect(c.runtimeKey).toBe(a.runtimeKey);
+    expect(startCount).toBe(1);
+    const other = await transport.start(key, ['https://relay-b.xopc.ai/'], 'https://discovery.xopc.ai/pkarr');
+    expect(other.runtimeKey).not.toBe(a.runtimeKey);
+    expect(startCount).toBe(2);
+  });
+
   it('classifies P2P loopback proxy origins as remote rather than loopback', () => {
     const proxyOrigin = 'http://127.0.0.1:45678';
     expect(isLoopbackOrigin(proxyOrigin, false)).toBe(true);

@@ -150,14 +150,19 @@ actor XopcLinkTransport {
         let relayURLs: [String]
         let discoveryURL: String
 
+        /// Equivalent URLs (trailing slash, whitespace) must map to one runtime, otherwise two clients
+        /// sharing a single EndpointId would be started and could evict each other on the relay.
+        static func normalize(_ url: String) -> String {
+            var text = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            while text.hasSuffix("/") {
+                text.removeLast()
+            }
+            return text
+        }
+
         init(relayURLs: [String], discoveryURL: String) {
-            let normalizedRelays = Array(Set(
-                relayURLs
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-            )).sorted()
-            self.relayURLs = normalizedRelays
-            self.discoveryURL = discoveryURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.relayURLs = Array(Set(relayURLs.map(Self.normalize).filter { !$0.isEmpty })).sorted()
+            self.discoveryURL = Self.normalize(discoveryURL)
         }
 
         init(for peer: P2pLinkInvitation) {
@@ -181,28 +186,39 @@ actor XopcLinkTransport {
     }
 
     fileprivate final class FFIHandleBox: @unchecked Sendable {
+        private let lock = NSLock()
         private var pointer: OpaquePointer?
 
         init(_ pointer: OpaquePointer) {
             self.pointer = pointer
         }
 
+        /// The lock only guards the pointer slot. FFI calls run outside it so peers can dial concurrently;
+        /// the Rust handle table makes a call racing `close` fail safely instead of touching freed memory.
+        private func current() -> OpaquePointer? {
+            lock.lock()
+            defer { lock.unlock() }
+            return pointer
+        }
+
         func withPointer<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
-            guard let pointer else {
+            guard let pointer = current() else {
                 throw XopcLinkTransportError.runtimeFailed("XopcLinkTransport handle closed")
             }
             return try body(pointer)
         }
 
         func withPointerIfOpen<T>(_ body: (OpaquePointer) -> T) -> T? {
-            guard let pointer else { return nil }
+            guard let pointer = current() else { return nil }
             return body(pointer)
         }
 
         func closeIfOpen(_ closer: (OpaquePointer) -> Void) {
-            guard let pointer else { return }
-            self.pointer = nil
-            closer(pointer)
+            lock.lock()
+            let taken = pointer
+            pointer = nil
+            lock.unlock()
+            if let taken { closer(taken) }
         }
     }
 
@@ -231,6 +247,11 @@ actor XopcLinkTransport {
     private var backgroundedAt: Date?
     private let monitorQueue = DispatchQueue(label: "ai.xopc.mobile.xopc-link.netmonitor")
     private let ffiQueue = DispatchQueue(label: "ai.xopc.mobile.xopc-link.ffi", qos: .userInitiated)
+    /// Peer dialing blocks for up to 10s per call; it must not queue behind other peers (or runtime start/close).
+    /// The Rust handle table is thread-safe, so these calls may run concurrently.
+    private let peerQueue = DispatchQueue(
+        label: "ai.xopc.mobile.xopc-link.peer", qos: .userInitiated, attributes: .concurrent
+    )
 
     init(
         networkChangeDebounce: Duration = XopcLinkTransport.defaultNetworkChangeDebounce,
@@ -270,7 +291,7 @@ actor XopcLinkTransport {
             let startGeneration = generation
             let data = try JSONSerialization.data(withJSONObject: Self.peerProxyPayload(for: peer))
             let jsonStr = String(bytes: data, encoding: .utf8) ?? "{}"
-            let task = Self.makePeerProxyTask(queue: ffiQueue, handleBox: entry.handle, jsonStr: jsonStr, guardToken: entry.localGuardToken)
+            let task = Self.makePeerProxyTask(queue: peerQueue, handleBox: entry.handle, jsonStr: jsonStr, guardToken: entry.localGuardToken)
             pendingProxies[proxyKey] = task
             defer { pendingProxies[proxyKey] = nil }
             let proxy = try await task.value
@@ -466,7 +487,7 @@ extension XopcLinkTransport {
                 runtimes.values.map(\.handle)
             }
             guard !candidateBoxes.isEmpty else { return nil }
-            return await Self.runOnQueue(ffiQueue) {
+            return await Self.runOnQueue(peerQueue) {
                 for box in candidateBoxes {
                     if let snapshot = Self.queryPeerPath(box: box, endpointId: endpointId) {
                         return snapshot
