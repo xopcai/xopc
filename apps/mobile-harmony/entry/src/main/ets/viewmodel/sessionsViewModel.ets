@@ -23,6 +23,7 @@ export class XopcSessionsViewModel {
   private scope: XopcSessionHistoryScope = {};
   private generation: number = 0;
   private offset: number = 0;
+  private cursor?: string;
   private searchTimer: number = -1;
   private deletes: Map<string, number> = new Map<string, number>();
   private gatewayId: string = gatewaySession.currentProfile()?.gatewayId ?? '';
@@ -93,6 +94,7 @@ export class XopcSessionsViewModel {
     if (!this.current() || this.busy) return;
     this.scope = scope;
     this.items = []; this.taskGroups = {}; this.offset = 0; this.hasMore = false;
+    this.cursor = undefined;
     this.search = ''; this.cancelSelection();
     void this.load();
   }
@@ -104,11 +106,12 @@ export class XopcSessionsViewModel {
     this.loading = true; this.loadingMore = false; this.refreshing = false;
     this.searchTimer = setTimeout((): void => { this.load(); }, 250);
   }
-  async load(more: boolean = false, userRefresh: boolean = false): Promise<void> {
+  async load(more: boolean = false, userRefresh: boolean = false, excludedId: string = ''): Promise<void> {
     if (!this.current() || (more && (this.loading || this.loadingMore || !this.hasMore))) return;
     clearTimeout(this.searchTimer);
     const generation = ++this.generation;
     const offset = more ? this.offset : 0;
+    const cursor = more ? this.cursor : undefined;
     this.loading = !more; this.loadingMore = more; this.error = '';
     this.refreshing = !more && userRefresh;
     try {
@@ -121,25 +124,22 @@ export class XopcSessionsViewModel {
       let pinnedPage: XopcSessionList | undefined;
       let nextOffset: number | null;
       if (this.sidebar) {
-        const recent = more ? await this.repository.recentPage(offset) : await this.repository.refreshRecent();
+        const recent = more ? await this.repository.recentPage(offset, cursor, excludedId)
+          : await this.repository.refreshRecent(excludedId);
         page = recent;
         nextOffset = recent.nextOffset;
       } else {
         const query = this.search.trim();
-        if (!more && !query) {
-          const pages = await Promise.all([
-            this.repository.historyList('', offset, this.scope),
-            this.repository.pinnedHistoryList(this.scope),
-          ]);
-          page = pages[0];
-          pinnedPage = pages[1];
-        } else {
-          page = await this.repository.historyList(query, offset, this.scope);
+        page = await this.repository.historyList(query, offset, this.scope, !query && (!more || !!cursor), cursor);
+        if (!more && !query && page.view !== 'mobile') {
+          if (generation !== this.generation || !this.current()) return;
+          pinnedPage = await this.repository.pinnedHistoryList(this.scope);
         }
         nextOffset = page.hasMore && page.items.length > 0 ? offset + page.items.length : null;
       }
       if (generation !== this.generation || !this.current()) return;
       this.offset = nextOffset ?? 0;
+      this.cursor = page.nextCursor ?? undefined;
       this.hasMore = nextOffset !== null;
       const retained = more ? [] : this.selectedItems();
       const seen: Set<string> = new Set<string>();
@@ -203,7 +203,7 @@ export class XopcSessionsViewModel {
   async act(targets: XopcSessionItem[], action: string, onDeleted?: (id: string) => void): Promise<void> {
     if (!this.current() || this.busy || !targets.length || !['pin', 'unpin', 'archive', 'delete'].includes(action)) return;
     const keepFailedSelection = !this.sidebar || this.selecting;
-    this.busy = true; this.actionError = ''; this.generation++;
+    this.busy = true; this.actionError = '';
     const uniqueTargets: XopcSessionItem[] = [];
     const seen: Set<string> = new Set<string>();
     for (const item of targets) {
@@ -211,6 +211,34 @@ export class XopcSessionsViewModel {
       seen.add(item.key);
       uniqueTargets.push(item);
     }
+    if (action === 'delete') {
+      this.hidden = this.hidden.concat(uniqueTargets.map((row: XopcSessionItem): string => row.key));
+      const failed: string[] = [];
+      try {
+        for (const item of uniqueTargets) {
+          if (!this.current()) break;
+          try {
+            await this.repository.action(item.key, 'delete');
+            if (gatewaySession.currentProfile()?.gatewayId === this.gatewayId) onDeleted?.(item.key);
+            if (this.current()) this.recordDeleted(item.key);
+          } catch (error) {
+            failed.push(item.key);
+            if (this.current()) this.actionError = (error as Error).message;
+          }
+        }
+        if (this.current()) {
+          this.hidden = this.hidden.filter((id: string): boolean => !failed.includes(id));
+          this.items = this.items.concat(uniqueTargets.filter((item: XopcSessionItem): boolean =>
+            failed.includes(item.key) && !this.items.some((row: XopcSessionItem): boolean => row.key === item.key)));
+          this.selected = keepFailedSelection ? failed : [];
+          this.selecting = this.selected.length > 0;
+        }
+      } finally {
+        this.busy = false;
+      }
+      return;
+    }
+    this.generation++;
     const targetKeys: Set<string> = new Set<string>(uniqueTargets.map((item: XopcSessionItem): string => item.key));
     const originalByKey: Map<string, XopcSessionItem> = new Map<string, XopcSessionItem>();
     const originalIndexByKey: Map<string, number> = new Map<string, number>();
@@ -222,21 +250,14 @@ export class XopcSessionsViewModel {
     });
     const optimisticSidebar = this.sidebar && !this.selecting;
     if (optimisticSidebar) {
-      if (action === 'delete') {
-        this.items = this.items.filter((row: XopcSessionItem): boolean => !targetKeys.has(row.key));
-        for (const item of uniqueTargets) {
-          if (gatewaySession.currentProfile()?.gatewayId === this.gatewayId) onDeleted?.(item.key);
-        }
-      } else {
-        const targetByKey: Map<string, XopcSessionItem> = new Map<string, XopcSessionItem>();
-        uniqueTargets.forEach((item: XopcSessionItem): void => { targetByKey.set(item.key, item); });
-        this.items = this.items.map((row: XopcSessionItem): XopcSessionItem => {
-          const matched = targetByKey.get(row.key);
-          if (!matched) return row;
-          const nextStatus = action === 'pin' ? 'pinned' : action === 'unpin' || matched.status === 'archived' ? 'active' : 'archived';
-          return this.copyWithStatus(row, nextStatus);
-        });
-      }
+      const targetByKey: Map<string, XopcSessionItem> = new Map<string, XopcSessionItem>();
+      uniqueTargets.forEach((item: XopcSessionItem): void => { targetByKey.set(item.key, item); });
+      this.items = this.items.map((row: XopcSessionItem): XopcSessionItem => {
+        const matched = targetByKey.get(row.key);
+        if (!matched) return row;
+        const nextStatus = action === 'pin' ? 'pinned' : action === 'unpin' || matched.status === 'archived' ? 'active' : 'archived';
+        return this.copyWithStatus(row, nextStatus);
+      });
     }
     const failed: string[] = [];
     for (const item of uniqueTargets) {
@@ -245,14 +266,10 @@ export class XopcSessionsViewModel {
         if (action !== 'pin' || item.status !== 'pinned') {
           await this.repository.action(item.key, action === 'archive' && item.status === 'archived' ? 'unarchive' : action);
         }
-        if (!optimisticSidebar && action === 'delete' && gatewaySession.currentProfile()?.gatewayId === this.gatewayId) {
-          onDeleted?.(item.key);
-        }
         if (this.current()) {
           this.selected = this.selected.filter((id: string): boolean => id !== item.key);
           if (!optimisticSidebar) {
-            this.items = action === 'delete' ? this.items.filter((row: XopcSessionItem): boolean => row.key !== item.key)
-              : this.items.map((row: XopcSessionItem): XopcSessionItem => row.key === item.key
+            this.items = this.items.map((row: XopcSessionItem): XopcSessionItem => row.key === item.key
                 ? this.copyWithStatus(row, action === 'pin' ? 'pinned' : action === 'unpin' || item.status === 'archived' ? 'active' : 'archived')
                 : row);
           }
@@ -282,7 +299,7 @@ export class XopcSessionsViewModel {
         }
         this.selected = []; this.selecting = false;
         this.busy = false;
-        if (failed.length === 0 && (action === 'delete' || action === 'archive') && this.items.length < 10 && this.hasMore) {
+        if (failed.length === 0 && action === 'archive' && this.items.length < 10 && this.hasMore) {
           void this.load(true);
         }
         return;
@@ -297,6 +314,15 @@ export class XopcSessionsViewModel {
   }
   selectedItems(): XopcSessionItem[] {
     return this.items.filter((item: XopcSessionItem): boolean => this.selected.includes(item.key) && !this.hidden.includes(item.key));
+  }
+  recordDeleted(id: string): void {
+    if (!this.current()) return;
+    if (!this.hidden.includes(id)) this.hidden = this.hidden.concat(id);
+    const items = this.items.filter((row: XopcSessionItem): boolean => row.key !== id);
+    if (items.length < this.items.length) {
+      if (!this.cursor) this.offset = Math.max(0, this.offset - 1);
+      this.items = items;
+    }
   }
   scheduleDelete(id: string, onDeleted?: (id: string) => void): void {
     if (!this.current() || this.busy || this.hidden.includes(id)) return;
@@ -316,7 +342,7 @@ export class XopcSessionsViewModel {
       if (gatewaySession.currentProfile()?.gatewayId !== this.gatewayId) throw new Error('GATEWAY_CHANGED');
       await this.repository.action(id, 'delete');
       if (gatewaySession.currentProfile()?.gatewayId === this.gatewayId) onDeleted?.(id);
-      if (this.current()) await this.load();
+      if (this.current()) this.recordDeleted(id);
     } catch (error) {
       this.hidden = this.hidden.filter((key: string): boolean => key !== id);
       if (this.current()) this.actionError = (error as Error).message;

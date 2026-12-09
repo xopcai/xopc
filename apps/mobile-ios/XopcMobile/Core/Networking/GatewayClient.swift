@@ -12,12 +12,19 @@ extension GatewayServing {
     func fetchPinnedConversationHistory(offset _: Int, scope _: ConversationHistoryScope) async throws -> ConversationPage {
         ConversationPage(items: [], total: 0, hasMore: false)
     }
+
+    func fetchMobileConversations(
+        scope _: ConversationHistoryScope, cursor _: String?, sidebar _: Bool, excluding _: String?
+    ) async throws -> ConversationPage? { nil }
 }
 
 protocol GatewayServing: Sendable {
     func fetchAgents() async throws -> AgentCatalog
     func fetchConversationHistory(search: String, offset: Int, scope: ConversationHistoryScope) async throws -> ConversationPage
     func fetchPinnedConversationHistory(offset: Int, scope: ConversationHistoryScope) async throws -> ConversationPage
+    func fetchMobileConversations(
+        scope: ConversationHistoryScope, cursor: String?, sidebar: Bool, excluding: String?
+    ) async throws -> ConversationPage?
     func fetchConversations(search: String, offset: Int) async throws -> ConversationPage
     func fetchHistory(conversationID: String) async throws -> ConversationHistory
     func fetchContext(conversationID: String) async throws -> ConversationContextSummary
@@ -180,6 +187,34 @@ struct GatewayClient: GatewayServing, Sendable {
     private func fetchConversationHistory(search: String, offset: Int, scope: ConversationHistoryScope,
                                           pinnedOnly: Bool) async throws -> ConversationPage
     {
+        try await request(path: "/api/sessions", queryItems: conversationHistoryQuery(
+            search: search, offset: offset, scope: scope, pinnedOnly: pinnedOnly
+        ))
+    }
+
+    func fetchMobileConversations(
+        scope: ConversationHistoryScope, cursor: String?, sidebar: Bool, excluding: String?
+    ) async throws -> ConversationPage? {
+        var query = conversationHistoryQuery(search: "", offset: 0, scope: scope, pinnedOnly: false)
+        query.append(URLQueryItem(name: "view", value: "mobile"))
+        if sidebar { query.append(URLQueryItem(name: "sidebar", value: "true")) }
+        if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+        if let excluding { query.append(URLQueryItem(name: "excludeConversationId", value: excluding)) }
+        let response: MobileConversationListResponse = try await request(path: "/api/sessions", queryItems: query)
+        guard response.view == "mobile" else {
+            if cursor != nil { throw GatewayClientError.invalidResponse }
+            return nil
+        }
+        guard response.hasMore == (response.nextCursor?.isEmpty == false),
+              !response.hasMore || !response.items.isEmpty, response.nextCursor != cursor || cursor == nil
+        else { throw GatewayClientError.invalidResponse }
+        return ConversationPage(items: response.items, total: response.items.count, hasMore: response.hasMore,
+                                childrenByConversationId: response.childrenByConversationId, nextCursor: response.nextCursor)
+    }
+
+    private func conversationHistoryQuery(
+        search: String, offset: Int, scope: ConversationHistoryScope, pinnedOnly: Bool
+    ) -> [URLQueryItem] {
         var query = [
             URLQueryItem(name: "limit", value: "50"),
             URLQueryItem(name: "offset", value: String(offset)),
@@ -211,10 +246,10 @@ struct GatewayClient: GatewayServing, Sendable {
             if !search.isEmpty {
                 query.append(URLQueryItem(name: "rootConversationsOnly", value: "true"))
             }
-            return try await request(path: "/api/sessions", queryItems: query)
+            return query
         }
         query.append(URLQueryItem(name: "excludeAutomationRuns", value: "true"))
-        return try await request(path: "/api/sessions", queryItems: query)
+        return query
     }
 
     func fetchHistory(conversationID: String) async throws -> ConversationHistory {
@@ -286,6 +321,14 @@ struct GatewayClient: GatewayServing, Sendable {
         }
         return ticket
     }
+}
+
+private struct MobileConversationListResponse: Decodable, Sendable {
+    let view: String?
+    let items: [ConversationSummary]
+    let hasMore: Bool
+    let childrenByConversationId: [String: SidebarTaskGroup]?
+    let nextCursor: String?
 }
 
 extension GatewayClient {

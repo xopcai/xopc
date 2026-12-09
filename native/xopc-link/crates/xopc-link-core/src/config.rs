@@ -17,6 +17,9 @@ use iroh::{
 use rand::RngCore;
 use url::Url;
 
+#[cfg(target_env = "ohos")]
+mod harmony_dns;
+
 /// QUIC keep-alive interval tuned to keep 4G/5G carrier NAT mappings alive.
 pub const QUIC_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
 /// QUIC max idle timeout preventing premature idle drops while avoiding zombie connections.
@@ -216,6 +219,8 @@ pub fn build_quic_transport_config() -> Result<QuicTransportConfig> {
 /// Builds and binds an Iroh 1.6 `Endpoint` configured for xopc-link.
 pub async fn build_iroh_endpoint(cfg: &LinkEndpointConfig) -> Result<Endpoint> {
     let dns_resolver = build_resilient_dns_resolver();
+    #[cfg(target_env = "ohos")]
+    let dns_resolver = DnsResolver::custom(harmony_dns::HarmonyDns::new(dns_resolver));
     let transport_config = build_quic_transport_config()?;
     let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(cfg.secret_key.clone())

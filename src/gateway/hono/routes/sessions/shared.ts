@@ -35,7 +35,7 @@ export function parsePositiveInt(value: string | undefined, fallback: number, ma
 
 export function parseOffset(value: string | undefined): number {
   const parsed = value ? Number.parseInt(value, 10) : 0;
-  return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+  return Number.isFinite(parsed) ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, parsed)) : 0;
 }
 
 function parseIfNoneMatchTags(header: string): string[] {
