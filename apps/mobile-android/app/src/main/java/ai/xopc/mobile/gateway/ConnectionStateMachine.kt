@@ -127,15 +127,21 @@ object ProbePlan {
   const val SILENT_SOCKET_CHECK_AFTER_MS: Long = 500L
   const val SILENT_SOCKET_RECHECK_EVERY_MS: Long = 1_000L
   const val REMOTE_SILENT_SOCKET_AFTER_MS: Long = 2_500L
+  const val P2P_SILENT_SOCKET_AFTER_MS: Long = 1_200L
   const val FRAME_CHECK_EVERY_MS: Long = 100L
 
   fun specFor(
     reason: WakeupReason,
     routeKind: RouteKind,
     reportedNetwork: NetworkStatus? = null,
+    isP2pLink: Boolean = false,
   ): ProbeSpec? {
     val answersQuickly = routeKind == RouteKind.LOOPBACK || routeKind == RouteKind.LAN
-    val remoteFloor = if (routeKind == RouteKind.REMOTE) REMOTE_SILENT_SOCKET_AFTER_MS else 0L
+    val remoteFloor = when {
+      isP2pLink -> P2P_SILENT_SOCKET_AFTER_MS
+      routeKind == RouteKind.REMOTE -> REMOTE_SILENT_SOCKET_AFTER_MS
+      else -> 0L
+    }
     return when (reason) {
       WakeupReason.APPLICATION_ACTIVE -> ProbeSpec(
         timeoutMs = CONNECTION_PROBE_TIMEOUT_MS,
@@ -144,7 +150,7 @@ object ProbePlan {
         silentFloorMs = 0L,
       )
       WakeupReason.APPLICATION_ACTIVE_PROBE -> ProbeSpec(
-        timeoutMs = if (answersQuickly) QUICK_CONNECTION_PROBE_TIMEOUT_MS else CONNECTION_PROBE_TIMEOUT_MS,
+        timeoutMs = if (answersQuickly || isP2pLink) QUICK_CONNECTION_PROBE_TIMEOUT_MS else CONNECTION_PROBE_TIMEOUT_MS,
         toleratesMiss = false,
         runSilentSocketCheck = true,
         silentFloorMs = remoteFloor,
@@ -162,7 +168,7 @@ object ProbePlan {
         silentFloorMs = remoteFloor,
       )
       WakeupReason.NETWORK_CHANGED -> {
-        val timeout = if (reportedNetwork == NetworkStatus.OFFLINE || answersQuickly) {
+        val timeout = if (reportedNetwork == NetworkStatus.OFFLINE || answersQuickly || isP2pLink) {
           QUICK_CONNECTION_PROBE_TIMEOUT_MS
         } else {
           CONNECTION_PROBE_TIMEOUT_MS

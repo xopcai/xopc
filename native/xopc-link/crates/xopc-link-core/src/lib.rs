@@ -98,8 +98,10 @@ mod integration_tests {
                                 });
                                 let mut resp = Response::new(Full::new(Bytes::new()));
                                 *resp.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
-                                resp.headers_mut()
-                                    .insert(header::CONNECTION, HeaderValue::from_static("Upgrade"));
+                                resp.headers_mut().insert(
+                                    header::CONNECTION,
+                                    HeaderValue::from_static("Upgrade"),
+                                );
                                 resp.headers_mut()
                                     .insert(header::UPGRADE, HeaderValue::from_static("websocket"));
                                 return Ok::<_, Infallible>(resp);
@@ -399,6 +401,15 @@ mod integration_tests {
 
         let upgraded = hyper::upgrade::on(&mut resp).await.unwrap();
         let mut ws_io = TokioIo::new(upgraded);
+        client.network_change().await;
+        let health = tokio::time::timeout(
+            Duration::from_secs(3),
+            send_local_http(proxy_addr, &format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Xopc-Link-Guard: {guard}\r\n\r\n")),
+        )
+        .await
+        .unwrap();
+        assert!(health.starts_with("HTTP/1.1 200"));
+        client.network_change().await;
         ws_io.write_all(b"hello-over-ws").await.unwrap();
         let mut reply = Vec::new();
         ws_io.read_to_end(&mut reply).await.unwrap();
@@ -599,12 +610,12 @@ mod integration_tests {
     }
 
     #[tokio::test]
-    async fn idempotent_get_and_head_replay_once_after_server_connection_reset_but_post_does_not() {
-        use std::sync::atomic::AtomicBool;
+    async fn idempotent_reads_replay_after_reset_without_resending_a_mutation_or_upgrade() {
         use iroh::{
             endpoint::{Connection, VarInt},
             protocol::{AcceptError, ProtocolHandler, Router},
         };
+        use std::sync::atomic::AtomicBool;
 
         #[derive(Debug, Clone)]
         struct ResettingPeerHandler {
@@ -613,6 +624,7 @@ mod integration_tests {
             head_attempts: Arc<AtomicUsize>,
             post_attempts: Arc<AtomicUsize>,
             get_with_body_attempts: Arc<AtomicUsize>,
+            upgrade_attempts: Arc<AtomicUsize>,
         }
 
         impl ProtocolHandler for ResettingPeerHandler {
@@ -637,6 +649,8 @@ mod integration_tests {
                         self.post_attempts.fetch_add(1, Ordering::SeqCst);
                     } else if request_line.starts_with("GET /get-with-body ") {
                         self.get_with_body_attempts.fetch_add(1, Ordering::SeqCst);
+                    } else if request_line.starts_with("GET /ws ") {
+                        self.upgrade_attempts.fetch_add(1, Ordering::SeqCst);
                     }
 
                     if self.drop_next_stream.swap(false, Ordering::SeqCst) {
@@ -665,14 +679,14 @@ mod integration_tests {
             head_attempts: Arc::new(AtomicUsize::new(0)),
             post_attempts: Arc::new(AtomicUsize::new(0)),
             get_with_body_attempts: Arc::new(AtomicUsize::new(0)),
+            upgrade_attempts: Arc::new(AtomicUsize::new(0)),
         };
 
-        let server_ep =
-            config::build_iroh_endpoint(&LinkEndpointConfig::random_local_only(vec![
-                ALPN_HTTP1.to_vec(),
-            ]))
-            .await
-            .unwrap();
+        let server_ep = config::build_iroh_endpoint(&LinkEndpointConfig::random_local_only(vec![
+            ALPN_HTTP1.to_vec(),
+        ]))
+        .await
+        .unwrap();
         let server_addr = server_ep.addr();
         let router = Router::builder(server_ep)
             .accept(ALPN_HTTP1, handler.clone())
@@ -777,7 +791,98 @@ mod integration_tests {
         );
         assert_eq!(handler.get_with_body_attempts.load(Ordering::SeqCst), 1);
 
+        let warmup = send_local_http(
+            proxy_addr,
+            &format!(
+                "GET /warmup HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Xopc-Link-Guard: {guard}\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(warmup.starts_with("HTTP/1.1 200"));
+        handler.drop_next_stream.store(true, Ordering::SeqCst);
+        let mut upgrade = TcpStream::connect(proxy_addr).await.unwrap();
+        upgrade.write_all(format!("GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nX-Xopc-Link-Guard: {guard}\r\n\r\n").as_bytes()).await.unwrap();
+        let mut response = String::new();
+        upgrade.read_to_string(&mut response).await.unwrap();
+        assert!(response.starts_with("HTTP/1.1 502"));
+        assert_eq!(handler.upgrade_attempts.load(Ordering::SeqCst), 1);
+
         client.close().await;
         router.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stalled_peer_after_network_change_redials_once_for_concurrent_requests() {
+        use iroh::{
+            endpoint::Connection,
+            protocol::{AcceptError, ProtocolHandler, Router},
+        };
+
+        #[derive(Debug, Clone, Default)]
+        struct PausedFirstConnection(Arc<AtomicUsize>);
+
+        impl ProtocolHandler for PausedFirstConnection {
+            async fn accept(&self, conn: Connection) -> Result<(), AcceptError> {
+                if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                    // Keep the first transport open without delivering HTTP responses.
+                    conn.closed().await;
+                } else {
+                    while let Ok((send, recv)) = conn.accept_bi().await {
+                        let service = service_fn(|_: Request<Incoming>| async {
+                            Ok::<_, Infallible>(Response::new(Full::new(Bytes::from_static(b"OK"))))
+                        });
+                        tokio::spawn(async move {
+                            let _ = hyper::server::conn::http1::Builder::new()
+                                .serve_connection(
+                                    TokioIo::new(tokio::io::join(recv, send)),
+                                    service,
+                                )
+                                .await;
+                        });
+                    }
+                }
+                Ok(())
+            }
+        }
+
+        let server_endpoint =
+            config::build_iroh_endpoint(&LinkEndpointConfig::random_local_only(vec![
+                ALPN_HTTP1.to_vec(),
+            ]))
+            .await
+            .unwrap();
+        let peer = server_endpoint.addr();
+        let handler = PausedFirstConnection::default();
+        let server = Router::builder(server_endpoint)
+            .accept(ALPN_HTTP1, handler.clone())
+            .spawn();
+        let client = XopcLinkClient::start(LinkEndpointConfig::random_local_only(vec![]))
+            .await
+            .unwrap();
+        let proxy = client.ensure_peer_proxy(peer.clone()).await.unwrap();
+        client.network_change().await;
+        client.network_change().await;
+
+        let request = format!(
+            "GET /chat HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Xopc-Link-Guard: {}\r\n\r\n",
+            client.local_guard_token()
+        );
+        let results = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(
+                send_local_http(proxy, &request),
+                send_local_http(proxy, &request),
+                send_local_http(proxy, &request)
+            )
+        })
+        .await
+        .expect("concurrent requests remained blocked on the old transport");
+        for response in [results.0, results.1, results.2] {
+            assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        }
+        assert_eq!(handler.0.load(Ordering::SeqCst), 2);
+        assert_eq!(client.prepare_peer_proxy(peer).await.unwrap(), proxy);
+
+        client.close().await;
+        server.shutdown().await.unwrap();
     }
 }
