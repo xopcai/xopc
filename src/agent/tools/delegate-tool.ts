@@ -6,6 +6,7 @@ import { Type, type Static } from '@sinclair/typebox';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 
 import type { BuildChildToolsOptions } from '../child-agent-factory.js';
+import { getEmbeddedExecutionRunId, getEmbeddedExecutionSession, runWithEmbeddedExecutionSession } from '../embedded/execution-context.js';
 import { InMemoryTranscriptRuntime } from '../embedded/transcript-runtime.js';
 import { EXTERNAL_TOOL_NAMES } from '../external-tools/index.js';
 import { readWorkspaceRevision } from '../coding/workspace-revision.js';
@@ -99,6 +100,8 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
       const access = resolveDelegationTools(parentTools.map(tool => tool.name), mode, input.toolset, input.capabilities);
       const tools = access.granted;
       const parentConversationId = deps.getCurrentContext?.()?.conversationId;
+      const browserParentRunId = mode === 'browser' && parentConversationId === getEmbeddedExecutionSession()
+        ? getEmbeddedExecutionRunId() : undefined;
       const resumedBrowser = mode === 'browser' && input.resumeId
         ? browserSubagentRegistry.get(input.resumeId, parentConversationId)
         : undefined;
@@ -184,7 +187,13 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
               const rebound = new Set(['data_batch', 'read_file', 'grep', 'find', 'list_dir', 'review_workspace', 'write_file', 'apply_patch', 'exec_command', 'language_diagnostics']);
               return parentTools.flatMap(tool => {
                 const candidate = local && rebound.has(tool.name) ? local.get(tool.name) : tool;
-                return candidate ? [protectDelegatedTool(candidate)] : [];
+                if (!candidate) return [];
+                if (candidate.name === 'browser_use' && parentConversationId && browserParentRunId) {
+                  // Preview and durable assistance belong to the user's run, not the isolated model session.
+                  return [{ ...candidate, execute: (id, args, signal, onUpdate) =>
+                    runWithEmbeddedExecutionSession(parentConversationId, () => candidate.execute(id, args, signal, onUpdate), browserParentRunId) }];
+                }
+                return [protectDelegatedTool(candidate)];
               });
             },
             verifyChanges: mode === 'implement',

@@ -112,6 +112,7 @@ interface WebRtcViewerSession {
 
 interface ManagedLiveEntry {
   conversationId: string;
+  runId?: string;
   browserSessionId: string;
   handle: ManagedBrowserLiveHandle;
   url: string;
@@ -142,6 +143,7 @@ interface ManagedLiveEntry {
 
 export interface ManagedBrowserLiveRuntimeDeps {
   isRunActive: (conversationId: string) => boolean;
+  getActiveRunId?: (conversationId: string) => string | undefined;
   waitForIdle: (conversationId: string) => Promise<void>;
   pinSession: (conversationId: string) => void;
   unpinSession: (conversationId: string) => void;
@@ -217,8 +219,10 @@ export class ManagedBrowserLiveRuntime {
     source: { browserSessionId: string; handle: ManagedBrowserLiveHandle; url: string; title: string },
   ): void {
     const existing = this.entries.get(conversationId);
+    const runId = this.deps.getActiveRunId?.(conversationId);
     if (existing && existing.browserSessionId === source.browserSessionId && !existing.closed) {
-      const changed = existing.url !== source.url || existing.title !== source.title;
+      const changed = existing.url !== source.url || existing.title !== source.title || Boolean(runId && existing.runId !== runId);
+      if (runId) existing.runId = runId;
       existing.handle = source.handle;
       existing.url = source.url;
       existing.title = source.title;
@@ -228,6 +232,7 @@ export class ManagedBrowserLiveRuntime {
     if (existing) this.clearSource(conversationId);
     const entry: ManagedLiveEntry = {
       conversationId,
+      runId,
       browserSessionId: source.browserSessionId,
       handle: source.handle,
       url: source.url,
@@ -323,6 +328,7 @@ export class ManagedBrowserLiveRuntime {
       interactive: true,
       webrtcAvailable: typeof entry.handle.createWebRtcPublisher === 'function',
       status: state,
+      ...(entry.runId ? { runId: entry.runId } : {}),
       browserSessionId: entry.browserSessionId,
       browserTabId: entry.handle.getActiveTabId?.(),
       assistanceId: openWait?.id,
@@ -611,7 +617,10 @@ export class ManagedBrowserLiveRuntime {
     return snapshot;
   }
 
-  async stopTask(conversationId: string, actorKey: string): Promise<void> {
+  async stopTask(conversationId: string, actorKey: string, browserSessionId?: string, assistanceId?: string): Promise<void> {
+    if (browserSessionId || assistanceId) {
+      this.checkTarget(this.requireLiveEntry(conversationId), browserSessionId, assistanceId);
+    }
     const entry = this.entries.get(conversationId);
     if (entry && !entry.closed) {
       entry.controlOwner = undefined;
@@ -766,7 +775,7 @@ export class ManagedBrowserLiveRuntime {
         const snapshot = await this.setViewportPreset(entry.conversationId, actor.actorKey, message.preset);
         send({ type: 'status', snapshot: snapshot as unknown as Record<string, unknown> });
       } else if (message.type === 'stop_task') {
-        await this.stopTask(entry.conversationId, actor.actorKey);
+        await this.stopTask(entry.conversationId, actor.actorKey, entry.browserSessionId);
         send({ type: 'ack' });
       }
     } catch (error) {

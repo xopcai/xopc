@@ -154,7 +154,7 @@ private data class PreviewSelection(
   val conversationId: String,
   val title: String,
   val mode: String = "extension",
-  val autoTakeover: Boolean = false,
+  val takeoverTarget: BrowserPreviewStatus? = null,
   val startExpanded: Boolean = true,
   val instanceId: String = UUID.randomUUID().toString(),
 )
@@ -252,6 +252,7 @@ internal fun BrowserPreviewHost(
   connection: ConnectionUiState,
   content: @Composable () -> Unit,
 ) {
+  val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val hostClientId = remember { UUID.randomUUID().toString() }
   val gatewayId = connection.profile?.gatewayId
@@ -313,12 +314,12 @@ internal fun BrowserPreviewHost(
       if (selection?.conversationId == conversationId && selection?.mode == "extension") selection = null
       return@LaunchedEffect
     }
-    if (selection == null && sessionAutoKey != null && sessionAutoKey !in dismissedAutoOpenKeys) {
+    if (selection == null && previewStatus?.status == "running" && previewStatus?.assistanceId == null &&
+      sessionAutoKey != null && sessionAutoKey !in dismissedAutoOpenKeys) {
       selection = PreviewSelection(
         conversationId = conversationId,
         title = conversationTitle,
         mode = detectedMode,
-        autoTakeover = false,
         startExpanded = false,
       )
     }
@@ -332,13 +333,15 @@ internal fun BrowserPreviewHost(
         conversationId = conversationId,
         title = conversationTitle,
         mode = detectedMode,
-        autoTakeover = false,
         startExpanded = true,
       )
     }
   } else null
 
-  val openTakeover: (() -> Unit)? = if (available && detectedMode == "managed" && conversationId != null) {
+  val takeoverTarget = previewStatus?.takeIf {
+    it.available && it.mode == "managed" && !it.browserSessionId.isNullOrBlank()
+  }
+  val openTakeover: (() -> Unit)? = if (takeoverTarget != null && conversationId != null) {
     {
       val prefix = "$conversationId:"
       dismissedAutoOpenKeys = dismissedAutoOpenKeys.filterNot { it.startsWith(prefix) }.toSet()
@@ -346,7 +349,7 @@ internal fun BrowserPreviewHost(
         conversationId = conversationId,
         title = conversationTitle,
         mode = "managed",
-        autoTakeover = true,
+        takeoverTarget = takeoverTarget,
         startExpanded = true,
       )
     }
@@ -355,9 +358,13 @@ internal fun BrowserPreviewHost(
   val stopTask: (() -> Unit)? = if (available && detectedMode == "managed" && conversationId != null && access != null && gatewayId != null) {
     {
       scope.launch {
-        runCatching { access.managedStopTask(gatewayId, conversationId, hostClientId) }
-        previewStatus = previewStatus?.copy(available = false, status = "ended", ownControl = false)
-        if (selection?.conversationId == conversationId) selection = null
+        try {
+          access.managedStopTask(gatewayId, conversationId, hostClientId, takeoverTarget)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          android.widget.Toast.makeText(context, R.string.browser_preview_stop_failed, android.widget.Toast.LENGTH_SHORT).show()
+        }
       }
     }
   } else null
@@ -456,13 +463,15 @@ internal fun shouldShowBrowserTakeoverBanner(
   (status.mode == "extension" || hasManagedActions)
 
 @Composable
-internal fun BrowserTakeoverBanner(
+internal fun BrowserActivityCard(
   status: BrowserPreviewStatus,
+  onOpen: (() -> Unit)?,
   onTakeover: (() -> Unit)?,
   onStopTask: (() -> Unit)?,
   modifier: Modifier = Modifier,
 ) {
   val attention = LocalAttentionColors.current
+  val waiting = status.status == "needs_user"
   val domain = remember(status.url) { extractTrustedHost(status.url) }
   val managedSubtitle = remember(domain, status.reason) {
     listOfNotNull(
@@ -470,13 +479,13 @@ internal fun BrowserTakeoverBanner(
       status.reason?.takeIf(String::isNotBlank),
     ).joinToString(" · ")
   }
-  val isChromeHandoff = status.mode == "extension"
+  val isChromeHandoff = status.mode == "extension" && waiting
   val subtitle = if (isChromeHandoff) stringResource(R.string.browser_preview_chrome_handoff_hint) else managedSubtitle
 
   Surface(
     shape = themedCorners(16),
     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    modifier = modifier.fillMaxWidth().testTag("browser-takeover-banner"),
+    modifier = modifier.fillMaxWidth().testTag(if (waiting) "browser-takeover-banner" else "browser-activity-card"),
   ) {
     Column(
       Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
@@ -501,7 +510,12 @@ internal fun BrowserTakeoverBanner(
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
           Text(
-            text = stringResource(R.string.browser_preview_banner_title),
+            text = stringResource(when {
+              waiting -> R.string.browser_preview_banner_title
+              status.status == "human" -> R.string.browser_preview_manual
+              status.assistanceId != null -> R.string.browser_preview_resuming
+              else -> R.string.browser_preview_running
+            }),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -519,20 +533,21 @@ internal fun BrowserTakeoverBanner(
           }
         }
       }
-      if (!isChromeHandoff && onTakeover != null && onStopTask != null) {
+      val openAction = if (waiting) onTakeover else onOpen
+      if (!isChromeHandoff && openAction != null && !status.privacyPaused) {
         Row(
           Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Button(
-            onClick = onTakeover,
+            onClick = openAction,
             modifier = Modifier.weight(1f).height(40.dp).testTag("browser-takeover-banner-action"),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
           ) {
-            Text(stringResource(R.string.browser_preview_takeover), maxLines = 1)
+            Text(stringResource(if (waiting) R.string.browser_preview_takeover else R.string.browser_preview_open), maxLines = 1)
           }
-          TextButton(
+          if (waiting && onStopTask != null) TextButton(
             onClick = onStopTask,
             modifier = Modifier.height(40.dp).testTag("browser-takeover-banner-stop"),
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -706,11 +721,11 @@ private fun AndroidManagedBrowserPreview(
     }
   }
 
-  fun startTakeover() {
+  fun startTakeover(target: BrowserPreviewStatus? = status) {
     if (busy || ended || privacyPaused) return
+    if (target?.browserSessionId.isNullOrBlank()) return
     busy = true
     seq.set(0)
-    val target = status
     if (sendDc(JSONObject().put("type", "takeover").apply {
         target?.browserSessionId?.let { put("browserSessionId", it) }
         target?.assistanceId?.let { put("assistanceId", it) }
@@ -883,8 +898,9 @@ private fun AndroidManagedBrowserPreview(
 
   // Auto-takeover when launched from the inline takeover banner.
   LaunchedEffect(selection.instanceId) {
-    if (selection.autoTakeover && status?.ownControl != true) {
-      startTakeover()
+    val target = selection.takeoverTarget
+    if (target != null && status?.ownControl != true) {
+      startTakeover(target)
     }
   }
 

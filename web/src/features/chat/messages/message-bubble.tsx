@@ -379,6 +379,10 @@ export const MessageBubble = memo(function MessageBubble({
     () => automationRunBindings(assistantTurnView?.deliveries ?? []),
     [assistantTurnView?.deliveries],
   );
+  const browserActivityCard = assistantTurnView?.browserActivity ? (
+    <BrowserActivityCard activity={assistantTurnView.browserActivity} authToken={authToken} conversationId={conversationId}
+      streaming={isStreaming} readonly={readonly} runId={message.turnId} />
+  ) : null;
 
   return (
     <AutomationRunLinkContext.Provider value={runBindings}>
@@ -485,6 +489,7 @@ export const MessageBubble = memo(function MessageBubble({
                     style={isUser && !userMessageExpanded ? { maxHeight: 'calc(10lh)' } : undefined}
                   >
                     {processDisclosure.summary}
+                    {browserActivityCard}
                     <ChunkedContent
                       taskRunId={message.taskResultDelivery?.taskRunId}
                       content={displayForFlow}
@@ -561,14 +566,9 @@ export const MessageBubble = memo(function MessageBubble({
                     </button>
                   ) : null}
                 </>
-              ) : null}
+              ) : browserActivityCard}
 
               {!personal ? assistantStepsBlock : null}
-
-              {assistantTurnView?.browserActivity ? (
-                <BrowserActivityCard activity={assistantTurnView.browserActivity} authToken={authToken} conversationId={conversationId}
-                  streaming={isStreaming} readonly={readonly} />
-              ) : null}
 
               {!personal
               && assistantTurnView
