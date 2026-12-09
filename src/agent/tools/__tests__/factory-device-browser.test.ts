@@ -54,6 +54,9 @@ it('routes the public browser_use tool to its explicit independent device withou
   expect(createBrowserDriver).not.toHaveBeenCalled(); expect(checkBrowserReadiness).not.toHaveBeenCalled(); expect(setup).not.toHaveBeenCalled();
   expect(factory.hasBrowserSessions()).toBe(true);
   const before = vi.mocked(invokeRemoteBrowserCommand).mock.calls.length;
+  const handoff = await tool.execute('handoff', { action: 'request_user', reason: 'Finish login' });
+  expect(handoff.details).toMatchObject({ ok: false, kind: 'browser_error', error: { code: 'UNSUPPORTED_PAGE' } });
+  expect(invokeRemoteBrowserCommand).toHaveBeenCalledTimes(before);
   originEndpoint = randomUUID();
   expect((await tool.execute('other-device', { action: 'observe' })).details).toMatchObject({ ok: true });
   expect(invokeRemoteBrowserCommand).toHaveBeenCalledTimes(before + 1); expect(createBrowserDriver).not.toHaveBeenCalled();
@@ -66,13 +69,14 @@ it('routes the public browser_use tool to its explicit independent device withou
   expect(factory.hasBrowserSessions()).toBe(false);
 });
 
-it('routes an explicitly attached Chrome tab to the extension driver even when default driver is built-in Playwright', async () => {
+it('routes both an attached Chrome tab and a selected Chrome endpoint to the extension driver', async () => {
   vi.mocked(createBrowserDriver).mockReset();
   vi.mocked(checkBrowserReadiness).mockReset();
   vi.mocked(checkBrowserReadiness).mockResolvedValue(null);
 
   const attachedConv = randomUUID();
   const defaultConv = randomUUID();
+  const endpointConv = randomUUID();
   createConversation({ agentId: 'main', channel: 'webchat', chatId: 'attached' }, '/tmp/xopc-attached-tab-factory', attachedConv);
   const device = createDevice({
     displayName: 'Local Chrome',
@@ -82,12 +86,14 @@ it('routes an explicitly attached Chrome tab to the extension driver even when d
     scopes: DEFAULT_BROWSER_EXTENSION_SCOPES,
   });
   const endpointId = randomUUID();
+  const endpoint = { endpointId, kind: 'browser', principalId: device.id, connectionId: 'chrome-session', tools: [] };
   const registry = {
-    get: () => ({ endpointId, kind: 'browser', tools: [] }),
+    get: () => endpoint,
     list: () => [],
     getTool: () => undefined,
   };
   const endpoints = { registry, targets: new EndpointTaskTargetService(registry as never) };
+  endpoints.targets.select(endpointConv, endpointId);
   setBrowserTabBinding({
     conversationId: attachedConv,
     endpointId,
@@ -119,7 +125,8 @@ it('routes an explicitly attached Chrome tab to the extension driver even when d
     perform: vi.fn(),
     tabs: vi.fn(),
   });
-  vi.mocked(createBrowserDriver).mockImplementation(async (cfg) => makeMockDriver(cfg.driver.kind === 'extension' ? 'extension' : 'playwright') as never);
+  const extension = makeMockDriver('extension');
+  vi.mocked(createBrowserDriver).mockImplementation(async (cfg) => (cfg.driver.kind === 'extension' ? extension : makeMockDriver('playwright')) as never);
 
   let currentConv = defaultConv;
   const defaultConfig = ConfigSchema.parse(undefined);
@@ -143,6 +150,13 @@ it('routes an explicitly attached Chrome tab to the extension driver even when d
   const attachedTool = factory.createCoreTools({ conversationId: attachedConv }).find((t) => t.name === 'browser_use')!;
   const r2 = await attachedTool.execute('call-attached', { action: 'observe', visual: 'never' });
   expect(r2.details).toMatchObject({ ok: true, receipt: { observation: { title: 'via-extension' } } });
+  expect(extension.observe).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ target: { kind: 'attached_tab', bindingId: expect.any(String) } }), undefined);
+
+  currentConv = endpointConv;
+  const endpointTool = factory.createCoreTools({ conversationId: endpointConv }).find((t) => t.name === 'browser_use')!;
+  const r3 = await endpointTool.execute('call-endpoint', { action: 'observe', visual: 'never' });
+  expect(r3.details).toMatchObject({ ok: true, receipt: { observation: { title: 'via-extension' } } });
+  expect(extension.observe).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ target: { kind: 'endpoint', endpointId } }), undefined);
   expect(vi.mocked(createBrowserDriver).mock.calls.map(([cfg]) => cfg.driver.kind)).toEqual(['playwright', 'extension']);
 
   deleteBrowserTabBinding(attachedConv);

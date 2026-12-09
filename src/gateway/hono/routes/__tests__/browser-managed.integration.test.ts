@@ -204,7 +204,8 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     emitFrame?.({ bytes: Uint8Array.from([0xff, 0xd8, 3, 4, 0xff, 0xd9]), width: 1280, height: 720, timestamp: Date.now() });
     const phoneFrame = await fetch(`${base}/api/browser/managed/${conversation.key}/frame?after=1&clientId=phone-1`, { headers });
     expect(phoneFrame.status).toBe(200);
-    expect(phoneFrame.headers.get('x-xopc-preview-frame')).toBe('2');
+    expect(Number(phoneFrame.headers.get('x-xopc-preview-frame'))).toBeGreaterThan(1);
+    expect([...new Uint8Array(await phoneFrame.arrayBuffer())]).toEqual([0xff, 0xd8, 3, 4, 0xff, 0xd9]);
 
     // Handback invalidates DOM refs and triggers Agent continuation.
     const handbackRes = await fetch(`${base}/api/browser/managed/${conversation.key}/handback`, {

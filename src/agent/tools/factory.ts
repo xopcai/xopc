@@ -433,7 +433,7 @@ export class AgentToolsFactory {
       // SQLite may be closed in lightweight unit tests without DB initialization.
     }
     const endpointBinding = this.deps.endpointTools?.targets.get(conversationId);
-    if (!endpointBinding) return false;
+    if (!endpointBinding || endpointBinding.capabilityTool) return false;
     const endpoint = this.deps.endpointTools?.registry.get(endpointBinding.endpointId);
     return endpoint?.kind === 'browser';
   }

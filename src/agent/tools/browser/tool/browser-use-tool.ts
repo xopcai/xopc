@@ -130,8 +130,15 @@ export function createBrowserUseTool(
           : '需要在浏览器中完成登录或人工确认。';
         const conversationId = deps.getTaskId();
         const runtime = deps.getRuntime();
+        if (runtime.supportsUserTakeover === false) {
+          const message = 'This remote desktop browser does not support agent-requested takeover. Tell the user which step needs manual work and do not pause the task for browser handback.';
+          return {
+            content: [{ type: 'text', text: `[UNSUPPORTED_PAGE] ${message}` }],
+            details: { ok: false, kind: 'browser_error', error: { code: 'UNSUPPORTED_PAGE', message } },
+          };
+        }
         const liveHandle = runtime.getLiveHandle(conversationId);
-        const browserSessionId = params.sessionId || liveHandle?.sessionId || runtime.getSessionId(conversationId);
+        const browserSessionId = liveHandle?.sessionId ?? runtime.getSessionId(conversationId);
         const runId = getEmbeddedExecutionRunId();
         if (!browserSessionId || !runId) {
           return {
@@ -139,7 +146,12 @@ export function createBrowserUseTool(
             details: { ok: false, kind: 'browser_error', error: { code: 'INVALID_INPUT', message: 'No active browser session for takeover.' } },
           };
         }
-        runtime.pinSession(conversationId);
+        if (params.sessionId && params.sessionId !== browserSessionId) {
+          return {
+            content: [{ type: 'text', text: '[SESSION_NOT_FOUND] The browser session changed. Observe the current session before requesting takeover.' }],
+            details: { ok: false, kind: 'browser_error', error: { code: 'SESSION_NOT_FOUND', message: 'The browser session changed.' } },
+          };
+        }
         const lastObservation = runtime.getLastObservationForTask?.(conversationId);
         const url = liveHandle?.getUrl() || lastObservation?.url || '';
         const title = (liveHandle ? await liveHandle.getTitle().catch(() => '') : '') || lastObservation?.title || '';
@@ -150,6 +162,7 @@ export function createBrowserUseTool(
           title,
           extensionTab: runtime.getExtensionAssistanceTarget?.(conversationId),
         });
+        runtime.pinSession(conversationId);
         runtime.recordTakeover?.(conversationId, { browserSessionId, reason, url });
         return {
           content: [{ type: 'text', text: reason }],

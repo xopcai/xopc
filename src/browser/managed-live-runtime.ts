@@ -122,6 +122,8 @@ interface ManagedLiveEntry {
   focusProbeStop?: () => Promise<void>;
   screencastStop?: () => Promise<void>;
   screencastStarting?: Promise<void>;
+  screencastStopping?: Promise<void>;
+  screencastGeneration: number;
   lastFramePollAt: number;
   frameSeq: number;
   latestFrame?: ManagedBrowserStoredFrame;
@@ -230,6 +232,7 @@ export class ManagedBrowserLiveRuntime {
       url: source.url,
       title: source.title,
       controlEpoch: 0,
+      screencastGeneration: 0,
       lastFramePollAt: 0,
       frameSeq: 0,
       frameWaiters: new Set(),
@@ -261,9 +264,7 @@ export class ManagedBrowserLiveRuntime {
     for (const viewer of [...entry.webrtcViewers.values()]) {
       this.closeWebRtcSessionInternal(entry, viewer, 'ended');
     }
-    const stop = entry.screencastStop;
-    entry.screencastStop = undefined;
-    if (stop) void stop().catch(() => {});
+    this.stopScreencast(entry);
     this.deps.onStatusChanged?.(conversationId, {
       available: false,
       mode: 'managed',
@@ -390,7 +391,7 @@ export class ManagedBrowserLiveRuntime {
       peer.send({ type: 'accepted', requestId, ice, mode: 'managed', dataChannel: true });
       peer.send({ type: 'lease', requestId });
       void this.ensureScreencast(entry).then(() => {
-        if (!viewer.closed && !isPrivacyPaused && entry.latestFrame) {
+        if (!viewer.closed && (!entry.controlOwner || entry.controlOwner.actorKey === peer.actor.actorKey) && entry.latestFrame) {
           publisher.pushFrame(entry.latestFrame);
         }
       }).catch((err) => {
@@ -781,18 +782,18 @@ export class ManagedBrowserLiveRuntime {
 
   private startFocusProbe(entry: ManagedLiveEntry): void {
     this.stopFocusProbe(entry);
-    if (!entry.handle.startFocusProbe) return;
+    const owner = entry.controlOwner;
+    if (!owner || !entry.handle.startFocusProbe) return;
     void entry.handle.startFocusProbe((focus) => {
-      if (entry.closed || !entry.controlOwner) return;
+      if (entry.closed || entry.controlOwner !== owner) return;
       entry.latestFocus = focus;
-      const ownerKey = entry.controlOwner.actorKey;
       for (const viewer of entry.webrtcViewers.values()) {
-        if (!viewer.closed && viewer.peer.actor.actorKey === ownerKey) {
+        if (!viewer.closed && viewer.peer.actor.actorKey === owner.actorKey) {
           viewer.publisher?.sendControl({ type: 'focus', focus });
         }
       }
     }).then((stop) => {
-      if (entry.closed || !entry.controlOwner) {
+      if (entry.closed || entry.controlOwner !== owner) {
         void stop().catch(() => {});
         return;
       }
@@ -850,16 +851,21 @@ export class ManagedBrowserLiveRuntime {
 
   private async ensureScreencast(entry: ManagedLiveEntry): Promise<void> {
     if (entry.closed || entry.screencastStop) return;
+    if (entry.screencastStopping) {
+      await entry.screencastStopping;
+      return this.ensureScreencast(entry);
+    }
     if (entry.screencastStarting) {
       await entry.screencastStarting;
       return;
     }
+    const generation = entry.screencastGeneration;
+    const ownerKey = entry.controlOwner?.actorKey;
     const starting = entry.handle.startScreencast((frame) => {
-      if (entry.closed) return;
+      if (entry.closed || entry.screencastGeneration !== generation) return;
       entry.frameSeq += 1;
       const stored: ManagedBrowserStoredFrame = { ...frame, seq: entry.frameSeq };
       entry.latestFrame = stored;
-      const ownerKey = entry.controlOwner?.actorKey;
       for (const waiter of [...entry.frameWaiters]) {
         if (ownerKey && waiter.actorKey !== ownerKey) {
           waiter.resolve({ kind: 'privacy_paused' });
@@ -873,9 +879,9 @@ export class ManagedBrowserLiveRuntime {
           viewer.publisher.pushFrame(frame);
         }
       }
-    }).then((stop) => {
-      if (entry.closed) {
-        void stop().catch(() => {});
+    }).then(async (stop) => {
+      if (entry.closed || entry.screencastGeneration !== generation) {
+        await stop().catch(() => {});
         return;
       }
       entry.screencastStop = stop;
@@ -886,7 +892,23 @@ export class ManagedBrowserLiveRuntime {
     await starting;
   }
 
+  private stopScreencast(entry: ManagedLiveEntry): void {
+    entry.screencastGeneration += 1;
+    entry.latestFrame = undefined;
+    const stop = entry.screencastStop;
+    const startup = entry.screencastStarting;
+    entry.screencastStop = undefined;
+    entry.screencastStarting = undefined;
+    const teardown = stop ? stop() : startup;
+    if (!teardown) return;
+    const stopping = teardown.catch(() => {}).finally(() => {
+      if (entry.screencastStopping === stopping) entry.screencastStopping = undefined;
+    });
+    entry.screencastStopping = stopping;
+  }
+
   private notifyPrivacyPauseToOthers(entry: ManagedLiveEntry, ownerActorKey: string, ownerDeviceName: string): void {
+    this.stopScreencast(entry);
     for (const waiter of [...entry.frameWaiters]) {
       if (waiter.actorKey !== ownerActorKey) {
         waiter.resolve({ kind: 'privacy_paused' });
@@ -900,12 +922,17 @@ export class ManagedBrowserLiveRuntime {
   }
 
   private clearPrivacyPauseForAll(entry: ManagedLiveEntry): void {
-    // Frames captured under the human lease are visible only to its owner.
-    entry.latestFrame = undefined;
+    // Retire the producer as well as its cache so in-flight private frames cannot be published.
+    this.stopScreencast(entry);
     for (const viewer of entry.webrtcViewers.values()) {
       if (!viewer.closed) {
         viewer.publisher?.setPrivacyPaused(false);
       }
+    }
+    if (entry.webrtcViewers.size || entry.frameWaiters.size) {
+      void this.ensureScreencast(entry).catch(err => {
+        log.warn({ err, conversationId: entry.conversationId }, 'Failed to restart managed browser screencast');
+      });
     }
   }
 
@@ -935,9 +962,7 @@ export class ManagedBrowserLiveRuntime {
       if (entry.screencastStop && !entry.controlOwner && entry.frameWaiters.size === 0
         && entry.webrtcViewers.size === 0
         && now - entry.lastFramePollAt > SCREENCAST_IDLE_STOP_MS) {
-        const stop = entry.screencastStop;
-        entry.screencastStop = undefined;
-        void stop().catch(() => {});
+        this.stopScreencast(entry);
       }
     }
   }
