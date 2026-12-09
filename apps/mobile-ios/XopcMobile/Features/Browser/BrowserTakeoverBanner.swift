@@ -57,7 +57,14 @@ struct BrowserTakeoverBanner: View {
     let onTakeover: () -> Void
     let onStop: () -> Void
 
+    private var isChromeHandoff: Bool {
+        status.mode == .extension
+    }
+
     private var detailText: String {
+        if isChromeHandoff {
+            return "需要在电脑的 Chrome 中完成，完成后在扩展里选择「交还给 Agent」"
+        }
         let reason = status.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let domain = status.displayDomain.trimmingCharacters(in: .whitespacesAndNewlines)
         if !reason.isEmpty, !domain.isEmpty {
@@ -96,6 +103,7 @@ struct BrowserTakeoverBanner: View {
             }
 
             HStack(spacing: 8) {
+                if !isChromeHandoff {
                 Button(action: onTakeover) {
                     Text("接管浏览器")
                         .font(.caption.weight(.semibold))
@@ -107,6 +115,7 @@ struct BrowserTakeoverBanner: View {
                 .buttonStyle(.plain)
                 .disabled(isBusy)
                 .accessibilityIdentifier("browser-banner-takeover")
+                }
 
                 Button(action: onStop) {
                     Text("终止任务")

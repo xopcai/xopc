@@ -157,7 +157,7 @@ describe('DesktopManagedBrowserDriver & Electron native WebContentsView routing'
     expect(strictDriver.kind).toBe('extension');
   });
 
-  it('keeps ExtensionDriver inside Electron when Chrome extension is connected even if allowElectronFallback is enabled', async () => {
+  it('prefers the built-in WebContentsView in Electron even when the Chrome extension is connected', async () => {
     process.env.XOPC_SERVICE_MARKER = 'electron';
     const desktopEndpoint = {
       endpointId: 'ep-electron-local',
@@ -187,8 +187,12 @@ describe('DesktopManagedBrowserDriver & Electron native WebContentsView routing'
     const driver = await createBrowserDriver(cfg, endpoints, {
       allowElectronFallback: true,
     });
-    expect(driver).toBeInstanceOf(ExtensionDriver);
-    expect(driver.kind).toBe('extension');
+    expect(driver).toBeInstanceOf(DesktopManagedBrowserDriver);
+    expect(driver.kind).toBe('desktop');
+
+    // Explicit Chrome bindings use the attached-extension runtime, which never sets allowElectronFallback.
+    const attached = await createBrowserDriver(cfg, endpoints, {});
+    expect(attached).toBeInstanceOf(ExtensionDriver);
   });
 
   it('matches the endpoint tool outputSchema content-array contract and omits undefined arguments for canonicalJson', async () => {

@@ -1102,7 +1102,7 @@ export class EmbeddedBrowserHost {
       );
 
       if (request.op === 'captureFrame') {
-        const frame = await this.managedExecutor.captureFrame(tab.contents);
+        const frame = await this.managedExecutor.captureFrame(tab.contents, { includeFocus: request.includeFocus === true });
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, frame };
       }
 

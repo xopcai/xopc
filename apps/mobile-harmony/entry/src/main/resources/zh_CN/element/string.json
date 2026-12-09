@@ -1962,6 +1962,7 @@
     {"name": "browser_status_human", "value": "接管控制中"},
     {"name": "browser_connecting", "value": "正在连接浏览器画面…"},
     {"name": "browser_privacy_paused", "value": "隐私保护中"},
+    {"name": "browser_takeover_extension_hint", "value": "需要在电脑的 Chrome 中完成，完成后在扩展里选择「交还给 Agent」"},
     {"name": "browser_takeover_banner_title", "value": "浏览器等待你接管操作"},
     {"name": "browser_takeover_action", "value": "接管浏览器"},
     {"name": "browser_stop_task", "value": "终止任务"},
