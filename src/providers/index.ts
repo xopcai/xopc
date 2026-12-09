@@ -424,6 +424,7 @@ export const PROVIDER_META: Record<string, ProviderMeta> = {
   'google-vertex': { name: 'Google Vertex AI', category: 'enterprise', supportsApiKey: true },
   'vercel-ai-gateway': { name: 'Vercel AI Gateway', category: 'enterprise', supportsApiKey: true },
   'github-copilot': { name: 'GitHub Copilot (OAuth)', category: 'oauth', supportsOAuth: true, supportsApiKey: false },
+  'google-ai-ultra': { name: 'Google AI Ultra (OAuth)', category: 'oauth', supportsOAuth: true, supportsApiKey: false },
   'google-gemini-cli': { name: 'Google Gemini CLI (OAuth)', category: 'oauth', supportsOAuth: true, supportsApiKey: false },
 };
 

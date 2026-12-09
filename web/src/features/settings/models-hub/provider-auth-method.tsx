@@ -8,13 +8,39 @@ import type { StoredLanguage } from '@/lib/storage';
 
 export type ProviderAuthMethod = 'api-key' | 'oauth';
 
+export interface PairedAuthProviders {
+  apiKeyProvider: ProviderRowModel;
+  oauthProvider: ProviderRowModel;
+}
+
+/**
+ * Pair a brand's API-key provider with its OAuth subscription companion (e.g. `google` + `google-ai-ultra`)
+ * so setup and management expose the same API Key / Account (OAuth) switcher as dual-auth providers.
+ */
+export function resolvePairedAuthProviders(
+  current: ProviderRowModel | undefined,
+  candidates: readonly ProviderRowModel[],
+): PairedAuthProviders | undefined {
+  const brand = current?.setupProfile?.brand;
+  if (!current || !brand) return undefined;
+  const sameBrand = candidates.filter(candidate => candidate.setupProfile?.brand === brand);
+  if (sameBrand.length !== 2) return undefined;
+  const apiKeyProvider = sameBrand.find(candidate => candidate.supportsApiKey && !candidate.supportsOAuth);
+  const oauthProvider = sameBrand.find(candidate => candidate.supportsOAuth && !candidate.supportsApiKey);
+  if (!apiKeyProvider || !oauthProvider) return undefined;
+  return { apiKeyProvider, oauthProvider };
+}
+
 /** Selects credential configuration fields; runtime credential priority remains authoritative. */
-export function ProviderAuthMethodPicker({ value, onChange, language, disabled = false }: {
+export function ProviderAuthMethodPicker({ value, onChange, language, disabled = false, hint }: {
   value: ProviderAuthMethod; onChange: (value: ProviderAuthMethod) => void;
-  language: StoredLanguage; disabled?: boolean;
+  language: StoredLanguage; disabled?: boolean; hint?: string;
 }) {
   const zh = language === 'zh';
   const groupName = useId();
+  const helperText = hint ?? (zh
+    ? '选择要配置的方式；保存密钥或完成授权后，按凭据优先级生效。已保存的 API Key 优先于 OAuth。'
+    : 'Choose which credentials to configure. Saved API keys take priority over OAuth; selecting a form does not switch the active connection.');
   return <fieldset disabled={disabled} className="space-y-2">
     <legend className="mb-2 text-sm font-medium text-fg">{zh ? '配置接入方式' : 'Configure access method'}</legend>
     <div className="grid grid-cols-2 gap-2">
@@ -27,7 +53,7 @@ export function ProviderAuthMethodPicker({ value, onChange, language, disabled =
         {method === 'api-key' ? 'API Key' : zh ? '账号登录（OAuth）' : 'Account (OAuth)'}
       </label>)}
     </div>
-    <p className="text-xs leading-relaxed text-fg-muted">{zh ? '选择要配置的方式；保存密钥或完成授权后，按凭据优先级生效。已保存的 API Key 优先于 OAuth。' : 'Choose which credentials to configure. Saved API keys take priority over OAuth; selecting a form does not switch the active connection.'}</p>
+    <p className="text-xs leading-relaxed text-fg-muted">{helperText}</p>
   </fieldset>;
 }
 

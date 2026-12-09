@@ -27,7 +27,7 @@ function htmlBody(inner: string) {
 function configWithGlobalModel() {
   initializeTestAgentCatalog({
     defaults: {
-      models: { chat: { primary: 'anthropic/claude-sonnet-4-5', fallbacks: [] }, intents: {} },
+      models: { chat: { primary: 'anthropic/claude-sonnet-4-6', fallbacks: [] }, intents: {} },
       skills: { mode: 'all-enabled', exclude: [] },
       tools: {},
       runtime: {},

@@ -1,18 +1,27 @@
-diff --git a/dist/core/mcp-servers.d.ts b/dist/core/mcp-servers.d.ts
-index b200fc9..6df02dc 100644
---- a/dist/core/mcp-servers.d.ts
-+++ b/dist/core/mcp-servers.d.ts
-@@ -55,6 +55,8 @@ export interface McpStdioServerConfig extends McpStdioServerFields, McpServerCon
- }
- /** OAuth client settings for servers that do not support dynamic client registration. */
- export interface McpOAuthConfig extends McpOAuthFields {
+diff --git a/dist/core/mcp-config-schema.d.ts b/dist/core/mcp-config-schema.d.ts
+index 0000000..1111111 100644
+--- a/dist/core/mcp-config-schema.d.ts
++++ b/dist/core/mcp-config-schema.d.ts
+@@ -27,6 +27,8 @@ declare const mcpOAuthJson: Schema<{
+     clientId?: string | undefined;
+     callbackPort?: number | undefined;
+     callbackUrl?: string | undefined;
 +    /** Trusted host relay URI; the native listener remains loopback. */
-+    callbackRelayUrl?: string;
-     /** May reference environment variables (`${NAME}`) or commands (`!cmd`). */
-     clientSecret?: string;
-     /**
++    callbackRelayUrl?: string | undefined;
+     scope?: string | undefined;
+     authServerMetadataUrl?: string | undefined;
+     clientSecret?: string | undefined;
+@@ -60,6 +62,8 @@ declare const mcpHttpServerJson: Schema<{
+         clientId?: string | undefined;
+         callbackPort?: number | undefined;
+         callbackUrl?: string | undefined;
++        /** Trusted host relay URI; the native listener remains loopback. */
++        callbackRelayUrl?: string | undefined;
+         scope?: string | undefined;
+         authServerMetadataUrl?: string | undefined;
+         clientSecret?: string | undefined;
 diff --git a/dist/extensions/mcp/oauth.d.ts b/dist/extensions/mcp/oauth.d.ts
-index 49020c2..1b64741 100644
+index 0000000..1111111 100644
 --- a/dist/extensions/mcp/oauth.d.ts
 +++ b/dist/extensions/mcp/oauth.d.ts
 @@ -56,7 +56,7 @@ export interface McpSignInPrompt {
@@ -25,7 +34,7 @@ index 49020c2..1b64741 100644
      prompt: McpSignInPrompt;
      signal?: AbortSignal;
 diff --git a/dist/extensions/mcp/oauth.js b/dist/extensions/mcp/oauth.js
-index 1b0ce1a..078df8e 100644
+index 0000000..1111111 100644
 --- a/dist/extensions/mcp/oauth.js
 +++ b/dist/extensions/mcp/oauth.js
 @@ -168,7 +168,7 @@ export async function signInMcpServer(options) {
@@ -38,10 +47,10 @@ index 1b0ce1a..078df8e 100644
          if (authorization.kind === "authorized")
              return;
 diff --git a/dist/extensions/mcp/runtime.js b/dist/extensions/mcp/runtime.js
-index bad9188..d636f64 100644
+index 0000000..1111111 100644
 --- a/dist/extensions/mcp/runtime.js
 +++ b/dist/extensions/mcp/runtime.js
-@@ -159,6 +159,7 @@ export class McpServerConnection {
+@@ -170,6 +170,7 @@ export class McpServerConnection {
                  : resolveConfigValueOrThrow(oauth.clientSecret, `MCP server "${this.entry.name}" oauth.clientSecret`),
              callbackPort: oauth.callbackPort,
              callbackUrl: oauth.callbackUrl,
