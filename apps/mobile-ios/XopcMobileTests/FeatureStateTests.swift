@@ -134,13 +134,17 @@ struct FeatureStateTests {
         var gateway = GatewayStub()
         gateway.onDeleteConversation = {
             startedContinuation.yield(())
-            for await _ in response { break }
+            for await _ in response {
+                break
+            }
             throw GatewayClientError.server("Delete rejected")
         }
         await state.load(using: gateway)
         let row = try #require(state.visibleConversations.first)
         let deletion = Task { await state.delete(row, using: gateway) }
-        for await _ in started { break }
+        for await _ in started {
+            break
+        }
         startedContinuation.finish()
 
         #expect(!state.visibleConversations.contains(row))
@@ -151,26 +155,6 @@ struct FeatureStateTests {
         #expect(await deletion.value == false)
         #expect(state.visibleConversations.contains(row))
         #expect(state.errorMessage != nil)
-    }
-
-    @Test func conversationsLoadPinnedAndRecentTogetherAndContinueWithTheCursor() async throws {
-        func row(_ id: String, status: String = "active") -> ConversationSummary {
-            ConversationSummary(key: id, agentId: "main", name: id, status: status,
-                                updatedAt: "2026-11-17T00:00:00Z", messageCount: 1, projectId: nil, transcriptId: nil)
-        }
-        var gateway = GatewayStub()
-        gateway.mobileConversationPages = [
-            "": ConversationPage(items: [row("pinned", status: "pinned"), row("first")], total: 2,
-                                 hasMore: true, nextCursor: "page-two"),
-            "page-two": ConversationPage(items: [row("second")], total: 1, hasMore: false)
-        ]
-        let state = ConversationsState()
-        await state.load(using: gateway)
-        #expect(state.visibleConversations.map(\.id) == ["pinned", "first"])
-        #expect(state.hasMore)
-        await state.loadMore(using: gateway)
-        #expect(state.visibleConversations.map(\.id) == ["pinned", "first", "second"])
-        #expect(!state.hasMore)
     }
 
     @Test func assistantSendsAndRecoversPersistedHistory() async {
@@ -288,6 +272,28 @@ struct FeatureStateTests {
         #expect(conversation.agentId == "ios-agent")
         #expect(conversation.executionMode == "local_checkout")
         #expect(ConversationSelection.projectDraft(project: project, executionMode: "managed_worktree").executionMode == "managed_worktree")
+    }
+}
+
+extension FeatureStateTests {
+    @Test func conversationsLoadPinnedAndRecentTogetherAndContinueWithTheCursor() async {
+        func row(_ id: String, status: String = "active") -> ConversationSummary {
+            ConversationSummary(key: id, agentId: "main", name: id, status: status,
+                                updatedAt: "2026-11-17T00:00:00Z", messageCount: 1, projectId: nil, transcriptId: nil)
+        }
+        var gateway = GatewayStub()
+        gateway.mobileConversationPages = [
+            "": ConversationPage(items: [row("pinned", status: "pinned"), row("first")], total: 2,
+                                 hasMore: true, nextCursor: "page-two"),
+            "page-two": ConversationPage(items: [row("second")], total: 1, hasMore: false)
+        ]
+        let state = ConversationsState()
+        await state.load(using: gateway)
+        #expect(state.visibleConversations.map(\.id) == ["pinned", "first"])
+        #expect(state.hasMore)
+        await state.loadMore(using: gateway)
+        #expect(state.visibleConversations.map(\.id) == ["pinned", "first", "second"])
+        #expect(!state.hasMore)
     }
 }
 

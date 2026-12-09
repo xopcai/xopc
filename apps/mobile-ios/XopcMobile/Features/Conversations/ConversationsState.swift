@@ -23,6 +23,7 @@ final class ConversationsState {
             }
         }
     }
+
     private var activeSearch = ""
     private var generation = 0
     private var nextOffset = 0
@@ -91,23 +92,7 @@ final class ConversationsState {
         }
 
         do {
-            var batch = LoadedHistoryBatch()
-            if query.isEmpty, let page = try await gateway.fetchMobileConversations(
-                scope: requestedScope, cursor: nil, sidebar: false, excluding: assistantConversationID
-            ) {
-                batch.regular = page.items
-                batch.groups = page.childrenByConversationId ?? [:]
-                batch.offset = page.items.count
-                batch.hasMore = page.hasMore
-                batch.total = page.total
-                batch.nextCursor = page.nextCursor
-            } else {
-                if query.isEmpty {
-                    try await fetchPinnedRows(scope: requestedScope, current: current, into: &batch, using: gateway)
-                    guard current == generation, !Task.isCancelled else { return }
-                }
-                try await fetchRegularPages(query: query, scope: requestedScope, current: current, into: &batch, using: gateway)
-            }
+            let batch = try await fetchInitialHistory(query: query, scope: requestedScope, current: current, using: gateway)
             guard current == generation, !Task.isCancelled else { return }
             let rows = (batch.pinned + batch.regular).filter { !deletedIDs.contains($0.id) }
             cacheInitialSnapshot(rows: rows, batch: batch, query: query, scope: requestedScope, requestedAt: requestedAt)
@@ -149,13 +134,12 @@ final class ConversationsState {
         do {
             let visibleCount = visibleConversations.count
             repeat {
-                let page: ConversationPage
-                if let nextCursor, let mobile = try await gateway.fetchMobileConversations(
+                let page: ConversationPage = if let nextCursor, let mobile = try await gateway.fetchMobileConversations(
                     scope: activeScope, cursor: nextCursor, sidebar: false, excluding: assistantConversationID
                 ) {
-                    page = mobile
+                    mobile
                 } else {
-                    page = try await gateway.fetchConversationHistory(search: activeSearch, offset: nextOffset, scope: activeScope)
+                    try await gateway.fetchConversationHistory(search: activeSearch, offset: nextOffset, scope: activeScope)
                 }
                 guard current == generation, !Task.isCancelled else { return }
                 let existing = Set(conversations.map(\.id))
@@ -263,6 +247,32 @@ private struct LoadedHistoryBatch {
 }
 
 private extension ConversationsState {
+    func fetchInitialHistory(
+        query: String,
+        scope: ConversationHistoryScope,
+        current: Int,
+        using gateway: any GatewayServing
+    ) async throws -> LoadedHistoryBatch {
+        var batch = LoadedHistoryBatch()
+        if query.isEmpty {
+            if let page = try await gateway.fetchMobileConversations(
+                scope: scope, cursor: nil, sidebar: false, excluding: assistantConversationID
+            ) {
+                batch.regular = page.items
+                batch.groups = page.childrenByConversationId ?? [:]
+                batch.offset = page.items.count
+                batch.hasMore = page.hasMore
+                batch.total = page.total
+                batch.nextCursor = page.nextCursor
+                return batch
+            }
+            try await fetchPinnedRows(scope: scope, current: current, into: &batch, using: gateway)
+            guard current == generation, !Task.isCancelled else { return batch }
+        }
+        try await fetchRegularPages(query: query, scope: scope, current: current, into: &batch, using: gateway)
+        return batch
+    }
+
     func fetchPinnedRows(
         scope: ConversationHistoryScope,
         current: Int,
