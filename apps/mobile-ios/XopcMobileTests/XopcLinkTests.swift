@@ -118,6 +118,14 @@ struct XopcLinkTests {
             discoveryURL: "https://disc.example/pkarr"
         )
         #expect(normalized1 == normalized2)
+
+        let slash = XopcLinkTransport.RuntimeKey(
+            relayURLs: ["https://relay.xopc.ai/"], discoveryURL: "https://discovery.xopc.ai/pkarr/"
+        )
+        let noSlash = XopcLinkTransport.RuntimeKey(
+            relayURLs: ["https://relay.xopc.ai"], discoveryURL: "https://discovery.xopc.ai/pkarr"
+        )
+        #expect(slash == noSlash)
     }
 
     @Test func artifactURLRejectsUntrustedCleartextAndAllowsRegisteredLoopback() throws {
