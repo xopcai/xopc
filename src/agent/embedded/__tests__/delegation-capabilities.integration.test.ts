@@ -28,6 +28,7 @@ import { runXopcEmbeddedTurn } from '../run-turn.js';
 import { InMemoryTranscriptRuntime } from '../transcript-runtime.js';
 import { evictEmbeddedSessionRunner } from '../session-runner.js';
 import { createDelegateTool } from '../../tools/delegate-tool.js';
+import { withCoreToolExposure } from '../../tools/toolExposure.js';
 import { createAgentTurnPolicy } from '../../orchestration/agent-turn-policy.js';
 import type { MessageBus } from '../../../infra/bus/index.js';
 import { cloudCreditBudgetHeaders, reportCloudCreditError, withCloudCreditBudget } from '../../../providers/xopc-cloud-credit-budget.js';
@@ -80,6 +81,52 @@ it('runs research through real parent and child sessions with shared parent call
     expect(result).toMatchObject({ ok: true, lastAssistantText: 'Research completed.' });
     expect(childRounds.size).toBe(2);
     expect(search).toHaveBeenCalledTimes(1);
+  } finally { evictEmbeddedSessionRunner(conversationId); await rm(root, { recursive: true, force: true }); }
+}, 20000);
+
+it('can navigate on the first browser subagent turn when the parent browser tool is deferred', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'delegate-browser-'));
+  const conversationId = crypto.randomUUID();
+  const url = 'https://example.test/signup';
+  const navigate = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'Registration form visible' }], details: {} }));
+  const browserTool = withCoreToolExposure({ name: 'browser_use', label: 'Browser', description: 'Navigate in a browser',
+    parameters: Type.Object({ action: Type.Literal('navigate'), url: Type.String() }), execute: navigate });
+  const delegate = createDelegateTool({ workspace: root, bus: {} as MessageBus, getConfig: () => undefined,
+    getSubagentModel: () => model, getParentTools: () => { throw new Error('Must use current run tools'); },
+    buildChildTools: () => [],
+  });
+  const transcriptRuntime = new InMemoryTranscriptRuntime({ runtimeId: conversationId, cwd: root });
+
+  scripted.stream.mockImplementation((_model, context) => {
+    const isChild = getCurrentSystemPrompt(context.messages).includes('You are an isolated **Browser Subagent**');
+    const declaredTools = getCurrentTools(context.messages).map(tool => tool.name);
+    if (isChild) {
+      expect(declaredTools).toEqual(['browser_use']);
+    } else {
+      expect(declaredTools).toContain('tool_search');
+      expect(declaredTools).not.toContain('browser_use');
+    }
+    const hasResult = context.messages.some((message: { role: string }) => message.role === 'toolResult');
+    const content: AssistantMessage['content'] = hasResult ? [{ type: 'text', text: 'Registration form visible.' }]
+      : isChild ? [{ type: 'toolCall', id: 'navigate', name: 'browser_use', arguments: { action: 'navigate', url } }]
+      : [{ type: 'toolCall', id: 'delegate', name: 'delegate_subagent', arguments: { mode: 'browser', goal: 'Open the registration form' } }];
+    const stopReason = hasResult ? 'stop' : 'toolUse';
+    const message: AssistantMessage = { role: 'assistant', api: 'openai-completions', provider: 'openai', model: model.id,
+      content, stopReason, timestamp: Date.now(),
+      usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 20, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+    const stream = createAssistantMessageEventStream();
+    stream.push({ type: 'done', reason: stopReason, message });
+    return stream;
+  });
+
+  try {
+    await runXopcEmbeddedTurn({ conversationId, runId: 'parent-run', workspaceDir: root,
+      model, modelRef: 'openai/gpt-4.1', tools: [browserTool, delegate], systemPrompt: 'Delegate browser interaction.',
+      userMessage: { role: 'user', content: 'Open the registration form', timestamp: Date.now() },
+      transcriptRuntime, timeoutMs: 15000 });
+    const delegation = (await transcriptRuntime.loadMessages()).find(message => message.role === 'toolResult');
+    expect(delegation).toMatchObject({ toolName: 'delegate_subagent', details: { status: 'success', grantedTools: ['browser_use'], iterations: 1 } });
+    expect(navigate).toHaveBeenCalledExactlyOnceWith('navigate', { action: 'navigate', url }, expect.anything(), expect.anything());
   } finally { evictEmbeddedSessionRunner(conversationId); await rm(root, { recursive: true, force: true }); }
 }, 20000);
 
