@@ -2,7 +2,7 @@ import { join } from 'node:path';
 
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { BrowserActionInput, BrowserControlResult, BrowserExtractedText, BrowserObservation } from '@xopcai/browser-control-contract';
-import { turnOutcomeKindFromFileName, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
+import { turnOutcomeKindFromFileName, type BrowserActivityStep, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
 import { resolveStateDir } from '../../../../config/paths.js';
 import { requireBrowserAssistance } from '../../../../browser/assistance.js';
 import {
@@ -182,6 +182,7 @@ export function createBrowserUseTool(
           details: {
             ok: true, kind: 'browser_assistance_required', waitId: wait.id, reason, browserSessionId: wait.checkpoint.browserSessionId,
             browserActivity: { sessionId: wait.checkpoint.browserSessionId, driver, site: browserSite(url) },
+            browserSteps: [{ action: 'assist', site: browserSite(url), result: 'waiting' } satisfies BrowserActivityStep],
           },
         };
       }
@@ -380,15 +381,23 @@ export function createBrowserUseTool(
         capabilities: ['regenerate'],
       })));
       for (const { path } of downloads) publishedDownloads.add(path);
+      const site = browserSite(observation?.url ?? facts?.finalUrl);
+      const browserStep: BrowserActivityStep = {
+        action: downloads.length ? 'download' : input.action === 'navigate' ? 'navigate'
+          : ['observe', 'extract', 'query_dom', 'network'].includes(input.action) ? 'read' : 'interact',
+        site,
+        result: !result.ok || downloads.some(file => file.failed) ? 'incomplete' : 'completed',
+      };
       return {
         ...response,
         details: {
           ...response.details,
           browserActivity: {
-            sessionId, driver: runtime.getActivityDriver?.() ?? facts?.driverKind, site: browserSite(observation?.url ?? facts?.finalUrl),
+            sessionId, driver: runtime.getActivityDriver?.() ?? facts?.driverKind, site,
             issue,
             verified: result.ok && result.receipt.businessOutcome === 'verified',
           },
+          browserSteps: [browserStep],
           ...(artifacts.length ? { artifacts } : {}),
         },
       };

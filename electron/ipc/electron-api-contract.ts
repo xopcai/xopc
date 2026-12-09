@@ -116,6 +116,11 @@ export type EmbeddedBrowserGrantResult =
   | { ok: true; grantId: string; tabId: string; origin: string; mode: 'read' | 'act'; conversationId: string; expiresAt: number }
   | { ok: false; code: string; message: string; cancelled?: boolean };
 
+export type BrowserSiteLoginRequest = { tabId: string; origin: string } & (
+  | { action: 'status' | 'fill' | 'forget' }
+  | { action: 'save'; username: string; password: string }
+);
+
 export type EmbeddedBrowserAPI = {
   ensure(input: { workspaceTabId: string; scope: string; identity: string }): Promise<EmbeddedBrowserState>;
   navigate(id: string, url: string): Promise<void>;
@@ -132,6 +137,7 @@ export type EmbeddedBrowserAPI = {
   startHandoff?(input: { tabId: string }): Promise<{ ok: boolean; state?: EmbeddedBrowserHandoffView; error?: string }>;
   confirmHandoffSwitch?(input: { tabId: string; transactionId: string; allow: boolean }): Promise<{ ok: boolean; state?: EmbeddedBrowserHandoffView; error?: string }>;
   cancelHandoff?(input: { tabId: string }): Promise<{ ok: boolean }>;
+  siteLogin?(input: BrowserSiteLoginRequest): Promise<{ ok: boolean; saved?: boolean; error?: string }>;
   onEvent(listener: (event: EmbeddedBrowserEvent) => void): () => void;
 };
 

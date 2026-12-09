@@ -2121,7 +2121,8 @@ export struct XopcChatView {
             }.width('100%').padding({ top: 6 })
           }
           this.handoffOutgoingBanner()
-          if (this.activeBrowserStatus && this.activeBrowserStatus.available && this.activeBrowserStatus.status !== 'ended') {
+          if (this.activeBrowserStatus && (this.activeBrowserStatus.outcome ||
+            (this.activeBrowserStatus.available && this.activeBrowserStatus.status !== 'ended'))) {
             XopcChatBrowserActivityCard({
               status: this.activeBrowserStatus,
               busy: this.browserLive.busyAction !== '',

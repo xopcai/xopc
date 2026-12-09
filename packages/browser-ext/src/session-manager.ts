@@ -6,6 +6,7 @@
  */
 
 import { createLogger } from './logger';
+import { isTabControlPaused } from './cdp';
 
 const log = createLogger('SessionManager');
 
@@ -55,7 +56,7 @@ export function resetWindowIdleTimer(workspace: string = DEFAULT_WORKSPACE): voi
     try {
       const tabs = await chrome.tabs.query({ groupId: current.groupId });
       for (const t of tabs) {
-        if (t.id != null) await chrome.tabs.remove(t.id).catch(() => {});
+        if (t.id != null && !await isTabControlPaused(t.id)) await chrome.tabs.remove(t.id).catch(() => {});
       }
     } catch {
       /* */
@@ -157,6 +158,8 @@ export async function getOrCreateAutomationWindow(workspace = DEFAULT_WORKSPACE)
 }
 
 export async function getActiveTabId(workspace = DEFAULT_WORKSPACE): Promise<number> {
+  const paused = automationSessions.get(workspace)?.activeTabId;
+  if (paused != null && await isTabControlPaused(paused)) return paused;
   const session = await getOrCreateAutomationWindow(workspace);
   if (session.activeTabId != null) {
     const ok = await chrome.tabs.get(session.activeTabId).catch(() => null);
@@ -200,7 +203,7 @@ export async function closeSession(workspace = DEFAULT_WORKSPACE): Promise<void>
 
   const tabs = await chrome.tabs.query({ groupId: session.groupId }).catch(() => []);
   for (const t of tabs) {
-    if (t.id != null) await chrome.tabs.remove(t.id).catch(() => {});
+    if (t.id != null && !await isTabControlPaused(t.id)) await chrome.tabs.remove(t.id).catch(() => {});
   }
 
   automationSessions.delete(workspace);

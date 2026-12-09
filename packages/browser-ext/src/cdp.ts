@@ -12,11 +12,43 @@ const attached = new Set<number>();
 export const CONTROL_PAUSED_KEY = 'xopc.browser.control-paused';
 let controlPaused = false;
 let pausePersistence: Promise<void> = Promise.resolve();
+const pausedTabs = new Set<number>();
+const tabPauseKey = (tabId: number) => `xopc.browser.tab-paused.${tabId}`;
+
+export async function isTabControlPaused(tabId: number): Promise<boolean> {
+  if (pausedTabs.has(tabId)) return true;
+  const key = tabPauseKey(tabId);
+  const stored = await chrome.storage.session.get(key);
+  return pausedTabs.has(tabId) || stored[key] === true;
+}
+
+export async function pauseTabControl(tabId: number): Promise<void> {
+  pausedTabs.add(tabId);
+  await Promise.all([chrome.storage.session.set({ [tabPauseKey(tabId)]: true }), detach(tabId)]);
+}
+
+/** Only the local extension UI may return control to this tab. */
+export async function resumeTabControl(tabId: number): Promise<void> {
+  await chrome.storage.session.remove(tabPauseKey(tabId));
+  pausedTabs.delete(tabId);
+}
 
 export async function isControlPaused(): Promise<boolean> {
   await pausePersistence;
   const stored = await chrome.storage.local.get(CONTROL_PAUSED_KEY);
   return controlPaused || stored[CONTROL_PAUSED_KEY] === true;
+}
+
+export async function assertTabControl(tabId: number): Promise<void> {
+  if (await isControlPaused() || await isTabControlPaused(tabId) || controlPaused || pausedTabs.has(tabId)) {
+    throw new Error('BROWSER_CONTROL_REVOKED: Resume control in the xopc Chrome side panel before retrying.');
+  }
+}
+
+export async function pauseControl(): Promise<void> {
+  controlPaused = true;
+  pausePersistence = pausePersistence.catch(() => {}).then(() => chrome.storage.local.set({ [CONTROL_PAUSED_KEY]: true }));
+  await Promise.all([pausePersistence, ...[...attached].map(detach)]);
 }
 
 /** Called only by the extension's explicit user control. */
@@ -39,7 +71,7 @@ export function isDebuggableUrl(url?: string): boolean {
 
 /** Ensure chrome.debugger is attached to the given tab. */
 export async function ensureAttached(tabId: number): Promise<void> {
-  if (await isControlPaused()) throw new Error('BROWSER_CONTROL_REVOKED: You stopped Chrome control. Resume browser control in the xopc extension before retrying.');
+  await assertTabControl(tabId);
   try {
     const tab = await chrome.tabs.get(tabId);
     if (!isDebuggableUrl(tab.url)) {
@@ -70,9 +102,15 @@ export async function ensureAttached(tabId: number): Promise<void> {
 
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     try {
-      if (await isControlPaused()) throw new Error('BROWSER_CONTROL_REVOKED: Resume browser control in the xopc extension.');
+      await assertTabControl(tabId);
       await chrome.debugger.attach({ tabId }, '1.3');
       attached.add(tabId);
+      try {
+        await assertTabControl(tabId);
+      } catch (error) {
+        await detach(tabId);
+        throw error;
+      }
 
       await chrome.debugger.sendCommand({ tabId }, 'Runtime.enable', {});
       await chrome.debugger.sendCommand({ tabId }, 'Page.enable', {});
@@ -80,7 +118,7 @@ export async function ensureAttached(tabId: number): Promise<void> {
       log.debug('Attached to tab', { tabId, attempt });
       return;
     } catch (e) {
-      if (await isControlPaused()) throw new Error('BROWSER_CONTROL_REVOKED: Resume browser control in the xopc extension.');
+      await assertTabControl(tabId);
       lastError = e instanceof Error ? e.message : String(e);
       if (attempt < MAX_RETRIES) {
         await new Promise(r => setTimeout(r, RETRY_DELAY));
@@ -107,6 +145,7 @@ export async function sendCommand(
   params?: Record<string, unknown>,
 ): Promise<unknown> {
   await ensureAttached(tabId);
+  await assertTabControl(tabId);
   return chrome.debugger.sendCommand({ tabId }, method, params ?? {});
 }
 
@@ -168,9 +207,12 @@ export async function dispatchInput(
 
 /** Listen for detach events. */
 chrome.debugger.onDetach.addListener((source, reason) => {
-  if (source.tabId !== undefined) attached.delete(source.tabId);
-  if (reason === 'canceled_by_user') {
-    controlPaused = true;
-    pausePersistence = chrome.storage.local.set({ [CONTROL_PAUSED_KEY]: true }).catch(error => { log.warn('Could not persist Chrome control stop', { error: String(error) }); });
-  }
+  if (source.tabId === undefined) return;
+  attached.delete(source.tabId);
+  if (reason === 'canceled_by_user') void pauseTabControl(source.tabId)
+    .catch(error => { log.warn('Could not persist Chrome tab pause', { error: String(error) }); });
+});
+
+chrome.tabs?.onRemoved?.addListener(tabId => {
+  void resumeTabControl(tabId).catch(() => {});
 });

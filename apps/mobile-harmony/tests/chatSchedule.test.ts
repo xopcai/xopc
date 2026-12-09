@@ -120,7 +120,10 @@ describe('chatScheduleHelpers', () => {
     expect(isScheduleTerminalStatus('expired')).toBe(true);
     expect(isScheduleTerminalStatus('failed')).toBe(true);
     expect(isScheduleTerminalStatus('cancelled')).toBe(true);
-    expect(formatScheduleStatusLabel('active', 'watch', 'zh')).toBe('外挂监听中');
+    expect(formatScheduleStatusLabel('active', 'watch', 'zh')).toBe('跟进中');
+    expect(formatScheduleStatusLabel('draft', 'watch', 'zh')).toBe('待开启跟进');
+    expect(formatScheduleStatusLabel('paused', 'watch', 'zh')).toBe('跟进已暂停');
+    expect(formatScheduleStatusLabel('paused', 'direct', 'zh')).toBe('已暂停');
     expect(formatScheduleStatusLabel('active', 'direct', 'en')).toBe('Scheduled');
   });
 });

@@ -44,6 +44,15 @@ export class BrowserAssistanceError extends Error {
 }
 
 const waits = new DurableState<BrowserAssistance>('browser.assistance');
+const notificationIntents = new DurableState<string>('browser.assistance.notifications');
+
+export function pendingBrowserAssistanceNotifications(): Array<[string, string]> {
+  return notificationIntents.entries();
+}
+
+export function settleBrowserAssistanceNotification(conversationId: string): void {
+  notificationIntents.delete(conversationId);
+}
 
 function markTaskWaiting(wait: BrowserAssistance): void {
   if (!wait.taskRunId) return;
@@ -82,6 +91,7 @@ export function requireBrowserAssistance(
   runId: string,
   toolCallId: string,
   checkpoint: BrowserAssistanceCheckpoint,
+  notifyUser = true,
 ): BrowserAssistance {
   if (!isXopcDatabaseOpen()) {
     throw new BrowserAssistanceError('BROWSER_ASSISTANCE_UNAVAILABLE', 'Database is unavailable for browser assistance.', 503);
@@ -109,6 +119,7 @@ export function requireBrowserAssistance(
     };
     markTaskWaiting(wait);
     waits.set(conversationId, wait);
+    if (notifyUser && !wait.taskRunId) notificationIntents.set(conversationId, wait.id);
     return wait;
   });
 }
@@ -154,7 +165,7 @@ export function suspendEmbeddedBrowserAssistance(
   runId: string,
   checkpoint: BrowserAssistanceCheckpoint,
 ): BrowserAssistance {
-  return requireBrowserAssistance(conversationId, runId, `embedded-takeover:${runId}`, checkpoint);
+  return requireBrowserAssistance(conversationId, runId, `embedded-takeover:${runId}`, checkpoint, false);
 }
 
 export function queueBrowserAssistance(

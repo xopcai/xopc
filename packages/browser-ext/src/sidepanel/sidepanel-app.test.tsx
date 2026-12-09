@@ -12,7 +12,7 @@ afterEach(() => vi.unstubAllGlobals());
 it('shows one explicit resume control, and never resumes during initialization or reload', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const sendMessage = vi.fn(async (input: { type: string }) => input.type === 'browser/get-status' ? { controlPaused: true } : { ok: true });
-  vi.stubGlobal('chrome', { runtime: { sendMessage }, storage: { onChanged: { addListener: vi.fn(), removeListener: vi.fn() } } });
+  vi.stubGlobal('chrome', { runtime: { sendMessage }, tabs: { query: async () => [{ id: 1 }] }, storage: { onChanged: { addListener: vi.fn(), removeListener: vi.fn() } } });
   const container = document.createElement('div'); const root = createRoot(container);
   try {
     await act(async () => root.render(<SidePanelApp initialLocale="en" initialTheme="light" />));

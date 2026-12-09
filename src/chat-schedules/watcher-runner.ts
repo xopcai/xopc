@@ -349,7 +349,7 @@ export async function draftScheduleFromNaturalLanguageWithMeta(params: {
         : 15 * 60_000;
     const missingDetails: string[] = [];
     if (/(?:这个\s*pr|this\s+pr|the\s+pr)/i.test(trimmed) && !/#\d+|\/pull\/\d+/i.test(trimmed)) {
-      missingDetails.push('请确认要监听的具体 PR 编号或链接');
+      missingDetails.push('请确认要跟进的 PR 编号或链接');
     }
     if (/(?:合并|merge)/i.test(trimmed) && !/(?:approve|ci|通过|绿)/i.test(trimmed)) {
       missingDetails.push('请确认自动合并门槛（建议：至少 1 个 Approve + CI 全绿 + 无未解决评论）');

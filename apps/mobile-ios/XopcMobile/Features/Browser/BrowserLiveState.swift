@@ -183,6 +183,7 @@ final class BrowserLiveStore {
         do {
             let fetched = try await GatewayClient(configuration: configuration)
                 .fetchBrowserPreviewStatus(conversationID: conversationID, clientID: clientID)
+            guard !Task.isCancelled, configuration == self.configuration else { return }
             applyAuthoritativeStatus(fetched, for: conversationID)
         } catch {
             // Keep last known state on transient network hiccups.
@@ -456,7 +457,7 @@ final class BrowserLiveStore {
                 conversationID: conversationID,
                 clientID: clientID, target: target ?? status(for: conversationID)
             )
-            statusesByConversation.removeValue(forKey: conversationID)
+            await refreshStatus(for: conversationID)
             clearDismissedAutoOpen(for: conversationID)
             if activeConversationID == conversationID {
                 closeViewer(releaseRemoteControl: false, markDismissed: false)
@@ -970,7 +971,7 @@ final class BrowserLiveStore {
 
     private func applyAuthoritativeStatus(_ status: BrowserPreviewStatus, for conversationID: String) {
         if !status.available || status.resolvedStatus == .ended {
-            statusesByConversation.removeValue(forKey: conversationID)
+            statusesByConversation[conversationID] = status.outcome == nil ? nil : status
             clearDismissedAutoOpen(for: conversationID)
             if activeConversationID == conversationID {
                 closeViewer(releaseRemoteControl: false, markDismissed: false)
@@ -999,7 +1000,7 @@ final class BrowserLiveStore {
 
     private func applyBroadcastStatus(_ status: BrowserPreviewStatus, for conversationID: String) {
         if !status.available || status.resolvedStatus == .ended {
-            statusesByConversation.removeValue(forKey: conversationID)
+            statusesByConversation[conversationID] = status.outcome == nil ? nil : status
             clearDismissedAutoOpen(for: conversationID)
             if activeConversationID == conversationID {
                 closeViewer(releaseRemoteControl: false, markDismissed: false)

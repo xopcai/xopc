@@ -15,6 +15,9 @@ export struct XopcChatBrowserActivityCard {
   }
 
   private activityTitle(): Resource {
+    if (this.status.outcome === 'stopped') return $r('app.string.browser_task_stopped');
+    if (this.status.outcome === 'completed') return $r('app.string.browser_task_finished');
+    if (this.status.outcome === 'incomplete') return $r('app.string.browser_task_incomplete');
     if (this.status.status === 'needs_user') return $r('app.string.browser_takeover_banner_title');
     if (this.status.status === 'human') return $r('app.string.browser_activity_manual');
     if (this.status.assistanceId) return $r('app.string.browser_activity_resuming');
@@ -52,7 +55,7 @@ export struct XopcChatBrowserActivityCard {
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%').alignItems(VerticalAlign.Top)
 
-      if (!this.status.privacyPaused && !(this.status.mode === 'extension' && this.status.status === 'needs_user')) {
+      if (this.status.available && !this.status.privacyPaused && !(this.status.mode === 'extension' && this.status.status === 'needs_user')) {
         Row({ space: 8 }) {
           Button({ type: ButtonType.Normal }) {
             Row({ space: 6 }) {
@@ -75,7 +78,7 @@ export struct XopcChatBrowserActivityCard {
             else this.onOpen();
           })
 
-          if (this.status.status === 'needs_user') {
+          if (this.status.mode === 'managed') {
             Button({ type: ButtonType.Normal }) {
               Text($r('app.string.browser_stop_task'))
                 .fontSize(13)

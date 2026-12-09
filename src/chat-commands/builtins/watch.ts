@@ -24,14 +24,14 @@ function formatStatus(schedule: ChatSchedule | null, draft: ChatSchedule | null)
   const lines: string[] = [];
   if (schedule) {
     lines.push(
-      `**${schedule.mode === 'watch' ? '外挂监听 (Watch)' : '定时直发 (Direct)'}** · 状态: \`${schedule.status}\` · 频率: \`${describeScheduleRule(schedule.schedule)}\``,
+      `**${schedule.mode === 'watch' ? '跟进' : '定时直发 (Direct)'}** · 状态: \`${schedule.status}\` · 频率: \`${describeScheduleRule(schedule.schedule)}\``,
     );
     lines.push(`- 已检查/执行: ${schedule.runCount}${schedule.maxRuns ? `/${schedule.maxRuns}` : ''} · 忙碌跳过: ${schedule.skipCount}`);
     if (schedule.nextRunAtMs) {
       lines.push(`- 下次触发: ${new Date(schedule.nextRunAtMs).toLocaleString()}`);
     }
     if (schedule.watchPrompt) {
-      lines.push(`- 监听检查: ${schedule.watchPrompt}`);
+      lines.push(`- 后台检查: ${schedule.watchPrompt}`);
     }
     lines.push(`- 主对话指令: ${schedule.prompt}`);
     if (schedule.stopCondition) {
@@ -44,7 +44,7 @@ function formatStatus(schedule: ChatSchedule | null, draft: ChatSchedule | null)
       lines.push(`- 停止原因: ${schedule.stoppedReason}${schedule.stoppedEvidence ? ` (${schedule.stoppedEvidence})` : ''}`);
     }
   } else {
-    lines.push('当前对话还没有运行中的定时监听任务。');
+    lines.push('当前对话还没有运行中的定时跟进任务。');
     if (!draft) {
       lines.push('可直接输入 `/watch 15m 盯着 PR #418 有新评论就修，合了就停` 创建定时跟进，或点击输入框工具栏的定时图标打开配置窗口。');
     }
@@ -52,7 +52,7 @@ function formatStatus(schedule: ChatSchedule | null, draft: ChatSchedule | null)
   if (draft) {
     lines.push('');
     lines.push(
-      `待确认草稿 (\`${draft.id}\`, ${draft.mode === 'watch' ? '外挂监听' : '定时直发'}, \`${describeScheduleRule(draft.schedule)}\`): 请点击输入框上方提示条或确认卡片中的 **开启**。`,
+      `待确认草稿 (\`${draft.id}\`, ${draft.mode === 'watch' ? '跟进' : '定时直发'}, \`${describeScheduleRule(draft.schedule)}\`): 请点击输入框上方提示条或确认卡片中的 **开启**。`,
     );
   }
   return lines.join('\n');
@@ -103,11 +103,11 @@ const watchCommand: CommandDefinition = {
     if (sub === 'pause') {
       const state = service.getState(ctx.conversationId, 1);
       if (!state.schedule || state.schedule.status !== 'active') {
-        return { content: '当前没有运行中的定时监听任务可暂停。', success: false };
+        return { content: '当前没有运行中的定时跟进任务可暂停。', success: false };
       }
       const updated = service.update(ctx.conversationId, state.schedule.id, { status: 'paused' });
       return {
-        content: `已暂停定时监听（\`${updated.id}\`）。输入 \`/watch resume\` 可恢复。`,
+        content: `已暂停定时跟进（\`${updated.id}\`）。输入 \`/watch resume\` 可恢复。`,
         success: true,
       };
     }
@@ -115,11 +115,11 @@ const watchCommand: CommandDefinition = {
     if (sub === 'resume') {
       const state = service.getState(ctx.conversationId, 1);
       if (!state.schedule || (state.schedule.status !== 'paused' && state.schedule.status !== 'completed' && state.schedule.status !== 'expired')) {
-        return { content: '当前没有可恢复的定时监听任务。', success: false };
+        return { content: '当前没有可恢复的定时跟进任务。', success: false };
       }
       const updated = service.update(ctx.conversationId, state.schedule.id, { status: 'active' });
       return {
-        content: `已恢复定时监听（\`${describeScheduleRule(updated.schedule)}\`）。`,
+        content: `已恢复定时跟进（\`${describeScheduleRule(updated.schedule)}\`）。`,
         success: true,
       };
     }
@@ -127,7 +127,7 @@ const watchCommand: CommandDefinition = {
     if (sub === 'stop') {
       const state = service.getState(ctx.conversationId, 1);
       if (!state.schedule || (state.schedule.status !== 'active' && state.schedule.status !== 'paused')) {
-        return { content: '当前没有运行中或已暂停的定时监听任务。', success: false };
+        return { content: '当前没有运行中或已暂停的定时跟进任务。', success: false };
       }
       const reason = rest.join(' ').trim() || 'Stopped via /watch stop';
       const updated = service.update(ctx.conversationId, state.schedule.id, {
@@ -135,7 +135,7 @@ const watchCommand: CommandDefinition = {
         stoppedReason: reason,
       });
       return {
-        content: `已停止定时监听（\`${updated.id}\`）。`,
+        content: `已停止定时跟进（\`${updated.id}\`）。`,
         success: true,
       };
     }
@@ -143,7 +143,7 @@ const watchCommand: CommandDefinition = {
     if (sub === 'now' || sub === 'run') {
       const state = service.getState(ctx.conversationId, 1);
       if (!state.schedule || (state.schedule.status !== 'active' && state.schedule.status !== 'paused')) {
-        return { content: '当前没有可执行的定时监听任务。', success: false };
+        return { content: '当前没有可执行的定时跟进任务。', success: false };
       }
       await ctx.setTyping(true);
       const res = await service.triggerNow(ctx.conversationId, state.schedule.id);
@@ -156,10 +156,10 @@ const watchCommand: CommandDefinition = {
       const summary = res.run.watcherSummary || res.run.summary;
       return {
         content: res.run.decision === 'noop'
-          ? `外挂检查完成：暂无新变化${summary ? `（${summary}）` : ''}。`
+          ? `检查完成，暂无新变化${summary ? `（${summary}）` : ''}。`
           : res.run.decision === 'stop'
-            ? `外挂检查命中停止条件，已自动关闭任务：${res.run.stopReason ?? summary ?? ''}`
-            : `外挂检查发现新变化，已派发给当前对话执行${summary ? `（${summary}）` : ''}。`,
+            ? `已满足停止条件，自动结束跟进：${res.run.stopReason ?? summary ?? ''}`
+            : `发现新变化，已通知当前对话${summary ? `（${summary}）` : ''}。`,
         success: true,
       };
     }
@@ -178,7 +178,7 @@ const watchCommand: CommandDefinition = {
       });
       const draft = service.proposeDraft(ctx.conversationId, draftInput);
       const lines = [
-        `已为当前对话生成**${draft.mode === 'watch' ? '外挂监听（有变化才派发主对话）' : '定时发送'}**草稿：`,
+        `已为当前对话生成**${draft.mode === 'watch' ? '跟进（有变化时才向当前对话发送消息）' : '定时发送'}**草稿：`,
         `- **频率**：\`${describeScheduleRule(draft.schedule)}\`（对话忙碌时自动跳过）`,
         ...(draft.watchPrompt ? [`- **后台检查**：${draft.watchPrompt}`] : []),
         `- **发送消息**：${draft.prompt}`,
@@ -199,7 +199,7 @@ const watchCommand: CommandDefinition = {
       return { content: lines.join('\n'), success: true };
     } catch (err) {
       return {
-        content: `创建定时监听草稿失败：${err instanceof Error ? err.message : String(err)}`,
+        content: `创建定时跟进草稿失败：${err instanceof Error ? err.message : String(err)}`,
         success: false,
       };
     }

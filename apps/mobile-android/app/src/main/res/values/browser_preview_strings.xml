@@ -1,4 +1,7 @@
 <resources>
+    <string name="browser_preview_completed">Browser task finished</string>
+    <string name="browser_preview_stopped">Browser task stopped</string>
+    <string name="browser_preview_incomplete">Browser task incomplete</string>
   <string name="browser_preview_open">View browser</string>
   <string name="browser_preview_waiting">Click the xopc toolbar icon once on the source Chrome tab to share it.</string>
   <string name="browser_preview_connecting">Connecting to browser</string>

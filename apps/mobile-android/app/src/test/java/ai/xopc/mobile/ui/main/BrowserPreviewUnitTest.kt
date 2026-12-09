@@ -3,6 +3,7 @@ package ai.xopc.mobile.ui.main
 import ai.xopc.mobile.gateway.BrowserManagedInputEvents
 import ai.xopc.mobile.gateway.NormalizedRect
 import ai.xopc.mobile.gateway.RemoteFocusInfo
+import ai.xopc.mobile.gateway.isBrowserTakeoverTarget
 import ai.xopc.mobile.gateway.parseBrowserPreviewStatus
 import ai.xopc.mobile.gateway.parseRemoteFocusInfo
 import androidx.compose.ui.unit.IntSize
@@ -15,6 +16,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BrowserPreviewUnitTest {
+
+  @Test
+  fun recognizesGatewayBrowserWaitNotification() {
+    assertTrue(JSONObject("""{"kind":"chat","conversationId":"conv-1","browserWaitId":"wait-1"}""").isBrowserTakeoverTarget())
+    assertTrue(JSONObject("""{"kind":"browser_takeover","conversationId":"conv-1"}""").isBrowserTakeoverTarget())
+    assertFalse(JSONObject("""{"kind":"chat","conversationId":"conv-1"}""").isBrowserTakeoverTarget())
+  }
 
   @Test
   fun chromeWaitingShowsSourceDeviceHintWithoutManagedActions() {

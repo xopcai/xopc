@@ -20,6 +20,7 @@ import type { BrowserDriver, BrowserPrimitiveInput, ManagedBrowserLiveHandle } f
 import { classifyBrowserRisk, classifyVisualTargetRisk } from '../policy/browser-policy.js';
 import { BrowserScriptRepl } from '../repl/browser-script-repl.js';
 import { verifyBrowserExpectation } from '../verification/expectation.js';
+import type { BrowserActionApproval } from '../browser-approval.js';
 import {
   locateVisualTarget,
   readVisualContent,
@@ -43,7 +44,7 @@ export interface BrowserRuntimeOptions {
     endpointId: string; browserSessionId: string; tabId: number; origin: string; documentId: string; privacyPaused: boolean;
   }) => void;
   publishManagedLive?: (taskKey: string, source?: {
-    browserSessionId: string; handle: ManagedBrowserLiveHandle; url: string; title: string; driver?: BrowserActivityDriver;
+    browserSessionId: string; handle: ManagedBrowserLiveHandle; url: string; title: string; driver?: BrowserActivityDriver; sensitive?: boolean;
   }) => void;
   isSessionPinned?: (taskKey: string) => boolean;
   isHumanControlled?: (taskKey: string) => boolean;
@@ -56,6 +57,8 @@ export interface BrowserRuntimeOptions {
   visualReader?: VisualReaderFn;
   /** Optional full app config resolver for visual grounder model routing. */
   getAppConfig?: () => Config | undefined;
+  requestNavigationApproval?: (taskKey: string, observation: BrowserObservation, destination: string) => Promise<'approved' | 'waiting' | 'denied'>;
+  requestActionApproval?: (taskKey: string, observation: BrowserObservation, action: BrowserActionApproval) => Promise<'approved' | 'waiting' | 'denied'>;
 }
 
 interface RuntimeSession {
@@ -307,6 +310,7 @@ export class BrowserRuntime {
             handle: liveHandle,
             url: session.observation.url,
             title: session.observation.title,
+            sensitive: obs.nodes.some(node => node.states.includes('sensitive')),
           });
         }
       }
@@ -412,9 +416,25 @@ export class BrowserRuntime {
       const crossDomainPolicy = this.crossDomainPolicy(session.observation?.url, input.url);
       if (crossDomainPolicy === 'deny') return failure('BLOCKED_URL', 'Cross-domain navigation is denied by policy.');
       if (crossDomainPolicy === 'ask') {
-        return failure('POLICY_REQUIRES_USER', 'Cross-domain navigation requires user confirmation. Call request_user so the user can confirm switching sites.');
+        const current = session.observation;
+        const live = driver.getLiveHandle?.(session.id);
+        if (!this.options.requestNavigationApproval || input.target || driver.kind !== 'playwright'
+          || !current || !live || live.getUrl() !== current.url || live.getActiveTabId?.() !== current.tabId) {
+          return failure('POLICY_REQUIRES_USER', 'Cross-domain navigation requires user confirmation. Call request_user so the user can confirm switching sites.');
+        }
+        const fresh = await driver.observe(session.id, { action: 'observe', sessionId: session.id, visual: 'never' }, signal);
+        if (fresh.documentId !== current.documentId || fresh.tabId !== current.tabId || fresh.url !== current.url) {
+          return failure('STALE_OBSERVATION', 'The browser target changed. Observe the current browser before continuing.', fresh);
+        }
+        const decision = await this.options.requestNavigationApproval(session.taskKey, current, input.url);
+        if (decision === 'waiting') return failure('POLICY_REQUIRES_USER', 'Website access approval is pending. Wait for the user’s decision.');
+        if (decision === 'denied') return failure('BLOCKED_URL', 'Website access was not approved.');
+        if (signal?.aborted || live.getUrl() !== current.url || live.getActiveTabId?.() !== current.tabId
+          || this.humanControlledTasks.has(session.taskKey) || this.options.isHumanControlled?.(session.taskKey)) {
+          return failure('STALE_OBSERVATION', 'The browser target changed after approval. Observe the current browser before continuing.');
+        }
       }
-      const result = await driver.navigate(session.id, input, signal);
+      const result = await driver.navigate(session.id, input, signal, crossDomainPolicy === 'ask' ? new URL(input.url).origin : undefined);
       return this.validateRedirect(input.url, result, session.taskKey);
     }
     if (input.action === 'tabs') {
@@ -455,6 +475,22 @@ export class BrowserRuntime {
     }
     const actionPolicy = this.evaluateActionPolicy(input, risk);
     if (actionPolicy === 'ask') {
+      const observation = session.observation;
+      if (!input.target && observation && this.options.requestActionApproval && driver.prepareActionApproval
+        && (input.action === 'upload' || input.action === 'click' && risk === 'external_effect')) {
+        const prepared = await driver.prepareActionApproval(session.id, input, observation, signal);
+        if (prepared) {
+          const blocked = this.validateUrl(prepared.approval.destination, session.taskKey);
+          if (blocked) return failure(blocked.code, blocked.reason);
+          const decision = await this.options.requestActionApproval(session.taskKey, observation, prepared.approval);
+          if (decision === 'waiting') return failure('POLICY_REQUIRES_USER', 'Browser action approval is pending. Wait for the user’s decision.');
+          if (decision === 'denied') return failure('POLICY_REQUIRES_USER', 'The user did not approve this browser action.');
+          if (signal?.aborted || this.humanControlledTasks.has(session.taskKey) || this.options.isHumanControlled?.(session.taskKey)) {
+            return failure('STALE_OBSERVATION', 'Browser control changed after approval. Observe the current browser before continuing.');
+          }
+          return withRisk(this.validateRedirect(observation.url, await prepared.execute(), session.taskKey), risk);
+        }
+      }
       return failure(
         'POLICY_REQUIRES_USER',
         `Browser action requires user review (${risk}). Call request_user so the user can review and complete this step manually.`,

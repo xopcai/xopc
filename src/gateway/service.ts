@@ -256,12 +256,13 @@ export class GatewayService {
     setHumanControlled: (conversationId, active) => this.managedBrowserRuntimes.get(conversationId)?.setHumanControlled(conversationId, active),
     suspendForTakeover: (conversationId, checkpoint) => {
       const runId = this.agentRunner?.getActiveRunId(conversationId);
-      if (runId) requireBrowserAssistance(conversationId, runId, `managed-takeover:${runId}`, checkpoint);
+      if (runId) requireBrowserAssistance(conversationId, runId, `managed-takeover:${runId}`, checkpoint, false);
     },
     resumeBrowserAssistance: (conversationId, waitId) => this.resumeBrowserAssistance(conversationId, waitId),
-    abortRun: async (conversationId) => {
-      const activeRunId = this.agentRunner?.getActiveRunId(conversationId);
-      if (activeRunId) await this.agentRunner?.abortAgentRun(activeRunId).catch(() => {});
+    abortRun: async (conversationId, runId) => {
+      if (runId && this.agentRunner?.getActiveRunId(conversationId) === runId) {
+        await this.agentRunner.abortAgentRun(runId).catch(() => {});
+      }
     },
     onStatusChanged: (conversationId, snapshot) => {
       const payload = { conversationId, ...snapshot };
@@ -1579,6 +1580,9 @@ export class GatewayService {
     let notificationPayload = payload;
     if (type === 'agent.run.ended' && payload && typeof payload === 'object') {
       const event = payload as { conversationId?: string; runId?: string; status?: string; target?: unknown };
+      if (event.conversationId && event.runId && event.status) {
+        this.managedBrowserLive.finishRun(event.conversationId, event.runId, event.status);
+      }
       void this.mobileAppBuilds.handleAgentRunEnded(event).catch((error) => {
         log.warn({ err: error, conversationId: event.conversationId, runId: event.runId }, 'Mobile app build completion hook failed');
       });

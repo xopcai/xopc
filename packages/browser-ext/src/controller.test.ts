@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const cdpMocks = vi.hoisted(() => ({
   isControlPaused: vi.fn(),
+  assertTabControl: vi.fn(),
   evaluate: vi.fn(),
   dispatchInput: vi.fn(),
   captureScreenshot: vi.fn(),

@@ -74,7 +74,15 @@ export async function acknowledgeProductNotification(id: string): Promise<void> 
 
 export async function isNotificationActionable(event: ProductNotification): Promise<boolean> {
   if (event.type !== 'chat.needs_input') return true;
-  if (event.target.kind !== 'chat' || typeof event.payload.waitId !== 'string') return false;
+  if (event.target.kind !== 'chat') return false;
+  if (event.target.browserWaitId) {
+    const response = await apiFetch(`/api/browser/preview/${encodeURIComponent(event.target.conversationId)}`);
+    if (response.status === 404) return false;
+    if (!response.ok) throw new Error('Could not refresh browser notification');
+    const status = await response.json() as { status?: string; assistanceId?: string };
+    return status.status === 'needs_user' && status.assistanceId === event.target.browserWaitId;
+  }
+  if (typeof event.payload.waitId !== 'string') return false;
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(event.target.conversationId)}/clarification`);
   if (response.status === 404) return false;
   if (!response.ok) throw new Error('Could not refresh clarification notification');

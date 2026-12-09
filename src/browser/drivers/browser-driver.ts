@@ -13,6 +13,7 @@ import type {
   RemoteFocusInfo,
 } from '@xopcai/browser-control-contract';
 import type { BrowserPreviewIce, BrowserPreviewQuality, BrowserPreviewSignal } from '@xopcai/realtime-protocol';
+import type { BrowserActionApproval } from '../browser-approval.js';
 
 export type BrowserPrimitiveInput = Exclude<
   BrowserActionInput,
@@ -106,6 +107,10 @@ export interface BrowserDriver {
   readonly abortClosesSession?: boolean;
   previewEndpoint?(sessionId: string): string | undefined;
   getLiveHandle?(sessionId: string): ManagedBrowserLiveHandle | undefined;
+  prepareActionApproval?(sessionId: string, input: BrowserPrimitiveInput, observation: BrowserObservation, signal?: AbortSignal): Promise<{
+    approval: BrowserActionApproval;
+    execute: () => Promise<BrowserControlResult>;
+  } | undefined>;
   /** Optional high-resolution viewport region screenshot for 2-stage crop-and-ground or visual_read. */
   captureRegion?(
     sessionId: string,
@@ -140,7 +145,7 @@ export interface BrowserDriver {
   disconnect(): Promise<void>;
   createSession(sessionId: string, options?: BrowserCreateSessionOptions): Promise<void>;
   closeSession(sessionId: string, target?: BrowserTarget): Promise<void>;
-  navigate(sessionId: string, input: BrowserNavigateInput, signal?: AbortSignal): Promise<BrowserControlResult>;
+  navigate(sessionId: string, input: BrowserNavigateInput, signal?: AbortSignal, approvedOrigin?: string): Promise<BrowserControlResult>;
   observe(sessionId: string, input: BrowserObserveInput, signal?: AbortSignal): Promise<BrowserObservation>;
   perform(sessionId: string, input: BrowserPrimitiveInput, signal?: AbortSignal): Promise<BrowserControlResult>;
   tabs(sessionId: string, input: BrowserTabsInput, signal?: AbortSignal): Promise<BrowserControlResult>;

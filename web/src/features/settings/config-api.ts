@@ -7,6 +7,8 @@ export interface BrowserSettingsState {
   driverKind: 'extension' | 'playwright' | 'cdp' | 'remote';
   headless: boolean;
   executablePath: string;
+  profileStorage: 'existing' | 'temporary' | 'named';
+  profileName: string;
   cdpEndpoint: string;
   remoteProvider: 'browserbase' | 'browser-use';
   remoteApiKey: string;
@@ -29,6 +31,8 @@ const defaults: BrowserSettingsState = {
   driverKind: 'playwright',
   headless: true,
   executablePath: '',
+  profileStorage: 'existing',
+  profileName: '',
   cdpEndpoint: 'http://127.0.0.1:9222',
   remoteProvider: 'browserbase',
   remoteApiKey: '',
@@ -50,6 +54,7 @@ export function parseBrowserSettings(config: unknown): BrowserSettingsState {
   const root = record(config);
   const browser = record(root.browser);
   const driver = record(browser.driver);
+  const profile = record(browser.profile);
   const observation = record(browser.observation);
   const limits = record(browser.limits);
   const security = record(browser.security);
@@ -60,6 +65,8 @@ export function parseBrowserSettings(config: unknown): BrowserSettingsState {
     driverKind: kind === 'extension' || kind === 'playwright' || kind === 'cdp' || kind === 'remote' ? kind : 'playwright',
     headless: driver.headless !== false,
     executablePath: stringValue(driver.executablePath, ''),
+    profileStorage: profile.storage === 'temporary' || profile.storage === 'named' ? profile.storage : 'existing',
+    profileName: profile.name === 'ephemeral' ? '' : stringValue(profile.name, ''),
     cdpEndpoint: stringValue(driver.endpoint, defaults.cdpEndpoint),
     remoteProvider: driver.provider === 'browser-use' ? 'browser-use' : 'browserbase',
     remoteApiKey: stringValue(driver.apiKey, ''),
@@ -89,6 +96,9 @@ export function buildBrowserConfig(state: BrowserSettingsState): Record<string, 
   return {
     enabled: state.enabled,
     driver,
+    ...(state.driverKind === 'playwright' ? {
+      profile: { storage: state.profileStorage, ...(state.profileName.trim() ? { name: state.profileName.trim() } : {}) },
+    } : {}),
     observation: { maxNodes: state.maxNodes, maxCharacters: state.maxCharacters, visualFallback: state.visualFallback },
     limits: { actionTimeoutMs: state.actionTimeoutMs, sessionTimeoutMs: state.sessionTimeoutMs, maxSequenceLength: state.maxSequenceLength },
     security: {
@@ -102,6 +112,10 @@ export function buildBrowserConfig(state: BrowserSettingsState): Record<string, 
 }
 
 export function validateBrowserSettings(state: BrowserSettingsState): string | null {
+  if (state.driverKind === 'playwright' && state.profileStorage === 'named'
+    && (!/^[a-z0-9][a-z0-9._-]{0,47}$/i.test(state.profileName.trim()) || state.profileName.trim() === 'ephemeral')) {
+    return 'Enter a browser profile name using letters, digits, dots, underscores or hyphens.';
+  }
   if (state.driverKind === 'cdp') {
     try {
       const endpoint = new URL(state.cdpEndpoint);

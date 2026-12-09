@@ -104,7 +104,7 @@ export function ChatScheduleProposalCard({
           <Clock className="size-3.5 shrink-0 text-accent-fg" aria-hidden />
           <span className="truncate font-medium text-fg">
             {presentation.mode === 'watch'
-              ? (zh ? '外挂定时监听确认' : 'Sidecar watch proposal')
+              ? (zh ? '确认定时跟进' : 'Sidecar watch proposal')
               : (zh ? '对话定时发送确认' : 'Scheduled follow-up proposal')}
           </span>
           <span className="shrink-0 rounded-md border border-edge-subtle bg-surface-subtle px-1.5 py-0.5 text-[10px] text-fg-muted">
