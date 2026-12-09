@@ -1962,6 +1962,7 @@
     {"name": "browser_status_human", "value": "In control"},
     {"name": "browser_connecting", "value": "Connecting to browser…"},
     {"name": "browser_privacy_paused", "value": "Paused for privacy"},
+    {"name": "browser_takeover_extension_hint", "value": "Finish this step in Chrome on your computer, then choose Return control to Agent in the extension"},
     {"name": "browser_takeover_banner_title", "value": "Browser needs your input"},
     {"name": "browser_takeover_action", "value": "Take over browser"},
     {"name": "browser_stop_task", "value": "Stop task"},
