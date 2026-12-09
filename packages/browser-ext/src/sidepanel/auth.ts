@@ -760,12 +760,14 @@ export async function gatewayFetch(path: string, init: RequestInit = {}, expecte
   return response;
 }
 
-export async function registerBrowserEndpoint(): Promise<void> {
+export async function registerBrowserEndpoint(expected?: BrowserGatewayIdentity): Promise<void> {
   const profile = await getAccessProfile();
+  assertProfileIdentity(profile, expected ?? profile);
   const pair = await getOrCreateKeyPair();
   const publicKey = encodeBase64Url(new Uint8Array(await crypto.subtle.exportKey('spki', pair.publicKey)));
   const response = await gatewayFetch('/api/endpoint-tools/principals', {
     method: 'POST',
+    signal: AbortSignal.timeout(GATEWAY_REQUEST_TIMEOUT_MS),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       principalId: profile.deviceId,
@@ -774,7 +776,7 @@ export async function registerBrowserEndpoint(): Promise<void> {
       platform: 'chrome',
       publicKey,
     }),
-  });
+  }, profile);
   if (!response.ok) throw new Error(t('errorEndpointRegistration', String(response.status)));
 }
 

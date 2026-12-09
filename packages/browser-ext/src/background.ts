@@ -39,11 +39,15 @@ const log = createLogger('Background');
 const BACKGROUND_CLIENT_ID_KEY = 'xopc.browser.background-client-id';
 const RECONNECT_ALARM = 'xopc.browser.reconnect';
 const RECONNECT_DELAY_MINUTES = 0.5;
+const STARTUP_RETRY_MIN_MS = 500;
+const STARTUP_RETRY_MAX_MS = 8000;
 let realtime: RealtimeClient | undefined;
 let endpointClaim: { endpointId: string; token: string } | undefined;
 let lastConnectionError: string | undefined;
 let connectTask: Promise<void> | undefined;
 let connectionGeneration = 0;
+let startupRetry: ReturnType<typeof setTimeout> | undefined;
+let startupRetryDelay = STARTUP_RETRY_MIN_MS;
 const contextViewers = new Map<string, number>();
 const contextPublisher = new EndpointContextPublisher({
   request: async (path, body, signal) => {
@@ -77,9 +81,6 @@ function scheduleReconnectAlarm(): void {
 }
 
 const preview = installBrowserPreview(message => realtime?.sendBrowserPreview(message));
-chrome.debugger.onDetach.addListener((_target, reason) => {
-  if (reason === 'canceled_by_user') preview?.stop();
-});
 
 const browserToolRegistry = new EndpointToolRegistry([{
   descriptor: BROWSER_CONTROL_ENDPOINT_DESCRIPTOR as unknown as EndpointToolDescriptor,
@@ -87,7 +88,6 @@ const browserToolRegistry = new EndpointToolRegistry([{
     const input = args.input;
     if (!input || typeof input !== 'object') throw new TypeError('Browser control input is required');
     const action = input as BrowserActionInput;
-    await preview?.stopBeforeAction(action);
     const result = await executeBrowserCommand({
       id: crypto.randomUUID(),
       protocolVersion: BROWSER_EXTENSION_PROTOCOL_VERSION,
@@ -120,15 +120,18 @@ async function connect(generation: number): Promise<void> {
   if (realtime) return;
   // Arm the watchdog before discovery/network work so suspension cannot strand
   // an extension that started before the local Gateway.
-  if (await readProfile() || await isAutoConnectEnabled()) scheduleReconnectAlarm();
-  else { clearReconnectAlarm(); return; }
-  if (!await autoConnectLocalGateway()) return;
+  const stored = await readProfile();
+  const shouldConnect = stored || await isAutoConnectEnabled();
   if (generation !== connectionGeneration) return;
-  await registerBrowserEndpoint();
-  const profile = await getAccessProfile();
-  const compatibility = await gatewayFetch('/api/endpoint-tools/compatibility', {}, profile);
-  const environmentSupported = compatibility.ok && (await compatibility.json())?.payload?.endpointEnvironmentV1 === true;
-  const id = await backgroundClientId();
+  if (!shouldConnect) { clearReconnectAlarm(); return; }
+  scheduleReconnectAlarm();
+  if (!stored && !await autoConnectLocalGateway()) {
+    retryStartup(generation);
+    return;
+  }
+  if (generation !== connectionGeneration) return;
+  const [profile, id] = await Promise.all([getAccessProfile(), backgroundClientId()]);
+  let registration: Promise<void> | undefined;
   const client = new RealtimeClient({
     clientId: id,
     clientKind: 'browser_extension',
@@ -146,7 +149,7 @@ async function connect(generation: number): Promise<void> {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ clientId: id, clientKind: 'browser_extension', protocolVersion: REALTIME_PROTOCOL_VERSION }),
         signal,
-      });
+      }, profile);
       const body = await response.json() as { payload?: { ticket?: string; realtime?: { minVersion: number; maxVersion: number; capabilities: string[] } } };
       if (!response.ok || !body.payload?.ticket || !body.payload.realtime) throw new Error(`Realtime ticket failed (${response.status})`);
       return { ticket: body.payload.ticket, realtime: body.payload.realtime,
@@ -174,13 +177,26 @@ async function connect(generation: number): Promise<void> {
     },
   });
   client.setEndpoint({
-    createHello: () => createBrowserEndpointHello(browserToolRegistry.descriptors()),
+    createHello: async () => {
+      // The realtime client opens the ticket request in parallel with this registration.
+      registration ??= registerBrowserEndpoint(profile).catch(error => {
+        registration = undefined;
+        throw error;
+      });
+      await registration;
+      return createBrowserEndpointHello(browserToolRegistry.descriptors());
+    },
     onReady: ({ endpointId, turnToken }) => {
-      endpointClaim = { endpointId, token: turnToken };
-      if (environmentSupported) contextPublisher.start(endpointClaim);
+      const claim = { endpointId, token: turnToken };
+      endpointClaim = claim;
       lastConnectionError = undefined;
       endpointHost.connect((message) => client.sendEndpointMessage(message));
-      void chrome.runtime.sendMessage({ type: 'browser/endpoint-ready', claim: endpointClaim }).catch(() => undefined);
+      void chrome.runtime.sendMessage({ type: 'browser/endpoint-ready', claim }).catch(() => undefined);
+      void gatewayFetch('/api/endpoint-tools/compatibility', { signal: AbortSignal.timeout(3000) }, profile)
+        .then(response => response.ok ? response.json() : undefined)
+        .then(compatibility => {
+          if (endpointClaim === claim && compatibility?.payload?.endpointEnvironmentV1 === true) contextPublisher.start(claim);
+        }).catch(() => undefined);
       log.info('Browser control connected through Gateway Realtime', { endpointId });
     },
     onMessage: (message) => { void endpointHost.handleMessage(message); },
@@ -194,12 +210,25 @@ async function connect(generation: number): Promise<void> {
   });
   if (generation !== connectionGeneration || realtime) return;
   realtime = client;
+  startupRetryDelay = STARTUP_RETRY_MIN_MS;
   client.connect();
+}
+
+function retryStartup(generation: number): void {
+  if (generation !== connectionGeneration || realtime || startupRetry !== undefined) return;
+  startupRetry = setTimeout(() => {
+    startupRetry = undefined;
+    connectWithLogging();
+  }, startupRetryDelay);
+  startupRetryDelay = Math.min(startupRetryDelay * 2, STARTUP_RETRY_MAX_MS);
 }
 
 function disconnect(): void {
   contextPublisher.stop();
   preview?.clear();
+  clearTimeout(startupRetry);
+  startupRetry = undefined;
+  startupRetryDelay = STARTUP_RETRY_MIN_MS;
   connectionGeneration += 1;
   realtime?.disconnect();
   realtime = undefined;
@@ -208,12 +237,16 @@ function disconnect(): void {
 }
 
 function connectWithLogging(): void {
-  if (connectTask) return;
+  if (connectTask || realtime) return;
+  clearTimeout(startupRetry);
+  startupRetry = undefined;
   const generation = connectionGeneration;
   connectTask = connect(generation)
     .catch((error) => {
+      if (generation !== connectionGeneration) return;
       lastConnectionError = error instanceof Error ? error.message : String(error);
       scheduleReconnectAlarm();
+      retryStartup(generation);
       log.warn('Could not connect browser Realtime transport', { error: lastConnectionError });
     })
     .finally(() => {
@@ -279,8 +312,8 @@ chrome.runtime.onMessage.addListener((message: BrowserRuntimeMessage, sender, se
     connectWithLogging();
     sendResponse({ ok: true });
   } else if (message.type === 'browser/reconnect') {
-    disconnect();
-    connectWithLogging();
+    if (realtime) realtime.reconnect();
+    else connectWithLogging();
     sendResponse({ ok: true });
   } else {
     sendResponse({ ok: false, error: `Unknown message: ${message.type}` });
@@ -406,8 +439,12 @@ chrome.runtime.onStartup.addListener(connectWithLogging);
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name !== RECONNECT_ALARM) return;
   if (endpointClaim || connectTask) return;
-  disconnect();
-  connectWithLogging();
+  if (!realtime) {
+    connectWithLogging();
+  } else {
+    const transport = realtime.getTransportState();
+    if (transport.phase === 'backoff' && transport.retryAt !== null && transport.retryAt <= Date.now()) realtime.retryNow();
+  }
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes['xopc.browser.profile']) {
@@ -416,7 +453,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (oldValue && newValue && oldValue.gatewayId === newValue.gatewayId
       && oldValue.deviceId === newValue.deviceId && oldValue.gatewayPublicKey === newValue.gatewayPublicKey
       && oldValue.gatewayUrl === newValue.gatewayUrl) return;
-    disconnect();
+    if (oldValue || realtime || !newValue) disconnect();
     if (newValue) connectWithLogging();
     else clearReconnectAlarm();
   }

@@ -111,7 +111,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   const resuming = target?.assistanceStatus === 'queued' || target?.assistanceStatus === 'resuming';
   const stopped = data?.stopped && (Boolean(data.runId && data.runId === runId) || Boolean(activity.waitId && activity.sessionId === data.browserSessionId));
   const thumbnail = target?.mode === 'managed' && target.status === 'running'
-    && !target.takeoverPending && !target.approvalPending && !target.privacyPaused && !target.sensitive ? target.browserSessionId : undefined;
+    && !target.takeoverPending && !target.approvalPending && !target.privacyPaused ? target.browserSessionId : undefined;
   const availableFiles = activity.files.filter(file => file.availability === 'available' && file.uri?.startsWith('media://outbound/'));
   const failedFiles = activity.files.filter(file => file.availability !== 'available');
   const driver = target?.handoffBrowser === 'embedded' ? 'desktop'

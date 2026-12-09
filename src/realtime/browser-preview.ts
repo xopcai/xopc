@@ -17,7 +17,6 @@ export interface BrowserPreviewTarget {
   tabId: number;
   origin: string;
   documentId?: string;
-  privacyPaused?: boolean;
 }
 
 type ActiveTarget = BrowserPreviewTarget & { previewTargetId: string };
@@ -52,7 +51,7 @@ export class BrowserPreviewRuntime {
 
   constructor(
     private readonly activeRun: (conversationId: string) => string | undefined,
-    private readonly onTargetChanged?: (conversationId: string, target: BrowserPreviewTarget | undefined, available: boolean) => void,
+    private readonly onTargetChanged?: (conversationId: string, target: ActiveTarget | undefined, available: boolean) => void,
   ) {}
 
   setTarget(target: BrowserPreviewTarget): void {
@@ -60,13 +59,14 @@ export class BrowserPreviewRuntime {
     const previous = this.targets.get(target.conversationId);
     if (previous && previous.runId === target.runId && previous.browserSessionId === target.browserSessionId
       && previous.endpointId === target.endpointId && previous.tabId === target.tabId && previous.origin === target.origin
-      && previous.documentId === target.documentId && previous.privacyPaused === target.privacyPaused) return;
+      && previous.documentId === target.documentId) return;
     this.removeTarget(target.conversationId, false);
     this.sweep();
     if (this.targets.size < 100) {
-      this.targets.set(target.conversationId, { ...target, previewTargetId: randomUUID() });
+      const active = { ...target, previewTargetId: randomUUID() };
+      this.targets.set(target.conversationId, active);
       if (this.available(target.conversationId)) {
-        this.onTargetChanged?.(target.conversationId, target, true);
+        this.onTargetChanged?.(target.conversationId, active, true);
       }
     }
   }
@@ -155,7 +155,7 @@ export class BrowserPreviewRuntime {
     this.sweep();
     const target = this.targets.get(conversationId);
     const source = target && this.sources.get(target.endpointId);
-    if (!target || target.privacyPaused || !source || !this.available(conversationId)) {
+    if (!target || !source || !this.available(conversationId)) {
       viewer.send({ type: 'closed', requestId, reason: 'unavailable' });
       return;
     }

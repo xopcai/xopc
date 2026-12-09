@@ -32,7 +32,6 @@ export interface BrowserPreviewStatus {
   outcome?: 'completed' | 'stopped' | 'incomplete';
   takeoverPending?: boolean;
   approvalPending?: boolean;
-  sensitive?: boolean;
 }
 
 export interface ManagedBrowserStatus extends BrowserPreviewStatus {

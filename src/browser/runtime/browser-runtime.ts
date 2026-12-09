@@ -10,7 +10,6 @@ import type {
   BrowserTarget,
   ManagedViewportPreset,
 } from '@xopcai/browser-control-contract';
-import { BROWSER_PREVIEW_SENSITIVE_PATH } from '@xopcai/realtime-protocol';
 
 import type { Config } from '../../config/schema.js';
 import { BrowserHostFactsLedger, type BrowserHostFacts } from '../host-facts.js';
@@ -41,10 +40,10 @@ export interface BrowserRuntimeOptions {
   isTrustedSetupUrl?: (taskKey: string, url: string) => boolean;
   emit?: (type: string, payload: unknown) => void;
   publishPreview?: (taskKey: string, source?: {
-    endpointId: string; browserSessionId: string; tabId: number; origin: string; documentId: string; privacyPaused: boolean;
+    endpointId: string; browserSessionId: string; tabId: number; origin: string; documentId: string;
   }) => void;
   publishManagedLive?: (taskKey: string, source?: {
-    browserSessionId: string; handle: ManagedBrowserLiveHandle; url: string; title: string; driver?: BrowserActivityDriver; sensitive?: boolean;
+    browserSessionId: string; handle: ManagedBrowserLiveHandle; url: string; title: string; driver?: BrowserActivityDriver;
   }) => void;
   isSessionPinned?: (taskKey: string) => boolean;
   isHumanControlled?: (taskKey: string) => boolean;
@@ -225,8 +224,7 @@ export class BrowserRuntime {
     session.lastUsedAt = Date.now();
     const previousOrigin = parseHttpOrigin(session.observation?.url);
 
-    if (['navigate', 'close', 'fill', 'upload'].includes(input.action)
-      || input.action === 'tabs' && input.operation !== 'list' || effectiveInput.target?.kind === 'attached_tab') {
+    if (effectiveInput.target?.kind === 'attached_tab') {
       this.options.publishPreview?.(taskKey);
     }
     this.options.emit?.('browser.action.started', { sessionId: session.id, action: input.action });
@@ -295,8 +293,6 @@ export class BrowserRuntime {
           if (Number.isSafeInteger(tabId) && tabId >= 0 && page && (page.protocol === 'http:' || page.protocol === 'https:')) {
             this.options.publishPreview?.(taskKey, {
               endpointId, browserSessionId: session.id, tabId, origin: page.origin, documentId: obs.documentId,
-              privacyPaused: BROWSER_PREVIEW_SENSITIVE_PATH.test(`${page.pathname}${page.hash}`)
-                || obs.nodes.some(node => node.states.includes('sensitive')),
             });
           } else {
             this.options.publishPreview?.(taskKey);
@@ -310,7 +306,6 @@ export class BrowserRuntime {
             handle: liveHandle,
             url: session.observation.url,
             title: session.observation.title,
-            sensitive: obs.nodes.some(node => node.states.includes('sensitive')),
           });
         }
       }
@@ -353,6 +348,7 @@ export class BrowserRuntime {
 
   private closeSession(session: RuntimeSession, target?: BrowserTarget): Promise<void> {
     return session.closing ??= Promise.resolve().then(async () => {
+      this.options.publishPreview?.(session.taskKey);
       this.options.publishManagedLive?.(session.taskKey, undefined);
       this.options.uploadStaging?.clearTaskUploads(session.taskKey);
       this.pinnedTasks.delete(session.taskKey);

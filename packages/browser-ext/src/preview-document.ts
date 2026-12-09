@@ -6,65 +6,27 @@ export type PreviewDocumentMessage =
   | { type: 'snapshot'; requestId: string; jpeg: string };
 
 type PreviewDocumentCommand = Extract<BrowserPreviewServerMessage, { type: 'accepted' | 'lease' | 'signal' | 'closed' | 'quality' }>
-  | { type: 'stop' };
+  | { type: 'stop' }
+  | { type: 'frame'; jpeg: string };
 
 // Chrome serializes this function when injecting it into a particular document.
 export async function startPreviewDocument(
-  requestId: string, streamId: string, origin: string, leaseMs: number, sensitivePathPattern: string,
+  requestId: string, origin: string, leaseMs: number,
 ): Promise<boolean> {
-  const sensitivePath = new RegExp(sensitivePathPattern, 'i');
-  const sensitiveFrameHost = /(?:^|\.)(?:stripe\.com|paypal\.com|adyen\.com|braintreegateway\.com|checkout\.com|square\.com|squareup\.com|accounts\.google\.com|login\.microsoftonline\.com|appleid\.apple\.com|auth0\.com|okta\.com|clerk\.accounts\.dev)$/i;
-  const sensitiveInputSelector = 'input[type="password"], input[autocomplete="one-time-code"], input[autocomplete^="cc-"]';
-
-  function isSensitiveFrame(frame: Element): boolean {
-    const src = frame.getAttribute('src');
-    if (!src) return false;
-    try {
-      const target = new URL(src, location.href);
-      return sensitiveFrameHost.test(target.hostname) || sensitivePath.test(`${target.pathname}${target.hash}`);
-    } catch {
-      return false;
-    }
-  }
-
-  function hasSensitiveSubtree(root: ParentNode, depth = 0): boolean {
-    if (depth > 4) return false;
-    if (root instanceof Element) {
-      if (root.matches(sensitiveInputSelector)) return true;
-      if (root.tagName === 'IFRAME' && isSensitiveFrame(root)) return true;
-      if (root.shadowRoot && hasSensitiveSubtree(root.shadowRoot, depth + 1)) return true;
-    }
-    if (root.querySelector(sensitiveInputSelector)) return true;
-    for (const frame of root.querySelectorAll('iframe[src]')) {
-      if (isSensitiveFrame(frame)) return true;
-    }
-    const elements = root.querySelectorAll('*');
-    const limit = Math.min(elements.length, 400);
-    for (let i = 0; i < limit; i += 1) {
-      const shadow = elements[i]?.shadowRoot;
-      if (shadow && hasSensitiveSubtree(shadow, depth + 1)) return true;
-    }
-    return false;
-  }
-
-  function isSensitiveDocument(): boolean {
-    if (location.origin !== origin) return true;
-    if (sensitivePath.test(`${location.pathname}${location.hash}`)) return true;
-    return hasSensitiveSubtree(document);
-  }
-
-  // Reject before connecting a runtime port so synchronous disconnect never drops onConnect.
-  if (isSensitiveDocument()) return false;
+  if (location.origin !== origin) return false;
 
   const port = chrome.runtime.connect({ name: `browser-preview:${requestId}` });
   const navigation = (window as Window & { navigation?: EventTarget }).navigation;
   type Viewer = { peer: RTCPeerConnection; lease?: ReturnType<typeof setTimeout>; candidates: RTCIceCandidateInit[];
     signals: Promise<void>; quality: BrowserPreviewQuality };
   const viewers = new Map<string, Viewer>();
+  const stage = document.createElement('canvas');
   let stream: MediaStream | undefined;
+  let track: CanvasCaptureMediaStreamTrack | undefined;
+  let painting = false;
+  let receivedFrame = false;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   let snapshotTimer: ReturnType<typeof setInterval> | undefined;
-  let snapshotVideo: HTMLVideoElement | undefined;
   let canvas: HTMLCanvasElement | undefined;
   let closed = false;
 
@@ -73,45 +35,26 @@ export async function startPreviewDocument(
     closed = true;
     clearTimeout(waiting);
     clearInterval(snapshotTimer);
-    if (snapshotVideo) snapshotVideo.srcObject = null;
     for (const viewer of viewers.values()) {
       clearTimeout(viewer.lease);
       viewer.peer.close();
     }
     viewers.clear();
-    observer.disconnect();
     removeEventListener('pagehide', close);
-    removeEventListener('popstate', checkDocument);
-    removeEventListener('hashchange', checkDocument);
     navigation?.removeEventListener('navigate', onNavigate);
-    document.removeEventListener('focusin', checkDocument);
     stream?.getTracks().forEach(track => track.stop());
     port.disconnect();
   }
 
   function checkDocument(): void {
-    if (isSensitiveDocument()) close();
+    if (location.origin !== origin) close();
   }
 
   function onNavigate(event: Event): void {
     const { destination } = event as Event & { destination: { url: string; sameDocument: boolean } };
     let target: URL;
     try { target = new URL(destination.url); } catch { close(); return; }
-    if (!destination.sameDocument || target.origin !== origin || sensitivePath.test(`${target.pathname}${target.hash}`)) close();
-  }
-
-  function onMutations(records: MutationRecord[]): void {
-    if (closed) return;
-    if (location.origin !== origin || sensitivePath.test(`${location.pathname}${location.hash}`)) { close(); return; }
-    for (const record of records) {
-      if (record.type === 'attributes') {
-        if (record.target instanceof Element && hasSensitiveSubtree(record.target)) { close(); return; }
-      } else if (record.type === 'childList') {
-        for (const node of record.addedNodes) {
-          if (node instanceof Element && hasSensitiveSubtree(node)) { close(); return; }
-        }
-      }
-    }
+    if (!destination.sameDocument || target.origin !== origin) close();
   }
 
   function remove(id: string): void {
@@ -132,18 +75,14 @@ export async function startPreviewDocument(
   function updateSnapshotTimer(): void {
     const needed = [...viewers.values()].some(viewer => viewer.quality === 'snapshot');
     if (needed && !snapshotTimer && stream) {
-      snapshotVideo ??= document.createElement('video');
-      snapshotVideo.muted = true;
-      snapshotVideo.srcObject = stream;
-      void snapshotVideo.play().catch(() => {});
       canvas ??= document.createElement('canvas');
       snapshotTimer = setInterval(() => {
         checkDocument();
-        if (closed || !snapshotVideo?.videoWidth || !canvas) return;
-        const scale = Math.min(1, 480 / Math.max(snapshotVideo.videoWidth, snapshotVideo.videoHeight));
-        canvas.width = Math.max(1, Math.round(snapshotVideo.videoWidth * scale));
-        canvas.height = Math.max(1, Math.round(snapshotVideo.videoHeight * scale));
-        canvas.getContext('2d')?.drawImage(snapshotVideo, 0, 0, canvas.width, canvas.height);
+        if (closed || !receivedFrame || !canvas) return;
+        const scale = Math.min(1, 480 / Math.max(stage.width, stage.height));
+        canvas.width = Math.max(1, Math.round(stage.width * scale));
+        canvas.height = Math.max(1, Math.round(stage.height * scale));
+        canvas.getContext('2d')?.drawImage(stage, 0, 0, canvas.width, canvas.height);
         const jpeg = canvas.toDataURL('image/jpeg', 0.62).slice('data:image/jpeg;base64,'.length);
         for (const [id, viewer] of viewers) {
           if (viewer.quality === 'snapshot') port.postMessage({ type: 'snapshot', requestId: id, jpeg } satisfies PreviewDocumentMessage);
@@ -152,8 +91,33 @@ export async function startPreviewDocument(
     } else if (!needed && snapshotTimer) {
       clearInterval(snapshotTimer);
       snapshotTimer = undefined;
-      if (snapshotVideo) snapshotVideo.srcObject = null;
     }
+  }
+
+  async function paintFrame(jpeg: string): Promise<void> {
+    if (closed || painting || !track) return;
+    painting = true;
+    try {
+      const bytes = Uint8Array.from(atob(jpeg), value => value.charCodeAt(0));
+      const frame = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+      try {
+        checkDocument();
+        if (closed) return;
+        const scale = Math.min(1, 1280 / frame.width, 720 / frame.height);
+        const width = Math.max(1, Math.round(frame.width * scale));
+        const height = Math.max(1, Math.round(frame.height * scale));
+        if (stage.width !== width || stage.height !== height) {
+          stage.width = width;
+          stage.height = height;
+        }
+        track.requestFrame();
+        stage.getContext('2d', { alpha: false })?.drawImage(frame, 0, 0, width, height);
+        receivedFrame = true;
+      } finally {
+        frame.close();
+      }
+    } catch { /* The next capture supersedes an invalid frame. */ }
+    finally { painting = false; }
   }
 
   async function applyQuality(viewer: Viewer): Promise<void> {
@@ -187,6 +151,7 @@ export async function startPreviewDocument(
     if (closed || viewers.get(id) !== viewer || !transceiver || !track) return;
     transceiver.direction = 'sendonly';
     await transceiver.sender.replaceTrack(track);
+    transceiver.sender.setStreams(stream);
     await peer.setLocalDescription(await peer.createAnswer());
     if (closed || viewers.get(id) !== viewer || !peer.localDescription) return;
     port.postMessage({ type: 'signal', requestId: id,
@@ -194,16 +159,12 @@ export async function startPreviewDocument(
     await applyQuality(viewer);
   }
 
-  const observer = new MutationObserver(onMutations);
   addEventListener('pagehide', close, { once: true });
-  addEventListener('popstate', checkDocument);
-  addEventListener('hashchange', checkDocument);
   navigation?.addEventListener('navigate', onNavigate);
-  document.addEventListener('focusin', checkDocument);
-  observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'autocomplete', 'src'] });
   port.onDisconnect.addListener(close);
   port.onMessage.addListener((message: PreviewDocumentCommand) => {
     if (message.type === 'stop') { close(); return; }
+    if (message.type === 'frame') { void paintFrame(message.jpeg); return; }
     const id = message.requestId;
     if (message.type === 'accepted') {
       if (closed || !stream || viewers.has(id) || viewers.size >= 2) return;
@@ -235,14 +196,8 @@ export async function startPreviewDocument(
   if (closed) return false;
   waiting = setTimeout(close, leaseMs);
   try {
-    const captured = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId, maxWidth: 1280,
-        maxHeight: 720, maxFrameRate: 30 } } as MediaTrackConstraints,
-    });
-    if (closed) { captured.getTracks().forEach(track => track.stop()); return false; }
-    stream = captured;
-    const track = stream.getVideoTracks()[0];
+    stream = stage.captureStream(0);
+    track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
     if (!track) { close(); return false; }
     track.contentHint = 'detail';
     track.addEventListener('ended', close, { once: true });

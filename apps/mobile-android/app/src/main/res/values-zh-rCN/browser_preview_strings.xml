@@ -3,7 +3,7 @@
     <string name="browser_preview_stopped">浏览器任务已停止</string>
     <string name="browser_preview_incomplete">浏览器任务未完成</string>
   <string name="browser_preview_open">查看浏览器</string>
-  <string name="browser_preview_waiting">在来源 Chrome 的任务标签上，点一下工具栏的 xopc 图标即可共享。</string>
+  <string name="browser_preview_waiting">正在连接当前任务的 Chrome 标签页。</string>
   <string name="browser_preview_connecting">正在连接浏览器</string>
   <string name="browser_preview_live">实时画面</string>
   <string name="browser_preview_low">弱网 · 已降低画质</string>

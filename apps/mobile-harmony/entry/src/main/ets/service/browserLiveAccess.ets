@@ -210,6 +210,7 @@ interface InboundPreviewMessage {
   mode?: string;
   dataChannel?: boolean;
   quality?: string;
+  snapshotToken?: string;
   signal?: Object;
   reason?: string;
 }
@@ -353,7 +354,9 @@ export class BrowserLiveAccess {
   async fetchSnapshotFrame(
     conversationId: string,
     clientId: string,
-    afterSeq: number
+    afterSeq: number,
+    extensionRequestId?: string,
+    extensionToken?: string
   ): Promise<BrowserSnapshotFrameResult> {
     const revision = gatewaySession.connectionRevision();
     const auth = await gatewaySession.transferAuth();
@@ -364,10 +367,13 @@ export class BrowserLiveAccess {
       'X-Xopc-Client-Id': clientId
     };
     const safeAfter = Number.isFinite(afterSeq) && afterSeq >= 0 ? Math.floor(afterSeq) : 0;
-    const url = auth.origin
-      + '/api/browser/managed/' + encodeURIComponent(conversationId)
-      + '/frame?after=' + safeAfter
+    let path = '/api/browser/managed/' + encodeURIComponent(conversationId) + '/frame?after=' + safeAfter
       + '&clientId=' + encodeURIComponent(clientId);
+    if (extensionRequestId && extensionToken) {
+      path = '/api/browser/preview/' + encodeURIComponent(extensionRequestId) + '/snapshot?after=' + safeAfter;
+      headers['X-Xopc-Preview'] = extensionToken;
+    }
+    const url = auth.origin + path;
     try {
       const response = await signedHttpRequest(connection, url, {
         method: http.RequestMethod.GET,
@@ -422,6 +428,7 @@ export class XopcBrowserLiveController {
   @Trace quality: BrowserLiveQuality = 'normal';
   @Trace webrtcPlaying: boolean = false;
   @Trace webrtcAccepted: boolean = false;
+  @Trace previewUnavailable: boolean = false;
   @Trace dcOpen: boolean = false;
   @Trace videoWidth: number = 0;
   @Trace videoHeight: number = 0;
@@ -442,6 +449,7 @@ export class XopcBrowserLiveController {
   private pendingWebMessages: string[] = [];
   private activeRequestId: string = '';
   private webrtcRequestedConversation: string = '';
+  private webrtcRequestedTargetId: string = '';
   private renewTimer: number = -1;
   private heartbeatTimer: number = -1;
   private runPollTimer: number = -1;
@@ -453,6 +461,7 @@ export class XopcBrowserLiveController {
   private dismissedFocusKey: string = '';
   private snapshotPolling: boolean = false;
   private snapshotSeq: number = 0;
+  private extensionSnapshotToken: string = '';
   private inputSeq: number = 0;
   private privacyModeHandler?: (enabled: boolean) => void;
   private privacyModeActive: boolean = false;
@@ -616,6 +625,10 @@ export class XopcBrowserLiveController {
         this.privacyOwner = next.controlOwner ?? '';
         if (next.focus) {
           this.applyFocusUpdate(next.focus);
+        }
+        if (this.displayMode !== 'closed' && next.available && next.status === 'running' && next.mode === 'extension'
+          && next.previewTargetId && next.previewTargetId !== this.webrtcRequestedTargetId) {
+          this.ensureStreamStarted(next);
         }
       }
     }
@@ -935,8 +948,8 @@ export class XopcBrowserLiveController {
     if (message.type === 'ready') {
       this.webBridgeReady = true;
       this.flushPendingWebMessages();
-      if (this.displayMode !== 'closed' && this.status && this.status.webrtcAvailable && !this.activeRequestId) {
-        this.startWebRtcView(this.conversationId, this.status.mode);
+      if (this.displayMode !== 'closed' && this.status) {
+        this.ensureStreamStarted(this.status);
       }
       return;
     }
@@ -951,6 +964,7 @@ export class XopcBrowserLiveController {
     }
     if (message.type === 'playing') {
       this.webrtcPlaying = true;
+      this.previewUnavailable = false;
       this.quality = 'normal';
       this.stopSnapshotLoop();
       return;
@@ -979,7 +993,7 @@ export class XopcBrowserLiveController {
       if (nextQuality === 'snapshot') {
         this.webrtcPlaying = false;
         this.startSnapshotLoop();
-      } else {
+      } else if (this.webrtcPlaying || this.status?.mode === 'extension') {
         this.stopSnapshotLoop();
       }
       return;
@@ -1039,6 +1053,7 @@ export class XopcBrowserLiveController {
     if (!this.activeRequestId || msg.requestId !== this.activeRequestId) return;
     if (msg.type === 'accepted') {
       this.webrtcAccepted = true;
+      this.previewUnavailable = false;
       const bridgeMsg: WebBridgeAcceptedMessage = {
         type: 'accepted',
         ice: msg.ice,
@@ -1061,6 +1076,7 @@ export class XopcBrowserLiveController {
         msg.quality === 'low' ? 'low' : msg.quality === 'snapshot' ? 'snapshot' : 'normal';
       this.quality = q;
       if (q === 'snapshot') {
+        if (this.status?.mode === 'extension') this.extensionSnapshotToken = msg.snapshotToken ?? '';
         this.webrtcPlaying = false;
         this.startSnapshotLoop();
       }
@@ -1073,11 +1089,16 @@ export class XopcBrowserLiveController {
       this.webrtcAccepted = false;
       this.webrtcPlaying = false;
       this.dcOpen = false;
+      this.extensionSnapshotToken = '';
       const stopMsg: WebBridgeStopMessage = { type: 'stop' };
       this.postToWebBridge(stopMsg);
-      if (this.displayMode !== 'closed' && this.status?.available && this.status.status !== 'ended') {
+      if (this.displayMode !== 'closed' && this.status?.mode === 'managed' && this.status.available && this.status.status !== 'ended') {
         this.quality = 'snapshot';
         this.startSnapshotLoop();
+      } else if (this.status?.mode === 'extension') {
+        this.stopSnapshotLoop();
+        this.releaseSnapshotPixelMap();
+        this.previewUnavailable = true;
       }
     }
   }
@@ -1130,9 +1151,12 @@ export class XopcBrowserLiveController {
 
   private ensureStreamStarted(st: BrowserLiveStatus): void {
     if (!this.conversationId) return;
-    if (st.webrtcAvailable) {
-      if (this.webrtcRequestedConversation !== this.conversationId || !this.activeRequestId) {
-        this.startWebRtcView(this.conversationId, st.mode);
+    if (st.mode === 'managed' && !this.webrtcPlaying) this.startSnapshotLoop();
+    if (st.mode === 'extension' || st.webrtcAvailable) {
+      const targetId = st.previewTargetId ?? '';
+      if (this.webrtcRequestedConversation !== this.conversationId || !this.activeRequestId
+        || this.webrtcRequestedTargetId !== targetId) {
+        this.startWebRtcView(this.conversationId, st.mode, targetId);
       }
     } else {
       this.quality = 'snapshot';
@@ -1140,17 +1164,27 @@ export class XopcBrowserLiveController {
     }
   }
 
-  private startWebRtcView(conversationId: string, mode: 'managed' | 'extension'): void {
+  private startWebRtcView(conversationId: string, mode: 'managed' | 'extension', targetId: string): void {
     this.stopRenewTimer();
     if (this.activeRequestId) {
       const closeFrame: PreviewCloseFrame = { type: 'close', requestId: this.activeRequestId };
       realtimeClient.sendBrowserPreview(closeFrame);
     }
+    if (mode === 'extension') {
+      this.stopSnapshotLoop();
+      this.extensionSnapshotToken = '';
+      this.snapshotSeq = 0;
+      this.releaseSnapshotPixelMap();
+      const stopMsg: WebBridgeStopMessage = { type: 'stop' };
+      this.postToWebBridge(stopMsg);
+    }
     const requestId = util.generateRandomUUID(true);
     this.activeRequestId = requestId;
     this.webrtcRequestedConversation = conversationId;
+    this.webrtcRequestedTargetId = targetId;
     this.webrtcAccepted = false;
     this.webrtcPlaying = false;
+    this.previewUnavailable = false;
     this.dcOpen = false;
     this.quality = 'normal';
     const viewFrame: PreviewViewFrame = {
@@ -1165,7 +1199,8 @@ export class XopcBrowserLiveController {
       this.activeRequestId = '';
       this.webrtcRequestedConversation = '';
       this.quality = 'snapshot';
-      this.startSnapshotLoop();
+      if (mode === 'managed') this.startSnapshotLoop();
+      else this.previewUnavailable = true;
     }
   }
 
@@ -1221,6 +1256,7 @@ export class XopcBrowserLiveController {
 
   private startSnapshotLoop(): void {
     if (this.snapshotPolling || this.displayMode === 'closed' || !this.conversationId) return;
+    if (this.status?.mode === 'extension' && !this.extensionSnapshotToken) return;
     this.snapshotPolling = true;
     const token = ++this.snapshotLoopToken;
     void this.runSnapshotLoop(token);
@@ -1236,9 +1272,13 @@ export class XopcBrowserLiveController {
       const convId = this.conversationId;
       if (!convId) break;
       try {
-        const result = await this.access.fetchSnapshotFrame(convId, this.clientId(), this.snapshotSeq);
+        const extensionRequest = this.status?.mode === 'extension' ? this.activeRequestId : undefined;
+        if (extensionRequest === '' || (extensionRequest && !this.extensionSnapshotToken)) break;
+        const result = await this.access.fetchSnapshotFrame(convId, this.clientId(), this.snapshotSeq,
+          extensionRequest, this.extensionSnapshotToken);
         if (token !== this.snapshotLoopToken) break;
         if (result.kind === 'unavailable') {
+          this.previewUnavailable = !this.webrtcPlaying;
           this.stopSnapshotLoop();
           void this.refreshStatus(convId);
           break;
@@ -1251,6 +1291,7 @@ export class XopcBrowserLiveController {
         }
         if (result.kind === 'frame' && result.bytes) {
           this.privacyPaused = false;
+          this.previewUnavailable = false;
           this.snapshotSeq = result.seq;
           if (result.width > 0 && result.height > 0) {
             this.videoWidth = result.width;
@@ -1360,10 +1401,13 @@ export class XopcBrowserLiveController {
       this.activeRequestId = '';
     }
     this.webrtcRequestedConversation = '';
+    this.webrtcRequestedTargetId = '';
     this.webrtcAccepted = false;
     this.webrtcPlaying = false;
+    this.previewUnavailable = false;
     this.dcOpen = false;
     this.snapshotSeq = 0;
+    this.extensionSnapshotToken = '';
     this.videoWidth = 0;
     this.videoHeight = 0;
     this.pendingWebMessages = [];

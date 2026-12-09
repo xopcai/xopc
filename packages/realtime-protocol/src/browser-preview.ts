@@ -4,7 +4,6 @@ export const BROWSER_PREVIEW_CAPABILITY = 'browser.preview.v1' as const;
 export const BROWSER_MANAGED_LIVE_CAPABILITY = 'browser.managed.v1' as const;
 export const BROWSER_PREVIEW_LEASE_MS = 10_000;
 export const BROWSER_PREVIEW_REQUEST_MS = 60_000;
-export const BROWSER_PREVIEW_SENSITIVE_PATH = /(?:^|[/#?&=])(?:login|log-in|log_in|signin|sign-in|sign_in|oauth|sso|auth|checkout|payment|pay|billing|mfa|2fa|otp|verify|security)(?:[/#?&=]|$)/i;
 
 const requestId = z.uuid();
 const conversationId = z.uuid();
