@@ -48,6 +48,9 @@ internal object XopcLinkLoopback {
     guard("$scheme://$authority")?.let { mapOf(GUARD_HEADER to it) }.orEmpty()
   }.getOrDefault(emptyMap())
 
+  fun playerHeaders(url: String): Map<String, String> =
+    mediaHeaders(url) + ("android-allow-cross-domain-redirect" to "0")
+
   fun isLoopbackUrl(url: String): Boolean = mediaHeaders(url).isNotEmpty()
 
   fun proxySelector(delegate: () -> ProxySelector? = { ProxySelector.getDefault() }): ProxySelector =

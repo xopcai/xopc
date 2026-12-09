@@ -860,10 +860,30 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         require(it.size <= 16 * 1024 * 1024) { "INVALID_MEDIA" }
       }
     }
+    return gateway.requestBytes(messageMediaPath(conversationId, media))
+  }
+
+  fun messageMediaPlaybackUrl(conversationId: String, media: ConversationMedia): String? {
+    if (media.uri.startsWith("data:")) return null
+    return try {
+      gateway.mediaPlaybackUrl(messageMediaPath(conversationId, media))
+    } catch (error: GatewayHttpException) {
+      if (error.status in setOf(403, 404) && media.size in 0..(16L * 1024 * 1024)) null else throw error
+    }
+  }
+
+  fun downloadMessageMedia(conversationId: String, media: ConversationMedia, destination: java.io.File) {
+    gateway.downloadGeneratedMedia(messageMediaPath(conversationId, media), destination)
+  }
+
+  private fun messageMediaPath(conversationId: String, media: ConversationMedia): String {
+    val validConversationId = conversationId.matches(Regex("[0-9a-fA-F-]{36}"))
+    require(validConversationId || conversationId.isEmpty()) { "INVALID_CONVERSATION_ID" }
+    val uri = media.uri.ifBlank { media.fileId?.let { "xopc-file:${encode(it)}" }.orEmpty() }
     fun validResourceSegment(value: String): Boolean =
       value.isNotEmpty() && value.length <= 256 && value != "." && value != ".." &&
         value.none { it.code < 0x20 || it.code == 0x7f || it == '\\' }
-    val path = when {
+    return when {
       uri.isBlank() && !media.workspaceRelativePath.isNullOrBlank() -> {
         require(validConversationId) { "INVALID_CONVERSATION_ID" }
         val relative = requireNotNull(media.workspaceRelativePath)
@@ -883,6 +903,18 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         val id = Uri.decode(raw).trim()
         require(validResourceSegment(id)) { "INVALID_MEDIA" }
         "/api/files/${encode(id)}/content"
+      }
+      uri.startsWith("xopc-file-version:") -> {
+        val parts = uri.removePrefix("xopc-file-version:").split('/')
+        require(parts.size == 2 && parts[1].matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_MEDIA" }
+        val id = Uri.decode(parts[0]).trim()
+        require(validResourceSegment(id)) { "INVALID_MEDIA" }
+        "/api/files/${encode(id)}/versions/${parts[1]}/content"
+      }
+      uri.startsWith("xopc-space:") -> {
+        val parts = uri.removePrefix("xopc-space:").split('/')
+        require(parts.size == 2 && parts.all { it.matches(Regex("[0-9a-fA-F-]{36}")) }) { "INVALID_MEDIA" }
+        "/api/spaces/items/${parts[0]}/versions/${parts[1]}/content"
       }
       uri.startsWith("xopc-attachment://notes/") -> {
         val match = Regex("^xopc-attachment://notes/([^/?#]+)/([^/?#]+)$", RegexOption.IGNORE_CASE)
@@ -906,7 +938,6 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       }
       else -> throw IllegalArgumentException("INVALID_MEDIA")
     }
-    return gateway.requestBytes(path)
   }
 
   fun rename(conversationId: String, name: String) {

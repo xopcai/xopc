@@ -7,7 +7,7 @@ import { issueMediaPlaybackTicket } from '../../security/media-playback-ticket.j
 
 import { resolveScopedMediaReference } from '../../media-access.js';
 import { MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '../../chat-limits.js';
-import { fileRangeResponse } from '../../../media-shared/http/file-response.js';
+import { fileRangeResponse, isAudioVideoMime } from '../../../media-shared/http/file-response.js';
 import { MEDIA_ARTIFACT_MAX_BYTES, mimeTypeFromMediaPath, saveMediaBuffer } from '../../../media/store.js';
 import { createGatewayRouteLogger } from '../lib/route-logger.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
@@ -72,10 +72,12 @@ export function registerMediaRoutes(authenticated: Hono, deps: AuthenticatedRout
       const maxBytes = bucket === 'outbound' ? MEDIA_ARTIFACT_MAX_BYTES : MAX_WEBCHAT_ATTACHMENT_FILE_BYTES;
       if (!file.isFile() || file.size > maxBytes) throw new Error('Media unavailable');
       const contentType = mimeTypeFromMediaPath(path);
+      if (c.req.query('playbackTicket') && !isAudioVideoMime(contentType)) throw new Error('Media unavailable');
       const isHtml = contentType === 'text/html';
       return fileRangeResponse(path, file.size, c.req.header('Range'), {
-        'Cache-Control': 'private, max-age=3600',
+        'Cache-Control': c.req.query('playbackTicket') ? 'private, no-store' : 'private, max-age=3600',
         'Content-Type': isHtml ? 'text/html; charset=utf-8' : contentType,
+        ...(c.req.query('playbackTicket') ? { 'X-Content-Type-Options': 'nosniff' } : {}),
         ...(isHtml ? {
           'Content-Disposition': 'attachment',
           'Content-Security-Policy': "default-src 'none'; sandbox",

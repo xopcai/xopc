@@ -1,5 +1,6 @@
 // swiftlint:disable file_length
-import AVFAudio
+import AVFoundation
+import Combine
 import Observation
 import SwiftUI
 
@@ -532,10 +533,12 @@ struct ChatAudioAttachmentView: View {
     @Environment(\.mobileTheme) private var mobileTheme
     let attachment: HistoryAttachment
     let configuration: GatewayConfiguration
-    let conversationID: String
+    let conversationID: String?
     var compact = false
 
     @State private var playback = ChatAudioPlayback()
+    @State private var scrubPosition: Double?
+    @State private var dragging = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -543,7 +546,7 @@ struct ChatAudioAttachmentView: View {
                 playback.toggle(attachment: attachment, conversationID: conversationID, configuration: configuration)
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: playback.isPlaying ? "stop.circle.fill" : "speaker.wave.2.fill")
+                    Image(systemName: playback.isPlaying ? "pause.circle.fill" : "speaker.wave.2.fill")
                         .font(.title3)
                     Image(systemName: "waveform")
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -558,10 +561,26 @@ struct ChatAudioAttachmentView: View {
             }
             .buttonStyle(.plain)
             .disabled(playback.isLoading)
-            .accessibilityLabel(playback.isPlaying ? "停止播放语音" : "播放语音")
+            .accessibilityLabel(playback.isPlaying ? "暂停播放" : "播放音频")
             .accessibilityIdentifier("chat-audio-\(attachment.id)")
+            if playback.duration > 0 {
+                Slider(value: Binding(get: { min(scrubPosition ?? playback.position, playback.duration) },
+                                      set: { value in
+                                          if dragging { scrubPosition = value } else { playback.seek(value) }
+                                      }),
+                       in: 0 ... playback.duration, onEditingChanged: { editing in
+                           dragging = editing
+                           if !editing, let target = scrubPosition {
+                               playback.seek(target)
+                               scrubPosition = nil
+                           }
+                       }) {
+                    Text("播放进度")
+                }
+                .accessibilityIdentifier("chat-audio-progress")
+            }
             if playback.isLoading {
-                ProgressView("正在加载语音…").font(.caption)
+                ProgressView("正在加载音频…").font(.caption)
             }
             if let error = playback.errorMessage {
                 Text(error).font(.caption).foregroundStyle(.red)
@@ -579,85 +598,133 @@ struct ChatAudioAttachmentView: View {
 
 @MainActor
 @Observable
-private final class ChatAudioPlayback: NSObject, AVAudioPlayerDelegate {
+private final class ChatAudioPlayback {
     private(set) var isLoading = false
     private(set) var isPlaying = false
     private(set) var errorMessage: String?
-    private var player: AVAudioPlayer?
-    private var fetchTask: Task<Void, Never>?
+    private(set) var duration = 0.0
+    private(set) var position = 0.0
+    @ObservationIgnored private var player: AVPlayer?
+    @ObservationIgnored private var playbackItem: GatewayPlaybackItem?
+    @ObservationIgnored private var fetchTask: Task<Void, Never>?
+    @ObservationIgnored private var updates: Any?
+    @ObservationIgnored private var events: AnyCancellable?
+    private var localURL: URL?
     private var generation = 0
     private var ownsAudioSession = false
 
-    func toggle(attachment: HistoryAttachment, conversationID: String, configuration: GatewayConfiguration) {
+    func toggle(attachment: HistoryAttachment, conversationID: String?, configuration: GatewayConfiguration) {
         if isPlaying {
-            stop()
-            return
+            player?.pause()
+            isPlaying = false
+        } else if let player {
+            if duration > 0, position >= duration { seek(0) }
+            player.play()
+            isPlaying = true
+        } else {
+            retry(attachment: attachment, conversationID: conversationID, configuration: configuration)
         }
-        if let player {
-            do {
-                try AVAudioSession.sharedInstance().setActive(true)
-                ownsAudioSession = true
-                guard player.play() else { throw ChatImageError.invalidResponse }
-                isPlaying = true
-                errorMessage = nil
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-            return
-        }
-        retry(attachment: attachment, conversationID: conversationID, configuration: configuration)
     }
 
-    func retry(attachment: HistoryAttachment, conversationID: String, configuration: GatewayConfiguration) {
+    func seek(_ seconds: Double) {
+        guard let player, duration > 0, seconds.isFinite else { return }
+        let target = min(max(seconds, 0), duration)
+        position = target
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+    }
+
+    func retry(attachment: HistoryAttachment, conversationID: String?, configuration: GatewayConfiguration) {
         stop()
+        errorMessage = nil
         isLoading = true
         let current = generation
         fetchTask = Task {
             do {
-                let data = try await ChatAttachmentLoader(configuration: configuration)
-                    .load(attachment, conversationID: conversationID)
-                guard current == generation, !Task.isCancelled else { return }
+                let loader = ChatAttachmentLoader(configuration: configuration)
+                var url = try await loader.playbackURL(attachment, conversationID: conversationID)
+                if url == nil {
+                    url = try await loader.localAudioPlaybackURL(attachment, conversationID: conversationID)
+                }
+                guard let url else { throw ChatImageError.invalidResponse }
+                guard current == generation, !Task.isCancelled else {
+                    GatewayClient.cleanupTemporaryPlaybackURL(url)
+                    return
+                }
+                localURL = url.isFileURL ? url : nil
+                let source = GatewayPlaybackItem(url: url)
+                playbackItem = source
+                let player = AVPlayer(playerItem: source.item)
+                self.player = player
+                while source.item.status == .unknown {
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                guard source.item.status == .readyToPlay else {
+                    throw source.item.error ?? ChatImageError.invalidResponse
+                }
+                try Task.checkCancellation()
                 GeneratedMusicPlayback.shared.yieldAudioSession()
-                try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+                try AVAudioSession.sharedInstance().setCategory(.playback, mode: attachment.type == "voice" ? .spokenAudio : .default)
                 try AVAudioSession.sharedInstance().setActive(true)
                 ownsAudioSession = true
-                let player = try AVAudioPlayer(data: data)
-                player.delegate = self
-                player.prepareToPlay()
-                guard player.play() else { throw ChatImageError.invalidResponse }
-                self.player = player
+                let seconds = source.item.duration.seconds
+                duration = seconds.isFinite ? max(0, seconds) : 0
+                observe(player, source.item)
+                isLoading = false
+                player.play()
                 isPlaying = true
-                errorMessage = nil
             } catch is CancellationError {
             } catch {
                 guard current == generation else { return }
-                errorMessage = error.localizedDescription
-            }
-            if current == generation {
-                isLoading = false
+                self.fail(error)
             }
         }
+    }
+
+    private func observe(_ player: AVPlayer, _ item: AVPlayerItem) {
+        updates = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.2, preferredTimescale: 600), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated {
+                if time.seconds.isFinite { self?.position = max(0, time.seconds) }
+            }
+        }
+        let center = NotificationCenter.default
+        events = center.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+            .merge(with: center.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: item))
+            .receive(on: DispatchQueue.main).sink { [weak self] notification in
+                guard let self else { return }
+                if notification.name == AVPlayerItem.didPlayToEndTimeNotification {
+                    self.isPlaying = false
+                    self.position = self.duration
+                } else {
+                    self.fail(notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? any Error ?? ChatImageError.invalidResponse)
+                }
+            }
+    }
+
+    private func fail(_ error: any Error) {
+        stop()
+        errorMessage = error.localizedDescription
     }
 
     func stop() {
         generation += 1
         fetchTask?.cancel()
         fetchTask = nil
-        player?.stop()
+        events?.cancel()
+        events = nil
+        if let updates { player?.removeTimeObserver(updates) }
+        updates = nil
+        player?.pause()
         player = nil
+        playbackItem = nil
+        GatewayClient.cleanupTemporaryPlaybackURL(localURL)
+        localURL = nil
         isLoading = false
         isPlaying = false
+        duration = 0
+        position = 0
         if ownsAudioSession {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             ownsAudioSession = false
-        }
-    }
-
-    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully _: Bool) {
-        let identity = ObjectIdentifier(player)
-        Task { @MainActor in
-            guard self.player.map(ObjectIdentifier.init) == identity else { return }
-            self.stop()
         }
     }
 }

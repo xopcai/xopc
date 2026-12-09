@@ -3,6 +3,10 @@ import { Readable } from 'node:stream';
 
 import { parseByteRange } from './byte-range.js';
 
+export function isAudioVideoMime(mime: string): boolean {
+  return /^(?:audio|video)\/[a-z0-9.+-]+$/i.test(mime);
+}
+
 export function toFileWebStream(stream: Readable): ReadableStream<Uint8Array<ArrayBuffer>> {
   return Readable.toWeb(stream, {
     strategy: { highWaterMark: stream.readableHighWaterMark, size: (chunk: Uint8Array) => chunk.byteLength },

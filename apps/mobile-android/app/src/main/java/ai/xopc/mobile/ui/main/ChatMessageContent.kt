@@ -8,11 +8,13 @@ import ai.xopc.mobile.gateway.ConversationMedia
 import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.ConversationReference
 import ai.xopc.mobile.gateway.ConversationTarget
+import ai.xopc.mobile.gateway.XopcLinkLoopback
 import ai.xopc.mobile.theme.CHAT_MESSAGE_WIDTH
 import ai.xopc.mobile.theme.LocalChatColors
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.media.MediaPlayer
+import android.net.Uri
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +61,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -105,7 +108,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import java.io.File
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -123,6 +128,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
   previewEligible: Boolean = false, onViewMore: () -> Unit = onMore,
   revealAnswer: Boolean = false,
   loadMedia: (suspend (ConversationMedia) -> ByteArray)? = null, streaming: Boolean = false,
+  loadPlaybackUrl: (suspend (ConversationMedia) -> String?)? = null,
   onReading: () -> Unit = {}, selectingText: Boolean = false, onEndSelection: () -> Unit = {},
   onDismissMenu: () -> Unit = {}, menuContent: (@Composable ColumnScope.() -> Unit)? = null,
   chatScheduleState: ChatScheduleState? = null,
@@ -242,7 +248,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         }
       }
       if (message.media.isNotEmpty()) MessageMedia(message.id, message.media, isUser,
-        message.text.isNotBlank(), onMore, loadMedia) { item, gallery ->
+        message.text.isNotBlank(), onMore, loadMedia, loadPlaybackUrl) { item, gallery ->
         if (mediaPreviewKind(item) == "image") onOpenPreview(item, messageImages)
         else if (item.uri.startsWith("https://")) onOpenLink(item.uri) else onOpenPreview(item, gallery)
       }
@@ -343,6 +349,7 @@ private fun MessageReferences(items: List<ConversationReference>, onOpen: (Conve
 private fun MessageMedia(messageId: String, items: List<ConversationMedia>, isUser: Boolean,
   userHasText: Boolean, onUserLongPress: () -> Unit,
   load: (suspend (ConversationMedia) -> ByteArray)?,
+  loadPlaybackUrl: (suspend (ConversationMedia) -> String?)?,
   onOpen: (ConversationMedia, List<ConversationMedia>) -> Unit) {
   val audio = items.filter { mediaPreviewKind(it) == "audio" }
   val images = items.filter { mediaPreviewKind(it) == "image" }
@@ -351,6 +358,7 @@ private fun MessageMedia(messageId: String, items: List<ConversationMedia>, isUs
 
   audio.forEach { item ->
     if (isUser) UserVoiceMessage(item, load, onUserLongPress,
+      loadPlaybackUrl = loadPlaybackUrl,
       modifier = Modifier.widthIn(max = if (userHasText) 148.dp else 340.dp).fillMaxWidth())
     else Card(onClick = { onOpen(item, emptyList()) }, modifier = Modifier
       .widthIn(max = if (isUser && userHasText) 148.dp else 340.dp)
@@ -565,38 +573,64 @@ private fun MessageResultCapsule(
 
 @Composable
 internal fun MessageMediaPreview(request: MessagePreviewRequest,
-  load: suspend (String, ConversationMedia) -> ByteArray, onClose: () -> Unit) {
+  load: suspend (String, ConversationMedia) -> ByteArray, streaming: MessageMediaStreaming?, onClose: () -> Unit) {
   if (mediaPreviewKind(request.media) == "image") {
     MessageImageGallery(request, load, onClose)
     return
   }
+  val context = LocalContext.current
   val activeMedia = request.media
-  val result by produceState<Result<ByteArray>?>(initialValue = null, request.conversationId, activeMedia) {
+  val video = mediaPreviewKind(activeMedia) == "video"
+  val audio = mediaPreviewKind(activeMedia) == "audio"
+  var retry by remember(request) { mutableStateOf(0) }
+  var playbackFailed by remember(request, retry) { mutableStateOf(false) }
+  val result by produceState<Result<MessagePreviewContent>?>(null, request.conversationId, activeMedia, retry) {
     value = null
-    value = runCatching { load(request.conversationId, activeMedia) }
+    try {
+      val url = if (video || audio) streaming?.playbackUrl?.invoke(request.conversationId, activeMedia) else null
+      value = Result.success(if (url != null) MessagePreviewContent(Uri.parse(url))
+      else MessagePreviewContent(bytes = load(request.conversationId, activeMedia)))
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (error: Exception) { value = Result.failure(error) }
   }
   val export = rememberPreviewExport(activeMedia.mimeType.ifBlank { "application/octet-stream" })
-  val payload = result?.getOrNull()
+  val preview = result?.getOrNull()
+  val payload = preview?.bytes
+  val source = preview?.source
   PreviewHeader(activeMedia.name, onClose, "message-media-preview-close") { dismiss ->
-    DropdownMenuItem(text = { Text(stringResource(R.string.preview_download)) }, enabled = payload != null, onClick = {
+    DropdownMenuItem(text = { Text(stringResource(R.string.preview_download)) }, enabled = preview != null, onClick = {
       dismiss()
       if (payload != null) export(activeMedia.name) { it.write(payload) }
+      else if (streaming != null && source != null) export(activeMedia.name) { output ->
+        val destination = File.createTempFile("chat-media-export-", ".part", context.cacheDir)
+        try {
+          streaming.download(request.conversationId, activeMedia, destination)
+          destination.inputStream().use { it.copyTo(output) }
+        } finally { destination.delete() }
+      }
     })
   }
   Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)
     .testTag("message-media-preview"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
     if (result == null) {
       BrandLoadingPanel(modifier = Modifier.testTag("message-media-preview-loading"))
-    } else if (payload == null) {
+    } else if (playbackFailed || preview == null) {
       Text(stringResource(R.string.message_preview_unavailable), color = MaterialTheme.colorScheme.error,
         modifier = Modifier.testTag("message-media-preview-error"))
+      if (audio || video) TextButton(onClick = { retry++ }) { Text(stringResource(R.string.music_retry)) }
+    } else if (video || audio) {
+      if (source != null) {
+        if (video) PreviewVideo(source, Modifier.fillMaxWidth().weight(1f), onError = { playbackFailed = true })
+        else AudioMessagePreview(source, onError = { playbackFailed = true })
+      } else if (payload != null) {
+        MessageLocalMediaPreview(payload, activeMedia, video, Modifier.fillMaxWidth().weight(1f),
+          onError = { playbackFailed = true })
+      }
+    } else if (payload == null) {
+      Text(stringResource(R.string.message_preview_unavailable), color = MaterialTheme.colorScheme.error)
     } else if (previewFileKind(activeMedia.name, activeMedia.mimeType) == PreviewFileKind.SVG) {
       FilePreviewContent(activeMedia.name, activeMedia.mimeType, payload,
         modifier = Modifier.fillMaxWidth().weight(1f))
-    } else if (activeMedia.mimeType.startsWith("video/")) {
-      MessageVideoPreview(payload, activeMedia, Modifier.fillMaxWidth().weight(1f))
-    } else if (mediaPreviewKind(activeMedia) == "audio") {
-      AudioMessagePreview(payload, activeMedia)
     } else if (previewFileKind(activeMedia.name, activeMedia.mimeType) != PreviewFileKind.BINARY) {
       FilePreviewContent(activeMedia.name, activeMedia.mimeType, payload,
         modifier = Modifier.fillMaxWidth().weight(1f))
@@ -606,6 +640,13 @@ internal fun MessageMediaPreview(request: MessagePreviewRequest,
 
   }
 }
+
+internal data class MessageMediaStreaming(
+  val playbackUrl: suspend (String, ConversationMedia) -> String?,
+  val download: suspend (String, ConversationMedia, File) -> Unit,
+)
+
+private data class MessagePreviewContent(val source: Uri? = null, val bytes: ByteArray? = null)
 
 @Composable
 private fun MessageImageGallery(request: MessagePreviewRequest,
@@ -698,28 +739,30 @@ internal fun ZoomableMessageImage(bitmap: android.graphics.Bitmap, label: String
 }
 
 @Composable
-private fun MessageVideoPreview(bytes: ByteArray, media: ConversationMedia, modifier: Modifier = Modifier) {
+private fun MessageLocalMediaPreview(bytes: ByteArray, media: ConversationMedia, video: Boolean,
+  modifier: Modifier, onError: () -> Unit) {
   val context = LocalContext.current
   var path by remember(media) { mutableStateOf<File?>(null) }
-  var failed by remember(media) { mutableStateOf(false) }
   LaunchedEffect(media, bytes) {
     var temporary: File? = null
     try {
-      temporary = File.createTempFile("video-preview-", mediaExtension(media.name), context.cacheDir)
+      temporary = File.createTempFile("media-preview-", mediaExtension(media.name), context.cacheDir)
       withContext(Dispatchers.IO) { temporary.writeBytes(bytes) }
       path = temporary
       kotlinx.coroutines.awaitCancellation()
     } catch (error: kotlinx.coroutines.CancellationException) {
       throw error
     } catch (_: Exception) {
-      failed = true
+      onError()
     } finally {
       temporary?.delete()
     }
   }
-  val video = path
-  if (failed) Text(stringResource(R.string.message_preview_unavailable))
-  else if (video != null) PreviewVideo(video, modifier, onError = { failed = true })
+  val file = path
+  if (file != null) {
+    if (video) PreviewVideo(file, modifier, onError = onError)
+    else AudioMessagePreview(Uri.fromFile(file), onError)
+  }
   else BrandLoadingPanel()
 }
 
@@ -756,49 +799,70 @@ private fun BinaryMessagePreview(payload: ByteArray, media: ConversationMedia) {
   }
 }
 
-private data class AudioPreviewResource(val player: MediaPlayer, val file: File)
-
 @Composable
-private fun AudioMessagePreview(payload: ByteArray, media: ConversationMedia) {
+private fun AudioMessagePreview(source: Uri, onError: () -> Unit) {
   val context = LocalContext.current
-  var playing by remember(payload) { mutableStateOf(false) }
-  var completed by remember(payload) { mutableStateOf(false) }
-  val resource by produceState<Result<AudioPreviewResource>?>(initialValue = null, payload) {
-    value = withContext(Dispatchers.IO) { runCatching {
-      val directory = File(context.cacheDir, "message-media").apply { mkdirs() }
-      val file = File.createTempFile("audio-", mediaExtension(media.name), directory)
-      file.writeBytes(payload)
-      val player = MediaPlayer().apply { setDataSource(file.absolutePath); prepare() }
-      AudioPreviewResource(player, file)
-    } }
+  val latestError by rememberUpdatedState(onError)
+  var player by remember(source) { mutableStateOf<MediaPlayer?>(null) }
+  var playing by remember(source) { mutableStateOf(false) }
+  var durationMs by remember(source) { mutableStateOf(0) }
+  var positionMs by remember(source) { mutableStateOf(0) }
+  var scrubMs by remember(source) { mutableStateOf<Float?>(null) }
+  DisposableEffect(source) {
+    val native = MediaPlayer()
+    try {
+      native.setOnPreparedListener {
+        durationMs = it.duration.coerceAtLeast(0)
+        player = it
+      }
+      native.setOnErrorListener { _, _, _ -> latestError(); true }
+      native.setOnCompletionListener {
+        playing = false
+        positionMs = durationMs
+      }
+      native.setOnSeekCompleteListener { positionMs = it.currentPosition }
+      native.setDataSource(context, source, XopcLinkLoopback.playerHeaders(source.toString()))
+      native.prepareAsync()
+    } catch (_: Exception) {
+      latestError()
+    }
+    onDispose { native.release() }
   }
-  val ready = resource?.getOrNull()
-  DisposableEffect(ready) {
-    ready?.player?.setOnCompletionListener { playing = false; completed = true }
-    onDispose {
-      runCatching { ready?.player?.release() }
-      runCatching { ready?.file?.delete() }
+  LaunchedEffect(player, playing) {
+    while (playing) {
+      player?.let { positionMs = it.currentPosition }
+      delay(200)
     }
   }
+  val ready = player
+  val seekLabel = stringResource(R.string.music_seek)
   Column(modifier = Modifier.fillMaxWidth().testTag("message-media-preview-audio"),
     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    Row(modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)
-      .background(MaterialTheme.colorScheme.surfaceContainerLow, themedCorners(16))
-      .padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      Text("▂▄▆▃▅▇", modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-      ready?.let { Text(formatDuration(it.player.duration), style = MaterialTheme.typography.labelMedium) }
-    }
-    when {
-      resource == null -> BrandLoadingPanel(minHeight = 120.dp)
-      ready == null -> Text(stringResource(R.string.message_preview_unavailable),
-        color = MaterialTheme.colorScheme.error)
-      else -> OutlinedButton(onClick = {
-        if (playing) { ready.player.pause(); playing = false }
-        else {
-          if (completed) { ready.player.seekTo(0); completed = false }
-          ready.player.start(); playing = true
+    if (ready == null) {
+      BrandLoadingPanel(minHeight = 120.dp)
+    } else {
+      Slider(
+        value = (scrubMs ?: positionMs.toFloat()).coerceIn(0f, durationMs.toFloat()),
+        onValueChange = { scrubMs = it },
+        onValueChangeFinished = {
+          scrubMs?.let { target ->
+            positionMs = target.toInt()
+            ready.seekTo(positionMs.toLong(), MediaPlayer.SEEK_CLOSEST)
+          }
+          scrubMs = null
+        },
+        valueRange = 0f..durationMs.coerceAtLeast(1).toFloat(),
+        enabled = durationMs > 0,
+        modifier = Modifier.semantics { contentDescription = seekLabel }.testTag("message-audio-progress"),
+      )
+      Text("${videoPlaybackTime(positionMs)} / ${videoPlaybackTime(durationMs)}",
+        style = MaterialTheme.typography.labelMedium)
+      OutlinedButton(onClick = {
+        if (playing) ready.pause() else {
+          if (durationMs > 0 && positionMs >= durationMs) ready.seekTo(0)
+          ready.start()
         }
+        playing = !playing
       }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("message-audio-toggle")) {
         Text(stringResource(if (playing) R.string.message_audio_pause else R.string.message_audio_play))
       }
@@ -823,7 +887,7 @@ private fun mediaShortSize(size: Long): String = when {
 
 private fun mediaSymbol(media: ConversationMedia): String = when {
   media.mimeType == "application/pdf" || media.name.endsWith(".pdf", ignoreCase = true) -> "PDF"
-  media.mimeType.startsWith("video/") -> "▶"
+  mediaPreviewKind(media) == "video" -> "▶"
   mediaPreviewKind(media) == "text" -> "TXT"
   else -> "▤"
 }
@@ -836,6 +900,7 @@ private fun mediaPreviewKind(media: ConversationMedia): String {
       extension in setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "heic") -> "image"
     mimeType.startsWith("audio/") || media.type == "audio" ||
       extension in setOf("mp3", "m4a", "aac", "wav", "ogg", "opus", "flac") -> "audio"
+    mimeType.startsWith("video/") || media.type == "video" || extension in setOf("mp4", "mov", "mkv", "webm") -> "video"
     mimeType.startsWith("text/") || mimeType in setOf("application/json", "application/xml") ||
       extension in setOf("txt", "md", "markdown", "json", "csv", "html", "htm", "xml", "log") -> "text"
     else -> "binary"
@@ -844,11 +909,6 @@ private fun mediaPreviewKind(media: ConversationMedia): String {
 
 private fun mediaExtension(name: String): String = name.substringAfterLast('.', "tmp")
   .take(8).filter { it.isLetterOrDigit() }.ifBlank { "tmp" }.let { ".$it" }
-
-private fun formatDuration(milliseconds: Int): String {
-  val seconds = (milliseconds.coerceAtLeast(0) / 1000)
-  return "%d:%02d".format(seconds / 60, seconds % 60)
-}
 
 internal fun decodeChatThumbnail(bytes: ByteArray, maxPixel: Int): android.graphics.Bitmap? {
   val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

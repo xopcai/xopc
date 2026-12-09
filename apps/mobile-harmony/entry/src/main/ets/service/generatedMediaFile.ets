@@ -5,12 +5,10 @@ import { generatedMediaPath } from '../common/generatedMedia';
 import { gatewaySession } from './gatewaySession';
 import { signedHttpRequest } from './requestProof';
 import { XopcHttpError } from './transport';
-import { xopcLinkTransport } from './xopcLinkNative';
 
 interface XopcGeneratedMediaHeaders { Authorization: string; Range: string; }
 const CHUNK_SIZE: number = 2 * 1024 * 1024;
 const FILE_LIMIT: number = 256 * 1024 * 1024;
-let tempMediaSeq: number = 0;
 
 interface XopcPlaybackTicket { path: string; }
 
@@ -19,47 +17,11 @@ export async function gatewayMediaPlaybackUrl(path: string): Promise<string> {
   const ticket = JSON.parse(await gatewaySession.request('/api/media/playback-ticket', 'POST',
     JSON.stringify({ path }))) as XopcPlaybackTicket;
   gatewaySession.assertConnection(revision);
-  const prefix = path + '?playbackTicket=';
+  const prefix = path + (path.includes('?') ? '&' : '?') + 'playbackTicket=';
   if (!ticket.path.startsWith(prefix) || !/^[A-Za-z0-9_-]{43}$/.test(ticket.path.slice(prefix.length))) {
     throw new Error('INVALID_PLAYBACK_URL');
   }
   return gatewaySession.activeOrigin().replace(/\/$/, '') + ticket.path;
-}
-
-function isP2pMediaUrl(urlOrOrigin: string): boolean {
-  return urlOrOrigin.length > 0 && xopcLinkTransport.ownsProxyOrigin(urlOrOrigin);
-}
-
-/**
- * Resolves a playable source for ArkUI `Video({ src })`.
- * Over a P2P loopback proxy, ArkUI Video cannot attach `X-Xopc-Link-Guard`,
- * so the media is downloaded via authenticated `signedHttpRequest()` to a temp cache file.
- */
-export async function resolveVideoPlaybackSource(
-  contentPath: string,
-  cacheDir: string,
-  isCurrent: () => boolean,
-  filePrefix: string = 'video-play',
-  extension: string = '.mp4'
-): Promise<string> {
-  let useLocalDownload = false;
-  try {
-    useLocalDownload = isP2pMediaUrl(gatewaySession.activeOrigin());
-  } catch (_) {
-    useLocalDownload = false;
-  }
-  if (!useLocalDownload) {
-    const url = await gatewayMediaPlaybackUrl(contentPath);
-    if (!isCurrent()) throw new Error('MEDIA_TRANSFER_CANCELLED');
-    if (!isP2pMediaUrl(url)) return url;
-  }
-  const destination = cacheDir + '/' + filePrefix + '-' + Date.now() + '-' + (++tempMediaSeq) + extension;
-  await downloadGatewayMediaFile(contentPath, destination, isCurrent);
-  if (!isCurrent()) {
-    await removeGeneratedMediaFile(destination);
-    throw new Error('MEDIA_TRANSFER_CANCELLED');
-  }
-  return destination;
 }
 
 export function generatedMediaContentPath(kind: XopcGeneratedMediaKind, conversationId: string, id: string): string {

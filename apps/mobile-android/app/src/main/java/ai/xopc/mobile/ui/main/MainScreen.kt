@@ -595,6 +595,7 @@ internal fun MainScreen(
   onLoadMessageMedia: suspend (String, ConversationMedia) -> ByteArray = { _, _ ->
     throw IllegalStateException("MEDIA_UNAVAILABLE")
   },
+  messageMediaStreaming: MessageMediaStreaming? = null,
   onSpeechChunk: suspend (String, String) -> ByteArray = { _, _ ->
     throw IllegalStateException("SPEECH_UNAVAILABLE")
   },
@@ -968,6 +969,7 @@ internal fun MainScreen(
     onSaveMessageAsNote = onSaveMessageAsNote, onReuseMessage = onReuseMessage,
     onRegenerateMessage = onRegenerateMessage,
     onLoadMessageMedia = onLoadMessageMedia,
+    messageMediaStreaming = messageMediaStreaming,
     generatedMediaAccess = generatedMediaAccess,
     modelSettingsAccess = modelSettingsAccess, spaceLibraryAccess = spaceLibraryAccess, spacesAccess = spacesAccess, onUseLibraryFile = onUseLibraryFile,
     onSpeechChunk = onSpeechChunk,
@@ -1214,6 +1216,7 @@ internal fun MainContent(
   onLoadMessageMedia: suspend (String, ConversationMedia) -> ByteArray = { _, _ ->
     throw IllegalStateException("MEDIA_UNAVAILABLE")
   },
+  messageMediaStreaming: MessageMediaStreaming? = null,
   onSpeechChunk: suspend (String, String) -> ByteArray = { _, _ ->
     throw IllegalStateException("SPEECH_UNAVAILABLE")
   },
@@ -2679,6 +2682,7 @@ internal fun MainContent(
                 onReuseMessage = onReuseMessage,
                 onRegenerateMessage = onRegenerateMessage,
                 onLoadMessageMedia = onLoadMessageMedia,
+                messageMediaStreaming = messageMediaStreaming,
                 reader = reader,
                 onOpenMessageTarget = { msgTarget ->
                   when (msgTarget.kind) {
@@ -3096,7 +3100,7 @@ internal fun MainContent(
                     })
                   overviewMedia?.let { request ->
                     MobilePreviewSheet(onClose = { overviewMedia = null }, heightFraction = 0.95f) {
-                      MessageMediaPreview(request, onLoadMessageMedia) { overviewMedia = null }
+                      MessageMediaPreview(request, onLoadMessageMedia, messageMediaStreaming) { overviewMedia = null }
                     }
                   }
                 }
@@ -4418,6 +4422,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   onReuseMessage: (String) -> Boolean,
   onRegenerateMessage: (String) -> Boolean,
   onLoadMessageMedia: suspend (String, ConversationMedia) -> ByteArray,
+  messageMediaStreaming: MessageMediaStreaming?,
   reader: ReadAloudController,
   onOpenMessageTarget: (ConversationTarget) -> Unit,
   onComposerValueChange: (TextFieldValue) -> Unit,
@@ -5244,6 +5249,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             onViewMore = { messageDetailId = message.id },
             revealAnswer = connection.liveMessages.any { it.answerConfirmed && !it.conversationSurface && it.id in message.sourceIds },
             loadMedia = { media -> onLoadMessageMedia(selectedMessageConversationId, media) },
+            loadPlaybackUrl = messageMediaStreaming?.let { access -> { media -> access.playbackUrl(selectedMessageConversationId, media) } },
             chatScheduleState = connection.chatScheduleState,
             chatScheduleBusy = connection.chatScheduleBusy,
             onActivateScheduleDraft = onActivateChatScheduleDraft,
@@ -6043,7 +6049,10 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             previewRequest = MessagePreviewRequest(it, media, gallery)
           } }, onOpenLink = openLink, onCopy = onCopyMessageText, actionsEnabled = false, textSelectable = true,
           previewEligible = false,
-          loadMedia = { media -> onLoadMessageMedia(requireNotNull(connection.selectedConversationId), media) })
+          loadMedia = { media -> onLoadMessageMedia(requireNotNull(connection.selectedConversationId), media) },
+          loadPlaybackUrl = messageMediaStreaming?.let { access ->
+            { media -> access.playbackUrl(requireNotNull(connection.selectedConversationId), media) }
+          })
       }
     }
   }
@@ -6070,7 +6079,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   }
   previewRequest?.let { request ->
     MobilePreviewSheet(onClose = { previewRequest = null }, heightFraction = 0.95f) {
-      MessageMediaPreview(request, onLoadMessageMedia) { previewRequest = null }
+      MessageMediaPreview(request, onLoadMessageMedia, messageMediaStreaming) { previewRequest = null }
     }
   }
   externalUrl?.let { url ->

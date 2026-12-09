@@ -30,6 +30,14 @@ it('loads the media playback ticket issuer through the media bundle', () => {
   expect(findAuthenticatedLazyRouteBundle('/api/media-playback/playback-ticket')?.id).not.toBe('media');
 });
 
+it('routes each ticketed chat attachment type to its existing authenticated bundle', () => {
+  expect(findAuthenticatedLazyRouteBundle('/api/media/read')?.id).toBe('media');
+  expect(findAuthenticatedLazyRouteBundle('/api/files/space.ZmlsZQ/content')?.id).toBe('files');
+  expect(findAuthenticatedLazyRouteBundle('/api/files/space.ZmlsZQ/versions/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/content')?.id).toBe('files');
+  expect(findAuthenticatedLazyRouteBundle('/api/notes/note-id/media/attachment-id')?.id).toBe('notes');
+  expect(findAuthenticatedLazyRouteBundle('/api/media-read')?.id).not.toBe('media');
+});
+
 describe('lazy route bundles', () => {
   it('loads unread session endpoints without capturing neighboring session routes', () => {
     for (const path of ['/api/sessions/unread-summary', '/api/sessions/read-all', '/api/sessions/session-1/read']) {

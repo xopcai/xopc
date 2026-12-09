@@ -113,7 +113,6 @@ class MusicPlaybackService : Service() {
   private var focusHeld = false
   private var current: MusicRequest? = null
   private var player: MediaPlayer? = null
-  private var tempMediaFile: File? = null
   private var load: Job? = null
   private var progress: Job? = null
   private var playWhenReady = true
@@ -192,24 +191,7 @@ class MusicPlaybackService : Service() {
       try {
         val url = request.playbackUrl()
         if (current !== request || MusicPlayback.request !== request) return@launch
-        if (XopcLinkLoopback.isLoopbackUrl(url)) {
-          val cached = File.createTempFile("xopc-music-", ".media", cacheDir)
-          try {
-            request.download(cached)
-          } catch (failure: Throwable) {
-            cached.delete()
-            throw failure
-          }
-          if (current !== request || MusicPlayback.request !== request) {
-            cached.delete()
-            return@launch
-          }
-          tempMediaFile?.delete()
-          tempMediaFile = cached
-          createPlayer(Uri.fromFile(cached), request)
-        } else {
-          createPlayer(Uri.parse(url), request)
-        }
+        createPlayer(Uri.parse(url), request)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
@@ -245,7 +227,7 @@ class MusicPlaybackService : Service() {
       if (player === native) fail()
       true
     }
-    native.setDataSource(this, source)
+    native.setDataSource(this, source, XopcLinkLoopback.playerHeaders(source.toString()))
     native.prepareAsync()
   }
 
@@ -343,8 +325,6 @@ class MusicPlaybackService : Service() {
     abandonFocus()
     player?.release()
     player = null
-    tempMediaFile?.delete()
-    tempMediaFile = null
   }
 
   private fun fail() {
