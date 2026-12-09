@@ -238,18 +238,17 @@ struct ChatAttachmentPreview: View {
             Text(error ?? "未知错误")
         }
     }
+}
 
-    // swiftlint:disable:next function_body_length
+private extension ChatAttachmentPreview {
     @MainActor private func open() async {
         guard !isLoading else { return }
         if attachment.isAudio {
             showsPreview = true
             return
         }
-        if (attachment.uri ?? "").isEmpty, !isManaged,
-           attachment.extractedText?.isEmpty == false
-        {
-            previewText = attachment.extractedText
+        if (attachment.uri ?? "").isEmpty, !isManaged, let extracted = attachment.extractedText, !extracted.isEmpty {
+            previewText = extracted
             showsPreview = true
             return
         }
@@ -258,7 +257,8 @@ struct ChatAttachmentPreview: View {
         do {
             let loader = ChatAttachmentLoader(configuration: configuration)
             if attachment.isVideo,
-               let url = try await loader.playbackURL(attachment, conversationID: conversationID) {
+               let url = try await loader.playbackURL(attachment, conversationID: conversationID)
+            {
                 try Task.checkCancellation()
                 previewURL = url
                 showsPreview = true
@@ -280,21 +280,7 @@ struct ChatAttachmentPreview: View {
                 showsPreview = true
                 return
             }
-            removeTemporaryFile()
-            let directory = FileManager.default.temporaryDirectory
-                .appending(path: "xopc-chat-preview-\(UUID().uuidString)", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-            let rawName = URL(fileURLWithPath: attachment.name ?? "attachment").lastPathComponent
-            let name = rawName.isEmpty || rawName == "." || rawName == ".." ? "attachment" : rawName
-            let fileURL = directory.appending(path: name)
-            do {
-                try bytes.write(to: fileURL, options: .atomic)
-            } catch {
-                try? FileManager.default.removeItem(at: directory)
-                throw error
-            }
-            temporaryDirectory = directory
-            previewURL = fileURL
+            previewURL = try writeTemporaryPreview(bytes)
             showsPreview = true
         } catch is CancellationError {
         } catch {
@@ -307,12 +293,30 @@ struct ChatAttachmentPreview: View {
         }
     }
 
+    private func writeTemporaryPreview(_ bytes: Data) throws -> URL {
+        removeTemporaryFile()
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "xopc-chat-preview-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let rawName = URL(fileURLWithPath: attachment.name ?? "attachment").lastPathComponent
+        let name = rawName.isEmpty || rawName == "." || rawName == ".." ? "attachment" : rawName
+        let fileURL = directory.appending(path: name)
+        do {
+            try bytes.write(to: fileURL, options: .atomic)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+        temporaryDirectory = directory
+        return fileURL
+    }
+
     private func exportMedia() {
         isExporting = true
         Task {
             defer { isExporting = false }
             do {
-                exportedMedia = FileShareItem(url: try await ChatAttachmentLoader(configuration: configuration)
+                exportedMedia = try await FileShareItem(url: ChatAttachmentLoader(configuration: configuration)
                     .downloadMedia(attachment, conversationID: conversationID))
             } catch {
                 self.error = error.localizedDescription
@@ -387,7 +391,9 @@ struct ChatAttachmentLoader: Sendable {
 
     func downloadMedia(_ attachment: HistoryAttachment, conversationID: String?) async throws -> URL {
         let uri = try await resolvedURI(attachment, conversationID: conversationID)
-        if uri.hasPrefix("data:") { return try await localAudioPlaybackURL(attachment, conversationID: conversationID) }
+        if uri.hasPrefix("data:") {
+            return try await localAudioPlaybackURL(attachment, conversationID: conversationID)
+        }
         guard case let .gateway(path, query) = ChatImageSource.resolve(uri, conversationID: conversationID) else {
             throw ChatAttachmentPreviewError.unavailable
         }

@@ -566,7 +566,11 @@ struct ChatAudioAttachmentView: View {
             if playback.duration > 0 {
                 Slider(value: Binding(get: { min(scrubPosition ?? playback.position, playback.duration) },
                                       set: { value in
-                                          if dragging { scrubPosition = value } else { playback.seek(value) }
+                                          if dragging {
+                                              scrubPosition = value
+                                          } else {
+                                              playback.seek(value)
+                                          }
                                       }),
                        in: 0 ... playback.duration, onEditingChanged: { editing in
                            dragging = editing
@@ -618,7 +622,9 @@ private final class ChatAudioPlayback {
             player?.pause()
             isPlaying = false
         } else if let player {
-            if duration > 0, position >= duration { seek(0) }
+            if duration > 0, position >= duration {
+                seek(0)
+            }
             player.play()
             isPlaying = true
         } else {
@@ -683,7 +689,9 @@ private final class ChatAudioPlayback {
     private func observe(_ player: AVPlayer, _ item: AVPlayerItem) {
         updates = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.2, preferredTimescale: 600), queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
-                if time.seconds.isFinite { self?.position = max(0, time.seconds) }
+                if time.seconds.isFinite {
+                    self?.position = max(0, time.seconds)
+                }
             }
         }
         let center = NotificationCenter.default
@@ -692,10 +700,10 @@ private final class ChatAudioPlayback {
             .receive(on: DispatchQueue.main).sink { [weak self] notification in
                 guard let self else { return }
                 if notification.name == AVPlayerItem.didPlayToEndTimeNotification {
-                    self.isPlaying = false
-                    self.position = self.duration
+                    isPlaying = false
+                    position = duration
                 } else {
-                    self.fail(notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? any Error ?? ChatImageError.invalidResponse)
+                    fail(notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? any Error ?? ChatImageError.invalidResponse)
                 }
             }
     }
@@ -711,7 +719,9 @@ private final class ChatAudioPlayback {
         fetchTask = nil
         events?.cancel()
         events = nil
-        if let updates { player?.removeTimeObserver(updates) }
+        if let updates {
+            player?.removeTimeObserver(updates)
+        }
         updates = nil
         player?.pause()
         player = nil

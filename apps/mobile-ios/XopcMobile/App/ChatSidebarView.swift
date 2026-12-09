@@ -5,26 +5,6 @@ enum SidebarConversationAction: String {
     case markRead = "mark-read", pin, unpin, rename, share, archive, unarchive, delete
 }
 
-private struct SidebarConversationMenuAnchor: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? {
-        nil
-    }
-
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = nextValue() ?? value
-    }
-}
-
-private struct SidebarDisplayOptionsAnchor: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? {
-        nil
-    }
-
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = nextValue() ?? value
-    }
-}
-
 struct ChatSidebarView: View {
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -283,8 +263,10 @@ struct ChatSidebarView: View {
         }
         .anchorPreference(key: SidebarDisplayOptionsAnchor.self, value: .bounds) { displayOptionsOpen ? $0 : nil }
     }
+}
 
-    private func sectionHeader(_ title: LocalizedStringKey, trailingOptions: Bool) -> some View {
+private extension ChatSidebarView {
+    func sectionHeader(_ title: LocalizedStringKey, trailingOptions: Bool) -> some View {
         HStack(spacing: 4) {
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(mobileTheme.secondary).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
@@ -294,9 +276,7 @@ struct ChatSidebarView: View {
         }
         .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 2)
     }
-}
 
-private extension ChatSidebarView {
     func projectGroupView(group: SidebarProjectGroup, index: Int, pinnedIDs: Set<String>) -> some View {
         var group = group
         let visible = group.sessions.filter(isVisible)

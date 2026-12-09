@@ -8,7 +8,8 @@ final class GatewayPlaybackItem {
 
     init(url: URL) {
         guard XopcLinkLoopback.guardToken(for: url) != nil,
-              let assetURL = Self.resourceURL(for: url) else {
+              let assetURL = Self.resourceURL(for: url)
+        else {
             item = AVPlayerItem(url: url)
             session = nil
             return
@@ -54,7 +55,15 @@ private final class GatewayPlaybackResourceLoader: NSObject, AVAssetResourceLoad
         var remaining: Int64 = 0
     }
 
-    init(url: URL) { self.url = url }
+    private struct ContentRange {
+        let start: Int64
+        let end: Int64
+        let size: Int64
+    }
+
+    init(url: URL) {
+        self.url = url
+    }
 
     func resourceLoader(_: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource loading: AVAssetResourceLoadingRequest) -> Bool {
         guard let session, let guardToken = XopcLinkLoopback.guardToken(for: url) else { return false }
@@ -90,7 +99,8 @@ private final class GatewayPlaybackResourceLoader: NSObject, AVAssetResourceLoad
     }
 
     func urlSession(_: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
-                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void)
+    {
         let id = dataTask.taskIdentifier
         guard var transfer = transfers[id] else { completionHandler(.cancel); return }
         guard let http = response as? HTTPURLResponse, http.statusCode == 206,
@@ -132,20 +142,25 @@ private final class GatewayPlaybackResourceLoader: NSObject, AVAssetResourceLoad
     }
 
     func urlSession(_: URLSession, task _: URLSessionTask, willPerformHTTPRedirection _: HTTPURLResponse,
-                    newRequest _: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+                    newRequest _: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void)
+    {
         completionHandler(nil)
     }
 
     private func finish(_ id: Int, error: (any Error)?) {
         guard let transfer = transfers.removeValue(forKey: id) else { return }
-        if let error { transfer.request.finishLoading(with: error) } else { transfer.request.finishLoading() }
+        if let error {
+            transfer.request.finishLoading(with: error)
+        } else {
+            transfer.request.finishLoading()
+        }
     }
 
-    private func parseRange(_ value: String) -> (start: Int64, end: Int64, size: Int64)? {
+    private func parseRange(_ value: String) -> ContentRange? {
         guard value.hasPrefix("bytes ") else { return nil }
         let fields = value.dropFirst(6).split(whereSeparator: { $0 == "-" || $0 == "/" })
         guard fields.count == 3, let start = Int64(fields[0]), let end = Int64(fields[1]), let size = Int64(fields[2]),
               start >= 0, start <= end, end < size else { return nil }
-        return (start, end, size)
+        return ContentRange(start: start, end: end, size: size)
     }
 }
