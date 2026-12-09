@@ -8,8 +8,16 @@ import { XopcBrowserLiveWebSurface } from './BrowserLiveWebSurface';
 export struct XopcComputerTakeoverView {
   @Require @Param takeover: XopcComputerTakeover;
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local draftText: string = '';
 
   private chinese(): boolean { return appSettings.effectiveLanguage().startsWith('zh'); }
+
+  private submitText(): void {
+    const value = this.draftText;
+    if (!value.length) return;
+    this.takeover.sendText(value);
+    this.draftText = '';
+  }
 
   private status(): string {
     const zh = this.chinese();
@@ -45,6 +53,36 @@ export struct XopcComputerTakeoverView {
           Text(this.status()).fontSize(16).fontColor(this.colors.foreground)
         }
       }.width('100%').layoutWeight(1)
+      if (this.takeover.phase === 'active') {
+        Column({ space: 8 }) {
+          Row({ space: 8 }) {
+            TextInput({
+              text: this.draftText,
+              placeholder: this.chinese() ? '输入文本发送到桌面窗口' : 'Type text to send to desktop',
+            })
+              .id('computer-takeover-text-input')
+              .layoutWeight(1)
+              .height(40)
+              .onChange((value: string): void => { this.draftText = value; })
+              .onSubmit((): void => { this.submitText(); })
+            Button(this.chinese() ? '发送' : 'Send')
+              .id('computer-takeover-send-text')
+              .height(40)
+              .enabled(this.draftText.length > 0)
+              .onClick((): void => { this.submitText(); })
+          }.width('100%')
+          Row({ space: 8 }) {
+            Button('Enter').height(34).fontSize(12).backgroundColor(this.colors.grouped).fontColor(this.colors.foreground)
+              .onClick((): void => { this.takeover.sendKey('Enter'); })
+            Button('⌫').height(34).fontSize(12).backgroundColor(this.colors.grouped).fontColor(this.colors.foreground)
+              .onClick((): void => { this.takeover.sendKey('Backspace'); })
+            Button('Tab').height(34).fontSize(12).backgroundColor(this.colors.grouped).fontColor(this.colors.foreground)
+              .onClick((): void => { this.takeover.sendKey('Tab'); })
+            Button('Esc').height(34).fontSize(12).backgroundColor(this.colors.grouped).fontColor(this.colors.foreground)
+              .onClick((): void => { this.takeover.sendKey('Escape'); })
+          }.width('100%')
+        }.width('100%').padding({ left: 16, right: 16, top: 8 })
+      }
       if (['connecting', 'active', 'returning'].includes(this.takeover.phase)) {
         Text(this.status()).fontSize(13).fontColor(this.colors.secondary).padding(16)
       }

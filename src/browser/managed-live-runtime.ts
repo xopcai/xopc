@@ -271,7 +271,7 @@ export class ManagedBrowserLiveRuntime {
   finishRun(conversationId: string, runId: string, status: string): void {
     const entry = this.entries.get(conversationId);
     if (entry?.runId !== runId || status === 'suspended') return;
-    if (status !== 'success' && status !== 'error' && status !== 'aborted') return;
+    if (status !== 'success' && status !== 'error' && status !== 'aborted' && status !== 'cancelled') return;
     this.recordOutcome(entry, status === 'success' ? 'completed' : 'incomplete');
     this.clearSource(conversationId);
   }
@@ -650,6 +650,9 @@ export class ManagedBrowserLiveRuntime {
     if (entry.controlOwner && (entry.controlOwner.actorKey !== actorKey || (epoch !== undefined && entry.controlOwner.epoch !== epoch))) {
       throw new ManagedBrowserLiveError('BROWSER_CONTROL_BUSY', `${entry.controlOwner.deviceName} is currently controlling this browser.`, 409);
     }
+    if (!entry.controlOwner && this.deps.isRunActive(conversationId)) {
+      throw new ManagedBrowserLiveError('BROWSER_CONTROL_BUSY', 'Take over the browser before changing the viewport while a task is running.', 409);
+    }
     if (!entry.handle.setViewportPreset) {
       throw new ManagedBrowserLiveError('VIEWPORT_UNSUPPORTED', 'Dynamic viewport switching is not supported by this browser driver.', 409);
     }
@@ -828,7 +831,7 @@ export class ManagedBrowserLiveRuntime {
           send({ type: 'error', code: 'BAD_REQUEST', message: 'Invalid viewport preset.' });
           return;
         }
-        const snapshot = await this.setViewportPreset(entry.conversationId, actor.actorKey, message.preset);
+        const snapshot = await this.setViewportPreset(entry.conversationId, actor.actorKey, message.preset, message.epoch);
         send({ type: 'status', snapshot: snapshot as unknown as Record<string, unknown> });
       } else if (message.type === 'stop_task') {
         await this.stopTask(entry.conversationId, actor.actorKey, entry.browserSessionId);

@@ -604,7 +604,8 @@ export class RealtimeRuntime {
             },
           };
           if (claim.clientKind === 'desktop' && currentEndpoint && currentEndpoint.localTransport
-            && currentEndpoint.platform === 'darwin' && !desktopBinding && isDirectLoopbackUpgradeRequest(request)) {
+            && (currentEndpoint.platform === 'darwin' || currentEndpoint.platform === 'win32')
+            && !desktopBinding && isDirectLoopbackUpgradeRequest(request)) {
             const desktopId = currentEndpoint.endpointId;
             takeoverPeer = { ...takeoverTransport, role: 'desktop', endpointId: desktopId,
               active: () => socket.readyState === 1 && this.isPrincipalActive(claim.principalId)

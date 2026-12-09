@@ -104,4 +104,61 @@ describe('Computer Takeover on the desktop', () => {
     await vi.waitFor(() => expect(channel.sendControl).toHaveBeenCalledWith(JSON.stringify({ type: 'active', requestId })));
     expect(focus).toHaveBeenCalledOnce();
   });
+
+  it('dispatches rich takeover input (scroll, type, key) and honors 10-minute pre-authorization', async () => {
+    const { dialog } = await import('electron');
+    vi.mocked(dialog.showMessageBox).mockReset();
+    vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 2, checkboxChecked: false });
+
+    const requestId1 = randomUUID();
+    const requestId2 = randomUUID();
+    const conversationId = randomUUID();
+    const computerSessionId = randomUUID();
+    const targetReference = randomUUID();
+    const target = { appId: 'fixture', pid: 1, processIdentity: 'p', windowId: '3', width: 800, height: 600, geometryRevision: 'g' };
+    const authority = { target, runId: 'agent-run', appName: 'Fixture', computerSessionId, conversationId };
+    const reserve = vi.fn(async () => ({
+      target, targetReference, signal: new AbortController().signal, validateTarget: vi.fn(async () => {}), release: vi.fn(async () => {}),
+    }));
+    const dispatchTakeoverInput = vi.fn(async () => {});
+    const send = vi.fn();
+    const channel = { close: vi.fn(), sendControl: vi.fn(), signal: vi.fn() };
+    let capture: Parameters<typeof startComputerTakeoverMedia>[0] | undefined;
+    vi.mocked(startComputerTakeoverMedia).mockImplementation(async options => {
+      capture = options;
+      options.onCaptureSize?.(1280, 960);
+      options.onConnection(true);
+      return channel;
+    });
+    const host = new ComputerTakeoverHost({
+      broker: { previewAuthority: () => authority, reserveTakeover: reserve } as unknown as ComputerBroker,
+      driver: {
+        prepareTakeoverWindow: vi.fn(async () => {}),
+        focusTakeoverWindow: vi.fn(async () => {}),
+        clickTakeoverWindow: vi.fn(async () => {}),
+        dispatchTakeoverInput,
+      } as unknown as NativeHcuDriver,
+      window: () => ({ isDestroyed: () => false }) as BrowserWindow,
+      available: () => true,
+      language: () => 'en',
+    });
+
+    host.receive({ type: 'requested', requestId: requestId1, conversationId, runId: authority.runId, viewer: 'Phone' }, send);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'authorized', requestId: requestId1, computerSessionId, targetReference }));
+    host.receive({ type: 'accepted', requestId: requestId1, ice: { iceServers: [], iceTransportPolicy: 'all' } }, send);
+    await vi.waitFor(() => expect(capture).toBeDefined());
+    host.receive({ type: 'activate', requestId: requestId1 }, send);
+    await vi.waitFor(() => expect(channel.sendControl).toHaveBeenCalledWith(JSON.stringify({ type: 'active', requestId: requestId1 })));
+
+    capture!.onControl(JSON.stringify({ type: 'type', requestId: requestId1, seq: 1, text: 'hello' }));
+    await vi.waitFor(() => expect(dispatchTakeoverInput).toHaveBeenCalledWith(target, expect.objectContaining({ type: 'type', text: 'hello' }), expect.any(AbortSignal)));
+
+    host.receive({ type: 'closed', requestId: requestId1, reason: 'ended' }, send);
+    await vi.waitFor(() => expect(reserve).toHaveBeenCalledTimes(1));
+
+    // Second request for the same (conversationId, viewer, appId) reuses 10-minute pre-authorization without prompting again.
+    host.receive({ type: 'requested', requestId: requestId2, conversationId, runId: authority.runId, viewer: 'Phone' }, send);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'authorized', requestId: requestId2, computerSessionId, targetReference }));
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+  });
 });

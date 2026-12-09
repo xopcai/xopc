@@ -75,6 +75,7 @@ export async function startComputerTakeoverMedia(options: ComputerTakeoverMediaO
         options.onCaptureSize?.(data.width, data.height);
         resolve();
       }
+      else if (data?.type === 'capture_size') options.onCaptureSize?.(data.width, data.height);
       else if (data?.type === 'failed') fail('COMPUTER_TAKEOVER_MEDIA_FAILED');
       else if (data?.type === 'signal') options.onSignal(data.signal);
       else if (data?.type === 'control' && typeof data.text === 'string') options.onControl(data.text);
