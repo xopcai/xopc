@@ -5188,7 +5188,7 @@
                       "type": "object",
                       "properties": {
                         "iceServers": {
-                          "maxItems": 1,
+                          "maxItems": 2,
                           "type": "array",
                           "items": {
                             "type": "object",
@@ -5212,9 +5212,7 @@
                               }
                             },
                             "required": [
-                              "urls",
-                              "username",
-                              "credential"
+                              "urls"
                             ],
                             "additionalProperties": false
                           }
@@ -5565,7 +5563,7 @@
                       "type": "object",
                       "properties": {
                         "iceServers": {
-                          "maxItems": 1,
+                          "maxItems": 2,
                           "type": "array",
                           "items": {
                             "type": "object",
@@ -5589,9 +5587,7 @@
                               }
                             },
                             "required": [
-                              "urls",
-                              "username",
-                              "credential"
+                              "urls"
                             ],
                             "additionalProperties": false
                           }
