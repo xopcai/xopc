@@ -46,4 +46,5 @@
   <string name="browser_preview_resuming">Resuming browser operation</string>
   <string name="browser_preview_stop_failed">Could not stop the browser task. Try again.</string>
   <string name="browser_preview_chrome_handoff_hint">Finish this step in Chrome on the source computer, then select Return control to Agent in the xopc extension.</string>
+  <string name="browser_preview_embedded_handoff_hint">Finish in the original xopc browser tab on the source computer, then return control to the agent.</string>
 </resources>

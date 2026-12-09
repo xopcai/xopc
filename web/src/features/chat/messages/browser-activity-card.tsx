@@ -1,5 +1,5 @@
-import { ArrowUpRight, Globe, Hand } from 'lucide-react';
-import { projectBrowserActivityDetails, toolActivityId, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
+import { ArrowUpRight, Globe, Hand, PanelsTopLeft } from 'lucide-react';
+import { projectBrowserActivityDetails, toolActivityId, type BrowserActivityDriver, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
 
 import { Button } from '@/components/ui/button';
 import { openBrowserActivity, useBrowserPreviewStatus, type BrowserPreviewStatus } from '@/features/browser-preview/managed-browser-control';
@@ -12,7 +12,7 @@ import type { MessageContent } from './messages.types';
 
 export function browserActivityForTurn(content: MessageContent[]) {
   let sessionId: string | undefined;
-  let driver: string | undefined;
+  let driver: BrowserActivityDriver | undefined;
   let site: string | undefined;
   let issue: string | undefined;
   let waitId: string | undefined;
@@ -46,12 +46,16 @@ export function browserActivityForTurn(content: MessageContent[]) {
 }
 
 type BrowserActivity = NonNullable<ReturnType<typeof browserActivityForTurn>>;
+const emptyBrowserActivity: BrowserActivity = {
+  sessionId: undefined, driver: undefined, site: undefined, issue: undefined, waitId: undefined,
+  running: false, verified: false, files: [],
+};
 
-export function browserTargetForTurn(data: BrowserPreviewStatus | undefined, activity: BrowserActivity, streaming: boolean, runId?: string) {
+export function browserTargetForTurn(data: BrowserPreviewStatus | undefined, activity: BrowserActivity | undefined, streaming: boolean, runId?: string) {
   if (!data?.available || !data.browserSessionId || data.status === 'ended') return;
-  if (activity.waitId && activity.waitId === data.assistanceId && activity.sessionId === data.browserSessionId) return data;
+  if (activity?.waitId && activity.waitId === data.assistanceId && activity.sessionId === data.browserSessionId) return data;
   if (!streaming || (data.runId && data.runId !== runId)) return;
-  if (activity.sessionId === data.browserSessionId || (activity.running && runId && data.runId === runId)) return data;
+  if (activity?.sessionId === data.browserSessionId || (runId && data.runId === runId)) return data;
 }
 
 const issueLabels: Record<string, [string, string]> = {
@@ -68,8 +72,8 @@ const issueLabels: Record<string, [string, string]> = {
   UNSUPPORTED_PAGE: ['此页面不支持浏览器操作', 'This page does not support browser operations'],
 };
 
-export function BrowserActivityCard({ activity, authToken, conversationId, streaming, readonly, runId }: {
-  activity: BrowserActivity;
+export function BrowserActivityCard({ activity: recordedActivity, authToken, conversationId, streaming, readonly, runId }: {
+  activity?: BrowserActivity;
   authToken?: string;
   conversationId?: string | null;
   streaming: boolean;
@@ -77,54 +81,73 @@ export function BrowserActivityCard({ activity, authToken, conversationId, strea
   runId?: string;
 }) {
   const zh = useLocaleStore(state => state.language === 'zh');
+  const activity = recordedActivity ?? emptyBrowserActivity;
   const { data } = useBrowserPreviewStatus(!readonly && (streaming || activity.waitId) ? conversationId : null, 1200);
-  const target = readonly ? undefined : browserTargetForTurn(data, activity, streaming, runId);
+  const target = readonly ? undefined : browserTargetForTurn(data, recordedActivity, streaming, runId);
+  if (!recordedActivity && !target) return null;
   const needsUser = target?.status === 'needs_user';
   const human = target?.status === 'human';
   const resuming = target?.assistanceStatus === 'queued' || target?.assistanceStatus === 'resuming';
   const availableFiles = activity.files.filter(file => file.availability === 'available' && file.uri?.startsWith('media://outbound/'));
   const failedFiles = activity.files.filter(file => file.availability !== 'available');
-  const source = activity.driver === 'desktop' || (target?.mode === 'managed' && target.browserTabId)
-    ? (zh ? 'xopc 内置浏览器' : 'xopc built-in browser')
-    : activity.driver === 'extension' || target?.mode === 'extension' ? ['Chrome', target?.sourceDevice].filter(Boolean).join(' · ')
-      : activity.driver === 'playwright' || target?.mode === 'managed' ? (zh ? '服务器浏览器' : 'Server browser')
-        : (zh ? '浏览器' : 'Browser');
+  const driver = target?.handoffBrowser === 'embedded' ? 'desktop'
+    : target?.driver ?? activity.driver ?? (target?.mode === 'extension' ? 'extension' : target?.mode === 'managed' ? 'playwright' : undefined);
+  const source = driver === 'extension' ? 'Chrome'
+    : browserSourceLabels[driver ?? 'unknown'][zh ? 0 : 1];
   const issue = activity.issue ? issueLabels[activity.issue]?.[zh ? 0 : 1] ?? (zh ? '浏览器操作未完成' : 'Browser operation did not complete') : undefined;
-  const liveSite = target?.url ? URL.parse(target.url)?.host : undefined;
+  const site = (target?.url ? URL.parse(target.url)?.hostname : undefined) || activity.site;
+  const expanded = needsUser || human || resuming || (!issue && !activity.files.length && (activity.running || Boolean(target)));
   const title = human ? (zh ? '人工操作中' : 'Manual control active')
     : needsUser ? (zh ? '需要你操作网页' : 'Your action is needed in the browser')
       : resuming ? (zh ? '正在恢复浏览器操作' : 'Resuming browser operation')
         : availableFiles.length ? (zh ? `已下载 ${availableFiles.length} 个文件` : `Downloaded ${availableFiles.length} ${availableFiles.length === 1 ? 'file' : 'files'}`)
           : failedFiles.length ? (zh ? '文件未能交付' : 'Files could not be delivered')
-            : issue ?? (activity.verified ? (zh ? '已验证网页结果' : 'Browser result verified')
-              : activity.running || target ? (zh ? '正在使用浏览器' : 'Using the browser')
+            : issue ?? (activity.running || target ? (zh ? '正在浏览网页' : 'Browsing the web')
+              : activity.verified ? (zh ? '已浏览网页' : 'Browsed the web')
                 : activity.waitId ? (zh ? '曾请求人工操作' : 'Manual browser input was requested')
-                  : (zh ? '已使用浏览器' : 'Browser activity'));
-  const canOpen = target && conversationId && !target.privacyPaused;
+                  : (zh ? '已使用浏览器' : 'Used the browser'));
+  const action = needsUser && target.handoffBrowser === 'embedded' ? (zh ? '前往原标签' : 'Open original tab')
+    : needsUser && target.mode === 'extension' ? (zh ? '在 Chrome 中继续' : 'Continue in Chrome')
+      : needsUser ? (zh ? '我来操作' : 'Take over')
+        : human ? (zh ? '返回浏览器' : 'Return to browser')
+          : target?.mode === 'extension' ? (zh ? '查看 Chrome' : 'View Chrome')
+            : (zh ? '查看浏览器' : 'View browser');
+  const open = target && conversationId ? () => openBrowserActivity(conversationId, target, needsUser && target.mode === 'managed') : undefined;
 
   return (
-    <section data-browser-activity className="rounded-xl border border-edge bg-surface-panel p-3 text-sm">
-      <div className="flex flex-wrap items-center gap-3">
+    <section data-browser-activity data-browser-activity-state={needsUser ? 'needs-user' : expanded ? 'active' : 'summary'}
+      className="w-full max-w-sm self-start rounded-xl border border-edge bg-surface-panel p-3 text-sm">
+      <div className="flex items-center gap-3">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-base text-fg-muted" aria-hidden>
           {needsUser ? <Hand className="size-4" /> : <Globe className="size-4" />}
         </span>
         <div className="min-w-0 flex-1" role="status">
           <p className="font-medium text-fg">{title}</p>
-          <p className="truncate text-xs text-fg-muted">{[source, liveSite || activity.site].filter(Boolean).join(' · ')}</p>
+          <p className="truncate text-xs text-fg-muted">{[source, site].filter(Boolean).join(' · ')}</p>
         </div>
-        {canOpen ? (
+        {!expanded && open ? (
           <Button type="button" variant={needsUser ? 'primary' : 'secondary'} className="h-8 gap-1.5 px-2 text-xs"
-            onClick={() => openBrowserActivity(conversationId, target, needsUser && target.mode === 'managed')}>
-            {needsUser && target.mode === 'extension' ? (zh ? '查看 Chrome 接管方式' : 'View Chrome handoff')
-              : needsUser ? (zh ? '我来操作' : 'Take over')
-              : human ? (zh ? '返回浏览器' : 'Return to browser')
-                : target.mode === 'extension' ? (zh ? '查看 Chrome' : 'View Chrome')
-                  : (zh ? '查看浏览器' : 'View browser')}
+            onClick={open}>
+            {action}
             <ArrowUpRight className="size-3" aria-hidden />
           </Button>
         ) : null}
       </div>
-      {needsUser && target.reason ? <p className="mt-2 break-words text-xs text-fg-muted">{target.reason}</p> : null}
+      {expanded ? (
+        <div className="mt-3 flex min-h-28 flex-col items-center justify-center gap-3 rounded-lg bg-surface-base px-4 py-3 text-center">
+          {!needsUser ? <PanelsTopLeft className="size-5 text-fg-muted" aria-hidden /> : null}
+          {needsUser && target.reason ? <p className="max-w-prose break-words text-xs text-fg-muted">{target.reason}</p> : null}
+          {open ? (
+            <Button type="button" variant={needsUser ? 'primary' : 'secondary'} onClick={open}
+              className={needsUser ? 'min-h-9 w-full' : 'min-h-8 gap-1.5 px-3 text-xs'}>
+              {action}
+              {!needsUser ? <ArrowUpRight className="size-3" aria-hidden /> : null}
+            </Button>
+          ) : !needsUser ? <p className="text-xs text-fg-muted">{resuming
+            ? (zh ? '即将继续处理网页' : 'Continuing on the page')
+            : (zh ? '正在打开页面' : 'Opening the page')}</p> : null}
+        </div>
+      ) : null}
       {activity.issue === 'oauth_redirect' ? (
         <p className="mt-2 text-xs text-fg-muted">{zh ? '可从站点原入口重新发起登录。' : 'You can start sign-in again from the original site.'}</p>
       ) : null}
@@ -144,3 +167,12 @@ export function BrowserActivityCard({ activity, authToken, conversationId, strea
     </section>
   );
 }
+
+const browserSourceLabels = {
+  desktop: ['应用内浏览器', 'In-app browser'],
+  playwright: ['应用内浏览器', 'In-app browser'],
+  cdp: ['已连接的浏览器', 'Connected browser'],
+  remote: ['云浏览器', 'Cloud browser'],
+  device: ['另一台设备上的浏览器', 'Browser on another device'],
+  unknown: ['浏览器', 'Browser'],
+} as const;

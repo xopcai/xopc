@@ -71,10 +71,6 @@ export interface BrowserSnapshotFrameResult {
   bytes?: ArrayBuffer;
 }
 
-interface ManagedClientBody {
-  clientId: string;
-}
-
 interface ManagedEpochBody {
   clientId: string;
   epoch: number;
@@ -186,10 +182,6 @@ interface DcHeartbeatPayload {
 interface DcViewportPayload {
   type: 'viewport';
   preset: BrowserViewportPreset;
-}
-
-interface DcStopTaskPayload {
-  type: 'stop_task';
 }
 
 interface InboundWebMessage {
@@ -334,8 +326,8 @@ export class BrowserLiveAccess {
     return parsed;
   }
 
-  async stopTask(conversationId: string, clientId: string): Promise<void> {
-    const body: ManagedClientBody = { clientId };
+  async stopTask(conversationId: string, clientId: string, target?: BrowserLiveStatus): Promise<void> {
+    const body: ManagedBrowserTargetBody = { clientId, browserSessionId: target?.browserSessionId, assistanceId: target?.assistanceId };
     await gatewaySession.request(
       '/api/browser/managed/' + encodeURIComponent(conversationId) + '/stop',
       'POST',
@@ -552,9 +544,7 @@ export class XopcBrowserLiveController {
 
   private maybeAutoOpenMini(conversationId: string, st: BrowserLiveStatus | undefined): void {
     if (!this.observedChatVisible || !conversationId || conversationId !== this.observedConversationId) return;
-    if (!st || !st.available || st.status === 'ended') return;
-    // Chrome-extension handoffs happen on the source computer; there is no remote stream to show.
-    if (st.mode === 'extension' && st.status === 'needs_user') return;
+    if (!st || !st.available || st.status !== 'running' || st.assistanceId) return;
     if (this.displayMode !== 'closed') return;
     if (this.dismissedSessionKeys.has(this.sessionAutoKey(conversationId, st))) return;
     void this.openMini(conversationId);
@@ -716,8 +706,9 @@ export class XopcBrowserLiveController {
     this.ensureStreamStarted(latest);
   }
 
-  async startTakeover(conversationId: string): Promise<void> {
-    if (!conversationId) return;
+  async startTakeover(conversationId: string, target?: BrowserLiveStatus): Promise<void> {
+    const requested = target ?? this.statusFor(conversationId);
+    if (!conversationId || !requested?.browserSessionId || requested.mode !== 'managed' || this.busyAction) return;
     this.ensureListeners();
     this.clearDismissedForConversation(conversationId);
     const switching = this.conversationId !== '' && this.conversationId !== conversationId;
@@ -733,7 +724,7 @@ export class XopcBrowserLiveController {
     this.resetZoom();
     this.applyPrivacyMode(true);
     try {
-      const next = await this.access.takeover(conversationId, this.clientId(), this.statusFor(conversationId));
+      const next = await this.access.takeover(conversationId, this.clientId(), requested);
       this.inputSeq = 0;
       this.updateStatusCache(conversationId, next);
       this.ensureStreamStarted(next);
@@ -816,17 +807,13 @@ export class XopcBrowserLiveController {
     }
   }
 
-  async stopTask(targetConversationId: string = ''): Promise<void> {
+  async stopTask(targetConversationId: string = '', target?: BrowserLiveStatus): Promise<void> {
     const convId = targetConversationId || this.conversationId;
     if (!convId) return;
     this.busyAction = 'stop';
     this.errorMessage = '';
     try {
-      if (this.dcOpen && convId === this.conversationId && this.status?.ownControl) {
-        const dcPayload: DcStopTaskPayload = { type: 'stop_task' };
-        this.sendDcControl(dcPayload);
-      }
-      await this.access.stopTask(convId, this.clientId());
+      await this.access.stopTask(convId, this.clientId(), target ?? this.statusFor(convId));
       this.conversationStatuses.delete(convId);
       this.statusRevision++;
       if (convId === this.conversationId) {

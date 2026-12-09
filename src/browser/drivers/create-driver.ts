@@ -109,6 +109,7 @@ export async function createBrowserDriver(
 
   return new PlaywrightDriver({
     connect: () => connectPlaywright(driver),
+    activityDriver: driver.kind === 'playwright' ? undefined : driver.kind,
     isolateSessions: driver.kind === 'playwright',
     maxNodes: config.observation.maxNodes,
     maxCharacters: config.observation.maxCharacters,

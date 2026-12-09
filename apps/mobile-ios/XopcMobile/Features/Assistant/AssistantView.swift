@@ -2187,7 +2187,8 @@ struct AssistantView<Dock: View>: View {
                                 .accessibilityIdentifier("chat-header-sidebar")
                         }
                         Spacer(minLength: 0)
-                        if let browserStatus = activeBrowserLiveStatus, browserStatus.available {
+                        if let browserStatus = activeBrowserLiveStatus, browserStatus.available,
+                           !(browserStatus.mode == .extension && browserStatus.resolvedStatus == .needsUser) {
                             BrowserLiveHeaderButton(status: browserStatus, action: openBrowserLiveFromHeader)
                         }
                         headerButton("语音通话", icon: Image(systemName: "phone"), action: startRealtimeVoice)
@@ -2213,7 +2214,8 @@ struct AssistantView<Dock: View>: View {
                         showingSessionActions = true
                     }
                     HStack(spacing: 8) {
-                        if let browserStatus = activeBrowserLiveStatus, browserStatus.available {
+                        if let browserStatus = activeBrowserLiveStatus, browserStatus.available,
+                           !(browserStatus.mode == .extension && browserStatus.resolvedStatus == .needsUser) {
                             BrowserLiveHeaderButton(status: browserStatus, action: openBrowserLiveFromHeader)
                         }
                     }

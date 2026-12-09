@@ -479,8 +479,12 @@ internal fun BrowserActivityCard(
       status.reason?.takeIf(String::isNotBlank),
     ).joinToString(" · ")
   }
-  val isChromeHandoff = status.mode == "extension" && waiting
-  val subtitle = if (isChromeHandoff) stringResource(R.string.browser_preview_chrome_handoff_hint) else managedSubtitle
+  val needsSourceDevice = status.mode == "extension" && waiting
+  val subtitle = when {
+    status.handoffBrowser == "embedded" -> stringResource(R.string.browser_preview_embedded_handoff_hint)
+    needsSourceDevice -> stringResource(R.string.browser_preview_chrome_handoff_hint)
+    else -> managedSubtitle
+  }
 
   Surface(
     shape = themedCorners(16),
@@ -534,7 +538,7 @@ internal fun BrowserActivityCard(
         }
       }
       val openAction = if (waiting) onTakeover else onOpen
-      if (!isChromeHandoff && openAction != null && !status.privacyPaused) {
+      if (!needsSourceDevice && openAction != null && !status.privacyPaused) {
         Row(
           Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -727,8 +731,8 @@ private fun AndroidManagedBrowserPreview(
     busy = true
     seq.set(0)
     if (sendDc(JSONObject().put("type", "takeover").apply {
-        target?.browserSessionId?.let { put("browserSessionId", it) }
-        target?.assistanceId?.let { put("assistanceId", it) }
+        target.browserSessionId?.let { put("browserSessionId", it) }
+        target.assistanceId?.let { put("assistanceId", it) }
       })) {
       scope.launch {
         delay(2500)

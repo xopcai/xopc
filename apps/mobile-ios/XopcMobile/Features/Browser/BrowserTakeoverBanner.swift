@@ -58,7 +58,7 @@ struct ChatBrowserActivityCard: View {
 
     private var waiting: Bool { status.resolvedStatus == .needsUser }
 
-    private var isChromeHandoff: Bool {
+    private var needsSourceDevice: Bool {
         waiting && status.mode == .extension
     }
 
@@ -70,7 +70,10 @@ struct ChatBrowserActivityCard: View {
     }
 
     private var detailText: String {
-        if isChromeHandoff {
+        if status.handoffBrowser == "embedded" {
+            return "请在源电脑 xopc 内置浏览器的原标签完成操作，再交还给 Agent。"
+        }
+        if needsSourceDevice {
             return "需要在电脑的 Chrome 中完成，完成后在扩展里选择「交还给 Agent」"
         }
         let reason = status.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -102,43 +105,45 @@ struct ChatBrowserActivityCard: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(mobileTheme.foreground)
                         .lineLimit(1)
-                    Text(verbatim: detailText)
-                        .font(.caption)
-                        .foregroundStyle(mobileTheme.secondary)
-                        .lineLimit(2)
+                    if !detailText.isEmpty {
+                        Text(verbatim: detailText)
+                            .font(.caption)
+                            .foregroundStyle(mobileTheme.secondary)
+                            .lineLimit(2)
+                    }
                 }
                 Spacer(minLength: 0)
             }
 
-            if !isChromeHandoff && !status.isPrivacyPaused {
+            if !needsSourceDevice && !status.isPrivacyPaused {
                 HStack(spacing: 8) {
-                Button(action: waiting ? onTakeover : onOpen) {
-                    Text(waiting ? "接管浏览器" : "查看实时浏览器")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(mobileTheme.onAction)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: MobileDesignTokens.buttonHeightSm)
-                        .background(mobileTheme.action, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(isBusy)
-                .accessibilityIdentifier("browser-banner-takeover")
+                    Button(action: waiting ? onTakeover : onOpen) {
+                        Text(waiting ? "接管浏览器" : "查看实时浏览器")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(mobileTheme.onAction)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: MobileDesignTokens.buttonHeightSm)
+                            .background(mobileTheme.action, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy)
+                    .accessibilityIdentifier("browser-banner-takeover")
 
-                if waiting {
-                Button(action: onStop) {
-                    Text("终止任务")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(mobileTheme.onAttention)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: MobileDesignTokens.buttonHeightSm)
-                        .background(mobileTheme.onAttention.opacity(0.14), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(isBusy)
-                .accessibilityIdentifier("browser-banner-stop")
-                }
+                    if waiting {
+                        Button(action: onStop) {
+                            Text("终止任务")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(mobileTheme.onAttention)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: MobileDesignTokens.buttonHeightSm)
+                                .background(mobileTheme.onAttention.opacity(0.14), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isBusy)
+                        .accessibilityIdentifier("browser-banner-stop")
+                    }
 
-                Spacer(minLength: 0)
+                    Spacer(minLength: 0)
                 }
             }
         }

@@ -1,6 +1,7 @@
 import type { BrowserActionInput } from '@xopcai/browser-control-contract';
 import {
   BROWSER_PREVIEW_LEASE_MS,
+  BROWSER_PREVIEW_SENSITIVE_PATH,
   type BrowserPreviewClientMessage,
   type BrowserPreviewServerMessage,
 } from '@xopcai/realtime-protocol';
@@ -120,7 +121,9 @@ export function installBrowserPreview(send: (message: BrowserPreviewClientMessag
       if (target !== current || captureId !== first.requestId) return;
       if (!id || chrome.runtime.lastError || !ownsTab(current)) { clear(true); return; }
       void chrome.scripting.executeScript({ target: { tabId: current.tabId, documentIds: [targetDocument] },
-        func: startPreviewDocument, args: [first.requestId, id, current.origin, BROWSER_PREVIEW_LEASE_MS] })
+        func: startPreviewDocument,
+        args: [first.requestId, id, current.origin, BROWSER_PREVIEW_LEASE_MS, BROWSER_PREVIEW_SENSITIVE_PATH.source],
+      })
         .then(results => {
           if (target === current && captureId === first.requestId && results?.[0]?.result === false) clear(true);
         })
