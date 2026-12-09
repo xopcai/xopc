@@ -529,6 +529,11 @@ export class P2pLinkService extends EventEmitter {
     this.emitStatus();
   }
 
+  isDevicePeer(deviceId: string, endpointId: string): boolean {
+    const peers = loadP2pPeerBindings(resolveP2pLinkPeersPath(this.cfg.peersPath));
+    return peers.some(peer => peer.deviceId === deviceId && peer.endpointId === endpointId);
+  }
+
   async revokeDevicePeer(deviceId: string): Promise<boolean> {
     const peersPath = resolveP2pLinkPeersPath(this.cfg.peersPath);
     const removed = unbindDeviceP2pEndpoint(deviceId, peersPath);

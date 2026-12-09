@@ -253,6 +253,7 @@ impl WindowsBackend {
                 button: MouseButton::Left,
                 count: 1,
                 modifiers,
+                require_focused_window: false,
             } if modifiers.is_empty() => {
                 let (element, _) = self.background_editor(window, root, Some(*point), None)?;
                 let target = scoped_message_target(window, root, &element)?;

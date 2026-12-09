@@ -2,6 +2,7 @@ import { currentDeviceExecutionActor } from '../../endpoint-tools/execution-acto
 import { hasGatewayScope } from '../security/gateway-scopes.js';
 import type { RealtimeAudience } from '../../realtime/broker.js';
 import { isBrowserAssistanceSuspended } from '../../browser/assistance.js';
+import { isComputerAssistanceSuspended } from '../../computer/assistance.js';
 import { getConnectionResumeInput, isConnectionSuspended } from '../../storage/sqlite/connection-wait-repository.js';
 import { isClarificationSuspended } from '../../storage/sqlite/clarification-wait-repository.js';
 import { isSecretRequestSuspended } from '../../storage/sqlite/secret-request-repository.js';
@@ -431,14 +432,15 @@ export async function *runGatewayAgent(
         const clarificationSuspended = isClarificationSuspended(conversationId, runId);
         const secretSuspended = isSecretRequestSuspended(conversationId, runId);
         const browserSuspended = isBrowserAssistanceSuspended(conversationId, runId);
-        const suspended = connectionSuspended || clarificationSuspended || secretSuspended || browserSuspended;
+        const computerSuspended = isComputerAssistanceSuspended(conversationId, runId);
+        const suspended = connectionSuspended || clarificationSuspended || secretSuspended || browserSuspended || computerSuspended;
         const cancelled = mergedSignal.aborted || embeddedAborted;
         const endStatus = cancelled ? 'cancelled' : suspended ? 'suspended' : streamError ? 'error' : 'success';
         const endSummary = cancelled
           ? 'Interrupted'
           : connectionSuspended
             ? 'Waiting for connection'
-            : clarificationSuspended || secretSuspended || browserSuspended
+            : clarificationSuspended || secretSuspended || browserSuspended || computerSuspended
               ? 'Waiting for user input'
               : streamError ?? 'Message processed successfully';
         taskRunStatus = cancelled ? 'cancelled' : streamError ? 'failed' : 'succeeded';

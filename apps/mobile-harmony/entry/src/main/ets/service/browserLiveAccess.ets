@@ -16,6 +16,7 @@ import {
 import { XopcEvent } from '../model/realtime';
 import { gatewaySession } from './gatewaySession';
 import { realtimeClient } from './realtimeClient';
+import type { XopcLiveWebBridge } from './computerTakeover';
 import { signedHttpRequest } from './requestProof';
 import { XopcHttpError } from './transport';
 
@@ -417,7 +418,7 @@ export class BrowserLiveAccess {
 export const browserLiveAccess: BrowserLiveAccess = new BrowserLiveAccess();
 
 @ObservedV2
-export class XopcBrowserLiveController {
+export class XopcBrowserLiveController implements XopcLiveWebBridge {
   @Trace conversationId: string = '';
   @Trace displayMode: BrowserLiveDisplayMode = 'closed';
   @Trace status?: BrowserLiveStatus = undefined;
@@ -1123,6 +1124,7 @@ export class XopcBrowserLiveController {
         interactive: incoming.interactive,
         webrtcAvailable: incoming.webrtcAvailable,
         status: incoming.status,
+        runId: incoming.runId ?? this.status.runId,
         browserSessionId: incoming.browserSessionId,
         assistanceId: incoming.assistanceId,
         reason: incoming.reason,

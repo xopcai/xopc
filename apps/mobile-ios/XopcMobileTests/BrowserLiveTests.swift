@@ -163,6 +163,19 @@ struct BrowserCoordinateMapperTests {
 }
 
 struct BrowserLiveTests {
+    @Test func browserOutcomeStaysWithItsOriginalTurnAfterAnotherMessage() throws {
+        let status = try JSONDecoder().decode(
+            BrowserPreviewStatus.self,
+            from: Data(#"{"available":false,"outcome":"completed","runId":"browser-run"}"#.utf8)
+        )
+        let prompt = TimelineMessage(id: "prompt", role: "user", text: "Read the fixture page", isPending: false, turnId: "browser-run")
+        let reply = TimelineMessage(id: "reply", role: "assistant", text: "Done", isPending: false, turnId: "browser-run")
+        let followUp = TimelineMessage(id: "follow-up", role: "user", text: "Summarize this", isPending: true, turnId: "new-run")
+        #expect(AssistantState.browserActivityMessageID(in: [prompt, reply, followUp], runID: status.runId) == reply.scrollID)
+        #expect(AssistantState.browserActivityMessageID(in: [prompt, followUp], runID: status.runId) == prompt.scrollID)
+        #expect(AssistantState.browserActivityMessageID(in: [followUp], runID: status.runId) == nil)
+    }
+
     private static let managedStatusJSON = """
     {
       "available": true,
