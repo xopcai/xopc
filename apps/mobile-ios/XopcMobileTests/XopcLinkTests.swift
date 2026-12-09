@@ -298,12 +298,18 @@ struct XopcLinkTests {
     }
 }
 
-// The shared stub state is accessed only under the lock. Requests are handled by URLSession.
+/// The shared stub state is accessed only under the lock. Requests are handled by URLSession.
 private final class LinkSendReceiptProtocol: URLProtocol, @unchecked Sendable {
     static let state = OSAllocatedUnfairLock(initialState: (requests: [String](), receipt: Data()))
 
-    override static func canInit(with _: URLRequest) -> Bool { true }
-    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override static func canInit(with _: URLRequest) -> Bool {
+        true
+    }
+
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
     override func stopLoading() {}
 
     override func startLoading() {
