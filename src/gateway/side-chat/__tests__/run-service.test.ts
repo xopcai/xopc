@@ -37,7 +37,13 @@ function parentMetadata(): SessionMetadata {
   };
 }
 
-async function setup(runEphemeralTurn: AgentService['runEphemeralTurn'], options: Partial<EphemeralSideChatManagerOptions> = {}) {
+async function setup(
+  runEphemeralTurn: AgentService['runEphemeralTurn'],
+  options: Partial<EphemeralSideChatManagerOptions> & {
+    steerEphemeralTurn?: AgentService['steerEphemeralTurn'];
+  } = {},
+) {
+  const { steerEphemeralTurn, ...managerOptions } = options;
   let service: SideChatRunService;
   const manager = new EphemeralSideChatManager({
     getParentMetadata: async () => parentMetadata(),
@@ -46,7 +52,7 @@ async function setup(runEphemeralTurn: AgentService['runEphemeralTurn'], options
     getWorkspacePath: () => '/tmp',
     startSweepTimer: false,
     onBeforeDispose: (id, client) => service.cancelRun(id, client).then(() => undefined),
-    ...options,
+    ...managerOptions,
   });
   const published: Array<{ topic: string; event: string; data: unknown }> = [];
   const completed: string[] = [];
@@ -58,7 +64,7 @@ async function setup(runEphemeralTurn: AgentService['runEphemeralTurn'], options
   } as unknown as GatewayAgentRunner;
   service = new SideChatRunService({
     manager,
-    getAgentService: () => ({ runEphemeralTurn } as unknown as AgentService),
+    getAgentService: () => ({ runEphemeralTurn, steerEphemeralTurn } as unknown as AgentService),
     agentRunner,
     publishRealtime: (topic, event, data) => published.push({ topic, event, data }),
     completeRealtimeTopic: (topic) => completed.push(topic),
@@ -252,6 +258,192 @@ describe('SideChatRunService', () => {
       expect(secondCall.existingBinding?.nativeSessionId).toBe('native-agy-1');
       expect(secondCall.content).toBe('follow up');
       expect(ctx.manager.getMessages(ctx.sideChat.id, 'tab-1')).toHaveLength(4);
+      await ctx.manager.disposeAll();
+    } finally {
+      runTurnSpy.mockRestore();
+      closeXopcDatabase();
+      resetXopcDatabaseSingletonForTest();
+      await rm(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it('steers an active built-in run, publishes persisted steered user_message, and clears waiting clarification', async () => {
+    let finish!: () => void;
+    let runtimeRef: Parameters<AgentService['runEphemeralTurn']>[0]['transcriptRuntime'] | undefined;
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    const steerEphemeralTurn = vi.fn<AgentService['steerEphemeralTurn']>(async (params) => {
+      runtimeRef?.openSessionManager('/tmp').appendMessage({
+        role: 'user',
+        content: params.content,
+        timestamp: 20,
+        turnId: params.runId,
+        metadata: { steered: true, clientMessageId: params.clientMessageId },
+      } as never);
+      return true;
+    });
+    const ctx = await setup(async (params) => {
+      runtimeRef = params.transcriptRuntime;
+      params.onEvent?.({ type: 'clarify_request', requestId: 'q1', question: 'Which option?' });
+      await gate;
+      return { ok: true };
+    }, { steerEphemeralTurn });
+
+    const { runId } = ctx.service.submit(ctx.sideChat.id, 'tab-1', { content: 'first question' });
+    expect(ctx.manager.get(ctx.sideChat.id, 'tab-1').status).toBe('waiting-input');
+
+    const steered = await ctx.service.steer(ctx.sideChat.id, 'tab-1', {
+      content: 'actually do B',
+      clientMessageId: 'cm-steer-1',
+    });
+
+    expect(steered).toEqual({ runId, delivery: 'steer' });
+    expect(steerEphemeralTurn).toHaveBeenCalledWith(expect.objectContaining({
+      parentConversationId,
+      runId,
+      content: 'actually do B',
+      modelRef: 'openai/test',
+      clientMessageId: 'cm-steer-1',
+    }));
+    expect(ctx.agentRunner.cancelClarificationForRun).toHaveBeenCalledWith(runId);
+    expect(ctx.manager.get(ctx.sideChat.id, 'tab-1').status).toBe('running');
+    const steeredEvent = ctx.published.find((item) => (
+      item.event === 'user_message'
+      && (item.data as { payload?: { message?: { metadata?: { clientMessageId?: string } } } })
+        ?.payload?.message?.metadata?.clientMessageId === 'cm-steer-1'
+    ));
+    expect(steeredEvent).toBeDefined();
+
+    finish();
+    await vi.waitFor(() => expect(ctx.completed).toContain(`run:${runId}`));
+    await ctx.manager.disposeAll();
+  });
+
+  it('falls back to starting a new run when steer arrives as the previous run ends', async () => {
+    let finishFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => { finishFirst = resolve; });
+    let callCount = 0;
+    const steerEphemeralTurn = vi.fn<AgentService['steerEphemeralTurn']>(async () => {
+      finishFirst();
+      return false;
+    });
+    const runEphemeralTurn = vi.fn<AgentService['runEphemeralTurn']>(async () => {
+      callCount += 1;
+      if (callCount === 1) await firstGate;
+      return { ok: true };
+    });
+    const ctx = await setup(runEphemeralTurn, { steerEphemeralTurn });
+
+    const first = ctx.service.submit(ctx.sideChat.id, 'tab-1', { content: 'first' });
+    const result = await ctx.service.steer(ctx.sideChat.id, 'tab-1', { content: 'second after finish' });
+
+    expect(result.delivery).toBe('next');
+    expect(result.runId).not.toBe(first.runId);
+    await vi.waitFor(() => expect(ctx.completed).toContain(`run:${result.runId}`));
+    expect(runEphemeralTurn).toHaveBeenCalledTimes(2);
+    await ctx.manager.disposeAll();
+  });
+
+  it('steers an active external side-chat run using native steering when supported by the driver', async () => {
+    const stateDir = await mkdtemp(`${tmpdir()}/xopc-side-chat-ext-native-steer-`);
+    resetXopcDatabaseSingletonForTest();
+    openXopcDatabase({ path: `${stateDir}/xopc.db` });
+    const driver = getExternalAgentDriver('codex');
+    const nativeSteer = vi.fn(async () => {});
+    let finishTurn!: () => void;
+    const turnGate = new Promise<void>((resolve) => { finishTurn = resolve; });
+    const runTurnSpy = vi.spyOn(driver, 'runTurn').mockImplementation(async (turnCtx) => {
+      turnCtx.emit({ type: 'session_bound', nativeSessionId: 'native-codex-1', model: 'gpt-5.4' });
+      turnCtx.registerSteerHandler?.(nativeSteer);
+      turnCtx.emit({ type: 'text_delta', itemId: 'm1', delta: 'starting A' });
+      await turnGate;
+      turnCtx.emit({ type: 'text_delta', itemId: 'm2', delta: 'switched to B' });
+      turnCtx.emit({ type: 'text_done', itemId: 'm2', text: 'switched to B' });
+      turnCtx.emit({ type: 'turn_done', status: 'completed' });
+    });
+    try {
+      seedTestAgentCatalog({
+        agents: [
+          { id: 'main', enabled: true },
+          { id: 'codex-1', enabled: true, execution: { kind: 'codex', model: 'gpt-5.4' } },
+        ],
+      });
+      const ctx = await setup(async () => ({ ok: true }), { getWorkspacePath: () => stateDir });
+      await ctx.manager.patchConfig(ctx.sideChat.id, 'tab-1', { agentId: 'codex-1' });
+
+      const { runId } = ctx.service.submit(ctx.sideChat.id, 'tab-1', { content: 'do task A' });
+      const steered = await ctx.service.steer(ctx.sideChat.id, 'tab-1', {
+        content: 'switch to task B',
+        clientMessageId: 'cm-codex-steer',
+      });
+
+      expect(steered).toEqual({ runId, delivery: 'steer' });
+      expect(nativeSteer).toHaveBeenCalledWith(expect.objectContaining({
+        content: 'switch to task B',
+        clientMessageId: 'cm-codex-steer',
+      }));
+      finishTurn();
+      await vi.waitFor(() => expect(ctx.completed).toContain(`run:${runId}`));
+
+      const steeredEvents = ctx.published.filter((item) => item.event === 'user_message');
+      expect(steeredEvents).toHaveLength(2);
+      expect(ctx.manager.getMessages(ctx.sideChat.id, 'tab-1').map((msg) => msg.role)).toEqual([
+        'user', 'assistant', 'user', 'assistant',
+      ]);
+      await ctx.manager.disposeAll();
+    } finally {
+      runTurnSpy.mockRestore();
+      closeXopcDatabase();
+      resetXopcDatabaseSingletonForTest();
+      await rm(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it('steers an active external side-chat run via interrupt_restart and reuses the native session', async () => {
+    const stateDir = await mkdtemp(`${tmpdir()}/xopc-side-chat-ext-restart-steer-`);
+    resetXopcDatabaseSingletonForTest();
+    openXopcDatabase({ path: `${stateDir}/xopc.db` });
+    const driver = getExternalAgentDriver('agy');
+    let attempt = 0;
+    const runTurnSpy = vi.spyOn(driver, 'runTurn').mockImplementation(async (turnCtx) => {
+      attempt += 1;
+      if (attempt === 1) {
+        turnCtx.emit({ type: 'session_bound', nativeSessionId: 'native-agy-steer', model: 'gemini-4-neon' });
+        turnCtx.emit({ type: 'text_delta', itemId: 'm1', delta: 'working on A' });
+        await new Promise<void>((resolve) => {
+          turnCtx.signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+        turnCtx.emit({ type: 'turn_done', status: 'interrupted' });
+        return;
+      }
+      turnCtx.emit({ type: 'text_delta', itemId: 'm2', delta: 'finished B' });
+      turnCtx.emit({ type: 'text_done', itemId: 'm2', text: 'finished B' });
+      turnCtx.emit({ type: 'turn_done', status: 'completed' });
+    });
+    try {
+      seedTestAgentCatalog({
+        agents: [
+          { id: 'main', enabled: true },
+          { id: 'agy-1', enabled: true, execution: { kind: 'agy', model: 'gemini-4-neon' } },
+        ],
+      });
+      const ctx = await setup(async () => ({ ok: true }), { getWorkspacePath: () => stateDir });
+      await ctx.manager.patchConfig(ctx.sideChat.id, 'tab-1', { agentId: 'agy-1' });
+
+      const { runId } = ctx.service.submit(ctx.sideChat.id, 'tab-1', { content: 'start A' });
+      await vi.waitFor(() => expect(runTurnSpy).toHaveBeenCalledTimes(1));
+
+      const steered = await ctx.service.steer(ctx.sideChat.id, 'tab-1', {
+        content: 'pivot to B',
+        clientMessageId: 'cm-agy-steer',
+      });
+      expect(steered).toEqual({ runId, delivery: 'steer' });
+
+      await vi.waitFor(() => expect(ctx.completed).toContain(`run:${runId}`));
+      expect(runTurnSpy).toHaveBeenCalledTimes(2);
+      const secondCall = runTurnSpy.mock.calls[1]![0];
+      expect(secondCall.existingBinding?.nativeSessionId).toBe('native-agy-steer');
+      expect(secondCall.content).toBe('pivot to B');
+      expect(ctx.published.filter((item) => item.event === 'user_message')).toHaveLength(2);
       await ctx.manager.disposeAll();
     } finally {
       runTurnSpy.mockRestore();

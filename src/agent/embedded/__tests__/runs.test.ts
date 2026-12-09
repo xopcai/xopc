@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { EmbeddedRunConflictError, EmbeddedRunRegistry } from '../runs.js';
-import { transformUserMessageForPersistence } from '../../inbound/attachment-pipeline.js';
+import {
+  transformSteeringUserMessageForPersistence,
+  transformUserMessageForPersistence,
+} from '../../inbound/attachment-pipeline.js';
 
 const identity = {
   conversationId: 'agent:main:test',
@@ -214,6 +217,66 @@ describe('EmbeddedRunRegistry', () => {
         { deliverAs: 'steer', triggerTurn: true },
       );
       expect(yieldSignal?.aborted).toBe(false);
+    } finally { lease.release(); }
+  });
+
+  it('waits briefly for session attach before delivering a steer when waitForAttachMs is set', async () => {
+    const registry = new EmbeddedRunRegistry();
+    const lease = registry.acquire(identity);
+    const steer = vi.fn(async () => 'queued' as const);
+    try {
+      const pendingSteer = registry.steerByConversationId(
+        identity.conversationId,
+        'steer during startup',
+        identity.runId,
+        { waitForAttachMs: 1_000 },
+      );
+      await Promise.resolve();
+      expect(steer).not.toHaveBeenCalled();
+      await lease.attach({ steer } as never, vi.fn());
+      await expect(pendingSteer).resolves.toBe(true);
+      expect(steer).toHaveBeenCalledWith('steer during startup');
+    } finally { lease.release(); }
+  });
+
+  it('replaces registered steering transcripts without rejecting unrelated non-persistent image turns', async () => {
+    const registry = new EmbeddedRunRegistry();
+    const lease = registry.acquire(identity);
+    const steer = vi.fn(async () => 'queued' as const);
+    await lease.attach({ steer } as never, vi.fn());
+    const image = { type: 'image' as const, data: 'inline-bytes', mimeType: 'image/png' };
+    const steered = {
+      role: 'user' as const,
+      content: 'steer with image',
+      media: [{
+        id: 'm1',
+        bucket: 'inbound' as const,
+        type: 'image',
+        mimeType: 'image/png',
+        name: 'img.png',
+        size: 10,
+        uri: 'media://inbound/img.png',
+        path: '/tmp/img.png',
+      }],
+      metadata: { steered: true, clientMessageId: 'cm-1' },
+    };
+    try {
+      await registry.steerByConversationId(identity.conversationId, 'steer with image', identity.runId, {
+        images: [image],
+        transcriptMessage: steered,
+      });
+      const initialTurn = {
+        role: 'user' as const,
+        content: [{ type: 'text' as const, text: 'initial turn' }, image],
+        timestamp: 1,
+      };
+      expect(transformSteeringUserMessageForPersistence(identity.conversationId, initialTurn)).toEqual(initialTurn);
+      const persistedSteer = transformSteeringUserMessageForPersistence(identity.conversationId, {
+        role: 'user',
+        content: [{ type: 'text', text: 'steer with image' }, image],
+        timestamp: 2,
+      });
+      expect(persistedSteer).toEqual(steered);
     } finally { lease.release(); }
   });
 });

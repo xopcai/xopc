@@ -40,6 +40,7 @@ const CORE_TOOL_ORDER = [
   'tool_manual',
   'delegate_task',
   'delegate_subagent',
+  'wait_async',
   'automation',
   'skills_list',
   'skill_view',
@@ -87,7 +88,8 @@ const CORE_TOOL_SUMMARIES: Record<string, string> = {
   session_status: 'Show session usage/time/model state',
   tool_manual: 'Load built-in manuals for complex tools',
   delegate_task: 'Create and manage persistent background tasks',
-  delegate_subagent: 'Spawn an isolated sub-agent (including mode="browser" / "implement")',
+  delegate_subagent: 'Spawn an isolated sub-agent (supports parallel calls, background:true, mode="browser" / "implement")',
+  wait_async: 'Event-driven wait, status, list, or cancel for background commands and sub-agents',
   automation: 'Manage product automations (explicit local requests authorize directly)',
   skills_list: 'List available skills',
   skill_view: 'Load a skill SKILL.md or resource',
@@ -187,6 +189,9 @@ export function buildToolingSection(params: {
   const grepToolName = resolveToolName('grep');
   const findToolName = resolveToolName('find');
   const hasDelegate = availableTools.has('delegate_subagent');
+  const hasWaitAsync = availableTools.has('wait_async');
+  const delegateToolName = resolveToolName('delegate_subagent');
+  const waitAsyncToolName = resolveToolName('wait_async');
   const hasToolManual = availableTools.has('tool_manual');
   const hasRead = availableTools.has('read_file');
   const hasPatch = availableTools.has('apply_patch');
@@ -211,7 +216,18 @@ export function buildToolingSection(params: {
   const orchestrationLines: string[] = [];
   if (hasDelegate) {
     orchestrationLines.push(
-      '- Sub-agent delegation → `delegate_subagent(goal, context?, mode?, capabilities?, toolset?, budgetTier?, maxIterations?, resumeId?)` (`implement` for isolated worktree edits; `browser` for live web tasks). Pass facts and a stopping condition; resume via `resumeId` rather than repeating, and do not poll in a tight loop.',
+      `- Sub-agent delegation → \`${delegateToolName}(goal, context?, mode?, capabilities?, toolset?, budgetTier?, maxIterations?, resumeId?, background?)\` (\`implement\` worktree; \`browser\` live web). Run independent calls in parallel; use \`background: true\` only for slow multi-minute tasks when other work remains. Resume via \`resumeId\`; never poll.`,
+    );
+  }
+  if (hasWaitAsync) {
+    const asyncSources = [
+      hasExec ? `yielded \`${execToolName}\`` : '',
+      availableTools.has('managed_job') ? `\`${resolveToolName('managed_job')}\`` : '',
+      hasDelegate ? `background \`${delegateToolName}\`` : '',
+    ].filter(Boolean);
+    const sourcePhrase = asyncSources.length > 0 ? asyncSources.join(', ') : 'background handles';
+    orchestrationLines.push(
+      `- Async coordination → call \`${waitAsyncToolName}\` (\`wakeOn="any"|"all"\`) to wait on ${sourcePhrase} instead of polling; completed handles notify automatically, and inspect interrupted post-restart handles before retrying.`,
     );
   }
   if (hasDelegate && hasBrowser) {

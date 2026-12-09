@@ -114,6 +114,55 @@ describe('AsyncHandleRegistry', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it('persists subagent handles in SQLite and marks running ones interrupted with recovery hints after restart', () => {
+    const owner = `conv-restart-${crypto.randomUUID()}`;
+    const firstInstance = new AsyncHandleRegistry();
+    firstInstance.register({
+      id: 'sub-research-1',
+      owner,
+      kind: 'subagent',
+      label: 'research: inspect pricing',
+      detached: true,
+      details: { mode: 'research', goal: 'inspect pricing', resumeId: 'ckpt-123' },
+    });
+    firstInstance.register({
+      id: 'sub-impl-1',
+      owner,
+      kind: 'subagent',
+      label: 'implement: refactor api',
+      detached: true,
+      details: { mode: 'implement', goal: 'refactor api', environmentId: 'env-9', workspace: '/tmp/wt-9' },
+    });
+
+    // Simulate process restart with a fresh AsyncHandleRegistry instance backed by the same SQLite DB.
+    const restarted = new AsyncHandleRegistry();
+    const research = restarted.get(owner, 'sub-research-1');
+    expect(research).toMatchObject({
+      id: 'sub-research-1',
+      status: 'interrupted',
+      acknowledged: true,
+      details: expect.objectContaining({ mode: 'research', resumeId: 'ckpt-123', resumable: true }),
+    });
+    expect(research?.summary).toContain('Research checkpoint ckpt-123 is saved');
+
+    const impl = restarted.get(owner, 'sub-impl-1');
+    expect(impl).toMatchObject({
+      id: 'sub-impl-1',
+      status: 'interrupted',
+      details: expect.objectContaining({ mode: 'implement', environmentId: 'env-9', resumable: false }),
+    });
+    expect(impl?.summary).toContain('/tmp/wt-9');
+
+    const snapshot = restarted.snapshotForSession(owner);
+    expect(snapshot.activeCount).toBe(0);
+    expect(snapshot.interrupted.map((item) => item.id).sort()).toEqual(['sub-impl-1', 'sub-research-1']);
+
+    // Dismissing an interrupted handle removes it from the active interrupted banner durably.
+    restarted.dismiss(owner, 'sub-impl-1');
+    const afterDismiss = new AsyncHandleRegistry().snapshotForSession(owner);
+    expect(afterDismiss.interrupted.map((item) => item.id)).toEqual(['sub-research-1']);
+  });
 });
 
 useTestDatabase();

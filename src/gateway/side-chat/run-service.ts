@@ -8,6 +8,7 @@ import {
   getExternalAgent,
   hasExternalInteraction,
   resolveExternalInteraction,
+  type ExternalStoredAgent,
 } from '../../agent/external/index.js';
 import type { AgentService } from '../../agent/service.js';
 import { abortEmbeddedRun } from '../../agent/embedded/runs.js';
@@ -15,20 +16,36 @@ import { splitProviderModelRef } from '../../providers/model-ref.js';
 import { ChatStreamMapper } from '../chat-stream/mapper.js';
 import type { ClarificationStreamEvent } from '../ephemeral-clarification-waiter.js';
 import type { GatewayAgentRunner } from '../service/agent-runner.js';
-import { runSideChatExternalTurn } from './external-runner.js';
+import {
+  runSideChatExternalTurn,
+  type SideChatExternalSteerInput,
+} from './external-runner.js';
 import { SideChatError, type EphemeralSideChatManager } from './manager.js';
 import { createLogger } from '../../utils/logger.js';
 import type { UserTurnAttachment } from '../user-turn-input.js';
-import type { SideChatConfig } from './types.js';
+import type { SideChatConfig, SideChatStatus } from './types.js';
 
 const log = createLogger('Gateway:SideChatRun');
+
+export interface SideChatRunInput {
+  content: string;
+  attachments?: UserTurnAttachment[];
+  clientMessageId?: string;
+}
 
 interface ActiveSideChatRun {
   sideChatId: string;
   clientInstanceId: string;
+  parentConversationId: string;
   executionConversationId: string;
   runId: string;
+  config: SideChatConfig;
+  isExternal: boolean;
   abortController: AbortController;
+  finished: Promise<void>;
+  steerExternal: ((input: SideChatExternalSteerInput) => Promise<boolean>) | null;
+  externalReady: Promise<void>;
+  resolveExternalReady: () => void;
 }
 
 export interface SideChatRunServiceOptions {
@@ -47,7 +64,7 @@ export class SideChatRunService {
   submit(
     sideChatId: string,
     clientInstanceId: string,
-    input: { content: string; attachments?: UserTurnAttachment[] },
+    input: SideChatRunInput,
   ): { runId: string } {
     const text = input.content.trim();
     if (!text && !input.attachments?.length) {
@@ -61,19 +78,113 @@ export class SideChatRunService {
       throw new SideChatError('A side chat run is already active', 'CONFLICT');
     }
 
+    const externalAgent = sideChat.config.agentId ? getExternalAgent(sideChat.config.agentId) : undefined;
+    let resolveExternalReady!: () => void;
+    const externalReady = new Promise<void>((resolve) => {
+      resolveExternalReady = resolve;
+    });
     const run: ActiveSideChatRun = {
       sideChatId,
       clientInstanceId,
+      parentConversationId: sideChat.parentConversationId,
       executionConversationId: this.options.manager.getRuntime(sideChatId, clientInstanceId).runtimeId,
       runId: randomUUID(),
+      config: structuredClone(sideChat.config),
+      isExternal: Boolean(externalAgent),
       abortController: new AbortController(),
+      finished: Promise.resolve(),
+      steerExternal: null,
+      externalReady,
+      resolveExternalReady,
     };
     this.activeBySideChat.set(sideChatId, run);
     this.options.manager.setStatus(sideChatId, clientInstanceId, 'running', run.runId);
-    void this.execute(run, { content: text, attachments: input.attachments }, sideChat.config).catch((err) => {
+    run.finished = this.execute(
+      run,
+      { content: text, attachments: input.attachments, clientMessageId: input.clientMessageId },
+      run.config,
+      externalAgent,
+    ).catch((err) => {
       log.error({ err, sideChatId, runId: run.runId }, 'Side chat run cleanup failed');
     });
     return { runId: run.runId };
+  }
+
+  async steer(
+    sideChatId: string,
+    clientInstanceId: string,
+    input: SideChatRunInput,
+  ): Promise<{ runId: string; delivery: 'steer' | 'next' }> {
+    const text = input.content.trim();
+    if (!text && !input.attachments?.length) {
+      throw new SideChatError('content or attachments are required', 'INVALID_REQUEST');
+    }
+    const sideChat = this.options.manager.get(sideChatId, clientInstanceId);
+    if (sideChat.status === 'promoting' || sideChat.status === 'closing') {
+      throw new SideChatError('A side chat run is already active', 'CONFLICT');
+    }
+    const active = this.activeBySideChat.get(sideChatId);
+    if (sideChat.status === 'idle' && !active) {
+      const { runId } = this.submit(sideChatId, clientInstanceId, input);
+      return { runId, delivery: 'next' };
+    }
+    if (!active || active.clientInstanceId !== clientInstanceId) {
+      throw new SideChatError('A side chat run is already active', 'CONFLICT');
+    }
+
+    let accepted = false;
+    if (!active.abortController.signal.aborted) {
+      if (active.isExternal) {
+        await Promise.race([active.externalReady, active.finished]);
+        if (active.steerExternal && !active.abortController.signal.aborted) {
+          accepted = await active.steerExternal({
+            content: text,
+            attachments: input.attachments,
+            clientMessageId: input.clientMessageId,
+          });
+        }
+      } else {
+        const agentService = this.options.getAgentService();
+        if (typeof agentService.steerEphemeralTurn === 'function') {
+          accepted = await agentService.steerEphemeralTurn({
+            executionConversationId: active.executionConversationId,
+            parentConversationId: active.parentConversationId,
+            runId: active.runId,
+            content: text,
+            attachments: input.attachments,
+            modelRef: active.config.modelRef,
+            clientMessageId: input.clientMessageId,
+          });
+        }
+      }
+    }
+
+    if (accepted) {
+      let currentStatus: SideChatStatus = sideChat.status;
+      try {
+        currentStatus = this.options.manager.get(sideChatId, clientInstanceId).status;
+      } catch {
+        // Side chat may have closed concurrently.
+      }
+      if (currentStatus === 'waiting-input' || currentStatus === 'waiting-approval') {
+        this.options.agentRunner.cancelClarificationForRun(active.runId);
+        cancelExternalInteractionsForConversation(active.executionConversationId);
+        try {
+          this.options.manager.setStatus(sideChatId, clientInstanceId, 'running');
+        } catch {
+          // Side chat may have closed concurrently.
+        }
+      }
+      return { runId: active.runId, delivery: 'steer' };
+    }
+
+    await active.finished.catch(() => {});
+    const latest = this.options.manager.get(sideChatId, clientInstanceId);
+    if (latest.status === 'idle' && !this.activeBySideChat.has(sideChatId)) {
+      const { runId } = this.submit(sideChatId, clientInstanceId, input);
+      return { runId, delivery: 'next' };
+    }
+    throw new SideChatError('A side chat run is already active', 'CONFLICT');
   }
 
   async abort(sideChatId: string, clientInstanceId: string, runId?: string): Promise<boolean> {
@@ -120,8 +231,9 @@ export class SideChatRunService {
 
   private async execute(
     run: ActiveSideChatRun,
-    input: { content: string; attachments?: UserTurnAttachment[] },
+    input: SideChatRunInput,
     config: SideChatConfig,
+    externalAgent: ExternalStoredAgent | undefined,
   ): Promise<void> {
     const topic = `run:${run.runId}`;
     const mapper = new ChatStreamMapper({
@@ -148,6 +260,7 @@ export class SideChatRunService {
       for (const mapped of mapper.map(event)) publish(mapped);
     };
 
+    let stopSteerEvents: (() => void) | undefined;
     try {
       for (const event of mapper.start()) publish(event);
       publishMapped({
@@ -155,6 +268,7 @@ export class SideChatRunService {
         content: input.content,
         media: input.attachments?.map(({ data: _data, ...attachment }) => attachment),
         timestamp: Date.now(),
+        ...(input.clientMessageId ? { metadata: { clientMessageId: input.clientMessageId } } : {}),
       });
       this.options.agentRunner.registerExternalWebchatRun(
         run.executionConversationId,
@@ -171,7 +285,28 @@ export class SideChatRunService {
         },
       );
       const snapshot = this.options.manager.getExecutionSnapshot(run.sideChatId, run.clientInstanceId);
-      const externalAgent = config.agentId ? getExternalAgent(config.agentId) : undefined;
+      if (!externalAgent) {
+        stopSteerEvents = snapshot.runtime.setOnMessageAppended((message) => {
+          const userMsg = message as {
+            role?: string;
+            content?: unknown;
+            media?: UserTurnAttachment[];
+            timestamp?: number;
+            turnId?: string;
+            metadata?: { steered?: boolean; clientMessageId?: string };
+          };
+          if (userMsg.role !== 'user' || userMsg.turnId !== run.runId || !userMsg.metadata?.steered) {
+            return;
+          }
+          publishMapped({
+            type: 'user_message',
+            content: userMsg.content,
+            media: userMsg.media,
+            timestamp: userMsg.timestamp ?? Date.now(),
+            metadata: userMsg.metadata,
+          });
+        });
+      }
       const result = externalAgent
         ? await runSideChatExternalTurn({
             executionConversationId: run.executionConversationId,
@@ -181,6 +316,7 @@ export class SideChatRunService {
             workspacePath: snapshot.workspacePath,
             content: input.content,
             attachments: input.attachments,
+            clientMessageId: input.clientMessageId,
             modelRef: config.modelRef,
             thinkingLevel: config.thinkingLevel,
             serviceTier: config.serviceTier,
@@ -191,6 +327,10 @@ export class SideChatRunService {
             },
             abortSignal: run.abortController.signal,
             onEvent: publishMapped,
+            registerSteerHandler: (handler) => {
+              run.steerExternal = handler;
+              run.resolveExternalReady();
+            },
           })
         : await this.options.getAgentService().runEphemeralTurn({
             executionConversationId: run.executionConversationId,
@@ -224,6 +364,9 @@ export class SideChatRunService {
       for (const event of mapper.error(formatted)) publish(event);
       for (const event of mapper.end('error', message)) publish(event);
     } finally {
+      stopSteerEvents?.();
+      run.steerExternal = null;
+      run.resolveExternalReady();
       this.options.agentRunner.unregisterExternalWebchatRun(run.executionConversationId, run.runId);
       this.activeBySideChat.delete(run.sideChatId);
       try {

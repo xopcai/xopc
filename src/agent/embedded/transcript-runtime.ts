@@ -66,6 +66,7 @@ export class InMemoryTranscriptRuntime implements EmbeddedTranscriptRuntime {
   private readonly compactor = new SessionCompactor();
   private readonly compactionRows = new Map<string, XopcTranscriptCompactionEntry>();
   private baselineEntryCount = 0;
+  private onMessageAppended?: (message: AgentMessage) => void;
 
   constructor(params: {
     runtimeId: string;
@@ -93,6 +94,19 @@ export class InMemoryTranscriptRuntime implements EmbeddedTranscriptRuntime {
       }
     }
     this.captureBaseline();
+    const baseAppend = this.sessionManager.appendMessage.bind(this.sessionManager);
+    this.sessionManager.appendMessage = ((message: Parameters<SessionManager['appendMessage']>[0]) => {
+      const id = baseAppend(message);
+      this.onMessageAppended?.(message as AgentMessage);
+      return id;
+    }) as SessionManager['appendMessage'];
+  }
+
+  setOnMessageAppended(listener?: (message: AgentMessage) => void): () => void {
+    this.onMessageAppended = listener;
+    return () => {
+      if (this.onMessageAppended === listener) this.onMessageAppended = undefined;
+    };
   }
 
   openSessionManager(_cwd: string): SessionManager {

@@ -336,6 +336,31 @@ export function pendingTranscriptReferencesMediaUri(conversationId: string, uri:
   return pending?.media?.some((ref) => ref.uri === uri.trim()) === true;
 }
 
+function consumeSteeringTranscript(
+  conversationId: string,
+  message: AgentMessage,
+): TranscriptUserMessage | undefined {
+  const steering = pendingSteeringTranscripts.get(conversationId);
+  if (!steering?.length) return undefined;
+  const text = messageTextForPendingCompare(message).trim();
+  const exact = steering.findIndex(entry => entry.queuedText === text);
+  const index = exact >= 0 ? exact : steering.findIndex(entry => pendingMatchesMessage(entry.message, message));
+  if (index < 0) return undefined;
+  const [pending] = steering.splice(index, 1);
+  if (steering.length === 0) pendingSteeringTranscripts.delete(conversationId);
+  return pending!.message;
+}
+
+export function transformSteeringUserMessageForPersistence(
+  conversationId: string | undefined,
+  message: AgentMessage,
+): AgentMessage {
+  if (!conversationId || (message as { role?: string }).role !== 'user') {
+    return message;
+  }
+  return consumeSteeringTranscript(conversationId, message) ?? message;
+}
+
 export function transformUserMessageForPersistence(
   conversationId: string | undefined,
   message: AgentMessage,
@@ -349,15 +374,8 @@ export function transformUserMessageForPersistence(
       pendingTranscriptBySession.delete(conversationId);
       return pending;
     }
-    const steering = pendingSteeringTranscripts.get(conversationId);
-    const text = messageTextForPendingCompare(message).trim();
-    const exact = steering?.findIndex(entry => entry.queuedText === text) ?? -1;
-    const index = exact >= 0 ? exact : steering?.findIndex(entry => pendingMatchesMessage(entry.message, message)) ?? -1;
-    if (steering && index >= 0) {
-      const [pending] = steering.splice(index, 1);
-      if (steering.length === 0) pendingSteeringTranscripts.delete(conversationId);
-      return pending!.message;
-    }
+    const steered = consumeSteeringTranscript(conversationId, message);
+    if (steered) return steered;
   }
   assertTranscriptUserMessage(message);
   return message;

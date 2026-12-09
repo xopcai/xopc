@@ -712,6 +712,8 @@ export const sideChatInputsBodySchema = z.object(
     clientInstanceId: z.string().optional().catch(undefined),
     content: z.string().catch(''),
     attachments: z.array(z.unknown()).optional().catch(undefined),
+    delivery: z.enum(['next', 'steer']).optional().catch(undefined),
+    clientMessageId: z.string().trim().min(1).max(128).optional().catch(undefined),
   },
   { message: 'content or attachments are required' },
 );
