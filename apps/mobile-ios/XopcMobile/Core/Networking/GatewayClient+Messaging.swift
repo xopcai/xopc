@@ -38,7 +38,7 @@ extension GatewayClient {
             envelope = try await request(path: inputPath, queryItems: compact, method: "POST", body: body)
         } catch let error as GatewayClientError where error.isConnectionInterruption && RouteKind.isP2pLink(url: configuration.baseURL) {
             try Task.checkCancellation()
-            let receiptPath = "\(sessionPath)/input-receipts/\(try pathSegment(clientMessageID))"
+            let receiptPath = try "\(sessionPath)/input-receipts/\(pathSegment(clientMessageID))"
             let saved: GatewayEnvelope<SessionCommandResult>? = try? await request(path: receiptPath, queryItems: compact, timeout: 4)
             try Task.checkCancellation()
             guard let saved, saved.isSuccessful, let result = saved.payload,
