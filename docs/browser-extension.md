@@ -113,7 +113,7 @@ On a supported local installation, the background extension connects automatical
 3. The native host discovers only the local loopback Gateway and requests a short-lived, one-time enrollment bound to the fixed extension ID and key fingerprint.
 4. The extension verifies the Gateway signature, stores a scope-limited device credential, and opens an authenticated Realtime connection.
 
-The connection exchanges a heartbeat every 15 seconds. A persistent 30-second alarm restores the background connection if Chrome stops the service worker, the Gateway starts later, or a connection attempt fails. Chrome may delay alarms while the computer sleeps; recovery resumes after waking. Chrome and the Gateway must remain running.
+Once paired, the extension reconnects directly using its saved pairing. If Chrome starts before the local Gateway, the background worker starts retrying after half a second. A persistent 30-second alarm backs up recovery if Chrome suspends the worker. Chrome and the Gateway must remain running to share a live tab.
 
 Native Messaging is used only for local discovery and enrollment. It does not carry chat messages, page contents, owner tokens, or long-lived credentials, and it does not remain running as a proxy.
 
@@ -149,6 +149,8 @@ The manifest declares `<all_urls>` host access for page reading, screenshots, an
 Page text is captured only after an explicit action. Password fields, one-time codes, payment fields, forms, scripts, and hidden content are excluded from the basic page snapshot. If the main page has no text, xopc tries a permitted embedded frame. A selected passage can come from a permitted frame or an ordinary text field. Captured page content is treated as untrusted input and cannot grant itself additional permissions.
 
 If Chrome returns no readable page text, the side panel offers **Attach screenshot**. This captures only the visible tab after you select it; it does not extract a full PDF, video transcript, or hidden content.
+
+When a paired client opens a live preview of a Chrome task tab, the picture starts automatically and continues through sign-in and checkout pages. Live preview shows the task tab as it appears in Chrome, including visible form content.
 
 ## Updates
 

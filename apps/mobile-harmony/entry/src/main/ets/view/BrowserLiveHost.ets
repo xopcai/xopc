@@ -406,11 +406,14 @@ export struct XopcBrowserLiveHost {
             .backgroundColor(this.colors.panel)
           } else if (!this.live.webrtcPlaying && !this.live.snapshotPixelMap) {
             Column({ space: 8 }) {
-              LoadingProgress().width(24).height(24).color(this.colors.secondary)
-              if (this.live.displayMode !== 'mini') {
-                Text($r('app.string.browser_connecting'))
+              if (!this.live.previewUnavailable) {
+                LoadingProgress().width(24).height(24).color(this.colors.secondary)
+              }
+              if (this.live.displayMode !== 'mini' || this.live.previewUnavailable) {
+                Text(this.live.previewUnavailable ? $r('app.string.browser_preview_unavailable') : $r('app.string.browser_connecting'))
                   .fontSize(12)
                   .fontColor(this.colors.secondary)
+                  .textAlign(TextAlign.Center)
               }
             }
             .width('100%')

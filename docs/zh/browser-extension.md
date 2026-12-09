@@ -124,7 +124,7 @@ pnpm run dev -- browser extension install
 3. native host 只发现 loopback Gateway，并申请绑定固定扩展 ID 与公钥指纹的短时、一次性 enrollment。
 4. 扩展验证 Gateway 签名，保存 scope 受限的设备凭据，并建立已认证 Realtime 连接。
 
-连接每 15 秒交换心跳，并保留一个每 30 秒触发的后台恢复闹钟。当 Chrome 回收后台 worker、Gateway 晚于 Chrome 启动或连接失败时，扩展会自动重试。电脑休眠期间 Chrome 可能延迟闹钟，唤醒后恢复连接；Chrome 和 Gateway 需要保持运行。
+配对成功后，扩展直接使用已保存的配对信息重连。如果 Chrome 先于本机 Gateway 启动，后台会在半秒后开始重试。Chrome 回收后台 worker 时，每 30 秒触发的闹钟会兜底恢复连接。共享实时标签页期间，Chrome 和 Gateway 需要保持运行。
 
 Native Messaging 只用于本机发现和 enrollment，不承载聊天正文、页面内容、owner token 或长期凭据，也不会常驻充当消息代理。
 
@@ -160,6 +160,8 @@ Manifest 把 HTTP/HTTPS 声明为可选站点权限，因此 Chrome 可以按 or
 只有用户明确操作后才采集页面文字。基础页面快照会排除密码、一次性验证码、支付字段、表单、脚本和隐藏内容。如果主页面没有正文，xopc 会尝试读取已获权限的 iframe。选文可以来自已授权的 iframe 或普通文本框。网页内容始终作为不可信输入，不能通过页面文字为自己提升权限。
 
 如果 Chrome 没有返回可读的页面正文，侧栏会提供 **附加截图**。点击后只采集当前可见的标签页，不会提取完整 PDF、视频字幕或隐藏内容。
+
+已配对的客户端打开 Chrome 任务标签的实时预览时，画面会自动开始。浏览登录、验证码和结算页面时，预览会继续显示 Chrome 中的实际画面，包括可见的表单内容。
 
 ## 更新扩展
 

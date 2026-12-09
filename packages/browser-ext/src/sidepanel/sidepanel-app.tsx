@@ -360,7 +360,7 @@ export function SidePanelApp({ initialLocale, initialTheme }: SidePanelAppProps)
             ) : null}
             {!preview.sharing ? (
               <p className="muted">
-                {locale === 'zh-CN' ? '在任务标签上点一下工具栏的 xopc 图标即可共享。' : 'Click the xopc toolbar icon once on the task tab to share it.'}
+                {locale === 'zh-CN' ? '正在连接当前任务的 Chrome 标签页。' : 'Connecting to the Chrome tab for this task.'}
               </p>
             ) : null}
           </div>

@@ -142,6 +142,16 @@ describe('browserLiveCoordinate', () => {
     expect(parseBrowserLiveUpdatedEvent({ available: true })).toBeUndefined();
   });
 
+  it('preserves the current Chrome preview target when it changes within the same browser session', () => {
+    const status = { conversationId: 'conv-42', available: true, mode: 'extension',
+      status: 'running', browserSessionId: 'same-session', url: 'https://accounts.example.com' };
+    const before = parseBrowserLiveUpdatedEvent({ ...status, previewTargetId: 'document-a' });
+    const after = parseBrowserLiveUpdatedEvent({ ...status, previewTargetId: 'document-b' });
+    expect(before?.status.previewTargetId).toBe('document-a');
+    expect(after?.status.previewTargetId).toBe('document-b');
+    expect(after?.status.browserSessionId).toBe(before?.status.browserSessionId);
+  });
+
   it('snaps mini PiP cards to the nearest safe viewport corner', () => {
     const topLeft = snapPipCorner(30, 80, 120, 240, 400, 850, 48, 34, 12);
     expect(topLeft).toEqual({ x: 12, y: 60 });

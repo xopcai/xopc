@@ -53,7 +53,6 @@ export interface ManagedBrowserLiveSnapshot {
   stopped?: boolean;
   takeoverPending?: boolean;
   approvalPending?: boolean;
-  sensitive?: boolean;
   outcome?: 'completed' | 'stopped' | 'incomplete';
   runId?: string;
   driver?: BrowserActivityDriver;
@@ -127,7 +126,6 @@ interface ManagedLiveEntry {
   handle: ManagedBrowserLiveHandle;
   url: string;
   title: string;
-  sensitive?: boolean;
   controlEpoch: number;
   controlOwner?: ControlLease;
   takeoverPending?: boolean;
@@ -228,19 +226,18 @@ export class ManagedBrowserLiveRuntime {
 
   setSource(
     conversationId: string,
-    source: { browserSessionId: string; handle: ManagedBrowserLiveHandle; url: string; title: string; driver?: BrowserActivityDriver; sensitive?: boolean },
+    source: { browserSessionId: string; handle: ManagedBrowserLiveHandle; url: string; title: string; driver?: BrowserActivityDriver },
   ): void {
     const existing = this.entries.get(conversationId);
     const runId = this.deps.getActiveRunId?.(conversationId);
     if (existing && existing.browserSessionId === source.browserSessionId && !existing.closed
       && (!existing.stopped || runId === existing.runId)) {
-      const changed = existing.url !== source.url || existing.title !== source.title || existing.sensitive !== source.sensitive
+      const changed = existing.url !== source.url || existing.title !== source.title
         || Boolean(runId && existing.runId !== runId);
       if (runId) existing.runId = runId;
       existing.handle = source.handle;
       existing.url = source.url;
       existing.title = source.title;
-      existing.sensitive = source.sensitive;
       if (changed) this.emitStatusChanged(conversationId);
       return;
     }
@@ -253,7 +250,6 @@ export class ManagedBrowserLiveRuntime {
       handle: source.handle,
       url: source.url,
       title: source.title,
-      sensitive: source.sensitive,
       controlEpoch: 0,
       screencastGeneration: 0,
       lastFramePollAt: 0,
@@ -368,7 +364,6 @@ export class ManagedBrowserLiveRuntime {
       stopped: entry.stopped,
       takeoverPending: entry.takeoverPending,
       approvalPending: Boolean(entry.runId && activeBrowserApproval(conversationId, entry.runId)),
-      sensitive: entry.sensitive || (entry.handle.getUrl() || entry.url) !== entry.url,
       ...(entry.runId ? { runId: entry.runId } : {}),
       ...(entry.driver ? { driver: entry.driver } : {}),
       browserSessionId: entry.browserSessionId,

@@ -1,7 +1,5 @@
-import type { BrowserActionInput } from '@xopcai/browser-control-contract';
 import {
   BROWSER_PREVIEW_LEASE_MS,
-  BROWSER_PREVIEW_SENSITIVE_PATH,
   type BrowserPreviewClientMessage,
   type BrowserPreviewServerMessage,
 } from '@xopcai/realtime-protocol';
@@ -9,11 +7,13 @@ import {
 import { startPreviewDocument, type PreviewDocumentMessage } from './preview-document';
 import { automationSessions } from './session-manager';
 import { gatewayFetch } from './sidepanel/auth';
+import { captureScreenshot } from './cdp';
 
 type PreviewRequest = Extract<BrowserPreviewServerMessage, { type: 'requested' }>;
 type Viewer = PreviewRequest & { verified?: true; active?: true; snapshot?: string; uploading?: boolean };
 
 const CAPTURE_START_TIMEOUT_MS = 5_000;
+const CAPTURE_INTERVAL_MS = 250;
 
 export function installBrowserPreview(send: (message: BrowserPreviewClientMessage) => void) {
   if (!chrome.action?.onClicked || !chrome.runtime.onConnect) return;
@@ -23,6 +23,7 @@ export function installBrowserPreview(send: (message: BrowserPreviewClientMessag
   let publisher: chrome.runtime.Port | undefined;
   let captureId: string | undefined;
   let captureTimeout: ReturnType<typeof setTimeout> | undefined;
+  let frameTimer: ReturnType<typeof setTimeout> | undefined;
   let captureReady = false;
 
   function notify(message: BrowserPreviewClientMessage): void {
@@ -33,14 +34,11 @@ export function installBrowserPreview(send: (message: BrowserPreviewClientMessag
     const tabId = target?.tabId;
     if (tabId === undefined) return;
     const sharing = captureReady && viewers.size > 0;
-    const ready = [...viewers.values()].some(viewer => viewer.verified);
     const zh = chrome.i18n.getUILanguage().startsWith('zh');
     const title = sharing ? (zh ? '查看或停止浏览器共享' : 'View or stop browser sharing')
-      : ready ? (zh ? '点击开始共享任务标签' : 'Click to start sharing the task tab')
-        : chrome.i18n.getMessage('appName') || 'xopc';
+      : chrome.i18n.getMessage('appName') || 'xopc';
     void chrome.action.setTitle({ tabId, title }).catch(() => {});
-    void chrome.action.setBadgeText({ tabId, text: sharing ? '●' : ready ? '▶' : '' }).catch(() => {});
-    void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: sharing || !ready }).catch(() => {});
+    void chrome.action.setBadgeText({ tabId, text: sharing ? '●' : '' }).catch(() => {});
   }
 
   function clear(inform: boolean): void {
@@ -48,6 +46,8 @@ export function installBrowserPreview(send: (message: BrowserPreviewClientMessag
     viewers.clear();
     clearTimeout(captureTimeout);
     captureTimeout = undefined;
+    clearTimeout(frameTimer);
+    frameTimer = undefined;
     captureReady = false;
     updateToolbar();
     target = undefined;
@@ -90,7 +90,7 @@ export function installBrowserPreview(send: (message: BrowserPreviewClientMessag
       documentId = frame.documentId;
       viewer.verified = true;
       if (captureReady) accept(viewer);
-      else updateToolbar();
+      else if (!captureId) startCapture(message, frame.documentId);
     } catch { remove(message.requestId, true); }
   }
 
@@ -101,34 +101,41 @@ export function installBrowserPreview(send: (message: BrowserPreviewClientMessag
     updateToolbar();
   }
 
-  chrome.action.onClicked.addListener(tab => {
-    const current = target;
-    const targetDocument = documentId;
-    if (!current || !targetDocument || current.tabId !== tab.id || captureReady) {
-      if (tab.id !== undefined) void chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
-      return;
-    }
-    if (captureId) return;
-    const first = [...viewers.values()].find(viewer => viewer.verified);
-    if (!first) return;
-    if (!ownsTab(current)) { clear(true); return; }
-    captureId = first.requestId;
+  function startCapture(request: PreviewRequest, targetDocument: string): void {
+    captureId = request.requestId;
     clearTimeout(captureTimeout);
     captureTimeout = setTimeout(() => {
-      if (target === current && captureId === first.requestId && !captureReady) clear(true);
+      if (captureId === request.requestId && !captureReady) clear(true);
     }, CAPTURE_START_TIMEOUT_MS);
-    chrome.tabCapture.getMediaStreamId({ targetTabId: current.tabId, consumerTabId: current.tabId }, id => {
-      if (target !== current || captureId !== first.requestId) return;
-      if (!id || chrome.runtime.lastError || !ownsTab(current)) { clear(true); return; }
-      void chrome.scripting.executeScript({ target: { tabId: current.tabId, documentIds: [targetDocument] },
-        func: startPreviewDocument,
-        args: [first.requestId, id, current.origin, BROWSER_PREVIEW_LEASE_MS, BROWSER_PREVIEW_SENSITIVE_PATH.source],
-      })
-        .then(results => {
-          if (target === current && captureId === first.requestId && results?.[0]?.result === false) clear(true);
-        })
-        .catch(() => { if (target === current) clear(true); });
-    });
+    void chrome.scripting.executeScript({ target: { tabId: request.tabId, documentIds: [targetDocument] },
+      func: startPreviewDocument,
+      args: [request.requestId, request.origin, BROWSER_PREVIEW_LEASE_MS],
+    }).then(results => {
+      if (captureId === request.requestId && results?.[0]?.result !== true) clear(true);
+    }).catch(() => { if (captureId === request.requestId) clear(true); });
+  }
+
+  async function publishFrame(current: PreviewRequest, port: chrome.runtime.Port): Promise<void> {
+    if (publisher !== port || target !== current) return;
+    if (!ownsTab(current) || !documentId) { clear(true); return; }
+    const scope = { tabId: current.tabId, documentIds: [documentId] };
+    try {
+      const jpeg = await captureScreenshot(current.tabId, { format: 'jpeg', quality: 60 });
+      if (publisher !== port || target !== current) return;
+      if (!ownsTab(current)) { clear(true); return; }
+      // Bind the captured frame to the same document, including across same-origin navigation.
+      const [frame] = await chrome.scripting.executeScript({ target: scope, func: () => location.origin });
+      if (publisher !== port || target !== current) return;
+      if (frame?.documentId !== documentId || frame?.result !== current.origin || !ownsTab(current)) { clear(true); return; }
+      if (jpeg.length <= 1_500_000) port.postMessage({ type: 'frame', jpeg });
+      frameTimer = setTimeout(() => { void publishFrame(current, port); }, CAPTURE_INTERVAL_MS);
+    } catch {
+      if (publisher === port && target === current) clear(true);
+    }
+  }
+
+  chrome.action.onClicked.addListener(tab => {
+    if (tab.id !== undefined) void chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
   });
 
   chrome.tabs?.onRemoved?.addListener(tabId => {
@@ -175,10 +182,12 @@ export function installBrowserPreview(send: (message: BrowserPreviewClientMessag
     port.onMessage.addListener((message: PreviewDocumentMessage) => {
       if (publisher !== port || target !== current) return;
       if (message.type === 'ready') {
+        if (captureReady) return;
         clearTimeout(captureTimeout);
         captureTimeout = undefined;
         captureReady = true;
         for (const viewer of viewers.values()) accept(viewer);
+        void publishFrame(current, port);
         return;
       }
       const viewer = viewers.get(message.requestId);
@@ -216,33 +225,5 @@ export function installBrowserPreview(send: (message: BrowserPreviewClientMessag
       if (target?.tabId === tabId) clear(true);
     },
     clear: () => clear(false),
-    async stopBeforeAction(input: BrowserActionInput): Promise<void> {
-      if (!target || target.browserSessionId !== input.sessionId
-        || !['navigate', 'tabs', 'close', 'fill', 'upload'].includes(input.action)
-        || input.action === 'tabs' && input.operation === 'list') return;
-      const port = publisher;
-      if (!port) { clear(true); return; }
-      const current = target;
-      try {
-        await new Promise<void>((resolve, reject) => {
-          const onDisconnect = () => { clearTimeout(deadline); resolve(); };
-          const deadline = setTimeout(() => {
-            port.onDisconnect.removeListener(onDisconnect);
-            if (input.action === 'close') resolve();
-            else reject(new Error('Wait for Chrome to stop sharing this browser preview before retrying.'));
-          }, 1000);
-          port.onDisconnect.addListener(onDisconnect);
-          try {
-            port.postMessage({ type: 'stop' });
-          } catch {
-            clearTimeout(deadline);
-            port.onDisconnect.removeListener(onDisconnect);
-            resolve();
-          }
-        });
-      } finally {
-        if (target === current) clear(true);
-      }
-    },
   };
 }
