@@ -190,6 +190,32 @@ describe('EmbeddedRunRegistry', () => {
     expect(abort).toHaveBeenCalledOnce();
     current.release();
   });
+
+  it('injects async handle completion mid-turn as hidden steer context without aborting commandYield', async () => {
+    const registry = new EmbeddedRunRegistry();
+    const lease = registry.acquire(identity);
+    const sendCustomMessage = vi.fn().mockResolvedValue(undefined);
+    await lease.attach({ sendCustomMessage } as never, vi.fn());
+    const yieldSignal = registry.getCommandYieldSignal(identity.conversationId, identity.runId);
+    try {
+      expect(await registry.injectAsyncCompletionByConversationId(
+        identity.conversationId,
+        '<async_handle_completed id="h-1">done</async_handle_completed>',
+        { handleId: 'h-1', kind: 'subagent' },
+        identity.runId,
+      )).toBe(true);
+      expect(sendCustomMessage).toHaveBeenCalledWith(
+        {
+          customType: 'async_handle_completion',
+          content: '<async_handle_completed id="h-1">done</async_handle_completed>',
+          display: false,
+          details: { handleId: 'h-1', kind: 'subagent' },
+        },
+        { deliverAs: 'steer', triggerTurn: true },
+      );
+      expect(yieldSignal?.aborted).toBe(false);
+    } finally { lease.release(); }
+  });
 });
 
 it('propagates explicit user cancellation through the execution lease', async () => {

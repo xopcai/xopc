@@ -420,7 +420,9 @@ function titleForEntry(params: {
 function isHiddenVoiceMessageRow(row: TranscriptStoredRow): boolean {
   return isVoiceConversationMessage(row)
     || (isTranscriptCustomMessageEntry(row) && row.display === false
-      && (row.customType === VOICE_TRANSCRIPT_TYPE || row.customType === VOICE_AGENT_INSTRUCTION_TYPE));
+      && (row.customType === VOICE_TRANSCRIPT_TYPE
+        || row.customType === VOICE_AGENT_INSTRUCTION_TYPE
+        || row.customType === 'async_handle_completion'));
 }
 
 function isDisplayMessageRow(row: TranscriptStoredRow): boolean {
