@@ -1291,6 +1291,16 @@ struct AssistantView<Dock: View>: View {
             generatedMediaRows(unanchored, maximumWidth: maximumMessageWidth, viewportHeight: viewportHeight)
         }
         timelineActivity
+        timelineBrowserActivity
+        ForEach(state.answeredSecretRequests) { secretRequest in
+            SecretRequestAnsweredRow(request: secretRequest)
+        }
+        handoffOutgoingBanner
+        timelineBottomMarker(scroller: scroller, viewportHeight: viewportHeight)
+    }
+
+    @ViewBuilder
+    private var timelineBrowserActivity: some View {
         if let conversation, !conversation.isDraft, let status = activeBrowserLiveStatus,
            status.available, status.resolvedStatus != .ended
         {
@@ -1310,11 +1320,6 @@ struct AssistantView<Dock: View>: View {
                 }
             )
         }
-        ForEach(state.answeredSecretRequests) { secretRequest in
-            SecretRequestAnsweredRow(request: secretRequest)
-        }
-        handoffOutgoingBanner
-        timelineBottomMarker(scroller: scroller, viewportHeight: viewportHeight)
     }
 
     @ViewBuilder
@@ -2188,7 +2193,8 @@ struct AssistantView<Dock: View>: View {
                         }
                         Spacer(minLength: 0)
                         if let browserStatus = activeBrowserLiveStatus, browserStatus.available,
-                           !(browserStatus.mode == .extension && browserStatus.resolvedStatus == .needsUser) {
+                           !(browserStatus.mode == .extension && browserStatus.resolvedStatus == .needsUser)
+                        {
                             BrowserLiveHeaderButton(status: browserStatus, action: openBrowserLiveFromHeader)
                         }
                         headerButton("语音通话", icon: Image(systemName: "phone"), action: startRealtimeVoice)
@@ -2215,7 +2221,8 @@ struct AssistantView<Dock: View>: View {
                     }
                     HStack(spacing: 8) {
                         if let browserStatus = activeBrowserLiveStatus, browserStatus.available,
-                           !(browserStatus.mode == .extension && browserStatus.resolvedStatus == .needsUser) {
+                           !(browserStatus.mode == .extension && browserStatus.resolvedStatus == .needsUser)
+                        {
                             BrowserLiveHeaderButton(status: browserStatus, action: openBrowserLiveFromHeader)
                         }
                     }
