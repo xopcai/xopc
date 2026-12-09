@@ -218,7 +218,9 @@ actor XopcLinkTransport {
             let taken = pointer
             pointer = nil
             lock.unlock()
-            if let taken { closer(taken) }
+            if let taken {
+                closer(taken)
+            }
         }
     }
 
