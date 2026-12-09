@@ -17,6 +17,7 @@ import type { AgentService } from '../../agent/service.js';
 import type { ChannelManager } from '../../channels/manager.js';
 import type { SessionIndex } from '../../session/index.js';
 import { onConnectionWaitChanged } from '../../storage/sqlite/connection-wait-repository.js';
+import { registerAsyncHandleHostHooks } from '../../agent/async-handles/wakeup.js';
 import {
   canAccessExternalInteraction,
   getActiveExternalInteractionSnapshot,
@@ -140,6 +141,7 @@ export class GatewayAgentRunner {
   readonly secretRequests: SecretRequests;
   private readonly reactions = new AgentReactionService();
   private readonly unsubscribeConnectionWait: () => void;
+  private readonly unsubscribeAsyncHandles: () => void;
 
   constructor(opts: GatewayAgentRunnerOptions) {
     this.opts = opts;
@@ -153,6 +155,44 @@ export class GatewayAgentRunner {
       const revision = this.inputs.snapshot(conversationId).revision;
       opts.emit('session.connection-wait.changed', { conversationId, revision });
       opts.publishRealtime('sessions', 'session.connection-wait.changed', { conversationId, revision });
+    });
+    this.unsubscribeAsyncHandles = registerAsyncHandleHostHooks({
+      onIdleWakeup: async (conversationId, handle, messageText) => {
+        if (!conversationId || this.hasActiveRun(conversationId) || this.inputs.isAcceptingInput(conversationId)) {
+          return false;
+        }
+        const state = this.inputs.snapshot(conversationId);
+        if (state.activeRunId) return false;
+        const exists = Boolean(await opts.sessionIndex.getSessionMetadata(conversationId));
+        if (!exists) return false;
+        const res = await this.submitSessionInput({
+          conversationId,
+          clientMessageId: `async-handle:${handle.id}`,
+          delivery: 'next',
+          content: messageText,
+          origin: { type: 'system', source: 'internal' },
+        });
+        return res.ok;
+      },
+      onChanged: (conversationId, handle, runningHandles) => {
+        const payload = {
+          conversationId,
+          handleId: handle.id,
+          kind: handle.kind,
+          status: handle.status,
+          activeCount: runningHandles.length,
+          handles: runningHandles.map((item) => ({
+            id: item.id,
+            kind: item.kind,
+            label: item.label,
+            status: item.status,
+            createdAtMs: item.createdAtMs,
+            durationMs: item.durationMs,
+          })),
+        };
+        opts.emit('session.async-handles.changed', payload);
+        opts.publishRealtime('sessions', 'session.async-handles.changed', payload);
+      },
     });
     this.inputs = new SessionInputCoordinator({
       beforeExecute: async input => {
@@ -326,6 +366,7 @@ export class GatewayAgentRunner {
     this.nextTurnSuggestions.dispose();
     this.ephemeralClarifications.dispose();
     this.unsubscribeConnectionWait();
+    this.unsubscribeAsyncHandles();
   }
 
   registerExternalWebchatRun(

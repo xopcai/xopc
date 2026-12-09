@@ -5,6 +5,7 @@ import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 
 import type { CommandIsolation } from '../commands/command-isolation.js';
 import { commandRegistry, commandTimeout } from '../commands/command-registry.js';
+import { asyncHandleRegistry } from '../async-handles/registry.js';
 import { getSessionInteractionPolicy } from '../session/interaction-policy.js';
 import { evaluateExecPolicy } from '../sandbox/exec-policy.js';
 import { getEmbeddedCommandYieldSignal } from '../embedded/runs.js';
@@ -46,8 +47,19 @@ export function createManagedJobTool(
         if (input.action === 'stdin' && !registry.write(owner, input.jobId, input.chars, input.end)) {
           return result({ status: 'failed', error: 'Job is unavailable or stdin is closed' });
         }
-        const job = input.action === 'wait' ? await registry.wait(owner, input.jobId, input.waitMs, signal, getEmbeddedCommandYieldSignal())
-          : input.action === 'cancel' ? await registry.cancel(owner, input.jobId) : registry.get(owner, input.jobId);
+        const releaseConsumer = input.action === 'wait' || input.action === 'cancel'
+          ? asyncHandleRegistry().beginConsuming(owner, [input.jobId])
+          : undefined;
+        let job;
+        try {
+          job = input.action === 'wait' ? await registry.wait(owner, input.jobId, input.waitMs, signal, getEmbeddedCommandYieldSignal())
+            : input.action === 'cancel' ? await registry.cancel(owner, input.jobId) : registry.get(owner, input.jobId);
+          if (job && job.status !== 'running') {
+            asyncHandleRegistry().acknowledge(owner, [input.jobId]);
+          }
+        } finally {
+          releaseConsumer?.();
+        }
         return result(job ?? { status: 'failed', error: 'Managed job not found' });
       }
       const command = input.command.trim();
@@ -62,8 +74,10 @@ export function createManagedJobTool(
       });
       if (!policy.allowed) return result({ status: 'blocked', error: `Command blocked: ${policy.reason}` });
       const env = prepareEnv ? await prepareEnv(policy.sanitizedEnv, policy.effectiveCwd) : policy.sanitizedEnv;
-      return result(await registry.start({ owner, command, cwd: policy.effectiveCwd, env: { ...env, COLUMNS: '200' },
-        tty: input.tty, workspace, isolation, timeoutMs: commandTimeout(input.maxRuntimeMs, policy.timeoutMs), snapshot: true, signal }));
+      const started = await registry.start({ owner, command, cwd: policy.effectiveCwd, env: { ...env, COLUMNS: '200' },
+        tty: input.tty, workspace, isolation, timeoutMs: commandTimeout(input.maxRuntimeMs, policy.timeoutMs), snapshot: true, signal });
+      asyncHandleRegistry().trackCommand(owner, started, { detached: true });
+      return result(started);
     },
   } as AgentTool;
 }

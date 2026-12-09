@@ -46,6 +46,7 @@ const NON_SECRET_CONSUMING_TOOLS = new Set([
   'clarify',
   'delegate_task',
   'delegate_subagent',
+  'wait_async',
   'send_message',
   'todo',
   'update_plan',

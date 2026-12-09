@@ -40,6 +40,7 @@ import {
 
 import { createLogger } from '../../utils/logger.js';
 import { acquireEmbeddedRunLease, EmbeddedRunConflictError, restoreEmbeddedSteeringImages } from './runs.js';
+import { ensureEmbeddedAsyncHandleWakeup } from '../async-handles/wakeup.js';
 import { projectSourceContextsForLlm } from '../source-context/source-context-projection.js';
 import { projectRepeatedReadResults, retainReadProjectionDetails } from '../memory/repeated-read-projection.js';
 import { subscribeEmbeddedSessionEvents, lastAssistantPlainText } from './subscribe-session.js';
@@ -501,6 +502,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     preparationTimings.runnerAcquireMs = performance.now() - runnerStartedAt;
     const { session, reused, piSm } = runner;
     await runLease.attach(session, async () => session.abort());
+    ensureEmbeddedAsyncHandleWakeup();
     const turnDeadline = new AbortController();
     const runAbortSignal = AbortSignal.any([
       runLease.signal, turnDeadline.signal, ...(params.abortSignal ? [params.abortSignal] : []),
