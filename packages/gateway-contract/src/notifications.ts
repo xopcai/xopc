@@ -1,7 +1,12 @@
 import { z } from 'zod';
 
 export const NotificationTargetSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('chat'), conversationId: z.string().min(1), assistant: z.boolean().optional() }),
+  z.object({
+    kind: z.literal('chat'),
+    conversationId: z.string().min(1),
+    assistant: z.boolean().optional(),
+    browserWaitId: z.string().min(1).max(160).optional(),
+  }),
   z.object({ kind: z.literal('task'), taskId: z.string().min(1) }),
   z.object({ kind: z.literal('home') }),
   z.object({
@@ -71,8 +76,10 @@ export function notificationTargetRoute(
   surface: NotificationSurface,
 ): string {
   switch (target.kind) {
-    case 'chat':
-      return target.assistant && surface === 'web' ? '/assistant' : `/chat/${encodeURIComponent(target.conversationId)}`;
+    case 'chat': {
+      const route = target.assistant && surface === 'web' ? '/assistant' : `/chat/${encodeURIComponent(target.conversationId)}`;
+      return target.browserWaitId ? `${route}?browserWait=${encodeURIComponent(target.browserWaitId)}` : route;
+    }
     case 'task':
       return `/tasks/${encodeURIComponent(target.taskId)}`;
     case 'home':

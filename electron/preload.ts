@@ -12,6 +12,7 @@ import type { NotificationTarget } from '@xopcai/gateway-contract';
 
 import type {
   BrowserBounds,
+  BrowserSiteLoginRequest,
   DesktopPetContentSize,
   DesktopPetCreateRequest,
   DesktopPetDragPoint,
@@ -188,6 +189,7 @@ const electronApi = {
       ipcRenderer.invoke('browser:confirm-handoff-switch', input),
     cancelHandoff: (input: { tabId: string }) =>
       ipcRenderer.invoke('browser:cancel-handoff', input),
+    siteLogin: (input: BrowserSiteLoginRequest) => ipcRenderer.invoke('browser:site-login', input),
     onEvent: (callback: (event: EmbeddedBrowserEvent) => void) => {
       const listener = (_event: unknown, value: EmbeddedBrowserEvent) => callback(value);
       ipcRenderer.on('browser:event', listener);

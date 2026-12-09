@@ -107,11 +107,14 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
     if (pendingBlob && !privacyPaused) void pumpFrame();
   }
 
-  function ensurePeer() {
-    if (peer) return peer;
-    peer = new RTCPeerConnection(cfg.ice || { iceServers: [] });
-    const transceiver = peer.addTransceiver(track, { direction: 'sendonly', streams: [stream] });
+  async function attachVideo(p) {
+    const transceiver = p.getTransceivers().find((item) => item.receiver.track.kind === 'video');
+    if (!transceiver) throw new Error('WebRTC offer has no video transceiver');
+    // Use the offered video section. An unassociated local transceiver is not added to an answer.
+    transceiver.direction = 'sendonly';
     sender = transceiver.sender;
+    await sender.replaceTrack(track);
+    sender.setStreams(stream);
     const codecs = (window.RTCRtpSender && RTCRtpSender.getCapabilities && RTCRtpSender.getCapabilities('video')?.codecs) || [];
     const h264 = codecs.filter((c) => String(c.mimeType || '').toLowerCase() === 'video/h264');
     if (h264.length && transceiver.setCodecPreferences) {
@@ -120,6 +123,11 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
       } catch {}
     }
     applySenderQuality(quality);
+  }
+
+  function ensurePeer() {
+    if (peer) return peer;
+    peer = new RTCPeerConnection(cfg.ice || { iceServers: [] });
 
     peer.onicecandidate = ({ candidate }) => {
       if (!candidate) return;
@@ -148,6 +156,11 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
 
     peer.onconnectionstatechange = () => {
       if (!peer) return;
+      if (peer.connectionState === 'connected' && !privacyPaused) {
+        // A static page may have finished painting before the receiver joined.
+        track.requestFrame?.();
+        ctx.drawImage(canvas, 0, 0);
+      }
       if (peer.connectionState === 'closed' || peer.connectionState === 'failed') {
         sendWs({ type: 'closed', reason: 'ended' });
       }
@@ -174,6 +187,7 @@ function buildPublisherHtml(wsUrl: string, token: string, ice: BrowserPreviewIce
           const p = ensurePeer();
           if (msg.signal.type === 'offer') {
             await p.setRemoteDescription(msg.signal);
+            await attachVideo(p);
             const answer = await p.createAnswer();
             await p.setLocalDescription(answer);
             sendWs({ type: 'signal', signal: { type: 'answer', sdp: p.localDescription.sdp } });

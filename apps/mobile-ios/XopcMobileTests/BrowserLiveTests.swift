@@ -337,4 +337,14 @@ struct BrowserLiveTests {
         #expect(state.selectedTab == .conversations)
         #expect(state.activeSessionConversation?.id == "conv-takeover-42")
     }
+
+    @Test @MainActor func gatewayBrowserWaitPushRefreshesOriginalChat() throws {
+        let data = Data(#"{"kind":"chat","conversationId":"conv-takeover-42","browserWaitId":"wait-1"}"#.utf8)
+        let target = try JSONDecoder().decode(MobilePushTarget.self, from: data)
+        #expect(target.isBrowserTakeover)
+        #expect(!MobilePushTarget(kind: "chat", conversationId: "conv-takeover-42").isBrowserTakeover)
+        let state = AppState()
+        state.openPushTarget(target, assistantConversationID: nil)
+        #expect(state.activeSessionConversation?.id == "conv-takeover-42")
+    }
 }

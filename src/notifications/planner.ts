@@ -246,10 +246,10 @@ function chatSchedulePlan(payload: unknown): NotificationPlan | null {
         type: 'chat.completed',
         target,
         priority: 'normal',
-        title: { en: 'Watch completed', zh: '定时监听已自动停止' },
+        title: { en: 'Watch completed', zh: '定时跟进已自动停止' },
         body: detail
           ? { en: detail, zh: detail }
-          : { en: 'The stop condition was satisfied.', zh: '已满足停止条件，监听自动结束。' },
+          : { en: 'The stop condition was satisfied.', zh: '已满足停止条件，跟进自动结束。' },
         payload: {
           scheduleId: schedule.id,
           ...(latestRun?.id ? { runId: latestRun.id } : {}),
@@ -275,8 +275,8 @@ function chatSchedulePlan(payload: unknown): NotificationPlan | null {
         target,
         priority: 'high',
         title: pausedByFailures
-          ? { en: 'Watch paused after failures', zh: '定时监听异常暂停' }
-          : { en: 'Watch check failed', zh: '定时监听检查失败' },
+          ? { en: 'Watch paused after failures', zh: '定时跟进因检查失败已暂停' }
+          : { en: 'Watch check failed', zh: '跟进检查失败' },
         body: detail
           ? { en: detail, zh: detail }
           : { en: 'Open the conversation to inspect the watch log.', zh: '打开对话查看检查记录与错误原因。' },
@@ -297,10 +297,10 @@ function chatSchedulePlan(payload: unknown): NotificationPlan | null {
         type: 'chat.completed',
         target,
         priority: 'normal',
-        title: { en: 'Watch expired', zh: '定时监听已到期结束' },
+        title: { en: 'Watch expired', zh: '定时跟进已到期结束' },
         body: detail
           ? { en: detail, zh: detail }
-          : { en: 'Reached configured expiration window.', zh: '已到达设定的有效期，监听自动结束。' },
+          : { en: 'Reached configured expiration window.', zh: '已到达设定的有效期，跟进自动结束。' },
         payload: {
           scheduleId: schedule.id,
           scheduleOutcome: 'expired',
@@ -321,7 +321,7 @@ function chatSchedulePlan(payload: unknown): NotificationPlan | null {
         type: 'chat.completed',
         target,
         priority: 'normal',
-        title: { en: 'Watch detected changes', zh: '定时监听发现新变化' },
+        title: { en: 'Watch detected changes', zh: '定时跟进发现新变化' },
         body: detail
           ? { en: detail, zh: detail }
           : { en: 'Sent a follow-up update to the conversation.', zh: '已派发最新变化到当前对话处理。' },

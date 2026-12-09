@@ -80,17 +80,17 @@ describe('notification routes', () => {
     });
   });
 
-  it('accepts only the device’s own mobile delivery acknowledgement', async () => {
-    createDevice({ id: 'phone-1', displayName: 'Phone', platform: 'harmonyos',
+  it.each(['android', 'ios', 'harmonyos'] as const)('only allows the %s device to acknowledge its browser takeover', async (platform) => {
+    createDevice({ id: 'phone-1', displayName: 'Phone', platform,
       publicKeyJwk: { kty: 'EC' }, scopes: ['notifications.self'] });
-    registerNotificationDevice({ deviceId: 'phone-1', platform: 'harmonyos', pushToken: 'test-token',
+    registerNotificationDevice({ deviceId: 'phone-1', platform, pushToken: 'test-token',
       permissions: 'granted', locale: 'zh' });
     const plan = {
       notification: {
-        type: 'chat.completed' as const,
-        target: { kind: 'chat' as const, conversationId: 'test-chat' },
-        priority: 'normal' as const,
-        title: { en: 'Ready', zh: '已就绪' },
+        type: 'chat.needs_input' as const,
+        target: { kind: 'chat' as const, conversationId: 'test-chat', browserWaitId: 'browser-wait-1' },
+        priority: 'high' as const,
+        title: { en: 'Browser needs your input', zh: '浏览器需要你操作' },
         payload: {},
       },
     };
@@ -103,11 +103,11 @@ describe('notification routes', () => {
     });
     expect(requiredGatewayScope('POST', `/api/notifications/${assigned}/ack`)).toBe('notifications.self');
     expect(requiredGatewayScope('GET', '/api/notifications')).toBe('gateway.admin');
-    expect((await ack(assigned, 'harmonyos:phone-2')).status).toBe(403);
-    expect((await ack(other, 'harmonyos:phone-1')).status).toBe(404);
-    expect((await ack(assigned, 'harmonyos:phone-1')).status).toBe(200);
+    expect((await ack(assigned, `${platform}:phone-2`)).status).toBe(403);
+    expect((await ack(other, `${platform}:phone-1`)).status).toBe(404);
+    expect((await ack(assigned, `${platform}:phone-1`)).status).toBe(200);
     expect(await (await ack(assigned)).json()).toEqual({
-      ok: true, target: { kind: 'chat', conversationId: 'test-chat' },
+      ok: true, target: { kind: 'chat', conversationId: 'test-chat', browserWaitId: 'browser-wait-1' },
     });
     expect((await ack(other)).status).toBe(404);
   });

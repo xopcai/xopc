@@ -7,8 +7,8 @@ metadata:
       name: "Chat Watch & Follow-up"
       description: "Guide the user from natural language to a reliable sidecar Watcher (probe context, clarify ambiguous/high-risk gates, capture baseline cursor, and propose an editable confirmation card)."
     zh-CN:
-      name: "对话外挂监听与定时跟进"
-      description: "从自然语言自动探测上下文、澄清高风险条件、固化初始游标并生成外挂监听确认卡片（默认后台只读检查，有变化才派发主对话，不污染上下文）。"
+      name: "对话定时跟进"
+      description: "根据对话整理跟进条件并生成确认卡片，开启后定期在后台检查，有变化时才通知当前对话。"
   xopc:
     emoji: "⏱"
     requires_tools:
@@ -63,7 +63,7 @@ Call `chat_schedule(action: "propose")` with four engineering guardrails built i
    - If there are multiple outcomes, write them in plain bullet-like sentences (e.g. *"检查 PR #418：1）有他人新增未解决评论时通知；2）当获得 Approve、CI 全绿且无未解决评论时通知可合并到 dev。"*). Never trigger merge just because comment count is 0.
 2. **Matching `prompt` (Main-Chat Action + Optional Skill)**:
    - Place any `/skill:<name>` reference at the **very beginning** of `prompt` so it expands natively.
-   - Keep the action crisp and natural (e.g. *"如有新评论，按评论修复代码、跑测试、push 并回复同事；如已满足合并条件，确认状态无误后将 PR 合并到 dev 并结束监听。"*).
+   - Keep the action crisp and natural (e.g. *"如有新评论，按评论修复代码、跑测试、push 并回复同事；如已满足合并条件，确认状态无误后将 PR 合并到 dev 并结束跟进。"*).
 3. **Short, Verifiable `stopCondition`**:
    - Keep it to 1 short sentence (e.g. *"PR #418 已合并或关闭"*).
 4. **Baseline Cursor (`initialWatcherState`) & Guardrails**:

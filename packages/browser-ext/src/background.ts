@@ -13,7 +13,7 @@ import { RealtimeClient, type RealtimeWebSocket } from '@xopcai/realtime-client'
 import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 
 import { installBrowserPreview } from './browser-preview';
-import { isControlPaused, resumeControl } from './cdp';
+import { isControlPaused, isTabControlPaused, pauseControl, pauseTabControl, resumeControl, resumeTabControl } from './cdp';
 import { executeBrowserCommand } from './controller';
 import { t } from './i18n';
 import { createLogger } from './logger';
@@ -157,8 +157,8 @@ async function connect(generation: number): Promise<void> {
         preview?.receive(message);
         return;
       }
-      void isControlPaused().then(paused => {
-        if (paused) realtime?.sendBrowserPreview({ type: 'close', requestId: message.requestId });
+      void Promise.all([isControlPaused(), isTabControlPaused(message.tabId)]).then(([paused, tabPaused]) => {
+        if (paused || tabPaused) realtime?.sendBrowserPreview({ type: 'close', requestId: message.requestId });
         else preview?.receive(message);
       }).catch(() => realtime?.sendBrowserPreview({ type: 'close', requestId: message.requestId }));
     },
@@ -241,7 +241,9 @@ chrome.runtime.onMessage.addListener((message: BrowserRuntimeMessage, sender, se
     void contextPublisher.tick();
     sendResponse({ ok: true });
   } else if (message.type === 'browser/get-status') {
-    void isControlPaused().then(controlPaused => sendResponse({ connected: Boolean(endpointClaim), transport: 'gateway-realtime', error: lastConnectionError, controlPaused, preview: preview?.status() }));
+    void Promise.all([isControlPaused(), typeof message.tabId === 'number' ? isTabControlPaused(message.tabId) : false])
+      .then(([controlPaused, tabControlPaused]) => sendResponse({ connected: Boolean(endpointClaim), transport: 'gateway-realtime', error: lastConnectionError, controlPaused, tabControlPaused, preview: preview?.status() }))
+      .catch(() => sendResponse({ ok: false }));
   } else if (message.type === 'browser/get-endpoint-claim') {
     sendResponse({ claim: endpointClaim, error: lastConnectionError });
   } else if (message.type === 'browser/preview-stop') {
@@ -251,9 +253,28 @@ chrome.runtime.onMessage.addListener((message: BrowserRuntimeMessage, sender, se
       preview?.stop(typeof message.requestId === 'string' ? message.requestId : undefined);
       sendResponse({ ok: true });
     }
-  } else if (message.type === 'browser/resume-control') {
+  } else if (message.type === 'browser/pause-control' || message.type === 'browser/resume-control') {
     if (sender.url?.split('?')[0] !== chrome.runtime.getURL('dist/sidepanel.html')) { sendResponse({ ok: false, error: 'Use the extension control to resume.' }); return true; }
-    void resumeControl().then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false, error: 'Control could not be resumed.' }));
+    const pause = message.type === 'browser/pause-control';
+    if (pause) preview?.stop();
+    void (pause ? pauseControl() : resumeControl()).then(() => sendResponse({ ok: true }))
+      .catch(() => sendResponse({ ok: false, error: 'Could not update Chrome control.' }));
+  } else if (message.type === 'browser/pause-tab' || message.type === 'browser/resume-tab') {
+    const tabId = message.tabId;
+    if (sender.url?.split('?')[0] !== chrome.runtime.getURL('dist/sidepanel.html') || !Number.isInteger(tabId) || tabId! < 0) {
+      sendResponse({ ok: false }); return true;
+    }
+    const pause = message.type === 'browser/pause-tab';
+    void chrome.tabs.get(tabId!).then(async () => {
+      if (pause) {
+        const update = pauseTabControl(tabId!);
+        preview?.stopTab(tabId!);
+        await update;
+      } else {
+        await resumeTabControl(tabId!);
+      }
+      sendResponse({ ok: true });
+    }).catch(() => sendResponse({ ok: false, error: 'Could not update this tab.' }));
   } else if (message.type === 'browser/ensure-connected') {
     connectWithLogging();
     sendResponse({ ok: true });
@@ -265,6 +286,10 @@ chrome.runtime.onMessage.addListener((message: BrowserRuntimeMessage, sender, se
     sendResponse({ ok: false, error: `Unknown message: ${message.type}` });
   }
   return true;
+});
+
+chrome.debugger?.onDetach?.addListener((source, reason) => {
+  if (reason === 'canceled_by_user' && source.tabId !== undefined) preview?.stopTab(source.tabId);
 });
 
 async function fetchContextMenuImageAttachment(srcUrl: string): Promise<{

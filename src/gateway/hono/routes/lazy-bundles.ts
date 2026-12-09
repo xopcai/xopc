@@ -825,6 +825,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     id: 'browser',
     samplePaths: [
       '/api/browser/status',
+      '/api/browser/profile/clear-site',
       '/api/browser/tabs',
       '/api/browser/managed/conv-1/viewport',
       '/api/browser/managed/conv-1/stop',

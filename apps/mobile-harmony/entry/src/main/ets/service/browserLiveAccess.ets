@@ -600,7 +600,7 @@ export class XopcBrowserLiveController {
 
   private updateStatusCache(conversationId: string, next: BrowserLiveStatus | undefined): void {
     if (!conversationId) return;
-    if (!next || !next.available || next.status === 'ended') {
+    if (!next || ((!next.available || next.status === 'ended') && !next.outcome)) {
       this.conversationStatuses.delete(conversationId);
       this.clearDismissedForConversation(conversationId);
     } else {

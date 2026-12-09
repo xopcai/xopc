@@ -67,7 +67,7 @@ describe('chat schedule notification planning', () => {
     };
     const plan = notificationPlanFromGatewayEvent('session.schedule.updated', event);
     expect(plan?.dedupeKey).toBe('chat_schedule.stopped:csr_run1');
-    expect(plan?.notification.title.zh).toBe('定时监听已自动停止');
+    expect(plan?.notification.title.zh).toBe('定时跟进已自动停止');
     expect(plan?.notification.body?.zh).toBe('PR #418 merged');
   });
 
@@ -85,7 +85,7 @@ describe('chat schedule notification planning', () => {
     const plan = notificationPlanFromGatewayEvent('session.schedule.updated', event);
     expect(plan?.notification.type).toBe('chat.failed');
     expect(plan?.notification.priority).toBe('high');
-    expect(plan?.notification.title.zh).toBe('定时监听异常暂停');
+    expect(plan?.notification.title.zh).toBe('定时跟进因检查失败已暂停');
   });
 
   it('does not notify on noop, skipped, or draft updates', () => {

@@ -20,6 +20,7 @@ import type { NotificationPreferences } from './types.js';
 import { platformPushEndpoint, registerPlatformPushDevice, removePlatformPushDevice, sendPlatformPush } from './platform-push.js';
 import { getOrCreateGatewayIdentity } from '../storage/sqlite/gateway-identity-repository.js';
 import { flushClarificationNotifications, isClarificationNotificationActionable } from './clarification.js';
+import { flushBrowserAssistanceNotifications, isBrowserAssistanceNotificationActionable } from './browser-assistance.js';
 
 const log = createLogger('Notifications');
 const MAX_DELIVERY_ATTEMPTS = 5;
@@ -70,7 +71,7 @@ export class NotificationService {
 
   handleGatewayEvent(type: string, payload: unknown): void {
     try {
-      if (type === 'clarification.created') {
+      if (type === 'clarification.created' || type === 'browser.assistance.required') {
         void this.drain();
         return;
       }
@@ -112,6 +113,7 @@ export class NotificationService {
         this.lastMaintenanceAt = now;
       }
       for (const notification of flushClarificationNotifications(plan => this.persistPlan(plan))) this.options.publish('notification.created', notification);
+      for (const notification of flushBrowserAssistanceNotifications(plan => this.persistPlan(plan))) this.options.publish('notification.created', notification);
       await this.deliverPending();
       for (const device of listRevokedPlatformPushDevices(Date.now())) {
         try {
@@ -139,7 +141,8 @@ export class NotificationService {
   }
 
   private async send(delivery: NotificationDelivery): Promise<void> {
-    if (!isClarificationNotificationActionable(delivery.event) || !isTaskInputNotificationActionable(delivery.event)) {
+    if (!isClarificationNotificationActionable(delivery.event) || !isTaskInputNotificationActionable(delivery.event)
+      || !isBrowserAssistanceNotificationActionable(delivery.event)) {
       cancelNotificationDelivery(delivery.event.id, delivery.deviceId);
       return;
     }

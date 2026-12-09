@@ -67,6 +67,7 @@ import ai.xopc.mobile.gateway.ManagedFile
 import ai.xopc.mobile.gateway.ManagedFileSpace
 import ai.xopc.mobile.gateway.UserAssertion
 import ai.xopc.mobile.gateway.PairingProtocol
+import ai.xopc.mobile.gateway.isBrowserTakeoverTarget
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -2132,6 +2133,7 @@ internal fun MainContent(
     }
   }
   if (mobilePush != null) {
+    val refreshBrowserPreview = LocalBrowserPreviewRefresh.current
     val clickRevision by ai.xopc.mobile.gateway.MobilePushInbox.revision.collectAsStateWithLifecycle()
     val tokenRevision by ai.xopc.mobile.gateway.MobilePushInbox.tokenRevision.collectAsStateWithLifecycle()
     val lifecycle by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
@@ -2172,8 +2174,9 @@ internal fun MainContent(
               val tid = target.getString("taskId")
               navState.openPushTarget(PushNavTarget.TaskChat(tid))
             }
-            "chat", "work_discovery" -> {
+            "chat", "work_discovery", "browser_takeover" -> {
               val cid = target.getString("conversationId")
+              if (target.isBrowserTakeoverTarget()) refreshBrowserPreview(cid)
               if (cid == assistantConversationId) {
                 navState.openPushTarget(PushNavTarget.AdaHome)
                 onOpenAssistant()
@@ -4664,8 +4667,8 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val browserOpenAction = LocalBrowserPreviewOpen.current
   val browserTakeoverAction = LocalBrowserPreviewTakeover.current
   val browserStopTaskAction = LocalBrowserPreviewStopTask.current
-  val showBrowserActivity = browserStatus?.available == true && browserStatus.status != "ended" &&
-    (browserStatus.status != "needs_user" || shouldShowBrowserTakeoverBanner(browserStatus, browserTakeoverAction != null))
+  val showBrowserActivity = browserStatus?.outcome != null || (browserStatus?.available == true && browserStatus.status != "ended" &&
+    (browserStatus.status != "needs_user" || shouldShowBrowserTakeoverBanner(browserStatus, browserTakeoverAction != null)))
   val messageListState = readingPosition.listState
   var positionedAtLatest by readingPosition.positionedAtLatest
   var followBottom by readingPosition.followBottom

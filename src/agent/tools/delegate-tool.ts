@@ -278,6 +278,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
         ...(hostFacts ? { hostFacts } : {}),
         ...(mode === 'browser' && browserChildId ? { resumeId: browserChildId } : {}),
         ...(lastBrowserActivity ? { browserActivity: lastBrowserActivity } : {}),
+        ...(browserDetails.length ? { browserSteps: browserDetails.flatMap(details => details.browserSteps ?? []).slice(-20) } : {}),
         ...(browserArtifacts.length ? { artifacts: browserArtifacts } : {}),
         ...(assistance ? {
           browserAssistance: assistance, kind: 'browser_assistance_required',

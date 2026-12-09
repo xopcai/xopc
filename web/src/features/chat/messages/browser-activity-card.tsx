@@ -1,8 +1,11 @@
 import { ArrowUpRight, Globe, Hand, PanelsTopLeft } from 'lucide-react';
-import { projectBrowserActivityDetails, toolActivityId, type BrowserActivityDriver, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { projectBrowserActivityDetails, toolActivityId, type BrowserActivityDriver, type BrowserActivityStep, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
 
 import { Button } from '@/components/ui/button';
 import { isChromePreviewPaused, openBrowserActivity, useBrowserPreviewStatus, type BrowserPreviewStatus } from '@/features/browser-preview/managed-browser-control';
+import { ManagedBrowserThumbnail } from '@/features/browser-preview/managed-browser-thumbnail';
 import { parseToolResult } from '@/features/chat/tool-results/parse-tool-result';
 import { AttachmentRenderer } from '@/features/chat/attachments/attachment-renderer';
 import { attachmentFromDeliverable } from '@/features/chat/attachments/attachment-utils-core';
@@ -18,6 +21,7 @@ export function browserActivityForTurn(content: MessageContent[]) {
   let waitId: string | undefined;
   let verified = false;
   let running = false;
+  const steps: BrowserActivityStep[] = [];
   const artifacts = new Map<string, TurnOutcomeDeliverable>();
   for (const block of content) {
     if (block.type !== 'tool_use') continue;
@@ -40,15 +44,19 @@ export function browserActivityForTurn(content: MessageContent[]) {
       waitId = details.waitId;
     }
     for (const item of details?.artifacts ?? []) artifacts.set(item.artifactId, item);
+    for (const step of details?.browserSteps ?? []) {
+      const previous = steps.at(-1);
+      if (previous?.action !== step.action || previous.site !== step.site || previous.result !== step.result) steps.push(step);
+    }
   }
   if (!running && !sessionId && !issue && artifacts.size === 0) return undefined;
-  return { sessionId, driver, site, issue, waitId, running, verified, files: [...artifacts.values()] };
+  return { sessionId, driver, site, issue, waitId, running, verified, files: [...artifacts.values()], steps: steps.slice(-20) };
 }
 
 type BrowserActivity = NonNullable<ReturnType<typeof browserActivityForTurn>>;
 const emptyBrowserActivity: BrowserActivity = {
   sessionId: undefined, driver: undefined, site: undefined, issue: undefined, waitId: undefined,
-  running: false, verified: false, files: [],
+  running: false, verified: false, files: [], steps: [],
 };
 
 export function browserTargetForTurn(data: BrowserPreviewStatus | undefined, activity: BrowserActivity | undefined, streaming: boolean, runId?: string) {
@@ -81,14 +89,29 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   runId?: string;
 }) {
   const zh = useLocaleStore(state => state.language === 'zh');
+  const { search } = useLocation();
+  const card = useRef<HTMLElement>(null);
+  const [thumbnailSession, setThumbnailSession] = useState<string>();
   const activity = recordedActivity ?? emptyBrowserActivity;
-  const { data } = useBrowserPreviewStatus(!readonly && (streaming || activity.waitId) ? conversationId : null, 1200);
+  const trackLive = Boolean(streaming || activity.waitId);
+  const { data } = useBrowserPreviewStatus(
+    !readonly && (trackLive || Boolean(recordedActivity && runId)) ? conversationId : null, trackLive ? 1200 : 0,
+  );
   const target = readonly ? undefined : browserTargetForTurn(data, recordedActivity, streaming, runId);
+  useEffect(() => {
+    if (target?.status !== 'needs_user' || !target.assistanceId) return;
+    if (new URLSearchParams(search).get('browserWait') === target.assistanceId) {
+      card.current?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [search, target?.assistanceId, target?.status]);
   if (!recordedActivity && !target) return null;
   const needsUser = target?.status === 'needs_user';
   const human = target?.status === 'human';
   const chromePreviewPaused = isChromePreviewPaused(target);
   const resuming = target?.assistanceStatus === 'queued' || target?.assistanceStatus === 'resuming';
+  const stopped = data?.stopped && (Boolean(data.runId && data.runId === runId) || Boolean(activity.waitId && activity.sessionId === data.browserSessionId));
+  const thumbnail = target?.mode === 'managed' && target.status === 'running'
+    && !target.takeoverPending && !target.approvalPending && !target.privacyPaused && !target.sensitive ? target.browserSessionId : undefined;
   const availableFiles = activity.files.filter(file => file.availability === 'available' && file.uri?.startsWith('media://outbound/'));
   const failedFiles = activity.files.filter(file => file.availability !== 'available');
   const driver = target?.handoffBrowser === 'embedded' ? 'desktop'
@@ -98,7 +121,9 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   const issue = activity.issue ? issueLabels[activity.issue]?.[zh ? 0 : 1] ?? (zh ? '浏览器操作未完成' : 'Browser operation did not complete') : undefined;
   const site = (target?.url ? URL.parse(target.url)?.hostname : undefined) || activity.site;
   const expanded = needsUser || human || resuming || (!issue && !activity.files.length && (activity.running || Boolean(target)));
-  const title = human ? (zh ? '人工操作中' : 'Manual control active')
+  const title = stopped ? (zh ? '浏览器任务已停止' : 'Browser task stopped')
+    : target?.approvalPending ? (zh ? '等你确认网站访问' : 'Website approval needed')
+    : human ? (zh ? '人工操作中' : 'Manual control active')
     : needsUser ? (zh ? '需要你操作网页' : 'Your action is needed in the browser')
       : resuming ? (zh ? '正在恢复浏览器操作' : 'Resuming browser operation')
         : availableFiles.length ? (zh ? `已下载 ${availableFiles.length} 个文件` : `Downloaded ${availableFiles.length} ${availableFiles.length === 1 ? 'file' : 'files'}`)
@@ -118,7 +143,8 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   const open = target && conversationId ? () => openBrowserActivity(conversationId, target, needsUser && target.mode === 'managed') : undefined;
 
   return (
-    <section data-browser-activity data-browser-activity-state={needsUser ? 'needs-user' : expanded ? 'active' : 'summary'}
+    <section ref={card} data-browser-activity data-browser-wait-id={needsUser ? target.assistanceId : undefined}
+      data-browser-activity-state={stopped ? 'stopped' : needsUser ? 'needs-user' : expanded ? 'active' : 'summary'}
       className="w-full max-w-sm self-start rounded-xl border border-edge bg-surface-panel p-3 text-sm">
       <div className="flex items-center gap-3">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-base text-fg-muted" aria-hidden>
@@ -136,7 +162,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
           </Button>
         ) : null}
       </div>
-      {expanded ? (
+      {expanded && !stopped ? (
         <div className="mt-3 flex min-h-28 flex-col items-center justify-center gap-3 rounded-lg bg-surface-base px-4 py-3 text-center">
           {!needsUser ? <PanelsTopLeft className="size-5 text-fg-muted" aria-hidden /> : null}
           {needsUser && target.reason ? <p className="max-w-prose break-words text-xs text-fg-muted">{target.reason}</p> : null}
@@ -149,6 +175,13 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
           ) : !needsUser ? <p className="text-xs text-fg-muted">{resuming
             ? (zh ? '即将继续处理网页' : 'Continuing on the page')
             : (zh ? '正在打开页面' : 'Opening the page')}</p> : null}
+          {thumbnail && conversationId ? (
+            thumbnailSession === thumbnail
+              ? <ManagedBrowserThumbnail key={thumbnail} conversationId={conversationId} sessionId={thumbnail} zh={zh} />
+              : <Button type="button" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setThumbnailSession(thumbnail)}>
+                {zh ? '在聊天中预览' : 'Preview in chat'}
+              </Button>
+          ) : null}
         </div>
       ) : null}
       {activity.issue === 'oauth_redirect' ? (
@@ -167,6 +200,19 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
           {zh ? '未能交付' : 'Unavailable'} · {failedFiles.map(file => file.title).join(', ')}
         </p>
       ) : null}
+      {activity.steps.length ? (
+        <details className="mt-2 text-xs text-fg-muted">
+          <summary className="cursor-pointer py-1">{zh ? '浏览步骤' : 'Browser activity'}</summary>
+          <ol className="ms-4 list-decimal space-y-1">
+            {activity.steps.map((step, index) => (
+              <li key={index}>{[
+                stepLabels[step.action][zh ? 0 : 1], step.site,
+                step.result === 'incomplete' ? (zh ? '未完成' : 'Incomplete') : undefined,
+              ].filter(Boolean).join(' · ')}</li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
     </section>
   );
 }
@@ -178,4 +224,12 @@ const browserSourceLabels = {
   remote: ['云浏览器', 'Cloud browser'],
   device: ['另一台设备上的浏览器', 'Browser on another device'],
   unknown: ['浏览器', 'Browser'],
+} as const;
+
+const stepLabels = {
+  navigate: ['打开网站', 'Open website'],
+  read: ['查看页面', 'Read page'],
+  interact: ['操作网页', 'Interact with page'],
+  download: ['下载文件', 'Download files'],
+  assist: ['请求人工操作', 'Request manual input'],
 } as const;

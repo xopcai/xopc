@@ -28,11 +28,17 @@ export interface BrowserPreviewStatus {
   sourceDevice?: string;
   handoffBrowser?: 'embedded';
   privacyPaused?: boolean;
+  stopped?: boolean;
+  outcome?: 'completed' | 'stopped' | 'incomplete';
+  takeoverPending?: boolean;
+  approvalPending?: boolean;
+  sensitive?: boolean;
 }
 
 export interface ManagedBrowserStatus extends BrowserPreviewStatus {
   mode: 'managed';
   interactive: boolean;
+  webrtcAvailable?: boolean;
   url: string;
   title: string;
   viewport: { width: number; height: number; version: number };
@@ -43,6 +49,13 @@ export interface ManagedBrowserStatus extends BrowserPreviewStatus {
 
 export function isChromePreviewPaused(preview?: BrowserPreviewStatus): boolean {
   return preview?.mode === 'extension' && preview.status === 'running' && preview.privacyPaused === true;
+}
+
+export async function stopManagedBrowserTask(conversationId: string, clientId: string, target: BrowserPreviewStatus): Promise<void> {
+  await fetchJson(apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/stop`), {
+    method: 'POST',
+    body: JSON.stringify({ clientId, browserSessionId: target.browserSessionId, assistanceId: target.assistanceId, runId: target.runId }),
+  });
 }
 
 type TakeoverRequest = { sessionId: string; assistanceId?: string; workspaceTabId: string };
@@ -57,12 +70,12 @@ export function useBrowserPreviewStatus(conversationId?: string | null, interval
   );
   const { mutate } = result;
   useEffect(() => {
-    if (!conversationId) return;
+    if (!conversationId || !interval) return;
     return subscribeRealtimeTopic(`session:${conversationId}`, {
       onEvent: event => { if (event.event === 'browser.live.updated') void mutate(); },
       onGap: () => { void mutate(); },
     });
-  }, [conversationId, mutate]);
+  }, [conversationId, interval, mutate]);
   return result;
 }
 
@@ -104,7 +117,7 @@ export function useManagedBrowserControl(conversationId: string, workspaceTabId:
   const path = `/api/browser/managed/${encodeURIComponent(conversationId)}`;
 
   const applyStatus = useCallback((next: ManagedBrowserStatus | null) => {
-    const accepted = next?.available && (!expectedSession || next.browserSessionId === expectedSession) ? next : null;
+    const accepted = next && (next.available || next.stopped) && (!expectedSession || next.browserSessionId === expectedSession) ? next : null;
     statusRef.current = accepted;
     setStatus(accepted);
     setResolved(true);
@@ -117,7 +130,11 @@ export function useManagedBrowserControl(conversationId: string, workspaceTabId:
         apiUrl(`/api/browser/preview/${encodeURIComponent(conversationId)}?clientId=${encodeURIComponent(clientId)}`),
       );
       if (version === revision.current && mounted.current) {
-        applyStatus(next.mode === 'managed' && 'ownControl' in next ? next : null);
+        const current = statusRef.current;
+        const terminal = next.mode === 'managed' && next.stopped && current && current.browserSessionId === next.browserSessionId
+          ? { ...current, available: false, status: 'ended' as const, stopped: true, outcome: 'stopped' as const, ownControl: false }
+          : null;
+        applyStatus(next.mode === 'managed' && 'ownControl' in next ? next : terminal);
       }
     } catch { /* The lease still expires when requests cannot reach the Gateway. */ }
   }, [applyStatus, clientId, conversationId]);
@@ -207,6 +224,25 @@ export function useManagedBrowserControl(conversationId: string, workspaceTabId:
     }
   }, [applyStatus, clientId, expectedSession, path, refresh, release]);
 
+  const stopTask = useCallback(async () => {
+    const current = statusRef.current;
+    if (inFlight.current || !current?.browserSessionId || current.status === 'ended') return;
+    inFlight.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await stopManagedBrowserTask(conversationId, clientId, current);
+      ++revision.current;
+      applyStatus({ ...current, available: false, status: 'ended', stopped: true, outcome: 'stopped', ownControl: false });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      void refresh();
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }, [applyStatus, clientId, conversationId, refresh]);
+
   useEffect(() => {
     if (!enabled || !request || request.workspaceTabId !== workspaceTabId || document.hidden) return;
     if (expectedSession && expectedSession !== request.sessionId) return;
@@ -217,5 +253,5 @@ export function useManagedBrowserControl(conversationId: string, workspaceTabId:
     void changeControl('takeover', request);
   }, [changeControl, conversationId, enabled, expectedSession, request, workspaceTabId]);
 
-  return { status, resolved, clientId, statusRef, refresh, release, changeControl, busy, error };
+  return { status, resolved, clientId, statusRef, refresh, release, changeControl, stopTask, busy, error };
 }

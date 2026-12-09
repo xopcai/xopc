@@ -8,6 +8,7 @@ import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
 
 import { useManagedBrowserControl } from './managed-browser-control';
+import { useManagedBrowserMedia } from './use-managed-browser-media';
 
 const ALLOWED_SPECIAL_KEYS = new Set([
   'Enter', 'Backspace', 'Tab', 'Escape', 'Delete', 'Home', 'End',
@@ -49,8 +50,8 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   embedded?: boolean;
 }) {
   const zh = useLocaleStore(state => state.language === 'zh');
-  const { status, statusRef, clientId, refresh, release, changeControl, busy, error } = control;
-  const liveSessionId = status?.browserSessionId;
+  const { status, statusRef, clientId, refresh, release, changeControl, stopTask, busy, error } = control;
+  const liveSessionId = status?.available ? status.browserSessionId : undefined;
   const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const seqRef = useRef(0);
@@ -58,8 +59,11 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   const lastEpoch = useRef(0);
   const [frameUrl, setFrameUrl] = useState('');
   const [framePrivacyPaused, setPrivacyPaused] = useState(false);
-  const privacyPaused = framePrivacyPaused || status?.privacyPaused === true;
-  const [ended, setEnded] = useState(false);
+  const media = useManagedBrowserMedia(conversationId, clientId, status?.webrtcAvailable ? liveSessionId : undefined);
+  const showVideo = media.playing && !status?.ownControl;
+  const privacyPaused = media.privacy || (!showVideo && framePrivacyPaused) || status?.privacyPaused === true;
+  const [frameEnded, setEnded] = useState(false);
+  const ended = frameEnded || status?.status === 'ended';
   const [textDraft, setTextDraft] = useState('');
 
   const sendInput = useCallback(async (event: Record<string, unknown>) => {
@@ -70,21 +74,23 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
       lastEpoch.current = epoch;
       seqRef.current = 0;
     }
+    const sequence = ++seqRef.current;
+    if (media.sendInput(epoch, sequence, event)) return;
     try {
       const res = await apiFetch(apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/input`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clientId, epoch, seq: ++seqRef.current, event }),
+        body: JSON.stringify({ clientId, epoch, seq: sequence, event }),
       });
       if (res.status === 409) await refresh();
     } catch {
       /* Next heartbeat/status poll reconciles control state. */
     }
-  }, [clientId, conversationId, refresh, statusRef]);
+  }, [clientId, conversationId, media.sendInput, refresh, statusRef]);
 
   // Immediate-wakeup frame long-poll
   useEffect(() => {
-    if (!liveSessionId) return;
+    if (!liveSessionId || showVideo) return;
     const controller = new AbortController();
     let currentUrl = '';
     let after = 0;
@@ -135,7 +141,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
       controller.abort();
       clearFrame();
     };
-  }, [clientId, conversationId, liveSessionId]);
+  }, [clientId, conversationId, liveSessionId, showVideo]);
 
   useEffect(() => {
     if (status?.ownControl) stageRef.current?.focus();
@@ -149,7 +155,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     await sendInput({ kind: 'text', text: value });
   };
 
-  const canFullscreen = Boolean(frameUrl) && !privacyPaused && typeof document !== 'undefined' && document.fullscreenEnabled !== false;
+  const canFullscreen = Boolean(frameUrl || showVideo) && !privacyPaused && typeof document !== 'undefined' && document.fullscreenEnabled !== false;
   const toggleFullscreen = () => {
     const host = stageRef.current;
     if (!host) return;
@@ -215,10 +221,12 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
 
       <div
         ref={stageRef}
+        data-managed-browser-stage
         tabIndex={ownControl ? 0 : -1}
         onKeyDown={(event) => {
           if (!ownControl) return;
           if ((event.target as HTMLElement)?.tagName === 'INPUT') return;
+          if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey && event.key === 'Tab') return;
           if (ALLOWED_SPECIAL_KEYS.has(event.key)) {
             event.preventDefault();
             void sendInput({ kind: 'key', key: event.key });
@@ -230,8 +238,21 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
             void sendInput({ kind: 'text', text: event.key });
           }
         }}
+        onPaste={(event) => {
+          if (!ownControl || (event.target as HTMLElement)?.tagName === 'INPUT') return;
+          const text = event.clipboardData.getData('text/plain');
+          if (!text) return;
+          event.preventDefault();
+          void sendInput({ kind: 'text', text: text.slice(0, 1024) });
+        }}
         className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-surface-base outline-none"
       >
+        <video ref={media.videoRef} muted playsInline autoPlay
+          aria-hidden={!showVideo || privacyPaused}
+          aria-label={zh ? '托管浏览器实时画面' : 'Managed browser live view'}
+          data-managed-browser-frame={showVideo && !privacyPaused ? 'video' : undefined}
+          className={showVideo && !privacyPaused ? 'min-h-0 h-full w-full flex-1 object-contain'
+            : privacyPaused ? 'hidden' : 'pointer-events-none absolute inset-0 h-full w-full opacity-0'} />
         {privacyPaused ? (
           <div role="status" className="mx-auto flex max-w-sm flex-col items-center gap-2 p-6 text-center text-sm text-fg-muted">
             <ShieldAlert className="size-6 text-fg-muted" aria-hidden />
@@ -239,11 +260,13 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
           </div>
         ) : ended ? (
           <div role="status" className="mx-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center text-sm text-fg-muted">
-            <p>{zh ? '托管浏览器会话已结束。' : 'The managed browser session has ended.'}</p>
+            <p>{status?.stopped ? (zh ? '浏览器任务已停止。' : 'Browser task stopped.')
+              : (zh ? '托管浏览器会话已结束。' : 'The managed browser session has ended.')}</p>
           </div>
-        ) : frameUrl ? (
+        ) : showVideo ? null : frameUrl ? (
           <img
             ref={imgRef}
+            data-managed-browser-frame="snapshot"
             src={frameUrl}
             alt={zh ? '托管浏览器实时画面' : 'Managed browser live view'}
             draggable={false}
@@ -322,15 +345,22 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
           ) : (
             <>
               <span className="text-xs text-fg-muted">
-                {resuming ? (zh ? '正在恢复浏览器操作' : 'Resuming browser operation') : needsUser
+                {status?.takeoverPending ? (zh ? '正在交接控制权' : 'Transferring browser control')
+                  : status?.approvalPending ? (zh ? '等待网站访问授权' : 'Waiting for website approval')
+                  : resuming ? (zh ? '正在恢复浏览器操作' : 'Resuming browser operation') : needsUser
                   ? (zh ? '等待人工接管' : 'Waiting for manual takeover')
                   : (zh ? 'Agent 正在操作' : 'Agent is operating the browser')}
               </span>
-              <Button variant={needsUser ? 'primary' : 'secondary'} className="h-7 px-3 text-xs" disabled={busy || !liveSessionId || resuming} onClick={() => { void changeControl('takeover'); }}>
+              <Button variant={needsUser ? 'primary' : 'secondary'} className="h-7 px-3 text-xs" disabled={busy || !liveSessionId || resuming || status?.takeoverPending || status?.approvalPending} onClick={() => { void changeControl('takeover'); }}>
                 {zh ? '我来操作' : 'Take over'}
               </Button>
             </>
           )}
+          {liveSessionId ? (
+            <Button variant="ghost" className="h-7 px-2.5 text-xs" disabled={busy} onClick={() => void stopTask()}>
+              {zh ? '停止任务' : 'Stop task'}
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </section>

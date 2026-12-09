@@ -113,6 +113,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
     let interactive: Bool?
     let webrtcAvailable: Bool?
     let status: BrowserLiveRunStatus?
+    let outcome: String?
     let conversationId: String?
     let browserSessionId: String?
     let assistanceId: String?
@@ -133,6 +134,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         interactive: Bool? = nil,
         webrtcAvailable: Bool? = nil,
         status: BrowserLiveRunStatus? = nil,
+        outcome: String? = nil,
         conversationId: String? = nil,
         browserSessionId: String? = nil,
         assistanceId: String? = nil,
@@ -152,6 +154,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         self.interactive = interactive
         self.webrtcAvailable = webrtcAvailable
         self.status = status
+        self.outcome = outcome
         self.conversationId = conversationId
         self.browserSessionId = browserSessionId
         self.assistanceId = assistanceId

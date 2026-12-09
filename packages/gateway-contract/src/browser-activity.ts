@@ -5,6 +5,13 @@ import { TurnOutcomeDeliverableSchema } from './turn-outcome.js';
 const BrowserActivityDriverSchema = z.enum(['playwright', 'desktop', 'extension', 'cdp', 'remote', 'device']);
 export type BrowserActivityDriver = z.infer<typeof BrowserActivityDriverSchema>;
 
+const BrowserStepSchema = z.strictObject({
+  action: z.enum(['navigate', 'read', 'interact', 'download', 'assist']),
+  site: z.string().max(255).regex(/^[\w.:[\]-]+$/).optional(),
+  result: z.enum(['completed', 'waiting', 'incomplete']),
+});
+export type BrowserActivityStep = z.infer<typeof BrowserStepSchema>;
+
 const BrowserActivitySchema = z.object({
   sessionId: z.string().min(1).max(160).optional(),
   driver: BrowserActivityDriverSchema.optional(),
@@ -33,6 +40,10 @@ export function projectBrowserActivityDetails(value: unknown) {
   const details = value as Record<string, unknown>;
   const activity = BrowserActivitySchema.safeParse(details.browserActivity).data;
   const assistance = BrowserAssistanceSchema.safeParse(details).data;
+  const steps = Array.isArray(details.browserSteps) ? details.browserSteps.slice(-20).flatMap(value => {
+    const parsed = BrowserStepSchema.safeParse(value);
+    return parsed.success ? [parsed.data] : [];
+  }) : [];
   const artifacts = Array.isArray(details.artifacts) ? details.artifacts.slice(0, 30).flatMap(artifact => {
     const parsed = BrowserArtifactSchema.safeParse(artifact);
     return parsed.success ? [parsed.data] : [];
@@ -41,6 +52,7 @@ export function projectBrowserActivityDetails(value: unknown) {
   return {
     ...assistance,
     ...(activity ? { browserActivity: activity } : {}),
+    ...(steps.length ? { browserSteps: steps } : {}),
     ...(artifacts.length ? { artifacts } : {}),
   };
 }

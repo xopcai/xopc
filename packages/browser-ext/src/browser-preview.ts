@@ -212,6 +212,9 @@ export function installBrowserPreview(send: (message: BrowserPreviewClientMessag
       if (requestId) remove(requestId, true);
       else clear(true);
     },
+    stopTab: (tabId: number) => {
+      if (target?.tabId === tabId) clear(true);
+    },
     clear: () => clear(false),
     async stopBeforeAction(input: BrowserActionInput): Promise<void> {
       if (!target || target.browserSessionId !== input.sessionId

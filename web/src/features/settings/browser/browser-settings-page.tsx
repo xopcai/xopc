@@ -1,11 +1,15 @@
 import { Eye, Gauge, Globe, Info, LockKeyhole, Settings2 } from 'lucide-react';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import { NumberInput } from '@/components/ui/number-input';
+import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PopoverSelect } from '@/components/ui/popover-select';
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
+import { fetchJson } from '@/lib/fetch';
+import { apiUrl } from '@/lib/url';
 
 import { BrowserSettingsDisclosure } from './browser-settings-disclosure';
 import { BrowserStatusPanel } from './browser-status-panel';
@@ -62,6 +66,20 @@ export function AgentBrowserSettingsPage() {
           {form.driverKind === 'playwright' ? <BrowserSettingsDisclosure name="playwright-options" title={zh ? '运行选项' : 'Launch options'} summary={form.headless ? (zh ? '后台运行' : 'Headless') : (zh ? '显示窗口' : 'Visible window')} inset>
             <Toggle label={zh ? '无头模式' : 'Headless mode'} description={zh ? '后台运行，不显示浏览器窗口。关闭后可观察智能体的操作过程。' : 'Run in the background without a visible window. Turn off to watch the agent work.'} checked={form.headless} onChange={(headless) => vm.update({ headless })} />
             <TextField label={zh ? 'Chromium 可执行文件（可选）' : 'Chromium executable (optional)'} description={zh ? '留空时使用由 xopc 安装的 Chromium。' : 'Leave empty to use Chromium installed by xopc.'} value={form.executablePath} onChange={(executablePath) => vm.update({ executablePath })} />
+            <Field label={zh ? 'Gateway 登录状态' : 'Gateway sign-in state'}
+              description={zh ? '适用于 Gateway 托管 Chromium。Chrome 和 Electron 内置标签使用各自的登录状态。' : 'Applies to Chromium hosted by the Gateway. Chrome and Electron tabs have their own sign-in state.'}>
+              <PopoverSelect value={form.profileStorage} allowEmpty={false}
+                placeholder={zh ? '选择登录状态' : 'Choose sign-in state'}
+                options={[
+                  { value: 'existing', label: zh ? '使用现有登录状态' : 'Reuse existing sign-ins' },
+                  { value: 'temporary', label: zh ? '临时浏览' : 'Temporary browsing' },
+                  { value: 'named', label: zh ? '使用独立配置' : 'Use a named profile' },
+                ]}
+                onChange={value => vm.update({ profileStorage: value as typeof form.profileStorage })} />
+            </Field>
+            {form.profileStorage === 'named' ? <TextField label={zh ? '配置名称' : 'Profile name'}
+              value={form.profileName} onChange={profileName => vm.update({ profileName })} /> : null}
+            {form.profileStorage !== 'temporary' ? <ClearSiteSignIn zh={zh} disabled={vm.dirty} /> : null}
           </BrowserSettingsDisclosure> : null}
           {form.driverKind === 'cdp' ? <div className="rounded-lg bg-surface-inset p-4"><TextField label="CDP endpoint" description={zh ? '例如 http://127.0.0.1:9222。Chrome 需要开启 remote debugging。' : 'For example http://127.0.0.1:9222. Chrome must be started with remote debugging enabled.'} value={form.cdpEndpoint} onChange={(cdpEndpoint) => vm.update({ cdpEndpoint })} /></div> : null}
           {form.driverKind === 'remote' ? <div className="space-y-4 rounded-lg bg-surface-inset p-4">
@@ -95,6 +113,44 @@ export function AgentBrowserSettingsPage() {
       </> : null}
     </AgentDefaultsRouteLayout>
   );
+}
+
+function ClearSiteSignIn({ zh, disabled }: { zh: boolean; disabled: boolean }) {
+  const [site, setSite] = useState('');
+  const [pending, setPending] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{ error?: boolean; text: string }>();
+  const clear = async (origin: string) => {
+    setPending('');
+    setSaving(true);
+    setNotice(undefined);
+    try {
+      const result = await fetchJson<{ cookies: number; origins: number }>(apiUrl('/api/browser/profile/clear-site'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ origin }),
+      });
+      setNotice({ text: result.cookies || result.origins
+        ? zh ? `${origin} 的已保存登录数据已清除。` : `Cleared saved sign-in data for ${origin}.`
+        : zh ? '当前配置没有此网站的登录数据。' : 'This profile has no saved sign-in data for this site.' });
+      setSite('');
+    } catch (error) {
+      setNotice({ error: true, text: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setSaving(false);
+    }
+  };
+  return <div className="space-y-2">
+    <TextField label={zh ? '要清除登录数据的网站' : 'Website whose sign-in data will be cleared'}
+      description={zh ? '输入网站地址，例如 https://example.com。清除前请停止使用此配置的浏览器任务。' : 'Enter an origin such as https://example.com. Stop browser tasks using this profile before clearing.'}
+      value={site} onChange={setSite} autoComplete="off" />
+    <Button type="button" variant="secondary" disabled={disabled || !site.trim() || saving} onClick={() => setPending(site.trim())}>
+      {zh ? '清除网站登录数据' : 'Clear site sign-in data'}
+    </Button>
+    {notice ? <p className="break-words text-sm" role={notice.error ? 'alert' : 'status'}>{notice.text}</p> : null}
+    <ConfirmDialog open={Boolean(pending)} title={zh ? '清除网站登录数据' : 'Clear site sign-in data'}
+      description={zh ? `从当前 Gateway 浏览器配置清除 ${pending} 的登录数据？使用共享 Cookie 的关联站点可能需要重新登录。` : `Clear saved sign-in data for ${pending} from the current Gateway browser profile? Related sites using shared cookies may also require sign-in.`}
+      destructive confirmLabel={zh ? '清除' : 'Clear'} cancelLabel={zh ? '取消' : 'Cancel'}
+      onCancel={() => setPending('')} onConfirm={() => { if (!disabled) void clear(pending); }} />
+  </div>;
 }
 
 function DriverDescription({ kind, zh }: { kind: typeof driverKinds[number]; zh: boolean }) {

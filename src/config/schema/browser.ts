@@ -61,6 +61,7 @@ export const BrowserConfigSchema = z
       acceptLanguage: z.string().min(2).max(120).optional(),
     }).strict().prefault({}),
     profile: z.object({
+      storage: z.enum(['existing', 'temporary', 'named']).default('existing'),
       /** Named persistent browser profile slug (e.g. 'default', 'work', 'personal'); 'ephemeral' disables disk persistence. */
       name: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,47}$/i, 'Profile name must be a safe alphanumeric slug.').default('ephemeral'),
       /** Optional directory storing named profile storage-state files (defaults to ~/.xopc/browser-profiles). */

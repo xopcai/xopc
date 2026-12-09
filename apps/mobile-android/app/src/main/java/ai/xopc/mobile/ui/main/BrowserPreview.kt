@@ -149,6 +149,7 @@ internal val LocalBrowserPreviewOpen = staticCompositionLocalOf<(() -> Unit)?> {
 internal val LocalBrowserPreviewStatus = staticCompositionLocalOf<BrowserPreviewStatus?> { null }
 internal val LocalBrowserPreviewTakeover = staticCompositionLocalOf<(() -> Unit)?> { null }
 internal val LocalBrowserPreviewStopTask = staticCompositionLocalOf<(() -> Unit)?> { null }
+internal val LocalBrowserPreviewRefresh = staticCompositionLocalOf<(String) -> Unit> { {} }
 
 private data class PreviewSelection(
   val conversationId: String,
@@ -260,6 +261,7 @@ internal fun BrowserPreviewHost(
   val connected = connection.realtimeStatus == "connected"
   var selection by remember(gatewayId, access) { mutableStateOf<PreviewSelection?>(null) }
   var previewStatus by remember(gatewayId, conversationId, connected) { mutableStateOf<BrowserPreviewStatus?>(null) }
+  var statusRefresh by remember(gatewayId) { mutableStateOf<Pair<String, UUID>?>(null) }
   var dismissedAutoOpenKeys by remember(gatewayId) { mutableStateOf<Set<String>>(emptySet()) }
 
   // Immediate realtime updates from `browser.live.updated`.
@@ -273,7 +275,8 @@ internal fun BrowserPreviewHost(
   }
 
   // Initial fetch + low-frequency reconciliation fallback poll.
-  LaunchedEffect(access, gatewayId, conversationId, connection.activeRunId, connected) {
+  LaunchedEffect(access, gatewayId, conversationId, connection.activeRunId, connected,
+    statusRefresh?.takeIf { it.first == conversationId }?.second) {
     if (access == null || gatewayId == null || conversationId == null || !connected) {
       previewStatus = null
       return@LaunchedEffect
@@ -374,6 +377,7 @@ internal fun BrowserPreviewHost(
     LocalBrowserPreviewStatus provides previewStatus,
     LocalBrowserPreviewTakeover provides openTakeover,
     LocalBrowserPreviewStopTask provides stopTask,
+    LocalBrowserPreviewRefresh provides { id -> statusRefresh = id to UUID.randomUUID() },
   ) {
     Box(Modifier.fillMaxSize()) {
       content()
@@ -515,6 +519,9 @@ internal fun BrowserActivityCard(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
           Text(
             text = stringResource(when {
+              status.outcome == "stopped" -> R.string.browser_preview_stopped
+              status.outcome == "completed" -> R.string.browser_preview_completed
+              status.outcome == "incomplete" -> R.string.browser_preview_incomplete
               waiting -> R.string.browser_preview_banner_title
               status.status == "human" -> R.string.browser_preview_manual
               status.assistanceId != null -> R.string.browser_preview_resuming
@@ -538,7 +545,7 @@ internal fun BrowserActivityCard(
         }
       }
       val openAction = if (waiting) onTakeover else onOpen
-      if (!needsSourceDevice && openAction != null && !status.privacyPaused) {
+      if (status.available && !needsSourceDevice && openAction != null && !status.privacyPaused) {
         Row(
           Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -551,7 +558,7 @@ internal fun BrowserActivityCard(
           ) {
             Text(stringResource(if (waiting) R.string.browser_preview_takeover else R.string.browser_preview_open), maxLines = 1)
           }
-          if (waiting && onStopTask != null) TextButton(
+          if (onStopTask != null) TextButton(
             onClick = onStopTask,
             modifier = Modifier.height(40.dp).testTag("browser-takeover-banner-stop"),
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),

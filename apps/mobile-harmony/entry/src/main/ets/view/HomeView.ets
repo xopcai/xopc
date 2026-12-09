@@ -113,7 +113,7 @@ import { shareIntake, XopcShareIntake } from '../service/shareIntake';
 import { XopcMobileRoute } from '../model/home';
 import { pushNotifications } from '../service/pushNotifications';
 import { notificationNavigation } from '../service/notificationNavigation';
-import { XopcNotificationRoute } from '../common/notificationRoute';
+import { isBrowserTakeoverNotification, XopcNotificationRoute } from '../common/notificationRoute';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { XopcProgressViewModel } from '../viewmodel/homeViewModel';
 import { accessibility } from '@kit.AccessibilityKit';
@@ -969,7 +969,7 @@ export struct XopcHomeView {
       if (item.page === 'session-chat') this.sessionChatId = item.itemId;
       this.placeDestination(stack, item, false, false);
     }
-    if (route.target.kind === 'browser_takeover' && route.target.conversationId) {
+    if (isBrowserTakeoverNotification(route.target) && route.target.conversationId) {
       void browserLiveController.refreshStatus(route.target.conversationId);
     }
   }
