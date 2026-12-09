@@ -66,6 +66,51 @@ export interface RemoteFocusInfo {
   };
 }
 
+/**
+ * Self-contained page expression that returns {@link RemoteFocusInfo} for the focused element.
+ * Shared by every managed driver (Playwright, Electron WebContentsView). Never reads input values.
+ */
+export const REMOTE_FOCUS_PROBE_SCRIPT = `(() => {
+  let el = document.activeElement;
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) {
+    el = el.shadowRoot.activeElement;
+  }
+  if (!el || el === document.body || el === document.documentElement) {
+    return { editable: false };
+  }
+  const tag = String(el.tagName || '').toUpperCase();
+  const editable = tag === 'TEXTAREA' || el.isContentEditable === true
+    || (tag === 'INPUT' && !['button','submit','reset','checkbox','radio','file','hidden','image','range','color'].includes(String(el.type || 'text').toLowerCase()));
+  if (!editable) return { editable: false };
+  const rawType = tag === 'TEXTAREA' ? 'textarea' : String(el.type || 'text').toLowerCase();
+  const inputMode = String(el.getAttribute('inputmode') || '').toLowerCase();
+  let inputType = 'text';
+  if (rawType === 'password') inputType = 'password';
+  else if (rawType === 'email' || inputMode === 'email') inputType = 'email';
+  else if (rawType === 'tel' || inputMode === 'tel') inputType = 'tel';
+  else if (rawType === 'number' || inputMode === 'numeric' || inputMode === 'decimal') inputType = 'number';
+  else if (rawType === 'search' || inputMode === 'search') inputType = 'search';
+  else if (rawType === 'url' || inputMode === 'url') inputType = 'url';
+  else if (rawType === 'textarea') inputType = 'textarea';
+  const ac = String(el.getAttribute('autocomplete') || '').toLowerCase().trim();
+  const allowedAc = ['one-time-code','username','current-password','new-password','email','tel'];
+  const autocomplete = allowedAc.includes(ac) ? ac : undefined;
+  const r = el.getBoundingClientRect();
+  const vw = Math.max(1, window.innerWidth || 1);
+  const vh = Math.max(1, window.innerHeight || 1);
+  return {
+    editable: true,
+    inputType,
+    ...(autocomplete ? { autocomplete } : {}),
+    rect: {
+      x: Math.max(0, Math.min(1, r.left / vw)),
+      y: Math.max(0, Math.min(1, r.top / vh)),
+      width: Math.max(0, Math.min(1, r.width / vw)),
+      height: Math.max(0, Math.min(1, r.height / vh)),
+    },
+  };
+})()`;
+
 export interface ManagedBrowserTakeoverCardMetadata {
   kind: 'browser_assistance_required';
   waitId: string;

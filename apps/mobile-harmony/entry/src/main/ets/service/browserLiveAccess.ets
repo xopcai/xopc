@@ -553,6 +553,8 @@ export class XopcBrowserLiveController {
   private maybeAutoOpenMini(conversationId: string, st: BrowserLiveStatus | undefined): void {
     if (!this.observedChatVisible || !conversationId || conversationId !== this.observedConversationId) return;
     if (!st || !st.available || st.status === 'ended') return;
+    // Chrome-extension handoffs happen on the source computer; there is no remote stream to show.
+    if (st.mode === 'extension' && st.status === 'needs_user') return;
     if (this.displayMode !== 'closed') return;
     if (this.dismissedSessionKeys.has(this.sessionAutoKey(conversationId, st))) return;
     void this.openMini(conversationId);
