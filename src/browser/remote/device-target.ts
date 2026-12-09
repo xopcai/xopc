@@ -19,6 +19,7 @@ export function remoteBrowserEndpoint(runtime: EndpointToolRuntime, owner: strin
   if (binding) {
     const endpoint = runtime.targets.resolve(owner);
     if (!endpoint) throw new Error('BROWSER_TARGET_OFFLINE');
+    if (!binding.capabilityTool && endpoint.kind === 'browser') return undefined;
     // A local Computer Use session can pin the same desktop that hosts the managed browser.
     // Keep that desktop on the local browser path instead of requesting remote-device execution.
     if (!binding.capabilityTool

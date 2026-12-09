@@ -61,6 +61,7 @@ interface RuntimeSession {
 }
 
 export class BrowserRuntime {
+  readonly supportsUserTakeover: boolean = true;
   private driver: BrowserDriver | null = null;
   private driverKey: string | null = null;
   private connecting?: Promise<BrowserDriver>;

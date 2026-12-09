@@ -17,6 +17,15 @@ import org.junit.Test
 class BrowserPreviewUnitTest {
 
   @Test
+  fun chromeWaitingShowsSourceDeviceHintWithoutManagedActions() {
+    val chromeWaiting = parseBrowserPreviewStatus(JSONObject("""{"available":true,"mode":"extension","status":"needs_user"}"""))
+    assertTrue(shouldShowBrowserTakeoverBanner(chromeWaiting, hasManagedActions = false))
+    assertFalse(shouldShowBrowserTakeoverBanner(chromeWaiting.copy(status = "running"), hasManagedActions = false))
+    assertFalse(shouldShowBrowserTakeoverBanner(chromeWaiting.copy(mode = "managed"), hasManagedActions = false))
+    assertTrue(shouldShowBrowserTakeoverBanner(chromeWaiting.copy(mode = "managed"), hasManagedActions = true))
+  }
+
+  @Test
   fun normalizedImagePointMapsUnzoomedExactFitAndLetterbox() {
     // Exact fit 400x800
     val center = normalizedImagePoint(IntSize(400, 800), 400, 800, 200f, 400f)
