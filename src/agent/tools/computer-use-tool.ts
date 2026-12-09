@@ -93,9 +93,7 @@ export function createComputerUseTool(deps: {
         throw new Error(JSON.stringify(details));
       };
       const invoke = async (input: z.infer<typeof ComputerUseInputSchema>) => {
-        try { return ['exec', 'gui_zoom', 'locate'].includes(input.op)
-          ? await deps.runtime.execute(context.conversationId, input, signal, { toolCallId })
-          : await deps.runtime.execute(context.conversationId, input, signal); }
+        try { return await deps.runtime.execute(context.conversationId, input, signal, { toolCallId, runId: context.runId }); }
         catch (error) { return fail(error); }
       };
       let input: z.infer<typeof ComputerUseInputSchema>;

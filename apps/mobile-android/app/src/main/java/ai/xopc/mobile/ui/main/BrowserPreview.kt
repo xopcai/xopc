@@ -125,6 +125,7 @@ import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.BrowserManagedInputEvents
 import ai.xopc.mobile.gateway.BrowserPreviewAccess
 import ai.xopc.mobile.gateway.BrowserPreviewStatus
+import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.GatewayHttpException
 import ai.xopc.mobile.gateway.ManagedBrowserFrameResult
 import ai.xopc.mobile.gateway.RemoteFocusInfo
@@ -465,6 +466,12 @@ internal fun shouldShowBrowserTakeoverBanner(
   hasManagedActions: Boolean,
 ): Boolean = status?.available == true && status.status == "needs_user" &&
   (status.mode == "extension" || hasManagedActions)
+
+internal fun browserActivityMessageId(messages: List<ConversationMessage>, runId: String?): String? {
+  if (runId.isNullOrBlank()) return null
+  return (messages.lastOrNull { it.role == "assistant" && it.turnId == runId }
+    ?: messages.lastOrNull { it.role == "user" && it.turnId == runId })?.renderId
+}
 
 @Composable
 internal fun BrowserActivityCard(

@@ -56,6 +56,60 @@ function envelope(observed: Awaited<ReturnType<typeof ready>>) {
 }
 afterEach(async () => { await Promise.all(brokers.splice(0).map((b) => b.dispose())); });
 describe('desktop computer authority', () => {
+  it('waits for native release and fences desktop commands until the takeover is returned', async () => {
+    const f = fixture(true, false);
+    const observed = await f.open();
+    const stopped = Promise.withResolvers<void>();
+    vi.mocked(f.driver.stop).mockReturnValueOnce(stopped.promise);
+    const handover = f.broker.reserveTakeover(f.broker.previewAuthority()!);
+    await expect(f.broker.command({ op: 'observe', sessionId: 's', owner: 'o' })).rejects.toThrow('COMPUTER_TAKEOVER_ACTIVE');
+    const release = f.broker.command({ op: 'release', sessionId: 's', owner: 'o' });
+    stopped.resolve();
+    const reservation = await handover;
+    expect(reservation.target).toEqual(target);
+    f.driver.validatePreviewTarget = vi.fn(async () => {});
+    await reservation.validateTarget();
+    expect(f.driver.validatePreviewTarget).toHaveBeenCalledWith(target, reservation.signal);
+    expect(await release).toMatchObject({ status: 'stopped', generation: observed.generation + 1 });
+    await expect(f.open()).rejects.toThrow('COMPUTER_TAKEOVER_ACTIVE');
+    await f.broker.stop();
+    expect(reservation.signal.aborted).toBe(true);
+    await expect(reservation.validateTarget()).rejects.toThrow('COMPUTER_TAKEOVER_TARGET_CHANGED');
+    await expect(f.open()).rejects.toThrow('COMPUTER_TAKEOVER_ACTIVE');
+    await reservation.release();
+    await expect(f.open()).resolves.toMatchObject({ status: 'ready' });
+  });
+
+  it('clears a cancelled takeover when native stop confirms that the agent is quiescent', async () => {
+    const f = fixture(true, false);
+    await f.open();
+    const stopped = Promise.withResolvers<void>();
+    vi.mocked(f.driver.stop).mockReturnValueOnce(stopped.promise);
+    const handover = f.broker.reserveTakeover(f.broker.previewAuthority()!);
+    const rejected = expect(handover).rejects.toMatchObject({ name: 'AbortError' });
+    const release = f.broker.stop();
+    stopped.resolve();
+    await Promise.all([rejected, release]);
+    await expect(f.open()).resolves.toMatchObject({ status: 'ready' });
+  });
+
+  it('reopens the exact returned window for its original conversation and requires a new observation', async () => {
+    const f = fixture(true, false);
+    await f.open();
+    const reservation = await f.broker.reserveTakeover(f.broker.previewAuthority()!);
+    await reservation.release(true);
+    f.driver.resolveTakeoverTarget = vi.fn(async () => target);
+    const resumed = { ...opening, sessionId: 'resume', appRef: `takeover:${reservation.targetReference}` };
+    await expect(f.broker.command({ ...resumed, owner: 'different-conversation' })).rejects.toThrow('COMPUTER_TAKEOVER_TARGET_CHANGED');
+    await expect(f.broker.command(resumed)).resolves.toMatchObject({ status: 'ready' });
+    expect(f.driver.resolveTakeoverTarget).toHaveBeenCalledWith(target, expect.any(AbortSignal));
+    const session = { sessionId: resumed.sessionId, owner: resumed.owner };
+    await expect(f.broker.command({ ...session, op: 'ocr_read' })).rejects.toThrow('COMPUTER_STALE_OBSERVATION');
+    await expect(f.broker.command({ ...session, op: 'observe' })).resolves.toMatchObject({ observation: expect.any(Object) });
+    await expect(f.broker.command({ ...session, op: 'switch_window', targetKey: 'other' })).rejects.toThrow('COMPUTER_TAKEOVER_TARGET_CHANGED');
+    expect(f.driver.perform).not.toHaveBeenCalled();
+  });
+
   it('completes inline authorization and input in one command without pending-action polling', async () => {
     const f = fixture(true, false);
     await f.open();

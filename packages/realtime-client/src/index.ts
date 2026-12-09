@@ -12,6 +12,8 @@ import {
   type BrowserPreviewClientMessage,
   type BrowserPreviewServerMessage,
   type ClientRealtimeMessage,
+  type ComputerTakeoverClientMessage,
+  type ComputerTakeoverServerMessage,
   type RealtimeCapability,
   type RealtimeClientKind,
   type RealtimeEventPayload,
@@ -188,6 +190,7 @@ export interface RealtimeClientOptions {
   onSubscribed?: (subscription: { topic: string; cursor: number }) => void;
   onGap?: (gap: { topic: string; requestedSeq: number; earliestSeq: number; recoverable: boolean }) => void | Promise<void>;
   onBrowserPreview?: (message: BrowserPreviewServerMessage) => void;
+  onComputerTakeover?: (message: ComputerTakeoverServerMessage) => void;
   onEndpointMessage?: (message: ServerEndpointMessage) => void;
   onCapabilities?: (capabilities: readonly RealtimeCapability[]) => void;
 }
@@ -621,6 +624,11 @@ export class RealtimeClient {
   sendBrowserPreview(message: BrowserPreviewClientMessage): void {
     if (!this.ready) throw new Error('Realtime connection is not ready');
     this.send(this.clientMessage('browser.preview', message));
+  }
+
+  sendComputerTakeover(message: ComputerTakeoverClientMessage): void {
+    if (!this.ready) throw new Error('Realtime connection is not ready');
+    this.send(this.clientMessage('computer.takeover', message));
   }
 
   sendEndpointMessage(message: ClientEndpointMessage): void {
@@ -1460,6 +1468,11 @@ export class RealtimeClient {
 
     if (message.kind === 'browser.preview') {
       this.options.onBrowserPreview?.(message.payload);
+      return;
+    }
+
+    if (message.kind === 'computer.takeover') {
+      this.options.onComputerTakeover?.(message.payload);
       return;
     }
 

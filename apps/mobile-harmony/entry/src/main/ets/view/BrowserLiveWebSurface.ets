@@ -1,10 +1,11 @@
 import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { XopcBrowserLiveController } from '../service/browserLiveAccess';
+import type { XopcLiveWebBridge } from '../service/computerTakeover';
 
 @ComponentV2
 export struct XopcBrowserLiveWebSurface {
-  @Require @Param live: XopcBrowserLiveController;
+  @Require @Param live: XopcLiveWebBridge;
+  @Param allowTakeoverInput: boolean = false;
   private controller: webview.WebviewController = new webview.WebviewController();
   private hostPort?: webview.WebMessagePort;
   private pageAttached: boolean = false;
@@ -64,7 +65,7 @@ export struct XopcBrowserLiveWebSurface {
       .mixedMode(MixedMode.None)
       .horizontalScrollBarAccess(false)
       .verticalScrollBarAccess(false)
-      .hitTestBehavior(HitTestMode.None)
+      .hitTestBehavior(this.allowTakeoverInput ? HitTestMode.Default : HitTestMode.None)
       .onPageEnd((): void => {
         if (!this.pageAttached || !this.hostPort) {
           this.setupMessageChannel();
@@ -72,6 +73,9 @@ export struct XopcBrowserLiveWebSurface {
       })
       .onLoadIntercept((event: OnLoadInterceptEvent): boolean => {
         const url = event.data.getRequestUrl();
+        if (this.allowTakeoverInput && event.data.isMainFrame() && url !== 'about:blank') {
+          return !/^(resource|file):\/\/[^?#]*\/managed-browser-rtc\.html$/.test(url);
+        }
         return event.data.isMainFrame()
           && !!url
           && !url.includes('managed-browser-rtc.html')

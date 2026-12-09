@@ -839,7 +839,10 @@ impl PlatformBackend for WindowsBackend {
         }
         check_active()?;
         match action {
-            GuiAction::Click { point, button, count, modifiers } => {
+            GuiAction::Click { point, button, count, modifiers, require_focused_window } => {
+                if *require_focused_window {
+                    require_keyboard_window(window)?;
+                }
                 let sx = window.bounds.x + point.x;
                 let sy = window.bounds.y + point.y;
                 require_mouse_window(window, sx, sy)?;
@@ -941,7 +944,7 @@ impl PlatformBackend for WindowsBackend {
                 if let Some(pt) = point {
                     self.perform_gui(
                         window,
-                        &GuiAction::Click { point: *pt, button: MouseButton::Left, count: 1, modifiers: vec![] },
+                        &GuiAction::Click { point: *pt, button: MouseButton::Left, count: 1, modifiers: vec![], require_focused_window: false },
                         delivery_mode,
                         check_active,
                     )?;

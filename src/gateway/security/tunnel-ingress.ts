@@ -8,6 +8,7 @@ export const P2P_INGRESS = Symbol('gateway.p2pIngress');
 export const P2P_PEER_ID_HEADER = 'x-xopc-link-peer-id';
 const P2P_PEER_ID_PATTERN = /^[0-9a-f]{64}$/i;
 const tunnelUpgrades = new WeakSet<IncomingMessage>();
+const p2pUpgradePeers = new WeakMap<IncomingMessage, string>();
 
 export function markTunnelUpgrade(request: IncomingMessage): void {
   tunnelUpgrades.add(request);
@@ -15,6 +16,16 @@ export function markTunnelUpgrade(request: IncomingMessage): void {
 
 export function isTunnelUpgrade(request: IncomingMessage): boolean {
   return tunnelUpgrades.has(request);
+}
+
+export function markP2pUpgrade(request: IncomingMessage): void {
+  markTunnelUpgrade(request);
+  const peer = request.headers[P2P_PEER_ID_HEADER];
+  if (typeof peer === 'string' && P2P_PEER_ID_PATTERN.test(peer)) p2pUpgradePeers.set(request, peer.toLowerCase());
+}
+
+export function resolveP2pUpgradePeerId(request: IncomingMessage): string | undefined {
+  return p2pUpgradePeers.get(request);
 }
 
 export function isTunnelIngress(c: Context): boolean {

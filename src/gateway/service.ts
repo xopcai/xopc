@@ -20,6 +20,9 @@ import { AutomationService, type AutomationEvent } from '../automations/index.js
 import { CalendarService } from '../calendar/index.js';
 import { bootstrapApplicationStateSync } from '../bootstrap/application-state.js';
 import { requireBrowserAssistance } from '../browser/assistance.js';
+import { beginComputerAssistance, computerTakeoverSuspension } from '../computer/assistance.js';
+import { isComputerControlActive } from '../computer/control-guard.js';
+import { currentDeviceExecutionActor } from '../endpoint-tools/execution-actor.js';
 import { ManagedBrowserLiveRuntime } from '../browser/managed-live-runtime.js';
 import type { BrowserRuntime } from '../browser/runtime/browser-runtime.js';
 import { EmbeddedBrowserGrantRegistry } from '../browser/embedded/grant-registry.js';
@@ -69,6 +72,7 @@ import { ProjectService } from '../projects/index.js';
 import { ModelCatalogSyncService } from '../providers/model-catalog-sync-service.js';
 import { getXopcCloudCatalogCoordinator } from '../providers/xopc-cloud-catalog-coordinator.js';
 import { BrowserPreviewRuntime } from '../realtime/browser-preview.js';
+import { ComputerTakeoverRuntime } from '../realtime/computer-takeover.js';
 import { RealtimeRuntime } from '../realtime/runtime.js';
 import { getExposureManager } from '../remote-access/exposure-manager.js';
 import { resolveAgentMainConversationId } from '../routing/agent-session-key.js';
@@ -271,11 +275,27 @@ export class GatewayService {
       this.realtime.broker.publish('sessions', 'browser.live.updated', payload);
     },
   });
+  private readonly computerTakeovers = new ComputerTakeoverRuntime({
+    getTarget: (conversationId, deviceId) => {
+      const runId = this.agentRunner?.getActiveRunId(conversationId);
+      const binding = this.endpointTools.targets.get(conversationId);
+      if (!runId || !isComputerControlActive(conversationId) || !binding) return;
+      if (binding.actorPrincipalId && binding.actorPrincipalId !== deviceId
+        && currentDeviceExecutionActor(conversationId, runId)?.kind !== 'owner') return;
+      const endpoint = this.endpointTools.targets.resolve(conversationId);
+      if (endpoint?.kind !== 'desktop' || !endpoint.localTransport || endpoint.platform !== 'darwin') return;
+      return { runId, endpointId: endpoint.endpointId, connectionId: endpoint.connectionId };
+    },
+    begin: beginComputerAssistance,
+    suspended: computerTakeoverSuspension,
+    resume: (input) => this.agentRunner.inputs.resumeComputerFromTakeover(input),
+  });
   readonly realtime = new RealtimeRuntime(
     this.endpointTools,
     this.isRealtimePrincipalActive,
     this.browserPreviews,
     this.managedBrowserLive,
+    this.computerTakeovers,
   );
   readonly discussionLiveStreams = new DiscussionLiveStreamGateway({
     getConfig: () => this.config,

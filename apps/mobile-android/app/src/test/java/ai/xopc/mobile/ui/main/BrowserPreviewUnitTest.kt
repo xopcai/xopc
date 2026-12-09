@@ -1,6 +1,7 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.gateway.BrowserManagedInputEvents
+import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.NormalizedRect
 import ai.xopc.mobile.gateway.RemoteFocusInfo
 import ai.xopc.mobile.gateway.isBrowserTakeoverTarget
@@ -16,6 +17,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BrowserPreviewUnitTest {
+
+  @Test
+  fun browserOutcomeStaysWithItsOriginalTurnAfterAnotherMessage() {
+    val status = parseBrowserPreviewStatus(JSONObject("""{"available":false,"outcome":"completed","runId":"browser-run"}"""))
+    val prompt = ConversationMessage("prompt", "user", "Read the fixture page", turnId = "browser-run")
+    val reply = ConversationMessage("reply", "assistant", "Done", turnId = "browser-run", renderId = "original-reply")
+    val followUp = ConversationMessage("follow-up", "user", "Summarize this", turnId = "new-run")
+    assertEquals(reply.renderId, browserActivityMessageId(listOf(prompt, reply, followUp), status.runId))
+    assertEquals(prompt.renderId, browserActivityMessageId(listOf(prompt, followUp), status.runId))
+    assertNull(browserActivityMessageId(listOf(followUp), status.runId))
+  }
 
   @Test
   fun recognizesGatewayBrowserWaitNotification() {

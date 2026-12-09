@@ -1101,6 +1101,8 @@ export class AgentService {
     await this.cancelConfigurationSetups(key);
     const { cancelBrowserAssistance } = await import('../browser/assistance.js');
     cancelBrowserAssistance(key);
+    const { cancelComputerAssistance } = await import('../computer/assistance.js');
+    cancelComputerAssistance(key);
     const task = await this.sessionStore.reset(key);
     if (!task) {
       return null;

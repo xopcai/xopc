@@ -726,7 +726,7 @@ impl<B: PlatformBackend> DriverEngine<B> {
                 )?;
                 Ok(serde_json::to_value(frame).unwrap())
             }
-            "gui_batch" => {
+            "gui_batch" | "gui_takeover_click" => {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]
                 struct Params {
@@ -743,12 +743,22 @@ impl<B: PlatformBackend> DriverEngine<B> {
                 if p.actions.is_empty() || p.actions.len() > MAX_GUI_BATCH_STEPS {
                     return Err(DriverError::Coded("COMPUTER_ACTION_BUDGET"));
                 }
+                let takeover_click = method == "gui_takeover_click";
+                if takeover_click && (self.backend.platform_name() != "darwin"
+                    || self.current_delivery_mode() != DeliveryMode::ManagedForeground
+                    || !matches!(p.actions.as_slice(), [GuiAction::Click {
+                        button: MouseButton::Left, count: 1, require_focused_window: true,
+                        modifiers, ..
+                    }] if modifiers.is_empty())) {
+                    return Err(DriverError::Coded("COMPUTER_INVALID_INPUT"));
+                }
                 let result = self.execute_gui_batch(
                     p.pid,
                     &p.window_id,
                     &p.process_identity,
                     p.expected_bounds,
                     (p.expected_layout_digest.as_deref(), p.expected_frame_digest.as_deref()),
+                    takeover_click,
                     &p.actions,
                 )?;
                 Ok(serde_json::to_value(result).unwrap())
@@ -990,6 +1000,7 @@ impl<B: PlatformBackend> DriverEngine<B> {
         process_identity: &str,
         expected_bounds: Bounds,
         expected_digests: (Option<&str>, Option<&str>),
+        takeover_click: bool,
         actions: &[GuiAction],
     ) -> DriverResult<GuiBatchResult> {
         self.assert_active_control()?;
@@ -1122,7 +1133,10 @@ impl<B: PlatformBackend> DriverEngine<B> {
             let field_binding = edit_field.map(|element| (element.ref_id.as_str(), element.role.as_str(), element.bounds));
             // A text edit can change the field's pixels and label. Only a sequence of editing
             // keys may reuse the original grant, and only while the exact native field stays focused.
-            let layout_matches = if let Some((reference, role, bounds)) = &edit_binding {
+            // Human clicks are grounded in the live stream; process, geometry, focus and hit-testing still apply.
+            let layout_matches = if takeover_click {
+                true
+            } else if let Some((reference, role, bounds)) = &edit_binding {
                 if field_binding != Some((reference.as_str(), role.as_str(), *bounds)) {
                     failure_code = Some("COMPUTER_EDITABLE_TARGET_REQUIRED".to_string());
                     receipts[index].error_code = failure_code.clone();
@@ -1421,7 +1435,7 @@ mod tests {
             *engine.backend.gui_edit_loses_focus.lock().unwrap() = Some(loses_focus);
             let keys = |key: &str| GuiAction::PressKeys { keys: vec![key.into()], expected_focused_ref: None };
             let result = engine.execute_gui_batch(window.pid, &window.window_id, &window.process_identity, window.bounds,
-                (Some(&ax_layout_digest(&snapshot)), Some(&sha256_hex(b"AAAA"))), &[keys("b"), keys("2")]).unwrap();
+                (Some(&ax_layout_digest(&snapshot)), Some(&sha256_hex(b"AAAA"))), false, &[keys("b"), keys("2")]).unwrap();
             assert_eq!(result.steps[0].dispatch, StepDispatch::Completed);
             assert_eq!(result.steps[1].dispatch, if loses_focus { StepDispatch::NotStarted } else { StepDispatch::Completed });
             assert_eq!(result.error_code.as_deref(), loses_focus.then_some("COMPUTER_EDITABLE_TARGET_REQUIRED"));
@@ -1479,6 +1493,33 @@ mod tests {
         assert_eq!(res["diff"]["changed"].as_array().unwrap().len(), 1);
         assert_eq!(res["diff"]["changed"][0]["afterValue"], "Final Title");
         assert_eq!(res["diff"]["added"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn takeover_click_requires_one_focused_left_click_and_preserves_the_agent_guard() {
+        let engine = DriverEngine::new(MockBackend::new(), "ai.xopc.xopc");
+        engine.handle_rpc(RpcRequest {
+            jsonrpc: "2.0".into(), id: json!(1), method: "set_scope".into(),
+            params: json!({ "allowedAppIds": ["com.example.editor"], "deliveryMode": "managedForeground" }),
+        });
+        let params = json!({
+            "pid": 4242, "windowId": "101", "processIdentity": "pid:4242:boot1",
+            "expectedBounds": { "x": 100.0, "y": 100.0, "width": 800.0, "height": 600.0 },
+            "actions": [{ "kind": "click", "point": { "x": 50.0, "y": 50.0 },
+                "button": "left", "count": 1, "requireFocusedWindow": true }],
+        });
+        let send = |method: &str, params| engine.handle_rpc(RpcRequest {
+            jsonrpc: "2.0".into(), id: json!(2), method: method.into(), params,
+        });
+        let agent = send("gui_batch", params.clone()).result.unwrap();
+        assert_eq!(agent["errorCode"], "COMPUTER_OBSERVATION_CHANGED");
+        assert!(engine.backend.gui_calls.lock().unwrap().is_empty());
+        let human = send("gui_takeover_click", params.clone()).result.unwrap();
+        assert_eq!(human["steps"][0]["dispatch"], "completed");
+        let mut invalid = params;
+        invalid["actions"][0]["requireFocusedWindow"] = json!(false);
+        assert!(send("gui_takeover_click", invalid).error.is_some());
+        assert_eq!(engine.backend.gui_calls.lock().unwrap().len(), 1);
     }
 
     #[test]
@@ -1569,7 +1610,7 @@ mod tests {
             *engine.backend.gui_failure.lock().unwrap() = Some(error);
             let result = engine.execute_gui_batch(
                 window.pid, &window.window_id, &window.process_identity, window.bounds,
-                (Some(&layout), None), &actions,
+                (Some(&layout), None), false, &actions,
             ).unwrap();
             assert_eq!(result.error_code.as_deref(), Some(CODE));
             assert_eq!(result.steps[0].dispatch, expected);
@@ -1596,7 +1637,7 @@ mod tests {
                 engine.request_stop();
             });
             let result = engine.execute_gui_batch(
-                4242, "101", "pid:4242:boot1", bounds, (None, None), &actions,
+                4242, "101", "pid:4242:boot1", bounds, (None, None), false, &actions,
             ).unwrap();
             assert_eq!(result.error_code.as_deref(), Some("COMPUTER_EMERGENCY_STOPPED"));
             assert_eq!(result.steps[1].dispatch, StepDispatch::NotStarted);

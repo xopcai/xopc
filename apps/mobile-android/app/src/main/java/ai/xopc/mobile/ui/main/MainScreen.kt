@@ -4672,8 +4672,16 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val browserOpenAction = LocalBrowserPreviewOpen.current
   val browserTakeoverAction = LocalBrowserPreviewTakeover.current
   val browserStopTaskAction = LocalBrowserPreviewStopTask.current
-  val showBrowserActivity = browserStatus?.outcome != null || (browserStatus?.available == true && browserStatus.status != "ended" &&
-    (browserStatus.status != "needs_user" || shouldShowBrowserTakeoverBanner(browserStatus, browserTakeoverAction != null)))
+  val showLiveBrowserActivity = browserStatus?.available == true && browserStatus.status != "ended" &&
+    (browserStatus.status != "needs_user" || shouldShowBrowserTakeoverBanner(browserStatus, browserTakeoverAction != null))
+  val browserActivityRunId = browserStatus?.runId
+  val browserActivityAnchor = remember(displayMessages, browserActivityRunId, browserStatus?.outcome, showLiveBrowserActivity) {
+    if (showLiveBrowserActivity || browserStatus?.outcome != null) {
+      browserActivityMessageId(displayMessages, browserActivityRunId)
+    } else null
+  }
+  val showUnanchoredBrowserActivity = showLiveBrowserActivity && browserActivityAnchor == null &&
+    (browserActivityRunId == null || connection.activeRunId == null || browserActivityRunId == connection.activeRunId)
   val messageListState = readingPosition.listState
   var positionedAtLatest by readingPosition.positionedAtLatest
   var followBottom by readingPosition.followBottom
@@ -4702,7 +4710,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val leadingRows = (if (hasHandoffIncoming) 1 else 0) + (if (connection.historyBefore != null) 1 else 0)
   val latestRowIndex = leadingRows + displayMessages.size + (if (hasUnanchoredMedia) 1 else 0) +
     (if (showStagedProgress || showAssistantWaiting) 1 else 0) + answeredSecrets.size +
-    (if (hasHandoffOutgoing) 1 else 0) + (if (showBrowserActivity) 1 else 0)
+    (if (hasHandoffOutgoing) 1 else 0) + (if (showUnanchoredBrowserActivity) 1 else 0)
   var lastTranscript by readingPosition.transcriptId
   LaunchedEffect(connection.historyTranscriptId) {
     val transcript = connection.historyTranscriptId ?: return@LaunchedEffect
@@ -5263,6 +5271,15 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                 ),
               )
             })
+            if (browserStatus != null && message.renderId == browserActivityAnchor) {
+              BrowserActivityCard(
+                status = browserStatus,
+                onOpen = browserOpenAction,
+                onTakeover = browserTakeoverAction,
+                onStopTask = browserStopTaskAction,
+                modifier = Modifier.padding(top = 8.dp),
+              )
+            }
             generatedCards[message.renderId]?.let { cards ->
               GeneratedMediaRows(
                 cards, generatedMedia.submitting || mediaRunActive, generatedMedia.failedDraftId,
@@ -5286,6 +5303,14 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               },
             ) { musicCardBounds = it }
           }
+        }
+        if (browserStatus != null && showUnanchoredBrowserActivity) item(key = "assistant-browser-activity") {
+          BrowserActivityCard(
+            status = browserStatus,
+            onOpen = browserOpenAction,
+            onTakeover = browserTakeoverAction,
+            onStopTask = browserStopTaskAction,
+          )
         }
         if (showStagedProgress) {
           item(key = "assistant-waiting") {
@@ -5351,14 +5376,6 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               }
             }
           }
-        }
-        if (showBrowserActivity) item(key = "assistant-browser-activity") {
-          BrowserActivityCard(
-            status = browserStatus,
-            onOpen = browserOpenAction,
-            onTakeover = browserTakeoverAction,
-            onStopTask = browserStopTaskAction,
-          )
         }
         item(key = "assistant-latest") { Spacer(Modifier.height(1.dp)) }
       }

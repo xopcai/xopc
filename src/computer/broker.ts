@@ -40,6 +40,7 @@ export interface ComputerDriver {
   validateAction?(action: ComputerAction): void;
   requiresStableEditableFocus?(): boolean;
   resolveTarget(appId: string, signal: AbortSignal, options: { prepare: boolean; windowRef?: string }): Promise<ComputerTarget>;
+  resolveTakeoverTarget?(target: ComputerTarget, signal: AbortSignal): Promise<ComputerTarget>;
   observe(target: ComputerTarget, signal: AbortSignal): Promise<DriverObservation>;
   perform(target: ComputerTarget, action: ComputerAction, signal: AbortSignal,
     onProgress?: (index: number, dispatch: 'notStarted' | 'started' | 'completed' | 'unknown') => void): Promise<void>;
@@ -61,6 +62,7 @@ export interface ComputerDriver {
   getLastInputTiming?(): ComputerInputTiming | undefined;
   focusTarget?(target: ComputerTarget, signal: AbortSignal): Promise<void>;
   validatePreviewTarget?(target: ComputerTarget, signal: AbortSignal): Promise<void>;
+  validateTakeoverWindow?(target: ComputerTarget, signal: AbortSignal): Promise<void>;
   /** Must finish only after no further input can be dispatched. */
   stop(): Promise<void>;
   /** Quiescent broker-only release: discard target state, retain private transport briefly. */
@@ -79,7 +81,7 @@ export interface ComputerBrokerHost {
 type Status = 'pending_authorization' | 'ready' | 'running' | 'pending_action' | 'paused' | 'stopped';
 interface Session {
   id: string; owner: string; appId: string; model: ComputerModelBinding;
-  appRef: string; mode: 'observe' | 'control'; prepare: boolean; windowRef?: string;
+  appRef: string; mode: 'observe' | 'control'; prepare: boolean; windowRef?: string; takeoverTargetRef?: string;
   deliveryMode: ComputerDeliveryMode;
   grantId: string; generation: number; status: Status; createdAt: number; touchedAt: number;
   controller: AbortController; target?: ComputerTarget; observation?: ComputerObservation;
@@ -124,12 +126,22 @@ export interface ComputerPreviewAuthority {
   appName: string; status: string; activity?: ComputerPreviewActivity; target?: ComputerTarget; signal: AbortSignal;
 }
 
+export interface ComputerTakeoverReservation {
+  target: ComputerTarget;
+  targetReference: string;
+  signal: AbortSignal;
+  validateTarget(): Promise<void>;
+  release(returnToAgent?: boolean): Promise<void>;
+}
+
 /** Main-process-only authority. Never expose this object or its approval hook to a renderer. */
 export class ComputerBroker {
   readonly epoch = randomUUID();
   private session?: Session;
   private busy = false;
   private stopping?: Promise<void>;
+  private takeover?: { sessionId: string; controller: AbortController; agentReleased: boolean };
+  private readonly returnedTargets = new Map<string, { owner: string; target: ComputerTarget; name: string; expiresAt: number }>();
   private discovery?: { controller: AbortController; owner: string; id: string };
   private readonly apps = new Map<string, { owner: string; appId: string; name: string; expires: number }>();
   private readonly config: ComputerConfig;
@@ -138,6 +150,10 @@ export class ComputerBroker {
     this.config = ComputerConfigSchema.parse(config);
     this.timer = setInterval(() => {
       const s = this.session;
+      for (const [ref, entry] of this.returnedTargets) if (entry.expiresAt <= this.now()) this.returnedTargets.delete(ref);
+      if (s && this.takeover && !this.takeover.controller.signal.aborted && (this.expired(s) || !this.host.isVisible())) {
+        void this.stop(!this.host.isVisible() ? 'COMPUTER_LOCAL_UI_REQUIRED' : undefined).catch(() => {});
+      }
       if (s && s.status !== 'stopped' && (this.expired(s) || !this.host.isVisible())) void this.stop(!this.host.isVisible() ? 'COMPUTER_LOCAL_UI_REQUIRED' : undefined).catch(() => {});
     }, 1000);
     this.timer.unref?.();
@@ -163,13 +179,26 @@ export class ComputerBroker {
   }
   /** Settings-only app catalog. It never returns window contents or task-bound refs. */
   async listAppsForSettings(): Promise<Array<{ appId: string; name: string; running: boolean }>> {
-    if (this.busy || this.discovery || this.stopping || (this.session && this.session.status !== 'stopped')) throw new Error('COMPUTER_BUSY');
+    if (this.takeover || this.busy || this.discovery || this.stopping || (this.session && this.session.status !== 'stopped')) throw new Error('COMPUTER_BUSY');
     this.busy = true;
     try { return await this.driver.discover('', AbortSignal.timeout(15_000)); }
     finally { try { await this.driver.stop(); } finally { this.busy = false; } }
   }
   async command(raw: ComputerCommand): Promise<BrokerResult> {
     const command = ComputerCommandSchema.parse(raw);
+    const takeover = this.takeover;
+    if (takeover) {
+      const s = this.session;
+      if (s?.id === takeover.sessionId && s.id === command.sessionId && s.owner === command.owner
+        && (command.op === 'release' || command.op === 'status')) {
+        if (command.op === 'release') {
+          await this.stopping;
+          if (!takeover.agentReleased) throw new Error('COMPUTER_TAKEOVER_RELEASE_UNCONFIRMED');
+        }
+        return this.result(s);
+      }
+      throw new Error('COMPUTER_TAKEOVER_ACTIVE');
+    }
     if (command.op === 'discover') return this.discover(command);
     if (command.op === 'open') return this.open(command);
     const s = this.session;
@@ -182,6 +211,10 @@ export class ComputerBroker {
       return this.result(s);
     }
     this.active(s);
+    if (s.takeoverTargetRef && ['add_window', 'switch_window'].includes(command.op)) throw new Error('COMPUTER_TAKEOVER_TARGET_CHANGED');
+    if (s.takeoverTargetRef && !s.observation && !['observe', 'set_delivery_mode'].includes(command.op)) {
+      throw new Error('COMPUTER_STALE_OBSERVATION');
+    }
     if (this.busy || (s.status !== 'ready' && s.status !== 'pending_action')) throw new Error('COMPUTER_NOT_READY');
     this.busy = true;
     try {
@@ -266,10 +299,15 @@ export class ComputerBroker {
       if (s.id !== command.sessionId || s.owner !== command.owner || s.appRef !== command.appRef || s.mode !== command.mode || s.prepare !== command.prepare || s.windowRef !== command.windowRef || JSON.stringify(s.model) !== JSON.stringify(command.model)) throw new Error('COMPUTER_DEVICE_BUSY');
       return this.result(s);
     }
-    const app = this.apps.get(command.appRef);
+    const takeoverTargetRef = command.appRef.startsWith('takeover:') ? command.appRef.slice('takeover:'.length) : undefined;
+    const returned = takeoverTargetRef ? this.returnedTargets.get(takeoverTargetRef) : undefined;
+    if (takeoverTargetRef !== undefined && (!returned || returned.owner !== command.owner || returned.expiresAt <= this.now()
+      || command.prepare || command.windowRef || !this.driver.resolveTakeoverTarget)) throw new Error('COMPUTER_TAKEOVER_TARGET_CHANGED');
+    const app = returned ? { owner: returned.owner, appId: returned.target.appId, name: returned.name, expires: returned.expiresAt }
+      : this.apps.get(command.appRef);
     if (!app || app.owner !== command.owner || app.expires <= this.now()) throw new Error('COMPUTER_APP_REF_EXPIRED');
     const s: Session = { id: command.sessionId, owner: command.owner, appId: app.appId, model: command.model,
-      appRef: command.appRef, mode: command.mode, prepare: command.prepare, windowRef: command.windowRef,
+      appRef: command.appRef, mode: command.mode, prepare: command.prepare, windowRef: command.windowRef, takeoverTargetRef,
       deliveryMode: command.deliveryMode ?? 'background',
       grantId: randomUUID(), generation: 0, status: 'pending_authorization', createdAt: this.now(), touchedAt: this.now(),
       controller: new AbortController(), targets: new Map(), receipts: new Map(), actions: 0 };
@@ -279,7 +317,8 @@ export class ComputerBroker {
       this.active(s);
       if (!approved) { await this.stop(); return; }
       if (s.deliveryMode !== 'background') await this.driver.setDeliveryMode?.(s.deliveryMode, s.controller.signal);
-      s.target = await this.driver.resolveTarget(s.appId, s.controller.signal, { prepare: s.prepare, windowRef: s.windowRef });
+      s.target = returned ? await this.driver.resolveTakeoverTarget!(returned.target, s.controller.signal)
+        : await this.driver.resolveTarget(s.appId, s.controller.signal, { prepare: s.prepare, windowRef: s.windowRef });
       this.active(s);
       if (s.target.appId !== s.appId) throw new Error('COMPUTER_TARGET_MISMATCH');
       const key = `${s.target.appId}:${s.target.windowId}`;
@@ -607,6 +646,8 @@ export class ComputerBroker {
     }
   }
   stop(errorCode?: 'COMPUTER_LOCAL_UI_REQUIRED', retainDriver = false): Promise<void> {
+    const takeover = this.takeover;
+    takeover?.controller.abort();
     this.discovery?.controller.abort();
     const s = this.session;
     if (s && s.status !== 'stopped') {
@@ -614,16 +655,19 @@ export class ComputerBroker {
       s.generation++; s.status = 'stopped'; s.pending = undefined; s.observation = undefined;
       s.controller.abort();
     }
-    if (!this.stopping) this.stopping = (retainDriver && this.driver.idle ? this.driver.idle() : this.driver.stop()).finally(() => { this.stopping = undefined; this.host.onStateChange?.(); });
+    if (!this.stopping) this.stopping = (!takeover && retainDriver && this.driver.idle ? this.driver.idle() : this.driver.stop())
+      .then(() => { if (takeover && !takeover.agentReleased && this.takeover === takeover) this.takeover = undefined; })
+      .finally(() => { this.stopping = undefined; this.host.onStateChange?.(); });
     return this.stopping;
   }
   async cancel(command: ComputerCommand): Promise<void> {
+    if (command.sessionId === this.takeover?.sessionId && this.session?.status === 'stopped') return;
     if ((this.session?.id === command.sessionId && this.session.owner === command.owner)
       || (this.discovery?.id === command.sessionId && this.discovery.owner === command.owner)) await this.stop();
   }
   async revokeUnauthorizedApps(allows: (appId: string) => Promise<boolean>): Promise<void> {
     const s = this.session;
-    if (!s || s.status === 'stopped') return;
+    if (!s || (s.status === 'stopped' && !this.takeover)) return;
     const appIds = new Set([s.appId, ...[...s.targets.values()].map(target => target.appId)]);
     if (s.pendingAppId) appIds.add(s.pendingAppId);
     const allowed = await Promise.all([...appIds].map(allows));
@@ -641,6 +685,57 @@ export class ComputerBroker {
     return { conversationId: s.owner, ...('runId' in s.model ? { runId: s.model.runId } : {}),
       computerSessionId: s.id, brokerEpoch: this.epoch, appName: this.apps.get(s.appRef)?.name ?? s.appId,
       status: s.status, activity: s.activity ? { ...s.activity } : undefined, target: s.target ? { ...s.target } : undefined, signal: s.controller.signal };
+  }
+
+  /** The caller must authorize the human operator first and stop forwarding input before releasing. */
+  async reserveTakeover(authority: ComputerPreviewAuthority): Promise<ComputerTakeoverReservation> {
+    const s = this.session;
+    const target = s?.target;
+    if (!s || !target || !authority.target || s.id !== authority.computerSessionId || s.owner !== authority.conversationId
+      || authority.brokerEpoch !== this.epoch || s.controller.signal !== authority.signal
+      || target.windowId !== authority.target.windowId || target.processIdentity !== authority.target.processIdentity
+      || target.appId !== authority.target.appId || s.mode !== 'control') throw new Error('COMPUTER_TAKEOVER_TARGET_CHANGED');
+    if (this.takeover || this.busy || this.stopping || s.status !== 'ready') throw new Error('COMPUTER_BUSY');
+    this.active(s);
+    if ([...s.receipts.values()].some(({ receipt }) => receipt.dispatch === 'unknown' || receipt.dispatch === 'started')) {
+      throw new Error('COMPUTER_TAKEOVER_RELEASE_UNCONFIRMED');
+    }
+    const targetReference = randomUUID();
+    const stopped = this.stop();
+    const reservation = { sessionId: s.id, controller: new AbortController(), agentReleased: false };
+    this.takeover = reservation;
+    await stopped;
+    reservation.agentReleased = true;
+    if (!this.host.isVisible() || this.expired(s)) reservation.controller.abort();
+    if (reservation.controller.signal.aborted && this.takeover === reservation) this.takeover = undefined;
+    reservation.controller.signal.throwIfAborted();
+    return {
+      target: { ...target },
+      targetReference,
+      signal: reservation.controller.signal,
+      validateTarget: async () => {
+        this.assertTakeoverTarget(reservation, s);
+        const validate = this.driver.validateTakeoverWindow ?? this.driver.validatePreviewTarget;
+        if (!validate) throw new Error('COMPUTER_PREVIEW_UNSUPPORTED');
+        await validate.call(this.driver, target, reservation.controller.signal);
+        this.assertTakeoverTarget(reservation, s);
+      },
+      release: async (returnToAgent = false) => {
+        if (this.takeover !== reservation) return;
+        if (returnToAgent) this.assertTakeoverTarget(reservation, s);
+        await this.stop();
+        if (this.takeover !== reservation) return;
+        if (returnToAgent) this.returnedTargets.set(targetReference, {
+          owner: s.owner, target: { ...target }, name: authority.appName, expiresAt: this.now() + 300_000,
+        });
+        this.takeover = undefined;
+      },
+    };
+  }
+
+  private assertTakeoverTarget(reservation: NonNullable<ComputerBroker['takeover']>, session: Session): void {
+    if (this.takeover !== reservation || reservation.controller.signal.aborted || !this.host.isVisible()
+      || this.expired(session)) throw new Error('COMPUTER_TAKEOVER_TARGET_CHANGED');
   }
   async validatePreview(authority: ComputerPreviewAuthority): Promise<void> {
     const current = this.previewAuthority();

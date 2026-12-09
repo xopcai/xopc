@@ -67,6 +67,12 @@ const WindowEntrySchema = z.object({
   parentWindowId: z.string().optional(),
 });
 
+function matchesTakeoverWindow(window: z.infer<typeof WindowEntrySchema>, target: ComputerTarget): boolean {
+  return window.pid === target.pid && window.appId === target.appId && window.processIdentity === target.processIdentity
+    && window.windowId === target.windowId && window.isOnScreen && window.onCurrentSpace && !window.isChildSurface
+    && hash(JSON.stringify(window.bounds)) === target.geometryRevision;
+}
+
 const AxSnapshotSchema = z.object({
   window: WindowEntrySchema,
   elements: z.array(z.record(z.string(), z.unknown())),
@@ -730,6 +736,55 @@ export class NativeHcuDriver implements ComputerDriver {
     );
     const found = raw.windows.find((w) => w.windowId === target.windowId && w.processIdentity === target.processIdentity);
     if (!found) throw new Error('COMPUTER_WINDOW_CHANGED');
+  }
+
+  async prepareTakeoverWindow(target: ComputerTarget, signal: AbortSignal): Promise<void> {
+    await this.ensureStarted();
+    await this.rpc('set_scope', { allowedAppIds: [target.appId], allowAllApps: false, allowChildSurfaces: false,
+      deliveryMode: 'background' }, signal);
+  }
+
+  async validateTakeoverWindow(target: ComputerTarget, signal: AbortSignal): Promise<void> {
+    await this.readTakeoverWindow(target, signal);
+  }
+
+  private async readTakeoverWindow(target: ComputerTarget, signal: AbortSignal) {
+    await this.ensureStarted();
+    const { windows } = z.object({ windows: z.array(WindowEntrySchema) }).parse(
+      await this.rpc('list_windows', { pid: target.pid, includeChildSurfaces: false }, signal),
+    );
+    const window = windows.find(candidate => matchesTakeoverWindow(candidate, target));
+    if (!window) throw new Error('COMPUTER_TAKEOVER_TARGET_CHANGED');
+    return window;
+  }
+
+  async resolveTakeoverTarget(target: ComputerTarget, signal: AbortSignal): Promise<ComputerTarget> {
+    const windowRef = hash(`${this.referenceSalt}:${target.processIdentity}:${target.windowId}`).slice(0, 24);
+    const current = await this.resolveTarget(target.appId, signal, { prepare: false, windowRef });
+    if (current.pid !== target.pid || current.appId !== target.appId || current.processIdentity !== target.processIdentity
+      || current.windowId !== target.windowId) throw new Error('COMPUTER_TAKEOVER_TARGET_CHANGED');
+    return current;
+  }
+
+  async clickTakeoverWindow(target: ComputerTarget, point: { x: number; y: number }, signal: AbortSignal): Promise<void> {
+    if (this.platform !== 'darwin' || !Number.isFinite(point.x) || !Number.isFinite(point.y)
+      || point.x < 0 || point.x >= 1 || point.y < 0 || point.y >= 1) throw new Error('COMPUTER_INVALID_INPUT');
+    signal.throwIfAborted();
+    const window = await this.readTakeoverWindow(target, signal);
+    const result = GuiBatchResponseSchema.parse(await this.rpc('gui_takeover_click', {
+      pid: target.pid, windowId: target.windowId, processIdentity: target.processIdentity,
+      expectedBounds: window.bounds,
+      actions: [{ kind: 'click', point: { x: point.x * window.bounds.width, y: point.y * window.bounds.height },
+        button: 'left', count: 1, modifiers: [], requireFocusedWindow: true }],
+    }, signal));
+    if (!result.ok || result.steps[0]?.dispatch !== 'completed') throw new Error(result.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED');
+  }
+
+  async focusTakeoverWindow(target: ComputerTarget, signal: AbortSignal): Promise<void> {
+    await this.ensureStarted();
+    await this.rpc('set_scope', { allowedAppIds: [target.appId], allowAllApps: false, allowChildSurfaces: false,
+      deliveryMode: 'managedForeground' }, signal);
+    await this.focusTarget(target, signal);
   }
 
   async idle(): Promise<void> {

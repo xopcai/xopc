@@ -98,7 +98,7 @@ export type RunXopcEmbeddedTurnParams = {
 export type RunXopcEmbeddedTurnResult = {
   terminationReason?: import('../orchestration/run-termination.js').AgentTerminationReason;
   ok: boolean;
-  stopReason?: 'browser_assistance_required' | 'connection_required' | 'clarification_required' | 'secret_request_required' | 'policy_limit' | 'response_truncated';
+  stopReason?: 'browser_assistance_required' | 'computer_assistance_required' | 'connection_required' | 'clarification_required' | 'secret_request_required' | 'policy_limit' | 'response_truncated';
   /** False for harness failures that must not trigger another model attempt. */
   retryable?: boolean;
   errorMessage?: string;

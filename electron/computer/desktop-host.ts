@@ -22,6 +22,7 @@ import { ComputerBroker, type ComputerApproval } from '../../src/computer/broker
 import type { EmbeddedBrowserService } from '../browser/browser-host.js';
 import { DesktopEmbeddedBrowserControlBridge, type DesktopEmbeddedBrowserSessionInfo } from '../browser/desktop-control-bridge.js';
 import { NativeHcuDriver } from './native-hcu-driver.js';
+import { ComputerTakeoverHost } from './takeover-host.js';
 import { getElectronShellLanguage, showEndpointNotification } from '../ipc/system-settings-ipc.js';
 import { getComputerMessages } from './messages.js';
 import { MIME_TYPE_BY_EXTENSION } from '../ipc/file-ipc.js';
@@ -54,6 +55,7 @@ export function resolveComputerDriverPath(options: { packaged: boolean; resource
 export class DesktopEndpointHost {
   readonly broker: ComputerBroker;
   readonly preview: ComputerPreviewManager;
+  private readonly takeovers: ComputerTakeoverHost;
   private client?: RealtimeClient;
   private controller?: EndpointToolHostController;
   private claim?: EndpointTurnClaim;
@@ -76,6 +78,7 @@ export class DesktopEndpointHost {
   private readonly accessPolicy = new ComputerAccessPolicy();
   private readonly workspaceVisibility = new ComputerWorkspaceVisibility();
   private stopBrokerInBackground(errorCode?: 'COMPUTER_LOCAL_UI_REQUIRED'): void {
+    this.takeovers.close();
     void this.broker.stop(errorCode).catch(() => {
       if (!this.reenrollmentRequired) this.error = 'COMPUTER_DRIVER_CLEANUP_UNCONFIRMED';
       log.warn({ phase: 'cleanup' }, 'Computer driver stop could not be confirmed');
@@ -101,11 +104,15 @@ export class DesktopEndpointHost {
     }
     const developmentBinary = app.isPackaged ? undefined : options.developmentComputerDriverPath;
     const binary = developmentBinary ?? resolveComputerDriverPath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDir: import.meta.dirname });
-    this.broker = new ComputerBroker(new NativeHcuDriver(binary, app.isPackaged ? 'ai.xopc.xopc' : 'com.github.Electron', process.platform), {
+    const driver = new NativeHcuDriver(binary, app.isPackaged ? 'ai.xopc.xopc' : 'com.github.Electron', process.platform);
+    this.broker = new ComputerBroker(driver, {
       isVisible: () => this.visible(),
       requestApproval: (request, signal) => this.approve(request, signal),
       onStateChange: () => this.preview?.sync(),
     }, { enabled: true });
+    this.takeovers = new ComputerTakeoverHost({ broker: this.broker, driver, window: options.window,
+      available: () => !this.stopped && !this.screenLocked && !this.reenrollmentRequired && this.visible() && Boolean(this.claim),
+      language: getElectronShellLanguage });
     this.preview = new ComputerPreviewManager({
       authority: () => this.broker.previewAuthority(),
       validate: authority => this.broker.validatePreview(authority),
@@ -136,6 +143,7 @@ export class DesktopEndpointHost {
     await this.broker.focusConversation(conversationId);
   }
   async stopControl(): Promise<void> {
+    this.takeovers.close();
     await this.broker.stop();
   }
   async stopPreviewControl(subscriptionId: string): Promise<void> {
@@ -514,6 +522,11 @@ export class DesktopEndpointHost {
     });
     const clientId = randomUUID();
     const realtime = new RealtimeClient({ clientId, clientKind: 'desktop', createMessageId: randomUUID,
+      onComputerTakeover: message => {
+        if (process.platform === 'darwin' && this.client === realtime && this.claim) {
+          this.takeovers.receive(message, payload => realtime.sendComputerTakeover(payload));
+        }
+      },
       onStateChange: (state, error) => {
         if (!this.reenrollmentRequired) this.error = state === 'connected' ? undefined
           : error === GATEWAY_PROTOCOL_INCOMPATIBLE ? getComputerMessages(getElectronShellLanguage()).protocolIncompatible : error;
@@ -612,6 +625,7 @@ export class DesktopEndpointHost {
   visibilityChanged(): void { this.controller?.publishAvailability(); if (!this.visible()) this.stopBrokerInBackground('COMPUTER_LOCAL_UI_REQUIRED'); }
   async close(): Promise<void> {
     this.stopped = true;
+    this.takeovers.close(false);
     this.lifetime.abort();
     clearTimeout(this.retry);
     this.embeddedBrowserSession = undefined;

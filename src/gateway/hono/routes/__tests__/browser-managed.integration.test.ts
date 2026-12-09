@@ -130,6 +130,11 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     expect(chromeLogin.previewTargetId).not.toBe(chromeStatus.previewTargetId);
     expect(chromeLogin).not.toHaveProperty('documentId');
 
+    const chromeWaitStatus = await fetch(`${base}/api/browser/preview/${extensionConversation.key}`, { headers });
+    await expect(chromeWaitStatus.json()).resolves.toMatchObject({
+      status: 'needs_user', runId: extensionWait.originRunId, assistanceId: extensionWait.id,
+    });
+
     const loginThumbnail = await fetch(`${base}/api/browser/managed/${conversation.key}/frame?thumbnail=1&clientId=phone-1`, { headers });
     expect(loginThumbnail.status).toBe(200);
     expect(loginThumbnail.headers.get('content-type')).toBe('image/jpeg');

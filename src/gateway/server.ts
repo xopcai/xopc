@@ -16,7 +16,7 @@ import { configureTunnelFromGatewayConfig } from '../tunnel/gateway-lifecycle.js
 import { getTunnelService } from '../tunnel/tunnel-service.js';
 import { loadTunnelState } from '../tunnel/tunnel-state.js';
 import { getP2pLinkService } from '../p2p-link/p2p-link-service.js';
-import { isLegacyTunnelHost, markTunnelUpgrade, P2P_INGRESS, TUNNEL_INGRESS } from './security/tunnel-ingress.js';
+import { isLegacyTunnelHost, markP2pUpgrade, markTunnelUpgrade, P2P_INGRESS, TUNNEL_INGRESS } from './security/tunnel-ingress.js';
 
 export interface GatewayServerConfig {
   port: number;
@@ -108,7 +108,9 @@ export class GatewayServer {
       });
       inner.on('upgrade', (req, socket, head) => {
         try {
-          if (ingressMode === 'tunnel' || ingressMode === 'p2p') {
+          if (ingressMode === 'p2p') {
+            markP2pUpgrade(req);
+          } else if (ingressMode === 'tunnel') {
             markTunnelUpgrade(req);
           } else if (isLegacyTunnelHost(req.headers.host, loadTunnelState()?.publicUrl)) {
             socket.destroy();

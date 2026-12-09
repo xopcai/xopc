@@ -11,14 +11,14 @@ const origin = z.url().refine(value => {
   const url = new URL(value);
   return (url.protocol === 'https:' || url.protocol === 'http:') && url.origin === value;
 });
-const ice = z.strictObject({
+export const browserPreviewIceSchema = z.strictObject({
   iceServers: z.array(z.strictObject({
     urls: z.array(z.string().max(512)).min(1).max(8), username: z.string().max(128), credential: z.string().max(128),
   })).max(1),
   iceTransportPolicy: z.enum(['all', 'relay']),
 });
 const quality = z.enum(['normal', 'low', 'snapshot']);
-const signal = z.discriminatedUnion('type', [
+export const browserPreviewSignalSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.enum(['offer', 'answer']), sdp: z.string().min(1).max(32_768) }),
   z.strictObject({
     type: z.literal('candidate'),
@@ -41,7 +41,7 @@ export const browserPreviewClientSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('renew'), requestId }),
   z.strictObject({ type: z.literal('close'), requestId }),
   z.strictObject({ type: z.literal('quality'), requestId, quality }),
-  z.strictObject({ type: z.literal('signal'), requestId, signal }),
+  z.strictObject({ type: z.literal('signal'), requestId, signal: browserPreviewSignalSchema }),
 ]);
 
 export const browserPreviewServerSchema = z.discriminatedUnion('type', [
@@ -54,13 +54,13 @@ export const browserPreviewServerSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('accepted'),
     requestId,
-    ice: ice.optional(),
+    ice: browserPreviewIceSchema.optional(),
     mode: z.enum(['extension', 'managed']).optional(),
     dataChannel: z.boolean().optional(),
   }),
   z.strictObject({ type: z.literal('quality'), requestId, quality, snapshotToken: z.uuid().optional() }),
   z.strictObject({ type: z.literal('lease'), requestId }),
-  z.strictObject({ type: z.literal('signal'), requestId, signal }),
+  z.strictObject({ type: z.literal('signal'), requestId, signal: browserPreviewSignalSchema }),
   z.strictObject({
     type: z.literal('closed'), requestId,
     reason: z.enum(['unavailable', 'ended', 'expired', 'busy']),
@@ -69,7 +69,7 @@ export const browserPreviewServerSchema = z.discriminatedUnion('type', [
 
 export type BrowserPreviewClientMessage = z.infer<typeof browserPreviewClientSchema>;
 export type BrowserPreviewServerMessage = z.infer<typeof browserPreviewServerSchema>;
-export type BrowserPreviewSignal = z.infer<typeof signal>;
+export type BrowserPreviewSignal = z.infer<typeof browserPreviewSignalSchema>;
 
-export type BrowserPreviewIce = z.infer<typeof ice>;
+export type BrowserPreviewIce = z.infer<typeof browserPreviewIceSchema>;
 export type BrowserPreviewQuality = z.infer<typeof quality>;

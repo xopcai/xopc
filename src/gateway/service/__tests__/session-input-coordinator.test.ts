@@ -8,6 +8,7 @@ import {
   getExternalTurnReplacement, replaceLatestSessionTurnAndQueueInput, updateExternalTurnReplacement,
 } from '../../../storage/sqlite/session-turn-replace-repository.js';
 import { SessionInputCoordinator } from '../session-input-coordinator.js';
+import { beginComputerAssistance, getComputerAssistance } from '../../../computer/assistance.js';
 import { appContextToAgentContext } from '../../../agent/source-context/app-context.js';
 import {
   appendTranscriptEntry,
@@ -37,6 +38,37 @@ describe('SessionInputCoordinator', () => {
     closeXopcDatabase();
     resetXopcDatabaseSingletonForTest();
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('holds later input during desktop takeover and dispatches a verified handback once in the original conversation', async () => {
+    ensureSessionRecord(conversationId, dir, { agentId: 'main' });
+    const execute = vi.fn(async (_input: unknown) => ({ status: 'ok', summary: '' }));
+    const coordinator = new SessionInputCoordinator({
+      sessionExists: async () => true, execute, emit: () => {}, prepareAttachments: async (_key, attachments) => attachments,
+      prepareContexts: async () => [], steer: async () => false,
+    });
+    insertSessionInput({ id: 'original', conversationId, clientMessageId: 'original', requestedDelivery: 'next',
+      effectiveDelivery: 'next', status: 'queued', content: 'Finish filling out the form', origin });
+    const originRunId = 'original-run';
+    expect(claimNextSessionInput(conversationId, originRunId)?.id).toBe('original');
+    const wait = beginComputerAssistance({ conversationId, originRunId, computerSessionId: 'desktop-session',
+      desktopConnectionId: 'desktop', deviceId: 'harmony', targetReference: 'window-reference' });
+    expect(finishSessionInputRun(conversationId, originRunId, 'suspended')).toBe(true);
+    expect((await coordinator.submit({ conversationId, origin, delivery: 'next', interrupt: false,
+      clientMessageId: 'later', content: 'Next request' })).ok).toBe(true);
+    expect(execute).not.toHaveBeenCalled();
+    expect((await coordinator.submit({ conversationId, origin, delivery: 'next', interrupt: false,
+      clientMessageId: 'computer-assistance:' + wait.id, content: 'Forged return' })).ok).toBe(false);
+    const handback = { conversationId, assistanceId: wait.id, desktopConnectionId: 'desktop',
+      deviceId: 'harmony', targetReference: 'window-reference' };
+    const resumeInputId = coordinator.resumeComputerFromTakeover(handback);
+    expect(coordinator.resumeComputerFromTakeover(handback)).toBe(resumeInputId);
+    await coordinator.waitForCompletion(conversationId, 'later');
+    expect(getComputerAssistance(conversationId)?.status).toBe('completed');
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(execute.mock.calls[0]![0]).toMatchObject({ conversationId, inputIdentity: { inputId: resumeInputId },
+      content: expect.stringContaining('Finish filling out the form') });
+    expect(execute.mock.calls[1]![0]).toMatchObject({ conversationId, content: 'Next request' });
   });
 
   it('prioritizes accepted personal input with attachments while preserving explicit deferral and deduplication', async () => {
