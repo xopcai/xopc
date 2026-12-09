@@ -130,6 +130,36 @@ describe('Harmony realtime lifecycle', () => {
     expect(socket.close).not.toHaveBeenCalled();
     expect(states).not.toHaveBeenCalled();
   });
+  it('resumes a P2P chat in both handoff directions without dropping or applying an event twice', async () => {
+    mocks.origin = 'http://127.0.0.1:14900';
+    mocks.p2pOwnsOrigin.mockReturnValue(true);
+    mocks.p2pHasActiveRuntime.mockReturnValue(true);
+    const applied = vi.fn();
+    client.onEvent = applied;
+    client.subscribe('run:r1');
+    let socket = await connect();
+    const event = (seq: number) => ({ topic: 'run:r1', seq, event: 'assistant_delta', data: { text: String(seq) } });
+    socket.frame('realtime.event', event(1));
+
+    for (const [netId, cursor] of [[2, 1], [1, 2]]) {
+      mocks.networkId = netId;
+      network.emit('netAvailable', netId);
+      await vi.advanceTimersByTimeAsync(1199);
+      expect(socket.close).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(socket.close).toHaveBeenCalledOnce();
+      socket = sockets.at(-1)!;
+      expect(socket.frames()[0].payload.subscriptions).toEqual([{ topic: 'run:r1', afterSeq: cursor, view: 'compact' }]);
+      socket.ready();
+      socket.frame('realtime.event', event(cursor));
+      socket.frame('realtime.event', event(cursor + 1));
+    }
+
+    expect(sockets).toHaveLength(3);
+    expect(applied).toHaveBeenCalledTimes(3);
+    expect(client.cursorSeq('run:r1')).toBe(3);
+    expect(mocks.p2pScheduleNetworkChanged).toHaveBeenCalledTimes(2);
+  });
   it('reopens a stale socket on a new network and rediscovers the route before getting a ticket', async () => {
     const socket = await connect();
     mocks.request.mockClear();
@@ -572,13 +602,14 @@ describe('Harmony realtime lifecycle', () => {
     expect(client.currentTransportState().phase).toBe('connected');
     mocks.request.mockRejectedValue(new Error('HTTP_503'));
 
-    // Network switch schedules debounced xopcLinkTransport network change and uses remote 15s probe window (not 3s loopback).
+    // Allow the Link migration window even when the HTTP health probe fails.
     mocks.networkId = 2;
     network.emit('netAvailable', 2);
     expect(mocks.p2pScheduleNetworkChanged).toHaveBeenCalledTimes(1);
     expect(mocks.p2pNotifyNetworkChanged).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(2900);
     expect(socket.close).not.toHaveBeenCalled();
+    socket.frame('realtime.pong', {});
 
     // Going offline on P2P loopback parks offline (isLoopback = false).
     mocks.networkId = 0;

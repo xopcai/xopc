@@ -1,9 +1,11 @@
 package ai.xopc.mobile.gateway
 
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -20,9 +22,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -96,15 +102,40 @@ internal interface RealtimeGatewayAdapter {
   fun request(path: String, method: String = "GET", body: String = "", expectedGatewayId: String? = null): String
   fun activeVerifiedOrigin(): String
   fun connectionProof(origin: String, path: String, ticket: String): String
+  suspend fun probeLinkHealth(origin: String, expectedGatewayId: String): Boolean {
+    request("/api/health", expectedGatewayId = expectedGatewayId)
+    return true
+  }
 }
 
-private class SessionGatewayAdapter(private val gateway: GatewaySession) : RealtimeGatewayAdapter {
+private class SessionGatewayAdapter(private val gateway: GatewaySession, http: OkHttpClient) : RealtimeGatewayAdapter {
+  private val linkHealthHttp = http.newBuilder().withLoopbackNoProxy()
+    .followRedirects(false).followSslRedirects(false).build()
+
   override fun currentProfile(): GatewayProfile? = gateway.currentProfile()
   override fun request(path: String, method: String, body: String, expectedGatewayId: String?): String =
     gateway.request(path, method, body, expectedGatewayId = expectedGatewayId)
   override fun activeVerifiedOrigin(): String = gateway.activeVerifiedOrigin()
   override fun connectionProof(origin: String, path: String, ticket: String): String =
     DeviceRequestProof.connection(origin, path, ticket)
+
+  override suspend fun probeLinkHealth(origin: String, expectedGatewayId: String): Boolean {
+    if (gateway.currentProfile()?.gatewayId != expectedGatewayId) return false
+    val guard = XopcLinkLoopback.guard(origin) ?: return false
+    val request = Request.Builder().url("$origin/api/health")
+      .header(XopcLinkLoopback.GUARD_HEADER, guard).build()
+    return suspendCancellableCoroutine { continuation ->
+      val call = linkHealthHttp.newCall(request)
+      call.timeout().timeout(2, TimeUnit.SECONDS)
+      continuation.invokeOnCancellation { call.cancel() }
+      call.enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) = continuation.resume(false)
+        override fun onResponse(call: Call, response: Response) {
+          response.use { continuation.resume(it.isSuccessful) }
+        }
+      })
+    }
+  }
 }
 
 internal sealed interface RealtimeSignal {
@@ -144,7 +175,7 @@ internal class RealtimeClient internal constructor(
     identity: DeviceIdentity = DeviceIdentity("xopc.gateway.endpoint.p256.v1"),
     http: OkHttpClient = OkHttpClient.Builder().withLoopbackNoProxy().followRedirects(false).pingInterval(25, TimeUnit.SECONDS).build(),
   ) : this(
-    hostGateway = SessionGatewayAdapter(gateway),
+    hostGateway = SessionGatewayAdapter(gateway, http),
     webSocketFactory = http,
     deviceTools = deviceTools,
     identityPublicKeyDer = { identity.publicKeyDer() },
@@ -1322,7 +1353,8 @@ internal class RealtimeClient internal constructor(
     onAvailabilityUpdated: (Boolean) -> Unit,
   ): ProbeOutcome {
     val routeKind = ConnectionStateMachine.classifyRouteKind(origin)
-    var currentSpec = ProbePlan.specFor(initialReason, routeKind, initialReportedNetwork) ?: return ProbeOutcome.ALIVE
+    val isP2pLink = ConnectionStateMachine.isP2pLinkOrigin(origin)
+    var currentSpec = ProbePlan.specFor(initialReason, routeKind, initialReportedNetwork, isP2pLink) ?: return ProbeOutcome.ALIVE
     var toleratesMiss = currentSpec.toleratesMiss
     var longResume = initialReason == WakeupReason.APPLICATION_ACTIVE_LONG
 
@@ -1375,10 +1407,14 @@ internal class RealtimeClient internal constructor(
           val framesAtCheckStart = inboundFrames.get()
           while (isActive && attemptGen == currentGeneration) {
             val hostAnswered = runCatching {
-              withContext(ioDispatcher) {
-                hostGateway.request("/api/health", expectedGatewayId = expectedGatewayId)
+              if (isP2pLink) {
+                hostGateway.probeLinkHealth(origin, expectedGatewayId)
+              } else {
+                withContext(ioDispatcher) {
+                  hostGateway.request("/api/health", expectedGatewayId = expectedGatewayId)
+                }
+                true
               }
-              true
             }.getOrDefault(false)
             if (hostAnswered) {
               if (spec.silentFloorMs > 0L && !longResume) {
@@ -1434,7 +1470,7 @@ internal class RealtimeClient internal constructor(
               is RealtimeSignal.Connect -> Unit
               is RealtimeSignal.RetryNow -> {
                 toleratesMiss = false
-                val nextSpec = ProbePlan.specFor(WakeupReason.RETRY_REQUESTED, routeKind)!!
+                val nextSpec = ProbePlan.specFor(WakeupReason.RETRY_REQUESTED, routeKind, isP2pLink = isP2pLink)!!
                 currentSpec = nextSpec
                 startSilentCheckIfNeeded(nextSpec)
                 val nextDeadline = clockMs() + nextSpec.timeoutMs
@@ -1446,7 +1482,7 @@ internal class RealtimeClient internal constructor(
               is RealtimeSignal.NetworkChanged -> {
                 onNetworkUpdated(sig.status)
                 toleratesMiss = false
-                val nextSpec = ProbePlan.specFor(WakeupReason.NETWORK_CHANGED, routeKind, sig.status)!!
+                val nextSpec = ProbePlan.specFor(WakeupReason.NETWORK_CHANGED, routeKind, sig.status, isP2pLink)!!
                 currentSpec = nextSpec
                 startSilentCheckIfNeeded(nextSpec)
                 val nextDeadline = clockMs() + nextSpec.timeoutMs
@@ -1458,7 +1494,7 @@ internal class RealtimeClient internal constructor(
               is RealtimeSignal.Wakeup -> {
                 if (sig.reason == WakeupReason.CREDENTIALS_CHANGED) continue
                 onAvailabilityUpdated(true)
-                val nextSpec = ProbePlan.specFor(sig.reason, routeKind) ?: continue
+                val nextSpec = ProbePlan.specFor(sig.reason, routeKind, isP2pLink = isP2pLink) ?: continue
                 if (sig.reason != WakeupReason.APPLICATION_ACTIVE) toleratesMiss = false
                 if (sig.reason == WakeupReason.APPLICATION_ACTIVE_LONG) longResume = true
                 currentSpec = nextSpec

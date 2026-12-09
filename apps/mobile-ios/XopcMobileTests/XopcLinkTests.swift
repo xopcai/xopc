@@ -6,6 +6,32 @@ import Testing
 
 @Suite(.serialized)
 struct XopcLinkTests {
+    @Test func lostSendResponseReadsOriginalReceiptWithoutResending() async throws {
+        let proxy = try #require(URL(string: "http://127.0.0.1:38983"))
+        let token = String(repeating: "c", count: 64)
+        try XopcLinkLoopback.register(proxy, token: token)
+        defer { XopcLinkLoopback.unregister(token: token) }
+        let draft = ConversationSelection.draft(agentId: "main")
+        let messageID = UUID().uuidString.lowercased()
+        let response = try JSONSerialization.data(withJSONObject: ["ok": true, "payload": [
+            "receipt": ["conversationId": draft.id, "clientMessageId": messageID, "transcriptId": "t1"],
+            "session": ["key": draft.id, "transcriptId": "t1"], "inputState": ["activeRunId": "r1"]
+        ]])
+        LinkSendReceiptProtocol.state.withLock { $0 = ([], response) }
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [LinkSendReceiptProtocol.self]
+        let session = URLSession(configuration: sessionConfig)
+        defer { session.invalidateAndCancel() }
+        let client = GatewayClient(configuration: .init(baseURL: proxy, token: ""), session: session)
+
+        let result = try await client.submitMessageBody(Data("{}".utf8), conversation: draft, clientMessageID: messageID)
+
+        #expect(result.inputState.activeRunId == "r1")
+        #expect(LinkSendReceiptProtocol.state.withLock { $0.requests } == [
+            "POST /api/sessions/\(draft.id)/inputs", "GET /api/sessions/\(draft.id)/input-receipts/\(messageID)"
+        ])
+    }
+
     @Test func readsV5DualRouteAndP2pOnlyPairingInvitations() throws {
         let dual = try GatewayPairingInvitation.parse(buildV5Link(includeOrigin: true, includeDiscovery: true))
         #expect(dual.version == 5)
@@ -82,6 +108,12 @@ struct XopcLinkTests {
         #expect(RouteKind.classify(url: plainLoopback) == .loopback)
         #expect(RouteKind.resolveNetworkStatus(.offline, routeKind: RouteKind.classify(url: proxy)) == .offline)
         #expect(ProbePlan.forWakeup(.applicationActiveProbe, routeKind: RouteKind.classify(url: proxy))?.timeoutMs == ProbePlan.foregroundTimeoutMs)
+        let handoff = ProbePlan.forWakeup(
+            .networkChanged, routeKind: RouteKind.classify(url: proxy), networkStatus: .online,
+            isP2pLink: RouteKind.isP2pLink(url: proxy)
+        )
+        #expect(handoff?.timeoutMs == 3000)
+        #expect(handoff?.remoteSilentFloorMs == 1200)
     }
 
     @Test func peerProxyPayloadIncludesRelayURLAndRuntimeKeyIsolatesConfigs() throws {
@@ -263,6 +295,31 @@ struct XopcLinkTests {
             catch { return }
         }
         Issue.record("Revoked device could still access the sessions route")
+    }
+}
+
+// The shared stub state is accessed only under the lock. Requests are handled by URLSession.
+private final class LinkSendReceiptProtocol: URLProtocol, @unchecked Sendable {
+    static let state = OSAllocatedUnfairLock(initialState: (requests: [String](), receipt: Data()))
+
+    override static func canInit(with _: URLRequest) -> Bool { true }
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url, let method = request.httpMethod else { return }
+        let receipt = Self.state.withLock { state in
+            state.requests.append("\(method) \(url.path)")
+            return state.receipt
+        }
+        if method == "POST" {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: receipt)
+        client?.urlProtocolDidFinishLoading(self)
     }
 }
 
