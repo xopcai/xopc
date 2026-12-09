@@ -1,6 +1,7 @@
 import { getSessionInteractionPolicy, PLAN_MODE_INSTRUCTIONS } from '../session/interaction-policy.js';
 import { getMcpSetupResumeInput } from '../mcp/continuation-input.js';
 import { browserAssistance, isBrowserAssistanceSuspended } from '../../browser/assistance.js';
+import { getComputerAssistance, isComputerAssistanceSuspended } from '../../computer/assistance.js';
 import { foldOlderBrowserObservations } from '../../browser/observation/fold-history.js';
 import { isNestedCodemodePolicy } from './codemode-extension.js';
 import { ProviderUsageScopeError } from '../../providers/model-usage.js';
@@ -814,6 +815,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     let policyStopReason: string | undefined;
     let lengthRecoveryExhausted = false;
     let browserStopped = false;
+    let computerStopped = false;
     let browserNotice: string | undefined;
     let connectionStopped = false;
     let clarificationStopped = false;
@@ -848,7 +850,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     };
     let sentVisibleMessage = false;
     const needsVisibleReply = () => {
-      if (!params.requireVisibleReply || sentVisibleMessage || connectionStopped || clarificationStopped || secretStopped || browserStopped || taskWaitStopped) return false;
+      if (!params.requireVisibleReply || sentVisibleMessage || connectionStopped || clarificationStopped || secretStopped || browserStopped || computerStopped || taskWaitStopped) return false;
       const reply = lastAssistantPlainText(session)?.trim();
       return lastAssistantMessage(session.agent.state.messages) === previousAssistant || !reply || reply === NO_REPLY;
     };
@@ -876,6 +878,8 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       if (wait?.approvalKey?.startsWith('computer:') && wait.decision !== 'approve') {
         await stopComputerControl(conversationId);
       }
+      computerStopped ||= isComputerAssistanceSuspended(conversationId, runId);
+      if (computerStopped) return { block: true, reason: 'Waiting for the user to return control of the desktop window.', terminate: true };
       if (isComputerControlActive(conversationId) && !isComputerLeaseTool(context.toolCall.name)) {
         return { block: true, reason: 'A desktop-control lease is active under the HCU Task Capability Envelope. Only computer_use, workspace file/browser cooperative tools, clarification, and static tool manuals are admitted until release is confirmed. Never use arbitrary shell or raw MCP to bypass a desktop refusal.' };
       }
@@ -982,6 +986,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     };
     const hostAfterTool: NonNullable<typeof nativeAfterTool> = async (context, signal) => {
       browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
+      computerStopped ||= isComputerAssistanceSuspended(conversationId, runId);
       if (browserStopped && context.toolCall.name === 'browser_use') {
         const details = context.result.details as { reason?: string } | undefined;
         if (typeof details?.reason === 'string') browserNotice = details.reason.slice(0, 500);
@@ -1028,6 +1033,8 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     let memoryClaimFailed = false;
     const baseFinishTurn = session.agent.finishTurn;
     session.agent.finishTurn = async (context, signal): Promise<AgentTurnDecision | undefined> => {
+      computerStopped ||= isComputerAssistanceSuspended(conversationId, runId);
+      if (computerStopped) return { action: 'end' };
       const baseDecision = await baseFinishTurn?.(context, signal);
       if (baseDecision && baseDecision.action === 'end') return { action: 'end' };
       if (context.message && isRecoverableLengthForModel(context.message, resolvedModel)
@@ -1039,7 +1046,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       if (!clarificationStopped && !secretStopped && !taskWaitStopped) policyStopped ||= params.turnPolicy?.shouldStopAfterTurn(context) ?? false;
       policyCompleted ||= policyStopped && params.turnPolicy?.stopReason?.() === 'completed';
       if (policyStopped) policyStopReason ??= 'Agent execution policy stopped before completion';
-      if (policyStopped || connectionStopped || clarificationStopped || secretStopped || browserStopped || taskWaitStopped) return { action: 'end' };
+      if (policyStopped || connectionStopped || clarificationStopped || secretStopped || browserStopped || computerStopped || taskWaitStopped) return { action: 'end' };
       const continuation = params.turnPolicy?.takeContinuationMessage?.();
       if (continuation) {
         session.agent.steer({ role: 'user', content: continuation, timestamp: Date.now() });
@@ -1211,16 +1218,17 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
                 if (submitted) await session.agent.continue();
                 else await initialRequest();
               },
-              shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !taskWaitStopped,
+              shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !computerStopped && !taskWaitStopped,
               onRetry: () => { recoveringModel = true; recoveryMessages = [...session.agent.state.messages]; },
             });
           }
           clarificationStopped ||= isClarificationSuspended(conversationId, runId);
           secretStopped ||= isSecretRequestSuspended(conversationId, runId);
           browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
-          if (connectionStopped || clarificationStopped || secretStopped || browserStopped || taskWaitStopped) return;
+          computerStopped ||= isComputerAssistanceSuspended(conversationId, runId);
+          if (connectionStopped || clarificationStopped || secretStopped || browserStopped || computerStopped || taskWaitStopped) return;
           const recoverSettledTurn = async () => {
-            if (policyStopped || connectionStopped || clarificationStopped || secretStopped || browserStopped || taskWaitStopped) return;
+            if (policyStopped || connectionStopped || clarificationStopped || secretStopped || browserStopped || computerStopped || taskWaitStopped) return;
             await maybeRetryTurnAfterTransientLlmFailure(session.agent, {
               ...retryRecoveryOptions,
               conversationId,
@@ -1228,10 +1236,10 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               signal: runAbortSignal,
               budget: requestRetryBudget,
               onRetryScheduled,
-              shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !taskWaitStopped,
+              shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !computerStopped && !taskWaitStopped,
               onRetry: () => { recoveringModel = true; recoveryMessages = [...session.agent.state.messages]; },
             });
-            if (policyStopped || connectionStopped || clarificationStopped || secretStopped || browserStopped || taskWaitStopped) return;
+            if (policyStopped || connectionStopped || clarificationStopped || secretStopped || browserStopped || computerStopped || taskWaitStopped) return;
             const recovered = await maybeRecoverInterruptedContext({
               agent: session.agent,
               model: resolvedModel,
@@ -1249,7 +1257,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               conversationId, log, signal: runAbortSignal,
               budget: requestRetryBudget,
               onRetryScheduled,
-              shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !taskWaitStopped,
+              shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !computerStopped && !taskWaitStopped,
               onRetry: () => { recoveringModel = true; recoveryMessages = [...session.agent.state.messages]; },
             });
           };
@@ -1258,7 +1266,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             session.getAllTools().filter(tool => tool.exposure !== 'hidden').map(tool => tool.name),
             userMessageToPromptText(userMessage), lastAssistantPlainText(session),
             session.agent.state.messages.slice(configurationTurnStart));
-          if (capabilityCorrection && !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !taskWaitStopped
+          if (capabilityCorrection && !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !computerStopped && !taskWaitStopped
             && !runAbortSignal.aborted && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)) {
             await session.sendCustomMessage({ customType: 'configuration_capability_current', content: capabilityCorrection, display: false }, { triggerTurn: true });
             await session.agent.waitForIdle();
@@ -1276,7 +1284,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             await recoverSettledTurn();
           }
           const recallCorrection = recallAnswerCorrection(systemPrompt, lastAssistantPlainText(session));
-          if (recallCorrection && !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !taskWaitStopped
+          if (recallCorrection && !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !computerStopped && !taskWaitStopped
             && !runAbortSignal.aborted && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)) {
             await session.sendCustomMessage({ customType: 'recall_grounding_correction', content: recallCorrection, display: false }, { triggerTurn: true });
             await session.agent.waitForIdle();
@@ -1286,7 +1294,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           }
           const memoryCorrection = implicitMemoryClaimCorrection(userMessageToPromptText(userMessage), lastAssistantPlainText(session),
             session.agent.state.messages.slice(configurationTurnStart));
-          if (memoryCorrection && !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !taskWaitStopped
+          if (memoryCorrection && !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !computerStopped && !taskWaitStopped
             && !runAbortSignal.aborted && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)) {
             await session.sendCustomMessage({ customType: 'memory_claim_correction', content: memoryCorrection, display: false }, { triggerTurn: true });
             await session.agent.waitForIdle();
@@ -1297,7 +1305,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           }
           // One bounded continuation closes accidental early completion without
           // forcing impossible checks or bypassing user cancellation and budgets.
-          if ((params.verifyChanges ?? false) && !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !taskWaitStopped && !runAbortSignal.aborted
+          if ((params.verifyChanges ?? false) && !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !browserStopped && !computerStopped && !taskWaitStopped && !runAbortSignal.aborted
             && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)) {
             const pending = await verification.pendingContext();
             if (pending && !runAbortSignal.aborted) {
@@ -1330,6 +1338,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         onEvent?.({ type: 'message_end', runId, message: notice });
         runner.piSm.appendCustomEntry('browser_assistance_required', { runId, waitId: wait?.id });
       }
+      if (computerStopped) runner.piSm.appendCustomEntry('computer_assistance_required', {
+        runId, assistanceId: getComputerAssistance(conversationId)?.id,
+      });
       if (connectionStopped) runner.piSm.appendCustomEntry('connection_required', { runId, conversationId });
       if (clarificationStopped) runner.piSm.appendCustomEntry('clarification_required', { runId, conversationId });
       if (secretStopped) runner.piSm.appendCustomEntry('secret_request_required', { runId, conversationId });
@@ -1398,7 +1409,8 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       params.onTurnMessagesSynced?.([...session.agent.state.messages]);
       return {
         ok: true,
-        ...(browserStopped ? { stopReason: 'browser_assistance_required' as const }
+        ...(computerStopped ? { stopReason: 'computer_assistance_required' as const }
+          : browserStopped ? { stopReason: 'browser_assistance_required' as const }
           : connectionStopped
             ? { stopReason: 'connection_required' as const }
             : clarificationStopped

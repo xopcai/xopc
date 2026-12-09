@@ -292,6 +292,8 @@ pub enum GuiAction {
         count: u8,
         #[serde(default)]
         modifiers: Vec<String>,
+        #[serde(default)]
+        require_focused_window: bool,
     },
     Hover {
         point: Point,

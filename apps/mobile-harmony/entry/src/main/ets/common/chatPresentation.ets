@@ -2,6 +2,18 @@ import { XopcChatRow, XopcChatBlock } from '../model/chat';
 import { mergeAssistantRows, chatAnswerText, chatIsAnswerBlock, refreshChatRow } from './chatRichContent';
 import { chatStageStatus } from './chatLiveActivity';
 
+export function browserActivityMessageId(rows: XopcChatRow[], runId?: string): string | undefined {
+  if (!runId) return undefined;
+  let userId: string | undefined;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row.turnId !== runId && row.outcome?.runId !== runId) continue;
+    if (row.role === 'assistant') return row.id;
+    if (row.role === 'user' && !userId) userId = row.id;
+  }
+  return userId;
+}
+
 /** Progress and rich results need a readable container even before answer text exists. */
 export function chatNeedsWideBubble(row: XopcChatRow): boolean {
   return !!row.executionActivity || (row.blocks || []).some((block: XopcChatBlock): boolean =>
@@ -51,7 +63,7 @@ export function chatPresentationRows(history: XopcChatRow[], live: XopcChatRow |
       const active = copyPresentationRow(tail); active.live = true;
       rows[rows.length - 1] = active;
     }
-    else rows.push({ id: 'live:' + runId, role: 'assistant', text: '', live: true, executionActivity: true });
+    else rows.push({ id: 'live:' + runId, role: 'assistant', text: '', turnId: runId, live: true, executionActivity: true });
   }
   return rows.filter((row: XopcChatRow): boolean => row.role !== 'assistant' || !!row.live
     || !!chatAnswerText(row) || (row.media || []).length > 0 || (row.deliveries || []).length > 0 || (row.a2uiUpdates?.length || 0) > 0

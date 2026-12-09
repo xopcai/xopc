@@ -1068,6 +1068,7 @@ impl PlatformBackend for MacOsBackend {
                 button,
                 count,
                 modifiers,
+                require_focused_window,
             } => {
                 let pt = CGPoint::new(window.bounds.x + point.x, window.bounds.y + point.y);
                 let (down_ty, up_ty, btn) = match button {
@@ -1077,6 +1078,10 @@ impl PlatformBackend for MacOsBackend {
                 };
                 let flags = flags_from_modifiers(modifiers);
                 for click_idx in 1..=(*count as i64) {
+                    if *require_focused_window {
+                        require_keyboard_window(window, DeliveryMode::ManagedForeground)
+                            .map_err(|err| DriverError::NotDispatched(err.code()))?;
+                    }
                     require_mouse_window(window, pt, delivery_mode)?;
                     check_active()?;
                     let down = CGEvent::new_mouse_event(source.clone(), down_ty, pt, btn)
@@ -1194,6 +1199,7 @@ impl PlatformBackend for MacOsBackend {
                             button: MouseButton::Left,
                             count: 1,
                             modifiers: vec![],
+                            require_focused_window: false,
                         },
                         delivery_mode,
                         check_active,

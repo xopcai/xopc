@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Window media probe</title>
+<style>body{background:#111;color:#fff;font:16px system-ui;margin:16px}video{width:100%;aspect-ratio:16/9;background:#000}button{font:inherit;padding:12px;display:block;margin:12px 0}pre{white-space:pre-wrap}</style>
+</head>
+<body>
+<video autoplay muted playsinline></video>
+<button id="measure" disabled>Measure 30 clicks</button>
+<pre id="status">Waiting for desktop…</pre>
+<script>
+(async () => {
+  const video = document.querySelector('video');
+  const button = document.querySelector('button');
+  const status = document.querySelector('pre');
+  const token = location.hash.slice(1);
+  const ws = new WebSocket('ws://' + location.host + '/signal/' + token);
+  const surface = document.createElement('canvas');
+  surface.width = surface.height = 1;
+  const pixel = surface.getContext('2d', { willReadFrequently: true });
+  const candidates = [];
+  const samples = [];
+  let peer, channel, oldColor, pending, firstFrame, began, timeout, serial = 0, frameCallbacks = 0;
+  let signalQueue = Promise.resolve();
+  const send = value => ws.send(JSON.stringify(value));
+  function fail(error) { status.textContent = 'FAILED ' + String(error); button.disabled = true; clearTimeout(timeout); }
+  ws.onopen = () => { status.textContent = 'Signaling connected. Waiting for capture…'; };
+  ws.onerror = () => fail('signaling error');
+  ws.onclose = () => { if (!samples.length) fail('signaling disconnected'); };
+  function enable() {
+    if (firstFrame && channel?.readyState === 'open' && !pending && !samples.length) {
+      button.disabled = false;
+      status.textContent = 'Video and DataChannel ready';
+    }
+  }
+  function onFrame(now) {
+    frameCallbacks++;
+    video.requestVideoFrameCallback(onFrame);
+    checkPixel(now);
+  }
+  function checkPixel(now) {
+    if (!video.videoWidth) return;
+    pixel.drawImage(video, Math.floor(video.videoWidth / 2), Math.floor(video.videoHeight / 2), 1, 1, 0, 0, 1, 1);
+    const [r, , b] = pixel.getImageData(0, 0, 1, 1).data;
+    const color = r > 100 && r > b * 2 ? 'red' : b > 100 && b > r * 2 ? 'blue' : undefined;
+    if (!color) return;
+    if (!firstFrame) { firstFrame = now; enable(); }
+    if (!pending) { oldColor = color; return; }
+    if (color === oldColor) return;
+    clearTimeout(timeout);
+    samples.push({ seq: pending.seq, milliseconds: Math.round((now - pending.at) * 10) / 10, ack: pending.ack });
+    oldColor = color;
+    pending = undefined;
+    status.textContent = 'Measured ' + samples.length + ' of 30';
+    if (samples.length < 30) setTimeout(click, 150);
+    else void report().catch(fail);
+  }
+  // Some ArkWeb builds only schedule video-frame callbacks for composited video.
+  setInterval(() => { if (!frameCallbacks) checkPixel(performance.now()); }, 16);
+  function click() {
+    const seq = ++serial;
+    pending = { seq, at: performance.now(), ack: false };
+    channel.send(JSON.stringify({ type: 'click', seq }));
+    timeout = setTimeout(() => fail('click did not produce a captured color change'), 3000);
+  }
+  button.onclick = () => { button.disabled = true; click(); };
+  async function report() {
+    const stats = await peer.getStats();
+    const entries = [...stats.values()];
+    const inbound = entries.find(row => row.type === 'inbound-rtp' && row.kind === 'video');
+    const transport = entries.find(row => row.type === 'transport' && row.selectedCandidatePairId);
+    const pair = transport && stats.get(transport.selectedCandidatePairId);
+    const summary = {
+      firstFrameMs: Math.round(firstFrame - began),
+      codec: inbound?.codecId ? stats.get(inbound.codecId)?.mimeType : undefined,
+      localCandidate: pair ? stats.get(pair.localCandidateId)?.candidateType : undefined,
+      remoteCandidate: pair ? stats.get(pair.remoteCandidateId)?.candidateType : undefined,
+      decoder: inbound?.decoderImplementation, frames: inbound?.framesDecoded,
+      width: video.videoWidth, height: video.videoHeight,
+      presentation: frameCallbacks ? 'video-frame-callback' : 'canvas-polling',
+      samples,
+    };
+    if (summary.codec !== 'video/H264') throw new Error('H.264 did not negotiate: ' + JSON.stringify(summary));
+    if (peer.getConfiguration().iceTransportPolicy === 'relay' && (summary.localCandidate !== 'relay' || summary.remoteCandidate !== 'relay')) {
+      throw new Error('Forced TURN did not use two relay candidates');
+    }
+    status.textContent = JSON.stringify(summary, null, 2);
+    send({ type: 'report', report: summary });
+  }
+  async function handle(event) {
+    const message = JSON.parse(event.data);
+    if (message.type === 'failure' || message.type === 'closed') { fail(message.code || message.type); return; }
+    if (message.type === 'start') {
+      began = performance.now();
+      status.textContent = 'Negotiating H.264 and control…';
+      peer = new RTCPeerConnection(message.ice);
+      peer.onconnectionstatechange = () => {
+        if (peer.connectionState === 'failed') fail('WebRTC connection failed');
+        else if (!firstFrame) status.textContent = 'WebRTC ' + peer.connectionState + '. Waiting for the first visible frame…';
+      };
+      setTimeout(async () => {
+        if (firstFrame || !peer) return;
+        const stats = await peer.getStats();
+        const inbound = [...stats.values()].find(row => row.type === 'inbound-rtp' && row.kind === 'video');
+        const transport = [...stats.values()].find(row => row.type === 'transport' && row.selectedCandidatePairId);
+        const pair = transport && stats.get(transport.selectedCandidatePairId);
+        const report = { state: peer.connectionState, dimensions: [video.videoWidth, video.videoHeight],
+          packets: inbound?.packetsReceived, decoded: inbound?.framesDecoded,
+          localCandidate: pair && stats.get(pair.localCandidateId)?.candidateType,
+          remoteCandidate: pair && stats.get(pair.remoteCandidateId)?.candidateType,
+          codec: inbound?.codecId ? stats.get(inbound.codecId)?.mimeType : undefined, frameCallbacks,
+          sampled: [...pixel.getImageData(0, 0, 1, 1).data] };
+        status.textContent += '\n' + JSON.stringify(report);
+        send({ type: 'diagnostic', report });
+      }, 4000);
+      const transceiver = peer.addTransceiver('video', { direction: 'recvonly' });
+      const codecs = RTCRtpReceiver.getCapabilities('video').codecs;
+      const h264 = codecs.filter(codec => codec.mimeType.toLowerCase() === 'video/h264');
+      if (!h264.length) throw new Error('H.264 is unavailable');
+      transceiver.setCodecPreferences([...h264, ...codecs.filter(codec => !h264.includes(codec))]);
+      channel = peer.createDataChannel('control', { ordered: true });
+      channel.onopen = () => { channel.send('{"type":"ping"}'); enable(); };
+      channel.onmessage = event => {
+        const ack = JSON.parse(event.data);
+        if (ack.type === 'pong') send({ type: 'diagnostic', report: { dataChannelRoundTrip: true } });
+        if (pending && ack.type === 'ack' && ack.seq === pending.seq) pending.ack = true;
+      };
+      peer.ontrack = event => {
+        video.srcObject = new MediaStream([event.track]);
+        video.requestVideoFrameCallback?.(onFrame);
+        void video.play().catch(fail);
+      };
+      const local = [];
+      let offered = false;
+      peer.onicecandidate = ({candidate}) => {
+        if (!candidate) return;
+        const value = { type: 'signal', signal: { ...candidate.toJSON(), type: 'candidate' } };
+        if (offered) send(value);
+        else local.push(value);
+      };
+      await peer.setLocalDescription(await peer.createOffer());
+      send({ type: 'signal', signal: { type: 'offer', sdp: peer.localDescription.sdp } });
+      offered = true;
+      for (const candidate of local) send(candidate);
+    } else if (message.type === 'signal') {
+      if (message.signal.type === 'answer') {
+        await peer.setRemoteDescription(message.signal);
+        for (const candidate of candidates.splice(0)) await peer.addIceCandidate(candidate);
+      } else if (peer.remoteDescription) await peer.addIceCandidate(message.signal);
+      else candidates.push(message.signal);
+    }
+  }
+  ws.onmessage = event => { signalQueue = signalQueue.then(() => handle(event)).catch(fail); };
+})().catch(error => { document.querySelector('pre').textContent = 'FAILED ' + String(error); });
+</script>
+</body>
+</html>

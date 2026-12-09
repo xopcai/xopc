@@ -13,6 +13,7 @@ export interface RealtimeTicketClaim {
   executionPrincipalId?: string;
   deviceId?: string;
   accessSessionId?: string;
+  p2pPeerId?: string;
   scopes: readonly GatewayScope[];
   expiresAt: number;
 }

@@ -17,6 +17,8 @@ import { generatedMusicPlayback, XopcGeneratedMusicPlayback } from '../service/g
 import { XopcMusicPlayerView } from '../view/MusicPlaybackView';
 import { browserLiveController, XopcBrowserLiveController } from '../service/browserLiveAccess';
 import { XopcBrowserLiveHost } from '../view/BrowserLiveHost';
+import { computerTakeover, XopcComputerTakeover } from '../service/computerTakeover';
+import { XopcComputerTakeoverView } from '../view/ComputerTakeoverView';
 
 @Entry
 @ComponentV2
@@ -35,6 +37,7 @@ struct XopcIndex {
   @Local call: XopcVoiceCall = voiceCall;
   @Local music: XopcGeneratedMusicPlayback = generatedMusicPlayback;
   @Local browserLive: XopcBrowserLiveController = browserLiveController;
+  @Local desktopTakeover: XopcComputerTakeover = computerTakeover;
   @Local preferences: XopcSettings = appSettings;
   private invitationEditor: TextAreaController = new TextAreaController();
 
@@ -49,6 +52,8 @@ struct XopcIndex {
   onGatewayChanged(): void {
     this.music.setGateway(this.connection.activeGatewayId);
     this.browserLive.resetForGatewaySwitch();
+    this.desktopTakeover.observe('');
+    this.desktopTakeover.close();
   }
 
   @Monitor('music.openRevision')
@@ -61,6 +66,7 @@ struct XopcIndex {
     }
   }
   onBackPress(): boolean {
+    if (this.desktopTakeover.phase !== 'hidden') { this.desktopTakeover.close(); return true; }
     if (this.browserLive.displayMode === 'takeover') { void this.browserLive.pauseTakeover('watch'); return true; }
     if (this.browserLive.displayMode === 'watch') { this.browserLive.minimizeToPip(); return true; }
     if (this.call.phase !== 'idle' && this.call.expanded) { this.call.expanded = false; return true; }
@@ -268,6 +274,9 @@ struct XopcIndex {
       }))
     XopcVoiceCallView({ call: this.call, viewportWidth: this.viewportWidth, viewportHeight: this.viewportHeight })
     XopcBrowserLiveHost({ live: this.browserLive, viewportWidth: this.viewportWidth, viewportHeight: this.viewportHeight })
+    if (this.desktopTakeover.phase !== 'hidden') {
+      XopcComputerTakeoverView({ takeover: this.desktopTakeover })
+    }
     }.width('100%').height('100%').backgroundColor(this.colors.surface)
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
       .bindContentCover(this.connection.gatewayPage !== 'hidden', this.gatewayFlow, {

@@ -1,5 +1,5 @@
 import { verifyDeviceConnectionProof } from '../gateway/security/device-request-proof.js';
-import { isTunnelUpgrade } from '../gateway/security/tunnel-ingress.js';
+import { isTunnelUpgrade, resolveP2pUpgradePeerId } from '../gateway/security/tunnel-ingress.js';
 import { TUNNEL_BROWSER_PREFIX, verifyTunnelBrowserUpgrade } from '../gateway/security/tunnel-browser.js';
 import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
@@ -13,6 +13,7 @@ import {
   BACKGROUND_TOOLS_CAPABILITY,
   BROWSER_MANAGED_LIVE_CAPABILITY,
   BROWSER_PREVIEW_CAPABILITY,
+  COMPUTER_TAKEOVER_CAPABILITY,
   REALTIME_BACKGROUND_HEARTBEAT_TIMEOUT_MS,
   REALTIME_CAPABILITIES,
   REALTIME_HEARTBEAT_INTERVAL_MS,
@@ -48,6 +49,7 @@ import { isLoopbackHost } from '../gateway/host.js';
 import { isLoopbackClientIp } from '../gateway/security/loopback.js';
 import { hasGatewayScope, type GatewayScope } from '../gateway/security/gateway-scopes.js';
 import type { BrowserPreviewRuntime } from './browser-preview.js';
+import type { ComputerTakeoverPeer, ComputerTakeoverRuntime } from './computer-takeover.js';
 import type { ManagedBrowserLiveRuntime, ManagedWebRtcViewerPeer } from '../browser/managed-live-runtime.js';
 import { RealtimeBroker, type RealtimeEvent, type RealtimeSubscriptionHandle } from './broker.js';
 import { RealtimeTicketStore } from './tickets.js';
@@ -156,8 +158,12 @@ export class RealtimeRuntime {
     private readonly isPrincipalActive: (id: string) => boolean = () => true,
     private readonly browserPreviews?: BrowserPreviewRuntime,
     private readonly managedBrowserLive?: ManagedBrowserLiveRuntime,
+    private readonly computerTakeovers?: ComputerTakeoverRuntime,
   ) {
-    if (browserPreviews) this.previewSweep = setInterval(() => browserPreviews.sweep(), 1000).unref();
+    if (browserPreviews || computerTakeovers) this.previewSweep = setInterval(() => {
+      browserPreviews?.sweep();
+      computerTakeovers?.sweep();
+    }, 1000).unref();
     this.wss.on('connection', (socket, request) => this.handleConnection(socket, request));
     this.wss.on('error', (err) => log.error({ err }, 'Realtime WebSocket server failed'));
   }
@@ -240,6 +246,8 @@ export class RealtimeRuntime {
     let previewPeer: Parameters<BrowserPreviewRuntime['receive']>[0] | undefined;
     let managedViewerFactory: ((clientId?: string) => ManagedWebRtcViewerPeer) | undefined;
     let unregisterPreview: (() => void) | undefined;
+    let takeoverPeer: ComputerTakeoverPeer | undefined;
+    let unregisterTakeover: (() => void) | undefined;
     let previewMessages = 0;
     let previewWindowAt = Date.now();
     let desktopBinding: DesktopFrameBinding | undefined;
@@ -586,6 +594,31 @@ export class RealtimeRuntime {
             }
           }
         }
+        if (this.computerTakeovers && negotiatedCapabilities?.includes(COMPUTER_TAKEOVER_CAPABILITY)) {
+          const activeConnection = connectionId;
+          const currentEndpoint = endpointId && this.endpointTools?.registry.get(endpointId);
+          const takeoverTransport = {
+            connectionId: activeConnection,
+            send: (payload: Parameters<ComputerTakeoverPeer['send']>[0]) => {
+              if (socket.readyState === 1) writer.enqueue(serverMessage('computer.takeover', payload), 'critical');
+            },
+          };
+          if (claim.clientKind === 'desktop' && currentEndpoint && currentEndpoint.localTransport
+            && currentEndpoint.platform === 'darwin' && !desktopBinding && isDirectLoopbackUpgradeRequest(request)) {
+            const desktopId = currentEndpoint.endpointId;
+            takeoverPeer = { ...takeoverTransport, role: 'desktop', endpointId: desktopId,
+              active: () => socket.readyState === 1 && this.isPrincipalActive(claim.principalId)
+                && Boolean(this.endpointTools?.registry.isCurrentConnection(desktopId, activeConnection)) };
+          } else if (claim.clientKind === 'mobile' && device?.platform === 'harmonyos' && claim.deviceId === device.id
+            && claim.p2pPeerId && claim.p2pPeerId === resolveP2pUpgradePeerId(request)
+            && claim.accessSessionId && hasGatewayScope(claim.scopes, 'sessions.read') && hasGatewayScope(claim.scopes, 'agents.run')) {
+            const accessSessionId = claim.accessSessionId;
+            takeoverPeer = { ...takeoverTransport, role: 'viewer', deviceId: device.id, name: (device.displayName || 'HarmonyOS').slice(0, 160),
+              active: () => socket.readyState === 1 && connectionAvailability === 'foreground' && this.isPrincipalActive(claim.principalId)
+                && getDevice(device.id)?.revokedAt === undefined && isDeviceAccessSessionActive(device.id, accessSessionId) };
+          }
+          if (takeoverPeer) unregisterTakeover = this.computerTakeovers.register(takeoverPeer);
+        }
         desktopReady = true;
         for (const frame of pendingDesktopFrames.splice(0)) writer.enqueue(scopedFrame(frame), 'critical');
         subscribe(message.payload.subscriptions);
@@ -615,6 +648,16 @@ export class RealtimeRuntime {
           this.endpointTools?.touch(endpointId, connectionId);
         }
         writer.enqueue(serverMessage('realtime.pong', {}), 'critical');
+      } else if (message.kind === 'computer.takeover') {
+        if (Date.now() - previewWindowAt >= 1000) { previewWindowAt = Date.now(); previewMessages = 0; }
+        if (++previewMessages > 100) { socket.close(4408, 'Preview signaling rate exceeded'); return; }
+        if (takeoverPeer && this.computerTakeovers) this.computerTakeovers.receive(takeoverPeer, message.payload);
+        else if (message.payload.type === 'inspect') writer.enqueue(scopedFrame(serverMessage('computer.takeover', {
+          type: 'availability', requestId: message.payload.requestId, conversationId: message.payload.conversationId, available: false,
+        })), 'critical');
+        else if (message.payload.type === 'request') writer.enqueue(scopedFrame(serverMessage('computer.takeover', {
+          type: 'closed', requestId: message.payload.requestId, reason: 'unavailable',
+        })), 'critical');
       } else if (message.kind === 'browser.preview') {
         if (Date.now() - previewWindowAt >= 1000) { previewWindowAt = Date.now(); previewMessages = 0; }
         if (++previewMessages > 100) { socket.close(4408, 'Browser preview signaling rate exceeded'); return; }
@@ -677,6 +720,7 @@ export class RealtimeRuntime {
       releaseBudget();
       writer.close();
       unregisterPreview?.();
+      unregisterTakeover?.();
       if (connectionId) this.managedBrowserLive?.closeWebRtcPeer(connectionId);
       for (const handle of subscriptions.values()) handle.unsubscribe();
       subscriptions.clear();

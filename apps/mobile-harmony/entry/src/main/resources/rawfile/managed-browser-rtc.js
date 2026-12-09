@@ -23,6 +23,10 @@
   let recoveryDeadline = 0;
   let lastVideoWidth = 0;
   let lastVideoHeight = 0;
+  let takeoverId = '';
+  let takeoverActive = false;
+  let takeoverPresented = false;
+  let takeoverSequence = 0;
   const localCandidates = [];
   const remoteCandidates = [];
   let messageQueue = Promise.resolve();
@@ -79,6 +83,11 @@
   }
 
   function failed() {
+    if (takeoverId) {
+      cleanup();
+      sendToHost({ type: 'failed' });
+      return;
+    }
     if (mode === 'snapshot') return;
     if (peer && peer.remoteDescription && peer.signalingState === 'stable' && !restarted) {
       restarted = true;
@@ -163,12 +172,17 @@
     restarted = false;
     lastVideoWidth = 0;
     lastVideoHeight = 0;
+    takeoverId = '';
+    takeoverActive = false;
+    takeoverPresented = false;
+    takeoverSequence = 0;
     localCandidates.length = 0;
     remoteCandidates.length = 0;
   }
 
-  async function start(ice, enableDataChannel) {
+  async function start(ice, enableDataChannel, desktopRequest) {
     if (peer) return;
+    takeoverId = desktopRequest || '';
     setPrivacy(false);
     peer = new RTCPeerConnection(ice || { iceServers: [] });
     const transceiver = peer.addTransceiver('video', { direction: 'recvonly' });
@@ -186,6 +200,7 @@
         if (typeof ev.data !== 'string' || ev.data.length > 65536) return;
         try {
           const parsed = JSON.parse(ev.data);
+          if (takeoverId && parsed?.type === 'active' && parsed.requestId === takeoverId) takeoverActive = true;
           if (parsed && parsed.type === 'privacy_pause') {
             setPrivacy(Boolean(parsed.active));
           }
@@ -212,7 +227,12 @@
       else if (peer.connectionState === 'connected' && playing) clearTimeout(timer);
     };
     armTimeout(failed, 6000);
-    monitor = setInterval(() => { void sampleStats().catch(() => {}); }, 1000);
+    monitor = setInterval(() => {
+      if (!takeoverId) { void sampleStats().catch(() => {}); return; }
+      if (!document.hidden && takeoverPresented && peer?.connectionState === 'connected' && controlChannel?.readyState === 'open') {
+        sendToHost({ type: 'health' });
+      }
+    }, 1000);
     await offer(false);
   }
 
@@ -221,6 +241,10 @@
     if (!message || typeof message !== 'object') return;
     if (message.type === 'stop') {
       cleanup();
+      return;
+    }
+    if (message.type === 'disable_input') {
+      takeoverActive = false;
       return;
     }
     if (message.type === 'privacy') {
@@ -234,7 +258,7 @@
       return;
     }
     if (message.type === 'accepted') {
-      await start(message.ice, Boolean(message.dataChannel));
+      await start(message.ice, Boolean(message.dataChannel), message.takeoverId);
       return;
     }
     if (message.type === 'signal' && peer && message.signal) {
@@ -259,6 +283,19 @@
   }
 
   video.addEventListener('playing', () => {
+    if (takeoverId) {
+      const request = takeoverId;
+      if (typeof video.requestVideoFrameCallback !== 'function') { failed(); return; }
+      video.requestVideoFrameCallback(() => {
+        if (takeoverId !== request) return;
+        takeoverPresented = true;
+        playing = true;
+        clearTimeout(timer);
+        reportVideoSize();
+        sendToHost({ type: 'presented' });
+      });
+      return;
+    }
     playing = true;
     clearTimeout(timer);
     reportVideoSize();
@@ -267,6 +304,19 @@
     }
   });
   video.addEventListener('resize', reportVideoSize);
+
+  document.addEventListener('click', event => {
+    if (!takeoverId || !takeoverActive || !takeoverPresented || !event.isTrusted || document.hidden
+      || controlChannel?.readyState !== 'open' || controlChannel.bufferedAmount > 4096) return;
+    const viewport = video.getBoundingClientRect();
+    const scale = Math.min(viewport.width / video.videoWidth, viewport.height / video.videoHeight);
+    const w = video.videoWidth * scale;
+    const h = video.videoHeight * scale;
+    const x = (event.clientX - viewport.left - (viewport.width - w) / 2) / w;
+    const y = (event.clientY - viewport.top - (viewport.height - h) / 2) / h;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x >= 1 || y < 0 || y >= 1) return;
+    controlChannel.send(JSON.stringify({ type: 'click', requestId: takeoverId, seq: ++takeoverSequence, x, y }));
+  });
 
   // Android WebView & HarmonyOS ArkWeb bridge via WebMessageChannel
   window.addEventListener('message', (event) => {

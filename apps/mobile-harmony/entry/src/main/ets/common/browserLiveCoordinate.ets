@@ -52,6 +52,7 @@ export interface BrowserLiveStatus {
   webrtcAvailable: boolean;
   status: BrowserLiveStatusKind;
   outcome?: string;
+  runId?: string;
   browserSessionId?: string;
   previewTargetId?: string;
   assistanceId?: string;
@@ -378,6 +379,7 @@ export function parseBrowserLiveStatus(raw: Object | undefined | null): BrowserL
     webrtcAvailable: readBoolean(rec, 'webrtcAvailable') ?? false,
     status: statusKind,
     outcome: readString(rec, 'outcome'),
+    runId: readString(rec, 'runId'),
     browserSessionId: readString(rec, 'browserSessionId'),
     previewTargetId: readString(rec, 'previewTargetId'),
     assistanceId: readString(rec, 'assistanceId'),

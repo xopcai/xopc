@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { chatPresentationRows, chatNeedsWideBubble } from '../entry/src/main/ets/common/chatPresentation.ets';
+import { browserActivityMessageId, chatPresentationRows, chatNeedsWideBubble } from '../entry/src/main/ets/common/chatPresentation.ets';
+import { parseBrowserLiveStatus } from '../entry/src/main/ets/common/browserLiveCoordinate.ets';
 import type { XopcChatRow } from '../entry/src/main/ets/model/chat.ets';
 
 const user: XopcChatRow = { id: 'u', role: 'user', text: 'prepare' };
@@ -9,6 +10,15 @@ const steps: XopcChatRow = { id: 'a', role: 'assistant', text: '', turnId: 't', 
 ] };
 
 describe('one continuous assistant response', () => {
+  it('keeps the browser outcome with its original turn after a follow-up', () => {
+    const status = parseBrowserLiveStatus({ available: false, status: 'ended', outcome: 'completed', runId: 'browser-run' });
+    const prompt = { ...user, turnId: 'browser-run' };
+    const reply = { ...steps, turnId: 'browser-run' };
+    const followUp = { ...user, id: 'follow-up', turnId: 'new-run' };
+    expect(browserActivityMessageId([prompt, reply, followUp], status?.runId)).toBe(reply.id);
+    expect(browserActivityMessageId([prompt, followUp], status?.runId)).toBe(prompt.id);
+    expect(browserActivityMessageId([followUp], status?.runId)).toBeUndefined();
+  });
   it.each([true, false])('keeps narration readable with no final answer (live=%s)', live => {
     const row: XopcChatRow = { id: 'progress', role: 'assistant', text: '', live,
       blocks: [{ id: 'notice', kind: 'text', text: '我来帮你搜集今天的重要 AI 新闻', presentation: 'narration' }] };

@@ -259,6 +259,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
       const grant = target.grantId ? service.embeddedBrowserGrants.get(target.grantId) : undefined;
       return c.json({
         available: true, mode: 'extension' as const, status: 'needs_user' as const, handoffBrowser: 'embedded' as const,
+        runId: wait.originRunId,
         browserSessionId: wait.checkpoint.browserSessionId, browserTabId: target.tabId, assistanceId: wait.id,
         url: target.origin, reason: wait.checkpoint.reason,
         sourceDevice: grant ? service.endpointTools.registry.get(grant.endpointId)?.displayName : undefined,
@@ -268,6 +269,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
       const target = wait.checkpoint.extensionTab;
       return c.json({
         available: true, mode: 'extension' as const, status: 'needs_user' as const,
+        runId: wait.originRunId,
         browserSessionId: wait.checkpoint.browserSessionId, assistanceId: wait.id,
         url: target.origin, sourceDevice: service.endpointTools.registry.get(target.endpointId)?.displayName,
       });

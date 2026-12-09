@@ -3,8 +3,10 @@ import type { Hono } from 'hono';
 import { z } from 'zod';
 
 import { deviceExecutionPrincipalId } from '../../../endpoint-tools/execution-actor.js';
+import { getP2pLinkService } from '../../../p2p-link/p2p-link-service.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
+import { resolveP2pIngressPeerId } from '../../security/tunnel-ingress.js';
 
 const ticketRequestSchema = z.strictObject({
   clientId: z.string().min(1).max(160),
@@ -35,6 +37,9 @@ export function registerRealtimeRoutes(authenticated: Hono, deps: AuthenticatedR
     }
     try {
       const principal = getGatewayPrincipal(c);
+      const peerId = resolveP2pIngressPeerId(c);
+      const boundPeer = parsed.data.clientKind === 'mobile' && principal.deviceId && peerId
+        && getP2pLinkService().isDevicePeer(principal.deviceId, peerId) ? peerId : undefined;
       const ticket = deps.service.realtime.tickets.issue(
         parsed.data.clientId,
         parsed.data.clientKind,
@@ -43,6 +48,7 @@ export function registerRealtimeRoutes(authenticated: Hono, deps: AuthenticatedR
           executionPrincipalId: deviceExecutionPrincipalId(principal),
           ...(principal.deviceId ? { deviceId: principal.deviceId } : {}),
           ...(principal.accessSessionId ? { accessSessionId: principal.accessSessionId } : {}),
+          ...(boundPeer ? { p2pPeerId: boundPeer } : {}),
           scopes: principal.scopes,
         },
       );

@@ -1,0 +1,192 @@
+import { dialog, type BrowserWindow } from 'electron';
+import {
+  COMPUTER_TAKEOVER_LEASE_MS,
+  computerTakeoverClickSchema,
+  type BrowserPreviewSignal,
+  type ComputerTakeoverClientMessage,
+  type ComputerTakeoverServerMessage,
+} from '@xopcai/realtime-protocol';
+
+import type { ComputerBroker, ComputerTakeoverReservation } from '../../src/computer/broker.js';
+import type { NativeHcuDriver } from './native-hcu-driver.js';
+import { startComputerTakeoverMedia, type ComputerTakeoverMedia } from './takeover-media.js';
+
+type Send = (message: ComputerTakeoverClientMessage) => void;
+type Pending = {
+  id: string;
+  send: Send;
+  controller: AbortController;
+  reservation?: ComputerTakeoverReservation;
+  media?: ComputerTakeoverMedia;
+  signals: BrowserPreviewSignal[];
+  accepted: boolean;
+  aligned: boolean;
+  channelOpen: boolean;
+  active: boolean;
+  finishing: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+  sequence: number;
+  clicking: boolean;
+  lastClickAt: number;
+};
+
+export class ComputerTakeoverHost {
+  private session?: Pending;
+
+  constructor(private readonly input: {
+    broker: ComputerBroker;
+    driver: NativeHcuDriver;
+    window(): BrowserWindow | null;
+    available(): boolean;
+    language(): string;
+  }) {}
+
+  receive(message: ComputerTakeoverServerMessage, send: Send): void {
+    if (message.type === 'requested') {
+      void this.request(message, send);
+      return;
+    }
+    const session = this.session;
+    if (!session || session.id !== message.requestId || session.finishing) return;
+    if (message.type === 'accepted' && session.reservation && !session.accepted) {
+      session.accepted = true;
+      void this.startMedia(session, session.reservation, message.ice);
+    } else if (message.type === 'signal' && session.accepted) {
+      if (session.media) session.media.signal(message.signal);
+      else if (session.signals.length < 64) session.signals.push(message.signal);
+      else this.close();
+    } else if (message.type === 'activate' && session.reservation && session.channelOpen && session.aligned) {
+      this.armLease(session);
+      void this.input.driver.focusTakeoverWindow(session.reservation.target, session.controller.signal).then(() => {
+        if (!session.finishing && !session.controller.signal.aborted && this.input.available()) {
+          session.active = true;
+          session.media?.sendControl(JSON.stringify({ type: 'active', requestId: session.id }));
+        } else this.close();
+      }).catch(() => this.close());
+    } else if (message.type === 'lease') {
+      this.armLease(session);
+    } else if (message.type === 'release') {
+      void this.finish(session, true, true);
+    } else if (message.type === 'closed') {
+      void this.finish(session, false, false);
+    }
+  }
+
+  close(notify = true): void {
+    if (this.session) void this.finish(this.session, false, notify);
+  }
+
+  private async request(message: Extract<ComputerTakeoverServerMessage, { type: 'requested' }>, send: Send): Promise<void> {
+    const id = message.requestId;
+    const authority = this.input.broker.previewAuthority();
+    const window = this.input.window();
+    if (this.session || !authority?.target || authority.conversationId !== message.conversationId || authority.runId !== message.runId
+      || !window || window.isDestroyed() || !this.input.available()) {
+      try { send({ type: 'close', requestId: id }); } catch { /* Connection already closed. */ }
+      return;
+    }
+    const session: Pending = { id, send, controller: new AbortController(), signals: [], accepted: false, aligned: false,
+      channelOpen: false, active: false, finishing: false, sequence: 0, clicking: false, lastClickAt: 0 };
+    this.session = session;
+    const zh = this.input.language().startsWith('zh');
+    try {
+      const answer = await dialog.showMessageBox(window, { type: 'question',
+        title: zh ? '允许鸿蒙手机接管窗口？' : 'Allow HarmonyOS to control this window?',
+        message: zh ? `允许「${message.viewer}」查看并点击「${authority.appName}」当前窗口？`
+          : `Allow ${message.viewer} to view and click the current ${authority.appName} window?`,
+        buttons: zh ? ['取消', '允许接管'] : ['Cancel', 'Allow takeover'],
+        defaultId: 0, cancelId: 0, noLink: true, signal: session.controller.signal });
+      if (answer.response !== 1 || !this.input.available() || session.controller.signal.aborted) {
+        await this.finish(session, false, true);
+        return;
+      }
+      const reservation = await this.input.broker.reserveTakeover(authority);
+      if (session.controller.signal.aborted) { await reservation.release(); return; }
+      session.reservation = reservation;
+      reservation.signal.addEventListener('abort', () => { void this.finish(session, false, true); }, { once: true });
+      await this.input.driver.prepareTakeoverWindow(reservation.target, session.controller.signal);
+      await reservation.validateTarget();
+      session.controller.signal.throwIfAborted();
+      send({ type: 'authorized', requestId: id, computerSessionId: authority.computerSessionId, targetReference: reservation.targetReference });
+    } catch {
+      await this.finish(session, false, true);
+    }
+  }
+
+  private armLease(session: Pending): void {
+    clearTimeout(session.timer);
+    session.timer = setTimeout(() => { void this.finish(session, false, true); }, COMPUTER_TAKEOVER_LEASE_MS).unref();
+  }
+
+  private async startMedia(session: Pending, reservation: ComputerTakeoverReservation,
+    ice: Extract<ComputerTakeoverServerMessage, { type: 'accepted' }>['ice']): Promise<void> {
+    try {
+      const media = await startComputerTakeoverMedia({ windowId: reservation.target.windowId, ice, signal: session.controller.signal,
+        validateTarget: () => reservation.validateTarget(),
+        onCaptureSize: (width, height) => {
+          const target = reservation.target;
+          session.aligned = Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
+            && Math.abs(width / height / (target.width / target.height) - 1) <= 0.03;
+        },
+        onSignal: signal => {
+          try { session.send({ type: 'signal', requestId: session.id, signal }); }
+          catch { void this.finish(session, false, false); }
+        },
+        onConnection: open => {
+          session.channelOpen = open;
+          if (!open || !session.aligned) void this.finish(session, false, true);
+        },
+        onFailure: () => { void this.finish(session, false, true); },
+        onControl: text => { void this.click(session, reservation, text); },
+      });
+      if (session.finishing) { media.close(); return; }
+      session.media = media;
+      for (const signal of session.signals.splice(0)) media.signal(signal);
+    } catch {
+      await this.finish(session, false, true);
+    }
+  }
+
+  private async click(session: Pending, reservation: ComputerTakeoverReservation, text: string): Promise<void> {
+    if (session.finishing || !session.active || !this.input.available() || reservation.signal.aborted) return;
+    let command: unknown;
+    try { command = JSON.parse(text); } catch { return; }
+    const parsed = computerTakeoverClickSchema.safeParse(command);
+    if (!parsed.success || parsed.data.requestId !== session.id || parsed.data.seq <= session.sequence) return;
+    session.sequence = parsed.data.seq;
+    const reply = (ok: boolean) => session.media?.sendControl(JSON.stringify({ type: 'ack', seq: parsed.data.seq, ok }));
+    if (session.clicking || performance.now() - session.lastClickAt < 50) { reply(false); return; }
+    session.clicking = true;
+    session.lastClickAt = performance.now();
+    try {
+      await this.input.driver.clickTakeoverWindow(reservation.target, parsed.data, session.controller.signal);
+      reply(true);
+    } catch {
+      reply(false);
+    } finally {
+      session.clicking = false;
+    }
+  }
+
+  private async finish(session: Pending, returnToAgent: boolean, notify: boolean): Promise<void> {
+    if (session.finishing) return;
+    session.finishing = true;
+    clearTimeout(session.timer);
+    session.controller.abort();
+    session.media?.close();
+    let released = false;
+    try {
+      if (returnToAgent && session.reservation) await session.reservation.validateTarget();
+      await session.reservation?.release(returnToAgent);
+      released = Boolean(session.reservation && returnToAgent);
+    } catch {
+      await session.reservation?.release().catch(() => {});
+    } finally {
+      if (this.session === session) this.session = undefined;
+      if (notify) {
+        try { session.send({ type: released ? 'released' : 'close', requestId: session.id }); }
+        catch { /* Connection already closed. */ }
+      }
+    }
+  }
+}

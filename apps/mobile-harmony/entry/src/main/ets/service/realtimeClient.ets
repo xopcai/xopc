@@ -101,6 +101,8 @@ export class XopcRealtimeClient {
   onGap: (topic: string) => void | Promise<void> = (_topic: string): void => {};
   private sessionListeners: Set<(event: XopcEvent) => void> = new Set<(event: XopcEvent) => void>();
   private browserPreviewListeners: Set<(payload: Object) => void> = new Set<(payload: Object) => void>();
+  private computerTakeoverListeners: Set<(payload: Object) => void> = new Set<(payload: Object) => void>();
+  private takeoverSupported: boolean = false;
   private browserLiveListeners: Set<(event: XopcEvent) => void> = new Set<(event: XopcEvent) => void>();
 
   addSessionListener(listener: (event: XopcEvent) => void): () => void {
@@ -121,6 +123,19 @@ export class XopcRealtimeClient {
   sendBrowserPreview(payload: Object): boolean {
     if (!this.ready || !this.socket) return false;
     this.send('browser.preview', payload);
+    return true;
+  }
+
+  supportsComputerTakeover(): boolean { return this.ready && this.takeoverSupported; }
+
+  addComputerTakeoverListener(listener: (payload: Object) => void): () => void {
+    this.computerTakeoverListeners.add(listener);
+    return (): void => { this.computerTakeoverListeners.delete(listener); };
+  }
+
+  sendComputerTakeover(payload: Object): boolean {
+    if (!this.supportsComputerTakeover() || !this.socket) return false;
+    this.send('computer.takeover', payload);
     return true;
   }
 
@@ -696,7 +711,8 @@ export class XopcRealtimeClient {
             'realtime.background-keepalive.v1',
             'endpoint.background-tools.v1',
             'browser.preview.v1',
-            'browser.managed.v1'
+            'browser.managed.v1',
+            'computer.takeover.v1'
           ]
         };
         this.send('realtime.hello', hello);
@@ -825,6 +841,7 @@ export class XopcRealtimeClient {
     this.lastReceived = Date.now();
     if (frame.kind === 'realtime.ready') {
       const payload = frame.payload as XopcReady;
+      this.takeoverSupported = payload.negotiatedCapabilities?.includes('computer.takeover.v1') ?? false;
       if (!payload.endpoint?.turnToken || !payload.endpoint.endpointId) throw new Error('MISSING_ENDPOINT_CLAIM');
       this.foregroundTimeoutMs = payload.heartbeatTimeoutMs > 0 ? payload.heartbeatTimeoutMs : 45000;
       this.backgroundTimeoutMs = payload.backgroundHeartbeatTimeoutMs && payload.backgroundHeartbeatTimeoutMs > 0
@@ -944,6 +961,10 @@ export class XopcRealtimeClient {
       }
     } else if (frame.kind === 'browser.preview') {
       this.notifyBrowserPreviewListeners(frame.payload);
+    } else if (frame.kind === 'computer.takeover') {
+      this.computerTakeoverListeners.forEach((listener: (payload: Object) => void): void => {
+        try { listener(frame.payload); } catch (_) {}
+      });
     } else if (frame.kind === 'realtime.error') {
       const errPayload = frame.payload as XopcRealtimeError;
       if (errPayload.code === 'FORBIDDEN_TOPIC' || errPayload.code === 'TOO_MANY_SUBSCRIPTIONS') {
