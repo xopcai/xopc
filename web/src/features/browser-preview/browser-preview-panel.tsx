@@ -366,7 +366,7 @@ function ExtensionBrowserPreviewPanel({ conversationId }: { conversationId: stri
 
   const copy = {
     connecting: zh ? '正在连接浏览器' : 'Connecting to browser',
-    waiting: zh ? '在来源 Chrome 的任务标签上，点一下工具栏的 xopc 图标即可共享。' : 'Click the xopc toolbar icon once on the source Chrome tab to share it.',
+    waiting: zh ? '正在连接当前任务的 Chrome 标签页。' : 'Connecting to the Chrome tab for this task.',
     ready: zh ? '实时画面' : 'Live view',
     snapshot: zh ? '低帧率预览' : 'Low frame-rate preview',
     unavailable: zh ? '当前任务的浏览器画面不可用。' : 'The browser preview is unavailable for this task.',

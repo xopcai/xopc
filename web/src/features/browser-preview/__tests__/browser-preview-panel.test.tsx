@@ -31,7 +31,7 @@ beforeEach(() => {
   realtime.listen.mockReset().mockReturnValue(() => {});
 });
 
-it('follows Chrome navigation with a fresh request and pauses at sensitive pages', async () => {
+it('follows Chrome navigation and respects a paused preview reported by an older Gateway', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   useGatewayRealtimeStore.setState({ connectionState: 'connected' });
@@ -59,7 +59,7 @@ it('follows Chrome navigation with a fresh request and pauses at sensitive pages
     expect(requests()[1].requestId).not.toBe(requestId);
     const receiveSecond = realtime.listen.mock.calls[1][0];
     await act(async () => receiveSecond({ type: 'waiting', requestId: requests()[1].requestId, origin: target.url }));
-    expect(container.textContent).toMatch(/工具栏|toolbar/);
+    expect(container.textContent).toMatch(/正在连接|Connecting to the Chrome tab/);
 
     preview.data = { ...target, previewTargetId: 'page-3', privacyPaused: true };
     await render();
@@ -83,7 +83,7 @@ it('follows Chrome navigation with a fresh request and pauses at sensitive pages
   }
 });
 
-it('requests snapshot previews after Chrome approval when WebRTC is unavailable', async () => {
+it('requests snapshot previews when Chrome accepts and WebRTC is unavailable', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('RTCPeerConnection', undefined);
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);

@@ -41,22 +41,23 @@ function setup(
 }
 
 describe('BrowserRuntime', () => {
-  it('publishes document-scoped Chrome preview targets and pauses on sign-in routes', async () => {
+  it('publishes document-scoped Chrome preview targets on sign-in routes', async () => {
     const publishPreview = vi.fn();
     const { runtime, driver } = setup('allow', { publishPreview });
     driver.previewEndpoint = () => 'chrome';
     vi.mocked(driver.observe)
       .mockResolvedValueOnce({ ...observation('https://example.org/home'), tabId: '1' })
-      .mockResolvedValueOnce({ ...observation('https://example.org/pc/passport/login', 2), tabId: '1' })
+      .mockResolvedValueOnce({ ...observation('https://example.org/pc/passport/login', 2), tabId: '1',
+        nodes: [{ ref: 'e1', role: 'textbox', name: 'Password', states: ['sensitive'] }] })
       .mockResolvedValueOnce({ ...observation('about:blank', 3), tabId: '1' });
 
     await runtime.execute('task-a', { action: 'observe' });
     expect(publishPreview).toHaveBeenLastCalledWith('task-a', expect.objectContaining({
-      endpointId: 'chrome', documentId: 'doc-1', origin: 'https://example.org', privacyPaused: false,
+      endpointId: 'chrome', documentId: 'doc-1', origin: 'https://example.org',
     }));
     await runtime.execute('task-a', { action: 'observe' });
     expect(publishPreview).toHaveBeenLastCalledWith('task-a', expect.objectContaining({
-      endpointId: 'chrome', documentId: 'doc-2', origin: 'https://example.org', privacyPaused: true,
+      endpointId: 'chrome', documentId: 'doc-2', origin: 'https://example.org',
     }));
     await runtime.execute('task-a', { action: 'observe' });
     expect(publishPreview).toHaveBeenLastCalledWith('task-a');
