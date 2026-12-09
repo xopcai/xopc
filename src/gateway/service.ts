@@ -234,6 +234,7 @@ export class GatewayService {
         interactive: false,
         webrtcAvailable: available,
         status: available ? ('running' as const) : ('ended' as const),
+        runId: target?.runId,
         browserSessionId: target?.browserSessionId,
         url: target?.origin ?? '',
         title: target?.origin ?? '',
@@ -248,6 +249,7 @@ export class GatewayService {
   );
   readonly managedBrowserLive = new ManagedBrowserLiveRuntime({
     isRunActive: (conversationId) => Boolean(this.agentRunner?.getActiveRunId(conversationId)),
+    getActiveRunId: (conversationId) => this.agentRunner?.getActiveRunId(conversationId),
     waitForIdle: (conversationId) => this.managedBrowserRuntimes.get(conversationId)?.waitForIdle(conversationId) ?? Promise.resolve(),
     pinSession: (conversationId) => this.managedBrowserRuntimes.get(conversationId)?.pinSession(conversationId),
     unpinSession: (conversationId) => this.managedBrowserRuntimes.get(conversationId)?.unpinSession(conversationId),

@@ -41,5 +41,9 @@
   <string name="browser_preview_key_hide">收起键盘</string>
   <string name="browser_preview_reset_zoom">重置缩放</string>
   <string name="browser_preview_banner_title">需要你接管浏览器</string>
+  <string name="browser_preview_running">正在使用浏览器</string>
+  <string name="browser_preview_manual">人工操作中</string>
+  <string name="browser_preview_resuming">正在恢复浏览器操作</string>
+  <string name="browser_preview_stop_failed">无法停止浏览器任务，请重试。</string>
   <string name="browser_preview_chrome_handoff_hint">请在来源电脑的 Chrome 中完成操作，然后在 xopc 扩展中选择「交还给 Agent」。</string>
 </resources>

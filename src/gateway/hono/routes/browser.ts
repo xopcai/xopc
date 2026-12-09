@@ -249,6 +249,8 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     return c.json({
       available: true,
       mode: 'extension' as const,
+      status: 'running' as const,
+      runId: target.runId,
       browserSessionId: target.browserSessionId,
       url: target.origin,
       sourceDevice: service.endpointTools.registry.get(target.endpointId)?.displayName,
@@ -402,7 +404,8 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     }
     try {
       const actor = managedActor(c, parsed.data.clientId);
-      await service.managedBrowserLive.stopTask(c.req.param('conversationId'), actor.actorKey);
+      await service.managedBrowserLive.stopTask(c.req.param('conversationId'), actor.actorKey,
+        parsed.data.browserSessionId, parsed.data.assistanceId);
       return c.json({ ok: true });
     } catch (error) {
       return managedErrorResponse(c, error);
