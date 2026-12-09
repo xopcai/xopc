@@ -14,6 +14,7 @@ import {
   sanitizeNetworkBody,
   sanitizeQueryDomItems,
   sanitizeWebMcpOutput,
+  REMOTE_FOCUS_PROBE_SCRIPT,
   WEBMCP_DISCOVER_SCRIPT,
   type BrowserActionInput,
   type BrowserControlResult,
@@ -30,6 +31,7 @@ import {
   type CdpDomNode,
   type RawQueryDomEvalResult,
   type RawWebMcpExecResult,
+  type RemoteFocusInfo,
 } from '@xopcai/browser-control-contract';
 import type { DesktopManagedBrowserPolicy } from '@xopcai/browser-control-contract/embedded';
 import {
@@ -39,6 +41,24 @@ import {
 } from '@xopcai/browser-control-contract/observe-script';
 
 import { EMBEDDED_ISOLATED_WORLD_ID } from './native-executor.js';
+
+/** Maps remote takeover key names to Electron `sendInputEvent` key codes. */
+const REMOTE_KEY_CODES: Record<string, string> = {
+  Enter: 'Return',
+  Backspace: 'Backspace',
+  Tab: 'Tab',
+  Escape: 'Escape',
+  Delete: 'Delete',
+  Home: 'Home',
+  End: 'End',
+  PageUp: 'PageUp',
+  PageDown: 'PageDown',
+  Space: 'Space',
+  ArrowUp: 'Up',
+  ArrowDown: 'Down',
+  ArrowLeft: 'Left',
+  ArrowRight: 'Right',
+};
 
 export interface ManagedWebContentsTarget {
   tabId: string;
@@ -1127,24 +1147,36 @@ export class ElectronManagedBrowserExecutor {
     wc.sendInputEvent({ type: 'mouseUp', x: px, y: py, button: 'left', clickCount: 1 });
   }
 
-  async captureFrame(wc: Electron.WebContents): Promise<{
+  async captureFrame(wc: Electron.WebContents, options?: { includeFocus?: boolean }): Promise<{
     data: string;
     mimeType: 'image/jpeg';
     width: number;
     height: number;
     url: string;
     title: string;
+    focus?: RemoteFocusInfo;
   }> {
     if (wc.isDestroyed()) throw new Error('Tab is destroyed');
-    const image = await wc.capturePage();
+    const [captured, focus] = await Promise.all([
+      wc.capturePage(),
+      options?.includeFocus
+        ? this.runIsolated<RemoteFocusInfo>(wc, REMOTE_FOCUS_PROBE_SCRIPT).catch(() => undefined)
+        : Promise.resolve(undefined),
+    ]);
+    // Remote viewers map input in CSS pixels; downscale HiDPI captures to keep frames small and fast.
+    const cssWidth = await this.runIsolated<number>(wc, '(() => window.innerWidth || 0)()').catch(() => 0);
+    const raw = captured.getSize();
+    const targetWidth = Math.min(1280, cssWidth > 0 ? cssWidth : raw.width);
+    const image = raw.width > targetWidth && targetWidth > 0 ? captured.resize({ width: targetWidth, quality: 'good' }) : captured;
     const size = image.getSize();
     return {
-      data: image.toJPEG(78).toString('base64'),
+      data: image.toJPEG(72).toString('base64'),
       mimeType: 'image/jpeg',
       width: size.width || 1280,
       height: size.height || 720,
       url: wc.getURL() || '',
       title: wc.getTitle() || 'Browser',
+      ...(focus && typeof focus === 'object' ? { focus } : {}),
     };
   }
 
@@ -1161,7 +1193,13 @@ export class ElectronManagedBrowserExecutor {
       const y = Math.round(clamp(event.y) * bounds.h);
       const button = event.button === 'right' ? 'right' : event.button === 'middle' ? 'middle' : 'left';
       const phase = String(event.phase ?? '');
-      if (phase === 'down') {
+      if (phase === 'click') {
+        wc.focus();
+        wc.sendInputEvent({ type: 'mouseMove', x, y });
+        wc.sendInputEvent({ type: 'mouseDown', x, y, button, clickCount: 1 });
+        wc.sendInputEvent({ type: 'mouseUp', x, y, button, clickCount: 1 });
+      } else if (phase === 'down') {
+        wc.focus();
         wc.sendInputEvent({ type: 'mouseMove', x, y });
         wc.sendInputEvent({ type: 'mouseDown', x, y, button, clickCount: 1 });
       } else if (phase === 'move') {
@@ -1184,10 +1222,13 @@ export class ElectronManagedBrowserExecutor {
       if (text) await wc.insertText(text);
     } else if (kind === 'key') {
       const key = String(event.key ?? '');
-      if (key) {
-        wc.sendInputEvent({ type: 'keyDown', keyCode: key });
-        if (key.length === 1) wc.sendInputEvent({ type: 'char', keyCode: key });
-        wc.sendInputEvent({ type: 'keyUp', keyCode: key });
+      const keyCode = REMOTE_KEY_CODES[key] ?? (key.length === 1 ? key : '');
+      if (keyCode) {
+        wc.focus();
+        wc.sendInputEvent({ type: 'keyDown', keyCode });
+        const char = key === 'Enter' ? '\r' : key === 'Tab' ? '\t' : key === 'Space' ? ' ' : key.length === 1 ? key : '';
+        if (char) wc.sendInputEvent({ type: 'char', keyCode: char });
+        wc.sendInputEvent({ type: 'keyUp', keyCode });
       }
     } else if (kind === 'navigate') {
       if (event.action === 'back' && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();

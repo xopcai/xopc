@@ -27,7 +27,13 @@ export struct XopcBrowserTakeoverBanner {
             .fontColor(this.colors.attentionForeground)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (this.status.reason || this.domainText()) {
+          if (this.status.mode === 'extension') {
+            Text($r('app.string.browser_takeover_extension_hint'))
+              .fontSize(12)
+              .fontColor(this.colors.secondary)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          } else if (this.status.reason || this.domainText()) {
             Text(this.status.reason || this.domainText())
               .fontSize(12)
               .fontColor(this.colors.secondary)
@@ -38,6 +44,7 @@ export struct XopcBrowserTakeoverBanner {
       }.width('100%').alignItems(VerticalAlign.Top)
 
       Row({ space: 8 }) {
+        if (this.status.mode !== 'extension') {
         Button({ type: ButtonType.Normal }) {
           Row({ space: 6 }) {
             SymbolGlyph($r('sys.symbol.mouse')).fontSize(15).fontColor([this.colors.onAccent])
@@ -55,6 +62,9 @@ export struct XopcBrowserTakeoverBanner {
         .backgroundColor(this.colors.accent)
         .enabled(!this.busy)
         .onClick((): void => { this.onTakeover(); })
+        } else {
+          Blank().layoutWeight(1)
+        }
 
         Button({ type: ButtonType.Normal }) {
           Text($r('app.string.browser_stop_task'))

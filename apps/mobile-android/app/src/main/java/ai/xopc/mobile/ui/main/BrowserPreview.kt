@@ -307,6 +307,8 @@ internal fun BrowserPreviewHost(
       }
       return@LaunchedEffect
     }
+    // Chrome-extension handoffs happen on the source computer; there is no remote stream to show.
+    if (detectedMode == "extension" && previewStatus?.status == "needs_user") return@LaunchedEffect
     if (selection == null && sessionAutoKey != null && sessionAutoKey !in dismissedAutoOpenKeys) {
       selection = PreviewSelection(
         conversationId = conversationId,

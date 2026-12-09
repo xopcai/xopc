@@ -952,7 +952,9 @@ final class BrowserLiveStore {
         guard observedConversationID == conversationID,
               presentation == .hidden,
               status.available,
-              status.resolvedStatus != .ended
+              status.resolvedStatus != .ended,
+              // Chrome-extension handoffs happen on the source computer; there is no remote stream to show.
+              !(status.mode == .extension && status.resolvedStatus == .needsUser)
         else { return }
         let key = autoOpenKey(for: conversationID, status: status)
         guard !dismissedAutoOpenKeys.contains(key) else { return }

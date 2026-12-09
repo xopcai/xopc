@@ -1,4 +1,5 @@
 import type { BrowserActionInput, BrowserControlResult } from './index.js';
+import type { RemoteFocusInfo } from './managed-live.js';
 
 export const EMBEDDED_BROWSER_CONTROL_TOOL = 'desktop.embedded_browser.control';
 export const DESKTOP_MANAGED_BROWSER_TOOL = 'desktop.managed_browser.control';
@@ -397,6 +398,8 @@ export type DesktopManagedBrowserRequest =
       version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
       op: 'captureFrame';
       sessionId: string;
+      /** Also report non-sensitive focused-field metadata for remote takeover IME. */
+      includeFocus?: boolean;
     }
   | {
       version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
@@ -424,6 +427,7 @@ export interface DesktopManagedBrowserReply {
     height: number;
     url: string;
     title: string;
+    focus?: RemoteFocusInfo;
   };
   error?: { code: string; message: string };
 }
@@ -442,6 +446,7 @@ export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
       input: { type: 'object', additionalProperties: true },
       policy: { type: 'object', additionalProperties: true },
       event: { type: 'object', additionalProperties: true },
+      includeFocus: { type: 'boolean' },
       status: { type: 'string', enum: ['running', 'needs_user', 'idle'] },
       label: { type: 'string', maxLength: 240 },
       reason: { type: 'string', maxLength: 500 },
