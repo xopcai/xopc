@@ -17,6 +17,7 @@ export const LONG_BACKGROUND_AFTER_MS: number = 30000;
 export const SILENT_SOCKET_CHECK_AFTER_MS: number = 500;
 export const SILENT_SOCKET_RECHECK_EVERY_MS: number = 1000;
 export const REMOTE_SILENT_SOCKET_AFTER_MS: number = 2500;
+export const P2P_SILENT_SOCKET_AFTER_MS: number = 1200;
 
 export interface XopcTransportState {
   phase: TransportPhase;
@@ -142,15 +143,16 @@ export function resolveNetworkStatus(raw: NetworkStatus, isLoopback: boolean): N
 export function probeTimeoutMs(
   reason: WakeupReason,
   routeKind: RouteKind = 'remote',
-  networkStatus: NetworkStatus = 'unknown'
+  networkStatus: NetworkStatus = 'unknown',
+  isP2pLink: boolean = false
 ): number {
   if (reason === 'application-active-long') return 1500;
   if (reason === 'application-active') return 15000;
   if (reason === 'application-active-probe') {
-    return routeKind === 'loopback' || routeKind === 'lan' ? 3000 : 15000;
+    return isP2pLink || routeKind === 'loopback' || routeKind === 'lan' ? 3000 : 15000;
   }
   if (reason === 'network-changed') {
-    return networkStatus === 'offline' || routeKind === 'loopback' || routeKind === 'lan' ? 3000 : 15000;
+    return networkStatus === 'offline' || isP2pLink || routeKind === 'loopback' || routeKind === 'lan' ? 3000 : 15000;
   }
   return 3000;
 }

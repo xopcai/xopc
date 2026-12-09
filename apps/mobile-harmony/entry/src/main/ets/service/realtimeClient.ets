@@ -16,7 +16,7 @@ import { gatewayWebSocketOrigin, XopcHttpError } from './transport';
 import { xopcAppVersion } from '../common/appInfo';
 import {
   BACKOFF_RESET_AFTER_MS, BlockedReason, classifyRouteKind, computeRetryDelayMs, ConnectingStage,
-  endpointProof, isLoopbackOrigin, LONG_BACKGROUND_AFTER_MS, NetworkStatus, probeTimeoutMs,
+  endpointProof, isLoopbackOrigin, LONG_BACKGROUND_AFTER_MS, NetworkStatus, P2P_SILENT_SOCKET_AFTER_MS, probeTimeoutMs,
   REMOTE_SILENT_SOCKET_AFTER_MS, resolveNetworkStatus, shouldTolerateProbeMiss,
   SILENT_SOCKET_CHECK_AFTER_MS, SILENT_SOCKET_RECHECK_EVERY_MS, TransportPhase, WakeupReason,
   XOPC_REALTIME_PROTOCOL_VERSION, XopcCursors, XopcSubscriptionState, XopcTransportState
@@ -355,11 +355,13 @@ export class XopcRealtimeClient {
     if (generation !== this.generation || probeSeq !== this.activeProbeSeq || this.stopped || !this.ready) return;
     if (this.inboundFrames > framesBefore) return;
     const origin = this.activeOriginSafe();
-    const routeKind = classifyRouteKind(origin, this.isP2pProxyOrigin(origin));
+    const isP2pLink = this.isP2pProxyOrigin(origin);
+    const routeKind = classifyRouteKind(origin, isP2pLink);
     const answersQuickly = routeKind === 'loopback' || routeKind === 'lan';
     if (!answersQuickly && !this.activeProbeLongResume) {
       const elapsed = Date.now() - this.activeProbeStartedAt;
-      const remaining = REMOTE_SILENT_SOCKET_AFTER_MS - elapsed;
+      const silentFloor = isP2pLink ? P2P_SILENT_SOCKET_AFTER_MS : REMOTE_SILENT_SOCKET_AFTER_MS;
+      const remaining = silentFloor - elapsed;
       if (remaining > 0) {
         clearTimeout(this.silentCheckTimer);
         this.silentCheckTimer = setTimeout((): void => {
@@ -391,8 +393,9 @@ export class XopcRealtimeClient {
   private probeRoute(reason: WakeupReason = 'application-active-probe'): void {
     if (!this.ready || !this.socket || this.stopped) return;
     const origin = this.activeOriginSafe();
-    const routeKind = classifyRouteKind(origin, this.isP2pProxyOrigin(origin));
-    const timeoutMs = probeTimeoutMs(reason, routeKind, this.currentNetworkStatus());
+    const isP2pLink = this.isP2pProxyOrigin(origin);
+    const routeKind = classifyRouteKind(origin, isP2pLink);
+    const timeoutMs = probeTimeoutMs(reason, routeKind, this.currentNetworkStatus(), isP2pLink);
     const now = Date.now();
     const candidateDeadline = now + timeoutMs;
     if (this.probeTimer !== -1) {

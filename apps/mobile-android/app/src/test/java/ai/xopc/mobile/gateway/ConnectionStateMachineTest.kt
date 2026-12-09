@@ -132,6 +132,9 @@ class ConnectionStateMachineTest {
     val remoteNetwork = ProbePlan.specFor(WakeupReason.NETWORK_CHANGED, RouteKind.REMOTE, NetworkStatus.ONLINE)!!
     assertEquals(15_000L, remoteNetwork.timeoutMs)
     assertEquals(2_500L, remoteNetwork.silentFloorMs)
+    val p2pNetwork = ProbePlan.specFor(WakeupReason.NETWORK_CHANGED, RouteKind.REMOTE, NetworkStatus.ONLINE, isP2pLink = true)!!
+    assertEquals(3_000L, p2pNetwork.timeoutMs)
+    assertEquals(1_200L, p2pNetwork.silentFloorMs)
 
     val offlineNetwork = ProbePlan.specFor(WakeupReason.NETWORK_CHANGED, RouteKind.REMOTE, NetworkStatus.OFFLINE)!!
     assertEquals(3_000L, offlineNetwork.timeoutMs)

@@ -24,13 +24,28 @@ extension GatewayClient {
             conversation: conversation,
             clientMessageID: clientMessageID
         )
-        let inputPath = conversation.taskID.map { "/api/tasks/\($0)/inputs" } ?? "/api/sessions/\(conversation.id)/inputs"
-        let envelope: GatewayEnvelope<SessionCommandResult> = try await request(
-            path: inputPath,
-            queryItems: [URLQueryItem(name: "view", value: "compact")],
-            method: "POST",
-            body: body
-        )
+        return try await submitMessageBody(body, conversation: conversation, clientMessageID: clientMessageID)
+    }
+
+    func submitMessageBody(
+        _ body: Data, conversation: ConversationSelection, clientMessageID: String
+    ) async throws -> SessionCommandResult {
+        let sessionPath = "/api/sessions/\(conversation.id)"
+        let inputPath = conversation.taskID.map { "/api/tasks/\($0)/inputs" } ?? "\(sessionPath)/inputs"
+        let compact = [URLQueryItem(name: "view", value: "compact")]
+        let envelope: GatewayEnvelope<SessionCommandResult>
+        do {
+            envelope = try await request(path: inputPath, queryItems: compact, method: "POST", body: body)
+        } catch let error as GatewayClientError where error.isConnectionInterruption && RouteKind.isP2pLink(url: configuration.baseURL) {
+            try Task.checkCancellation()
+            let receiptPath = "\(sessionPath)/input-receipts/\(try pathSegment(clientMessageID))"
+            let saved: GatewayEnvelope<SessionCommandResult>? = try? await request(path: receiptPath, queryItems: compact, timeout: 4)
+            try Task.checkCancellation()
+            guard let saved, saved.isSuccessful, let result = saved.payload,
+                  result.receipt.conversationId == conversation.id, result.receipt.clientMessageId == clientMessageID
+            else { throw error }
+            return result
+        }
         guard envelope.isSuccessful, let result = envelope.payload else {
             throw GatewayClientError.server(envelope.error?.message ?? "消息未被 Gateway 接受")
         }
