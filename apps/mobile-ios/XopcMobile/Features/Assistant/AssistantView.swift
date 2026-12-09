@@ -1264,14 +1264,16 @@ struct AssistantView<Dock: View>: View {
                                            viewportHeight: CGFloat, scroller: ScrollViewProxy) -> some View
     {
         let layout = TimelineLayout(messageWidth: maximumMessageWidth, viewportHeight: viewportHeight,
-                                    headerClearance: chatHeaderClearance)
-        let readingScope = userScrollingMessages ? timelineReadingScope : nil
+                                    headerClearance: chatHeaderClearance,
+                                    readingScope: userScrollingMessages ? timelineReadingScope : nil)
         if let errorMessage = state.errorMessage {
             ErrorBanner(message: errorMessage)
         }
         assistantConnectionCard
         handoffIncomingBanner
         let visibleMessages = state.messages.filter(\.isVisibleInTimeline)
+        let browserStatus = activeBrowserLiveStatus
+        let browserActivityAnchor = AssistantState.browserActivityMessageID(in: visibleMessages, runID: browserStatus?.runId)
         let separatorLabels = ChatTimestamp.separatorLabels(
             timestamps: visibleMessages.map(\.timestampMs),
             now: timestampReferenceDate,
@@ -1282,16 +1284,20 @@ struct AssistantView<Dock: View>: View {
             timelineMessageRow(
                 message,
                 media: cards[message.id] ?? [],
+                browserStatus: message.scrollID == browserActivityAnchor ? browserStatus : nil,
                 separator: separator,
-                layout: layout,
-                readingScope: readingScope
+                layout: layout
             )
         }
         if let unanchored = cards[""] {
             generatedMediaRows(unanchored, maximumWidth: maximumMessageWidth, viewportHeight: viewportHeight)
         }
+        if browserActivityAnchor == nil, let browserStatus, browserStatus.available, browserStatus.resolvedStatus != .ended,
+           browserStatus.runId == nil || state.runID == nil || browserStatus.runId == state.runID
+        {
+            timelineBrowserActivity(browserStatus)
+        }
         timelineActivity
-        timelineBrowserActivity
         ForEach(state.answeredSecretRequests) { secretRequest in
             SecretRequestAnsweredRow(request: secretRequest)
         }
@@ -1300,8 +1306,8 @@ struct AssistantView<Dock: View>: View {
     }
 
     @ViewBuilder
-    private var timelineBrowserActivity: some View {
-        if let conversation, !conversation.isDraft, let status = activeBrowserLiveStatus,
+    private func timelineBrowserActivity(_ status: BrowserPreviewStatus?) -> some View {
+        if let conversation, !conversation.isDraft, let status,
            status.outcome != nil || (status.available && status.resolvedStatus != .ended)
         {
             ChatBrowserActivityCard(
@@ -1370,14 +1376,16 @@ struct AssistantView<Dock: View>: View {
         let messageWidth: CGFloat
         let viewportHeight: CGFloat
         let headerClearance: CGFloat
+        let readingScope: String?
     }
 
     private func timelineMessageRow(_ message: TimelineMessage, media: [GeneratedMediaCard],
+                                    browserStatus: BrowserPreviewStatus?,
                                     separator: (label: String, topPadding: CGFloat)?,
-                                    layout: TimelineLayout,
-                                    readingScope: String?) -> some View
+                                    layout: TimelineLayout) -> some View
     {
         let headerClearance = layout.headerClearance
+        let readingScope = layout.readingScope
         return VStack(spacing: 0) {
             if let separator {
                 ChatTimeSeparatorView(label: separator.label, messageID: message.id, topPadding: separator.topPadding)
@@ -1404,6 +1412,7 @@ struct AssistantView<Dock: View>: View {
                         scheduleSheetPresentation = ChatScheduleSheetPresentation(proposal: proposal)
                     }
                 )
+                timelineBrowserActivity(browserStatus)
                 generatedMediaRows(media, maximumWidth: layout.messageWidth,
                                    viewportHeight: layout.viewportHeight)
             }

@@ -41,7 +41,7 @@ describe('computer tool error signaling', () => {
     f.execute.mockResolvedValueOnce({ status: 'pending_action', pending: true, sessionId: 's' })
       .mockResolvedValueOnce({ status: 'ready', sessionId: 's', receipt: { dispatch: 'completed' } });
     await expect(f.tool.execute('call', { op: 'step', goal: 'Click' }, undefined, undefined)).resolves.toMatchObject({ details: { status: 'ready' } });
-    expect(f.execute).toHaveBeenLastCalledWith('owner', { op: 'step', goal: 'Click' }, undefined);
+    expect(f.execute).toHaveBeenLastCalledWith('owner', { op: 'step', goal: 'Click' }, undefined, { toolCallId: 'call', runId: 'run' });
     expect(f.close).not.toHaveBeenCalled();
   });
   it('waits for settings authorization to finish without a chat clarification', async () => {
@@ -50,7 +50,7 @@ describe('computer tool error signaling', () => {
       .mockResolvedValueOnce({ status: 'ready', sessionId: 's', summary: 'Notes window' });
     await expect(f.tool.execute('call', { op: 'open', appRef: 'app', mode: 'observe', prepare: false }, undefined, undefined))
       .resolves.toMatchObject({ details: { status: 'ready', summary: 'Notes window' } });
-    expect(f.execute).toHaveBeenLastCalledWith('owner', { op: 'observe' }, undefined);
+    expect(f.execute).toHaveBeenLastCalledWith('owner', { op: 'observe' }, undefined, { toolCallId: 'call', runId: 'run' });
   });
   it.each([false, true])('returns planning labels without action handles after open (deferred: %s)', async deferred => {
     const f = setup();
@@ -97,7 +97,7 @@ describe('computer tool error signaling', () => {
     for (const input of [{ op: 'close', saveFlowAs: 'Open memories' }, { op: 'flows' }, { op: 'forget_flow', flowId: id }]) {
       f.execute.mockResolvedValueOnce({ status: 'stopped', sessionId: 's' });
       await f.tool.execute('call', input, undefined, undefined);
-      expect(f.execute).toHaveBeenLastCalledWith('owner', input, undefined);
+      expect(f.execute).toHaveBeenLastCalledWith('owner', input, undefined, { toolCallId: 'call', runId: 'run' });
     }
     expect(f.close).not.toHaveBeenCalled();
   });
@@ -124,6 +124,6 @@ it('passes a bounded run and its completion condition through a single tool exec
     context: () => ({ conversationId: 'owner', runId: 'run' }) });
   const input = { op: 'run', goal: 'Finish fixture', expect: { kind: 'text', text: 'Complete' }, maxActions: 4 };
   const result = await tool.execute('call', input, undefined, undefined);
-  expect(execute).toHaveBeenCalledExactlyOnceWith('owner', input, undefined);
+  expect(execute).toHaveBeenCalledExactlyOnceWith('owner', input, undefined, { toolCallId: 'call', runId: 'run' });
   expect(result.details).toMatchObject({ status: 'goal_satisfied', run: { actionsExecuted: 3 } });
 });

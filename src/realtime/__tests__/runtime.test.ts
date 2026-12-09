@@ -4,13 +4,15 @@ import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WebSocket as WebSocketType } from 'ws';
 
-import { BACKGROUND_KEEPALIVE_CAPABILITY, BROWSER_PREVIEW_CAPABILITY, MOBILE_MCP_SETUP_CARD_CAPABILITY, REALTIME_BACKGROUND_HEARTBEAT_TIMEOUT_MS, REALTIME_CAPABILITIES, REALTIME_HEARTBEAT_TIMEOUT_MS, REALTIME_MAX_CLIENT_FRAME_BYTES, REALTIME_PROTOCOL_VERSION, parseServerRealtimeMessage } from '@xopcai/realtime-protocol';
+import { BACKGROUND_KEEPALIVE_CAPABILITY, BROWSER_PREVIEW_CAPABILITY, COMPUTER_TAKEOVER_CAPABILITY, MOBILE_MCP_SETUP_CARD_CAPABILITY, REALTIME_BACKGROUND_HEARTBEAT_TIMEOUT_MS, REALTIME_CAPABILITIES, REALTIME_HEARTBEAT_TIMEOUT_MS, REALTIME_MAX_CLIENT_FRAME_BYTES, REALTIME_PROTOCOL_VERSION, parseServerRealtimeMessage } from '@xopcai/realtime-protocol';
 import { BrowserPreviewRuntime } from '../browser-preview.js';
+import { ComputerTakeoverRuntime } from '../computer-takeover.js';
 import { RealtimeRuntime } from '../runtime.js';
 import { COMPUTER_DESCRIPTOR } from '@xopcai/computer-control-contract';
 import { endpointHelloSigningPayload, type EndpointHelloPayload } from '@xopcai/endpoint-tools-protocol';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { EndpointToolRuntime } from '../../endpoint-tools/runtime.js';
+import { markP2pUpgrade, P2P_PEER_ID_HEADER } from '../../gateway/security/tunnel-ingress.js';
 
 const { WebSocket } = createRequire(import.meta.url)('ws') as typeof import('ws');
 
@@ -49,6 +51,104 @@ describe('RealtimeRuntime', () => {
     socket?.close();
     runtime?.close();
     if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+  });
+
+  it('admits takeover only from an active HarmonyOS access session and a signed local desktop endpoint', async () => {
+    const { openXopcDatabase, closeXopcDatabase } = await import('../../storage/sqlite/connection.js');
+    const { authenticateDeviceAccessToken, createDevice, issueDeviceTokenPair } = await import('../../storage/sqlite/device-access-repository.js');
+    const { getOrCreateGatewayIdentity } = await import('../../storage/sqlite/gateway-identity-repository.js');
+    const { proofDigest, requestProofMessage } = await import('../../gateway/security/device-request-proof.js');
+    openXopcDatabase({ path: ':memory:' });
+    const phoneKeys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const desktopKeys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const signWith = (key: typeof desktopKeys.privateKey, payload: string) =>
+      sign('sha256', Buffer.from(payload), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+    const scopes = ['sessions.read', 'agents.run'] as const;
+    const phone = createDevice({ displayName: 'Harmony', platform: 'harmonyos', publicKeyJwk: phoneKeys.publicKey.export({ format: 'jwk' }), scopes: [...scopes] });
+    const { accessSessionId } = authenticateDeviceAccessToken(issueDeviceTokenPair(phone.id).accessToken)!;
+    const desktop = { id: 'computer-takeover-desktop', displayName: 'Mac', kind: 'desktop' as const, platform: 'darwin',
+      publicKey: desktopKeys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'), createdAt: Date.now() };
+    const endpoints = new EndpointToolRuntime({ auth: { getPrincipal: id => id === desktop.id ? desktop : undefined,
+      bindEndpoint: () => true, touchPrincipal: () => {} } });
+    const conversationId = crypto.randomUUID();
+    const endpointId = 'takeover-desktop-instance';
+    const requestId = crypto.randomUUID();
+    const begin = vi.fn(() => ({ id: crypto.randomUUID() }));
+    const resume = vi.fn(() => crypto.randomUUID());
+    const takeovers = new ComputerTakeoverRuntime({ begin, resume, suspended: () => 'suspended', getTarget: (id, deviceId) => {
+      const endpoint = endpoints.registry.get(endpointId);
+      if (endpoint && id === conversationId && deviceId === phone.id) return { runId: 'desktop-run', endpointId, connectionId: endpoint.connectionId };
+    } });
+    const peerId = 'a'.repeat(64);
+    runtime = new RealtimeRuntime(endpoints, undefined, undefined, undefined, takeovers);
+    server = createServer();
+    server.on('upgrade', (request, connection, head) => {
+      if (request.headers['x-test-trusted-ingress'] === 'p2p') markP2pUpgrade(request);
+      runtime!.handleUpgrade(request, connection, head);
+    });
+    await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing test address');
+    const path = '/api/realtime/v1/ws';
+    const url = `ws://127.0.0.1:${address.port}${path}`;
+    const send = (ws: WebSocketType, kind: string, payload: object) => ws.send(JSON.stringify({ protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(), kind, sentAt: Date.now(), payload }));
+    const host = new WebSocket(url);
+    const mobile = new WebSocket(url, { headers: { [P2P_PEER_ID_HEADER]: peerId, 'x-test-trusted-ingress': 'p2p' } });
+    const other = new WebSocket(url);
+    const spoofed = new WebSocket(url, { headers: { [P2P_PEER_ID_HEADER]: peerId } });
+    try {
+      await Promise.all([waitForOpen(host), waitForOpen(mobile), waitForOpen(other), waitForOpen(spoofed)]);
+      const hostMessages = collectMessages(host);
+      const mobileMessages = collectMessages(mobile);
+      const otherMessages = collectMessages(other);
+      const spoofedMessages = collectMessages(spoofed);
+      const capabilities = ['endpoint.tools.v3', COMPUTER_TAKEOVER_CAPABILITY];
+      const hello: EndpointHelloPayload = { principalId: desktop.id, endpointId, kind: desktop.kind,
+        platform: desktop.platform, displayName: desktop.displayName, appVersion: 'test', availability: 'foreground',
+        connectionInstanceId: crypto.randomUUID(), nonce: crypto.randomUUID(), signedAt: Date.now(), signature: 'pending',
+        tools: [structuredClone(COMPUTER_DESCRIPTOR) as EndpointHelloPayload['tools'][number]] };
+      hello.signature = signWith(desktopKeys.privateKey, endpointHelloSigningPayload(hello));
+      const hostTicket = runtime.tickets.issue('desktop', 'desktop', { principalId: 'owner', scopes: ['gateway.admin'] }).ticket;
+      send(host, 'realtime.hello', { ticket: hostTicket, clientId: 'desktop', clientKind: 'desktop', capabilities, endpoint: hello });
+      await expect(hostMessages.next()).resolves.toMatchObject({ kind: 'realtime.ready' });
+      const connectPhone = (ws: WebSocketType, clientId: string) => {
+        const ticket = runtime!.tickets.issue(clientId, 'mobile', { principalId: phone.id, deviceId: phone.id, accessSessionId,
+          p2pPeerId: peerId, scopes: [...scopes] }).ticket;
+        const proof = { timestamp: Date.now(), nonce: crypto.randomUUID(), digest: proofDigest('') };
+        const signature = signWith(phoneKeys.privateKey, requestProofMessage({ gatewayId: getOrCreateGatewayIdentity().id, credential: ticket,
+          method: 'CONNECT', target: path, headers: () => undefined, proof }));
+        send(ws, 'realtime.hello', { ticket, clientId, clientKind: 'mobile', capabilities,
+          connectionProof: `${proof.timestamp}.${proof.nonce}.${proof.digest}.${signature}` });
+      };
+      connectPhone(mobile, 'phone');
+      connectPhone(spoofed, 'fake-link');
+      await expect(mobileMessages.next()).resolves.toMatchObject({ kind: 'realtime.ready' });
+      await expect(spoofedMessages.next()).resolves.toMatchObject({ kind: 'realtime.ready' });
+      const otherTicket = runtime.tickets.issue('other', 'web', { principalId: 'owner', scopes: ['gateway.admin'] }).ticket;
+      send(other, 'realtime.hello', { ticket: otherTicket, clientId: 'other', clientKind: 'web', capabilities });
+      await expect(otherMessages.next()).resolves.toMatchObject({ kind: 'realtime.ready' });
+      const request = { type: 'request', requestId, conversationId };
+      send(other, 'computer.takeover', request);
+      await expect(otherMessages.next()).resolves.toMatchObject({ kind: 'computer.takeover', payload: { type: 'closed', reason: 'unavailable' } });
+      send(spoofed, 'computer.takeover', request);
+      await expect(spoofedMessages.next()).resolves.toMatchObject({ kind: 'computer.takeover', payload: { type: 'closed', reason: 'unavailable' } });
+      send(mobile, 'computer.takeover', request);
+      await expect(hostMessages.next()).resolves.toMatchObject({ kind: 'computer.takeover', payload: { type: 'requested', conversationId, requestId } });
+      await expect(mobileMessages.next()).resolves.toMatchObject({ kind: 'computer.takeover', payload: { type: 'waiting', requestId } });
+      send(host, 'computer.takeover', { type: 'authorized', requestId, computerSessionId: crypto.randomUUID(), targetReference: crypto.randomUUID() });
+      await expect(mobileMessages.next()).resolves.toMatchObject({ kind: 'computer.takeover', payload: { type: 'accepted', requestId } });
+      expect(begin).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ conversationId, deviceId: phone.id }));
+    } finally {
+      await Promise.all([host, mobile, other, spoofed].map(ws => new Promise<void>(resolve => {
+        if (ws.readyState === WebSocket.CLOSED) { resolve(); return; }
+        ws.once('close', () => resolve());
+        ws.terminate();
+      })));
+      runtime.close();
+      endpoints.close();
+      closeXopcDatabase();
+    }
   });
 
   it.each(['sender', 'other-principal', 'read-only'])('filters private approval events on replay and live delivery for %s', async variant => {

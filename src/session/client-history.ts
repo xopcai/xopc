@@ -124,9 +124,9 @@ function isUiSurfaceContinuation(metadata: unknown): boolean {
   return typeof clientMessageId === 'string' && /^ui-surface:hc_[0-9a-f-]{36}$/i.test(clientMessageId);
 }
 
-function isBrowserContinuation(metadata: unknown): boolean {
+function isDesktopOrBrowserContinuation(metadata: unknown): boolean {
   const clientMessageId = (metadata as { clientMessageId?: unknown } | null)?.clientMessageId;
-  return typeof clientMessageId === 'string' && /^browser-assistance:[0-9a-f-]{36}$/i.test(clientMessageId);
+  return typeof clientMessageId === 'string' && /^(?:browser|computer)-assistance:[0-9a-f-]{36}$/i.test(clientMessageId);
 }
 
 function sourceContextDisplayMetadata(metadata: unknown): ClientHistoryMessage['metadata'] {
@@ -453,7 +453,7 @@ export function messagesToClientHistory(
 
     if (m.role === 'user' || m.role === 'system') {
       if ((m.metadata as { hiddenFromClient?: boolean } | undefined)?.hiddenFromClient === true
-        || isUiSurfaceContinuation(m.metadata) || isBrowserContinuation(m.metadata)) {
+        || isUiSurfaceContinuation(m.metadata) || isDesktopOrBrowserContinuation(m.metadata)) {
         const turnId = (m as { turnId?: string }).turnId;
         const trigger = turnId && assistantTurnIds.has(turnId)
           ? taskTriggerFromMetadata(m.metadata) : undefined;
@@ -1014,7 +1014,7 @@ export function transcriptRowsToClientHistory(
 
     if (messageRow.role === 'user' || messageRow.role === 'system') {
       if ((messageRow.metadata as { hiddenFromClient?: boolean } | undefined)?.hiddenFromClient === true
-        || isUiSurfaceContinuation(messageRow.metadata) || isBrowserContinuation(messageRow.metadata)) {
+        || isUiSurfaceContinuation(messageRow.metadata) || isDesktopOrBrowserContinuation(messageRow.metadata)) {
         const trigger = messageRow.turnId && assistantTurnIds.has(messageRow.turnId)
           ? taskTriggerFromMetadata(messageRow.metadata)
             ?? opts?.taskUpdateTriggers?.get(messageRow.turnId) : undefined;

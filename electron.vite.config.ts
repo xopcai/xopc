@@ -78,6 +78,7 @@ export default defineConfig({
   preload: {
     plugins: [dependencyInventoryPlugin(__dirname), { name: 'computer-preview-document', async generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'computer-preview.html', source: readFileSync(resolve(__dirname, 'electron/computer/preview-worker.html'), 'utf8') });
+      this.emitFile({ type: 'asset', fileName: 'computer-takeover-media.html', source: readFileSync(resolve(__dirname, 'electron/computer/preview-worker.html'), 'utf8') });
       this.emitFile({ type: 'asset', fileName: 'screenshot-overlay.html', source: readFileSync(resolve(__dirname, 'electron/screenshot/overlay.html'), 'utf8') });
       this.emitFile({ type: 'asset', fileName: 'screenshot-pin.html', source: readFileSync(resolve(__dirname, 'electron/screenshot/pin.html'), 'utf8') });
     } }],
@@ -89,6 +90,7 @@ export default defineConfig({
         input: {
           index: resolve(__dirname, 'electron/preload.ts'),
           'computer-preview': resolve(__dirname, 'electron/computer/preview-worker.ts'),
+          'computer-takeover-media': resolve(__dirname, 'electron/computer/takeover-media-worker.ts'),
           'screenshot-overlay': resolve(__dirname, 'electron/screenshot/overlay-worker.ts'),
           'screenshot-pin': resolve(__dirname, 'electron/screenshot/pin-worker.ts'),
         },

@@ -12,8 +12,10 @@ import {
   browserPreviewClientSchema,
   browserPreviewServerSchema,
 } from './browser-preview.js';
+import { COMPUTER_TAKEOVER_CAPABILITY, computerTakeoverClientSchema, computerTakeoverServerSchema } from './computer-takeover.js';
 
 export * from './browser-preview.js';
+export * from './computer-takeover.js';
 
 export const REALTIME_PROTOCOL_VERSION = 2 as const;
 export const REALTIME_MAX_CLIENT_FRAME_BYTES = 256 * 1024;
@@ -25,7 +27,7 @@ export const ENDPOINT_V3_CAPABILITY = 'endpoint.tools.v3' as const;
 export const MOBILE_MCP_SETUP_CARD_CAPABILITY = 'mobile.mcp-setup-card.v1' as const;
 export const BACKGROUND_KEEPALIVE_CAPABILITY = 'realtime.background-keepalive.v1' as const;
 export const BACKGROUND_TOOLS_CAPABILITY = 'endpoint.background-tools.v1' as const;
-export const REALTIME_CAPABILITIES = [ENDPOINT_V3_CAPABILITY, 'realtime.capability-negotiation.v1', BACKGROUND_KEEPALIVE_CAPABILITY, BACKGROUND_TOOLS_CAPABILITY, 'desktop.device-frames.v1', 'desktop.durable-execution.v1', 'desktop.operation-status.v1', 'desktop.terminal.v1', 'desktop.computer.v1', 'desktop.browser.v1', MOBILE_MCP_SETUP_CARD_CAPABILITY, BROWSER_PREVIEW_CAPABILITY, BROWSER_MANAGED_LIVE_CAPABILITY] as const;
+export const REALTIME_CAPABILITIES = [ENDPOINT_V3_CAPABILITY, 'realtime.capability-negotiation.v1', BACKGROUND_KEEPALIVE_CAPABILITY, BACKGROUND_TOOLS_CAPABILITY, 'desktop.device-frames.v1', 'desktop.durable-execution.v1', 'desktop.operation-status.v1', 'desktop.terminal.v1', 'desktop.computer.v1', 'desktop.browser.v1', MOBILE_MCP_SETUP_CARD_CAPABILITY, BROWSER_PREVIEW_CAPABILITY, BROWSER_MANAGED_LIVE_CAPABILITY, COMPUTER_TAKEOVER_CAPABILITY] as const;
 export type RealtimeCapability = (typeof REALTIME_CAPABILITIES)[number];
 export const REALTIME_COMPATIBILITY_ERROR_CODES = [
   'CLIENT_UPDATE_REQUIRED',
@@ -94,6 +96,7 @@ export const clientRealtimeMessageSchema = z.discriminatedUnion('kind', [
     availability: z.enum(['foreground', 'background']).optional(),
   })),
   envelope('browser.preview', browserPreviewClientSchema),
+  envelope('computer.takeover', computerTakeoverClientSchema),
   envelope('endpoint.message', clientEndpointMessageSchema),
   envelope('desktop.endpoint.message', z.strictObject({ message: clientEndpointMessageSchema, deviceProof: desktopDeviceFrameProofSchema })),
 ]);
@@ -130,6 +133,7 @@ export const serverRealtimeMessageSchema = z.discriminatedUnion('kind', [
   })),
   envelope('realtime.pong', z.object({})),
   envelope('browser.preview', browserPreviewServerSchema),
+  envelope('computer.takeover', computerTakeoverServerSchema),
   envelope('realtime.error', z.object({
     code: z.string().min(1).max(80),
     message: z.string().min(1).max(500),

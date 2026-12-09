@@ -288,7 +288,9 @@ export function insertSessionInput(input: {
   });
 }
 
-export function claimNextSessionInput(conversationId: string, runId: string, expectedInputId?: string): SessionInput | undefined {
+export function claimNextSessionInput(
+  conversationId: string, runId: string, expectedInputId?: string, prioritizeExpected = false,
+): SessionInput | undefined {
   return runSqliteWriteTransaction((db) => {
     const preparation = db.prepare('SELECT state FROM session_preparations WHERE conversation_id=?').get(conversationId) as { state: string } | undefined;
     if (preparation && preparation.state !== 'ready') return undefined;
@@ -312,8 +314,10 @@ export function claimNextSessionInput(conversationId: string, runId: string, exp
         AND json_extract(barrier.payload_json, '$.connectionBarrier') = 1
         AND json_extract(barrier.payload_json, '$.waitId') = json_extract(session_inputs.payload_json, '$.waitId')
         AND json_extract(barrier.payload_json, '$.objectiveRevision') = json_extract(session_inputs.payload_json, '$.objectiveRevision')
-      )) ORDER BY CASE WHEN kind = 'connection_resume' THEN 1 ELSE 0 END,
-      interrupt_requested DESC, position, created_at_ms, id LIMIT 1`).get(conversationId, control?.paused ? control.permitted_input_id : null, control?.paused ? control.permitted_input_id : null) as InputRow | undefined;
+      )) ORDER BY CASE WHEN id = ? THEN 0 WHEN kind = 'connection_resume' THEN 2 ELSE 1 END,
+      interrupt_requested DESC, position, created_at_ms, id LIMIT 1`).get(conversationId,
+        control?.paused ? control.permitted_input_id : null, control?.paused ? control.permitted_input_id : null,
+        prioritizeExpected ? expectedInputId ?? null : null) as InputRow | undefined;
     if (!row) {
       if (control?.permitted_input_id) db.prepare('UPDATE session_input_control SET permitted_input_id = NULL WHERE conversation_id = ?').run(conversationId);
       return undefined;

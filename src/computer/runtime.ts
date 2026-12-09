@@ -34,6 +34,7 @@ import { ComputerScreenshotRegionSchema, cropComputerScreenshot, type ComputerSc
 import { locateVisualElement, type GrounderLocateResult } from './grounder.js';
 import { invokeComputerCommand } from './endpoint-transport.js';
 import { createLogger } from '../utils/logger.js';
+import { computerTakeoverResumeTarget } from './assistance.js';
 import { ComputerExpectationSchema, ComputerTaskState, verifyComputerExpectation, verifyComputerFieldRef,
   type ComputerExpectation, type ComputerVerification } from './task-state.js';
 
@@ -76,6 +77,8 @@ type Session = {
   executionScope?: ReviewedDesktopExecutionScope;
   pendingContext?: { goal: string; before: ComputerObservation; expectation?: ComputerExpectation; priorVerification?: ComputerVerification; flowId?: string };
   serviceLimits?: ComputerServiceLimits;
+  takeoverTargetRef?: string;
+  sourceEndpointId?: string;
 };
 export const ComputerUseInputSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('discover'), query: z.string().max(200) }).strict(),
@@ -144,12 +147,17 @@ export class ComputerRuntime {
     private readonly getTurnEndpoint?: (owner: string) => string | undefined,
     private readonly flowStore: ComputerFlowRepository = new ComputerFlowStore()) {}
 
-  async execute(owner: string, input: ComputerUseInput, signal?: AbortSignal, execution?: { toolCallId: string }): Promise<ComputerPublicResult> {
+  async execute(owner: string, input: ComputerUseInput, signal?: AbortSignal, execution?: { toolCallId: string; runId?: string }): Promise<ComputerPublicResult> {
     input = ComputerUseInputSchema.parse(input);
     if (!owner) throw new Error('COMPUTER_CONVERSATION_REQUIRED');
     const stale = this.sessions.get(owner);
     if (stale && !this.operations.has(owner) && this.verifiedRemoteStop(stale)) this.forget(stale);
-    const active = this.sessions.get(owner);
+    let active = this.sessions.get(owner);
+    const resume = computerTakeoverResumeTarget(owner, execution?.runId);
+    if (resume && active && active.takeoverTargetRef !== resume.targetReference && input.op !== 'close') {
+      if (this.operations.has(owner) || !await this.close(owner)) throw new Error('COMPUTER_TAKEOVER_RELEASE_UNCONFIRMED');
+      active = undefined;
+    }
     if (active && !['close', 'report', 'flows', 'forget_flow'].includes(input.op)) this.assertTarget(owner, active);
     if (input.op === 'flows' || input.op === 'forget_flow') {
       signal?.throwIfAborted();
@@ -198,7 +206,7 @@ export class ComputerRuntime {
         : input.op === 'run' ? await this.executeGoal(owner, input, operationSignal, diagnostics)
         : ['add_window', 'switch_window', 'set_delivery_mode', 'ax_query', 'ax_batch', 'gui_zoom', 'ocr_read', 'locate'].includes(input.op)
           ? await this.executeHcu(owner, input as Extract<ComputerUseInput, { op: 'add_window' | 'switch_window' | 'set_delivery_mode' | 'ax_query' | 'ax_batch' | 'gui_zoom' | 'ocr_read' | 'locate' }>, operationSignal, execution)
-        : await this.executeInput(owner, input as Exclude<ComputerUseInput, { op: 'close' | 'report' | 'flows' | 'forget_flow' | 'run' | 'exec' | 'add_window' | 'switch_window' | 'set_delivery_mode' | 'ax_query' | 'ax_batch' | 'gui_zoom' | 'ocr_read' | 'locate' }>, operationSignal, diagnostics);
+        : await this.executeInput(owner, input as Exclude<ComputerUseInput, { op: 'close' | 'report' | 'flows' | 'forget_flow' | 'run' | 'exec' | 'add_window' | 'switch_window' | 'set_delivery_mode' | 'ax_query' | 'ax_batch' | 'gui_zoom' | 'ocr_read' | 'locate' }>, operationSignal, diagnostics, undefined, resume);
       if (result.errorCode) diagnostics?.fail(result.diagnostic ? new ComputerOperationError(result.diagnostic) : new Error(result.errorCode),
         diagnostics.phase, result.receipt?.dispatch ?? 'notStarted');
       if (diagnostics && !this.sessions.has(owner)) this.retainReport(owner, diagnostics);
@@ -656,21 +664,25 @@ export class ComputerRuntime {
     }
   }
   private async executeInput(owner: string, input: Exclude<ComputerUseInput, { op: 'close' | 'report' | 'flows' | 'forget_flow' | 'run' | 'exec' | 'add_window' | 'switch_window' | 'set_delivery_mode' | 'ax_query' | 'ax_batch' | 'gui_zoom' | 'ocr_read' | 'locate' }>, signal: AbortSignal,
-    diagnostics?: ComputerSessionDiagnostics, goalContext?: GoalContext): Promise<ComputerPublicResult> {
+    diagnostics?: ComputerSessionDiagnostics, goalContext?: GoalContext, resume?: ReturnType<typeof computerTakeoverResumeTarget>): Promise<ComputerPublicResult> {
     signal.throwIfAborted();
     const config = this.getConfig();
     if (!config.computer.enabled) { await this.close(owner); throw new Error('COMPUTER_DISABLED'); }
     let s = this.sessions.get(owner);
     if (s && !('planner' in s.binding) && s.binding.modelRef.startsWith('xopc-cloud/')) rejectUnbudgetedCloudTransport('computer use');
     if (input.op === 'discover') {
-      const endpoint = this.resolveEndpoint(owner);
+      const endpoint = this.resolveEndpoint(owner, resume?.sourceEndpointId);
       const id = randomUUID();
-      const reply = await this.send({ endpointId: endpoint.endpointId, connectionId: endpoint.connectionId, id }, { op: 'discover', sessionId: id, owner, query: input.query }, signal);
+      const reply = await this.send({ endpointId: endpoint.endpointId, connectionId: endpoint.connectionId, id, sourceEndpointId: resume?.sourceEndpointId },
+        { op: 'discover', sessionId: id, owner, query: input.query }, signal);
       reply.frame?.fill(0);
       return this.present(reply.value);
     }
     if (input.op === 'open' && !s) {
-      const endpoint = this.resolveEndpoint(owner);
+      const endpoint = this.resolveEndpoint(owner, resume?.sourceEndpointId);
+      if (resume && (endpoint.connectionId !== resume.desktopConnectionId || input.prepare || input.windowRef)) {
+        throw new Error('COMPUTER_TAKEOVER_TARGET_CHANGED');
+      }
       const effective = resolveEffectiveAgentConfigForSession(owner).config;
       let adapter: ComputerStepAdapter | undefined;
       let binding: ComputerModelBinding;
@@ -707,7 +719,7 @@ export class ComputerRuntime {
       }
       signal.throwIfAborted();
       s = { id: randomUUID(), owner, appRef: input.appRef, mode: input.mode, prepare: input.prepare, windowRef: input.windowRef, endpointId: endpoint.endpointId, connectionId: endpoint.connectionId, adapter,
-        binding,
+        binding, takeoverTargetRef: resume?.targetReference, sourceEndpointId: resume?.sourceEndpointId,
         ...(endpoint.executionAuthority ? { executionScope: { gatewayId: endpoint.executionAuthority.gatewayId, deviceId: endpoint.executionAuthority.deviceId,
           authorizationRevision: endpoint.executionAuthority.authorizationRevision, tool: REMOTE_COMPUTER_CONTROL_TOOL,
           toolRevision: endpoint.tools.find(tool => tool.descriptor.name === REMOTE_COMPUTER_CONTROL_TOOL)?.revision ?? '' } } : {}),
@@ -731,13 +743,15 @@ export class ComputerRuntime {
     try {
       if (input.op === 'open') {
         if ((input.planner === 'agent') !== ('planner' in s.binding) || input.appRef !== s.appRef || input.windowRef !== s.windowRef || input.mode !== s.mode || input.prepare !== s.prepare) throw new Error('COMPUTER_CLOSE_BEFORE_TARGET_CHANGE');
-        let reply = await this.send(s, { op: 'open', sessionId: s.id, owner, appRef: s.appRef, mode: s.mode, prepare: s.prepare,
+        let reply = await this.send(s, { op: 'open', sessionId: s.id, owner,
+          appRef: s.takeoverTargetRef ? `takeover:${s.takeoverTargetRef}` : s.appRef, mode: s.mode, prepare: s.prepare,
           ...(s.windowRef ? { windowRef: s.windowRef } : {}), ...(input.deliveryMode ? { deliveryMode: input.deliveryMode } : {}), model: s.binding }, signal);
         if (reply.value.errorCode) s.diagnostics.fail(new Error(reply.value.errorCode), 'open', 'notStarted');
         try {
-          if (input.inspect && reply.value.status === 'ready' && !reply.value.errorCode) {
+          if ((input.inspect || s.takeoverTargetRef) && reply.value.status === 'ready' && !reply.value.errorCode) {
             reply = await this.send(s, { op: 'observe', sessionId: s.id, owner }, signal);
             if (reply.value.errorCode && reply.value.diagnostic) throw new ComputerOperationError(reply.value.diagnostic);
+            if (s.takeoverTargetRef && !reply.value.observation) throw new Error('COMPUTER_STALE_OBSERVATION');
           }
           if (reply.value.status === 'stopped') this.forget(s);
           return { ...this.present(reply.value), ...(reply.value.status !== 'stopped' ? { budget: this.budget(s) } : {}) };
@@ -1010,7 +1024,7 @@ export class ComputerRuntime {
       ...(reply.status === 'pending_authorization' ? { summary: 'After local authorization, call {"op":"observe"} to check readiness. Do not add appId or sessionId to observe.' } : {}),
       ...(reply.observation ? { summary: reply.observation.summary, observation: { id: reply.observation.id, width: reply.observation.imageWidth, height: reply.observation.imageHeight } } : {}), ...(reply.receipt ? { receipt: reply.receipt } : {}) };
   }
-  private resolveEndpoint(owner: string) {
+  private resolveEndpoint(owner: string, sourceEndpointId?: string) {
     const explicitBinding = this.endpoints.targets.get(owner);
     const turnEndpoint = this.getTurnEndpoint?.(owner);
     const endpoint = explicitBinding ? this.endpoints.targets.resolve(owner)
@@ -1018,22 +1032,22 @@ export class ComputerRuntime {
     if (!endpoint) throw new Error(explicitBinding ? 'COMPUTER_TARGET_OFFLINE' : 'COMPUTER_TARGET_REQUIRED');
     if (endpoint.kind !== 'desktop') throw new Error('COMPUTER_TARGET_UNSUPPORTED');
     if (!this.endpoints.registry.getTool(endpoint.endpointId, endpoint.executionAuthority ? REMOTE_COMPUTER_CONTROL_TOOL : COMPUTER_CONTROL_TOOL)) throw new Error('COMPUTER_DESKTOP_UPGRADE_REQUIRED');
-    this.requiresGatewayCapability(owner, endpoint);
+    this.requiresGatewayCapability(owner, endpoint, sourceEndpointId);
     if (!explicitBinding) this.endpoints.targets.select(owner, endpoint.endpointId);
     return endpoint;
   }
-  private assertTarget(owner: string, session: Pick<Session, 'endpointId' | 'connectionId'>): boolean {
+  private assertTarget(owner: string, session: Pick<Session, 'endpointId' | 'connectionId' | 'sourceEndpointId'>): boolean {
     const current = this.endpoints.registry.get(session.endpointId);
     if (!current || current.connectionId !== session.connectionId) throw new Error('COMPUTER_TARGET_OFFLINE');
     const selected = this.endpoints.targets.resolve(owner);
     if (!selected || selected.endpointId !== session.endpointId || selected.connectionId !== session.connectionId) throw new Error('COMPUTER_TARGET_SCOPE_CHANGED');
-    return this.requiresGatewayCapability(owner, current);
+    return this.requiresGatewayCapability(owner, current, session.sourceEndpointId);
   }
-  private requiresGatewayCapability(owner: string, endpoint: EndpointConnectionSnapshot): boolean {
+  private requiresGatewayCapability(owner: string, endpoint: EndpointConnectionSnapshot, sourceEndpointId?: string): boolean {
     const selected = this.endpoints.targets.get(owner)?.capabilityTool;
     if (selected && selected !== COMPUTER_CONTROL_TOOL) throw new Error('COMPUTER_TARGET_SCOPE_CHANGED');
     if (endpoint.executionAuthority) return false;
-    const source = this.getTurnEndpoint?.(owner);
+    const source = sourceEndpointId ?? this.getTurnEndpoint?.(owner);
     const remote = Boolean(selected) || source !== endpoint.endpointId
       && (!source || this.endpoints.registry.get(source)?.principalId !== endpoint.principalId);
     if (remote && !deviceCapabilityAllowed(endpoint, COMPUTER_CONTROL_TOOL)) {
@@ -1041,7 +1055,7 @@ export class ComputerRuntime {
     }
     return remote;
   }
-  private async send(s: Pick<Session, 'endpointId' | 'connectionId' | 'id'> & Partial<Pick<Session, 'diagnostics'>>, command: ComputerCommand, signal?: AbortSignal) {
+  private async send(s: Pick<Session, 'endpointId' | 'connectionId' | 'id'> & Partial<Pick<Session, 'diagnostics' | 'sourceEndpointId'>>, command: ComputerCommand, signal?: AbortSignal) {
     signal?.throwIfAborted();
     const current = this.endpoints.registry.get(s.endpointId);
     if (!current || current.connectionId !== s.connectionId) throw new Error('COMPUTER_TARGET_OFFLINE');
