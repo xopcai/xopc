@@ -17,6 +17,7 @@ export type UseAgentDefaultsFormResult = {
   loading: boolean;
   fetchError: string | null;
   form: BrowserSettingsState | null;
+  dirty: boolean;
   update: (patch: Partial<BrowserSettingsState>) => void;
   autosaveStatus: AutosaveStatus;
   error: string | null;
@@ -92,6 +93,7 @@ export function useAgentDefaultsForm(
     loading,
     fetchError,
     form,
+    dirty,
     update,
     autosaveStatus: autosave.status,
     error: autosave.error,

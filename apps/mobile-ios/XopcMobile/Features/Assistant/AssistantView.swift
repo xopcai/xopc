@@ -1302,7 +1302,7 @@ struct AssistantView<Dock: View>: View {
     @ViewBuilder
     private var timelineBrowserActivity: some View {
         if let conversation, !conversation.isDraft, let status = activeBrowserLiveStatus,
-           status.available, status.resolvedStatus != .ended
+           status.outcome != nil || (status.available && status.resolvedStatus != .ended)
         {
             ChatBrowserActivityCard(
                 status: status,

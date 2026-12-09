@@ -221,6 +221,7 @@ describe('ManagedBrowserLiveRuntime', () => {
       setHumanControlled: f.setHumanControlled,
       resumeBrowserAssistance: f.resumeBrowserAssistance,
       abortRun,
+      getActiveRunId: () => 'run-managed-1',
     });
     try {
       rt.setSource(f.conversationId, {
@@ -260,7 +261,7 @@ describe('ManagedBrowserLiveRuntime', () => {
       // Stop task via DataChannel
       onControl?.({ type: 'stop_task' });
       await new Promise((r) => setTimeout(r, 10));
-      expect(abortRun).toHaveBeenCalledWith(f.conversationId);
+      expect(abortRun).toHaveBeenCalledWith(f.conversationId, 'run-managed-1');
       rt.closeWebRtcPeer('conn-ios-1');
       expect(closePublisher).toHaveBeenCalledOnce();
     } finally {

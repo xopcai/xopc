@@ -28,17 +28,22 @@ import java.util.concurrent.TimeUnit
 
 internal const val pushRouteExtra = "xopc_route"
 private const val channelId = "xopc_updates"
+private val notificationTargetId = Regex("[A-Za-z0-9_.:-]{1,160}")
+
+internal fun JSONObject.isBrowserTakeoverTarget(): Boolean = when (optString("kind")) {
+  "browser_takeover" -> true
+  "chat" -> (opt("browserWaitId") as? String)?.matches(notificationTargetId) == true
+  else -> false
+}
 
 internal data class MobilePushClick(val gatewayId: String, val eventId: String) {
   companion object {
-    private val id = Regex("[A-Za-z0-9_.:-]{1,160}")
-
     fun decode(value: String): MobilePushClick? = runCatching {
       require(value.length <= 6_000)
       val route = JSONObject(String(Base64.decode(value, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8))
       val gateway = route.getString("gatewayId")
       val event = route.getString("eventId")
-      require(id.matches(gateway) && id.matches(event))
+      require(notificationTargetId.matches(gateway) && notificationTargetId.matches(event))
       MobilePushClick(gateway, event)
     }.getOrNull()
   }

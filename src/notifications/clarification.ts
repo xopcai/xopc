@@ -7,7 +7,7 @@ import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/
 import type { NotificationPlan } from './planner.js';
 
 export function isClarificationNotificationActionable(notification: Pick<ProductNotification, 'type' | 'payload' | 'target'>): boolean {
-  if (notification.type !== 'chat.needs_input') return true;
+  if (notification.type !== 'chat.needs_input' || (notification.target.kind === 'chat' && notification.target.browserWaitId)) return true;
   const wait = typeof notification.payload.waitId === 'string' ? getClarification(notification.payload.waitId) : undefined;
   return Boolean(wait && wait.status === 'open'
     && notification.target.kind === 'chat' && notification.target.conversationId === wait.conversationId

@@ -1,5 +1,8 @@
 {
   "string": [
+    { "name": "browser_task_finished", "value": "Browser task finished" },
+    { "name": "browser_task_stopped", "value": "Browser task stopped" },
+    { "name": "browser_task_incomplete", "value": "Browser task incomplete" },
     { "name": "dock_search_progress", "value": "Search progress" },
     { "name": "dock_search_features", "value": "Search features" },
     { "name": "dock_search_page", "value": "Find on page" },

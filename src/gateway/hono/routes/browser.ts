@@ -5,11 +5,14 @@ import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { browserTabBindingRequestSchema } from '@xopcai/gateway-contract';
 import { BROWSER_EXTENSION_PROTOCOL_VERSION, BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
+import { BROWSER_PREVIEW_SENSITIVE_PATH } from '@xopcai/realtime-protocol';
 
 import { ManagedBrowserLiveError } from '../../../browser/managed-live-runtime.js';
+import { latestBrowserOutcome } from '../../../browser/browser-outcome.js';
 import { createBrowserDriver } from '../../../browser/drivers/create-driver.js';
 import { findDesktopManagedBrowserEndpoint } from '../../../browser/drivers/desktop-managed-driver.js';
 import { checkBrowserReadiness } from '../../../browser/readiness.js';
+import { BrowserProfileBusy, clearBrowserProfileSite, defaultBrowserProfilePath, parseProfileOrigin, resolveBrowserProfilePath } from '../../../browser/profile-storage.js';
 import { isLoopbackClientIp } from '../../security/loopback.js';
 import { isRemoteIngress } from '../../security/tunnel-ingress.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
@@ -227,6 +230,22 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
   const { service, strictRateLimitMiddleware } = deps;
   registerEmbeddedBrowserRoutes(authenticated, deps);
 
+  authenticated.post('/api/browser/profile/clear-site', strictRateLimitMiddleware, bodyLimit({ maxSize: 4096 }), async (c) => {
+    if (!hasGatewayScope(getGatewayPrincipal(c).scopes, 'gateway.admin')) return c.json({ error: 'Forbidden' }, 403);
+    const body = z.object({ origin: z.string().max(2048) }).safeParse(await c.req.json().catch(() => null));
+    const origin = body.success ? parseProfileOrigin(body.data.origin) : undefined;
+    if (!origin) return c.json({ error: 'Enter a site origin, such as https://example.com.' }, 400);
+    const config = service.currentConfig.browser;
+    const path = config.driver.kind === 'playwright' ? resolveBrowserProfilePath(config, defaultBrowserProfilePath()) : undefined;
+    if (!path) return c.json({ error: 'The configured Gateway browser has no saved profile.' }, 409);
+    try {
+      return c.json({ ok: true, ...await clearBrowserProfileSite(path, origin) });
+    } catch (error) {
+      if (error instanceof BrowserProfileBusy) return c.json({ error: error.message }, 409);
+      return c.json({ error: 'Unable to update the saved browser profile.' }, 500);
+    }
+  });
+
   authenticated.get('/api/browser/preview/:conversationId', (c) => {
     c.header('Cache-Control', 'no-store');
     if (!canViewBrowserPreview(c)) return c.json({ available: false });
@@ -234,7 +253,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     const clientId = c.req.query('clientId')?.trim() || c.req.header('X-Xopc-Client-Id')?.trim();
     const actorKey = clientId ? `${getGatewayPrincipal(c).principalId}:${clientId}` : undefined;
     const managed = service.managedBrowserLive?.status(conversationId, actorKey);
-    if (managed) return c.json(managed);
+    if (managed?.available) return c.json(managed);
     const wait = browserAssistance(conversationId);
     if (wait?.status === 'open' && wait.checkpoint.embeddedTab) {
       const target = wait.checkpoint.embeddedTab;
@@ -255,7 +274,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
       });
     }
     const target = service.browserPreviews.currentTarget(conversationId);
-    if (!target) return c.json({ available: false });
+    if (!target) return c.json(latestBrowserOutcome(conversationId) ?? managed ?? { available: false });
     return c.json({
       available: true,
       mode: 'extension' as const,
@@ -314,8 +333,17 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     if (!Number.isSafeInteger(after) || after < 0) return c.body(null, 400);
     const clientId = c.req.query('clientId')?.trim() || c.req.header('X-Xopc-Client-Id')?.trim() || 'viewer';
     const actorKey = `${getGatewayPrincipal(c).principalId}:${clientId}`;
+    const conversationId = c.req.param('conversationId');
+    const thumbnail = c.req.query('thumbnail') === '1';
+    const canShowThumbnail = () => {
+      const status = service.managedBrowserLive?.status(conversationId);
+      if (!status || status.status !== 'running' || status.takeoverPending || status.approvalPending || status.privacyPaused || status.sensitive) return false;
+      const url = URL.parse(status.url);
+      return Boolean(url && !BROWSER_PREVIEW_SENSITIVE_PATH.test(`${url.pathname}${url.search}${url.hash}`));
+    };
+    if (thumbnail && !canShowThumbnail()) return c.body(null, 423);
     const result = await service.managedBrowserLive.waitForFrame(
-      c.req.param('conversationId'),
+      conversationId,
       actorKey,
       after,
       1200,
@@ -323,7 +351,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
       c.req.query('browserSessionId'),
     );
     if (result.kind === 'unavailable') return c.body(null, 404);
-    if (result.kind === 'privacy_paused') return c.body(null, 423);
+    if (result.kind === 'privacy_paused' || (thumbnail && !canShowThumbnail())) return c.body(null, 423);
     if (result.kind === 'empty') return c.body(null, 204);
     c.header('Content-Type', 'image/jpeg');
     c.header('X-Xopc-Preview-Frame', String(result.frame.seq));
@@ -411,14 +439,15 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     if (!canViewBrowserPreview(c) || !service.managedBrowserLive) {
       return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Stopping browser task is not authorized.' } }, 403);
     }
-    const parsed = managedTakeoverBodySchema.safeParse(await c.req.json().catch(() => null));
+    const parsed = managedTakeoverBodySchema.extend({ runId: z.string().min(1).max(160).optional() })
+      .safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
       return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid stop request.' } }, 400);
     }
     try {
       const actor = managedActor(c, parsed.data.clientId);
       await service.managedBrowserLive.stopTask(c.req.param('conversationId'), actor.actorKey,
-        parsed.data.browserSessionId, parsed.data.assistanceId);
+        parsed.data.browserSessionId, parsed.data.assistanceId, parsed.data.runId);
       return c.json({ ok: true });
     } catch (error) {
       return managedErrorResponse(c, error);

@@ -23,8 +23,8 @@ import {
   type RemoteFocusInfo,
 } from '@xopcai/browser-control-contract';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, statSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import type {
@@ -39,12 +39,17 @@ import type {
   BrowserObservationDownload,
   BrowserObservationViewport,
   BrowserObserveInput,
+  BrowserRiskLevel,
   BrowserTab,
   BrowserTabsInput,
 } from '@xopcai/browser-control-contract';
 import type { Browser, BrowserContext, CDPSession, ElementHandle, Frame, Page } from 'playwright-core';
 
+import { writeTextAtomic } from '../../infra/write-file-atomic.js';
 import { verifyBrowserExpectation } from '../verification/expectation.js';
+import { useBrowserProfile } from '../profile-storage.js';
+import { containsApiKeyPattern } from '../url-policy.js';
+import { actionFingerprint, approvalDestination, inspectApprovalTarget, readApprovedUploadFiles } from './playwright-action-approval.js';
 import { createChromiumWebRtcPublisher } from '../media/chromium-webrtc-publisher.js';
 import type {
   BrowserCreateSessionOptions,
@@ -108,6 +113,9 @@ interface PageState {
   cdpMainSession?: CDPSession;
   cdpFrameSessions: WeakMap<Frame, CDPSession>;
   blockedNavigation?: { code: 'BLOCKED_URL' | 'POLICY_REQUIRES_USER'; reason: string };
+  approvedNavigationOrigin?: string;
+  approvedFormPost?: { url: string; body: string; dispatched: boolean; signal?: AbortSignal };
+  navigationGuardAttached?: boolean;
 }
 
 interface SessionState {
@@ -119,6 +127,10 @@ interface SessionState {
 }
 
 const FOCUS_PROBE_EXPR = REMOTE_FOCUS_PROBE_SCRIPT;
+
+function containsUnsafeApprovalText(value: string): boolean {
+  return containsApiKeyPattern(value) || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value);
+}
 
 const MAX_DIAGNOSTICS = 20;
 const EXPECTATION_SETTLE_MS = 1_000;
@@ -813,6 +825,7 @@ export class PlaywrightDriver implements BrowserDriver {
     return {
       sessionId,
       getViewport,
+      getActiveTabId: () => this.sessions.get(sessionId)?.activeTabId,
       getUrl: () => {
         const session = this.sessions.get(sessionId);
         return session?.tabs.get(session.activeTabId)?.page.url() ?? '';
@@ -1145,38 +1158,51 @@ export class PlaywrightDriver implements BrowserDriver {
       ...(userAgent ? { userAgent } : {}),
     };
     const storagePath = this.options.storageStatePath;
-    if (storagePath && existsSync(storagePath)) {
-      try {
-        return await browser.newContext({ ...baseOptions, storageState: storagePath });
-      } catch {
-        // Ignore corrupt or incompatible saved storage state and fall back to a clean context.
+    if (!storagePath) return browser.newContext(baseOptions);
+    const release = useBrowserProfile(storagePath);
+    try {
+      let context: BrowserContext | undefined;
+      if (existsSync(storagePath)) {
+        try {
+          context = await browser.newContext({ ...baseOptions, storageState: storagePath });
+        } catch {
+          // Recover from an unreadable or incompatible saved state.
+        }
       }
+      context ??= await browser.newContext(baseOptions);
+      context.once('close', release);
+      return context;
+    } catch (error) {
+      release();
+      throw error;
     }
-    return browser.newContext(baseOptions);
   }
 
   private async persistStorageState(context: BrowserContext): Promise<void> {
     const storagePath = this.options.storageStatePath;
     if (!storagePath || !this.options.isolateSessions) return;
     try {
-      mkdirSync(dirname(storagePath), { recursive: true });
-      await context.storageState({ path: storagePath });
+      const release = useBrowserProfile(storagePath);
       try {
-        chmodSync(storagePath, 0o600);
-      } catch {
-        // Best-effort restrictive permissions on platforms supporting POSIX chmod.
+        await writeTextAtomic(storagePath, JSON.stringify(await context.storageState()), { ensureDirMode: 0o700 });
+      } finally {
+        release();
       }
     } catch {
       // Non-fatal: context may already be closed or transient.
     }
   }
 
-  async navigate(sessionId: string, input: BrowserNavigateInput, signal?: AbortSignal): Promise<BrowserControlResult> {
+  async navigate(sessionId: string, input: BrowserNavigateInput, signal?: AbortSignal, approvedOrigin?: string): Promise<BrowserControlResult> {
     const startedAt = Date.now();
     let active: PageState | undefined;
     try {
       const state = await this.activeState(sessionId);
       active = state;
+      if (approvedOrigin && !state.navigationGuardAttached) {
+        return { ok: false, error: { code: 'POLICY_REQUIRES_USER', message: 'The browser cannot enforce the approved destination. Complete this navigation manually.' } };
+      }
+      state.approvedNavigationOrigin = approvedOrigin;
       state.blockedNavigation = undefined;
       throwIfAborted(signal);
       try {
@@ -1232,6 +1258,8 @@ export class PlaywrightDriver implements BrowserDriver {
       const blocked = active ? this.consumeBlockedNavigation(active) : undefined;
       if (blocked) return { ok: false, error: { code: blocked.code, message: blocked.reason } };
       return failureFrom(error);
+    } finally {
+      if (active) active.approvedNavigationOrigin = undefined;
     }
   }
 
@@ -1355,6 +1383,76 @@ export class PlaywrightDriver implements BrowserDriver {
       signal,
     ) as Omit<BrowserExtractedText, 'sessionId' | 'tabId' | 'revision'> & { marker: string };
     return { marker, extracted: { ...content, sessionId, tabId: state.id, revision, url: redactBrowserUrl(url) } };
+  }
+
+  async prepareActionApproval(sessionId: string, input: BrowserPrimitiveInput, observation: BrowserObservation, signal?: AbortSignal) {
+    if (!this.options.isolateSessions || (input.action !== 'upload' && input.action !== 'click')) return undefined;
+    const state = await this.activeState(sessionId);
+    if (state.id !== observation.tabId || state.documentId !== observation.documentId || state.revision !== input.revision) return undefined;
+    const handle = await this.resolveRefHandle(state, input.ref);
+    if (!handle) return undefined;
+    const snapshot = await handle.evaluate(inspectApprovalTarget, { action: input.action }).catch(() => undefined);
+    const destination = snapshot && approvalDestination(snapshot.action);
+    if (!snapshot || snapshot.marker !== state.documentMarker || !destination || destination.origin !== new URL(state.page.url()).origin) return undefined;
+    if (snapshot.kind === 'form' && !state.navigationGuardAttached) return undefined;
+    const formSummary = snapshot.kind === 'form' ? snapshot.summary.map(([name, value]) => `${name}: ${value}`).join('\n') : '';
+    if (formSummary.length > 4000 || snapshot.kind === 'form' && snapshot.summary.some(([name, value]) => containsUnsafeApprovalText(name) || containsUnsafeApprovalText(value))) return undefined;
+    const upload = input.action === 'upload' ? await readApprovedUploadFiles(input.paths) : undefined;
+    if (snapshot.kind === 'upload' && (!upload || !snapshot.multiple && upload.files.length > 1)) return undefined;
+    const fingerprint = actionFingerprint([input.ref, snapshot, upload?.fingerprint]);
+    const action = input.action;
+    const startedAt = Date.now();
+    return {
+      approval: {
+        operation: snapshot.kind === 'form' ? 'Submit form' as const : 'Upload files' as const,
+        destination: destination.href,
+        fingerprint,
+        summary: snapshot.kind === 'form'
+          ? formSummary
+          : upload!.files.map(file => `${file.name} (${file.buffer.length} bytes)`).join('\n'),
+      },
+      execute: async (): Promise<BrowserControlResult> => {
+        throwIfAborted(signal);
+        const current = await this.activeState(sessionId);
+        const fresh = await handle.evaluate(inspectApprovalTarget, { action }).catch(() => undefined);
+        if (current !== state || !fresh || actionFingerprint([input.ref, fresh, upload?.fingerprint]) !== fingerprint) {
+          return { ok: false, error: { code: 'STALE_OBSERVATION', message: 'The approved browser target changed. Observe it and request a new approval.' } };
+        }
+        if (fresh.kind === 'upload') {
+          throwIfAborted(signal);
+          await handle.setInputFiles(upload!.files);
+        } else {
+          const form = { url: destination.href, body: fresh.body, dispatched: false, signal };
+          state.approvedFormPost = form;
+          state.approvedNavigationOrigin = destination.origin;
+          state.blockedNavigation = undefined;
+          try {
+            const navigation = state.page.waitForNavigation({
+              waitUntil: 'domcontentloaded', timeout: Math.min(this.options.actionTimeoutMs, 8000),
+            }).catch(() => undefined);
+            const response = state.page.waitForResponse(res => res.url() === form.url && res.request().method() === 'POST', {
+              timeout: Math.min(this.options.actionTimeoutMs, 8000),
+            }).catch(() => undefined);
+            throwIfAborted(signal);
+            const sent = await handle.evaluate(inspectApprovalTarget, { action, approvedBody: form.body, approvedAction: form.url }).catch(() => undefined);
+            const received = sent || form.dispatched ? await response : undefined;
+            if (!form.dispatched || !received || received.status() >= 400) {
+              return { ok: false, error: { code: 'EXPECTATION_FAILED', message: form.dispatched
+                ? 'The form request was sent without a confirmed success response. Inspect the site before trying again.'
+                : 'The approved form was not sent. Inspect the page before requesting another approval.' } };
+            }
+            await navigation;
+            const blocked = this.consumeBlockedNavigation(state);
+            if (blocked) return { ok: false, error: { code: blocked.code, message: blocked.reason } };
+          } finally {
+            state.approvedFormPost = undefined;
+            state.approvedNavigationOrigin = undefined;
+          }
+        }
+        const next = await this.observePage(sessionId, state, 'never', signal);
+        return this.verifiedResult(input, next, startedAt, snapshot.kind === 'form' ? 'external_effect' : 'sensitive');
+      },
+    };
   }
 
   async perform(sessionId: string, input: BrowserPrimitiveInput, signal?: AbortSignal): Promise<BrowserControlResult> {
@@ -1948,7 +2046,7 @@ export class PlaywrightDriver implements BrowserDriver {
     input: BrowserActionInput,
     observation: BrowserObservation,
     startedAt: number,
-    risk: 'read' | 'draft',
+    risk: BrowserRiskLevel,
   ): BrowserControlResult {
     const expectation = 'expect' in input ? input.expect : undefined;
     const failed = verifyBrowserExpectation(expectation, observation);
@@ -2345,10 +2443,40 @@ export class PlaywrightDriver implements BrowserDriver {
       await cdp.send('Fetch.enable', {
         patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }],
       });
-      cdp.on('Fetch.requestPaused', (event: { requestId: string; frameId?: string; request: { url: string } }) => {
+      const approvedFormRedirects = new Map<string, string>();
+      cdp.on('Fetch.requestPaused', (event: { requestId: string; redirectedRequestId?: string; frameId?: string; request: { url: string; method: string; postData?: string } }) => {
         const url = event.request?.url ?? '';
+        const formOrigin = event.redirectedRequestId ? approvedFormRedirects.get(event.redirectedRequestId) : undefined;
+        const rememberFormRequest = (origin: string) => {
+          if (approvedFormRedirects.size >= 32) approvedFormRedirects.delete(approvedFormRedirects.keys().next().value!);
+          approvedFormRedirects.set(event.requestId, origin);
+        };
+        if (formOrigin) {
+          if (URL.parse(url)?.origin !== formOrigin || !['GET', 'HEAD'].includes(event.request.method)) {
+            state.blockedNavigation = { code: 'POLICY_REQUIRES_USER', reason: 'The site attempted to repeat the approved submission or redirect it to another origin.' };
+            void cdp.send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'BlockedByClient' }).catch(() => {});
+            return;
+          }
+          approvedFormRedirects.delete(event.redirectedRequestId!);
+          rememberFormRequest(formOrigin);
+        }
+        const approvedForm = state.approvedFormPost;
+        if (approvedForm && event.request.method !== 'GET' && event.request.method !== 'HEAD') {
+          const approved = !approvedForm.signal?.aborted && !approvedForm.dispatched && event.request.method === 'POST'
+            && (!mainFrameId || mainFrameId === event.frameId) && url === approvedForm.url
+            && new URLSearchParams(event.request.postData ?? '').toString() === approvedForm.body;
+          if (!approved) {
+            void cdp.send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'BlockedByClient' }).catch(() => {});
+            return;
+          }
+          approvedForm.dispatched = true;
+          rememberFormRequest(new URL(approvedForm.url).origin);
+        }
         if (url.startsWith('http://') || url.startsWith('https://')) {
-          const blocked = this.options.validateNavigationUrl?.(url);
+          const blocked = state.approvedNavigationOrigin && URL.parse(url)?.origin !== state.approvedNavigationOrigin
+            && (!event.frameId || !mainFrameId || event.frameId === mainFrameId)
+            ? { code: 'POLICY_REQUIRES_USER' as const, reason: 'The approved website redirected to a different origin.' }
+            : this.options.validateNavigationUrl?.(url);
           if (blocked) {
             if (!event.frameId || !mainFrameId || event.frameId === mainFrameId) {
               state.blockedNavigation = blocked;
@@ -2359,6 +2487,7 @@ export class PlaywrightDriver implements BrowserDriver {
         }
         void cdp.send('Fetch.continueRequest', { requestId: event.requestId }).catch(() => {});
       });
+      state.navigationGuardAttached = true;
     } catch {
       // Ignore if CDP session cannot attach (e.g. non-Chromium or closed page).
     }

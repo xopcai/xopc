@@ -15,6 +15,7 @@ import type { EmbeddedBrowserAvailability } from '../../../../electron/browser/t
 import { resolveBrowserInput, type BrowserSearchEngine } from '../../../../electron/browser/url-policy';
 import { useEmbeddedBrowserStore } from './browser-store';
 import { useBrowserLayout } from './use-browser-layout';
+import { BrowserSiteLogin } from './browser-site-login';
 
 function safeHostname(rawUrl?: string): string {
   if (!rawUrl) return '';
@@ -50,6 +51,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   const [engine, setEngine] = useState<BrowserSearchEngine>();
   const [chooseSearch, setChooseSearch] = useState(false);
   const [grantMode, setGrantMode] = useState<'act' | 'read'>('read');
+  const [showSiteLogin, setShowSiteLogin] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [availability, setAvailability] = useState<EmbeddedBrowserAvailability | null>(null);
   const api = window.electronAPI?.browser;
@@ -273,6 +275,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   const isManagedTab = Boolean(managedState || tab.id.startsWith('managed-browser:'));
   const handoffState = state?.handoff;
   const isSecureUrl = Boolean(state?.url?.startsWith('https://'));
+  const loginOrigin = isSecureUrl && !isManagedTab && (!controlState || controlState.status === 'idle') ? URL.parse(state?.url ?? '')?.origin : undefined;
   const displayAddress = editing ? address : (formatCompactAddress(state?.url || address) || address);
   const canGrant = Boolean(
     !isManagedTab
@@ -332,9 +335,16 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
             <span>{zh ? '使用已有登录' : 'Use existing login'}</span>
           </button>
         ) : null}
+        {loginOrigin && api?.siteLogin ? <button type="button" className={control} aria-expanded={showSiteLogin}
+          aria-label={zh ? '保存和填写网站登录凭据' : 'Saved site login'} onClick={() => setShowSiteLogin(value => !value)}>
+          <KeyRound className="size-3.5" aria-hidden />
+        </button> : null}
         {treeControl?.button}
         <button type="button" className={control} aria-label={zh ? '在系统浏览器打开' : 'Open in system browser'} disabled={!state?.url} onClick={() => { if (state?.url) void window.electronAPI?.shell?.openExternalUrl(state.url).catch((e) => setError(e instanceof Error ? e.message : String(e))); }}><ExternalLink className="size-3.5" /></button>
       </form>
+
+      {showSiteLogin && loginOrigin && state && api?.siteLogin ? <BrowserSiteLogin key={loginOrigin}
+        tabId={state.id} origin={loginOrigin} send={api.siteLogin} zh={zh} /> : null}
 
       {managedActive ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-surface-inset px-3 py-2 text-xs text-fg">
@@ -351,11 +361,17 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
           </span>
           {managedStatus && !managedStatus.privacyPaused ? (
             <button type="button" className="rounded-md border border-edge px-2 py-1 disabled:opacity-50"
-              disabled={managed.busy || managedStatus.assistanceStatus === 'queued' || managedStatus.assistanceStatus === 'resuming'}
+              disabled={managed.busy || managedStatus.takeoverPending || managedStatus.assistanceStatus === 'queued' || managedStatus.assistanceStatus === 'resuming'}
               onClick={() => void managed.changeControl(managedStatus.ownControl ? 'handback' : 'takeover')}>
               {managedStatus.ownControl
                 ? (zh ? '交还给 Agent' : 'Return control to Agent')
                 : (zh ? '我来操作' : 'Take over')}
+            </button>
+          ) : null}
+          {managedStatus ? (
+            <button type="button" className="rounded-md border border-edge px-2 py-1 disabled:opacity-50" disabled={managed.busy}
+              onClick={() => void managed.stopTask()}>
+              {zh ? '停止任务' : 'Stop task'}
             </button>
           ) : null}
           {managed.error ? <p role="alert" className="w-full text-fg-muted">{managed.error}</p> : null}

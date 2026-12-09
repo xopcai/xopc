@@ -114,6 +114,9 @@ import type { EmbeddedBrowserGrantRegistry } from '../../browser/embedded/grant-
 import { EmbeddedTabBrowserRuntime } from '../../browser/embedded/runtime.js';
 import { getBrowserTabBinding } from '../../storage/sqlite/browser-tab-binding-repository.js';
 import { createBrowserUseTool } from './browser/tool/browser-use-tool.js';
+import { createBrowserActionApproval, createBrowserNavigationApproval } from './browser/tool/navigation-approval.js';
+import { defaultBrowserProfilePath } from '../../browser/profile-storage.js';
+import { activeBrowserApproval } from '../../browser/browser-approval.js';
 import { ComputerRuntime } from '../../computer/runtime.js';
 import { createComputerUseTool } from './computer-use-tool.js';
 import { createDeviceUseTool } from './device-use-tool.js';
@@ -496,8 +499,16 @@ export class AgentToolsFactory {
           return config.browser;
         },
         getAppConfig: () => this.deps.getConfig?.(),
+        requestNavigationApproval: this.deps.gatewayClarify
+          ? createBrowserNavigationApproval(this.deps.gatewayClarify.requestClarification)
+          : undefined,
+        requestActionApproval: this.deps.gatewayClarify
+          ? createBrowserActionApproval(this.deps.gatewayClarify.requestClarification)
+          : undefined,
+        isSessionPinned: taskKey => Boolean(activeBrowserApproval(taskKey)),
         getDriverKey: () => JSON.stringify({
           driver: this.deps.getConfig?.()?.browser.driver ?? null,
+          profile: this.deps.getConfig?.()?.browser.profile ?? null,
           extensionConnected: this.hasBrowserEndpoint(),
           desktopManagedEndpointId: this.desktopManagedBrowserEndpointId() ?? null,
         }),
@@ -509,7 +520,7 @@ export class AgentToolsFactory {
           }
           return createBrowserDriver(config.browser, this.deps.endpointTools!, {
             downloadsDir: join(resolveStateDir(), 'runtime', 'browser-staging', 'downloads'),
-            storageStatePath: join(resolveStateDir(), 'runtime', 'browser-profile', 'storage-state.json'),
+            storageStatePath: defaultBrowserProfilePath(),
             getConversationId: (sessionId) => this.browserRuntime?.getTaskKeyForSession(sessionId),
             allowElectronFallback: true,
             extensionConnected: this.hasBrowserEndpoint(),
