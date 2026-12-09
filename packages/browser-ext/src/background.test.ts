@@ -7,7 +7,8 @@ const mocks = vi.hoisted(() => ({
   registerBrowserEndpoint: vi.fn(),
   getAccessProfile: vi.fn(),
   gatewayFetch: vi.fn(),
-  clients: [] as Array<{ connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn>; endpoint?: any }>,
+  clients: [] as Array<{ connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn>; retryNow: ReturnType<typeof vi.fn>;
+    getTransportState: ReturnType<typeof vi.fn>; endpoint?: any }>,
 }));
 
 vi.mock('./sidepanel/auth', () => ({ ...mocks, createBrowserEndpointHello: vi.fn(), createBrowserRequestProof: vi.fn() }));
@@ -25,6 +26,8 @@ vi.mock('@xopcai/realtime-client', () => ({
   RealtimeClient: class {
     connect = vi.fn();
     disconnect = vi.fn();
+    retryNow = vi.fn();
+    getTransportState = vi.fn(() => ({ phase: 'connecting', retryAt: null }));
     endpoint?: any;
     constructor() { mocks.clients.push(this); }
     setEndpoint(endpoint: any) { this.endpoint = endpoint; }
@@ -50,6 +53,7 @@ beforeEach(() => {
   mocks.autoConnectLocalGateway.mockResolvedValue(profile);
   mocks.isAutoConnectEnabled.mockResolvedValue(true);
   mocks.getAccessProfile.mockResolvedValue(profile);
+  mocks.registerBrowserEndpoint.mockResolvedValue(undefined);
   mocks.gatewayFetch.mockResolvedValue({ ok: true, json: async () => ({ payload: {} }) });
   createAlarm = vi.fn().mockResolvedValue(undefined);
   clearAlarm = vi.fn().mockResolvedValue(true);
@@ -65,7 +69,10 @@ beforeEach(() => {
       onChanged: { addListener: (listener: typeof storageListener) => { storageListener = listener; } } },
   });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe('background browser connection recovery', () => {
   it('enrolls and connects locally without opening the side panel', async () => {
@@ -78,14 +85,43 @@ describe('background browser connection recovery', () => {
   });
 
   it('retries discovery when the Gateway starts after Chrome', async () => {
+    vi.useFakeTimers();
     mocks.readProfile.mockResolvedValue(undefined);
     mocks.autoConnectLocalGateway.mockResolvedValueOnce(undefined);
     await import('./background');
     await settle();
     expect(mocks.clients).toHaveLength(0);
-    alarmListener({ name: 'xopc.browser.reconnect' });
+    await vi.advanceTimersByTimeAsync(500);
     await settle();
     expect(mocks.clients[0]?.connect).toHaveBeenCalledOnce();
+  });
+
+  it('uses the saved pairing and starts realtime before optional compatibility discovery', async () => {
+    mocks.gatewayFetch.mockImplementation(() => new Promise(() => {}));
+    await import('./background');
+    await settle();
+    expect(mocks.autoConnectLocalGateway).not.toHaveBeenCalled();
+    expect(mocks.gatewayFetch).not.toHaveBeenCalled();
+    const client = mocks.clients[0]!;
+    expect(client.connect).toHaveBeenCalledOnce();
+    await client.endpoint.createHello();
+    await client.endpoint.createHello();
+    expect(mocks.registerBrowserEndpoint).toHaveBeenCalledExactlyOnceWith(profile);
+    client.endpoint.onReady({ endpointId: 'endpoint', turnToken: 'token' });
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: 'browser/endpoint-ready', claim: { endpointId: 'endpoint', token: 'token' } });
+    expect(mocks.gatewayFetch).toHaveBeenCalledWith('/api/endpoint-tools/compatibility', { signal: expect.any(AbortSignal) }, profile);
+  });
+
+  it('does not interrupt an in-progress handshake when the watchdog fires', async () => {
+    await import('./background');
+    await settle();
+    const client = mocks.clients[0]!;
+    alarmListener({ name: 'xopc.browser.reconnect' });
+    expect(client.disconnect).not.toHaveBeenCalled();
+    expect(client.retryNow).not.toHaveBeenCalled();
+    client.getTransportState.mockReturnValue({ phase: 'backoff', retryAt: Date.now() - 1 });
+    alarmListener({ name: 'xopc.browser.reconnect' });
+    expect(client.retryNow).toHaveBeenCalledOnce();
   });
 
   it('keeps the recovery alarm armed after connecting and leaves healthy sockets alone', async () => {

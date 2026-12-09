@@ -53,6 +53,7 @@ export interface BrowserLiveStatus {
   status: BrowserLiveStatusKind;
   outcome?: string;
   browserSessionId?: string;
+  previewTargetId?: string;
   assistanceId?: string;
   handoffBrowser?: string;
   reason?: string;
@@ -378,6 +379,7 @@ export function parseBrowserLiveStatus(raw: Object | undefined | null): BrowserL
     status: statusKind,
     outcome: readString(rec, 'outcome'),
     browserSessionId: readString(rec, 'browserSessionId'),
+    previewTargetId: readString(rec, 'previewTargetId'),
     assistanceId: readString(rec, 'assistanceId'),
     handoffBrowser: readString(rec, 'handoffBrowser'),
     reason: readString(rec, 'reason'),

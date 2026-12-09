@@ -54,8 +54,9 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     invalidateRefs,
   };
 
+  let runActive = true;
   const managedBrowserLive = new ManagedBrowserLiveRuntime({
-    isRunActive: () => false,
+    isRunActive: () => runActive,
     waitForIdle: async () => {},
     pinSession: () => {},
     unpinSession: () => {},
@@ -68,13 +69,6 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     url: 'https://portal.example.test/login',
     title: 'Portal Login',
   });
-  const wait = requireBrowserAssistance(conversation.key, 'run-1', 'tc-1', {
-    browserSessionId: 'pw-session-1',
-    reason: 'Please complete login and CAPTCHA',
-    url: 'https://portal.example.test/login',
-    title: 'Portal Login',
-  });
-
   const chromeId = 'a'.repeat(32);
   const keys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const chrome = createDevice({
@@ -130,11 +124,23 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     const chromePreviewUrl = `${base}/api/browser/preview/${chromePreview.key}`;
     const chromeStatus = await (await fetch(chromePreviewUrl, { headers })).json();
     expect(chromeStatus).toMatchObject({ mode: 'extension', previewTargetId: expect.any(String), privacyPaused: false });
-    browserPreviews.setTarget({ ...chromeTarget, documentId: 'login-document', privacyPaused: true });
+    browserPreviews.setTarget({ ...chromeTarget, documentId: 'login-document' });
     const chromeLogin = await (await fetch(chromePreviewUrl, { headers })).json();
-    expect(chromeLogin).toMatchObject({ mode: 'extension', privacyPaused: true, url: chromeTarget.origin });
+    expect(chromeLogin).toMatchObject({ mode: 'extension', privacyPaused: false, url: chromeTarget.origin });
     expect(chromeLogin.previewTargetId).not.toBe(chromeStatus.previewTargetId);
     expect(chromeLogin).not.toHaveProperty('documentId');
+
+    const loginThumbnail = await fetch(`${base}/api/browser/managed/${conversation.key}/frame?thumbnail=1&clientId=phone-1`, { headers });
+    expect(loginThumbnail.status).toBe(200);
+    expect(loginThumbnail.headers.get('content-type')).toBe('image/jpeg');
+    await loginThumbnail.arrayBuffer();
+    const wait = requireBrowserAssistance(conversation.key, 'run-1', 'tc-1', {
+      browserSessionId: 'pw-session-1',
+      reason: 'Please complete login and CAPTCHA',
+      url: 'https://portal.example.test/login',
+      title: 'Portal Login',
+    });
+    runActive = false;
 
     // Status exposes managed interactive preview even while run is suspended in needs_user.
     const previewRes = await fetch(`${base}/api/browser/preview/${conversation.key}?clientId=phone-1`, { headers });

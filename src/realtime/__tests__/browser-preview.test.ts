@@ -101,7 +101,7 @@ describe('browser preview signaling', () => {
     expect(viewer.send).toHaveBeenLastCalledWith({ type: 'lease', requestId });
   });
 
-  it('publishes a new preview identity after a document change and rejects sensitive pages', () => {
+  it('starts a fresh preview after a document change', () => {
     const { runtime, target, source, viewer, requestId } = fixture();
     const first = runtime.currentTarget(target.conversationId)?.previewTargetId;
     expect(first).toBeTruthy();
@@ -115,22 +115,21 @@ describe('browser preview signaling', () => {
     expect(replacement).not.toBe(first);
     expect(viewer.send).toHaveBeenLastCalledWith({ type: 'closed', requestId, reason: 'ended' });
 
-    runtime.setTarget({ ...target, documentId: 'other-document', privacyPaused: true });
-    expect(runtime.currentTarget(target.conversationId)).toMatchObject({ privacyPaused: true });
+    runtime.setTarget({ ...target, documentId: 'other-document' });
     expect(runtime.currentTarget(target.conversationId)?.previewTargetId).not.toBe(replacement);
     source.send.mockClear();
     const nextId = crypto.randomUUID();
     runtime.receive(viewer, { type: 'view', conversationId: target.conversationId, requestId: nextId });
-    expect(viewer.send).toHaveBeenLastCalledWith({ type: 'closed', requestId: nextId, reason: 'unavailable' });
-    expect(source.send).not.toHaveBeenCalled();
+    expect(viewer.send).toHaveBeenLastCalledWith({ type: 'waiting', requestId: nextId, origin: target.origin });
+    expect(source.send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'requested', requestId: nextId }));
   });
 
   it('notifies listeners when extension preview targets start and end', () => {
-    const events: Array<{ conversationId: string; available: boolean; origin?: string }> = [];
+    const events: Array<{ conversationId: string; available: boolean; origin?: string; targetId?: string }> = [];
     const runtime = new BrowserPreviewRuntime(
       () => 'run-1',
       (conversationId, target, available) => {
-        events.push({ conversationId, available, origin: target?.origin });
+        events.push({ conversationId, available, origin: target?.origin, targetId: target?.previewTargetId });
       },
     );
     const source = {
@@ -148,11 +147,13 @@ describe('browser preview signaling', () => {
       tabId: 12,
       origin: 'https://example.com',
     });
-    expect(events).toEqual([{ conversationId: 'conv-1', available: true, origin: 'https://example.com' }]);
+    const opened = { conversationId: 'conv-1', available: true, origin: 'https://example.com', targetId: expect.any(String) };
+    expect(events).toEqual([opened]);
+    expect(events[0]?.targetId).toBe(runtime.currentTarget('conv-1')?.previewTargetId);
     runtime.clearTarget('conv-1', 'run-1');
     expect(events).toEqual([
-      { conversationId: 'conv-1', available: true, origin: 'https://example.com' },
-      { conversationId: 'conv-1', available: false, origin: undefined },
+      opened,
+      { conversationId: 'conv-1', available: false, origin: undefined, targetId: undefined },
     ]);
   });
 

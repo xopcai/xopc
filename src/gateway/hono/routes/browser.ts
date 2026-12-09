@@ -5,7 +5,6 @@ import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { browserTabBindingRequestSchema } from '@xopcai/gateway-contract';
 import { BROWSER_EXTENSION_PROTOCOL_VERSION, BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
-import { BROWSER_PREVIEW_SENSITIVE_PATH } from '@xopcai/realtime-protocol';
 
 import { ManagedBrowserLiveError } from '../../../browser/managed-live-runtime.js';
 import { latestBrowserOutcome } from '../../../browser/browser-outcome.js';
@@ -282,7 +281,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
       runId: target.runId,
       browserSessionId: target.browserSessionId,
       previewTargetId: target.previewTargetId,
-      privacyPaused: target.privacyPaused ?? false,
+      privacyPaused: false,
       url: target.origin,
       sourceDevice: service.endpointTools.registry.get(target.endpointId)?.displayName,
     });
@@ -337,9 +336,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     const thumbnail = c.req.query('thumbnail') === '1';
     const canShowThumbnail = () => {
       const status = service.managedBrowserLive?.status(conversationId);
-      if (!status || status.status !== 'running' || status.takeoverPending || status.approvalPending || status.privacyPaused || status.sensitive) return false;
-      const url = URL.parse(status.url);
-      return Boolean(url && !BROWSER_PREVIEW_SENSITIVE_PATH.test(`${url.pathname}${url.search}${url.hash}`));
+      return status?.status === 'running' && !status.takeoverPending && !status.approvalPending && !status.privacyPaused;
     };
     if (thumbnail && !canShowThumbnail()) return c.body(null, 423);
     const result = await service.managedBrowserLive.waitForFrame(
