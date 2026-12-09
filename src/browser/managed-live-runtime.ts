@@ -47,6 +47,7 @@ export interface ManagedBrowserLiveSnapshot {
   interactive: boolean;
   webrtcAvailable: boolean;
   status: 'running' | 'needs_user' | 'human' | 'ended';
+  runId?: string;
   browserSessionId?: string;
   browserTabId?: string;
   assistanceId?: string;
