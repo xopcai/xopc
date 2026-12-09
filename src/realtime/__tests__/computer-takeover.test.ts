@@ -14,11 +14,12 @@ function fixture() {
   const target = { runId: 'run', endpointId: 'mac', connectionId: 'desktop' };
   const begin = vi.fn(() => ({ id: assistanceId }));
   const resume = vi.fn(() => resumeInputId);
+  const cancel = vi.fn();
   let suspended: 'pending' | 'suspended' | 'ended' = 'pending';
   let now = 0;
   const runtime = new ComputerTakeoverRuntime({
     getTarget: (id, device) => id === conversationId && device === 'phone' ? target : undefined,
-    begin, resume, suspended: () => suspended,
+    begin, resume, cancel, suspended: () => suspended,
   }, () => now);
   const desktop = { role: 'desktop' as const, endpointId: target.endpointId, connectionId: target.connectionId,
     active: () => true, send: vi.fn<(message: ComputerTakeoverServerMessage) => void>() };
@@ -39,7 +40,7 @@ function fixture() {
     runtime.receive(desktop, answer);
     runtime.receive(viewer, { type: 'ready', requestId });
   }
-  return { runtime, begin, resume, request, authorized, offer, answer, desktop, viewer, untrusted, closeViewer, connect,
+  return { runtime, begin, resume, cancel, request, authorized, offer, answer, desktop, viewer, untrusted, closeViewer, connect,
     requestId, conversationId, targetReference, assistanceId, resumeInputId, setSuspended: () => { suspended = 'suspended'; },
     advance: (ms: number) => { now += ms; runtime.sweep(); } };
 }
@@ -77,6 +78,7 @@ describe('Computer Takeover Realtime', () => {
     f.runtime.receive(f.viewer, handback);
     expect(f.resume).toHaveBeenCalledExactlyOnceWith({ conversationId: f.conversationId, assistanceId: f.assistanceId,
       deviceId: f.viewer.deviceId, desktopConnectionId: f.desktop.connectionId, targetReference: f.targetReference });
+    expect(f.cancel).not.toHaveBeenCalled();
     expect(f.viewer.send).toHaveBeenLastCalledWith({ type: 'resumed', requestId: f.requestId, resumeInputId: f.resumeInputId });
   });
 
@@ -88,6 +90,7 @@ describe('Computer Takeover Realtime', () => {
     else f.advance(COMPUTER_TAKEOVER_LEASE_MS + 1);
     expect(f.desktop.send).toHaveBeenLastCalledWith({ type: 'closed', requestId: f.requestId,
       reason: event === 'disconnect' ? 'ended' : 'expired' });
+    expect(f.cancel).toHaveBeenCalledExactlyOnceWith({ conversationId: f.conversationId, assistanceId: f.assistanceId });
     f.runtime.receive(f.desktop, { type: 'released', requestId: f.requestId });
     expect(f.resume).not.toHaveBeenCalled();
   });

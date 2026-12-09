@@ -289,6 +289,7 @@ export class GatewayService {
     begin: beginComputerAssistance,
     suspended: computerTakeoverSuspension,
     resume: (input) => this.agentRunner.inputs.resumeComputerFromTakeover(input),
+    cancel: ({ conversationId, assistanceId }) => this.agentRunner.inputs.cancelComputerFromTakeover(conversationId, assistanceId),
   });
   readonly realtime = new RealtimeRuntime(
     this.endpointTools,

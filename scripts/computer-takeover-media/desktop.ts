@@ -30,6 +30,7 @@ void app.whenReady().then(async () => {
   const token = randomUUID();
   const fixtureTitle = `xopc Window Media Probe ${randomUUID()}`;
   const fixture = spawn(process.env.XOPC_MEDIA_PROBE_FIXTURE!, [fixtureTitle], { stdio: ['pipe', 'ignore', 'inherit'] });
+  fixture.stdin.on('error', () => {});
   fixture.once('error', error => { console.error(error); app.exit(1); });
   fixture.once('exit', () => app.quit());
   app.once('before-quit', () => fixture.stdin.end());
@@ -52,8 +53,8 @@ void app.whenReady().then(async () => {
   let claimed = false;
   server.on('upgrade', (request, socket, head) => {
     if (request.url !== '/signal/' + token || claimed) { socket.destroy(); return; }
+    claimed = true;
     sockets.handleUpgrade(request, socket, head, ws => {
-      claimed = true;
       console.log(JSON.stringify({ type: 'viewer_connected', mode }));
       const lifetime = new AbortController();
       let media: ComputerTakeoverMedia | undefined;

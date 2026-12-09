@@ -50,7 +50,9 @@ ipcRenderer.once('computer-takeover:media', (event, input: { sourceId: string; i
       return;
     }
     channel = incoming;
-    incoming.onopen = () => port.postMessage({ type: 'control_open' });
+    const notifyOpen = () => { if (!closed) port.postMessage({ type: 'control_open' }); };
+    incoming.onopen = notifyOpen;
+    if (incoming.readyState === 'open') notifyOpen();
     incoming.onclose = () => { if (!closed) port.postMessage({ type: 'control_closed' }); };
     incoming.onmessage = ({ data }) => {
       if (!closed && typeof data === 'string' && data.length <= 4096) port.postMessage({ type: 'control', text: data });
@@ -73,13 +75,13 @@ ipcRenderer.once('computer-takeover:media', (event, input: { sourceId: string; i
     }
     const signal = message.signal;
     if (signal.type === 'candidate') {
-      if (peer.remoteDescription) await peer.addIceCandidate(signal);
+      if (peer.remoteDescription) await peer.addIceCandidate(signal).catch(() => {});
       else if (candidates.length < 64) candidates.push(signal);
       return;
     }
     if (signal.type !== 'offer') return;
     await peer.setRemoteDescription(signal);
-    for (const candidate of candidates.splice(0)) await peer.addIceCandidate(candidate);
+    for (const candidate of candidates.splice(0)) await peer.addIceCandidate(candidate).catch(() => {});
     const transceiver = peer.getTransceivers().find(entry => entry.receiver.track.kind === 'video');
     const track = stream?.getVideoTracks()[0];
     if (!transceiver || !stream || !track) throw new Error('Missing desktop video track');

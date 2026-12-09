@@ -479,12 +479,13 @@ export function useSidebarSessionData({
 
   useEffect(() => {
     if (view !== 'projects' || !token || !activeConversationId || !data) return;
+    if (deletions.has(activeConversationId)) return;
     if (includedConversationId.current === activeConversationId) return;
     if (items.some((session) => session.key === activeConversationId)) return;
     includedConversationId.current = activeConversationId;
     void mutate();
     revalidateExpandedSessionLists();
-  }, [activeConversationId, data, items, mutate, revalidateExpandedSessionLists, token, view]);
+  }, [activeConversationId, data, deletions, items, mutate, revalidateExpandedSessionLists, token, view]);
 
   const recentHasMore = recentPages?.at(-1)?.hasMore ?? false;
   const pendingRecentPage = Boolean(recentPages && recentSize > recentPages.length);

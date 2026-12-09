@@ -39,7 +39,7 @@ final class ComputerTakeoverController {
 
     func watch(configuration: GatewayConfiguration, conversationID: String?) async {
         stopWatching()
-        guard let conversationID, configuration.isUsableForNetwork else { return }
+        guard let conversationID, UUID(uuidString: conversationID) != nil, configuration.isUsableForNetwork else { return }
         let id = UUID()
         watcherID = id
         self.conversationID = conversationID

@@ -279,11 +279,11 @@ export function listSessionMetadata(query: SessionListQuery = {}): PaginatedResu
     ), page AS MATERIALIZED (
       SELECT candidates.*, position.position FROM candidates
       LEFT JOIN sidebar_positions position ON position.container_id = ? AND position.item_id = candidates.conversation_id
-      ORDER BY position.position IS NULL, position.position, candidates.updated_at DESC, candidates.conversation_id ASC
+      ORDER BY position.position IS NOT NULL, position.position, candidates.updated_at DESC, candidates.conversation_id ASC
       LIMIT ? OFFSET ?
     )
     SELECT ${SESSION_COLUMNS} ${SESSION_FROM_JOIN} JOIN page ON page.conversation_id = s.conversation_id
-    ORDER BY page.position IS NULL, page.position, page.updated_at DESC, page.conversation_id ASC
+    ORDER BY page.position IS NOT NULL, page.position, page.updated_at DESC, page.conversation_id ASC
   `).all(...params, query.sidebarContainerId, limit, offset) as SessionRow[] : db
     .prepare(
       `SELECT ${SESSION_COLUMNS} ${SESSION_FROM_JOIN} ${where}
@@ -293,7 +293,8 @@ export function listSessionMetadata(query: SessionListQuery = {}): PaginatedResu
     .all(...params, limit, offset) as SessionRow[];
 
   const items = rows.map((row) => sessionRowToMetadata(row.conversation_id, row));
-  return { items, total, limit, offset, hasMore: offset + limit < total };
+  const effectiveTotal = query.sidebarContainerId ? Math.min(total, 5000) : total;
+  return { items, total, limit, offset, hasMore: offset + limit < effectiveTotal };
 }
 
 export type SessionListPosition = { updatedAt: number; id: string };

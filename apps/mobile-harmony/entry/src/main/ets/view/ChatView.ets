@@ -999,7 +999,7 @@ export struct XopcChatView {
     const active = this.visible && this.activePage && this.layout.foreground && !this.disposed;
     const running = Boolean(this.chat.runId || this.chat.sending);
     this.browserLive.setObservedConversation(convId, active, running);
-    if (active || this.windowTakeover.availableConversation === convId) this.windowTakeover.observe(active && running ? convId : '');
+    if (active || this.windowTakeover.isObserving(convId)) this.windowTakeover.observe(active && running ? convId : '');
   }
   private bindBack(): void {
     layoutState.dismissChatOverlay = (): boolean => this.activePage && !this.disposed && this.dismissOverlay();

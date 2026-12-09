@@ -91,8 +91,14 @@ internal fun UserVoiceMessage(media: ConversationMedia,
         }
         player.prepareAsync()
       }
-      player.setOnCompletionListener { playing = false; completed = true; positionMs = it.duration }
-      player.setOnSeekCompleteListener { positionMs = it.currentPosition }
+      player.setOnCompletionListener {
+        playing = false
+        completed = true
+        positionMs = runCatching { it.duration }.getOrDefault(positionMs).coerceAtLeast(0)
+      }
+      player.setOnSeekCompleteListener {
+        runCatching { positionMs = it.currentPosition }
+      }
       player.setOnErrorListener { _, _, _ ->
         playing = false
         playbackFailed = true
@@ -118,7 +124,7 @@ internal fun UserVoiceMessage(media: ConversationMedia,
   val ready = resource?.getOrNull()
   LaunchedEffect(ready, playing) {
     while (playing) {
-      ready?.let { positionMs = it.currentPosition }
+      ready?.let { runCatching { positionMs = it.currentPosition } }
       delay(200)
     }
   }
@@ -126,7 +132,7 @@ internal fun UserVoiceMessage(media: ConversationMedia,
   val failed = playbackFailed || resource?.isFailure == true
   val foreground = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
   val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-  val duration = ready?.let { runCatching { it.duration / 1000.0 }.getOrNull() }
+  val duration = ready?.let { runCatching { it.duration.takeIf { d -> d > 0 }?.div(1000.0) }.getOrNull() }
     ?: media.durationSeconds ?: 0.0
   Column(modifier) {
     Row(modifier = Modifier.fillMaxWidth().height(48.dp).testTag("message-audio-${media.id}")
@@ -177,7 +183,8 @@ internal fun UserVoiceMessage(media: ConversationMedia,
           draggingMs?.let { target ->
             positionMs = target.toInt()
             if (target < maximumMs) completed = false
-            ready.seekTo(positionMs.toLong(), MediaPlayer.SEEK_CLOSEST)
+            runCatching { ready.seekTo(positionMs.toLong(), MediaPlayer.SEEK_CLOSEST) }
+              .onFailure { playbackFailed = true; playing = false }
           }
           draggingMs = null
         },

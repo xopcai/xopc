@@ -136,10 +136,16 @@ struct AssistantView<Dock: View>: View {
 
     var body: some View {
         chatBody
-            .overlay {
-                if computerTakeover.phase != .hidden {
-                    ComputerTakeoverView(controller: computerTakeover)
+            .fullScreenCover(isPresented: Binding(
+                get: { computerTakeover.phase != .hidden },
+                set: {
+                    if !$0 {
+                        computerTakeover.close()
+                    }
                 }
+            )) {
+                ComputerTakeoverView(controller: computerTakeover)
+                    .interactiveDismissDisabled()
             }
             .task(id: computerTakeoverObservationKey) {
                 await computerTakeover.watch(configuration: configuration, conversationID: computerTakeoverConversationID)
@@ -2268,9 +2274,11 @@ struct AssistantView<Dock: View>: View {
     @ViewBuilder
     private var computerTakeoverHeaderButton: some View {
         if computerTakeover.available, computerTakeoverConversationID != nil {
-            headerButton("computer_takeover_open", icon: Image(systemName: "display"),
-                         action: computerTakeover.open)
-                .accessibilityIdentifier("chat-computer-takeover")
+            headerButton("computer_takeover_open", icon: Image(systemName: "display")) {
+                composerFocused = false
+                computerTakeover.open()
+            }
+            .accessibilityIdentifier("chat-computer-takeover")
         }
     }
 

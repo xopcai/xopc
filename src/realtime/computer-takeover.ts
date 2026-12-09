@@ -36,6 +36,7 @@ export class ComputerTakeoverRuntime {
     begin(binding: ComputerAssistanceBinding): { id: string };
     suspended(session: { conversationId: string; runId: string; assistanceId: string }): 'pending' | 'suspended' | 'ended';
     resume(input: { conversationId: string; assistanceId: string; deviceId: string; desktopConnectionId: string; targetReference: string }): string;
+    cancel?(input: { conversationId: string; assistanceId: string }): void;
   }, private readonly now = Date.now) {}
 
   register(peer: ComputerTakeoverPeer): () => void {
@@ -181,6 +182,13 @@ export class ComputerTakeoverRuntime {
 
   private close(session: Handoff, reason: CloseReason): void {
     this.sessions.delete(session.requestId);
+    if (session.assistance) {
+      try {
+        this.deps.cancel?.({ conversationId: session.conversationId, assistanceId: session.assistance.id });
+      } catch {
+        // Always deliver the terminal closed frame even if cleanup fails.
+      }
+    }
     const message = { type: 'closed', requestId: session.requestId, reason } as const;
     session.desktop.send(message);
     session.viewer.send(message);
