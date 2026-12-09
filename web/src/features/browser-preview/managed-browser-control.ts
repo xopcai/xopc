@@ -41,6 +41,10 @@ export interface ManagedBrowserStatus extends BrowserPreviewStatus {
   privacyPaused: boolean;
 }
 
+export function isChromePreviewPaused(preview?: BrowserPreviewStatus): boolean {
+  return preview?.mode === 'extension' && preview.status === 'running' && preview.privacyPaused === true;
+}
+
 type TakeoverRequest = { sessionId: string; assistanceId?: string; workspaceTabId: string };
 const useTakeoverRequests = create<Record<string, TakeoverRequest>>(() => ({}));
 

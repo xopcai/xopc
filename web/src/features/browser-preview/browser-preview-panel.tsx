@@ -4,7 +4,7 @@ import { BROWSER_PREVIEW_LEASE_MS, BROWSER_PREVIEW_REQUEST_MS, type BrowserPrevi
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useBrowserPreviewStatus, type BrowserPreviewStatus } from './managed-browser-control';
+import { isChromePreviewPaused, useBrowserPreviewStatus, type BrowserPreviewStatus } from './managed-browser-control';
 import { ManagedBrowserView } from '@/features/browser-preview/managed-browser-view';
 import { listenGatewayBrowserPreview, sendGatewayBrowserPreview } from '@/features/gateway/gateway-realtime';
 import { apiFetch } from '@/lib/fetch';
@@ -34,10 +34,11 @@ function ExtensionBrowserActivityPanel({ conversationId, data }: { conversationI
         : 'Open this chat in the xopc extension on the source device. When you finish, choose Return control to Agent.')}</p>
     </section>;
   }
-  if (data?.mode === 'extension' && data.privacyPaused) {
+  if (isChromePreviewPaused(data)) {
     return <section role="status" className="mx-auto flex min-h-0 w-full max-w-md flex-1 flex-col items-center justify-center gap-2 p-5 text-center text-sm">
-      <p className="font-medium">{zh ? '此页面含有敏感输入，预览已暂停' : 'Preview paused for sensitive inputs'}</p>
-      <p className="text-fg-muted">{zh ? '请在原 Chrome 标签页查看页面。' : 'View the page in the original Chrome tab.'}</p>
+      <p className="font-medium">{zh ? '为保护敏感信息，已暂停共享画面' : 'Preview paused to protect sensitive information'}</p>
+      <p className="text-fg-muted">{zh ? '可在原 Chrome 标签页查看。需要你接手时，对话会显示接管入口。'
+        : 'You can view the original Chrome tab. If your input is needed, the chat will show how to take over.'}</p>
     </section>;
   }
   if (data?.available === false) {
