@@ -14,6 +14,7 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import ai.xopc.mobile.ui.main.ApprovalPolicyActions
 import ai.xopc.mobile.ui.main.MainScreen
+import ai.xopc.mobile.ui.main.MessageMediaStreaming
 import ai.xopc.mobile.ui.main.GatewayViewModel
 import ai.xopc.mobile.ui.main.LocalProjectComparisonAction
 import ai.xopc.mobile.ui.main.LocalChatA2uiRequest
@@ -240,6 +241,7 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onReuseMessage = gateway::reuseMessage,
             onRegenerateMessage = gateway::regenerateMessage,
             onLoadMessageMedia = gateway::readMessageMedia,
+            messageMediaStreaming = MessageMediaStreaming(gateway::messageMediaPlaybackUrl, gateway::downloadMessageMedia),
             generatedMediaAccess = gateway.generatedMediaAccess,
             modelSettingsAccess = gateway.modelSettingsAccess,
             spaceLibraryAccess = gateway.spaceLibraryAccess,
