@@ -130,14 +130,18 @@ export function createBrowserUseTool(
           : '需要在浏览器中完成登录或人工确认。';
         const conversationId = deps.getTaskId();
         const runtime = deps.getRuntime();
+        const driver = runtime.getActivityDriver?.() ?? runtime.getHostFacts?.(conversationId)?.driverKind;
         if (runtime.supportsUserTakeover === false) {
           const message = 'This remote desktop browser does not support agent-requested takeover. Tell the user which step needs manual work and do not pause the task for browser handback.';
           return {
             content: [{ type: 'text', text: `[UNSUPPORTED_PAGE] ${message}` }],
-            details: { ok: false, kind: 'browser_error', error: { code: 'UNSUPPORTED_PAGE', message } },
+            details: { ok: false, kind: 'browser_error', error: { code: 'UNSUPPORTED_PAGE', message },
+              browserActivity: { sessionId: runtime.getSessionId(conversationId), driver, issue: 'UNSUPPORTED_PAGE' } },
           };
         }
         const liveHandle = runtime.getLiveHandle(conversationId);
+        const embeddedTab = runtime.getEmbeddedAssistanceTarget?.();
+        const extensionTab = runtime.getExtensionAssistanceTarget?.(conversationId);
         const browserSessionId = liveHandle?.sessionId ?? runtime.getSessionId(conversationId);
         const runId = getEmbeddedExecutionRunId();
         if (!browserSessionId || !runId) {
@@ -152,23 +156,32 @@ export function createBrowserUseTool(
             details: { ok: false, kind: 'browser_error', error: { code: 'SESSION_NOT_FOUND', message: 'The browser session changed.' } },
           };
         }
+        if (!liveHandle && !embeddedTab && !extensionTab) {
+          const message = 'This browser has no reachable handoff target. Explain where the user can reopen or reconnect the original browser.';
+          return {
+            content: [{ type: 'text', text: `[DRIVER_UNAVAILABLE] ${message}` }],
+            details: { ok: false, kind: 'browser_error', error: { code: 'DRIVER_UNAVAILABLE', message },
+              browserActivity: { sessionId: browserSessionId, driver, issue: 'DRIVER_UNAVAILABLE' } },
+          };
+        }
         const lastObservation = runtime.getLastObservationForTask?.(conversationId);
         const url = liveHandle?.getUrl() || lastObservation?.url || '';
         const title = (liveHandle ? await liveHandle.getTitle().catch(() => '') : '') || lastObservation?.title || '';
         const wait = requireBrowserAssistance(conversationId, runId, toolCallId, {
-          browserSessionId,
+          browserSessionId: embeddedTab?.grantId ?? browserSessionId,
           reason,
           url,
           title,
-          extensionTab: runtime.getExtensionAssistanceTarget?.(conversationId),
+          embeddedTab,
+          extensionTab,
         });
         runtime.pinSession(conversationId);
         runtime.recordTakeover?.(conversationId, { browserSessionId, reason, url });
         return {
           content: [{ type: 'text', text: reason }],
           details: {
-            ok: true, kind: 'browser_assistance_required', waitId: wait.id, reason, browserSessionId,
-            browserActivity: { sessionId: browserSessionId, driver: runtime.getHostFacts?.(conversationId)?.driverKind, site: browserSite(url) },
+            ok: true, kind: 'browser_assistance_required', waitId: wait.id, reason, browserSessionId: wait.checkpoint.browserSessionId,
+            browserActivity: { sessionId: wait.checkpoint.browserSessionId, driver, site: browserSite(url) },
           },
         };
       }
@@ -332,7 +345,8 @@ export function createBrowserUseTool(
       if (!input) return readPages(params, deps.getRuntime().getLastObservationForTask(deps.getTaskId()), executeAction, signal);
       const taskId = deps.getTaskId();
       const result = await executeAction(input, signal);
-      const facts = deps.getRuntime().getHostFacts?.(taskId);
+      const runtime = deps.getRuntime();
+      const facts = runtime.getHostFacts?.(taskId);
       const observation = result.ok ? result.receipt.observation : result.error.observation;
       const sessionId = observation?.sessionId ?? facts?.browserSessionId;
       const excerpt = observation?.textExcerpt?.slice(0, 1200) ?? '';
@@ -371,7 +385,7 @@ export function createBrowserUseTool(
         details: {
           ...response.details,
           browserActivity: {
-            sessionId, driver: facts?.driverKind, site: browserSite(observation?.url ?? facts?.finalUrl),
+            sessionId, driver: runtime.getActivityDriver?.() ?? facts?.driverKind, site: browserSite(observation?.url ?? facts?.finalUrl),
             issue,
             verified: result.ok && result.receipt.businessOutcome === 'verified',
           },

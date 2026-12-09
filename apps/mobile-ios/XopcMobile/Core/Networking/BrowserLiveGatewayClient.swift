@@ -170,10 +170,13 @@ extension GatewayClient {
 
     func stopManagedBrowserTask(
         conversationID: String,
-        clientID: String
+        clientID: String,
+        target: BrowserPreviewStatus? = nil
     ) async throws {
         let segment = try pathSegment(conversationID)
-        let body = try encoder.encode(ManagedOptionalEpochBody(clientId: clientID, epoch: nil))
+        let body = try encoder.encode(ManagedControlBody(
+            clientId: clientID, epoch: nil, browserSessionId: target?.browserSessionId, assistanceId: target?.assistanceId
+        ))
         let envelope: ManagedStopEnvelope = try await request(
             path: "/api/browser/managed/\(segment)/stop",
             method: "POST",

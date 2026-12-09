@@ -45,5 +45,6 @@
   <string name="browser_preview_manual">人工操作中</string>
   <string name="browser_preview_resuming">正在恢复浏览器操作</string>
   <string name="browser_preview_stop_failed">无法停止浏览器任务，请重试。</string>
+  <string name="browser_preview_embedded_handoff_hint">请在源电脑 xopc 内置浏览器的原标签完成操作，再交还给 Agent。</string>
   <string name="browser_preview_chrome_handoff_hint">请在来源电脑的 Chrome 中完成操作，然后在 xopc 扩展中选择「交还给 Agent」。</string>
 </resources>

@@ -209,25 +209,25 @@ function formatActionLabel(input: BrowserActionInput): string {
     case 'extract':
       return input.query ? `Searching page: "${input.query.slice(0, 28)}"` : 'Reading page content';
     case 'query_dom':
-      return `Querying page (${input.selector.slice(0, 24)})`;
+      return 'Reading page content';
     case 'network':
       return 'Inspecting network responses';
     case 'webmcp_call':
       return `Running site tool ${input.toolName.slice(0, 24)}`;
     case 'run_script':
-      return 'Running browser script';
+      return 'Working on the page';
     case 'click':
-      return `Clicking ${input.ref}`;
+      return 'Selecting a page control';
     case 'click_at':
-      return `Clicking (${Math.round(input.x)}, ${Math.round(input.y)})`;
+      return 'Selecting an item on the page';
     case 'hover':
-      return `Hovering ${input.ref}`;
+      return 'Revealing page options';
     case 'fill':
-      return `Typing into ${input.ref}`;
+      return 'Filling in a field';
     case 'select':
-      return `Selecting "${input.value.slice(0, 24)}"`;
+      return 'Choosing an option';
     case 'check':
-      return `${input.checked === false ? 'Unchecking' : 'Checking'} ${input.ref}`;
+      return input.checked === false ? 'Clearing a checkbox' : 'Selecting a checkbox';
     case 'press':
       return `Pressing ${input.key}`;
     case 'scroll':
@@ -490,18 +490,18 @@ export class ElectronManagedBrowserExecutor {
     this.caches.delete(tabId);
   }
 
-  private async runIsolated<T>(wc: Electron.WebContents, code: string): Promise<T> {
+  private async runIsolated<T>(wc: Electron.WebContents, code: string, userGesture = false): Promise<T> {
     if (wc.isDestroyed()) throw new Error('Browser tab is destroyed');
     const mainFrame = wc.mainFrame as unknown as {
       executeJavaScriptInIsolatedWorld?: (worldId: number, scripts: Array<{ code: string }>, userGesture?: boolean) => Promise<T>;
     } | null;
     if (typeof mainFrame?.executeJavaScriptInIsolatedWorld === 'function') {
-      return await mainFrame.executeJavaScriptInIsolatedWorld(EMBEDDED_ISOLATED_WORLD_ID, [{ code }], false);
+      return await mainFrame.executeJavaScriptInIsolatedWorld(EMBEDDED_ISOLATED_WORLD_ID, [{ code }], userGesture);
     }
     if (typeof wc.executeJavaScriptInIsolatedWorld === 'function') {
-      return await wc.executeJavaScriptInIsolatedWorld(EMBEDDED_ISOLATED_WORLD_ID, [{ code }], false) as T;
+      return await wc.executeJavaScriptInIsolatedWorld(EMBEDDED_ISOLATED_WORLD_ID, [{ code }], userGesture) as T;
     }
-    return await wc.executeJavaScript(code, false) as T;
+    return await wc.executeJavaScript(code, userGesture) as T;
   }
 
   async updateFloatingPill(wc: Electron.WebContents, label: string | null): Promise<void> {
@@ -680,11 +680,8 @@ export class ElectronManagedBrowserExecutor {
     const policy = this.activePolicy.get(wc);
     let nextRefIndex = 1;
 
-    // 1. Main frame: pierce Closed Shadow DOM roots + in-process cross-origin child frames via CDP.
+    // 1. Main frame: pierce closed shadow roots and in-process child frames via CDP.
     let mainDomIndex: ReturnType<typeof indexCdpDomTree> | undefined;
-    const mainOrigin = (() => {
-      try { return new URL(pageUrl).origin; } catch { return undefined; }
-    })();
     try {
       const docRes = await dbg.sendCommand('DOM.getDocument', { depth: -1, pierce: true }) as { root?: CdpDomNode };
       mainDomIndex = indexCdpDomTree(docRes?.root, pageUrl);
@@ -704,7 +701,7 @@ export class ElectronManagedBrowserExecutor {
           nextRefIndex += 1;
         }
       }
-      // Also pierce any in-process cross-origin child frames exposed in Page.getFrameTree.
+      // The DOM observer does not collect nodes inside iframes.
       if (nodes.length < maxAdditionalNodes) {
         const treeRes = await dbg.sendCommand('Page.getFrameTree').catch(() => null) as {
           frameTree?: { frame?: { id?: string; url?: string }; childFrames?: unknown[] };
@@ -724,8 +721,6 @@ export class ElectronManagedBrowserExecutor {
         for (const cf of childFrames) {
           if (inspectedInProc >= 6 || nodes.length >= maxAdditionalNodes) break;
           if (!isPiercableIframeUrl(cf.url)) continue;
-          const cfOrigin = (() => { try { return new URL(cf.url).origin; } catch { return undefined; } })();
-          if (cfOrigin && mainOrigin && cfOrigin === mainOrigin) continue;
           if (validateManagedNavigationUrl(cf.url, policy)) continue;
           inspectedInProc += 1;
           try {
@@ -967,9 +962,13 @@ export class ElectronManagedBrowserExecutor {
       if (shouldCaptureVisual && typeof wc.capturePage === 'function') {
         try {
           await this.runIsolated(wc, SOM_OVERLAY_SCRIPT(true)).catch(() => {});
-          const image = await wc.capturePage();
-          const jpeg = image.toJPEG(78);
-          visual = { mimeType: 'image/jpeg', data: jpeg.toString('base64') };
+          const image = await wc.capturePage().catch(() => undefined);
+          const jpeg = image && !image.isEmpty() ? image.toJPEG(78).toString('base64') : undefined;
+          const fallback = !jpeg && wc.debugger?.isAttached() ? await wc.debugger.sendCommand('Page.captureScreenshot', {
+            format: 'jpeg', quality: 78,
+          }).catch(() => undefined) as { data?: string } | undefined : undefined;
+          const data = jpeg || fallback?.data;
+          if (data) visual = { mimeType: 'image/jpeg', data };
         } finally {
           await this.runIsolated(wc, SOM_OVERLAY_SCRIPT(false)).catch(() => {});
         }
@@ -1264,7 +1263,7 @@ export class ElectronManagedBrowserExecutor {
       if (input.action === 'observe') {
         const observation = await this.observeInternal(target, sessionId, {
           maxNodes: policy?.maxNodes,
-          visual: 'auto',
+          visual: input.visual ?? 'auto',
           visualFallback: policy?.visualFallback,
         });
         return {
@@ -1608,9 +1607,17 @@ export class ElectronManagedBrowserExecutor {
         risk = 'read';
         const zoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
         wc.sendInputEvent({ type: 'mouseMove', x: Math.round(inspected.center.x * zoom), y: Math.round(inspected.center.y * zoom) });
-      } else if (input.action === 'click' && inspected?.center) {
+      } else if (input.action === 'click' && inspected?.center && normalizedRef) {
         this.blockedNavigations.delete(wc);
-        await this.dispatchClickCoords(wc, inspected.center.x, inspected.center.y);
+        if (inspected.tagName === 'LABEL' || inspected.kind && ['link', 'button', 'checkbox', 'radio'].includes(inspected.kind)) {
+          // Semantic activation does not require the browser view to be presented or focused.
+          const activated = await this.runIsolated<EmbeddedDomInspectResult>(
+            wc, buildEmbeddedDomScript({ op: 'activate', ref: normalizedRef, scrollIntoView: true, forAction: 'click' }), true,
+          );
+          if (!activated?.found) return fail('TARGET_NOT_FOUND', 'The page control is unavailable or covered.');
+        } else {
+          await this.dispatchClickCoords(wc, inspected.center.x, inspected.center.y);
+        }
       } else if (input.action === 'fill' && normalizedRef) {
         const isCombo = inspected?.role === 'combobox';
         if (isCombo && inspected?.center) {
@@ -1642,10 +1649,17 @@ export class ElectronManagedBrowserExecutor {
           wc.sendInputEvent({ type: 'char', keyCode: '\r' });
           wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
         }
-      } else if (input.action === 'check' && inspected?.center) {
+      } else if (input.action === 'check' && inspected?.center && normalizedRef) {
         const currentlyChecked = inspected.states?.includes('checked') === true;
         if (currentlyChecked !== input.checked) {
-          await this.dispatchClickCoords(wc, inspected.center.x, inspected.center.y);
+          if (inspected.kind === 'checkbox' || inspected.kind === 'radio') {
+            const activated = await this.runIsolated<EmbeddedDomInspectResult>(
+              wc, buildEmbeddedDomScript({ op: 'activate', ref: normalizedRef, scrollIntoView: true, forAction: 'check' }), true,
+            );
+            if (!activated?.found) return fail('TARGET_NOT_FOUND', 'The checkbox is unavailable or covered.');
+          } else {
+            await this.dispatchClickCoords(wc, inspected.center.x, inspected.center.y);
+          }
         }
       } else if (input.action === 'select' && normalizedRef) {
         const applied = await this.runIsolated<{ ok: boolean; reason?: string }>(

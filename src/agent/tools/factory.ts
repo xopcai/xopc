@@ -600,11 +600,14 @@ export class AgentToolsFactory {
   private browserRuntimeForTurn(owner: string | undefined): BrowserRuntime {
     const embeddedRuntime = this.embeddedTabRuntimeForCurrentRun(owner);
     if (embeddedRuntime) return embeddedRuntime;
+    if (owner && this.deps.endpointTools && this.hasExplicitExtensionBinding(owner)) {
+      if ([...this.deviceBrowserRuntimes.values()].some(entry => entry.owner === owner && entry.runtime.hasSessions())) {
+        throw new Error('BROWSER_REMOTE_PREVIOUS_SESSION_UNRELEASED');
+      }
+      return this.ensureAttachedExtensionRuntime();
+    }
     const endpointId = this.deviceBrowserTarget(owner);
     if (!endpointId || !owner) {
-      if (owner && this.deps.endpointTools && this.hasExplicitExtensionBinding(owner)) {
-        return this.ensureAttachedExtensionRuntime();
-      }
       return this.ensureBrowserRuntime();
     }
     const key = JSON.stringify([owner, endpointId]), existing = this.deviceBrowserRuntimes.get(key);
@@ -1260,8 +1263,6 @@ export class AgentToolsFactory {
               getReadiness: async () => {
                 if (this.deps.sharedBrowserRuntime?.hasEmbeddedGrant?.()) return null;
                 if (this.embeddedBrowserGrantForCurrentRun(currentConversationId())) return null;
-                await this.reconcileStoppedDeviceBrowsers(currentConversationId());
-                if (this.deviceBrowserTarget(currentConversationId())) return null;
                 if (this.hasExplicitExtensionBinding(this.deps.sharedBrowserRuntime?.taskKey ?? currentConversationId())) {
                   const cfg = this.deps.getConfig?.();
                   return checkBrowserReadiness(
@@ -1269,6 +1270,8 @@ export class AgentToolsFactory {
                     { extensionConnected: this.hasBrowserEndpoint(), checkExtensionInstall: false },
                   );
                 }
+                await this.reconcileStoppedDeviceBrowsers(currentConversationId());
+                if (this.deviceBrowserTarget(currentConversationId())) return null;
                 return this.checkBrowserReadinessCached();
               },
             }),

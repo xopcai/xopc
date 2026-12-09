@@ -970,7 +970,7 @@ export struct XopcHomeView {
       this.placeDestination(stack, item, false, false);
     }
     if (route.target.kind === 'browser_takeover' && route.target.conversationId) {
-      void browserLiveController.startTakeover(route.target.conversationId);
+      void browserLiveController.refreshStatus(route.target.conversationId);
     }
   }
 

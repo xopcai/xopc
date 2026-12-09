@@ -101,6 +101,30 @@ describe('browser preview signaling', () => {
     expect(viewer.send).toHaveBeenLastCalledWith({ type: 'lease', requestId });
   });
 
+  it('publishes a new preview identity after a document change and rejects sensitive pages', () => {
+    const { runtime, target, source, viewer, requestId } = fixture();
+    const first = runtime.currentTarget(target.conversationId)?.previewTargetId;
+    expect(first).toBeTruthy();
+    runtime.setTarget({ ...target });
+    expect(runtime.currentTarget(target.conversationId)?.previewTargetId).toBe(first);
+    runtime.receive(source, { type: 'accept', requestId });
+
+    runtime.clearTarget(target.conversationId, target.runId);
+    runtime.setTarget(target);
+    const replacement = runtime.currentTarget(target.conversationId)?.previewTargetId;
+    expect(replacement).not.toBe(first);
+    expect(viewer.send).toHaveBeenLastCalledWith({ type: 'closed', requestId, reason: 'ended' });
+
+    runtime.setTarget({ ...target, documentId: 'other-document', privacyPaused: true });
+    expect(runtime.currentTarget(target.conversationId)).toMatchObject({ privacyPaused: true });
+    expect(runtime.currentTarget(target.conversationId)?.previewTargetId).not.toBe(replacement);
+    source.send.mockClear();
+    const nextId = crypto.randomUUID();
+    runtime.receive(viewer, { type: 'view', conversationId: target.conversationId, requestId: nextId });
+    expect(viewer.send).toHaveBeenLastCalledWith({ type: 'closed', requestId: nextId, reason: 'unavailable' });
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
   it('notifies listeners when extension preview targets start and end', () => {
     const events: Array<{ conversationId: string; available: boolean; origin?: string }> = [];
     const runtime = new BrowserPreviewRuntime(

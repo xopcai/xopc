@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { create } from 'zustand';
+import type { BrowserActivityDriver } from '@xopcai/gateway-contract';
 
 import { useEmbeddedBrowserStore } from '@/features/browser/browser-store';
 import { subscribeRealtimeTopic } from '@/features/gateway/gateway-realtime';
@@ -14,8 +15,10 @@ export interface BrowserPreviewStatus {
   mode?: 'managed' | 'extension';
   status?: 'running' | 'needs_user' | 'human' | 'ended';
   runId?: string;
+  driver?: BrowserActivityDriver;
   browserSessionId?: string;
   browserTabId?: string;
+  previewTargetId?: string;
   assistanceId?: string;
   assistanceStatus?: 'open' | 'queued' | 'resuming';
   reason?: string;
@@ -23,6 +26,7 @@ export interface BrowserPreviewStatus {
   title?: string;
   controlOwner?: string;
   sourceDevice?: string;
+  handoffBrowser?: 'embedded';
   privacyPaused?: boolean;
 }
 
@@ -61,6 +65,15 @@ export function useBrowserPreviewStatus(conversationId?: string | null, interval
 export function openBrowserActivity(conversationId: string, preview: BrowserPreviewStatus, takeOver = false) {
   const target = preview.browserSessionId;
   const nativeTabs = Object.values(useEmbeddedBrowserStore.getState().tabs);
+  const workspace = useRightWorkspaceStore.getState();
+  if (preview.handoffBrowser === 'embedded' && window.electronAPI?.browser) {
+    const tab = nativeTabs.find(candidate => candidate.id === preview.browserTabId && !candidate.crashed
+      && workspace.panes[conversationId]?.tabs.some(item => item.id === candidate.workspaceTabId));
+    if (tab) {
+      workspace.openManagedBrowserTab(tab.workspaceTabId, conversationId, tab.title, tab.url);
+      return;
+    }
+  }
   const native = preview.mode === 'managed' && window.electronAPI?.browser && nativeTabs.find(
     tab => target && preview.browserTabId === tab.id && tab.managed?.sessionId === target && tab.managed.conversationId === conversationId
       && tab.managed.status !== 'idle' && !tab.crashed,
@@ -69,7 +82,6 @@ export function openBrowserActivity(conversationId: string, preview: BrowserPrev
   if (takeOver && target) {
     useTakeoverRequests.setState({ [conversationId]: { sessionId: target, assistanceId: preview.assistanceId, workspaceTabId } });
   }
-  const workspace = useRightWorkspaceStore.getState();
   if (native) workspace.openManagedBrowserTab(workspaceTabId, conversationId, native.title, native.url);
   else workspace.openBrowserPreview(conversationId, preview.mode);
 }

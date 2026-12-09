@@ -2,7 +2,6 @@ import { getEmbeddedExecutionSession } from '../../agent/embedded/execution-cont
 import type { McpConversationSetup } from '../../agent/mcp/conversation-setup.js';
 import { AgentService } from '../../agent/service.js';
 import type { AutomationService } from '../../automations/index.js';
-import type { ManagedBrowserLiveHandle } from '../../browser/drivers/browser-driver.js';
 import type { ManagedBrowserLiveRuntime } from '../../browser/managed-live-runtime.js';
 import type { BrowserRuntime } from '../../browser/runtime/browser-runtime.js';
 import type { EmbeddedBrowserGrantRegistry } from '../../browser/embedded/grant-registry.js';
@@ -124,7 +123,7 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
       if (type === 'browser.managed.live') {
         const { conversationId, source, runtime } = payload as {
           conversationId: string;
-          source?: { browserSessionId: string; handle: ManagedBrowserLiveHandle; url: string; title: string };
+          source?: Parameters<ManagedBrowserLiveRuntime['setSource']>[1];
           runtime?: BrowserRuntime;
         };
         if (source) {

@@ -16,7 +16,11 @@ export interface BrowserPreviewTarget {
   browserSessionId: string;
   tabId: number;
   origin: string;
+  documentId?: string;
+  privacyPaused?: boolean;
 }
+
+type ActiveTarget = BrowserPreviewTarget & { previewTargetId: string };
 
 type Peer = {
   viewer?: string;
@@ -42,7 +46,7 @@ type Watching = {
 type CloseReason = Extract<BrowserPreviewServerMessage, { type: 'closed' }>['reason'];
 
 export class BrowserPreviewRuntime {
-  private readonly targets = new Map<string, BrowserPreviewTarget>();
+  private readonly targets = new Map<string, ActiveTarget>();
   private readonly sources = new Map<string, Peer>();
   private readonly watches = new Map<string, Watching>();
 
@@ -55,11 +59,12 @@ export class BrowserPreviewRuntime {
     if (this.activeRun(target.conversationId) !== target.runId) return;
     const previous = this.targets.get(target.conversationId);
     if (previous && previous.runId === target.runId && previous.browserSessionId === target.browserSessionId
-      && previous.endpointId === target.endpointId && previous.tabId === target.tabId && previous.origin === target.origin) return;
+      && previous.endpointId === target.endpointId && previous.tabId === target.tabId && previous.origin === target.origin
+      && previous.documentId === target.documentId && previous.privacyPaused === target.privacyPaused) return;
     this.removeTarget(target.conversationId, false);
     this.sweep();
     if (this.targets.size < 100) {
-      this.targets.set(target.conversationId, target);
+      this.targets.set(target.conversationId, { ...target, previewTargetId: randomUUID() });
       if (this.available(target.conversationId)) {
         this.onTargetChanged?.(target.conversationId, target, true);
       }
@@ -87,7 +92,7 @@ export class BrowserPreviewRuntime {
       && this.activeRun(conversationId) === target.runId);
   }
 
-  currentTarget(conversationId: string): BrowserPreviewTarget | undefined {
+  currentTarget(conversationId: string): ActiveTarget | undefined {
     return this.available(conversationId) ? this.targets.get(conversationId) : undefined;
   }
 
@@ -150,7 +155,7 @@ export class BrowserPreviewRuntime {
     this.sweep();
     const target = this.targets.get(conversationId);
     const source = target && this.sources.get(target.endpointId);
-    if (!target || !source || !this.available(conversationId)) {
+    if (!target || target.privacyPaused || !source || !this.available(conversationId)) {
       viewer.send({ type: 'closed', requestId, reason: 'unavailable' });
       return;
     }

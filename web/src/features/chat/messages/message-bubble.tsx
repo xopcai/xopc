@@ -379,7 +379,7 @@ export const MessageBubble = memo(function MessageBubble({
     () => automationRunBindings(assistantTurnView?.deliveries ?? []),
     [assistantTurnView?.deliveries],
   );
-  const browserActivityCard = assistantTurnView?.browserActivity ? (
+  const browserActivityCard = assistantTurnView && (assistantTurnView.browserActivity || (isStreaming && message.turnId)) ? (
     <BrowserActivityCard activity={assistantTurnView.browserActivity} authToken={authToken} conversationId={conversationId}
       streaming={isStreaming} readonly={readonly} runId={message.turnId} />
   ) : null;

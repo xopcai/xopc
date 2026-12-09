@@ -17,7 +17,10 @@ function success(url: string): BrowserControlResult {
   return { ok: true, receipt: { action: 'navigate', risk: 'read', durationMs: 1, verified: true, observation: observation(url) } };
 }
 
-function setup(crossDomainNavigation: 'allow' | 'ask' | 'deny') {
+function setup(
+  crossDomainNavigation: 'allow' | 'ask' | 'deny',
+  options?: Pick<ConstructorParameters<typeof BrowserRuntime>[0], 'publishPreview'>,
+) {
   const navigate = vi.fn(async (_sessionId, input: { url: string }) => success(input.url));
   const driver: BrowserDriver = {
     kind: 'playwright', connect: vi.fn(), disconnect: vi.fn(), createSession: vi.fn(), closeSession: vi.fn(),
@@ -33,11 +36,32 @@ function setup(crossDomainNavigation: 'allow' | 'ask' | 'deny') {
       uploads: 'ask', consequentialActions: 'ask',
     },
   });
-  const runtime = new BrowserRuntime({ getConfig: () => browser, createDriver: async () => driver });
+  const runtime = new BrowserRuntime({ getConfig: () => browser, createDriver: async () => driver, ...options });
   return { runtime, navigate, browser, driver };
 }
 
 describe('BrowserRuntime', () => {
+  it('publishes document-scoped Chrome preview targets and pauses on sign-in routes', async () => {
+    const publishPreview = vi.fn();
+    const { runtime, driver } = setup('allow', { publishPreview });
+    driver.previewEndpoint = () => 'chrome';
+    vi.mocked(driver.observe)
+      .mockResolvedValueOnce({ ...observation('https://example.org/home'), tabId: '1' })
+      .mockResolvedValueOnce({ ...observation('https://example.org/pc/passport/login', 2), tabId: '1' })
+      .mockResolvedValueOnce({ ...observation('about:blank', 3), tabId: '1' });
+
+    await runtime.execute('task-a', { action: 'observe' });
+    expect(publishPreview).toHaveBeenLastCalledWith('task-a', expect.objectContaining({
+      endpointId: 'chrome', documentId: 'doc-1', origin: 'https://example.org', privacyPaused: false,
+    }));
+    await runtime.execute('task-a', { action: 'observe' });
+    expect(publishPreview).toHaveBeenLastCalledWith('task-a', expect.objectContaining({
+      endpointId: 'chrome', documentId: 'doc-2', origin: 'https://example.org', privacyPaused: true,
+    }));
+    await runtime.execute('task-a', { action: 'observe' });
+    expect(publishPreview).toHaveBeenLastCalledWith('task-a');
+  });
+
   it('coalesces concurrent driver startup and opens one session per task', async () => {
     const { runtime, driver } = setup('allow');
     const [first, second, peer] = await Promise.all([

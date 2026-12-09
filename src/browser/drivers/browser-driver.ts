@@ -102,6 +102,7 @@ export interface BrowserCreateSessionOptions {
 
 export interface BrowserDriver {
   readonly kind: 'playwright' | 'extension' | 'desktop';
+  readonly activityDriver?: 'cdp' | 'remote' | 'device';
   readonly abortClosesSession?: boolean;
   previewEndpoint?(sessionId: string): string | undefined;
   getLiveHandle?(sessionId: string): ManagedBrowserLiveHandle | undefined;

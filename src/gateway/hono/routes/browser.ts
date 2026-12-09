@@ -236,6 +236,16 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     const managed = service.managedBrowserLive?.status(conversationId, actorKey);
     if (managed) return c.json(managed);
     const wait = browserAssistance(conversationId);
+    if (wait?.status === 'open' && wait.checkpoint.embeddedTab) {
+      const target = wait.checkpoint.embeddedTab;
+      const grant = target.grantId ? service.embeddedBrowserGrants.get(target.grantId) : undefined;
+      return c.json({
+        available: true, mode: 'extension' as const, status: 'needs_user' as const, handoffBrowser: 'embedded' as const,
+        browserSessionId: wait.checkpoint.browserSessionId, browserTabId: target.tabId, assistanceId: wait.id,
+        url: target.origin, reason: wait.checkpoint.reason,
+        sourceDevice: grant ? service.endpointTools.registry.get(grant.endpointId)?.displayName : undefined,
+      });
+    }
     if (wait?.status === 'open' && wait.checkpoint.extensionTab) {
       const target = wait.checkpoint.extensionTab;
       return c.json({
@@ -252,6 +262,8 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
       status: 'running' as const,
       runId: target.runId,
       browserSessionId: target.browserSessionId,
+      previewTargetId: target.previewTargetId,
+      privacyPaused: target.privacyPaused ?? false,
       url: target.origin,
       sourceDevice: service.endpointTools.registry.get(target.endpointId)?.displayName,
     });
@@ -308,6 +320,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
       after,
       1200,
       c.req.raw.signal,
+      c.req.query('browserSessionId'),
     );
     if (result.kind === 'unavailable') return c.body(null, 404);
     if (result.kind === 'privacy_paused') return c.body(null, 423);

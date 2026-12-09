@@ -91,11 +91,21 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     url: 'https://portal.example.test/login?code=fixture-secret', title: 'Fixture',
     extensionTab: { endpointId: 'chrome-endpoint', tabId: 17, origin: 'https://portal.example.test' },
   });
+  const chromePreview = createConversation({ agentId: 'main', channel: 'webchat', chatId: 'extension-preview' });
+  const browserPreviews = new BrowserPreviewRuntime(() => 'chrome-run');
+  const chromeTarget = {
+    conversationId: chromePreview.key, runId: 'chrome-run', endpointId: 'chrome-endpoint',
+    browserSessionId: 'chrome-session', tabId: 17, origin: 'https://portal.example.test',
+  };
+  browserPreviews.register({
+    source: { endpointId: chromeTarget.endpointId, isCurrent: () => true }, isActive: () => true, send: vi.fn(),
+  });
+  browserPreviews.setTarget({ ...chromeTarget, documentId: 'first-document' });
   const service = {
     get currentConfig() { return config; },
     getResolvedAuth: () => auth,
     getEffectiveListenPort: () => 18790,
-    browserPreviews: new BrowserPreviewRuntime(() => undefined),
+    browserPreviews,
     managedBrowserLive,
     endpointTools: { registry: { get: (id: string) => id === 'chrome-endpoint'
       ? { kind: 'browser', principalId: chrome.id, displayName: 'Fixture Chrome' } : undefined } },
@@ -116,6 +126,15 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
 
     // Unauthenticated access is rejected.
     expect((await fetch(`${base}/api/browser/managed/${conversation.key}/frame`)).status).toBe(401);
+
+    const chromePreviewUrl = `${base}/api/browser/preview/${chromePreview.key}`;
+    const chromeStatus = await (await fetch(chromePreviewUrl, { headers })).json();
+    expect(chromeStatus).toMatchObject({ mode: 'extension', previewTargetId: expect.any(String), privacyPaused: false });
+    browserPreviews.setTarget({ ...chromeTarget, documentId: 'login-document', privacyPaused: true });
+    const chromeLogin = await (await fetch(chromePreviewUrl, { headers })).json();
+    expect(chromeLogin).toMatchObject({ mode: 'extension', privacyPaused: true, url: chromeTarget.origin });
+    expect(chromeLogin.previewTargetId).not.toBe(chromeStatus.previewTargetId);
+    expect(chromeLogin).not.toHaveProperty('documentId');
 
     // Status exposes managed interactive preview even while run is suspended in needs_user.
     const previewRes = await fetch(`${base}/api/browser/preview/${conversation.key}?clientId=phone-1`, { headers });

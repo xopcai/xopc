@@ -13,6 +13,7 @@ import {
 import { endpointTurnClaimSchema } from '@xopcai/endpoint-tools-protocol';
 
 import {
+  browserAssistance,
   BrowserAssistanceError,
   suspendEmbeddedBrowserAssistance,
 } from '../../../browser/assistance.js';
@@ -306,8 +307,15 @@ export function registerEmbeddedBrowserRoutes(authenticated: Hono, deps: Authent
       parsed.data.signature,
     );
     if (!auth.ok) return auth.response;
+    if (auth.endpoint.endpointId !== existing.endpointId || auth.endpoint.principalId !== existing.principalId) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Grant belongs to another desktop endpoint.' } }, 403);
+    }
 
     service.embeddedBrowserGrants.pauseGrant(existing.grantId, parsed.data.epoch, parsed.data.reason);
+    const waiting = browserAssistance(conversationId);
+    if (waiting?.status === 'open' && waiting.checkpoint.embeddedTab?.grantId === existing.grantId) {
+      return c.json({ ok: true, payload: { paused: true, waitId: waiting.id } });
+    }
     const activeRunId = existing.runId ?? service.agentRunner.getActiveRunId(conversationId);
     if (!activeRunId) {
       return c.json({ ok: true, payload: { paused: true } });
@@ -359,6 +367,10 @@ export function registerEmbeddedBrowserRoutes(authenticated: Hono, deps: Authent
       return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Grant belongs to another desktop endpoint.' } }, 403);
     }
     try {
+      const wait = browserAssistance(conversationId);
+      if (wait?.id !== parsed.data.waitId || wait.checkpoint.embeddedTab?.tabId !== grant.tabId) {
+        throw new BrowserAssistanceError('BROWSER_ASSISTANCE_CHANGED', 'This request belongs to a different browser tab.');
+      }
       service.embeddedBrowserGrants.reserveForClientMessage({
         grantId: grant.grantId,
         conversationId,
