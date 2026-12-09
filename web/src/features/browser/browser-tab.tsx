@@ -3,6 +3,7 @@ import { useContext, useEffect, useRef, useState } from 'react';
 
 import { WorkspaceTreeControlContext } from '@/features/right-workspace/workspace-context';
 import { useManagedBrowserControl } from '@/features/browser-preview/managed-browser-control';
+import { ManagedBrowserSurface } from '@/features/browser-preview/managed-browser-view';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import { readLocalSessionDraft } from '@/features/chat/session/local-session-drafts';
@@ -435,17 +436,13 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
         </div>
       ) : null}
 
-      {error ? <p role="alert" className="border-b border-edge px-3 py-2 text-sm text-fg-muted">{error}</p> : null}
+      {error || managed.error ? <p role="alert" className="border-b border-edge px-3 py-2 text-sm text-fg-muted">{error || managed.error}</p> : null}
       {state?.notice ? <p role="status" className="border-b border-edge px-3 py-2 text-xs text-fg-muted">{state.notice}</p> : null}
       {chooseSearch ? <div role="dialog" aria-label={zh ? '选择搜索引擎' : 'Choose a search engine'} className="border-b border-edge p-4 text-sm"><p>{zh ? '选择搜索引擎后才会提交这次搜索。' : 'Choose where to send this search.'}</p><div className="mt-3 flex gap-3">{(['duckduckgo', 'google', 'bing'] as const).map((value) => <button key={value} type="button" className="rounded-lg border border-edge px-3 py-2 hover:bg-surface-hover" onClick={() => { setEngine(value); void navigate(value); }}>{value === 'duckduckgo' ? 'DuckDuckGo' : value === 'google' ? 'Google' : 'Bing'}</button>)}<button type="button" onClick={() => setChooseSearch(false)}>{zh ? '取消' : 'Cancel'}</button></div></div> : null}
       <div ref={content} className="relative min-h-0 flex-1 overflow-hidden bg-surface-base" data-browser-surface>
         {!canUseNativePage ? (
-          <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-fg-muted">
-            {!managedStatus?.privacyPaused ? (
-              <button type="button" className="text-accent" onClick={() => useRightWorkspaceStore.getState().openBrowserPreview(scope, 'managed')}>
-                {zh ? '查看实时画面' : 'View live browser'}
-              </button>
-            ) : (zh ? '画面已暂停共享' : 'Preview sharing is paused')}
+          <div className="flex h-full min-h-0 flex-col">
+            {active ? <ManagedBrowserSurface conversationId={scope} control={managed} embedded /> : null}
           </div>
         ) : !state && error ? <div className="p-8 text-sm text-fg-muted">{zh ? '无法创建浏览器标签。关闭其他网页后重试。' : 'Browser tab could not be created. Close another page and try again.'}</div> : !state ? <div className="space-y-4 p-6"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-40 w-full" /></div> : state.error ? <div role="alert" className="p-8"><p className="text-sm text-fg-muted">{state.error}</p><button type="button" className="mt-4 text-accent" onClick={() => command('reload')}>{zh ? '重试' : 'Retry'}</button></div> : !state.url ? <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-fg-muted"><Globe className="size-9" /><h2 className="text-lg text-fg">{zh ? '浏览网页' : 'Browse the web'}</h2><p className="text-sm">{zh ? '输入网址开始。网页内容不会自动发送到聊天。' : 'Enter an address to begin. Pages are not automatically shared with chat.'}</p></div> : null}
       </div>

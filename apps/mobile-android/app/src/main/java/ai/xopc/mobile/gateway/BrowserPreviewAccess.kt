@@ -236,12 +236,12 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
       parseStatus(JSONObject(raw).getJSONObject("payload"))
     }
 
-  suspend fun managedStopTask(gatewayId: String, conversationId: String, clientId: String) {
+  suspend fun managedStopTask(gatewayId: String, conversationId: String, clientId: String, target: BrowserPreviewStatus? = null) {
     runInterruptible(Dispatchers.IO) {
       gateway.request(
         "/api/browser/managed/$conversationId/stop",
         method = "POST",
-        body = JSONObject().put("clientId", clientId).toString(),
+        body = managedTargetBody(clientId, target).toString(),
         expectedGatewayId = gatewayId,
       )
     }

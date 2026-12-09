@@ -47,18 +47,26 @@ struct BrowserLiveHeaderButton: View {
     }
 }
 
-/// Inline attention banner displayed above the chat composer when the managed browser
-/// requires human takeover (e.g., login, CAPTCHA, 2FA, payment confirmation).
-struct BrowserTakeoverBanner: View {
+struct ChatBrowserActivityCard: View {
     @Environment(\.mobileTheme) private var mobileTheme
 
     let status: BrowserPreviewStatus
     let isBusy: Bool
+    let onOpen: () -> Void
     let onTakeover: () -> Void
     let onStop: () -> Void
 
+    private var waiting: Bool { status.resolvedStatus == .needsUser }
+
     private var isChromeHandoff: Bool {
-        status.mode == .extension
+        waiting && status.mode == .extension
+    }
+
+    private var title: LocalizedStringKey {
+        if waiting { return "浏览器需要你接管" }
+        if status.resolvedStatus == .human { return "人工操作中" }
+        if status.assistanceId != nil { return "正在恢复浏览器操作" }
+        return "正在使用浏览器"
     }
 
     private var detailText: String {
@@ -76,13 +84,13 @@ struct BrowserTakeoverBanner: View {
         if !domain.isEmpty {
             return domain
         }
-        return "需要你在浏览器中完成登录或验证操作"
+        return waiting ? "需要你在浏览器中完成登录或验证操作" : ""
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Image(systemName: "hand.raised.fill")
+                Image(systemName: waiting ? "hand.raised" : "globe")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(mobileTheme.onAttention)
                     .frame(width: 32, height: 32)
@@ -90,22 +98,22 @@ struct BrowserTakeoverBanner: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("浏览器需要你接管")
+                    Text(title)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(mobileTheme.onAttention)
+                        .foregroundStyle(mobileTheme.foreground)
                         .lineLimit(1)
                     Text(verbatim: detailText)
                         .font(.caption)
-                        .foregroundStyle(mobileTheme.onAttention.opacity(0.85))
+                        .foregroundStyle(mobileTheme.secondary)
                         .lineLimit(2)
                 }
                 Spacer(minLength: 0)
             }
 
-            HStack(spacing: 8) {
-                if !isChromeHandoff {
-                Button(action: onTakeover) {
-                    Text("接管浏览器")
+            if !isChromeHandoff && !status.isPrivacyPaused {
+                HStack(spacing: 8) {
+                Button(action: waiting ? onTakeover : onOpen) {
+                    Text(waiting ? "接管浏览器" : "查看实时浏览器")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(mobileTheme.onAction)
                         .padding(.horizontal, 14)
@@ -115,8 +123,8 @@ struct BrowserTakeoverBanner: View {
                 .buttonStyle(.plain)
                 .disabled(isBusy)
                 .accessibilityIdentifier("browser-banner-takeover")
-                }
 
+                if waiting {
                 Button(action: onStop) {
                     Text("终止任务")
                         .font(.caption.weight(.semibold))
@@ -128,17 +136,19 @@ struct BrowserTakeoverBanner: View {
                 .buttonStyle(.plain)
                 .disabled(isBusy)
                 .accessibilityIdentifier("browser-banner-stop")
+                }
 
                 Spacer(minLength: 0)
+                }
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .background(
-            mobileTheme.attention,
+            mobileTheme.panel,
             in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous)
         )
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("browser-takeover-banner")
+        .accessibilityIdentifier(waiting ? "browser-takeover-banner" : "browser-activity-card")
     }
 }
