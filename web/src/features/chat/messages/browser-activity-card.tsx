@@ -2,7 +2,7 @@ import { ArrowUpRight, Globe, Hand, PanelsTopLeft } from 'lucide-react';
 import { projectBrowserActivityDetails, toolActivityId, type BrowserActivityDriver, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
 
 import { Button } from '@/components/ui/button';
-import { openBrowserActivity, useBrowserPreviewStatus, type BrowserPreviewStatus } from '@/features/browser-preview/managed-browser-control';
+import { isChromePreviewPaused, openBrowserActivity, useBrowserPreviewStatus, type BrowserPreviewStatus } from '@/features/browser-preview/managed-browser-control';
 import { parseToolResult } from '@/features/chat/tool-results/parse-tool-result';
 import { AttachmentRenderer } from '@/features/chat/attachments/attachment-renderer';
 import { attachmentFromDeliverable } from '@/features/chat/attachments/attachment-utils-core';
@@ -87,6 +87,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   if (!recordedActivity && !target) return null;
   const needsUser = target?.status === 'needs_user';
   const human = target?.status === 'human';
+  const chromePreviewPaused = isChromePreviewPaused(target);
   const resuming = target?.assistanceStatus === 'queued' || target?.assistanceStatus === 'resuming';
   const availableFiles = activity.files.filter(file => file.availability === 'available' && file.uri?.startsWith('media://outbound/'));
   const failedFiles = activity.files.filter(file => file.availability !== 'available');
@@ -102,16 +103,18 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
       : resuming ? (zh ? '正在恢复浏览器操作' : 'Resuming browser operation')
         : availableFiles.length ? (zh ? `已下载 ${availableFiles.length} 个文件` : `Downloaded ${availableFiles.length} ${availableFiles.length === 1 ? 'file' : 'files'}`)
           : failedFiles.length ? (zh ? '文件未能交付' : 'Files could not be delivered')
-            : issue ?? (activity.running || target ? (zh ? '正在浏览网页' : 'Browsing the web')
-              : activity.verified ? (zh ? '已浏览网页' : 'Browsed the web')
-                : activity.waitId ? (zh ? '曾请求人工操作' : 'Manual browser input was requested')
-                  : (zh ? '已使用浏览器' : 'Used the browser'));
+            : chromePreviewPaused ? (zh ? 'Chrome 预览已暂停' : 'Chrome preview paused')
+              : issue ?? (activity.running || target ? (zh ? '正在浏览网页' : 'Browsing the web')
+                : activity.verified ? (zh ? '已浏览网页' : 'Browsed the web')
+                  : activity.waitId ? (zh ? '曾请求人工操作' : 'Manual browser input was requested')
+                    : (zh ? '已使用浏览器' : 'Used the browser'));
   const action = needsUser && target.handoffBrowser === 'embedded' ? (zh ? '前往原标签' : 'Open original tab')
     : needsUser && target.mode === 'extension' ? (zh ? '在 Chrome 中继续' : 'Continue in Chrome')
       : needsUser ? (zh ? '我来操作' : 'Take over')
         : human ? (zh ? '返回浏览器' : 'Return to browser')
-          : target?.mode === 'extension' ? (zh ? '查看 Chrome' : 'View Chrome')
-            : (zh ? '查看浏览器' : 'View browser');
+          : chromePreviewPaused ? (zh ? '查看操作指引' : 'View instructions')
+            : target?.mode === 'extension' ? (zh ? '查看 Chrome' : 'View Chrome')
+              : (zh ? '查看浏览器' : 'View browser');
   const open = target && conversationId ? () => openBrowserActivity(conversationId, target, needsUser && target.mode === 'managed') : undefined;
 
   return (
