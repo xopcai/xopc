@@ -72,6 +72,33 @@ function createFixture() {
 afterEach(() => vi.useRealTimers());
 
 describe('ManagedBrowserLiveRuntime', () => {
+  it.each(['release', 'handback', 'expiry'] as const)('drops an in-flight private frame after %s', async (endLease) => {
+    const f = createFixture();
+    const actor = { actorKey: 'device:A', principalId: 'device', deviceName: 'A' };
+    const start = vi.mocked(f.handle.startScreencast);
+    try {
+      const taken = await f.runtime.takeover(f.conversationId, actor);
+      const finishPrivateCapture = start.mock.calls[0]![0];
+      if (endLease === 'release') f.runtime.release(f.conversationId, actor.actorKey, taken.controlEpoch);
+      else if (endLease === 'handback') f.runtime.handback(f.conversationId, actor.actorKey, taken.controlEpoch);
+      else {
+        const realNow = Date.now;
+        const expiryClock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + MANAGED_BROWSER_CONTROL_LEASE_MS + 1);
+        try { f.runtime.sweep(); } finally { expiryClock.mockRestore(); }
+      }
+
+      const otherFrame = f.runtime.waitForFrame(f.conversationId, 'device:B', 0, 2000);
+      await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+      finishPrivateCapture({ bytes: Uint8Array.of(1), width: 1280, height: 720, timestamp: Date.now() });
+      f.emitFrame(2);
+      const result = await otherFrame;
+      expect(result.kind).toBe('frame');
+      if (result.kind === 'frame') expect([...result.frame.bytes]).toEqual([0xff, 0xd8, 2, 0xff, 0xd9]);
+    } finally {
+      f.runtime.close();
+    }
+  });
+
   it('wakes waiting viewers immediately on screencast frame and enforces privacy pause during human takeover', async () => {
     const f = createFixture();
     try {

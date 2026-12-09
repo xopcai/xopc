@@ -264,7 +264,7 @@ describe('HarmonyOS v4/v5 mobile pairing protocol & XopcLinkTransport', () => {
     const transport = new XopcLinkTransport(mockNative);
     const key = '22'.repeat(32);
     const a = await transport.start(key, ['https://relay.xopc.ai/'], 'https://discovery.xopc.ai/pkarr');
-    const b = await transport.start(key.toUpperCase(), ['https://relay.xopc.ai'], 'https://discovery.xopc.ai/pkarr/');
+    const b = await transport.start(key.toUpperCase(), ['https://relay.xopc.ai'], 'https://DISCOVERY.xopc.ai/pkarr');
     const c = await transport.start(key, [' https://RELAY.xopc.ai/ '], 'https://discovery.xopc.ai/pkarr');
     expect(b.runtimeKey).toBe(a.runtimeKey);
     expect(c.runtimeKey).toBe(a.runtimeKey);
@@ -272,6 +272,23 @@ describe('HarmonyOS v4/v5 mobile pairing protocol & XopcLinkTransport', () => {
     const other = await transport.start(key, ['https://relay-b.xopc.ai/'], 'https://discovery.xopc.ai/pkarr');
     expect(other.runtimeKey).not.toBe(a.runtimeKey);
     expect(startCount).toBe(2);
+  });
+
+  it('keeps case-sensitive discovery paths, trailing slashes and query values separate', async () => {
+    const mockNative: XopcLinkNativeModule = {
+      start: vi.fn(async () => JSON.stringify({ ok: true, clientEndpointId: '11'.repeat(32), localGuardToken: 'guard' })),
+      ensurePeerProxy: vi.fn(async () => '{"ok":false}'),
+      notifyNetworkChanged: vi.fn(async () => '{"ok":true}'),
+      peerPath: vi.fn(async () => '{"ok":true,"path":null}'),
+      close: vi.fn(async () => {}),
+    };
+    const transport = new XopcLinkTransport(mockNative);
+    const addresses = ['TeamA?Key=AbC', 'teama?Key=AbC', 'TeamA/?Key=AbC', 'TeamA?Key=abc'];
+    const runtimes = await Promise.all(addresses.map(path =>
+      transport.start('22'.repeat(32), ['https://relay.xopc.ai/'], `https://discovery.xopc.ai/${path}`),
+    ));
+    expect(new Set(runtimes.map(runtime => runtime.runtimeKey)).size).toBe(addresses.length);
+    expect(mockNative.start).toHaveBeenCalledTimes(addresses.length);
   });
 
   it('classifies P2P loopback proxy origins as remote rather than loopback', () => {

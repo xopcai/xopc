@@ -5545,13 +5545,13 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val browserStatusBanner = LocalBrowserPreviewStatus.current
   val browserTakeoverAction = LocalBrowserPreviewTakeover.current
   val browserStopTaskAction = LocalBrowserPreviewStopTask.current
-  val showBrowserTakeoverBanner = browserStatusBanner?.available == true &&
-    browserStatusBanner.status == "needs_user" &&
-    browserTakeoverAction != null &&
-    browserStopTaskAction != null &&
+  val showBrowserTakeoverBanner = shouldShowBrowserTakeoverBanner(
+    browserStatusBanner,
+    hasManagedActions = browserTakeoverAction != null && browserStopTaskAction != null,
+  ) &&
     connection.clarification == null &&
     connection.activeSecretRequest == null
-  if (showBrowserTakeoverBanner) {
+  if (showBrowserTakeoverBanner && browserStatusBanner != null) {
     Box(
       modifier = Modifier
         .align(Alignment.BottomCenter)

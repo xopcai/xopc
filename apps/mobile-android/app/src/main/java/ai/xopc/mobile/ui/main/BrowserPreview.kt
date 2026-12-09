@@ -293,12 +293,13 @@ internal fun BrowserPreviewHost(
   val fallbackTitle = stringResource(R.string.browser_preview_open)
   val available = previewStatus?.available == true
   val detectedMode = previewStatus?.mode ?: "extension"
+  val chromeNeedsUser = detectedMode == "extension" && previewStatus?.status == "needs_user"
   val conversationTitle = connection.conversations.find { it.id == conversationId }?.title ?: fallbackTitle
   val sessionAutoKey = conversationId?.let { id ->
     "$id:${previewStatus?.browserSessionId?.takeIf { it.isNotBlank() } ?: detectedMode}"
   }
 
-  LaunchedEffect(available, previewStatus?.status, sessionAutoKey, selection) {
+  LaunchedEffect(available, previewStatus?.status, sessionAutoKey, selection, chromeNeedsUser) {
     if (conversationId == null) return@LaunchedEffect
     if (!available || previewStatus?.status == "ended") {
       val prefix = "$conversationId:"
@@ -308,7 +309,10 @@ internal fun BrowserPreviewHost(
       return@LaunchedEffect
     }
     // Chrome-extension handoffs happen on the source computer; there is no remote stream to show.
-    if (detectedMode == "extension" && previewStatus?.status == "needs_user") return@LaunchedEffect
+    if (chromeNeedsUser) {
+      if (selection?.conversationId == conversationId && selection?.mode == "extension") selection = null
+      return@LaunchedEffect
+    }
     if (selection == null && sessionAutoKey != null && sessionAutoKey !in dismissedAutoOpenKeys) {
       selection = PreviewSelection(
         conversationId = conversationId,
@@ -320,7 +324,7 @@ internal fun BrowserPreviewHost(
     }
   }
 
-  val open: (() -> Unit)? = if (available && conversationId != null) {
+  val open: (() -> Unit)? = if (available && !chromeNeedsUser && conversationId != null) {
     {
       val prefix = "$conversationId:"
       dismissedAutoOpenKeys = dismissedAutoOpenKeys.filterNot { it.startsWith(prefix) }.toSet()
@@ -445,21 +449,29 @@ internal fun BrowserPreviewHeaderButton(
   }
 }
 
+internal fun shouldShowBrowserTakeoverBanner(
+  status: BrowserPreviewStatus?,
+  hasManagedActions: Boolean,
+): Boolean = status?.available == true && status.status == "needs_user" &&
+  (status.mode == "extension" || hasManagedActions)
+
 @Composable
 internal fun BrowserTakeoverBanner(
   status: BrowserPreviewStatus,
-  onTakeover: () -> Unit,
-  onStopTask: () -> Unit,
+  onTakeover: (() -> Unit)?,
+  onStopTask: (() -> Unit)?,
   modifier: Modifier = Modifier,
 ) {
   val attention = LocalAttentionColors.current
   val domain = remember(status.url) { extractTrustedHost(status.url) }
-  val subtitle = remember(domain, status.reason) {
+  val managedSubtitle = remember(domain, status.reason) {
     listOfNotNull(
       domain.takeIf(String::isNotBlank),
       status.reason?.takeIf(String::isNotBlank),
     ).joinToString(" · ")
   }
+  val isChromeHandoff = status.mode == "extension"
+  val subtitle = if (isChromeHandoff) stringResource(R.string.browser_preview_chrome_handoff_hint) else managedSubtitle
 
   Surface(
     shape = themedCorners(16),
@@ -507,24 +519,26 @@ internal fun BrowserTakeoverBanner(
           }
         }
       }
-      Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Button(
-          onClick = onTakeover,
-          modifier = Modifier.weight(1f).height(40.dp).testTag("browser-takeover-banner-action"),
-          contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+      if (!isChromeHandoff && onTakeover != null && onStopTask != null) {
+        Row(
+          Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text(stringResource(R.string.browser_preview_takeover), maxLines = 1)
-        }
-        TextButton(
-          onClick = onStopTask,
-          modifier = Modifier.height(40.dp).testTag("browser-takeover-banner-stop"),
-          colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-        ) {
-          Text(stringResource(R.string.browser_preview_stop_task_full), maxLines = 1)
+          Button(
+            onClick = onTakeover,
+            modifier = Modifier.weight(1f).height(40.dp).testTag("browser-takeover-banner-action"),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+          ) {
+            Text(stringResource(R.string.browser_preview_takeover), maxLines = 1)
+          }
+          TextButton(
+            onClick = onStopTask,
+            modifier = Modifier.height(40.dp).testTag("browser-takeover-banner-stop"),
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+          ) {
+            Text(stringResource(R.string.browser_preview_stop_task_full), maxLines = 1)
+          }
         }
       }
     }

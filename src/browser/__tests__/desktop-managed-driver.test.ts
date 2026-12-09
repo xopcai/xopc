@@ -39,6 +39,38 @@ describe('DesktopManagedBrowserDriver & Electron native WebContentsView routing'
     } as any;
   }
 
+  it('delivers a capture only to focus subscriptions that were present when it started', async () => {
+    const frame = { data: '', width: 1280, height: 720, url: 'https://example.test', title: 'Example' };
+    const pending = Promise.withResolvers<typeof frame & { focus: { editable: boolean; inputType: string } }>();
+    let captureCount = 0;
+    const invoke = vi.fn(async ({ arguments: args }: { arguments: Record<string, unknown> }) => {
+      const data = args.op !== 'captureFrame' ? {} : {
+        frame: captureCount++ === 0 ? await pending.promise : { ...frame, focus: { editable: true, inputType: 'email' } },
+      };
+      return { content: [{ type: 'json', value: { ok: true, ...data } }] };
+    });
+    const driver = new DesktopManagedBrowserDriver({ endpointTools: makeEndpointTools(invoke),
+      endpointId: 'ep-electron-local', getConfig: () => BrowserConfigSchema.parse(undefined) });
+    await driver.createSession('session');
+    const handle = driver.getLiveHandle('session')!;
+    const oldOwner = vi.fn();
+    const nextOwner = vi.fn();
+    const stopOld = await handle.startFocusProbe!(oldOwner);
+    const stopCast = await handle.startScreencast(() => {});
+    await stopOld();
+    const stopNext = await driver.getLiveHandle('session')!.startFocusProbe!(nextOwner);
+    try {
+      pending.resolve({ ...frame, focus: { editable: true, inputType: 'password' } });
+      await vi.waitFor(() => expect(nextOwner).toHaveBeenCalledWith({ editable: true, inputType: 'email' }));
+      expect(nextOwner).toHaveBeenCalledOnce();
+      expect(oldOwner).not.toHaveBeenCalled();
+    } finally {
+      await stopNext();
+      await stopCast();
+      await driver.closeSession('session');
+    }
+  });
+
   it('selects native DesktopManagedBrowserDriver automatically inside Electron for default built-in browser', async () => {
     process.env.XOPC_SERVICE_MARKER = 'electron';
     const endpoints = makeEndpointTools();
