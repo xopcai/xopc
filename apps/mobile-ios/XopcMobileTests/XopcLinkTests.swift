@@ -264,8 +264,10 @@ struct XopcLinkTests {
         }
         Issue.record("Revoked device could still access the sessions route")
     }
+}
 
-    private func buildV5Link(includeOrigin: Bool, includeDiscovery: Bool) -> String {
+private extension XopcLinkTests {
+    func buildV5Link(includeOrigin: Bool, includeDiscovery: Bool) -> String {
         var bytes: [UInt8] = [5]
         bytes.append(contentsOf: [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x41, 0x11, 0x81, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11])
         bytes.append(contentsOf: [UInt8](repeating: 0x07, count: 32))
@@ -297,7 +299,7 @@ struct XopcLinkTests {
         return "https://link.xopc.ai/c#\(encoded)"
     }
 
-    private func appendAscii(to bytes: inout [UInt8], _ value: String) {
+    func appendAscii(to bytes: inout [UInt8], _ value: String) {
         let utf8 = Array(value.utf8)
         bytes.append(contentsOf: [UInt8((utf8.count >> 8) & 0xFF), UInt8(utf8.count & 0xFF)])
         bytes.append(contentsOf: utf8)

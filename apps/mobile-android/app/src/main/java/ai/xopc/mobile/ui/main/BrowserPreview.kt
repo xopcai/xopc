@@ -363,7 +363,7 @@ internal fun BrowserPreviewHost(
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (_: Exception) {
-          android.widget.Toast.makeText(context, R.string.browser_preview_stop_failed, android.widget.Toast.LENGTH_SHORT).show()
+          xopcShowToast(context, R.string.browser_preview_stop_failed)
         }
       }
     }

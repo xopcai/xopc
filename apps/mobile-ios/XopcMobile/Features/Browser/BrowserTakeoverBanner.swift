@@ -56,16 +56,24 @@ struct ChatBrowserActivityCard: View {
     let onTakeover: () -> Void
     let onStop: () -> Void
 
-    private var waiting: Bool { status.resolvedStatus == .needsUser }
+    private var waiting: Bool {
+        status.resolvedStatus == .needsUser
+    }
 
     private var needsSourceDevice: Bool {
         waiting && status.mode == .extension
     }
 
     private var title: LocalizedStringKey {
-        if waiting { return "浏览器需要你接管" }
-        if status.resolvedStatus == .human { return "人工操作中" }
-        if status.assistanceId != nil { return "正在恢复浏览器操作" }
+        if waiting {
+            return "浏览器需要你接管"
+        }
+        if status.resolvedStatus == .human {
+            return "人工操作中"
+        }
+        if status.assistanceId != nil {
+            return "正在恢复浏览器操作"
+        }
         return "正在使用浏览器"
     }
 
@@ -115,7 +123,7 @@ struct ChatBrowserActivityCard: View {
                 Spacer(minLength: 0)
             }
 
-            if !needsSourceDevice && !status.isPrivacyPaused {
+            if !needsSourceDevice, !status.isPrivacyPaused {
                 HStack(spacing: 8) {
                     Button(action: waiting ? onTakeover : onOpen) {
                         Text(waiting ? "接管浏览器" : "查看实时浏览器")
