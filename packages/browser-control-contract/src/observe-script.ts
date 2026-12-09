@@ -35,6 +35,7 @@ export type EmbeddedDomOperation =
   | { op: 'observe'; maxNodes?: number; maxTextLength?: number }
   | { op: 'resolve'; target: BrowserSemanticTarget }
   | { op: 'inspect'; ref: string; scrollIntoView?: boolean; forAction?: 'click' | 'hover' | 'fill' | 'select' | 'check' | 'press' | 'scroll' }
+  | { op: 'activate'; ref: string; scrollIntoView: true; forAction: 'click' | 'check' }
   | { op: 'prepare_fill'; ref: string }
   | { op: 'apply_select'; ref: string; value: string }
   | { op: 'scroll'; ref?: string; deltaY: number }
@@ -402,7 +403,7 @@ export function runEmbeddedDomOperation(input: EmbeddedDomOperation): unknown {
     return { matches: 1, node: buildNode(matches[0], 240) };
   }
 
-  if (input.op === 'inspect') {
+  if (input.op === 'inspect' || input.op === 'activate') {
     const el = lookupRef(input.ref);
     if (!el) return { found: false, reason: 'not_found' } satisfies EmbeddedDomInspectResult;
     if (input.scrollIntoView) {
@@ -461,6 +462,13 @@ export function runEmbeddedDomOperation(input: EmbeddedDomOperation): unknown {
           obstructingTag: hit.tagName.toLowerCase(),
         } satisfies EmbeddedDomInspectResult;
       }
+    }
+    if (input.op === 'activate') {
+      if (typeof (el as HTMLElement).click !== 'function') {
+        return { found: false, reason: 'not_found' } satisfies EmbeddedDomInspectResult;
+      }
+      (el as HTMLElement).click();
+      return { found: true } satisfies EmbeddedDomInspectResult;
     }
     return {
       found: true,

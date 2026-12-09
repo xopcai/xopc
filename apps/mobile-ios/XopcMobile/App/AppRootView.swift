@@ -2062,7 +2062,7 @@ struct AppRootView: View {
         let assistantID = assistantAgent.record(using: configuration)?.conversationId
         appState.openPushTarget(target, assistantConversationID: assistantID, defaultAgentID: defaultAgentID)
         if target.isBrowserTakeover, let id = target.conversationId, MobilePushClick.validID(id) {
-            browserLive.openTakeoverDirectly(conversationID: id)
+            Task { await browserLive.refreshStatus(for: id) }
         }
         if target.kind == "chat" || target.kind == "work_discovery" || target.isBrowserTakeover,
            let id = target.conversationId, MobilePushClick.validID(id),

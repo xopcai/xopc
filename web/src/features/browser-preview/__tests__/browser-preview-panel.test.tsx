@@ -7,23 +7,93 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { useGatewayRealtimeStore } from '@/stores/gateway-realtime-store';
 
 import { BrowserPreviewPanel } from '../browser-preview-panel';
+import type { BrowserPreviewStatus } from '../managed-browser-control';
 
 const realtime = vi.hoisted(() => ({
   send: vi.fn(),
   listen: vi.fn<(listener: (message: BrowserPreviewServerMessage) => void) => () => void>(),
 }));
+const preview = vi.hoisted(() => ({ data: undefined as BrowserPreviewStatus | undefined }));
 vi.mock('@/features/gateway/gateway-realtime', () => ({
   sendGatewayBrowserPreview: realtime.send,
   listenGatewayBrowserPreview: realtime.listen,
 }));
 vi.mock('../managed-browser-control', async importOriginal => ({
   ...await importOriginal<typeof import('../managed-browser-control')>(),
-  useBrowserPreviewStatus: () => ({ data: undefined }),
+  useBrowserPreviewStatus: () => preview,
 }));
 
 beforeEach(() => {
+  preview.data = undefined;
   realtime.send.mockClear();
   realtime.listen.mockReset().mockReturnValue(() => {});
+});
+
+it('follows Chrome navigation with a fresh request and pauses at sensitive pages', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  useGatewayRealtimeStore.setState({ connectionState: 'connected' });
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const render = () => act(async () => root.render(<BrowserPreviewPanel conversationId="conversation" />));
+  const target = {
+    available: true, mode: 'extension', status: 'running', url: 'https://example.org',
+    browserSessionId: 'session-1', runId: 'run-1', previewTargetId: 'page-1',
+  } satisfies BrowserPreviewStatus;
+  const requests = () => realtime.send.mock.calls.map(([message]) => message).filter(message => message.type === 'view');
+  try {
+    preview.data = target;
+    await render();
+    const { requestId } = requests()[0];
+    const receive = realtime.listen.mock.calls[0][0];
+    await act(async () => receive({ type: 'closed', requestId, reason: 'ended' }));
+    preview.data = { ...target };
+    await render();
+    expect(requests()).toHaveLength(1);
+
+    preview.data = { ...target, previewTargetId: 'page-2' };
+    await render();
+    expect(requests()).toHaveLength(2);
+    expect(requests()[1].requestId).not.toBe(requestId);
+    const receiveSecond = realtime.listen.mock.calls[1][0];
+    await act(async () => receiveSecond({ type: 'waiting', requestId: requests()[1].requestId, origin: target.url }));
+    expect(container.textContent).toMatch(/工具栏|toolbar/);
+
+    preview.data = { ...target, previewTargetId: 'page-3', privacyPaused: true };
+    await render();
+    expect(requests()).toHaveLength(2);
+    expect(container.textContent).toMatch(/敏感输入|sensitive inputs/);
+    expect(container.querySelector('video, button')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    useGatewayRealtimeStore.setState({ connectionState: 'disconnected' });
+    hidden.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('requests snapshot previews after Chrome approval when WebRTC is unavailable', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('RTCPeerConnection', undefined);
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  useGatewayRealtimeStore.setState({ connectionState: 'connected' });
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root.render(<BrowserPreviewPanel conversationId="conversation" />));
+    const { requestId } = realtime.send.mock.calls[0][0];
+    expect(realtime.send.mock.calls.map(([message]) => message.type)).toEqual(['view']);
+    const receive = realtime.listen.mock.calls[0][0];
+    await act(async () => receive({ type: 'waiting', requestId, origin: 'https://example.org' }));
+    expect(realtime.send.mock.calls.map(([message]) => message.type)).toEqual(['view']);
+    await act(async () => receive({ type: 'accepted', requestId }));
+    expect(realtime.send).toHaveBeenCalledWith({ type: 'quality', requestId, quality: 'snapshot' });
+    expect(realtime.send.mock.calls.some(([message]) => message.type === 'signal')).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    useGatewayRealtimeStore.setState({ connectionState: 'disconnected' });
+    hidden.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });
 
 it('keeps the preview across tab switches and releases media when the page is left', async () => {

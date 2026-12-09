@@ -60,7 +60,7 @@ import { XopcChatPromptViewModel } from '../viewmodel/chatPromptViewModel';
 import { XopcConnectionWaitViewModel } from '../viewmodel/connectionWaitViewModel';
 import { XopcChatPrompt } from './ChatPrompt';
 import { XopcSecretRequestCard } from './SecretRequestCard';
-import { XopcBrowserTakeoverBanner } from './BrowserTakeoverBanner';
+import { XopcChatBrowserActivityCard } from './BrowserTakeoverBanner';
 import { BrowserLiveStatus } from '../common/browserLiveCoordinate';
 import { browserLiveController, XopcBrowserLiveController } from '../service/browserLiveAccess';
 import { XopcChatConnectionWait } from './ChatConnectionWait';
@@ -2121,6 +2121,23 @@ export struct XopcChatView {
             }.width('100%').padding({ top: 6 })
           }
           this.handoffOutgoingBanner()
+          if (this.activeBrowserStatus && this.activeBrowserStatus.available && this.activeBrowserStatus.status !== 'ended') {
+            XopcChatBrowserActivityCard({
+              status: this.activeBrowserStatus,
+              busy: this.browserLive.busyAction !== '',
+              onOpen: (): void => {
+                this.dismissComposer();
+                void this.browserLive.openWatch(this.chat.selectedId);
+              },
+              onTakeover: (): void => {
+                this.dismissComposer();
+                void this.browserLive.startTakeover(this.chat.selectedId, this.activeBrowserStatus);
+              },
+              onStopTask: (): void => {
+                void this.browserLive.stopTask(this.chat.selectedId, this.activeBrowserStatus);
+              }
+            })
+          }
           Column().id('chat-bottom-clearance').width('100%')
             .height(this.bottomRegionHeight + 12)
         }.width('100%')
@@ -2232,21 +2249,6 @@ export struct XopcChatView {
           onClearError: (): void => {
             this.chat.clearSecretRequestError();
           },
-        })
-      }.width('calc(100% - 24vp)').margin({ top: 4, bottom: 8 })
-    }
-    if (this.activeBrowserStatus && this.activeBrowserStatus.available && this.activeBrowserStatus.status === 'needs_user') {
-      Column() {
-        XopcBrowserTakeoverBanner({
-          status: this.activeBrowserStatus,
-          busy: this.browserLive.busyAction !== '',
-          onTakeover: (): void => {
-            this.dismissComposer();
-            void this.browserLive.startTakeover(this.chat.selectedId);
-          },
-          onStopTask: (): void => {
-            void this.browserLive.stopTask(this.chat.selectedId);
-          }
         })
       }.width('calc(100% - 24vp)').margin({ top: 4, bottom: 8 })
     }
@@ -2729,7 +2731,8 @@ export struct XopcChatView {
 
   @Builder
   browserPreviewButton() {
-    if (this.activeBrowserStatus && this.activeBrowserStatus.available && this.activeBrowserStatus.status !== 'ended') {
+    if (this.activeBrowserStatus && this.activeBrowserStatus.available && this.activeBrowserStatus.status !== 'ended'
+      && !(this.activeBrowserStatus.mode === 'extension' && this.activeBrowserStatus.status === 'needs_user')) {
       Stack({ alignContent: Alignment.TopEnd }) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.desktop'))
@@ -2743,7 +2746,7 @@ export struct XopcChatView {
         .onClick((): void => {
           this.dismissComposer();
           if (this.activeBrowserStatus?.status === 'needs_user') {
-            void this.browserLive.startTakeover(this.chat.selectedId);
+            void this.browserLive.startTakeover(this.chat.selectedId, this.activeBrowserStatus);
           } else {
             void this.browserLive.openWatch(this.chat.selectedId);
           }

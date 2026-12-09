@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 
 import { wrapToolsWithProtection } from '../executor.js';
+import { ToolConcurrencyController } from '../concurrency.js';
 
 function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void;
@@ -27,6 +28,25 @@ function makeTool(name: string, events: string[], gate?: Promise<void>, metadata
 }
 
 describe('tool concurrency wrapper', () => {
+  it('serializes delegated exclusive calls inside the parent lease and queues unrelated calls', async () => {
+    const lock = new ToolConcurrencyController();
+    const events: string[] = [];
+    const gate = deferred();
+    const parent = lock.run('exclusive', async () => {
+      await Promise.all([
+        lock.run('exclusive', async () => { events.push('first'); await gate.promise; }),
+        lock.run('exclusive', async () => { events.push('second'); }),
+      ]);
+      events.push('parent finished');
+    });
+    const outsider = lock.run('exclusive', async () => { events.push('unrelated'); });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(events).toEqual(['first']);
+    gate.resolve();
+    await Promise.all([parent, outsider]);
+    expect(events).toEqual(['first', 'second', 'parent finished', 'unrelated']);
+  });
+
   it('runs supportsParallel read-only tools concurrently', async () => {
     const events: string[] = [];
     const gate = deferred<void>();

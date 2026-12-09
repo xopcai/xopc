@@ -232,7 +232,7 @@ export class GatewayService {
         available,
         mode: 'extension' as const,
         interactive: false,
-        webrtcAvailable: available,
+        webrtcAvailable: available && !target?.privacyPaused,
         status: available ? ('running' as const) : ('ended' as const),
         runId: target?.runId,
         browserSessionId: target?.browserSessionId,
@@ -241,7 +241,7 @@ export class GatewayService {
         viewport: { width: 1280, height: 720, dpr: 1, preset: 'desktop' as const, version: 1 },
         ownControl: false,
         controlEpoch: 0,
-        privacyPaused: false,
+        privacyPaused: target?.privacyPaused ?? false,
       };
       this.realtime.broker.publish(`session:${conversationId}`, 'browser.live.updated', payload);
       this.realtime.broker.publish('sessions', 'browser.live.updated', payload);

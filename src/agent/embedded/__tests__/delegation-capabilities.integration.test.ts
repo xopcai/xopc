@@ -28,6 +28,7 @@ import { runXopcEmbeddedTurn } from '../run-turn.js';
 import { InMemoryTranscriptRuntime } from '../transcript-runtime.js';
 import { evictEmbeddedSessionRunner } from '../session-runner.js';
 import { createDelegateTool } from '../../tools/delegate-tool.js';
+import { wrapToolsWithProtection } from '../../tools/executor.js';
 import { withCoreToolExposure } from '../../tools/toolExposure.js';
 import { createAgentTurnPolicy } from '../../orchestration/agent-turn-policy.js';
 import type { MessageBus } from '../../../infra/bus/index.js';
@@ -121,7 +122,7 @@ it('can navigate on the first browser subagent turn when the parent browser tool
 
   try {
     await runXopcEmbeddedTurn({ conversationId, runId: 'parent-run', workspaceDir: root,
-      model, modelRef: 'openai/gpt-4.1', tools: [browserTool, delegate], systemPrompt: 'Delegate browser interaction.',
+      model, modelRef: 'openai/gpt-4.1', tools: wrapToolsWithProtection([browserTool, delegate]), systemPrompt: 'Delegate browser interaction.',
       userMessage: { role: 'user', content: 'Open the registration form', timestamp: Date.now() },
       transcriptRuntime, timeoutMs: 15000 });
     const delegation = (await transcriptRuntime.loadMessages()).find(message => message.role === 'toolResult');
