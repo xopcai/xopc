@@ -15,6 +15,19 @@ export interface XopcLinkPathSnapshot {
   rttMs?: number;
 }
 
+function normalizeLinkUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '').toLowerCase();
+}
+
+/**
+ * Runtimes are keyed by identity + relay set + discovery. URLs are normalized (trim, trailing slash, case) so
+ * equivalent configs never spawn two clients that share one EndpointId and evict each other on the relay.
+ */
+export function xopcLinkRuntimeKey(secretKeyHex: string, relayUrls: string[], discoveryUrl: string): string {
+  const relays = Array.from(new Set(relayUrls.map(normalizeLinkUrl).filter((item: string): boolean => item.length > 0))).sort();
+  return secretKeyHex.toLowerCase() + '|' + relays.join(',') + '|' + normalizeLinkUrl(discoveryUrl);
+}
+
 export interface XopcLinkStartResult {
   clientEndpointId: string;
   localGuardToken: string;
@@ -180,7 +193,7 @@ export class XopcLinkTransport {
     if (!this.nativeModule || !this.isNativeAvailable()) {
       throw new Error('XOPC_LINK_NATIVE_UNAVAILABLE');
     }
-    const runtimeKey = secretKeyHex.toLowerCase() + '|' + discoveryUrl;
+    const runtimeKey = xopcLinkRuntimeKey(secretKeyHex, relayUrls, discoveryUrl);
     const existing = this.runtimes.get(runtimeKey);
     if (existing) {
       this.lastRuntimeKey = runtimeKey;
