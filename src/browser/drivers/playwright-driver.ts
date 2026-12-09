@@ -72,6 +72,7 @@ export interface PlaywrightConnection {
 
 export interface PlaywrightDriverOptions {
   connect: () => Promise<PlaywrightConnection>;
+  activityDriver?: 'cdp' | 'remote';
   isolateSessions?: boolean;
   maxNodes: number;
   maxCharacters: number;
@@ -782,6 +783,8 @@ export class PlaywrightDriver implements BrowserDriver {
   }
 
   constructor(private readonly options: PlaywrightDriverOptions) {}
+
+  get activityDriver() { return this.options.activityDriver; }
 
   get abortClosesSession(): boolean { return this.options.isolateSessions === true; }
 

@@ -4,6 +4,7 @@ import type {
   ManagedViewportPreset,
   RemoteFocusInfo,
 } from '@xopcai/browser-control-contract';
+import type { BrowserActivityDriver } from '@xopcai/gateway-contract';
 import {
   BROWSER_PREVIEW_LEASE_MS,
   type BrowserPreviewQuality,
@@ -48,6 +49,7 @@ export interface ManagedBrowserLiveSnapshot {
   webrtcAvailable: boolean;
   status: 'running' | 'needs_user' | 'human' | 'ended';
   runId?: string;
+  driver?: BrowserActivityDriver;
   browserSessionId?: string;
   browserTabId?: string;
   assistanceId?: string;
@@ -113,6 +115,7 @@ interface WebRtcViewerSession {
 interface ManagedLiveEntry {
   conversationId: string;
   runId?: string;
+  driver?: BrowserActivityDriver;
   browserSessionId: string;
   handle: ManagedBrowserLiveHandle;
   url: string;
@@ -216,7 +219,7 @@ export class ManagedBrowserLiveRuntime {
 
   setSource(
     conversationId: string,
-    source: { browserSessionId: string; handle: ManagedBrowserLiveHandle; url: string; title: string },
+    source: { browserSessionId: string; handle: ManagedBrowserLiveHandle; url: string; title: string; driver?: BrowserActivityDriver },
   ): void {
     const existing = this.entries.get(conversationId);
     const runId = this.deps.getActiveRunId?.(conversationId);
@@ -233,6 +236,7 @@ export class ManagedBrowserLiveRuntime {
     const entry: ManagedLiveEntry = {
       conversationId,
       runId,
+      driver: source.driver,
       browserSessionId: source.browserSessionId,
       handle: source.handle,
       url: source.url,
@@ -329,6 +333,7 @@ export class ManagedBrowserLiveRuntime {
       webrtcAvailable: typeof entry.handle.createWebRtcPublisher === 'function',
       status: state,
       ...(entry.runId ? { runId: entry.runId } : {}),
+      ...(entry.driver ? { driver: entry.driver } : {}),
       browserSessionId: entry.browserSessionId,
       browserTabId: entry.handle.getActiveTabId?.(),
       assistanceId: openWait?.id,
@@ -704,9 +709,11 @@ export class ManagedBrowserLiveRuntime {
     afterSeq: number,
     timeoutMs = 1200,
     signal?: AbortSignal,
+    browserSessionId?: string,
   ): Promise<ManagedBrowserFrameResult> {
     const entry = this.entries.get(conversationId);
-    if (!entry || entry.closed || !this.available(conversationId)) return { kind: 'unavailable' };
+    if (!entry || entry.closed || (browserSessionId && browserSessionId !== entry.browserSessionId)
+      || !this.available(conversationId)) return { kind: 'unavailable' };
     this.expireControlLeaseIfNeeded(entry);
     if (entry.controlOwner && entry.controlOwner.actorKey !== actorKey) {
       return { kind: 'privacy_paused' };

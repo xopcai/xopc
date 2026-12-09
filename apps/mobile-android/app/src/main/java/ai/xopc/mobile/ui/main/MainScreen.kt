@@ -5343,7 +5343,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             }
           }
         }
-        if (showBrowserActivity && browserStatus != null) item(key = "assistant-browser-activity") {
+        if (showBrowserActivity) item(key = "assistant-browser-activity") {
           BrowserActivityCard(
             status = browserStatus,
             onOpen = browserOpenAction,

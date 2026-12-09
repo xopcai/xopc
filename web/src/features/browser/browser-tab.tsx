@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowRight, Bot, ExternalLink, Globe, Hand, Info, KeyRound, 
 import { useContext, useEffect, useRef, useState } from 'react';
 
 import { WorkspaceTreeControlContext } from '@/features/right-workspace/workspace-context';
-import { useManagedBrowserControl } from '@/features/browser-preview/managed-browser-control';
+import { useBrowserPreviewStatus, useManagedBrowserControl } from '@/features/browser-preview/managed-browser-control';
 import { ManagedBrowserSurface } from '@/features/browser-preview/managed-browser-view';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
@@ -55,6 +55,9 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   const api = window.electronAPI?.browser;
   const managedState = state?.managed;
   const managedAttached = Boolean(managedState && managedState.status !== 'idle');
+  const { data: browserPreview } = useBrowserPreviewStatus(active && !managedAttached && Boolean(state?.id) ? scope : null);
+  const embeddedWait = browserPreview?.status === 'needs_user' && browserPreview.handoffBrowser === 'embedded'
+    && state && state.id === browserPreview.browserTabId ? browserPreview : undefined;
   const managed = useManagedBrowserControl(scope, tab.id, active && managedAttached, managedState?.sessionId);
   const managedStatus = managed.status;
   const managedActive = managedAttached && (!managed.resolved || Boolean(managedStatus));
@@ -184,7 +187,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
 
   async function handleResume() {
     if (!api?.resume || !state) return;
-    const targetConversation = state.control?.conversationId ?? focusedConversationId;
+    const targetConversation = embeddedWait ? scope : state.control?.conversationId ?? focusedConversationId;
     if (!targetConversation) return;
     setError('');
     setBusyAction(true);
@@ -192,7 +195,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
       const res = await api.resume({
         tabId: state.id,
         conversationId: targetConversation,
-        waitId: state.control?.assistanceWaitId,
+        waitId: embeddedWait?.assistanceId ?? state.control?.assistanceWaitId,
         mode: state.control?.mode ?? grantMode,
       });
       if (!res.ok && !res.cancelled) setError(res.message);
@@ -359,7 +362,15 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
         </div>
       ) : null}
 
-      {controlState && controlState.status !== 'idle' ? (
+      {embeddedWait ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-surface-inset px-3 py-2 text-xs">
+          <span role="status">{embeddedWait.reason || (zh ? '请在此页面完成操作。' : 'Complete the required step on this page.')}</span>
+          <button type="button" disabled={busyAction} onClick={() => void handleResume()}
+            className="h-7 rounded-md bg-accent px-2 font-medium text-white disabled:opacity-50">
+            {zh ? '交还给 Agent' : 'Return control to Agent'}
+          </button>
+        </div>
+      ) : controlState && controlState.status !== 'idle' ? (
         <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-surface-inset px-3 py-2 text-xs text-fg">
           <div className="flex min-w-0 items-center gap-1.5">
             {controlState.status === 'cross_origin_blocked' ? <ShieldAlert className="size-3.5 shrink-0 text-amber-500" /> : <Bot className="size-3.5 shrink-0 text-accent" />}
@@ -436,7 +447,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
         </div>
       ) : null}
 
-      {error || managed.error ? <p role="alert" className="border-b border-edge px-3 py-2 text-sm text-fg-muted">{error || managed.error}</p> : null}
+      {error ? <p role="alert" className="border-b border-edge px-3 py-2 text-sm text-fg-muted">{error}</p> : null}
       {state?.notice ? <p role="status" className="border-b border-edge px-3 py-2 text-xs text-fg-muted">{state.notice}</p> : null}
       {chooseSearch ? <div role="dialog" aria-label={zh ? '选择搜索引擎' : 'Choose a search engine'} className="border-b border-edge p-4 text-sm"><p>{zh ? '选择搜索引擎后才会提交这次搜索。' : 'Choose where to send this search.'}</p><div className="mt-3 flex gap-3">{(['duckduckgo', 'google', 'bing'] as const).map((value) => <button key={value} type="button" className="rounded-lg border border-edge px-3 py-2 hover:bg-surface-hover" onClick={() => { setEngine(value); void navigate(value); }}>{value === 'duckduckgo' ? 'DuckDuckGo' : value === 'google' ? 'Google' : 'Bing'}</button>)}<button type="button" onClick={() => setChooseSearch(false)}>{zh ? '取消' : 'Cancel'}</button></div></div> : null}
       <div ref={content} className="relative min-h-0 flex-1 overflow-hidden bg-surface-base" data-browser-surface>
@@ -458,7 +469,12 @@ export function useBrowserEvents() {
     } else if (event.kind === 'focus-address') {
       window.dispatchEvent(new CustomEvent('browser-focus-address', { detail: event.workspaceTabId }));
     } else if (event.kind === 'open-managed-tab') {
-      useRightWorkspaceStore.getState().openManagedBrowserTab(event.workspaceTabId, event.scope, event.title, event.url, false);
+      const workspace = useRightWorkspaceStore.getState();
+      const pane = workspace.panes[event.scope];
+      const editing = document.activeElement?.closest('input, textarea, [contenteditable="true"]');
+      const reveal = useChatSessionStore.getState().focusedConversationId === event.scope
+        && !pane?.open && !pane?.tabs.some(tab => tab.kind === 'browser') && !editing;
+      workspace.openManagedBrowserTab(event.workspaceTabId, event.scope, event.title, event.url, reveal);
     } else {
       const store = useRightWorkspaceStore.getState();
       const count = Object.values(store.panes).flatMap((p) => p.tabs).filter((t) => t.kind === 'browser').length;

@@ -2,9 +2,12 @@ import { z } from 'zod';
 
 import { TurnOutcomeDeliverableSchema } from './turn-outcome.js';
 
+const BrowserActivityDriverSchema = z.enum(['playwright', 'desktop', 'extension', 'cdp', 'remote', 'device']);
+export type BrowserActivityDriver = z.infer<typeof BrowserActivityDriverSchema>;
+
 const BrowserActivitySchema = z.object({
   sessionId: z.string().min(1).max(160).optional(),
-  driver: z.enum(['playwright', 'desktop', 'extension']).optional(),
+  driver: BrowserActivityDriverSchema.optional(),
   site: z.string().max(255).regex(/^[\w.:[\]-]+$/).optional(),
   issue: z.enum([
     'oauth_redirect', 'chrome_control_stopped', 'ABORTED', 'BLOCKED_URL', 'DRIVER_UNAVAILABLE',

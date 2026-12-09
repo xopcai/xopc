@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { BROWSER_PREVIEW_SENSITIVE_PATH } from '@xopcai/realtime-protocol';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { startPreviewDocument } from './preview-document';
@@ -17,25 +18,25 @@ it('rejects sensitive documents before connecting a runtime port', async () => {
 
   // Password field in main DOM
   document.body.innerHTML = '<input type="password" />';
-  await expect(startPreviewDocument('req-1', 'stream-1', origin, 10_000)).resolves.toBe(false);
+  await expect(startPreviewDocument('req-1', 'stream-1', origin, 10_000, BROWSER_PREVIEW_SENSITIVE_PATH.source)).resolves.toBe(false);
   expect(connect).not.toHaveBeenCalled();
 
   // Payment iframe (Stripe)
   document.body.innerHTML = '<iframe src="https://js.stripe.com/v3/elements-inner-card.html"></iframe>';
-  await expect(startPreviewDocument('req-2', 'stream-2', origin, 10_000)).resolves.toBe(false);
+  await expect(startPreviewDocument('req-2', 'stream-2', origin, 10_000, BROWSER_PREVIEW_SENSITIVE_PATH.source)).resolves.toBe(false);
   expect(connect).not.toHaveBeenCalled();
 
   // Password input inside open Shadow DOM
   document.body.innerHTML = '<div id="host"></div>';
   const shadow = document.getElementById('host')!.attachShadow({ mode: 'open' });
   shadow.innerHTML = '<input type="password" />';
-  await expect(startPreviewDocument('req-3', 'stream-3', origin, 10_000)).resolves.toBe(false);
+  await expect(startPreviewDocument('req-3', 'stream-3', origin, 10_000, BROWSER_PREVIEW_SENSITIVE_PATH.source)).resolves.toBe(false);
   expect(connect).not.toHaveBeenCalled();
 
   // Hash-based sensitive SPA route
   document.body.innerHTML = '<div>Clean page</div>';
   history.replaceState(null, '', '/#/login');
-  await expect(startPreviewDocument('req-4', 'stream-4', origin, 10_000)).resolves.toBe(false);
+  await expect(startPreviewDocument('req-4', 'stream-4', origin, 10_000, BROWSER_PREVIEW_SENSITIVE_PATH.source)).resolves.toBe(false);
   expect(connect).not.toHaveBeenCalled();
 });
 
@@ -79,7 +80,7 @@ it('still sends an SDP answer when a queued ICE candidate fails addIceCandidate'
   vi.stubGlobal('RTCPeerConnection', vi.fn(function () { return peerStub; }));
 
   document.body.innerHTML = '<main>Normal task page</main>';
-  await expect(startPreviewDocument('req-ok', 'stream-ok', location.origin, 10_000)).resolves.toBe(true);
+  await expect(startPreviewDocument('req-ok', 'stream-ok', location.origin, 10_000, BROWSER_PREVIEW_SENSITIVE_PATH.source)).resolves.toBe(true);
   expect(postMessage).toHaveBeenCalledWith({ type: 'ready' });
 
   onPortMessage?.({ type: 'accepted', requestId: 'req-ok' });

@@ -99,7 +99,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
       while (!controller.signal.aborted) {
         try {
           const res = await apiFetch(
-            apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/frame?after=${after}&clientId=${encodeURIComponent(clientId)}`),
+            apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/frame?after=${after}&clientId=${encodeURIComponent(clientId)}&browserSessionId=${encodeURIComponent(liveSessionId)}`),
             { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) },
           );
           if (controller.signal.aborted) break;

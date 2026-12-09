@@ -326,7 +326,7 @@ final class BrowserLiveStore {
                 target: target
             )
             guard activeConversationID == conversationID else {
-                try? await GatewayClient(configuration: configuration).releaseManagedBrowser(
+                _ = try? await GatewayClient(configuration: configuration).releaseManagedBrowser(
                     conversationID: conversationID, clientID: clientID, epoch: snapshot.controlEpoch
                 )
                 return

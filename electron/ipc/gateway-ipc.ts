@@ -61,9 +61,9 @@ import {
 } from './trusted-renderer.js';
 
 export function shouldEmbedGateway(): boolean {
+  if (process.env['ELECTRON_EMBED_GATEWAY'] === '1') return true;
   if (process.env['ELECTRON_RENDERER_URL']) return false;
-  const force = process.env['ELECTRON_EMBED_GATEWAY'] === '1';
-  return app.isPackaged || force;
+  return app.isPackaged;
 }
 
 export function proxyUrlFromElectronSpec(spec: string): string | undefined {
@@ -174,7 +174,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     reportProgress: StartupProgressReporter = () => {},
   ): Promise<{ kind: 'url'; href: string; openDevTools: boolean } | { kind: 'file'; path: string }> {
     const devUrl = process.env['ELECTRON_RENDERER_URL'];
-    if (devUrl) {
+    if (devUrl && !shouldEmbedGateway()) {
       return { kind: 'url', href: devUrl, openDevTools: true };
     }
 

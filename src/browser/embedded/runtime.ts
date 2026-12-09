@@ -95,6 +95,12 @@ export class EmbeddedTabBrowserRuntime extends BrowserRuntime {
     return this.lastObservation;
   }
 
+  override getEmbeddedAssistanceTarget() {
+    const grant = this.embeddedOptions.grants.getActiveForRun(this.embeddedOptions.conversationId, this.embeddedOptions.runId);
+    if (grant?.grantId !== this.embeddedOptions.grantId) return undefined;
+    return { tabId: grant.tabId, origin: grant.origin, grantId: grant.grantId };
+  }
+
   override async execute(taskKey: string, input: BrowserActionInput, signal?: AbortSignal): Promise<BrowserControlResult> {
     // Always override any model-supplied target with this run's bound embedded_tab target.
     const forcedInput: BrowserActionInput = {

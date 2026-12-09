@@ -9,8 +9,10 @@ type PreviewDocumentCommand = Extract<BrowserPreviewServerMessage, { type: 'acce
   | { type: 'stop' };
 
 // Chrome serializes this function when injecting it into a particular document.
-export async function startPreviewDocument(requestId: string, streamId: string, origin: string, leaseMs: number): Promise<boolean> {
-  const sensitivePath = /(?:^|[/#?&=])(?:login|log-in|log_in|signin|sign-in|sign_in|oauth|sso|auth|checkout|payment|pay|billing|mfa|2fa|otp|verify|security)(?:[/#?&=]|$)/i;
+export async function startPreviewDocument(
+  requestId: string, streamId: string, origin: string, leaseMs: number, sensitivePathPattern: string,
+): Promise<boolean> {
+  const sensitivePath = new RegExp(sensitivePathPattern, 'i');
   const sensitiveFrameHost = /(?:^|\.)(?:stripe\.com|paypal\.com|adyen\.com|braintreegateway\.com|checkout\.com|square\.com|squareup\.com|accounts\.google\.com|login\.microsoftonline\.com|appleid\.apple\.com|auth0\.com|okta\.com|clerk\.accounts\.dev)$/i;
   const sensitiveInputSelector = 'input[type="password"], input[autocomplete="one-time-code"], input[autocomplete^="cc-"]';
 

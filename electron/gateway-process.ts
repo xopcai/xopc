@@ -3,7 +3,7 @@ import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { EMBEDDED_BROWSER_LAUNCH_ENV } from '@xopcai/browser-control-contract/embedded';
@@ -297,7 +297,8 @@ export function resolveCliEntry(): string {
   if (app.isPackaged) {
     return resolvePackagedAppPath('out', 'server', 'index.js');
   }
-  const mainDir = dirname(fileURLToPath(import.meta.url));
+  const moduleDir = dirname(fileURLToPath(import.meta.url));
+  const mainDir = basename(moduleDir) === 'chunks' ? dirname(moduleDir) : moduleDir;
   return join(mainDir, '../../dist/src/cli/bin.js');
 }
 
@@ -454,6 +455,7 @@ export function spawnGatewayProcess(opts: GatewayProcessOptions): ChildProcess {
           ? { HTTPS_PROXY: opts.proxyUrl, HTTP_PROXY: opts.proxyUrl }
           : {}),
         ELECTRON_RUN_AS_NODE: '1',
+        ...(!isPackaged && process.env.NODE_ENV === 'development' ? { NODE_ENV: 'production' } : {}),
         XOPC_SERVICE_MARKER: 'electron',
         [EMBEDDED_BROWSER_LAUNCH_ENV]: launchSecret,
         XOPC_STATE_DIR: dirname(opts.configPath),

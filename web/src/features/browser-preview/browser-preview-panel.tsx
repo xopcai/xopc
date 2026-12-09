@@ -4,7 +4,7 @@ import { BROWSER_PREVIEW_LEASE_MS, BROWSER_PREVIEW_REQUEST_MS, type BrowserPrevi
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useBrowserPreviewStatus } from './managed-browser-control';
+import { useBrowserPreviewStatus, type BrowserPreviewStatus } from './managed-browser-control';
 import { ManagedBrowserView } from '@/features/browser-preview/managed-browser-view';
 import { listenGatewayBrowserPreview, sendGatewayBrowserPreview } from '@/features/gateway/gateway-realtime';
 import { apiFetch } from '@/lib/fetch';
@@ -16,22 +16,37 @@ import { useLocaleStore } from '@/stores/locale-store';
 type Status = 'connecting' | 'waiting' | 'ready' | 'snapshot' | 'unavailable' | 'no-response' | 'ended' | 'expired' | 'busy';
 
 export function BrowserPreviewPanel({ conversationId, mode = 'extension' }: { conversationId: string; mode?: 'extension' | 'managed' }) {
-  if (mode === 'managed') return <ManagedBrowserView conversationId={conversationId} />;
-  return <ExtensionBrowserActivityPanel conversationId={conversationId} />;
+  const { data } = useBrowserPreviewStatus(conversationId);
+  if ((data?.mode ?? mode) === 'managed') return <ManagedBrowserView conversationId={conversationId} />;
+  return <ExtensionBrowserActivityPanel conversationId={conversationId} data={data} />;
 }
 
-function ExtensionBrowserActivityPanel({ conversationId }: { conversationId: string }) {
-  const { data } = useBrowserPreviewStatus(conversationId);
+function ExtensionBrowserActivityPanel({ conversationId, data }: { conversationId: string; data?: BrowserPreviewStatus }) {
   const zh = useLocaleStore(state => state.language === 'zh');
   if (data?.mode === 'extension' && data.status === 'needs_user') {
+    const embedded = data.handoffBrowser === 'embedded';
     return <section role="status" className="space-y-2 p-4 text-sm">
-      <p className="font-medium">{zh ? '请在 Chrome 中操作网页' : 'Continue in Chrome'}</p>
+      <p className="font-medium">{embedded ? (zh ? '请在源电脑的 xopc 中操作网页' : 'Continue in the xopc browser on the source computer')
+        : (zh ? '请在 Chrome 中操作网页' : 'Continue in Chrome')}</p>
       <p className="text-fg-muted">{[data.sourceDevice, data.url].filter(Boolean).join(' · ')}</p>
-      <p className="text-fg-muted">{zh ? '在源设备的 xopc 扩展中打开此聊天，完成后选择「交还给 Agent」。'
-        : 'Open this chat in the xopc extension on the source device. When you finish, choose Return control to Agent.'}</p>
+      <p className="text-fg-muted">{embedded ? (zh ? '在原标签完成操作，然后选择「交还给 Agent」。'
+        : 'Finish in the original tab and choose Return control to Agent.') : (zh ? '在源设备的 xopc 扩展中打开此聊天，完成后选择「交还给 Agent」。'
+        : 'Open this chat in the xopc extension on the source device. When you finish, choose Return control to Agent.')}</p>
     </section>;
   }
-  return <ExtensionBrowserPreviewPanel conversationId={conversationId} />;
+  if (data?.mode === 'extension' && data.privacyPaused) {
+    return <section role="status" className="mx-auto flex min-h-0 w-full max-w-md flex-1 flex-col items-center justify-center gap-2 p-5 text-center text-sm">
+      <p className="font-medium">{zh ? '此页面含有敏感输入，预览已暂停' : 'Preview paused for sensitive inputs'}</p>
+      <p className="text-fg-muted">{zh ? '请在原 Chrome 标签页查看页面。' : 'View the page in the original Chrome tab.'}</p>
+    </section>;
+  }
+  if (data?.available === false) {
+    return <section role="status" className="flex min-h-0 flex-1 items-center justify-center p-5 text-center text-sm text-fg-muted">
+      {zh ? '当前没有可预览的 Chrome 任务页面。' : 'There is currently no Chrome task page to preview.'}
+    </section>;
+  }
+  const targetKey = data?.previewTargetId ?? JSON.stringify([data?.runId, data?.browserSessionId, data?.url]);
+  return <ExtensionBrowserPreviewPanel key={targetKey} conversationId={conversationId} />;
 }
 
 function ExtensionBrowserPreviewPanel({ conversationId }: { conversationId: string }) {
@@ -278,9 +293,12 @@ function ExtensionBrowserPreviewPanel({ conversationId }: { conversationId: stri
       if (stopped || document.hidden || !pendingApproval) return;
       const { ice } = pendingApproval;
       pendingApproval = undefined;
-      const starting = startPeer(ice);
       armLease(BROWSER_PREVIEW_LEASE_MS);
-      await starting;
+      if (typeof RTCPeerConnection === 'undefined') {
+        selectQuality('snapshot');
+        return;
+      }
+      await startPeer(ice).catch(onTransportFailure);
     }
 
     async function handle(message: BrowserPreviewServerMessage): Promise<void> {
@@ -352,7 +370,7 @@ function ExtensionBrowserPreviewPanel({ conversationId }: { conversationId: stri
     snapshot: zh ? '低帧率预览' : 'Low frame-rate preview',
     unavailable: zh ? '当前任务的浏览器画面不可用。' : 'The browser preview is unavailable for this task.',
     'no-response': zh ? 'Gateway 未响应浏览器预览请求。' : 'The Gateway did not respond to the browser preview request.',
-    ended: zh ? '浏览器画面已停止共享。' : 'The browser preview has stopped.',
+    ended: zh ? 'Chrome 画面已停止共享。你仍可在原 Chrome 标签页查看。' : 'Chrome sharing has stopped. You can still view the original Chrome tab.',
     expired: zh ? '观看请求或连接已过期。' : 'The preview request or connection has expired.',
     busy: zh ? '已有设备正在观看或等待共享。' : 'Another device is viewing or waiting to connect.',
   };

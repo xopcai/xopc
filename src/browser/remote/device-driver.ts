@@ -34,6 +34,7 @@ const replySchema = z.object({ version: z.literal(1), dispatch: z.enum(['complet
 /** One conversation and exact device connection. Default/server Browser drivers are never instantiated by this adapter. */
 export class RemoteDeviceBrowserDriver implements BrowserDriver {
   readonly kind = 'desktop' as const;
+  readonly activityDriver = 'device' as const;
   private session?: string;
   private used = false;
   private bound?: { connectionId: string; deviceId: string; gatewayId: string; grantId: string; revision: number; instanceId: string; toolRevision: string };

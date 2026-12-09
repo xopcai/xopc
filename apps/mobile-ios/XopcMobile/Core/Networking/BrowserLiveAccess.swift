@@ -116,6 +116,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
     let conversationId: String?
     let browserSessionId: String?
     let assistanceId: String?
+    let handoffBrowser: String?
     let reason: String?
     let url: String?
     let title: String?
@@ -135,6 +136,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         conversationId: String? = nil,
         browserSessionId: String? = nil,
         assistanceId: String? = nil,
+        handoffBrowser: String? = nil,
         reason: String? = nil,
         url: String? = nil,
         title: String? = nil,
@@ -153,6 +155,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         self.conversationId = conversationId
         self.browserSessionId = browserSessionId
         self.assistanceId = assistanceId
+        self.handoffBrowser = handoffBrowser
         self.reason = reason
         self.url = url
         self.title = title
@@ -224,6 +227,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
             conversationId: conversationId,
             browserSessionId: browserSessionId,
             assistanceId: assistanceId,
+            handoffBrowser: handoffBrowser,
             reason: reason,
             url: url,
             title: title,

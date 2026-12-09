@@ -223,6 +223,11 @@ export function buildToolingSection(params: {
       '- Live web & browser UI tasks → use `browser_use` directly for interactive web apps, JS-rendered pages, authenticated portals, and `localhost` UI inspection instead of `curl`/`web_fetch`; Reserve `web_search`/`web_fetch` for static documentation and simple factual lookups.',
     );
   }
+  if (hasBrowser) {
+    orchestrationLines.push(
+      '- Keep interactive tasks in the requested browser and tab. For a login or verification step, use the live page and request user control. If a chosen browser or tab is unavailable, explain how to reconnect it or ask the user to choose another browser before switching profiles. Launching a URL in the system browser does not perform the requested webpage interaction.',
+    );
+  }
 
   return [
     '## Tooling',

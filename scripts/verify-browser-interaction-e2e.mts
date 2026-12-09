@@ -33,10 +33,12 @@ const files = {
   '/two.csv': 'name,total\nsecond,20\n',
 };
 let submitted = '';
+let openedForm = false;
 let firstDownloadAt: number | undefined;
 let interruptedRequests = 0;
 const site = createServer(async (request, response) => {
   const path = new URL(request.url ?? '/', 'http://fixture.test').pathname;
+  if (path === '/form') openedForm = true;
   if (path === '/check' && request.method === 'POST') {
     for await (const chunk of request) submitted += chunk;
     response.writeHead(303, { Location: '/files' }).end();
@@ -61,7 +63,9 @@ const site = createServer(async (request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Disposition': `attachment; filename="${path.slice(1)}"` }).end(content);
     return;
   }
-  const page = path === '/files' || path === '/partial'
+  const page = path === '/'
+    ? '<a href="/form">Open test form</a>'
+    : path === '/files' || path === '/partial'
     ? `<p role="status">Fixture accepted</p><a href="/one.csv" download>One CSV</a><a href="/${path === '/partial' ? 'broken' : 'two'}.csv" download>Two CSV</a>`
     : '<form method="post" action="/check"><label>Fixture note <input autofocus name="note"></label></form>';
   response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`<!doctype html><title>Browser interaction fixture</title>${page}`);
@@ -73,6 +77,8 @@ const modelErrors: string[] = [];
 let lastFixtureToolResult: string | undefined;
 let assistanceRequestedAt = 0;
 let voluntaryContinuations = 0;
+let allowAssistance!: () => void;
+const browserMayRequestAssistance = new Promise<void>(resolve => { allowAssistance = resolve; });
 let unblockModel!: () => void;
 const modelMayFinish = new Promise<void>(resolve => { unblockModel = resolve; });
 const downloadAction = { action: 'run_script', code: `
@@ -90,24 +96,31 @@ const model = createServer(async (request, response) => {
     const history = JSON.stringify(input.messages);
     const previousTool = input.messages?.findLast((message: { role: string }) => message.role === 'tool');
     if (typeof previousTool?.content === 'string') lastFixtureToolResult = previousTool.content.slice(0, 1600);
-    const scenario = history.includes('BROWSER_OAUTH_E2E') ? 'oauth'
+    const toolNames: string[] = (input.tools ?? []).map((tool: { function?: { name: string } }) => tool.function?.name).filter(Boolean);
+    const scenario = !toolNames.length ? '' : history.includes('BROWSER_OAUTH_E2E') ? 'oauth'
       : history.includes('BROWSER_VOLUNTARY_E2E') ? 'voluntary'
         : history.includes('BROWSER_PARTIAL_E2E') ? 'partial' : history.includes('BROWSER_HANDOFF_E2E') ? 'handoff' : '';
-    const hasBrowser = input.tools?.some((tool: { function?: { name: string } }) => tool.function?.name === 'browser_use');
-    modelRequests.push({ scenario, hasBrowser: Boolean(hasBrowser), tools: (input.tools ?? []).map((tool: { function?: { name: string } }) => tool.function?.name).filter((name: string | undefined): name is string => Boolean(name)) });
+    const hasBrowser = toolNames.includes('browser_use');
+    const browserChild = history.includes('You are an isolated **Browser Subagent**');
+    modelRequests.push({ scenario, hasBrowser, tools: toolNames });
     const stage = stages.get(scenario) ?? 0;
-    const actions = scenario === 'voluntary' ? [{ action: 'navigate', url: siteUrl }] : scenario === 'oauth'
+    const actions = scenario === 'voluntary' ? [{ action: 'navigate', url: `${siteUrl}/form` }] : scenario === 'oauth'
       ? [{ action: 'navigate', url: `${siteUrl}/oauth?code=fixture-secret-marker&state=fixture-secret-marker` }]
       : scenario === 'partial' ? [{ action: 'navigate', url: `${siteUrl}/partial` }, downloadAction, { action: 'observe' }] : [
           { action: 'navigate', url: siteUrl },
+          { action: 'run_script', code: `const page = await browser.observe(); return await browser.click(page.nodes.find(node => node.name === 'Open test form').ref);` },
           { action: 'request_user', reason: 'Enter the fixture note and submit the form.' },
           downloadAction,
         ];
-    const shouldLoadBrowser = scenario && !hasBrowser && stage < actions.length
-      && input.tools?.some((tool: { function?: { name: string } }) => tool.function?.name === 'tool_search');
-    const action = shouldLoadBrowser ? { query: 'browser_use', limit: 1 } : scenario && hasBrowser ? actions[stage] : undefined;
-    if (action && !shouldLoadBrowser) stages.set(scenario, stage + 1);
+    const shouldDelegate = scenario === 'handoff' && stage === 0 && !browserChild;
+    const shouldLoadBrowser = scenario && !shouldDelegate && !hasBrowser && stage < actions.length && toolNames.includes('tool_search');
+    if (shouldDelegate) assert(toolNames.includes('delegate_subagent'));
+    if (browserChild) assert.deepEqual(toolNames, ['browser_use']);
+    const action = shouldDelegate ? { mode: 'browser', goal: 'BROWSER_HANDOFF_E2E: Open the fixture and ask the user to complete the form.' }
+      : shouldLoadBrowser ? { query: 'browser_use', limit: 1 } : scenario && hasBrowser ? actions[stage] : undefined;
+    if (action && !shouldDelegate && !shouldLoadBrowser) stages.set(scenario, stage + 1);
     if (scenario === 'handoff' && action && 'action' in action && action.action === 'request_user') {
+      await browserMayRequestAssistance;
       assistanceRequestedAt = performance.now();
     }
     const voluntaryContinuation = scenario === 'voluntary' && history.includes('用户已完成浏览器上的人工操作');
@@ -122,7 +135,7 @@ const model = createServer(async (request, response) => {
     if (action) {
       send({ tool_calls: [{
         index: 0, id: `call_${randomUUID().replaceAll('-', '')}`, type: 'function',
-        function: { name: shouldLoadBrowser ? 'tool_search' : 'browser_use', arguments: JSON.stringify(action) },
+        function: { name: shouldDelegate ? 'delegate_subagent' : shouldLoadBrowser ? 'tool_search' : 'browser_use', arguments: JSON.stringify(action) },
       }] });
       send({}, 'tool_calls');
     } else {
@@ -144,6 +157,7 @@ await new Promise<void>(resolve => portProbe.close(() => resolve()));
 const port = Number(new URL(base).port);
 const root = await mkdtemp(join(tmpdir(), 'xopc-browser-interaction-'));
 const token = randomUUID();
+const native = process.argv.includes('--electron');
 Object.assign(process.env, {
   XOPC_STATE_DIR: root, XOPC_CONFIG_PATH: join(root, 'xopc.json'), XOPC_WORKSPACE: root,
   XOPC_UI_STATIC_ROOT: uiRoot,
@@ -151,7 +165,11 @@ Object.assign(process.env, {
 });
 await writeFile(join(root, 'xopc.json'), JSON.stringify(ConfigSchema.parse({
   gateway: { port, auth: { mode: 'token', token } },
-  browser: { enabled: true, driver: { kind: 'playwright', headless: true }, security: { allowedPrivateHosts: ['127.0.0.1'] } },
+  browser: {
+    enabled: true,
+    driver: native ? { kind: 'extension' } : { kind: 'playwright', headless: true },
+    security: { allowedPrivateHosts: ['127.0.0.1'] },
+  },
 })));
 await writeFile(join(root, 'models.json'), JSON.stringify({
   providers: { 'browser-lab': { baseUrl: `${modelUrl}/v1`, api: 'openai-completions', apiKey: 'synthetic-key', models: [
@@ -170,7 +188,6 @@ seedTestAgentCatalog({
 });
 closeXopcDatabase();
 
-const native = process.argv.includes('--electron');
 const gateway = native ? undefined : spawn(process.execPath, [
   'dist/src/cli/bin.js', 'gateway', '--port', String(port), '--no-hot-reload',
 ], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -186,7 +203,10 @@ try {
     cleanupLayout = await prepareLocalConnectionLayout(process.cwd());
     electron = await _electron.launch({
       args: ['out/main/index.js'],
-      env: localConnectionEnvironment(process.env, process.cwd(), root, join(root, 'xopc.json'), join(root, 'workspace')),
+      env: {
+        ...localConnectionEnvironment(process.env, process.cwd(), root, join(root, 'xopc.json'), join(root, 'workspace')),
+        XOPC_LOG_CONSOLE: 'true', XOPC_LOG_LEVEL: process.env.XOPC_BROWSER_E2E_LOG_LEVEL || 'info',
+      },
       timeout: 35_000,
     });
     electron.process().stdout?.on('data', chunk => { logs = (logs + chunk).slice(-24_000); });
@@ -244,8 +264,40 @@ try {
     await page.goto(`${uiOrigin}/#/chat/${id}`);
     return id;
   };
-  const conversationId = await startConversation('BROWSER_HANDOFF_E2E: Open the fixture, let me enter the note, then deliver both CSV downloads.');
+  const handoffPrompt = `BROWSER_HANDOFF_E2E: 请用内置浏览器打开 ${siteUrl}，让我在网页上填写表单，再下载两份 CSV。`;
+  await page.goto(`${uiOrigin}/#/chat/new`);
+  const editor = page.locator('[contenteditable="true"][role="textbox"]');
+  const send = page.getByRole('button', { name: 'Send', exact: true });
+  // Model hydration can replace the draft editor during startup.
+  for (let attempt = 0; ; attempt++) {
+    if (await editor.innerText() !== handoffPrompt) await editor.fill(handoffPrompt);
+    if (await send.isEnabled()) {
+      await send.click();
+      break;
+    }
+    assert(attempt < 60, 'The draft composer did not enable Send');
+    await page.waitForTimeout(200);
+  }
+  await page.waitForURL(url => /^#\/chat\/[0-9a-f-]{36}(?:\?|$)/.test(url.hash));
+  const conversationId = /^#\/chat\/([0-9a-f-]{36})/.exec(new URL(page.url()).hash)?.[1];
+  assert(conversationId);
+  const previewPath = `${base}/api/browser/preview/${conversationId}`;
+  let runningTarget;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const response = await context.request.get(previewPath, { headers: authHeaders });
+    runningTarget = await response.json();
+    if (runningTarget.available) break;
+    await page.waitForTimeout(250);
+  }
+  assert(runningTarget?.runId && runningTarget.browserSessionId, `No running browser target: ${JSON.stringify(runningTarget)}`);
+  assert.equal(runningTarget.mode, 'managed');
+  if (native) assert.equal(runningTarget.driver, 'desktop');
+  for (let attempt = 0; attempt < 35 && !openedForm; attempt++) await page.waitForTimeout(250);
+  assert(openedForm, 'The browser must follow the form link before the preview pane opens');
   const activity = page.locator('[data-browser-activity]');
+  await activity.getByRole('button', { name: 'View browser', exact: true }).click();
+  await page.getByAltText('Managed browser live view').waitFor();
+  allowAssistance();
   const handoff = activity.filter({ hasText: 'Your action is needed in the browser' });
   const takeOver = handoff.getByRole('button', { name: 'Take over', exact: true });
   await takeOver.waitFor();
@@ -258,9 +310,15 @@ try {
   const neutralResponse = await context.request.get(`${base}/api/browser/preview/${conversationId}`, { headers: authHeaders });
   const status = await neutralResponse.json();
   assert.equal(status.status, 'human');
+  assert.equal(status.browserSessionId, runningTarget.browserSessionId);
+  assert.equal(status.runId, runningTarget.runId);
   assert.equal((await context.request.get(`${prefix}/frame?after=0&clientId=other-client`, { headers: authHeaders })).status(), 423);
   assert.equal((await context.request.post(`${prefix}/takeover`, {
     headers: authHeaders, data: { clientId: 'other-client', browserSessionId: status.browserSessionId, assistanceId: status.assistanceId },
+  })).status(), 409);
+  assert.equal((await context.request.post(`${prefix}/stop`, {
+    headers: browserMutationHeaders,
+    data: { clientId: 'old-client', browserSessionId: 'old-session', assistanceId: status.assistanceId },
   })).status(), 409);
   if (electron) {
     await page.getByText('You have control', { exact: true }).waitFor();
@@ -382,7 +440,9 @@ try {
   console.log(JSON.stringify({ passed: true, engine: native ? 'electron' : 'playwright', timingsMs: {
     assistanceToAction: assistanceToActionMs, handbackToFirstDownload: Math.round(firstDownloadAt - handbackAt),
   }, checks: [
-    'authenticated live Gateway and Chromium', 'one-click takeover from chat', 'Chinese form input',
+    'prompt sent in the chat composer', 'authenticated live Gateway and Chromium', 'browser delegation and first live page',
+    'background link navigation before the preview pane opens',
+    'one-click takeover from chat', 'Chinese form input',
     'other viewer privacy and busy response', 'stale-session rejection', 'handback and continuation',
     'two independently published downloads with matching SHA-256', 'history reload', 'OAuth callback error without URL parameters',
     'voluntary takeover, release and reacquisition', 'concurrent handback resumes exactly once',
@@ -392,10 +452,11 @@ try {
 } catch (error) {
   console.error({ stages: Object.fromEntries(stages), interruptedRequests, modelErrors, modelRequests, lastFixtureToolResult,
     pageText: (await diagnosticPage?.locator('body').innerText({ timeout: 1000 }).catch(() => ''))?.slice(-2500),
-    logs: logs.split('\n').filter(line => !/video-generation|image-generation|music-generation|config.json/.test(line)).slice(-24).join('\n'),
+    logs: logs.split('\n').filter(line => !/video-generation|image-generation|music-generation|config.json|Token:/.test(line)).slice(-36).join('\n'),
   });
   throw error;
 } finally {
+  allowAssistance();
   unblockModel();
   await browser?.close();
   if (electron) {
