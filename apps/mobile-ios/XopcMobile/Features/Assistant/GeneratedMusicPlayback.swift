@@ -42,6 +42,7 @@ final class GeneratedMusicPlayback {
     }
 
     @ObservationIgnored private var player: AVPlayer?
+    @ObservationIgnored private var playbackItem: GatewayPlaybackItem?
     @ObservationIgnored private var load: Task<Void, Never>?
     @ObservationIgnored private var updates: Task<Void, Never>?
     @ObservationIgnored private var previewDownloader: (() async throws -> URL)?
@@ -181,7 +182,9 @@ final class GeneratedMusicPlayback {
 
     private func activateLoadedTrack(_ track: GeneratedMusicTrack, url: URL) async throws {
         temporaryPlaybackURL = url.isFileURL ? url : nil
-        let item = AVPlayerItem(url: url)
+        let source = GatewayPlaybackItem(url: url)
+        playbackItem = source
+        let item = source.item
         let audio = AVPlayer(playerItem: item)
         player = audio
         observeCompletion(of: item)
@@ -313,6 +316,7 @@ final class GeneratedMusicPlayback {
         observers.removeAll()
         player?.pause()
         player = nil
+        playbackItem = nil
         GatewayClient.cleanupTemporaryPlaybackURL(temporaryPlaybackURL)
         temporaryPlaybackURL = nil
     }

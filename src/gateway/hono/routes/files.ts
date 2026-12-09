@@ -1,4 +1,4 @@
-import { readFile, unlink, writeFile } from 'node:fs/promises';
+import { readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
 import { FileVersionRequestSchema, type FileResource, type FileSpace } from '@xopcai/gateway-contract';
@@ -7,7 +7,8 @@ import { z } from 'zod';
 
 import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { FileServiceError, type FileSpaceService, fileResourceFromPath, parseFileResourceId, resolveFilePath } from '../../../files/file-service.js';
-import { listFileVersions, loadFileVersion, saveFileVersion } from '../../../files/file-versions.js';
+import { listFileVersions, loadFileVersion, resolveFileVersion, saveFileVersion } from '../../../files/file-versions.js';
+import { fileRangeResponse, isAudioVideoMime } from '../../../media-shared/http/file-response.js';
 import { buildFilePathClassifierContext, resolveFileReferenceCandidate } from '../../file-path-classifier.js';
 import { MAX_FILE_SPACE_UPLOAD_BYTES } from '../../chat-limits.js';
 import { getGatewayFileSpaceService } from '../../file-space-service.js';
@@ -161,7 +162,17 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
     try {
       const { resource, absolutePath } = await files.resource(c.req.param('id'));
       if (resource.kind !== 'file') throw new FileServiceError(400, 'Resource is not a file');
+      const playback = Boolean(c.req.query('playbackTicket'));
+      if (playback && !isAudioVideoMime(resource.mimeType)) throw new FileServiceError(404, 'Media unavailable');
       if (c.req.header('if-none-match') === resource.revision) return c.body(null, 304);
+      if (isAudioVideoMime(resource.mimeType)) {
+        return fileRangeResponse(absolutePath, resource.size, c.req.header('Range'), {
+          'Content-Type': resource.mimeType,
+          'Content-Disposition': contentDisposition('inline', resource.name),
+          ...(playback ? { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } : {}),
+          ETag: resource.revision,
+        }, c.req.method === 'HEAD');
+      }
       c.header('Content-Type', resource.mimeType);
       c.header('ETag', resource.revision);
       c.header('Content-Disposition', contentDisposition('inline', resource.name));
@@ -213,6 +224,17 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
       const id = z.uuid().safeParse(c.req.param('versionId'));
       if (!id.success) throw new FileServiceError(400, 'Invalid version id');
       const { absolutePath, resource } = await files.resource(c.req.param('id'));
+      if (c.req.query('playbackTicket')) {
+        if (!isAudioVideoMime(resource.mimeType)) throw new FileServiceError(404, 'Media unavailable');
+        const { version, contentPath } = await resolveFileVersion(absolutePath, id.data);
+        const file = await stat(contentPath);
+        return fileRangeResponse(contentPath, file.size, c.req.header('Range'), {
+          'Content-Type': resource.mimeType,
+          'Content-Disposition': contentDisposition('inline', version.name),
+          'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff',
+        }, c.req.method === 'HEAD');
+      }
       const { version, content } = await loadFileVersion(absolutePath, id.data);
       c.header('Content-Type', resource.mimeType);
       c.header('Content-Disposition', contentDisposition('attachment', version.name));

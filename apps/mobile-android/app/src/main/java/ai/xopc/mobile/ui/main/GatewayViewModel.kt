@@ -4656,6 +4656,12 @@ class GatewayViewModel internal constructor(application: Application, private va
   suspend fun readMessageMedia(conversationId: String, media: ConversationMedia): ByteArray =
     withContext(Dispatchers.IO) { conversations.readMessageMedia(conversationId, media) }
 
+  internal suspend fun messageMediaPlaybackUrl(conversationId: String, media: ConversationMedia): String? =
+    withContext(Dispatchers.IO) { conversations.messageMediaPlaybackUrl(conversationId, media) }
+
+  internal suspend fun downloadMessageMedia(conversationId: String, media: ConversationMedia, destination: java.io.File) =
+    withContext(Dispatchers.IO) { conversations.downloadMessageMedia(conversationId, media, destination) }
+
   suspend fun inspectProjectComparison(action: String): String {
     val gatewayId = checkNotNull(session.currentProfile()?.gatewayId)
     return withContext(Dispatchers.IO) {

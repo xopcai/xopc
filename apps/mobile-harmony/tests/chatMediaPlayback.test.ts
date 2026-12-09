@@ -11,7 +11,9 @@ vi.mock('@kit.AudioKit', () => ({ audio: {
   StreamUsage: { STREAM_USAGE_MUSIC: 1 }, InterruptMode: { INDEPENDENT_MODE: 1 },
   InterruptHint: { INTERRUPT_HINT_PAUSE: 2, INTERRUPT_HINT_STOP: 3 },
 } }));
-vi.mock('@kit.MediaKit', () => ({ media: { createAVPlayer: mocks.create, createMediaSourceWithUrl: mocks.createMediaSourceWithUrl } }));
+vi.mock('@kit.MediaKit', () => ({ media: {
+  createAVPlayer: mocks.create, createMediaSourceWithUrl: mocks.createMediaSourceWithUrl, SeekMode: { SEEK_CLOSEST: 2 },
+} }));
 vi.mock('@kit.CoreFileKit', () => ({ fileIo: { open: mocks.open, close: mocks.close, OpenMode: { READ_ONLY: 0 } } }));
 vi.mock('../entry/src/main/ets/service/xopcLinkNative.ets', () => ({
   xopcLinkTransport: { applyLocalGuardHeaders: mocks.applyLocalGuardHeaders },
@@ -20,10 +22,11 @@ import { XopcChatMediaPlayback } from '../entry/src/main/ets/service/chatMediaPl
 
 function playerFixture() {
   const listeners = new Map<string, (value: never) => void>();
-  return { duration: 8000, fdSrc: undefined as unknown, url: undefined as string | undefined,
+  return { duration: 8000, fdSrc: undefined as unknown, url: undefined as string | undefined, surfaceId: undefined as string | undefined,
     setMediaSource: vi.fn().mockResolvedValue(undefined),
     prepare: vi.fn().mockResolvedValue(undefined), play: vi.fn().mockResolvedValue(undefined),
     pause: vi.fn().mockResolvedValue(undefined), seek: vi.fn(), release: vi.fn().mockResolvedValue(undefined),
+    stop: vi.fn().mockResolvedValue(undefined), setPlaybackRange: vi.fn().mockResolvedValue(undefined), setVolume: vi.fn(),
     on: (name: string, callback: (value: never) => void) => listeners.set(name, callback),
     emit: (name: string, value: unknown) => listeners.get(name)?.(value as never) };
 }
@@ -108,11 +111,90 @@ describe('chat attachment audio lifecycle', () => {
       'http://127.0.0.1:45678/api/music/audio?playbackTicket=abc',
       { 'X-Xopc-Link-Guard': 'guard-token' }
     );
-    expect(p2pPlayer.setMediaSource).toHaveBeenCalledOnce();
+    expect(p2pPlayer.setMediaSource).toHaveBeenCalledExactlyOnceWith(expect.anything());
     expect(p2pPlayer.url).toBeUndefined();
 
     await audio.openUrl('https://gateway.example/api/music/audio?playbackTicket=abc');
     expect(httpsPlayer.url).toBe('https://gateway.example/api/music/audio?playbackTicket=abc');
     expect(httpsPlayer.setMediaSource).not.toHaveBeenCalled();
+  });
+
+  it('prepares guarded video on a native surface and seeks without recreating the player', async () => {
+    const native = playerFixture();
+    mocks.create.mockResolvedValue(native);
+    mocks.applyLocalGuardHeaders.mockReturnValue({ 'X-Xopc-Link-Guard': 'fixture' });
+    const video = new XopcChatMediaPlayback();
+    await video.openUrl('http://127.0.0.1:45678/video', false, undefined, { surfaceId: 'preview' });
+    expect(native.setMediaSource).toHaveBeenCalledWith(expect.anything(), {
+      showFirstFrameOnPrepare: true,
+      preferredBufferDuration: 5,
+      preferredBufferDurationForPlaying: 1,
+    });
+    native.emit('stateChange', 'initialized');
+    expect(native.surfaceId).toBe('preview');
+    native.emit('stateChange', 'prepared');
+    video.setVideoSurface('fullscreen');
+    video.seek(6);
+    expect(native.surfaceId).toBe('fullscreen');
+    expect(native.seek).toHaveBeenCalledWith(6000, 2);
+    expect(mocks.create).toHaveBeenCalledOnce();
+  });
+
+  it('prepares a distant guarded video seek at the latest target and keeps the pause, surface and mute choices', async () => {
+    const native = playerFixture();
+    native.duration = 205000;
+    mocks.create.mockResolvedValue(native);
+    mocks.applyLocalGuardHeaders.mockReturnValue({ 'X-Xopc-Link-Guard': 'fixture' });
+    const video = new XopcChatMediaPlayback();
+    await video.openUrl('http://127.0.0.1:45678/video', false, undefined, { surfaceId: 'preview' });
+    native.emit('stateChange', 'initialized');
+    native.emit('stateChange', 'prepared');
+    native.emit('stateChange', 'playing');
+
+    const preparing = Promise.withResolvers<void>();
+    native.prepare.mockImplementation(async () => native.emit('stateChange', 'prepared'));
+    native.prepare.mockReturnValueOnce(preparing.promise);
+    video.seek(164);
+    await vi.waitFor(() => expect(native.setPlaybackRange).toHaveBeenCalledWith(164000, -1, 2));
+    video.seek(40);
+    await video.pause();
+    video.setVideoSurface('fullscreen');
+    video.setMuted(true);
+    native.emit('timeUpdate', 1000);
+    preparing.resolve();
+    await preparing.promise;
+    expect(native.setVolume).not.toHaveBeenCalled();
+    native.emit('stateChange', 'prepared');
+
+    await vi.waitFor(() => expect(video.position).toBe(40));
+    expect(native.setPlaybackRange).toHaveBeenLastCalledWith(40000, -1, 2);
+    expect(native.surfaceId).toBe('fullscreen');
+    expect(native.setVolume).toHaveBeenLastCalledWith(0);
+    expect(native.play).not.toHaveBeenCalled();
+    expect(mocks.create).toHaveBeenCalledOnce();
+
+    video.seek(39);
+    await vi.waitFor(() => expect(video.position).toBe(39));
+    expect(native.setPlaybackRange).toHaveBeenLastCalledWith(39000, -1, 2);
+  });
+
+  it('uses ordinary seek if the native video source rejects playback ranges', async () => {
+    const native = playerFixture();
+    native.duration = 205000;
+    native.setPlaybackRange.mockRejectedValueOnce(new Error('UNSUPPORTED'));
+    mocks.create.mockResolvedValue(native);
+    mocks.applyLocalGuardHeaders.mockReturnValue({ 'X-Xopc-Link-Guard': 'fixture' });
+    const video = new XopcChatMediaPlayback();
+    await video.openUrl('http://127.0.0.1:45678/video', false, undefined, { surfaceId: 'preview' });
+    native.emit('stateChange', 'initialized');
+    native.emit('stateChange', 'prepared');
+    native.emit('stateChange', 'playing');
+    native.prepare.mockImplementation(async () => native.emit('stateChange', 'prepared'));
+
+    video.seek(164);
+
+    await vi.waitFor(() => expect(native.play).toHaveBeenCalledOnce());
+    expect(native.seek).toHaveBeenCalledWith(164000, 2);
+    expect(video.error).toBe('');
   });
 });

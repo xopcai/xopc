@@ -1,7 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
-import { Readable } from 'node:stream';
 
 import {
   NoteDeleteOutputSchema,
@@ -23,7 +21,6 @@ import {
   type ProductReadId,
 } from '@xopcai/gateway-contract';
 import type { Context, Hono } from 'hono';
-import { stream } from 'hono/streaming';
 import { z } from 'zod';
 
 import { capabilityHttpContext, capabilityHttpError } from '../../../capabilities/adapters/http.js';
@@ -32,6 +29,7 @@ import { MAX_NOTE_MEDIA_FILE_BYTES } from '../../chat-limits.js';
 import { createProductDispatcher } from '../../../capabilities/runtime/product.js';
 import { resolveGatewayEffectiveHost } from '../../../config/gateway-bind.js';
 import { parseDiscussionShareOptions } from '../../../discussions/share-projection.js';
+import { fileRangeResponse, isAudioVideoMime } from '../../../media-shared/http/file-response.js';
 import type { CaptureChannel, CaptureSource, Note, NoteKind } from '../../../notes/types.js';
 import { agentExists, getDefaultAgentId } from '../../../routing/resolve-route.js';
 import { resolveConversationId } from '../../../routing/session-key.js';
@@ -910,6 +908,8 @@ export function registerNotesRoutes(authenticated: Hono, deps: AuthenticatedRout
       }
 
       const { filePath, mimeType, fileName } = result;
+      const playback = Boolean(c.req.query('playbackTicket'));
+      if (playback && !isAudioVideoMime(mimeType)) return c.json({ error: 'Media unavailable' }, 404);
 
       try {
         await access(filePath);
@@ -919,15 +919,12 @@ export function registerNotesRoutes(authenticated: Hono, deps: AuthenticatedRout
 
       const fileStat = await stat(filePath);
 
-      c.header('Content-Type', mimeType);
-      c.header('Content-Length', String(fileStat.size));
-      c.header('Content-Disposition', `inline; filename="${encodeURIComponent(fileName)}"`);
-      c.header('Cache-Control', 'private, max-age=31536000, immutable');
-
-      return stream(c, async (s) => {
-        const readable = Readable.toWeb(createReadStream(filePath)) as ReadableStream<Uint8Array>;
-        await s.pipe(readable);
-      });
+      return fileRangeResponse(filePath, fileStat.size, c.req.header('Range'), {
+        'Content-Type': mimeType,
+        'Content-Disposition': `inline; filename="${encodeURIComponent(fileName)}"`,
+        'Cache-Control': playback ? 'private, no-store' : 'private, max-age=31536000, immutable',
+        ...(playback ? { 'X-Content-Type-Options': 'nosniff' } : {}),
+      }, c.req.method === 'HEAD');
     },
   });
 

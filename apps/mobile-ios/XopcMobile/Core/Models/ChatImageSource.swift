@@ -35,6 +35,11 @@ enum ChatImageSource: Equatable, Sendable {
             guard let id = encodedSegment(String(raw.dropFirst("xopc-file:".count))) else { return nil }
             return .gateway(path: "/api/files/\(id)/content", query: [])
         }
+        if raw.hasPrefix("xopc-space:") {
+            let ids = raw.dropFirst("xopc-space:".count).split(separator: "/", omittingEmptySubsequences: false)
+            guard ids.count == 2, ids.allSatisfy({ UUID(uuidString: String($0)) != nil }) else { return nil }
+            return .gateway(path: "/api/spaces/items/\(ids[0])/versions/\(ids[1])/content", query: [])
+        }
         if raw.hasPrefix("xopc-attachment://notes/") {
             let suffix = String(raw.dropFirst("xopc-attachment://notes/".count))
             let components = suffix.split(separator: "/", omittingEmptySubsequences: false)
