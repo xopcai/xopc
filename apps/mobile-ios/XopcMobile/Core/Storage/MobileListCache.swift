@@ -135,3 +135,208 @@ final class MobileListCache {
         entries = entries.filter { $0.key.scope != scope }
     }
 }
+
+actor ConversationHistoryCacheStore {
+    static let shared = ConversationHistoryCacheStore()
+
+    private struct CacheKey: Hashable {
+        let scope: String
+        let conversationID: String
+    }
+
+    private struct MemoryEntry {
+        var accessedAt: Date
+        var data: Data
+    }
+
+    private let maxSingleBytes = 2 * 1024 * 1024
+    private let maxTotalBytes = 32 * 1024 * 1024
+    private let maxConversationCount = 50
+    private let maxMemoryEntries = 8
+    private let baseDirectory: URL?
+    private var memory: [CacheKey: MemoryEntry] = [:]
+
+    init(baseDirectory: URL? = nil) {
+        self.baseDirectory = baseDirectory
+    }
+
+    func readData(scope: String, conversationID: String) -> Data? {
+        guard !scope.isEmpty, Self.isSafeID(conversationID) else { return nil }
+        let key = CacheKey(scope: scope, conversationID: conversationID)
+        if var cached = memory[key] {
+            cached.accessedAt = .now
+            memory[key] = cached
+            return cached.data
+        }
+        guard let url = try? fileURL(scope: scope, conversationID: conversationID),
+              let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size > 0, size <= maxSingleBytes,
+              let data = try? Data(contentsOf: url)
+        else { return nil }
+        storeInMemory(key: key, data: data)
+        return data
+    }
+
+    func writeData(_ data: Data, scope: String, conversationID: String) {
+        guard !scope.isEmpty, Self.isSafeID(conversationID) else { return }
+        let key = CacheKey(scope: scope, conversationID: conversationID)
+        if data.count > maxSingleBytes {
+            removeConversation(conversationID, scope: scope)
+            return
+        }
+        if memory[key]?.data == data {
+            memory[key]?.accessedAt = .now
+            return
+        }
+        storeInMemory(key: key, data: data)
+        guard let url = try? fileURL(scope: scope, conversationID: conversationID) else { return }
+        try? data.write(to: url, options: [.atomic, .completeFileProtection])
+        pruneDisk()
+    }
+
+    func removeConversation(_ conversationID: String, scope: String) {
+        guard !scope.isEmpty, Self.isSafeID(conversationID) else { return }
+        memory.removeValue(forKey: CacheKey(scope: scope, conversationID: conversationID))
+        if let url = try? fileURL(scope: scope, conversationID: conversationID) {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    func remove(scope: String) {
+        guard !scope.isEmpty else { return }
+        memory = memory.filter { $0.key.scope != scope }
+        if let dir = try? scopeDirectory(scope: scope) {
+            try? FileManager.default.removeItem(at: dir)
+        }
+    }
+
+    static func extractSyncToken(from data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let session = root["session"] as? [String: Any],
+              let messages = session["messages"] as? [Any],
+              !messages.isEmpty,
+              let pagination = root["pagination"] as? [String: Any],
+              let token = pagination["syncToken"] as? String,
+              !token.isEmpty
+        else { return nil }
+        return token
+    }
+
+    static func mergeIncrementalWire(cached: Data, incoming: Data) -> Data {
+        guard let incomingRoot = try? JSONSerialization.jsonObject(with: incoming) as? [String: Any],
+              var incomingPagination = incomingRoot["pagination"] as? [String: Any],
+              let syncMode = incomingPagination["syncMode"] as? String,
+              syncMode == "unchanged" || syncMode == "delta",
+              var incomingSession = incomingRoot["session"] as? [String: Any],
+              let incomingTranscript = incomingSession["transcriptId"] as? String,
+              !incomingTranscript.isEmpty,
+              let cachedRoot = try? JSONSerialization.jsonObject(with: cached) as? [String: Any],
+              let cachedSession = cachedRoot["session"] as? [String: Any],
+              let cachedTranscript = cachedSession["transcriptId"] as? String,
+              cachedTranscript == incomingTranscript,
+              let cachedMessages = cachedSession["messages"] as? [[String: Any]]
+        else { return incoming }
+
+        var mergedMessages: [[String: Any]] = []
+        mergedMessages.reserveCapacity(cachedMessages.count)
+        var indexByID: [String: Int] = [:]
+        for item in cachedMessages {
+            if let id = messageIdentity(item) {
+                indexByID[id] = mergedMessages.count
+            }
+            mergedMessages.append(item)
+        }
+
+        if syncMode == "delta", let deltaMessages = incomingSession["messages"] as? [[String: Any]] {
+            for item in deltaMessages {
+                if let id = messageIdentity(item), let existingIndex = indexByID[id] {
+                    mergedMessages[existingIndex] = item
+                } else {
+                    if let id = messageIdentity(item) {
+                        indexByID[id] = mergedMessages.count
+                    }
+                    mergedMessages.append(item)
+                }
+            }
+        }
+
+        incomingSession["messages"] = mergedMessages
+        if let cachedPagination = cachedRoot["pagination"] as? [String: Any] {
+            incomingPagination["hasMore"] = cachedPagination["hasMore"] ?? false
+            if let prevCursor = cachedPagination["nextBeforeCursor"] as? String, !prevCursor.isEmpty {
+                incomingPagination["nextBeforeCursor"] = prevCursor
+            } else {
+                incomingPagination.removeValue(forKey: "nextBeforeCursor")
+            }
+        }
+        incomingPagination["syncMode"] = "snapshot"
+
+        let merged: [String: Any] = [
+            "session": incomingSession,
+            "pagination": incomingPagination
+        ]
+        return (try? JSONSerialization.data(withJSONObject: merged)) ?? incoming
+    }
+
+    private static func messageIdentity(_ item: [String: Any]) -> String? {
+        if let id = item["id"] as? String, !id.isEmpty { return id }
+        if let id = item["messageId"] as? String, !id.isEmpty { return id }
+        return nil
+    }
+
+    private static func isSafeID(_ value: String) -> Bool {
+        !value.isEmpty && value.count <= 128 && !value.contains("/") && !value.contains("\\") && value != "." && value != ".."
+    }
+
+    private func storeInMemory(key: CacheKey, data: Data) {
+        memory[key] = MemoryEntry(accessedAt: .now, data: data)
+        if memory.count > maxMemoryEntries,
+           let oldest = memory.min(by: { $0.value.accessedAt < $1.value.accessedAt })
+        {
+            memory.removeValue(forKey: oldest.key)
+        }
+    }
+
+    private func rootDirectory() throws -> URL {
+        let parent = try (baseDirectory ?? FileManager.default.url(
+            for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+        ))
+        let directory = parent.appendingPathComponent("chat-history-v1", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    private func scopeDirectory(scope: String) throws -> URL {
+        let directory = try rootDirectory().appendingPathComponent(scope, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    private func fileURL(scope: String, conversationID: String) throws -> URL {
+        try scopeDirectory(scope: scope).appendingPathComponent(conversationID + ".json")
+    }
+
+    private func pruneDisk() {
+        guard let root = try? rootDirectory() else { return }
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
+        guard let enumerator = FileManager.default.enumerator(
+            at: root, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]
+        ) else { return }
+        var files: [(url: URL, modified: Date, size: Int)] = []
+        for case let url as URL in enumerator {
+            guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+            files.append((url, values.contentModificationDate ?? .distantPast, values.fileSize ?? 0))
+        }
+        files.sort { $0.modified > $1.modified }
+        var keptCount = 0
+        var keptBytes = 0
+        for file in files {
+            if keptCount < maxConversationCount, keptBytes + file.size <= maxTotalBytes {
+                keptCount += 1
+                keptBytes += file.size
+            } else {
+                try? FileManager.default.removeItem(at: file.url)
+            }
+        }
+    }
+}

@@ -966,4 +966,70 @@ describe('chat history isolation', () => {
       chat.dispose();
     }
   });
+
+  it('reuses cached history with syncToken and applies unchanged and delta updates without losing older cursor', async () => {
+    const cached = {
+      session: {
+        key: 'one',
+        transcriptId: 't1',
+        name: 'Long chat',
+        messages: [{ id: 'row-20', role: 'user', content: 'cached question' }],
+      },
+      pagination: {
+        hasMore: true,
+        nextBeforeCursor: '20',
+        revision: 20,
+        syncMode: 'snapshot',
+        syncToken: 'v1:t1:20:20:500:0-0',
+      },
+    };
+    mocks.cachedHistory.mockResolvedValueOnce(cached);
+    mocks.history.mockResolvedValueOnce({
+      session: { key: 'one', transcriptId: 't1', name: 'Long chat', messages: [] },
+      pagination: { hasMore: false, revision: 20, syncMode: 'unchanged', syncToken: 'v1:t1:20:20:500:0-0' },
+    });
+    const chat = new XopcChatViewModel();
+    try {
+      await chat.open('one');
+      expect(mocks.history).toHaveBeenLastCalledWith('one', '', '', 'v1:t1:20:20:500:0-0');
+      expect(chat.cachedHistory).toBe(false);
+      expect(chat.hasOlder).toBe(true);
+      expect(chat.rows.map((r) => r.text)).toEqual(['cached question']);
+
+      // Now receive a delta with only the new assistant reply.
+      const deltaReply = {
+        session: {
+          key: 'one',
+          transcriptId: 't1',
+          name: 'Long chat',
+          messages: [{ id: 'row-21', role: 'assistant', content: 'delta answer' }],
+        },
+        pagination: { hasMore: false, revision: 21, syncMode: 'delta', syncToken: 'v1:t1:21:21:620:0-0' },
+      };
+      mocks.history.mockResolvedValueOnce(deltaReply);
+      await chat.loadHistory(false);
+      expect(mocks.history).toHaveBeenLastCalledWith('one', '', '', 'v1:t1:20:20:500:0-0');
+      expect(chat.hasOlder).toBe(true);
+      expect(chat.rows.map((r) => r.text)).toEqual(['cached question', 'delta answer']);
+      expect(mocks.rememberHistory).toHaveBeenLastCalledWith(
+        'one',
+        expect.objectContaining({
+          session: expect.objectContaining({
+            messages: [
+              { id: 'row-20', role: 'user', content: 'cached question' },
+              { id: 'row-21', role: 'assistant', content: 'delta answer' },
+            ],
+          }),
+          pagination: expect.objectContaining({
+            hasMore: true,
+            nextBeforeCursor: '20',
+            syncToken: 'v1:t1:21:21:620:0-0',
+          }),
+        }),
+        deltaReply,
+      );
+    } finally {
+      chat.dispose();
+    }
+  });
 });

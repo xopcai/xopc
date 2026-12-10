@@ -181,7 +181,10 @@ export class XopcSessionsViewModel {
     if (!this.current() || this.busy) return '';
     this.busy = true; this.actionError = '';
     try {
-      const id = await this.repository.create(undefined, agentId?.trim() || undefined);
+      const explicitAgent = agentId?.trim() || undefined;
+      const id = typeof this.repository.createRemembered === 'function'
+        ? await this.repository.createRemembered(explicitAgent)
+        : await this.repository.create(undefined, explicitAgent);
       return this.current() ? id : '';
     } catch (error) { if (this.current()) this.actionError = (error as Error).message; return ''; }
     finally { this.busy = false; }

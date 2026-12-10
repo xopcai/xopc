@@ -5,7 +5,7 @@ import { i18n, resourceManager } from '@kit.LocalizationKit';
 import { CustomTheme } from '@kit.ArkUI';
 import { appThemeColors, normalizeXopcColorScheme, XopcColorScheme, xopcCustomTheme } from '../common/themePalette';
 
-interface XopcPreferences { language: string; theme: string; colorScheme?: string; }
+interface XopcPreferences { language: string; theme: string; colorScheme?: string; collapseLongMessages?: boolean; }
 const PREFERENCES_STORE: string = 'xopc-display';
 const PREFERENCES_KEY: string = 'preferences';
 
@@ -14,6 +14,7 @@ export class XopcSettings {
   @Trace language: string = '';
   @Trace theme: string = 'system';
   @Trace colorScheme: XopcColorScheme = 'default';
+  @Trace collapseLongMessages: boolean = false;
   onColorModeChanged?: (dark: boolean) => void;
   private store: XopcSecureStore = new XopcSecureStore();
   private data?: preferences.Preferences;
@@ -42,6 +43,7 @@ export class XopcSettings {
       this.language = ['zh-CN', 'en-US'].includes(saved.language) ? saved.language : '';
       this.theme = ['light', 'dark'].includes(saved.theme) ? saved.theme : 'system';
       this.colorScheme = normalizeXopcColorScheme(saved.colorScheme);
+      this.collapseLongMessages = saved.collapseLongMessages === true;
     }
     this.apply(context);
   }
@@ -69,13 +71,44 @@ export class XopcSettings {
         .catch((): void => {});
     } catch (_) {}
   }
+
+  private sideChatClientIds: Map<string, string> = new Map<string, string>();
+
+  sideChatClientInstanceId(gatewayId: string): string {
+    const scope = gatewayId.trim() || 'default';
+    const cached = this.sideChatClientIds.get(scope);
+    if (cached) return cached;
+    const prefKey = 'sidechat.client.' + scope;
+    try {
+      const saved = this.data?.getSync(prefKey, '');
+      if (typeof saved === 'string' && saved.trim()) {
+        this.sideChatClientIds.set(scope, saved.trim());
+        return saved.trim();
+      }
+    } catch (_) {}
+    const generated = 'mobile-harmony-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
+      + '-' + Math.random().toString(36).slice(2, 10);
+    this.sideChatClientIds.set(scope, generated);
+    const data = this.data;
+    if (data) {
+      try {
+        data.putSync(prefKey, generated);
+        this.navigationWrite = this.navigationWrite.then((): Promise<void> => data.flush())
+          .catch((): void => {});
+      } catch (_) {}
+    }
+    return generated;
+  }
   async update(context: common.Context, language: string, theme: string,
-    colorScheme: string = this.colorScheme): Promise<void> {
+    colorScheme: string = this.colorScheme,
+    collapseLongMessages: boolean = this.collapseLongMessages): Promise<void> {
     if (!['', 'zh-CN', 'en-US'].includes(language) || !['system', 'light', 'dark'].includes(theme)
       || !['default', 'porcelain', 'emerald', 'clay'].includes(colorScheme)) throw new Error('INVALID_PREFERENCE');
     const normalizedScheme = normalizeXopcColorScheme(colorScheme);
-    const saved: XopcPreferences = { language, theme, colorScheme: normalizedScheme };
-    this.language = language; this.theme = theme; this.colorScheme = normalizedScheme; this.apply(context);
+    const saved: XopcPreferences = { language, theme, colorScheme: normalizedScheme, collapseLongMessages };
+    this.language = language; this.theme = theme; this.colorScheme = normalizedScheme;
+    this.collapseLongMessages = collapseLongMessages;
+    this.apply(context);
     const data = await preferences.getPreferences(context, PREFERENCES_STORE);
     await data.put(PREFERENCES_KEY, JSON.stringify(saved));
     await data.flush();

@@ -325,7 +325,23 @@ struct ProjectDetailView: View {
 
     private func startProjectChat(_ project: ProjectRecord, agentId: String? = nil) {
         do {
-            let draft = ConversationSelection.projectDraft(project: project, agentId: agentId)
+            let scope = ComposerDraftStore.accountScope(configuration)
+            let prefs = NewSessionPreferencesStore.shared.read(scope: scope)
+            let resolvedAgent = NewSessionPreferences.resolveAgentID(
+                intentProject: .project(project.id),
+                explicitAgentID: agentId,
+                projectDefaultAgentID: project.defaultAgentId,
+                selectedAgentID: prefs.selectedAgentId
+            )
+            let modelPref = prefs.modelPreference(forAgent: resolvedAgent)
+            let draft = ConversationSelection.projectDraft(
+                project: project,
+                agentId: resolvedAgent,
+                model: modelPref?.modelRef,
+                thinkingLevel: modelPref?.thinkingLevel
+            )
+            NewSessionPreferencesStore.shared.rememberSelectedAgent(resolvedAgent, scope: scope)
+            NewSessionPreferencesStore.shared.rememberLastChatScope(projectID: project.id, scope: scope)
             try saveLocalChat(draft)
             projectChat = draft
         } catch { self.error = error.localizedDescription }

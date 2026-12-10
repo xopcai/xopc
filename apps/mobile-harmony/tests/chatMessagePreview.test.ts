@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { markdownBlocks } from '../entry/src/main/ets/common/markdown';
 import { markdownBlockGap, markdownPreviewBlocks, markdownPreviewBlockLines } from '../entry/src/main/ets/common/markdownLayout';
-import { ASSISTANT_MESSAGE_PREVIEW_LINES, chatMessageNeedsPreview, chatMessagePreviewLines,
-  chatMessagePreviewText, latestChatMessageId, USER_MESSAGE_PREVIEW_LINES } from '../entry/src/main/ets/common/chatMessagePreview';
+import { ASSISTANT_MESSAGE_PREVIEW_LINES, chatMessageNeedsPreview, chatMessagePreviewEligible,
+  chatMessagePreviewLines, chatMessagePreviewText, DEFAULT_COLLAPSE_LONG_MESSAGES,
+  latestChatMessageId, USER_MESSAGE_PREVIEW_LINES } from '../entry/src/main/ets/common/chatMessagePreview';
 
 describe('chat message previews', () => {
   it('does not count artificial blank lines between assistant list items', () => {
@@ -50,5 +52,28 @@ describe('chat message previews', () => {
       { id: 'context', role: 'context', text: 'metadata' },
     ])).toBe('user');
     expect(latestChatMessageId([])).toBe('');
+  });
+
+  it('defaults long-message collapsing to off and respects the local setting', () => {
+    expect(DEFAULT_COLLAPSE_LONG_MESSAGES).toBe(false);
+    expect(chatMessagePreviewEligible('old', 'latest')).toBe(false);
+    expect(chatMessagePreviewEligible('old', 'latest', false)).toBe(false);
+    expect(chatMessagePreviewEligible('old', 'latest', true)).toBe(true);
+    expect(chatMessagePreviewEligible('latest', 'latest', true)).toBe(false);
+
+    const settingsSource = readFileSync(new URL('../entry/src/main/ets/service/settings.ets', import.meta.url), 'utf8');
+    expect(settingsSource).toContain('@Trace collapseLongMessages: boolean = false;');
+    const settingsView = readFileSync(new URL('../entry/src/main/ets/view/SettingsView.ets', import.meta.url), 'utf8');
+    expect(settingsView).toContain("id('settings-collapse-long-messages')");
+    const chatView = readFileSync(new URL('../entry/src/main/ets/view/ChatView.ets', import.meta.url), 'utf8');
+    expect(chatView).toContain('chatMessagePreviewEligible(item.item.id, this.latestMessageId, this.preferences.collapseLongMessages)');
+    for (const locale of ['base', 'zh_CN']) {
+      const strings = JSON.parse(readFileSync(new URL(`../entry/src/main/resources/${locale}/element/string.json`, import.meta.url), 'utf8')) as {
+        string: Array<{ name: string; value: string }>;
+      };
+      const names = new Set(strings.string.map(entry => entry.name));
+      expect(names.has('collapse_long_messages')).toBe(true);
+      expect(names.has('collapse_long_messages_summary')).toBe(true);
+    }
   });
 });

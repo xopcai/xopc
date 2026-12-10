@@ -226,6 +226,7 @@ enum AssistantAction: String, CaseIterable, Identifiable {
     case chatSchedule = "chat-schedule"
     case switchAgent = "switch-agent"
     case voiceCall = "voice-call"
+    case sideChat = "side-chat"
 
     var id: String {
         rawValue
@@ -243,6 +244,7 @@ enum AssistantAction: String, CaseIterable, Identifiable {
         case .chatSchedule: "chat_schedule_entrypoint_title"
         case .switchAgent: "切换 Agent"
         case .voiceCall: "语音通话"
+        case .sideChat: "侧边对话"
         }
     }
 
@@ -257,6 +259,7 @@ enum AssistantAction: String, CaseIterable, Identifiable {
         case .chatSchedule: "clock.badge.checkmark"
         case .switchAgent: "person.crop.circle"
         case .voiceCall: "phone"
+        case .sideChat: "bubble.left.and.bubble.right"
         }
     }
 
@@ -277,6 +280,7 @@ struct AssistantActionPanel: View {
     var showsChatSchedule = false
     var showsVoiceCall = false
     var canStartVoiceCall = false
+    var showsSideChat = false
     let onSelect: (AssistantAction) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -295,6 +299,9 @@ struct AssistantActionPanel: View {
             }
             if action == .voiceCall {
                 return showsVoiceCall
+            }
+            if action == .sideChat {
+                return showsSideChat
             }
             return true
         }

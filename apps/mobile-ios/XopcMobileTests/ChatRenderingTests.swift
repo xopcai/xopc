@@ -378,6 +378,14 @@ extension ChatRenderingTests {
         #expect(rows.first?.executionStepCount == 2)
     }
 
+    @Test func longMessageCollapseDefaultsOffAndRespectsPreference() {
+        #expect(ChatAppearance.defaultCollapseLongMessages == false)
+        #expect(!ChatAppearance.isPreviewEligible(messageID: "old", latestMessageID: "latest", collapseLongMessages: false))
+        #expect(!ChatAppearance.isPreviewEligible(messageID: "latest", latestMessageID: "latest", collapseLongMessages: false))
+        #expect(ChatAppearance.isPreviewEligible(messageID: "old", latestMessageID: "latest", collapseLongMessages: true))
+        #expect(!ChatAppearance.isPreviewEligible(messageID: "latest", latestMessageID: "latest", collapseLongMessages: true))
+    }
+
     private func delta(_ text: String, offset: Int) -> RunStreamEvent {
         .init(name: "assistant_delta", sequence: 1, messageId: "answer", delta: text, offset: offset,
               status: nil, errorMessage: nil, toolName: nil, stage: nil)

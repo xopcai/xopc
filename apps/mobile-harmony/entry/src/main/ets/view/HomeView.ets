@@ -1056,6 +1056,7 @@ export struct XopcHomeView {
     const revision = this.navigationRevision;
     try {
       const id = await this.chatRepository.create(projectId);
+      void this.chatRepository.rememberSessionContext(undefined, projectId);
       if (revision === this.navigationRevision && !this.disposed) {
         this.navigate({ page: 'project-chat', itemId: id, projectId, title });
       }
@@ -1260,7 +1261,7 @@ export struct XopcHomeView {
     const connection = gatewaySession.connectionRevision();
     this.ordinaryRootError = '';
     try {
-      const id = await this.chatRepository.create();
+      const id = await this.chatRepository.createRemembered();
       if (!this.disposed && gatewaySession.connectionRevision() === connection && !this.ordinaryRootId) {
         this.ordinaryRootId = id;
         this.sessionChatRequestRevision++;
@@ -1448,10 +1449,11 @@ export struct XopcHomeView {
     this.ordinaryOpening = true;
     const revision = this.navigationRevision;
     try {
-      const resolved = prompt && !agentId ? (await this.chatRepository.agents()).defaultId : agentId;
-      if (this.disposed || revision !== this.navigationRevision) return;
-      const language = appSettings.effectiveLanguage().startsWith('zh') ? 'zh-CN' : 'en';
-      const id = await this.chatRepository.create(undefined, resolved || undefined, undefined, agentSetup ? language : undefined);
+      const id = !prompt && !agentSetup
+        ? (typeof this.chatRepository.createRemembered === 'function'
+          ? await this.chatRepository.createRemembered(agentId || undefined)
+          : await this.chatRepository.create(undefined, agentId || undefined))
+        : await this.createSetupOrdinaryChat(agentId, prompt, agentSetup);
       if (!this.disposed && revision === this.navigationRevision) {
         if (prompt) chatDraftIntake.stage(id, prompt, []);
         this.openSessionChat(id, '', true);
@@ -1461,6 +1463,12 @@ export struct XopcHomeView {
         xopcToast(this.getUIContext(), userErrorMessage((error as Error).message, 'save'));
       }
     } finally { this.ordinaryOpening = false; }
+  }
+
+  private async createSetupOrdinaryChat(agentId: string, prompt: string, agentSetup: boolean): Promise<string> {
+    const resolved = prompt && !agentId ? (await this.chatRepository.agents()).defaultId : agentId;
+    const language = appSettings.effectiveLanguage().startsWith('zh') ? 'zh-CN' : 'en';
+    return this.chatRepository.create(undefined, resolved || undefined, undefined, agentSetup ? language : undefined);
   }
 
   private async useLibraryFile(file: XopcChatAttachment, source?: XopcLibraryOrigin): Promise<void> {

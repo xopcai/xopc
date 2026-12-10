@@ -18,8 +18,10 @@ import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalChatColors
 import ai.xopc.mobile.theme.LocalStatusColors
 import ai.xopc.mobile.theme.themedCorners
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,10 +32,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -46,14 +50,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,9 +79,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -88,7 +94,43 @@ import kotlinx.coroutines.launch
 private enum class SchedulePromptField { WatchPrompt, Prompt, StopCondition }
 private enum class ScheduleSubView { Main, PromptEditor, AgentPicker, ModelPicker }
 
-private val intervalPresetMinutes = listOf(5, 10, 15, 30, 60)
+private val quickIntervalPresets = listOf(5, 15, 30, 60)
+
+private data class ScheduleStarterTemplate(
+  val id: String,
+  val labelRes: Int,
+  val mode: String,
+  val intervalMinutes: Int,
+  val promptRes: Int,
+  val stopRes: Int?,
+)
+
+private val starterTemplates = listOf(
+  ScheduleStarterTemplate(
+    id = "pr",
+    labelRes = R.string.chat_schedule_template_pr_label,
+    mode = "watch",
+    intervalMinutes = 15,
+    promptRes = R.string.chat_schedule_template_pr_prompt,
+    stopRes = R.string.chat_schedule_template_pr_stop,
+  ),
+  ScheduleStarterTemplate(
+    id = "build",
+    labelRes = R.string.chat_schedule_template_build_label,
+    mode = "watch",
+    intervalMinutes = 5,
+    promptRes = R.string.chat_schedule_template_build_prompt,
+    stopRes = R.string.chat_schedule_template_build_stop,
+  ),
+  ScheduleStarterTemplate(
+    id = "digest",
+    labelRes = R.string.chat_schedule_template_digest_label,
+    mode = "direct",
+    intervalMinutes = 60,
+    promptRes = R.string.chat_schedule_template_digest_prompt,
+    stopRes = null,
+  ),
+)
 
 private val stopChipsZh = listOf(
   "PR 已合并/关闭" to "PR 已合并（merged）或关闭（closed）",
@@ -126,8 +168,9 @@ internal fun ChatScheduleSheet(
   val modelLanguage = if (isZh) "zh" else "en"
   val scope = rememberCoroutineScope()
   val scheme = MaterialTheme.colorScheme
-  val chatColors = LocalChatColors.current
   val statusColors = LocalStatusColors.current
+  val attentionColors = LocalAttentionColors.current
+  val motionAllowed = rememberMotionAllowed()
 
   val matchingState = scheduleState?.takeIf { it.conversationId == request.conversationId }
   val schedule = matchingState?.schedule
@@ -136,17 +179,28 @@ internal fun ChatScheduleSheet(
 
   var activeTab by remember(request) { mutableStateOf(request.initialTab) }
   var subView by remember(request) { mutableStateOf(ScheduleSubView.Main) }
-  var editingField by remember(request) { mutableStateOf(SchedulePromptField.WatchPrompt) }
+  var editingField by remember(request) { mutableStateOf(SchedulePromptField.Prompt) }
 
   var mode by remember(request, schedule?.id) {
     mutableStateOf(prefill?.mode ?: schedule?.mode ?: "watch")
   }
-  var watchPrompt by remember(request, schedule?.id) {
-    mutableStateOf(prefill?.watchPrompt ?: schedule?.watchPrompt.orEmpty())
+  val seedPrompt = remember(request, schedule?.id) {
+    val rawPrompt = (prefill?.prompt ?: schedule?.prompt.orEmpty()).trim()
+    val rawWatch = (prefill?.watchPrompt ?: schedule?.watchPrompt.orEmpty()).trim()
+    if (rawPrompt.isEmpty() && rawWatch.isNotEmpty()) rawWatch else rawPrompt
   }
-  var prompt by remember(request, schedule?.id) {
-    mutableStateOf(prefill?.prompt ?: schedule?.prompt.orEmpty())
+  val seedWatchPrompt = remember(request, schedule?.id) {
+    val rawPrompt = (prefill?.prompt ?: schedule?.prompt.orEmpty()).trim()
+    val rawWatch = (prefill?.watchPrompt ?: schedule?.watchPrompt.orEmpty()).trim()
+    val effectiveMode = prefill?.mode ?: schedule?.mode ?: "watch"
+    if (effectiveMode == "watch" && rawPrompt.isNotEmpty() && rawWatch.isNotEmpty() && rawWatch != rawPrompt) {
+      rawWatch
+    } else {
+      ""
+    }
   }
+  var watchPrompt by remember(request, schedule?.id) { mutableStateOf(seedWatchPrompt) }
+  var prompt by remember(request, schedule?.id) { mutableStateOf(seedPrompt) }
   var stopCondition by remember(request, schedule?.id) {
     mutableStateOf(prefill?.stopCondition ?: schedule?.stopCondition.orEmpty())
   }
@@ -179,8 +233,11 @@ internal fun ChatScheduleSheet(
   var cronExpr by remember(request, schedule?.id) {
     mutableStateOf((initialRule as? ChatScheduleRule.Cron)?.expr ?: "*/15 * * * *")
   }
+  var customCadenceExpanded by remember(request, schedule?.id) {
+    mutableStateOf(initialRule is ChatScheduleRule.Cron || initialMins !in quickIntervalPresets)
+  }
 
-  var guardrailsExpanded by remember(request) { mutableStateOf(false) }
+  var advancedExpanded by remember(request) { mutableStateOf(false) }
   var maxRunsText by remember(request, schedule?.id) {
     val src = when {
       prefill?.maxRuns != null -> prefill.maxRuns
@@ -206,10 +263,32 @@ internal fun ChatScheduleSheet(
   val isUpdatingExisting = !isEditingDraft && schedule != null && (schedule.isActive || schedule.isPaused)
   val effectiveBusy = busy || localBusy
 
+  val hasCustomWatchPrompt = mode == "watch" && watchPrompt.trim().isNotEmpty() && watchPrompt.trim() != prompt.trim()
+  val isAdvancedCustomized = hasCustomWatchPrompt ||
+    watcherAgentId.isNotBlank() ||
+    watcherModel.isNotBlank() ||
+    maxRunsText.trim() != DEFAULT_CHAT_SCHEDULE_MAX_RUNS.toString() ||
+    expiresHoursText.trim() != DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS.toString() ||
+    maxFailuresText.trim() != DEFAULT_CHAT_SCHEDULE_MAX_FAILURES.toString()
+  val showStarters = schedule == null && prefill?.scheduleId == null && prompt.isBlank() && watchPrompt.isBlank()
+
   fun currentIntervalMinutes(): Int? {
     val num = intervalValue.trim().toDoubleOrNull() ?: return null
     if (!num.isFinite() || num <= 0.0) return null
     return (num * if (intervalUnit == "hours") 60.0 else 1.0).roundToInt()
+  }
+
+  val activeIntervalMinutes = currentIntervalMinutes()
+  val isCustomCadence = customCadenceExpanded || cadenceKind == "cron" || activeIntervalMinutes !in quickIntervalPresets
+  val cadenceSummary = if (cadenceKind == "cron") {
+    "Cron"
+  } else if (activeIntervalMinutes != null && activeIntervalMinutes >= 1) {
+    ChatScheduleRepository.formatScheduleCadence(
+      ChatScheduleRule.Interval(activeIntervalMinutes * 60_000L),
+      isZh = isZh,
+    )
+  } else {
+    stringResource(R.string.chat_schedule_cadence_custom)
   }
 
   fun handleSave() {
@@ -323,6 +402,7 @@ internal fun ChatScheduleSheet(
   XopcBottomSheet(
     preset = XopcSheetPreset.Large,
     onDismissRequest = onDismiss,
+    containerColor = scheme.background,
   ) {
     Column(
       modifier = Modifier
@@ -341,14 +421,20 @@ internal fun ChatScheduleSheet(
           val fieldTitle = when (editingField) {
             SchedulePromptField.WatchPrompt -> stringResource(R.string.chat_schedule_field_watch_prompt)
             SchedulePromptField.Prompt -> stringResource(
-              if (mode == "watch") R.string.chat_schedule_field_prompt_watch
-              else R.string.chat_schedule_field_prompt_direct,
+              when {
+                mode == "watch" && hasCustomWatchPrompt -> R.string.chat_schedule_field_prompt_watch
+                mode == "watch" -> R.string.chat_schedule_field_task
+                else -> R.string.chat_schedule_field_prompt_direct
+              },
             )
             SchedulePromptField.StopCondition -> stringResource(R.string.chat_schedule_field_stop)
           }
           val fieldHint = when (editingField) {
             SchedulePromptField.WatchPrompt -> stringResource(R.string.chat_schedule_field_watch_prompt_hint)
-            SchedulePromptField.Prompt -> stringResource(R.string.chat_schedule_field_prompt_hint)
+            SchedulePromptField.Prompt -> stringResource(
+              if (mode == "watch" && !hasCustomWatchPrompt) R.string.chat_schedule_field_task_hint
+              else R.string.chat_schedule_field_prompt_hint,
+            )
             SchedulePromptField.StopCondition -> stringResource(R.string.chat_schedule_field_stop_hint)
           }
           FocusedSchedulePromptEditor(
@@ -385,8 +471,8 @@ internal fun ChatScheduleSheet(
               .weight(1f)
               .fillMaxWidth()
               .padding(horizontal = XopcDesignTokens.SheetPaddingX),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp),
           ) {
             item(key = "follow-chat") {
               SchedulePickerRow(
@@ -423,8 +509,8 @@ internal fun ChatScheduleSheet(
               .weight(1f)
               .fillMaxWidth()
               .padding(horizontal = XopcDesignTokens.SheetPaddingX),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp),
           ) {
             item(key = "follow-chat-model") {
               SchedulePickerRow(
@@ -466,7 +552,6 @@ internal fun ChatScheduleSheet(
               count = runs.size.takeIf { it > 0 },
             ),
           )
-          val motionAllowed = rememberMotionAllowed()
           val schedulePager = rememberPagerState(
             initialPage = if (activeTab == "runs") 1 else 0,
             pageCount = { scheduleTabs.size },
@@ -514,271 +599,45 @@ internal fun ChatScheduleSheet(
             key = { scheduleTabs[it].value },
             flingBehavior = PagerDefaults.flingBehavior(schedulePager, snapPositionalThreshold = 0.33f),
           ) { pageIndex ->
-          if (scheduleTabs[pageIndex].value == "setup") {
-            Column(modifier = Modifier.fillMaxHeight().fillMaxWidth()) {
-            Column(
-              modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = XopcDesignTokens.SheetPaddingX, vertical = 12.dp),
-              verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-              // Mode switcher
-              SegmentedTabs(
-                options = listOf(
-                  SegmentOption(
-                    "watch",
-                    stringResource(R.string.chat_schedule_mode_watch),
-                    "schedule-mode-watch",
-                    icon = R.drawable.action_eye,
-                  ),
-                  SegmentOption(
-                    "direct",
-                    stringResource(R.string.chat_schedule_mode_direct),
-                    "schedule-mode-direct",
-                    icon = R.drawable.action_clock,
-                  ),
-                ),
-                selected = mode,
-                onSelect = { mode = it },
-              )
-              Text(
-                text = stringResource(
-                  if (mode == "watch") R.string.chat_schedule_mode_watch_desc
-                  else R.string.chat_schedule_mode_direct_desc,
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-              )
-
-              // Cadence
-              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.SpaceBetween,
+            if (scheduleTabs[pageIndex].value == "setup") {
+              Column(modifier = Modifier.fillMaxHeight().fillMaxWidth()) {
+                Column(
+                  modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = XopcDesignTokens.SheetPaddingX, vertical = 12.dp),
+                  verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                  Text(
-                    text = stringResource(R.string.chat_schedule_cadence),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = scheme.onSurface,
-                  )
-                  Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ScheduleChipPill(
-                      label = stringResource(R.string.chat_schedule_cadence_interval),
-                      selected = cadenceKind == "interval",
-                      onClick = { cadenceKind = "interval" },
-                    )
-                    ScheduleChipPill(
-                      label = stringResource(R.string.chat_schedule_cadence_cron),
-                      selected = cadenceKind == "cron",
-                      onClick = { cadenceKind = "cron" },
-                    )
-                  }
-                }
-
-                if (cadenceKind == "interval") {
-                  val activePresetMin = currentIntervalMinutes()
-                  FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                  ) {
-                    intervalPresetMinutes.forEach { presetMin ->
-                      val presetLabel = if (presetMin == 60) {
-                        if (isZh) "1 小时" else "1h"
-                      } else {
-                        if (isZh) "$presetMin 分钟" else "${presetMin}m"
-                      }
-                      ScheduleChipPill(
-                        label = presetLabel,
-                        selected = activePresetMin == presetMin,
-                        onClick = {
-                          if (presetMin == 60) {
-                            intervalUnit = "hours"
-                            intervalValue = "1"
-                          } else {
-                            intervalUnit = "minutes"
-                            intervalValue = presetMin.toString()
-                          }
-                        },
-                      )
-                    }
-                  }
-
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    ScheduleCompactInput(
-                      value = intervalValue,
-                      onValueChange = { next ->
-                        intervalValue = next.filter { it.isDigit() || it == '.' }.take(6)
-                      },
-                      placeholder = "15",
-                      keyboardType = KeyboardType.Number,
-                      modifier = Modifier.weight(1f),
-                    )
-                    ScheduleChipPill(
-                      label = stringResource(R.string.chat_schedule_unit_minutes),
-                      selected = intervalUnit == "minutes",
-                      onClick = { intervalUnit = "minutes" },
-                    )
-                    ScheduleChipPill(
-                      label = stringResource(R.string.chat_schedule_unit_hours),
-                      selected = intervalUnit == "hours",
-                      onClick = { intervalUnit = "hours" },
-                    )
-                  }
-                } else {
-                  ScheduleCompactInput(
-                    value = cronExpr,
-                    onValueChange = { cronExpr = it.take(120) },
-                    placeholder = stringResource(R.string.chat_schedule_cron_hint),
-                    modifier = Modifier.fillMaxWidth(),
-                  )
-                }
-              }
-
-              // 3 Focused Prompt Summary Cards
-              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (mode == "watch") {
-                  SchedulePromptSummaryCard(
-                    title = stringResource(R.string.chat_schedule_field_watch_prompt),
-                    value = watchPrompt,
-                    emptyPlaceholder = stringResource(R.string.chat_schedule_not_set),
-                    tag = "schedule-card-watch-prompt",
-                    onClick = {
-                      editingField = SchedulePromptField.WatchPrompt
-                      subView = ScheduleSubView.PromptEditor
-                    },
-                  )
-                }
-                SchedulePromptSummaryCard(
-                  title = stringResource(
-                    if (mode == "watch") R.string.chat_schedule_field_prompt_watch
-                    else R.string.chat_schedule_field_prompt_direct,
-                  ),
-                  value = prompt,
-                  emptyPlaceholder = stringResource(R.string.chat_schedule_not_set),
-                  tag = "schedule-card-prompt",
-                  onClick = {
-                    editingField = SchedulePromptField.Prompt
-                    subView = ScheduleSubView.PromptEditor
-                  },
-                )
-                SchedulePromptSummaryCard(
-                  title = stringResource(R.string.chat_schedule_field_stop),
-                  value = stopCondition,
-                  emptyPlaceholder = stringResource(R.string.chat_schedule_optional),
-                  tag = "schedule-card-stop",
-                  onClick = {
-                    editingField = SchedulePromptField.StopCondition
-                    subView = ScheduleSubView.PromptEditor
-                  },
-                )
-              }
-
-              // Watcher Agent & Model pickers (watch mode only)
-              if (mode == "watch") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                  val selectedAgentLabel = nativeAgents.firstOrNull { it.id == watcherAgentId }
-                    ?.let { agentDisplayName(it) }
-                    ?: watcherAgentId.takeIf(String::isNotBlank)
-                    ?: stringResource(R.string.chat_schedule_follow_chat)
-                  val selectedModelLabel = models.firstOrNull { it.id == watcherModel }
-                    ?.localizedName(modelLanguage)
-                    ?: watcherModel.takeIf(String::isNotBlank)
-                    ?: stringResource(R.string.chat_schedule_follow_chat)
-
-                  ScheduleSelectorRow(
-                    title = stringResource(R.string.chat_schedule_watcher_agent),
-                    value = selectedAgentLabel,
-                    tag = "schedule-picker-agent",
-                    onClick = { subView = ScheduleSubView.AgentPicker },
-                  )
-                  ScheduleSelectorRow(
-                    title = stringResource(R.string.chat_schedule_watcher_model),
-                    value = selectedModelLabel,
-                    tag = "schedule-picker-model",
-                    onClick = { subView = ScheduleSubView.ModelPicker },
-                  )
-                }
-              }
-
-              // Collapsible Guardrails
-              Surface(
-                shape = themedCorners(14),
-                color = scheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                  Row(
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .clickable { guardrailsExpanded = !guardrailsExpanded }
-                      .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                  ) {
-                    Text(
-                      text = stringResource(R.string.chat_schedule_guardrails),
-                      style = MaterialTheme.typography.bodyMedium,
-                      fontWeight = FontWeight.Medium,
-                      color = scheme.onSurface,
-                    )
-                    Icon(
-                      painter = painterResource(
-                        if (guardrailsExpanded) R.drawable.action_chevron_down
-                        else R.drawable.action_chevron_right,
-                      ),
-                      contentDescription = null,
-                      tint = scheme.onSurfaceVariant,
-                      modifier = Modifier.size(16.dp),
-                    )
-                  }
-                  if (guardrailsExpanded) {
-                    Column(
-                      modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                      verticalArrangement = Arrangement.spacedBy(10.dp),
+                  if (!errorText.isNullOrBlank()) {
+                    Surface(
+                      shape = themedCorners(12),
+                      color = statusColors.dangerSoft,
+                      modifier = Modifier.fillMaxWidth(),
                     ) {
-                      GuardrailNumberField(
-                        label = stringResource(R.string.chat_schedule_max_runs),
-                        value = maxRunsText,
-                        placeholder = stringResource(R.string.chat_schedule_unlimited_hint),
-                        onValueChange = { maxRunsText = it.filter(Char::isDigit).take(6) },
-                      )
-                      GuardrailNumberField(
-                        label = stringResource(R.string.chat_schedule_expires_hours),
-                        value = expiresHoursText,
-                        placeholder = stringResource(R.string.chat_schedule_unlimited_hint),
-                        onValueChange = { expiresHoursText = it.filter { c -> c.isDigit() || c == '.' }.take(6) },
-                      )
-                      GuardrailNumberField(
-                        label = stringResource(R.string.chat_schedule_max_failures),
-                        value = maxFailuresText,
-                        placeholder = DEFAULT_CHAT_SCHEDULE_MAX_FAILURES.toString(),
-                        onValueChange = { maxFailuresText = it.filter(Char::isDigit).take(2) },
+                      Text(
+                        text = errorText!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.error,
+                        modifier = Modifier.padding(12.dp),
                       )
                     }
                   }
-                }
-              }
 
-              // Quick controls for existing schedule
-              if (schedule != null && !isEditingDraft && schedule.status != "cancelled") {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                  if (schedule.isActive) {
-                    FilledTonalButton(
-                      onClick = {
-                        if (effectiveBusy) return@FilledTonalButton
+                  // Existing schedule status + quick controls
+                  if (schedule != null && !isEditingDraft && schedule.status != "cancelled") {
+                    ScheduleStatusGroupCard(
+                      schedule = schedule,
+                      isZh = isZh,
+                      busy = effectiveBusy,
+                      dotColor = when {
+                        schedule.isActive -> statusColors.success
+                        schedule.isPaused -> attentionColors.foreground
+                        schedule.status == "failed" -> scheme.error
+                        else -> scheme.onSurfaceVariant
+                      },
+                      onTriggerNow = {
+                        if (effectiveBusy) return@ScheduleStatusGroupCard
                         localBusy = true
                         errorText = null
                         scope.launch {
@@ -806,131 +665,521 @@ internal fun ChatScheduleSheet(
                           }
                         }
                       },
-                      enabled = !effectiveBusy,
-                      modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                      onTogglePause = {
+                        if (effectiveBusy) return@ScheduleStatusGroupCard
+                        localBusy = true
+                        errorText = null
+                        val nextStatus = if (schedule.isActive) "paused" else "active"
+                        scope.launch {
+                          try {
+                            onUpdate(
+                              request.conversationId,
+                              schedule.id,
+                              ChatScheduleMutationInput(status = nextStatus),
+                            )
+                            xopcShowToast(
+                              context,
+                              if (nextStatus == "paused") R.string.chat_schedule_toast_paused
+                              else R.string.chat_schedule_toast_resumed,
+                            )
+                          } catch (error: CancellationException) {
+                            throw error
+                          } catch (error: Exception) {
+                            errorText = error.message?.takeIf(String::isNotBlank)
+                              ?: context.getString(R.string.chat_schedule_err_generic)
+                          } finally {
+                            localBusy = false
+                          }
+                        }
+                      },
+                    )
+                  }
+
+                  // Block 1: Core task card + starter templates
+                  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                      text = stringResource(
+                        if (mode == "watch") R.string.chat_schedule_field_task
+                        else R.string.chat_schedule_field_prompt_direct,
+                      ),
+                      style = MaterialTheme.typography.labelMedium,
+                      color = scheme.onSurfaceVariant,
+                      modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                    Surface(
+                      shape = themedCorners(16),
+                      color = scheme.surface,
+                      modifier = Modifier.fillMaxWidth(),
                     ) {
-                      Text(
-                        stringResource(
-                          if (schedule.isWatch) R.string.chat_schedule_check_now
-                          else R.string.chat_schedule_run_now,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                      Column(modifier = Modifier.fillMaxWidth()) {
+                        if (hasCustomWatchPrompt) {
+                          ScheduleGroupedPromptRow(
+                            caption = stringResource(R.string.chat_schedule_field_watch_prompt),
+                            value = watchPrompt,
+                            placeholder = stringResource(R.string.chat_schedule_field_watch_prompt_hint),
+                            tag = "schedule-card-watch-prompt",
+                            onClick = {
+                              editingField = SchedulePromptField.WatchPrompt
+                              subView = ScheduleSubView.PromptEditor
+                            },
+                          )
+                          ScheduleInsetDivider()
+                          ScheduleGroupedPromptRow(
+                            caption = stringResource(R.string.chat_schedule_field_prompt_watch),
+                            value = prompt,
+                            placeholder = stringResource(R.string.chat_schedule_field_prompt_hint),
+                            tag = "schedule-card-prompt",
+                            onClick = {
+                              editingField = SchedulePromptField.Prompt
+                              subView = ScheduleSubView.PromptEditor
+                            },
+                          )
+                        } else {
+                          ScheduleGroupedPromptRow(
+                            caption = null,
+                            value = prompt,
+                            placeholder = stringResource(
+                              if (mode == "watch") R.string.chat_schedule_field_task_hint
+                              else R.string.chat_schedule_field_prompt_hint,
+                            ),
+                            tag = "schedule-card-prompt",
+                            onClick = {
+                              editingField = SchedulePromptField.Prompt
+                              subView = ScheduleSubView.PromptEditor
+                            },
+                          )
+                        }
+                      }
+                    }
+
+                    if (showStarters) {
+                      Row(
+                        modifier = Modifier
+                          .fillMaxWidth()
+                          .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      ) {
+                        starterTemplates.forEach { tpl ->
+                          Surface(
+                            shape = CircleShape,
+                            color = scheme.surface,
+                            modifier = Modifier
+                              .clip(CircleShape)
+                              .clickable {
+                                mode = tpl.mode
+                                cadenceKind = "interval"
+                                customCadenceExpanded = false
+                                if (tpl.intervalMinutes >= 60 && tpl.intervalMinutes % 60 == 0) {
+                                  intervalUnit = "hours"
+                                  intervalValue = (tpl.intervalMinutes / 60).toString()
+                                } else {
+                                  intervalUnit = "minutes"
+                                  intervalValue = tpl.intervalMinutes.toString()
+                                }
+                                prompt = context.getString(tpl.promptRes)
+                                watchPrompt = ""
+                                stopCondition = tpl.stopRes?.let(context::getString).orEmpty()
+                                errorText = null
+                              },
+                          ) {
+                            Text(
+                              text = stringResource(tpl.labelRes),
+                              style = MaterialTheme.typography.labelMedium,
+                              color = scheme.onSurface,
+                              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                          }
+                        }
+                      }
+                    }
+                  }
+
+                  // Block 2: Rules grouped card (Frequency + Notify toggle + Auto-stop)
+                  Surface(
+                    shape = themedCorners(16),
+                    color = scheme.surface,
+                    modifier = Modifier.fillMaxWidth(),
+                  ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                      // Row 1: Cadence
+                      Column(
+                        modifier = Modifier
+                          .fillMaxWidth()
+                          .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                      ) {
+                        Row(
+                          modifier = Modifier.fillMaxWidth(),
+                          verticalAlignment = Alignment.CenterVertically,
+                          horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                          Text(
+                            text = stringResource(R.string.chat_schedule_cadence),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurface,
+                          )
+                          Text(
+                            text = cadenceSummary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.primary,
+                          )
+                        }
+
+                        Row(
+                          modifier = Modifier.fillMaxWidth(),
+                          horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                          quickIntervalPresets.forEach { presetMin ->
+                            val selected = !isCustomCadence && activeIntervalMinutes == presetMin
+                            val label = if (presetMin == 60) {
+                              if (isZh) "1小时" else "1h"
+                            } else {
+                              if (isZh) "${presetMin}分" else "${presetMin}m"
+                            }
+                            SchedulePresetCell(
+                              label = label,
+                              selected = selected,
+                              modifier = Modifier.weight(1f),
+                              onClick = {
+                                cadenceKind = "interval"
+                                customCadenceExpanded = false
+                                if (presetMin >= 60 && presetMin % 60 == 0) {
+                                  intervalUnit = "hours"
+                                  intervalValue = (presetMin / 60).toString()
+                                } else {
+                                  intervalUnit = "minutes"
+                                  intervalValue = presetMin.toString()
+                                }
+                              },
+                            )
+                          }
+                          SchedulePresetCell(
+                            label = stringResource(R.string.chat_schedule_cadence_custom),
+                            selected = isCustomCadence,
+                            modifier = Modifier.weight(1f),
+                            onClick = { customCadenceExpanded = !customCadenceExpanded },
+                          )
+                        }
+
+                        AnimatedVisibility(
+                          visible = isCustomCadence,
+                          enter = xopcExpandPanelEnter(motionAllowed, Alignment.Top),
+                          exit = xopcExpandPanelExit(motionAllowed, Alignment.Top),
+                        ) {
+                          Surface(
+                            shape = themedCorners(12),
+                            color = scheme.background,
+                            modifier = Modifier.fillMaxWidth(),
+                          ) {
+                            Column(
+                              modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                              verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ScheduleChipPill(
+                                  label = stringResource(R.string.chat_schedule_cadence_interval),
+                                  selected = cadenceKind == "interval",
+                                  unselectedColor = scheme.surface,
+                                  onClick = { cadenceKind = "interval" },
+                                )
+                                ScheduleChipPill(
+                                  label = stringResource(R.string.chat_schedule_cadence_cron),
+                                  selected = cadenceKind == "cron",
+                                  unselectedColor = scheme.surface,
+                                  onClick = { cadenceKind = "cron" },
+                                )
+                              }
+                              if (cadenceKind == "interval") {
+                                Row(
+                                  modifier = Modifier.fillMaxWidth(),
+                                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                  verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                  ScheduleCompactInput(
+                                    value = intervalValue,
+                                    onValueChange = { next ->
+                                      intervalValue = next.filter { it.isDigit() || it == '.' }.take(6)
+                                    },
+                                    placeholder = "15",
+                                    keyboardType = KeyboardType.Number,
+                                    surfaceColor = scheme.surface,
+                                    modifier = Modifier.width(88.dp),
+                                  )
+                                  ScheduleChipPill(
+                                    label = stringResource(R.string.chat_schedule_unit_minutes),
+                                    selected = intervalUnit == "minutes",
+                                    unselectedColor = scheme.surface,
+                                    onClick = { intervalUnit = "minutes" },
+                                  )
+                                  ScheduleChipPill(
+                                    label = stringResource(R.string.chat_schedule_unit_hours),
+                                    selected = intervalUnit == "hours",
+                                    unselectedColor = scheme.surface,
+                                    onClick = { intervalUnit = "hours" },
+                                  )
+                                }
+                              } else {
+                                ScheduleCompactInput(
+                                  value = cronExpr,
+                                  onValueChange = { cronExpr = it.take(120) },
+                                  placeholder = "*/15 * * * *",
+                                  surfaceColor = scheme.surface,
+                                  monospace = true,
+                                  modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text(
+                                  text = stringResource(R.string.chat_schedule_cron_hint),
+                                  style = MaterialTheme.typography.labelSmall,
+                                  color = scheme.onSurfaceVariant,
+                                )
+                              }
+                            }
+                          }
+                        }
+                      }
+
+                      ScheduleInsetDivider()
+
+                      // Row 2: Notify only on changes switch
+                      Row(
+                        modifier = Modifier
+                          .fillMaxWidth()
+                          .clickable { mode = if (mode == "watch") "direct" else "watch" }
+                          .padding(horizontal = 16.dp, vertical = 12.dp)
+                          .testTag("schedule-mode-toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                      ) {
+                        Column(
+                          modifier = Modifier.weight(1f),
+                          verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                          Text(
+                            text = stringResource(R.string.chat_schedule_notify_on_change),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurface,
+                          )
+                          Text(
+                            text = stringResource(
+                              if (mode == "watch") R.string.chat_schedule_mode_watch_desc
+                              else R.string.chat_schedule_mode_direct_desc,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                          )
+                        }
+                        Switch(
+                          checked = mode == "watch",
+                          onCheckedChange = { checked -> mode = if (checked) "watch" else "direct" },
+                        )
+                      }
+
+                      ScheduleInsetDivider()
+
+                      // Row 3: Auto-stop
+                      ScheduleGroupedNavRow(
+                        title = stringResource(R.string.chat_schedule_field_stop),
+                        value = stopCondition.trim().ifEmpty { stringResource(R.string.chat_schedule_optional) },
+                        isPlaceholder = stopCondition.isBlank(),
+                        tag = "schedule-card-stop",
+                        onClick = {
+                          editingField = SchedulePromptField.StopCondition
+                          subView = ScheduleSubView.PromptEditor
+                        },
                       )
                     }
                   }
 
-                  FilledTonalButton(
-                    onClick = {
-                      if (effectiveBusy) return@FilledTonalButton
-                      localBusy = true
-                      errorText = null
-                      val nextStatus = if (schedule.isActive) "paused" else "active"
-                      scope.launch {
-                        try {
-                          onUpdate(
-                            request.conversationId,
-                            schedule.id,
-                            ChatScheduleMutationInput(status = nextStatus),
+                  // Block 3: Collapsible Advanced section
+                  Surface(
+                    shape = themedCorners(16),
+                    color = scheme.surface,
+                    modifier = Modifier.fillMaxWidth(),
+                  ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                      Row(
+                        modifier = Modifier
+                          .fillMaxWidth()
+                          .heightIn(min = 50.dp)
+                          .clickable { advancedExpanded = !advancedExpanded }
+                          .padding(horizontal = 16.dp, vertical = 12.dp)
+                          .testTag("schedule-advanced-toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      ) {
+                        Text(
+                          text = stringResource(R.string.chat_schedule_advanced),
+                          style = MaterialTheme.typography.bodyMedium,
+                          fontWeight = FontWeight.Medium,
+                          color = scheme.onSurface,
+                          modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                          text = stringResource(
+                            if (isAdvancedCustomized) R.string.chat_schedule_advanced_summary_custom
+                            else R.string.chat_schedule_advanced_summary_default,
+                          ),
+                          style = MaterialTheme.typography.labelMedium,
+                          color = if (isAdvancedCustomized) scheme.primary else scheme.onSurfaceVariant,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(
+                          painter = painterResource(
+                            if (advancedExpanded) R.drawable.action_chevron_down
+                            else R.drawable.action_chevron_right,
+                          ),
+                          contentDescription = null,
+                          tint = scheme.onSurfaceVariant,
+                          modifier = Modifier.size(16.dp),
+                        )
+                      }
+
+                      AnimatedVisibility(
+                        visible = advancedExpanded,
+                        enter = xopcExpandPanelEnter(motionAllowed, Alignment.Top),
+                        exit = xopcExpandPanelExit(motionAllowed, Alignment.Top),
+                      ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                          if (mode == "watch") {
+                            val selectedAgentLabel = nativeAgents.firstOrNull { it.id == watcherAgentId }
+                              ?.let { agentDisplayName(it) }
+                              ?: watcherAgentId.takeIf(String::isNotBlank)
+                              ?: stringResource(R.string.chat_schedule_follow_chat)
+                            val selectedModelLabel = models.firstOrNull { it.id == watcherModel }
+                              ?.localizedName(modelLanguage)
+                              ?: watcherModel.takeIf(String::isNotBlank)
+                              ?: stringResource(R.string.chat_schedule_follow_chat)
+
+                            ScheduleInsetDivider()
+                            ScheduleGroupedNavRow(
+                              title = stringResource(R.string.chat_schedule_separate_watch_prompt),
+                              value = if (hasCustomWatchPrompt) watchPrompt.trim()
+                              else stringResource(R.string.chat_schedule_same_as_task),
+                              isPlaceholder = !hasCustomWatchPrompt,
+                              tag = "schedule-card-watch-prompt",
+                              onClick = {
+                                editingField = SchedulePromptField.WatchPrompt
+                                subView = ScheduleSubView.PromptEditor
+                              },
+                            )
+                            ScheduleInsetDivider()
+                            ScheduleGroupedNavRow(
+                              title = stringResource(R.string.chat_schedule_watcher_agent),
+                              value = selectedAgentLabel,
+                              isPlaceholder = watcherAgentId.isBlank(),
+                              tag = "schedule-picker-agent",
+                              onClick = { subView = ScheduleSubView.AgentPicker },
+                            )
+                            ScheduleInsetDivider()
+                            ScheduleGroupedNavRow(
+                              title = stringResource(R.string.chat_schedule_watcher_model),
+                              value = selectedModelLabel,
+                              isPlaceholder = watcherModel.isBlank(),
+                              tag = "schedule-picker-model",
+                              onClick = { subView = ScheduleSubView.ModelPicker },
+                            )
+                          }
+
+                          ScheduleInsetDivider()
+                          ScheduleInlineNumberRow(
+                            label = stringResource(R.string.chat_schedule_max_runs),
+                            value = maxRunsText,
+                            placeholder = "50",
+                            onValueChange = { maxRunsText = it.filter(Char::isDigit).take(6) },
                           )
-                          xopcShowToast(
-                            context,
-                            if (nextStatus == "paused") R.string.chat_schedule_toast_paused
-                            else R.string.chat_schedule_toast_resumed,
+                          ScheduleInsetDivider()
+                          ScheduleInlineNumberRow(
+                            label = stringResource(R.string.chat_schedule_expires_hours),
+                            value = expiresHoursText,
+                            placeholder = "24",
+                            onValueChange = { expiresHoursText = it.filter { c -> c.isDigit() || c == '.' }.take(6) },
                           )
-                        } catch (error: CancellationException) {
-                          throw error
-                        } catch (error: Exception) {
-                          errorText = error.message?.takeIf(String::isNotBlank)
-                            ?: context.getString(R.string.chat_schedule_err_generic)
-                        } finally {
-                          localBusy = false
+                          ScheduleInsetDivider()
+                          ScheduleInlineNumberRow(
+                            label = stringResource(R.string.chat_schedule_max_failures),
+                            value = maxFailuresText,
+                            placeholder = DEFAULT_CHAT_SCHEDULE_MAX_FAILURES.toString(),
+                            onValueChange = { maxFailuresText = it.filter(Char::isDigit).take(2) },
+                          )
                         }
                       }
-                    },
-                    enabled = !effectiveBusy,
-                    modifier = Modifier.weight(1f).heightIn(min = 42.dp),
-                  ) {
-                    Text(
-                      stringResource(
-                        when {
-                          schedule.isActive -> R.string.chat_schedule_pause
-                          schedule.isTerminal -> R.string.chat_schedule_reenable
-                          else -> R.string.chat_schedule_resume
-                        },
-                      ),
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
+                    }
                   }
 
-                  IconButton(
-                    onClick = { confirmDelete = true },
+                  // Block 4: Destructive delete row at bottom (existing schedules only)
+                  if (schedule != null && !isEditingDraft && schedule.status != "cancelled") {
+                    Surface(
+                      shape = themedCorners(16),
+                      color = scheme.surface,
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(themedCorners(16))
+                        .clickable(enabled = !effectiveBusy) { confirmDelete = true }
+                        .testTag("schedule-delete-button"),
+                    ) {
+                      Box(
+                        modifier = Modifier
+                          .fillMaxWidth()
+                          .heightIn(min = XopcDesignTokens.ButtonHeightLg),
+                        contentAlignment = Alignment.Center,
+                      ) {
+                        Text(
+                          text = stringResource(R.string.chat_schedule_delete_button),
+                          style = MaterialTheme.typography.bodyMedium,
+                          fontWeight = FontWeight.Medium,
+                          color = scheme.error,
+                        )
+                      }
+                    }
+                  }
+
+                  Spacer(Modifier.height(4.dp))
+                }
+
+                // Sticky bottom save bar
+                HorizontalDivider(thickness = 0.5.dp, color = scheme.outlineVariant.copy(alpha = 0.45f))
+                Box(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .background(scheme.background)
+                    .padding(horizontal = XopcDesignTokens.SheetPaddingX, vertical = 12.dp),
+                ) {
+                  Button(
+                    onClick = ::handleSave,
                     enabled = !effectiveBusy,
-                    colors = IconButtonDefaults.iconButtonColors(
-                      containerColor = statusColors.dangerSoft,
-                      contentColor = scheme.error,
-                    ),
-                    modifier = Modifier.size(42.dp).testTag("schedule-delete-button"),
+                    shape = CircleShape,
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .heightIn(min = XopcDesignTokens.ButtonHeightLg)
+                      .testTag("schedule-save-button"),
                   ) {
-                    Icon(
-                      painter = painterResource(R.drawable.action_delete),
-                      contentDescription = stringResource(R.string.chat_schedule_delete),
-                      modifier = Modifier.size(18.dp),
+                    Text(
+                      text = stringResource(
+                        when {
+                          effectiveBusy && isUpdatingExisting -> R.string.chat_schedule_saving
+                          effectiveBusy -> R.string.chat_schedule_enabling
+                          isUpdatingExisting -> R.string.chat_schedule_save
+                          mode == "watch" -> R.string.chat_schedule_enable_watch
+                          else -> R.string.chat_schedule_enable_direct
+                        },
+                      ),
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.SemiBold,
                     )
                   }
                 }
               }
-
-              if (!errorText.isNullOrBlank()) {
-                Text(
-                  text = errorText!!,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = scheme.error,
-                )
-              }
-
-              Spacer(Modifier.heightIn(min = 4.dp))
+            } else {
+              ScheduleRunsTab(
+                schedule = schedule,
+                runs = runs,
+                isZh = isZh,
+                modifier = Modifier.fillMaxHeight().fillMaxWidth(),
+              )
             }
-
-            // Fixed bottom primary button
-            Box(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = XopcDesignTokens.SheetPaddingX, vertical = 12.dp),
-            ) {
-              Button(
-                onClick = ::handleSave,
-                enabled = !effectiveBusy,
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .heightIn(min = XopcDesignTokens.ButtonHeightLg)
-                  .testTag("schedule-save-button"),
-              ) {
-                Text(
-                  text = stringResource(
-                    when {
-                      effectiveBusy && isUpdatingExisting -> R.string.chat_schedule_saving
-                      effectiveBusy -> R.string.chat_schedule_enabling
-                      isUpdatingExisting -> R.string.chat_schedule_save
-                      else -> R.string.chat_schedule_enable
-                    },
-                  ),
-                  style = MaterialTheme.typography.labelLarge,
-                  fontWeight = FontWeight.SemiBold,
-                )
-              }
-            }
-            }
-          } else {
-            // Runs / Log Tab
-            ScheduleRunsTab(
-              schedule = schedule,
-              runs = runs,
-              isZh = isZh,
-              modifier = Modifier.fillMaxHeight().fillMaxWidth(),
-            )
-          }
           }
         }
       }
@@ -964,6 +1213,318 @@ internal fun ChatScheduleSheet(
       destructive = true,
       confirmTag = "schedule-confirm-delete",
     )
+  }
+}
+
+@Composable
+private fun ScheduleInsetDivider() {
+  HorizontalDivider(
+    thickness = 0.5.dp,
+    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+    modifier = Modifier.padding(start = 16.dp),
+  )
+}
+
+@Composable
+private fun ScheduleStatusGroupCard(
+  schedule: ChatSchedule,
+  isZh: Boolean,
+  busy: Boolean,
+  dotColor: androidx.compose.ui.graphics.Color,
+  onTriggerNow: () -> Unit,
+  onTogglePause: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val statusLabel = stringResource(
+    when {
+      schedule.isActive && schedule.isWatch -> R.string.chat_schedule_dock_watching
+      schedule.isActive -> R.string.chat_schedule_dock_scheduled
+      schedule.isPaused && schedule.isWatch -> R.string.chat_schedule_dock_paused_watch
+      schedule.isPaused -> R.string.chat_schedule_dock_paused_direct
+      schedule.status == "expired" -> R.string.chat_schedule_dock_expired
+      schedule.status == "completed" -> R.string.chat_schedule_dock_stopped
+      else -> R.string.chat_schedule_status_ended
+    },
+  )
+  val trailingInfo = if (schedule.isActive && schedule.nextRunAtMs != null) {
+    stringResource(
+      R.string.chat_schedule_dock_next,
+      ChatScheduleRepository.formatScheduleTimeShort(schedule.nextRunAtMs),
+    )
+  } else {
+    ChatScheduleRepository.formatScheduleCadence(schedule.schedule, isZh)
+  }
+
+  Surface(
+    shape = themedCorners(16),
+    color = scheme.surface,
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Box(
+          modifier = Modifier
+            .size(8.dp)
+            .clip(CircleShape)
+            .background(dotColor),
+        )
+        Text(
+          text = statusLabel,
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.Medium,
+          color = scheme.onSurface,
+          modifier = Modifier.weight(1f),
+        )
+        Text(
+          text = trailingInfo,
+          style = MaterialTheme.typography.labelMedium,
+          color = scheme.onSurfaceVariant,
+        )
+      }
+
+      ScheduleInsetDivider()
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        if (schedule.isActive) {
+          Box(
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = XopcDesignTokens.ButtonHeightMd)
+              .clickable(enabled = !busy, onClick = onTriggerNow),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = stringResource(
+                if (schedule.isWatch) R.string.chat_schedule_check_now
+                else R.string.chat_schedule_run_now,
+              ),
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = FontWeight.Medium,
+              color = scheme.primary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          Box(
+            modifier = Modifier
+              .width(0.5.dp)
+              .height(22.dp)
+              .background(scheme.outlineVariant.copy(alpha = 0.55f)),
+          )
+        }
+
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = XopcDesignTokens.ButtonHeightMd)
+            .clickable(enabled = !busy, onClick = onTogglePause),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = stringResource(
+              when {
+                schedule.isActive -> R.string.chat_schedule_pause
+                schedule.isTerminal -> R.string.chat_schedule_reenable
+                else -> R.string.chat_schedule_resume
+              },
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ScheduleGroupedPromptRow(
+  caption: String?,
+  value: String,
+  placeholder: String,
+  tag: String,
+  onClick: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .heightIn(min = if (caption == null) 76.dp else 56.dp)
+      .clickable(onClick = onClick)
+      .padding(horizontal = 16.dp, vertical = if (caption == null) 16.dp else 13.dp)
+      .testTag(tag),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Column(
+      modifier = Modifier.weight(1f),
+      verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+      if (caption != null) {
+        Text(
+          text = caption,
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Medium,
+          color = scheme.onSurfaceVariant,
+        )
+      }
+      if (value.isBlank()) {
+        Text(
+          text = placeholder,
+          style = MaterialTheme.typography.bodyMedium,
+          color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+          maxLines = 3,
+          overflow = TextOverflow.Ellipsis,
+        )
+      } else {
+        SchedulePromptText(text = value, maxLines = 4)
+      }
+    }
+    Icon(
+      painter = painterResource(R.drawable.action_chevron_right),
+      contentDescription = null,
+      tint = scheme.onSurfaceVariant,
+      modifier = Modifier.size(16.dp),
+    )
+  }
+}
+
+@Composable
+private fun ScheduleGroupedNavRow(
+  title: String,
+  value: String,
+  isPlaceholder: Boolean,
+  tag: String,
+  onClick: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .heightIn(min = 50.dp)
+      .clickable(onClick = onClick)
+      .padding(horizontal = 16.dp, vertical = 12.dp)
+      .testTag(tag),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text(
+      text = title,
+      style = MaterialTheme.typography.bodyMedium,
+      color = scheme.onSurface,
+      modifier = Modifier.weight(1f),
+    )
+    Text(
+      text = value,
+      style = MaterialTheme.typography.bodySmall,
+      color = if (isPlaceholder) scheme.onSurfaceVariant.copy(alpha = 0.72f) else scheme.onSurfaceVariant,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f, fill = false),
+    )
+    Icon(
+      painter = painterResource(R.drawable.action_chevron_right),
+      contentDescription = null,
+      tint = scheme.onSurfaceVariant,
+      modifier = Modifier.size(16.dp),
+    )
+  }
+}
+
+@Composable
+private fun SchedulePresetCell(
+  label: String,
+  selected: Boolean,
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  Box(
+    modifier = modifier
+      .heightIn(min = 34.dp)
+      .clip(themedCorners(10))
+      .background(if (selected) scheme.primaryContainer else scheme.background)
+      .clickable(onClick = onClick)
+      .padding(horizontal = 4.dp, vertical = 7.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+      color = if (selected) scheme.primary else scheme.onSurfaceVariant,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+private fun ScheduleInlineNumberRow(
+  label: String,
+  value: String,
+  placeholder: String,
+  onValueChange: (String) -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .heightIn(min = 48.dp)
+      .padding(horizontal = 16.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.bodyMedium,
+      color = scheme.onSurface,
+      modifier = Modifier.weight(1f),
+    )
+    Surface(
+      shape = themedCorners(8),
+      color = scheme.background,
+      modifier = Modifier.width(84.dp).heightIn(min = 34.dp),
+    ) {
+      Box(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+        contentAlignment = Alignment.CenterEnd,
+      ) {
+        if (value.isEmpty()) {
+          Text(
+            text = placeholder,
+            style = MaterialTheme.typography.bodyMedium,
+            color = scheme.onSurfaceVariant.copy(alpha = 0.65f),
+            textAlign = TextAlign.End,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+        BasicTextField(
+          value = value,
+          onValueChange = onValueChange,
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          textStyle = MaterialTheme.typography.bodyMedium.copy(
+            color = scheme.onSurface,
+            textAlign = TextAlign.End,
+          ),
+          cursorBrush = SolidColor(scheme.primary),
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+    }
   }
 }
 
@@ -1039,7 +1600,7 @@ private fun FocusedSchedulePromptEditor(
       IconButton(
         onClick = onCancel,
         modifier = Modifier.size(40.dp),
-        colors = IconButtonDefaults.iconButtonColors(containerColor = scheme.surfaceContainer),
+        colors = IconButtonDefaults.iconButtonColors(containerColor = scheme.surface),
       ) {
         Icon(
           painter = painterResource(R.drawable.action_back),
@@ -1059,6 +1620,7 @@ private fun FocusedSchedulePromptEditor(
       )
       Button(
         onClick = { onSave(fieldValue.text) },
+        shape = CircleShape,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         modifier = Modifier.heightIn(min = 38.dp).testTag("schedule-editor-done"),
       ) {
@@ -1078,6 +1640,7 @@ private fun FocusedSchedulePromptEditor(
           ScheduleChipPill(
             label = label,
             selected = fieldValue.text.trim() == value,
+            unselectedColor = scheme.surface,
             onClick = { fieldValue = TextFieldValue(value, TextRange(value.length)) },
           )
         }
@@ -1096,7 +1659,7 @@ private fun FocusedSchedulePromptEditor(
     if (slashToken != null && skillSuggestions.isNotEmpty()) {
       Surface(
         shape = themedCorners(14),
-        color = scheme.surfaceContainerHigh,
+        color = scheme.surface,
         modifier = Modifier
           .fillMaxWidth()
           .padding(horizontal = XopcDesignTokens.SheetPaddingX, vertical = 6.dp),
@@ -1145,7 +1708,7 @@ private fun FocusedSchedulePromptEditor(
 
     Surface(
       shape = themedCorners(16),
-      color = scheme.surfaceContainerLow,
+      color = scheme.surface,
       modifier = Modifier
         .weight(1f)
         .fillMaxWidth()
@@ -1154,13 +1717,13 @@ private fun FocusedSchedulePromptEditor(
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(14.dp),
+          .padding(16.dp),
       ) {
         if (fieldValue.text.isEmpty()) {
           Text(
             text = placeholder,
             style = MaterialTheme.typography.bodyLarge,
-            color = scheme.onSurfaceVariant,
+            color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
           )
         }
         BasicTextField(
@@ -1187,7 +1750,6 @@ private fun ScheduleRunsTab(
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
-  val chatColors = LocalChatColors.current
 
   LazyColumn(
     modifier = modifier.padding(horizontal = XopcDesignTokens.SheetPaddingX),
@@ -1204,12 +1766,12 @@ private fun ScheduleRunsTab(
         }
         Surface(
           shape = themedCorners(16),
-          color = chatColors.card,
+          color = scheme.surface,
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -1244,7 +1806,7 @@ private fun ScheduleRunsTab(
                 modifier = Modifier
                   .fillMaxWidth()
                   .clip(themedCorners(10))
-                  .background(scheme.surfaceContainer)
+                  .background(scheme.background)
                   .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
               ) {
@@ -1315,7 +1877,7 @@ private fun ScheduleRunCard(run: ChatScheduleRun, isZh: Boolean) {
       stringResource(R.string.chat_schedule_run_succeeded),
     )
     run.status == "noop" -> Triple(
-      scheme.surfaceContainerHigh,
+      scheme.background,
       scheme.onSurfaceVariant,
       stringResource(R.string.chat_schedule_run_noop),
     )
@@ -1330,7 +1892,7 @@ private fun ScheduleRunCard(run: ChatScheduleRun, isZh: Boolean) {
       stringResource(R.string.chat_schedule_run_failed),
     )
     else -> Triple(
-      scheme.surfaceContainerHigh,
+      scheme.background,
       scheme.onSurfaceVariant,
       stringResource(R.string.chat_schedule_run_cancelled),
     )
@@ -1346,12 +1908,12 @@ private fun ScheduleRunCard(run: ChatScheduleRun, isZh: Boolean) {
   }
 
   Surface(
-    shape = themedCorners(14),
-    color = scheme.surfaceContainerLow,
+    shape = themedCorners(16),
+    color = scheme.surface,
     modifier = Modifier.fillMaxWidth(),
   ) {
     Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       Row(
@@ -1397,106 +1959,6 @@ private fun ScheduleRunCard(run: ChatScheduleRun, isZh: Boolean) {
 }
 
 @Composable
-private fun SchedulePromptSummaryCard(
-  title: String,
-  value: String,
-  emptyPlaceholder: String,
-  tag: String,
-  onClick: () -> Unit,
-) {
-  val scheme = MaterialTheme.colorScheme
-  Surface(
-    shape = themedCorners(14),
-    color = scheme.surfaceContainerLow,
-    modifier = Modifier
-      .fillMaxWidth()
-      .clip(themedCorners(14))
-      .clickable(onClick = onClick)
-      .testTag(tag),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      Column(
-        modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        Text(
-          text = title,
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = FontWeight.SemiBold,
-          color = scheme.onSurface,
-        )
-        if (value.isBlank()) {
-          Text(
-            text = emptyPlaceholder,
-            style = MaterialTheme.typography.bodySmall,
-            color = scheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        } else {
-          SchedulePromptText(text = value, maxLines = 2)
-        }
-      }
-      Icon(
-        painter = painterResource(R.drawable.action_chevron_right),
-        contentDescription = null,
-        tint = scheme.onSurfaceVariant,
-        modifier = Modifier.size(16.dp),
-      )
-    }
-  }
-}
-
-@Composable
-private fun ScheduleSelectorRow(
-  title: String,
-  value: String,
-  tag: String,
-  onClick: () -> Unit,
-) {
-  val scheme = MaterialTheme.colorScheme
-  Surface(
-    shape = themedCorners(14),
-    color = scheme.surfaceContainerLow,
-    modifier = Modifier
-      .fillMaxWidth()
-      .clip(themedCorners(14))
-      .clickable(onClick = onClick)
-      .testTag(tag),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Text(
-        text = title,
-        style = MaterialTheme.typography.bodyMedium,
-        color = scheme.onSurface,
-        modifier = Modifier.weight(1f),
-      )
-      Text(
-        text = value,
-        style = MaterialTheme.typography.bodySmall,
-        color = scheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Icon(
-        painter = painterResource(R.drawable.action_chevron_right),
-        contentDescription = null,
-        tint = scheme.onSurfaceVariant,
-        modifier = Modifier.size(16.dp),
-      )
-    }
-  }
-}
-
-@Composable
 private fun SchedulePickerRow(
   title: String,
   subtitle: String = "",
@@ -1506,14 +1968,14 @@ private fun SchedulePickerRow(
   val scheme = MaterialTheme.colorScheme
   Surface(
     shape = themedCorners(14),
-    color = if (selected) scheme.primaryContainer else scheme.surfaceContainerLow,
+    color = if (selected) scheme.primaryContainer else scheme.surface,
     modifier = Modifier
       .fillMaxWidth()
       .clip(themedCorners(14))
       .clickable(onClick = onClick),
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1552,13 +2014,14 @@ private fun SchedulePickerRow(
 private fun ScheduleChipPill(
   label: String,
   selected: Boolean,
+  unselectedColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surfaceContainer,
   onClick: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
   Box(
     modifier = Modifier
       .clip(CircleShape)
-      .background(if (selected) scheme.primaryContainer else scheme.surfaceContainer)
+      .background(if (selected) scheme.primaryContainer else unselectedColor)
       .clickable(onClick = onClick)
       .padding(horizontal = 12.dp, vertical = 7.dp),
     contentAlignment = Alignment.Center,
@@ -1579,12 +2042,14 @@ private fun ScheduleCompactInput(
   placeholder: String,
   modifier: Modifier = Modifier,
   keyboardType: KeyboardType = KeyboardType.Text,
+  surfaceColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surfaceContainer,
+  monospace: Boolean = false,
 ) {
   val scheme = MaterialTheme.colorScheme
   Surface(
-    shape = themedCorners(12),
-    color = scheme.surfaceContainer,
-    modifier = modifier.heightIn(min = 42.dp),
+    shape = themedCorners(10),
+    color = surfaceColor,
+    modifier = modifier.heightIn(min = 40.dp),
   ) {
     Box(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1593,8 +2058,10 @@ private fun ScheduleCompactInput(
       if (value.isEmpty()) {
         Text(
           text = placeholder,
-          style = MaterialTheme.typography.bodyMedium,
-          color = scheme.onSurfaceVariant,
+          style = MaterialTheme.typography.bodyMedium.copy(
+            fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+          ),
+          color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -1604,33 +2071,13 @@ private fun ScheduleCompactInput(
         onValueChange = onValueChange,
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
+        textStyle = MaterialTheme.typography.bodyMedium.copy(
+          color = scheme.onSurface,
+          fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+        ),
         cursorBrush = SolidColor(scheme.primary),
         modifier = Modifier.fillMaxWidth(),
       )
     }
-  }
-}
-
-@Composable
-private fun GuardrailNumberField(
-  label: String,
-  value: String,
-  placeholder: String,
-  onValueChange: (String) -> Unit,
-) {
-  Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    Text(
-      text = label,
-      style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    ScheduleCompactInput(
-      value = value,
-      onValueChange = onValueChange,
-      placeholder = placeholder,
-      keyboardType = KeyboardType.Number,
-      modifier = Modifier.fillMaxWidth(),
-    )
   }
 }

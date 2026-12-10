@@ -3,6 +3,7 @@ import UIKit
 
 struct ChatSelectableText: UIViewRepresentable {
     let message: TimelineMessage
+    var onAskInSideChat: ((String) -> Void)?
     let onDismiss: () -> Void
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.locale) private var locale
@@ -23,6 +24,7 @@ struct ChatSelectableText: UIViewRepresentable {
 
     func updateUIView(_ view: ChatSelectionTextView, context _: Context) {
         view.onDismiss = onDismiss
+        view.onAskInSideChat = onAskInSideChat
         view.locale = locale
         view.tintColor = UIColor(mobileTheme.action)
         if view.source != message.text || view.renderedFontSize != fontSize {
@@ -116,6 +118,7 @@ final class ChatSelectionTextView: UITextView, UITextViewDelegate, @preconcurren
     var source: String?
     var renderedFontSize: CGFloat?
     var locale = Locale.current
+    var onAskInSideChat: ((String) -> Void)?
     var onDismiss: () -> Void = {}
 
     private lazy var initialMenu = UIEditMenuInteraction(delegate: self)
@@ -196,7 +199,16 @@ final class ChatSelectionTextView: UITextView, UITextViewDelegate, @preconcurren
         let share = UIAction(title: AppLocalization.string("分享", locale: locale), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
             self?.share(selected)
         }
-        return UIMenu(children: selected == text ? [copy, share] : [copy, selectAll, share])
+        var actions: [UIMenuElement] = selected == text ? [copy] : [copy, selectAll]
+        if let onAskInSideChat {
+            let askTitle = locale.language.languageCode?.identifier == "zh" ? "侧边提问" : "Ask in side chat"
+            actions.append(UIAction(title: askTitle, image: UIImage(systemName: "bubble.left.and.bubble.right")) { [weak self] _ in
+                onAskInSideChat(selected)
+                self?.onDismiss()
+            })
+        }
+        actions.append(share)
+        return UIMenu(children: actions)
     }
 
     private func share(_ selected: String) {

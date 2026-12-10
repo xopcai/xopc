@@ -5,6 +5,7 @@ import {
   sideChatCreateBodySchema,
   sideChatDisposeClientQuerySchema,
   sideChatInputsBodySchema,
+  sideChatListQuerySchema,
 } from '@xopcai/gateway-contract';
 import type { Context, Hono } from 'hono';
 
@@ -61,6 +62,25 @@ export function registerSideChatRoutes(authenticated: Hono, deps: AuthenticatedR
           },
         });
         return c.json({ ok: true, sideChat }, 201);
+      } catch (error) {
+        return respondSideChatError(c, error);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'get',
+    path: '/api/side-chats',
+    bundleId: null,
+    querySchema: sideChatListQuerySchema,
+    onInvalidRequest: invalidSideChatRequest,
+    handler: async ({ c, query }) => {
+      try {
+        const result = await service.sideChats.listByClient(
+          readClientInstanceId(c, query.clientInstanceId),
+          query.parentConversationId,
+        );
+        return c.json({ ok: true, ...result });
       } catch (error) {
         return respondSideChatError(c, error);
       }

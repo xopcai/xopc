@@ -159,6 +159,8 @@ export function registerSessionHistoryAndTranscriptRoutes(authenticated: Hono, d
     if (beforeRaw !== undefined && (!before || !isHistoryCursor(before))) {
       return c.json({ error: 'Invalid session history cursor' }, 400);
     }
+    const syncTokenRaw = c.req.query('syncToken')?.trim();
+    const syncToken = compact && !before && syncTokenRaw && syncTokenRaw.length <= 256 ? syncTokenRaw : undefined;
     const parsedOffset = offsetRaw ? Number.parseInt(offsetRaw, 10) : 0;
     const parsedLimit = limitRaw ? Number.parseInt(limitRaw, 10) : 50;
     const offset = Number.isFinite(parsedOffset) ? Math.max(0, parsedOffset) : 0;
@@ -169,6 +171,7 @@ export function registerSessionHistoryAndTranscriptRoutes(authenticated: Hono, d
       ...(before ? { before } : {}),
       includeContextRows: true,
       compact,
+      ...(syncToken ? { syncToken } : {}),
     });
 
     if (!result) {
@@ -200,15 +203,17 @@ export function registerSessionHistoryAndTranscriptRoutes(authenticated: Hono, d
       ) as unknown as typeof result.session.messages;
     }
 
+    const serialized = JSON.stringify(result);
     const revision = result.pagination.revision;
     if (typeof revision === 'number') {
-      const contentHash = createHash('sha256').update(JSON.stringify(result)).digest('base64url');
-      const etag = `"${result.session.transcriptId ?? key}:${revision}:${compact ? 'compact' : includeToolDetails ? 'full:details' : 'full:stripped'}:${before ?? offset}:${limit}:${contentHash}"`;
+      const contentHash = createHash('sha256').update(serialized).digest('base64url');
+      const syncTag = result.pagination.syncMode ? `:${result.pagination.syncMode}` : '';
+      const etag = `"${result.session.transcriptId ?? key}:${revision}:${compact ? 'compact' : includeToolDetails ? 'full:details' : 'full:stripped'}${syncTag}:${before ?? offset}:${limit}:${contentHash}"`;
       c.header('ETag', etag);
       if (matchesIfNoneMatch(c.req.header('If-None-Match'), etag)) return c.body(null, 304);
     }
 
-    return c.json(result);
+    return c.body(serialized, 200, { 'Content-Type': 'application/json; charset=UTF-8' });
   });
 
   // GET /api/sessions/:key/timeline — row-backed conversation outline for Web / TUI navigation.

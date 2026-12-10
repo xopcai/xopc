@@ -78,7 +78,7 @@ internal fun shareMessageText(context: Context, text: String) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ChatSelectableText(source: String, pressInWindow: Offset?,
-  onCopy: (String) -> Unit, onDone: () -> Unit) {
+  onCopy: (String) -> Unit, onAskInSideChat: ((String) -> Unit)? = null, onDone: () -> Unit) {
   val context = LocalContext.current
   val shareLabel = stringResource(R.string.conversations_share)
   val document = remember(source) {
@@ -166,6 +166,13 @@ internal fun ChatSelectableText(source: String, pressInWindow: Offset?,
               val all = TextRange(0, document.length)
               state.edit { selection = all }
               initialSelection = all
+            }
+          }
+          if (onAskInSideChat != null) {
+            SelectionToolbarButton(R.string.side_chat_ask_action, R.drawable.chat_dock_conversations, "side-chat") {
+              val snippet = selectedText().trim()
+              if (snippet.isNotEmpty()) onAskInSideChat(snippet)
+              onDone()
             }
           }
           SelectionToolbarButton(R.string.conversations_share, R.drawable.message_share, "share") {

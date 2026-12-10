@@ -161,7 +161,7 @@ export interface XopcSessionDetail { key: string; transcriptId?: string; name?: 
   agentReactions?: XopcAgentReactionSettings;
   customData?: XopcSessionCustomData;
 }
-export interface XopcHistoryPagination { hasMore: boolean; nextBeforeCursor?: string; revision?: number; }
+export interface XopcHistoryPagination { hasMore: boolean; nextBeforeCursor?: string; revision?: number; syncMode?: string; syncToken?: string; }
 export interface XopcHistory { session: XopcSessionDetail; pagination: XopcHistoryPagination; localDraft?: boolean; }
 export interface XopcCreatedSession { session: XopcSessionDetail; }
 export interface XopcCreateSession { channel: string; projectId?: string | null; agentId?: string; executionMode?: string; initialAgentConfig?: XopcAgentConfig; }
@@ -216,7 +216,7 @@ export interface XopcChatAgentOverride { purpose?: string; execution?: XopcChatA
 export interface XopcChatAgent { override?: XopcChatAgentOverride; execution?: XopcChatAgentExecution; id: string; name?: string; description?: string; avatar?: string; effective?: XopcAgentEffective; }
 export interface XopcChatAgents { defaultId: string; agents: XopcChatAgent[]; }
 export interface XopcActivityDetail { default: string; override: string | null; effective: string; source: string; }
-export interface XopcAgentConfig { model?: string; thinkingLevel?: string; serviceTier?: string; activityDetail?: XopcActivityDetail; effectiveWorkspacePath?: string; workingDirectoryLocked?: boolean; configVersion?: number; }
+export interface XopcAgentConfig { model?: string; thinkingLevel?: string; serviceTier?: string; activityDetail?: XopcActivityDetail; effectiveWorkspacePath?: string; workingDirectoryLocked?: boolean; configVersion?: number; transcriptId?: string; }
 export interface XopcSessionApprovalGrant { id: string; signature: string; label: string; grantedAt?: number; toolName?: string; }
 export interface XopcSessionInteractionPolicyDetail { mode: string; access: string; approvalTier?: string; }
 export interface XopcSessionInteractionPolicyPayload { policy?: XopcSessionInteractionPolicyDetail; approvalTier: string; nativeSandboxAvailable?: boolean; grants?: XopcSessionApprovalGrant[]; }

@@ -35,6 +35,12 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class SideChatRealtimeEvent(
+  val topic: String,
+  val event: String,
+  val data: JSONObject?,
+)
+
 data class TurnClaim(
   val endpointId: String,
   val token: String,
@@ -255,6 +261,30 @@ internal class RealtimeClient internal constructor(
   val browserPreviewMessages = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64)
   val computerTakeoverMessages = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64)
   val browserLiveUpdates = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+  val sideChatEvents = MutableSharedFlow<SideChatRealtimeEvent>(extraBufferCapacity = 128, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+  private val extraTopics = mutableSetOf<String>()
+
+  fun subscribeExtraTopic(topic: String) {
+    val changed = synchronized(this) {
+      if (!extraTopics.add(topic)) return
+      cursorRegistry.subscribe(topic, afterSeq = 0L)
+      subscribe(readySocket, topic, 0L)
+      true
+    }
+    if (changed) notifySubscriptions()
+  }
+
+  fun unsubscribeExtraTopic(topic: String) {
+    val changed = synchronized(this) {
+      if (!extraTopics.remove(topic)) return
+      if (topic != watchedRunTopic) {
+        cursorRegistry.unsubscribe(topic)
+        readySocket?.send(frame("realtime.unsubscribe", JSONObject().put("topics", JSONArray().put(topic))))
+      }
+      true
+    }
+    if (changed) notifySubscriptions()
+  }
 
   fun generation(): Long = currentGeneration
   fun transportState(): TransportStateSnapshot = transportSnapshot
@@ -972,6 +1002,13 @@ internal class RealtimeClient internal constructor(
           cursorRegistry.subscribe(topic, afterSeq = resumeCursor)
           subscribe(socket, topic, resumeCursor)
         }
+        extraTopics.forEach { topic ->
+          if (topic != watchedRunTopic) {
+            val resumeCursor = cursorRegistry.snapshot(topic)?.cursor ?: 0L
+            cursorRegistry.subscribe(topic, afterSeq = resumeCursor)
+            subscribe(socket, topic, resumeCursor)
+          }
+        }
       }
       notifySubscriptions()
 
@@ -1146,6 +1183,13 @@ internal class RealtimeClient internal constructor(
                       false
                     }
                     if (applied && seq > 0L && attemptGen == currentGeneration) {
+                      synchronized(this@RealtimeClient) {
+                        cursorRegistry.commit(topic, seq, snapshot.ownerGeneration)
+                      }
+                    }
+                  } else if (topic in synchronized(this@RealtimeClient) { extraTopics.toSet() } && topic != watchedRunTopic) {
+                    sideChatEvents.tryEmit(SideChatRealtimeEvent(topic = topic, event = eventName, data = dataObj))
+                    if (seq > 0L && attemptGen == currentGeneration) {
                       synchronized(this@RealtimeClient) {
                         cursorRegistry.commit(topic, seq, snapshot.ownerGeneration)
                       }

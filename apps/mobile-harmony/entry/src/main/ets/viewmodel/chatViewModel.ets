@@ -108,6 +108,7 @@ export class XopcChatViewModel {
   private prefetchedHistory?: Promise<XopcHistory | undefined>;
   @Trace transcriptId?: string;
   @Trace historyLastSeq: number = 0;
+  private historySyncToken: string = '';
   private before: string = '';
   private snapshotMode: boolean = false;
   private refreshTimer: number = -1;
@@ -346,7 +347,7 @@ export class XopcChatViewModel {
     this.subscriptionSyncState = 'empty';
     this.handoffFrom = undefined; this.handoffs = [];
     this.secretRequests = []; this.secretRequestBusy = false; this.secretRequestError = ''; this.secretRefreshRequest++;
-    this.transcriptId = undefined; this.historyLastSeq = 0;
+    this.transcriptId = undefined; this.historyLastSeq = 0; this.historySyncToken = '';
     this.title = ''; this.agentId = ''; this.projectId = ''; this.status = ''; this.hasOlder = false;
     this.before = ''; this.error = ''; this.connectionError = ''; this.loading = true;
     this.recoverAfterLoad = false;
@@ -387,6 +388,7 @@ export class XopcChatViewModel {
       this.reactionsAvailable = page.session.agentReactions?.available;
       this.reactionsAllowed = page.session.agentReactions?.enabled ?? true;
       this.before = page.pagination.nextBeforeCursor || ''; this.hasOlder = page.pagination.hasMore && !!this.before;
+      this.historySyncToken = page.pagination.syncToken || '';
       this.cachedHistory = true;
       if (this.subscriptionSyncState !== 'live') this.subscriptionSyncState = 'cached';
     } catch (_) { /* Cache is optional; network recovery remains authoritative. */ }
@@ -482,7 +484,10 @@ export class XopcChatViewModel {
       const prefetched = older && this.prefetchKey === this.olderPageKey() ? this.prefetchedHistory : undefined;
       const prepared = prefetched ? await prefetched : undefined;
       if (selection !== this.selection || request !== this.historyRequest) return;
-      const result = prepared || await this.repository.history(this.selectedId, before, older ? this.transcriptId ?? '' : '');
+      const syncToken = !older && this.historySyncToken && this.historyMessages.length > 0 ? this.historySyncToken : '';
+      const result = prepared || (syncToken
+        ? await this.repository.history(this.selectedId, before, '', syncToken)
+        : await this.repository.history(this.selectedId, before, older ? this.transcriptId ?? '' : ''));
       if (selection !== this.selection || request !== this.historyRequest) return;
       this.flushStream();
       // Validate before touching retained pages or their cursor.
@@ -517,11 +522,19 @@ export class XopcChatViewModel {
           if (input.conversationId === this.selectedId && input.transcriptId && input.transcriptId !== result.session.transcriptId) this.outbox.delete(id);
         });
       }
-      const overlap = !older && sameTranscript ? chatHistoryOverlap(this.historyMessages, result.session.messages) : -1;
-      const preserveCursor = !older && overlap >= 0;
-      this.historyMessages = dedupeChatHistory(older && sameTranscript
-        ? result.session.messages.concat(this.historyMessages)
-        : preserveCursor ? this.historyMessages.slice(0, overlap).concat(result.session.messages) : result.session.messages);
+      const syncMode = !older ? result.pagination.syncMode : undefined;
+      const isIncremental = sameTranscript && (syncMode === 'unchanged' || syncMode === 'delta');
+      const overlap = !older && sameTranscript && !isIncremental ? chatHistoryOverlap(this.historyMessages, result.session.messages) : -1;
+      const preserveCursor = !older && (isIncremental || overlap >= 0);
+      this.historyMessages = syncMode === 'unchanged' && sameTranscript
+        ? this.historyMessages
+        : dedupeChatHistory(
+            older && sameTranscript
+              ? result.session.messages.concat(this.historyMessages)
+              : syncMode === 'delta' && sameTranscript
+                ? this.historyMessages.concat(result.session.messages)
+                : preserveCursor ? this.historyMessages.slice(0, overlap).concat(result.session.messages) : result.session.messages,
+          );
       const combined: XopcHistory = { session: { key: result.session.key, messages: this.historyMessages }, pagination: result.pagination };
       const confirmed = mergeAssistantRows(historyRows(combined));
       confirmed.forEach((row: XopcChatRow): void => {
@@ -573,7 +586,10 @@ export class XopcChatViewModel {
         if (row.agentReaction) this.outbox.delete(row.agentReaction.clientMessageId);
       });
       this.rows = this.mergePendingRows(confirmed);
-      if (!older) this.historyLastSeq = result.pagination.revision ?? 0;
+      if (!older) {
+        this.historyLastSeq = result.pagination.revision ?? 0;
+        this.historySyncToken = result.pagination.syncToken ?? '';
+      }
       if (!older && this.snapshotMode && !this.completedActivityRunId && !this.runId) {
         this.liveRow = undefined; this.streaming = ''; this.thinking = ''; this.tool = '';
       }
@@ -586,7 +602,31 @@ export class XopcChatViewModel {
         this.liveRow = refreshChatRow(this.liveRow); this.streaming = this.liveRow.text;
       }
       if (!older && this.hasNetworkHistory && !this.runId && !this.completedActivityRunId) {
-        this.repository.rememberHistory(this.selectedId, result).catch((_error: Error): void => {});
+        if (isIncremental) {
+          const mergedCachePage: XopcHistory = {
+            session: {
+              key: result.session.key,
+              transcriptId: result.session.transcriptId,
+              name: result.session.name,
+              status: result.session.status,
+              agentId: result.session.agentId,
+              projectId: result.session.projectId,
+              messages: this.historyMessages,
+              agentReactions: result.session.agentReactions,
+              customData: result.session.customData,
+            },
+            pagination: {
+              hasMore: this.hasOlder,
+              nextBeforeCursor: this.before || undefined,
+              revision: result.pagination.revision,
+              syncMode: 'snapshot',
+              syncToken: this.historySyncToken || undefined,
+            },
+          };
+          this.repository.rememberHistory(this.selectedId, mergedCachePage, result).catch((_error: Error): void => {});
+        } else {
+          this.repository.rememberHistory(this.selectedId, result).catch((_error: Error): void => {});
+        }
       }
       this.title = result.session.name ?? '';
       // A local draft can be reconciled between the initial identity read and this history read.
@@ -845,7 +885,7 @@ export class XopcChatViewModel {
     try {
       const run = await this.repository.replaceLatest(this.selectedId, turnId, content, attachments, refs);
       if (selection !== this.selection) return false;
-      this.historyMessages = []; this.before = ''; this.hasOlder = false;
+      this.historyMessages = []; this.before = ''; this.hasOlder = false; this.historySyncToken = '';
       await this.loadHistory(false);
       if (selection !== this.selection) return false;
       this.trackRun(run);

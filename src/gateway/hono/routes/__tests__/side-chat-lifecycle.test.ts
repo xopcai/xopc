@@ -164,4 +164,46 @@ describe('side chat lifecycle routes', () => {
     });
     await manager.disposeAll();
   });
+
+  it('lists client-owned active side chats via GET /api/side-chats with optional parent filter', async () => {
+    const manager = new EphemeralSideChatManager({
+      startSweepTimer: false,
+      getParentMetadata: async (key) => ({ transcriptId: `${key}-t`, key, name: `Title ${key}` }) as SessionMetadata,
+      loadParentMessages: async () => [],
+      getDefaultModelRef: () => 'openai/test',
+      getWorkspacePath: () => '/tmp',
+    });
+    const app = new Hono();
+    registerSideChatRoutes(app, {
+      service: { sideChats: manager },
+      chatRateLimitMiddleware: async (_c, next) => { await next(); },
+    } as unknown as AuthenticatedRouteDeps);
+
+    const a = await manager.create({ parentConversationId: 'parent-a', clientInstanceId: 'owner' });
+    const b = await manager.create({ parentConversationId: 'parent-b', clientInstanceId: 'owner' });
+    await manager.create({ parentConversationId: 'parent-a', clientInstanceId: 'other' });
+
+    const allRes = await app.request('/api/side-chats', {
+      method: 'GET',
+      headers: { 'x-xopc-client-instance-id': 'owner' },
+    });
+    expect(allRes.status).toBe(200);
+    const allJson = await allRes.json();
+    expect(allJson.ok).toBe(true);
+    expect(allJson.limit).toBe(5);
+    expect(allJson.sideChats.map((item: { id: string }) => item.id).sort()).toEqual([a.id, b.id].sort());
+
+    const filteredRes = await app.request('/api/side-chats?parentConversationId=parent-a', {
+      method: 'GET',
+      headers: { 'x-xopc-client-instance-id': 'owner' },
+    });
+    expect(filteredRes.status).toBe(200);
+    const filteredJson = await filteredRes.json();
+    expect(filteredJson.sideChats.map((item: { id: string }) => item.id)).toEqual([a.id]);
+    expect(filteredJson.sideChats[0].parentTitle).toBe('Title parent-a');
+
+    const missingClientRes = await app.request('/api/side-chats', { method: 'GET' });
+    expect(missingClientRes.status).toBe(400);
+    await manager.disposeAll();
+  });
 });
