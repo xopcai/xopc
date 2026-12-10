@@ -51,10 +51,15 @@ export class XopcComputerTakeover implements XopcLiveWebBridge {
   private lastHealth: number = 0;
   private timer: number = -1;
   private sender?: (rawJson: string) => void;
+  private webReady: boolean = false;
   private removeListener?: () => void;
   private backlog: string[] = [];
 
   supported(): boolean { return realtimeClient.supportsComputerTakeover(); }
+
+  isObserving(conversationId: string): boolean {
+    return conversationId.length > 0 && this.observedConversation === conversationId;
+  }
 
   observe(conversationId: string): void {
     if (this.observedConversation === conversationId) return;
@@ -110,19 +115,33 @@ export class XopcComputerTakeover implements XopcLiveWebBridge {
 
   attachWebBridge(sender: (rawJson: string) => void): void {
     this.sender = sender;
-    this.backlog.forEach((raw: string): void => { sender(raw); });
-    this.backlog = [];
+    this.webReady = false;
   }
 
   detachWebBridge(): void {
     this.sender = undefined;
+    this.webReady = false;
     if (['requesting', 'connecting', 'active'].includes(this.phase)) this.fail('ended');
   }
 
   handleWebMessage(rawJson: string): void {
+    let msg: XopcComputerTakeoverWebFrame;
+    try {
+      msg = JSON.parse(rawJson) as XopcComputerTakeoverWebFrame;
+    } catch (_) {
+      return;
+    }
+    if (msg.type === 'ready') {
+      this.webReady = true;
+      const queued = this.backlog;
+      this.backlog = [];
+      queued.forEach((raw: string): void => { this.sender?.(raw); });
+      return;
+    }
     if (this.phase !== 'connecting' && this.phase !== 'active') return;
-    const msg = JSON.parse(rawJson) as XopcComputerTakeoverWebFrame;
-    if (msg.type === 'signal' && msg.signal) this.send('signal', msg.signal);
+    if (msg.type === 'signal' && msg.signal) {
+      if (!this.send('signal', msg.signal)) { this.fail('ended'); return; }
+    }
     if (msg.type === 'presented') this.firstFrame = true;
     if (msg.type === 'dc_open') this.channelOpen = true;
     if (msg.type === 'health') this.lastHealth = Date.now();
@@ -133,16 +152,20 @@ export class XopcComputerTakeover implements XopcLiveWebBridge {
     } else if (msg.type === 'dc_message' && msg.payload?.type === 'ack') {
       this.clickRefused = msg.payload.ok !== true;
     }
-    if (!this.readySent && this.firstFrame && this.channelOpen) this.readySent = this.send('ready');
+    if (!this.readySent && this.firstFrame && this.channelOpen) {
+      if (this.send('ready')) this.readySent = true;
+      else this.fail('ended');
+    }
   }
 
   private receive(frame: XopcComputerTakeoverFrame): void {
     if (frame.requestId !== this.requestId) return;
     if (frame.type === 'accepted' && this.phase === 'requesting') {
+      if (!frame.ice) { this.fail('unavailable'); return; }
       this.phase = 'connecting';
       this.expiresAt = Date.now() + 45000;
       this.web({ type: 'accepted', ice: frame.ice, dataChannel: true, takeoverId: this.requestId });
-    } else if (frame.type === 'signal' && frame.signal && this.phase === 'connecting') {
+    } else if (frame.type === 'signal' && frame.signal && (this.phase === 'connecting' || this.phase === 'active')) {
       this.web({ type: 'signal', signal: frame.signal });
     } else if (frame.type === 'closed') {
       this.fail(frame.reason ?? 'ended', false);
@@ -160,7 +183,7 @@ export class XopcComputerTakeover implements XopcLiveWebBridge {
 
   private web(frame: XopcComputerTakeoverWebFrame): void {
     const raw = JSON.stringify(frame);
-    if (this.sender) this.sender(raw);
+    if (this.sender && this.webReady) this.sender(raw);
     else if (this.backlog.length < 64) this.backlog.push(raw);
     else this.fail('ended');
   }
@@ -184,7 +207,7 @@ export class XopcComputerTakeover implements XopcLiveWebBridge {
     this.timer = -1;
     this.removeListener?.();
     this.removeListener = undefined;
-    this.sender?.('{"type":"stop"}');
+    if (this.sender && this.webReady) this.sender('{"type":"stop"}');
     this.backlog = [];
     this.requestId = '';
     this.firstFrame = false;

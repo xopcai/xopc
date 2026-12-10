@@ -283,8 +283,13 @@ export function SessionsPage() {
     }
   }, [debouncedSearch, searchParams, setSearchParams, statusFilter, viewMode, channelFilter]);
 
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const queryEpochRef = useRef(0);
+
   useEffect(() => {
     if (!hasToken || activeTab !== 'sessions') return;
+    queryEpochRef.current += 1;
     let cancelled = false;
     (async () => {
       dispatch({ type: 'patch', patch: { loading: true, error: null } });
@@ -314,19 +319,26 @@ export function SessionsPage() {
     })();
     return () => {
       cancelled = true;
+      queryEpochRef.current += 1;
     };
   }, [hasToken, activeTab, debouncedSearch, statusFilter, channelFilter, s.loadError]);
 
   useEffect(() => {
     if (!hasToken || activeTab !== 'sessions') return;
+    let cancelled = false;
     const refreshStats = () => {
       void getSessionStats()
-        .then((st) => dispatch({ type: 'patch', patch: { stats: st } }))
+        .then((st) => {
+          if (!cancelled) dispatch({ type: 'patch', patch: { stats: st } });
+        })
         .catch(() => {});
     };
     refreshStats();
     window.addEventListener('session-deleted', refreshStats);
-    return () => window.removeEventListener('session-deleted', refreshStats);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('session-deleted', refreshStats);
+    };
   }, [hasToken, activeTab]);
 
   useEffect(() => {
@@ -362,6 +374,7 @@ export function SessionsPage() {
 
   const loadMore = useCallback(async () => {
     if (!hasToken || loading || !hasMore) return;
+    const epoch = queryEpochRef.current;
     dispatch({ type: 'patch', patch: { loading: true, error: null } });
     try {
       const result = await listSessions({
@@ -371,21 +384,27 @@ export function SessionsPage() {
         ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
         ...(channelFilter ? { channel: channelFilter } : {}),
       });
+      if (queryEpochRef.current !== epoch) return;
       dispatch({
         type: 'patch',
-        patch: { sessions: [...new Map([...sessions, ...result.items].map((row) => [row.key, row])).values()], hasMore: result.hasMore },
+        patch: {
+          sessions: [...new Map([...sessionsRef.current, ...result.items].map((row) => [row.key, row])).values()],
+          hasMore: result.hasMore,
+        },
       });
     } catch (e) {
+      if (queryEpochRef.current !== epoch) return;
       dispatch({ type: 'patch', patch: { error: e instanceof Error ? e.message : s.loadError } });
     } finally {
-      dispatch({ type: 'patch', patch: { loading: false } });
+      if (queryEpochRef.current === epoch) {
+        dispatch({ type: 'patch', patch: { loading: false } });
+      }
     }
   }, [
     hasToken,
     loading,
     hasMore,
     nextOffset,
-    sessions,
     debouncedSearch,
     statusFilter,
     channelFilter,
@@ -709,7 +728,7 @@ export function SessionsPage() {
               />
             ))}
           </div>
-        ) : visibleSessions.length === 0 ? (
+        ) : visibleSessions.length === 0 && !hasMore ? (
           <div className="flex flex-col items-center justify-center rounded-2xl bg-surface-base py-16 text-center dark:bg-surface-hover/25">
             <FolderOpen className="mb-3 size-12 text-fg-disabled" strokeWidth={1.25} aria-hidden />
             <p className="text-base font-semibold text-fg">{s.noSessions}</p>
@@ -724,7 +743,7 @@ export function SessionsPage() {
               {s.startNewChat}
             </Button>
           </div>
-        ) : (
+        ) : visibleSessions.length > 0 ? (
           <>
             <div
               className={cn(
@@ -753,8 +772,8 @@ export function SessionsPage() {
               })}
             </div>
           </>
-        )}
-        {hasMore ? (
+        ) : null}
+        {hasMore && !(loading && visibleSessions.length === 0) ? (
           <div className="flex justify-center pt-2">
             <Button type="button" variant="secondary" disabled={loading} onClick={() => void loadMore()}>
               {s.loadMore}

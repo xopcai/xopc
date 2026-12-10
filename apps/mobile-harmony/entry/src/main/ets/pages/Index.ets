@@ -9,7 +9,7 @@ import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { readMobilePairingInvitation } from '../common/protocol';
 import { XopcSettingsView } from '../view/SettingsView';
-import { layoutState } from '../service/layoutState';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { voiceCall, XopcVoiceCall } from '../service/voiceCall';
 import { XopcVoiceCallView } from '../view/VoiceCallView';
 import { appSettings, XopcSettings } from '../service/settings';
@@ -38,6 +38,7 @@ struct XopcIndex {
   @Local music: XopcGeneratedMusicPlayback = generatedMusicPlayback;
   @Local browserLive: XopcBrowserLiveController = browserLiveController;
   @Local desktopTakeover: XopcComputerTakeover = computerTakeover;
+  @Local layout: XopcLayoutState = layoutState;
   @Local preferences: XopcSettings = appSettings;
   private invitationEditor: TextAreaController = new TextAreaController();
 
@@ -48,6 +49,11 @@ struct XopcIndex {
     this.music.setGateway(this.connection.activeGatewayId);
     this.music.consumeOpenRequest();
   }
+  @Monitor('layout.foreground')
+  onForegroundChanged(): void {
+    if (!this.layout.foreground && this.desktopTakeover.phase !== 'hidden') this.desktopTakeover.close();
+  }
+
   @Monitor('connection.activeGatewayId')
   onGatewayChanged(): void {
     this.music.setGateway(this.connection.activeGatewayId);

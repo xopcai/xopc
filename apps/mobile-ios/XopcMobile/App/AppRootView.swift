@@ -1803,10 +1803,10 @@ struct AppRootView: View {
         let gateway = GatewayClient(configuration: configuration)
         let originalIndex = sidebarRecents.firstIndex(where: { $0.id == conversation.id })
         let originalConversation = originalIndex.map { sidebarRecents[$0] } ?? conversation
+        sidebarRequest = nil
         if action == .delete {
             sidebarHiddenConversationIDs.insert(conversation.id)
         } else {
-            sidebarRequest = nil
             applySidebarMutation(action, conversation: conversation, title: title)
         }
         do {
@@ -1832,11 +1832,7 @@ struct AppRootView: View {
             }
         } catch {
             if configuration == appState.gatewayConfiguration {
-                if action == .delete {
-                    sidebarHiddenConversationIDs.remove(conversation.id)
-                } else {
-                    rollbackSidebarMutation(action, original: originalConversation, originalIndex: originalIndex)
-                }
+                revertFailedSidebarMutation(action, original: originalConversation, originalIndex: originalIndex, configuration: configuration)
                 sidebarActionError = error.localizedDescription
             }
         }
@@ -1871,6 +1867,22 @@ struct AppRootView: View {
                 sidebarRecents[index].name = title
                 appState.updateConversationTitle(id: conversation.id, title: title)
             default: break
+            }
+        }
+    }
+
+    private func revertFailedSidebarMutation(
+        _ action: SidebarConversationAction,
+        original: ConversationSummary,
+        originalIndex: Int?,
+        configuration: GatewayConfiguration
+    ) {
+        if action == .delete {
+            sidebarHiddenConversationIDs.remove(original.id)
+        } else {
+            rollbackSidebarMutation(action, original: original, originalIndex: originalIndex)
+            if sidebarPresented {
+                Task { await refreshSidebarModeData(using: configuration) }
             }
         }
     }
@@ -2044,6 +2056,7 @@ struct AppRootView: View {
             sidebarNextOffset = max(0, offset - 1)
         }
         sidebarRecents.removeAll { $0.id == id }
+        sidebarStore.removeConversation(id: id)
         if appState.activeConversation?.id == id {
             appState.replaceDeletedConversationWithNewDraft(id, defaultAgentId: defaultAgentID)
             setSidebar(false)

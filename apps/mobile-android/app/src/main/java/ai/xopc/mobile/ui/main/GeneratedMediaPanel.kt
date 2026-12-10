@@ -17,6 +17,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import ai.xopc.mobile.playback.MusicTrack
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.xopc.mobile.theme.CHAT_MESSAGE_WIDTH
 import ai.xopc.mobile.theme.LocalAttentionColors
@@ -407,7 +409,10 @@ internal fun PreviewVideo(
           playing = active.playWhenReady && !completed
           if (active.playbackState == Player.STATE_READY) prepared = true
           durationMs = active.duration.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
-          if (draggingMs == null) positionMs = active.currentPosition.coerceIn(0L, durationMs.toLong()).toInt()
+          if (draggingMs == null) {
+            positionMs = if (durationMs > 0) active.currentPosition.coerceIn(0L, durationMs.toLong()).toInt()
+            else active.currentPosition.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+          }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -433,9 +438,16 @@ internal fun PreviewVideo(
     }
     val latestToggle by rememberUpdatedState(::togglePlayback)
 
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+      player.pause()
+    }
+
     LaunchedEffect(player, playing) {
       while (playing) {
-        if (draggingMs == null) positionMs = player.currentPosition.coerceIn(0L, durationMs.toLong()).toInt()
+        if (draggingMs == null) {
+          positionMs = if (durationMs > 0) player.currentPosition.coerceIn(0L, durationMs.toLong()).toInt()
+          else player.currentPosition.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        }
         delay(200L)
       }
     }
@@ -443,7 +455,9 @@ internal fun PreviewVideo(
     val chat = LocalChatColors.current
     val colors = MaterialTheme.colorScheme
     val seekLabel = stringResource(R.string.music_seek)
-    val displayMs = (draggingMs?.toInt() ?: positionMs).coerceIn(0, durationMs.coerceAtLeast(0))
+    val displayMs = (draggingMs?.toInt() ?: positionMs).let { current ->
+      if (durationMs > 0) current.coerceIn(0, durationMs) else current.coerceAtLeast(0)
+    }
 
     Column(
       modifier = modifier,
@@ -463,6 +477,7 @@ internal fun PreviewVideo(
                 setOnClickListener { latestToggle() }
               }
             },
+            onRelease = { view -> player.clearVideoTextureView(view) },
             modifier = Modifier.fillMaxSize(),
           )
           if (!prepared || buffering && playing) BrandLoadingIndicator()

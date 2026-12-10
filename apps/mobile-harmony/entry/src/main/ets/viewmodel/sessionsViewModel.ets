@@ -211,6 +211,7 @@ export class XopcSessionsViewModel {
       seen.add(item.key);
       uniqueTargets.push(item);
     }
+    this.generation++;
     if (action === 'delete') {
       this.hidden = this.hidden.concat(uniqueTargets.map((row: XopcSessionItem): string => row.key));
       const failed: string[] = [];
@@ -228,8 +229,10 @@ export class XopcSessionsViewModel {
         }
         if (this.current()) {
           this.hidden = this.hidden.filter((id: string): boolean => !failed.includes(id));
-          this.items = this.items.concat(uniqueTargets.filter((item: XopcSessionItem): boolean =>
-            failed.includes(item.key) && !this.items.some((row: XopcSessionItem): boolean => row.key === item.key)));
+          if (keepFailedSelection) {
+            this.items = this.items.concat(uniqueTargets.filter((item: XopcSessionItem): boolean =>
+              failed.includes(item.key) && !this.items.some((row: XopcSessionItem): boolean => row.key === item.key)));
+          }
           this.selected = keepFailedSelection ? failed : [];
           this.selecting = this.selected.length > 0;
         }
@@ -238,7 +241,6 @@ export class XopcSessionsViewModel {
       }
       return;
     }
-    this.generation++;
     const targetKeys: Set<string> = new Set<string>(uniqueTargets.map((item: XopcSessionItem): string => item.key));
     const originalByKey: Map<string, XopcSessionItem> = new Map<string, XopcSessionItem>();
     const originalIndexByKey: Map<string, number> = new Map<string, number>();

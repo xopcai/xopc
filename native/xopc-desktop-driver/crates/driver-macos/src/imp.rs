@@ -738,14 +738,15 @@ impl PlatformBackend for MacOsBackend {
         }
         let frontmost = CFString::new("AXFrontmost");
         let action = CFString::new("AXRaise");
-        let raised = unsafe {
-            AXUIElementSetAttributeValue(
+        let (frontmost_err, raised) = unsafe {
+            let frontmost_err = AXUIElementSetAttributeValue(
                 app.as_ptr(), frontmost.as_concrete_TypeRef() as *const c_void,
                 CFBoolean::true_value().as_CFTypeRef(),
             );
-            AXUIElementPerformAction(ax_win.as_ptr(), action.as_concrete_TypeRef() as *const c_void)
+            let raised = AXUIElementPerformAction(ax_win.as_ptr(), action.as_concrete_TypeRef() as *const c_void);
+            (frontmost_err, raised)
         };
-        if raised == K_AX_ERROR_SUCCESS {
+        if frontmost_err == K_AX_ERROR_SUCCESS && raised == K_AX_ERROR_SUCCESS {
             return Ok(());
         }
         require_keyboard_window(window, DeliveryMode::ManagedForeground)
@@ -1142,8 +1143,13 @@ impl PlatformBackend for MacOsBackend {
                 let flags = flags_from_modifiers(modifiers);
                 for click_idx in 1..=(*count as i64) {
                     if *require_focused_window {
-                        require_keyboard_window(window, DeliveryMode::ManagedForeground)
-                            .map_err(|err| DriverError::NotDispatched(err.code()))?;
+                        require_keyboard_window(window, DeliveryMode::ManagedForeground).map_err(|err| {
+                            if click_idx == 1 {
+                                DriverError::NotDispatched(err.code())
+                            } else {
+                                err
+                            }
+                        })?;
                     }
                     require_mouse_window(window, pt, delivery_mode)?;
                     check_active()?;

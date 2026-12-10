@@ -7,7 +7,7 @@ import { gatewaySession } from './gatewaySession';
 import { XopcChatAttachment, XopcHistoryMedia } from '../model/chat';
 import { XopcHttpError } from './transport';
 import { CHAT_MEDIA_LIMIT, chatMediaSource } from '../common/chatMediaSource';
-import { gatewayMediaPlaybackUrl } from './generatedMediaFile';
+import { downloadGatewayMediaFile, gatewayMediaPlaybackUrl, removeGeneratedMediaFile } from './generatedMediaFile';
 import { normalizedFileMimeType } from '../common/filePreview';
 import { XopcFileSpaceResult, XopcFileResult } from '../model/files';
 
@@ -188,7 +188,33 @@ async function fetchChatMedia(file: XopcHistoryMedia, conversationId: string): P
   } finally { request.destroy(); }
 }
 
+async function streamLargeGatewayChatMedia(file: XopcHistoryMedia, conversationId: string, destination: string): Promise<boolean> {
+  if (file.size <= CHAT_MEDIA_LIMIT) return false;
+  const revision = gatewaySession.connectionRevision();
+  const uri = await resolveChatMediaUri(file, conversationId, revision);
+  if (uri.startsWith('data:')) return false;
+  const source = chatMediaSource(uri, conversationId);
+  if (source.external || source.data) return false;
+  await downloadGatewayMediaFile(source.path, destination, (): boolean => gatewaySession.connectionRevision() === revision);
+  return true;
+}
+
 export async function saveChatMedia(context: common.Context, file: XopcHistoryMedia, conversationId: string): Promise<void> {
+  if (file.size > CHAT_MEDIA_LIMIT) {
+    const staged = context.cacheDir + '/chat-media-export-' + util.generateRandomUUID();
+    try {
+      if (await streamLargeGatewayChatMedia(file, conversationId, staged)) {
+        const locations = await new picker.DocumentViewPicker(context).save({ newFileNames: [(file.name || 'attachment').replace(/[\\/]/g, '_')] });
+        if (!locations.length) return;
+        const destination = await fs.open(locations[0], fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+        try { await fs.copyFile(staged, destination.fd); }
+        finally { await fs.close(destination); }
+        return;
+      }
+    } finally {
+      await removeGeneratedMediaFile(staged);
+    }
+  }
   // Fetch successfully before the picker creates or replaces a user-visible document.
   const bytes = await readChatMedia(file, conversationId, context);
   const locations = await new picker.DocumentViewPicker(context).save({ newFileNames: [(file.name || 'attachment').replace(/[\\/]/g, '_')] });
@@ -203,18 +229,24 @@ function chatMediaOpenName(file: XopcHistoryMedia): string {
 }
 
 export async function openChatMedia(context: common.UIAbilityContext, file: XopcHistoryMedia, conversationId: string): Promise<void> {
-  const bytes = await readChatMedia(file, conversationId, context);
   const directory = context.cacheDir + '/xopc-open-files/' + chatMediaHash(chatMediaIdentity(file, conversationId));
   await fs.mkdir(directory, true);
   const path = directory + '/' + chatMediaOpenName(file);
-  let output: fs.File | undefined = undefined;
-  try {
-    output = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
-    if (await fs.write(output.fd, bytes) !== bytes.byteLength) throw new Error('INCOMPLETE_FILE_WRITE');
-  } catch (error) {
-    try { await fs.unlink(path); } catch (_) {}
-    throw error as Error;
-  } finally { if (output) await fs.close(output); }
+  let streamed = false;
+  if (file.size > CHAT_MEDIA_LIMIT) {
+    streamed = await streamLargeGatewayChatMedia(file, conversationId, path);
+  }
+  if (!streamed) {
+    const bytes = await readChatMedia(file, conversationId, context);
+    let output: fs.File | undefined = undefined;
+    try {
+      output = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+      if (await fs.write(output.fd, bytes) !== bytes.byteLength) throw new Error('INCOMPLETE_FILE_WRITE');
+    } catch (error) {
+      try { await fs.unlink(path); } catch (_) {}
+      throw error as Error;
+    } finally { if (output) await fs.close(output); }
+  }
   const uri = fileUri.getUriFromPath(path);
   const want: Want = { action: 'ohos.want.action.viewData', uri, type: normalizedFileMimeType(file.name, file.mimeType),
     flags: wantConstant.Flags.FLAG_AUTH_READ_URI_PERMISSION };

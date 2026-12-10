@@ -236,12 +236,17 @@ function SidebarTaskListContent({
       const cachedProject = data?.flatMap((page) => page.projects.items)
         .find(({ sessions }) => sessions.some(({ key }) => key === activeConversationId));
       if (cachedProject) return cachedProject.project.id;
-      return Object.values(expandedSessionLists)
+      const expandedMatch = Object.values(expandedSessionLists)
         .flatMap(({ items: rows }) => rows)
+        .find(({ key }) => key === activeConversationId)?.projectId;
+      if (expandedMatch) return expandedMatch;
+      const pinnedMatch = data?.[0]?.pinned?.find(({ key }) => key === activeConversationId)?.projectId;
+      if (pinnedMatch) return pinnedMatch;
+      return recentPages?.flatMap((page) => page.items)
         .find(({ key }) => key === activeConversationId)?.projectId ?? undefined;
     }
     return undefined;
-  }, [activeConversationId, data, deletions, expandedSessionLists, items, pinnedSessions, recentItems]);
+  }, [activeConversationId, data, deletions, expandedSessionLists, items, pinnedSessions, recentItems, recentPages]);
 
   const resolvedCollapsedProjectIds = useMemo(() => {
     const collapsed = new Set<string>();
