@@ -329,7 +329,7 @@ class GatewaySessionTest {
     val pinned = row("old-pinned", status = "pinned")
     val older = listOf("two", "three", "four", "five", "six", "spare")
     fake.sessionPages = mapOf(
-      "${prefix}0$filters" to page(listOf(assistant, row("empty", messages = 0), first, row("archived", status = "archived"))),
+      "${prefix}0$filters&view=mobile&sidebar=true" to page(listOf(assistant, row("empty", messages = 0), first, row("archived", status = "archived"))),
       "${prefix}4$filters" to page(listOf(pinned) + older.map { row(it) }),
       "${prefix}0${filters.replace("&sortBy", "&status=pinned&sortBy")}" to page(listOf(pinned), hasMore = false),
       "${prefix}11$filters" to page(listOf(row("older-empty", messages = 0), row("last")), hasMore = false),
@@ -344,6 +344,19 @@ class GatewaySessionTest {
       val next = repository.recent(checkNotNull(recent.nextOffset))
       assertEquals(listOf("last"), next.items.map { it.id })
       assertNull(next.nextOffset)
+
+      fake.sessionPages = mapOf(
+        "${prefix}0$filters&view=mobile&sidebar=true" to JSONObject(page(listOf(pinned, first)))
+          .put("view", "mobile").put("nextCursor", "page-two").toString(),
+        "${prefix}2$filters&view=mobile&sidebar=true&cursor=page-two" to JSONObject(page(listOf(row("last")), false))
+          .put("view", "mobile").put("nextCursor", JSONObject.NULL).toString(),
+      )
+      val mobile = repository.recent()
+      assertEquals(listOf("old-pinned", "one"), mobile.items.map { it.id })
+      assertEquals("page-two", mobile.nextCursor)
+      val mobileNext = repository.recent(checkNotNull(mobile.nextOffset), mobile.nextCursor)
+      assertEquals(listOf("last"), mobileNext.items.map { it.id })
+      assertNull(mobileNext.nextOffset)
     } finally { clear(store) }
   }
 

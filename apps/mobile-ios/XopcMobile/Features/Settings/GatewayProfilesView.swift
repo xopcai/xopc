@@ -631,6 +631,7 @@ struct GatewayProfileEditor: View {
                         Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                             .mobileTextStyle(.footnote)
                             .foregroundStyle(.red)
+                            .accessibilityIdentifier("gateway-pairing-error")
                     }
 
                     if isPairing {
@@ -663,6 +664,7 @@ struct GatewayProfileEditor: View {
                         .accessibilityIdentifier("gateway-pairing-scan")
                         Button("粘贴连接链接") { showingManualEntry = true }
                             .frame(maxWidth: .infinity)
+                            .accessibilityIdentifier("gateway-pairing-manual")
                     }
                 }
                 .padding(24)

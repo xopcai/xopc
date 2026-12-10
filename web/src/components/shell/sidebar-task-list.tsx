@@ -20,7 +20,8 @@ import {
   unpinProject,
   type Project,
 } from '@/features/projects/api';
-import { archiveSession, deleteSession, patchSessionProject, saveSidebarLayout, unarchiveSession } from '@/features/sessions/session-api';
+import { archiveSession, patchSessionProject, saveSidebarLayout, unarchiveSession } from '@/features/sessions/session-api';
+import { deleteSessionOptimistically, useSessionDeletions } from '@/features/sessions/session-deletions';
 import { allProjectOptions } from '@/features/sessions/session-filter-projects';
 import type { SessionMetadata } from '@/features/sessions/session.types';
 import { messages } from '@/i18n/messages';
@@ -110,6 +111,15 @@ function SidebarTaskListContent({
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const activeConversationId = chatConversationIdFromPath(pathname);
+  const deletions = useSessionDeletions();
+  const activeDeleted = activeConversationId !== undefined && deletions.get(activeConversationId) === 'deleted';
+
+  useEffect(() => {
+    if (activeDeleted) {
+      navigate('/chat/new?projectScope=none', { replace: true, state: { forceNewChat: true } });
+      onNavigate?.();
+    }
+  }, [activeDeleted, navigate, onNavigate]);
 
   const [renameTarget, setRenameTarget] = useState<{ key: string; name: string } | null>(null);
   const [moveTarget, setMoveTarget] = useState<{ key: string; name: string; pinned: boolean } | null>(null);
@@ -220,8 +230,18 @@ function SidebarTaskListContent({
     const active = recentItems.find((session) => session.key === activeConversationId)
       ?? items.find((session) => session.key === activeConversationId)
       ?? pinnedSessions.find((session) => session.key === activeConversationId);
-    return active?.projectId ?? undefined;
-  }, [activeConversationId, items, pinnedSessions, recentItems]);
+    if (active) return active.projectId ?? undefined;
+    if (deletions.get(activeConversationId) !== undefined) {
+      // An optimistic deletion should not collapse the current project while the chat stays open.
+      const cachedProject = data?.flatMap((page) => page.projects.items)
+        .find(({ sessions }) => sessions.some(({ key }) => key === activeConversationId));
+      if (cachedProject) return cachedProject.project.id;
+      return Object.values(expandedSessionLists)
+        .flatMap(({ items: rows }) => rows)
+        .find(({ key }) => key === activeConversationId)?.projectId ?? undefined;
+    }
+    return undefined;
+  }, [activeConversationId, data, deletions, expandedSessionLists, items, pinnedSessions, recentItems]);
 
   const resolvedCollapsedProjectIds = useMemo(() => {
     const collapsed = new Set<string>();
@@ -408,13 +428,9 @@ function SidebarTaskListContent({
 
   const runDelete = async (key: string) => {
     try {
-      await deleteSession(key);
-      if (activeConversationId === key) {
-        navigate('/chat/new?projectScope=none', { state: { forceNewChat: true } });
-      }
-      refreshSidebar();
+      await deleteSessionOptimistically(key);
     } catch {
-      // Preserve the current sidebar state when the action fails.
+      showComposerNotification('warning', sess.deleteError);
     }
   };
 

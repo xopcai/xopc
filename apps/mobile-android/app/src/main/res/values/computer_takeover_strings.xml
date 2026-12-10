@@ -1,0 +1,15 @@
+<resources>
+    <string name="computer_takeover_open">Control desktop window</string>
+    <string name="computer_takeover_window">Desktop window</string>
+    <string name="computer_takeover_close">Close</string>
+    <string name="computer_takeover_return">Return to agent</string>
+    <string name="computer_takeover_approve">Approve takeover on the desktop</string>
+    <string name="computer_takeover_connecting">Connecting to the desktop window</string>
+    <string name="computer_takeover_tap">Tap the image to click in the desktop window</string>
+    <string name="computer_takeover_refused">Click refused. Check that the desktop window is visible</string>
+    <string name="computer_takeover_returning">Returning control to the agent</string>
+    <string name="computer_takeover_denied">The desktop declined takeover</string>
+    <string name="computer_takeover_busy">The desktop is handling another takeover</string>
+    <string name="computer_takeover_unavailable">No desktop window is available for takeover</string>
+    <string name="computer_takeover_ended">Desktop takeover has ended</string>
+</resources>

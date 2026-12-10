@@ -37,6 +37,7 @@ struct ChatSidebarView: View {
     let onNew: () -> Void
     var onCreateProject: () -> Void = {}
     var recentConversations: [ConversationSummary] = []
+    var hiddenConversationIDs: Set<String> = []
     var unreadByConversation: [String: ConversationUnreadItem] = [:]
     var hasUnreadSummary = false
     var selectedConversationID: String?
@@ -57,16 +58,25 @@ struct ChatSidebarView: View {
     private var activeProjectID: String? {
         guard let selectedConversationID else { return nil }
         return allVisibleConversations.first(where: { $0.key == selectedConversationID })?.projectId
+            ?? store.projectGroups.first(where: { $0.sessions.contains(where: { $0.id == selectedConversationID }) })?.id
     }
 
     private var allVisibleConversations: [ConversationSummary] {
         if store.archivedOnly {
-            return store.archivedConversations
+            return archivedRows
         }
         if store.groupBy == .projects {
-            return store.pinnedSessions + store.projectGroups.flatMap(\.sessions) + store.inboxSessions
+            return (store.pinnedSessions + store.projectGroups.flatMap(\.sessions) + store.inboxSessions).filter(isVisible)
         }
         return recentConversations
+    }
+
+    private var archivedRows: [ConversationSummary] {
+        store.archivedConversations.filter(isVisible)
+    }
+
+    private func isVisible(_ row: ConversationSummary) -> Bool {
+        !hiddenConversationIDs.contains(row.id)
     }
 
     var body: some View {
@@ -181,7 +191,7 @@ struct ChatSidebarView: View {
 
     @ViewBuilder
     private var projectsContent: some View {
-        let pinned = store.pinnedSessions
+        let pinned = store.pinnedSessions.filter(isVisible)
         let pinnedIDs = Set(pinned.map(\.key))
         if !pinned.isEmpty {
             sectionHeader("置顶", trailingOptions: true)
@@ -222,7 +232,7 @@ struct ChatSidebarView: View {
             ForEach(Array(store.projectGroups.enumerated()), id: \.element.id) { idx, group in
                 projectGroupView(group: group, index: idx, pinnedIDs: pinnedIDs)
             }
-            let inbox = store.inboxSessions.filter { !pinnedIDs.contains($0.key) }
+            let inbox = store.inboxSessions.filter { isVisible($0) && !pinnedIDs.contains($0.key) }
             if !inbox.isEmpty {
                 if !store.projectGroups.isEmpty {
                     Divider().padding(.horizontal, 8).padding(.vertical, 6)
@@ -288,7 +298,11 @@ struct ChatSidebarView: View {
 
 private extension ChatSidebarView {
     func projectGroupView(group: SidebarProjectGroup, index: Int, pinnedIDs: Set<String>) -> some View {
-        let unpinned = group.sessions.filter { !pinnedIDs.contains($0.key) }
+        var group = group
+        let visible = group.sessions.filter(isVisible)
+        group.sessionTotal = max(visible.count, group.sessionTotal - (group.sessions.count - visible.count))
+        group.sessions = visible
+        let unpinned = visible.filter { !pinnedIDs.contains($0.key) }
         return SidebarProjectGroupBlock(
             group: group,
             isCollapsed: store.isProjectCollapsed(group.id, index: index, activeProjectID: activeProjectID),
@@ -307,14 +321,14 @@ private extension ChatSidebarView {
     @ViewBuilder
     var archivedContent: some View {
         sectionHeader("已归档", trailingOptions: true)
-        ForEach(store.archivedConversations) { historyRow($0, showProjectSubtitle: true) }
+        ForEach(archivedRows) { historyRow($0, showProjectSubtitle: true) }
         if store.archivedLoading {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 44)
         } else if store.archivedError {
             row("重试", symbol: "arrow.clockwise", action: onRetryArchived)
         } else if let next = store.archivedNextOffset {
             row("加载更多", symbol: "chevron.down", action: onLoadMoreArchived).onAppear(perform: onLoadMoreArchived).id(next)
-        } else if store.archivedConversations.isEmpty {
+        } else if archivedRows.isEmpty {
             Text("暂无已归档对话").font(.subheadline).foregroundStyle(mobileTheme.secondary).padding(.horizontal, 10).padding(.vertical, 12)
         }
     }

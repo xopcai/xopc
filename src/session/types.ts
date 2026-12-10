@@ -175,6 +175,8 @@ export interface SessionListQuery extends SessionDiscoveryQuery {
   sortOrder?: 'asc' | 'desc';
   limit?: number;
   offset?: number;
+  /** Apply a saved sidebar layout to the newest candidates before paging. */
+  sidebarContainerId?: string;
 }
 
 /** Paginated result */

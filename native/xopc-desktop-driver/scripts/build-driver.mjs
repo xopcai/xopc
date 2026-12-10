@@ -44,13 +44,14 @@ function hostRustTarget() {
 
 const singleTarget = readFlag('--target');
 const multiTargetsRaw = readFlag('--targets') ?? process.env.XOPC_DESKTOP_DRIVER_TARGETS;
+// The Electron packer prefers the target-specific build over the implicit host output.
+const hostTriple = hostRustTarget();
 const targets = singleTarget
   ? [singleTarget.trim()]
   : multiTargetsRaw
     ? multiTargetsRaw.split(',').map((t) => t.trim()).filter(Boolean)
-    : [undefined];
+    : [hostTriple];
 
-const hostTriple = hostRustTarget();
 let hostBuiltPath;
 let hostIsWin = process.platform === 'win32';
 

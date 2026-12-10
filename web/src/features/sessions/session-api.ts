@@ -128,9 +128,10 @@ export async function resolveSession(
 }
 
 export async function deleteSession(key: string): Promise<void> {
-  parseSessionActionResponse(
+  const result = parseSessionActionResponse(
     await fetchJson<unknown>(apiUrl(buildSessionActionPath(key, 'delete')), { method: 'DELETE' }),
   );
+  if (result.deleted !== true) throw new Error(result.error || 'Session deletion failed');
 }
 
 export async function renameSession(key: string, name: string): Promise<{ renamed: boolean }> {

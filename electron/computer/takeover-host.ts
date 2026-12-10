@@ -8,8 +8,11 @@ import {
 } from '@xopcai/realtime-protocol';
 
 import type { ComputerBroker, ComputerTakeoverReservation } from '../../src/computer/broker.js';
+import { createLogger } from '../../src/utils/logger.js';
 import type { NativeHcuDriver } from './native-hcu-driver.js';
 import { startComputerTakeoverMedia, type ComputerTakeoverMedia } from './takeover-media.js';
+
+const log = createLogger('ComputerTakeover');
 
 type Send = (message: ComputerTakeoverClientMessage) => void;
 type Pending = {
@@ -28,6 +31,7 @@ type Pending = {
   sequence: number;
   clicking: boolean;
   lastClickAt: number;
+  lastClickError?: string;
 };
 
 export class ComputerTakeoverHost {
@@ -91,7 +95,7 @@ export class ComputerTakeoverHost {
     const zh = this.input.language().startsWith('zh');
     try {
       const answer = await dialog.showMessageBox(window, { type: 'question',
-        title: zh ? '允许鸿蒙手机接管窗口？' : 'Allow HarmonyOS to control this window?',
+        title: zh ? '允许手机接管窗口？' : 'Allow the phone to control this window?',
         message: zh ? `允许「${message.viewer}」查看并点击「${authority.appName}」当前窗口？`
           : `Allow ${message.viewer} to view and click the current ${authority.appName} window?`,
         buttons: zh ? ['取消', '允许接管'] : ['Cancel', 'Allow takeover'],
@@ -161,7 +165,13 @@ export class ComputerTakeoverHost {
     try {
       await this.input.driver.clickTakeoverWindow(reservation.target, parsed.data, session.controller.signal);
       reply(true);
-    } catch {
+    } catch (error) {
+      const code = error instanceof Error && /^COMPUTER_[A-Z_]+$/.test(error.message)
+        ? error.message : 'COMPUTER_NATIVE_ACTION_FAILED';
+      if (session.lastClickError !== code) {
+        session.lastClickError = code;
+        log.warn({ requestId: session.id, code }, `Desktop takeover click refused (${code})`);
+      }
       reply(false);
     } finally {
       session.clicking = false;

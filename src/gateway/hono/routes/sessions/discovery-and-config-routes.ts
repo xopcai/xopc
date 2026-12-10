@@ -9,7 +9,49 @@ import {
   readConversationUnreadMap,
 } from '../../../../storage/sqlite/conversation-unread-repository.js';
 import { listSidebarTaskGroups } from '../../../../tasks/task-sidebar-hierarchy.js';
-import { ensureGatewayReadyForSessions, isSessionType } from './shared.js';
+import { listMobileSessionPage, type SessionListPosition } from '../../../../storage/sqlite/session-repository.js';
+import type { SessionListQuery, SessionMetadata, SessionStatus } from '../../../../session/types.js';
+import { ensureGatewayReadyForSessions, isSessionType, parsePositiveInt } from './shared.js';
+
+type MobileSessionCursor = [SessionListPosition | null, SessionListPosition | null];
+
+function isSessionListPosition(value: unknown): value is SessionListPosition | null {
+  if (value === null) return true;
+  if (!value || typeof value !== 'object') return false;
+  const { updatedAt, id } = value as Partial<SessionListPosition>;
+  return Number.isSafeInteger(updatedAt) && typeof id === 'string' && id.length > 0 && id.length <= 128;
+}
+
+function parseMobileCursor(encoded: string): MobileSessionCursor | undefined {
+  if (!/^[\w-]{1,1024}$/.test(encoded)) return;
+  try {
+    const decoded: unknown = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    if (Array.isArray(decoded) && decoded.length === 2 && decoded.every(isSessionListPosition)) {
+      return [decoded[0], decoded[1]];
+    }
+  } catch { /* Invalid opaque cursor. */ }
+}
+
+function listMobileSessions(query: SessionListQuery, limit: number, cursor?: MobileSessionCursor, excludeId?: string) {
+  function listBranch(pinned: boolean, after: SessionListPosition | null | undefined) {
+    return after === null ? { items: [], next: null } : listMobileSessionPage(query, {
+      pinned, limit: pinned ? Math.min(8, limit) : limit, after, excludeId,
+    });
+  }
+  const pinned = listBranch(true, cursor?.[0]);
+  const recent = listBranch(false, cursor?.[1]);
+  const items = [...pinned.items, ...recent.items];
+  const hasMore = Boolean(pinned.next || recent.next);
+  return {
+    view: 'mobile', items, hasMore,
+    nextCursor: hasMore ? Buffer.from(JSON.stringify([pinned.next, recent.next])).toString('base64url') : null,
+  };
+}
+
+function mobileSummary(item: SessionMetadata) {
+  const { key, name, agentId, status, updatedAt, messageCount, projectId, transcriptId, customData } = item;
+  return { key, name, agentId, status, updatedAt, messageCount, projectId, transcriptId, customData };
+}
 
 export function registerSessionDiscoveryAndConfigRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const { service } = deps;
@@ -37,9 +79,9 @@ export function registerSessionDiscoveryAndConfigRoutes(authenticated: Hono, dep
       ?.split(',')
       .map((value) => value.trim())
       .filter(isSessionType);
-    const result = await service.sessions.listSessions({
+    const filters: SessionListQuery = {
       ...discovery.data,
-      status: query.status as any,
+      status: query.status as SessionStatus | undefined,
       search: query.search,
       channel: query.channel,
       sessionTypes: sessionTypes?.length ? sessionTypes : undefined,
@@ -52,33 +94,39 @@ export function registerSessionDiscoveryAndConfigRoutes(authenticated: Hono, dep
       rootConversationsOnly: query.rootConversationsOnly === 'true',
       limit: query.limit ? parseInt(query.limit) : undefined,
       offset: query.offset ? parseInt(query.offset) : undefined,
-    });
+    };
+    const mobile = query.view === 'mobile';
+    const cursor = mobile && query.cursor !== undefined ? parseMobileCursor(query.cursor) : undefined;
+    if (mobile && query.cursor !== undefined && !cursor) return c.json({ error: 'Invalid session list cursor' }, 400);
+    const result = mobile
+      ? listMobileSessions(filters, parsePositiveInt(query.limit, 20, 50), cursor, query.excludeConversationId)
+      : await service.sessions.listSessions(filters);
     const conversationIds = result.items.map((item) => item.key);
-    const usageByConversation = summarizeAiUsageByConversations(conversationIds);
+    const usageByConversation = mobile ? undefined : summarizeAiUsageByConversations(conversationIds);
     const unreadByConversation = readConversationUnreadMap(conversationIds);
     const previewByConversation = readConversationLastMessagePreviewMap(conversationIds);
     const activeRunIds = new Set((service.sessions.listActiveRuns?.() ?? []).map((run) => run.conversationId));
     return c.json({
       ...result,
-      ...(query.rootConversationsOnly === 'true'
+      ...(query.rootConversationsOnly === 'true' && (!mobile || query.sidebar !== 'true')
         ? { childrenByConversationId: listSidebarTaskGroups(conversationIds) }
         : {}),
       items: result.items.map((item) => {
         const unread = unreadByConversation.get(item.key);
         const lastMessagePreview = previewByConversation.get(item.key);
         return {
-          ...item,
+          ...(mobile ? mobileSummary(item) : item),
           unreadCount: unread?.unreadCount ?? 0,
           ...(unread ? { lastSeq: unread.lastSeq } : {}),
           ...(lastMessagePreview ? { lastMessagePreview } : {}),
           hasActiveRun: activeRunIds.has(item.key),
-          usage: usageByConversation.get(item.key) ?? {
+          ...(!usageByConversation ? {} : { usage: usageByConversation.get(item.key) ?? {
             calls: 0,
             unknownCostCalls: 0,
             totalTokens: 0,
             knownCostUsd: '0',
             costCompleteness: 'unknown' as const,
-          },
+          } }),
         };
       }),
     });

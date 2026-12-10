@@ -64,7 +64,7 @@ describe('native conversation manager', () => {
   it('queries all channels and advances raw offsets even when rows overlap', async () => {
     mock.list.mockResolvedValueOnce(page(['a', 'b'], true)).mockResolvedValueOnce(page(['b', 'c'], true)).mockResolvedValueOnce(page(['d']));
     const vm = new XopcSessionsViewModel(); await vm.load(); await vm.load(true); await vm.load(true);
-    expect(mock.list.mock.calls).toEqual([['', 0, {}], ['', 2, {}], ['', 4, {}]]);
+    expect(mock.list.mock.calls).toEqual([['', 0, {}, true, undefined], ['', 2, {}, false, undefined], ['', 4, {}, false, undefined]]);
     expect(vm.items.map(x => x.key)).toEqual(['a', 'b', 'c', 'd']); expect(vm.hasMore).toBe(false);
   });
   it('prepends pinned conversations on page one without corrupting pagination offsets', async () => {
@@ -76,7 +76,7 @@ describe('native conversation manager', () => {
     expect(vm.items.map(x => x.key)).toEqual(['older-pinned', 'recent-1']);
     expect(vm.hasMore).toBe(true);
     await vm.load(true);
-    expect(mock.list).toHaveBeenLastCalledWith('', 1, {});
+    expect(mock.list).toHaveBeenLastCalledWith('', 1, {}, false, undefined);
     expect(vm.items.map(x => x.key)).toEqual(['older-pinned', 'recent-1', 'older-2']);
     expect(vm.hasMore).toBe(false);
   });
@@ -88,7 +88,7 @@ describe('native conversation manager', () => {
     expect(vm.items.map(row => row.key)).toEqual(['cached']);
     await vm.load();
     await vm.load(true);
-    expect(mock.recentPage).toHaveBeenCalledExactlyOnceWith(40);
+    expect(mock.recentPage).toHaveBeenCalledExactlyOnceWith(40, undefined, '');
     expect(vm.hasMore).toBe(false);
 
     mock.action.mockRejectedValueOnce(new Error('DENIED'));
@@ -114,7 +114,7 @@ describe('native conversation manager', () => {
     expect(vm.hasMore).toBe(true);
     mock.list.mockResolvedValueOnce(page(['expert-session']));
     await vm.load(true);
-    expect(mock.list).toHaveBeenLastCalledWith('', 1, { expertId: 'expert' });
+    expect(mock.list).toHaveBeenLastCalledWith('', 1, { expertId: 'expert' }, false, undefined);
     expect(vm.items.map(row => row.key)).toEqual(['expert-session']);
   });
   it('debounces search and ignores the old response during the debounce window', async () => {
@@ -122,12 +122,12 @@ describe('native conversation manager', () => {
     const vm = new XopcSessionsViewModel(); const loading = vm.load(); vm.setSearch('n'); vm.setSearch(' new ');
     old.resolve(page(['old'])); await loading; expect(vm.items).toEqual([]);
     await vi.advanceTimersByTimeAsync(249); expect(mock.list).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1); expect(mock.list).toHaveBeenLastCalledWith('new', 0, {}); expect(vm.loading).toBe(false);
+    await vi.advanceTimersByTimeAsync(1); expect(mock.list).toHaveBeenLastCalledWith('new', 0, {}, false, undefined); expect(vm.loading).toBe(false);
   });
   it('submit cancels pending debounce and clearing search resets the query', async () => {
     const vm = new XopcSessionsViewModel(); vm.setSearch('term'); await vm.load();
     await vi.advanceTimersByTimeAsync(250); expect(mock.list).toHaveBeenCalledOnce();
-    vm.setSearch(''); await vi.advanceTimersByTimeAsync(250); expect(mock.list).toHaveBeenLastCalledWith('', 0, {});
+    vm.setSearch(''); await vi.advanceTimersByTimeAsync(250); expect(mock.list).toHaveBeenLastCalledWith('', 0, {}, true, undefined);
   });
   it('prevents duplicate pagination and stops after an empty page', async () => {
     const vm = new XopcSessionsViewModel(); mock.list.mockResolvedValueOnce(page(['a'], true)); await vm.load();
@@ -150,7 +150,7 @@ describe('native conversation manager', () => {
     mock.list.mockResolvedValueOnce(page(['later'], true)); await vm.load(true); vm.select('later');
     mock.list.mockResolvedValueOnce(page(['a'], true)); await vm.load();
     expect(vm.selectedItems().map(x => x.key)).toEqual(['later']);
-    await vm.load(true); expect(mock.list).toHaveBeenLastCalledWith('', 1, {});
+    await vm.load(true); expect(mock.list).toHaveBeenLastCalledWith('', 1, {}, false, undefined);
   });
   it('keeps confirmed action results if the following read fails', async () => {
     const vm = new XopcSessionsViewModel(); await vm.load(); mock.list.mockRejectedValue(new Error('OFFLINE'));
@@ -239,21 +239,24 @@ describe('native conversation manager', () => {
     expect(vm.items[0].unreadCount).toBe(2);
     expect(mock.refreshRecent).toHaveBeenCalledTimes(1);
 
-    // Delete removes immediately and notifies onDeleted before network finishes.
+    // Hide the row immediately and keep navigation until the gateway confirms deletion.
     const onDeleted = vi.fn();
     const pendingDelete = deferred<void>();
     mock.action.mockReturnValueOnce(pendingDelete.promise);
     const deleting = vm.act([vm.items[0]], 'delete', onDeleted);
-    expect(vm.items.map(row => row.key)).toEqual(['beta']);
-    expect(onDeleted).toHaveBeenCalledExactlyOnceWith('alpha');
+    expect(vm.items.filter(row => !vm.hidden.includes(row.key)).map(row => row.key)).toEqual(['beta']);
+    expect(onDeleted).not.toHaveBeenCalled();
     pendingDelete.resolve();
     await deleting;
+    expect(onDeleted).toHaveBeenCalledExactlyOnceWith('alpha');
+    expect(vm.items.map(row => row.key)).toEqual(['beta']);
     expect(vm.busy).toBe(false);
 
     // Failed delete rolls back item into place and exposes actionError.
     mock.action.mockRejectedValueOnce(new Error('SERVER_ERROR'));
     await vm.act([vm.items[0]], 'delete');
     expect(vm.items.map(row => row.key)).toEqual(['beta']);
+    expect(vm.hidden).not.toContain('beta');
     expect(vm.actionError).toBe('SERVER_ERROR');
   });
 });

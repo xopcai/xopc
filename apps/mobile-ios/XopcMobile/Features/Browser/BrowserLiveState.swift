@@ -870,6 +870,8 @@ final class BrowserLiveStore {
             streamPhase = .playing
             snapshotPollTask?.cancel()
             snapshotPollTask = nil
+        case .presented, .health, .failed:
+            break
         case let .videoSize(width, height):
             videoSize = CGSize(width: width, height: height)
         case let .quality(quality):

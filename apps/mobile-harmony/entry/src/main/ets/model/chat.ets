@@ -55,6 +55,8 @@ export interface XopcSessionHistoryScope {
 export interface XopcSessionList {
   items: XopcSessionItem[]; total: number; hasMore: boolean;
   childrenByConversationId?: Record<string, XopcSidebarTaskGroup>;
+  view?: string;
+  nextCursor?: string | null;
 }
 export interface XopcContentBlock { type: string; text?: string; thinking?: string; name?: string; id?: string; input?: Object; args?: Object; arguments?: Object;
   segmentId?: string; presentation?: string; status?: string; result?: Object; details?: Object;

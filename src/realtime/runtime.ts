@@ -609,11 +609,12 @@ export class RealtimeRuntime {
             takeoverPeer = { ...takeoverTransport, role: 'desktop', endpointId: desktopId,
               active: () => socket.readyState === 1 && this.isPrincipalActive(claim.principalId)
                 && Boolean(this.endpointTools?.registry.isCurrentConnection(desktopId, activeConnection)) };
-          } else if (claim.clientKind === 'mobile' && device?.platform === 'harmonyos' && claim.deviceId === device.id
+          } else if (claim.clientKind === 'mobile' && device
+            && ['android', 'ios', 'harmonyos'].includes(device.platform) && claim.deviceId === device.id
             && claim.p2pPeerId && claim.p2pPeerId === resolveP2pUpgradePeerId(request)
             && claim.accessSessionId && hasGatewayScope(claim.scopes, 'sessions.read') && hasGatewayScope(claim.scopes, 'agents.run')) {
             const accessSessionId = claim.accessSessionId;
-            takeoverPeer = { ...takeoverTransport, role: 'viewer', deviceId: device.id, name: (device.displayName || 'HarmonyOS').slice(0, 160),
+            takeoverPeer = { ...takeoverTransport, role: 'viewer', deviceId: device.id, name: (device.displayName || device.platform).slice(0, 160),
               active: () => socket.readyState === 1 && connectionAvailability === 'foreground' && this.isPrincipalActive(claim.principalId)
                 && getDevice(device.id)?.revokedAt === undefined && isDeviceAccessSessionActive(device.id, accessSessionId) };
           }

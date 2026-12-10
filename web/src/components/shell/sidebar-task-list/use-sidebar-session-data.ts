@@ -10,6 +10,7 @@ import {
   listSessions,
   saveSidebarLayout,
 } from '@/features/sessions/session-api';
+import { useSessionDeletions } from '@/features/sessions/session-deletions';
 import { allProjectOptions } from '@/features/sessions/session-filter-projects';
 import type { SessionMetadata } from '@/features/sessions/session.types';
 
@@ -55,6 +56,7 @@ export function useSidebarSessionData({
     [],
   );
 
+  const deletions = useSessionDeletions();
   const includedConversationId = useRef(activeConversationId);
   const [expandedSessionLists, setExpandedSessionLists] = useState<Record<string, SidebarSessionPage>>({});
   const [loadingSessionLists, setLoadingSessionLists] = useState<Set<string>>(() => new Set());
@@ -149,13 +151,13 @@ export function useSidebarSessionData({
     const sessions = new Map<string, SessionMetadata>();
     for (const page of archivedPages ?? []) {
       for (const session of page.items) {
-        if (!sessions.has(session.key) && isSidebarConversation(session) && resolveSessionIdentity(session).source !== 'system') {
+        if (!deletions.has(session.key) && !sessions.has(session.key) && isSidebarConversation(session) && resolveSessionIdentity(session).source !== 'system') {
           sessions.set(session.key, session);
         }
       }
     }
     return [...sessions.values()].sort((a, b) => sessionUpdatedAtMs(b) - sessionUpdatedAtMs(a));
-  }, [archivedPages]);
+  }, [archivedPages, deletions]);
   const archivedLoadingFirst = Boolean(token && archivedOnly && !archivedPages && validatingArchived);
   const archivedHasMore = archivedPages?.at(-1)?.hasMore ?? false;
   const archivedLoadingMore = Boolean(validatingArchived && archivedPages && archivedSize > archivedPages.length);
@@ -167,14 +169,14 @@ export function useSidebarSessionData({
     const sessions = new Map<string, SessionMetadata>();
     for (const page of recentPages ?? []) {
       for (const session of page.items) {
-        if (!sessions.has(session.key) && session.status !== 'archived'
+        if (!deletions.has(session.key) && !sessions.has(session.key) && session.status !== 'archived'
           && isSidebarConversation(session) && resolveSessionIdentity(session).source !== 'system') {
           sessions.set(session.key, session);
         }
       }
     }
     return [...sessions.values()].sort((a, b) => sessionUpdatedAtMs(b) - sessionUpdatedAtMs(a));
-  }, [recentPages]);
+  }, [deletions, recentPages]);
 
   const projectGroups = useMemo(() => {
     const pages = data ?? [];
@@ -186,7 +188,9 @@ export function useSidebarSessionData({
         seenProjects.add(entry.project.id);
         const containerId = `project:${entry.project.id}`;
         const expanded = expandedSessionLists[containerId];
-        const rawSessions = (expanded?.items ?? entry.sessions).filter(isSidebarConversation);
+        const sessions = expanded?.items ?? entry.sessions;
+        const rawSessions = sessions.filter((row) => !deletions.has(row.key) && isSidebarConversation(row));
+        const removedCount = sessions.filter((row) => deletions.has(row.key)).length;
         const orderedSessions = sortMode === 'recent'
           ? [...rawSessions].sort((a, b) => sessionUpdatedAtMs(b) - sessionUpdatedAtMs(a))
           : orderSidebarItems(
@@ -197,7 +201,7 @@ export function useSidebarSessionData({
         groups.push({
           project: entry.project,
           sessions: orderedSessions,
-          sessionTotal: expanded ? rawSessions.length : Math.max(entry.sessionTotal ?? rawSessions.length, rawSessions.length),
+          sessionTotal: expanded ? rawSessions.length : Math.max((entry.sessionTotal ?? sessions.length) - removedCount, rawSessions.length),
           sessionHasMore: !expanded && entry.sessionHasMore,
           sessionLoading: loadingSessionLists.has(containerId),
         });
@@ -221,7 +225,7 @@ export function useSidebarSessionData({
       });
     }
     return orderSidebarItems(groups, pendingOrders.projects, (group) => group.project.id);
-  }, [data, expandedSessionLists, loadingSessionLists, pendingOrders, sortMode]);
+  }, [data, deletions, expandedSessionLists, loadingSessionLists, pendingOrders, sortMode]);
 
   const taskGroups = useMemo((): Record<string, SidebarTaskGroup> => {
     const groups: Record<string, SidebarTaskGroup> = {};
@@ -234,7 +238,9 @@ export function useSidebarSessionData({
   const firstInbox = data?.[0]?.inbox;
   const expandedInbox = expandedSessionLists.inbox;
   const inboxItems = useMemo(() => {
-    const out = (expandedInbox?.items ?? firstInbox?.items ?? []).filter(isSidebarConversation);
+    const out = (expandedInbox?.items ?? firstInbox?.items ?? []).filter(
+      (row) => !deletions.has(row.key) && isSidebarConversation(row),
+    );
     out.sort((a, b) => sessionUpdatedAtMs(b) - sessionUpdatedAtMs(a));
     if (sortMode === 'recent') return out;
     return orderSidebarItems(
@@ -242,7 +248,7 @@ export function useSidebarSessionData({
       pendingOrders.inbox ?? data?.[0]?.layouts.inbox?.itemIds,
       (session) => session.key,
     );
-  }, [data, expandedInbox, firstInbox?.items, pendingOrders.inbox, sortMode]);
+  }, [data, deletions, expandedInbox, firstInbox?.items, pendingOrders.inbox, sortMode]);
   const inboxHasMore = !expandedInbox && (firstInbox?.hasMore ?? false);
   const loadingInboxMore = loadingSessionLists.has('inbox');
 
@@ -272,8 +278,8 @@ export function useSidebarSessionData({
   const hasGroupedItems = projectGroups.length > 0 || inboxItems.length > 0 || inboxHasMore;
 
   const pinnedSessions = useMemo(
-    () => orderSidebarItems((data?.[0]?.pinned ?? []).filter(isSidebarConversation), pendingOrders.pinned, (session) => session.key),
-    [data, pendingOrders.pinned],
+    () => orderSidebarItems((data?.[0]?.pinned ?? []).filter((row) => !deletions.has(row.key) && isSidebarConversation(row)), pendingOrders.pinned, (session) => session.key),
+    [data, deletions, pendingOrders.pinned],
   );
   const pinnedConversationIds = useMemo(
     () => new Set(pinnedSessions.map((session) => session.key)),
@@ -452,6 +458,7 @@ export function useSidebarSessionData({
       }
     };
     window.addEventListener('session-updated', onSessionListRefresh);
+    window.addEventListener('session-deleted', onSessionListRefresh);
     window.addEventListener('session-created', onSessionListRefresh);
     window.addEventListener('project-updated', onProjectUpdated);
     window.addEventListener('task-updated', onSessionListRefresh);
@@ -460,6 +467,7 @@ export function useSidebarSessionData({
     window.addEventListener('agent-run-ended', onRunCompleted);
     return () => {
       window.removeEventListener('session-updated', onSessionListRefresh);
+      window.removeEventListener('session-deleted', onSessionListRefresh);
       window.removeEventListener('session-created', onSessionListRefresh);
       window.removeEventListener('project-updated', onProjectUpdated);
       window.removeEventListener('task-updated', onSessionListRefresh);

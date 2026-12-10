@@ -377,6 +377,7 @@ data class ConnectionUiState(
   val messageNoteFeedback: MessageNoteFeedback? = null,
   val recentConversations: List<ConversationSummary>? = null,
   val recentConversationsNextOffset: Int? = null,
+  val recentConversationsNextCursor: String? = null,
   val recentConversationsLoading: Boolean = false,
   val recentConversationsError: Boolean = false,
   val sidebarDisplay: SidebarDisplayState = SidebarDisplayState(),
@@ -403,6 +404,7 @@ data class ConnectionUiState(
   val archivingConversationId: String? = null,
   val archiveActionError: Boolean = false,
   val pendingDeleteId: String? = null,
+  val hiddenConversationIds: Set<String> = emptySet(),
   val deleteCommitting: Boolean = false,
   val deleteActionError: Boolean = false,
   val batchConversationBusy: Boolean = false,
@@ -488,6 +490,9 @@ data class ConnectionUiState(
     get() = secretRequests.firstOrNull { it.status == "pending" }
 
   val liveText: String = liveMessages.joinToString("\n\n") { it.text }
+
+  internal fun isConversationDeleting(id: String?): Boolean =
+    id != null && (pendingDeleteId == id || id in hiddenConversationIds)
 
   internal fun conversationSummary(id: String?): ConversationSummary? =
     conversations.firstOrNull { it.id == id }
@@ -688,6 +693,7 @@ class GatewayViewModel internal constructor(application: Application, private va
   private val assistantRepository = AssistantRepository(session)
   private val noteDraftStore = NoteDraftStore(application)
   private val realtime = RealtimeClient(session, ai.xopc.mobile.gateway.DeviceTools(application, session))
+  internal val computerTakeoverTransport get() = realtime
   internal val browserPreview = ai.xopc.mobile.gateway.BrowserPreviewAccess(session, realtime)
   private val mutableState = MutableStateFlow(ConnectionUiState())
   private val cachedChatSnapshots = LinkedHashMap<String, ChatSessionSnapshot>()
@@ -703,6 +709,7 @@ class GatewayViewModel internal constructor(application: Application, private va
   private var sidebarProjectsJob: Job? = null
   private var sidebarArchivedJob: Job? = null
   private var remoteConversationOffset = 0
+  private var remoteConversationCursor: String? = null
   private var historyRevision = 0
   private val importingDraftAttachments = mutableSetOf<Pair<String, String>>()
   private var contextRevision = 0
@@ -3593,6 +3600,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     listSearch = ""
     conversationHistoryScope = null
     remoteConversationOffset = 0
+    remoteConversationCursor = null
     updateRealtimeStatus("offline")
   }
 
@@ -3860,18 +3868,21 @@ class GatewayViewModel internal constructor(application: Application, private va
     val query = listSearch
     val scope = conversationHistoryScope
     remoteConversationOffset = 0
+    remoteConversationCursor = null
+    val assistantId = mutableState.value.me.agent?.conversationId
     val revision = ++listRevision
     mutableState.update { it.copy(conversationsLoading = true, conversationsLoadingMore = false,
       conversationsHasMore = false, conversationsMoreError = false, conversationsError = false) }
     viewModelScope.launch {
       try {
         val (result, pinned) = runInterruptible(Dispatchers.IO) {
-          val page = conversations.list(search = query, scope = scope)
-          val pinnedPage = if (query.isBlank()) conversations.pinnedHistory(scope) else null
+          val page = conversations.list(search = query, scope = scope, mobileView = query.isBlank(), excludedId = assistantId)
+          val pinnedPage = if (query.isBlank() && !page.mobileView) conversations.pinnedHistory(scope) else null
           page to pinnedPage
         }
         if (revision == listRevision) {
           remoteConversationOffset = result.remoteCount
+          remoteConversationCursor = result.nextCursor
           val combinedItems = if (pinned != null) {
             val seen = pinned.items.mapTo(mutableSetOf()) { it.id }
             pinned.items + result.items.filter { seen.add(it.id) }
@@ -3897,24 +3908,28 @@ class GatewayViewModel internal constructor(application: Application, private va
   private fun requestRecentConversations(more: Boolean) {
     val current = mutableState.value
     val profile = current.profile ?: return
-    if (current.gatewayBusy || current.pairing || recentConversationsJob?.isActive == true) return
+    if (current.gatewayBusy || current.pairing) return
     val offset = if (more) current.recentConversationsNextOffset ?: return else 0
+    val cursor = current.recentConversationsNextCursor.takeIf { more }
     if (!more && current.agents.isEmpty() && agentJob?.isActive != true) loadAgents(current.selectedConversationId)
     if (!more) {
       ensureSidebarDisplayPreferences(profile.gatewayId)
       refreshSidebarModeData()
+      val display = mutableState.value.sidebarDisplay
+      if (display.archivedOnly || display.groupBy == SidebarGroupBy.Projects) return
     }
+    if (recentConversationsJob?.isActive == true) return
     val requestedAt = System.currentTimeMillis()
     mutableState.update { it.copy(recentConversationsLoading = true, recentConversationsError = false,
-      recentConversationsNextOffset = offset.takeIf { more }) }
+      recentConversationsNextOffset = offset.takeIf { more }, recentConversationsNextCursor = cursor) }
     recentConversationsJob = viewModelScope.launch {
       try {
-        val page = conversations.recent(offset)
+        val page = conversations.recent(offset, cursor, current.me.agent?.conversationId)
         mutableState.update { state ->
           val retained = if (more) state.recentConversations.orEmpty() else emptyList()
           val seen = retained.mapTo(mutableSetOf()) { it.id }
           state.copy(recentConversations = retained + page.items.filter { seen.add(it.id) },
-            recentConversationsNextOffset = page.nextOffset)
+            recentConversationsNextOffset = page.nextOffset, recentConversationsNextCursor = page.nextCursor)
         }
         if (!more) withContext(Dispatchers.IO) { conversations.cacheRecent(profile, page.items, requestedAt) }
       } catch (error: CancellationException) {
@@ -3952,7 +3967,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     mutableState.update { state ->
       state.copy(sidebarDisplay = state.sidebarDisplay.copy(groupBy = groupBy, archivedOnly = false))
     }
-    refreshSidebarModeData()
+    loadRecentConversations()
   }
 
   internal fun setSidebarSortBy(sortBy: SidebarSortBy) {
@@ -3978,7 +3993,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     mutableState.update { state ->
       state.copy(sidebarDisplay = state.sidebarDisplay.copy(archivedOnly = archivedOnly))
     }
-    refreshSidebarModeData()
+    loadRecentConversations()
   }
 
   internal fun toggleSidebarProjectCollapsed(projectId: String, index: Int, activeProjectId: String?) {
@@ -4209,6 +4224,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     searchJob?.cancel()
     listSearch = text.trim()
     remoteConversationOffset = 0
+    remoteConversationCursor = null
     listRevision++
     mutableState.update { state ->
       val clearingResults = listSearch.isEmpty() && state.conversationResultsQuery.isNotEmpty()
@@ -4229,14 +4245,19 @@ class GatewayViewModel internal constructor(application: Application, private va
     if (current.profile == null || current.conversationsLoading || current.conversationsLoadingMore || !current.conversationsHasMore) return
     val revision = listRevision
     val offset = remoteConversationOffset
+    val cursor = remoteConversationCursor
     val search = listSearch
     val scope = conversationHistoryScope
     mutableState.update { it.copy(conversationsLoadingMore = true, conversationsMoreError = false) }
     viewModelScope.launch {
       try {
-        val page = runInterruptible(Dispatchers.IO) { conversations.list(search, offset, scope = scope) }
+        val page = runInterruptible(Dispatchers.IO) {
+          conversations.list(search, offset, scope = scope, mobileView = cursor != null, cursor = cursor,
+            excludedId = current.me.agent?.conversationId)
+        }
         if (revision == listRevision) {
           remoteConversationOffset = offset + page.remoteCount
+          remoteConversationCursor = page.nextCursor
           mutableState.update { state ->
             val seen = state.conversations.mapTo(mutableSetOf()) { it.id }
             state.copy(conversations = state.conversations + page.items.filter { seen.add(it.id) },
@@ -4370,7 +4391,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     initialDraft: String = "", projectChatOriginId: String? = null) {
     discardStream()
     if (mutableState.value.profile == null || mutableState.value.discardingDraftId == id ||
-      mutableState.value.pendingDeleteId == id) return
+      mutableState.value.isConversationDeleting(id)) return
     val previousId = mutableState.value.selectedConversationId
     if (previousId != null && previousId != id) {
       saveCurrentChatSnapshot()
@@ -5745,7 +5766,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     val current = mutableState.value
     val id = current.selectedConversationId ?: return
     val gatewayId = current.profile?.gatewayId ?: return
-    if (current.pendingDeleteId == id || current.historyLoading) return
+    if (current.isConversationDeleting(id) || current.historyLoading) return
     if (text.length > 32_000) return
     if (text.isEmpty()) acceptedSuggestion = null
     mutableState.update { it.copy(draftText = text) }
@@ -5776,7 +5797,7 @@ class GatewayViewModel internal constructor(application: Application, private va
       current.selectedConversationId == null ||
       current.sending || current.pendingInput != null || current.attachmentLoading ||
       current.draftAttachments.isNotEmpty() || current.draftRefs.isNotEmpty() ||
-      current.pendingDeleteId == current.selectedConversationId) return false
+      current.isConversationDeleting(current.selectedConversationId)) return false
     changeDraft(message.text)
     return true
   }
@@ -6501,7 +6522,7 @@ class GatewayViewModel internal constructor(application: Application, private va
       current.pinningConversationId != null || current.archivingConversationId != null ||
       current.renamingConversation || current.sending) return
     val targets = ids.distinct().mapNotNull { id ->
-      current.conversationSummary(id)?.takeUnless { it.isLocalDraft }
+      current.conversationSummary(id)?.takeUnless { it.isLocalDraft || current.isConversationDeleting(id) }
     }
     if (targets.isEmpty() || (action == "delete" && targets.any {
       it.id == current.selectedConversationId && (current.activeRunId != null || current.pendingInput != null)
@@ -6514,38 +6535,16 @@ class GatewayViewModel internal constructor(application: Application, private va
       .filter { it.value.id in targetIds }
       .associate { it.value.id to (it.index to it.value) }
     val removesRecents = action == "delete" || action == "archive"
-    val deletingSelected = action == "delete" && current.selectedConversationId in targetIds
-    val deletedSelectedId = if (deletingSelected) current.selectedConversationId else null
     if (removesRecents) recentConversationsJob?.cancel()
-    if (action == "delete") {
-      targetIds.forEach { cachedChatSnapshots.remove(it) }
-    }
-    if (deletingSelected) {
-      historyJob?.cancel()
-      olderHistoryJob?.cancel()
-      executionJob?.cancel()
-      executionRevision++
-      runStateJob?.cancel()
-      modelJob?.cancel()
-      agentJob?.cancel()
-      contextJob?.cancel()
-      contextRevision++
-      secretRequestJob?.cancel()
-      secretRequestPollJob?.cancel()
-      secretRequestRevision++
-      chatScheduleJob?.cancel()
-      chatScheduleRevision++
-      historyRevision++
-      realtime.watchRun(null)
-    }
     mutableState.update { state ->
-      val updated = state.copy(
+      state.copy(
         batchConversationBusy = true,
+        hiddenConversationIds = if (action == "delete") state.hiddenConversationIds + targetIds else state.hiddenConversationIds,
         batchConversationFailedIds = emptyList(),
         pinActionError = false,
         archiveActionError = false,
         recentConversationsLoading = state.recentConversationsLoading && !removesRecents,
-        recentConversations = state.recentConversations?.filterNot { it.id in targetIds && removesRecents }
+        recentConversations = state.recentConversations?.filterNot { it.id in targetIds && action == "archive" }
           ?.map { row ->
             if (row.id !in targetIds) row else row.copy(status = when (action) {
               "pin" -> "pinned"
@@ -6553,8 +6552,7 @@ class GatewayViewModel internal constructor(application: Application, private va
               else -> row.status
             })
           },
-        conversations = state.conversations.filterNot { it.id in targetIds && action == "delete" }
-          .map { row ->
+        conversations = state.conversations.map { row ->
             if (row.id !in targetIds) row else row.copy(status = when (action) {
               "pin" -> "pinned"
               "archive" -> if (row.status == "archived") "active" else "archived"
@@ -6562,38 +6560,11 @@ class GatewayViewModel internal constructor(application: Application, private va
             })
           },
       )
-      if (deletedSelectedId != null) {
-        updated.copy(
-          selectedConversationId = null,
-          messages = emptyList(),
-          draftText = "",
-          draftRefs = emptyList(),
-          draftAttachments = emptyList(),
-          historyLoading = false,
-          activeRunId = null,
-          liveMessages = emptyList(),
-          pendingInput = null,
-          clarification = null,
-          clarificationBusy = false,
-          clarificationError = null,
-          secretRequests = emptyList(),
-          secretRequestBusy = false,
-          secretRequestError = null,
-          runProgress = AssistantRunProgress(),
-          unavailableConversationId = deletedSelectedId,
-          unavailableConversationRevision = updated.unavailableConversationRevision + 1,
-        )
-      } else {
-        updated
-      }
     }
     viewModelScope.launch {
       val failed = mutableListOf<String>()
       val completed = mutableListOf<String>()
       try {
-        if (deletedSelectedId != null) {
-          runCatching { runInterruptible(Dispatchers.IO) { session.clearMainConversationId(deletedSelectedId) } }
-        }
         for (item in targets) {
           if (mutableState.value.profile?.gatewayId != gatewayId) break
           try {
@@ -6601,10 +6572,13 @@ class GatewayViewModel internal constructor(application: Application, private va
               when (action) {
                 "pin" -> if (item.status != "pinned") conversations.setPinned(item.id, true)
                 "archive" -> conversations.setArchived(item.id, item.status != "archived")
-                else -> conversations.delete(item.id)
+                else -> session.withActiveGateway(gatewayId) { conversations.delete(item.id) }
               }
             }
             completed += item.id
+            if (action == "delete" && mutableState.value.profile?.gatewayId == gatewayId) {
+              finishConversationDeletion(item.id, gatewayId)
+            }
           } catch (error: CancellationException) { throw error }
           catch (_: Exception) { failed += item.id }
         }
@@ -6636,6 +6610,7 @@ class GatewayViewModel internal constructor(application: Application, private va
               conversations = nextConversations,
               batchConversationBusy = false,
               batchConversationFailedIds = failed,
+              hiddenConversationIds = state.hiddenConversationIds - failedSet,
               batchConversationRevision = state.batchConversationRevision + 1,
             )
           }
@@ -6648,10 +6623,13 @@ class GatewayViewModel internal constructor(application: Application, private va
             }
           }
           // Keep failed rows from later pages visible until the user retries or changes the list.
-          if (failed.isEmpty() && completed.isNotEmpty()) loadConversations()
+          if (action != "delete" && failed.isEmpty() && completed.isNotEmpty()) loadConversations()
         }
       } catch (error: CancellationException) {
-        mutableState.update { it.copy(batchConversationBusy = false) }
+        if (mutableState.value.profile?.gatewayId == gatewayId) {
+          mutableState.update { it.copy(batchConversationBusy = false,
+            hiddenConversationIds = it.hiddenConversationIds - (targetIds - completed.toSet())) }
+        }
         throw error
       }
     }
@@ -6661,7 +6639,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     val current = mutableState.value
     val gatewayId = current.profile?.gatewayId ?: return
     val item = current.conversations.firstOrNull { it.id == id && !it.isLocalDraft } ?: return
-    if (current.pendingDeleteId != null || current.pinningConversationId != null ||
+    if (current.isConversationDeleting(id) || current.pendingDeleteId != null || current.batchConversationBusy || current.pinningConversationId != null ||
       current.archivingConversationId != null || current.renamingConversation || current.sending ||
       (current.selectedConversationId == id &&
         (current.activeRunId != null || current.pendingInput != null))) return
@@ -6674,54 +6652,75 @@ class GatewayViewModel internal constructor(application: Application, private va
         runInterruptible(Dispatchers.IO) {
           session.withActiveGateway(gatewayId) { conversations.delete(id) }
         }
-        try {
-          runInterruptible(Dispatchers.IO) {
-            if (session.currentProfile()?.gatewayId == gatewayId) session.clearMainConversationId(id)
-          }
-        } catch (error: CancellationException) {
-          throw error
-        } catch (error: Exception) {
-          Log.w("XopcAndroid", "Deleted conversation selection cleanup failed: ${error.javaClass.simpleName}")
-        }
         if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
-        if (mutableState.value.selectedConversationId == id) {
-          cachedChatSnapshots.remove(id)
-          historyJob?.cancel()
-          executionJob?.cancel()
-          executionRevision++
-          runStateJob?.cancel()
-          modelJob?.cancel()
-          agentJob?.cancel()
-          contextJob?.cancel()
-          secretRequestJob?.cancel()
-          secretRequestPollJob?.cancel()
-          secretRequestRevision++
-          historyRevision++
-          contextRevision++
-          realtime.watchRun(null)
-          mutableState.update { it.copy(selectedConversationId = null, messages = emptyList(), draftText = "",
-            executionMessageId = null, executionDetail = null, executionLoading = false, executionError = false,
-            historyLoading = false, activeRunId = null, liveMessages = emptyList(),
-            clarification = null, clarificationBusy = false, clarificationError = null,
-            secretRequests = emptyList(), secretRequestBusy = false, secretRequestError = null,
-            runProgress = AssistantRunProgress(),
-            pendingInput = null, models = emptyList(), selectedModelId = "", agents = emptyList(), agentAvatars = emptyMap(),
-            selectedAgentId = "", context = null, contextLoading = false,
-            taskWelcome = null, projectWelcome = null,
-            unavailableConversationId = id,
-            unavailableConversationRevision = it.unavailableConversationRevision + 1) }
-        } else {
-          cachedChatSnapshots.remove(id)
-        }
-        mutableState.update { it.copy(pendingDeleteId = null, deleteCommitting = false,
-          recentConversations = it.recentConversations?.filterNot { row -> row.id == id },
-          conversations = it.conversations.filterNot { row -> row.id == id }) }
+        finishConversationDeletion(id, gatewayId)
+        mutableState.update { it.copy(pendingDeleteId = null, deleteCommitting = false) }
         persistRecentConversations()
-        loadConversations()
       } catch (error: CancellationException) {
         throw error
       } catch (_: Exception) {
-        mutableState.update { it.copy(pendingDeleteId = null, deleteCommitting = false, deleteActionError = true) }
+        if (mutableState.value.profile?.gatewayId == gatewayId) {
+          mutableState.update { it.copy(pendingDeleteId = null, deleteCommitting = false, deleteActionError = true) }
+        }
+      }
+    }
+  }
+
+  private fun finishConversationDeletion(id: String, gatewayId: String) {
+    val current = mutableState.value
+    val wasSelected = current.selectedConversationId == id
+    cachedChatSnapshots.remove(id)
+    // Offset pagination can overlap after a deletion. The next page deduplicates rows by ID.
+    if (remoteConversationCursor == null && current.conversations.any { it.id == id }) {
+      remoteConversationOffset = (remoteConversationOffset - 1).coerceAtLeast(0)
+    }
+    if (wasSelected) {
+      historyJob?.cancel()
+      olderHistoryJob?.cancel()
+      executionJob?.cancel()
+      executionRevision++
+      runStateJob?.cancel()
+      modelJob?.cancel()
+      agentJob?.cancel()
+      contextJob?.cancel()
+      secretRequestJob?.cancel()
+      secretRequestPollJob?.cancel()
+      secretRequestRevision++
+      chatScheduleJob?.cancel()
+      chatScheduleRevision++
+      historyRevision++
+      contextRevision++
+      realtime.watchRun(null)
+    }
+    mutableState.update { state ->
+      val updated = state.copy(
+        hiddenConversationIds = state.hiddenConversationIds + id,
+        recentConversations = state.recentConversations?.filterNot { it.id == id },
+        recentConversationsNextOffset = state.recentConversationsNextOffset?.let {
+          if (state.recentConversationsNextCursor == null && state.recentConversations.orEmpty().any { row -> row.id == id }) {
+            (it - 1).coerceAtLeast(0)
+          } else it
+        },
+        conversations = state.conversations.filterNot { it.id == id },
+        unavailableConversationId = id,
+        unavailableConversationRevision = state.unavailableConversationRevision + 1,
+      )
+      if (!wasSelected) updated else updated.copy(selectedConversationId = null, messages = emptyList(),
+        draftText = "", draftRefs = emptyList(), draftAttachments = emptyList(),
+        executionMessageId = null, executionDetail = null, executionLoading = false, executionError = false,
+        historyLoading = false, activeRunId = null, liveMessages = emptyList(), clarification = null,
+        clarificationBusy = false, clarificationError = null, secretRequests = emptyList(),
+        secretRequestBusy = false, secretRequestError = null, runProgress = AssistantRunProgress(),
+        pendingInput = null, models = emptyList(), selectedModelId = "", agents = emptyList(), agentAvatars = emptyMap(),
+        selectedAgentId = "", context = null, contextLoading = false, taskWelcome = null, projectWelcome = null)
+    }
+    viewModelScope.launch(Dispatchers.IO) {
+      try {
+        session.withActiveGateway(gatewayId) { session.clearMainConversationId(id) }
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        Log.w("XopcAndroid", "Deleted conversation selection cleanup failed: ${error.javaClass.simpleName}")
       }
     }
   }
@@ -6864,7 +6863,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     if ((content.isBlank() && refs.isEmpty() && attachments.isEmpty()) ||
       mutableState.value.selectedConversationId != id || mutableState.value.sending ||
       mutableState.value.attachmentLoading ||
-      mutableState.value.pendingDeleteId == id ||
+      mutableState.value.isConversationDeleting(id) ||
       mutableState.value.taskScopeLoading ||
       (!modelPrepared && !mutableState.value.draftModelReady) ||
       mutableState.value.realtimeStatus != "connected") return false

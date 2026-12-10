@@ -53,7 +53,7 @@ describe('RealtimeRuntime', () => {
     if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
   });
 
-  it('admits takeover only from an active HarmonyOS access session and a signed local desktop endpoint', async () => {
+  it.each(['harmonyos', 'ios', 'android'] as const)('admits %s takeover only over the paired Link and a signed local desktop endpoint', async platform => {
     const { openXopcDatabase, closeXopcDatabase } = await import('../../storage/sqlite/connection.js');
     const { authenticateDeviceAccessToken, createDevice, issueDeviceTokenPair } = await import('../../storage/sqlite/device-access-repository.js');
     const { getOrCreateGatewayIdentity } = await import('../../storage/sqlite/gateway-identity-repository.js');
@@ -64,7 +64,7 @@ describe('RealtimeRuntime', () => {
     const signWith = (key: typeof desktopKeys.privateKey, payload: string) =>
       sign('sha256', Buffer.from(payload), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url');
     const scopes = ['sessions.read', 'agents.run'] as const;
-    const phone = createDevice({ displayName: 'Harmony', platform: 'harmonyos', publicKeyJwk: phoneKeys.publicKey.export({ format: 'jwk' }), scopes: [...scopes] });
+    const phone = createDevice({ displayName: 'Test phone', platform, publicKeyJwk: phoneKeys.publicKey.export({ format: 'jwk' }), scopes: [...scopes] });
     const { accessSessionId } = authenticateDeviceAccessToken(issueDeviceTokenPair(phone.id).accessToken)!;
     const desktop = { id: 'computer-takeover-desktop', displayName: 'Mac', kind: 'desktop' as const, platform: 'darwin',
       publicKey: desktopKeys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'), createdAt: Date.now() };
