@@ -88,6 +88,9 @@ export function createXopcCodemodeExtension(
 
     return original({
       ...pi,
+      getAllTools() {
+        return pi.getAllTools().filter(tool => tool.name === 'codemode' || isAllowed(tool.name));
+      },
       appendEntry(customType, data) {
         if (customType !== 'codemode-store') throw new Error('Unsupported Codemode entry');
         const active = execution.getStore();
@@ -116,7 +119,7 @@ export function createXopcCodemodeExtension(
             const changes = prepare?.({ ...loadout, callable: loadout.callable.filter(tool => isAllowed(tool.name)) });
             return { ...changes, descriptions: {
               ...changes?.descriptions,
-              codemode: `${changes?.descriptions?.codemode ?? definition.description}\n\nCore reads: ${inlineReads.join(', ') || '(none)'}. Host-approved deferred reads and native MCP tools can be found with searchTools(). Host limits: ${policy.timeoutMs}ms, ${policy.maxConcurrentCalls} concurrent calls, ${policy.maxCalls} calls, ${policy.maxOutputTokens} estimated output tokens. Store: 64 keys / 64 KiB. Models APIs are unavailable.`,
+              codemode: `${changes?.descriptions?.codemode ?? definition.description}\n\nCore reads: ${inlineReads.join(', ') || '(none)'}. Host-approved deferred reads and native MCP tools can be found with api() or searchTools(). Host limits: ${policy.timeoutMs}ms, ${policy.maxConcurrentCalls} concurrent calls, ${policy.maxCalls} calls, ${policy.maxOutputTokens} estimated output tokens. Store: 64 keys / 64 KiB. Models APIs are unavailable.`,
             } };
           },
           async execute(id, params, signal, onUpdate, ctx) {

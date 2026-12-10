@@ -298,9 +298,16 @@ function PickProviderStep({
 
   const filteredRows = useMemo(() => {
     const brands = new Set<string>();
+    const configuredBrands = new Set<string>(
+      matchedRows.filter(row => row.configured).map(row => row.setupProfile?.brand ?? row.id),
+    );
     return matchedRows.filter(row => {
       const brand = row.setupProfile?.brand ?? row.id;
-      if (brands.has(brand)) return false;
+      if (row.configured) {
+        brands.add(brand);
+        return true;
+      }
+      if (configuredBrands.has(brand) || brands.has(brand)) return false;
       brands.add(brand);
       return true;
     });

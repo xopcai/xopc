@@ -78,7 +78,7 @@ describe('domestic provider presets', () => {
     expect(getRecommendedModelsForProvider('dashscope-cn').map((model) => model.ref)).toContain(
       'dashscope-cn/qwen3.7-plus',
     );
-    expect(getRecommendedModelsForProvider('ant-ling').map((model) => model.ref)).toContain('ant-ling/Ling-2.6-1T');
+    expect(getRecommendedModelsForProvider('ant-ling').map((model) => model.ref)).toContain('ant-ling/Ling-3.2-flash');
     expect(getRecommendedModelsForProvider('zai-coding-cn').map((model) => model.ref)).toContain(
       'zai-coding-cn/glm-5.3',
     );

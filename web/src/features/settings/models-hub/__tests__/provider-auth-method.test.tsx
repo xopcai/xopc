@@ -133,6 +133,113 @@ describe('provider credential presentation', () => {
     expect(document.body.textContent).toContain('账号已连接');
   });
 
+  it('pairs Google AI API Key with Google AI Ultra OAuth in setup just like OpenAI', async () => {
+    const googleRow = row({
+      id: 'google',
+      name: 'Google AI',
+      configured: false,
+      supportsApiKey: true,
+      supportsOAuth: false,
+      authMode: 'none',
+      activeKeySource: 'none',
+      authStatus: 'not_connected',
+      setupProfile: { id: 'google', brand: 'Google', name: 'Google AI', access: 'api', credential: 'api-key', interactiveOnly: false },
+    });
+    const ultraRow = row({
+      id: 'google-ai-ultra',
+      name: 'Google AI Ultra (OAuth)',
+      category: 'oauth',
+      configured: false,
+      supportsApiKey: false,
+      supportsOAuth: true,
+      authMode: 'none',
+      activeKeySource: 'none',
+      authStatus: 'not_connected',
+      setupProfile: { id: 'google-ai-ultra', brand: 'Google', name: 'Google AI Ultra', access: 'subscription', credential: 'oauth', interactiveOnly: false },
+    });
+    const onChooseProvider = vi.fn();
+    api.preview.mockResolvedValue({
+      providerId: 'google',
+      configured: false,
+      revision: 'test',
+      profile: googleRow.setupProfile,
+      uses: [],
+      taskModels: {},
+    });
+    await act(async () => root.render(
+      <MemoryRouter>
+        <Dialog.Root open>
+          <ProviderSetupPanel
+            providerId="google"
+            row={googleRow}
+            alternatives={[googleRow, ultraRow]}
+            onChooseProvider={onChooseProvider}
+            language="zh"
+            onDone={vi.fn()}
+          />
+        </Dialog.Root>
+      </MemoryRouter>,
+    ));
+    expect(document.querySelector('#provider-setup-key')).not.toBeNull();
+    expect(document.querySelector('input[type="radio"][value="oauth"]')).not.toBeNull();
+    await choose('oauth');
+    expect(onChooseProvider).toHaveBeenCalledWith('google-ai-ultra');
+  });
+
+  it('starts Google AI Ultra OAuth when switching to Account (OAuth) inside Google AI manage dialog', async () => {
+    const googleRow = row({
+      id: 'google',
+      name: 'Google AI',
+      configured: true,
+      supportsApiKey: true,
+      supportsOAuth: false,
+      authMode: 'gateway',
+      activeKeySource: 'gateway',
+      authStatus: 'connected',
+      apiKey: '••••••••••••',
+      setupProfile: { id: 'google', brand: 'Google', name: 'Google AI', access: 'api', credential: 'api-key', interactiveOnly: false },
+    });
+    const ultraRow = row({
+      id: 'google-ai-ultra',
+      name: 'Google AI Ultra (OAuth)',
+      category: 'oauth',
+      configured: false,
+      supportsApiKey: false,
+      supportsOAuth: true,
+      authMode: 'none',
+      activeKeySource: 'none',
+      authStatus: 'not_connected',
+      apiKey: '',
+      setupProfile: { id: 'google-ai-ultra', brand: 'Google', name: 'Google AI Ultra', access: 'subscription', credential: 'oauth', interactiveOnly: false },
+    });
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    oauth.start.mockResolvedValueOnce({ sessionId: 'ultra-session' });
+    oauth.status.mockResolvedValue({ status: 'waiting_code', authUrl: 'https://accounts.google.com/o/oauth2/v2/auth' });
+    oauth.cleanup.mockResolvedValue(undefined);
+    await act(async () => root.render(
+      <MemoryRouter>
+        <ProviderManageDialog
+          open
+          onOpenChange={vi.fn()}
+          providerId="google"
+          isCustom={false}
+          builtinRows={[googleRow, ultraRow]}
+          allModels={[]}
+          customConfig={null}
+          labels={messages('zh').capabilitiesSettings.manageProviderDialog}
+          language="zh"
+          onSaved={vi.fn()}
+        />
+      </MemoryRouter>,
+    ));
+    expect(document.querySelector('#manage-api-key')).not.toBeNull();
+    await choose('oauth');
+    expect(document.querySelector('#manage-api-key')).toBeNull();
+    const login = [...document.querySelectorAll('button')].find(button => button.textContent === 'OAuth 登录')!;
+    await act(async () => login.click());
+    expect(oauth.start).toHaveBeenCalledWith('google-ai-ultra');
+  });
+
   it.each(['oauth', 'env', 'none', 'extension'] as const)('does not invent saved keys from %s or the model catalog', source => {
     const [merged] = mergeProviderRows([row({ authMode: source, activeKeySource: source })], {}, []);
     expect(merged.apiKey).toBe('');

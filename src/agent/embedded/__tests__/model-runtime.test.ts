@@ -11,7 +11,7 @@ const resolveApiKey = vi.fn(async (provider: string) =>
       : null,
 );
 const getOAuthToken = async (provider: string) =>
-  provider === 'openai' || provider === 'xopc-cloud' || provider === 'anthropic'
+  provider === 'openai' || provider === 'xopc-cloud' || provider === 'anthropic' || provider === 'google-ai-ultra'
     ? {
         type: 'oauth' as const,
         provider,
@@ -19,7 +19,9 @@ const getOAuthToken = async (provider: string) =>
           ? 'openai-oauth-access-token'
           : provider === 'anthropic'
             ? 'anthropic-oauth-access-token'
-            : 'oauth-access-token',
+            : provider === 'google-ai-ultra'
+              ? 'google-ai-ultra-access-token'
+              : 'oauth-access-token',
         refresh: `${provider}-oauth-refresh-token`,
         expiresAt: Date.now() + 60 * 60_000,
         createdAt: '2026-08-11T00:00:00.000Z',
@@ -154,6 +156,19 @@ describe('embedded model runtime', () => {
     expect(runtime.getProvider('anthropic')?.auth.oauth).toBeDefined();
     await expect(runtime.getAuth('anthropic')).resolves.toMatchObject({
       auth: { apiKey: 'anthropic-oauth-access-token' },
+      source: 'OAuth',
+    });
+  });
+
+  it('loads Google AI Ultra OAuth credentials with Bearer authorization headers', async () => {
+    const runtime = await createEmbeddedModelRuntime('google-ai-ultra');
+
+    expect(runtime.getProvider('google-ai-ultra')?.auth.oauth).toBeDefined();
+    expect(runtime.getModel('google-ai-ultra', 'gemini-4-hydrogen')).toMatchObject({
+      api: 'google-interactions',
+    });
+    await expect(runtime.getAuth('google-ai-ultra')).resolves.toMatchObject({
+      auth: { headers: { Authorization: 'Bearer google-ai-ultra-access-token' } },
       source: 'OAuth',
     });
   });

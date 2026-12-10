@@ -46,5 +46,10 @@ describe('pi OAuth adapter', () => {
     expect(getOAuthProviderDefinition('minimax-cn')).toBeUndefined();
     expect(getOAuthProviderDefinition('anthropic')?.provider.id).toBe('anthropic');
     expect(getOAuthProviderDefinition('kimi-coding')?.provider.id).toBe('kimi-coding');
+    expect(getOAuthProviderDefinition('google-ai-ultra')?.provider).toMatchObject({
+      id: 'google-ai-ultra',
+      usesCallbackServer: true,
+      loginMethods: ['browser'],
+    });
   });
 });
