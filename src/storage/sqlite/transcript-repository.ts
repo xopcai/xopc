@@ -639,6 +639,10 @@ export function paginateTranscriptMessages(
     includeArchived?: boolean;
     /** Count user turns rather than diagnostic rows for compact chat history. */
     userTurns?: boolean;
+    /** Upper bound on raw transcript rows fetched when counting user turns. */
+    maxRows?: number;
+    /** Skip building LLM context messages when the caller only consumes raw rows. */
+    skipLlmMessages?: boolean;
   } = {},
 ): {
   rows: TranscriptStoredRow[];
@@ -690,13 +694,28 @@ export function paginateTranscriptMessages(
   if (options.userTurns) {
     const end = options.beforeIndex === undefined ? Math.max(0, total - offset)
       : Math.min(total, Math.max(0, Math.trunc(options.beforeIndex)));
+    const maxRows = options.maxRows !== undefined && Number.isFinite(options.maxRows)
+      ? Math.max(1, Math.trunc(options.maxRows))
+      : undefined;
     const anchors = db.prepare(`SELECT idx FROM (
       SELECT e.role, ROW_NUMBER() OVER (ORDER BY t.created_at ASC, t.rowid ASC, e.seq ASC) - 1 AS idx
       FROM transcript_entries e JOIN transcripts t ON t.transcript_id = e.transcript_id
       WHERE ${transcriptWhere} AND e.entry_kind IN (${kindPlaceholders})${visibleWhere}
     ) WHERE role = 'user' AND idx < ? ORDER BY idx DESC LIMIT ?`)
       .all(transcriptArg, ...kinds, end, limit + 1) as Array<{ idx: number }>;
-    const start = anchors.length > limit ? anchors[limit - 1]!.idx : 0;
+    let start = anchors.length > limit ? anchors[limit - 1]!.idx : 0;
+    if (maxRows !== undefined && end - start > maxRows) {
+      let boundedStart = end - maxRows;
+      const turnCap = Math.min(anchors.length, limit);
+      for (let i = 0; i < turnCap; i++) {
+        if (end - anchors[i]!.idx <= maxRows) {
+          boundedStart = anchors[i]!.idx;
+        } else {
+          break;
+        }
+      }
+      start = Math.max(start, boundedStart);
+    }
     limit = end - start;
   }
 
@@ -733,10 +752,141 @@ export function paginateTranscriptMessages(
   }
 
   const storedRows = rows.map(transcriptEntryRowToStoredRow);
-  const messages = buildSessionContextForLlm(storedRows);
+  const messages = options.skipLlmMessages ? [] : buildSessionContextForLlm(storedRows);
   const startSeq = rows[0]?.seq ?? 0;
   const endSeq = rows[rows.length - 1]?.seq ?? 0;
   return { rows: storedRows, messages, total, startSeq, endSeq, revision: revisionRow.revision };
+}
+
+export interface TranscriptSyncState {
+  transcriptId: string;
+  revision: number;
+  count: number;
+  bytes: number;
+  prefixCount: number;
+  prefixBytes: number;
+  reactionStamp: string;
+}
+
+export function getTranscriptSyncState(
+  conversationId: string,
+  options: { includeContext?: boolean; upToSeq?: number } = {},
+): TranscriptSyncState | null {
+  const transcriptId = getCurrentTranscriptId(conversationId);
+  if (!transcriptId) return null;
+  const db = getSqliteDatabase();
+  const kinds = options.includeContext ? ['message', 'context'] : ['message'];
+  const kindPlaceholders = kinds.map(() => '?').join(', ');
+
+  const current = db.prepare(
+    `SELECT COUNT(*) AS cnt, COALESCE(MAX(seq), 0) AS revision, COALESCE(SUM(length(payload_json)), 0) AS bytes
+     FROM transcript_entries
+     WHERE transcript_id = ? AND entry_kind IN (${kindPlaceholders})`,
+  ).get(transcriptId, ...kinds) as { cnt: number; revision: number; bytes: number };
+
+  let prefixCount = current.cnt;
+  let prefixBytes = current.bytes;
+  if (options.upToSeq !== undefined && Number.isFinite(options.upToSeq)) {
+    const upToSeq = Math.max(0, Math.trunc(options.upToSeq));
+    if (upToSeq < current.revision) {
+      const prefix = db.prepare(
+        `SELECT COUNT(*) AS cnt, COALESCE(SUM(length(payload_json)), 0) AS bytes
+         FROM transcript_entries
+         WHERE transcript_id = ? AND entry_kind IN (${kindPlaceholders}) AND seq <= ?`,
+      ).get(transcriptId, ...kinds, upToSeq) as { cnt: number; bytes: number };
+      prefixCount = prefix.cnt;
+      prefixBytes = prefix.bytes;
+    }
+  }
+
+  let reactionStamp = '0-0';
+  try {
+    const reaction = db.prepare(
+      `SELECT COUNT(*) AS cnt, COALESCE(MAX(created_at_ms), 0) AS maxTs
+       FROM session_agent_reactions
+       WHERE conversation_id = ? AND transcript_id = ?`,
+    ).get(conversationId, transcriptId) as { cnt: number; maxTs: number } | undefined;
+    if (reaction) reactionStamp = `${reaction.cnt}-${reaction.maxTs}`;
+  } catch {
+    // Minimal test databases without the reactions table fall back to a constant stamp.
+  }
+
+  return {
+    transcriptId,
+    revision: current.revision,
+    count: current.cnt,
+    bytes: current.bytes,
+    prefixCount,
+    prefixBytes,
+    reactionStamp,
+  };
+}
+
+export function loadTranscriptDeltaMessages(
+  conversationId: string,
+  options: {
+    afterSeq: number;
+    maxRows: number;
+    includeContext?: boolean;
+    excludeVoiceConversation?: boolean;
+  },
+):
+  | { status: 'ok'; rows: TranscriptStoredRow[]; visiblePrefixCount: number; total: number; revision: number }
+  | { status: 'fallback' } {
+  const transcriptId = getCurrentTranscriptId(conversationId);
+  if (!transcriptId) return { status: 'fallback' };
+  const db = getSqliteDatabase();
+  const kinds = options.includeContext ? ['message', 'context'] : ['message'];
+  const kindPlaceholders = kinds.map(() => '?').join(', ');
+  const visibleWhere = options.excludeVoiceConversation ? ` AND COALESCE(json_extract(e.payload_json, '$.metadata.voiceConversation'), 0) != 1
+    AND NOT (COALESCE(e.role, '') = 'custom' AND COALESCE(json_extract(e.payload_json, '$.customType'), '') IN ('voice_omni_transcript', 'voice_agent_instruction')
+      AND COALESCE(json_extract(e.payload_json, '$.display'), 1) = 0)
+    AND NOT (COALESCE(json_extract(e.payload_json, '$.customType'), '') = 'turn_outcome' AND EXISTS (
+      SELECT 1 FROM session_inputs vi WHERE vi.conversation_id = t.conversation_id
+        AND vi.run_id = json_extract(e.payload_json, '$.data.turnId')
+        AND json_extract(vi.origin_json, '$.type') = 'channel' AND json_extract(vi.origin_json, '$.channel') = 'voice'))` : '';
+
+  const afterSeq = Math.max(0, Math.trunc(options.afterSeq));
+  const maxRows = Math.max(1, Math.trunc(options.maxRows));
+  const deltaRows = db.prepare(
+    `SELECT e.entry_id, e.transcript_id, e.seq, e.entry_kind, e.role, e.payload_json, e.created_at
+     FROM transcript_entries e
+     JOIN transcripts t ON t.transcript_id = e.transcript_id
+     WHERE e.transcript_id = ? AND e.entry_kind IN (${kindPlaceholders}) AND e.seq > ?${visibleWhere}
+     ORDER BY e.seq ASC
+     LIMIT ?`,
+  ).all(transcriptId, ...kinds, afterSeq, maxRows + 1) as TranscriptEntryRow[];
+
+  if (deltaRows.length > maxRows) {
+    return { status: 'fallback' };
+  }
+
+  // If the first delta row is a tool result whose matching assistant toolCall lives before afterSeq,
+  // fall back to a snapshot so tool-call / delivery / generated-media pairing stays intact.
+  const firstRole = deltaRows[0]?.role;
+  if (firstRole === 'tool' || firstRole === 'toolResult') {
+    return { status: 'fallback' };
+  }
+
+  const prefixRow = db.prepare(
+    `SELECT COUNT(*) AS total
+     FROM transcript_entries e
+     JOIN transcripts t ON t.transcript_id = e.transcript_id
+     WHERE e.transcript_id = ? AND e.entry_kind IN (${kindPlaceholders}) AND e.seq <= ?${visibleWhere}`,
+  ).get(transcriptId, ...kinds, afterSeq) as { total: number };
+  const revisionRow = db.prepare(
+    `SELECT COALESCE(MAX(seq), 0) AS revision
+     FROM transcript_entries
+     WHERE transcript_id = ? AND entry_kind IN (${kindPlaceholders})`,
+  ).get(transcriptId, ...kinds) as { revision: number };
+
+  return {
+    status: 'ok',
+    rows: deltaRows.map(transcriptEntryRowToStoredRow),
+    visiblePrefixCount: prefixRow.total,
+    total: prefixRow.total + deltaRows.length,
+    revision: revisionRow.revision,
+  };
 }
 
 export function listCompactionBoundaries(conversationId: string): CompactionBoundarySummary[] {

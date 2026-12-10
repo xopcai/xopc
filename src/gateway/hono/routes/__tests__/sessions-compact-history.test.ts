@@ -28,6 +28,9 @@ describe('session compact history opt-in', () => {
     expect(getMessagePage).toHaveBeenLastCalledWith('c', expect.objectContaining({ compact: true, before: '12' }));
     const unchanged = await app.request('/api/sessions/c/history?view=compact&limit=20', { headers: { 'If-None-Match': compact.headers.get('etag')! } });
     expect(unchanged.status).toBe(304);
+    const delta = await app.request('/api/sessions/c/history?view=compact&limit=20&syncToken=v1:t:30:5:100:0-0');
+    expect(delta.status).toBe(200);
+    expect(getMessagePage).toHaveBeenLastCalledWith('c', expect.objectContaining({ compact: true, syncToken: 'v1:t:30:5:100:0-0' }));
   });
 
   it('invalidates history cache when message presentation changes without a new transcript row', async () => {

@@ -49,6 +49,9 @@ import ai.xopc.mobile.gateway.ExecutionDetail
 import ai.xopc.mobile.gateway.PendingInput
 import ai.xopc.mobile.gateway.ConversationModel
 import ai.xopc.mobile.gateway.ModelSelection
+import ai.xopc.mobile.gateway.NewSessionPreferences
+import ai.xopc.mobile.gateway.NewSessionProjectIntent
+import ai.xopc.mobile.gateway.ChatProjectScope
 import ai.xopc.mobile.gateway.ConversationAgent
 import ai.xopc.mobile.gateway.ConversationContext
 import ai.xopc.mobile.gateway.SessionHandoffFromMeta
@@ -695,6 +698,7 @@ class GatewayViewModel internal constructor(application: Application, private va
   private val realtime = RealtimeClient(session, ai.xopc.mobile.gateway.DeviceTools(application, session))
   internal val computerTakeoverTransport get() = realtime
   internal val browserPreview = ai.xopc.mobile.gateway.BrowserPreviewAccess(session, realtime)
+  internal val sideChats = SideChatController(application, session, realtime, viewModelScope)
   private val mutableState = MutableStateFlow(ConnectionUiState())
   private val cachedChatSnapshots = LinkedHashMap<String, ChatSessionSnapshot>()
   private val streamBuffer = ChatStreamBuffer()
@@ -4490,7 +4494,12 @@ class GatewayViewModel internal constructor(application: Application, private va
         val restored = runInterruptible(Dispatchers.IO) {
           if (remember) session.saveMainConversationId(id)
           if (initialDraft.isNotBlank()) conversations.saveComposerDraft(id, initialDraft)
-          RestoredComposer(conversations.draft(id), conversations.composerDraft(id),
+          val localDraft = conversations.draft(id)
+          if (localDraft != null && taskId == null && !automationConfiguration && localDraft.agentSetupLanguage == null) {
+            conversations.rememberSelectedAgent(localDraft.agentId)
+            conversations.rememberLastChatScope(localDraft.projectId)
+          }
+          RestoredComposer(localDraft, conversations.composerDraft(id),
             conversations.composerRefs(id), conversations.composerAttachments(id), conversations.pendingInput(id))
         }
         val (local, composer, refs, attachments, pending) = restored
@@ -4515,6 +4524,22 @@ class GatewayViewModel internal constructor(application: Application, private va
           if (revision == historyRevision) loadAgents(id)
         } else {
           if (revision == historyRevision) loadModels(id)
+          if (!hasCachedContent) {
+            val diskCached = runInterruptible(Dispatchers.IO) { conversations.cachedHistory(id) }
+            if (diskCached != null && revision == historyRevision) {
+              mutableState.update { it.copy(
+                messages = diskCached.messages,
+                handoffFrom = diskCached.handoffFrom,
+                handoffs = diskCached.handoffs,
+                historyLoading = false,
+                draftModelReady = true,
+                historyTranscriptId = diskCached.transcriptId,
+                historyLastSeq = diskCached.lastSeq,
+                historyBefore = diskCached.nextBeforeCursor?.takeIf { _ -> diskCached.transcriptId != null },
+                selectedAgentId = diskCached.agentId ?: it.conversationSummary(id)?.agentId.orEmpty(),
+              ) }
+            }
+          }
           val history = runInterruptible(Dispatchers.IO) { conversations.history(id) }
           val previousAgentId = mutableState.value.conversationSummary(id)?.agentId?.takeIf(String::isNotBlank)
             ?: mutableState.value.selectedAgentId.takeIf(String::isNotBlank)
@@ -4727,7 +4752,20 @@ class GatewayViewModel internal constructor(application: Application, private va
       taskWelcome = null, projectWelcome = null) }
     contextJob = viewModelScope.launch {
       try {
-        val result = runInterruptible(Dispatchers.IO) { conversations.context(id) }
+        val result = runInterruptible(Dispatchers.IO) {
+          val loaded = conversations.context(id)
+          val snapshot = mutableState.value
+          if (loaded.task == null &&
+            !snapshot.automationConfigurationChat &&
+            snapshot.taskConversationTaskId == null &&
+            id != snapshot.me.agent?.conversationId
+          ) {
+            conversations.rememberLastChatScope(loaded.project?.id)
+            val effectiveAgent = snapshot.selectedAgentId.ifBlank { snapshot.conversationSummary(id)?.agentId.orEmpty() }
+            if (effectiveAgent.isNotBlank()) conversations.rememberSelectedAgent(effectiveAgent)
+          }
+          loaded
+        }
         if (revision == contextRevision && mutableState.value.selectedConversationId == id) mutableState.update {
           val expectedTask = it.taskConversationTaskId
           if (expectedTask != null && result.task?.id != expectedTask) it.copy(
@@ -5407,7 +5445,10 @@ class GatewayViewModel internal constructor(application: Application, private va
     mutableState.update { it.copy(modelSaving = true, modelError = false) }
     viewModelScope.launch {
       try {
-        val result = runInterruptible(Dispatchers.IO) { conversations.setModel(id, model, current.modelConfigVersion) }
+        val effectiveAgentId = current.selectedAgentId.ifBlank { current.defaultAgentId }
+        val result = runInterruptible(Dispatchers.IO) {
+          conversations.setModel(id, model, current.modelConfigVersion, current.thinkingLevel, effectiveAgentId)
+        }
         if (mutableState.value.selectedConversationId == id) mutableState.update { it.copy(
           selectedModelId = result.selectedId, modelConfigVersion = result.configVersion,
           thinkingLevel = result.thinkingLevel,
@@ -5432,8 +5473,9 @@ class GatewayViewModel internal constructor(application: Application, private va
     mutableState.update { it.copy(modelSaving = true, modelError = false) }
     viewModelScope.launch {
       try {
+        val effectiveAgentId = current.selectedAgentId.ifBlank { current.defaultAgentId }
         val result = runInterruptible(Dispatchers.IO) {
-          conversations.setThinking(id, level, current.modelConfigVersion)
+          conversations.setThinking(id, level, current.modelConfigVersion, effectiveAgentId)
         }
         if (mutableState.value.selectedConversationId == id) mutableState.update { it.copy(
           thinkingLevel = result.thinkingLevel, modelConfigVersion = result.configVersion,
@@ -6202,7 +6244,7 @@ class GatewayViewModel internal constructor(application: Application, private va
   }
 
   fun createAgentConversation(agentId: String) {
-    createConversationFor(agentId, false)
+    createConversationFor(agentId, false, resolveRememberedScope = true)
   }
 
   fun startCapabilityChat(prompt: String, agentSetupLanguage: String?) {
@@ -6213,10 +6255,99 @@ class GatewayViewModel internal constructor(application: Application, private va
     val current = mutableState.value
     val projectChatOriginId = current.projectChatOriginId
     createConversationFor(current.defaultAgentId, false,
-      projectChatOriginId = projectChatOriginId, retainCurrentProject = projectChatOriginId != null)
+      projectChatOriginId = projectChatOriginId, retainCurrentProject = projectChatOriginId != null,
+      resolveRememberedScope = projectChatOriginId == null)
   }
 
-  suspend fun createOrdinaryDraft(): String {
+  private data class ResolvedOrdinaryDraftArgs(
+    val agentId: String,
+    val projectId: String?,
+    val executionMode: String?,
+  )
+
+  private fun resolveOrdinaryDraftArgs(
+    source: ConnectionUiState,
+    explicitAgentId: String? = null,
+    inheritCurrent: Boolean = false,
+  ): ResolvedOrdinaryDraftArgs {
+    if (inheritCurrent || (source.projectChatOriginId != null && explicitAgentId == null)) {
+      val currentId = source.selectedConversationId
+      val isOrdinaryCurrent = currentId != null &&
+        currentId != source.me.agent?.conversationId &&
+        source.taskConversationTaskId == null &&
+        !source.automationConfigurationChat
+      val currentProjectId = if (isOrdinaryCurrent) {
+        (source.context ?: runCatching { conversations.context(currentId) }.getOrNull())?.project?.id
+      } else null
+      val currentAgentId = if (isOrdinaryCurrent) {
+        source.selectedAgentId.ifBlank { source.conversationSummary(currentId)?.agentId.orEmpty() }.takeIf(String::isNotBlank)
+      } else null
+      val agentId = NewSessionPreferences.resolveAgentId(
+        intentProject = NewSessionProjectIntent.InheritCurrent,
+        explicitAgentId = explicitAgentId,
+        currentAgentId = currentAgentId,
+        selectedAgentId = conversations.newSessionPreferences().selectedAgentId,
+        defaultAgentId = source.defaultAgentId,
+      )
+      return ResolvedOrdinaryDraftArgs(agentId, currentProjectId, null)
+    }
+    val prefs = conversations.newSessionPreferences()
+    val validSelectedAgent = prefs.selectedAgentId?.takeIf { candidate ->
+      source.agents.isEmpty() || source.agents.any { it.id.equals(candidate, ignoreCase = true) }
+    }
+    val rememberedProjectId = prefs.lastChatScope.projectIdOrNull
+    if (rememberedProjectId != null) {
+      return when (val lookup = conversations.lookupProjectForNewSession(rememberedProjectId)) {
+        is ConversationRepository.RememberedProjectLookup.Active -> {
+          val project = lookup.project
+          val agentId = NewSessionPreferences.resolveAgentId(
+            intentProject = NewSessionProjectIntent.RememberLast,
+            explicitAgentId = explicitAgentId,
+            projectDefaultAgentId = project.defaultAgentId,
+            selectedAgentId = validSelectedAgent,
+            defaultAgentId = source.defaultAgentId,
+          )
+          ResolvedOrdinaryDraftArgs(
+            agentId = agentId,
+            projectId = project.id,
+            executionMode = "local_checkout".takeIf { !project.workspaceRoot.isNullOrBlank() },
+          )
+        }
+        ConversationRepository.RememberedProjectLookup.UnavailableOrArchived -> {
+          conversations.rememberLastChatScope(null)
+          val agentId = NewSessionPreferences.resolveAgentId(
+            intentProject = NewSessionProjectIntent.None,
+            explicitAgentId = explicitAgentId,
+            selectedAgentId = validSelectedAgent,
+            defaultAgentId = source.defaultAgentId,
+          )
+          ResolvedOrdinaryDraftArgs(agentId, null, null)
+        }
+        ConversationRepository.RememberedProjectLookup.TransientFailure -> {
+          val agentId = NewSessionPreferences.resolveAgentId(
+            intentProject = NewSessionProjectIntent.RememberLast,
+            explicitAgentId = explicitAgentId,
+            selectedAgentId = validSelectedAgent,
+            defaultAgentId = source.defaultAgentId,
+          )
+          ResolvedOrdinaryDraftArgs(agentId, rememberedProjectId, null)
+        }
+      }
+    }
+    val agentId = NewSessionPreferences.resolveAgentId(
+      intentProject = NewSessionProjectIntent.None,
+      explicitAgentId = explicitAgentId,
+      selectedAgentId = validSelectedAgent,
+      defaultAgentId = source.defaultAgentId,
+    )
+    return ResolvedOrdinaryDraftArgs(agentId, null, null)
+  }
+
+  suspend fun createOrdinaryDraft(): String = createOrdinaryDraftInternal(inheritCurrent = false)
+
+  suspend fun createInChatDraft(): String = createOrdinaryDraftInternal(inheritCurrent = true)
+
+  private suspend fun createOrdinaryDraftInternal(inheritCurrent: Boolean): String {
     val source = mutableState.value
     val profile = checkNotNull(source.profile)
     check(!source.creatingConversation) { "DRAFT_CREATION_IN_PROGRESS" }
@@ -6226,10 +6357,11 @@ class GatewayViewModel internal constructor(application: Application, private va
       val draft = runInterruptible(Dispatchers.IO) {
         val active = session.currentProfile()
         check(active?.gatewayId == profile.gatewayId && active.deviceId == profile.deviceId) { "GATEWAY_CHANGED" }
-        val projectId = if (source.projectChatOriginId != null) {
-          (source.context ?: source.selectedConversationId?.let(conversations::context))?.project?.id
-        } else null
-        conversations.createDraft(source.defaultAgentId, projectId)
+        val resolved = resolveOrdinaryDraftArgs(source, inheritCurrent = inheritCurrent)
+        val created = conversations.createDraft(resolved.agentId, resolved.projectId, resolved.executionMode)
+        conversations.rememberSelectedAgent(created.agentId)
+        conversations.rememberLastChatScope(created.projectId)
+        created
       }
       val active = mutableState.value.profile
       check(active?.gatewayId == profile.gatewayId && active.deviceId == profile.deviceId) { "GATEWAY_CHANGED" }
@@ -6278,8 +6410,21 @@ class GatewayViewModel internal constructor(application: Application, private va
     val draft = runInterruptible(Dispatchers.IO) {
       val active = session.currentProfile()
       check(active?.gatewayId == profile.gatewayId && active.deviceId == profile.deviceId) { "GATEWAY_CHANGED" }
-      conversations.createDraft(project.defaultAgentId?.takeIf(String::isNotBlank) ?: "main",
+      val prefs = conversations.newSessionPreferences()
+      val validSelected = prefs.selectedAgentId?.takeIf { candidate ->
+        current.agents.isEmpty() || current.agents.any { it.id.equals(candidate, ignoreCase = true) }
+      }
+      val resolvedAgent = NewSessionPreferences.resolveAgentId(
+        intentProject = NewSessionProjectIntent.Project(projectId),
+        projectDefaultAgentId = project.defaultAgentId,
+        selectedAgentId = validSelected,
+        defaultAgentId = current.defaultAgentId,
+      )
+      val created = conversations.createDraft(resolvedAgent,
         projectId, "local_checkout".takeIf { !project.workspaceRoot.isNullOrBlank() })
+      conversations.rememberSelectedAgent(created.agentId)
+      conversations.rememberLastChatScope(created.projectId)
+      created
     }
     val active = mutableState.value.profile
     check(active?.gatewayId == profile.gatewayId && active.deviceId == profile.deviceId) { "GATEWAY_CHANGED" }
@@ -6764,6 +6909,7 @@ class GatewayViewModel internal constructor(application: Application, private va
           val active = session.currentProfile()
           check(active?.gatewayId == profile.gatewayId && active.deviceId == profile.deviceId) { "GATEWAY_CHANGED" }
           val handoff = conversations.handoffToAgent(sourceId, targetAgentId, confirmRestrictedContext = true)
+          conversations.rememberSelectedAgent(targetAgentId)
           val unsentDraft = source.draftText.ifBlank { conversations.composerDraft(sourceId) }
           if (unsentDraft.isNotBlank()) {
             conversations.saveComposerDraft(handoff.conversationId, unsentDraft)
@@ -6796,7 +6942,7 @@ class GatewayViewModel internal constructor(application: Application, private va
 
   private fun createConversationFor(agentId: String, discardCurrentDraft: Boolean,
     projectId: String? = null, executionMode: String? = null, prompt: String? = null, agentSetupLanguage: String? = null,
-    projectChatOriginId: String? = null, retainCurrentProject: Boolean = false) {
+    projectChatOriginId: String? = null, retainCurrentProject: Boolean = false, resolveRememberedScope: Boolean = false) {
     val source = mutableState.value
     val profile = source.profile ?: return
     if (source.creatingConversation) return
@@ -6808,10 +6954,19 @@ class GatewayViewModel internal constructor(application: Application, private va
         val draft = runInterruptible(Dispatchers.IO) {
           val active = session.currentProfile()
           check(active?.gatewayId == profile.gatewayId && active.deviceId == profile.deviceId) { "GATEWAY_CHANGED" }
-          val draftProjectId = if (retainCurrentProject && previousId != null) {
-            (source.context ?: conversations.context(previousId)).project?.id
-          } else projectId
-          val created = conversations.createDraft(agentId, draftProjectId, executionMode, agentSetupLanguage)
+          val resolved = if (resolveRememberedScope && projectId == null && !retainCurrentProject) {
+            resolveOrdinaryDraftArgs(source, explicitAgentId = agentId.takeIf(String::isNotBlank))
+          } else {
+            val draftProjectId = if (retainCurrentProject && previousId != null) {
+              (source.context ?: conversations.context(previousId)).project?.id
+            } else projectId
+            ResolvedOrdinaryDraftArgs(agentId, draftProjectId, executionMode)
+          }
+          val created = conversations.createDraft(resolved.agentId, resolved.projectId, resolved.executionMode, agentSetupLanguage)
+          if (agentSetupLanguage == null && prompt == null) {
+            conversations.rememberSelectedAgent(created.agentId)
+            conversations.rememberLastChatScope(created.projectId)
+          }
           if (prompt != null) conversations.saveComposerDraft(created.conversationId, prompt)
           if (discardCurrentDraft && previousId != null) conversations.saveComposerDraft(previousId, "")
           created

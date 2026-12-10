@@ -145,7 +145,7 @@ describe('chat message layout parity', () => {
 
     expect(chat).toContain('@Computed get latestMessageId(): string');
     expect(chat).toContain('return latestChatMessageId(this.presentationRows)');
-    expect(chat.match(/previewEligible: item\.item\.id !== this\.latestMessageId/g)).toHaveLength(2);
+    expect(chat.match(/previewEligible: chatMessagePreviewEligible\(item\.item\.id, this\.latestMessageId, this\.preferences\.collapseLongMessages\)/g)).toHaveLength(2);
     expect(chat).not.toContain('previewEligible: true');
     expect(chat).toContain('.bindSheet($$this.messageDetailOpen, this.messageDetailSheet');
     expect(chat).toContain(".id('chat-message-detail-scroll')");

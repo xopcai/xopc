@@ -21,6 +21,8 @@ export struct XopcChatSelectableText {
   @Param source: string = '';
   @Param rowId: string = '';
   @Param origin: XopcChatMenuTouch = { rowId: '', x: 0, y: 0 };
+  @Param canAskInSideChat: boolean = false;
+  @Event onAskInSideChat: (text: string) => void = (_text: string): void => {};
   @Event onEndSelection: () => void = (): void => {};
   @Local colors: XopcThemeColors = appThemeColors;
   private hadSelection: boolean = false;
@@ -79,16 +81,26 @@ export struct XopcChatSelectableText {
 
   private selectionMenu(): EditMenuOptions {
     const shareId = TextMenuItemId.of('xopc-share-text');
+    const sideChatId = TextMenuItemId.of('xopc-ask-side-chat');
     return {
       onCreateMenu: (items: TextMenuItem[]): TextMenuItem[] => {
         const actions = items.filter((item: TextMenuItem): boolean =>
           item.id.equals(TextMenuItemId.COPY) || item.id.equals(TextMenuItemId.SELECT_ALL) || item.id.equals(TextMenuItemId.SHARE));
+        if (this.canAskInSideChat) {
+          actions.push({ content: $r('app.string.side_chat_ask_action'), id: sideChatId });
+        }
         if (!actions.some((item: TextMenuItem): boolean => item.id.equals(TextMenuItemId.SHARE))) {
           actions.push({ content: $r('app.string.chat_share'), id: shareId });
         }
         return actions;
       },
       onMenuItemClick: (item: TextMenuItem, range: TextRange): boolean => {
+        if (item.id.equals(sideChatId)) {
+          const snippet = this.selectedDocument.slice(range.start ?? 0, range.end).trim();
+          if (snippet) this.onAskInSideChat(snippet);
+          this.onEndSelection();
+          return true;
+        }
         if (!item.id.equals(shareId)) return false;
         void shareSelectedChatText(this.getUIContext(), this.selectedDocument.slice(range.start ?? 0, range.end));
         return true;

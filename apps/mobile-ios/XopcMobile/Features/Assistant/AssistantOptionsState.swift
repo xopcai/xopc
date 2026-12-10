@@ -17,7 +17,10 @@ final class AssistantOptionsState {
     private(set) var failedOperation: FailedOperation?
     private var configVersion: Int?
     private var loadedConversationID: String?
+    private var loadedAgentID = "main"
+    private var loadedCacheScope: String?
     private let cache: ChatModelOptionsCache
+    private let preferences: NewSessionPreferencesStore
     var selectedModelID = ""
     var thinkingLevel = "off"
     var serviceTier = "default"
@@ -27,8 +30,12 @@ final class AssistantOptionsState {
     private(set) var isSavingApprovalPolicy = false
     private(set) var approvalErrorMessage: String?
 
-    init(cache: ChatModelOptionsCache = .shared) {
+    init(
+        cache: ChatModelOptionsCache = .shared,
+        preferences: NewSessionPreferencesStore = .shared
+    ) {
         self.cache = cache
+        self.preferences = preferences
     }
 
     var selectedModel: ChatModel? {
@@ -71,14 +78,19 @@ final class AssistantOptionsState {
     }
 
     func hydrate(for conversation: ConversationSelection, scope: String?) {
+        loadedAgentID = conversation.agentId
+        if let scope {
+            loadedCacheScope = scope
+        }
         let cached = scope.flatMap { cache.peek(conversation: conversation, scope: $0) }
+        let remembered = conversation.isDraft ? scope.flatMap { preferences.modelPreference(forAgent: conversation.agentId, scope: $0) } : nil
         if loadedConversationID != conversation.id {
             loadedConversationID = conversation.id
             configVersion = nil
             models = cached?.models ?? []
-            selectedModelID = firstNonEmpty(cached?.selectedModelID, conversation.model) ?? ""
-            thinkingLevel = firstNonEmpty(cached?.thinkingLevel, conversation.thinkingLevel) ?? "off"
-            serviceTier = firstNonEmpty(cached?.serviceTier, conversation.serviceTier) ?? "default"
+            selectedModelID = firstNonEmpty(conversation.model, remembered?.modelRef, cached?.selectedModelID) ?? ""
+            thinkingLevel = firstNonEmpty(conversation.thinkingLevel, remembered?.thinkingLevel(for: selectedModelID), cached?.thinkingLevel) ?? "off"
+            serviceTier = firstNonEmpty(conversation.serviceTier, cached?.serviceTier) ?? "default"
             approvalTier = .auto
             interactionMode = "default"
             approvalGrants = []
@@ -89,7 +101,7 @@ final class AssistantOptionsState {
             models = cachedModels
         }
         if selectedModelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           let preset = firstNonEmpty(cached?.selectedModelID, conversation.model)
+           let preset = firstNonEmpty(conversation.model, remembered?.modelRef, cached?.selectedModelID)
         {
             selectedModelID = preset
         }
@@ -112,7 +124,7 @@ final class AssistantOptionsState {
                 let catalog = try await catalogRequest
                 await policyTask
                 let catalogFallback = updateCatalog(catalog, for: conversation, cacheScope: cacheScope)
-                applyDraftPreferences(conversation, catalogFallback: catalogFallback)
+                applyDraftPreferences(conversation, catalogFallback: catalogFallback, cacheScope: cacheScope)
             } else {
                 async let configurationRequest: Result<SessionAgentConfiguration, Error> = {
                     do {
@@ -162,7 +174,15 @@ final class AssistantOptionsState {
 
     func selectModel(_ id: String) {
         selectedModelID = id
-        selectThinking(thinkingLevel)
+        let remembered = loadedCacheScope.flatMap {
+            preferences.modelPreference(forAgent: loadedAgentID, scope: $0)?.thinkingLevel(for: id)
+        }
+        thinkingLevel = NewSessionPreferences.chooseModelThinking(
+            options: thinkingOptions,
+            initialValue: selectedModel?.thinking?.initialValue,
+            current: thinkingLevel,
+            remembered: remembered
+        )
     }
 
     func save(
@@ -200,6 +220,14 @@ final class AssistantOptionsState {
                         scope: cacheScope
                     )
                 }
+            }
+            if let scope = cacheScope ?? loadedCacheScope, !selectedModelID.isEmpty {
+                preferences.rememberAgentModel(
+                    agentID: conversation.agentId,
+                    modelRef: selectedModelID,
+                    thinkingLevel: thinkingLevel,
+                    scope: scope
+                )
             }
             return conversation.configured(model: selectedModelID, thinkingLevel: thinkingLevel, serviceTier: serviceTier)
         } catch {
@@ -296,10 +324,16 @@ extension AssistantOptionsState {
         return firstNonEmpty(catalog.defaultId, models.first?.id)
     }
 
-    private func applyDraftPreferences(_ conversation: ConversationSelection, catalogFallback: String?) {
+    private func applyDraftPreferences(_ conversation: ConversationSelection, catalogFallback: String?, cacheScope: String?) {
         configVersion = nil
-        selectedModelID = firstNonEmpty(conversation.model, catalogFallback) ?? ""
-        selectThinking(conversation.thinkingLevel)
+        let remembered = cacheScope.flatMap { preferences.modelPreference(forAgent: conversation.agentId, scope: $0) }
+        selectedModelID = firstNonEmpty(conversation.model, remembered?.modelRef, catalogFallback) ?? ""
+        thinkingLevel = NewSessionPreferences.chooseModelThinking(
+            options: thinkingOptions,
+            initialValue: selectedModel?.thinking?.initialValue,
+            current: conversation.thinkingLevel,
+            remembered: remembered?.thinkingLevel(for: selectedModelID)
+        )
         serviceTier = firstNonEmpty(conversation.serviceTier) ?? "default"
     }
 

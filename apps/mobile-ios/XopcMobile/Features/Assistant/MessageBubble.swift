@@ -10,6 +10,12 @@ enum ChatAppearance {
     static let bubbleHorizontalPadding: CGFloat = 14
     static let messageSpacing: CGFloat = 16
     static let reactionTopClearance: CGFloat = 14
+    static let collapseLongMessagesKey = "app.collapseLongMessages"
+    static let defaultCollapseLongMessages = false
+
+    static func isPreviewEligible(messageID: String, latestMessageID: String?, collapseLongMessages: Bool) -> Bool {
+        collapseLongMessages && messageID != latestMessageID
+    }
 
     static func maximumMessageWidth(in viewportWidth: CGFloat) -> CGFloat {
         max(0, min(viewportWidth, 720) - timelineHorizontalPadding * 2) * messageWidthRatio
@@ -31,6 +37,7 @@ struct MessageBubble: View {
     var animateStreaming = false
     var onReading: () -> Void = {}
     var onEditScheduleProposal: ((ChatScheduleProposalPresentation) -> Void)?
+    var onAskInSideChat: ((String) -> Void)?
     @Environment(\.locale) private var locale
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var parentOpenURL
@@ -289,6 +296,15 @@ struct MessageBubble: View {
             .accessibilityIdentifier("chat-copy-\(message.id)")
             Button("选择文本", systemImage: "text.cursor") { isSelectingText = true }
                 .accessibilityIdentifier("chat-select-text-\(message.id)")
+            if let onAskInSideChat {
+                Button(
+                    locale.language.languageCode?.identifier == "zh" ? "侧边追问" : "Ask in side chat",
+                    systemImage: "bubble.left.and.bubble.right"
+                ) {
+                    onAskInSideChat(message.text)
+                }
+                .accessibilityIdentifier("chat-side-chat-\(message.id)")
+            }
             Button("保存到笔记", systemImage: "bookmark") { Task { await saveAsNote() } }
                 .disabled(isSavingNote)
                 .accessibilityIdentifier("chat-save-note-\(message.id)")
@@ -326,7 +342,7 @@ struct MessageBubble: View {
     private var messageText: some View {
         if !message.text.isEmpty {
             if isSelectingText {
-                ChatSelectableText(message: message) { isSelectingText = false }
+                ChatSelectableText(message: message, onAskInSideChat: onAskInSideChat) { isSelectingText = false }
             } else if showsPreview {
                 Button {
                     isDetailPresented = true

@@ -138,7 +138,7 @@ describe('Harmony color schemes', () => {
   });
 
   it('persists the scheme and restores appearance before the first page is loaded', () => {
-    expect(settingsService).toContain('const saved: XopcPreferences = { language, theme, colorScheme: normalizedScheme }');
+    expect(settingsService).toContain('const saved: XopcPreferences = { language, theme, colorScheme: normalizedScheme, collapseLongMessages }');
     expect(settingsService).toContain('this.colorScheme = normalizeXopcColorScheme(saved.colorScheme)');
     expect(entryAbility.indexOf('await appSettings.restore(this.context)'))
       .toBeLessThan(entryAbility.indexOf("stage.loadContent('pages/Index'"));

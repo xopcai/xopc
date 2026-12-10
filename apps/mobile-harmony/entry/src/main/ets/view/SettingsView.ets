@@ -146,14 +146,15 @@ export struct XopcSettingsView {
     }
   }
 
-  private async choose(language: string, theme: string, colorScheme: XopcColorScheme = this.selectedScheme): Promise<void> {
+  private async choose(language: string, theme: string, colorScheme: XopcColorScheme = this.selectedScheme,
+    collapseLongMessages: boolean = this.preferences.collapseLongMessages): Promise<void> {
     try {
       const context = this.getUIContext().getHostContext();
       if (!context) return;
       this.selectedLanguage = language;
       this.selectedTheme = theme;
       this.selectedScheme = colorScheme;
-      await this.preferences.update(context, language, theme, colorScheme);
+      await this.preferences.update(context, language, theme, colorScheme, collapseLongMessages);
     }
     catch (error) { this.error = (error as Error).message; }
   }
@@ -262,6 +263,28 @@ export struct XopcSettingsView {
       symbol: $r('sys.symbol.doc_text'), onOpen: (): void => { this.onOpenSection('language'); } }).id('open-language')
     XopcHubRow({ heading: $r('app.string.appearance'), trailingValue: this.themeLabel(),
       symbol: $r('sys.symbol.sun_max'), onOpen: (): void => { this.onOpenSection('appearance'); } }).id('open-appearance')
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.doc_plaintext')).fontSize(19).fontColor([this.colors.secondary])
+      }.width(36).height(36).borderRadius(this.colors.corner(9))
+        .backgroundColor(this.colors.light ? this.colors.grouped : Color.Transparent)
+      Column({ space: 4 }) {
+        Text($r('app.string.collapse_long_messages')).fontSize(16).lineHeight(23).fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.foreground).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text($r('app.string.collapse_long_messages_summary')).fontSize(13).lineHeight(18)
+          .fontColor(this.colors.tertiary).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      Toggle({ type: ToggleType.Switch, isOn: this.preferences.collapseLongMessages })
+        .selectedColor(this.colors.accent).id('settings-collapse-long-messages')
+        .accessibilityText($r('app.string.collapse_long_messages'))
+        .onChange((value: boolean): void => {
+          if (value !== this.preferences.collapseLongMessages) {
+            void this.choose(this.selectedLanguage, this.selectedTheme, this.selectedScheme, value);
+          }
+        })
+    }.width('100%').constraintSize({ minHeight: 64 }).padding({ left: 16, right: 16, top: 12, bottom: 12 })
+      .borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
+      .backgroundColor(this.colors.panel).margin({ bottom: 8 })
     XopcSectionLabel({ heading: $r('app.string.settings_about_section') })
     XopcHubRow({ heading: $r('app.string.settings_about_xopc'), trailingValue: xopcAppVersion(),
       symbol: $r('sys.symbol.info_circle'), onOpen: (): void => { this.onOpenSection('about'); } }).id('settings-about')

@@ -100,6 +100,8 @@ class GatewayTransport : GatewayHttp {
         require(when (name) {
           "X-Xopc-Expected-Session-Key", "Idempotency-Key" ->
             value.matches(Regex("[0-9a-fA-F-]{36}"))
+          "x-xopc-client-instance-id" ->
+            value.matches(Regex("[A-Za-z0-9._-]{8,128}"))
           else -> false
         }) { "INVALID_REQUEST_HEADER" }
         connection.setRequestProperty(name, value)
@@ -241,6 +243,7 @@ class GatewayTransport : GatewayHttp {
 
   companion object {
     private const val MAX_BYTES = 5 * 1024 * 1024
+    private const val MAX_RESPONSE_BYTES = 16 * 1024 * 1024
     private const val MAX_ATTACHMENT_REQUEST_BYTES = 56 * 1024 * 1024
     private val pathPattern = Regex("^/api/[A-Za-z0-9_./%-]+(?:\\?[A-Za-z0-9_&=%+.-]*)?$")
 
@@ -264,7 +267,7 @@ class GatewayTransport : GatewayHttp {
       while (true) {
         val count = input.read(chunk)
         if (count < 0) break
-        require(output.size() + count <= MAX_BYTES) { "RESPONSE_TOO_LARGE" }
+        require(output.size() + count <= MAX_RESPONSE_BYTES) { "RESPONSE_TOO_LARGE" }
         output.write(chunk, 0, count)
       }
       return output.toByteArray()

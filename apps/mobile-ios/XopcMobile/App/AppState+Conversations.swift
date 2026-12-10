@@ -20,12 +20,125 @@ extension AppState {
         assistantConversation = conversation
     }
 
+    var currentAccountScope: String {
+        ComposerDraftStore.accountScope(gatewayConfiguration)
+    }
+
+    func makeInitialRootDraft() -> ConversationSelection {
+        let prefs = newSessionPreferences.read(scope: currentAccountScope)
+        let agentID = prefs.selectedAgentId ?? "main"
+        let modelPref = prefs.modelPreference(forAgent: agentID)
+        return .draft(
+            agentId: agentID,
+            model: modelPref?.modelRef,
+            thinkingLevel: modelPref?.thinkingLevel,
+            projectId: prefs.lastChatScope.projectID
+        )
+    }
+
+    func makeDraft(
+        agentId: String,
+        project: ProjectRecord? = nil,
+        executionMode: String? = nil,
+        projectId: String? = nil,
+        agentSetupLanguage: String? = nil
+    ) -> ConversationSelection {
+        let modelPref = newSessionPreferences.modelPreference(forAgent: agentId, scope: currentAccountScope)
+        if let project {
+            return .projectDraft(
+                project: project,
+                executionMode: executionMode,
+                agentId: agentId,
+                model: modelPref?.modelRef,
+                thinkingLevel: modelPref?.thinkingLevel
+            )
+        }
+        return .draft(
+            agentId: agentId,
+            model: modelPref?.modelRef,
+            thinkingLevel: modelPref?.thinkingLevel,
+            projectId: projectId,
+            executionMode: executionMode,
+            agentSetupLanguage: agentSetupLanguage
+        )
+    }
+
+    func rememberOrdinaryConversation(_ conversation: ConversationSelection, recordProjectScope: Bool) {
+        guard conversation.id != assistantConversation?.id,
+              conversation.taskID == nil,
+              conversation.agentSetupLanguage == nil else { return }
+        newSessionPreferences.rememberSelectedAgent(conversation.agentId, scope: currentAccountScope)
+        if recordProjectScope {
+            newSessionPreferences.rememberLastChatScope(projectID: conversation.projectId, scope: currentAccountScope)
+        }
+    }
+
+    func resolveNewOrdinaryDraft(
+        explicitAgentID: String? = nil,
+        defaultAgentID: String,
+        availableAgentIDs: Set<String> = [],
+        fetchProject: (String) async throws -> ProjectRecord
+    ) async -> ConversationSelection {
+        let scope = currentAccountScope
+        let prefs = newSessionPreferences.read(scope: scope)
+        let validSelectedAgent: String? = prefs.selectedAgentId.flatMap { candidate in
+            availableAgentIDs.isEmpty || availableAgentIDs.contains(candidate) ? candidate : nil
+        }
+        if let rememberedProjectID = prefs.lastChatScope.projectID {
+            do {
+                let project = try await fetchProject(rememberedProjectID)
+                if project.status != "archived" {
+                    let agentID = NewSessionPreferences.resolveAgentID(
+                        intentProject: .rememberLast,
+                        explicitAgentID: explicitAgentID,
+                        projectDefaultAgentID: project.defaultAgentId,
+                        selectedAgentID: validSelectedAgent,
+                        defaultAgentID: defaultAgentID
+                    )
+                    return makeDraft(agentId: agentID, project: project)
+                }
+                newSessionPreferences.rememberLastChatScope(projectID: nil, scope: scope)
+            } catch let error as GatewayClientError {
+                if case .http(statusCode: 404, message: _) = error {
+                    newSessionPreferences.rememberLastChatScope(projectID: nil, scope: scope)
+                } else {
+                    let agentID = NewSessionPreferences.resolveAgentID(
+                        intentProject: .rememberLast,
+                        explicitAgentID: explicitAgentID,
+                        selectedAgentID: validSelectedAgent,
+                        defaultAgentID: defaultAgentID
+                    )
+                    return makeDraft(agentId: agentID, projectId: rememberedProjectID)
+                }
+            } catch {
+                let agentID = NewSessionPreferences.resolveAgentID(
+                    intentProject: .rememberLast,
+                    explicitAgentID: explicitAgentID,
+                    selectedAgentID: validSelectedAgent,
+                    defaultAgentID: defaultAgentID
+                )
+                return makeDraft(agentId: agentID, projectId: rememberedProjectID)
+            }
+        }
+        let agentID = NewSessionPreferences.resolveAgentID(
+            intentProject: .none,
+            explicitAgentID: explicitAgentID,
+            selectedAgentID: validSelectedAgent,
+            defaultAgentID: defaultAgentID
+        )
+        return makeDraft(agentId: agentID)
+    }
+
     func open(_ conversation: ConversationSummary) {
-        openOrdinaryConversation(ConversationSelection(summary: conversation))
+        let selection = ConversationSelection(summary: conversation)
+        rememberOrdinaryConversation(selection, recordProjectScope: true)
+        openOrdinaryConversation(selection)
     }
 
     func openConversation(id: String, title: String, agentId: String) {
-        openOrdinaryConversation(.existing(id: id, title: title, agentId: agentId))
+        let selection = ConversationSelection.existing(id: id, title: title, agentId: agentId)
+        rememberOrdinaryConversation(selection, recordProjectScope: false)
+        openOrdinaryConversation(selection)
     }
 
     func updateConversationTitle(id: String, title: String) {
@@ -50,7 +163,7 @@ extension AppState {
         if wasActive,
            selectedTab != .conversations || !path(for: .conversations).isEmpty || activeSessionConversation?.isDraft != true
         {
-            openOrdinaryConversation(.draft(agentId: fallbackAgent))
+            openOrdinaryConversation(makeDraft(agentId: fallbackAgent))
         }
     }
 
@@ -59,7 +172,7 @@ extension AppState {
         let draftScope = ComposerDraftStore.scope(gatewayConfiguration, conversationID: id)
         try? ComposerDraftStore().save(SavedComposerDraft(), scope: draftScope)
         if let current = sessionConversations[ordinaryRootRoute.slotID], current.id == id {
-            sessionConversations[ordinaryRootRoute.slotID] = .draft(agentId: current.agentId)
+            sessionConversations[ordinaryRootRoute.slotID] = makeDraft(agentId: current.agentId)
         }
         let tabs = Array(tabPaths.keys)
         for tab in tabs {
@@ -80,30 +193,38 @@ extension AppState {
         pruneOrphanedSessionConversations()
     }
 
-    func startConversation(agentId: String) {
-        openOrdinaryConversation(.draft(agentId: agentId))
+    func startConversation(agentId: String, projectId: String? = nil, executionMode: String? = nil) {
+        let draft = makeDraft(agentId: agentId, executionMode: executionMode, projectId: projectId)
+        rememberOrdinaryConversation(draft, recordProjectScope: projectId != nil)
+        openOrdinaryConversation(draft)
     }
 
     func startScopedConversation(project: ProjectRecord?, executionMode: String?, agentId: String) {
-        let draft: ConversationSelection = project.map {
-            .projectDraft(project: $0, executionMode: executionMode, agentId: agentId)
-        } ?? .draft(agentId: agentId)
+        let draft = makeDraft(agentId: agentId, project: project, executionMode: executionMode)
+        rememberOrdinaryConversation(draft, recordProjectScope: true)
         openOrdinaryConversation(draft)
     }
 
     func startLibraryConversation(configuration: GatewayConfiguration, agentID: String, attachment: MessageAttachment,
                                   origin: LibraryOrigin?) async throws
     {
-        var draft = ConversationSelection.draft(agentId: agentID)
+        var draft = makeDraft(agentId: agentID)
         if origin?.available == true, let projectID = origin?.projectId {
             let project = try await GatewayClient(configuration: configuration).fetchProject(id: projectID)
-            draft = .projectDraft(project: project)
+            let resolvedAgent = NewSessionPreferences.resolveAgentID(
+                intentProject: .project(project.id),
+                projectDefaultAgentID: project.defaultAgentId,
+                selectedAgentID: newSessionPreferences.read(scope: currentAccountScope).selectedAgentId,
+                defaultAgentID: agentID
+            )
+            draft = makeDraft(agentId: resolvedAgent, project: project)
         }
         guard configuration == gatewayConfiguration else { throw CancellationError() }
         try ComposerDraftStore().save(
             SavedComposerDraft(attachments: [attachment]),
             scope: ComposerDraftStore.scope(configuration, conversationID: draft.id)
         )
+        rememberOrdinaryConversation(draft, recordProjectScope: true)
         openOrdinaryConversation(draft)
     }
 

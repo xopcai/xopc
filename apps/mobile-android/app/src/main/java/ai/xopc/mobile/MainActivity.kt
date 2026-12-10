@@ -24,6 +24,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import ai.xopc.mobile.theme.AppearancePreference
+import ai.xopc.mobile.theme.ChatDisplayPreferences
+import ai.xopc.mobile.theme.LocalChatDisplayPreferences
 import ai.xopc.mobile.theme.LanguagePreference
 import ai.xopc.mobile.theme.XopcTheme
 
@@ -75,6 +77,7 @@ class MainActivity : ComponentActivity() {
     setContent {
       var appearanceMode by remember { mutableStateOf(AppearancePreference.read(this)) }
       var colorScheme by remember { mutableStateOf(AppearancePreference.readScheme(this)) }
+      var collapseLongMessages by remember { mutableStateOf(AppearancePreference.readCollapseLongMessages(this)) }
       val systemDark = isSystemInDarkTheme()
       val darkTheme = when (appearanceMode) {
         "dark" -> true
@@ -92,17 +95,27 @@ class MainActivity : ComponentActivity() {
         )
       }
       XopcTheme(darkTheme = darkTheme, scheme = colorScheme) {
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-          MainNavigation(appearanceMode, { mode ->
-            AppearancePreference.write(this, mode); appearanceMode = mode
-          }, colorScheme, { scheme ->
-            AppearancePreference.writeScheme(this, scheme); colorScheme = scheme
-          }, LanguagePreference.read(this), { language ->
-            if (language != LanguagePreference.read(this)) {
-              LanguagePreference.write(this, language)
-              recreate()
-            }
-          })
+        androidx.compose.runtime.CompositionLocalProvider(
+          LocalChatDisplayPreferences provides ChatDisplayPreferences(
+            collapseLongMessages = collapseLongMessages,
+            onCollapseLongMessagesChange = { collapse ->
+              AppearancePreference.writeCollapseLongMessages(this, collapse)
+              collapseLongMessages = collapse
+            },
+          ),
+        ) {
+          Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            MainNavigation(appearanceMode, { mode ->
+              AppearancePreference.write(this, mode); appearanceMode = mode
+            }, colorScheme, { scheme ->
+              AppearancePreference.writeScheme(this, scheme); colorScheme = scheme
+            }, LanguagePreference.read(this), { language ->
+              if (language != LanguagePreference.read(this)) {
+                LanguagePreference.write(this, language)
+                recreate()
+              }
+            })
+          }
         }
       }
     }

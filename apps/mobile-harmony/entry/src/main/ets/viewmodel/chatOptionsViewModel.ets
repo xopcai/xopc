@@ -7,6 +7,7 @@ import { XopcLocalSession } from '../model/sessionCommand';
 import { XopcProject, XopcProjectList } from '../model/workspace';
 import { XopcChatRepository } from '../repository/chatRepository';
 import { chatModelCache, XopcCachedModelSelection } from '../service/chatModelCache';
+import { chooseModelThinking, newSessionPreferences, thinkingForModel } from '../service/newSessionPreferences';
 import { gatewaySession } from '../service/gatewaySession';
 import { XopcProfile } from '../model/gateway';
 
@@ -263,9 +264,9 @@ export class XopcChatOptionsViewModel {
       this.projectsLoading = false;
     }
   }
-  private supportedThinking(model: XopcChatModel | undefined, level?: string): string {
-    if (!model?.thinking) return level || 'off';
-    return model.thinking.options.includes(level || '') ? level || 'off' : model.thinking.initialValue;
+  private supportedThinking(model: XopcChatModel | undefined, level?: string, remembered?: string): string {
+    if (!model?.thinking) return level || remembered || 'off';
+    return chooseModelThinking(model.thinking.options, model.thinking.initialValue, level, remembered);
   }
   agentName(): ResourceStr {
     const agent = this.agents.find((item: XopcChatAgent): boolean => item.id === this.agentId);
@@ -286,7 +287,12 @@ export class XopcChatOptionsViewModel {
   async selectModel(id: string, remember: boolean = true): Promise<boolean> {
     if (this.loading || this.saving || !this.conversationId || !this.models.some((item: XopcChatModel): boolean => item.id === id)) return false;
     const model = this.models.find((item: XopcChatModel): boolean => item.id === id);
-    const level = this.supportedThinking(model, this.thinkingLevel);
+    const profile = this.currentProfile();
+    const effectiveAgent = this.agentId || this.defaultAgentId || 'main';
+    const rememberedThinking = profile?.gatewayId
+      ? thinkingForModel(newSessionPreferences.peekModelPreference(profile.gatewayId, effectiveAgent), id)
+      : undefined;
+    const level = this.supportedThinking(model, this.thinkingLevel, rememberedThinking);
     this.saving = true; this.error = ''; const generation = ++this.generation;
     try {
       const config = await this.repository.setModel(this.conversationId, id, level, this.configVersion);

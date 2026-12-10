@@ -323,7 +323,7 @@ extension AppState {
 
     func clearAllStacksForGatewaySwitch() {
         tabPaths.removeAll()
-        sessionConversations = [ordinaryRootRoute.slotID: .draft(agentId: "main")]
+        sessionConversations = [ordinaryRootRoute.slotID: makeInitialRootDraft()]
         assistantConversation = nil
         selectedTab = .conversations
         externalIntake = nil

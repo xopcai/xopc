@@ -731,3 +731,9 @@ export const sideChatDisposeClientQuerySchema = z.object({
   clientInstanceId: z.string().optional(),
 });
 export type SideChatDisposeClientQuery = z.infer<typeof sideChatDisposeClientQuerySchema>;
+
+export const sideChatListQuerySchema = z.object({
+  clientInstanceId: z.string().optional(),
+  parentConversationId: z.string().optional(),
+});
+export type SideChatListQuery = z.infer<typeof sideChatListQuerySchema>;

@@ -137,7 +137,8 @@ data class SessionHandoffResult(
 )
 data class ConversationHistory(val conversationId: String, val transcriptId: String?, val messages: List<ConversationMessage>,
   val agentId: String? = null, val nextBeforeCursor: String? = null, val lastSeq: Long? = null,
-  val handoffFrom: SessionHandoffFromMeta? = null, val handoffs: List<SessionHandoffLinkMeta> = emptyList())
+  val handoffFrom: SessionHandoffFromMeta? = null, val handoffs: List<SessionHandoffLinkMeta> = emptyList(),
+  val syncMode: String? = null, val syncToken: String? = null)
 data class ExecutionStep(val id: String, val kind: String, val category: String, val text: String,
   val preview: String, val failure: String, val status: String)
 data class ExecutionDetail(val turnId: String, val steps: List<ExecutionStep>)
@@ -421,7 +422,8 @@ data class NextTurnSuggestion(
 /** Assistant and Conversations read the same Gateway-backed conversation data. */
 class ConversationRepository(private val gateway: GatewaySession, context: Context? = null,
   private val pendingStore: AndroidSecureStore? = context?.let(::AndroidSecureStore),
-  private val attachmentStore: ChatAttachmentStore? = context?.let(::ChatAttachmentStore)) {
+  private val attachmentStore: ChatAttachmentStore? = context?.let(::ChatAttachmentStore),
+  private val historyCache: ChatHistoryCache? = context?.let(::ChatHistoryCacheStore)) {
 
   private val modelCache = ChatModelSelectionCache(
     readRaw = { key -> pendingStore?.read(key) },
@@ -429,15 +431,65 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     removeRaw = { key -> pendingStore?.remove(key) },
   )
 
+  private val newSessionPrefs = NewSessionPreferencesStore(
+    readRaw = { key -> pendingStore?.read(key) },
+    writeRaw = { key, value -> pendingStore?.write(key, value) },
+    removeRaw = { key -> pendingStore?.remove(key) },
+  )
+
+  fun newSessionPreferences(): NewSessionPreferences {
+    val gatewayId = gateway.currentProfile()?.gatewayId ?: return NewSessionPreferences()
+    return newSessionPrefs.read(gatewayId)
+  }
+
+  fun rememberSelectedAgent(agentId: String?) {
+    val gatewayId = gateway.currentProfile()?.gatewayId ?: return
+    newSessionPrefs.rememberSelectedAgent(gatewayId, agentId)
+  }
+
+  fun rememberLastChatScope(projectId: String?) {
+    val gatewayId = gateway.currentProfile()?.gatewayId ?: return
+    newSessionPrefs.rememberLastChatScope(gatewayId, projectId)
+  }
+
+  fun rememberAgentModel(agentId: String, modelRef: String?, thinkingLevel: String?) {
+    val gatewayId = gateway.currentProfile()?.gatewayId ?: return
+    newSessionPrefs.rememberAgentModel(gatewayId, agentId, modelRef, thinkingLevel)
+  }
+
+  fun rememberedModelPreference(agentId: String): AgentModelPreference? {
+    val gatewayId = gateway.currentProfile()?.gatewayId ?: return null
+    return newSessionPrefs.modelPreference(gatewayId, agentId)
+  }
+
   fun cachedModelSelection(conversationId: String, agentId: String? = null): ModelSelection? {
     val gatewayId = gateway.currentProfile()?.gatewayId ?: return null
-    return modelCache.peek(gatewayId, conversationId, agentId)
+    val local = runCatching { draft(conversationId) }.getOrNull()
+    val effectiveAgent = local?.agentId ?: agentId
+    val cached = modelCache.peek(gatewayId, conversationId, effectiveAgent)
+    if (local == null) return cached
+    val remembered = effectiveAgent?.let { newSessionPrefs.modelPreference(gatewayId, it) }
+    val selectedModel = local.model.trim().ifBlank { remembered?.modelRef ?: cached?.selectedId.orEmpty() }
+    val selectedThinking = local.thinkingLevel.takeIf { local.model.isNotBlank() && it.isNotBlank() }
+      ?: remembered?.thinkingLevelFor(selectedModel)
+      ?: cached?.thinkingLevel
+      ?: "off"
+    val selectedTier = local.serviceTier?.trim()?.takeIf(String::isNotBlank) ?: "default"
+    if (selectedModel.isBlank() && cached == null) return null
+    return ModelSelection(
+      models = cached?.models.orEmpty(),
+      selectedId = selectedModel,
+      configVersion = null,
+      thinkingLevel = selectedThinking,
+      serviceTier = selectedTier,
+    )
   }
 
   @Synchronized
   fun removeGatewayLocal(gatewayId: String) {
     UUID.fromString(gatewayId)
     modelCache.removeGateway(gatewayId)
+    newSessionPrefs.removeGateway(gatewayId)
     val store = pendingStore ?: return
     listOf("composer.$gatewayId.", "composer-refs.$gatewayId.",
       "pending-input.$gatewayId.", "draft.$gatewayId.").forEach(store::removeMatchingPrefix)
@@ -446,6 +498,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     store.remove("quick-handoff.$gatewayId")
     store.remove("recent-sessions.$gatewayId")
     attachmentStore?.removeGateway(gatewayId)
+    historyCache?.removeGateway(gatewayId)
   }
 
   @Synchronized
@@ -614,10 +667,44 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       executionMode in setOf("local_checkout", "managed_worktree")) { "INVALID_EXECUTION_MODE" }
     val resolvedMode = if (projectId != null && executionMode == null)
       defaultProjectExecutionMode(projectId) else executionMode
-    val draft = LocalConversationDraft(UUID.randomUUID().toString(), agentId, "", "off", Instant.now().toString(),
+    val rememberedModel = newSessionPrefs.modelPreference(gatewayId, agentId)
+    val initialModel = rememberedModel?.modelRef.orEmpty()
+    val initialThinking = rememberedModel?.thinkingLevelFor(initialModel) ?: "off"
+    val draft = LocalConversationDraft(UUID.randomUUID().toString(), agentId, initialModel, initialThinking, Instant.now().toString(),
       projectId, resolvedMode, agentSetupLanguage)
     persistLocalDraft(gatewayId, draft)
     return draft
+  }
+
+  data class ResolvedProjectForNewSession(
+    val id: String,
+    val status: String,
+    val defaultAgentId: String?,
+    val workspaceRoot: String?,
+  )
+
+  sealed class RememberedProjectLookup {
+    data class Active(val project: ResolvedProjectForNewSession) : RememberedProjectLookup()
+    data object UnavailableOrArchived : RememberedProjectLookup()
+    data object TransientFailure : RememberedProjectLookup()
+  }
+
+  fun lookupProjectForNewSession(projectId: String): RememberedProjectLookup {
+    return try {
+      val result = JSONObject(gateway.request("/api/projects/${encode(projectId)}"))
+      if (!result.optBoolean("ok")) return RememberedProjectLookup.UnavailableOrArchived
+      val project = result.optJSONObject("project") ?: return RememberedProjectLookup.UnavailableOrArchived
+      val id = project.optString("id").trim()
+      val status = project.optString("status").trim()
+      if (id != projectId || status == "archived") return RememberedProjectLookup.UnavailableOrArchived
+      val defaultAgentId = if (project.isNull("defaultAgentId")) null else project.optString("defaultAgentId").trim().takeIf(String::isNotBlank)
+      val workspaceRoot = if (project.isNull("workspaceRoot")) null else project.optString("workspaceRoot").trim().takeIf(String::isNotBlank)
+      RememberedProjectLookup.Active(ResolvedProjectForNewSession(id, status, defaultAgentId, workspaceRoot))
+    } catch (error: GatewayHttpException) {
+      if (error.status == 404) RememberedProjectLookup.UnavailableOrArchived else RememberedProjectLookup.TransientFailure
+    } catch (_: Exception) {
+      RememberedProjectLookup.TransientFailure
+    }
   }
 
   private fun persistLocalDraft(gatewayId: String, draft: LocalConversationDraft) {
@@ -669,16 +756,29 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
   fun prepareDraftModel(conversationId: String): LocalConversationDraft {
     val current = draft(conversationId) ?: throw IllegalStateException("DRAFT_NOT_FOUND")
     if (current.model.isNotBlank()) return current
+    val gatewayId = gateway.currentProfile()?.gatewayId ?: throw IllegalStateException("NOT_PAIRED")
+    val remembered = newSessionPrefs.modelPreference(gatewayId, current.agentId)
     val raw = gateway.request("/api/models?agentId=${encode(current.agentId)}")
     val payload = JSONObject(raw).getJSONObject("payload")
     val models = payload.optJSONArray("models") ?: payload.optJSONArray("items") ?: JSONArray()
-    val chosen = payload.optString("defaultId").takeIf(String::isNotBlank)
+    val chosen = remembered?.modelRef?.takeIf(String::isNotBlank)
+      ?: payload.optString("defaultId").takeIf(String::isNotBlank)
       ?: models.optJSONObject(0)?.optString("id")?.takeIf(String::isNotBlank)
       ?: throw IllegalStateException("MODEL_UNAVAILABLE")
     val selected = (0 until models.length()).mapNotNull(models::optJSONObject).firstOrNull { it.optString("id") == chosen }
-    val thinking = selected?.optJSONObject("thinking")?.optString("initialValue")?.takeIf(String::isNotBlank) ?: "off"
+    val thinkingObj = selected?.optJSONObject("thinking")
+    val optionsArray = thinkingObj?.optJSONArray("options")
+    val options = if (optionsArray != null) {
+      (0 until optionsArray.length()).mapNotNull { optionsArray.optString(it).takeIf(String::isNotBlank) }
+    } else emptyList()
+    val initial = thinkingObj?.optString("initialValue")?.takeIf(String::isNotBlank) ?: "off"
+    val thinking = NewSessionPreferences.chooseModelThinking(
+      options = options,
+      initialValue = initial,
+      current = current.thinkingLevel.takeIf { current.model.isNotBlank() },
+      remembered = remembered?.thinkingLevelFor(chosen),
+    )
     val updated = current.copy(model = chosen, thinkingLevel = thinking)
-    val gatewayId = gateway.currentProfile()?.gatewayId ?: throw IllegalStateException("NOT_PAIRED")
     pendingStore?.write(draftKey(gatewayId, conversationId), draftJson(updated).toString())
     return updated
   }
@@ -848,12 +948,46 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       gateway.request("/api/sessions/${preview.conversationId}/shares", "POST", body.toString()))
   }
 
+  fun cachedHistory(conversationId: String): ConversationHistory? {
+    if (!conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) return null
+    val gatewayId = gateway.currentProfile()?.gatewayId ?: return null
+    val raw = historyCache?.readHead(gatewayId, conversationId) ?: return null
+    return runCatching { parseHistory(conversationId, raw) }.getOrNull()
+  }
+
   fun history(conversationId: String, before: String? = null): ConversationHistory {
     require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
     require(before == null || before.matches(Regex("[1-9][0-9]{0,15}"))) { "INVALID_HISTORY_CURSOR" }
+    val gatewayId = gateway.currentProfile()?.gatewayId
+    if (before != null) {
+      val cachedHead = if (gatewayId != null) historyCache?.readHead(gatewayId, conversationId) else null
+      val cachedTranscriptId = cachedHead?.let { extractWireTranscriptId(it) }
+      if (gatewayId != null && cachedTranscriptId != null) {
+        val cachedPage = historyCache?.readPage(gatewayId, conversationId, cachedTranscriptId, before)
+        if (cachedPage != null) {
+          runCatching { parseHistory(conversationId, cachedPage) }.getOrNull()?.let { return it }
+        }
+      }
+      val path = "/api/sessions/$conversationId/history?view=compact&limit=20&before=$before"
+      val raw = gateway.request(path)
+      val parsed = parseHistory(conversationId, raw)
+      if (gatewayId != null && !parsed.transcriptId.isNullOrBlank()) {
+        historyCache?.writePage(gatewayId, conversationId, parsed.transcriptId, before, raw)
+      }
+      return parsed
+    }
+
+    val cachedHeadRaw = if (gatewayId != null) historyCache?.readHead(gatewayId, conversationId) else null
+    val cachedToken = cachedHeadRaw?.let { extractWireSyncToken(it) }
     val path = "/api/sessions/$conversationId/history?view=compact&limit=20" +
-      (before?.let { "&before=$it" } ?: "")
-    return parseHistory(conversationId, gateway.request(path))
+      (cachedToken?.let { "&syncToken=${encode(it)}" } ?: "")
+    val raw = gateway.request(path)
+    val effectiveRaw = if (cachedHeadRaw != null) mergeIncrementalHistoryWire(cachedHeadRaw, raw) else raw
+    val parsed = parseHistory(conversationId, effectiveRaw)
+    if (gatewayId != null && parsed.transcriptId != null) {
+      historyCache?.writeHead(gatewayId, conversationId, effectiveRaw)
+    }
+    return parsed
   }
 
   fun executionDetail(conversationId: String, turnId: String): ExecutionDetail {
@@ -1051,6 +1185,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     require(pendingInput(conversationId) == null) { "INPUT_PENDING" }
     val response = JSONObject(gateway.request("/api/sessions/$conversationId", "DELETE"))
     require(response.optBoolean("deleted")) { "DELETE_FAILED" }
+    gateway.currentProfile()?.gatewayId?.let { historyCache?.removeConversation(it, conversationId) }
   }
 
   fun handoffToAgent(
@@ -1175,8 +1310,34 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     if (gatewayId != null) {
       modelCache.saveCatalog(gatewayId, effectiveAgent, models)
     }
-    if (local != null) return models.copy(selectedId = local.model.trim().ifBlank { models.selectedId },
-      thinkingLevel = local.thinkingLevel, serviceTier = local.serviceTier?.ifBlank { "default" } ?: "default")
+    if (local != null) {
+      val remembered = if (gatewayId != null) newSessionPrefs.modelPreference(gatewayId, local.agentId) else null
+      val resolvedModelId = local.model.trim().ifBlank { remembered?.modelRef ?: models.selectedId }
+      val matchedModel = models.models.firstOrNull { it.id == resolvedModelId }
+      val resolvedThinking = if (matchedModel != null) {
+        NewSessionPreferences.chooseModelThinking(
+          options = matchedModel.thinkingOptions,
+          initialValue = matchedModel.initialThinkingLevel,
+          current = local.thinkingLevel.takeIf { local.model.isNotBlank() },
+          remembered = remembered?.thinkingLevelFor(resolvedModelId),
+        )
+      } else {
+        local.thinkingLevel.takeIf { local.model.isNotBlank() && it.isNotBlank() }
+          ?: remembered?.thinkingLevelFor(resolvedModelId)
+          ?: "off"
+      }
+      if (gatewayId != null && (local.model != resolvedModelId || local.thinkingLevel != resolvedThinking) && resolvedModelId.isNotBlank()) {
+        pendingStore?.write(
+          draftKey(gatewayId, conversationId),
+          draftJson(local.copy(model = resolvedModelId, thinkingLevel = resolvedThinking)).toString(),
+        )
+      }
+      return models.copy(
+        selectedId = resolvedModelId,
+        thinkingLevel = resolvedThinking,
+        serviceTier = local.serviceTier?.ifBlank { "default" } ?: "default",
+      )
+    }
     val resolved = runCatching {
       val raw = gateway.request("/api/sessions/$conversationId/agent-config")
       applyAgentConfig(models, raw)
@@ -1219,31 +1380,52 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
   fun agents(): AgentCatalog = parseAgents(gateway.request("/api/agents"))
 
   @Synchronized
-  fun setModel(conversationId: String, model: ConversationModel, configVersion: Long?): ModelSelection {
+  fun setModel(
+    conversationId: String,
+    model: ConversationModel,
+    configVersion: Long?,
+    currentThinkingLevel: String? = null,
+    agentId: String? = null,
+  ): ModelSelection {
     require(model.id.isNotBlank()) { "INVALID_MODEL" }
     val profile = gateway.currentProfile() ?: throw IllegalStateException("NOT_PAIRED")
     require(pendingInput(conversationId) == null) { "INPUT_PENDING" }
     val local = draft(conversationId)
+    val effectiveAgentId = local?.agentId ?: agentId?.takeIf(String::isNotBlank) ?: "main"
+    val rememberedThinking = newSessionPrefs.modelPreference(profile.gatewayId, effectiveAgentId)?.thinkingLevelFor(model.id)
+    val chosenThinking = NewSessionPreferences.chooseModelThinking(
+      options = model.thinkingOptions,
+      initialValue = model.initialThinkingLevel,
+      current = currentThinkingLevel ?: local?.thinkingLevel,
+      remembered = rememberedThinking,
+    )
     if (local != null) {
-      val updated = local.copy(model = model.id, thinkingLevel = model.initialThinkingLevel)
+      val updated = local.copy(model = model.id, thinkingLevel = chosenThinking)
       pendingStore?.write(draftKey(profile.gatewayId, conversationId), draftJson(updated).toString())
-      return ModelSelection(emptyList(), model.id, null, model.initialThinkingLevel)
+      newSessionPrefs.rememberAgentModel(profile.gatewayId, local.agentId, model.id, chosenThinking)
+      return ModelSelection(emptyList(), model.id, null, chosenThinking)
     }
-    val body = JSONObject().put("model", model.id)
+    val body = JSONObject().put("model", model.id).put("thinkingLevel", chosenThinking)
     if (configVersion != null) body.put("configVersion", configVersion)
     val response = JSONObject(gateway.request("/api/sessions/$conversationId/agent-config", "PATCH", body.toString()))
     require(response.optBoolean("ok")) { "MODEL_UPDATE_FAILED" }
     val payload = response.getJSONObject("payload")
     val selectedModel = payload.getString("model")
-    val selectedThinking = payload.optString("thinkingLevel", model.initialThinkingLevel)
+    val selectedThinking = payload.optString("thinkingLevel", chosenThinking)
     val selectedTier = payload.optString("serviceTier").ifBlank { "default" }
     modelCache.saveConversation(profile.gatewayId, conversationId, selectedModel, selectedThinking, selectedTier)
+    newSessionPrefs.rememberAgentModel(profile.gatewayId, effectiveAgentId, selectedModel, selectedThinking)
     return ModelSelection(emptyList(), selectedModel, payload.getLong("configVersion"),
       selectedThinking, selectedTier)
   }
 
   @Synchronized
-  fun setThinking(conversationId: String, level: String, configVersion: Long?): ModelSelection {
+  fun setThinking(
+    conversationId: String,
+    level: String,
+    configVersion: Long?,
+    agentId: String? = null,
+  ): ModelSelection {
     require(level in setOf("off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")) {
       "INVALID_THINKING_LEVEL"
     }
@@ -1253,6 +1435,9 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       val profile = gateway.currentProfile() ?: throw IllegalStateException("NOT_PAIRED")
       pendingStore?.write(draftKey(profile.gatewayId, conversationId),
         draftJson(local.copy(thinkingLevel = level)).toString())
+      if (local.model.isNotBlank()) {
+        newSessionPrefs.rememberAgentModel(profile.gatewayId, local.agentId, local.model, level)
+      }
       return ModelSelection(emptyList(), local.model, null, level)
     }
     val body = JSONObject().put("thinkingLevel", level)
@@ -1265,6 +1450,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     val selectedTier = payload.optString("serviceTier").ifBlank { "default" }
     gateway.currentProfile()?.gatewayId?.let { gw ->
       modelCache.saveConversation(gw, conversationId, selectedModel, selectedThinking, selectedTier)
+      val effectiveAgentId = agentId?.takeIf(String::isNotBlank) ?: "main"
+      newSessionPrefs.rememberAgentModel(gw, effectiveAgentId, selectedModel, selectedThinking)
     }
     return ModelSelection(emptyList(), selectedModel, payload.getLong("configVersion"),
       selectedThinking, selectedTier)
@@ -1414,8 +1601,11 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         .put("input", JSONObject().put("content", content)
           .apply { if (refs.isNotEmpty()) put("contextRefs", contextRefs) })
     } ?: run {
-      val transcriptId = history(conversationId).transcriptId ?: throw IllegalStateException("SESSION_IDENTITY_UNAVAILABLE")
-      val configVersion = parseConfigVersion(gateway.request("/api/sessions/$conversationId/agent-config"))
+      val configRaw = gateway.request("/api/sessions/$conversationId/agent-config")
+      val configVersion = parseConfigVersion(configRaw)
+      val transcriptId = parseConfigTranscriptId(configRaw)
+        ?: history(conversationId).transcriptId
+        ?: throw IllegalStateException("SESSION_IDENTITY_UNAVAILABLE")
       JSONObject().put("kind", "append").put("clientMessageId", clientMessageId)
         .put("localAttachments", localAttachments)
         .put("expectedTranscriptId", transcriptId).put("configVersion", configVersion)
@@ -1500,8 +1690,11 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       "INPUT_PENDING"
     }
     val command = saved ?: run {
-      val transcriptId = history(conversationId).transcriptId ?: throw IllegalStateException("SESSION_IDENTITY_UNAVAILABLE")
-      val configVersion = parseModelConfig(gateway.request("/api/sessions/$conversationId/agent-config")).second
+      val configRaw = gateway.request("/api/sessions/$conversationId/agent-config")
+      val configVersion = parseModelConfig(configRaw).second
+      val transcriptId = parseConfigTranscriptId(configRaw)
+        ?: history(conversationId).transcriptId
+        ?: throw IllegalStateException("SESSION_IDENTITY_UNAVAILABLE")
       JSONObject().put("kind", "task").put("taskId", taskId).put("localAttachments", localAttachments)
         .put("clientMessageId", clientMessageId)
         .put("expectedTranscriptId", transcriptId).put("configVersion", configVersion)
@@ -1682,6 +1875,9 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     }
 
     fun parseConfigVersion(raw: String): Long = JSONObject(raw).getJSONObject("payload").getLong("configVersion")
+
+    fun parseConfigTranscriptId(raw: String): String? =
+      JSONObject(raw).getJSONObject("payload").optString("transcriptId").takeIf(String::isNotBlank)
 
     private fun parseSummaryObject(item: JSONObject): ConversationSummary {
       val id = item.getString("key")
@@ -1917,11 +2113,77 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
           )
         }
       } else emptyList()
+      val syncMode = pagination?.optString("syncMode")?.takeIf(String::isNotBlank)
+      val syncToken = pagination?.optString("syncToken")?.takeIf(String::isNotBlank)
       return ConversationHistory(conversationId, session.optString("transcriptId").takeIf(String::isNotBlank),
         parseMessages(messages), session.optString("agentId").takeIf(String::isNotBlank),
         if (hasMore) cursor else null, pagination?.optLong("revision", -1)?.takeIf { it >= 0 },
-        handoffFrom = handoffFrom, handoffs = handoffs)
+        handoffFrom = handoffFrom, handoffs = handoffs, syncMode = syncMode, syncToken = syncToken)
     }
+
+    internal fun extractWireTranscriptId(raw: String): String? = runCatching {
+      JSONObject(raw).optJSONObject("session")?.optString("transcriptId")?.takeIf(String::isNotBlank)
+    }.getOrNull()
+
+    internal fun extractWireSyncToken(raw: String): String? = runCatching {
+      val root = JSONObject(raw)
+      val messages = root.optJSONObject("session")?.optJSONArray("messages")
+      if (messages == null || messages.length() == 0) return@runCatching null
+      root.optJSONObject("pagination")?.optString("syncToken")?.takeIf(String::isNotBlank)
+    }.getOrNull()
+
+    internal fun mergeIncrementalHistoryWire(cachedRaw: String, incomingRaw: String): String = runCatching {
+      val incoming = JSONObject(incomingRaw)
+      val incomingPagination = incoming.optJSONObject("pagination") ?: return incomingRaw
+      val syncMode = incomingPagination.optString("syncMode")
+      if (syncMode != "unchanged" && syncMode != "delta") return incomingRaw
+      val incomingSession = incoming.optJSONObject("session") ?: return incomingRaw
+      val cached = JSONObject(cachedRaw)
+      val cachedSession = cached.optJSONObject("session") ?: return incomingRaw
+      val cachedPagination = cached.optJSONObject("pagination")
+      val cachedTranscript = cachedSession.optString("transcriptId")
+      val incomingTranscript = incomingSession.optString("transcriptId")
+      if (cachedTranscript.isBlank() || cachedTranscript != incomingTranscript) return incomingRaw
+
+      val cachedMessages = cachedSession.optJSONArray("messages") ?: JSONArray()
+      val mergedMessages = JSONArray()
+      val indexById = HashMap<String, Int>(cachedMessages.length())
+      for (i in 0 until cachedMessages.length()) {
+        val item = cachedMessages.getJSONObject(i)
+        val id = item.optString("id").ifBlank { item.optString("messageId") }
+        if (id.isNotBlank()) indexById[id] = mergedMessages.length()
+        mergedMessages.put(item)
+      }
+      if (syncMode == "delta") {
+        val deltaMessages = incomingSession.optJSONArray("messages") ?: JSONArray()
+        for (i in 0 until deltaMessages.length()) {
+          val item = deltaMessages.getJSONObject(i)
+          val id = item.optString("id").ifBlank { item.optString("messageId") }
+          val existingIndex = if (id.isNotBlank()) indexById[id] else null
+          if (existingIndex != null) {
+            mergedMessages.put(existingIndex, item)
+          } else {
+            if (id.isNotBlank()) indexById[id] = mergedMessages.length()
+            mergedMessages.put(item)
+          }
+        }
+      }
+
+      val mergedSession = JSONObject(incomingSession.toString())
+      mergedSession.put("messages", mergedMessages)
+      val mergedPagination = JSONObject(incomingPagination.toString())
+      if (cachedPagination != null) {
+        mergedPagination.put("hasMore", cachedPagination.optBoolean("hasMore", false))
+        val prevBefore = cachedPagination.optString("nextBeforeCursor")
+        if (prevBefore.isNotBlank()) mergedPagination.put("nextBeforeCursor", prevBefore)
+        else mergedPagination.remove("nextBeforeCursor")
+      }
+      mergedPagination.put("syncMode", "snapshot")
+      JSONObject()
+        .put("session", mergedSession)
+        .put("pagination", mergedPagination)
+        .toString()
+    }.getOrDefault(incomingRaw)
 
     fun parseExecutionDetail(turnId: String, raw: String): ExecutionDetail {
       val detail = JSONObject(raw).getJSONObject("detail")

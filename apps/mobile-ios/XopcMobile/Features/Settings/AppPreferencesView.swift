@@ -10,6 +10,7 @@ struct AppSettingsView: View {
     let onOpenAssistant: () -> Void
     let onAssistantSaved: (AssistantRecord) -> Void
     @Environment(\.locale) private var locale
+    @AppStorage(ChatAppearance.collapseLongMessagesKey) private var collapseLongMessages = ChatAppearance.defaultCollapseLongMessages
 
     var body: some View {
         List {
@@ -76,6 +77,15 @@ struct AppSettingsView: View {
                 } label: {
                     Label("外观", systemImage: "sun.max")
                 }
+                Toggle(isOn: $collapseLongMessages) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("折叠长消息", systemImage: "rectangle.compress.vertical")
+                        Text("历史消息超过一定行数时折叠显示")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("settings-collapse-long-messages")
             }
             Section("关于") {
                 NavigationLink {

@@ -56,6 +56,8 @@ export interface SideChatConfig {
 export interface SideChatView {
   id: string;
   parentConversationId: string;
+  parentTitle?: string;
+  preview?: string;
   clientInstanceId: string;
   status: SideChatStatus;
   createdAt: string;
@@ -74,6 +76,12 @@ export interface SideChatView {
   messageCount: number;
   context: SideChatContextSnapshot;
   config: SideChatConfig;
+}
+
+export interface SideChatListResult {
+  sideChats: SideChatView[];
+  limit: number;
+  serverNow: string;
 }
 
 export interface CreateSideChatInput {

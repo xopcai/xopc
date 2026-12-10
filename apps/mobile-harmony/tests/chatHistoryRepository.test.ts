@@ -24,6 +24,8 @@ describe('history cache mutation fences', () => {
     const repo = new XopcChatRepository();
     await repo.history('c');
     expect(mock.request).toHaveBeenLastCalledWith('/api/sessions/c/history?view=compact&limit=20');
+    await repo.history('c', '', '', 'v1:t:10:4:200:0-0');
+    expect(mock.request).toHaveBeenLastCalledWith('/api/sessions/c/history?view=compact&limit=20&syncToken=v1%3At%3A10%3A4%3A200%3A0-0');
     await repo.history('c', 'cursor', 't');
     expect(mock.request).toHaveBeenLastCalledWith('/api/sessions/c/history?view=compact&limit=20&before=cursor');
   });
