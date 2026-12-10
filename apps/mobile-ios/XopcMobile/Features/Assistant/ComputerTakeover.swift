@@ -325,6 +325,7 @@ struct ComputerTakeoverView: View {
 private struct ComputerTakeoverInputBar: View {
     let onSendText: (String) -> Void
     let onSendKey: (String) -> Void
+    @Environment(\.mobileTheme) private var mobileTheme
     @State private var draft = ""
 
     private let quickKeys: [(label: String, key: String)] = [
@@ -338,7 +339,10 @@ private struct ComputerTakeoverInputBar: View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
                 TextField("computer_takeover_input_placeholder", text: $draft)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(12)))
                     .submitLabel(.send)
                     .onSubmit(submit)
                     .accessibilityIdentifier("computer-takeover-text-input")
