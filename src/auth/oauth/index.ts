@@ -8,6 +8,7 @@ export * from './types.js';
 export * from './anthropic.js';
 export * from './kimi-coding.js';
 export * from './github-copilot.js';
+export * from './google-ai-ultra.js';
 export * from './google-gemini-cli.js';
 export * from './openai.js';
 export * from './xopc-cloud.js';

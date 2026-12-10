@@ -44,7 +44,14 @@ export function CapabilityServiceConnections({ use, data, language, labels, onSa
   }, { revalidateOnFocus: false });
   const eligibleIds = new Set(catalog?.services.map(service => service.providerId));
   useEffect(() => { onEditingChange?.(Boolean(provider)); return () => onEditingChange?.(false); }, [provider, onEditingChange]);
-  if (provider && inline) return <section className="overflow-hidden rounded-xl border border-edge"><ProviderSetupPanel key={provider} inline providerId={provider} row={data.builtinRows.find(row => row.id === provider)} targetUse={use} language={language} onPendingChange={setPending} onDone={() => setProvider(undefined)} onApplied={() => { void mutate(); setProvider(undefined); onSaved(); }} /></section>;
+  if (provider && inline) {
+    const currentRow = data.builtinRows.find(row => row.id === provider);
+    const brand = currentRow?.setupProfile?.brand;
+    const alternatives = brand
+      ? data.builtinRows.filter(row => row.setupProfile?.brand === brand && eligibleIds.has(row.id))
+      : [];
+    return <section className="overflow-hidden rounded-xl border border-edge"><ProviderSetupPanel key={provider} inline providerId={provider} row={currentRow} alternatives={alternatives} onChooseProvider={setProvider} targetUse={use} language={language} onPendingChange={setPending} onDone={() => setProvider(undefined)} onApplied={() => { void mutate(); setProvider(undefined); onSaved(); }} /></section>;
+  }
   return <section className="space-y-3 rounded-xl border border-edge p-4">
     <h2 className="text-sm font-semibold text-fg">{zh ? '选择服务' : 'Choose a service'}</h2>
     {data.loading || isLoading ? <Skeleton className="h-24 w-full" /> : null}

@@ -1,5 +1,6 @@
 import { anthropicOAuthProvider } from './anthropic.js';
 import { githubCopilotOAuthProvider } from './github-copilot.js';
+import { googleAiUltraOAuthProvider } from './google-ai-ultra.js';
 import { googleGeminiCliOAuthProvider } from './google-gemini-cli.js';
 import { kimiCodingOAuthProvider } from './kimi-coding.js';
 import { openaiOAuthProvider } from './openai.js';
@@ -36,6 +37,7 @@ export const OAUTH_PROVIDER_DEFINITIONS: Readonly<Record<string, OAuthProviderDe
   anthropic: definition(anthropicOAuthProvider, 'models', 'Anthropic (Claude)'),
   'kimi-coding': definition(kimiCodingOAuthProvider, 'models', 'Kimi For Coding (月之暗面)'),
   'github-copilot': definition(githubCopilotOAuthProvider, 'models'),
+  'google-ai-ultra': definition(googleAiUltraOAuthProvider, 'models', 'Google AI Ultra plan'),
   'google-gemini-cli': definition(googleGeminiCliOAuthProvider, 'models'),
   openai: definition(openaiOAuthProvider, 'models'),
 };

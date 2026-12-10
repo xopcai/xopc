@@ -46,6 +46,7 @@ export const API_TYPE_OPTIONS: { value: ApiType; label: string }[] = [
   { value: 'azure-openai-responses', label: 'Azure OpenAI' },
   { value: 'bedrock-converse-stream', label: 'AWS Bedrock' },
   { value: 'google-gemini-cli', label: 'Google Gemini CLI' },
+  { value: 'google-interactions', label: 'Google Interactions' },
   { value: 'google-vertex', label: 'Google Vertex AI' },
 ];
 

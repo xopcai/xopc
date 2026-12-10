@@ -165,7 +165,7 @@ export function renderTwoTierMcpDirectory(
     routingParts.push('For focused 1-2 step calls, use `tool_search(query, server?)` to load tools and call them directly, or `tool_search(server="<name>")` to browse a server\'s compact tool menu first.');
   }
   if (codemodeActive) {
-    routingParts.push('For batching multiple calls (`Promise.allSettled`), loops, or filtering large payloads, use `codemode` (`searchTools()` / `describeNamespace()` / `tools.<name>()`).');
+    routingParts.push('For batching multiple calls (`Promise.allSettled`), loops, or filtering large payloads, use `codemode` (`api()` / `searchTools()` / `describeNamespace()` / `tools.<name>()`).');
   }
   const intro = routingParts.join(' ');
 

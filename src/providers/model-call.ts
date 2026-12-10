@@ -69,10 +69,20 @@ export async function resolveModelCallOptions(
   }
 
   const { temperature, ...rest } = options;
+  const googleInteractionsHeaders = model.api === 'google-interactions'
+    && !Object.keys(options.headers ?? {}).some((name) => name.toLowerCase() === 'authorization')
+    ? { Authorization: `Bearer ${apiKey}` }
+    : undefined;
+  const xopcCloudHeaders = model.provider === 'xopc-cloud'
+    ? await cloudCreditBudgetHeaders()
+    : undefined;
+  const mergedHeaders = googleInteractionsHeaders || xopcCloudHeaders
+    ? { ...options.headers, ...googleInteractionsHeaders, ...xopcCloudHeaders }
+    : options.headers;
   return {
     ...rest,
     apiKey,
-    ...(model.provider === 'xopc-cloud' ? { headers: { ...options.headers, ...await cloudCreditBudgetHeaders() } } : {}),
+    ...(mergedHeaders ? { headers: mergedHeaders } : {}),
     ...(temperature !== undefined ? { temperature } : {}),
   };
 }

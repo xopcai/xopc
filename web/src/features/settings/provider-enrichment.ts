@@ -103,6 +103,14 @@ export const PROVIDER_ENRICHMENT: Record<string, ProviderEnrichment> = {
     aliases: ['vertex', 'vertex ai', 'gcp', 'google cloud'],
     envVars: ['GOOGLE_CLOUD_API_KEY', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION'],
   },
+  'google-ai-ultra': {
+    docsUrl: 'https://ai.dev/connect',
+    description: 'Google AI Ultra plan via Google OAuth — Gemini 4 Hydrogen, Neon, Carbon and Gemini 3.5 Flash-Lite on your monthly plan allowance.',
+    descriptionZh: '通过 Google OAuth 登录 Google AI Ultra 套餐，在月度额度内使用 Gemini 4 Hydrogen、Neon、Carbon 与 Gemini 3.5 Flash-Lite。',
+    bestFor: ['coding', 'reasoning', 'multimodal'],
+    freeTier: false,
+    aliases: ['google ultra', 'ai ultra', 'gemini ultra', 'google-ai-ultra', 'gemini 4'],
+  },
   'google-gemini-cli': {
     apiKeyUrl: 'https://aistudio.google.com/app/apikey',
     pricingUrl: 'https://ai.google.dev/pricing',

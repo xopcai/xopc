@@ -138,6 +138,7 @@ export function ProviderLogo({ providerId, className }: { providerId: string; cl
     case 'anthropic':
       return <AnthropicIcon {...props} />;
     case 'google':
+    case 'google-ai-ultra':
       return <GoogleAIIcon {...props} />;
     default:
       return <span className={cn('flex items-center justify-center text-2xl', className)}>🤖</span>;

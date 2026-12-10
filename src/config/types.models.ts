@@ -4,6 +4,7 @@ export type ModelApi =
   | "openai-responses"
   | "anthropic-messages"
   | "google-generative-ai"
+  | "google-interactions"
   | "github-copilot"
   | "bedrock-converse-stream"
   | "ollama";

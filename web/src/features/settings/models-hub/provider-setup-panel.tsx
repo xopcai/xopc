@@ -17,7 +17,7 @@ import type { StoredLanguage } from '@/lib/storage';
 
 import { capabilityLabels } from './capability-navigation';
 import { serviceDisplayName } from './capability-presentation';
-import { ProviderAuthMethodPicker, type ProviderAuthMethod } from './provider-auth-method';
+import { ProviderAuthMethodPicker, resolvePairedAuthProviders, type ProviderAuthMethod } from './provider-auth-method';
 import { OAuthProviderConnect } from './oauth-provider-connect';
 import { applyModelSetup, previewModelSetup } from './provider-setup-api';
 
@@ -64,16 +64,31 @@ export function ProviderSetupPanel({ providerId, row, modelIds, existingConnecti
     return () => { active = false; };
   }, [providerId, modelIds, targetUse, connectOnly, attempt]);
   useEffect(() => { onPendingChange?.(busy || oauthPending); return () => onPendingChange?.(false); }, [busy, oauthPending, onPendingChange]);
+  const pairedAuth = onChooseProvider ? resolvePairedAuthProviders(row, alternatives) : undefined;
   const supportsOAuth = row?.supportsOAuth ?? preview?.profile.credential === 'oauth';
   const supportsApiKey = row?.supportsApiKey ?? preview?.profile.credential === 'api-key';
-  const selectedAuthMethod = authMethod ?? (row?.authMode === 'oauth' || !supportsApiKey ? 'oauth' : 'api-key');
+  const selectedAuthMethod = pairedAuth
+    ? (providerId === pairedAuth.oauthProvider.id ? 'oauth' : 'api-key')
+    : (authMethod ?? (row?.authMode === 'oauth' || !supportsApiKey ? 'oauth' : 'api-key'));
   const showApiKey = supportsApiKey && selectedAuthMethod === 'api-key';
   const showOAuth = supportsOAuth && selectedAuthMethod === 'oauth';
   const isOAuthConnected = oauthConnected || connected && (row ? row.authMode === 'oauth' && row.authStatus === 'connected' : preview?.profile.credential === 'oauth');
   const replacingApiKey = row ? Boolean(row.apiKey) : preview?.profile.credential === 'api-key';
-  const authPicker = supportsApiKey && supportsOAuth && !existingConnection && !done ? <ProviderAuthMethodPicker
-    value={selectedAuthMethod} language={language} disabled={busy || oauthPending}
-    onChange={method => { setAuthMethod(method); setApiKey(''); setEditingKey(false); }}
+  const pairedHint = pairedAuth
+    ? (zh
+      ? `选择接入方式：API Key（${pairedAuth.apiKeyProvider.name}）按量计费；账号登录（${pairedAuth.oauthProvider.setupProfile?.name ?? pairedAuth.oauthProvider.name}）使用套餐月度额度。`
+      : `Choose how to connect: API Key (${pairedAuth.apiKeyProvider.name}) bills per use; Account OAuth (${pairedAuth.oauthProvider.setupProfile?.name ?? pairedAuth.oauthProvider.name}) uses your plan allowance.`)
+    : undefined;
+  const authPicker = ((supportsApiKey && supportsOAuth) || Boolean(pairedAuth)) && !existingConnection && !done ? <ProviderAuthMethodPicker
+    value={selectedAuthMethod} language={language} disabled={busy || oauthPending} hint={pairedHint}
+    onChange={method => {
+      if (pairedAuth && onChooseProvider) {
+        const nextId = method === 'oauth' ? pairedAuth.oauthProvider.id : pairedAuth.apiKeyProvider.id;
+        if (nextId !== providerId) onChooseProvider(nextId);
+        return;
+      }
+      setAuthMethod(method); setApiKey(''); setEditingKey(false);
+    }}
   /> : null;
   const handleOAuthConnected = () => {
     setConnected(true);
@@ -163,7 +178,7 @@ export function ProviderSetupPanel({ providerId, row, modelIds, existingConnecti
       {!preview && !error ? <Skeleton className="h-64 w-full rounded-xl" /> : null}
       {preview ? <>
         {authPicker}
-        {!done && alternatives.length > 1 && onChooseProvider ? <div><label className="mb-2 block text-xs text-fg-muted">{zh ? '接入方式 / 地域' : 'Access method / region'}</label><Select value={providerId} disabled={busy} aria-label={zh ? '接入方式 / 地域' : 'Access method / region'} onChange={event => onChooseProvider(event.target.value)}>{alternatives.map(option => <SelectOption key={option.id} value={option.id}>{option.setupProfile?.name ?? option.name}</SelectOption>)}</Select></div> : null}
+        {!done && !pairedAuth && alternatives.length > 1 && onChooseProvider ? <div><label className="mb-2 block text-xs text-fg-muted">{zh ? '接入方式 / 地域' : 'Access method / region'}</label><Select value={providerId} disabled={busy} aria-label={zh ? '接入方式 / 地域' : 'Access method / region'} onChange={event => onChooseProvider(event.target.value)}>{alternatives.map(option => <SelectOption key={option.id} value={option.id}>{option.setupProfile?.name ?? option.name}</SelectOption>)}</Select></div> : null}
         {done ? <p role="status" className="flex items-center gap-2 text-sm text-fg"><CheckCircle2 className="size-4" />{connectOnly ? (zh ? '服务连接已保存' : 'Connection saved') : (zh ? '所选用途配置已保存' : 'Selected model uses saved')}</p> : <>
           {showOAuth && !isOAuthConnected ? <OAuthProviderConnect providerId={providerId} displayName={title} connected={isOAuthConnected} onConnected={handleOAuthConnected} onPendingChange={setOAuthPending} /> : null}
           {connected && !editingKey ? <div role="status" className="flex items-center justify-between gap-3 rounded-xl bg-surface-inset px-4 py-3">

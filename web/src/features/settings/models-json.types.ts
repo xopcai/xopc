@@ -33,6 +33,7 @@ export type ApiType =
   | 'azure-openai-responses'
   | 'bedrock-converse-stream'
   | 'google-gemini-cli'
+  | 'google-interactions'
   | 'google-vertex';
 
 export interface ProviderConfig {

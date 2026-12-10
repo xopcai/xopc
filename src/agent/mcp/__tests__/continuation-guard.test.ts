@@ -32,8 +32,11 @@ it('pins resumed native calls and resource reads to the selected service', () =>
 it('guides empty searches without performing configuration and distinguishes resumed discovery', () => {
   const event = { toolName: 'codemode', input: { code: 'text(await searchTools("资料"))' }, content: [{ type: 'text', text: 'Output:\n[]' }] };
   expect(handlers.tool_result(event).content[1].text).toContain('mcp__my_service');
+  const apiMissEvent = { toolName: 'codemode', input: { code: 'return await api({ query: "资料" })' }, content: [{ type: 'text', text: '// nothing matches "资料"' }] };
+  expect(handlers.tool_result(apiMissEvent).content[1].text).toContain('mcp__my_service');
   state.input = undefined;
   expect(handlers.tool_result(event).content[1].text).toContain('mcp_setup discover');
+  expect(handlers.tool_result(apiMissEvent).content[1].text).toContain('mcp_setup discover');
   expect(handlers.tool_result({ ...event, isError: true })).toBeUndefined();
   expect(handlers.tool_result({ ...event, content: [{ type: 'text', text: 'Output:\n[{"name":"read"}]' }] })).toBeUndefined();
 });
