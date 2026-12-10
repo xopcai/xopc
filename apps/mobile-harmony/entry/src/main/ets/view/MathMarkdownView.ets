@@ -1,6 +1,8 @@
 import { webview } from '@kit.ArkWeb';
 import { common } from '@kit.AbilityKit';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
+import { markdownLink } from '../common/markdown';
+import { internalMessageLink } from '../common/messageLink';
 
 export interface MathMeasurement {
   revision: number;
@@ -39,7 +41,7 @@ export struct XopcMathMarkdownView {
       const value = JSON.parse(message) as MathMeasurement;
       if (value.revision !== this.revision || !this.ready) return;
       if (value.href) {
-        if (/^(https?:\/\/|xopc:\/\/)/.test(value.href)) this.onOpenLink(value.href);
+        if (internalMessageLink(value.href) || markdownLink(value.href)) this.onOpenLink(value.href);
       } else if (typeof value.height === 'number' && Number.isFinite(value.height)) {
         this.mathHeight = Math.min(8192, Math.max(24, value.height));
         this.onMeasured(value);

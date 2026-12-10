@@ -48,6 +48,35 @@ class MessageActionsTest {
     assertNull(messageLinkTarget("xopc://workspace/file?path=%2Fetc%2Fpasswd"))
     assertNull(messageLinkTarget("xopc://workspace/file?path=src%2F.%2Fmain.kt"))
     assertNull(messageLinkTarget("xopc://workspace/file?path=src%2F%2Fmain.kt"))
+    val reportUrl = "file:///Users/joyce/develop/today/today-cloud/docs/research/2026-12-10-browser-engine-comparison-codeact.html"
+    val reportTarget = messageLinkTarget(reportUrl)
+    assertEquals("workspace_file", reportTarget?.kind)
+    assertEquals("/Users/joyce/develop/today/today-cloud/docs/research/2026-12-10-browser-engine-comparison-codeact.html", reportTarget?.id)
+    assertEquals("2026-12-10-browser-engine-comparison-codeact.html", reportTarget?.title)
+    assertEquals("/Users/me/My Report.xlsx", messageLinkTarget("file://localhost/Users/me/My%20Report.xlsx")?.id)
+    assertEquals("C:/Users/me/My Report.xlsx", messageLinkTarget("file:///C:/Users/me/My%20Report.xlsx")?.id)
+    assertEquals("/Users/me/app.ts", messageLinkTarget("file:///Users/me/app.ts#L42")?.id)
+    assertEquals("/Users/me/app.ts", messageLinkTarget("file:///Users/me/app.ts:42")?.id)
+    assertEquals("/Users/me/c++.md", messageLinkTarget("file:///Users/me/c++.md")?.id)
+    assertTrue(isValidResolvableFilePath("/Users/joyce/develop/today/today-cloud/docs/research/2026-12-10-browser-engine-comparison-codeact.html"))
+    assertFalse(isValidResolvableFilePath("/etc/passwd"))
+    assertFalse(externalMessageLink(reportUrl))
+    listOf(
+      "file:///etc/passwd",
+      "file:///private",
+      "file:///Users/me/../secret.html",
+      "file:///Users/me/./a.html",
+      "file:///Users/me//a.html",
+      "file:///api/files/a.html",
+      "file:///xopc/workspace/a.html",
+      "file://evil.test/Users/me/a.html",
+      "file://user@localhost/Users/me/a.html",
+      "file://localhost:8080/Users/me/a.html",
+      "file:///Users/me/a.html?token=1",
+      "file:///Users/me/a.html#section",
+      "file:///Users/me/%ZZ.html",
+      "file:///Users/me/a.html/",
+    ).forEach { assertNull("Expected $it to be rejected", messageLinkTarget(it)) }
   }
 
   @Test fun messagePreviewThresholdsMatchHarmonyHistoryRules() {

@@ -49,6 +49,67 @@ internal fun messageNeedsPreview(role: String, text: String): Boolean {
 
 private val messageProductKinds = setOf("session", "note", "task", "project", "automation", "file", "user_assertion", "progress")
 private val messageSettingsSections = setOf("", "language", "appearance", "notifications", "about")
+private val localFileUriPattern = Regex("^file://([^/?#]*)(/[^?#]*)(?:#([^#]*))?$", RegexOption.IGNORE_CASE)
+private val localFileLineFragment = Regex("^L[1-9]\\d*$", RegexOption.IGNORE_CASE)
+private val localFileLineSuffix = Regex(":[1-9]\\d*$")
+private val localFileWindowsPrefix = Regex("^/[A-Za-z]:/")
+private val localFileWindowsDrive = Regex("^[A-Za-z]:/")
+private val localFileKnownExt = Regex(
+  "\\.(?:png|jpe?g|gif|webp|bmp|svg|heic|heif|pdf|docx?|xlsx?|pptx?|csv|tsv|txt|md|markdown|json|jsonc|json5|html?|css|scss|less|mjs?|cjs|jsx|js|tsx|ts|yaml|yml|toml|xml|zip|mp3|wav|ogg|opus|m4a|aac|flac|mp4|mov|webm|mkv|log|py|go|rs|java|kt|swift|ets|sh|sql)$",
+  RegexOption.IGNORE_CASE,
+)
+
+private fun decodePercentPath(raw: String): String? {
+  val out = java.io.ByteArrayOutputStream(raw.length)
+  var index = 0
+  while (index < raw.length) {
+    val ch = raw[index]
+    if (ch == '%') {
+      if (index + 2 >= raw.length) return null
+      val hi = raw[index + 1].digitToIntOrNull(16) ?: return null
+      val lo = raw[index + 2].digitToIntOrNull(16) ?: return null
+      out.write((hi shl 4) or lo)
+      index += 3
+    } else {
+      val bytes = ch.toString().toByteArray(Charsets.UTF_8)
+      out.write(bytes)
+      index += 1
+    }
+  }
+  return out.toString(Charsets.UTF_8.name())
+}
+
+private fun validRelativeFileSegments(value: String): Boolean =
+  value.isNotBlank() && !value.startsWith("/") && !value.endsWith("/") &&
+    value.none { it.isISOControl() || it == '\\' } &&
+    value.split('/').all { it.isNotEmpty() && it != "." && it != ".." }
+
+internal fun isValidLocalFilePath(path: String): Boolean {
+  if (path.isBlank() || path.any { it.isISOControl() || it == '\\' }) return false
+  if (path.startsWith("/api/") || path.startsWith("/xopc/") || path.endsWith("/")) return false
+  val body = when {
+    localFileWindowsDrive.containsMatchIn(path) -> path.substring(3)
+    path.startsWith("/") -> path.substring(1)
+    else -> return false
+  }
+  return validRelativeFileSegments(body) && localFileKnownExt.containsMatchIn(path)
+}
+
+internal fun isValidResolvableFilePath(path: String): Boolean =
+  validRelativeFileSegments(path) || isValidLocalFilePath(path)
+
+private fun localFileMessageTarget(value: String): ConversationTarget? {
+  val match = localFileUriPattern.matchEntire(value) ?: return null
+  val host = match.groupValues[1].lowercase()
+  if (host.isNotEmpty() && host != "localhost") return null
+  val fragment = match.groupValues[3]
+  if ('#' in value && !localFileLineFragment.matches(fragment)) return null
+  val decoded = decodePercentPath(match.groupValues[2]) ?: return null
+  val normalized = (if (localFileWindowsPrefix.containsMatchIn(decoded)) decoded.substring(1) else decoded)
+    .replace(localFileLineSuffix, "")
+  if (!isValidLocalFilePath(normalized)) return null
+  return ConversationTarget("workspace_file", normalized, normalized.substringAfterLast('/'), capabilities = listOf("open"))
+}
 
 private fun messageQuery(uri: URI): Map<String, String> {
   val raw = uri.rawQuery
@@ -70,8 +131,10 @@ private fun messageTarget(kind: String, id: String): ConversationTarget? {
 
 /** Accept only bounded in-product routes emitted by the Gateway contract. */
 internal fun messageLinkTarget(raw: String): ConversationTarget? = runCatching {
-  val value = raw.trim().replace("&amp;", "&")
+  var value = raw.trim().replace("&amp;", "&")
+  if (value.startsWith("<") && value.endsWith(">")) value = value.substring(1, value.length - 1).trim()
   if (value.any { it.isISOControl() } || '\\' in value || value.length > 4_096) return null
+  if (value.startsWith("file://", ignoreCase = true)) return localFileMessageTarget(value)
   val uri = URI(value.removePrefix("#"))
   if (uri.userInfo != null || uri.port != -1) return null
   val path = uri.path.orEmpty()
