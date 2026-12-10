@@ -1641,3 +1641,4 @@
 "computer_takeover_busy" = "The desktop is handling another takeover";
 "computer_takeover_unavailable" = "No desktop window is available for takeover";
 "computer_takeover_ended" = "Desktop takeover has ended";
+"computer_takeover_input_placeholder" = "Type text to send to desktop";

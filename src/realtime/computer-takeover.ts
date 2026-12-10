@@ -30,31 +30,71 @@ export class ComputerTakeoverRuntime {
   private readonly desktops = new Map<string, Desktop>();
   private readonly sessions = new Map<string, Handoff>();
   private readonly returned = new Map<string, { peer: Viewer; resumeInputId: string; expiresAt: number }>();
+  private readonly observed = new Map<Viewer, Map<string, string>>();
 
   constructor(private readonly deps: {
     getTarget(conversationId: string, deviceId: string): RequestedTarget | undefined;
     begin(binding: ComputerAssistanceBinding): { id: string };
     suspended(session: { conversationId: string; runId: string; assistanceId: string }): 'pending' | 'suspended' | 'ended';
     resume(input: { conversationId: string; assistanceId: string; deviceId: string; desktopConnectionId: string; targetReference: string }): string;
-    cancel?(input: { conversationId: string; assistanceId: string }): void;
+    cancel?(input: { conversationId: string; assistanceId: string; reason: CloseReason }): void;
+    onWaitingForSuspension?(conversationId: string, runId: string): void;
   }, private readonly now = Date.now) {}
 
   register(peer: ComputerTakeoverPeer): () => void {
     if (peer.role === 'desktop') this.desktops.set(peer.endpointId, peer);
     return () => {
       if (peer.role === 'desktop' && this.desktops.get(peer.endpointId) === peer) this.desktops.delete(peer.endpointId);
+      if (peer.role === 'viewer') this.observed.delete(peer);
       for (const session of this.sessions.values()) {
         if (session.viewer === peer || session.desktop === peer) this.close(session, 'ended');
       }
     };
   }
 
+  notifyAvailability(conversationId: string): void {
+    for (const [viewer, conversations] of this.observed) {
+      if (!viewer.active()) {
+        this.observed.delete(viewer);
+        continue;
+      }
+      const requestId = conversations.get(conversationId);
+      if (!requestId) continue;
+      viewer.send({
+        type: 'availability',
+        requestId,
+        conversationId,
+        available: Boolean(this.source(conversationId, viewer)),
+      });
+    }
+  }
+
+  notifySuspended(conversationId: string): void {
+    for (const session of this.sessions.values()) {
+      if (session.conversationId === conversationId && session.phase === 'ready' && this.valid(session)) {
+        this.activate(session);
+      }
+    }
+  }
+
   receive(peer: ComputerTakeoverPeer, message: ComputerTakeoverClientMessage): void {
     if (!peer.active()) return;
     const { requestId } = message;
     if (message.type === 'inspect') {
-      if (peer.role === 'viewer') peer.send({ type: 'availability', requestId, conversationId: message.conversationId,
-        available: Boolean(this.source(message.conversationId, peer)) });
+      if (peer.role === 'viewer') {
+        let map = this.observed.get(peer);
+        if (!map) {
+          map = new Map();
+          this.observed.set(peer, map);
+        }
+        map.set(message.conversationId, requestId);
+        if (map.size > 16) {
+          const oldest = map.keys().next().value;
+          if (oldest !== undefined) map.delete(oldest);
+        }
+        peer.send({ type: 'availability', requestId, conversationId: message.conversationId,
+          available: Boolean(this.source(message.conversationId, peer)) });
+      }
       return;
     }
     if (message.type === 'request') {
@@ -78,12 +118,19 @@ export class ComputerTakeoverRuntime {
       this.authorize(session, message.computerSessionId, message.targetReference);
     } else if (message.type === 'signal') {
       const signal = message.signal;
-      if (signal.type === 'offer' && peer === session.viewer && session.phase === 'accepted') session.phase = 'offered';
-      else if (signal.type === 'answer' && peer === session.desktop && session.phase === 'offered') session.phase = 'answered';
-      else if (signal.type !== 'candidate' || ['requested', 'accepted', 'releasing'].includes(session.phase)) return;
+      const canRenegotiate = session.phase === 'answered' || session.phase === 'ready' || session.phase === 'active';
+      if (signal.type === 'offer' && peer === session.viewer && (session.phase === 'accepted' || canRenegotiate)) {
+        if (session.phase === 'accepted') session.phase = 'offered';
+      } else if (signal.type === 'answer' && peer === session.desktop && (session.phase === 'offered' || canRenegotiate)) {
+        if (session.phase === 'offered') session.phase = 'answered';
+      } else if (signal.type !== 'candidate' || ['requested', 'accepted', 'releasing'].includes(session.phase)) return;
       (peer === session.viewer ? session.desktop : session.viewer).send({ type: 'signal', requestId, signal });
     } else if (message.type === 'ready' && peer === session.viewer && session.phase === 'answered') {
       session.phase = 'ready';
+      if (this.suspension(session) === 'pending') {
+        session.expiresAt = Math.min(this.now() + 90_000, session.hardDeadline);
+        this.deps.onWaitingForSuspension?.(session.conversationId, session.target.runId);
+      }
       this.activate(session);
     } else if (message.type === 'renew' && peer === session.viewer && session.phase === 'active') {
       session.expiresAt = Math.min(this.now() + COMPUTER_TAKEOVER_LEASE_MS, session.hardDeadline);
@@ -184,7 +231,7 @@ export class ComputerTakeoverRuntime {
     this.sessions.delete(session.requestId);
     if (session.assistance) {
       try {
-        this.deps.cancel?.({ conversationId: session.conversationId, assistanceId: session.assistance.id });
+        this.deps.cancel?.({ conversationId: session.conversationId, assistanceId: session.assistance.id, reason });
       } catch {
         // Always deliver the terminal closed frame even if cleanup fails.
       }

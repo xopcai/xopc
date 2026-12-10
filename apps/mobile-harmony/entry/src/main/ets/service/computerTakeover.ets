@@ -24,6 +24,12 @@ interface XopcComputerTakeoverControl {
   ok?: boolean;
 }
 
+interface XopcComputerTakeoverInputPayload {
+  type: string;
+  text?: string;
+  key?: string;
+}
+
 interface XopcComputerTakeoverWebFrame {
   type: string;
   signal?: Object;
@@ -31,6 +37,7 @@ interface XopcComputerTakeoverWebFrame {
   ice?: Object;
   dataChannel?: boolean;
   takeoverId?: string;
+  input?: XopcComputerTakeoverInputPayload;
 }
 
 @ObservedV2
@@ -105,6 +112,18 @@ export class XopcComputerTakeover implements XopcLiveWebBridge {
     this.expiresAt = Date.now() + 12000;
     this.web({ type: 'disable_input' });
     if (!this.send('return')) this.fail('unavailable');
+  }
+
+  sendText(text: string): void {
+    if (this.phase !== 'active' || !text.length) return;
+    const payload: XopcComputerTakeoverInputPayload = { type: 'type', text: text.slice(0, 512) };
+    this.web({ type: 'takeover_input', input: payload });
+  }
+
+  sendKey(key: string): void {
+    if (this.phase !== 'active' || !key.length) return;
+    const payload: XopcComputerTakeoverInputPayload = { type: 'key', key };
+    this.web({ type: 'takeover_input', input: payload });
   }
 
   close(): void {

@@ -13,8 +13,10 @@ const origin = z.url().refine(value => {
 });
 export const browserPreviewIceSchema = z.strictObject({
   iceServers: z.array(z.strictObject({
-    urls: z.array(z.string().max(512)).min(1).max(8), username: z.string().max(128), credential: z.string().max(128),
-  })).max(1),
+    urls: z.array(z.string().max(512)).min(1).max(8),
+    username: z.string().max(128).optional(),
+    credential: z.string().max(128).optional(),
+  })).max(2),
   iceTransportPolicy: z.enum(['all', 'relay']),
 });
 const quality = z.enum(['normal', 'low', 'snapshot']);

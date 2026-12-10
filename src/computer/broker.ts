@@ -693,7 +693,14 @@ export class ComputerBroker {
   }
 
   /** The caller must authorize the human operator first and stop forwarding input before releasing. */
-  async reserveTakeover(authority: ComputerPreviewAuthority): Promise<ComputerTakeoverReservation> {
+  async reserveTakeover(authority: ComputerPreviewAuthority, signal?: AbortSignal): Promise<ComputerTakeoverReservation> {
+    const quiesceDeadline = this.now() + 5_000;
+    while ((this.busy || this.stopping) && !this.takeover && this.session?.id === authority.computerSessionId
+      && this.session.status === 'ready' && !this.session.controller.signal.aborted && !signal?.aborted
+      && this.now() < quiesceDeadline) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    signal?.throwIfAborted();
     const s = this.session;
     const target = s?.target;
     if (!s || !target || !authority.target || s.id !== authority.computerSessionId || s.owner !== authority.conversationId
@@ -720,15 +727,16 @@ export class ComputerBroker {
     if (!this.host.isVisible() || this.expired(s)) reservation.controller.abort();
     if (reservation.controller.signal.aborted && this.takeover === reservation) this.takeover = undefined;
     reservation.controller.signal.throwIfAborted();
+    const liveTarget = { ...target };
     return {
-      target: { ...target },
+      target: liveTarget,
       targetReference,
       signal: reservation.controller.signal,
       validateTarget: async () => {
         this.assertTakeoverTarget(reservation, s);
         const validate = this.driver.validateTakeoverWindow ?? this.driver.validatePreviewTarget;
         if (!validate) throw new Error('COMPUTER_PREVIEW_UNSUPPORTED');
-        await validate.call(this.driver, target, reservation.controller.signal);
+        await validate.call(this.driver, liveTarget, reservation.controller.signal);
         this.assertTakeoverTarget(reservation, s);
       },
       release: async (returnToAgent = false) => {
@@ -738,7 +746,7 @@ export class ComputerBroker {
           await this.stop();
           if (this.takeover !== reservation) return;
           if (returnToAgent) this.returnedTargets.set(targetReference, {
-            owner: s.owner, target: { ...target }, name: authority.appName, expiresAt: this.now() + 300_000,
+            owner: s.owner, target: { ...liveTarget }, name: authority.appName, expiresAt: this.now() + 300_000,
           });
         } finally {
           if (this.takeover === reservation) this.takeover = undefined;

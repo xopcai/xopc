@@ -883,6 +883,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       if (isComputerControlActive(conversationId) && !isComputerLeaseTool(context.toolCall.name)) {
         return { block: true, reason: 'A desktop-control lease is active under the HCU Task Capability Envelope. Only computer_use, workspace file/browser cooperative tools, clarification, and static tool manuals are admitted until release is confirmed. Never use arbitrary shell or raw MCP to bypass a desktop refusal.' };
       }
+      browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
       if (browserStopped) return { block: true, reason: 'Waiting for the user to finish operating the browser.', terminate: true };
       if (connectionStopped) return { block: true, reason: 'Waiting for the user to connect an app.', terminate: true };
       if (clarificationStopped) return pauseForClarification(context.toolCall.id);
@@ -1034,7 +1035,8 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     const baseFinishTurn = session.agent.finishTurn;
     session.agent.finishTurn = async (context, signal): Promise<AgentTurnDecision | undefined> => {
       computerStopped ||= isComputerAssistanceSuspended(conversationId, runId);
-      if (computerStopped) return { action: 'end' };
+      browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
+      if (computerStopped || browserStopped) return { action: 'end' };
       const baseDecision = await baseFinishTurn?.(context, signal);
       if (baseDecision && baseDecision.action === 'end') return { action: 'end' };
       if (context.message && isRecoverableLengthForModel(context.message, resolvedModel)
