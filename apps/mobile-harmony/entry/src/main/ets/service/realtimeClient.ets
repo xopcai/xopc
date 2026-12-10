@@ -104,6 +104,18 @@ export class XopcRealtimeClient {
   private computerTakeoverListeners: Set<(payload: Object) => void> = new Set<(payload: Object) => void>();
   private takeoverSupported: boolean = false;
   private browserLiveListeners: Set<(event: XopcEvent) => void> = new Set<(event: XopcEvent) => void>();
+  private eventListeners: Set<(event: XopcEvent) => void> = new Set<(event: XopcEvent) => void>();
+  private gapListeners: Set<(topic: string) => void> = new Set<(topic: string) => void>();
+
+  addEventListener(listener: (event: XopcEvent) => void): () => void {
+    this.eventListeners.add(listener);
+    return (): void => { this.eventListeners.delete(listener); };
+  }
+
+  addGapListener(listener: (topic: string) => void): () => void {
+    this.gapListeners.add(listener);
+    return (): void => { this.gapListeners.delete(listener); };
+  }
 
   addSessionListener(listener: (event: XopcEvent) => void): () => void {
     this.sessionListeners.add(listener);
@@ -884,6 +896,9 @@ export class XopcRealtimeClient {
       if (event.data !== null && event.data !== undefined) {
         try {
           const applied = this.onEvent(event);
+          this.eventListeners.forEach((listener: (item: XopcEvent) => void): void => {
+            try { listener(event); } catch (_) {}
+          });
           if (event.topic === 'sessions') this.notifySessionListeners(event);
           if (event.event === 'browser.live.updated') this.notifyBrowserLiveListeners(event);
           if (applied === false) return;
@@ -947,6 +962,9 @@ export class XopcRealtimeClient {
         }
       };
       try {
+        this.gapListeners.forEach((listener: (topic: string) => void): void => {
+          try { listener(gap.topic); } catch (_) {}
+        });
         const pending: void | Promise<void> = this.onGap(gap.topic);
         if (pending instanceof Promise) {
           pending.then((): void => {

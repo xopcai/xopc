@@ -58,6 +58,7 @@ struct AssistantComposer: View {
     let canReferenceFiles: Bool
     let onSwitchAgent: (() -> Void)?
     var onOpenChatSchedule: (() -> Void)?
+    var onOpenSideChat: (() -> Void)?
     var showsVoiceCallInPanel = false
     var canStartVoiceCall = false
     var onStartVoiceCall: (() -> Void)?
@@ -135,6 +136,7 @@ struct AssistantComposer: View {
                     showsChatSchedule: onOpenChatSchedule != nil,
                     showsVoiceCall: showsVoiceCallInPanel,
                     canStartVoiceCall: canStartVoiceCall,
+                    showsSideChat: onOpenSideChat != nil,
                     onSelect: selectAction
                 )
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
@@ -581,6 +583,7 @@ struct AssistantComposer: View {
         case .chatSchedule: onOpenChatSchedule?()
         case .switchAgent: onSwitchAgent?()
         case .voiceCall: onStartVoiceCall?()
+        case .sideChat: onOpenSideChat?()
         case .noteReference, .taskReference, .fileReference:
             referenceKind = action.referenceKind ?? .note
             showingReferencePicker = true

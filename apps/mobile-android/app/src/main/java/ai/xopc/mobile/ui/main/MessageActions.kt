@@ -32,6 +32,13 @@ internal const val ASSISTANT_MESSAGE_PREVIEW_LINES = 8
 internal fun messagePreviewLineLimit(role: String): Int =
   if (role == "user") USER_MESSAGE_PREVIEW_LINES else ASSISTANT_MESSAGE_PREVIEW_LINES
 
+internal fun messagePreviewEligible(
+  collapseLongMessages: Boolean,
+  messageId: String,
+  latestMessageId: String?,
+  isPersisted: Boolean,
+): Boolean = collapseLongMessages && messageId != latestMessageId && isPersisted
+
 /** Matches the HarmonyOS compact-history rule while keeping the latest message fully expanded. */
 internal fun messageNeedsPreview(role: String, text: String): Boolean {
   val limit = messagePreviewLineLimit(role)

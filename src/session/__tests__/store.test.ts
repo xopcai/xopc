@@ -10,6 +10,8 @@ import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { DurableState } from '../../storage/sqlite/durable-state.js';
 import {
+  appendMediaToAssistantTranscriptEntry,
+  appendTranscriptEntry,
   loadCompactionSourceSnapshot,
   closeXopcDatabase,
   getSessionConfig,
@@ -79,6 +81,219 @@ describe('SessionStore', () => {
     expect(JSON.stringify(first)).not.toMatch(/private|secret|toolCalls/);
     const full = await store.getMessagePage(key, { includeContextRows: true, limit: 200 });
     expect(JSON.stringify(full)).toContain('private');
+  });
+
+  it('bounds compact history pages on ultra-long multi-turn tool sessions without skipping turns', async () => {
+    const key = '2c6943c3-432b-4747-93dc-f1d0cb6d2077';
+    // 10 turns × 101 raw rows/turn (1 user + 50 assistant/toolResult pairs) = 1,010 raw rows.
+    const messages = Array.from({ length: 10 }, (_, turn) => [
+      { role: 'user', content: `turn-${turn}`, timestamp: 1_700_000_000_000 + turn * 1000 },
+      ...Array.from({ length: 50 }, (_, step) => [
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: `step ${turn}-${step}` },
+            { type: 'toolCall', id: `call-${turn}-${step}`, name: 'read_file', arguments: { path: `f-${step}` } },
+          ],
+          timestamp: 1_700_000_000_000 + turn * 1000 + step * 2 + 1,
+        },
+        {
+          role: 'toolResult',
+          toolCallId: `call-${turn}-${step}`,
+          content: 'ok',
+          timestamp: 1_700_000_000_000 + turn * 1000 + step * 2 + 2,
+        },
+      ]).flat(),
+    ]).flat();
+    await store.saveMessages(key, messages as never, { metadata: { agentId: 'main' } });
+
+    const seenUsers: string[] = [];
+    let before: string | undefined;
+    let pageCount = 0;
+    while (true) {
+      const page = await store.getMessagePage(key, {
+        compact: true,
+        includeContextRows: true,
+        limit: 20,
+        ...(before ? { before } : {}),
+      });
+      expect(page).not.toBeNull();
+      pageCount++;
+      // Each bounded page covers at most 400 raw rows (~3 full turns of 101 rows -> <= 200 compact rows).
+      expect(page!.session.messages.length).toBeLessThanOrEqual(200);
+      const users = page!.session.messages.filter((m) => m.role === 'user').map((m) => String(m.content));
+      seenUsers.unshift(...users);
+      if (!page!.pagination.hasMore) break;
+      expect(page!.pagination.nextBeforeCursor).toBeDefined();
+      if (before !== undefined) {
+        expect(Number(page!.pagination.nextBeforeCursor)).toBeLessThan(Number(before));
+      }
+      before = page!.pagination.nextBeforeCursor;
+      expect(pageCount).toBeLessThan(20);
+    }
+
+    expect(pageCount).toBeGreaterThan(1);
+    expect(seenUsers).toEqual(Array.from({ length: 10 }, (_, turn) => `turn-${turn}`));
+  });
+
+  it('bounds a single ultra-long turn exceeding the compact raw-row cap and paginates to row zero', async () => {
+    const key = '8e370a3b-1c82-47d6-8cf0-a9103f4d8e52';
+    // 1 user row + 500 assistant/toolResult pairs = 1,001 raw rows in a single turn.
+    const messages = [
+      { role: 'user', content: 'fix all p0 issues', timestamp: 1_700_000_000_000 },
+      ...Array.from({ length: 500 }, (_, step) => [
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: `working ${step}` },
+            { type: 'toolCall', id: `single-${step}`, name: 'exec_command', arguments: { cmd: 'test' } },
+          ],
+          timestamp: 1_700_000_000_000 + step * 2 + 1,
+        },
+        {
+          role: 'toolResult',
+          toolCallId: `single-${step}`,
+          content: 'done',
+          timestamp: 1_700_000_000_000 + step * 2 + 2,
+        },
+      ]).flat(),
+    ];
+    await store.saveMessages(key, messages as never, { metadata: { agentId: 'main' } });
+
+    const collected: string[] = [];
+    let before: string | undefined;
+    let pages = 0;
+    while (true) {
+      const page = await store.getMessagePage(key, {
+        compact: true,
+        includeContextRows: true,
+        limit: 20,
+        ...(before ? { before } : {}),
+      });
+      expect(page).not.toBeNull();
+      pages++;
+      expect(page!.session.messages.length).toBeLessThanOrEqual(210);
+      collected.unshift(...page!.session.messages.map((m) => String(m.content)));
+      if (!page!.pagination.hasMore) break;
+      expect(page!.pagination.nextBeforeCursor).toBeDefined();
+      if (before !== undefined) {
+        expect(Number(page!.pagination.nextBeforeCursor)).toBeLessThan(Number(before));
+      }
+      before = page!.pagination.nextBeforeCursor;
+      expect(pages).toBeLessThan(10);
+    }
+
+    expect(pages).toBeGreaterThanOrEqual(3);
+    expect(collected[0]).toBe('fix all p0 issues');
+    expect(collected.at(-1)).toBe('working 499');
+  });
+
+  it('trims compact history pages that exceed the byte budget while preserving exact cursors', async () => {
+    const key = '0e960a1e-8542-4847-b73e-97db1958fb3d';
+    const bigReply = 'x'.repeat(250_000);
+    const messages = Array.from({ length: 10 }, (_, turn) => [
+      { role: 'user', content: `big-q-${turn}`, timestamp: 1_700_000_000_000 + turn * 10 },
+      { role: 'assistant', content: `big-a-${turn}:${bigReply}`, timestamp: 1_700_000_000_000 + turn * 10 + 1 },
+    ]).flat();
+    await store.saveMessages(key, messages as never, { metadata: { agentId: 'main' } });
+
+    const seenUsers: string[] = [];
+    let before: string | undefined;
+    let pages = 0;
+    while (true) {
+      const page = await store.getMessagePage(key, {
+        compact: true,
+        includeContextRows: true,
+        limit: 20,
+        ...(before ? { before } : {}),
+      });
+      expect(page).not.toBeNull();
+      pages++;
+      expect(Buffer.byteLength(JSON.stringify(page!.session.messages), 'utf8')).toBeLessThanOrEqual(1_500_000);
+      seenUsers.unshift(...page!.session.messages.filter((m) => m.role === 'user').map((m) => String(m.content)));
+      if (!page!.pagination.hasMore) break;
+      if (before !== undefined) {
+        expect(Number(page!.pagination.nextBeforeCursor)).toBeLessThan(Number(before));
+      }
+      before = page!.pagination.nextBeforeCursor;
+      expect(pages).toBeLessThan(10);
+    }
+
+    expect(pages).toBeGreaterThan(1);
+    expect(seenUsers).toEqual(Array.from({ length: 10 }, (_, turn) => `big-q-${turn}`));
+  });
+
+  it('supports compact history unchanged, delta, and snapshot fallback via syncToken', async () => {
+    const key = 'e6a1f9c2-7b3d-4c88-9b2a-22c4a1d0f111';
+    await store.saveMessages(key, [
+      { role: 'user', content: 'first-q', timestamp: 1_700_000_000_000 },
+      { role: 'assistant', content: 'first-a', timestamp: 1_700_000_000_001 },
+    ] as never, { metadata: { agentId: 'main' } });
+
+    const initial = await store.getMessagePage(key, { compact: true, includeContextRows: true, limit: 20 });
+    expect(initial?.pagination.syncMode).toBe('snapshot');
+    expect(initial?.pagination.syncToken).toMatch(/^v1:/);
+    expect(initial?.session.messages.map((m) => m.content)).toEqual(['first-q', 'first-a']);
+
+    // Unchanged check returns empty messages without re-sending history.
+    const unchanged = await store.getMessagePage(key, {
+      compact: true,
+      includeContextRows: true,
+      limit: 20,
+      syncToken: initial!.pagination.syncToken,
+    });
+    expect(unchanged?.pagination.syncMode).toBe('unchanged');
+    expect(unchanged?.pagination.syncToken).toBe(initial!.pagination.syncToken);
+    expect(unchanged?.session.messages).toEqual([]);
+
+    // Append a new turn -> delta returns ONLY the new turn with exact row ids.
+    appendTranscriptEntry(key, { role: 'user', content: 'second-q', timestamp: 1_700_000_001_000 } as never);
+    const secondAssistant = appendTranscriptEntry(key, { role: 'assistant', content: 'second-a', timestamp: 1_700_000_001_001 } as never);
+    const delta = await store.getMessagePage(key, {
+      compact: true,
+      includeContextRows: true,
+      limit: 20,
+      syncToken: initial!.pagination.syncToken,
+    });
+    expect(delta?.pagination.syncMode).toBe('delta');
+    expect(delta?.pagination.syncToken).not.toBe(initial!.pagination.syncToken);
+    expect(delta?.session.messages.map((m) => m.content)).toEqual(['second-q', 'second-a']);
+    expect(delta?.session.messages.map((m) => (m as { id?: string }).id)).toEqual(['row-3', 'row-4']);
+
+    // Following up with the new token returns unchanged.
+    const unchangedAfterDelta = await store.getMessagePage(key, {
+      compact: true,
+      includeContextRows: true,
+      limit: 20,
+      syncToken: delta!.pagination.syncToken,
+    });
+    expect(unchangedAfterDelta?.pagination.syncMode).toBe('unchanged');
+
+    // In-place mutation of an earlier row (e.g. attaching TTS audio) falls back to snapshot.
+    expect(appendMediaToAssistantTranscriptEntry(key, secondAssistant.entry_id, {
+      id: 'tts-1.mp3', bucket: 'tts', type: 'voice', mimeType: 'audio/mpeg', name: 'tts-1.mp3',
+      size: 12, uri: 'media://tts/tts-1.mp3', path: '/tmp/tts-1.mp3',
+    })).toBe(true);
+    const afterMutation = await store.getMessagePage(key, {
+      compact: true,
+      includeContextRows: true,
+      limit: 20,
+      syncToken: delta!.pagination.syncToken,
+    });
+    expect(afterMutation?.pagination.syncMode).toBe('snapshot');
+    expect(afterMutation?.session.messages.map((m) => m.content)).toEqual(['first-q', 'first-a', 'second-q', 'second-a']);
+
+    // Resetting the session changes transcriptId -> falls back to snapshot.
+    await store.reset(key);
+    appendTranscriptEntry(key, { role: 'user', content: 'after-reset', timestamp: 1_700_000_002_000 } as never);
+    const afterReset = await store.getMessagePage(key, {
+      compact: true,
+      includeContextRows: true,
+      limit: 20,
+      syncToken: afterMutation!.pagination.syncToken,
+    });
+    expect(afterReset?.pagination.syncMode).toBe('snapshot');
+    expect(afterReset?.session.messages.map((m) => m.content)).toEqual(['after-reset']);
   });
 
   beforeEach(async () => {

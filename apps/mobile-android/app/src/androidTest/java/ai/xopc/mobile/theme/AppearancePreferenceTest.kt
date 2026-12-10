@@ -11,6 +11,7 @@ class AppearancePreferenceTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val original = AppearancePreference.read(context)
     val originalScheme = AppearancePreference.readScheme(context)
+    val originalCollapse = AppearancePreference.readCollapseLongMessages(context)
     try {
       AppearancePreference.write(context, "dark")
       assertEquals("dark", AppearancePreference.read(context))
@@ -18,9 +19,14 @@ class AppearancePreferenceTest {
       assertEquals("light", AppearancePreference.read(context))
       AppearancePreference.writeScheme(context, "porcelain")
       assertEquals("porcelain", AppearancePreference.readScheme(context))
+      AppearancePreference.writeCollapseLongMessages(context, true)
+      assertEquals(true, AppearancePreference.readCollapseLongMessages(context))
+      AppearancePreference.writeCollapseLongMessages(context, false)
+      assertEquals(false, AppearancePreference.readCollapseLongMessages(context))
     } finally {
       AppearancePreference.write(context, original)
       AppearancePreference.writeScheme(context, originalScheme)
+      AppearancePreference.writeCollapseLongMessages(context, originalCollapse)
     }
   }
 

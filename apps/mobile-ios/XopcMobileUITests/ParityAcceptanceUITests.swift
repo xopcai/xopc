@@ -2533,6 +2533,18 @@ final class MobileLayoutParityUITests: XCTestCase {
         let timeline = app.scrollViews["chat-message-timeline"]
         let preview = app.buttons["chat-message-preview-long-ai"]
         XCTAssertTrue(timeline.waitForExistence(timeout: 8))
+        XCTAssertFalse(preview.exists)
+
+        tab("profile")
+        let toggle = app.switches["settings-collapse-long-messages"]
+        if !toggle.waitForExistence(timeout: 5) || !toggle.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.tap()
+
+        openChat()
+        XCTAssertTrue(timeline.waitForExistence(timeout: 8))
         if !preview.isHittable {
             timeline.swipeDown(velocity: .slow)
         }
@@ -2542,6 +2554,12 @@ final class MobileLayoutParityUITests: XCTestCase {
         capture("historical-assistant-preview")
         preview.tap()
         XCTAssertTrue(app.scrollViews["message-detail-content"].waitForExistence(timeout: 6))
+        app.buttons["完成"].firstMatch.tap()
+        tab("profile")
+        if !toggle.isHittable {
+            app.swipeUp()
+        }
+        toggle.tap()
     }
 
     func testFirstSentMessageAppearsBelowTheHeader() {

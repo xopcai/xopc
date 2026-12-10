@@ -201,6 +201,17 @@ final class AssistantState {
             }
         }
         do {
+            if let cached = await gateway.cachedHistory(conversationID: conversation.id) {
+                guard generation == historyGeneration, !Task.isCancelled else { return }
+                let cachedProjected = await projectHistory(cached)
+                guard generation == historyGeneration, !Task.isCancelled else { return }
+                loadedTranscriptID = cached.session.transcriptId ?? conversation.transcriptId
+                messages = cachedProjected
+                loadedHistorySeq = cached.pagination.revision
+                handoffFrom = cached.session.customData?.handoffFrom
+                handoffs = cached.session.customData?.handoffs ?? []
+                isLoadingHistory = false
+            }
             let history = try await gateway.fetchHistory(conversationID: conversation.id)
             guard generation == historyGeneration, !Task.isCancelled else { return }
             let projected = await projectHistory(history)

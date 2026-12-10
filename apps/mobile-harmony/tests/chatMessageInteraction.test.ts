@@ -23,7 +23,8 @@ describe('chat message interactions', () => {
     expect(preview).not.toContain("$r('app.string.chat_view_more')");
     for (const bubble of ['chat-user-bubble-', 'chat-assistant-card-']) {
       const card = chat.slice(chat.indexOf(`.id('${bubble}'`), chat.indexOf('.bindContextMenu', chat.indexOf(`.id('${bubble}'`)));
-      expect(card).toContain('item.item.id !== this.latestMessageId && chatMessageNeedsPreview(item.item)) this.openMessageDetail(item.item);');
+      expect(card).toContain('chatMessagePreviewEligible(item.item.id, this.latestMessageId, this.preferences.collapseLongMessages)');
+      expect(card).toContain('&& chatMessageNeedsPreview(item.item)) this.openMessageDetail(item.item);');
       expect(card).toContain('}, CHAT_MESSAGE_TAP_SLOP_VP)');
     }
   });

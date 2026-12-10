@@ -58,6 +58,8 @@ struct AppRootView: View {
     @State private var homeRetry = 0
     @State private var pendingAttention = 0
     @State private var defaultAgentID = "main"
+    @State private var availableAgentIDs: Set<String> = []
+    @State private var startingNewConversationTask: Task<Void, Never>?
     @State private var messageLinks = ChatMessageLinkRouter()
     @State private var music = GeneratedMusicPlayback.shared
     @State private var musicSourceToOpen: GeneratedMusicTrack?
@@ -590,6 +592,9 @@ struct AppRootView: View {
             sessionReadTarget = nil
             unreadState.reset(for: appState.gatewayConfiguration)
             defaultAgentID = "main"
+            availableAgentIDs = []
+            startingNewConversationTask?.cancel()
+            startingNewConversationTask = nil
         }
     }
 
@@ -628,7 +633,7 @@ struct AppRootView: View {
             realtimeVoiceCall: realtimeVoiceCall,
             conversation: appState.assistantConversation,
             assistantRecord: assistantAgent.record(using: configuration),
-            onStartConversation: appState.startConversation,
+            onStartConversation: { appState.startConversation(agentId: $0) },
             onStartScopedConversation: appState.startScopedConversation,
             onConversationUpdated: appState.updateAssistantConversation,
             onOpenConversation: { target in
@@ -1342,14 +1347,13 @@ struct AppRootView: View {
                 onSelect: { conversation in
                     appState.openFromSearch(ConversationSelection(summary: conversation))
                 },
-                onStartNew: startNew,
+                onStartNew: { startNew() },
                 onStartWithAgent: { agentID in
-                    setSidebar(false)
-                    appState.startConversation(agentId: agentID)
+                    startNew(explicitAgentID: agentID)
                 },
                 onStartProjectAgent: { project, agentID in
                     setSidebar(false)
-                    appState.openOrdinaryConversation(.projectDraft(project: project, executionMode: "local", agentId: agentID))
+                    appState.startScopedConversation(project: project, executionMode: "local_checkout", agentId: agentID)
                 },
                 assistantConversationID: assistantAgent.record(using: configuration)?.conversationId,
                 onOpenSettings: { settingsPresented = true },
@@ -1498,7 +1502,7 @@ struct AppRootView: View {
                                  if isAssistant {
                                      Task { await openAssistant(navigateToAda: true) }
                                  } else {
-                                     appState.startConversation(agentId: id)
+                                     startNew(explicitAgentID: id)
                                  }
                              },
                              onSetupChat: { prompt, language in
@@ -1557,22 +1561,11 @@ struct AppRootView: View {
             realtimeVoiceCall: realtimeVoiceCall,
             conversation: conversation,
             assistantRecord: nil,
-            onStartConversation: { agentID in
-                startSessionChat(agentID: agentID, in: tab, root: root)
-            },
-            onStartScopedConversation: { project, mode, agentID in
-                let draft: ConversationSelection = project.map {
-                    .projectDraft(project: $0, executionMode: mode, agentId: agentID)
-                } ?? .draft(agentId: agentID)
-                openSessionChat(draft, in: tab, root: root)
-            },
-            onConversationUpdated: { updated in
-                updateSessionChat(updated, sourceID: conversation?.id, route: route)
-            },
-            onOpenConversation: { target in
-                openSessionChat(target, in: tab, root: root)
-                appState.sessionPromotionRevision += 1
-            },
+            onStartConversation: { startSessionChat(agentID: $0, projectID: nil, executionMode: nil, in: tab, root: root) },
+            onStartScopedConversation: { startScopedSessionChat(project: $0, mode: $1, agentID: $2, in: tab, root: root) },
+            onConversationUpdated: { updateSessionChat($0, sourceID: conversation?.id, route: route) },
+            onOpenConversation: { openSessionChat($0, in: tab, root: root); appState.sessionPromotionRevision += 1 },
+            onStartInheritedConversation: { startSessionChat(agentID: $0, projectID: $1, executionMode: $2, in: tab, root: root) },
             onOpenSettings: { settingsPresented = true },
             onInputFocusChanged: { focused in
                 updateChatComposerFocus(focused, root: root, active: isTopOfActiveTab)
@@ -1604,12 +1597,16 @@ struct AppRootView: View {
         }
     }
 
-    private func startSessionChat(agentID: String, in tab: MobileTab, root: Bool) {
-        if root {
-            appState.startConversation(agentId: agentID)
-        } else {
-            openSessionChat(.draft(agentId: agentID), in: tab, root: false)
-        }
+    private func startSessionChat(agentID: String, projectID: String?, executionMode: String?, in tab: MobileTab, root: Bool) {
+        let draft = appState.makeDraft(agentId: agentID, executionMode: executionMode, projectId: projectID)
+        appState.rememberOrdinaryConversation(draft, recordProjectScope: true)
+        openSessionChat(draft, in: tab, root: root)
+    }
+
+    private func startScopedSessionChat(project: ProjectRecord?, mode: String?, agentID: String, in tab: MobileTab, root: Bool) {
+        let draft = appState.makeDraft(agentId: agentID, project: project, executionMode: mode)
+        appState.rememberOrdinaryConversation(draft, recordProjectScope: true)
+        openSessionChat(draft, in: tab, root: root)
     }
 
     private func updateSessionChat(_ updated: ConversationSelection, sourceID: String?, route: SessionChatRoute) {
@@ -2120,9 +2117,43 @@ struct AppRootView: View {
         appState.openSidebarDestination(route)
     }
 
-    private func startNew() {
+    private func startNew(explicitAgentID: String? = nil) {
         setSidebar(false)
-        appState.startConversation(agentId: defaultAgentID)
+        startingNewConversationTask?.cancel()
+        startingNewConversationTask = nil
+        let configuration = appState.gatewayConfiguration
+        let scope = appState.currentAccountScope
+        let prefs = appState.newSessionPreferences.read(scope: scope)
+        if prefs.lastChatScope == .none || !configuration.isUsableForNetwork {
+            let validSelectedAgent: String? = prefs.selectedAgentId.flatMap { candidate in
+                availableAgentIDs.isEmpty || availableAgentIDs.contains(candidate) ? candidate : nil
+            }
+            let agentID = NewSessionPreferences.resolveAgentID(
+                intentProject: .rememberLast,
+                explicitAgentID: explicitAgentID,
+                selectedAgentID: validSelectedAgent,
+                defaultAgentID: defaultAgentID
+            )
+            let draft = appState.makeDraft(agentId: agentID, projectId: prefs.lastChatScope.projectID)
+            appState.rememberOrdinaryConversation(draft, recordProjectScope: true)
+            appState.openOrdinaryConversation(draft)
+            return
+        }
+        let fallbackAgent = defaultAgentID
+        let knownAgents = availableAgentIDs
+        startingNewConversationTask = Task {
+            let draft = await appState.resolveNewOrdinaryDraft(
+                explicitAgentID: explicitAgentID,
+                defaultAgentID: fallbackAgent,
+                availableAgentIDs: knownAgents
+            ) { projectID in
+                try await GatewayClient(configuration: configuration).fetchProject(id: projectID)
+            }
+            guard !Task.isCancelled, configuration == appState.gatewayConfiguration else { return }
+            appState.rememberOrdinaryConversation(draft, recordProjectScope: true)
+            appState.openOrdinaryConversation(draft)
+            startingNewConversationTask = nil
+        }
     }
 
     private func openAssistant(navigateToAda: Bool) async {
@@ -2174,6 +2205,7 @@ struct AppRootView: View {
         guard let catalog = try? await GatewayClient(configuration: configuration).fetchAgents(),
               !Task.isCancelled, configuration == appState.gatewayConfiguration else { return }
         defaultAgentID = catalog.defaultId
+        availableAgentIDs = Set(catalog.agents.map { $0.id.lowercased() })
     }
 
     private func loadAttention(using configuration: GatewayConfiguration) async {

@@ -54,8 +54,19 @@ struct ProjectAssistantChat: View {
     }
 
     private func start(project: ProjectRecord?, mode: String?, agentID: String) {
-        let draft = project.map { ConversationSelection.projectDraft(project: $0, executionMode: mode, agentId: agentID) }
-            ?? .draft(agentId: agentID)
+        let scope = ComposerDraftStore.accountScope(configuration)
+        let modelPref = NewSessionPreferencesStore.shared.modelPreference(forAgent: agentID, scope: scope)
+        let draft = project.map {
+            ConversationSelection.projectDraft(
+                project: $0,
+                executionMode: mode,
+                agentId: agentID,
+                model: modelPref?.modelRef,
+                thinkingLevel: modelPref?.thinkingLevel
+            )
+        } ?? .draft(agentId: agentID, model: modelPref?.modelRef, thinkingLevel: modelPref?.thinkingLevel)
+        NewSessionPreferencesStore.shared.rememberSelectedAgent(agentID, scope: scope)
+        NewSessionPreferencesStore.shared.rememberLastChatScope(projectID: project?.id, scope: scope)
         do {
             try onSaveDraft(draft)
             self.project = project

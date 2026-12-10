@@ -28,6 +28,7 @@ protocol GatewayServing: Sendable {
         scope: ConversationHistoryScope, cursor: String?, sidebar: Bool, excluding: String?
     ) async throws -> ConversationPage?
     func fetchConversations(search: String, offset: Int) async throws -> ConversationPage
+    func cachedHistory(conversationID: String) async -> ConversationHistory?
     func fetchHistory(conversationID: String) async throws -> ConversationHistory
     func fetchContext(conversationID: String) async throws -> ConversationContextSummary
     func fetchModels(agentID: String) async throws -> ChatModelCatalog
@@ -73,6 +74,10 @@ protocol GatewayServing: Sendable {
 }
 
 extension GatewayServing {
+    func cachedHistory(conversationID _: String) async -> ConversationHistory? {
+        nil
+    }
+
     func streamTaskResults(conversationID _: String) -> AsyncThrowingStream<RunStreamEvent, Error> {
         AsyncThrowingStream { $0.finish() }
     }
@@ -143,15 +148,27 @@ struct GatewayClient: GatewayServing, Sendable {
     let configuration: GatewayConfiguration
     let session: URLSession
     let decoder: JSONDecoder
+    private let historyCacheOverride: ConversationHistoryCacheStore?
 
     init(
         configuration: GatewayConfiguration,
-        session: URLSession = .shared
+        session: URLSession = .shared,
+        historyCache: ConversationHistoryCacheStore? = nil
     ) {
         self.configuration = configuration
         self.session = session === URLSession.shared && XopcLinkLoopback.guardToken(for: configuration.baseURL) != nil
             ? XopcLinkLoopback.session : session
         decoder = JSONDecoder()
+        historyCacheOverride = historyCache
+    }
+
+    var historyCacheStore: ConversationHistoryCacheStore? {
+        if let historyCacheOverride { return historyCacheOverride }
+        return configuration.localIdentity != nil ? ConversationHistoryCacheStore.shared : nil
+    }
+
+    var historyCacheScope: String {
+        ComposerDraftStore.accountScope(identity: configuration.localIdentity ?? configuration.baseURL.absoluteString)
     }
 
     func fetchAgents() async throws -> AgentCatalog {
@@ -262,14 +279,42 @@ struct GatewayClient: GatewayServing, Sendable {
         return query
     }
 
+    func cachedHistory(conversationID: String) async -> ConversationHistory? {
+        guard let store = historyCacheStore,
+              let data = await store.readData(scope: historyCacheScope, conversationID: conversationID)
+        else { return nil }
+        return try? decoder.decode(ConversationHistory.self, from: data)
+    }
+
     func fetchHistory(conversationID: String) async throws -> ConversationHistory {
-        try await request(
+        let store = historyCacheStore
+        let scope = historyCacheScope
+        let cachedData = await store?.readData(scope: scope, conversationID: conversationID)
+        var queryItems = [
+            URLQueryItem(name: "view", value: "compact"),
+            URLQueryItem(name: "limit", value: "50")
+        ]
+        if let cachedData, let syncToken = ConversationHistoryCacheStore.extractSyncToken(from: cachedData) {
+            queryItems.append(URLQueryItem(name: "syncToken", value: syncToken))
+        }
+        let incomingData = try await requestRawJSON(
             path: "/api/sessions/\(conversationID)/history",
-            queryItems: [
-                URLQueryItem(name: "view", value: "compact"),
-                URLQueryItem(name: "limit", value: "50")
-            ]
+            queryItems: queryItems
         )
+        let effectiveData = if let cachedData {
+            ConversationHistoryCacheStore.mergeIncrementalWire(cached: cachedData, incoming: incomingData)
+        } else {
+            incomingData
+        }
+        do {
+            let decoded = try decoder.decode(ConversationHistory.self, from: effectiveData)
+            if let store, decoded.session.transcriptId != nil {
+                await store.writeData(effectiveData, scope: scope, conversationID: conversationID)
+            }
+            return decoded
+        } catch {
+            throw GatewayClientError.invalidPayload(error.localizedDescription)
+        }
     }
 
     func fetchExecutionDetail(conversationID: String, turnID: String) async throws -> ExecutionDetail {
@@ -342,15 +387,16 @@ private struct MobileConversationListResponse: Decodable, Sendable {
 }
 
 extension GatewayClient {
-    func request<Response: Decodable>(
+    func requestRawJSON(
         path: String,
         queryItems: [URLQueryItem] = [],
         method: String = "GET",
         body: Data? = nil,
         idempotencyKey: UUID? = nil,
         timeout: TimeInterval? = nil,
+        extraHeaders: [String: String] = [:],
         mapHTTPError: (@Sendable (Int, GatewayErrorPayload?) -> GatewayClientError?)? = nil
-    ) async throws -> Response {
+    ) async throws -> Data {
         let url = try makeURL(path: path, queryItems: queryItems)
         var request = URLRequest(url: url)
         if let timeout {
@@ -368,6 +414,9 @@ extension GatewayClient {
         request.setValue(Locale.preferredLanguages.first, forHTTPHeaderField: "Accept-Language")
         if !configuration.token.isEmpty {
             request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
+        }
+        for (headerKey, headerValue) in extraHeaders where !headerValue.isEmpty {
+            request.setValue(headerValue, forHTTPHeaderField: headerKey)
         }
 
         let data: Data
@@ -393,7 +442,29 @@ extension GatewayClient {
                 message: body?.message
             )
         }
+        return data
+    }
 
+    func request<Response: Decodable>(
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        method: String = "GET",
+        body: Data? = nil,
+        idempotencyKey: UUID? = nil,
+        timeout: TimeInterval? = nil,
+        extraHeaders: [String: String] = [:],
+        mapHTTPError: (@Sendable (Int, GatewayErrorPayload?) -> GatewayClientError?)? = nil
+    ) async throws -> Response {
+        let data = try await requestRawJSON(
+            path: path,
+            queryItems: queryItems,
+            method: method,
+            body: body,
+            idempotencyKey: idempotencyKey,
+            timeout: timeout,
+            extraHeaders: extraHeaders,
+            mapHTTPError: mapHTTPError
+        )
         do {
             return try decoder.decode(Response.self, from: data)
         } catch {

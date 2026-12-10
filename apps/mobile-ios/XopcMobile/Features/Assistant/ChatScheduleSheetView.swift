@@ -16,6 +16,7 @@ struct ChatScheduleSheetView: View {
     @State private var pagerProgress = PageScrollProgress()
     @State private var mode: ChatScheduleMode = .watch
     @State private var isCronMode = false
+    @State private var customCadenceExpanded = false
     @State private var intervalValueText = "15"
     @State private var intervalUnit: ChatScheduleIntervalUnit = .minutes
     @State private var cronExpr = "*/15 * * * *"
@@ -24,7 +25,7 @@ struct ChatScheduleSheetView: View {
     @State private var stopCondition = ""
     @State private var watcherAgentID = ""
     @State private var watcherModelID = ""
-    @State private var showGuardrails = false
+    @State private var showAdvanced = false
     @State private var maxRunsText = "\(ChatScheduleConstants.defaultMaxRuns)"
     @State private var expiresHoursText = "\(ChatScheduleConstants.defaultExpiresHours)"
     @State private var maxFailuresText = "\(ChatScheduleConstants.defaultMaxFailures)"
@@ -71,6 +72,60 @@ struct ChatScheduleSheetView: View {
             return AppLocalization.string("chat_schedule_watcher_model_default", locale: locale)
         }
         return models.first(where: { $0.id == watcherModelID })?.localizedName(locale) ?? watcherModelID
+    }
+
+    private var hasCustomWatchPrompt: Bool {
+        let trimmedWatch = watchPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        return mode == .watch && !trimmedWatch.isEmpty && trimmedWatch != trimmedPrompt
+    }
+
+    private var isAdvancedCustomized: Bool {
+        hasCustomWatchPrompt
+            || !watcherAgentID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !watcherModelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || maxRunsText.trimmingCharacters(in: .whitespacesAndNewlines) != "\(ChatScheduleConstants.defaultMaxRuns)"
+            || expiresHoursText.trimmingCharacters(in: .whitespacesAndNewlines) != "\(ChatScheduleConstants.defaultExpiresHours)"
+            || maxFailuresText.trimmingCharacters(in: .whitespacesAndNewlines) != "\(ChatScheduleConstants.defaultMaxFailures)"
+    }
+
+    private var showStarterTemplates: Bool {
+        activeSchedule == nil
+            && presentation.draftID == nil
+            && prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && watchPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var starterTemplates: [ChatScheduleStarterTemplate] {
+        [
+            ChatScheduleStarterTemplate(
+                id: "pr",
+                labelKey: "chat_schedule_template_pr_label",
+                systemImage: "arrow.triangle.pull",
+                mode: .watch,
+                intervalMinutes: 15,
+                promptKey: "chat_schedule_template_pr_prompt",
+                stopConditionKey: "chat_schedule_template_pr_stop"
+            ),
+            ChatScheduleStarterTemplate(
+                id: "build",
+                labelKey: "chat_schedule_template_build_label",
+                systemImage: "hammer",
+                mode: .watch,
+                intervalMinutes: 5,
+                promptKey: "chat_schedule_template_build_prompt",
+                stopConditionKey: "chat_schedule_template_build_stop"
+            ),
+            ChatScheduleStarterTemplate(
+                id: "digest",
+                labelKey: "chat_schedule_template_digest_label",
+                systemImage: "text.badge.checkmark",
+                mode: .direct,
+                intervalMinutes: 60,
+                promptKey: "chat_schedule_template_digest_prompt",
+                stopConditionKey: nil
+            )
+        ]
     }
 
     private var stopSuggestions: [ChatScheduleStopSuggestion] {
@@ -141,7 +196,7 @@ struct ChatScheduleSheetView: View {
                 }
                 .accessibilityIdentifier("chat-schedule-pager")
             }
-            .background(mobileTheme.panel)
+            .background(mobileTheme.canvas)
             .toolbar(.hidden, for: .navigationBar)
             .task {
                 seedInitialStateIfNeeded()
@@ -159,16 +214,17 @@ struct ChatScheduleSheetView: View {
                 Text("chat_schedule_delete_confirm_message")
             }
         }
-        .mobileSheetPreset(.large)
+        .mobileSheetPreset(.large, background: mobileTheme.canvas)
     }
 
     private var setupTabContent: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 18) {
                     statusBanner
+
                     if let existing = activeSchedule, existing.status != .draft, presentation.draftID == nil {
-                        ChatScheduleExistingActionsBar(
+                        ChatScheduleStatusCard(
                             schedule: existing,
                             isBusy: assistantState.chatScheduleBusy,
                             onTriggerNow: {
@@ -189,45 +245,77 @@ struct ChatScheduleSheetView: View {
                                         using: GatewayClient(configuration: configuration)
                                     )
                                 }
-                            },
-                            onRequestDelete: { confirmDelete = true }
+                            }
                         )
                     }
-                    modeSection
-                    ChatScheduleCadenceSection(
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        ChatScheduleTaskSection(
+                            mode: mode,
+                            hasCustomWatchPrompt: hasCustomWatchPrompt,
+                            skills: skills,
+                            skillDisplayNames: skillDisplayNames,
+                            watchPrompt: $watchPrompt,
+                            prompt: $prompt
+                        )
+
+                        if showStarterTemplates {
+                            ChatScheduleStarterStrip(templates: starterTemplates) { template in
+                                applyStarterTemplate(template)
+                            }
+                        }
+                    }
+
+                    ChatScheduleRulesCard(
+                        mode: $mode,
                         isCronMode: $isCronMode,
                         intervalValueText: $intervalValueText,
                         intervalUnit: $intervalUnit,
-                        cronExpr: $cronExpr
+                        cronExpr: $cronExpr,
+                        customCadenceExpanded: $customCadenceExpanded,
+                        stopCondition: $stopCondition,
+                        stopSuggestions: stopSuggestions
                     )
-                    ChatSchedulePromptsSection(
+
+                    ChatScheduleAdvancedSection(
                         mode: mode,
+                        isCustomized: isAdvancedCustomized,
+                        hasCustomWatchPrompt: hasCustomWatchPrompt,
+                        agents: nativeAgents,
+                        models: models,
                         skills: skills,
-                        skillDisplayNames: skillDisplayNames,
-                        stopSuggestions: stopSuggestions,
+                        selectedAgentLabel: selectedAgentLabel,
+                        selectedModelLabel: selectedModelLabel,
+                        isExpanded: $showAdvanced,
                         watchPrompt: $watchPrompt,
-                        prompt: $prompt,
-                        stopCondition: $stopCondition
-                    )
-                    if mode == .watch {
-                        ChatScheduleWatcherTargetSection(
-                            agents: nativeAgents,
-                            models: models,
-                            selectedAgentLabel: selectedAgentLabel,
-                            selectedModelLabel: selectedModelLabel,
-                            watcherAgentID: $watcherAgentID,
-                            watcherModelID: $watcherModelID
-                        )
-                    }
-                    ChatScheduleGuardrailsSection(
-                        isExpanded: $showGuardrails,
+                        watcherAgentID: $watcherAgentID,
+                        watcherModelID: $watcherModelID,
                         maxRunsText: $maxRunsText,
                         expiresHoursText: $expiresHoursText,
                         maxFailuresText: $maxFailuresText
                     )
+
+                    if let existing = activeSchedule, existing.status != .draft, presentation.draftID == nil {
+                        Button {
+                            confirmDelete = true
+                        } label: {
+                            Text("chat_schedule_delete_button")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(mobileTheme.danger)
+                                .frame(maxWidth: .infinity, minHeight: MobileDesignTokens.buttonHeightLg)
+                                .background(
+                                    mobileTheme.panel,
+                                    in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(assistantState.chatScheduleBusy)
+                        .accessibilityIdentifier("chat-schedule-delete")
+                    }
                 }
                 .padding(.horizontal, MobileDesignTokens.sheetPaddingX)
-                .padding(.vertical, 12)
+                .padding(.top, 12)
+                .padding(.bottom, 20)
             }
             bottomSaveBar
         }
@@ -241,7 +329,7 @@ private extension ChatScheduleSheetView {
             Text(verbatim: message)
                 .font(.caption)
                 .foregroundStyle(mobileTheme.danger)
-                .padding(10)
+                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     mobileTheme.dangerSoft,
@@ -251,65 +339,61 @@ private extension ChatScheduleSheetView {
             Text(verbatim: notice)
                 .font(.caption)
                 .foregroundStyle(mobileTheme.foreground)
-                .padding(10)
+                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    mobileTheme.input,
+                    mobileTheme.panel,
                     in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusSm), style: .continuous)
                 )
         }
     }
 
-    var modeSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("chat_schedule_mode_section")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(mobileTheme.secondary)
-            SegmentedTabs(
-                options: [
-                    SegmentOption(
-                        id: ChatScheduleMode.watch,
-                        title: "chat_schedule_mode_watch",
-                        icon: "eye",
-                        accessibilityID: "chat-schedule-mode-watch"
-                    ),
-                    SegmentOption(
-                        id: ChatScheduleMode.direct,
-                        title: "chat_schedule_mode_direct",
-                        icon: "clock",
-                        accessibilityID: "chat-schedule-mode-direct"
-                    )
-                ],
-                selected: mode,
-                label: "chat_schedule_mode_section"
-            ) { next in
-                MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
-                    mode = next
-                    validationError = nil
-                }
-            }
-            Text(mode == .watch ? "chat_schedule_mode_watch_desc" : "chat_schedule_mode_direct_desc")
-                .font(.caption)
-                .foregroundStyle(mobileTheme.tertiary)
-        }
-    }
-
     var bottomSaveBar: some View {
         let isEditingActive = activeSchedule != nil && activeSchedule?.status.isTerminal == false && presentation.draftID == nil
-        return Button {
-            Task { await save() }
-        } label: {
-            Text(isEditingActive ? "chat_schedule_save_changes" : "chat_schedule_save_enable")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(mobileTheme.onAction)
-                .frame(maxWidth: .infinity, minHeight: MobileDesignTokens.buttonHeightLg)
-                .background(mobileTheme.action, in: Capsule())
+        let buttonTitle: LocalizedStringKey = if isEditingActive {
+            "chat_schedule_save_changes"
+        } else {
+            mode == .watch ? "chat_schedule_enable_watch" : "chat_schedule_enable_direct"
         }
-        .buttonStyle(.plain)
-        .disabled(assistantState.chatScheduleBusy)
-        .padding(.horizontal, MobileDesignTokens.sheetPaddingX)
-        .padding(.vertical, 12)
-        .accessibilityIdentifier("chat-schedule-save-button")
+        return VStack(spacing: 0) {
+            Rectangle()
+                .fill(mobileTheme.border.opacity(0.45))
+                .frame(height: 0.5)
+            Button {
+                Task { await save() }
+            } label: {
+                Text(buttonTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(mobileTheme.onAction)
+                    .frame(maxWidth: .infinity, minHeight: MobileDesignTokens.buttonHeightLg)
+                    .background(mobileTheme.action, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(assistantState.chatScheduleBusy)
+            .padding(.horizontal, MobileDesignTokens.sheetPaddingX)
+            .padding(.vertical, 12)
+            .accessibilityIdentifier("chat-schedule-save-button")
+        }
+        .background(mobileTheme.canvas)
+    }
+
+    func applyStarterTemplate(_ template: ChatScheduleStarterTemplate) {
+        MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+            mode = template.mode
+            isCronMode = false
+            customCadenceExpanded = false
+            if template.intervalMinutes >= 60, template.intervalMinutes % 60 == 0 {
+                intervalUnit = .hours
+                intervalValueText = "\(template.intervalMinutes / 60)"
+            } else {
+                intervalUnit = .minutes
+                intervalValueText = "\(template.intervalMinutes)"
+            }
+            prompt = AppLocalization.string(template.promptKey, locale: locale)
+            watchPrompt = ""
+            stopCondition = template.stopConditionKey.map { AppLocalization.string($0, locale: locale) } ?? ""
+            validationError = nil
+        }
     }
 
     func seedInitialStateIfNeeded() {
@@ -318,8 +402,15 @@ private extension ChatScheduleSheetView {
         selectedTab = presentation.initialTab
         let existing = activeSchedule
         mode = presentation.mode ?? existing?.mode ?? .watch
-        prompt = presentation.prompt ?? existing?.prompt ?? ""
-        watchPrompt = presentation.watchPrompt ?? existing?.watchPrompt ?? ""
+        let rawPrompt = (presentation.prompt ?? existing?.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawWatch = (presentation.watchPrompt ?? existing?.watchPrompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if rawPrompt.isEmpty, !rawWatch.isEmpty {
+            prompt = rawWatch
+            watchPrompt = ""
+        } else {
+            prompt = rawPrompt
+            watchPrompt = (mode == .watch && !rawWatch.isEmpty && rawWatch != rawPrompt) ? rawWatch : ""
+        }
         watcherAgentID = presentation.watcherAgentID ?? existing?.watcherAgentId ?? ""
         watcherModelID = presentation.watcherModel ?? existing?.watcherModel ?? ""
         stopCondition = presentation.stopCondition ?? existing?.stopCondition ?? ""
@@ -335,6 +426,7 @@ private extension ChatScheduleSheetView {
         let rule = presentation.schedule ?? existing?.schedule
         if case let .cron(expr, _) = rule {
             isCronMode = true
+            customCadenceExpanded = true
             cronExpr = expr
         } else if case let .interval(everyMs, _) = rule {
             isCronMode = false
@@ -346,6 +438,7 @@ private extension ChatScheduleSheetView {
                 intervalUnit = .minutes
                 intervalValueText = "\(minutes)"
             }
+            customCadenceExpanded = ![5, 15, 30, 60].contains(minutes)
         }
     }
 
@@ -392,25 +485,24 @@ private extension ChatScheduleSheetView {
     func save() async {
         validationError = nil
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedPrompt.isEmpty else {
+        let trimmedWatch = watchPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectivePrompt = trimmedPrompt.isEmpty ? trimmedWatch : trimmedPrompt
+        guard !effectivePrompt.isEmpty else {
             validationError = AppLocalization.string("chat_schedule_validation_prompt_required", locale: locale)
-            return
-        }
-        if mode == .watch, watchPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            validationError = AppLocalization.string("chat_schedule_validation_watch_prompt_required", locale: locale)
             return
         }
         guard let rule = resolveScheduleRule() else { return }
         let maxRuns = Int(maxRunsText.trimmingCharacters(in: .whitespacesAndNewlines))
         let expiresHours = Double(expiresHoursText.trimmingCharacters(in: .whitespacesAndNewlines))
         let maxFailures = max(1, Int(maxFailuresText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? ChatScheduleConstants.defaultMaxFailures)
+        let effectiveWatch: String? = mode == .watch ? (trimmedWatch.isEmpty ? effectivePrompt : trimmedWatch) : nil
 
         let request = ChatScheduleSaveRequest(
             existingSchedule: presentation.draftID == nil ? activeSchedule : nil,
             draftID: presentation.draftID,
             mode: mode,
-            prompt: trimmedPrompt,
-            watchPrompt: watchPrompt,
+            prompt: effectivePrompt,
+            watchPrompt: effectiveWatch,
             watcherAgentID: watcherAgentID,
             watcherModel: watcherModelID,
             rule: rule,

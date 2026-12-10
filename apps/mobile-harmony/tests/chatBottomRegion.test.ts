@@ -428,10 +428,11 @@ describe('chat bottom region composition', () => {
     expect(actionPanel).toContain(".id('chat-action-panel')");
     expect(actionPanel).toContain(".width('25%').height(84)");
     expect(Array.from(actionPanel.matchAll(/this\.actionTile\('([^']+)'/g), match => match[1])).toEqual([
-      'photos', 'camera', 'document', 'record-voice', 'reference-note', 'reference-task', 'reference-file', 'switch-agent', 'voice-call', 'schedule',
+      'photos', 'camera', 'document', 'record-voice', 'reference-note', 'reference-task', 'reference-file', 'switch-agent', 'voice-call', 'schedule', 'side-chat',
     ]);
     expect(actionPanel).toContain('if (this.canSwitchAgent)');
     expect(actionPanel).toContain('if (this.showVoiceCall)');
+    expect(actionPanel).toContain('if (this.showSideChat)');
     expect(chat).not.toContain('chat-header-agent');
     expect(chat).toContain("if (this.canSwitchAgent) this.openSheet('agent');");
     expect(actionPanel).toContain(".accessibilityLevel(this.open ? 'auto' : 'no-hide-descendants')");

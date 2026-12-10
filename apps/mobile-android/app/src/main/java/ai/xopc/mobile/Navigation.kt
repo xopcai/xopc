@@ -89,6 +89,7 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onLoadOlderHistory = gateway::loadOlderHistory,
             onSelectConversation = gateway::selectConversation, onCreateConversation = gateway::createConversation,
             onCreateOrdinaryDraft = gateway::createOrdinaryDraft,
+            onCreateInChatDraft = gateway::createInChatDraft,
             onRestoreConversation = gateway::restoreConversation, onRetryConversation = gateway::retryConversation,
             onSelectProjectConversation = gateway::selectProjectConversation,
             onRetryChatNetwork = gateway::retryChatNetwork,

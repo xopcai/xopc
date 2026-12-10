@@ -26,7 +26,7 @@ import {
   resolveSideChatConfigForAgent,
   resolveSideChatDefaultAgentId,
 } from './defaults.js';
-import type { CreateSideChatInput, SideChatConfig, SideChatStatus, SideChatView } from './types.js';
+import type { CreateSideChatInput, SideChatConfig, SideChatListResult, SideChatSelection, SideChatStatus, SideChatView } from './types.js';
 
 const DEFAULT_IDLE_TTL_MS = 6 * 60 * 60 * 1000;
 const EXPIRED_RECORD_RETENTION_MS = 30 * 60 * 1000;
@@ -236,6 +236,33 @@ export class EphemeralSideChatManager {
 
   get(id: string, clientInstanceId: string): SideChatView {
     return this.toView(this.requireEntry(id, clientInstanceId));
+  }
+
+  async listByClient(clientInstanceId: string, parentConversationId?: string): Promise<SideChatListResult> {
+    const normalizedClientId = clientInstanceId.trim();
+    if (!normalizedClientId) {
+      throw new SideChatError('clientInstanceId is required', 'INVALID_REQUEST');
+    }
+    const normalizedParentId = parentConversationId?.trim() || undefined;
+    await this.sweepExpired();
+    const now = this.now();
+    const views = [...this.entries.values()]
+      .filter((entry) => (
+        entry.clientInstanceId === normalizedClientId
+        && entry.status !== 'closing'
+        && (!normalizedParentId || entry.parentConversationId === normalizedParentId)
+      ))
+      .sort((a, b) => Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt))
+      .map((entry) => {
+        const messages = entry.runtime.loadConversationMessages();
+        entry.messageCount = messages.length;
+        return this.toView(entry, messages);
+      });
+    return {
+      sideChats: views,
+      limit: this.maxPerClient,
+      serverNow: new Date(now).toISOString(),
+    };
   }
 
   getRuntime(id: string, clientInstanceId: string): InMemoryTranscriptRuntime {
@@ -511,16 +538,25 @@ export class EphemeralSideChatManager {
     while (this.expired.size > MAX_EXPIRED_RECORDS) this.expired.delete(this.expired.keys().next().value!);
   }
 
-  private toView(entry: SideChatEntry): SideChatView {
+  private toView(entry: SideChatEntry, preloadedMessages?: AgentMessage[]): SideChatView {
     const {
-      runtime: _runtime,
-      parentMetadata: _parentMetadata,
+      runtime,
+      parentMetadata,
       parentConfig: _parentConfig,
       workspacePath: _workspacePath,
       externalBinding: _externalBinding,
       ...view
     } = entry;
-    return structuredClone({ ...view, serverNow: new Date(this.now()).toISOString() });
+    const messages = preloadedMessages ?? runtime.loadConversationMessages();
+    const parentTitle = normalizeOptionalString(parentMetadata.name);
+    const preview = deriveSideChatPreview(messages, entry.context.selections);
+    return structuredClone({
+      ...view,
+      messageCount: messages.length,
+      ...(parentTitle ? { parentTitle } : {}),
+      ...(preview ? { preview } : {}),
+      serverNow: new Date(this.now()).toISOString(),
+    });
   }
 
   private touchEntry(entry: SideChatEntry): void {
@@ -540,6 +576,49 @@ export class EphemeralSideChatManager {
 
 function normalizeOptionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+const SIDE_CHAT_PREVIEW_MAX_CHARS = 80;
+
+function trimSideChatPreview(raw: string): string | undefined {
+  const collapsed = raw.replace(/\s+/g, ' ').trim();
+  if (!collapsed) return undefined;
+  return collapsed.length > SIDE_CHAT_PREVIEW_MAX_CHARS
+    ? `${collapsed.slice(0, SIDE_CHAT_PREVIEW_MAX_CHARS - 1).trimEnd()}…`
+    : collapsed;
+}
+
+function extractAgentMessageText(message: AgentMessage): string {
+  const content = (message as { content?: unknown }).content;
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter((part): part is { type: 'text'; text: string } => (
+      Boolean(part && typeof part === 'object' && (part as { type?: unknown }).type === 'text'
+        && typeof (part as { text?: unknown }).text === 'string')
+    ))
+    .map((part) => part.text)
+    .join(' ');
+}
+
+function deriveSideChatPreview(messages: AgentMessage[], selections: SideChatSelection[]): string | undefined {
+  const firstUser = messages.find((msg) => (msg as { role?: unknown }).role === 'user');
+  if (firstUser) {
+    const text = trimSideChatPreview(extractAgentMessageText(firstUser));
+    if (text) return text;
+  }
+  const firstSelection = selections[0];
+  if (!firstSelection) return undefined;
+  if (firstSelection.type === 'text' || firstSelection.type === 'file-range') {
+    return trimSideChatPreview(firstSelection.text);
+  }
+  if (firstSelection.type === 'message') {
+    return trimSideChatPreview(firstSelection.content);
+  }
+  if (firstSelection.type === 'diff') {
+    return trimSideChatPreview(firstSelection.path || firstSelection.label || firstSelection.diff);
+  }
+  return undefined;
 }
 
 export function parseThinkingLevel(value: unknown): ThinkingLevel | undefined {

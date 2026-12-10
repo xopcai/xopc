@@ -54,14 +54,16 @@ final class AppState {
     private(set) var gatewayProfiles: [GatewayProfile]
     private(set) var activeGatewayProfileID: String?
     private let configurationStore: GatewayConfigurationStore
+    let newSessionPreferences: NewSessionPreferencesStore
     private var gatewayRefreshTask: Task<Void, Never>?
     private var gatewayTokenExpiry: Date?
     private var gatewayTokenExpiries: [String: Date] = [:]
     private var resolvedGatewayConfigurations: [String: GatewayConfiguration] = [:]
     private nonisolated(unsafe) var lifecycleObservers: [NSObjectProtocol] = []
 
-    init(configurationStore: GatewayConfigurationStore = GatewayConfigurationStore()) {
+    init(configurationStore: GatewayConfigurationStore = GatewayConfigurationStore(), newSessionPreferences: NewSessionPreferencesStore = .shared) {
         self.configurationStore = configurationStore
+        self.newSessionPreferences = newSessionPreferences
         #if DEBUG
             let e2eConfiguration = Self.bootstrapGatewayForE2EIfNeeded(store: configurationStore)
         #endif
@@ -73,7 +75,7 @@ final class AppState {
             gatewayConfiguration = configurationStore.load()
         #endif
         selectionScope = ComposerDraftStore.accountScope(gatewayConfiguration)
-        sessionConversations[ordinaryRootRoute.slotID] = .draft(agentId: "main")
+        sessionConversations[ordinaryRootRoute.slotID] = makeInitialRootDraft()
         registerLifecycleObservers()
     }
 
@@ -110,6 +112,7 @@ final class AppState {
                 let scope = ComposerDraftStore.accountScope(identity: previousProfile.id)
                 MobileListCache.shared.remove(scope: scope)
                 await RecentConversationsStore.shared.remove(scope: scope)
+                await ConversationHistoryCacheStore.shared.remove(scope: scope)
                 listCacheRevision += 1
             }
             _ = try configurationStore.activateProfile(id: profile.id)
@@ -224,7 +227,10 @@ final class AppState {
             try configurationStore.removeProfile(id: id)
             MobileListCache.shared.remove(scope: scope)
             ChatModelOptionsCache.shared.remove(scope: scope)
-            Task { await RecentConversationsStore.shared.remove(scope: scope) }
+            Task {
+                await RecentConversationsStore.shared.remove(scope: scope)
+                await ConversationHistoryCacheStore.shared.remove(scope: scope)
+            }
             GatewayPairingService.shared.remove(profileID: id)
             gatewayTokenExpiries.removeValue(forKey: id)
             resolvedGatewayConfigurations.removeValue(forKey: id)
@@ -409,7 +415,7 @@ extension AppState {
 
 extension AppState {
     func startCapabilityChat(agentId: String, prompt: String, agentSetupLanguage: String?) {
-        let draft = ConversationSelection.draft(agentId: agentId, agentSetupLanguage: agentSetupLanguage)
+        let draft = makeDraft(agentId: agentId, agentSetupLanguage: agentSetupLanguage)
         do {
             try ComposerDraftStore().save(
                 SavedComposerDraft(text: prompt),

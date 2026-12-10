@@ -4,6 +4,7 @@ import ai.xopc.mobile.theme.themedCorners
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.GatewayProfile
 import ai.xopc.mobile.theme.AppearancePreference
+import ai.xopc.mobile.theme.LocalChatDisplayPreferences
 import ai.xopc.mobile.theme.xopcPalette
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -29,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.draw.clip
@@ -60,6 +62,7 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
   onOpenAppearance: () -> Unit, onOpenLanguage: () -> Unit = {},
   onAppearanceModeChange: (String) -> Unit,
   onColorSchemeChange: (String) -> Unit, onLanguageChange: (String) -> Unit = {}) {
+  val chatDisplay = LocalChatDisplayPreferences.current
   val context = LocalContext.current
   @Suppress("DEPRECATION")
   val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
@@ -177,6 +180,13 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
               "light" -> R.string.settings_light
               else -> R.string.settings_system
             }), true, onOpenAppearance)
+          SettingsToggleRow(
+            title = stringResource(R.string.settings_collapse_long_messages),
+            summary = stringResource(R.string.settings_collapse_long_messages_summary),
+            checked = chatDisplay.collapseLongMessages,
+            onCheckedChange = chatDisplay.onCollapseLongMessagesChange,
+            tag = "settings-collapse-long-messages",
+          )
           SettingsSectionLabel(R.string.settings_about)
           SettingsRow(stringResource(R.string.settings_about_xopc), version, true, onOpenAppAbout, "settings-about")
         }
@@ -259,5 +269,37 @@ private fun SettingsRow(title: String, summary: String, navigable: Boolean, onCl
         overflow = TextOverflow.Ellipsis)
     }
     if (navigable) ActionIcon(R.drawable.action_chevron_right, color = MaterialTheme.colorScheme.onSurfaceVariant, size = 16.dp)
+  }
+}
+
+@Composable
+private fun SettingsToggleRow(
+  title: String,
+  summary: String,
+  checked: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+  tag: String = "",
+) {
+  Row(
+    Modifier.fillMaxWidth().heightIn(min = 58.dp)
+      .clip(themedCorners(16)).background(MaterialTheme.colorScheme.surfaceContainerLow)
+      .clickable { onCheckedChange(!checked) }
+      .padding(horizontal = 16.dp, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
+        overflow = TextOverflow.Ellipsis)
+      if (summary.isNotBlank()) Text(summary, style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
+        overflow = TextOverflow.Ellipsis)
+    }
+    Switch(
+      checked = checked,
+      onCheckedChange = onCheckedChange,
+      modifier = (if (tag.isEmpty()) Modifier else Modifier.testTag(tag))
+        .semantics { contentDescription = title },
+    )
   }
 }
