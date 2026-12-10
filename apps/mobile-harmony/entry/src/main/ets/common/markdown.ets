@@ -139,7 +139,8 @@ export function markdownSpans(source: string): XopcMarkdownSpan[] {
       else push('text', token);
     } else if (token.startsWith('[') || token.startsWith('![') || token.startsWith('<')) {
       const split = token.indexOf('](');
-      const target = (token.startsWith('<') ? token.slice(1, -1) : token.slice(split + 2, -1).replace(/\\([()])/g, '$1')).replace(/\s+"[^"]*"$/, '');
+      const rawTarget = (token.startsWith('<') ? token.slice(1, -1) : token.slice(split + 2, -1).replace(/\\([()])/g, '$1')).replace(/\s+"[^"]*"$/, '').trim();
+      const target = !token.startsWith('<') && rawTarget.startsWith('<') && rawTarget.endsWith('>') ? rawTarget.slice(1, -1).trim() : rawTarget;
       const href = markdownLink(target) || (internalMessageLink(target) ? target : '');
       const label = token.startsWith('<') ? target : token.slice(token.startsWith('!') ? 2 : 1, split);
       if (token.startsWith('![') && ((href && (target.startsWith('https://') || !!internalMessageLink(target)?.path)) || /^(media:\/\/|xopc-file:|xopc-attachment:\/\/notes\/|data:image\/)/.test(target))) {

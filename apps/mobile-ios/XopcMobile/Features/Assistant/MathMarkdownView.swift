@@ -115,7 +115,7 @@ private struct MathWebContent: UIViewRepresentable {
                   let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let received = payload["revision"] as? Int, received == revision else { return }
             if let target = payload["href"] as? String, let url = URL(string: target),
-               ["https", "http", "xopc"].contains(url.scheme ?? "")
+               ChatMessageLink.resolve(target) != nil || ChatMessageLink.externalURL(url)
             {
                 parent.onOpenLink(url); return
             }

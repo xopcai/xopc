@@ -283,6 +283,33 @@ extension ChatRenderingTests {
         #expect(ChatMessageLink.resolve("https://example.com/xopc/workspace/file?path=docs/a.md") == nil)
     }
 
+    @Test func localFileURLsResolveToWorkspaceFilesAndRejectUnsafeTargets() {
+        let reportURL = "file:///Users/joyce/develop/today/today-cloud/docs/research/2026-12-10-browser-engine-comparison-codeact.html"
+        #expect(ChatMessageLink.resolve(reportURL) == .workspaceFile(
+            path: "/Users/joyce/develop/today/today-cloud/docs/research/2026-12-10-browser-engine-comparison-codeact.html"
+        ))
+        #expect(ChatMessageLink.resolve("file://localhost/Users/me/My%20Report.xlsx") == .workspaceFile(path: "/Users/me/My Report.xlsx"))
+        #expect(ChatMessageLink.resolve("file:///C:/Users/me/My%20Report.xlsx") == .workspaceFile(path: "C:/Users/me/My Report.xlsx"))
+        #expect(ChatMessageLink.resolve("file:///Users/me/app.ts#L42") == .workspaceFile(path: "/Users/me/app.ts"))
+        #expect(ChatMessageLink.resolve("file:///Users/me/app.ts:42") == .workspaceFile(path: "/Users/me/app.ts"))
+        #expect(ChatMessageLink.resolve("<file:///Users/me/My Report.html>") == .workspaceFile(path: "/Users/me/My Report.html"))
+        #expect(ChatMessageLink.externalURL(URL(string: reportURL)!) == false)
+        #expect(ChatMessageLink.resolve("file:///etc/passwd") == nil)
+        #expect(ChatMessageLink.resolve("file:///private") == nil)
+        #expect(ChatMessageLink.resolve("file:///Users/me/../secret.html") == nil)
+        #expect(ChatMessageLink.resolve("file:///Users/me/./a.html") == nil)
+        #expect(ChatMessageLink.resolve("file:///Users/me//a.html") == nil)
+        #expect(ChatMessageLink.resolve("file:///api/files/a.html") == nil)
+        #expect(ChatMessageLink.resolve("file:///xopc/workspace/a.html") == nil)
+        #expect(ChatMessageLink.resolve("file://evil.test/Users/me/a.html") == nil)
+        #expect(ChatMessageLink.resolve("file://user@localhost/Users/me/a.html") == nil)
+        #expect(ChatMessageLink.resolve("file://localhost:8080/Users/me/a.html") == nil)
+        #expect(ChatMessageLink.resolve("file:///Users/me/a.html?token=1") == nil)
+        #expect(ChatMessageLink.resolve("file:///Users/me/a.html#section") == nil)
+        #expect(ChatMessageLink.resolve("file:///Users/me/%ZZ.html") == nil)
+        #expect(ChatMessageLink.resolve("file:///Users/me/a.html/") == nil)
+    }
+
     @MainActor @Test func conversationSurfaceStreamsImmediatelyAndHidesSilentReplyPrefix() {
         let state = AssistantState()
         state.apply(.init(name: "run_start", sequence: 1, messageId: nil, delta: nil, offset: nil,
