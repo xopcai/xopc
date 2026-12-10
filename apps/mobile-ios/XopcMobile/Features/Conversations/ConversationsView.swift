@@ -312,6 +312,14 @@ struct ConversationsView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 44)
             .listRowSeparator(.hidden)
+        } else if state.hasMore {
+            Color.clear
+                .frame(height: 1)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .onAppear {
+                    Task { await state.loadMore(using: GatewayClient(configuration: configuration)) }
+                }
         }
     }
 

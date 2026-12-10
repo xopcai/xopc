@@ -93,7 +93,7 @@ export class XopcChatMediaPlayback {
         }
         if (state === 'prepared') {
           if (options?.music) player.audioInterruptMode = audio.InterruptMode.INDEPENDENT_MODE;
-          this.duration = player.duration / 1000;
+          this.duration = player.duration > 0 ? player.duration / 1000 : 0;
           onDuration?.(this.duration);
           if (options?.initialPosition) this.seek(options.initialPosition);
           if (generation !== this.generation) return;

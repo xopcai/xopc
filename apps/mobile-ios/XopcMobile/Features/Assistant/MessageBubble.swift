@@ -625,6 +625,10 @@ private final class ChatAudioPlayback {
             if duration > 0, position >= duration {
                 seek(0)
             }
+            GeneratedMusicPlayback.shared.yieldAudioSession()
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: attachment.type == "voice" ? .spokenAudio : .default)
+            try? AVAudioSession.sharedInstance().setActive(true)
+            ownsAudioSession = true
             player.play()
             isPlaying = true
         } else {
@@ -689,8 +693,13 @@ private final class ChatAudioPlayback {
     private func observe(_ player: AVPlayer, _ item: AVPlayerItem) {
         updates = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.2, preferredTimescale: 600), queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
+                guard let self else { return }
+                let itemDuration = item.duration.seconds
+                if itemDuration.isFinite, itemDuration > 0, itemDuration != self.duration {
+                    self.duration = itemDuration
+                }
                 if time.seconds.isFinite {
-                    self?.position = max(0, time.seconds)
+                    self.position = max(0, time.seconds)
                 }
             }
         }

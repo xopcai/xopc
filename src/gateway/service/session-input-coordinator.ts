@@ -1,7 +1,7 @@
 import { parseUserTurnDocument, renderUserTurnDocument, type SecretRequestView, type SessionInputControlCommand } from '@xopcai/gateway-contract';
 import crypto from 'node:crypto';
 import { consumeBrowserAssistance, finishBrowserAssistance, queueBrowserAssistance, reconcileBrowserAssistance } from '../../browser/assistance.js';
-import { cancelComputerAssistance, consumeComputerAssistanceResume, finishComputerAssistanceResume,
+import { cancelComputerAssistance, consumeComputerAssistanceResume, failStaleComputerAssistanceQueue, finishComputerAssistanceResume,
   getComputerAssistance, isComputerAssistanceInputId, queueComputerAssistanceResume,
   reconcileComputerAssistance } from '../../computer/assistance.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -295,9 +295,15 @@ export class SessionInputCoordinator {
     return id;
   }
 
+  cancelComputerFromTakeover(conversationId: string, assistanceId: string): void {
+    if (!cancelComputerAssistance(conversationId, assistanceId)) return;
+    this.publish(conversationId);
+    void this.drain(conversationId);
+  }
+
   private hasActiveComputerAssistance(conversationId: string): boolean {
     const assistance = getComputerAssistance(conversationId);
-    return assistance?.status === 'waiting' || assistance?.status === 'queued' || assistance?.status === 'resuming';
+    return assistance?.status === 'waiting' || assistance?.status === 'queued';
   }
 
   private connectionTarget(conversationId: string, runtime = this.snapshot(conversationId)): ConnectionWait | undefined {
@@ -786,10 +792,16 @@ export class SessionInputCoordinator {
         this.resumeAfter.delete(conversationId);
         const runId = crypto.randomUUID();
         const computerAssistance = getComputerAssistance(conversationId);
-        if (computerAssistance?.status === 'waiting' || computerAssistance?.status === 'resuming') return;
+        if (computerAssistance?.status === 'waiting') return;
         const resumeInputId = computerAssistance?.status === 'queued' ? computerAssistance.resumeInputId : undefined;
         const input = claimNextSessionInput(conversationId, runId, resumeInputId, Boolean(resumeInputId));
-        if (!input) return;
+        if (!input) {
+          if (resumeInputId && failStaleComputerAssistanceQueue(conversationId, resumeInputId)) {
+            this.publish(conversationId);
+            continue;
+          }
+          return;
+        }
         let allowed: boolean;
         try {
           allowed = !this.deps.beforeExecute || await this.deps.beforeExecute(input);

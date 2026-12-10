@@ -25,6 +25,7 @@ type Pending = {
   accepted: boolean;
   aligned: boolean;
   channelOpen: boolean;
+  activatePending: boolean;
   active: boolean;
   finishing: boolean;
   timer?: ReturnType<typeof setTimeout>;
@@ -58,15 +59,10 @@ export class ComputerTakeoverHost {
     } else if (message.type === 'signal' && session.accepted) {
       if (session.media) session.media.signal(message.signal);
       else if (session.signals.length < 64) session.signals.push(message.signal);
-      else this.close();
-    } else if (message.type === 'activate' && session.reservation && session.channelOpen && session.aligned) {
-      this.armLease(session);
-      void this.input.driver.focusTakeoverWindow(session.reservation.target, session.controller.signal).then(() => {
-        if (!session.finishing && !session.controller.signal.aborted && this.input.available()) {
-          session.active = true;
-          session.media?.sendControl(JSON.stringify({ type: 'active', requestId: session.id }));
-        } else this.close();
-      }).catch(() => this.close());
+      else void this.finish(session, false, true);
+    } else if (message.type === 'activate' && session.reservation) {
+      if (session.channelOpen && session.aligned) this.activate(session);
+      else session.activatePending = true;
     } else if (message.type === 'lease') {
       this.armLease(session);
     } else if (message.type === 'release') {
@@ -90,7 +86,7 @@ export class ComputerTakeoverHost {
       return;
     }
     const session: Pending = { id, send, controller: new AbortController(), signals: [], accepted: false, aligned: false,
-      channelOpen: false, active: false, finishing: false, sequence: 0, clicking: false, lastClickAt: 0 };
+      channelOpen: false, activatePending: false, active: false, finishing: false, sequence: 0, clicking: false, lastClickAt: 0 };
     this.session = session;
     const zh = this.input.language().startsWith('zh');
     try {
@@ -117,6 +113,22 @@ export class ComputerTakeoverHost {
     }
   }
 
+  private activate(session: Pending): void {
+    if (!session.reservation || !session.channelOpen || !session.aligned || session.active || session.finishing) return;
+    session.activatePending = false;
+    this.armLease(session);
+    void this.input.driver.focusTakeoverWindow(session.reservation.target, session.controller.signal).then(() => {
+      if (!session.finishing && !session.controller.signal.aborted && this.input.available()) {
+        session.active = true;
+        session.media?.sendControl(JSON.stringify({ type: 'active', requestId: session.id }));
+      } else {
+        void this.finish(session, false, true);
+      }
+    }).catch(() => {
+      void this.finish(session, false, true);
+    });
+  }
+
   private armLease(session: Pending): void {
     clearTimeout(session.timer);
     session.timer = setTimeout(() => { void this.finish(session, false, true); }, COMPUTER_TAKEOVER_LEASE_MS).unref();
@@ -139,6 +151,7 @@ export class ComputerTakeoverHost {
         onConnection: open => {
           session.channelOpen = open;
           if (!open || !session.aligned) void this.finish(session, false, true);
+          else if (session.activatePending) this.activate(session);
         },
         onFailure: () => { void this.finish(session, false, true); },
         onControl: text => { void this.click(session, reservation, text); },

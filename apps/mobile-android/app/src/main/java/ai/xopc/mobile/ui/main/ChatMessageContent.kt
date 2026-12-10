@@ -820,7 +820,7 @@ private fun AudioMessagePreview(source: Uri, onError: () -> Unit) {
         playing = false
         positionMs = durationMs
       }
-      native.setOnSeekCompleteListener { positionMs = it.currentPosition }
+      native.setOnSeekCompleteListener { runCatching { positionMs = it.currentPosition } }
       native.setDataSource(context, source, XopcLinkLoopback.playerHeaders(source.toString()))
       native.prepareAsync()
     } catch (_: Exception) {
@@ -830,7 +830,7 @@ private fun AudioMessagePreview(source: Uri, onError: () -> Unit) {
   }
   LaunchedEffect(player, playing) {
     while (playing) {
-      player?.let { positionMs = it.currentPosition }
+      player?.let { runCatching { positionMs = it.currentPosition } }
       delay(200)
     }
   }
@@ -847,7 +847,8 @@ private fun AudioMessagePreview(source: Uri, onError: () -> Unit) {
         onValueChangeFinished = {
           scrubMs?.let { target ->
             positionMs = target.toInt()
-            ready.seekTo(positionMs.toLong(), MediaPlayer.SEEK_CLOSEST)
+            runCatching { ready.seekTo(positionMs.toLong(), MediaPlayer.SEEK_CLOSEST) }
+              .onFailure { latestError() }
           }
           scrubMs = null
         },
@@ -858,11 +859,16 @@ private fun AudioMessagePreview(source: Uri, onError: () -> Unit) {
       Text("${videoPlaybackTime(positionMs)} / ${videoPlaybackTime(durationMs)}",
         style = MaterialTheme.typography.labelMedium)
       OutlinedButton(onClick = {
-        if (playing) ready.pause() else {
-          if (durationMs > 0 && positionMs >= durationMs) ready.seekTo(0)
-          ready.start()
+        runCatching {
+          if (playing) ready.pause() else {
+            if (durationMs > 0 && positionMs >= durationMs) ready.seekTo(0)
+            ready.start()
+          }
+          playing = !playing
+        }.onFailure {
+          playing = false
+          latestError()
         }
-        playing = !playing
       }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("message-audio-toggle")) {
         Text(stringResource(if (playing) R.string.message_audio_pause else R.string.message_audio_play))
       }

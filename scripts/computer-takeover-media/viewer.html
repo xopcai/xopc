@@ -25,7 +25,7 @@
   let peer, channel, oldColor, pending, firstFrame, began, timeout, serial = 0, frameCallbacks = 0;
   let signalQueue = Promise.resolve();
   const send = value => ws.send(JSON.stringify(value));
-  function fail(error) { status.textContent = 'FAILED ' + String(error); button.disabled = true; clearTimeout(timeout); }
+  function fail(error) { status.textContent = 'FAILED ' + String(error); button.disabled = true; clearTimeout(timeout); clearInterval(fallbackPoller); }
   ws.onopen = () => { status.textContent = 'Signaling connected. Waiting for capture…'; };
   ws.onerror = () => fail('signaling error');
   ws.onclose = () => { if (!samples.length) fail('signaling disconnected'); };
@@ -37,6 +37,7 @@
   }
   function onFrame(now) {
     frameCallbacks++;
+    clearInterval(fallbackPoller);
     video.requestVideoFrameCallback(onFrame);
     checkPixel(now);
   }
@@ -58,7 +59,7 @@
     else void report().catch(fail);
   }
   // Some ArkWeb builds only schedule video-frame callbacks for composited video.
-  setInterval(() => { if (!frameCallbacks) checkPixel(performance.now()); }, 16);
+  const fallbackPoller = setInterval(() => { if (!frameCallbacks) checkPixel(performance.now()); }, 16);
   function click() {
     const seq = ++serial;
     pending = { seq, at: performance.now(), ack: false };
@@ -82,7 +83,8 @@
       presentation: frameCallbacks ? 'video-frame-callback' : 'canvas-polling',
       samples,
     };
-    if (summary.codec !== 'video/H264') throw new Error('H.264 did not negotiate: ' + JSON.stringify(summary));
+    clearInterval(fallbackPoller);
+    if (String(summary.codec || '').toLowerCase() !== 'video/h264') throw new Error('H.264 did not negotiate: ' + JSON.stringify(summary));
     if (peer.getConfiguration().iceTransportPolicy === 'relay' && (summary.localCandidate !== 'relay' || summary.remoteCandidate !== 'relay')) {
       throw new Error('Forced TURN did not use two relay candidates');
     }

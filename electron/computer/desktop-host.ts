@@ -149,6 +149,7 @@ export class DesktopEndpointHost {
   async stopPreviewControl(subscriptionId: string): Promise<void> {
     const sessionId = this.preview.controlSession(subscriptionId);
     if (this.broker.previewAuthority()?.computerSessionId !== sessionId) throw new Error('COMPUTER_PREVIEW_REVOKED');
+    this.takeovers.close();
     await this.broker.stop();
     this.preview.sync();
   }
@@ -204,14 +205,22 @@ export class DesktopEndpointHost {
   }
   async setComputerAllAppAccess(allowed: boolean) {
     await this.accessPolicy.setAll(allowed);
-    if (!allowed) await this.broker.revokeUnauthorizedApps(appId => this.accessPolicy.allows(appId));
+    if (!allowed) {
+      const hadPreview = Boolean(this.broker.previewAuthority());
+      await this.broker.revokeUnauthorizedApps(appId => this.accessPolicy.allows(appId));
+      if (hadPreview && !this.broker.previewAuthority()) this.takeovers.close();
+    }
     return this.computerAccess();
   }
   async setComputerAppAccess(appId: string, allowed: boolean) {
     const apps = allowed ? await this.broker.listAppsForSettings() : [];
     if (allowed && !apps.some(item => item.appId === appId)) throw new Error('COMPUTER_APP_NOT_FOUND');
     const authorizedAppIds = await this.accessPolicy.set(appId, allowed);
-    if (!allowed) await this.broker.revokeUnauthorizedApps(boundAppId => this.accessPolicy.allows(boundAppId));
+    if (!allowed) {
+      const hadPreview = Boolean(this.broker.previewAuthority());
+      await this.broker.revokeUnauthorizedApps(boundAppId => this.accessPolicy.allows(boundAppId));
+      if (hadPreview && !this.broker.previewAuthority()) this.takeovers.close();
+    }
     return { authorizedAppIds, apps };
   }
   async deviceFolders() {

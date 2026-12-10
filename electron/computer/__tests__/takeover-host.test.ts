@@ -67,4 +67,41 @@ describe('Computer Takeover on the desktop', () => {
     stopped.resolve();
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'released', requestId }));
   });
+
+  it('activates when activate arrives before control_open', async () => {
+    const requestId = randomUUID();
+    const conversationId = randomUUID();
+    const computerSessionId = randomUUID();
+    const targetReference = randomUUID();
+    const target = { appId: 'fixture', pid: 1, processIdentity: 'p', windowId: '3', width: 800, height: 600, geometryRevision: 'g' };
+    const controller = new AbortController();
+    const authority = { target, runId: 'agent-run', appName: 'Fixture', computerSessionId, conversationId };
+    const reserve = vi.fn(async () => ({ target, targetReference, signal: controller.signal, validateTarget: vi.fn(async () => {}), release: vi.fn(async () => {}) }));
+    const focus = vi.fn(async () => {});
+    const send = vi.fn();
+    const channel = { close: vi.fn(), sendControl: vi.fn(), signal: vi.fn() };
+    let capture: Parameters<typeof startComputerTakeoverMedia>[0] | undefined;
+    vi.mocked(startComputerTakeoverMedia).mockImplementation(async options => {
+      capture = options;
+      options.onCaptureSize?.(640, 480);
+      return channel;
+    });
+    const host = new ComputerTakeoverHost({
+      broker: { previewAuthority: () => authority, reserveTakeover: reserve } as unknown as ComputerBroker,
+      driver: { prepareTakeoverWindow: vi.fn(async () => {}), focusTakeoverWindow: focus, clickTakeoverWindow: vi.fn(async () => {}) } as unknown as NativeHcuDriver,
+      window: () => ({ isDestroyed: () => false }) as BrowserWindow,
+      available: () => true,
+      language: () => 'en',
+    });
+
+    host.receive({ type: 'requested', requestId, conversationId, runId: authority.runId, viewer: 'Harmony' }, send);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'authorized', requestId, computerSessionId, targetReference }));
+    host.receive({ type: 'accepted', requestId, ice: { iceServers: [], iceTransportPolicy: 'all' } }, send);
+    await vi.waitFor(() => expect(capture).toBeDefined());
+    host.receive({ type: 'activate', requestId }, send);
+    expect(focus).not.toHaveBeenCalled();
+    capture!.onConnection(true);
+    await vi.waitFor(() => expect(channel.sendControl).toHaveBeenCalledWith(JSON.stringify({ type: 'active', requestId })));
+    expect(focus).toHaveBeenCalledOnce();
+  });
 });

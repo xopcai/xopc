@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
 import type { BrowserPreviewIce, BrowserPreviewSignal } from '@xopcai/realtime-protocol';
@@ -41,13 +40,15 @@ export async function startComputerTakeoverMedia(options: ComputerTakeoverMediaO
     width: 1280, height: 720, show: false, focusable: false, skipTaskbar: true,
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/computer-takeover-media.cjs'),
-      partition: `computer-takeover-${randomUUID()}`,
+      partition: 'computer-takeover-private',
       contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, offscreen: true,
     },
   });
   worker.webContents.setFrameRate(30);
   const session = worker.webContents.session;
   const { port1, port2 } = new MessageChannelMain();
+  let port2Transferred = false;
+  let statsTimer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
   let checking = false;
 
@@ -55,11 +56,13 @@ export async function startComputerTakeoverMedia(options: ComputerTakeoverMediaO
     if (closed) return;
     closed = true;
     clearInterval(watchdog);
+    clearTimeout(statsTimer);
     options.signal.removeEventListener('abort', cancelled);
     session.setPermissionCheckHandler(() => false);
     session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     session.setDisplayMediaRequestHandler(null);
     port1.close();
+    if (!port2Transferred) port2.close();
     if (!worker.isDestroyed()) worker.destroy();
   }
 
@@ -78,7 +81,8 @@ export async function startComputerTakeoverMedia(options: ComputerTakeoverMediaO
       else if (data?.type === 'control_open' || data?.type === 'control_closed') {
         options.onConnection(data.type === 'control_open');
         if (options.onStats && data.type === 'control_open') {
-          setTimeout(() => { if (!closed) port1.postMessage({ type: 'stats' }); }, 3000);
+          clearTimeout(statsTimer);
+          statsTimer = setTimeout(() => { if (!closed) port1.postMessage({ type: 'stats' }); }, 3000);
         }
       }
       else if (data?.type === 'stats') options.onStats?.(data.rows);
@@ -123,6 +127,7 @@ export async function startComputerTakeoverMedia(options: ComputerTakeoverMediaO
       if (closed) return;
       await worker.webContents.executeJavaScript('0', true);
       if (closed) return;
+      port2Transferred = true;
       worker.webContents.postMessage('computer-takeover:media', { sourceId, ice: options.ice }, [port2]);
     })()]);
     options.signal.throwIfAborted();

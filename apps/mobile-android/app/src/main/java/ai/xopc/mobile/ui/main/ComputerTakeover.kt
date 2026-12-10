@@ -173,6 +173,13 @@ private class ComputerTakeoverState(
     closePort()
   }
 
+  fun onDisconnected() {
+    available = false
+    if (phase != TakeoverPhase.Hidden && phase != TakeoverPhase.Error) {
+      fail("ended", notify = false)
+    }
+  }
+
   fun dismiss() {
     send("close")
     reset(TakeoverPhase.Hidden)
@@ -233,8 +240,7 @@ internal fun ComputerTakeoverHost(
   LaunchedEffect(realtime, state, connected) {
     if (state == null || realtime == null) return@LaunchedEffect
     if (!connected) {
-      state.dismiss()
-      state.inspect()
+      state.onDisconnected()
       return@LaunchedEffect
     }
     launch(start = CoroutineStart.UNDISPATCHED) { realtime.computerTakeoverMessages.collect(state::receive) }

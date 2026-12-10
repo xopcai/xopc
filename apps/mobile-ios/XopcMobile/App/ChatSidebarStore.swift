@@ -258,6 +258,25 @@ final class ChatSidebarStore: ObservableObject {
     }
 }
 
+extension ChatSidebarStore {
+    func removeConversation(id: String) {
+        pinnedSessions.removeAll { $0.id == id }
+        inboxSessions.removeAll { $0.id == id }
+        let archivedBefore = archivedConversations.count
+        archivedConversations.removeAll { $0.id == id }
+        if archivedConversations.count < archivedBefore, let offset = archivedNextOffset {
+            archivedNextOffset = max(0, offset - (archivedBefore - archivedConversations.count))
+        }
+        for idx in projectGroups.indices {
+            let before = projectGroups[idx].sessions.count
+            projectGroups[idx].sessions.removeAll { $0.id == id }
+            if projectGroups[idx].sessions.count < before {
+                projectGroups[idx].sessionTotal = max(projectGroups[idx].sessions.count, projectGroups[idx].sessionTotal - 1)
+            }
+        }
+    }
+}
+
 private extension ChatSidebarStore {
     func loadProjectsFallback(
         gateway: GatewayClient, assistantID: String?, recentFallback: [ConversationSummary]
@@ -299,19 +318,6 @@ private extension ChatSidebarStore {
             return sorted
         }
         return SidebarOrdering.orderItems(sorted, order: layouts["inbox"]?.itemIds, idOf: \.key)
-    }
-
-    func removeConversation(id: String) {
-        pinnedSessions.removeAll { $0.id == id }
-        inboxSessions.removeAll { $0.id == id }
-        archivedConversations.removeAll { $0.id == id }
-        for idx in projectGroups.indices {
-            let before = projectGroups[idx].sessions.count
-            projectGroups[idx].sessions.removeAll { $0.id == id }
-            if projectGroups[idx].sessions.count < before {
-                projectGroups[idx].sessionTotal = max(projectGroups[idx].sessions.count, projectGroups[idx].sessionTotal - 1)
-            }
-        }
     }
 
     func updateStatus(id: String, status: String, source: ConversationSummary) {

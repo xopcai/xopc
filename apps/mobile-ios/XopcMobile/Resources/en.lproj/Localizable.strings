@@ -1621,6 +1621,12 @@
 "仅允许本次" = "Allow once";
 
 "无法删除对话" = "Could not delete the conversation";
+"分享媒体" = "Share media";
+"分享文本" = "Share text";
+"无法播放，重试" = "Unable to play, retry";
+"无法播放视频" = "Unable to play video";
+"播放音频" = "Play audio";
+"正在加载音频…" = "Loading audio…";
 
 "computer_takeover_open" = "Control desktop window";
 "computer_takeover_window" = "Desktop window";

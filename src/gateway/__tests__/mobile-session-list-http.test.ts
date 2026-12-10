@@ -78,13 +78,14 @@ it('serves mobile cursor pages and ordered sidebar previews alongside the legacy
       .run('project', 'Project', 'project', now, now);
     const stale = seed('Current stale', { updatedAt: 1, projectId: 'project' });
     const projectNew = seed('Project recent', { updatedAt: now + 6, projectId: 'project' });
+    const projectUnranked = seed('Project unranked', { updatedAt: now + 7, projectId: 'project' });
     replaceSidebarLayout('project:project', [stale, projectNew], 0);
     replaceSidebarLayout('inbox', [pinned[1]!, archived, empty], 0);
-    const sidebar = await fetch(`${base}/api/sidebar/chat-list?sessionPreviewLimit=1&inboxLimit=1&inboxOffset=1&includeConversationId=${stale}`, { headers });
+    const sidebar = await fetch(`${base}/api/sidebar/chat-list?sessionPreviewLimit=2&inboxLimit=2&inboxOffset=3&includeConversationId=${stale}`, { headers });
     expect(sidebar.status).toBe(200);
     expect(await sidebar.json()).toMatchObject({
-      projects: { items: [{ project: { id: 'project' }, sessions: [{ key: stale }], sessionTotal: 2, sessionHasMore: true }] },
-      inbox: { items: [{ key: archived }], offset: 1, limit: 1, hasMore: true },
+      projects: { items: [{ project: { id: 'project' }, sessions: [{ key: projectUnranked }, { key: stale }], sessionTotal: 3, sessionHasMore: true }] },
+      inbox: { items: [{ key: pinned[1] }, { key: archived }], offset: 3, limit: 2, hasMore: true },
       layouts: { 'project:project': { itemIds: [stale, projectNew], revision: 1 } },
     });
   } finally {

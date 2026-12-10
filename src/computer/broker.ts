@@ -159,7 +159,9 @@ export class ComputerBroker {
     this.timer.unref?.();
   }
   private expired(s: Session): boolean {
-    return this.now() - s.createdAt >= this.config.maxSessionDurationMs || this.now() - s.touchedAt >= this.config.idleGrantTtlMs;
+    if (this.now() - s.createdAt >= this.config.maxSessionDurationMs) return true;
+    if (this.takeover?.sessionId === s.id) return false;
+    return this.now() - s.touchedAt >= this.config.idleGrantTtlMs;
   }
   private result(s: Session): BrokerResult {
     const boundTargets = [...s.targets.entries()].map(([targetKey, t]) => ({
@@ -656,8 +658,11 @@ export class ComputerBroker {
       s.controller.abort();
     }
     if (!this.stopping) this.stopping = (!takeover && retainDriver && this.driver.idle ? this.driver.idle() : this.driver.stop())
-      .then(() => { if (takeover && !takeover.agentReleased && this.takeover === takeover) this.takeover = undefined; })
-      .finally(() => { this.stopping = undefined; this.host.onStateChange?.(); });
+      .finally(() => {
+        if (takeover && !takeover.agentReleased && this.takeover === takeover) this.takeover = undefined;
+        this.stopping = undefined;
+        this.host.onStateChange?.();
+      });
     return this.stopping;
   }
   async cancel(command: ComputerCommand): Promise<void> {
@@ -704,7 +709,13 @@ export class ComputerBroker {
     const stopped = this.stop();
     const reservation = { sessionId: s.id, controller: new AbortController(), agentReleased: false };
     this.takeover = reservation;
-    await stopped;
+    try {
+      await stopped;
+    } catch (error) {
+      if (this.takeover === reservation) this.takeover = undefined;
+      throw error;
+    }
+    s.touchedAt = this.now();
     reservation.agentReleased = true;
     if (!this.host.isVisible() || this.expired(s)) reservation.controller.abort();
     if (reservation.controller.signal.aborted && this.takeover === reservation) this.takeover = undefined;
@@ -723,12 +734,15 @@ export class ComputerBroker {
       release: async (returnToAgent = false) => {
         if (this.takeover !== reservation) return;
         if (returnToAgent) this.assertTakeoverTarget(reservation, s);
-        await this.stop();
-        if (this.takeover !== reservation) return;
-        if (returnToAgent) this.returnedTargets.set(targetReference, {
-          owner: s.owner, target: { ...target }, name: authority.appName, expiresAt: this.now() + 300_000,
-        });
-        this.takeover = undefined;
+        try {
+          await this.stop();
+          if (this.takeover !== reservation) return;
+          if (returnToAgent) this.returnedTargets.set(targetReference, {
+            owner: s.owner, target: { ...target }, name: authority.appName, expiresAt: this.now() + 300_000,
+          });
+        } finally {
+          if (this.takeover === reservation) this.takeover = undefined;
+        }
       },
     };
   }
