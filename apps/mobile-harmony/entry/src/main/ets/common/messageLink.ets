@@ -6,6 +6,7 @@ const PRODUCT_PAGES: Record<string, string> = {
 };
 
 const SETTINGS_SECTIONS: string[] = ['', 'language', 'appearance', 'notifications', 'about'];
+const LOCAL_FILE_EXT: RegExp = /\.(?:png|jpe?g|gif|webp|bmp|svg|heic|heif|pdf|docx?|xlsx?|pptx?|csv|tsv|txt|md|markdown|json|jsonc|json5|html?|css|scss|less|mjs?|cjs|jsx|js|tsx|ts|yaml|yml|toml|xml|zip|mp3|wav|ogg|opus|m4a|aac|flac|mp4|mov|webm|mkv|log|py|go|rs|java|kt|swift|ets|sh|sql)$/i;
 
 function validRelativeSegments(value: string): boolean {
   if (!value || value.startsWith('/') || value.endsWith('/') || /[\u0000-\u001f\u007f\\]/.test(value)) return false;
@@ -16,10 +17,35 @@ function validSingleId(value: string): boolean {
   return !!value && value !== '.' && value !== '..' && !/[\u0000-\u001f\u007f\\/]/.test(value);
 }
 
+function localFileMessageLink(target: string): XopcMessageLink | undefined {
+  const match = /^file:\/\/([^/?#]*)(\/[^?#]*)(?:#([^#]*))?$/i.exec(target);
+  if (!match) return undefined;
+  const host = match[1].toLowerCase();
+  if (host && host !== 'localhost') return undefined;
+  const fragment = match[3] ?? '';
+  if (target.includes('#') && !/^L[1-9]\d*$/i.test(fragment)) return undefined;
+  let decoded = '';
+  try {
+    decoded = decodeURIComponent(match[2]);
+  } catch (_) {
+    return undefined;
+  }
+  if (!decoded || /[\u0000-\u001f\u007f\\]/.test(decoded)) return undefined;
+  let normalized = /^\/[A-Za-z]:\//.test(decoded) ? decoded.slice(1) : decoded;
+  normalized = normalized.replace(/:[1-9]\d*$/, '');
+  if (normalized.startsWith('/api/') || normalized.startsWith('/xopc/') || normalized.endsWith('/')) return undefined;
+  const body = /^[A-Za-z]:\//.test(normalized) ? normalized.slice(3)
+    : normalized.startsWith('/') ? normalized.slice(1) : '';
+  if (!body || !validRelativeSegments(body) || !LOCAL_FILE_EXT.test(normalized)) return undefined;
+  return { kind: 'file', page: '', itemId: '', path: normalized };
+}
+
 export function internalMessageLink(raw: string): XopcMessageLink | undefined {
   if (!raw || raw.length > 4096 || /[\u0000-\u001f\u007f\\]/.test(raw)) return undefined;
   try {
-    const target = raw.trim().replace(/&amp;/g, '&');
+    let target = raw.trim().replace(/&amp;/g, '&');
+    if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1).trim();
+    if (/^file:\/\//i.test(target)) return localFileMessageLink(target);
     if (/^xopc:\/\/[^/?#]*[@:]/.test(target)) return undefined;
     if (target.startsWith('xopc-file:')) {
       const encoded = target.slice('xopc-file:'.length);
