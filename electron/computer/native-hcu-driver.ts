@@ -35,6 +35,9 @@ const GuiBatchResponseSchema = GuiBatchOutcomeSchema.extend({
     index: z.number().int().nonnegative(),
     dispatch: z.enum(['notStarted', 'started', 'completed', 'unknown']),
   })),
+  window: z.object({
+    bounds: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }),
+  }).nullable().optional(),
 });
 
 function guiBatchDidNotDispatch(response: z.infer<typeof GuiBatchResponseSchema>, expectedSteps: number): boolean {
@@ -744,10 +747,13 @@ export class NativeHcuDriver implements ComputerDriver {
   }
 
   async validateTakeoverWindow(target: ComputerTarget, signal: AbortSignal): Promise<void> {
-    await this.readTakeoverWindow(target, signal);
+    const window = await this.readTakeoverWindow(target, signal, false);
+    target.width = Math.round(window.bounds.width);
+    target.height = Math.round(window.bounds.height);
+    target.geometryRevision = hash(JSON.stringify(window.bounds));
   }
 
-  private async readTakeoverWindow(target: ComputerTarget, signal: AbortSignal, requireOriginalGeometry = true) {
+  private async readTakeoverWindow(target: ComputerTarget, signal: AbortSignal, requireOriginalGeometry = false) {
     await this.ensureStarted();
     const { windows } = z.object({ windows: z.array(WindowEntrySchema) }).parse(
       await this.rpc('list_windows', { pid: target.pid, includeChildSurfaces: false }, signal),
@@ -770,18 +776,71 @@ export class NativeHcuDriver implements ComputerDriver {
     return current;
   }
 
-  async clickTakeoverWindow(target: ComputerTarget, point: { x: number; y: number }, signal: AbortSignal): Promise<void> {
-    if (this.platform !== 'darwin' || !Number.isFinite(point.x) || !Number.isFinite(point.y)
-      || point.x < 0 || point.x >= 1 || point.y < 0 || point.y >= 1) throw new Error('COMPUTER_INVALID_INPUT');
+  async clickTakeoverWindow(target: ComputerTarget, point: { x: number; y: number; button?: 'left' | 'right'; count?: 1 | 2 }, signal: AbortSignal): Promise<void> {
+    await this.dispatchTakeoverInput(target, {
+      type: 'click',
+      x: point.x,
+      y: point.y,
+      ...(point.button ? { button: point.button } : {}),
+      ...(point.count ? { count: point.count } : {}),
+    }, signal);
+  }
+
+  async dispatchTakeoverInput(
+    target: ComputerTarget,
+    input:
+      | { type: 'click'; x: number; y: number; button?: 'left' | 'right'; count?: 1 | 2 }
+      | { type: 'scroll'; x: number; y: number; deltaX: number; deltaY: number }
+      | { type: 'drag'; fromX: number; fromY: number; toX: number; toY: number }
+      | { type: 'type'; text: string }
+      | { type: 'key'; key: string },
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (this.platform !== 'darwin' && this.platform !== 'win32') throw new Error('COMPUTER_INVALID_INPUT');
     signal.throwIfAborted();
-    const window = await this.readTakeoverWindow(target, signal);
-    const result = GuiBatchResponseSchema.parse(await this.rpc('gui_takeover_click', {
-      pid: target.pid, windowId: target.windowId, processIdentity: target.processIdentity,
-      expectedBounds: window.bounds,
-      actions: [{ kind: 'click', point: { x: point.x * window.bounds.width, y: point.y * window.bounds.height },
-        button: 'left', count: 1, modifiers: [], requireFocusedWindow: true }],
+    const isNorm = (v: number) => Number.isFinite(v) && v >= 0 && v < 1;
+    let payload: Record<string, unknown>;
+    if (input.type === 'click') {
+      if (!isNorm(input.x) || !isNorm(input.y)) throw new Error('COMPUTER_INVALID_INPUT');
+      payload = { kind: 'click', x: input.x, y: input.y, button: input.button ?? 'left', count: input.count ?? 1 };
+    } else if (input.type === 'scroll') {
+      if (!isNorm(input.x) || !isNorm(input.y) || !Number.isFinite(input.deltaX) || !Number.isFinite(input.deltaY)) {
+        throw new Error('COMPUTER_INVALID_INPUT');
+      }
+      payload = {
+        kind: 'scroll',
+        x: input.x,
+        y: input.y,
+        deltaX: Math.max(-2000, Math.min(2000, Math.round(input.deltaX))),
+        deltaY: Math.max(-2000, Math.min(2000, Math.round(input.deltaY))),
+      };
+    } else if (input.type === 'drag') {
+      if (!isNorm(input.fromX) || !isNorm(input.fromY) || !isNorm(input.toX) || !isNorm(input.toY)) {
+        throw new Error('COMPUTER_INVALID_INPUT');
+      }
+      payload = { kind: 'drag', fromX: input.fromX, fromY: input.fromY, toX: input.toX, toY: input.toY };
+    } else if (input.type === 'type') {
+      if (!input.text || input.text.length > 512) throw new Error('COMPUTER_INVALID_INPUT');
+      payload = { kind: 'typeText', text: input.text };
+    } else {
+      if (!input.key) throw new Error('COMPUTER_INVALID_INPUT');
+      payload = { kind: 'pressKey', key: input.key };
+    }
+    await this.ensureStarted();
+    const result = GuiBatchResponseSchema.parse(await this.rpc('gui_takeover_input', {
+      pid: target.pid,
+      windowId: target.windowId,
+      processIdentity: target.processIdentity,
+      input: payload,
     }, signal));
-    if (!result.ok || result.steps[0]?.dispatch !== 'completed') throw new Error(result.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED');
+    if (result.window?.bounds) {
+      target.width = Math.round(result.window.bounds.width);
+      target.height = Math.round(result.window.bounds.height);
+      target.geometryRevision = hash(JSON.stringify(result.window.bounds));
+    }
+    if (!result.ok || result.steps[0]?.dispatch !== 'completed') {
+      throw new Error(result.errorCode ?? 'COMPUTER_NATIVE_ACTION_FAILED');
+    }
   }
 
   async focusTakeoverWindow(target: ComputerTarget, signal: AbortSignal): Promise<void> {

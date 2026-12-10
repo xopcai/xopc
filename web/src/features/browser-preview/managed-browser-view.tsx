@@ -15,11 +15,11 @@ const ALLOWED_SPECIAL_KEYS = new Set([
   'PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
 ]);
 
-function normalizedCoords(img: HTMLImageElement, clientX: number, clientY: number): { x: number; y: number } | null {
-  const rect = img.getBoundingClientRect();
+function normalizedCoords(el: HTMLImageElement | HTMLVideoElement, clientX: number, clientY: number): { x: number; y: number } | null {
+  const rect = el.getBoundingClientRect();
   if (!rect.width || !rect.height) return null;
-  const naturalW = img.naturalWidth || 1280;
-  const naturalH = img.naturalHeight || 720;
+  const naturalW = el instanceof HTMLVideoElement ? (el.videoWidth || 1280) : (el.naturalWidth || 1280);
+  const naturalH = el instanceof HTMLVideoElement ? (el.videoHeight || 720) : (el.naturalHeight || 720);
   const boxRatio = rect.width / rect.height;
   const contentRatio = naturalW / naturalH;
   let drawW = rect.width;
@@ -60,7 +60,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   const [frameUrl, setFrameUrl] = useState('');
   const [framePrivacyPaused, setPrivacyPaused] = useState(false);
   const media = useManagedBrowserMedia(conversationId, clientId, status?.webrtcAvailable ? liveSessionId : undefined);
-  const showVideo = media.playing && !status?.ownControl;
+  const showVideo = media.playing;
   const privacyPaused = media.privacy || (!showVideo && framePrivacyPaused) || status?.privacyPaused === true;
   const [frameEnded, setEnded] = useState(false);
   const ended = frameEnded || status?.status === 'ended';
@@ -251,7 +251,47 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
           aria-hidden={!showVideo || privacyPaused}
           aria-label={zh ? '托管浏览器实时画面' : 'Managed browser live view'}
           data-managed-browser-frame={showVideo && !privacyPaused ? 'video' : undefined}
-          className={showVideo && !privacyPaused ? 'min-h-0 h-full w-full flex-1 object-contain'
+          onPointerDown={(event) => {
+            const el = media.videoRef.current;
+            if (!ownControl || !showVideo || !el) return;
+            const coords = normalizedCoords(el, event.clientX, event.clientY);
+            if (!coords) return;
+            stageRef.current?.focus();
+            draggingRef.current = true;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            const button = event.button === 2 ? 'right' : event.button === 1 ? 'middle' : 'left';
+            void sendInput({ kind: 'pointer', phase: 'down', ...coords, button });
+          }}
+          onPointerMove={(event) => {
+            const el = media.videoRef.current;
+            if (!ownControl || !showVideo || !draggingRef.current || !el) return;
+            const coords = normalizedCoords(el, event.clientX, event.clientY);
+            if (!coords) return;
+            void sendInput({ kind: 'pointer', phase: 'move', ...coords });
+          }}
+          onPointerUp={(event) => {
+            const el = media.videoRef.current;
+            if (!ownControl || !showVideo || !draggingRef.current || !el) return;
+            draggingRef.current = false;
+            const coords = normalizedCoords(el, event.clientX, event.clientY) ?? { x: 0.5, y: 0.5 };
+            const button = event.button === 2 ? 'right' : event.button === 1 ? 'middle' : 'left';
+            void sendInput({ kind: 'pointer', phase: 'up', ...coords, button });
+          }}
+          onPointerCancel={() => {
+            if (!ownControl || !showVideo || !draggingRef.current) return;
+            draggingRef.current = false;
+            void sendInput({ kind: 'pointer', phase: 'cancel', x: 0.5, y: 0.5 });
+          }}
+          onWheel={(event) => {
+            const el = media.videoRef.current;
+            if (!ownControl || !showVideo || !el) return;
+            const coords = normalizedCoords(el, event.clientX, event.clientY);
+            if (!coords) return;
+            event.preventDefault();
+            void sendInput({ kind: 'wheel', ...coords, deltaX: event.deltaX, deltaY: event.deltaY });
+          }}
+          className={showVideo && !privacyPaused
+            ? `min-h-0 h-full w-full flex-1 select-none object-contain ${ownControl ? 'cursor-pointer' : ''}`
             : privacyPaused ? 'hidden' : 'pointer-events-none absolute inset-0 h-full w-full opacity-0'} />
         {privacyPaused ? (
           <div role="status" className="mx-auto flex max-w-sm flex-col items-center gap-2 p-6 text-center text-sm text-fg-muted">

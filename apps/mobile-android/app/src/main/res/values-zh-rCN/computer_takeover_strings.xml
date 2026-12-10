@@ -12,4 +12,6 @@
     <string name="computer_takeover_busy">桌面正在处理另一项接管</string>
     <string name="computer_takeover_unavailable">当前没有可接管的电脑窗口</string>
     <string name="computer_takeover_ended">桌面接管连接已结束</string>
+    <string name="computer_takeover_input_placeholder">输入文本发送到桌面窗口</string>
+    <string name="computer_takeover_send">发送</string>
 </resources>

@@ -744,10 +744,12 @@ impl<B: PlatformBackend> DriverEngine<B> {
                     return Err(DriverError::Coded("COMPUTER_ACTION_BUDGET"));
                 }
                 let takeover_click = method == "gui_takeover_click";
-                if takeover_click && (self.backend.platform_name() != "darwin"
+                if takeover_click && (!matches!(self.backend.platform_name(), "darwin" | "win32")
                     || self.current_delivery_mode() != DeliveryMode::ManagedForeground
                     || !matches!(p.actions.as_slice(), [GuiAction::Click {
-                        button: MouseButton::Left, count: 1, require_focused_window: true,
+                        button: MouseButton::Left | MouseButton::Right,
+                        count: 1 | 2,
+                        require_focused_window: true,
                         modifiers, ..
                     }] if modifiers.is_empty())) {
                     return Err(DriverError::Coded("COMPUTER_INVALID_INPUT"));
@@ -760,6 +762,140 @@ impl<B: PlatformBackend> DriverEngine<B> {
                     (p.expected_layout_digest.as_deref(), p.expected_frame_digest.as_deref()),
                     takeover_click,
                     &p.actions,
+                )?;
+                Ok(serde_json::to_value(result).unwrap())
+            }
+            "gui_takeover_input" => {
+                #[derive(Deserialize)]
+                #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+                enum TakeoverInput {
+                    Click {
+                        x: f64,
+                        y: f64,
+                        #[serde(default = "default_left_button")]
+                        button: MouseButton,
+                        #[serde(default = "default_click_count")]
+                        count: u8,
+                    },
+                    Scroll {
+                        x: f64,
+                        y: f64,
+                        delta_x: i32,
+                        delta_y: i32,
+                    },
+                    Drag {
+                        from_x: f64,
+                        from_y: f64,
+                        to_x: f64,
+                        to_y: f64,
+                    },
+                    TypeText {
+                        text: String,
+                    },
+                    PressKey {
+                        key: String,
+                    },
+                }
+                fn default_left_button() -> MouseButton {
+                    MouseButton::Left
+                }
+                fn default_click_count() -> u8 {
+                    1
+                }
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Params {
+                    pid: u32,
+                    window_id: String,
+                    process_identity: String,
+                    input: TakeoverInput,
+                }
+                let p: Params = serde_json::from_value(params)
+                    .map_err(|_| DriverError::Coded("COMPUTER_INVALID_INPUT"))?;
+                if !matches!(self.backend.platform_name(), "darwin" | "win32")
+                    || self.current_delivery_mode() != DeliveryMode::ManagedForeground
+                {
+                    return Err(DriverError::Coded("COMPUTER_INVALID_INPUT"));
+                }
+                let live_window = self.resolve_live_window(p.pid, &p.window_id, Some(&p.process_identity))?;
+                if !live_window.is_on_screen || !live_window.on_current_space || live_window.is_child_surface {
+                    return Err(DriverError::Coded("COMPUTER_TAKEOVER_TARGET_CHANGED"));
+                }
+                let check_norm = |v: f64| -> DriverResult<f64> {
+                    if v.is_finite() && (0.0..1.0).contains(&v) {
+                        Ok(v)
+                    } else {
+                        Err(DriverError::Coded("COMPUTER_INVALID_INPUT"))
+                    }
+                };
+                let bounds = live_window.bounds;
+                let action = match p.input {
+                    TakeoverInput::Click { x, y, button, count } => {
+                        if !matches!(button, MouseButton::Left | MouseButton::Right) || !matches!(count, 1 | 2) {
+                            return Err(DriverError::Coded("COMPUTER_INVALID_INPUT"));
+                        }
+                        GuiAction::Click {
+                            point: Point {
+                                x: check_norm(x)? * bounds.width,
+                                y: check_norm(y)? * bounds.height,
+                            },
+                            button,
+                            count,
+                            modifiers: Vec::new(),
+                            require_focused_window: true,
+                        }
+                    }
+                    TakeoverInput::Scroll { x, y, delta_x, delta_y } => GuiAction::Scroll {
+                        point: Point {
+                            x: check_norm(x)? * bounds.width,
+                            y: check_norm(y)? * bounds.height,
+                        },
+                        delta_x: delta_x.clamp(-2000, 2000),
+                        delta_y: delta_y.clamp(-2000, 2000),
+                    },
+                    TakeoverInput::Drag { from_x, from_y, to_x, to_y } => GuiAction::Drag {
+                        from: Point {
+                            x: check_norm(from_x)? * bounds.width,
+                            y: check_norm(from_y)? * bounds.height,
+                        },
+                        to: Point {
+                            x: check_norm(to_x)? * bounds.width,
+                            y: check_norm(to_y)? * bounds.height,
+                        },
+                        duration_ms: 220,
+                    },
+                    TakeoverInput::TypeText { text } => {
+                        if text.is_empty() || text.chars().count() > 512 {
+                            return Err(DriverError::Coded("COMPUTER_INVALID_INPUT"));
+                        }
+                        GuiAction::TypeText {
+                            text,
+                            point: None,
+                            expected_focused_ref: None,
+                        }
+                    }
+                    TakeoverInput::PressKey { key } => {
+                        const ALLOWED: &[&str] = &[
+                            "Enter", "Backspace", "Tab", "Escape", "Delete", "Home", "End",
+                            "PageUp", "PageDown", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space",
+                        ];
+                        if !ALLOWED.contains(&key.as_str()) {
+                            return Err(DriverError::Coded("COMPUTER_INVALID_INPUT"));
+                        }
+                        GuiAction::PressKeys {
+                            keys: vec![key],
+                            expected_focused_ref: None,
+                        }
+                    }
+                };
+                let result = self.execute_gui_batch(
+                    p.pid,
+                    &p.window_id,
+                    &p.process_identity,
+                    bounds,
+                    (None, None),
+                    true,
+                    &[action],
                 )?;
                 Ok(serde_json::to_value(result).unwrap())
             }

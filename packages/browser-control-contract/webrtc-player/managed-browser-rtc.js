@@ -94,6 +94,23 @@
     if (token !== undefined && token !== sessionToken) return;
     if (!peer && !takeoverId) return;
     if (takeoverId) {
+      if (peer && peer.remoteDescription && peer.signalingState === 'stable' && !restarted) {
+        const currentToken = sessionToken;
+        restarted = true;
+        armTimeout(() => {
+          if (currentToken === sessionToken && takeoverId) {
+            cleanup();
+            sendToHost({ type: 'failed' });
+          }
+        }, 4500);
+        void offer(true, currentToken).catch(() => {
+          if (currentToken === sessionToken && takeoverId) {
+            cleanup();
+            sendToHost({ type: 'failed' });
+          }
+        });
+        return;
+      }
       cleanup();
       sendToHost({ type: 'failed' });
       return;
@@ -297,6 +314,22 @@
       }
       return;
     }
+    if (message.type === 'takeover_input') {
+      if (!takeoverId || !takeoverActive || !takeoverPresented || document.hidden
+        || controlChannel?.readyState !== 'open' || controlChannel.bufferedAmount > 4096) return;
+      const input = message.input;
+      if (!input || typeof input !== 'object') return;
+      if (input.type === 'type' && typeof input.text === 'string' && input.text.length > 0 && input.text.length <= 512) {
+        try {
+          controlChannel.send(JSON.stringify({ type: 'type', requestId: takeoverId, seq: ++takeoverSequence, text: input.text }));
+        } catch {}
+      } else if (input.type === 'key' && typeof input.key === 'string') {
+        try {
+          controlChannel.send(JSON.stringify({ type: 'key', requestId: takeoverId, seq: ++takeoverSequence, key: input.key }));
+        } catch {}
+      }
+      return;
+    }
     if (message.type === 'accepted') {
       await start(message.ice, Boolean(message.dataChannel), message.takeoverId);
       return;
@@ -334,9 +367,7 @@
       if (takeoverPresented || takeoverFramePending) return;
       const token = sessionToken;
       const request = takeoverId;
-      if (typeof video.requestVideoFrameCallback !== 'function') { failed(token); return; }
-      takeoverFramePending = true;
-      video.requestVideoFrameCallback(() => {
+      const markPresented = () => {
         takeoverFramePending = false;
         if (token !== sessionToken || takeoverId !== request || takeoverPresented) return;
         takeoverPresented = true;
@@ -344,7 +375,24 @@
         clearTimeout(timer);
         reportVideoSize();
         sendToHost({ type: 'presented' });
-      });
+      };
+      takeoverFramePending = true;
+      if (typeof video.requestVideoFrameCallback === 'function') {
+        video.requestVideoFrameCallback(markPresented);
+      } else {
+        const pollFrame = () => {
+          if (token !== sessionToken || takeoverId !== request || takeoverPresented) {
+            takeoverFramePending = false;
+            return;
+          }
+          if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+            markPresented();
+            return;
+          }
+          requestAnimationFrame(pollFrame);
+        };
+        requestAnimationFrame(pollFrame);
+      }
       return;
     }
     playing = true;
@@ -356,20 +404,96 @@
   });
   video.addEventListener('resize', reportVideoSize);
 
-  document.addEventListener('click', event => {
-    if (!takeoverId || !takeoverActive || !takeoverPresented || !event.isTrusted || document.hidden
-      || controlChannel?.readyState !== 'open' || controlChannel.bufferedAmount > 4096) return;
+  function takeoverNormalizedPoint(clientX, clientY) {
     const viewport = video.getBoundingClientRect();
+    if (!viewport.width || !viewport.height || !video.videoWidth || !video.videoHeight) return null;
     const scale = Math.min(viewport.width / video.videoWidth, viewport.height / video.videoHeight);
     const w = video.videoWidth * scale;
     const h = video.videoHeight * scale;
-    const x = (event.clientX - viewport.left - (viewport.width - w) / 2) / w;
-    const y = (event.clientY - viewport.top - (viewport.height - h) / 2) / h;
-    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x >= 1 || y < 0 || y >= 1) return;
+    const x = (clientX - viewport.left - (viewport.width - w) / 2) / w;
+    const y = (clientY - viewport.top - (viewport.height - h) / 2) / h;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x >= 1 || y < 0 || y >= 1) return null;
+    return { x, y };
+  }
+
+  function sendTakeoverControl(payload) {
+    if (!takeoverId || !takeoverActive || !takeoverPresented || document.hidden
+      || controlChannel?.readyState !== 'open' || controlChannel.bufferedAmount > 4096) return;
     try {
-      controlChannel.send(JSON.stringify({ type: 'click', requestId: takeoverId, seq: ++takeoverSequence, x, y }));
+      controlChannel.send(JSON.stringify({ ...payload, requestId: takeoverId, seq: ++takeoverSequence }));
     } catch {}
+  }
+
+  let suppressNextClick = false;
+  let lastTouchPoint = null;
+  let touchScrolled = false;
+  let lastTouchScrollAt = 0;
+
+  document.addEventListener('click', event => {
+    if (suppressNextClick) { suppressNextClick = false; return; }
+    if (!event.isTrusted) return;
+    const point = takeoverNormalizedPoint(event.clientX, event.clientY);
+    if (!point) return;
+    sendTakeoverControl({ type: 'click', button: 'left', count: 1, x: point.x, y: point.y });
   });
+
+  document.addEventListener('dblclick', event => {
+    if (!event.isTrusted) return;
+    const point = takeoverNormalizedPoint(event.clientX, event.clientY);
+    if (!point) return;
+    sendTakeoverControl({ type: 'click', button: 'left', count: 2, x: point.x, y: point.y });
+  });
+
+  document.addEventListener('contextmenu', event => {
+    if (!takeoverId || !event.isTrusted) return;
+    const point = takeoverNormalizedPoint(event.clientX, event.clientY);
+    if (!point) return;
+    event.preventDefault();
+    sendTakeoverControl({ type: 'click', button: 'right', count: 1, x: point.x, y: point.y });
+  });
+
+  document.addEventListener('wheel', event => {
+    if (!takeoverId || !event.isTrusted) return;
+    const point = takeoverNormalizedPoint(event.clientX, event.clientY);
+    if (!point) return;
+    event.preventDefault();
+    const dx = Math.max(-2000, Math.min(2000, Math.round(event.deltaX || 0)));
+    const dy = Math.max(-2000, Math.min(2000, Math.round(event.deltaY || 0)));
+    if (dx === 0 && dy === 0) return;
+    sendTakeoverControl({ type: 'scroll', x: point.x, y: point.y, deltaX: dx, deltaY: dy });
+  }, { passive: false });
+
+  document.addEventListener('touchstart', event => {
+    if (!takeoverId || event.touches.length !== 1) { lastTouchPoint = null; return; }
+    const t = event.touches[0];
+    lastTouchPoint = { x: t.clientX, y: t.clientY };
+    touchScrolled = false;
+  }, { passive: true });
+
+  document.addEventListener('touchmove', event => {
+    if (!takeoverId || !lastTouchPoint || event.touches.length !== 1) return;
+    const t = event.touches[0];
+    const moveX = lastTouchPoint.x - t.clientX;
+    const moveY = lastTouchPoint.y - t.clientY;
+    if (!touchScrolled && Math.hypot(moveX, moveY) < 12) return;
+    touchScrolled = true;
+    const now = performance.now();
+    if (now - lastTouchScrollAt < 40) return;
+    lastTouchScrollAt = now;
+    lastTouchPoint = { x: t.clientX, y: t.clientY };
+    const point = takeoverNormalizedPoint(t.clientX, t.clientY);
+    if (!point) return;
+    event.preventDefault();
+    const dx = Math.max(-2000, Math.min(2000, Math.round(moveX * 2)));
+    const dy = Math.max(-2000, Math.min(2000, Math.round(moveY * 2)));
+    if (dx !== 0 || dy !== 0) sendTakeoverControl({ type: 'scroll', x: point.x, y: point.y, deltaX: dx, deltaY: dy });
+  }, { passive: false });
+
+  document.addEventListener('touchend', () => {
+    if (touchScrolled) suppressNextClick = true;
+    lastTouchPoint = null;
+    touchScrolled = false;
+  }, { passive: true });
 
   // Android WebView & HarmonyOS ArkWeb bridge via WebMessageChannel
   window.addEventListener('message', (event) => {

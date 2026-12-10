@@ -29,7 +29,9 @@ import type {
   ManagedBrowserViewport,
 } from './browser-driver.js';
 
-const DESKTOP_FRAME_INTERVAL_MS = 180;
+const DESKTOP_FRAME_ACTIVE_INTERVAL_MS = 66;
+const DESKTOP_FRAME_IDLE_INTERVAL_MS = 180;
+const DESKTOP_FRAME_ACTIVE_WINDOW_MS = 1500;
 
 export interface DesktopManagedBrowserDriverOptions {
   endpointTools: EndpointToolRuntime;
@@ -151,6 +153,8 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
       return reply;
     };
     let screencastActive = false;
+    let activeUntil = 0;
+    let lastFrameData = '';
     session.liveHandle = {
       sessionId,
       getViewport,
@@ -160,12 +164,16 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
       startScreencast: async (onFrame: (frame: ManagedBrowserFrame) => void) => {
         let stopped = false;
         screencastActive = true;
+        lastFrameData = '';
+        activeUntil = Date.now() + DESKTOP_FRAME_ACTIVE_WINDOW_MS;
         const poll = async () => {
           while (!stopped && this.sessions.get(sessionId) === session) {
             try {
               const reply = await capture();
               if (stopped || this.sessions.get(sessionId) !== session) break;
-              if (reply.ok && reply.frame) {
+              if (reply.ok && reply.frame && reply.frame.data !== lastFrameData) {
+                lastFrameData = reply.frame.data;
+                activeUntil = Date.now() + DESKTOP_FRAME_ACTIVE_WINDOW_MS;
                 onFrame({
                   bytes: Buffer.from(reply.frame.data, 'base64'),
                   width: reply.frame.width,
@@ -176,11 +184,14 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
             } catch {
               // Transient capture error; retry on next interval.
             }
-            await new Promise((r) => setTimeout(r, DESKTOP_FRAME_INTERVAL_MS));
+            const interval = Date.now() < activeUntil
+              ? DESKTOP_FRAME_ACTIVE_INTERVAL_MS
+              : DESKTOP_FRAME_IDLE_INTERVAL_MS;
+            await new Promise((r) => setTimeout(r, interval));
           }
         };
         void poll();
-        return async () => { stopped = true; screencastActive = false; };
+        return async () => { stopped = true; screencastActive = false; lastFrameData = ''; };
       },
       startFocusProbe: async (onFocus: (focus: RemoteFocusInfo) => void) => {
         const subscription = { listener: onFocus };
@@ -199,6 +210,7 @@ export class DesktopManagedBrowserDriver implements BrowserDriver {
         };
       },
       dispatchInput: async (input: BrowserInteractiveInput) => {
+        activeUntil = Date.now() + DESKTOP_FRAME_ACTIVE_WINDOW_MS;
         await this.invoke({
           version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
           op: 'dispatchInput',

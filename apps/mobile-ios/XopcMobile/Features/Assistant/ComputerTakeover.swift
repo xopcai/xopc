@@ -221,6 +221,16 @@ final class ComputerTakeoverController {
         }
     }
 
+    func sendText(_ text: String) {
+        guard phase == .active, !text.isEmpty else { return }
+        sendPlayer(["type": "takeover_input", "input": ["type": "type", "text": String(text.prefix(512))]])
+    }
+
+    func sendKey(_ key: String) {
+        guard phase == .active, !key.isEmpty else { return }
+        sendPlayer(["type": "takeover_input", "input": ["type": "key", "key": key]])
+    }
+
     private func sendPlayer(_ payload: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
               let text = String(data: data, encoding: .utf8)
@@ -295,6 +305,12 @@ struct ComputerTakeoverView: View {
             if [.connecting, .active, .returning].contains(controller.phase) {
                 BrowserLiveWebView(bridge: controller.bridge, allowsTouches: true)
                     .accessibilityIdentifier("computer-takeover-player")
+                if controller.phase == .active {
+                    ComputerTakeoverInputBar(
+                        onSendText: controller.sendText,
+                        onSendKey: controller.sendKey
+                    )
+                }
                 Text(status).font(.footnote).foregroundStyle(.secondary).padding()
             } else {
                 Text(status).foregroundStyle(.secondary).padding()
@@ -303,5 +319,52 @@ struct ComputerTakeoverView: View {
         }
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .accessibilityIdentifier("computer-takeover-view")
+    }
+}
+
+private struct ComputerTakeoverInputBar: View {
+    let onSendText: (String) -> Void
+    let onSendKey: (String) -> Void
+    @State private var draft = ""
+
+    private let quickKeys: [(label: String, key: String)] = [
+        ("Enter", "Enter"),
+        ("⌫", "Backspace"),
+        ("Tab", "Tab"),
+        ("Esc", "Escape")
+    ]
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                TextField("computer_takeover_input_placeholder", text: $draft)
+                    .textFieldStyle(.roundedBorder)
+                    .submitLabel(.send)
+                    .onSubmit(submit)
+                    .accessibilityIdentifier("computer-takeover-text-input")
+                Button("发送", action: submit)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(draft.isEmpty)
+                    .accessibilityIdentifier("computer-takeover-send-text")
+            }
+            HStack(spacing: 8) {
+                ForEach(quickKeys, id: \.key) { item in
+                    Button(item.label) {
+                        onSendKey(item.key)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    private func submit() {
+        guard !draft.isEmpty else { return }
+        onSendText(draft)
+        draft = ""
     }
 }

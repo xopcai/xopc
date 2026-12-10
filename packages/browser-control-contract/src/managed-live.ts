@@ -151,7 +151,7 @@ export type ManagedDataChannelClientMessage =
   | { type: 'heartbeat'; epoch: number }
   | { type: 'release'; epoch?: number }
   | { type: 'handback'; epoch?: number; browserSessionId?: string; assistanceId?: string }
-  | { type: 'viewport'; preset: ManagedViewportPreset }
+  | { type: 'viewport'; preset: ManagedViewportPreset; epoch?: number }
   | { type: 'stop_task' };
 
 export type ManagedDataChannelServerMessage =

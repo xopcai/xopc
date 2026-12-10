@@ -2,7 +2,7 @@ import { parseUserTurnDocument, renderUserTurnDocument, type SecretRequestView, 
 import crypto from 'node:crypto';
 import { consumeBrowserAssistance, finishBrowserAssistance, queueBrowserAssistance, reconcileBrowserAssistance } from '../../browser/assistance.js';
 import { cancelComputerAssistance, consumeComputerAssistanceResume, failStaleComputerAssistanceQueue, finishComputerAssistanceResume,
-  getComputerAssistance, isComputerAssistanceInputId, queueComputerAssistanceResume,
+  getComputerAssistance, isComputerAssistanceInputId, pauseComputerAssistance, queueComputerAssistanceResume,
   reconcileComputerAssistance } from '../../computer/assistance.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
@@ -295,10 +295,15 @@ export class SessionInputCoordinator {
     return id;
   }
 
-  cancelComputerFromTakeover(conversationId: string, assistanceId: string): void {
-    if (!cancelComputerAssistance(conversationId, assistanceId)) return;
+  cancelComputerFromTakeover(conversationId: string, assistanceId: string, reason?: 'denied' | 'busy' | 'unavailable' | 'expired' | 'ended'): void {
+    // Transient disconnects/expiry pause the wait so an active TaskRun is preserved until the user sends a new message or stops;
+    // explicit denials/unavailability cancel immediately.
+    const changed = reason === 'expired' || reason === 'ended'
+      ? pauseComputerAssistance(conversationId, assistanceId)
+      : cancelComputerAssistance(conversationId, assistanceId);
+    if (!changed) return;
     this.publish(conversationId);
-    void this.drain(conversationId);
+    if (reason !== 'expired' && reason !== 'ended') void this.drain(conversationId);
   }
 
   private hasActiveComputerAssistance(conversationId: string): boolean {
@@ -675,6 +680,9 @@ export class SessionInputCoordinator {
     const wait = this.connectionTarget(conversationId, runtime);
     const control = wait?.principalId === 'local-owner' ? connectionControl(input, wait) : undefined;
     const payload = connectionInputPayload(wait, control);
+    if (getComputerAssistance(conversationId)?.status === 'paused' && input.origin.type !== 'system') {
+      cancelComputerAssistance(conversationId);
+    }
     const deferForTakeover = this.hasActiveComputerAssistance(conversationId);
     const priority = !deferForTakeover && !runtime.control.paused && !wait && input.interrupt !== false && this.deps.prioritizeInput?.(input) === true;
     const canSteer = !deferForTakeover && !runtime.control.paused && !wait && !priority && input.delivery === 'steer'
@@ -792,7 +800,7 @@ export class SessionInputCoordinator {
         this.resumeAfter.delete(conversationId);
         const runId = crypto.randomUUID();
         const computerAssistance = getComputerAssistance(conversationId);
-        if (computerAssistance?.status === 'waiting') return;
+        if (computerAssistance?.status === 'waiting' || computerAssistance?.status === 'paused') return;
         const resumeInputId = computerAssistance?.status === 'queued' ? computerAssistance.resumeInputId : undefined;
         const input = claimNextSessionInput(conversationId, runId, resumeInputId, Boolean(resumeInputId));
         if (!input) {
@@ -876,6 +884,9 @@ export class SessionInputCoordinator {
           finishSessionInputRun(conversationId, runId, terminal, terminal === 'failed' ? result.summary : undefined);
           finishBrowserAssistance(input, terminal === 'completed');
           finishComputerAssistanceResume(input, terminal === 'completed');
+          if (terminal === 'suspended') {
+            this.deps.emit('session.input-suspended', { conversationId, runId });
+          }
           this.publish(conversationId);
         } finally {
           this.activeRunSettlements.delete(runId);

@@ -35,7 +35,7 @@ type ComputerAssistance = ComputerAssistanceBinding & {
   sourceEndpointId?: string;
   taskRunId?: string;
 } & (
-  | { status: 'waiting' }
+  | { status: 'waiting' | 'paused' }
   | { status: 'cancelled' }
   | { status: 'queued' | 'resuming' | 'completed' | 'failed'; resumeInputId: string; resumeRunId?: string }
 );
@@ -60,7 +60,7 @@ function markTaskWaiting(wait: ComputerAssistance): void {
 }
 
 function cancelTaskWaiting(wait: ComputerAssistance): void {
-  if (!wait.taskRunId || !['waiting', 'queued', 'resuming'].includes(wait.status)) return;
+  if (!wait.taskRunId || !['waiting', 'paused', 'queued', 'resuming'].includes(wait.status)) return;
   const runs = new TaskRunRepository();
   const run = runs.get(wait.taskRunId);
   if (!run || !['queued', 'running', 'waiting', 'verifying'].includes(run.status)) return;
@@ -101,7 +101,8 @@ export function beginComputerAssistance(binding: ComputerAssistanceBinding): Com
     if (existing?.status === 'waiting' && existing.originRunId === originRunId
       && existing.computerSessionId === binding.computerSessionId && existing.deviceId === binding.deviceId
       && existing.desktopConnectionId === binding.desktopConnectionId && existing.targetReference === binding.targetReference) return existing;
-    const supersedingResume = existing?.status === 'resuming' && existing.resumeRunId === originRunId;
+    const supersedingResume = (existing?.status === 'resuming' && existing.resumeRunId === originRunId)
+      || existing?.status === 'paused';
     if (existing && !supersedingResume && ['waiting', 'queued', 'resuming'].includes(existing.status)) {
       throw new Error('COMPUTER_ASSISTANCE_BUSY');
     }
@@ -129,7 +130,7 @@ export function beginComputerAssistance(binding: ComputerAssistanceBinding): Com
 
 export function isComputerAssistanceSuspended(conversationId: string, runId: string): boolean {
   const wait = getComputerAssistance(conversationId);
-  return wait?.originRunId === runId && ['waiting', 'queued', 'resuming'].includes(wait.status);
+  return wait?.originRunId === runId && ['waiting', 'paused', 'queued', 'resuming'].includes(wait.status);
 }
 
 export function computerTakeoverSuspension({ conversationId, runId, assistanceId }: {
@@ -161,7 +162,7 @@ export function queueComputerAssistanceResume(input: {
       || wait.desktopConnectionId !== input.desktopConnectionId || wait.targetReference !== input.targetReference) {
       throw new Error('COMPUTER_ASSISTANCE_CHANGED');
     }
-    if (wait.status !== 'waiting') return wait.resumeInputId;
+    if ('resumeInputId' in wait) return wait.resumeInputId;
     const objective = getSessionInputById(wait.conversationId, wait.objectiveInputId);
     const suspendedInput = findSessionInputByRunId(wait.conversationId, wait.originRunId) ?? objective;
     if (!objective || suspendedInput?.status !== 'suspended') throw new Error('COMPUTER_ASSISTANCE_NOT_SUSPENDED');
@@ -235,13 +236,23 @@ export function failStaleComputerAssistanceQueue(conversationId: string, resumeI
   });
 }
 
+export function pauseComputerAssistance(conversationId: string, assistanceId: string): boolean {
+  if (!isXopcDatabaseOpen()) return false;
+  return runSqliteWriteTransaction(() => {
+    const wait = getComputerAssistance(conversationId);
+    if (!wait || wait.id !== assistanceId || wait.status !== 'waiting') return false;
+    waits.set(conversationId, { ...wait, status: 'paused' });
+    return true;
+  });
+}
+
 export function cancelComputerAssistance(conversationId: string, assistanceId?: string): boolean {
   if (!isXopcDatabaseOpen()) return false;
   return runSqliteWriteTransaction(() => {
     const wait = getComputerAssistance(conversationId);
     if (!wait) return false;
-    if (assistanceId !== undefined && (wait.id !== assistanceId || wait.status !== 'waiting')) return false;
-    if (wait.status === 'waiting' || wait.status === 'queued' || wait.status === 'resuming') {
+    if (assistanceId !== undefined && (wait.id !== assistanceId || (wait.status !== 'waiting' && wait.status !== 'paused'))) return false;
+    if (wait.status === 'waiting' || wait.status === 'paused' || wait.status === 'queued' || wait.status === 'resuming') {
       cancelTaskWaiting(wait);
       waits.set(conversationId, { ...wait, status: 'cancelled' });
       return true;
@@ -257,7 +268,7 @@ export function reconcileComputerAssistance(): string[] {
     for (const wait of waits.values()) {
       if (getComputerAssistance(wait.conversationId)?.id !== wait.id) {
         waits.delete(wait.conversationId);
-      } else if (wait.status === 'waiting') {
+      } else if (wait.status === 'waiting' || wait.status === 'paused') {
         cancelTaskWaiting(wait);
         waits.set(wait.conversationId, { ...wait, status: 'cancelled' });
         ready.push(wait.conversationId);

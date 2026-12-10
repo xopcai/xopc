@@ -11,7 +11,7 @@ import {
 import { resetSessionRecord } from '../../storage/sqlite/session-repository.js';
 import {
   beginComputerAssistance, cancelComputerAssistance, consumeComputerAssistanceResume, getComputerAssistance,
-  isComputerAssistanceSuspended, queueComputerAssistanceResume, reconcileComputerAssistance,
+  isComputerAssistanceSuspended, pauseComputerAssistance, queueComputerAssistanceResume, reconcileComputerAssistance,
 } from '../assistance.js';
 
 const conversationId = '272a2df5-94ed-4efc-8143-9f59f94a4865';
@@ -88,5 +88,9 @@ describe('Computer Use continuation', () => {
     const nested = beginComputerAssistance({ ...binding, originRunId: 'resumed-run', targetReference: 'nested-ref' });
     expect(nested.status).toBe('waiting');
     expect(nested.id).not.toBe(first.assistanceId);
+    expect(pauseComputerAssistance(conversationId, nested.id)).toBe(true);
+    expect(getComputerAssistance(conversationId)?.status).toBe('paused');
+    expect(cancelComputerAssistance(conversationId, nested.id)).toBe(true);
+    expect(getComputerAssistance(conversationId)?.status).toBe('cancelled');
   });
 });
