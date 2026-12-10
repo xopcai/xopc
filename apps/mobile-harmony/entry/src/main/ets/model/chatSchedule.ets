@@ -34,13 +34,13 @@ export interface XopcChatScheduleRule {
   tz?: string;
 }
 
-export interface XopcChatScheduleIntervalRule {
+export interface XopcChatScheduleIntervalRule extends XopcChatScheduleRule {
   kind: 'interval';
   everyMs: number;
   anchorMs?: number;
 }
 
-export interface XopcChatScheduleCronRule {
+export interface XopcChatScheduleCronRule extends XopcChatScheduleRule {
   kind: 'cron';
   expr: string;
   tz?: string;
