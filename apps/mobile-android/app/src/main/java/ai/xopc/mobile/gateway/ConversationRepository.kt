@@ -899,16 +899,13 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     require(validConversationId || conversationId.isEmpty()) { "INVALID_CONVERSATION_ID" }
     val uri = media.uri.ifBlank { media.fileId?.let { "xopc-file:${encode(it)}" }.orEmpty() }
     fun validResourceSegment(value: String): Boolean =
-      value.isNotEmpty() && value.length <= 256 && value != "." && value != ".." &&
+      value.isNotEmpty() && value.length <= 512 && value != "." && value != ".." &&
         value.none { it.code < 0x20 || it.code == 0x7f || it == '\\' }
     return when {
       uri.isBlank() && !media.workspaceRelativePath.isNullOrBlank() -> {
         require(validConversationId) { "INVALID_CONVERSATION_ID" }
         val relative = requireNotNull(media.workspaceRelativePath)
-        val parts = relative.split('/')
-        require(!relative.startsWith('/') && !relative.endsWith('/') &&
-          relative.none { it.code < 0x20 || it.code == 0x7f || it == '\\' } &&
-          parts.isNotEmpty() && parts.all { it.isNotBlank() && it != "." && it != ".." }) { "INVALID_MEDIA" }
+        require(ai.xopc.mobile.ui.main.isValidResolvableFilePath(relative)) { "INVALID_MEDIA" }
         val space = JSONObject(gateway.request("/api/files/contexts/session/$conversationId")).getJSONObject("space").getString("id")
         val body = JSONObject().put("spaceId", space).put("path", relative).toString()
         val resource = JSONObject(gateway.request("/api/files/resolve", "POST", body)).getJSONObject("resource").getString("id").trim()
