@@ -111,6 +111,7 @@ struct ConversationPage: Decodable, Equatable, Sendable {
     let total: Int
     let hasMore: Bool
     var childrenByConversationId: [String: SidebarTaskGroup]?
+    var nextCursor: String?
 }
 
 struct SidebarTaskGroup: Decodable, Equatable, Sendable {

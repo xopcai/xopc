@@ -23,7 +23,7 @@ import { transcriptRowsToClientHistory } from '../../session/client-history.js';
 import { publicExecutionDetail } from '../../session/execution-detail.js';
 import { buildSessionTimeline } from '../../session/transcript-outline.js';
 import type { SessionPatchBody } from '../../session/patch-metadata.js';
-import { collectMediaUrisFromValues, deleteMediaUris } from '../../media/session-references.js';
+import { deleteMediaForDeletedConversation } from '../../media/session-references.js';
 import { getDistinctSessionChatIds } from './session-chat-ids.js';
 import { performSessionReset, type SessionResetResult } from '../session-reset-service.js';
 import { abortExternalTurn, forkExternalSession, getExternalConversationAgent } from '../../agent/external/index.js';
@@ -33,7 +33,11 @@ import { isAssistantConversation } from '../../assistant/repository.js';
 import type { GatewayPrincipal } from '../security/gateway-principal.js';
 import { performSessionHandoff, SessionHandoffError } from './session-handoff.js';
 
+import { createLogger } from '../../utils/logger.js';
+
 export { SessionHandoffError };
+
+const log = createLogger('Gateway:Sessions');
 
 function clampWindowSpan(value: number | undefined, fallback: number): number {
   const parsed = Math.trunc(value ?? fallback);
@@ -305,13 +309,12 @@ export class GatewaySessionsApi {
   async delete(key: string): Promise<{ deleted: boolean }> {
     if (isAssistantConversation(key) || activeExternalTurnReplacements.has(key)) return { deleted: false };
     await abortExternalTurn(key);
-    const transcriptRows = await this.opts.sessionIndex.getStore()
-      .loadTranscriptHistoryRows(key)
-      .catch(() => []);
     const result = await this.opts.sessionIndex.deleteSession(key);
     if (result) {
-      await deleteMediaUris(collectMediaUrisFromValues(transcriptRows));
       this.opts.getAgentService().evictSessionAgent(key);
+      void deleteMediaForDeletedConversation(key).catch((error) => {
+        log.warn({ err: error, conversationId: key }, 'Session deleted but media cleanup failed');
+      });
     }
     return { deleted: result };
   }

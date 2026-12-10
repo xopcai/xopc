@@ -371,12 +371,15 @@ export class XopcSidebarDisplayViewModel {
       if (!this.isCurrent(connection) || generation !== this.projectGeneration) return;
       // Fallback to /api/projects when older gateways do not serve /api/sidebar/chat-list.
       try {
+        const recents = recentFallback.length > 0 ? recentFallback :
+          (await this.chatRepository.refreshRecent(assistantConversationId)).items;
+        if (!this.isCurrent(connection) || generation !== this.projectGeneration) return;
         const page = await this.workspaceRepository.list('projects', '');
         if (!this.isCurrent(connection) || generation !== this.projectGeneration) return;
         const sessionsByProject = new Map<string, XopcSessionItem[]>();
         const standalone: XopcSessionItem[] = [];
         const pinned: XopcSessionItem[] = [];
-        for (const item of recentFallback) {
+        for (const item of recents) {
           if (item.status === 'archived' || item.key === assistantConversationId) continue;
           if (item.status === 'pinned') pinned.push(item);
           if (item.projectId) {

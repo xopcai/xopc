@@ -227,8 +227,11 @@ internal fun ChatSidebar(
   onConversationAction: (SidebarConversationAction, ConversationSummary) -> Unit,
   actionError: String? = null,
   sidebarDisplay: SidebarDisplayState = SidebarDisplayState(),
+  hiddenConversationIds: Set<String> = emptySet(),
   displayActions: SidebarDisplayActions = SidebarDisplayActions(),
 ) {
+  val recentRows = recentConversations.filterNot { it.id in hiddenConversationIds }
+  val archivedRows = sidebarDisplay.archivedConversations.filterNot { it.id in hiddenConversationIds }
   val listState = rememberLazyListState()
   val motionAllowed = rememberMotionAllowed()
   LaunchedEffect(state.open, state.dragFraction != null, motionAllowed) {
@@ -369,9 +372,9 @@ internal fun ChatSidebar(
 
       if (actionError != null) XopcInlineBanner(actionError, tone = XopcBannerTone.Danger)
       var inboxCollapsed by remember { mutableStateOf(false) }
-      val activeProjectId = remember(selectedConversationId, recentConversations, sidebarDisplay) {
+      val activeProjectId = remember(selectedConversationId, recentRows, sidebarDisplay) {
         selectedConversationId?.let { id ->
-          recentConversations.firstOrNull { it.id == id }?.projectId
+          recentRows.firstOrNull { it.id == id }?.projectId
             ?: sidebarDisplay.pinnedSessions.firstOrNull { it.id == id }?.projectId
             ?: sidebarDisplay.projectGroups.firstNotNullOfOrNull { g -> g.sessions.firstOrNull { it.id == id }?.projectId }
         }
@@ -389,7 +392,7 @@ internal fun ChatSidebar(
               trailing = { SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions) },
             )
           }
-          items(sidebarDisplay.archivedConversations, key = { "arch:${it.id}" }) { row ->
+          items(archivedRows, key = { "arch:${it.id}" }) { row ->
             SidebarConversationRow(
               row, row.id == selectedConversationId, menuId == row.id,
               unreadByConversation[row.id], hasUnreadSummary, canDelete(row),
@@ -415,13 +418,13 @@ internal fun ChatSidebar(
               SidebarRow(R.string.conversations_load_more, R.drawable.action_clock,
                 "chat-sidebar-arch-more", onClick = displayActions.onLoadMoreArchived)
             }
-            sidebarDisplay.archivedConversations.isEmpty() -> item("arch-empty") {
+            archivedRows.isEmpty() -> item("arch-empty") {
               Text(stringResource(R.string.sidebar_archived_empty),
                 Modifier.padding(horizontal = 10.dp, vertical = 12.dp), color = scheme.onSurfaceVariant)
             }
           }
         } else if (sidebarDisplay.groupBy == SidebarGroupBy.Projects) {
-          val pinned = sidebarDisplay.pinnedSessions
+          val pinned = sidebarDisplay.pinnedSessions.filterNot { it.id in hiddenConversationIds }
           val pinnedIds = pinned.mapTo(mutableSetOf()) { it.id }
           if (pinned.isNotEmpty()) {
             item("pinned-heading") {
@@ -476,7 +479,10 @@ internal fun ChatSidebar(
                 "chat-sidebar-proj-retry", onClick = displayActions.onReloadProjects)
             }
           } else {
-            sidebarDisplay.projectGroups.forEachIndexed { idx, group ->
+            sidebarDisplay.projectGroups.forEachIndexed { idx, source ->
+              val visible = source.sessions.filterNot { it.id in hiddenConversationIds }
+              val group = source.copy(sessions = visible,
+                sessionTotal = maxOf(visible.size, source.sessionTotal - (source.sessions.size - visible.size)))
               val unpinned = group.sessions.filterNot { it.id in pinnedIds }
               val activeIdx = unpinned.indexOfFirst { it.id == selectedConversationId }
               val hasActive = activeIdx >= 0
@@ -578,7 +584,7 @@ internal fun ChatSidebar(
                 }
               }
             }
-            val inbox = sidebarDisplay.inboxSessions.filterNot { it.id in pinnedIds }
+            val inbox = sidebarDisplay.inboxSessions.filterNot { it.id in pinnedIds || it.id in hiddenConversationIds }
             if (inbox.isNotEmpty()) {
               if (sidebarDisplay.projectGroups.isNotEmpty()) {
                 item("inbox-divider") { HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) }
@@ -626,8 +632,8 @@ internal fun ChatSidebar(
             }
           }
         } else {
-          val pinned = recentConversations.filter { it.status == "pinned" }
-          val unpinned = recentConversations.filterNot { it.status == "pinned" }
+          val pinned = recentRows.filter { it.status == "pinned" }
+          val unpinned = recentRows.filterNot { it.status == "pinned" }
           if (pinned.isNotEmpty()) {
             item("pinned-heading") {
               SidebarSectionHeaderRow(
@@ -700,7 +706,7 @@ internal fun ChatSidebar(
               SidebarRow(R.string.conversations_load_more, R.drawable.action_clock,
                 "chat-sidebar-load-more", onClick = onLoadMore)
             }
-            recentConversations.isEmpty() -> item("empty") {
+            recentRows.isEmpty() -> item("empty") {
               Text(stringResource(R.string.sidebar_no_conversations),
                 Modifier.padding(horizontal = 10.dp, vertical = 12.dp), color = scheme.onSurfaceVariant)
             }

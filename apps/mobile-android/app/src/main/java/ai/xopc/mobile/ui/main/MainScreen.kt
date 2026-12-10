@@ -459,6 +459,7 @@ internal fun MainScreen(
   modifier: Modifier = Modifier,
   connection: ConnectionUiState = ConnectionUiState(),
   browserPreviewAccess: ai.xopc.mobile.gateway.BrowserPreviewAccess? = null,
+  computerTakeoverTransport: ai.xopc.mobile.gateway.RealtimeClient? = null,
   mobilePush: ai.xopc.mobile.gateway.MobilePushClient? = null,
   onPair: (String) -> Unit = {},
   onCancelPairing: () -> Unit = {},
@@ -849,6 +850,7 @@ internal fun MainScreen(
       else R.string.assistant_save_note_error)
     onMessageNoteFeedbackHandled(feedback)
   }
+  ComputerTakeoverHost(computerTakeoverTransport, connection) {
   BrowserPreviewHost(browserPreviewAccess, connection) {
   MainContent(navState = navState, mobilePush = mobilePush, connection = connection,
     onPair = onPair, onCancelPairing = onCancelPairing, onScanPairing = scanPairingCode,
@@ -1037,6 +1039,7 @@ internal fun MainScreen(
     onRespondToSecretRequest = resolvedRespondToSecretRequest,
     onClearSecretRequestError = resolvedClearSecretRequestError,
     modifier = modifier)
+  }
   }
   if (pairingScannerOpen) PairingQrScannerDialog(onDetected = { invitation ->
     pairingScannerOpen = false
@@ -3559,7 +3562,7 @@ internal fun MainContent(
         canDelete = { row ->
           val live = connection.conversationUnreadById[row.id]
           val active = live?.hasActiveRun ?: (!connection.conversationUnreadSummaryLoaded && row.hasActiveRun)
-          !active && !connection.sending && connection.pendingDeleteId == null &&
+          !active && !connection.sending && !connection.batchConversationBusy && connection.pendingDeleteId == null &&
             (row.id != connection.selectedConversationId || (connection.activeRunId == null && connection.pendingInput == null))
         },
         onConversationAction = { action, row ->
@@ -3572,18 +3575,7 @@ internal fun MainContent(
             SidebarConversationAction.Rename -> onBeginRename(row.id)
             SidebarConversationAction.Share -> onBeginConversationShare(row.id)
             SidebarConversationAction.Archive, SidebarConversationAction.Unarchive -> onToggleArchive(row.id)
-            SidebarConversationAction.Delete -> {
-              val deletingCurrent = (topRoute is MobileRoute.SessionChat && topRoute.effectiveConversationId == row.id) ||
-                (topRoute is MobileRoute.ProjectChat && topRoute.conversationId == row.id)
-              onBatchConversations(listOf(row.id), "delete")
-              if (row.id != connection.selectedConversationId) {
-                navState.onConversationDeletedOrMissing(row.id)
-                if (deletingCurrent) {
-                  setSidebarOpen(false)
-                  openNewOrdinaryDraft(fromRoot = true)
-                }
-              }
-            }
+            SidebarConversationAction.Delete -> onBatchConversations(listOf(row.id), "delete")
           }
         },
         actionError = when {
@@ -3593,6 +3585,7 @@ internal fun MainContent(
           else -> null
         },
         sidebarDisplay = connection.sidebarDisplay,
+        hiddenConversationIds = connection.hiddenConversationIds + listOfNotNull(connection.pendingDeleteId),
         displayActions = sidebarDisplayActions.copy(
           onCreateProject = {
             setSidebarOpen(false)
@@ -4139,7 +4132,7 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
             .padding(horizontal = 12.dp, vertical = 10.dp).testTag("assistant-input"),
           textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
           maxLines = 5, enabled = !connection.historyLoading &&
-            connection.pendingDeleteId != connection.selectedConversationId,
+            !connection.isConversationDeleting(connection.selectedConversationId),
           decorationBox = { innerTextField ->
             Box {
               if (composerValue.text.isEmpty() && suggestion == null) Text(
@@ -4346,7 +4339,7 @@ private fun AssistantActionPanel(canRecord: Boolean, canReference: Boolean, onOp
 private fun AssistantAddAction(connection: ConnectionUiState, open: Boolean, onClick: () -> Unit, voiceBusy: Boolean) {
   val label = stringResource(if (open) R.string.composer_close_actions else R.string.composer_add_actions)
   IconButton(onClick, enabled = !voiceBusy && !connection.sending && !connection.attachmentLoading &&
-    connection.pendingDeleteId != connection.selectedConversationId,
+    !connection.isConversationDeleting(connection.selectedConversationId),
     modifier = Modifier.size(44.dp).testTag("assistant-actions-toggle")) {
     Icon(painterResource(if (open) R.drawable.action_close else R.drawable.action_add), label,
       Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
@@ -4365,7 +4358,7 @@ private fun AssistantComposerButtons(connection: ConnectionUiState,
       enabled = !voiceBusy && !connection.sending && !connection.taskScopeLoading &&
         !connection.attachmentLoading &&
         connection.draftModelReady && connection.realtimeStatus == "connected" &&
-        connection.pendingInput == null && connection.pendingDeleteId != connection.selectedConversationId) {
+        connection.pendingInput == null && !connection.isConversationDeleting(connection.selectedConversationId)) {
       Box(Modifier.size(36.dp).background(
         if (connection.sending) MaterialTheme.colorScheme.surfaceContainerHigh else LocalChatColors.current.action,
         CircleShape), contentAlignment = Alignment.Center) {
@@ -5582,6 +5575,11 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       }
     }
   if (taskHeader) taskChrome({ onMessageSearchOpenChange(true) }, { optionsOpen = true })
+  if (!showConnectionWait && connection.clarification == null && connection.activeSecretRequest == null) {
+    Box(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = bottomChromeHeight + 8.dp)) {
+      ComputerTakeoverEntry(connection.selectedConversationId)
+    }
+  }
   if (showConnectionWait && connection.clarification == null && connection.activeSecretRequest == null) Box(modifier = Modifier.align(Alignment.BottomCenter)
     .padding(start = 16.dp, end = 16.dp, bottom = bottomChromeHeight + 8.dp)) {
     ConnectionWaitCard(connection.connectionWait, onRefreshConnectionWait, onConnectionWaitAction)
@@ -6856,7 +6854,7 @@ private fun ConversationsScreen(
       LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("conversations-list"),
         contentPadding = PaddingValues(top = if (hasTopNotice) 0.dp else headerTopPadding, bottom = bottomChromeInset + 80.dp)) {
         val visibleGroups = ConversationGroups.group(ConversationGroups.visibleHistory(connection.conversations)
-          .filterNot { it.id == connection.pendingDeleteId || it.id == connection.me.agent?.conversationId })
+          .filterNot { connection.isConversationDeleting(it.id) || it.id == connection.me.agent?.conversationId })
         visibleGroups.forEachIndexed { groupIndex, group ->
           item(key = "section-${group.id}") {
             Text(conversationGroupLabel(group.id),

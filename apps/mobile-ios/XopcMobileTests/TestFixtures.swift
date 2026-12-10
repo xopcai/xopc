@@ -50,6 +50,7 @@ struct GatewayStub: GatewayServing {
     var modelServiceTiers: [ChatModelServiceTier]?
     var conversationPages: [ConversationPage]?
     var pinnedConversationPages: [ConversationPage]?
+    var mobileConversationPages: [String: ConversationPage] = [:]
     var clarification: ClarificationRequest?
     var activeRun: ActiveRun
     var historyMessages: [WireMessage] = []
@@ -58,6 +59,7 @@ struct GatewayStub: GatewayServing {
     var runStream: AsyncThrowingStream<RunStreamEvent, Error>?
     var runStreamFactory: (@Sendable () -> AsyncThrowingStream<RunStreamEvent, Error>)?
     var sendDelay: (@Sendable () async -> Void)?
+    var onDeleteConversation: (@Sendable () async throws -> Void)?
     var abortObserver: (@Sendable () async -> Void)?
     var sendInputState: InputState
 
@@ -137,6 +139,12 @@ struct GatewayStub: GatewayServing {
             position += page.items.count
         }
         return ConversationPage(items: [], total: position, hasMore: false)
+    }
+
+    func fetchMobileConversations(
+        scope _: ConversationHistoryScope, cursor: String?, sidebar _: Bool, excluding _: String?
+    ) async throws -> ConversationPage? {
+        mobileConversationPages[cursor ?? ""]
     }
 
     func fetchHistory(conversationID: String) async throws -> ConversationHistory {
@@ -232,5 +240,7 @@ struct GatewayStub: GatewayServing {
 
     func renameConversation(id _: String, name _: String) async throws {}
     func mutateConversation(id _: String, action _: ConversationMutation) async throws {}
-    func deleteConversation(id _: String) async throws {}
+    func deleteConversation(id _: String) async throws {
+        try await onDeleteConversation?()
+    }
 }

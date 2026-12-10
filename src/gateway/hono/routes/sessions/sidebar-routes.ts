@@ -84,27 +84,30 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
     const updatedAfter = Date.now() - staleDays * 24 * 60 * 60 * 1000;
     const includeConversationId = c.req.query('includeConversationId')?.trim() || undefined;
 
-    const allProjectItems = listAllSidebarProjects(service, {
-      updatedAfter,
-      includePinned: true,
-      includeConversationId,
-    });
     const projectLayout = getSidebarLayout('projects');
-    const orderedProjects = sortBySidebarLayout(allProjectItems, projectLayout, (project) => project.id);
-    const projects = {
+    const projectFilters = { updatedAfter, includePinned: true, includeConversationId };
+    const orderedProjects = projectLayout.itemIds.length
+      ? sortBySidebarLayout(listAllSidebarProjects(service, projectFilters), projectLayout, (project) => project.id)
+      : undefined;
+    const projects = orderedProjects ? {
       items: orderedProjects.slice(projectOffset, projectOffset + projectLimit),
       total: orderedProjects.length,
       limit: projectLimit,
       offset: projectOffset,
       hasMore: projectOffset + projectLimit < orderedProjects.length,
-    };
+    } : service.projects.listWithSidebarSessions({
+      ...projectFilters, status: 'active', limit: projectLimit, offset: projectOffset,
+    });
+    const projectsWithLayouts = projects.items.map((project) => ({
+      project, layout: getSidebarLayout(`project:${project.id}`),
+    }));
     const projectItems = await Promise.all(
-      projects.items.map(async (project) => {
-        const sessionLayout = getSidebarLayout(`project:${project.id}`);
-        const allSessions = await service.sessions.listSessions({
+      projectsWithLayouts.map(async ({ project, layout }) => {
+        const sessions = await service.sessions.listSessions({
           projectId: project.id,
-          limit: 5000,
+          limit: sessionPreviewLimit,
           offset: 0,
+          sidebarContainerId: layout.itemIds.length ? layout.containerId : undefined,
           updatedAfter,
           includePinned: true,
           includeConversationId,
@@ -113,21 +116,21 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
           sortBy: 'updatedAt',
           sortOrder: 'desc',
         });
-        const orderedSessions = sortBySidebarLayout(allSessions.items, sessionLayout, (session) => session.key);
-        const sessions = orderedSessions.slice(0, sessionPreviewLimit);
         return {
           project,
-          sessions,
-          sessionTotal: allSessions.total,
-          sessionHasMore: sessionPreviewLimit < allSessions.total,
+          sessions: sessions.items,
+          sessionTotal: sessions.total,
+          sessionHasMore: sessions.hasMore,
         };
       }),
     );
     const inboxLayout = getSidebarLayout('inbox');
-    const allInbox = await service.sessions.listSessions({
+    const inboxPageSize = Math.min(inboxLimit, Math.max(0, 5000 - inboxOffset));
+    const inboxPage = await service.sessions.listSessions({
       unassigned: true,
-      limit: 5000,
-      offset: 0,
+      limit: inboxPageSize,
+      offset: Math.min(inboxOffset, 5000),
+      sidebarContainerId: inboxLayout.itemIds.length ? inboxLayout.containerId : undefined,
       updatedAfter,
       includePinned: true,
       includeConversationId,
@@ -136,13 +139,11 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
       sortBy: 'updatedAt',
       sortOrder: 'desc',
     });
-    const orderedInbox = sortBySidebarLayout(allInbox.items, inboxLayout, (session) => session.key);
     const inbox = {
-      ...allInbox,
-      items: orderedInbox.slice(inboxOffset, inboxOffset + inboxLimit),
+      ...inboxPage,
       limit: inboxLimit,
       offset: inboxOffset,
-      hasMore: inboxOffset + inboxLimit < allInbox.total,
+      hasMore: inboxOffset + inboxLimit < inboxPage.total,
     };
     const pinnedLayout = getSidebarLayout('pinned');
     const pinnedResult = await service.sessions.listSessions({
@@ -162,7 +163,7 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
       projectLayout,
       inboxLayout,
       pinnedLayout,
-      ...projects.items.map((project) => getSidebarLayout(`project:${project.id}`)),
+      ...projectsWithLayouts.map(({ layout }) => layout),
     ].map((layout) => [layout.containerId, { itemIds: layout.itemIds, revision: layout.revision }]));
 
     const parentIds = [

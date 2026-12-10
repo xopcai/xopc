@@ -117,8 +117,7 @@ export function getCurrentTranscriptId(conversationId: string): string | null {
   return readCurrentTranscriptId(getSqliteDatabase(), conversationId);
 }
 
-export function listSessionMetadata(query: SessionListQuery = {}): PaginatedResult<SessionMetadata> {
-  const db = getSqliteDatabase();
+function sessionListFilter(query: SessionListQuery): { where: string; params: Array<string | number> } {
   const conditions: string[] = [];
   const params: Array<string | number> = [];
 
@@ -226,7 +225,7 @@ export function listSessionMetadata(query: SessionListQuery = {}): PaginatedResu
       ),
     ];
     if (channels.length === 0) {
-      return { items: [], total: 0, limit: query.limit ?? 50, offset: query.offset ?? 0, hasMore: false };
+      return { where: 'WHERE 0', params: [] };
     }
     conditions.push(`LOWER(s.source_channel) IN (${channels.map(() => '?').join(', ')})`);
     params.push(...channels);
@@ -257,7 +256,12 @@ export function listSessionMetadata(query: SessionListQuery = {}): PaginatedResu
     params.push(buildFts5SearchQuery(rawSearch), ...hanTerms.map(term => `%${escapeSqlLike(term)}%`), like, like, like, like, like);
   }
 
-  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  return { where: conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '', params };
+}
+
+export function listSessionMetadata(query: SessionListQuery = {}): PaginatedResult<SessionMetadata> {
+  const db = getSqliteDatabase();
+  const { where, params } = sessionListFilter(query);
   const sortColumn = sessionSortColumn(query.sortBy);
   const sortOrder = query.sortOrder === 'asc' ? 'ASC' : 'DESC';
 
@@ -268,7 +272,19 @@ export function listSessionMetadata(query: SessionListQuery = {}): PaginatedResu
 
   const limit = query.limit ?? 50;
   const offset = query.offset ?? 0;
-  const rows = db
+  const rows = query.sidebarContainerId ? db.prepare(`
+    WITH candidates AS MATERIALIZED (
+      SELECT s.conversation_id, s.updated_at FROM sessions s ${where}
+      ORDER BY s.updated_at DESC, s.conversation_id ASC LIMIT 5000
+    ), page AS MATERIALIZED (
+      SELECT candidates.*, position.position FROM candidates
+      LEFT JOIN sidebar_positions position ON position.container_id = ? AND position.item_id = candidates.conversation_id
+      ORDER BY position.position IS NULL, position.position, candidates.updated_at DESC, candidates.conversation_id ASC
+      LIMIT ? OFFSET ?
+    )
+    SELECT ${SESSION_COLUMNS} ${SESSION_FROM_JOIN} JOIN page ON page.conversation_id = s.conversation_id
+    ORDER BY page.position IS NULL, page.position, page.updated_at DESC, page.conversation_id ASC
+  `).all(...params, query.sidebarContainerId, limit, offset) as SessionRow[] : db
     .prepare(
       `SELECT ${SESSION_COLUMNS} ${SESSION_FROM_JOIN} ${where}
        ORDER BY ${sortColumn} ${sortOrder}, s.conversation_id ASC
@@ -278,6 +294,45 @@ export function listSessionMetadata(query: SessionListQuery = {}): PaginatedResu
 
   const items = rows.map((row) => sessionRowToMetadata(row.conversation_id, row));
   return { items, total, limit, offset, hasMore: offset + limit < total };
+}
+
+export type SessionListPosition = { updatedAt: number; id: string };
+
+export function listMobileSessionPage(
+  query: SessionListQuery,
+  options: { limit: number; pinned: boolean; after?: SessionListPosition; excludeId?: string },
+): { items: SessionMetadata[]; next: SessionListPosition | null } {
+  const { where, params } = sessionListFilter(query);
+  const conditions = [
+    's.message_count > 0',
+    options.pinned ? "s.status = 'pinned'" : "s.status != 'pinned'",
+    `COALESCE(CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.assistant') END, 0) != 1`,
+  ];
+  if (query.agentId && query.activity === 'manual') {
+    conditions.push(`COALESCE(CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.agentSetup') END, 0) != 1`);
+  }
+  if (options.excludeId) {
+    conditions.push('s.conversation_id != ?');
+    params.push(options.excludeId);
+  }
+  if (options.after) {
+    const { updatedAt, id } = options.after;
+    conditions.push('s.updated_at <= ? AND (s.updated_at < ? OR s.conversation_id > ?)');
+    params.push(updatedAt, updatedAt, id);
+  }
+
+  const rows = getSqliteDatabase().prepare(`
+    SELECT ${SESSION_COLUMNS} ${SESSION_FROM_JOIN}
+    ${where ? `${where} AND` : 'WHERE'} ${conditions.join(' AND ')}
+    ORDER BY s.updated_at DESC, s.conversation_id ASC LIMIT ?
+  `).all(...params, options.limit + 1) as SessionRow[];
+  const hasMore = rows.length > options.limit;
+  if (hasMore) rows.pop();
+  const last = rows.at(-1);
+  return {
+    items: rows.map((row) => sessionRowToMetadata(row.conversation_id, row)),
+    next: hasMore && last ? { updatedAt: last.updated_at, id: last.conversation_id } : null,
+  };
 }
 
 function sessionSortColumn(sortBy: SessionListQuery['sortBy']): string {

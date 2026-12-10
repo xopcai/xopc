@@ -112,6 +112,7 @@ struct AssistantView<Dock: View>: View {
     @State private var userScrollingMessages = false
 
     @State private var desktopChatTarget: DesktopChatTarget?
+    @State private var computerTakeover = ComputerTakeoverController()
     @State private var desktopTargetRetry = 0
     @State private var chatConnectionPhase: ChatConnectionPhase = .reconnecting
     @State private var chatConnectionNoticeStage = 0
@@ -135,9 +136,19 @@ struct AssistantView<Dock: View>: View {
 
     var body: some View {
         chatBody
+            .overlay {
+                if computerTakeover.phase != .hidden {
+                    ComputerTakeoverView(controller: computerTakeover)
+                }
+            }
+            .task(id: computerTakeoverObservationKey) {
+                await computerTakeover.watch(configuration: configuration, conversationID: computerTakeoverConversationID)
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     timestampReferenceDate = Date()
+                } else {
+                    computerTakeover.stopWatching()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
@@ -157,6 +168,7 @@ struct AssistantView<Dock: View>: View {
                 await state.refreshUnreadHistory(conversation, using: GatewayClient(configuration: configuration))
             }
             .onDisappear {
+                computerTakeover.stopWatching()
                 onSessionReadTargetChanged(nil)
             }
     }
@@ -201,6 +213,15 @@ struct AssistantView<Dock: View>: View {
 
     private var browserLiveObservationKey: String {
         "\(ComposerDraftStore.accountScope(configuration))|\(conversation?.id ?? "")|\(isActive && scenePhase == .active)|\(state.isRunActive)"
+    }
+
+    private var computerTakeoverConversationID: String? {
+        guard isActive, scenePhase == .active, let conversation, !conversation.isDraft else { return nil }
+        return conversation.id
+    }
+
+    private var computerTakeoverObservationKey: String {
+        "\(ComposerDraftStore.accountScope(configuration))|\(configuration.baseURL.absoluteString)|\(computerTakeoverConversationID ?? "")"
     }
 
     private var activeBrowserLiveStatus: BrowserPreviewStatus? {
@@ -2201,6 +2222,7 @@ struct AssistantView<Dock: View>: View {
                                 .accessibilityIdentifier("chat-header-sidebar")
                         }
                         Spacer(minLength: 0)
+                        computerTakeoverHeaderButton
                         if let browserStatus = activeBrowserLiveStatus, browserStatus.available,
                            !(browserStatus.mode == .extension && browserStatus.resolvedStatus == .needsUser)
                         {
@@ -2229,6 +2251,7 @@ struct AssistantView<Dock: View>: View {
                         showingSessionActions = true
                     }
                     HStack(spacing: 8) {
+                        computerTakeoverHeaderButton
                         if let browserStatus = activeBrowserLiveStatus, browserStatus.available,
                            !(browserStatus.mode == .extension && browserStatus.resolvedStatus == .needsUser)
                         {
@@ -2240,6 +2263,15 @@ struct AssistantView<Dock: View>: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-floating-header")
+    }
+
+    @ViewBuilder
+    private var computerTakeoverHeaderButton: some View {
+        if computerTakeover.available, computerTakeoverConversationID != nil {
+            headerButton("computer_takeover_open", icon: Image(systemName: "display"),
+                         action: computerTakeover.open)
+                .accessibilityIdentifier("chat-computer-takeover")
+        }
     }
 
     private var assistantFloatingCenterHeader: some View {

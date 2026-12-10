@@ -1,0 +1,15 @@
+<resources>
+    <string name="computer_takeover_open">接管电脑窗口</string>
+    <string name="computer_takeover_window">电脑窗口</string>
+    <string name="computer_takeover_close">关闭</string>
+    <string name="computer_takeover_return">交还给智能体</string>
+    <string name="computer_takeover_approve">请在桌面确认接管</string>
+    <string name="computer_takeover_connecting">正在连接桌面窗口</string>
+    <string name="computer_takeover_tap">点按画面操作桌面窗口</string>
+    <string name="computer_takeover_refused">点击未执行，请检查桌面窗口是否可见</string>
+    <string name="computer_takeover_returning">正在交还给智能体</string>
+    <string name="computer_takeover_denied">桌面未批准接管</string>
+    <string name="computer_takeover_busy">桌面正在处理另一项接管</string>
+    <string name="computer_takeover_unavailable">当前没有可接管的电脑窗口</string>
+    <string name="computer_takeover_ended">桌面接管连接已结束</string>
+</resources>
