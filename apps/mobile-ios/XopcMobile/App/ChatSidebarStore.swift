@@ -155,8 +155,10 @@ final class ChatSidebarStore: ObservableObject {
         } catch {
             guard projectsRequestID == requestID, !Task.isCancelled else { return }
             let recents = if recentFallback.isEmpty {
-                (try? await gateway.fetchSidebarConversations(startOffset: 0, excluding: assistantID))?.items ?? []
-            } else { recentFallback }
+                await (try? gateway.fetchSidebarConversations(startOffset: 0, excluding: assistantID))?.items ?? []
+            } else {
+                recentFallback
+            }
             guard projectsRequestID == requestID, !Task.isCancelled else { return }
             await loadProjectsFallback(gateway: gateway, assistantID: assistantID, recentFallback: recents)
         }

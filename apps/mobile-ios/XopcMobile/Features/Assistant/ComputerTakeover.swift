@@ -53,7 +53,9 @@ final class ComputerTakeoverController {
             _ = await group.next()
             group.cancelAll()
         }
-        if watcherID == id { stopWatching() }
+        if watcherID == id {
+            stopWatching()
+        }
     }
 
     private func listen(_ stream: AsyncStream<ComputerTakeoverSocketEvent>, watcher: UUID) async {
@@ -63,7 +65,9 @@ final class ComputerTakeoverController {
             case let .frame(data): receive(data)
             case .disconnected:
                 available = false
-                if !requestID.isEmpty { fail("ended", notify: false) }
+                if !requestID.isEmpty {
+                    fail("ended", notify: false)
+                }
             }
         }
     }
@@ -104,7 +108,9 @@ final class ComputerTakeoverController {
     }
 
     func close() {
-        if !requestID.isEmpty { notifyClosed() }
+        if !requestID.isEmpty {
+            notifyClosed()
+        }
         reset(.hidden)
     }
 
@@ -114,7 +120,9 @@ final class ComputerTakeoverController {
         guard let data = try? JSONSerialization.data(withJSONObject: [
             "type": "inspect", "requestId": request, "conversationId": conversationID
         ]) else { return }
-        if await !host.sendComputerTakeover(data), watcherID == watcher { available = false }
+        if await !host.sendComputerTakeover(data), watcherID == watcher {
+            available = false
+        }
     }
 
     private func receive(_ data: Data) {
@@ -227,7 +235,9 @@ final class ComputerTakeoverController {
     }
 
     private func fail(_ reason: String, notify: Bool = true) {
-        if notify { notifyClosed() }
+        if notify {
+            notifyClosed()
+        }
         reset(.ended)
         self.reason = reason
     }

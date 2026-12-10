@@ -93,7 +93,9 @@ actor DeviceEndpointHost {
             observer.finish()
         }
         browserLiveObservers.removeAll()
-        for observer in computerTakeoverObservers.values { observer.finish() }
+        for observer in computerTakeoverObservers.values {
+            observer.finish()
+        }
         computerTakeoverObservers.removeAll()
         teardownSocketResources(failSubscriptions: true, error: CancellationError())
         Task { await endBackgroundLease() }
@@ -165,7 +167,9 @@ actor DeviceEndpointHost {
 
     func teardownSocketResources(failSubscriptions: Bool = true, error: Error? = nil) {
         computerTakeoverEnabled = false
-        for observer in computerTakeoverObservers.values { observer.yield(.disconnected) }
+        for observer in computerTakeoverObservers.values {
+            observer.yield(.disconnected)
+        }
         claim = nil
         pairedDeviceID = nil
         if failSubscriptions {

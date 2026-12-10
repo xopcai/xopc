@@ -326,7 +326,9 @@ extension DeviceEndpointHost {
                 markInboundFrameReceived(kind: frame["kind"] as? String)
                 dispatchBrowserLiveFrame(frame, data: data)
                 if frame["kind"] as? String == "computer.takeover", computerTakeoverEnabled {
-                    for observer in computerTakeoverObservers.values { observer.yield(.frame(data)) }
+                    for observer in computerTakeoverObservers.values {
+                        observer.yield(.frame(data))
+                    }
                 }
                 if let topic = try runSubscriptions.receive(frame, data: data) {
                     try await send("realtime.unsubscribe", ["topics": [topic]])
