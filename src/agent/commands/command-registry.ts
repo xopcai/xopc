@@ -57,11 +57,31 @@ export function commandTimeout(raw: unknown, ceiling = MAX_COMMAND_TIMEOUT_MS): 
   return Math.min(ceiling, Math.max(1, typeof raw === 'number' && Number.isFinite(raw) ? Math.floor(raw) : DEFAULT_COMMAND_TIMEOUT_MS));
 }
 
+export type CommandCompletionListener = (owner: string, result: CommandResult) => void;
+
 /** Foreground and background tools share ownership, cancellation, output and durable receipts. */
 export class CommandRegistry {
   private readonly prunedAt = new Map<string, number>();
   private readonly running = new Map<string, RunningCommand>();
+  private readonly completionListeners = new Set<CommandCompletionListener>();
   constructor(private readonly root = join(resolveStateDir(), 'command-runs')) {}
+
+  onComplete(listener: CommandCompletionListener): () => void {
+    this.completionListeners.add(listener);
+    return () => {
+      this.completionListeners.delete(listener);
+    };
+  }
+
+  private emitComplete(owner: string, result: CommandResult): void {
+    for (const listener of this.completionListeners) {
+      try {
+        listener(owner, result);
+      } catch {
+        // Listener failures must never disrupt command lifecycle completion.
+      }
+    }
+  }
 
   private directory(owner: string): string {
     return join(this.root, createHash('sha256').update(owner).digest('hex'));
@@ -155,7 +175,9 @@ export class CommandRegistry {
         result.exitCode = processResult.exitCode; result.durationMs = Date.now() - result.createdAtMs;
         try { this.persist(input.owner, result); } catch { result.logTruncated = true; }
         this.running.delete(id);
-        resolve({ ...result });
+        const terminal = { ...result };
+        resolve(terminal);
+        this.emitComplete(input.owner, { ...terminal });
       });
     });
     this.running.set(id, { owner: input.owner, result, transport, done, isClosing: () => closed, stop });
