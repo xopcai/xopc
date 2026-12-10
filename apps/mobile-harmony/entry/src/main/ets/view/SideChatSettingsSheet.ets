@@ -61,7 +61,7 @@ export struct XopcSideChatSettingsSheet {
       !sideChatIsRunning(entry) && !sideChatNeedsAttention(entry)).length;
   }
 
-  private currentAgentLabel(): string {
+  private currentAgentLabel(): ResourceStr {
     const id = this.item?.config.agentId || 'main';
     const found = this.agents.find((agent: XopcChatAgent): boolean => agent.id === id);
     if (found) return agentDisplayName(found);
@@ -76,8 +76,7 @@ export struct XopcSideChatSettingsSheet {
   private currentModelLabel(): string {
     const ref = this.item?.config.modelRef || '';
     if (!ref) return this.isZh ? '默认' : 'Default';
-    const found = this.models.find((m: XopcChatModel): boolean =>
-      m.id === ref || (m.provider ? m.provider + '/' + m.id === ref : false));
+    const found = this.models.find((model: XopcChatModel): boolean => model.id === ref);
     if (found) return this.modelDisplayName(found);
     const slash = ref.indexOf('/');
     return slash >= 0 ? ref.slice(slash + 1) : ref;
@@ -191,7 +190,7 @@ export struct XopcSideChatSettingsSheet {
   }
 
   @Builder
-  private settingRow(label: ResourceStr, value: string, enabled: boolean, onTap: () => void) {
+  private settingRow(label: ResourceStr, value: ResourceStr, enabled: boolean, onTap: () => void) {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 8 }) {
         Text(label).fontSize(15).fontColor(this.colors.foreground).layoutWeight(1)
@@ -320,18 +319,17 @@ export struct XopcSideChatSettingsSheet {
               Button({ type: ButtonType.Normal }) {
                 Row({ space: 8 }) {
                   Text(this.modelDisplayName(model)).fontSize(15).fontColor(this.colors.foreground).layoutWeight(1)
-                  if ((model.provider ? model.provider + '/' + model.id : model.id) === this.item?.config.modelRef || model.id === this.item?.config.modelRef) {
+                  if (model.id === this.item?.config.modelRef) {
                     SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([this.colors.accent])
                   }
                 }.width('100%').padding({ left: 16, right: 16, top: 13, bottom: 13 })
               }.width('100%').backgroundColor(Color.Transparent)
                 .onClick((): void => {
-                  const ref = model.provider ? model.provider + '/' + model.id : model.id;
-                  void this.store.updateConfig(this.sideChatId, { modelRef: ref }).then((): void => {
+                  void this.store.updateConfig(this.sideChatId, { modelRef: model.id }).then((): void => {
                     this.subPage = 'main';
                   });
                 })
-            }, (model: XopcChatModel): string => (model.provider || '') + '/' + model.id)
+            }, (model: XopcChatModel): string => model.id)
           }.width('100%').padding({ bottom: 20 })
         }.layoutWeight(1).width('100%')
       } else if (this.subPage === 'thinking') {
