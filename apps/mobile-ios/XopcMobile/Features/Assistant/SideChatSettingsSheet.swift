@@ -20,15 +20,26 @@ struct SideChatSettingsSheet: View {
 
     private let thinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
 
-    private var isZh: Bool { locale.language.languageCode?.identifier == "zh" }
-    private var item: SideChatView? { store.item(for: sideChatID) }
-    private var activeList: [SideChatView] { store.activeItems }
+    private var isZh: Bool {
+        locale.language.languageCode?.identifier == "zh"
+    }
+
+    private var item: SideChatView? {
+        store.item(for: sideChatID)
+    }
+
+    private var activeList: [SideChatView] {
+        store.activeItems
+    }
+
     private var currentParentItems: [SideChatView] {
         activeList.filter { $0.parentConversationId == parentConversationID }
     }
+
     private var otherParentItems: [SideChatView] {
         activeList.filter { $0.parentConversationId != parentConversationID }
     }
+
     private var idleCount: Int {
         activeList.filter { !$0.isRunning && !$0.needsAttention }.count
     }
@@ -48,7 +59,7 @@ struct SideChatSettingsSheet: View {
                 : (isZh ? "侧边对话设置" : "Side chat settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if showingAllManager && !quotaMode {
+                if showingAllManager, !quotaMode {
                     ToolbarItem(placement: .topBarLeading) {
                         Button(isZh ? "返回" : "Back") { showingAllManager = false }
                     }
@@ -75,25 +86,6 @@ struct SideChatSettingsSheet: View {
         .mobileSheetPreset(.medium)
     }
 
-    private var confirmDeleteTitle: String {
-        let running = pendingDeleteID.flatMap { store.item(for: $0)?.isRunning } == true
-        if isZh {
-            return running ? "停止并删除侧边对话？" : "删除这段侧边对话？"
-        }
-        return running ? "Stop and delete side chat?" : "Delete this side chat?"
-    }
-
-    private var confirmDeleteMessage: String {
-        isZh ? "未保存的对话和草稿将被清除，且无法恢复。" : "Unsaved messages and drafts will be removed and cannot be recovered."
-    }
-
-    private var confirmDeleteActionTitle: String {
-        let running = pendingDeleteID.flatMap { store.item(for: $0)?.isRunning } == true
-        if isZh { return running ? "停止并删除" : "删除侧边对话" }
-        return running ? "Stop and delete" : "Delete side chat"
-    }
-
-    @ViewBuilder
     private var settingsContent: some View {
         VStack(spacing: 14) {
             if let item, store.endedByID[sideChatID] == nil {
@@ -265,8 +257,29 @@ struct SideChatSettingsSheet: View {
         }
         .padding(16)
     }
+}
 
-    @ViewBuilder
+private extension SideChatSettingsSheet {
+    private var confirmDeleteTitle: String {
+        let running = pendingDeleteID.flatMap { store.item(for: $0)?.isRunning } == true
+        if isZh {
+            return running ? "停止并删除侧边对话？" : "删除这段侧边对话？"
+        }
+        return running ? "Stop and delete side chat?" : "Delete this side chat?"
+    }
+
+    private var confirmDeleteMessage: String {
+        isZh ? "未保存的对话和草稿将被清除，且无法恢复。" : "Unsaved messages and drafts will be removed and cannot be recovered."
+    }
+
+    private var confirmDeleteActionTitle: String {
+        let running = pendingDeleteID.flatMap { store.item(for: $0)?.isRunning } == true
+        if isZh {
+            return running ? "停止并删除" : "删除侧边对话"
+        }
+        return running ? "Stop and delete" : "Delete side chat"
+    }
+
     private var managerContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             if quotaMode {
@@ -286,7 +299,7 @@ struct SideChatSettingsSheet: View {
                         isBusy = true
                         defer { isBusy = false }
                         await store.clearAllIdle(using: configuration)
-                        if quotaMode && store.activeItems.count < store.limit {
+                        if quotaMode, store.activeItems.count < store.limit {
                             await store.retryPendingCreateAfterCleanup(using: configuration)
                         }
                     }
@@ -314,51 +327,55 @@ struct SideChatSettingsSheet: View {
                     if index > 0 {
                         Rectangle().fill(mobileTheme.border).frame(height: 0.5)
                     }
-                    HStack(spacing: 10) {
-                        Circle()
-                            .fill(entry.needsAttention ? mobileTheme.warningForeground
-                                : entry.isRunning ? mobileTheme.action : mobileTheme.secondary.opacity(0.5))
-                            .frame(width: 8, height: 8)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(SideChatPresentation.pillTitle(for: entry, locale: locale, maxChars: 24))
-                                .font(.subheadline.weight(entry.id == sideChatID ? .medium : .regular))
-                                .foregroundStyle(mobileTheme.foreground)
-                                .lineLimit(1)
-                            let prefix = (!isCurrentParent && !(entry.parentTitle ?? "").isEmpty) ? "\(entry.parentTitle ?? "") · " : ""
-                            let ttl = SideChatPresentation.formattedRemaining(
-                                SideChatPresentation.remainingSeconds(for: entry, now: now, clockOffset: store.clockOffset),
-                                locale: locale
-                            )
-                            Text(prefix + ttl)
-                                .font(.caption)
-                                .foregroundStyle(mobileTheme.secondary)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
-                        .onTapGesture {
-                            if !quotaMode && isCurrentParent {
-                                onClose()
-                                onOpenSideChat(entry.id)
-                            }
-                        }
-                        Button {
-                            requestDelete(entry.id)
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.footnote)
-                                .foregroundStyle(mobileTheme.danger)
-                                .frame(width: 34, height: 34)
-                                .background(mobileTheme.danger.opacity(0.12), in: Circle())
-                        }
-                        .disabled(isBusy)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
+                    groupEntry(entry, isCurrentParent: isCurrentParent)
                 }
             }
             .background(mobileTheme.input, in: .rect(cornerRadius: 14))
         }
+    }
+
+    private func groupEntry(_ entry: SideChatView, isCurrentParent: Bool) -> some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(entry.needsAttention ? mobileTheme.warningForeground
+                    : entry.isRunning ? mobileTheme.action : mobileTheme.secondary.opacity(0.5))
+                .frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(SideChatPresentation.pillTitle(for: entry, locale: locale, maxChars: 24))
+                    .font(.subheadline.weight(entry.id == sideChatID ? .medium : .regular))
+                    .foregroundStyle(mobileTheme.foreground)
+                    .lineLimit(1)
+                let prefix = (!isCurrentParent && !(entry.parentTitle ?? "").isEmpty) ? "\(entry.parentTitle ?? "") · " : ""
+                let ttl = SideChatPresentation.formattedRemaining(
+                    SideChatPresentation.remainingSeconds(for: entry, now: now, clockOffset: store.clockOffset),
+                    locale: locale
+                )
+                Text(prefix + ttl)
+                    .font(.caption)
+                    .foregroundStyle(mobileTheme.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+            .onTapGesture {
+                if !quotaMode, isCurrentParent {
+                    onClose()
+                    onOpenSideChat(entry.id)
+                }
+            }
+            Button {
+                requestDelete(entry.id)
+            } label: {
+                Image(systemName: "trash")
+                    .font(.footnote)
+                    .foregroundStyle(mobileTheme.danger)
+                    .frame(width: 34, height: 34)
+                    .background(mobileTheme.danger.opacity(0.12), in: Circle())
+            }
+            .disabled(isBusy)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
     }
 
     private func requestDelete(_ targetID: String) {
@@ -375,16 +392,18 @@ struct SideChatSettingsSheet: View {
         defer { isBusy = false }
         let ok = await store.dispose(id: targetID, using: configuration)
         if ok {
-            if quotaMode && store.activeItems.count < store.limit {
+            if quotaMode, store.activeItems.count < store.limit {
                 await store.retryPendingCreateAfterCleanup(using: configuration)
-            } else if targetID == sideChatID && !quotaMode {
+            } else if targetID == sideChatID, !quotaMode {
                 onClose()
             }
         }
     }
 
     private func shortModelName(_ ref: String) -> String {
-        if ref.isEmpty { return isZh ? "默认" : "Default" }
+        if ref.isEmpty {
+            return isZh ? "默认" : "Default"
+        }
         if let slash = ref.lastIndex(of: "/") {
             return String(ref[ref.index(after: slash)...])
         }

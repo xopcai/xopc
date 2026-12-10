@@ -283,7 +283,7 @@ extension ChatRenderingTests {
         #expect(ChatMessageLink.resolve("https://example.com/xopc/workspace/file?path=docs/a.md") == nil)
     }
 
-    @Test func localFileURLsResolveToWorkspaceFilesAndRejectUnsafeTargets() {
+    @Test func localFileURLsResolveToWorkspaceFilesAndRejectUnsafeTargets() throws {
         let reportURL = "file:///Users/joyce/develop/today/today-cloud/docs/research/2026-12-10-browser-engine-comparison-codeact.html"
         #expect(ChatMessageLink.resolve(reportURL) == .workspaceFile(
             path: "/Users/joyce/develop/today/today-cloud/docs/research/2026-12-10-browser-engine-comparison-codeact.html"
@@ -293,7 +293,7 @@ extension ChatRenderingTests {
         #expect(ChatMessageLink.resolve("file:///Users/me/app.ts#L42") == .workspaceFile(path: "/Users/me/app.ts"))
         #expect(ChatMessageLink.resolve("file:///Users/me/app.ts:42") == .workspaceFile(path: "/Users/me/app.ts"))
         #expect(ChatMessageLink.resolve("<file:///Users/me/My Report.html>") == .workspaceFile(path: "/Users/me/My Report.html"))
-        #expect(ChatMessageLink.externalURL(URL(string: reportURL)!) == false)
+        #expect(try ChatMessageLink.externalURL(#require(URL(string: reportURL))) == false)
         #expect(ChatMessageLink.resolve("file:///etc/passwd") == nil)
         #expect(ChatMessageLink.resolve("file:///private") == nil)
         #expect(ChatMessageLink.resolve("file:///Users/me/../secret.html") == nil)
