@@ -39,15 +39,15 @@ final class SideChatModelsTests: XCTestCase {
     }
 
     func testPillTitleUsesPreviewSelectionOrOrdinal() {
-        let zh = Locale(identifier: "zh-Hans")
-        let en = Locale(identifier: "en")
+        let chinese = Locale(identifier: "zh-Hans")
+        let english = Locale(identifier: "en")
         XCTAssertEqual(
-            SideChatPresentation.pillTitle(for: makeView(preview: "对比 WebVoyager 和 Mind2Web"), locale: zh, maxChars: 10),
+            SideChatPresentation.pillTitle(for: makeView(preview: "对比 WebVoyager 和 Mind2Web"), locale: chinese, maxChars: 10),
             "对比 WebVoy…"
         )
-        XCTAssertEqual(SideChatPresentation.pillTitle(for: makeView(), locale: zh, emptyOrdinal: 1), "侧边对话")
-        XCTAssertEqual(SideChatPresentation.pillTitle(for: makeView(), locale: zh, emptyOrdinal: 2), "侧边对话 2")
-        XCTAssertEqual(SideChatPresentation.pillTitle(for: makeView(), locale: en, emptyOrdinal: 2), "Side chat 2")
+        XCTAssertEqual(SideChatPresentation.pillTitle(for: makeView(), locale: chinese, emptyOrdinal: 1), "侧边对话")
+        XCTAssertEqual(SideChatPresentation.pillTitle(for: makeView(), locale: chinese, emptyOrdinal: 2), "侧边对话 2")
+        XCTAssertEqual(SideChatPresentation.pillTitle(for: makeView(), locale: english, emptyOrdinal: 2), "Side chat 2")
     }
 
     func testCollarSortingPrioritizesAttentionThenRunningThenUnread() {

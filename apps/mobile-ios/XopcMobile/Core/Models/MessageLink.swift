@@ -155,8 +155,8 @@ enum ChatMessageLink: Equatable, Identifiable {
         let afterScheme = String(source.dropFirst("file://".count))
         guard let slashIndex = afterScheme.firstIndex(of: "/") else { return nil }
         let host = String(afterScheme[..<slashIndex]).lowercased()
-        guard host.isEmpty || host == "localhost" else { return nil }
-        guard let rawPath = stripLineFragment(String(afterScheme[slashIndex...])),
+        guard host.isEmpty || host == "localhost",
+              let rawPath = stripLineFragment(String(afterScheme[slashIndex...])),
               let normalized = normalizedLocalFilePath(rawPath) else { return nil }
         return .workspaceFile(path: normalized)
     }

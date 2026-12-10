@@ -34,7 +34,9 @@ final class SideChatStore {
     func reset() {
         heartbeatTask?.cancel()
         heartbeatTask = nil
-        for task in runTasks.values { task.cancel() }
+        for task in runTasks.values {
+            task.cancel()
+        }
         runTasks.removeAll()
         items = []
         openID = nil
@@ -130,7 +132,9 @@ final class SideChatStore {
             if let serverDate = SideChatPresentation.parseISO8601(response.serverNow) {
                 clockOffset = serverDate.timeIntervalSinceNow
             }
-            if response.limit > 0 { limit = response.limit }
+            if response.limit > 0 {
+                limit = response.limit
+            }
             let incomingIDs = Set(response.sideChats.map(\.id))
             var merged = response.sideChats
             for existing in items where !incomingIDs.contains(existing.id) {
@@ -188,27 +192,95 @@ final class SideChatStore {
         await createAndOpen(parentConversationID: pending.parentID, selections: pending.selections, using: configuration)
     }
 
-    func refreshDetail(_ id: String, using configuration: GatewayConfiguration) async {
-        guard endedByID[id] == nil else { return }
-        let client = GatewayClient(configuration: configuration)
-        do {
-            async let detailTask = client.fetchSideChat(id: id)
-            async let messagesTask = client.fetchSideChatMessages(id: id)
-            let (detail, wireMessages) = try await (detailTask, messagesTask)
-            guard endedByID[id] == nil else { return }
-            upsert(detail)
-            rowsByID[id] = convertWireMessages(wireMessages, sideChatID: id)
-            if !detail.isRunning {
-                liveTextByID.removeValue(forKey: id)
-            } else if let runID = detail.runId {
-                ensureRunStream(sideChatID: id, runID: runID, using: configuration)
-            }
-            errorByID.removeValue(forKey: id)
-        } catch {
-            handleMutationError(id, error: error)
+    func upsert(_ view: SideChatView) {
+        if let serverDate = SideChatPresentation.parseISO8601(view.serverNow) {
+            clockOffset = serverDate.timeIntervalSinceNow
+        }
+        if let idx = items.firstIndex(where: { $0.id == view.id }) {
+            items[idx] = view
+        } else {
+            items.insert(view, at: 0)
         }
     }
 
+    func mutateItem(_ id: String, _ transform: (inout SideChatView) -> Void) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        transform(&items[idx])
+    }
+
+    func markEnded(_ id: String, reason: SideChatEndedReason) {
+        endedByID[id] = reason
+        runTasks[id]?.cancel()
+        runTasks.removeValue(forKey: id)
+        liveTextByID.removeValue(forKey: id)
+        if let rows = rowsByID[id], rows.count > SideChatPresentation.maxReadingMessages {
+            rowsByID[id] = Array(rows.suffix(SideChatPresentation.maxReadingMessages))
+        }
+        mutateItem(id) {
+            $0.status = "idle"
+            $0.runId = nil
+            $0.clarification = nil
+        }
+    }
+
+    func removeCompletely(_ id: String) {
+        items.removeAll { $0.id == id }
+        cleanupLocal(id)
+        if openID == id {
+            openID = nil
+            sheetPresented = false
+        }
+    }
+
+    private func cleanupLocal(_ id: String) {
+        runTasks[id]?.cancel()
+        runTasks.removeValue(forKey: id)
+        rowsByID.removeValue(forKey: id)
+        liveTextByID.removeValue(forKey: id)
+        draftsByID.removeValue(forKey: id)
+        endedByID.removeValue(forKey: id)
+        promotedConversationByID.removeValue(forKey: id)
+        unreadIDs.remove(id)
+        sendingIDs.remove(id)
+        stoppingIDs.remove(id)
+        errorByID.removeValue(forKey: id)
+    }
+
+    func handleMutationError(_ id: String, error: Error) {
+        if let scError = error as? SideChatClientError {
+            switch scError {
+            case let .expired(reason):
+                markEnded(id, reason: reason == "waiting" ? .waiting : .idle)
+                return
+            case .notFound:
+                markEnded(id, reason: .unavailable)
+                return
+            default:
+                break
+            }
+        }
+        errorByID[id] = error.localizedDescription
+    }
+
+    private func convertWireMessages(_ messages: [WireMessage], sideChatID: String) -> [SideChatMessageRow] {
+        messages.enumerated().compactMap { index, msg in
+            guard msg.display != false, msg.metadata?.hiddenFromClient != true, msg.role == "user" || msg.role == "assistant" else { return nil }
+            let text: String = if msg.role == "assistant" {
+                msg.answerText
+            } else {
+                switch msg.content {
+                case let .text(raw): raw
+                case let .blocks(blocks): blocks.compactMap(\.text).joined(separator: "\n")
+                }
+            }
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            let id = msg.metadata?.clientMessageId ?? msg.id ?? msg.messageId ?? "\(sideChatID):\(index)"
+            return SideChatMessageRow(id: id, role: msg.role, text: text, timestamp: .now)
+        }
+    }
+}
+
+extension SideChatStore {
     func sendMessage(id: String, using configuration: GatewayConfiguration) async {
         guard let current = item(for: id), endedByID[id] == nil, !sendingIDs.contains(id) else { return }
         let draftText = draftsByID[id]?.text ?? ""
@@ -251,96 +323,33 @@ final class SideChatStore {
         }
     }
 
-    func abort(id: String, using configuration: GatewayConfiguration) async {
-        guard let current = item(for: id), !stoppingIDs.contains(id) else { return }
-        stoppingIDs.insert(id)
-        defer { stoppingIDs.remove(id) }
-        let client = GatewayClient(configuration: configuration)
-        do {
-            try await client.abortSideChat(id: id, runID: current.runId)
-            mutateItem(id) { $0.clarification = nil }
-        } catch {
-            handleMutationError(id, error: error)
-        }
-    }
-
-    func updateConfig(id: String, patch: SideChatConfigPatch, using configuration: GatewayConfiguration) async {
+    func refreshDetail(_ id: String, using configuration: GatewayConfiguration) async {
         guard endedByID[id] == nil else { return }
         let client = GatewayClient(configuration: configuration)
         do {
-            let updated = try await client.patchSideChatConfig(id: id, patch: patch)
-            upsert(updated)
-            errorByID.removeValue(forKey: id)
-        } catch {
-            handleMutationError(id, error: error)
-        }
-    }
-
-    func extend(id: String, using configuration: GatewayConfiguration) async -> Bool {
-        guard endedByID[id] == nil else { return false }
-        let client = GatewayClient(configuration: configuration)
-        do {
-            let updated = try await client.extendSideChat(id: id)
-            upsert(updated)
-            errorByID.removeValue(forKey: id)
-            return true
-        } catch {
-            handleMutationError(id, error: error)
-            return false
-        }
-    }
-
-    func promote(id: String, using configuration: GatewayConfiguration) async -> String? {
-        if let existing = promotedConversationByID[id] { return existing }
-        let client = GatewayClient(configuration: configuration)
-        do {
-            let result = try await client.promoteSideChat(id: id)
-            promotedConversationByID[id] = result.conversationId
-            markEnded(id, reason: .promoted)
-            return result.conversationId
-        } catch {
-            handleMutationError(id, error: error)
-            return nil
-        }
-    }
-
-    func dispose(id: String, using configuration: GatewayConfiguration) async -> Bool {
-        let alreadyEnded = endedByID[id] != nil
-        let client = GatewayClient(configuration: configuration)
-        do {
-            if !alreadyEnded {
-                try await client.disposeSideChat(id: id)
+            async let detailTask = client.fetchSideChat(id: id)
+            async let messagesTask = client.fetchSideChatMessages(id: id)
+            let (detail, wireMessages) = try await (detailTask, messagesTask)
+            guard endedByID[id] == nil else { return }
+            upsert(detail)
+            rowsByID[id] = convertWireMessages(wireMessages, sideChatID: id)
+            if !detail.isRunning {
+                liveTextByID.removeValue(forKey: id)
+            } else if let runID = detail.runId {
+                ensureRunStream(sideChatID: id, runID: runID, using: configuration)
             }
-            removeCompletely(id)
-            return true
-        } catch SideChatClientError.notFound, SideChatClientError.expired {
-            removeCompletely(id)
-            return true
+            errorByID.removeValue(forKey: id)
         } catch {
-            errorByID[id] = error.localizedDescription
-            return false
+            handleMutationError(id, error: error)
         }
     }
+}
 
-    func clearAllIdle(using configuration: GatewayConfiguration) async {
-        let idleIDs = activeItems.filter { !$0.isRunning && !$0.needsAttention }.map(\.id)
-        for id in idleIDs {
-            _ = await dispose(id: id, using: configuration)
-        }
-    }
-
-    func recreateFromEnded(oldID: String, using configuration: GatewayConfiguration) async {
-        guard let old = item(for: oldID) else { return }
-        let oldDraft = draftsByID[oldID]?.text ?? ""
-        removeCompletely(oldID)
-        await createAndOpen(parentConversationID: old.parentConversationId, using: configuration)
-        if let newID = openID, !oldDraft.isEmpty {
-            draftsByID[newID] = SideChatDraft(text: oldDraft)
-        }
-    }
-
+private extension SideChatStore {
     private func ensureRunStream(sideChatID: String, runID: String, using configuration: GatewayConfiguration) {
-        if runTasks[sideChatID] != nil { return }
+        if runTasks[sideChatID] != nil {
+            return
+        }
         let client = GatewayClient(configuration: configuration)
         runTasks[sideChatID] = Task { [weak self] in
             defer {
@@ -353,7 +362,9 @@ final class SideChatStore {
                     await MainActor.run { [weak self] in
                         self?.applyStreamEvent(event, sideChatID: sideChatID, using: configuration)
                     }
-                    if event.isTerminal { break }
+                    if event.isTerminal {
+                        break
+                    }
                 }
             } catch {
                 // Reconcile on disconnect via refreshDetail below.
@@ -400,108 +411,21 @@ final class SideChatStore {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
                 guard let self, !Task.isCancelled else { break }
-                if self.activeItems.isEmpty { break }
-                if self.sheetPresented, let id = self.openID, self.endedByID[id] == nil {
+                if activeItems.isEmpty {
+                    break
+                }
+                if sheetPresented, let id = openID, endedByID[id] == nil {
                     let client = GatewayClient(configuration: configuration)
                     do {
                         let updated = try await client.heartbeatSideChat(id: id)
-                        self.upsert(updated)
+                        upsert(updated)
                     } catch {
-                        self.handleMutationError(id, error: error)
+                        handleMutationError(id, error: error)
                     }
                 } else {
-                    await self.syncAll(using: configuration)
+                    await syncAll(using: configuration)
                 }
             }
-        }
-    }
-
-    private func upsert(_ view: SideChatView) {
-        if let serverDate = SideChatPresentation.parseISO8601(view.serverNow) {
-            clockOffset = serverDate.timeIntervalSinceNow
-        }
-        if let idx = items.firstIndex(where: { $0.id == view.id }) {
-            items[idx] = view
-        } else {
-            items.insert(view, at: 0)
-        }
-    }
-
-    private func mutateItem(_ id: String, _ transform: (inout SideChatView) -> Void) {
-        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
-        transform(&items[idx])
-    }
-
-    private func markEnded(_ id: String, reason: SideChatEndedReason) {
-        endedByID[id] = reason
-        runTasks[id]?.cancel()
-        runTasks.removeValue(forKey: id)
-        liveTextByID.removeValue(forKey: id)
-        if let rows = rowsByID[id], rows.count > SideChatPresentation.maxReadingMessages {
-            rowsByID[id] = Array(rows.suffix(SideChatPresentation.maxReadingMessages))
-        }
-        mutateItem(id) {
-            $0.status = "idle"
-            $0.runId = nil
-            $0.clarification = nil
-        }
-    }
-
-    private func removeCompletely(_ id: String) {
-        items.removeAll { $0.id == id }
-        cleanupLocal(id)
-        if openID == id {
-            openID = nil
-            sheetPresented = false
-        }
-    }
-
-    private func cleanupLocal(_ id: String) {
-        runTasks[id]?.cancel()
-        runTasks.removeValue(forKey: id)
-        rowsByID.removeValue(forKey: id)
-        liveTextByID.removeValue(forKey: id)
-        draftsByID.removeValue(forKey: id)
-        endedByID.removeValue(forKey: id)
-        promotedConversationByID.removeValue(forKey: id)
-        unreadIDs.remove(id)
-        sendingIDs.remove(id)
-        stoppingIDs.remove(id)
-        errorByID.removeValue(forKey: id)
-    }
-
-    private func handleMutationError(_ id: String, error: Error) {
-        if let scError = error as? SideChatClientError {
-            switch scError {
-            case let .expired(reason):
-                markEnded(id, reason: reason == "waiting" ? .waiting : .idle)
-                return
-            case .notFound:
-                markEnded(id, reason: .unavailable)
-                return
-            default:
-                break
-            }
-        }
-        errorByID[id] = error.localizedDescription
-    }
-
-    private func convertWireMessages(_ messages: [WireMessage], sideChatID: String) -> [SideChatMessageRow] {
-        messages.enumerated().compactMap { index, msg in
-            guard msg.display != false, msg.metadata?.hiddenFromClient != true else { return nil }
-            guard msg.role == "user" || msg.role == "assistant" else { return nil }
-            let text: String
-            if msg.role == "assistant" {
-                text = msg.answerText
-            } else {
-                switch msg.content {
-                case let .text(raw): text = raw
-                case let .blocks(blocks): text = blocks.compactMap(\.text).joined(separator: "\n")
-                }
-            }
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            let id = msg.metadata?.clientMessageId ?? msg.id ?? msg.messageId ?? "\(sideChatID):\(index)"
-            return SideChatMessageRow(id: id, role: msg.role, text: text, timestamp: .now)
         }
     }
 }

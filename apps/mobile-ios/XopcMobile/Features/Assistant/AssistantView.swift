@@ -413,35 +413,38 @@ struct AssistantView<Dock: View>: View {
                 : entry.isRunning ? mobileTheme.accentSoft : mobileTheme.panel, in: Capsule())
         }
         .buttonStyle(.plain)
-        .contextMenu {
-            Button(locale.language.languageCode?.identifier == "zh" ? "打开" : "Open",
-                   systemImage: "bubble.left.and.bubble.right")
+        .contextMenu { sideChatCollarMenu(entry, isEnded: isEnded) }
+        .accessibilityIdentifier("chat-side-chat-chip-\(entry.id)")
+    }
+
+    @ViewBuilder
+    private func sideChatCollarMenu(_ entry: SideChatView, isEnded: Bool) -> some View {
+        Button(locale.language.languageCode?.identifier == "zh" ? "打开" : "Open",
+               systemImage: "bubble.left.and.bubble.right")
+        {
+            sideChats.open(entry.id, using: configuration)
+        }
+        if !entry.isRunning, !isEnded, entry.messageCount > 0 {
+            Button(locale.language.languageCode?.identifier == "zh" ? "保存为正式对话" : "Save as regular chat",
+                   systemImage: "tray.and.arrow.down")
             {
-                sideChats.open(entry.id, using: configuration)
-            }
-            if !entry.isRunning, !isEnded, entry.messageCount > 0 {
-                Button(locale.language.languageCode?.identifier == "zh" ? "保存为正式对话" : "Save as regular chat",
-                       systemImage: "tray.and.arrow.down")
-                {
-                    Task {
-                        if let cid = await sideChats.promote(id: entry.id, using: configuration) {
-                            onOpenConversation?(ConversationSelection.existing(
-                                id: cid,
-                                title: entry.preview ?? "Side chat",
-                                agentId: entry.config.agentId,
-                                projectId: conversation?.projectId
-                            ))
-                        }
+                Task {
+                    if let cid = await sideChats.promote(id: entry.id, using: configuration) {
+                        onOpenConversation?(ConversationSelection.existing(
+                            id: cid,
+                            title: entry.preview ?? "Side chat",
+                            agentId: entry.config.agentId,
+                            projectId: conversation?.projectId
+                        ))
                     }
                 }
             }
-            Button(locale.language.languageCode?.identifier == "zh" ? "删除侧边对话" : "Delete side chat",
-                   systemImage: "trash", role: .destructive)
-            {
-                Task { _ = await sideChats.dispose(id: entry.id, using: configuration) }
-            }
         }
-        .accessibilityIdentifier("chat-side-chat-chip-\(entry.id)")
+        Button(locale.language.languageCode?.identifier == "zh" ? "删除侧边对话" : "Delete side chat",
+               systemImage: "trash", role: .destructive)
+        {
+            Task { _ = await sideChats.dispose(id: entry.id, using: configuration) }
+        }
     }
 
     private var chatLayout: some View {
@@ -1573,7 +1576,6 @@ struct AssistantView<Dock: View>: View {
                                     separator: (label: String, topPadding: CGFloat)?,
                                     layout: TimelineLayout) -> some View
     {
-        let headerClearance = layout.headerClearance
         let readingScope = layout.readingScope
         return VStack(spacing: 0) {
             if let separator {
@@ -1604,17 +1606,7 @@ struct AssistantView<Dock: View>: View {
                         composerFocused = false
                         scheduleSheetPresentation = ChatScheduleSheetPresentation(proposal: proposal)
                     },
-                    onAskInSideChat: canOpenSideChat ? { snippet in
-                        guard let parentID = conversation?.id else { return }
-                        composerFocused = false
-                        let selection = SideChatSelection(
-                            id: "sel-\(UUID().uuidString.lowercased())",
-                            type: "text",
-                            text: snippet,
-                            sourceMessageId: message.id
-                        )
-                        Task { await sideChats.createAndOpen(parentConversationID: parentID, selections: [selection], using: configuration) }
-                    } : nil
+                    onAskInSideChat: canOpenSideChat ? { askInSideChat($0, sourceMessageID: message.id) } : nil
                 )
                 timelineBrowserActivity(browserStatus)
                 generatedMediaRows(media, maximumWidth: layout.messageWidth,
@@ -1625,15 +1617,27 @@ struct AssistantView<Dock: View>: View {
         .onGeometryChange(for: CGRect?.self) { geometry in
             guard readingScope != nil else { return nil }
             let frame = geometry.frame(in: .named("chat-scroll"))
-            return frame.minY <= headerClearance + 20 && frame.maxY > headerClearance ? frame : nil
+            return frame.minY <= layout.headerClearance + 20 && frame.maxY > layout.headerClearance ? frame : nil
         } action: { frame in
             if let frame, userScrollingMessages, let readingScope {
                 readingHistory.saveAnchor(
-                    ChatReadingAnchor(id: message.scrollID, offset: frame.minY - headerClearance, rowHeight: frame.height),
+                    ChatReadingAnchor(id: message.scrollID, offset: frame.minY - layout.headerClearance, rowHeight: frame.height),
                     for: readingScope
                 )
             }
         }
+    }
+
+    private func askInSideChat(_ snippet: String, sourceMessageID: String) {
+        guard let parentID = conversation?.id else { return }
+        composerFocused = false
+        let selection = SideChatSelection(
+            id: "sel-\(UUID().uuidString.lowercased())",
+            type: "text",
+            text: snippet,
+            sourceMessageId: sourceMessageID
+        )
+        Task { await sideChats.createAndOpen(parentConversationID: parentID, selections: [selection], using: configuration) }
     }
 
     @ViewBuilder
@@ -2097,11 +2101,7 @@ struct AssistantView<Dock: View>: View {
             canReferenceFiles: conversation?.isDraft == false,
             onSwitchAgent: showsFloatingHeader && !isAssistantConversation ? { showingAgentPicker = true } : nil,
             onOpenChatSchedule: supportsChatSchedule ? { openChatScheduleSheet() } : nil,
-            onOpenSideChat: canOpenSideChat ? {
-                guard let parentID = conversation?.id else { return }
-                composerFocused = false
-                Task { await sideChats.createAndOpen(parentConversationID: parentID, using: configuration) }
-            } : nil,
+            onOpenSideChat: canOpenSideChat ? { openComposerSideChat() } : nil,
             showsVoiceCallInPanel: showsFloatingHeader && !isAssistantConversation,
             canStartVoiceCall: canStartRealtimeVoice,
             onStartVoiceCall: { startRealtimeVoice() },
@@ -2116,6 +2116,12 @@ struct AssistantView<Dock: View>: View {
             onVoiceAttachment: { send(voice: $0) },
             isComposerFocused: $composerFocused
         )
+    }
+
+    private func openComposerSideChat() {
+        guard let parentID = conversation?.id else { return }
+        composerFocused = false
+        Task { await sideChats.createAndOpen(parentConversationID: parentID, using: configuration) }
     }
 
     private func prepareComposerVoiceInput() {

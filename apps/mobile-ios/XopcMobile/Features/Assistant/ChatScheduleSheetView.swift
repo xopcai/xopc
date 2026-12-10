@@ -47,107 +47,6 @@ struct ChatScheduleSheetView: View {
         return assistantState.chatScheduleState?.runs ?? []
     }
 
-    private var nativeAgents: [AgentSummary] {
-        let source = agents.isEmpty ? assistantState.agents : agents
-        return source.filter { !$0.isExternalRuntime }
-    }
-
-    private var skillDisplayNames: [String: String] {
-        var map: [String: String] = [:]
-        for item in skills where item.id.hasPrefix("skill:") {
-            map[String(item.id.dropFirst(6))] = item.title
-        }
-        return map
-    }
-
-    private var selectedAgentLabel: String {
-        if watcherAgentID.isEmpty {
-            return AppLocalization.string("chat_schedule_watcher_agent_default", locale: locale)
-        }
-        return nativeAgents.first(where: { $0.id == watcherAgentID })?.localizedName(locale) ?? watcherAgentID
-    }
-
-    private var selectedModelLabel: String {
-        if watcherModelID.isEmpty {
-            return AppLocalization.string("chat_schedule_watcher_model_default", locale: locale)
-        }
-        return models.first(where: { $0.id == watcherModelID })?.localizedName(locale) ?? watcherModelID
-    }
-
-    private var hasCustomWatchPrompt: Bool {
-        let trimmedWatch = watchPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        return mode == .watch && !trimmedWatch.isEmpty && trimmedWatch != trimmedPrompt
-    }
-
-    private var isAdvancedCustomized: Bool {
-        hasCustomWatchPrompt
-            || !watcherAgentID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !watcherModelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || maxRunsText.trimmingCharacters(in: .whitespacesAndNewlines) != "\(ChatScheduleConstants.defaultMaxRuns)"
-            || expiresHoursText.trimmingCharacters(in: .whitespacesAndNewlines) != "\(ChatScheduleConstants.defaultExpiresHours)"
-            || maxFailuresText.trimmingCharacters(in: .whitespacesAndNewlines) != "\(ChatScheduleConstants.defaultMaxFailures)"
-    }
-
-    private var showStarterTemplates: Bool {
-        activeSchedule == nil
-            && presentation.draftID == nil
-            && prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && watchPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var starterTemplates: [ChatScheduleStarterTemplate] {
-        [
-            ChatScheduleStarterTemplate(
-                id: "pr",
-                labelKey: "chat_schedule_template_pr_label",
-                systemImage: "arrow.triangle.pull",
-                mode: .watch,
-                intervalMinutes: 15,
-                promptKey: "chat_schedule_template_pr_prompt",
-                stopConditionKey: "chat_schedule_template_pr_stop"
-            ),
-            ChatScheduleStarterTemplate(
-                id: "build",
-                labelKey: "chat_schedule_template_build_label",
-                systemImage: "hammer",
-                mode: .watch,
-                intervalMinutes: 5,
-                promptKey: "chat_schedule_template_build_prompt",
-                stopConditionKey: "chat_schedule_template_build_stop"
-            ),
-            ChatScheduleStarterTemplate(
-                id: "digest",
-                labelKey: "chat_schedule_template_digest_label",
-                systemImage: "text.badge.checkmark",
-                mode: .direct,
-                intervalMinutes: 60,
-                promptKey: "chat_schedule_template_digest_prompt",
-                stopConditionKey: nil
-            )
-        ]
-    }
-
-    private var stopSuggestions: [ChatScheduleStopSuggestion] {
-        [
-            ChatScheduleStopSuggestion(
-                id: "pr",
-                label: AppLocalization.string("chat_schedule_stop_chip_pr_label", locale: locale),
-                value: AppLocalization.string("chat_schedule_stop_chip_pr_value", locale: locale)
-            ),
-            ChatScheduleStopSuggestion(
-                id: "ci",
-                label: AppLocalization.string("chat_schedule_stop_chip_ci_label", locale: locale),
-                value: AppLocalization.string("chat_schedule_stop_chip_ci_value", locale: locale)
-            ),
-            ChatScheduleStopSuggestion(
-                id: "noop",
-                label: AppLocalization.string("chat_schedule_stop_chip_noop_label", locale: locale),
-                value: AppLocalization.string("chat_schedule_stop_chip_noop_value", locale: locale)
-            )
-        ]
-    }
-
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -260,7 +159,7 @@ struct ChatScheduleSheetView: View {
                         )
 
                         if showStarterTemplates {
-                            ChatScheduleStarterStrip(templates: starterTemplates) { template in
+                            ChatScheduleStarterStrip(templates: ChatScheduleStarterTemplate.presets) { template in
                                 applyStarterTemplate(template)
                             }
                         }
@@ -274,7 +173,7 @@ struct ChatScheduleSheetView: View {
                         cronExpr: $cronExpr,
                         customCadenceExpanded: $customCadenceExpanded,
                         stopCondition: $stopCondition,
-                        stopSuggestions: stopSuggestions
+                        stopSuggestions: ChatScheduleStopSuggestion.presets(locale: locale)
                     )
 
                     ChatScheduleAdvancedSection(
@@ -323,6 +222,55 @@ struct ChatScheduleSheetView: View {
 }
 
 private extension ChatScheduleSheetView {
+    private var nativeAgents: [AgentSummary] {
+        let source = agents.isEmpty ? assistantState.agents : agents
+        return source.filter { !$0.isExternalRuntime }
+    }
+
+    private var skillDisplayNames: [String: String] {
+        var map: [String: String] = [:]
+        for item in skills where item.id.hasPrefix("skill:") {
+            map[String(item.id.dropFirst(6))] = item.title
+        }
+        return map
+    }
+
+    private var selectedAgentLabel: String {
+        if watcherAgentID.isEmpty {
+            return AppLocalization.string("chat_schedule_watcher_agent_default", locale: locale)
+        }
+        return nativeAgents.first(where: { $0.id == watcherAgentID })?.localizedName(locale) ?? watcherAgentID
+    }
+
+    private var selectedModelLabel: String {
+        if watcherModelID.isEmpty {
+            return AppLocalization.string("chat_schedule_watcher_model_default", locale: locale)
+        }
+        return models.first(where: { $0.id == watcherModelID })?.localizedName(locale) ?? watcherModelID
+    }
+
+    private var hasCustomWatchPrompt: Bool {
+        let trimmedWatch = watchPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        return mode == .watch && !trimmedWatch.isEmpty && trimmedWatch != trimmedPrompt
+    }
+
+    private var isAdvancedCustomized: Bool {
+        hasCustomWatchPrompt
+            || !watcherAgentID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !watcherModelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || maxRunsText.trimmingCharacters(in: .whitespacesAndNewlines) != "\(ChatScheduleConstants.defaultMaxRuns)"
+            || expiresHoursText.trimmingCharacters(in: .whitespacesAndNewlines) != "\(ChatScheduleConstants.defaultExpiresHours)"
+            || maxFailuresText.trimmingCharacters(in: .whitespacesAndNewlines) != "\(ChatScheduleConstants.defaultMaxFailures)"
+    }
+
+    private var showStarterTemplates: Bool {
+        activeSchedule == nil
+            && presentation.draftID == nil
+            && prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && watchPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     @ViewBuilder
     var statusBanner: some View {
         if let message = validationError ?? assistantState.chatScheduleError {
