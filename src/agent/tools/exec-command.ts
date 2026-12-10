@@ -10,6 +10,7 @@ import type { TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
 
 import type { CommandIsolation } from '../commands/command-isolation.js';
 import { commandRegistry, commandTimeout, type CommandStatus } from '../commands/command-registry.js';
+import { asyncHandleRegistry } from '../async-handles/registry.js';
 import { evaluateExecPolicy } from '../sandbox/exec-policy.js';
 import { publishArtifactPaths } from './publish-artifacts.js';
 import { formatSize, truncateTail } from './truncate.js';
@@ -317,7 +318,10 @@ export function createExecCommandTool(
       const formatted = formatOutputForModel(baseDetails, maxOutputChars);
       const details = { ...baseDetails, truncated: formatted.truncated, truncatedBy: formatted.truncatedBy, outputBytes: formatted.outputBytes };
       let resultText = formatted.text;
-      if (details.status === 'running') resultText += `\n\nCommand is running (jobId: ${details.id}). Use managed_job wait/status/stdin/cancel.`;
+      if (details.status === 'running') {
+        asyncHandleRegistry().trackCommand(owner, commandResult, { detached: true });
+        resultText += `\n\nCommand is running (jobId: ${details.id}). Use wait_async to wait for completion (you will also be notified when it finishes), or managed_job wait/status/stdin/cancel.`;
+      }
       if (details.logPath) resultText += `\n\nLog: ${details.logPath}${details.logTruncated ? ' (truncated)' : ''}`;
       if (details.status === 'success' && params.outputs?.length) {
         details.artifacts = await publishArtifactPaths({ paths: params.outputs, baseDir: policy.effectiveCwd, workspaceRoot: workspaceCwd, toolCallId });

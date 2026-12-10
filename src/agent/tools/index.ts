@@ -141,6 +141,7 @@ export {
 export { createToolManualTool } from './tool-manual-tool.js';
 export { createDesktopPetTool, type DesktopPetCreateDetails } from './desktop-pet-tool.js';
 export { createManagedJobTool } from './managed-job-tool.js';
+export { createWaitAsyncTool, type CreateWaitAsyncToolOptions, type WaitAsyncInput } from './wait-async-tool.js';
 
 export { createImageTool, resolveImageModelConfigForTool } from './image-tool.js';
 export { createImageGenerateTool, resolveImageGenerationModelConfigForTool } from './image-generate-tool.js';

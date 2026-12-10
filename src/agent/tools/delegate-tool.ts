@@ -7,6 +7,8 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 
 import type { BuildChildToolsOptions } from '../child-agent-factory.js';
 import { getEmbeddedExecutionRunId, getEmbeddedExecutionSession, runWithEmbeddedExecutionSession } from '../embedded/execution-context.js';
+import { getEmbeddedCommandYieldSignal } from '../embedded/runs.js';
+import { asyncHandleRegistry, type AsyncHandleRegistry, type AsyncHandleStatus } from '../async-handles/registry.js';
 import { InMemoryTranscriptRuntime } from '../embedded/transcript-runtime.js';
 import { EXTERNAL_TOOL_NAMES } from '../external-tools/index.js';
 import { readWorkspaceRevision } from '../coding/workspace-revision.js';
@@ -43,8 +45,52 @@ export const DELEGATE_BLOCKED_TOOLS = new Set([
   EXTERNAL_TOOL_NAMES.requireConnection,
   EXTERNAL_TOOL_NAMES.updateConnectionObjective,
   'managed_job',
+  'wait_async',
   'research_checkpoint',
 ]);
+
+const keyedMutexTails = new Map<string, Promise<void>>();
+let childAgentFactoryPromise: Promise<typeof import('../child-agent-factory.js')> | undefined;
+
+function loadChildAgentFactory() {
+  return (childAgentFactoryPromise ??= import('../child-agent-factory.js'));
+}
+
+async function runWithKeyedLocks<T>(keys: readonly string[], fn: () => Promise<T>): Promise<T> {
+  const uniqueKeys = [...new Set(keys)].sort();
+  if (uniqueKeys.length === 0) return fn();
+  const [first, ...rest] = uniqueKeys;
+  const previous = keyedMutexTails.get(first) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  keyedMutexTails.set(first, current);
+  await previous;
+  try {
+    return await runWithKeyedLocks(rest, fn);
+  } finally {
+    release();
+    if (keyedMutexTails.get(first) === current) {
+      keyedMutexTails.delete(first);
+    }
+  }
+}
+
+function resolveSubagentHandleStatus(details: Record<string, unknown>): Exclude<AsyncHandleStatus, 'running'> {
+  const status = details.status;
+  const stopReason = details.stopReason;
+  if (status === 'cancelled') return 'cancelled';
+  if (status === 'failed') return 'failed';
+  if (stopReason === 'timeout' || stopReason === 'deadline_exceeded') return 'timed_out';
+  return 'completed';
+}
+
+function summarizeHandleLabel(mode: DelegationMode, goal: string): string {
+  const compact = goal.replace(/\s+/g, ' ').trim();
+  const clipped = compact.length > 96 ? `${compact.slice(0, 93)}...` : compact;
+  return `${mode}: ${clipped}`;
+}
 
 export interface DelegateToolDeps {
   isWorkspaceTrusted?: (workspaceDir: string) => boolean | null | undefined;
@@ -58,6 +104,7 @@ export interface DelegateToolDeps {
   getConfig: () => import('../../config/schema.js').Config | undefined;
   getCurrentContext?: () => { conversationId?: string; channel?: string; accountId?: string; to?: string; threadId?: string | number } | null;
   toolExecutorConfig?: Partial<import('./executor.js').ToolExecutorConfig>;
+  asyncHandles?: AsyncHandleRegistry;
   /**
    * Construct the child agent's tool set. Injected by `AgentToolsFactory` so
    * the child-agent-factory module does not import `tools/factory.ts`
@@ -78,6 +125,9 @@ const DelegateTaskSchema = Type.Object({
   budgetTier: Type.Optional(Type.Union(Object.keys(DELEGATION_BUDGETS).map(tier => Type.Literal(tier)), {
     description: 'light: 15 calls/50k cumulative tokens/2 min; standard (default for non-browser): 30/100k/5 min; deep (default for browser): 60/200k/10 min. maxIterations overrides the call limit only. Approaching limits reserves one tool-free handoff. Cloud Credit limits still apply.',
   })),
+  background: Type.Optional(Type.Boolean({
+    description: 'When true, starts the sub-agent asynchronously in the background and returns a running handleId immediately. Use wait_async to wait for completion; you will also be notified automatically when it finishes.',
+  })),
 });
 
 export function delegateToolNames(mode: DelegationMode, requested?: string[]): string[] {
@@ -87,8 +137,8 @@ export function delegateToolNames(mode: DelegationMode, requested?: string[]): s
 export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
   return {
     name: DELEGATE_SUBAGENT_TOOL_ID, label: 'Delegate to a sub-agent', parameters: DelegateTaskSchema,
-    description: 'Delegate a bounded task with a fresh context; supply relevant facts and constraints in context. Default research inherits the parent\'s local, web, knowledge, skill and approved external read tools. read/inspect/review are local read-only. browser runs an isolated browser subagent with browser_use only (no shell or workspace access), fast/browser model routing, and host-verified origin/block facts. toolset and capabilities only narrow parent access; custom requires explicit capabilities. implement requires a project and clean Git workspace and returns changes in a separate worktree for review. No nested delegation, external writes, installation or background jobs. budgetTier selects light, standard (default), or deep; token budgets sum all model requests, not context size. Research saves structured findings and source evidence durably for the current conversation. Use resumeId to continue unfinished work; maxAttempts bounds automatic budget continuation (default 2). Reports stop reason, budget usage, partial handoff and rejected tools.',
-    supportsParallel: false, idempotent: false, timeoutMs: DELEGATION_BUDGETS.deep.timeoutMs * 3 + 30_000,
+    description: 'Delegate a bounded task with a fresh context; supply relevant facts and constraints in context. Default research inherits the parent\'s local, web, knowledge, skill and approved external read tools. read/inspect/review are local read-only. browser runs an isolated browser subagent with browser_use only (no shell or workspace access), fast/browser model routing, and host-verified origin/block facts. toolset and capabilities only narrow parent access; custom requires explicit capabilities. implement requires a project and clean Git workspace and returns changes in a separate worktree for review. Multiple independent subagents can run in parallel (browser sessions and shared resumeIds serialize automatically). Set background:true to start asynchronously and return a running handleId immediately, then continue other work or use wait_async. Foreground calls also yield to background on user steer. No nested delegation, external writes, installation or background jobs. budgetTier selects light, standard (default), or deep; token budgets sum all model requests, not context size. Research saves structured findings and source evidence durably for the current conversation. Use resumeId to continue unfinished work; maxAttempts bounds automatic budget continuation (default 2). Reports stop reason, budget usage, partial handoff and rejected tools.',
+    supportsParallel: true, mutatesWorkspace: false, mutationScope: 'none', idempotent: false, timeoutMs: DELEGATION_BUDGETS.deep.timeoutMs * 3 + 30_000,
     async execute(_id: string, input: Static<typeof DelegateTaskSchema>, signal?: AbortSignal) {
       signal?.throwIfAborted();
       const mode = (input.mode ?? 'research') as DelegationMode;
@@ -100,6 +150,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
       const access = resolveDelegationTools(parentTools.map(tool => tool.name), mode, input.toolset, input.capabilities);
       const tools = access.granted;
       const parentConversationId = deps.getCurrentContext?.()?.conversationId;
+      const owner = parentConversationId ?? deps.workspace;
       const browserParentRunId = mode === 'browser' && parentConversationId === getEmbeddedExecutionSession()
         ? getEmbeddedExecutionRunId() : undefined;
       const resumedBrowser = mode === 'browser' && input.resumeId
@@ -131,9 +182,6 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
         details: { status: 'failed', stopReason: 'parent_policy', mode, grantedTools: tools, rejectedTools: access.rejected,
           ...(research ? { resumeId: research.id, checkpoint: research.checkpoint } : {}) } };
       const model = deps.getSubagentModel(mode);
-      if (mode === 'browser' && parentConversationId && !resumedBrowser) {
-        deps.beginBrowserHostAudit?.(parentConversationId);
-      }
       const browserChildId = mode === 'browser'
         ? (resumedBrowser?.resumeId ?? randomUUID())
         : undefined;
@@ -150,144 +198,275 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
         : undefined;
       const effectiveBudgetTier = (input.budgetTier ?? (mode === 'browser' ? 'deep' : 'standard')) as DelegationBudgetTier;
       const effectiveMaxIterations = input.maxIterations ?? (mode === 'browser' ? 30 : DELEGATION_BUDGETS[effectiveBudgetTier].maxToolCalls);
-      const { createDelegateChildHandle } = await import('../child-agent-factory.js');
       const attemptLimit = research ? Math.min(3, Math.max(1, input.maxAttempts ?? 2)) : 1;
-      let attempt = 0;
-      const attemptBudgets: Array<import('../child-agent-factory.js').DelegateChildRunResult['budget']> = [];
-      let result: Awaited<ReturnType<ReturnType<typeof createDelegateChildHandle>['run']>>;
-      do {
-        signal?.throwIfAborted();
-        attempt++;
-        if (research) research = claimResearchCheckpoint(research, DELEGATION_BUDGETS[effectiveBudgetTier].timeoutMs + 10_000);
-        const claimedResearch = research;
-        const checkpointSink = claimedResearch ? {
-          read: () => getResearchCheckpoint(claimedResearch.id, claimedResearch.conversationId, claimedResearch.workspace)!.checkpoint,
-          save: (update: ResearchCheckpointUpdate) => saveResearchCheckpoint(claimedResearch, update),
-          recordEvidence: (evidence: ResearchEvidence) => recordResearchEvidence(claimedResearch, evidence),
-          recordSearch: (entry: import('./search/cache.js').SearchCacheEntry) => recordResearchSearch(claimedResearch, entry),
-        } : undefined;
-        let child: ReturnType<typeof createDelegateChildHandle> | undefined;
-        const abort = () => child?.abort(resolveAgentAbortReason(signal?.reason));
-        try {
-          child = createDelegateChildHandle({
-            isWorkspaceTrusted: deps.isWorkspaceTrusted,
-            mode,
-            conversationId: browserChildId,
-            transcriptRuntime: browserTranscriptRuntime,
-            workspace, goal: mode === 'review'
-              ? `Independently review the actual changes. Inspect review_workspace and relevant source/tests. Report actionable defects with file and line evidence, severity and a concrete failure example. If there are no findings, state the checks and remaining uncertainty. Do not treat the parent's completion claim as evidence.\n\n${input.goal}` : input.goal,
-            context: [input.context, browserResumeHint, research ? researchResumeContext(research.checkpoint) : undefined].filter(Boolean).join('\n\n') || undefined,
-            researchCheckpoint: checkpointSink, requesterConversationId: parentConversationId, allowedToolNames: tools,
-            budgetTier: effectiveBudgetTier,
-            maxIterations: effectiveMaxIterations, model, bus: deps.bus,
-            getConfig: deps.getConfig, toolExecutorConfig: deps.toolExecutorConfig,
-            authorizeToolCall,
-            buildChildTools: opts => {
-              const local = mode === 'implement' ? new Map(deps.buildChildTools(opts).map(tool => [tool.name, tool])) : undefined;
-              const rebound = new Set(['data_batch', 'read_file', 'grep', 'find', 'list_dir', 'review_workspace', 'write_file', 'apply_patch', 'exec_command', 'language_diagnostics']);
-              return parentTools.flatMap(tool => {
-                const candidate = local && rebound.has(tool.name) ? local.get(tool.name) : tool;
-                if (!candidate) return [];
-                if (candidate.name === 'browser_use' && parentConversationId && browserParentRunId) {
-                  // Preview and durable assistance belong to the user's run, not the isolated model session.
-                  return [{ ...candidate, execute: (id, args, signal, onUpdate) =>
-                    runWithEmbeddedExecutionSession(parentConversationId, () => candidate.execute(id, args, signal, onUpdate), browserParentRunId) }];
-                }
-                return [protectDelegatedTool(candidate)];
-              });
-            },
-            verifyChanges: mode === 'implement',
-          });
+      const lockKeys: string[] = [];
+      if (mode === 'browser') lockKeys.push(`browser:${owner}`);
+      if (input.resumeId) lockKeys.push(`resume:${input.resumeId}`);
 
-          signal?.addEventListener('abort', abort, { once: true });
-          if (signal?.aborted) abort();
-          result = await child.run();
-          attemptBudgets.push(result.budget);
-          if (research && checkpointSink) {
-            const checkpoint = checkpointSink.read();
-            if (result.status === 'success' && (!checkpoint.findings.length || checkpoint.nextSteps.length || checkpoint.findings.some(finding => finding.status === 'unverified'))) {
-              result = { ...result, status: 'partial', stopReason: 'verification',
-                summary: result.summary + '\nResearch checkpoint still has unfinished work; do not claim completion.' };
+      const executeLifecycle = async (childSignal: AbortSignal) => runWithKeyedLocks(lockKeys, async () => {
+        if (mode === 'browser' && parentConversationId && !resumedBrowser) {
+          deps.beginBrowserHostAudit?.(parentConversationId);
+        }
+        const { createDelegateChildHandle } = await loadChildAgentFactory();
+        let attempt = 0;
+        const attemptBudgets: Array<import('../child-agent-factory.js').DelegateChildRunResult['budget']> = [];
+        let result: Awaited<ReturnType<ReturnType<typeof createDelegateChildHandle>['run']>>;
+        do {
+          childSignal.throwIfAborted();
+          attempt++;
+          if (research) research = claimResearchCheckpoint(research, DELEGATION_BUDGETS[effectiveBudgetTier].timeoutMs + 10_000);
+          const claimedResearch = research;
+          const checkpointSink = claimedResearch ? {
+            read: () => getResearchCheckpoint(claimedResearch.id, claimedResearch.conversationId, claimedResearch.workspace)!.checkpoint,
+            save: (update: ResearchCheckpointUpdate) => saveResearchCheckpoint(claimedResearch, update),
+            recordEvidence: (evidence: ResearchEvidence) => recordResearchEvidence(claimedResearch, evidence),
+            recordSearch: (entry: import('./search/cache.js').SearchCacheEntry) => recordResearchSearch(claimedResearch, entry),
+          } : undefined;
+          let child: ReturnType<typeof createDelegateChildHandle> | undefined;
+          const abort = () => child?.abort(resolveAgentAbortReason(childSignal.reason));
+          try {
+            child = createDelegateChildHandle({
+              isWorkspaceTrusted: deps.isWorkspaceTrusted,
+              mode,
+              conversationId: browserChildId,
+              transcriptRuntime: browserTranscriptRuntime,
+              workspace, goal: mode === 'review'
+                ? `Independently review the actual changes. Inspect review_workspace and relevant source/tests. Report actionable defects with file and line evidence, severity and a concrete failure example. If there are no findings, state the checks and remaining uncertainty. Do not treat the parent's completion claim as evidence.\n\n${input.goal}` : input.goal,
+              context: [input.context, browserResumeHint, research ? researchResumeContext(research.checkpoint) : undefined].filter(Boolean).join('\n\n') || undefined,
+              researchCheckpoint: checkpointSink, requesterConversationId: parentConversationId, allowedToolNames: tools,
+              budgetTier: effectiveBudgetTier,
+              maxIterations: effectiveMaxIterations, model, bus: deps.bus,
+              getConfig: deps.getConfig, toolExecutorConfig: deps.toolExecutorConfig,
+              authorizeToolCall,
+              buildChildTools: opts => {
+                const local = mode === 'implement' ? new Map(deps.buildChildTools(opts).map(tool => [tool.name, tool])) : undefined;
+                const rebound = new Set(['data_batch', 'read_file', 'grep', 'find', 'list_dir', 'review_workspace', 'write_file', 'apply_patch', 'exec_command', 'language_diagnostics']);
+                return parentTools.flatMap(tool => {
+                  const candidate = local && rebound.has(tool.name) ? local.get(tool.name) : tool;
+                  if (!candidate) return [];
+                  if (candidate.name === 'browser_use' && parentConversationId && browserParentRunId) {
+                    // Preview and durable assistance belong to the user's run, not the isolated model session.
+                    return [{ ...candidate, execute: (id, args, toolSignal, onUpdate) =>
+                      runWithEmbeddedExecutionSession(parentConversationId, () => candidate.execute(id, args, toolSignal, onUpdate), browserParentRunId) }];
+                  }
+                  return [protectDelegatedTool(candidate)];
+                });
+              },
+              verifyChanges: mode === 'implement',
+            });
+
+            childSignal.addEventListener('abort', abort, { once: true });
+            if (childSignal.aborted) abort();
+            result = await child.run();
+            attemptBudgets.push(result.budget);
+            if (research && checkpointSink) {
+              const checkpoint = checkpointSink.read();
+              if (result.status === 'success' && (!checkpoint.findings.length || checkpoint.nextSteps.length || checkpoint.findings.some(finding => finding.status === 'unverified'))) {
+                result = { ...result, status: 'partial', stopReason: 'verification',
+                  summary: result.summary + '\nResearch checkpoint still has unfinished work; do not claim completion.' };
+              }
+              finishResearchCheckpoint(research, result.status === 'success' ? 'completed' : result.status,
+                result.stopReason, result.summary);
+              research = getResearchCheckpoint(research.id, research.conversationId, research.workspace)!;
             }
-            finishResearchCheckpoint(research, result.status === 'success' ? 'completed' : result.status,
-              result.stopReason, result.summary);
-            research = getResearchCheckpoint(research.id, research.conversationId, research.workspace)!;
-          }
-        } catch (error) {
-          const stopReason = signal?.aborted ? resolveAgentAbortReason(signal.reason) : 'runtime_error';
-          const status = stopReason === 'deadline_exceeded' ? 'partial' : signal?.aborted ? 'cancelled' : 'failed';
-          if (research) {
-            const current = getResearchCheckpoint(research.id, research.conversationId, research.workspace);
-            if (current?.leaseToken === research.leaseToken) finishResearchCheckpoint(research, status, stopReason, String(error));
-            research = getResearchCheckpoint(research.id, research.conversationId, research.workspace) ?? research;
-          }
-          return { content: [{ type: 'text', text: `Delegation failed: ${String(error)}${environmentId ? `; work retained in ${workspace} (${environmentId})` : ''}` }], details: {
-            status, stopReason, mode,
-            grantedTools: tools, rejectedTools: access.rejected,
-            ...(research ? { resumeId: research.id, checkpoint: research.checkpoint } : {}),
-            ...(environmentId ? { environmentId, workspace } : {}) } };
-        } finally { signal?.removeEventListener('abort', abort); }
-      } while (research && attempt < attemptLimit && !signal?.aborted && result.status === 'partial'
-        && ['tool_calls', 'total_tokens', 'model_turns', 'timeout', 'deadline_exceeded'].includes(result.stopReason)
-        && research.checkpoint.nextSteps.length > 0);
-      const currentRevision = mode === 'review' ? await readWorkspaceRevision(workspace) : undefined;
-      const stale = mode === 'review' && (!revision || revision !== currentRevision);
-      const patch = mode === 'implement' ? await runGit(workspace, ['diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD']).catch(() => '') : undefined;
-      const hostFacts = mode === 'browser' && parentConversationId
-        ? deps.getBrowserHostFacts?.(parentConversationId)
-        : undefined;
-      const browserDetails = mode === 'browser' ? result.messages.flatMap(message => {
-        if (message.role !== 'toolResult' || message.toolName !== 'browser_use') return [];
-        const details = projectBrowserActivityDetails(message.details);
-        return details ? [details] : [];
-      }) : [];
-      const browserArtifacts = [...new Map(browserDetails.flatMap(details =>
-        (details.artifacts ?? []).map(file => [file.artifactId, file] as const),
-      )).values()];
-      const lastBrowserActivity = browserDetails.findLast(details => details.browserActivity)?.browserActivity;
-      const assistance = result.browserAssistance;
-      if (mode === 'browser' && browserChildId && browserTranscriptRuntime) {
-        browserSubagentRegistry.save({
-          resumeId: browserChildId,
-          parentConversationId,
-          workspace,
-          transcriptRuntime: browserTranscriptRuntime,
-          browserSessionId: result.browserAssistance?.browserSessionId || hostFacts?.browserSessionId || resumedBrowser?.browserSessionId,
-          lastUrl: result.browserAssistance?.url || hostFacts?.finalUrl || resumedBrowser?.lastUrl,
+          } catch (error) {
+            const stopReason = childSignal.aborted ? resolveAgentAbortReason(childSignal.reason) : 'runtime_error';
+            const status = stopReason === 'deadline_exceeded' ? 'partial' : childSignal.aborted ? 'cancelled' : 'failed';
+            if (research) {
+              const current = getResearchCheckpoint(research.id, research.conversationId, research.workspace);
+              if (current?.leaseToken === research.leaseToken) finishResearchCheckpoint(research, status, stopReason, String(error));
+              research = getResearchCheckpoint(research.id, research.conversationId, research.workspace) ?? research;
+            }
+            return { content: [{ type: 'text' as const, text: `Delegation failed: ${String(error)}${environmentId ? `; work retained in ${workspace} (${environmentId})` : ''}` }], details: {
+              status, stopReason, mode,
+              grantedTools: tools, rejectedTools: access.rejected,
+              ...(research ? { resumeId: research.id, checkpoint: research.checkpoint } : {}),
+              ...(environmentId ? { environmentId, workspace } : {}) } };
+          } finally { childSignal.removeEventListener('abort', abort); }
+        } while (research && attempt < attemptLimit && !childSignal.aborted && result.status === 'partial'
+          && ['tool_calls', 'total_tokens', 'model_turns', 'timeout', 'deadline_exceeded'].includes(result.stopReason)
+          && research.checkpoint.nextSteps.length > 0);
+        const currentRevision = mode === 'review' ? await readWorkspaceRevision(workspace) : undefined;
+        const stale = mode === 'review' && (!revision || revision !== currentRevision);
+        const patch = mode === 'implement' ? await runGit(workspace, ['diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD']).catch(() => '') : undefined;
+        const hostFacts = mode === 'browser' && parentConversationId
+          ? deps.getBrowserHostFacts?.(parentConversationId)
+          : undefined;
+        const browserDetails = mode === 'browser' ? result.messages.flatMap(message => {
+          if (message.role !== 'toolResult' || message.toolName !== 'browser_use') return [];
+          const details = projectBrowserActivityDetails(message.details);
+          return details ? [details] : [];
+        }) : [];
+        const browserArtifacts = [...new Map(browserDetails.flatMap(details =>
+          (details.artifacts ?? []).map(file => [file.artifactId, file] as const),
+        )).values()];
+        const lastBrowserActivity = browserDetails.findLast(details => details.browserActivity)?.browserActivity;
+        const assistance = result.browserAssistance;
+        if (mode === 'browser' && browserChildId && browserTranscriptRuntime) {
+          browserSubagentRegistry.save({
+            resumeId: browserChildId,
+            parentConversationId,
+            workspace,
+            transcriptRuntime: browserTranscriptRuntime,
+            browserSessionId: result.browserAssistance?.browserSessionId || hostFacts?.browserSessionId || resumedBrowser?.browserSessionId,
+            lastUrl: result.browserAssistance?.url || hostFacts?.finalUrl || resumedBrowser?.lastUrl,
+          });
+        }
+        return { content: [{ type: 'text' as const, text: [result.summary,
+          hostFacts ? formatBrowserHostFacts(hostFacts) : '',
+          result.browserAssistance
+            ? `Browser takeover requested (${result.browserAssistance.waitId}): ${result.browserAssistance.reason}. Inform the user to complete this step in the live browser tab and pause instead of retrying. Once the user confirms completion, resume with mode="browser" and resumeId="${browserChildId}".`
+            : '',
+          mode === 'browser' && browserChildId && !result.browserAssistance
+            ? `Browser subagent session ${browserChildId} is idle and resumable. Pass resumeId="${browserChildId}" with mode="browser" to continue in the same open browser tab for follow-up actions.`
+            : '',
+          research ? `Research checkpoint ${research.id}: ${JSON.stringify(research.checkpoint)}. Resume unfinished work with resumeId and the same goal.` : '',
+          `Budget (${result.budget.tier}): ${JSON.stringify({ stopReason: result.stopReason, usage: result.budget.usage, limits: result.budget.limits, handoffRequested: result.handoff.requested })}`,
+          stale ? 'Workspace changed or could not be fingerprinted; review findings require revalidation.' : '',
+          access.rejected.length ? `Rejected tools: ${JSON.stringify(access.rejected)}` : '',
+          environmentId ? `Changes retained in ${workspace} (environment ${environmentId}). Review and integrate from this workspace, then verify the parent workspace again.` : '',
+          patch ? `Patch preview:\n${patch.slice(0, 30_000)}` : '',
+        ].filter(Boolean).join('\n\n') }], details: {
+          status: stale && result.status === 'success' ? 'partial' : result.status, mode, summary: result.summary,
+          grantedTools: tools, rejectedTools: access.rejected,
+          iterations: attemptBudgets.reduce((total, budget) => total + (budget.usage.toolCalls ?? 0), 0), revision: currentRevision, reviewedRevision: revision,
+          stopReason: result.stopReason, budget: result.budget, handoff: result.handoff,
+          ...(hostFacts ? { hostFacts } : {}),
+          ...(mode === 'browser' && browserChildId ? { resumeId: browserChildId } : {}),
+          ...(lastBrowserActivity ? { browserActivity: lastBrowserActivity } : {}),
+          ...(browserDetails.length ? { browserSteps: browserDetails.flatMap(details => details.browserSteps ?? []).slice(-20) } : {}),
+          ...(browserArtifacts.length ? { artifacts: browserArtifacts } : {}),
+          ...(assistance ? {
+            browserAssistance: assistance, kind: 'browser_assistance_required',
+            waitId: assistance.waitId, browserSessionId: assistance.browserSessionId,
+          } : {}),
+          ...(research ? { resumeId: research.id, checkpoint: research.checkpoint, attempts: attempt, totalAttempts: research.attempts, attemptBudgets } : {}),
+          ...(result.verification ? { childVerification: result.verification } : {}),
+          ...(environmentId ? { environmentId, workspace, patchTruncated: (patch?.length ?? 0) > 30_000 } : {}),
+        } };
+      });
+
+      const handles = deps.asyncHandles ?? asyncHandleRegistry();
+      const childController = new AbortController();
+      const attachHandle = (
+        handleId: string,
+        runPromise: Promise<{ content: Array<{ type: 'text'; text: string }>; details: Record<string, unknown> }>,
+        yielded: boolean,
+      ) => {
+        const createdAtMs = Date.now();
+        handles.register({
+          id: handleId,
+          owner,
+          kind: 'subagent',
+          label: summarizeHandleLabel(mode, input.goal),
+          createdAtMs,
+          detached: true,
+          details: {
+            mode,
+            goal: input.goal,
+            grantedTools: tools,
+            ...(research ? { resumeId: research.id } : {}),
+            ...(environmentId ? { environmentId, workspace } : {}),
+          },
+          cancel: async () => {
+            childController.abort(Object.assign(new Error('user_cancelled'), { code: 'user_cancelled' }));
+            await runPromise.catch(() => undefined);
+            return handles.get(owner, handleId);
+          },
         });
+        void runPromise.then(
+          (outcome) => {
+            const text = outcome.content.map((block) => block.text).join('\n').trim();
+            const handleStatus = resolveSubagentHandleStatus(outcome.details);
+            handles.settle(owner, handleId, {
+              status: handleStatus,
+              summary: text,
+              ...(handleStatus === 'failed' ? { error: text || 'Sub-agent failed' } : {}),
+              details: { ...outcome.details, handleId, mode, goal: input.goal },
+            });
+          },
+          (error) => {
+            const errorText = error instanceof Error ? error.message : String(error);
+            const cancelled = childController.signal.aborted;
+            handles.settle(owner, handleId, {
+              status: cancelled ? 'cancelled' : 'failed',
+              summary: `Sub-agent ${cancelled ? 'cancelled' : 'failed'}: ${errorText}`,
+              ...(cancelled ? {} : { error: errorText }),
+              details: { status: cancelled ? 'cancelled' : 'failed', mode, goal: input.goal, handleId },
+            });
+          },
+        );
+        return {
+          content: [{
+            type: 'text' as const,
+            text: [
+              yielded
+                ? `Sub-agent yielded to background on user steer (handleId: ${handleId}, mode: ${mode}).`
+                : `Sub-agent started in background (handleId: ${handleId}, mode: ${mode}).`,
+              research ? `Research checkpoint: ${research.id}.` : '',
+              'Continue other work or call wait_async to wait for completion. You will also be notified automatically when it finishes.',
+            ].filter(Boolean).join(' '),
+          }],
+          details: {
+            status: 'running',
+            handleId,
+            kind: 'subagent',
+            ...(yielded ? { yielded: true } : {}),
+            mode,
+            goal: input.goal,
+            grantedTools: tools,
+            rejectedTools: access.rejected,
+            ...(research ? { resumeId: research.id } : {}),
+            ...(environmentId ? { environmentId, workspace } : {}),
+          },
+        };
+      };
+
+      if (input.background) {
+        const handleId = randomUUID();
+        const runPromise = executeLifecycle(childController.signal);
+        return attachHandle(handleId, runPromise, false);
       }
-      return { content: [{ type: 'text', text: [result.summary,
-        hostFacts ? formatBrowserHostFacts(hostFacts) : '',
-        result.browserAssistance
-          ? `Browser takeover requested (${result.browserAssistance.waitId}): ${result.browserAssistance.reason}. Inform the user to complete this step in the live browser tab and pause instead of retrying. Once the user confirms completion, resume with mode="browser" and resumeId="${browserChildId}".`
-          : '',
-        mode === 'browser' && browserChildId && !result.browserAssistance
-          ? `Browser subagent session ${browserChildId} is idle and resumable. Pass resumeId="${browserChildId}" with mode="browser" to continue in the same open browser tab for follow-up actions.`
-          : '',
-        research ? `Research checkpoint ${research.id}: ${JSON.stringify(research.checkpoint)}. Resume unfinished work with resumeId and the same goal.` : '',
-        `Budget (${result.budget.tier}): ${JSON.stringify({ stopReason: result.stopReason, usage: result.budget.usage, limits: result.budget.limits, handoffRequested: result.handoff.requested })}`,
-        stale ? 'Workspace changed or could not be fingerprinted; review findings require revalidation.' : '',
-        access.rejected.length ? `Rejected tools: ${JSON.stringify(access.rejected)}` : '',
-        environmentId ? `Changes retained in ${workspace} (environment ${environmentId}). Review and integrate from this workspace, then verify the parent workspace again.` : '',
-        patch ? `Patch preview:\n${patch.slice(0, 30_000)}` : '',
-      ].filter(Boolean).join('\n\n') }], details: {
-        status: stale && result.status === 'success' ? 'partial' : result.status, mode, summary: result.summary,
-        grantedTools: tools, rejectedTools: access.rejected,
-        iterations: attemptBudgets.reduce((total, budget) => total + (budget.usage.toolCalls ?? 0), 0), revision: currentRevision, reviewedRevision: revision,
-        stopReason: result.stopReason, budget: result.budget, handoff: result.handoff,
-        ...(hostFacts ? { hostFacts } : {}),
-        ...(mode === 'browser' && browserChildId ? { resumeId: browserChildId } : {}),
-        ...(lastBrowserActivity ? { browserActivity: lastBrowserActivity } : {}),
-        ...(browserDetails.length ? { browserSteps: browserDetails.flatMap(details => details.browserSteps ?? []).slice(-20) } : {}),
-        ...(browserArtifacts.length ? { artifacts: browserArtifacts } : {}),
-        ...(assistance ? {
-          browserAssistance: assistance, kind: 'browser_assistance_required',
-          waitId: assistance.waitId, browserSessionId: assistance.browserSessionId,
-        } : {}),
-        ...(research ? { resumeId: research.id, checkpoint: research.checkpoint, attempts: attempt, totalAttempts: research.attempts, attemptBudgets } : {}),
-        ...(result.verification ? { childVerification: result.verification } : {}),
-        ...(environmentId ? { environmentId, workspace, patchTruncated: (patch?.length ?? 0) > 30_000 } : {}),
-      } };
+
+      const forwardParentAbort = () => childController.abort(signal?.reason);
+      signal?.addEventListener('abort', forwardParentAbort, { once: true });
+      if (signal?.aborted) forwardParentAbort();
+
+      const runPromise = executeLifecycle(childController.signal);
+      const yieldSignal = getEmbeddedCommandYieldSignal();
+      if (!yieldSignal) {
+        try {
+          return await runPromise;
+        } finally {
+          signal?.removeEventListener('abort', forwardParentAbort);
+        }
+      }
+
+      let yielded = false;
+      let onYield: (() => void) | undefined;
+      try {
+        const outcome = await Promise.race([
+          runPromise.then((res) => ({ kind: 'done' as const, res })),
+          new Promise<{ kind: 'yield' }>((resolve) => {
+            onYield = () => {
+              if (!signal?.aborted) {
+                yielded = true;
+                resolve({ kind: 'yield' });
+              }
+            };
+            if (yieldSignal.aborted) onYield();
+            else yieldSignal.addEventListener('abort', onYield, { once: true });
+          }),
+        ]);
+        if (outcome.kind === 'yield') {
+          signal?.removeEventListener('abort', forwardParentAbort);
+          return attachHandle(randomUUID(), runPromise, true);
+        }
+        return outcome.res;
+      } finally {
+        if (onYield) yieldSignal.removeEventListener('abort', onYield);
+        if (!yielded) signal?.removeEventListener('abort', forwardParentAbort);
+      }
     },
   } as AgentTool;
 }

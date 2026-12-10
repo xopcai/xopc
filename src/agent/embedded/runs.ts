@@ -7,6 +7,8 @@ import { registerSteeringTranscript, type TranscriptUserMessage } from '../inbou
 import { VOICE_AGENT_INSTRUCTION_TYPE } from '../../session/voice-transcript.js';
 import { getEmbeddedExecutionRunId, getEmbeddedExecutionSession } from './execution-context.js';
 
+export const ASYNC_HANDLE_COMPLETION_TYPE = 'async_handle_completion';
+
 export type EmbeddedSteerOptions = {
   images?: ImageContent[];
   transcriptMessage?: TranscriptUserMessage;
@@ -183,6 +185,30 @@ export class EmbeddedRunRegistry {
     return next;
   }
 
+  async injectAsyncCompletionByConversationId(
+    conversationId: string,
+    text: string,
+    details?: Record<string, unknown>,
+    expectedRunId?: string,
+  ): Promise<boolean> {
+    const handle = this.getByConversationId(conversationId);
+    const entry = this.byConversationId.get(conversationId);
+    if (!handle || !entry || (expectedRunId !== undefined && handle.runId !== expectedRunId)
+      || entry.abortController.signal.aborted) {
+      return false;
+    }
+    await handle.session.sendCustomMessage(
+      {
+        customType: ASYNC_HANDLE_COMPLETION_TYPE,
+        content: text,
+        display: false,
+        ...(details ? { details } : {}),
+      },
+      { deliverAs: 'steer', triggerTurn: true },
+    );
+    return true;
+  }
+
   size(): number {
     return this.byConversationId.size;
   }
@@ -228,4 +254,13 @@ export function abortEmbeddedRun(conversationId: string, reason: 'user_cancelled
 
 export function queueEmbeddedSteer(conversationId: string, text: string, expectedRunId?: string, options?: EmbeddedSteerOptions): Promise<boolean> {
   return embeddedRunRegistry.steerByConversationId(conversationId, text, expectedRunId, options);
+}
+
+export function injectEmbeddedAsyncCompletion(
+  conversationId: string,
+  text: string,
+  details?: Record<string, unknown>,
+  expectedRunId?: string,
+): Promise<boolean> {
+  return embeddedRunRegistry.injectAsyncCompletionByConversationId(conversationId, text, details, expectedRunId);
 }

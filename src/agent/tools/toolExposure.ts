@@ -11,7 +11,7 @@ export const EAGER_CORE_TOOLS: ReadonlySet<string> = new Set([
   'skill_view', 'skills_list', 'tool_manual', 'mcp_setup',
   // Hot, lightweight memory recall stays eager to avoid mid-conversation tool_search cache busts.
   'user_context_search', 'knowledge_search',
-  'delegate_task', 'delegate_subagent',
+  'delegate_task', 'delegate_subagent', 'wait_async',
   'publish_artifacts', 'task_collaboration', 'publish_task_result',
 ]);
 
