@@ -279,8 +279,12 @@ actor ConversationHistoryCacheStore {
     }
 
     private static func messageIdentity(_ item: [String: Any]) -> String? {
-        if let id = item["id"] as? String, !id.isEmpty { return id }
-        if let id = item["messageId"] as? String, !id.isEmpty { return id }
+        if let id = item["id"] as? String, !id.isEmpty {
+            return id
+        }
+        if let id = item["messageId"] as? String, !id.isEmpty {
+            return id
+        }
         return nil
     }
 
@@ -316,16 +320,22 @@ actor ConversationHistoryCacheStore {
         try scopeDirectory(scope: scope).appendingPathComponent(conversationID + ".json")
     }
 
+    private struct CacheFile {
+        let url: URL
+        let modified: Date
+        let size: Int
+    }
+
     private func pruneDisk() {
         guard let root = try? rootDirectory() else { return }
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
         guard let enumerator = FileManager.default.enumerator(
             at: root, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]
         ) else { return }
-        var files: [(url: URL, modified: Date, size: Int)] = []
+        var files: [CacheFile] = []
         for case let url as URL in enumerator {
             guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
-            files.append((url, values.contentModificationDate ?? .distantPast, values.fileSize ?? 0))
+            files.append(CacheFile(url: url, modified: values.contentModificationDate ?? .distantPast, size: values.fileSize ?? 0))
         }
         files.sort { $0.modified > $1.modified }
         var keptCount = 0

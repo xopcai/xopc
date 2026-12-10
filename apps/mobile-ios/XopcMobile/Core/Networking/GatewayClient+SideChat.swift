@@ -69,12 +69,12 @@ extension GatewayClient {
 
     private static func mapSideChatError(statusCode: Int, message: String?) -> SideChatClientError {
         switch statusCode {
-        case 410: return .expired(reason: nil)
-        case 429: return .limitReached(message: message)
-        case 503: return .capacityReached(message: message)
-        case 404: return .notFound(message: message)
-        case 409: return .conflict(message: message)
-        default: return .api(statusCode: statusCode, message: message ?? "Request failed (\(statusCode))")
+        case 410: .expired(reason: nil)
+        case 429: .limitReached(message: message)
+        case 503: .capacityReached(message: message)
+        case 404: .notFound(message: message)
+        case 409: .conflict(message: message)
+        default: .api(statusCode: statusCode, message: message ?? "Request failed (\(statusCode))")
         }
     }
 
