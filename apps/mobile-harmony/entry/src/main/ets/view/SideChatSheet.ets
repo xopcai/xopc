@@ -1,8 +1,9 @@
 import { common } from '@kit.AbilityKit';
-import { MAX_ATTACHMENTS, validateAttachmentSize } from '../common/attachments';
+import { MAX_ATTACHMENTS } from '../common/attachments';
 import { chatAnswerText } from '../common/chatRichContent';
 import { xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import { xopcClickEffect } from '../common/motionTokens';
+import { userErrorMessage } from '../common/userError';
 import {
   formatSideChatRemaining,
   isSideChatExpiringSoon,
@@ -16,7 +17,7 @@ import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcChatAgent, XopcChatAttachment, XopcChatModel, XopcChatRow } from '../model/chat';
 import { XopcClarificationCommand } from '../model/clarification';
 import { XopcSideChatView } from '../model/sideChat';
-import { pickChatAttachment, readChatAttachment } from '../service/chatAttachmentPicker';
+import { pickChatAttachment } from '../service/chatAttachmentPicker';
 import { copyChatMessage, saveChatMessage } from '../service/chatMessageActions';
 import { pickChatPhoto } from '../service/chatPhotoPicker';
 import { appSettings } from '../service/settings';
@@ -123,15 +124,12 @@ export struct XopcSideChatSheet {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
     if (!context) return;
     try {
-      const uri = kind === 'photos' ? await pickChatPhoto(context) : await pickChatAttachment(context);
-      if (!uri) return;
-      const file = await readChatAttachment(context, uri, kind === 'photos' ? 'image' : 'file');
-      if (!validateAttachmentSize(file.size)) {
-        xopcToast(this.getUIContext(), $r('app.string.attachment_too_large'));
-        return;
-      }
-      this.store.setDraftAttachments(this.sideChatId, this.draftAttachments.concat([file]));
-    } catch (_) {}
+      const file = kind === 'photos' ? await pickChatPhoto(context, this.draftAttachments, false)
+        : await pickChatAttachment(context, this.draftAttachments);
+      if (file) this.store.setDraftAttachments(this.sideChatId, this.draftAttachments.concat([file]));
+    } catch (error) {
+      xopcToast(this.getUIContext(), userErrorMessage((error as Error).message));
+    }
   }
 
   private async handleClarifyRespond(command: XopcClarificationCommand): Promise<void> {
@@ -175,7 +173,7 @@ export struct XopcSideChatSheet {
     Menu() {
       MenuItem({ content: $r('app.string.chat_copy') }).onClick((): void => {
         const text = chatAnswerText(row);
-        if (text) void copyChatMessage(text).then((): void => { xopcToast(this.getUIContext(), $r('app.string.copied')); });
+        if (text) void copyChatMessage(text).then((): void => { xopcToast(this.getUIContext(), $r('app.string.chat_copied')); });
       })
       MenuItem({ content: $r('app.string.side_chat_quote_to_main') }).onClick((): void => {
         const text = chatAnswerText(row);
@@ -188,9 +186,9 @@ export struct XopcSideChatSheet {
         const text = chatAnswerText(row);
         if (text) {
           void saveChatMessage(text).then((): void => {
-            xopcToast(this.getUIContext(), $r('app.string.saved_to_notes'));
-          }).catch((): void => {
-            xopcToast(this.getUIContext(), $r('app.string.save_failed'));
+            xopcToast(this.getUIContext(), $r('app.string.chat_saved_note'));
+          }).catch((error: Error): void => {
+            xopcToast(this.getUIContext(), userErrorMessage(error.message, 'save'));
           });
         }
       })

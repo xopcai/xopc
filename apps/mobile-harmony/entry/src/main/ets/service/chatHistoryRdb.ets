@@ -20,14 +20,10 @@ class XopcChatHistoryRdbAdapter implements XopcChatHistoryDatabase {
   }
 
   async writeHead(gatewayId: string, conversationId: string, payload: string, sizeBytes: number, updatedAt: number): Promise<void> {
-    const row: relationalStore.ValuesBucket = {
-      gateway_id: gatewayId,
-      conversation_id: conversationId,
-      payload,
-      size_bytes: sizeBytes,
-      updated_at: updatedAt,
-    };
-    await this.database.insert('history_heads', row, relationalStore.ConflictResolution.ON_CONFLICT_REPLACE);
+    await this.database.executeSql(
+      'INSERT OR REPLACE INTO history_heads (gateway_id, conversation_id, payload, size_bytes, updated_at) VALUES (?, ?, ?, ?, ?)',
+      [gatewayId, conversationId, payload, sizeBytes, updatedAt],
+    );
   }
 
   async deleteHead(gatewayId: string, conversationId?: string): Promise<void> {
@@ -64,16 +60,11 @@ class XopcChatHistoryRdbAdapter implements XopcChatHistoryDatabase {
   }
 
   async writePage(gatewayId: string, conversationId: string, transcriptId: string, before: string, payload: string, sizeBytes: number, updatedAt: number): Promise<void> {
-    const row: relationalStore.ValuesBucket = {
-      gateway_id: gatewayId,
-      conversation_id: conversationId,
-      transcript_id: transcriptId,
-      before_cursor: before,
-      payload,
-      size_bytes: sizeBytes,
-      updated_at: updatedAt,
-    };
-    await this.database.insert('history_pages', row, relationalStore.ConflictResolution.ON_CONFLICT_REPLACE);
+    await this.database.executeSql(
+      'INSERT OR REPLACE INTO history_pages (gateway_id, conversation_id, transcript_id, before_cursor, payload, size_bytes, updated_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [gatewayId, conversationId, transcriptId, before, payload, sizeBytes, updatedAt],
+    );
   }
 
   async deletePage(gatewayId: string, conversationId?: string, transcriptId?: string, before?: string): Promise<void> {
