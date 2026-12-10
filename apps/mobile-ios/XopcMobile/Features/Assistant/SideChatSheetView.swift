@@ -4,6 +4,7 @@ import UIKit
 struct SideChatSheetView: View {
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: SideChatStore
     let configuration: GatewayConfiguration
     let sideChatID: String
@@ -16,11 +17,26 @@ struct SideChatSheetView: View {
     @State private var selectionExpanded = false
     @State private var now = Date()
 
-    private var isZh: Bool { locale.language.languageCode?.identifier == "zh" }
-    private var item: SideChatView? { store.item(for: sideChatID) }
-    private var siblings: [SideChatView] { store.items(for: parentConversationID) }
-    private var rows: [SideChatMessageRow] { store.rows(for: sideChatID) }
-    private var endedReason: SideChatEndedReason? { store.endedByID[sideChatID] }
+    private var isZh: Bool {
+        locale.language.languageCode?.identifier == "zh"
+    }
+
+    private var item: SideChatView? {
+        store.item(for: sideChatID)
+    }
+
+    private var siblings: [SideChatView] {
+        store.items(for: parentConversationID)
+    }
+
+    private var rows: [SideChatMessageRow] {
+        store.rows(for: sideChatID)
+    }
+
+    private var endedReason: SideChatEndedReason? {
+        store.endedByID[sideChatID]
+    }
+
     private var draftBinding: Binding<String> {
         Binding(
             get: { store.draftsByID[sideChatID]?.text ?? "" },
@@ -58,7 +74,7 @@ struct SideChatSheetView: View {
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    if rows.isEmpty && endedReason == nil {
+                    if rows.isEmpty, endedReason == nil {
                         emptyState
                     } else {
                         LazyVStack(spacing: 12) {
@@ -73,7 +89,7 @@ struct SideChatSheetView: View {
                 }
                 .onChange(of: rows.count) {
                     if let lastID = rows.last?.id {
-                        withAnimation(.easeOut(duration: 0.2)) {
+                        MobileMotion.perform(0.2, reduceMotion: reduceMotion) {
                             proxy.scrollTo(lastID, anchor: .bottom)
                         }
                     }
@@ -242,7 +258,9 @@ struct SideChatSheetView: View {
         .padding(.top, 72)
         .padding(.horizontal, 24)
     }
+}
 
+private extension SideChatSheetView {
     @ViewBuilder
     private func rowBubble(_ row: SideChatMessageRow) -> some View {
         if row.role == "user" {
@@ -344,7 +362,7 @@ struct SideChatSheetView: View {
                 .accessibilityIdentifier("side-chat-composer-input")
 
                 let hasText = !draftBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                if item?.isRunning == true && !hasText {
+                if item?.isRunning == true, !hasText {
                     Button {
                         Task { await store.abort(id: sideChatID, using: configuration) }
                     } label: {

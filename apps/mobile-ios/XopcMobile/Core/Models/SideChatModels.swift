@@ -179,7 +179,9 @@ enum SideChatPresentation {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let source = raw.isEmpty ? (item.context.selections.first?.summaryText ?? "") : raw
         if !source.isEmpty {
-            if source.count <= maxChars { return source }
+            if source.count <= maxChars {
+                return source
+            }
             return String(source.prefix(max(4, maxChars - 1))).trimmingCharacters(in: .whitespaces) + "…"
         }
         let base = isZh ? "侧边对话" : "Side chat"
@@ -193,15 +195,23 @@ enum SideChatPresentation {
         items.sorted { lhs, rhs in
             let lScore = priorityScore(lhs, unreadIDs: unreadIDs)
             let rScore = priorityScore(rhs, unreadIDs: unreadIDs)
-            if lScore != rScore { return lScore > rScore }
+            if lScore != rScore {
+                return lScore > rScore
+            }
             return lhs.lastActiveAt > rhs.lastActiveAt
         }
     }
 
     private static func priorityScore(_ item: SideChatView, unreadIDs: Set<String>) -> Int {
-        if item.needsAttention { return 4 }
-        if item.isRunning { return 3 }
-        if unreadIDs.contains(item.id) { return 2 }
+        if item.needsAttention {
+            return 4
+        }
+        if item.isRunning {
+            return 3
+        }
+        if unreadIDs.contains(item.id) {
+            return 2
+        }
         return 1
     }
 
@@ -209,7 +219,9 @@ enum SideChatPresentation {
         guard let value, !value.isEmpty else { return nil }
         let withFrac = ISO8601DateFormatter()
         withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFrac.date(from: value) { return date }
+        if let date = withFrac.date(from: value) {
+            return date
+        }
         let plain = ISO8601DateFormatter()
         plain.formatOptions = [.withInternetDateTime]
         return plain.date(from: value)
@@ -252,7 +264,9 @@ enum SideChatPresentation {
             .map { "> \($0)" }
             .joined(separator: "\n")
         let current = existingDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if current.isEmpty { return "\(quoted)\n\n" }
+        if current.isEmpty {
+            return "\(quoted)\n\n"
+        }
         return "\(current)\n\n\(quoted)\n\n"
     }
 }
