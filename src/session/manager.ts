@@ -94,6 +94,7 @@ export class SessionIndex extends EventEmitter {
       includeTranscriptRows?: boolean;
       includeContextRows?: boolean;
       compact?: boolean;
+      syncToken?: string;
     },
   ): Promise<{
     session: SessionDetail;
@@ -105,6 +106,8 @@ export class SessionIndex extends EventEmitter {
       before?: string;
       nextBeforeCursor?: string;
       revision?: number;
+      syncMode?: 'snapshot' | 'delta' | 'unchanged';
+      syncToken?: string;
     };
   } | null> {
     const result = await this.store.getMessagePage(key, options);

@@ -30,6 +30,8 @@ export struct XopcChatMessageContent {
   @Param previewEligible: boolean = false;
   @Param selectingText: boolean = false;
   @Param selectionOrigin: XopcChatMenuTouch = { rowId: '', x: 0, y: 0 };
+  @Param canAskInSideChat: boolean = false;
+  @Event onAskInSideChat: (text: string) => void = (_text: string): void => {};
   @Event onEndSelection: () => void = (): void => {};
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
   @Event onFillDraft: (text: string) => void = (_text: string): void => {};
@@ -116,7 +118,8 @@ export struct XopcChatMessageContent {
       }
       if (this.selectingText) {
         XopcChatSelectableText({ source: this.previewMarkdown, rowId: this.row.id,
-          origin: this.selectionOrigin, onEndSelection: this.onEndSelection })
+          origin: this.selectionOrigin, canAskInSideChat: this.canAskInSideChat,
+          onAskInSideChat: this.onAskInSideChat, onEndSelection: this.onEndSelection })
       } else if (this.showPreview) {
         Stack({ alignContent: Alignment.Bottom }) {
           XopcMarkdownView({ textSelectable: this.textSelectable, content: this.previewMarkdown, conversationId: this.conversationId, compactReading: true,

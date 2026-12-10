@@ -224,17 +224,26 @@ struct ConversationSelection: Codable, Hashable, Identifiable, Sendable {
         taskID = nil
     }
 
-    static func draft(agentId: String, id: String = UUID().uuidString.lowercased(), agentSetupLanguage: String? = nil) -> ConversationSelection {
-        ConversationSelection(
+    static func draft(
+        agentId: String,
+        id: String = UUID().uuidString.lowercased(),
+        model: String? = nil,
+        thinkingLevel: String? = nil,
+        projectId: String? = nil,
+        executionMode: String? = nil,
+        agentSetupLanguage: String? = nil
+    ) -> ConversationSelection {
+        let normalizedProjectID = NewSessionPreferences.normalized(projectId)
+        return ConversationSelection(
             id: id,
-            title: "新对话",
+            title: normalizedProjectID == nil ? "新对话" : "新项目对话",
             agentId: agentId,
             transcriptId: nil,
             isDraft: true,
-            model: nil,
-            thinkingLevel: nil,
-            projectId: nil,
-            executionMode: nil,
+            model: NewSessionPreferences.normalized(model),
+            thinkingLevel: NewSessionPreferences.normalized(thinkingLevel),
+            projectId: normalizedProjectID,
+            executionMode: normalizedProjectID == nil ? nil : NewSessionPreferences.normalized(executionMode),
             agentSetupLanguage: agentSetupLanguage
         )
     }
@@ -248,7 +257,9 @@ struct ConversationSelection: Codable, Hashable, Identifiable, Sendable {
     static func projectDraft(
         project: ProjectRecord,
         executionMode: String? = nil,
-        agentId: String? = nil
+        agentId: String? = nil,
+        model: String? = nil,
+        thinkingLevel: String? = nil
     ) -> ConversationSelection {
         ConversationSelection(
             id: UUID().uuidString.lowercased(),
@@ -256,8 +267,8 @@ struct ConversationSelection: Codable, Hashable, Identifiable, Sendable {
             agentId: agentId ?? project.defaultAgentId ?? "main",
             transcriptId: nil,
             isDraft: true,
-            model: nil,
-            thinkingLevel: nil,
+            model: NewSessionPreferences.normalized(model),
+            thinkingLevel: NewSessionPreferences.normalized(thinkingLevel),
             projectId: project.id,
             executionMode: project.workspaceRoot?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                 ? executionMode ?? "local_checkout" : nil
@@ -398,11 +409,21 @@ struct HistoryPagination: Decodable, Sendable {
     let hasMore: Bool
     let nextBeforeCursor: String?
     let revision: Int?
+    let syncMode: String?
+    let syncToken: String?
 
-    init(hasMore: Bool, nextBeforeCursor: String?, revision: Int? = nil) {
+    init(
+        hasMore: Bool,
+        nextBeforeCursor: String?,
+        revision: Int? = nil,
+        syncMode: String? = nil,
+        syncToken: String? = nil
+    ) {
         self.hasMore = hasMore
         self.nextBeforeCursor = nextBeforeCursor
         self.revision = revision
+        self.syncMode = syncMode
+        self.syncToken = syncToken
     }
 }
 

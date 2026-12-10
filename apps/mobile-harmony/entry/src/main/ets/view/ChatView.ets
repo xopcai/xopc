@@ -24,6 +24,7 @@ import { chatHasRunningTool, chatStageStatus } from '../common/chatLiveActivity'
 import { CHAT_ACTION_PANEL_CLOSE_MS, CHAT_ACTION_PANEL_OPEN_MS, XopcChatActionPanel } from './ChatActionPanel';
 import { XopcChatExecutionDetailView } from './ChatExecutionDetailView';
 import { XopcChatRepository } from '../repository/chatRepository';
+import { newSessionPreferences } from '../service/newSessionPreferences';
 import { chatAnswerText, chatAnswerStarted, chatAttachments, chatDeliveries } from '../common/chatRichContent';
 import { formatScheduleCadence, formatScheduleStatusLabel } from '../common/chatScheduleHelpers';
 import { XopcChatSchedulePrefill } from '../model/chatSchedule';
@@ -42,7 +43,7 @@ import { generatedMediaByReply } from '../common/generatedMedia';
 import { chatSpeechReplies } from '../common/chatAutoRead';
 import { common } from '@kit.AbilityKit';
 import { voiceCapture, XopcVoiceCapture } from '../service/voiceCapture';
-import { appSettings } from '../service/settings';
+import { appSettings, XopcSettings } from '../service/settings';
 import { pickChatAttachment, readChatAttachment } from '../service/chatAttachmentPicker';
 import { XopcChatOptions } from './ChatOptions';
 import { XopcChatOptionsViewModel } from '../viewmodel/chatOptionsViewModel';
@@ -84,7 +85,7 @@ import { seedChatMediaCache } from '../service/chatMedia';
 import { advanceAssistantAudio, latestAssistantAudio, XopcAssistantAudioState } from '../common/assistantAudioAutoplay';
 import { assistantAudioAutoplay } from '../service/assistantAudioAutoplay';
 import { editChatImageAttachment } from '../service/chatImageEditing';
-import { chatMessageNeedsPreview, latestChatMessageId } from '../common/chatMessagePreview';
+import { chatMessageNeedsPreview, chatMessagePreviewEligible, latestChatMessageId } from '../common/chatMessagePreview';
 import { CHAT_MESSAGE_MAX_WIDTH, chatPlainAssistantBubbleText, chatTextBubbleWidth } from '../common/chatBubbleLayout';
 import { CHAT_MESSAGE_TAP_SLOP_VP, CHAT_SIDEBAR_PAN_DISTANCE_VP, CHAT_SIDEBAR_PAN_TAG,
   canStartChatSidebarPan } from '../common/chatSidebarGesture';
@@ -106,6 +107,16 @@ import {
   XopcChatHeaderModelParts,
 } from '../common/chatHeaderPresentation';
 import { FLOATING_TAB_BAR_COMPOSER_GAP_VP } from '../common/mobileTabNavigation';
+import {
+  formatQuoteForMainChat,
+  sideChatIsRunning,
+  sideChatNeedsAttention,
+  sideChatPillTitle,
+} from '../common/sideChatState';
+import { XopcSideChatSelection, XopcSideChatView } from '../model/sideChat';
+import { sideChatStore, XopcSideChatStore } from '../viewmodel/sideChatStore';
+import { XopcSideChatSettingsSheet } from './SideChatSettingsSheet';
+import { XopcSideChatSheet } from './SideChatSheet';
 
 interface XopcChatReadingAnchor { rowId: string; offset: number; }
 const chatReadingAnchors: Map<string, XopcChatReadingAnchor> = new Map<string, XopcChatReadingAnchor>();
@@ -129,6 +140,7 @@ export struct XopcChatView {
   @Local generatedMedia: XopcGeneratedMediaViewModel = new XopcGeneratedMediaViewModel();
   @Local browserLive: XopcBrowserLiveController = browserLiveController;
   @Local windowTakeover: XopcComputerTakeover = computerTakeover;
+  @Local sideChats: XopcSideChatStore = sideChatStore;
   @Local generatedVideo?: XopcGeneratedMediaCard;
   @Local generatedVideoOpen: boolean = false;
   @Local pinPlayingMusic: boolean = false;
@@ -173,6 +185,7 @@ export struct XopcChatView {
     return browserActivityMessageId(this.presentationRows, this.activeBrowserStatus?.runId);
   }
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local preferences: XopcSettings = appSettings;
   @Param requestedId: string = '';
   @Param taskId: string = '';
   @Event onTaskClose: () => void = (): void => {};
@@ -345,12 +358,140 @@ export struct XopcChatView {
   private pendingAssistantMenuAction: string = '';
   private assistantMenuTouch: XopcChatMenuTouch = { rowId: '', x: 0, y: 0 };
   @Local selectionOrigin: XopcChatMenuTouch = { rowId: '', x: 0, y: 0 };
+  @Computed get canOpenSideChat(): boolean {
+    return !this.embedded && !this.assistantConversation && !!this.chat.selectedId && !this.chat.localDraft;
+  }
+
+  @Computed get sessionSideChats(): XopcSideChatView[] {
+    const _rev = this.sideChats.revision;
+    if (_rev < 0 || !this.canOpenSideChat) return [];
+    return this.sideChats.itemsForParent(this.chat.selectedId);
+  }
+
+  private async launchNewSideChat(selections?: XopcSideChatSelection[]): Promise<void> {
+    if (!this.canOpenSideChat) return;
+    this.dismissComposer();
+    try {
+      await this.sideChats.createAndOpen(this.chat.selectedId, selections);
+    } catch (error) {
+      xopcToast(this.getUIContext(), userErrorMessage((error as Error)?.message || '', 'send'));
+    }
+  }
+
+  private async deleteSideChatQuick(id: string): Promise<void> {
+    const item = this.sideChats.getItem(id);
+    const running = item ? sideChatIsRunning(item) : false;
+    if (!this.sideChats.isEmpty(id)) {
+      const ok = await xopcConfirmDialog(this.getUIContext(), {
+        title: running ? $r('app.string.side_chat_stop_delete_title') : $r('app.string.side_chat_delete_confirm_title'),
+        message: running ? $r('app.string.side_chat_stop_delete_desc') : $r('app.string.side_chat_delete_confirm_desc'),
+        confirmLabel: running ? $r('app.string.side_chat_stop_delete_action') : $r('app.string.side_chat_delete_action'),
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    await this.sideChats.dispose(id);
+  }
+
+  @Builder
+  private sideChatCollarMenu(entry: XopcSideChatView) {
+    Menu() {
+      MenuItem({ content: $r('app.string.side_chat_title') }).onClick((): void => { this.sideChats.openSheet(entry.id); })
+      if (!sideChatIsRunning(entry) && !this.sideChats.endedReason(entry.id) && entry.messageCount > 0) {
+        MenuItem({ content: $r('app.string.side_chat_save_as_chat') }).onClick((): void => {
+          void this.sideChats.promote(entry.id).then((cid: string | undefined): void => {
+            if (cid) {
+              xopcToast(this.getUIContext(), $r('app.string.side_chat_saved_title'));
+              this.openLinkedConversation(cid);
+            }
+          });
+        })
+      }
+      MenuItem({ content: $r('app.string.side_chat_delete_action') }).onClick((): void => {
+        void this.deleteSideChatQuick(entry.id);
+      })
+    }
+  }
+
+  @Builder
+  private sideChatCollarChip(entry: XopcSideChatView, index: number) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 6 }) {
+        if (sideChatNeedsAttention(entry)) {
+          Circle().width(6).height(6).fill(this.colors.attentionForeground)
+        } else if (sideChatIsRunning(entry) || this.sideChats.isUnread(entry.id)) {
+          Circle().width(6).height(6).fill(this.colors.accent)
+        } else {
+          SymbolGlyph($r('sys.symbol.ellipsis_bubble')).fontSize(13).fontColor([this.colors.secondary])
+            .accessibilityLevel('no')
+        }
+        Text(sideChatPillTitle(entry, this.generatedMediaChinese, index + 1, 10))
+          .fontSize(12).fontWeight(FontWeight.Medium)
+          .fontColor(sideChatNeedsAttention(entry) ? this.colors.attentionForeground
+            : sideChatIsRunning(entry) ? this.colors.chat.action
+              : this.sideChats.endedReason(entry.id) ? this.colors.tertiary : this.colors.foreground)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: 120 })
+      }.alignItems(VerticalAlign.Center)
+    }
+    .id('chat-side-chat-chip-' + entry.id)
+    .constraintSize({ minHeight: 32 })
+    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+    .borderRadius(16).clip(true)
+    .backgroundColor(sideChatNeedsAttention(entry) ? this.colors.attentionFill
+      : sideChatIsRunning(entry) ? this.colors.accentSoft : this.colors.panel)
+    .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+    .hitTestBehavior(HitTestMode.Default)
+    .bindContextMenu(this.sideChatCollarMenu(entry), ResponseType.LongPress)
+    .onClick((): void => { this.dismissComposer(); this.sideChats.openSheet(entry.id); })
+  }
+
+  @Builder
+  private sideChatSheetBuilder() {
+    XopcSideChatSheet({
+      sideChatId: this.sideChats.openId,
+      parentConversationId: this.chat.selectedId,
+      agents: this.options.agents,
+      models: this.options.models,
+      onCollapse: (): void => { this.sideChats.collapseSheet(); },
+      onQuoteToMainChat: (text: string): void => {
+        void this.fillProductDraft(formatQuoteForMainChat(text, this.draft));
+      },
+      onOpenPromotedChat: (conversationId: string): void => {
+        this.openLinkedConversation(conversationId);
+      },
+    })
+  }
+
+  @Builder
+  private sideChatQuotaSheetBuilder() {
+    XopcSideChatSettingsSheet({
+      sideChatId: '',
+      parentConversationId: this.chat.selectedId,
+      quotaMode: true,
+      agents: this.options.agents,
+      models: this.options.models,
+      onClose: (): void => { this.sideChats.closeQuotaSheet(); },
+      onOpenSideChat: (id: string): void => {
+        this.sideChats.closeQuotaSheet();
+        this.sideChats.openSheet(id);
+      },
+      onPromoted: (conversationId: string): void => {
+        this.sideChats.closeQuotaSheet();
+        this.openLinkedConversation(conversationId);
+      },
+    })
+  }
+
   private assistantMenuActions(row: XopcChatRow): XopcChatMessageMenuAction[] {
     const actions: XopcChatMessageMenuAction[] = [];
     const answer = chatAnswerText(row);
     if (answer) {
       actions.push({ id: 'copy', label: $r('app.string.chat_copy'), symbol: $r('sys.symbol.doc_plaintext'), enabled: true });
       actions.push({ id: 'select', label: $r('app.string.chat_select_text'), symbol: $r('sys.symbol.doc_text'), enabled: true });
+      if (this.canOpenSideChat) {
+        actions.push({ id: 'side-chat', label: $r('app.string.side_chat_ask_action'), symbol: $r('sys.symbol.ellipsis_bubble'), enabled: !this.sideChats.creating });
+      }
     }
     if (!this.chat.runId && !this.chat.sending) {
       actions.push({ id: 'regenerate', label: $r('app.string.chat_regenerate'), symbol: $r('sys.symbol.arrow_clockwise'), enabled: true });
@@ -993,6 +1134,7 @@ export struct XopcChatView {
       this.scheduleVm.start(this.requestedId);
     }
     this.syncBrowserLiveObservation();
+    if (this.activePage && this.layout.foreground) void this.sideChats.syncAll();
   }
   private syncBrowserLiveObservation(): void {
     const convId = this.chat.selectedId || this.requestedId;
@@ -1162,9 +1304,16 @@ export struct XopcChatView {
       this.optionsId = id; this.options.load(this.chat.selectedId, this.chat.agentId, appSettings.effectiveLanguage());
       this.context.load(this.chat.selectedId); this.prompt.start(this.chat.selectedId);
       this.scheduleVm.start(this.chat.selectedId);
+      this.rememberCurrentOrdinarySessionContext();
     } else if (this.visible && !this.chat.loading && this.chat.selectedId && this.optionsId === id
       && !this.options.loading && (!!this.options.error || !this.options.modelId.trim())) {
       void this.options.load(this.chat.selectedId, this.chat.agentId, appSettings.effectiveLanguage());
+    }
+  }
+  @Monitor('context.summary')
+  onContextSummaryReady(): void {
+    if (this.visible && !this.chat.loading && this.chat.selectedId && this.context.summary) {
+      this.rememberCurrentOrdinarySessionContext();
     }
   }
   @Monitor('chat.auxiliaryRevision')
@@ -1196,9 +1345,11 @@ export struct XopcChatView {
   @Monitor('layout.foreground')
   onConnectionWaitForeground(): void {
     if (this.layout.foreground) this.timestampNowMs = Date.now();
+    this.sideChats.onForegroundChanged(this.layout.foreground);
     if (this.layout.foreground && this.activePage) { this.chat.resume(); this.connectionWait.onReturn(); this.scheduleVm.resume(); }
     else { this.chat.pause(); this.connectionWait.pause(); this.scheduleVm.pause(); }
     this.syncBrowserLiveObservation();
+    if (this.activePage && this.layout.foreground) void this.sideChats.syncAll();
   }
   @Monitor('activePage')
   onActivityChange(): void {
@@ -1206,8 +1357,9 @@ export struct XopcChatView {
     this.visible = this.activePage;
     if (!this.activePage) { clearTimeout(this.scrollTimer); this.scrollTimer = -1; }
     if (!this.activePage) { clearTimeout(this.composerFocusTimer); this.focusComposerOnMount = false; this.saveDraft(); this.palette.close(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.setPanel(false); this.sheetOpen = false; this.scheduleSheetOpen = false; this.options.pause(); this.prompt.pause(); this.connectionWait.pause(); this.scheduleVm.pause(); this.chat.deactivate(); }
-    else { this.bindBack(); this.chat.activate(); this.onHistoryReady(); this.onMessageChange(); this.options.resume(); this.prompt.resume(); if (this.layout.foreground) { this.connectionWait.onReturn(); this.scheduleVm.resume(); } }
+    else { this.bindBack(); this.chat.activate(); this.onHistoryReady(); this.onMessageChange(); this.options.resume(); this.prompt.resume(); if (this.layout.foreground) { this.connectionWait.onReturn(); this.scheduleVm.resume(); void this.sideChats.syncAll(); } }
     this.syncBrowserLiveObservation();
+    if (this.activePage && this.layout.foreground) void this.sideChats.syncAll();
   }
   @Monitor('requestRevision', 'chat.sending', 'activePage')
   onTargetChange(): void {
@@ -1307,6 +1459,20 @@ export struct XopcChatView {
     void this.chat.open(conversationId);
   }
 
+  private rememberCurrentOrdinarySessionContext(explicitAgentId?: string, explicitProjectId?: string | null): void {
+    if (this.assistantConversation || this.automationSetup || !!this.taskId) return;
+    const gatewayId = gatewaySession.currentProfile()?.gatewayId;
+    if (!gatewayId) return;
+    const agent = explicitAgentId ?? (this.chat.agentId || this.options.agentId);
+    if (agent && agent.trim()) {
+      void newSessionPreferences.rememberSelectedAgent(gatewayId, agent);
+    }
+    const project = explicitProjectId !== undefined
+      ? explicitProjectId
+      : (this.context.summary?.work.project?.id || this.chat.projectId || null);
+    void newSessionPreferences.rememberLastChatScope(gatewayId, project);
+  }
+
   private async switchAgent(agentId: string): Promise<void> {
     if (this.chat.loading || this.chat.handoffSubmitting || this.restoringDraft) return;
     this.sheetOpen = false;
@@ -1347,6 +1513,7 @@ export struct XopcChatView {
         const hasCarriedDraft = !!carriedText.trim() || carriedAttachments.length > 0 || carriedRefs.length > 0;
         const ok = await this.chat.handoff(agentId, this.onLocalChatCreated);
         if (ok) {
+          this.rememberCurrentOrdinarySessionContext(agentId);
           if (hasCarriedDraft) {
             this.draft = carriedText;
             this.attachments = carriedAttachments;
@@ -1362,7 +1529,9 @@ export struct XopcChatView {
     }
 
     if (this.chat.sending) return;
-    await this.chat.create(agentId, this.chat.projectId || null, undefined, this.onLocalChatCreated);
+    const currentProjectId = this.context.summary?.work.project?.id || this.chat.projectId || null;
+    this.rememberCurrentOrdinarySessionContext(agentId, currentProjectId);
+    await this.chat.create(agentId, currentProjectId, undefined, this.onLocalChatCreated);
   }
 
   private async newConversation(agentId: string = this.options.agentId, projectId: string | null = this.chat.projectId || null, executionMode?: string): Promise<void> {
@@ -1377,8 +1546,12 @@ export struct XopcChatView {
     this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.draft = ''; this.attachments = []; this.refs = [];
     this.editingTurnId = '';
     this.sheetOpen = false; this.setPanel(false); this.chat.taskId = '';
-    await this.chat.create(this.assistantConversation ? 'main' : agentId,
-      this.assistantConversation ? null : projectId, this.assistantConversation ? undefined : executionMode, this.onLocalChatCreated);
+    const resolvedAgent = this.assistantConversation ? 'main' : (agentId || this.chat.agentId || 'main');
+    const resolvedProject = this.assistantConversation ? null : projectId;
+    if (!this.assistantConversation) {
+      this.rememberCurrentOrdinarySessionContext(resolvedAgent, resolvedProject);
+    }
+    await this.chat.create(resolvedAgent, resolvedProject, this.assistantConversation ? undefined : executionMode, this.onLocalChatCreated);
   }
 
   @Monitor('draftIntake.revision', 'chat.selectedId', 'restoringDraft', 'activePage')
@@ -1736,6 +1909,10 @@ export struct XopcChatView {
       this.selectionOrigin = this.assistantMenuTouch;
       this.selectingMessageId = row.id;
     }
+    else if (action === 'side-chat') {
+      const content = chatAnswerText(row);
+      void this.launchNewSideChat(content ? [{ id: 'msg-' + row.id, type: 'message', messageId: row.id, role: row.role, content }] : undefined);
+    }
     else if (action === 'detail') this.openMessageDetail(row);
     else if (action === 'execution') this.openExecutionDetail(row);
     else if (action === 'share') void shareSelectedChatText(this.getUIContext(), chatAnswerText(row));
@@ -2029,7 +2206,7 @@ export struct XopcChatView {
                 Stack({ alignContent: Alignment.TopStart }) {
                   Column() {
                   XopcChatMessageContent({ skillLabels: this.skillLabels, row: item.item, onReading: (): void => { this.pauseAutomaticScroll(); }, animateStreaming: item.item.live === true && this.atBottom && this.activePage && this.layout.foreground && !this.layout.reduceMotion, conversationId: this.chat.selectedId,
-                    previewEligible: item.item.id !== this.latestMessageId,
+                    previewEligible: chatMessagePreviewEligible(item.item.id, this.latestMessageId, this.preferences.collapseLongMessages),
                     onShowMore: (row: XopcChatRow): void => { this.openMessageDetail(row); },
                     reasoning: this.context.config?.activityDetail?.effective || 'on', onNavigate: (route: XopcMobileRoute): void => { this.navigateChatRoute(route); },
                     onFillDraft: (text: string): void => { this.fillProductDraft(text); } })
@@ -2038,7 +2215,8 @@ export struct XopcChatView {
                     : { left: 14, right: 14, top: 11, bottom: 11 }).alignItems(HorizontalAlign.Start)
                   .borderRadius(this.colors.corner(18)).backgroundColor(this.colors.chat.bubble)
                   .onClick((): void => {
-                    if (item.item.id !== this.latestMessageId && chatMessageNeedsPreview(item.item)) this.openMessageDetail(item.item);
+                    if (chatMessagePreviewEligible(item.item.id, this.latestMessageId, this.preferences.collapseLongMessages)
+                      && chatMessageNeedsPreview(item.item)) this.openMessageDetail(item.item);
                   }, CHAT_MESSAGE_TAP_SLOP_VP)
                   .bindContextMenu(item.item.text ? this.userMessageMenu(item.item) : undefined, ResponseType.LongPress, {
                     hapticFeedbackMode: HapticFeedbackMode.ENABLED,
@@ -2076,8 +2254,12 @@ export struct XopcChatView {
                   XopcChatMessageContent({ skillLabels: this.skillLabels, row: item.item, onReading: (): void => { this.pauseAutomaticScroll(); }, animateStreaming: item.item.live === true && this.atBottom && this.activePage && this.layout.foreground && !this.layout.reduceMotion, conversationId: this.chat.selectedId,
                     selectingText: this.selectingMessageId === item.item.id,
                     selectionOrigin: this.selectionOrigin,
+                    canAskInSideChat: this.canOpenSideChat,
+                    onAskInSideChat: (snippet: string): void => {
+                      void this.launchNewSideChat([{ id: 'sel-' + Date.now().toString(36), type: 'text', text: snippet, sourceMessageId: item.item.id }]);
+                    },
                     onEndSelection: (): void => { if (this.selectingMessageId === item.item.id) this.selectingMessageId = ''; },
-                    previewEligible: item.item.id !== this.latestMessageId,
+                    previewEligible: chatMessagePreviewEligible(item.item.id, this.latestMessageId, this.preferences.collapseLongMessages),
                     onShowMore: (row: XopcChatRow): void => { this.openMessageDetail(row); },
                     onShowExecution: (row: XopcChatRow): void => { this.openExecutionDetail(row); },
                     activeSchedule: this.scheduleVm.schedule,
@@ -2097,7 +2279,8 @@ export struct XopcChatView {
                   .backgroundColor(this.colors.assistantBubble).borderRadius(this.colors.corner(20))
                   .onClick((): void => {
                     if (this.selectingMessageId !== item.item.id
-                      && item.item.id !== this.latestMessageId && chatMessageNeedsPreview(item.item)) this.openMessageDetail(item.item);
+                      && chatMessagePreviewEligible(item.item.id, this.latestMessageId, this.preferences.collapseLongMessages)
+                      && chatMessageNeedsPreview(item.item)) this.openMessageDetail(item.item);
                   }, CHAT_MESSAGE_TAP_SLOP_VP)
                   .onTouch((event: TouchEvent): void => {
                     const touch = event.touches[0];
@@ -2360,6 +2543,9 @@ export struct XopcChatView {
           } else if (this.showsDraftQuickSetupCollar()) {
             this.draftQuickSetupCollarChips()
           }
+          ForEach(this.sessionSideChats, (entry: XopcSideChatView, index: number) => {
+            this.sideChatCollarChip(entry, index)
+          }, (entry: XopcSideChatView): string => entry.id)
           if (this.desktopChatTarget?.deviceName) { this.desktopTargetCollarChip() }
           if (this.chat.selectedId && this.windowTakeover.availableConversation === this.chat.selectedId) {
             Button(this.generatedMediaChinese ? '接管电脑窗口' : 'Take over desktop window')
@@ -2525,6 +2711,7 @@ export struct XopcChatView {
         top: this.showsBottomContextCollar() ? 0 : 8 })
     XopcChatActionPanel({ open: this.panelOpen, canSwitchAgent: this.canSwitchAgent, showVoiceCall: this.canSwitchAgent,
       showSchedule: this.canManageSchedule,
+      showSideChat: this.canOpenSideChat,
       disabledIds: this.disabledActionIds(),
       onSelect: (id: string): void => { this.chooseAction(id); } })
     }.width(`calc(100% - ${ROOT_DOCK_HORIZONTAL_PADDING_VP * 2}vp)`)
@@ -2587,6 +2774,11 @@ export struct XopcChatView {
 
   private chooseAction(id: string): void {
     if (!this.panelOpen || !this.visible) return;
+    if (id === 'side-chat') {
+      this.setPanel(false);
+      void this.launchNewSideChat();
+      return;
+    }
     if (this.chat.sending || this.voice.busy || this.voice.state !== 'idle') return;
     if (id === 'switch-agent') {
       if (this.canSwitchAgent) this.openSheet('agent');
@@ -2927,12 +3119,14 @@ export struct XopcChatView {
   private showsBottomContextCollar(): boolean {
     if (this.chat.selectedId && this.windowTakeover.availableConversation === this.chat.selectedId) return true;
     if (this.assistantConversation || this.embedded) return false;
-    const hasContent = !!this.taskId || !!this.headerContextStrip
+    const hasSideChats = this.sessionSideChats.length > 0;
+    const hasContent = !!this.taskId || !!this.headerContextStrip || hasSideChats
       || !!this.desktopChatTarget?.deviceName || this.showsDraftQuickSetupCollar();
     if (!hasContent) return false;
     const hasAttention = !!this.headerContextStrip?.needsAttention
       || this.desktopTargetNeedsAttention()
-      || (!!this.taskId && this.taskContextNeedsAttention());
+      || (!!this.taskId && this.taskContextNeedsAttention())
+      || (hasSideChats && this.sideChats.hasAttentionForParent(this.chat.selectedId));
     return !this.composerFocused || hasAttention;
   }
 
@@ -3289,6 +3483,7 @@ export struct XopcChatView {
         }))
       Column().id('chat-schedule-sheet-host').width('100%').height(0)
         .bindSheet($$this.scheduleSheetOpen, this.scheduleSheet, xopcSheetOptions('large', {
+          backgroundColor: this.colors.surface,
           onDisappear: (): void => { this.scheduleSheetPrefill = undefined; },
         }))
       Column().id('chat-message-detail-sheet-host').width('100%').height(0)
@@ -3299,6 +3494,15 @@ export struct XopcChatView {
             this.messageDetailContentTimer = -1;
             this.messageDetailContentReady = false;
           },
+        }))
+      Column().id('chat-side-chat-sheet-host').width('100%').height(0)
+        .bindSheet($$this.sideChats.sheetOpen, this.sideChatSheetBuilder, xopcSheetOptions('immersive', {
+          dragBar: true,
+          onDisappear: (): void => { this.sideChats.collapseSheet(); },
+        }))
+      Column().id('chat-side-chat-quota-sheet-host').width('100%').height(0)
+        .bindSheet($$this.sideChats.quotaSheetOpen, this.sideChatQuotaSheetBuilder, xopcSheetOptions('medium', {
+          onDisappear: (): void => { this.sideChats.closeQuotaSheet(); },
         }))
     }.width('100%').height('100%').backgroundColor(this.colors.chat.canvas)
       .bindSheet($$this.sheetOpen, this.optionsSheet, xopcSheetOptions('medium', { height: this.sheetHeight }))
@@ -3632,7 +3836,12 @@ export struct XopcChatView {
         }
       }, onNewChat: (): void => {
         if (this.automationSetup) return;
-        if (this.embedded || this.taskId || this.projectChat) { void this.newConversation(); return; }
+        if (!this.assistantConversation) {
+          const currentAgent = this.options.agentId || this.chat.agentId || 'main';
+          const currentProject = this.context.summary?.work.project?.id || this.chat.projectId || null;
+          void this.newConversation(currentAgent, currentProject);
+          return;
+        }
         this.sheetOpen = false;
         this.onNewOrdinaryChat();
       },

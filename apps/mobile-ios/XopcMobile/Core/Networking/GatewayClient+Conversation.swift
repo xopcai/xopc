@@ -303,6 +303,7 @@ extension GatewayClient {
     func deleteConversation(id: String) async throws {
         let response: ConversationDeleteResponse = try await request(path: "/api/sessions/\(id)", method: "DELETE")
         guard response.deleted else { throw GatewayClientError.server("无法删除对话") }
+        await historyCacheStore?.removeConversation(id, scope: historyCacheScope)
     }
 
     func handoffConversation(

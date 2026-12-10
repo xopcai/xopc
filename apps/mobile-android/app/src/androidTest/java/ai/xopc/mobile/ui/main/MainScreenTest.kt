@@ -3811,16 +3811,39 @@ class MainScreenTest {
     composeTestRule.onAllNodesWithText("report.txt").onFirst().assertExists()
   }
 
-  @Test fun historicalLongAssistantUsesEightLinePreviewAndBottomSheetDetail() {
+  @Test fun historicalLongMessagesStayExpandedByDefault() {
     val id = "11111111-2222-3333-4444-555555555555"
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
+    val longUser = (1..6).joinToString("\n") { "用户第${it}行" }
     val longAnswer = (1..9).joinToString("\n") { "第${it}行内容" }
     composeTestRule.setContent {
       MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {},
         connection = ConnectionUiState(profile = profile, selectedConversationId = id,
           messages = listOf(
+            ConversationMessage("user-long", "user", longUser, "turn-user"),
             ConversationMessage("answer-long", "assistant", longAnswer, "turn-long"),
             ConversationMessage("answer-latest", "assistant", "最新消息保持展开", "turn-latest"))))
+    }
+    composeTestRule.onNodeWithTag("message-preview-user-long", useUnmergedTree = true).assertDoesNotExist()
+    composeTestRule.onNodeWithTag("message-view-more-user-long").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("message-preview-answer-long", useUnmergedTree = true).assertDoesNotExist()
+  }
+
+  @Test fun historicalLongAssistantUsesEightLinePreviewAndBottomSheetDetail() {
+    val id = "11111111-2222-3333-4444-555555555555"
+    val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
+    val longAnswer = (1..9).joinToString("\n") { "第${it}行内容" }
+    composeTestRule.setContent {
+      androidx.compose.runtime.CompositionLocalProvider(
+        ai.xopc.mobile.theme.LocalChatDisplayPreferences provides
+          ai.xopc.mobile.theme.ChatDisplayPreferences(collapseLongMessages = true),
+      ) {
+        MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {},
+          connection = ConnectionUiState(profile = profile, selectedConversationId = id,
+            messages = listOf(
+              ConversationMessage("answer-long", "assistant", longAnswer, "turn-long"),
+              ConversationMessage("answer-latest", "assistant", "最新消息保持展开", "turn-latest"))))
+      }
     }
     composeTestRule.onNodeWithTag("message-preview-answer-long", useUnmergedTree = true).assertExists()
     composeTestRule.onNodeWithTag("message-view-more-answer-long").assertDoesNotExist()

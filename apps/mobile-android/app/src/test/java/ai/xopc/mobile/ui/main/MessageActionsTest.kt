@@ -87,4 +87,12 @@ class MessageActionsTest {
     assertFalse(messageNeedsPreview("user", (1..4).joinToString("\n") { "第${it}行" }))
     assertTrue(messageNeedsPreview("user", (1..5).joinToString("\n") { "第${it}行" }))
   }
+
+  @Test fun messagePreviewEligibilityDefaultsOffAndRespectsSetting() {
+    assertFalse(ai.xopc.mobile.theme.AppearancePreference.DEFAULT_COLLAPSE_LONG_MESSAGES)
+    assertFalse(messagePreviewEligible(collapseLongMessages = false, messageId = "old", latestMessageId = "latest", isPersisted = true))
+    assertTrue(messagePreviewEligible(collapseLongMessages = true, messageId = "old", latestMessageId = "latest", isPersisted = true))
+    assertFalse(messagePreviewEligible(collapseLongMessages = true, messageId = "latest", latestMessageId = "latest", isPersisted = true))
+    assertFalse(messagePreviewEligible(collapseLongMessages = true, messageId = "old", latestMessageId = "latest", isPersisted = false))
+  }
 }

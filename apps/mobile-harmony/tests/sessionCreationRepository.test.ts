@@ -251,4 +251,38 @@ describe('local-first session creation', () => {
     });
     expect(JSON.parse(mock.request.mock.calls[2][2])).not.toHaveProperty('kind');
   });
+
+  it('sends using transcriptId from agent-config without fetching history when history failed to load', async () => {
+    mock.request
+      .mockResolvedValueOnce(JSON.stringify({ payload: { configVersion: 7, transcriptId: 'transcript-from-config' } }))
+      .mockResolvedValueOnce(response('message-1'));
+    await expect(new XopcChatRepository().send('draft-1', 'hello', 'message-1')).resolves.toBe('run-1');
+    expect(mock.request.mock.calls.map(call => call[0])).toEqual([
+      '/api/sessions/draft-1/agent-config',
+      '/api/sessions/draft-1/inputs',
+    ]);
+    expect(JSON.parse(mock.request.mock.calls[1][2])).toMatchObject({
+      kind: 'append',
+      clientMessageId: 'message-1',
+      expectedTranscriptId: 'transcript-from-config',
+      configVersion: 7,
+    });
+  });
+
+  it('falls back to history when agent-config omits transcriptId on older gateways', async () => {
+    mock.request
+      .mockResolvedValueOnce(JSON.stringify({ payload: { configVersion: 7 } }))
+      .mockResolvedValueOnce(JSON.stringify({ session: { key: 'draft-1', transcriptId: 'transcript-from-history', messages: [] }, pagination: { hasMore: false } }))
+      .mockResolvedValueOnce(response('message-1'));
+    await expect(new XopcChatRepository().send('draft-1', 'hello', 'message-1')).resolves.toBe('run-1');
+    expect(mock.request.mock.calls.map(call => call[0])).toEqual([
+      '/api/sessions/draft-1/agent-config',
+      '/api/sessions/draft-1/history?view=compact&limit=20',
+      '/api/sessions/draft-1/inputs',
+    ]);
+    expect(JSON.parse(mock.request.mock.calls[2][2])).toMatchObject({
+      expectedTranscriptId: 'transcript-from-history',
+      configVersion: 7,
+    });
+  });
 });

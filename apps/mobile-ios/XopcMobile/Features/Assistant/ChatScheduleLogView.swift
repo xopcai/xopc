@@ -71,10 +71,10 @@ struct ChatScheduleLogTabView: View {
                 watcherStateSection(rawState)
             }
         }
-        .padding(MobileDesignTokens.cardPaddingCompact)
+        .padding(MobileDesignTokens.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            mobileTheme.input,
+            mobileTheme.panel,
             in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous)
         )
     }
@@ -116,7 +116,7 @@ struct ChatScheduleLogTabView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(
-            mobileTheme.panel,
+            mobileTheme.canvas,
             in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusXs), style: .continuous)
         )
     }
@@ -162,11 +162,11 @@ struct ChatScheduleLogTabView: View {
                     .foregroundStyle(mobileTheme.danger)
             }
         }
-        .padding(12)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            mobileTheme.input,
-            in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusSm), style: .continuous)
+            mobileTheme.panel,
+            in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous)
         )
     }
 
@@ -187,13 +187,13 @@ struct ChatScheduleLogTabView: View {
                 BadgeStyle(title: "chat_schedule_run_dispatched", foreground: mobileTheme.success, background: mobileTheme.successSoft)
             }
         case .noop:
-            BadgeStyle(title: "chat_schedule_run_noop", foreground: mobileTheme.secondary, background: mobileTheme.panel)
+            BadgeStyle(title: "chat_schedule_run_noop", foreground: mobileTheme.secondary, background: mobileTheme.canvas)
         case .skipped:
             BadgeStyle(title: "chat_schedule_run_skipped", foreground: mobileTheme.onAttention, background: mobileTheme.attention)
         case .failed:
             BadgeStyle(title: "chat_schedule_run_failed", foreground: mobileTheme.danger, background: mobileTheme.dangerSoft)
         case .cancelled:
-            BadgeStyle(title: "chat_schedule_run_cancelled", foreground: mobileTheme.tertiary, background: mobileTheme.panel)
+            BadgeStyle(title: "chat_schedule_run_cancelled", foreground: mobileTheme.tertiary, background: mobileTheme.canvas)
         }
         return Text(style.title)
             .font(.caption2.weight(.semibold))

@@ -171,6 +171,7 @@ export class GatewaySessionsApi {
       includeTranscriptRows?: boolean;
       includeContextRows?: boolean;
       compact?: boolean;
+      syncToken?: string;
     },
   ) {
     return this.opts.sessionIndex.getSessionMessagePage(key, options);

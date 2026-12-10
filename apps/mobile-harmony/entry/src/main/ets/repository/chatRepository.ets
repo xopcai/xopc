@@ -7,6 +7,13 @@ import { XopcPayload, XopcTurnClaim } from '../model/realtime';
 import { XopcSecureStore } from '../service/secureStore';
 import { chatHistoryCache } from '../service/chatHistoryCache';
 import { localSessionStore } from '../service/localSessionStore';
+import {
+  modelPreferenceForAgent,
+  newSessionPreferences,
+  resolveNewSessionAgentId,
+  thinkingForModel,
+  XopcNewSessionPreferences,
+} from '../service/newSessionPreferences';
 import { XopcHttpError } from '../service/transport';
 import { XopcLocalSession, XopcSessionCreation, XopcSessionCommand, XopcSessionCommandResult, XopcSessionInputContent, XopcInputAttachment, XopcMaterializeCommand } from '../model/sessionCommand';
 import {
@@ -344,26 +351,51 @@ export class XopcChatRepository {
     return list.filter((item: XopcSessionItem): boolean =>
       !!item && typeof item.key === 'string' && item.key.length > 0 && item.status !== 'archived');
   }
-  async create(projectId?: string | null, agentId?: string, executionMode?: string, agentSetupLanguage?: string): Promise<string> {
+  async create(
+    projectId?: string | null,
+    agentId?: string,
+    executionMode?: string,
+    agentSetupLanguage?: string,
+    skipProjectLookup: boolean = false,
+  ): Promise<string> {
     const scope = localSessionStore.scope();
-    let effectiveAgentId = agentId || '';
+    const gatewayId = gatewaySession.currentProfile()?.gatewayId;
+    const prefs: XopcNewSessionPreferences | undefined = gatewayId
+      ? await newSessionPreferences.read(gatewayId)
+      : undefined;
+    let effectiveAgentId = agentId?.trim() || '';
     let effectiveExecutionMode = executionMode;
-    if (projectId && (!effectiveAgentId || !effectiveExecutionMode)) {
+    if (projectId && !skipProjectLookup && (!effectiveAgentId || !effectiveExecutionMode)) {
       const result = JSON.parse(await gatewaySession.request('/api/projects/' + encodeURIComponent(projectId))) as XopcProjectResult;
       if (!result.project?.id || typeof result.project.name !== 'string') throw new Error('INVALID_PROJECT');
-      if (!effectiveAgentId) effectiveAgentId = result.project.defaultAgentId || '';
+      if (!effectiveAgentId) {
+        effectiveAgentId = resolveNewSessionAgentId(
+          { kind: 'project', projectId },
+          undefined,
+          { projectDefaultAgentId: result.project.defaultAgentId, selectedAgentId: prefs?.selectedAgentId, defaultAgentId: 'main' },
+        );
+      }
       if (!effectiveExecutionMode && result.project.workspaceRoot?.trim()) effectiveExecutionMode = 'local_checkout';
     }
     effectiveAgentId = effectiveAgentId || 'main';
     const body: XopcCreateSession = { channel: 'webchat', projectId, agentId: effectiveAgentId, executionMode: effectiveExecutionMode };
-    const gatewayId = gatewaySession.currentProfile()?.gatewayId;
-    if (gatewayId) {
+    const prefModel = prefs ? modelPreferenceForAgent(prefs, effectiveAgentId) : undefined;
+    if (prefModel && prefModel.modelRef) {
+      body.initialAgentConfig = {
+        model: prefModel.modelRef,
+        thinkingLevel: thinkingForModel(prefModel, prefModel.modelRef),
+      };
+    } else if (gatewayId && typeof this.store.read === 'function') {
       const raw = await this.store.read('chat-model.' + gatewayId + '.' + effectiveAgentId);
       if (raw) {
         try {
           const config = JSON.parse(raw) as XopcAgentConfig;
-          if (typeof config.model === 'string' && config.model) body.initialAgentConfig = { model: config.model,
-            thinkingLevel: typeof config.thinkingLevel === 'string' ? config.thinkingLevel : undefined };
+          if (typeof config.model === 'string' && config.model) {
+            body.initialAgentConfig = {
+              model: config.model,
+              thinkingLevel: typeof config.thinkingLevel === 'string' ? config.thinkingLevel : undefined,
+            };
+          }
         } catch (_) { /* Invalid preference records do not replace the Gateway defaults. */ }
       }
     }
@@ -377,6 +409,78 @@ export class XopcChatRepository {
     }
     await localSessionStore.save({ conversationId: id, creation, createdAt: new Date().toISOString() }, scope);
     return id;
+  }
+
+  async createRemembered(
+    explicitAgentId?: string,
+    agentSetupLanguage?: string,
+    defaultAgentId: string = 'main',
+    availableAgentIds: string[] = [],
+  ): Promise<string> {
+    const gatewayId = gatewaySession.currentProfile()?.gatewayId;
+    const prefs = gatewayId ? await newSessionPreferences.read(gatewayId) : undefined;
+    const rawSelected = prefs?.selectedAgentId;
+    const validSelected = rawSelected && (availableAgentIds.length === 0 || availableAgentIds.includes(rawSelected))
+      ? rawSelected
+      : undefined;
+    const rememberedProjectId = prefs?.lastChatScope.kind === 'project' ? prefs.lastChatScope.projectId : undefined;
+    if (rememberedProjectId) {
+      try {
+        const result = JSON.parse(
+          await gatewaySession.request('/api/projects/' + encodeURIComponent(rememberedProjectId)),
+        ) as XopcProjectResult;
+        if (result.project?.id === rememberedProjectId && result.project.status !== 'archived') {
+          const resolvedAgent = resolveNewSessionAgentId(
+            { kind: 'remember-last' },
+            explicitAgentId,
+            {
+              projectDefaultAgentId: result.project.defaultAgentId,
+              selectedAgentId: validSelected,
+              defaultAgentId,
+            },
+          );
+          const resolvedMode = result.project.workspaceRoot?.trim() ? 'local_checkout' : undefined;
+          const id = await this.create(rememberedProjectId, resolvedAgent, resolvedMode, agentSetupLanguage, true);
+          if (!agentSetupLanguage) {
+            await this.rememberSessionContext(resolvedAgent, rememberedProjectId);
+          }
+          return id;
+        }
+        if (gatewayId) await newSessionPreferences.rememberLastChatScope(gatewayId, null);
+      } catch (error) {
+        if (error instanceof XopcHttpError && error.status === 404) {
+          if (gatewayId) await newSessionPreferences.rememberLastChatScope(gatewayId, null);
+        } else {
+          const resolvedAgent = resolveNewSessionAgentId(
+            { kind: 'remember-last' },
+            explicitAgentId,
+            { selectedAgentId: validSelected, defaultAgentId },
+          );
+          return this.create(rememberedProjectId, resolvedAgent, undefined, agentSetupLanguage, true);
+        }
+      }
+    }
+    const resolvedAgent = resolveNewSessionAgentId(
+      { kind: 'none' },
+      explicitAgentId,
+      { selectedAgentId: validSelected, defaultAgentId },
+    );
+    const id = await this.create(undefined, resolvedAgent, undefined, agentSetupLanguage, true);
+    if (!agentSetupLanguage) {
+      await this.rememberSessionContext(resolvedAgent, null);
+    }
+    return id;
+  }
+
+  async rememberSessionContext(agentId?: string, projectId?: string | null): Promise<void> {
+    const gatewayId = gatewaySession.currentProfile()?.gatewayId;
+    if (!gatewayId) return;
+    if (agentId && agentId.trim()) {
+      await newSessionPreferences.rememberSelectedAgent(gatewayId, agentId);
+    }
+    if (projectId !== undefined) {
+      await newSessionPreferences.rememberLastChatScope(gatewayId, projectId);
+    }
   }
   async handoff(
     conversationId: string,
@@ -449,7 +553,7 @@ export class XopcChatRepository {
     if (result.payload.receipt.lifecycle !== 'ready') throw new Error('SESSION_PREPARING');
     await localSessionStore.remove(id, scope);
   }
-  async history(id: string, before: string = '', transcriptId: string = ''): Promise<XopcHistory> {
+  async history(id: string, before: string = '', transcriptId: string = '', syncToken: string = ''): Promise<XopcHistory> {
     const connection = gatewaySession.connectionRevision();
     await this.reconcile(id);
     gatewaySession.assertConnection(connection);
@@ -466,8 +570,11 @@ export class XopcChatRepository {
       gatewaySession.assertConnection(connection);
       if (cached) return cached;
     }
+    const query = before
+      ? '&before=' + encodeURIComponent(before)
+      : (syncToken ? '&syncToken=' + encodeURIComponent(syncToken) : '');
     const page = JSON.parse(await gatewaySession.request('/api/sessions/' + encodeURIComponent(id) + '/history?view=compact&limit=20'
-      + (before ? '&before=' + encodeURIComponent(before) : ''))) as XopcHistory;
+      + query)) as XopcHistory;
     if (!before) { this.cachePage = page; this.cacheGatewayId = gatewayId; this.cacheRevision = revision; }
     else if (transcriptId && page.session?.transcriptId === transcriptId && revision === chatHistoryCache.revision()
       && gatewayId === gatewaySession.currentProfile()?.gatewayId) {
@@ -489,8 +596,9 @@ export class XopcChatRepository {
     gatewaySession.assertConnection(revision);
     return page;
   }
-  async rememberHistory(id: string, page: XopcHistory): Promise<void> {
-    if (page !== this.cachePage || this.cacheRevision !== chatHistoryCache.revision()
+  async rememberHistory(id: string, page: XopcHistory, source?: XopcHistory): Promise<void> {
+    const tokenPage = source ?? page;
+    if (tokenPage !== this.cachePage || this.cacheRevision !== chatHistoryCache.revision()
       || this.cacheGatewayId !== gatewaySession.currentProfile()?.gatewayId) return;
     await chatHistoryCache.write(this.cacheGatewayId, id, page);
   }
@@ -532,6 +640,7 @@ export class XopcChatRepository {
       input.endpointContext = realtimeClient.environment();
       if (realtimeClient.supportsClarificationV2()) input.interactionCapabilities = { clarificationVersions: [1, 2] };
       const config = await this.config(id);
+      if (!transcriptId) transcriptId = config.transcriptId;
       if (!transcriptId) transcriptId = (await this.history(id)).session.transcriptId;
       if (!transcriptId || config.configVersion === undefined) throw new Error('SESSION_IDENTITY_UNAVAILABLE');
       body = { kind: 'append', clientMessageId, expectedTranscriptId: transcriptId,
@@ -566,7 +675,7 @@ export class XopcChatRepository {
     const config = await this.config(id);
     gatewaySession.assertConnection(connection);
     const result = JSON.parse(await gatewaySession.request('/api/tasks/' + encodeURIComponent(taskId) + '/inputs', 'POST',
-      JSON.stringify({ clientMessageId, expectedTranscriptId: transcriptId, configVersion: config.configVersion,
+      JSON.stringify({ clientMessageId, expectedTranscriptId: transcriptId || config.transcriptId, configVersion: config.configVersion,
         delivery: 'steer', interrupt: false, content, origin: realtimeClient.turnClaim(),
         attachments: attachments.length ? attachments.map((item: XopcChatAttachment): XopcInputAttachment => ({
           type: item.type, name: item.name, mimeType: item.mimeType, size: item.size, data: item.data,
@@ -679,8 +788,11 @@ export class XopcChatRepository {
   async rememberModel(agentId: string, model: string, thinkingLevel?: string): Promise<void> {
     const gatewayId = gatewaySession.currentProfile()?.gatewayId;
     if (gatewayId && agentId) {
-      const config: XopcAgentConfig = { model, thinkingLevel };
-      await this.store.write('chat-model.' + gatewayId + '.' + agentId, JSON.stringify(config));
+      await newSessionPreferences.rememberAgentModel(gatewayId, agentId, model, thinkingLevel);
+      if (typeof this.store.write === 'function') {
+        const config: XopcAgentConfig = { model, thinkingLevel };
+        await this.store.write('chat-model.' + gatewayId + '.' + agentId, JSON.stringify(config));
+      }
     }
   }
   async inputState(id: string): Promise<XopcInputState> {

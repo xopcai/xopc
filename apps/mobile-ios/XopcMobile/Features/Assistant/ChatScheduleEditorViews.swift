@@ -112,7 +112,7 @@ struct ChatSchedulePromptEditorView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
             .background(
-                mobileTheme.input,
+                mobileTheme.panel,
                 in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous)
             )
 
@@ -122,7 +122,7 @@ struct ChatSchedulePromptEditorView: View {
         }
         .padding(.horizontal, MobileDesignTokens.sheetPaddingX)
         .padding(.vertical, 12)
-        .background(mobileTheme.panel)
+        .background(mobileTheme.canvas)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -190,7 +190,7 @@ struct ChatSchedulePromptEditorView: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 7)
                                 .background(
-                                    mobileTheme.input,
+                                    mobileTheme.panel,
                                     in: RoundedRectangle(
                                         cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusSm),
                                         style: .continuous
@@ -261,6 +261,7 @@ struct ChatScheduleAgentPickerView: View {
                 }
                 .frame(minHeight: MobileDesignTokens.buttonHeightMd)
             }
+            .listRowBackground(mobileTheme.panel)
 
             ForEach(agents) { agent in
                 Button {
@@ -279,9 +280,12 @@ struct ChatScheduleAgentPickerView: View {
                     }
                     .frame(minHeight: MobileDesignTokens.buttonHeightMd)
                 }
+                .listRowBackground(mobileTheme.panel)
             }
         }
-        .listStyle(.plain)
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(mobileTheme.canvas)
         .navigationTitle("chat_schedule_watcher_agent_label")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -324,6 +328,7 @@ struct ChatScheduleModelPickerView: View {
                 }
                 .frame(minHeight: MobileDesignTokens.buttonHeightMd)
             }
+            .listRowBackground(mobileTheme.panel)
 
             ForEach(matchingModels) { model in
                 Button {
@@ -349,9 +354,12 @@ struct ChatScheduleModelPickerView: View {
                     }
                     .frame(minHeight: MobileDesignTokens.buttonHeightMd)
                 }
+                .listRowBackground(mobileTheme.panel)
             }
         }
-        .listStyle(.plain)
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(mobileTheme.canvas)
         .searchable(text: $query, prompt: "搜索")
         .navigationTitle("chat_schedule_watcher_model_label")
         .navigationBarTitleDisplayMode(.inline)

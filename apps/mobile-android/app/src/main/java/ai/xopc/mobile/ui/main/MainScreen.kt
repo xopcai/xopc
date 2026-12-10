@@ -152,6 +152,7 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
@@ -492,6 +493,7 @@ internal fun MainScreen(
   onSelectTaskChildConversation: (String, String) -> Unit = { _, _ -> },
   onCreateConversation: () -> Unit = {},
   onCreateOrdinaryDraft: suspend () -> String = { error("UNAVAILABLE") },
+  onCreateInChatDraft: (suspend () -> String)? = null,
   onSearchExternalConversations: suspend (String) -> List<ConversationSummary> = { emptyList() },
   onAppendExternalFiles: suspend (ai.xopc.mobile.gateway.ExternalFileBatch, String?) -> Unit = { _, _ -> },
   onCreateProjectConversation: suspend (String) -> String = { error("UNAVAILABLE") },
@@ -688,9 +690,7 @@ internal fun MainScreen(
 ) {
   val context = LocalContext.current
   val gatewayVm: GatewayViewModel? =
-    if ((onRespondToSecretRequest == null || onClearSecretRequestError == null) &&
-      mobilePush != null && LocalViewModelStoreOwner.current != null
-    ) viewModel() else null
+    if (mobilePush != null && LocalViewModelStoreOwner.current != null) viewModel() else null
   val resolvedRespondToSecretRequest: suspend (String, SecretSubmission) -> Boolean =
     onRespondToSecretRequest ?: { requestId, submission ->
       gatewayVm?.respondToSecretRequest(requestId, submission) ?: false
@@ -852,6 +852,7 @@ internal fun MainScreen(
   }
   ComputerTakeoverHost(computerTakeoverTransport, connection) {
   BrowserPreviewHost(browserPreviewAccess, connection) {
+  androidx.compose.runtime.CompositionLocalProvider(LocalSideChatController provides gatewayVm?.sideChats) {
   MainContent(navState = navState, mobilePush = mobilePush, connection = connection,
     onPair = onPair, onCancelPairing = onCancelPairing, onScanPairing = scanPairingCode,
     pairingScanning = pairingScannerOpen || pairingPermissionRequesting,
@@ -879,6 +880,7 @@ internal fun MainScreen(
     onSelectTaskChildConversation = onSelectTaskChildConversation,
     onCreateConversation = onCreateConversation,
     onCreateOrdinaryDraft = onCreateOrdinaryDraft,
+    onCreateInChatDraft = onCreateInChatDraft,
     onCreateProjectConversation = onCreateProjectConversation,
     onDiscardDraft = onDiscardDraft,
     onBeginRename = onBeginRename, onRenameDraftChange = onRenameDraftChange,
@@ -1041,6 +1043,7 @@ internal fun MainScreen(
     modifier = modifier)
   }
   }
+  }
   if (pairingScannerOpen) PairingQrScannerDialog(onDetected = { invitation ->
     pairingScannerOpen = false
     val normalizedInvitation = invitation.trim()
@@ -1119,6 +1122,7 @@ internal fun MainContent(
   onSelectTaskChildConversation: (String, String) -> Unit = { _, _ -> },
   onCreateConversation: () -> Unit = {},
   onCreateOrdinaryDraft: suspend () -> String = { error("UNAVAILABLE") },
+  onCreateInChatDraft: (suspend () -> String)? = null,
   onCreateProjectConversation: suspend (String) -> String = { error("UNAVAILABLE") },
   onDiscardDraft: (String) -> Unit = {},
   onBeginRename: (String) -> Unit = {},
@@ -1316,6 +1320,8 @@ internal fun MainContent(
   val isPaired = gatewayId != null
   val activeTab = navState.selectedTab
   val topRoute = navState.topRoute
+  val sideChats = LocalSideChatController.current
+  val sideChatState = sideChats?.state?.collectAsState()?.value ?: SideChatUiState()
   val isAdaRoot = activeTab == MobileTab.Ada && topRoute == null
   val isChatRoute = isAdaRoot ||
     topRoute is MobileRoute.SessionChat ||
@@ -1762,7 +1768,7 @@ internal fun MainContent(
     }
   }
 
-  fun openNewOrdinaryDraft(fromRoot: Boolean = false) {
+  fun openNewOrdinaryDraft(fromRoot: Boolean = false, inheritCurrent: Boolean = false) {
     if (!isPaired || openingOrdinaryDraft || connection.creatingConversation) return
     openingOrdinaryDraft = true
     val sourceTab = navState.selectedTab
@@ -1771,9 +1777,18 @@ internal fun MainContent(
       navState.selectedTab == sourceTab && navState.activeStack == sourceStack
     voiceScope.launch {
       try {
-        val draftId = onCreateOrdinaryDraft()
+        val draftId = if (inheritCurrent && onCreateInChatDraft != null) {
+          onCreateInChatDraft()
+        } else {
+          onCreateOrdinaryDraft()
+        }
         if (sourceIsCurrent()) {
-          navState.openOrdinaryChat(conversationId = draftId, agentId = connection.defaultAgentId)
+          val resolvedAgent = if (inheritCurrent) {
+            connection.selectedAgentId.ifBlank { connection.defaultAgentId }
+          } else {
+            connection.defaultAgentId
+          }
+          navState.openOrdinaryChat(conversationId = draftId, agentId = resolvedAgent)
           onSelectConversation(draftId)
         }
       } catch (error: CancellationException) {
@@ -2361,8 +2376,15 @@ internal fun MainContent(
             } else null
             val activeTaskPhaseLower = activeTaskRecord?.phase?.trim()?.lowercase().orEmpty()
             val taskChatNeedsAttention = activeTaskPhaseLower in setOf("review", "failed", "blocked", "needsuser", "needs_user", "waiting_for_user")
-            val hasCollarContent = isTaskChatBottom || bottomContextStrip != null || bottomDesktopTarget != null || showsDraftCollar
-            val hasAttentionContext = bottomContextStrip?.needsAttention == true || desktopTargetNeedsAttention || taskChatNeedsAttention
+            val canUseSideChat = sideChats != null && !isAssistantBottom && !isAutomationBottom &&
+              bottomSelectedSummary?.isLocalDraft != true &&
+              activeChatConnection.selectedConversationId != null
+            val sessionSideChats = if (canUseSideChat) {
+              sideChatState.itemsForParent(activeChatConnection.selectedConversationId)
+            } else emptyList()
+            val sideChatAttention = canUseSideChat && sideChatState.hasAttentionForParent(activeChatConnection.selectedConversationId)
+            val hasCollarContent = isTaskChatBottom || bottomContextStrip != null || sessionSideChats.isNotEmpty() || bottomDesktopTarget != null || showsDraftCollar
+            val hasAttentionContext = bottomContextStrip?.needsAttention == true || sideChatAttention || desktopTargetNeedsAttention || taskChatNeedsAttention
             val showCollar = hasCollarContent && (!imeVisible || hasAttentionContext)
             val canUseChatSchedule = !isTaskChatBottom && !isAutomationBottom &&
               bottomSelectedSummary?.isLocalDraft != true &&
@@ -2443,54 +2465,22 @@ internal fun MainContent(
                     )
                   }
                 }
+                if (canUseSideChat) {
+                  SideChatCollarChipsRow(
+                    sideChats = sideChats,
+                    sideChatState = sideChatState,
+                    parentConversationId = activeChatConnection.selectedConversationId,
+                    isZh = dockLocaleIsZh,
+                    onBeforeOpen = { closeKeyboard() },
+                    onOpenConversation = { cid -> openConversationRoute(cid) },
+                  )
+                }
                 bottomDesktopTarget?.let { target ->
-                  val label = stringResource(R.string.device_execution_target, target.name)
-                  val status = when (target.state) {
-                    "offline" -> stringResource(R.string.device_execution_offline)
-                    "authorization_required" -> stringResource(R.string.device_execution_authorization)
-                    "reselect" -> stringResource(R.string.device_execution_reselect)
-                    else -> ""
-                  }
-                  val needsAttention = status.isNotBlank()
-                  val attentionColors = LocalAttentionColors.current
-                  val text = if (status.isBlank()) label else "$label · $status"
-                  if (target.reselectEndpointId != null) {
-                    Surface(
-                      onClick = onReselectConnectedComputer,
-                      enabled = !activeChatConnection.sending && activeChatConnection.activeRunId == null,
-                      shape = CircleShape,
-                      color = if (needsAttention) attentionColors.fill else MaterialTheme.colorScheme.surface,
-                      modifier = Modifier.heightIn(min = 32.dp).testTag("chat-execution-device"),
-                    ) {
-                      Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                          text,
-                          style = MaterialTheme.typography.labelMedium,
-                          fontWeight = FontWeight.Medium,
-                          color = if (needsAttention) attentionColors.foreground else LocalChatColors.current.action,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                      }
-                    }
-                  } else {
-                    Surface(
-                      shape = CircleShape,
-                      color = if (needsAttention) attentionColors.fill else MaterialTheme.colorScheme.surface,
-                      modifier = Modifier.heightIn(min = 32.dp).testTag("chat-execution-device"),
-                    ) {
-                      Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                          text,
-                          style = MaterialTheme.typography.labelMedium,
-                          fontWeight = FontWeight.Medium,
-                          color = if (needsAttention) attentionColors.foreground else MaterialTheme.colorScheme.onSurface,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                      }
-                    }
-                  }
+                  DesktopTargetCollarChip(
+                    target = target,
+                    enabled = !activeChatConnection.sending && activeChatConnection.activeRunId == null,
+                    onReselect = onReselectConnectedComputer,
+                  )
                 }
               },
               composer = {
@@ -2533,6 +2523,14 @@ internal fun MainContent(
                         assistantActionsOpen = false
                         activeChatConnection.selectedConversationId?.let { cid ->
                           openScheduleSheet(ChatScheduleSheetRequest(conversationId = cid))
+                        }
+                      },
+                      showsSideChat = canUseSideChat,
+                      onOpenSideChat = {
+                        assistantActionsOpen = false
+                        closeKeyboard()
+                        activeChatConnection.selectedConversationId?.let { cid ->
+                          sideChats?.createAndOpen(cid)
                         }
                       },
                       showsVoiceCall = !showingAssistantVoiceHeader &&
@@ -2652,7 +2650,9 @@ internal fun MainContent(
                 insets = rootInsets,
                 bottomChromeInsets = insets,
                 onRetryConversation = onRetryConversation,
-                onCreateConversation = ::openNewOrdinaryDraft,
+                onCreateConversation = {
+                  openNewOrdinaryDraft(inheritCurrent = !isAdaRootSurface && taskChatRoute == null && automationSetupRoute == null)
+                },
                 onLoadOlderHistory = onLoadOlderHistory,
                 onLoadReferences = onLoadReferences,
                 onAddDraftRef = onAddDraftRef,
@@ -2682,6 +2682,12 @@ internal fun MainContent(
                 onCloseExecution = onCloseExecution,
                 onCopyMessageText = onCopyMessageText,
                 onSaveMessageAsNote = onSaveMessageAsNote,
+                onAskInSideChat = sideChatAskSelection(
+                  sideChats,
+                  activeChatConnection.selectedConversationId,
+                  activeChatConnection.conversationSummary(activeChatConnection.selectedConversationId)?.isLocalDraft == true,
+                  closeKeyboard,
+                ),
                 onReuseMessage = onReuseMessage,
                 onRegenerateMessage = onRegenerateMessage,
                 onLoadMessageMedia = onLoadMessageMedia,
@@ -3114,7 +3120,7 @@ internal fun MainContent(
                 onSearchChange = onConversationSearchChange,
                 onRefresh = onRefreshConversations,
                 onLoadMore = onLoadMoreConversations,
-                onCreateConversation = ::openNewOrdinaryDraft,
+                onCreateConversation = { openNewOrdinaryDraft() },
                 onStartWithAgent = { agentId ->
                   navState.openOrdinaryChat(
                     conversationId = null,
@@ -3623,26 +3629,9 @@ internal fun MainContent(
       },
     )
   }
-  if (connection.renameDraftId != null) AlertDialog(
-    onDismissRequest = onCancelRename,
-    title = { Text(stringResource(R.string.conversations_rename)) },
-    text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      OutlinedTextField(value = connection.renameDraftText, onValueChange = onRenameDraftChange,
-        modifier = Modifier.fillMaxWidth().testTag("conversations-rename-input"), singleLine = true,
-        label = { Text(stringResource(R.string.conversations_name)) },
-        enabled = !connection.renamingConversation)
-      if (connection.renameError) Text(stringResource(R.string.conversations_rename_error),
-        color = MaterialTheme.colorScheme.error)
-    } },
-    confirmButton = { TextButton(onClick = onSaveRename,
-      enabled = connection.renameDraftText.isNotBlank() && !connection.renamingConversation,
-      modifier = Modifier.testTag("conversations-rename-save")) {
-      Text(stringResource(R.string.conversations_save))
-    } },
-    dismissButton = { TextButton(onClick = onCancelRename, enabled = !connection.renamingConversation) {
-      Text(stringResource(R.string.conversations_cancel))
-    } },
-  )
+  if (connection.renameDraftId != null) {
+    RenameConversationDialog(connection, onRenameDraftChange, onSaveRename, onCancelRename)
+  }
   if (isPaired) ConversationShareSheet(connection, onBeginConversationShare,
     onConfirmConversationShare, onRevokeConversationShare, onDismissConversationShare)
   scheduleSheetRequest?.let { req ->
@@ -3662,6 +3651,18 @@ internal fun MainContent(
       onTriggerNow = onTriggerChatScheduleNow,
     )
   }
+  SideChatOverlays(
+    sideChats = sideChats,
+    sideChatState = sideChatState,
+    gatewayId = gatewayId,
+    parentConversationId = activeChatConnection.selectedConversationId,
+    onQuoteToMainChat = { quoted ->
+      val next = ai.xopc.mobile.gateway.SideChatPresentation.formatQuoteForMainChat(quoted, assistantComposerValue.text)
+      assistantComposerValue = TextFieldValue(next, selection = TextRange(next.length))
+      onDraftChange(next)
+    },
+    onOpenConversation = { cid -> openConversationRoute(cid) },
+  )
   if (musicPlayerOpen && activeMusic != null) MusicPlayerSheet(activeMusic, { musicPlayerOpen = false },
     onSource = {
       musicPlayerOpen = false
@@ -3672,6 +3673,101 @@ internal fun MainContent(
     voiceCall, voiceScope, voiceExpanded, { voiceExpanded = it },
     activeVoiceConversationId, voicePermissionDenied,
   )
+}
+
+@Composable
+private fun RenameConversationDialog(
+  connection: ConnectionUiState,
+  onRenameDraftChange: (String) -> Unit,
+  onSaveRename: () -> Unit,
+  onCancelRename: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onCancelRename,
+    title = { Text(stringResource(R.string.conversations_rename)) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+          value = connection.renameDraftText,
+          onValueChange = onRenameDraftChange,
+          modifier = Modifier.fillMaxWidth().testTag("conversations-rename-input"),
+          singleLine = true,
+          label = { Text(stringResource(R.string.conversations_name)) },
+          enabled = !connection.renamingConversation,
+        )
+        if (connection.renameError) {
+          Text(stringResource(R.string.conversations_rename_error), color = MaterialTheme.colorScheme.error)
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(
+        onClick = onSaveRename,
+        enabled = connection.renameDraftText.isNotBlank() && !connection.renamingConversation,
+        modifier = Modifier.testTag("conversations-rename-save"),
+      ) { Text(stringResource(R.string.conversations_save)) }
+    },
+    dismissButton = {
+      TextButton(onClick = onCancelRename, enabled = !connection.renamingConversation) {
+        Text(stringResource(R.string.conversations_cancel))
+      }
+    },
+  )
+}
+
+@Composable
+private fun DesktopTargetCollarChip(
+  target: ai.xopc.mobile.gateway.DesktopChatTarget,
+  enabled: Boolean,
+  onReselect: () -> Unit,
+) {
+  val label = stringResource(R.string.device_execution_target, target.name)
+  val status = when (target.state) {
+    "offline" -> stringResource(R.string.device_execution_offline)
+    "authorization_required" -> stringResource(R.string.device_execution_authorization)
+    "reselect" -> stringResource(R.string.device_execution_reselect)
+    else -> ""
+  }
+  val needsAttention = status.isNotBlank()
+  val attentionColors = LocalAttentionColors.current
+  val text = if (status.isBlank()) label else "$label · $status"
+  if (target.reselectEndpointId != null) {
+    Surface(
+      onClick = onReselect,
+      enabled = enabled,
+      shape = CircleShape,
+      color = if (needsAttention) attentionColors.fill else MaterialTheme.colorScheme.surface,
+      modifier = Modifier.heightIn(min = 32.dp).testTag("chat-execution-device"),
+    ) {
+      Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+        Text(
+          text,
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Medium,
+          color = if (needsAttention) attentionColors.foreground else LocalChatColors.current.action,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  } else {
+    Surface(
+      shape = CircleShape,
+      color = if (needsAttention) attentionColors.fill else MaterialTheme.colorScheme.surface,
+      modifier = Modifier.heightIn(min = 32.dp).testTag("chat-execution-device"),
+    ) {
+      Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+        Text(
+          text,
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Medium,
+          color = if (needsAttention) attentionColors.foreground else MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
 }
 
 @Composable
@@ -4275,6 +4371,7 @@ private fun AssistantActionPanel(canRecord: Boolean, canReference: Boolean, onOp
   canPick: Boolean, onPick: (String) -> Unit, onVoiceAction: () -> Unit,
   canSwitchAgent: Boolean, onOpenAgentPicker: () -> Unit,
   showsSchedule: Boolean = false, onOpenSchedule: () -> Unit = {},
+  showsSideChat: Boolean = false, onOpenSideChat: () -> Unit = {},
   showsVoiceCall: Boolean = false, canStartVoiceCall: Boolean = false, onStartVoiceCall: () -> Unit = {}) {
   val actionRows = listOf(
     listOf(
@@ -4292,6 +4389,7 @@ private fun AssistantActionPanel(canRecord: Boolean, canReference: Boolean, onOp
     listOfNotNull(
       Triple(R.string.assistant_action_voice_natural, R.drawable.action_call, "voice-call").takeIf { showsVoiceCall },
       Triple(R.string.chat_schedule_action_label, R.drawable.action_clock, "chat-schedule").takeIf { showsSchedule },
+      Triple(R.string.side_chat_title, R.drawable.chat_dock_conversations, "side-chat").takeIf { showsSideChat },
     ),
   )
   Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp).padding(top = 2.dp, bottom = 10.dp)
@@ -4302,6 +4400,7 @@ private fun AssistantActionPanel(canRecord: Boolean, canReference: Boolean, onOp
           val enabled = when (id) {
             "voice" -> canRecord
             "chat-schedule" -> showsSchedule
+            "side-chat" -> showsSideChat
             "switch-agent" -> canSwitchAgent
             "voice-call" -> canStartVoiceCall
             "reference-note", "reference-task" -> canReference
@@ -4311,6 +4410,7 @@ private fun AssistantActionPanel(canRecord: Boolean, canReference: Boolean, onOp
             when {
               id == "voice" -> onVoiceAction()
               id == "chat-schedule" -> onOpenSchedule()
+              id == "side-chat" -> onOpenSideChat()
               id == "switch-agent" -> onOpenAgentPicker()
               id == "voice-call" -> onStartVoiceCall()
               id.startsWith("reference-") -> onOpenReference(id.removePrefix("reference-"))
@@ -4412,6 +4512,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   onRetryExecution: () -> Unit, onCloseExecution: () -> Unit,
   onCopyMessageText: (String) -> Unit,
   onSaveMessageAsNote: (String) -> Unit,
+  onAskInSideChat: ((String, String) -> Unit)? = null,
   onReuseMessage: (String) -> Boolean,
   onRegenerateMessage: (String) -> Boolean,
   onLoadMessageMedia: suspend (String, ConversationMedia) -> ByteArray,
@@ -5179,6 +5280,12 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                     messageActionsId = null
                     selectingMessageId = actionsMessage.id
                   }
+                  if (onAskInSideChat != null && actionsMessage.role == "assistant") {
+                    MessageMenuItem(R.string.side_chat_ask_action, R.drawable.chat_dock_conversations, "side-chat") {
+                      messageActionsId = null
+                      onAskInSideChat(actionsMessage.text, actionsMessage.id)
+                    }
+                  }
                 }
                 if (actionsMessage.role == "assistant") {
                   val assistantIndex = connection.messages.indexOfFirst { it.id == actionsMessage.id }
@@ -5246,7 +5353,12 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             onOpenPreview = { media, gallery ->
               previewRequest = MessagePreviewRequest(connection.selectedConversationId, media, gallery)
             }, onOpenLink = openLink, onCopy = onCopyMessageText,
-            previewEligible = message.id != latestMessageId && connection.messages.any { it.id == message.id },
+            previewEligible = messagePreviewEligible(
+              collapseLongMessages = ai.xopc.mobile.theme.LocalChatDisplayPreferences.current.collapseLongMessages,
+              messageId = message.id,
+              latestMessageId = latestMessageId,
+              isPersisted = connection.messages.any { it.id == message.id },
+            ),
             onViewMore = { messageDetailId = message.id },
             revealAnswer = connection.liveMessages.any { it.answerConfirmed && !it.conversationSurface && it.id in message.sourceIds },
             loadMedia = { media -> onLoadMessageMedia(selectedMessageConversationId, media) },

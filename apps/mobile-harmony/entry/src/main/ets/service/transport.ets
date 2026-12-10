@@ -13,6 +13,8 @@ export function gatewayWebSocketOrigin(origin: string): string {
   return resolveTransportOrigin(origin).replace(/^http(s?):/, 'ws$1:');
 }
 const NETWORK_ERROR_CODES: number[] = [2300005, 2300006, 2300007, 2300016, 2300018, 2300028, 2300052, 2300055, 2300056];
+const RESPONSE_TOO_LARGE_ERROR_CODE: number = 2300023;
+const MAX_RESPONSE_BYTES: number = 16 * 1024 * 1024;
 
 class XopcNetworkError extends Error {
   code: number;
@@ -34,7 +36,7 @@ export class XopcHttpError extends Error {
 
 export class XopcTransport {
   async request(origin: string, path: string, method: string = 'GET', body: string = '', token: string = '',
-    idempotencyKey: string = ''): Promise<string> {
+    idempotencyKey: string = '', extraHeaders?: Record<string, string>): Promise<string> {
     if (!path.startsWith('/api/') || path.includes('#')) throw new Error('INVALID_API_PATH');
     const connection = http.createHttp();
     const resolvedOrigin = resolveTransportOrigin(origin);
@@ -45,10 +47,18 @@ export class XopcTransport {
     if (idempotencyKey) {
       headers['Idempotency-Key'] = idempotencyKey;
     }
+    if (extraHeaders) {
+      const keys = Object.keys(extraHeaders);
+      for (let index = 0; index < keys.length; index++) {
+        const key = keys[index];
+        const value = extraHeaders[key];
+        if (value !== undefined && value !== '') headers[key] = value;
+      }
+    }
     const options: http.HttpRequestOptions = {
       method: http.RequestMethod.GET, customMethod: method, header: headers,
       expectDataType: http.HttpDataType.STRING, connectTimeout: 8000, readTimeout: 30000,
-      maxRedirects: 0, usingCache: false, maxLimit: 5 * 1024 * 1024
+      maxRedirects: 0, usingCache: false, maxLimit: MAX_RESPONSE_BYTES
     };
     if (body) options.extraData = body;
     try {
@@ -65,6 +75,7 @@ export class XopcTransport {
       return response.result;
     } catch (error) {
       const code = (error as BusinessError).code;
+      if (code === RESPONSE_TOO_LARGE_ERROR_CODE) throw new Error('RESPONSE_TOO_LARGE');
       if (NETWORK_ERROR_CODES.includes(code)) throw new XopcNetworkError(code);
       throw error as Error;
     } finally { connection.destroy(); }

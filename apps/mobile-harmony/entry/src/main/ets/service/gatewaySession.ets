@@ -746,7 +746,8 @@ export class XopcGatewaySession {
     idempotencyKey: string,
     generation: number,
     sendState: XopcSendState,
-    isCancelled: () => boolean = (): boolean => false
+    isCancelled: () => boolean = (): boolean => false,
+    extraHeaders?: Record<string, string>
   ): Promise<XopcRequestCandidate> {
     let token = initialToken;
     for (let proxyAttempt = 0; proxyAttempt < 2; proxyAttempt++) {
@@ -762,7 +763,7 @@ export class XopcGatewaySession {
         this.bindRequestProof(token, profile, origin);
         let result: string;
         sendState.sent = true;
-        try { result = await this.transport.request(origin, path, method, body, token, idempotencyKey); }
+        try { result = await this.transport.request(origin, path, method, body, token, idempotencyKey, extraHeaders); }
         catch (error) {
           this.assertGeneration(generation);
           if (!(error instanceof XopcHttpError) || error.status !== 401) throw error as Error;
@@ -774,7 +775,7 @@ export class XopcGatewaySession {
           this.assertGeneration(generation);
           if (isCancelled()) throw new Error('OPERATION_CANCELLED');
           this.bindRequestProof(token, profile, retryOrigin);
-          result = await this.transport.request(retryOrigin, path, method, body, token, idempotencyKey);
+          result = await this.transport.request(retryOrigin, path, method, body, token, idempotencyKey, extraHeaders);
         }
         this.assertGeneration(generation);
         if (isCancelled()) throw new Error('OPERATION_CANCELLED');
@@ -794,7 +795,8 @@ export class XopcGatewaySession {
     throw new Error('NO_VERIFIED_ROUTE');
   }
 
-  async request(path: string, method: string = 'GET', body: string = '', idempotencyKey: string = ''): Promise<string> {
+  async request(path: string, method: string = 'GET', body: string = '', idempotencyKey: string = '',
+    extraHeaders?: Record<string, string>): Promise<string> {
     const generation = this.generation;
     const token = await this.accessToken();
     this.assertGeneration(generation);
@@ -818,9 +820,9 @@ export class XopcGatewaySession {
         try {
           const winner = await raceStaggered<XopcRequestCandidate>(
             (isCancelled: () => boolean): Promise<XopcRequestCandidate> =>
-              this.attemptRequestRoute(profile, primaryRoute, path, method, body, token, idempotencyKey, generation, { sent: false }, isCancelled),
+              this.attemptRequestRoute(profile, primaryRoute, path, method, body, token, idempotencyKey, generation, { sent: false }, isCancelled, extraHeaders),
             (isCancelled: () => boolean): Promise<XopcRequestCandidate> =>
-              this.attemptRequestRoute(profile, fallbackRoute, path, method, body, token, idempotencyKey, generation, { sent: false }, isCancelled),
+              this.attemptRequestRoute(profile, fallbackRoute, path, method, body, token, idempotencyKey, generation, { sent: false }, isCancelled, extraHeaders),
             HAPPY_EYEBALLS_FALLBACK_DELAY_MS,
             isFatalGetError
           );
@@ -842,7 +844,7 @@ export class XopcGatewaySession {
     for (const route of remainingRoutes) {
       const sendState: XopcSendState = { sent: false };
       try {
-        const winner = await this.attemptRequestRoute(profile, route, path, method, body, token, idempotencyKey, generation, sendState);
+        const winner = await this.attemptRequestRoute(profile, route, path, method, body, token, idempotencyKey, generation, sendState, (): boolean => false, extraHeaders);
         this.assertGeneration(generation);
         profile.activeRouteId = winner.route.id;
         return winner.result;

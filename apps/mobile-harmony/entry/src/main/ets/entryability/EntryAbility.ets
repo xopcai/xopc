@@ -19,6 +19,8 @@ import { XopcIncomingShareAttachment } from '../model/share';
 import { decodeShareHandoff, shareIntake, SHARE_INTAKE_URI } from '../service/shareIntake';
 import { voiceCall } from '../service/voiceCall';
 import { localSessionStore } from '../service/localSessionStore';
+import { chatHistoryCache } from '../service/chatHistoryCache';
+import { openChatHistoryRdb } from '../service/chatHistoryRdb';
 import { generatedMusicPlayback } from '../service/generatedMusicPlayback';
 import { assistantAudioAutoplay } from '../service/assistantAudioAutoplay';
 import { discussionCapture } from '../service/discussionCapture';
@@ -177,6 +179,11 @@ export default class EntryAbility extends UIAbility {
   }
   private async restoreAndLoad(stage: window.WindowStage): Promise<void> {
     await localSessionStore.initialize(this.context);
+    await openChatHistoryRdb(this.context)
+      .then((db): void => { chatHistoryCache.attachDatabase(db); })
+      .catch((error: Error): void => {
+        hilog.warn(0x0000, 'XopcChat', 'History cache RDB init failed: %{public}s', error.message);
+      });
     await shareIntake.initialize(this.context.filesDir).catch((error: Error): void => { hilog.warn(0x0000, 'XopcShare', 'Share recovery failed: %{public}s', error.message); });
     try { await appSettings.restore(this.context); }
     catch (_error) { hilog.warn(0x0000, 'XopcApp', 'Preferences could not be restored'); }

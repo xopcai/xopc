@@ -292,4 +292,64 @@ describe('EphemeralSideChatManager', () => {
     await manager.disposeAll();
   });
 
+  it('lists active side chats for a client, filters by parent, sweeps expired, and derives preview/parentTitle', async () => {
+    let now = 1000;
+    const parentA = { ...metadata(), key: 'parent-a', name: 'Browser CodeAct' };
+    const parentB = { ...metadata(), key: 'parent-b', name: 'Gateway Plan' };
+    const manager = createManager({
+      now: () => now,
+      maxPerClient: 5,
+      options: {
+        idleTtlMs: 2000,
+        getParentMetadata: async (key) => (key === 'parent-a' ? parentA : key === 'parent-b' ? parentB : null),
+      },
+    });
+    try {
+      const first = await manager.create({
+        parentConversationId: 'parent-a',
+        clientInstanceId: 'mobile-1',
+        selections: [{ id: 'sel-1', type: 'text', text: 'Online-Mind2Web requires HF_TOKEN' }],
+      });
+      now = 1500;
+      const second = await manager.create({
+        parentConversationId: 'parent-b',
+        clientInstanceId: 'mobile-1',
+      });
+      await manager.create({
+        parentConversationId: 'parent-a',
+        clientInstanceId: 'other-client',
+      });
+      manager.getRuntime(second.id, 'mobile-1').openSessionManager('/tmp').appendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: 'Compare WebVoyager vs Mind2Web' }],
+        timestamp: 1500,
+      });
+
+      const all = await manager.listByClient('mobile-1');
+      expect(all.limit).toBe(5);
+      expect(all.sideChats.map((item) => item.id)).toEqual([second.id, first.id]);
+      expect(all.sideChats[0]).toMatchObject({
+        id: second.id,
+        parentTitle: 'Gateway Plan',
+        preview: 'Compare WebVoyager vs Mind2Web',
+        messageCount: 1,
+      });
+      expect(all.sideChats[1]).toMatchObject({
+        id: first.id,
+        parentTitle: 'Browser CodeAct',
+        preview: 'Online-Mind2Web requires HF_TOKEN',
+        messageCount: 0,
+      });
+
+      const filtered = await manager.listByClient('mobile-1', 'parent-a');
+      expect(filtered.sideChats.map((item) => item.id)).toEqual([first.id]);
+
+      now = 3200; // expires first (created 1000 + 2000 = 3000), keeps second (created 1500 + 2000 = 3500)
+      const afterSweep = await manager.listByClient('mobile-1');
+      expect(afterSweep.sideChats.map((item) => item.id)).toEqual([second.id]);
+    } finally {
+      await manager.disposeAll();
+    }
+  });
+
 });

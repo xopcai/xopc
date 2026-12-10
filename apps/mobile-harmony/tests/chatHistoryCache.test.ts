@@ -55,4 +55,61 @@ describe('bounded secure history heads', () => {
     await cache.remove('g', 'c');
     expect(await cache.readPage('g', 'c', 't', 'before-23')).toBeUndefined();
   });
+
+  it('persists large multi-turn conversation heads and enforces LRU bounds when backed by SQLite', async () => {
+    const heads = new Map<string, { payload: string; sizeBytes: number; updatedAt: number }>();
+    const pages = new Map<string, { payload: string; sizeBytes: number; updatedAt: number }>();
+    let clock = 100;
+    const db = {
+      async readHead(g: string, c: string) { return heads.get(`${g}\n${c}`)?.payload; },
+      async writeHead(g: string, c: string, payload: string, sizeBytes: number) {
+        heads.set(`${g}\n${c}`, { payload, sizeBytes, updatedAt: ++clock });
+      },
+      async deleteHead(g: string, c?: string) {
+        for (const key of [...heads.keys()]) {
+          if (c !== undefined ? key === `${g}\n${c}` : key.startsWith(`${g}\n`)) heads.delete(key);
+        }
+      },
+      async listHeadMeta() {
+        return [...heads.entries()]
+          .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+          .map(([key, value]) => {
+            const [gatewayId, conversationId] = key.split('\n');
+            return { gatewayId, conversationId, sizeBytes: value.sizeBytes };
+          });
+      },
+      async readPage(g: string, c: string, t: string, b: string) { return pages.get(`${g}\n${c}\n${t}\n${b}`)?.payload; },
+      async writePage(g: string, c: string, t: string, b: string, payload: string, sizeBytes: number) {
+        pages.set(`${g}\n${c}\n${t}\n${b}`, { payload, sizeBytes, updatedAt: ++clock });
+      },
+      async deletePage(g: string, c?: string, t?: string, b?: string) {
+        for (const key of [...pages.keys()]) {
+          const [kg, kc, kt, kb] = key.split('\n');
+          if (kg === g && (c === undefined || kc === c) && (t === undefined || kt === t) && (b === undefined || kb === b)) {
+            pages.delete(key);
+          }
+        }
+      },
+      async listPageMeta() {
+        return [...pages.entries()]
+          .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+          .map(([key, value]) => {
+            const [gatewayId, conversationId, transcriptId, before] = key.split('\n');
+            return { gatewayId, conversationId, transcriptId, before, sizeBytes: value.sizeBytes };
+          });
+      },
+    };
+    const cache = new XopcChatHistoryCache(undefined, db);
+    const large = page('big-chat', 'a'.repeat(200_000));
+    await cache.write('g1', 'big-chat', large);
+    expect(await cache.read('g1', 'big-chat')).toEqual(large);
+    // Still rejects > 2 MB single head and removes stale row.
+    await cache.write('g1', 'big-chat', page('big-chat', 'a'.repeat(2_200_000)));
+    expect(await cache.read('g1', 'big-chat')).toBeUndefined();
+    // Evicts oldest conversation beyond 50 heads.
+    for (let i = 0; i < 52; i++) await cache.write('g1', `c-${i}`, page(`c-${i}`, `msg-${i}`));
+    expect(await cache.read('g1', 'c-0')).toBeUndefined();
+    expect(await cache.read('g1', 'c-1')).toBeUndefined();
+    expect(await cache.read('g1', 'c-51')).toBeDefined();
+  });
 });

@@ -8,6 +8,7 @@ describe('user-facing error classification', () => {
     expect(classifyUserError('HTTP_403')).toBe('permission');
     expect(classifyUserError('HTTP_409')).toBe('conflict');
     expect(classifyUserError('HTTP_413')).toBe('too_large');
+    expect(classifyUserError('RESPONSE_TOO_LARGE')).toBe('too_large');
     expect(classifyUserError('HTTP_429')).toBe('rate_limited');
     expect(classifyUserError('HTTP_503')).toBe('unavailable');
     expect(classifyUserError('OMNI_PROVIDER_ERROR')).toBe('unavailable');

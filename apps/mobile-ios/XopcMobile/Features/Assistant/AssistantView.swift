@@ -14,6 +14,7 @@ struct AssistantView<Dock: View>: View {
     let onStartScopedConversation: (ProjectRecord?, String?, String) -> Void
     let onConversationUpdated: (ConversationSelection) -> Void
     var onOpenConversation: ((ConversationSelection) -> Void)?
+    var onStartInheritedConversation: ((String, String?, String?) -> Void)?
     let onOpenSettings: () -> Void
     let onInputFocusChanged: (Bool) -> Void
     var showsFloatingHeader = true
@@ -50,6 +51,7 @@ struct AssistantView<Dock: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(BrowserLiveStore.self) private var browserLive: BrowserLiveStore?
+    @AppStorage(ChatAppearance.collapseLongMessagesKey) private var collapseLongMessages = ChatAppearance.defaultCollapseLongMessages
 
     @FocusState private var composerFocused: Bool
     @State var state = AssistantState()
@@ -112,6 +114,7 @@ struct AssistantView<Dock: View>: View {
     @State private var userScrollingMessages = false
 
     @State private var desktopChatTarget: DesktopChatTarget?
+    @State private var sideChats = SideChatStore.shared
     @State private var computerTakeover = ComputerTakeoverController()
     @State private var desktopTargetRetry = 0
     @State private var chatConnectionPhase: ChatConnectionPhase = .reconnecting
@@ -323,13 +326,26 @@ struct AssistantView<Dock: View>: View {
             && conversation?.isDraft == true && state.messages.isEmpty
     }
 
+    private var canOpenSideChat: Bool {
+        showsFloatingHeader && !isAssistantConversation && conversation?.isDraft == false
+    }
+
+    private var sessionSideChats: [SideChatView] {
+        guard canOpenSideChat else { return [] }
+        return sideChats.items(for: conversation?.id)
+    }
+
     private var showsBottomContextCollar: Bool {
         guard showsFloatingHeader, !isAssistantConversation else { return false }
+        let hasSideChats = !sessionSideChats.isEmpty
         let hasContent = chatContextStrip != nil
+            || hasSideChats
             || desktopChatTarget?.deviceName != nil
             || showsDraftQuickSetup
         guard hasContent else { return false }
-        let hasAttention = chatContextStrip?.needsAttention == true || desktopTargetNeedsAttention
+        let hasAttention = chatContextStrip?.needsAttention == true
+            || desktopTargetNeedsAttention
+            || (hasSideChats && sideChats.hasAttention(for: conversation?.id))
         return !composerFocused || hasAttention
     }
 
@@ -358,9 +374,74 @@ struct AssistantView<Dock: View>: View {
                 }
             )
         }
+        ForEach(Array(sessionSideChats.enumerated()), id: \.element.id) { index, entry in
+            sideChatCollarChip(entry, index: index)
+        }
         if let target = desktopChatTarget, let name = target.deviceName {
             desktopTargetBadge(target, name: name)
         }
+    }
+
+    private func sideChatCollarChip(_ entry: SideChatView, index: Int) -> some View {
+        let isEnded = sideChats.endedByID[entry.id] != nil
+        let isUnread = sideChats.unreadIDs.contains(entry.id)
+        return Button {
+            composerFocused = false
+            sideChats.open(entry.id, using: configuration)
+        } label: {
+            HStack(spacing: 6) {
+                if entry.needsAttention {
+                    Circle().fill(mobileTheme.warningForeground).frame(width: 6, height: 6)
+                } else if entry.isRunning || isUnread {
+                    Circle().fill(mobileTheme.action).frame(width: 6, height: 6)
+                } else {
+                    Image(systemName: "bubble.left.and.bubble.right")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(mobileTheme.secondary)
+                }
+                Text(SideChatPresentation.pillTitle(for: entry, locale: locale, emptyOrdinal: index + 1, maxChars: 10))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(entry.needsAttention ? mobileTheme.warningForeground
+                        : entry.isRunning ? mobileTheme.action
+                        : isEnded ? mobileTheme.secondary : mobileTheme.foreground)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(minHeight: 32)
+            .background(entry.needsAttention ? mobileTheme.warningFill
+                : entry.isRunning ? mobileTheme.accentSoft : mobileTheme.panel, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(locale.language.languageCode?.identifier == "zh" ? "打开" : "Open",
+                   systemImage: "bubble.left.and.bubble.right")
+            {
+                sideChats.open(entry.id, using: configuration)
+            }
+            if !entry.isRunning, !isEnded, entry.messageCount > 0 {
+                Button(locale.language.languageCode?.identifier == "zh" ? "保存为正式对话" : "Save as regular chat",
+                       systemImage: "tray.and.arrow.down")
+                {
+                    Task {
+                        if let cid = await sideChats.promote(id: entry.id, using: configuration) {
+                            onOpenConversation?(ConversationSelection.existing(
+                                id: cid,
+                                title: entry.preview ?? "Side chat",
+                                agentId: entry.config.agentId,
+                                projectId: conversation?.projectId
+                            ))
+                        }
+                    }
+                }
+            }
+            Button(locale.language.languageCode?.identifier == "zh" ? "删除侧边对话" : "Delete side chat",
+                   systemImage: "trash", role: .destructive)
+            {
+                Task { _ = await sideChats.dispose(id: entry.id, using: configuration) }
+            }
+        }
+        .accessibilityIdentifier("chat-side-chat-chip-\(entry.id)")
     }
 
     private var chatLayout: some View {
@@ -718,6 +799,22 @@ struct AssistantView<Dock: View>: View {
                     draftProjectName = record.name
                 }
             }
+            .onChange(of: state.contextSummary != nil ? "\(conversation?.id ?? "")|\(state.contextSummary?.work.project?.id ?? "")" : "") { _, token in
+                guard !token.isEmpty,
+                      isActive,
+                      let conversation,
+                      !conversation.isDraft,
+                      !isAssistantConversation,
+                      showsFloatingHeader,
+                      !automationSetup,
+                      conversation.taskID == nil,
+                      conversation.agentSetupLanguage == nil,
+                      state.isCurrentConversation(conversation.id),
+                      let summary = state.contextSummary else { return }
+                let scope = ComposerDraftStore.accountScope(configuration)
+                NewSessionPreferencesStore.shared.rememberSelectedAgent(conversation.agentId, scope: scope)
+                NewSessionPreferencesStore.shared.rememberLastChatScope(projectID: summary.work.project?.id, scope: scope)
+            }
             .task(id: TaskResultObservationKey(configuration: configuration, conversationID: conversation?.id,
                                                isActive: isActive && !conversationSuspendedInBackground))
             {
@@ -887,6 +984,71 @@ struct AssistantView<Dock: View>: View {
                         return
                     }
                     references.append(reference)
+                }
+            }
+            .sheet(isPresented: Binding(
+                get: { sideChats.sheetPresented && sideChats.openID != nil },
+                set: {
+                    if !$0 {
+                        sideChats.collapse()
+                    }
+                }
+            )) {
+                if let sideChatID = sideChats.openID, let parentID = conversation?.id {
+                    SideChatSheetView(
+                        store: sideChats,
+                        configuration: configuration,
+                        sideChatID: sideChatID,
+                        parentConversationID: parentID,
+                        onCollapse: { sideChats.collapse() },
+                        onQuoteToMainChat: { text in
+                            draft = SideChatPresentation.formatQuoteForMainChat(text, existingDraft: draft)
+                            composerFocused = true
+                        },
+                        onOpenPromotedChat: { cid in
+                            onOpenConversation?(ConversationSelection.existing(
+                                id: cid,
+                                title: "Side chat",
+                                agentId: conversation?.agentId ?? "main",
+                                projectId: conversation?.projectId
+                            ))
+                        }
+                    )
+                }
+            }
+            .sheet(isPresented: Binding(
+                get: { sideChats.quotaSheetPresented },
+                set: {
+                    if !$0 {
+                        sideChats.closeQuotaSheet()
+                    }
+                }
+            )) {
+                SideChatSettingsSheet(
+                    store: sideChats,
+                    configuration: configuration,
+                    sideChatID: "",
+                    parentConversationID: conversation?.id ?? "",
+                    quotaMode: true,
+                    onClose: { sideChats.closeQuotaSheet() },
+                    onOpenSideChat: { id in
+                        sideChats.closeQuotaSheet()
+                        sideChats.open(id, using: configuration)
+                    },
+                    onPromoted: { cid in
+                        sideChats.closeQuotaSheet()
+                        onOpenConversation?(ConversationSelection.existing(
+                            id: cid,
+                            title: "Side chat",
+                            agentId: conversation?.agentId ?? "main",
+                            projectId: conversation?.projectId
+                        ))
+                    }
+                )
+            }
+            .task(id: conversation?.id) {
+                if canOpenSideChat {
+                    await sideChats.syncAll(using: configuration)
                 }
             }
             .confirmationDialog("开始新对话？", isPresented: Binding(
@@ -1425,7 +1587,11 @@ struct AssistantView<Dock: View>: View {
                     assistantState: state,
                     readAloud: readAloud,
                     canReadAloud: realtimeVoiceCall.phase == .idle,
-                    previewEligible: message.id != state.messages.last?.id,
+                    previewEligible: ChatAppearance.isPreviewEligible(
+                        messageID: message.id,
+                        latestMessageID: state.messages.last?.id,
+                        collapseLongMessages: collapseLongMessages
+                    ),
                     onReuseUserText: { draft = $0 },
                     maximumWidth: layout.messageWidth,
                     animateStreaming: message.revealAnswer && followingBottom && !sidebarOpen && !userScrollingMessages,
@@ -1437,7 +1603,18 @@ struct AssistantView<Dock: View>: View {
                     onEditScheduleProposal: { proposal in
                         composerFocused = false
                         scheduleSheetPresentation = ChatScheduleSheetPresentation(proposal: proposal)
-                    }
+                    },
+                    onAskInSideChat: canOpenSideChat ? { snippet in
+                        guard let parentID = conversation?.id else { return }
+                        composerFocused = false
+                        let selection = SideChatSelection(
+                            id: "sel-\(UUID().uuidString.lowercased())",
+                            type: "text",
+                            text: snippet,
+                            sourceMessageId: message.id
+                        )
+                        Task { await sideChats.createAndOpen(parentConversationID: parentID, selections: [selection], using: configuration) }
+                    } : nil
                 )
                 timelineBrowserActivity(browserStatus)
                 generatedMediaRows(media, maximumWidth: layout.messageWidth,
@@ -1920,6 +2097,11 @@ struct AssistantView<Dock: View>: View {
             canReferenceFiles: conversation?.isDraft == false,
             onSwitchAgent: showsFloatingHeader && !isAssistantConversation ? { showingAgentPicker = true } : nil,
             onOpenChatSchedule: supportsChatSchedule ? { openChatScheduleSheet() } : nil,
+            onOpenSideChat: canOpenSideChat ? {
+                guard let parentID = conversation?.id else { return }
+                composerFocused = false
+                Task { await sideChats.createAndOpen(parentConversationID: parentID, using: configuration) }
+            } : nil,
             showsVoiceCallInPanel: showsFloatingHeader && !isAssistantConversation,
             canStartVoiceCall: canStartRealtimeVoice,
             onStartVoiceCall: { startRealtimeVoice() },
@@ -2165,6 +2347,11 @@ struct AssistantView<Dock: View>: View {
                 agentId: targetAgentID,
                 projectId: response.session?.projectId ?? conversation.projectId
             )
+            if !isAssistantConversation, showsFloatingHeader, !automationSetup, conversation.taskID == nil {
+                let scope = ComposerDraftStore.accountScope(configuration)
+                NewSessionPreferencesStore.shared.rememberSelectedAgent(targetAgentID, scope: scope)
+                NewSessionPreferencesStore.shared.rememberLastChatScope(projectID: targetSelection.projectId, scope: scope)
+            }
             onOpenConversation?(targetSelection)
         } catch is CancellationError {
             return
@@ -2196,7 +2383,15 @@ struct AssistantView<Dock: View>: View {
             if let agent = state.agents.first(where: { $0.id == id }) {
                 state.select(agent)
             }
-            onStartConversation(id)
+            if let onStartInheritedConversation {
+                let inheritedProjectID = state.contextSummary?.work.project?.id ?? conversation?.projectId
+                let inheritedMode = inheritedProjectID == nil
+                    ? nil
+                    : (state.contextSummary?.environment != nil || conversation?.executionMode != nil ? "local_checkout" : nil)
+                onStartInheritedConversation(id, inheritedProjectID, inheritedMode)
+            } else {
+                onStartConversation(id)
+            }
         case let .scoped(project, mode, agent): onStartScopedConversation(project, mode, agent)
         }
     }

@@ -5,6 +5,15 @@ import { markdownEstimatedLines } from './markdownLayout';
 
 export const USER_MESSAGE_PREVIEW_LINES: number = 6;
 export const ASSISTANT_MESSAGE_PREVIEW_LINES: number = 12;
+export const DEFAULT_COLLAPSE_LONG_MESSAGES: boolean = false;
+
+export function chatMessagePreviewEligible(
+  rowId: string,
+  latestMessageId: string,
+  collapseLongMessages: boolean = DEFAULT_COLLAPSE_LONG_MESSAGES,
+): boolean {
+  return collapseLongMessages && rowId !== latestMessageId;
+}
 
 export function latestChatMessageId(rows: XopcChatRow[]): string {
   for (let index = rows.length - 1; index >= 0; index--) {
