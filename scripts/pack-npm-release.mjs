@@ -22,22 +22,16 @@ function runPackageManager(name, args, cwd) {
 
 function resolveDependency(source, name) {
   const requireFromSource = createRequire(join(source, 'package.json'));
-  try {
-    return dirname(requireFromSource.resolve(`${name}/package.json`));
-  } catch (error) {
-    if (error.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED') throw error;
-    let directory = dirname(requireFromSource.resolve(name));
-    for (;;) {
-      try {
-        if (readManifest(directory).name === name) return directory;
-      } catch (manifestError) {
-        if (manifestError.code !== 'ENOENT') throw manifestError;
-      }
-      const parent = dirname(directory);
-      if (parent === directory) throw new Error(`Cannot find installed package ${name}`);
-      directory = parent;
+  // Locate the installed manifest even when the package exposes only ESM entry points.
+  for (const searchPath of requireFromSource.resolve.paths(name) ?? []) {
+    const directory = join(searchPath, name);
+    try {
+      if (readManifest(directory).name === name) return realpathSync(directory);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
     }
   }
+  throw new Error(`Cannot find installed package ${name} from ${source}`);
 }
 
 // Copy the lockfile-selected dependencies needed by the bundled coding agent.
