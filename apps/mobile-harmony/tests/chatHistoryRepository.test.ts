@@ -27,7 +27,14 @@ describe('history cache mutation fences', () => {
     await repo.history('c', 'cursor', 't');
     expect(mock.request).toHaveBeenLastCalledWith('/api/sessions/c/history?view=compact&limit=20&before=cursor');
   });
-  beforeEach(() => { vi.resetAllMocks(); mock.gateway = 'g'; mock.connection = 0; mock.revision = 0; mock.request.mockResolvedValue(JSON.stringify(page)); });
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mock.gateway = 'g';
+    mock.connection = 0;
+    mock.revision = 0;
+    mock.request.mockResolvedValue(JSON.stringify(page));
+    mock.remove.mockResolvedValue(undefined);
+  });
   it('remembers only a fetched head from the same Gateway', async () => {
     const repo = new XopcChatRepository(); const head = await repo.history('c');
     await repo.rememberHistory('c', head); expect(mock.write).toHaveBeenCalledWith('g', 'c', page);
@@ -53,14 +60,22 @@ describe('history cache mutation fences', () => {
     await new XopcChatRepository().action('c', 'reset'); await repo.rememberHistory('c', head);
     expect(mock.write).not.toHaveBeenCalled(); expect(mock.remove).toHaveBeenCalledTimes(2);
   });
-  it('invalidates again even if the mutation response fails', async () => {
+  it('invalidates again even if the reset response fails', async () => {
     mock.request.mockRejectedValueOnce(new Error('AMBIGUOUS_RESPONSE'));
-    await expect(new XopcChatRepository().action('c', 'delete')).rejects.toThrow('AMBIGUOUS_RESPONSE');
+    await expect(new XopcChatRepository().action('c', 'reset')).rejects.toThrow('AMBIGUOUS_RESPONSE');
     expect(mock.remove).toHaveBeenCalledTimes(2);
   });
-  it('does not send a mutation after a Gateway change during invalidation', async () => {
+  it('invalidates deletion after the request even if the response fails', async () => {
+    mock.request.mockImplementationOnce(async () => {
+      expect(mock.remove).not.toHaveBeenCalled();
+      throw new Error('AMBIGUOUS_RESPONSE');
+    });
+    await expect(new XopcChatRepository().action('c', 'delete')).rejects.toThrow('AMBIGUOUS_RESPONSE');
+    expect(mock.remove).toHaveBeenCalledExactlyOnceWith('g', 'c');
+  });
+  it('does not send a reset after a Gateway change during invalidation', async () => {
     mock.remove.mockImplementationOnce(async () => { mock.connection++; mock.gateway = 'other'; });
-    await expect(new XopcChatRepository().action('c', 'delete')).rejects.toThrow('GATEWAY_CHANGED');
+    await expect(new XopcChatRepository().action('c', 'reset')).rejects.toThrow('GATEWAY_CHANGED');
     expect(mock.request).not.toHaveBeenCalled();
   });
 });
