@@ -26,6 +26,7 @@ import { AgentRunErrorBanner } from '@/features/chat/messages/agent-run-error-ba
 import { parseAgentRunError, parseStructuredAgentRunError } from '@/features/chat/messages/agent-run-error-parser';
 import { useChatReadAloud } from '@/features/chat/messages/chat-read-aloud';
 import { normalizeAgentMessages } from '@/features/chat/messages/agent-messages';
+import { userMessageFromStreamPayload } from '@/features/chat/messages/user-message-from-stream';
 import type { Message } from '@/features/chat/messages/messages.types';
 import { ScrollToBottomDock } from '@/features/chat/scroll/scroll-to-bottom-button';
 import { useChatScrollViewport } from '@/features/chat/scroll/use-chat-scroll-viewport';
@@ -125,6 +126,7 @@ function sideChatErrorMessage(cause: unknown, m: SideChatMessages): string {
 function reconcilePendingUserMessages(
   loaded: Message[],
   pending: Map<string, Message>,
+  pendingSteerIds?: Set<string>,
 ): Message[] {
   const next = [...loaded];
   for (const [id, optimistic] of pending) {
@@ -133,12 +135,18 @@ function reconcilePendingUserMessages(
     const timestamp = optimistic.timestamp ?? 0;
     const confirmed = next.some((message) => (
       message.role === 'user'
-      && userMessageText(message) === text
-      && attachmentNames(message) === names
-      && Math.abs((message.timestamp ?? timestamp) - timestamp) < 60_000
+      && (
+        (Boolean(optimistic.clientMessageId) && message.clientMessageId === optimistic.clientMessageId)
+        || (
+          userMessageText(message) === text
+          && attachmentNames(message) === names
+          && Math.abs((message.timestamp ?? timestamp) - timestamp) < 60_000
+        )
+      )
     ));
     if (confirmed) {
       pending.delete(id);
+      if (optimistic.clientMessageId) pendingSteerIds?.delete(optimistic.clientMessageId);
       continue;
     }
     const insertAt = next.findIndex((message) => (message.timestamp ?? Number.POSITIVE_INFINITY) > timestamp);
@@ -471,6 +479,7 @@ export function SideChatConversation({
   const submittingRef = useRef(false);
   const promotingRef = useRef(false);
   const pendingUserMessagesRef = useRef(new Map<string, Message>());
+  const pendingSteerIdsRef = useRef(new Set<string>());
   const language = useLocaleStore((state) => state.language);
   const m = getMessages(language);
   const sideChatMessages = m.sideChat;
@@ -549,6 +558,7 @@ export function SideChatConversation({
     setConnectionLost(false);
     setConnectionError(null);
     setLoading(false);
+    pendingSteerIdsRef.current.clear();
     setMessages((current) => buildSideChatReading(current).messages);
     useSideChatStore.getState().markEnded(sideChatId, reason);
   }, [isCurrent, sideChatId]);
@@ -592,7 +602,11 @@ export function SideChatConversation({
       if (!isCurrent() || endedRef.current) return;
       if (messageRevisionRef.current === revision) {
         applyView(sideChat);
-        setMessages(reconcilePendingUserMessages(normalizeAgentMessages(wireMessages), pendingUserMessagesRef.current));
+        setMessages(reconcilePendingUserMessages(
+          normalizeAgentMessages(wireMessages),
+          pendingUserMessagesRef.current,
+          pendingSteerIdsRef.current,
+        ));
       }
       setLoading(false);
     } catch (cause) { handleFailure(cause); }
@@ -689,10 +703,14 @@ export function SideChatConversation({
     messageRevisionRef.current += 1;
     setMessages((current) => {
       const next = structuredClone(current);
-      let assistant = next.at(-1);
+      const pendingSteerIndex = next.findIndex((message) => (
+        Boolean(message.clientMessageId && pendingSteerIdsRef.current.has(message.clientMessageId))
+      ));
+      const end = pendingSteerIndex >= 0 ? pendingSteerIndex : next.length;
+      let assistant = end > 0 ? next[end - 1] : undefined;
       if (assistant?.role !== 'assistant') {
         assistant = { role: 'assistant', content: [], timestamp: Date.now() };
-        next.push(assistant);
+        next.splice(end, 0, assistant);
       }
       change(assistant);
       return next;
@@ -707,7 +725,67 @@ export function SideChatConversation({
         if (!visibleRef.current) receivedWhileHidden.current = true;
         const envelope = event.data as { payload?: Record<string, unknown> } | undefined;
         const payload = envelope?.payload ?? {};
-        if (event.event === 'assistant_message_start') mutateAssistant(() => {});
+        if (event.event === 'user_message') {
+          const rawMessage = payload.message && typeof payload.message === 'object'
+            ? payload.message as Record<string, unknown>
+            : {};
+          const userMsg = userMessageFromStreamPayload({
+            ...rawMessage,
+            turnId: typeof rawMessage.turnId === 'string' ? rawMessage.turnId : runId,
+          });
+          if (userMsg) {
+            messageRevisionRef.current += 1;
+            if (userMsg.clientMessageId) {
+              pendingSteerIdsRef.current.delete(userMsg.clientMessageId);
+            }
+            setMessages((current) => {
+              const next = [...current];
+              let matchIndex = userMsg.clientMessageId
+                ? next.findIndex((msg) => msg.role === 'user' && msg.clientMessageId === userMsg.clientMessageId)
+                : -1;
+              if (matchIndex >= 0) {
+                for (const [id, pending] of pendingUserMessagesRef.current) {
+                  if (pending.clientMessageId === userMsg.clientMessageId) {
+                    pendingUserMessagesRef.current.delete(id);
+                    break;
+                  }
+                }
+              } else {
+                const text = userMessageText(userMsg);
+                const names = attachmentNames(userMsg);
+                const ts = userMsg.timestamp ?? Date.now();
+                for (const [id, pending] of pendingUserMessagesRef.current) {
+                  if (
+                    userMessageText(pending) === text
+                    && attachmentNames(pending) === names
+                    && Math.abs((pending.timestamp ?? ts) - ts) < 60_000
+                  ) {
+                    matchIndex = next.findIndex((msg) => msg.renderKey === pending.renderKey);
+                    pendingUserMessagesRef.current.delete(id);
+                    if (pending.clientMessageId) pendingSteerIdsRef.current.delete(pending.clientMessageId);
+                    break;
+                  }
+                }
+              }
+              if (matchIndex >= 0) {
+                const existing = next[matchIndex];
+                next[matchIndex] = {
+                  ...userMsg,
+                  renderKey: existing.renderKey,
+                  attachments: userMsg.attachments?.length ? userMsg.attachments : existing.attachments,
+                };
+                return next;
+              }
+              const pendingSteerIndex = next.findIndex((msg) => (
+                Boolean(msg.clientMessageId && pendingSteerIdsRef.current.has(msg.clientMessageId))
+              ));
+              if (pendingSteerIndex >= 0) next.splice(pendingSteerIndex, 0, userMsg);
+              else next.push(userMsg);
+              return next;
+            });
+          }
+        }
+        else if (event.event === 'assistant_message_start') mutateAssistant(() => {});
         else if (event.event === 'assistant_delta') mutateAssistant((message) => appendTextDelta(message.content, String(payload.delta ?? ''), String(payload.messageId ?? '')));
         else if (event.event === 'thinking_delta') mutateAssistant((message) => appendThinkingDelta(message.content, String(payload.delta ?? ''), true));
         else if (event.event === 'thinking_end') mutateAssistant((message) => finalizeStreamingThinking(message.content));
@@ -727,6 +805,7 @@ export function SideChatConversation({
           void reload();
         } else if (event.event === 'error') setError(String(payload.message ?? sideChatMessages.failed));
         else if (event.event === 'run_end') {
+          pendingSteerIdsRef.current.clear();
           setRunning(false);
           setRunId(undefined);
           onRunIdChange(sideChatId, undefined);
@@ -741,8 +820,9 @@ export function SideChatConversation({
   const submitDraft = () => {
     const content = draftText.trim();
     const wireAttachments = attachments.wireAttachmentsPayload();
-    if ((!content && wireAttachments.length === 0) || running || submittingRef.current || endedRef.current || connectionUnavailable) return;
+    if ((!content && wireAttachments.length === 0) || stoppingRef.current || submittingRef.current || endedRef.current || connectionUnavailable) return;
     if (textBytes(content) > SIDE_CHAT_DRAFT_BYTES) { setError(sideChatMessages.draftTooLong); return; }
+    const isSteer = running;
     const sentDraft = {
       text: draftText,
       attachments: [...attachments.attachmentsRef.current],
@@ -755,23 +835,39 @@ export function SideChatConversation({
     const optimisticId = crypto.randomUUID();
     const optimisticMessage: Message = {
       role: 'user',
-      content: [{ type: 'text', text: content }],
+      content: content ? [{ type: 'text', text: content }] : [],
       attachments: sentDraft.attachments,
       timestamp: Date.now(),
       renderKey: `side-chat-user:${optimisticId}`,
+      ...(isSteer ? { clientMessageId: optimisticId } : {}),
     };
     pendingUserMessagesRef.current.set(optimisticId, optimisticMessage);
+    if (isSteer) pendingSteerIdsRef.current.add(optimisticId);
     setMessages((current) => [...current, optimisticMessage]);
-    setRunning(true);
-    void sendSideChatInput(sideChatId, content, wireAttachments)
-      .then((nextRunId) => {
+    if (!isSteer) setRunning(true);
+    const request = isSteer
+      ? sendSideChatInput(sideChatId, content, wireAttachments, {
+          delivery: 'steer',
+          clientMessageId: optimisticId,
+        })
+      : sendSideChatInput(sideChatId, content, wireAttachments);
+    void request
+      .then((result) => {
+        const nextRunId = typeof result === 'string' ? result : result.runId;
+        const effectiveDelivery = typeof result === 'string' ? 'next' : result.delivery;
+        if (effectiveDelivery === 'next') {
+          pendingSteerIdsRef.current.delete(optimisticId);
+        }
         if (!sameGateway() || endedRef.current) return;
         useSideChatStore.getState().setTabRunId(sideChatId, nextRunId);
         if (!isCurrent()) return;
+        if (isSteer) setClarify(null);
+        setRunning(true);
         setRunId(nextRunId);
         onRunIdChange(sideChatId, nextRunId);
       })
       .catch((cause: unknown) => {
+        pendingSteerIdsRef.current.delete(optimisticId);
         if (!sameGateway()) return;
         const state = useSideChatStore.getState();
         if (!isCurrent() && !state.tabs.some((tab) => tab.id === sideChatId)) return;
@@ -792,7 +888,7 @@ export function SideChatConversation({
         if (reading) state.rememberMessages(sideChatId, reading.messages.filter((message) => message.renderKey !== optimisticMessage.renderKey));
         if (!isCurrent()) return;
         setMessages((current) => current.filter((message) => message.renderKey !== optimisticMessage.renderKey));
-        setRunning(false);
+        if (!isSteer) setRunning(false);
         const status = (cause as { status?: number }).status;
         if (status === 404 || status === 410) handleFailure(cause);
         else setError(sideChatErrorMessage(cause, sideChatMessages));
@@ -913,6 +1009,8 @@ export function SideChatConversation({
   kbdRef.current = {
     adapters: [],
     send: submitDraft,
+    steerDraft: submitDraft,
+    interruptDraft: submitDraft,
     runBusy: running,
     pendingFollowUpsCount: 0,
     editingFollowUpId: null,
@@ -924,6 +1022,8 @@ export function SideChatConversation({
     adjustHeight: editor.adjustHeight,
     editorRef: editor.editorRef,
   };
+  const draftTooLong = textBytes(draftText) > SIDE_CHAT_DRAFT_BYTES;
+  const hasDraft = Boolean(draftText.trim()) || attachments.attachments.length > 0;
 
   return (
     <div hidden={!visible} className={cn("relative min-h-0 flex-1 flex-col", visible ? "flex" : "hidden")}>
@@ -1097,8 +1197,8 @@ export function SideChatConversation({
           </div>
           <ComposerToolbarRow>
             <ComposerAttachButton
-              disabled={connectionUnavailable}
-              runBusy={running}
+              disabled={connectionUnavailable || stopping}
+              runBusy={false}
               attachmentCount={attachments.attachments.length}
               maxAttachments={MAX_CHAT_ATTACHMENTS}
               chat={m.chat}
@@ -1147,15 +1247,16 @@ export function SideChatConversation({
               ) : null}
             </div>
             <ComposerRunControl
-              disabled={connectionUnavailable || agentSwitching || textBytes(draftText) > SIDE_CHAT_DRAFT_BYTES}
+              disabled={connectionUnavailable || agentSwitching || draftTooLong}
               voiceActive={false}
               runBusy={running}
               stopping={stopping}
-              hasDraft={Boolean(draftText.trim()) || attachments.attachments.length > 0}
-              showSteeringInterrupt={false}
-              chat={m.chat}
+              hasDraft={hasDraft}
+              showSteeringInterrupt={hasDraft && !connectionUnavailable && !agentSwitching && !draftTooLong}
+              chat={{ ...m.chat, steeringInterruptSend: m.chat.steerCurrentReply }}
               onSend={submitDraft}
               onAbort={() => void stopRun()}
+              onInterrupt={submitDraft}
             />
           </ComposerToolbarRow>
         </ComposerFrame>

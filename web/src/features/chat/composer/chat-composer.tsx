@@ -8,6 +8,7 @@ import { useLocation, useSearchParams } from 'react-router-dom';
 import { useSideChatStore } from '@/stores/side-chat-store';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { ConnectionActionBar } from '../connections/connection-action-bar';
+import { AsyncHandlesBar } from '../async-handles/async-handles-bar';
 import { MAX_CHAT_ATTACHMENTS } from '@/features/chat/attachments/attachment-utils';
 import type { Attachment } from '@/features/chat/attachments/attachment-utils';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -746,6 +747,13 @@ export const ChatComposer = memo(function ChatComposer({
   return (
     <div className="relative flex min-h-0 w-full flex-col">
       {conversationId ? <ConnectionActionBar key={conversationId} conversationId={conversationId} /> : null}
+      {conversationId ? (
+        <AsyncHandlesBar
+          key={`async-${conversationId}`}
+          conversationId={conversationId}
+          onResumePrompt={!disabled && !sendDisabled ? (prompt) => { void submit(prompt); } : undefined}
+        />
+      ) : null}
       {!hasDraft && !runBusyState && !editingUserTurnId && !editingFollowUpId && !voice.voiceActive && welcomeIdeas ? welcomeIdeas : null}
       {composerContext ? <ComposerContextBar {...composerContext} conversationId={conversationId} disabled={(composerContext.disabled ?? disabled) || sending || streaming} /> : null}
     <ComposerFrame

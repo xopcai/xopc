@@ -340,6 +340,25 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'async-handles',
+    samplePaths: [
+      '/api/sessions/session-1/async-handles',
+      '/api/sessions/session-1/async-handles/handle-1/cancel',
+      '/api/sessions/session-1/async-handles/handle-1/dismiss',
+    ],
+    match: anyOfMatchers(
+      resourceSubpaths('/api/sessions', ['async-handles']),
+      routeTemplates(
+        '/api/sessions/:conversationId/async-handles/:handleId/cancel',
+        '/api/sessions/:conversationId/async-handles/:handleId/dismiss',
+      ),
+    ),
+    load: async () => {
+      const { registerAsyncHandlesRoutes } = await import('./async-handles.js');
+      return { register: registerAsyncHandlesRoutes };
+    },
+  },
+  {
     id: 'assistant',
     samplePaths: ['/api/assistant', '/api/assistant/profile'],
     match: prefixPaths('/api/assistant'),

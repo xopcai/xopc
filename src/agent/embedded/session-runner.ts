@@ -9,7 +9,10 @@ import type { Model, Api } from '@earendil-works/pi-ai';
 import { createLogger } from '../../utils/logger.js';
 import type { PromptCachePolicy } from '../../providers/prompt-cache-plan.js';
 import { guardSessionManager, type GuardedPiTranscriptManager } from './session-tool-result-guard.js';
-import { transformUserMessageForPersistence } from '../inbound/attachment-pipeline.js';
+import {
+  transformSteeringUserMessageForPersistence,
+  transformUserMessageForPersistence,
+} from '../inbound/attachment-pipeline.js';
 import type { EmbeddedTranscriptRuntime } from './transcript-runtime.js';
 import {
   createEmbeddedModelRuntime,
@@ -386,7 +389,7 @@ export class EmbeddedSessionRunnerPool {
         contextWindowTokens: model.contextWindow ?? 128_000,
         transformMessageForPersistence: params.transcriptRuntime.persistent
           ? (message) => transformUserMessageForPersistence(runtimeId, message)
-          : undefined,
+          : (message) => transformSteeringUserMessageForPersistence(runtimeId, message),
       },
     );
 

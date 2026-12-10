@@ -26,7 +26,7 @@ const { createSideChat, deleteSideChat, fetchChatAgents, getSideChatMessages, pr
     onGap: null as null | (() => void),
     onExpiry: null as null | ((event: { event: string; data?: unknown }) => void),
   },
-  sendSideChatInput: vi.fn(async () => 'run-1'),
+  sendSideChatInput: vi.fn(async (): Promise<{ runId: string; delivery: 'next' | 'steer' }> => ({ runId: 'run-1', delivery: 'next' })),
   updateSideChatConfig: vi.fn(async (_id: string, config: { agentId?: string; modelRef?: string; thinkingLevel?: string; serviceTier?: string | null }) => ({
     id: 'side-1',
     parentConversationId: 'parent',
@@ -921,6 +921,86 @@ describe('SideChatConversation composer', () => {
       input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     });
     expect(container.querySelector<HTMLButtonElement>('[data-chat-agent-selector-trigger]')?.disabled).toBe(true);
+  });
+
+  it('steers directly on Enter while running and keeps pre-steer deltas before the steered user bubble', async () => {
+    sendSideChatInput
+      .mockResolvedValueOnce({ runId: 'run-1', delivery: 'next' })
+      .mockResolvedValueOnce({ runId: 'run-1', delivery: 'steer' });
+    await renderConversation();
+
+    const input = await typeDraft('first question');
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await act(async () => {
+      realtime.onEvent?.({ event: 'assistant_delta', data: { payload: { messageId: 'm1', delta: 'part 1 ' } } });
+    });
+
+    await typeDraft('steer to B');
+    const steerButton = container.querySelector<HTMLButtonElement>('button[aria-label="Steer current reply"]');
+    expect(steerButton).not.toBeNull();
+
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+
+    expect(sendSideChatInput).toHaveBeenNthCalledWith(2, 'side-1', 'steer to B', [], {
+      delivery: 'steer',
+      clientMessageId: expect.any(String),
+    });
+    const steerClientId = (sendSideChatInput.mock.calls[1] as unknown[])[3] as { clientMessageId: string };
+    expect(input?.textContent).toBe('');
+
+    // Trailing delta from the first step still updates the bubble above the pending steer.
+    await act(async () => {
+      realtime.onEvent?.({ event: 'assistant_delta', data: { payload: { messageId: 'm1', delta: 'tail' } } });
+    });
+    expect(container.querySelector('[data-testid="message-thread"]')?.textContent).toBe(
+      'first question\npart 1 tail\nsteer to B',
+    );
+
+    // Once the server confirms the steered user_message, subsequent deltas start a new assistant bubble.
+    await act(async () => {
+      realtime.onEvent?.({
+        event: 'user_message',
+        data: {
+          payload: {
+            message: {
+              role: 'user',
+              content: 'steer to B',
+              metadata: { steered: true, clientMessageId: steerClientId.clientMessageId },
+              timestamp: Date.now(),
+            },
+          },
+        },
+      });
+      realtime.onEvent?.({ event: 'assistant_delta', data: { payload: { messageId: 'm2', delta: 'answer B' } } });
+    });
+    expect(container.querySelector('[data-testid="message-thread"]')?.textContent).toBe(
+      'first question\npart 1 tail\nsteer to B\nanswer B',
+    );
+  });
+
+  it('restores the draft without ending the active run when a steer request fails', async () => {
+    sendSideChatInput
+      .mockResolvedValueOnce({ runId: 'run-1', delivery: 'next' })
+      .mockRejectedValueOnce(Object.assign(new Error('text only'), { status: 400, body: { code: 'INVALID_REQUEST', error: 'text only' } }));
+    await renderConversation();
+
+    const input = await typeDraft('first question');
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await typeDraft('failed steer');
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Steer current reply"]')?.click();
+      await Promise.resolve();
+    });
+
+    expect(input?.textContent).toBe('failed steer');
+    expect(container.querySelector('button[aria-label="Abort"]')).not.toBeNull();
+    expect(container.textContent).toContain('text only');
   });
 
 });

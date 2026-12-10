@@ -41,6 +41,7 @@ import { resolveCompactionPolicy } from './memory/compaction-policy.js';
 import type { EmbeddedStreamEvent, RunXopcEmbeddedTurnResult } from './embedded/types.js';
 import type { EmbeddedTranscriptRuntime } from './embedded/transcript-runtime.js';
 import { runWithEmbeddedExecutionSession } from './embedded/execution-context.js';
+import { queueEmbeddedSteer } from './embedded/runs.js';
 import { resolveAgentTurnTimeoutMs } from './orchestration/run-agent-turn-with-timeout.js';
 import { formatChannelAmbientToolStatus } from './messaging/public-tool-status.js';
 
@@ -799,6 +800,60 @@ export class AgentService {
         images: llmTurn.images,
       }), params.runId, { consumeSecretRef: this.agentManager.getSecretRefConsumer() },
     );
+  }
+
+  /** Queue a steering message into an active caller-owned ephemeral turn (e.g. side chat). */
+  async steerEphemeralTurn(params: {
+    executionConversationId: string;
+    parentConversationId: string;
+    runId: string;
+    content: string;
+    attachments?: InboundAttachmentInput[];
+    modelRef: string;
+    clientMessageId?: string;
+    onHandled?: () => void;
+  }): Promise<boolean> {
+    const trimmed = params.content.trim();
+    if (!trimmed && !params.attachments?.length) return false;
+    const model = resolveModel(params.modelRef);
+    const canonicalModelRef = `${model.provider}/${model.id}`;
+    const metadata = {
+      steered: true as const,
+      ...(params.clientMessageId ? { clientMessageId: params.clientMessageId } : {}),
+    };
+    if (params.attachments?.length) {
+      const prepared = await this.prepareInboundAttachments(params.executionConversationId, params.attachments);
+      const baseMessage = await buildTranscriptUserMessage({
+        text: trimmed,
+        prepared,
+        conversationId: params.parentConversationId,
+        modelRef: canonicalModelRef,
+        config: this.effectiveAppConfig(),
+        agentManager: this.agentManager,
+      });
+      const transcriptMessage = {
+        ...baseMessage,
+        metadata,
+      };
+      const hydrated = await hydrateUserTurnForLlm({ message: transcriptMessage, modelRef: canonicalModelRef });
+      return queueEmbeddedSteer(params.executionConversationId, hydrated.text, params.runId, {
+        images: hydrated.images,
+        transcriptMessage,
+        onHandled: params.onHandled,
+        waitForAttachMs: 5_000,
+      });
+    }
+    const transcriptMessage = {
+      role: 'user' as const,
+      content: trimmed,
+      timestamp: Date.now(),
+      metadata,
+    };
+    return queueEmbeddedSteer(params.executionConversationId, trimmed, params.runId, {
+      transcriptMessage,
+      onHandled: params.onHandled,
+      waitForAttachMs: 5_000,
+    });
   }
 
   async switchModelForSession(conversationId: string, modelId: string): Promise<boolean> {

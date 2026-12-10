@@ -52,13 +52,39 @@ export async function updateSideChatConfig(
   return response.sideChat;
 }
 
-export async function sendSideChatInput(id: string, content: string, attachments?: WireAttachment[]): Promise<string> {
-  const response = await fetchJson<{ payload: { runId: string } }>(apiUrl(`/api/side-chats/${id}/inputs`), {
-    method: 'POST',
-    headers: headers(),
-    body: JSON.stringify({ content, attachments }),
-  });
-  return response.payload.runId;
+export interface SendSideChatInputOptions {
+  delivery?: 'next' | 'steer';
+  clientMessageId?: string;
+}
+
+export interface SendSideChatInputResult {
+  runId: string;
+  delivery: 'next' | 'steer';
+}
+
+export async function sendSideChatInput(
+  id: string,
+  content: string,
+  attachments?: WireAttachment[],
+  options?: SendSideChatInputOptions,
+): Promise<SendSideChatInputResult> {
+  const response = await fetchJson<{ payload: { runId: string; delivery?: 'next' | 'steer' } }>(
+    apiUrl(`/api/side-chats/${id}/inputs`),
+    {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({
+        content,
+        attachments,
+        ...(options?.delivery ? { delivery: options.delivery } : {}),
+        ...(options?.clientMessageId ? { clientMessageId: options.clientMessageId } : {}),
+      }),
+    },
+  );
+  return {
+    runId: response.payload.runId,
+    delivery: response.payload.delivery ?? 'next',
+  };
 }
 
 export async function abortSideChat(id: string, runId?: string): Promise<void> {

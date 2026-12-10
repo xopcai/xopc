@@ -14,6 +14,8 @@ export type EmbeddedSteerOptions = {
   transcriptMessage?: TranscriptUserMessage;
   voiceAgentInstruction?: boolean;
   onHandled?: () => void;
+  /** Optional window to wait while an acquired run is still attaching its session. */
+  waitForAttachMs?: number;
 };
 
 export type EmbeddedRunIdentity = {
@@ -33,6 +35,7 @@ type PendingEmbeddedRun = EmbeddedRunIdentity & {
   commandYield: AbortController;
   steeringCleanup: Array<() => void>;
   steeringImages: Map<TranscriptUserMessage, ImageContent[]>;
+  attachWaiters: Array<() => void>;
 };
 
 export class EmbeddedRunConflictError extends Error {
@@ -75,8 +78,13 @@ export class EmbeddedRunRegistry {
 
     const controller = this.prepared.get(JSON.stringify([identity.conversationId, identity.runId]));
     const entry: PendingEmbeddedRun = { ...identity, abortController: controller ?? new AbortController(),
-      commandYield: new AbortController(), steeringCleanup: [], steeringImages: new Map() };
+      commandYield: new AbortController(), steeringCleanup: [], steeringImages: new Map(), attachWaiters: [] };
     this.byConversationId.set(identity.conversationId, entry);
+    const wakeAttachWaiters = () => {
+      if (entry.attachWaiters.length === 0) return;
+      const waiters = entry.attachWaiters.splice(0);
+      for (const wake of waiters) wake();
+    };
 
     return {
       signal: entry.abortController.signal,
@@ -88,6 +96,7 @@ export class EmbeddedRunRegistry {
       },
       attach: async (session, abort) => {
         entry.handle = { ...identity, session, abort };
+        wakeAttachWaiters();
         if (entry.abortController.signal.aborted) await abort();
       },
       release: () => {
@@ -97,6 +106,7 @@ export class EmbeddedRunRegistry {
         if (this.byConversationId.get(identity.conversationId) === entry) {
           this.byConversationId.delete(identity.conversationId);
         }
+        wakeAttachWaiters();
       },
     };
   }
@@ -124,11 +134,36 @@ export class EmbeddedRunRegistry {
       return true;
     }
     entry.abortController.abort(new AgentRunCancelledError('Embedded run aborted', reason));
+    if (entry.attachWaiters.length > 0) {
+      for (const wake of entry.attachWaiters.splice(0)) wake();
+    }
     if (entry.handle) await entry.handle.abort();
     return true;
   }
 
   async steerByConversationId(conversationId: string, text: string, expectedRunId?: string, options?: EmbeddedSteerOptions): Promise<boolean> {
+    const initial = this.byConversationId.get(conversationId);
+    if (
+      initial
+      && !initial.handle
+      && !initial.abortController.signal.aborted
+      && (expectedRunId === undefined || initial.runId === expectedRunId)
+      && (options?.waitForAttachMs ?? 0) > 0
+    ) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          const index = initial.attachWaiters.indexOf(wake);
+          if (index >= 0) initial.attachWaiters.splice(index, 1);
+          resolve();
+        }, options!.waitForAttachMs);
+        timer.unref?.();
+        const wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        initial.attachWaiters.push(wake);
+      });
+    }
     const handle = this.getByConversationId(conversationId);
     if (!handle || (expectedRunId !== undefined && handle.runId !== expectedRunId)
       || this.byConversationId.get(conversationId)?.abortController.signal.aborted) {
