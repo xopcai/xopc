@@ -26,7 +26,7 @@ extension GatewayServing {
 
 extension GatewayClient {
     func fetchSidebarConversations(startOffset: Int, cursor: String? = nil, excluding: String? = nil) async throws -> RecentConversationPage {
-        if (startOffset == 0 || cursor != nil), let page = try await fetchMobileConversations(
+        if startOffset == 0 || cursor != nil, let page = try await fetchMobileConversations(
             scope: .recent, cursor: cursor, sidebar: true, excluding: excluding
         ) {
             return RecentConversationPage(items: page.items, nextOffset: page.hasMore ? startOffset + page.items.count : nil,

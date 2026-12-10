@@ -15,7 +15,9 @@ extension GatewayServing {
 
     func fetchMobileConversations(
         scope _: ConversationHistoryScope, cursor _: String?, sidebar _: Bool, excluding _: String?
-    ) async throws -> ConversationPage? { nil }
+    ) async throws -> ConversationPage? {
+        nil
+    }
 }
 
 protocol GatewayServing: Sendable {
@@ -197,12 +199,20 @@ struct GatewayClient: GatewayServing, Sendable {
     ) async throws -> ConversationPage? {
         var query = conversationHistoryQuery(search: "", offset: 0, scope: scope, pinnedOnly: false)
         query.append(URLQueryItem(name: "view", value: "mobile"))
-        if sidebar { query.append(URLQueryItem(name: "sidebar", value: "true")) }
-        if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
-        if let excluding { query.append(URLQueryItem(name: "excludeConversationId", value: excluding)) }
+        if sidebar {
+            query.append(URLQueryItem(name: "sidebar", value: "true"))
+        }
+        if let cursor {
+            query.append(URLQueryItem(name: "cursor", value: cursor))
+        }
+        if let excluding {
+            query.append(URLQueryItem(name: "excludeConversationId", value: excluding))
+        }
         let response: MobileConversationListResponse = try await request(path: "/api/sessions", queryItems: query)
         guard response.view == "mobile" else {
-            if cursor != nil { throw GatewayClientError.invalidResponse }
+            if cursor != nil {
+                throw GatewayClientError.invalidResponse
+            }
             return nil
         }
         guard response.hasMore == (response.nextCursor?.isEmpty == false),
