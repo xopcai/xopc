@@ -374,7 +374,7 @@ export struct XopcChatView {
     try {
       await this.sideChats.createAndOpen(this.chat.selectedId, selections);
     } catch (error) {
-      xopcToast(this.getUIContext(), userErrorMessage((error as Error)?.message || '', 'send'));
+      xopcToast(this.getUIContext(), userErrorMessage((error as Error)?.message || ''));
     }
   }
 

@@ -15,6 +15,8 @@ import {
   XopcChatAttachment,
   XopcChatRow,
   XopcHistory,
+  XopcHistoryPagination,
+  XopcSessionDetail,
   XopcMessage,
   XopcStreamEvent,
   XopcStreamPayload,
@@ -637,10 +639,9 @@ export class XopcSideChatStore {
   }
 
   private toChatRows(sideChatId: string, messages: XopcMessage[]): XopcChatRow[] {
-    const history: XopcHistory = {
-      session: { key: sideChatId, messages },
-      pagination: { total: messages.length, limit: Math.max(1, messages.length), hasMore: false },
-    };
+    const session: XopcSessionDetail = { key: sideChatId, messages };
+    const pagination: XopcHistoryPagination = { hasMore: false };
+    const history: XopcHistory = { session, pagination };
     return historyRows(history, 'side:' + sideChatId);
   }
 
