@@ -34,7 +34,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -140,11 +140,13 @@ internal fun SideChatModalSheet(
     if (rows.isNotEmpty()) listState.animateScrollToItem(rows.lastIndex)
   }
 
-  ModalBottomSheet(
+  XopcBottomSheet(
+    preset = XopcSheetPreset.Immersive,
     onDismissRequest = onCollapse,
     sheetState = sheetState,
     containerColor = MaterialTheme.colorScheme.background,
-    modifier = Modifier.fillMaxHeight(0.94f).testTag("side-chat-sheet"),
+    modifier = Modifier.testTag("side-chat-sheet"),
+    dragHandle = { BottomSheetDefaults.DragHandle() },
   ) {
     Column(
       Modifier
@@ -525,7 +527,8 @@ internal fun SideChatSettingsModalSheet(
   val nowMs = System.currentTimeMillis()
   val attentionColors = LocalAttentionColors.current
 
-  ModalBottomSheet(
+  XopcBottomSheet(
+    preset = XopcSheetPreset.Large,
     onDismissRequest = onDismiss,
     sheetState = sheetState,
     containerColor = MaterialTheme.colorScheme.surface,
