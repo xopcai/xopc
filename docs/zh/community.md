@@ -25,11 +25,7 @@ Discord 适合快速、轻量的交流。新成员从 `#welcome-and-rules` 开�
 
 ## 微信群 {#wechat}
 
-微信群用于中文社区交流。下方目前是占位二维码，后续会替换为有效的社区群二维码。它不是配置 xopc 产品 `channels.weixin` 消息通道时使用的登录二维码。
-
-![xopc 微信社区群占位二维码](/community/wechat-qr-placeholder.svg)
-
-如果二维码暂时不可用或群已满，请先使用 [GitHub Discussions](https://github.com/xopcai/xopc/discussions)，等待社区入口更新。
+当前页面暂未提供公开的微信社区群二维码。中文交流、上手帮助和版本动态请先使用 [GitHub Discussions](https://github.com/xopcai/xopc/discussions) 或 [Discord](https://discord.gg/ZmK8FzZHG)。请注意，社区群与配置 xopc 产品 `channels.weixin` 消息通道时使用的登录二维码无关。
 
 ## 安全与私下报告
 
