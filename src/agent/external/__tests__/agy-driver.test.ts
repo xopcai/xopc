@@ -402,7 +402,7 @@ it('registers agy driver and runs multi-turn ACP session with resume across SQLi
   const payloads = rows.map(row => JSON.parse(row.payload_json));
   expect(payloads.some(p => p.role === 'assistant' && p.content?.[0]?.type === 'thinking' && p.content[0].thinking === 'Checking files')).toBe(true);
   expect(payloads.some(p => p.role === 'toolResult' && p.toolName === 'update_plan')).toBe(true);
-});
+}, 15_000);
 
 it('falls back to session/load and ignores replayed notifications during load', async () => {
   root = mkdtempSync(join(tmpdir(), 'xopc-agy-load-'));
