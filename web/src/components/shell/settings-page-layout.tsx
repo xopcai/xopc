@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowLeft, Bug, Menu, X } from 'lucide-react';
+import { ArrowLeft, Menu, X } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 
@@ -84,7 +84,7 @@ function SettingsNavGroupBlock({
 }) {
   const m = messages(language);
   const tabs = visibleSettingsNavTabs(group, settingsMode);
-  if (tabs.length === 0 && !(group.id === 'diagnostics' && settingsMode === 'advanced')) {
+  if (tabs.length === 0) {
     return null;
   }
   return (
@@ -116,12 +116,6 @@ function SettingsNavGroupBlock({
             <span className="min-w-0 flex-1 truncate">{tab === 'settingsAssistant' ? personalName : tabLabel(language, tab)}</span>
           </NavLink>
         ))}
-        {group.id === 'diagnostics' && settingsMode === 'advanced' ? (
-          <NavLink to="/settings/extensions/debug" state={location.state} className={settingsNavLinkClass}>
-            <Bug className="size-5 shrink-0 opacity-90" aria-hidden />
-            <span className="min-w-0 flex-1 truncate">{m.extensionDebug.nav}</span>
-          </NavLink>
-        ) : null}
       </div>
     </div>
   );

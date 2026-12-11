@@ -100,16 +100,5 @@
     "loadFailed": "插件面板加载失败。",
     "loadFailedConnectionHint": "若内嵌区域提示无法连接 localhost，请先启动 xopc 网关；若用 Vite 单独跑 web/，请确认 web/vite.config.ts 里代理的网关端口与正在运行的网关一致。",
     "retryLoad": "重新加载"
-  },
-  "extensionDebug": {
-    "nav": "插件调试",
-    "title": "插件调试",
-    "subtitle": "查看网关发现的插件及其声明的权限。",
-    "listHeading": "网关返回的插件",
-    "colId": "标识",
-    "colName": "名称",
-    "colPermissions": "清单权限",
-    "futureHeading": "后续计划",
-    "futureBody": "后续将支持 postMessage 捕获、按插件查看存储，以及更细的权限调试。"
   }
 }

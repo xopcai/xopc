@@ -35,6 +35,12 @@ export type DevicePairingReadiness = {
   mobileReady?: boolean;
   browserReady?: boolean;
   routes: DevicePairingSetup['routes'];
+  p2pLink?: {
+    active: boolean;
+    endpointId: string | null;
+    relayUrls: string[];
+    discoveryUrl: string | null;
+  };
   devices?: DevicePairingDevicesSummary;
 };
 
@@ -49,6 +55,7 @@ export async function fetchDevicePairingReadiness(): Promise<DevicePairingReadin
     ...(response.mobileReady !== undefined ? { mobileReady: response.mobileReady } : {}),
     ...(response.browserReady !== undefined ? { browserReady: response.browserReady } : {}),
     routes: response.routes,
+    ...(response.p2pLink ? { p2pLink: response.p2pLink } : {}),
     protocolVersion: response.protocolVersion,
     ...(response.devices ? { devices: response.devices } : {}),
   };

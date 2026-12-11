@@ -551,4 +551,117 @@ describe('DevicePairingWizard chooser & state awareness', () => {
       expect(currentLocation).toBe('/settings/remote-access?tab=p2p-link');
     });
   });
+
+  it('auto-starts Direct P2P and prepares Public Tunnel together in dual-channel mode', async () => {
+    const m = messages(useLocaleStore.getState().language);
+    const copy = m.endpointToolsSettings.deviceAccess;
+    vi.mocked(fetchDevicePairingReadiness)
+      .mockResolvedValueOnce({
+        protocolVersion: 3,
+        ready: false,
+        mobileReady: false,
+        browserReady: false,
+        routes: [],
+        p2pLink: { active: false, endpointId: null, relayUrls: [], discoveryUrl: null },
+      })
+      .mockResolvedValue({
+        protocolVersion: 3,
+        ready: true,
+        mobileReady: true,
+        browserReady: false,
+        routes: [],
+        p2pLink: { active: true, endpointId: 'ab'.repeat(32), relayUrls: ['https://relay.xopc.ai/'], discoveryUrl: null },
+      });
+    vi.mocked(startP2pLink).mockResolvedValueOnce({
+      enabled: true,
+      state: 'running',
+      endpointId: 'ab'.repeat(32),
+      relayUrls: ['https://relay.xopc.ai/'],
+      discoveryUrl: 'https://discovery.xopc.ai/pkarr',
+      disableRelays: false,
+      pid: 123,
+      startedAt: null,
+      lastError: null,
+      allowedPeerCount: 0,
+      activePeers: [],
+      binaryAvailable: true,
+      config: { autoStart: true, relayUrls: ['https://relay.xopc.ai/'], discoveryUrl: 'https://discovery.xopc.ai/pkarr', disableRelays: false },
+    });
+    vi.mocked(createDevicePairingSetup).mockResolvedValueOnce({
+      kind: 'ready',
+      setup: {
+        id: 'p2p-only-setup',
+        targetKind: 'mobile',
+        universalLink: 'https://link.xopc.ai/c#v5only',
+        universalLinkV5: 'https://link.xopc.ai/c#v5only',
+        expiresAt: Date.now() + 600_000,
+        routes: [],
+      },
+    });
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false }}>
+            <DevicePairingWizard open onOpenChange={() => {}} targetKind="mobile" preferDualChannel />
+          </SWRConfig>
+        </MemoryRouter>,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => {
+      expect(startP2pLink).toHaveBeenCalledWith({ autoStart: true });
+      expect(document.body.textContent).toContain(copy.dualChannel.title);
+      expect(document.body.querySelector('[data-testid="route-setup-mock"]')).not.toBeNull();
+    });
+
+    // User can opt to skip waiting for Public Tunnel and immediately scan with Direct P2P.
+    const skipBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((btn) =>
+      btn.textContent?.includes(copy.dualChannel.skipWaitAndScan),
+    );
+    expect(skipBtn).toBeDefined();
+    await act(async () => {
+      skipBtn!.click();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => {
+      expect(createDevicePairingSetup).toHaveBeenCalledWith('mobile');
+      expect(encodeMobilePairQr).toHaveBeenCalledWith('https://link.xopc.ai/c#v5only');
+    });
+  });
+
+  it('shows dual-channel bundled badge when both Direct P2P and HTTPS routes are encoded in QR', async () => {
+    const m = messages(useLocaleStore.getState().language);
+    const copy = m.endpointToolsSettings.deviceAccess;
+    const routes: DevicePairingReadiness['routes'] = [
+      { id: 'public', kind: 'xopc-secure-link', url: 'https://gateway.frp.xopc.ai' },
+    ];
+    vi.mocked(createDevicePairingSetup).mockResolvedValueOnce({
+      kind: 'ready',
+      setup: {
+        id: 'dual-setup',
+        targetKind: 'mobile',
+        universalLink: 'https://link.xopc.ai/c#v4',
+        universalLinkV5: 'https://link.xopc.ai/c#v5dual',
+        expiresAt: Date.now() + 600_000,
+        routes,
+      },
+    });
+
+    await renderWizard({
+      protocolVersion: 3,
+      ready: true,
+      mobileReady: true,
+      routes,
+      p2pLink: { active: true, endpointId: 'ab'.repeat(32), relayUrls: ['https://relay.xopc.ai/'], discoveryUrl: null },
+    }, 'mobile');
+
+    expect(document.body.textContent).toContain(copy.mobileRoutes.dualChannelBadge);
+  });
 });

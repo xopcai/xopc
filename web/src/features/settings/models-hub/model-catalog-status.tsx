@@ -1,11 +1,10 @@
-import { AlertTriangle, ArrowRight, CheckCircle2, ChevronRight, CircleDashed, Loader2, RefreshCw, Wrench } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, ChevronRight, CircleDashed, Loader2, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import useSWR from 'swr';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { agentsAppDetailPath } from '@/features/settings/agents/agents-app-path';
 import { cn } from '@/lib/cn';
 import { isComputerUseAvailable } from '@/lib/electron-env';
 import { apiFetch } from '@/lib/fetch';
@@ -43,32 +42,6 @@ interface CatalogPayload {
     locations: string[];
     suggestedRef?: string;
   }>;
-}
-
-function referenceLocation(location: string, zh: boolean): { label: string; href: string } {
-  if (location.startsWith('agentCatalog.defaults.models')) {
-    return {
-      label: zh ? '模型与能力' : 'Models and capabilities',
-      href: '/settings/capabilities/models',
-    };
-  }
-  const agentMatch = location.match(/^agentCatalog\.agents\.([^.]+)\.models/);
-  if (agentMatch?.[1]) {
-    return {
-      label: zh ? `智能体 ${agentMatch[1]}` : `Agent ${agentMatch[1]}`,
-      href: agentsAppDetailPath(agentMatch[1]),
-    };
-  }
-  if (location.startsWith('sessions.')) {
-    return {
-      label: zh ? '会话模型覆盖' : 'Session model override',
-      href: '/settings/sessions',
-    };
-  }
-  return {
-    label: location,
-    href: '/settings/agent-defaults',
-  };
 }
 
 function capabilityAction(capability: CapabilityId, zh: boolean) {
@@ -146,7 +119,6 @@ export function ModelCatalogStatus({ showCapabilities = true, embedded = false }
     (sum, source) => sum + source.models.filter((model) => model.availability === 'available').length,
     0,
   );
-  const unavailable = (data?.references ?? []).filter((reference) => reference.availability === 'unavailable');
   const lastSuccessAt = data?.sync.lastSuccessAt ?? Math.max(0, ...sources.map((source) => source.lastSuccessAt));
   const loadFailed = Boolean(error);
   const sourceErrors = data?.sync.sourceErrors ?? {};
@@ -156,7 +128,6 @@ export function ModelCatalogStatus({ showCapabilities = true, embedded = false }
     ...(actionError ? [['refresh', actionError] as const] : []),
     ...(error instanceof Error ? [['load', error.message] as const] : []),
   ];
-  const lastCheckedAt = data?.sync.lastAttemptAt ?? lastSuccessAt;
   const capabilityEntries = (Object.entries(readiness?.capabilities ?? {}) as Array<[
     CapabilityId,
     CapabilityReadinessPayload['capabilities'][CapabilityId],
@@ -219,7 +190,7 @@ export function ModelCatalogStatus({ showCapabilities = true, embedded = false }
   );
 
   return (
-    <section className={embedded ? "mt-4 border-t border-edge-subtle pt-1" : "rounded-xl bg-surface-hover/25 p-4 sm:p-5"}>
+    <section className={embedded ? "mt-4 border-t border-edge-subtle pt-1" : "rounded-xl border border-edge bg-surface-panel p-4 sm:p-5 dark:bg-surface-grouped/60"}>
       {showCapabilities ? <details ref={capabilityDetails} className="group">
         <summary className="cursor-pointer list-none rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
           <div className="flex min-h-10 items-center gap-2">
@@ -317,77 +288,6 @@ export function ModelCatalogStatus({ showCapabilities = true, embedded = false }
           </div>
         ) : null}
       </details> : null}
-      {unavailable.length > 0 ? (
-        <div className="mt-3 space-y-2" aria-live="polite">
-          {unavailable.map((reference) => (
-            <div key={reference.ref} className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-3">
-              {(() => {
-                const providerId = reference.ref.split('/')[0] ?? '';
-                const temporarilyUnverified = Boolean(sourceErrors[providerId]);
-                const repairLocation = referenceLocation(reference.locations[0] ?? '', zh);
-                return (
-                  <>
-                    <div className="flex items-start gap-2">
-                      <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-500" aria-hidden />
-                      <div className="min-w-0 flex-1">
-                        <p className="break-words text-sm font-medium text-fg">
-                          {reference.ref}
-                          <span className="ml-2 font-normal text-amber-700 dark:text-amber-300">
-                            {temporarilyUnverified
-                              ? (zh ? '暂时无法验证' : 'Temporarily unverified')
-                              : (zh ? '不可用' : 'Unavailable')}
-                          </span>
-                        </p>
-                        <p className="mt-1 text-xs leading-5 text-fg-muted">
-                          {temporarilyUnverified
-                            ? (zh ? '模型目录同步暂时失败，当前状态可能已过期；不会影响其他可用模型。' : 'Catalog sync temporarily failed, so this status may be stale. Other available models are unaffected.')
-                            : (zh ? '此模型已无法从当前配置中解析，使用它的功能可能失败。' : 'This model no longer resolves from the current configuration. Features using it may fail.')}
-                          {lastCheckedAt ? ` · ${zh ? '最近检测' : 'Last checked'} ${new Date(lastCheckedAt).toLocaleString()}` : ''}
-                        </p>
-                        {reference.suggestedRef ? (
-                          <p className="mt-1 text-xs text-fg-muted">
-                            {zh ? '可替换为' : 'Suggested replacement'}：<span className="font-medium text-fg">{reference.suggestedRef}</span>
-                          </p>
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-center gap-1">
-                      <Button className="px-2.5 py-1.5 text-xs" variant="ghost" disabled={refreshing} onClick={() => void refresh()}>
-                        {refreshing ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <RefreshCw className="size-3.5" aria-hidden />}
-                        {refreshing ? (zh ? '检测中…' : 'Checking…') : (zh ? '重新检测' : 'Check again')}
-                      </Button>
-                      <Button asChild className="px-2.5 py-1.5 text-xs" variant="ghost">
-                        <Link to={repairLocation.href}>
-                          <Wrench className="size-3.5" aria-hidden />
-                          {reference.suggestedRef ? (zh ? '更换模型' : 'Replace model') : (zh ? '调整配置' : 'Adjust configuration')}
-                        </Link>
-                      </Button>
-                      <details className="group/references">
-                        <summary className="touch-target inline-flex cursor-pointer list-none items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium text-fg-muted hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
-                          {zh ? `查看 ${reference.locations.length} 处引用` : `View ${reference.locations.length} ${reference.locations.length === 1 ? 'reference' : 'references'}`}
-                          <ChevronRight className="size-3.5 transition-transform group-open/references:rotate-90 motion-reduce:transition-none" aria-hidden />
-                        </summary>
-                        <ul className="mt-1 space-y-1 pl-2 text-xs text-fg-muted">
-                          {reference.locations.map((location) => {
-                            const target = referenceLocation(location, zh);
-                            return (
-                              <li key={location}>
-                                <Link className="inline-flex rounded px-1.5 py-1 text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" to={target.href} title={location}>
-                                  {target.label}
-                                </Link>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </details>
-                    </div>
-                  </>
-                );
-              })()}
-            </div>
-          ))}
-        </div>
-      ) : null}
       {loadFailed || actionError ? (
         <p className="mt-3 text-sm text-danger" role="alert">
           {loadFailed

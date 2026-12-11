@@ -464,10 +464,10 @@ export function TunnelSettingsPanel({ embedded = false }: { embedded?: boolean }
   if (embedded) {
     const connectionUrl = st.state === 'connected' && !stopping && !statusErr ? st.publicUrl : null;
     return (
-      <div className="flex w-full flex-col gap-4">
+      <div className="flex w-full max-w-3xl flex-col gap-4">
         {actionError ? <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-fg" role="alert">{actionError}</p> : null}
 
-        {!connectionUrl ? brokerSecretBlock : null}
+        {!brokerReady && !connectionUrl ? brokerSecretBlock : null}
 
         <TunnelControlCard
           t={t}
@@ -481,7 +481,7 @@ export function TunnelSettingsPanel({ embedded = false }: { embedded?: boolean }
           showPublicUrl={!connectionUrl}
           startDisabled={!brokerReady}
           startDisabledReason={!brokerReady ? t.brokerSecretRequiredBeforeStart : undefined}
-          stepLabel={t.flowStepStart}
+          stepLabel={!brokerReady ? t.flowStepStart : undefined}
           onStart={handleStartClick}
           onStop={() => void handleStop()}
         />
@@ -494,7 +494,8 @@ export function TunnelSettingsPanel({ embedded = false }: { embedded?: boolean }
         ) : null}
 
         <SettingsCollapsibleSection showLabel={t.showOptions} hideLabel={t.hideOptions}>
-          {connectionUrl ? brokerSecretBlock : <TunnelBrowserAccess t={t} connected={false} copyLabels={copyLabels} />}
+          {brokerReady || connectionUrl ? brokerSecretBlock : null}
+          {!connectionUrl ? <TunnelBrowserAccess t={t} connected={false} copyLabels={copyLabels} /> : null}
           <label
             className={cn(
               'flex items-center gap-3 text-sm text-fg',
@@ -529,10 +530,8 @@ export function TunnelSettingsPanel({ embedded = false }: { embedded?: boolean }
               <p className="text-xs text-fg-subtle">{t.releaseHint}</p>
             </div>
           ) : null}
-        </SettingsCollapsibleSection>
 
-        <SettingsCollapsibleSection showLabel={t.showAdvanced} hideLabel={t.hideAdvanced}>
-          <div className="flex flex-col gap-2 rounded-xl bg-surface-base/45 p-4 text-xs text-fg-subtle">
+          <div className="flex flex-col gap-2 rounded-xl bg-surface-base/45 p-3.5 text-xs text-fg-subtle">
             <p className="flex items-start gap-2">
               <Globe className="mt-0.5 size-4 shrink-0 text-accent" />
               <span>{t.brokerNote}</span>
