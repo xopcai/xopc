@@ -71,7 +71,16 @@
       "capabilities-extensions": "Plugins",
       "apps-library": "App Studio",
       "me-overview": "Me"
-    }
+    },
+    "pinToSidebar": "Pin to sidebar",
+    "moveToMore": "Move to More",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "resetSidebarOrder": "Reset navigation",
+    "dropToMore": "Drop to move to More",
+    "navReorderedAria": "Moved {{label}} to position {{position}}",
+    "navMovedToMoreAria": "Moved {{label}} to More",
+    "navResetAria": "Reset sidebar navigation to default"
   },
   "token": {
     "title": "Authentication required",

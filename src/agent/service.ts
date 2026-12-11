@@ -767,9 +767,14 @@ export class AgentService {
       agentId: params.agentId,
       fallbackModelRef: canonicalModelRef,
     });
+    const expandedSkillContent = this.agentManager.expandSkillTextForSession(
+      params.parentConversationId,
+      params.content,
+      ephemeral.agentId,
+    );
     const prepared = await this.prepareInboundAttachments(params.executionConversationId, params.attachments);
     const userMessage = await buildTranscriptUserMessage({
-      text: params.content,
+      text: expandedSkillContent,
       prepared,
       conversationId: params.parentConversationId,
       modelRef: canonicalModelRef,
@@ -806,6 +811,7 @@ export class AgentService {
   async steerEphemeralTurn(params: {
     executionConversationId: string;
     parentConversationId: string;
+    agentId?: string;
     runId: string;
     content: string;
     attachments?: InboundAttachmentInput[];
@@ -817,14 +823,19 @@ export class AgentService {
     if (!trimmed && !params.attachments?.length) return false;
     const model = resolveModel(params.modelRef);
     const canonicalModelRef = `${model.provider}/${model.id}`;
+    const expandedSkillText = trimmed
+      ? this.agentManager.expandSkillTextForSession(params.parentConversationId, trimmed, params.agentId)
+      : '';
     const metadata = {
       steered: true as const,
       ...(params.clientMessageId ? { clientMessageId: params.clientMessageId } : {}),
     };
-    if (params.attachments?.length) {
-      const prepared = await this.prepareInboundAttachments(params.executionConversationId, params.attachments);
+    if (params.attachments?.length || /@file:/.test(expandedSkillText)) {
+      const prepared = params.attachments?.length
+        ? await this.prepareInboundAttachments(params.executionConversationId, params.attachments)
+        : undefined;
       const baseMessage = await buildTranscriptUserMessage({
-        text: trimmed,
+        text: expandedSkillText,
         prepared,
         conversationId: params.parentConversationId,
         modelRef: canonicalModelRef,
@@ -837,7 +848,7 @@ export class AgentService {
       };
       const hydrated = await hydrateUserTurnForLlm({ message: transcriptMessage, modelRef: canonicalModelRef });
       return queueEmbeddedSteer(params.executionConversationId, hydrated.text, params.runId, {
-        images: hydrated.images,
+        ...(hydrated.images?.length ? { images: hydrated.images } : {}),
         transcriptMessage,
         onHandled: params.onHandled,
         waitForAttachMs: 5_000,
@@ -845,11 +856,11 @@ export class AgentService {
     }
     const transcriptMessage = {
       role: 'user' as const,
-      content: trimmed,
+      content: expandedSkillText,
       timestamp: Date.now(),
       metadata,
     };
-    return queueEmbeddedSteer(params.executionConversationId, trimmed, params.runId, {
+    return queueEmbeddedSteer(params.executionConversationId, expandedSkillText, params.runId, {
       transcriptMessage,
       onHandled: params.onHandled,
       waitForAttachMs: 5_000,
