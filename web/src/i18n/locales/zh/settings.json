@@ -261,13 +261,32 @@
         "title": "连接线路",
         "first": "优先尝试",
         "fallbacks": "查看备用线路",
-        "fallbackHint": "首选线路不可达时，手机 App 会按顺序尝试以下地址。",
+        "fallbackHint": "首选线路不可达时，手机 App 会按顺序尝试以下地址，并在切网时自动择优切换。",
         "tailscaleHint": "使用这条线路时，手机需连接同一个 Tailscale 网络。",
+        "dualChannelBadge": "双通道已打包 · 切网自动择优",
+        "dualChannelHint": "一次扫码同时绑定内置直连与公网隧道，移动端切换 Wi-Fi / 5G 时自动选择最佳通道。",
+        "addPublicFallback": "加开公网隧道（切网兜底）",
+        "addDirectP2p": "加开内置直连（局域网更快）",
+        "addingDirectP2p": "正在开启内置直连…",
         "kind": {
           "xopc-secure-link": "XOPC Secure Link（公网隧道）",
           "tailscale": "Tailscale",
           "custom-https": "自定义 HTTPS"
         }
+      },
+      "dualChannel": {
+        "title": "一键开启双通道并扫码",
+        "subtitle": "同时准备内置直连与公网隧道，完成后自动生成统一配对二维码，一次扫码即可同时连接两条通道。",
+        "directLabel": "内置直连（XOPC Link）",
+        "directHint": "局域网与 IPv6 低延迟直连，端到端加密",
+        "tunnelLabel": "公网隧道（Public Tunnel）",
+        "tunnelHint": "弱网、蜂窝网络或受限防火墙下自动兜底",
+        "statusReady": "已就绪",
+        "statusStarting": "正在开启…",
+        "statusPending": "待开启",
+        "statusUnavailable": "暂不可用",
+        "retryDirect": "重试开启直连",
+        "skipWaitAndScan": "先用已就绪通道直接生成二维码"
       },
       "browserConnect": "连接浏览器扩展",
       "browserConnectHint": "复制邀请，然后粘贴到 xopc Chrome 扩展的统一连接输入框。",

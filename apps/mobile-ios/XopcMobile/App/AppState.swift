@@ -56,6 +56,8 @@ final class AppState {
     private let configurationStore: GatewayConfigurationStore
     let newSessionPreferences: NewSessionPreferencesStore
     private var gatewayRefreshTask: Task<Void, Never>?
+    private var routeEvaluationTask: Task<Void, Never>?
+    private var lastNetworkEnvironment: NetworkEnvironment = .other
     private var gatewayTokenExpiry: Date?
     private var gatewayTokenExpiries: [String: Date] = [:]
     private var resolvedGatewayConfigurations: [String: GatewayConfiguration] = [:]
@@ -77,6 +79,7 @@ final class AppState {
         selectionScope = ComposerDraftStore.accountScope(gatewayConfiguration)
         sessionConversations[ordinaryRootRoute.slotID] = makeInitialRootDraft()
         registerLifecycleObservers()
+        registerRouteSelectionHandlers()
     }
 
     deinit {
@@ -144,11 +147,20 @@ final class AppState {
 
     func selectGatewayRoute(id: String, origin: URL) async throws {
         guard id == activeGatewayProfileID else { throw GatewayConfigurationStoreError.profileNotFound }
-        _ = try await refreshGatewayProfile(id: id, requiredOrigin: origin)
+        _ = try await refreshGatewayProfile(id: id, requiredOrigin: origin, pinManualSelection: true)
     }
 
-    private func refreshGatewayProfile(id: String, requiredOrigin: URL?) async throws -> GatewayConfiguration {
-        guard let connection = try await GatewayPairingService.shared.refresh(profileID: id, requiredOrigin: requiredOrigin) else {
+    private func refreshGatewayProfile(
+        id: String,
+        requiredOrigin: URL?,
+        pinManualSelection: Bool = false
+    ) async throws -> GatewayConfiguration {
+        guard let connection = try await GatewayPairingService.shared.refresh(
+            profileID: id,
+            requiredOrigin: requiredOrigin,
+            networkEnvironment: lastNetworkEnvironment,
+            pinManualSelection: pinManualSelection
+        ) else {
             if requiredOrigin != nil {
                 throw GatewayPairingError.missingCredentials
             }
@@ -157,6 +169,14 @@ final class AppState {
             }
             return configuration
         }
+        return try applyPairedConnection(connection, profileID: id, clearError: requiredOrigin != nil)
+    }
+
+    private func applyPairedConnection(
+        _ connection: GatewayPairedConnection,
+        profileID id: String,
+        clearError: Bool
+    ) throws -> GatewayConfiguration {
         _ = try configurationStore.updateProfile(
             id: id, name: gatewayProfiles.first(where: { $0.id == id })?.name ?? connection.name,
             configuration: GatewayConfiguration(baseURL: connection.storedOrigin, token: connection.accessToken)
@@ -167,7 +187,7 @@ final class AppState {
         gatewayTokenExpiries[id] = connection.accessTokenExpiresAt
         if id == activeGatewayProfileID {
             gatewayConfiguration = resolved
-            if requiredOrigin != nil {
+            if clearError {
                 connectionStorageError = nil
             }
             scheduleGatewayRefresh(expiry: connection.accessTokenExpiresAt)
@@ -437,12 +457,17 @@ extension AppState {
 
     func refreshGatewayOnForeground() async {
         await GatewayPairingService.shared.handleSceneWillEnterForeground()
-        guard activeGatewayProfileID != nil else { return }
+        guard let activeGatewayProfileID else { return }
         if gatewayConfiguration.isUsableForNetwork,
            let gatewayTokenExpiry, gatewayTokenExpiry > Date().addingTimeInterval(120)
         {
             do {
                 _ = try await GatewayClient(configuration: gatewayConfiguration).fetchAgents()
+                await evaluateBestRouteForActiveProfile(
+                    profileID: activeGatewayProfileID,
+                    environment: lastNetworkEnvironment,
+                    forceFailover: false
+                )
                 return
             } catch is CancellationError {
                 return
@@ -465,6 +490,61 @@ private extension AppState {
             return configuration
         }
     #endif
+
+    func registerRouteSelectionHandlers() {
+        Task { [weak self] in
+            await DeviceEndpointPool.shared.setRouteHandlers(
+                onNetworkEnvironmentChanged: { [weak self] profileID, environment in
+                    await MainActor.run {
+                        self?.scheduleRouteEvaluation(profileID: profileID, environment: environment, forceFailover: false)
+                    }
+                },
+                onRouteFailure: { [weak self] profileID, environment in
+                    await MainActor.run {
+                        self?.scheduleRouteEvaluation(profileID: profileID, environment: environment, forceFailover: true)
+                    }
+                }
+            )
+        }
+    }
+
+    private func scheduleRouteEvaluation(
+        profileID: String,
+        environment: NetworkEnvironment,
+        forceFailover: Bool
+    ) {
+        lastNetworkEnvironment = environment
+        guard profileID == activeGatewayProfileID else { return }
+        routeEvaluationTask?.cancel()
+        routeEvaluationTask = Task { [weak self] in
+            if !forceFailover {
+                try? await Task.sleep(for: .milliseconds(700))
+                guard !Task.isCancelled else { return }
+            }
+            await self?.evaluateBestRouteForActiveProfile(
+                profileID: profileID,
+                environment: environment,
+                forceFailover: forceFailover
+            )
+        }
+    }
+
+    private func evaluateBestRouteForActiveProfile(
+        profileID: String,
+        environment: NetworkEnvironment,
+        forceFailover: Bool
+    ) async {
+        guard profileID == activeGatewayProfileID else { return }
+        guard let next = await GatewayPairingService.shared.evaluateBestRoute(
+            profileID: profileID,
+            networkEnvironment: environment,
+            forceFailover: forceFailover
+        ) else { return }
+        guard profileID == activeGatewayProfileID,
+              next.baseURL != gatewayConfiguration.baseURL
+        else { return }
+        _ = try? applyPairedConnection(next, profileID: profileID, clearError: true)
+    }
 
     func registerLifecycleObservers() {
         #if canImport(UIKit)

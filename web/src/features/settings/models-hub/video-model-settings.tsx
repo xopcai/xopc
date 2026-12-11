@@ -10,7 +10,7 @@ import { useVideoModelSettings, videoSettingsPath } from '@/features/video-gener
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 
-import { ModelUseRow, ModelUseService } from './model-use-layout';
+import { ModelUseRow, ModelUseService, modelPickerTriggerClassName } from './model-use-layout';
 
 export function VideoModelSettingsPanel({ zh, disabled, onManage }: {
   zh: boolean;
@@ -53,14 +53,14 @@ export function VideoModelSettingsPanel({ zh, disabled, onManage }: {
         description={<>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <p className="text-sm font-medium text-fg">{zh ? '生成视频' : 'Video generation'}</p>
-            {selected && !connected && <span className="text-xs text-fg-subtle">{zh ? '待连接' : 'Connection needed'}</span>}
+            {selected && !connected && <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning-fg">{zh ? '待连接' : 'Connection needed'}</span>}
           </div>
           <p className="mt-1 text-xs leading-relaxed text-fg-muted">{zh ? '文生视频和图生视频' : 'Text-to-video and image-to-video'}</p>
         </>}
-        picker={data && selected ? <>
+        picker={data && selected ? <div className="space-y-1">
           <PopoverSelect placeholder={zh ? '选择模型' : 'Choose a model'}
             ariaLabel={zh ? '选择视频生成模型' : 'Select video generation model'}
-            value={data.modelRef} triggerClassName="min-h-11" allowEmpty={false}
+            value={data.modelRef} triggerClassName={modelPickerTriggerClassName} allowEmpty={false}
             disabled={disabled || saving} onChange={ref => { if (ref !== data.modelRef) void save('PUT', { modelRef: ref }); }}
             options={(data.modelRefs ?? LOCAL_VIDEO_MODEL_REFS).map(ref => {
               const model = definition(ref);
@@ -70,10 +70,10 @@ export function VideoModelSettingsPanel({ zh, disabled, onManage }: {
             onManage={() => onManage(selected.provider)} disabled={disabled || saving} />
           {saving && <p role="status" className="text-xs text-fg-muted">{zh ? '正在切换…' : 'Switching…'}</p>}
           {!draft && saveError && <p role="alert" className="text-xs text-danger">{saveError}</p>}
-        </> : error ? <div role="alert" className="text-sm text-danger">
+        </div> : error ? <div role="alert" className="text-sm text-danger">
           {zh ? '视频模型加载失败' : 'Could not load video models'}
           <Button variant="ghost" onClick={() => void mutate()}>{zh ? '重试' : 'Retry'}</Button>
-        </div> : <Skeleton className="h-11 w-full rounded-xl" />}
+        </div> : <Skeleton className="h-11 w-full rounded-lg" />}
         actions={data && selected && <Button variant="ghost" className="min-h-11" disabled={disabled || saving} onClick={() => {
             setSaveError('');
             setDraft({ modelRef: data.modelRef, ...data.defaults });

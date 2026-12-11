@@ -279,7 +279,12 @@ extension DeviceEndpointHost {
         let previous = connectionState.networkPath
         connectionState.networkPath = path
         let status: NetworkStatus = path.status == .satisfied ? .online : .unknown
-        applyObservedNetworkStatus(status, hadPreviousPath: previous != nil, pathChanged: previous != path)
+        let pathChanged = previous != path
+        applyObservedNetworkStatus(status, hadPreviousPath: previous != nil, pathChanged: pathChanged)
+        if previous != nil, pathChanged, path.status == .satisfied, let profileID = client.configuration.localIdentity {
+            let env = NetworkEnvironment.from(path)
+            Task { await DeviceEndpointPool.shared.notifyNetworkEnvironmentChanged(profileID: profileID, environment: env) }
+        }
     }
 
     func applyObservedNetworkStatus(_ status: NetworkStatus, hadPreviousPath: Bool, pathChanged: Bool) {

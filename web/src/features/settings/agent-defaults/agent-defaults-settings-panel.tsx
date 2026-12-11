@@ -3,18 +3,17 @@ import { useCallback, useState } from 'react';
 import useSWR from 'swr';
 import { useSearchParams } from 'react-router-dom';
 
-import { SlidingTabList } from '@/components/ui/sliding-tab-list';
+import { PageTabs, type PageTabItem } from '@/components/ui/page-tabs';
 import { Button } from '@/components/ui/button';
 import { AutosaveStatus } from '@/components/ui/autosave-status';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AgentDefaultsRuntimePanel } from '@/features/settings/agent-defaults/agent-defaults-runtime-panel';
 import { AgentDefaultsSkillsPanel } from '@/features/settings/agent-defaults/agent-defaults-skills-panel';
 import { AgentDefaultsToolsPanel } from '@/features/settings/agent-defaults/agent-defaults-tools-panel';
-import { SettingsPageFrame, SettingsPageHeader } from '@/features/settings/settings-page-layout';
+import { SettingsPageFrame, SettingsPageHeader, SettingsTabPanel } from '@/features/settings/settings-page-layout';
 import { fetchGlobalDefaults, updateGlobalDefaults } from '@/features/settings/global-defaults-api';
 import type { AgentDefaults, BuiltinToolSummary } from '@/features/settings/types/agent-gateway';
 import { messages } from '@/i18n/messages';
-import { cn } from '@/lib/cn';
 import { useAutosave } from '@/lib/use-autosave';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -53,7 +52,7 @@ function AgentDefaultsEditor({
   const [saved, setSaved] = useState<AgentDefaults>(() => structuredClone(initial));
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
 
-  const tabs: Array<{ id: DefaultsPanel; label: string; icon: typeof Puzzle }> = [
+  const tabs: PageTabItem<DefaultsPanel>[] = [
     { id: 'skills', label: zh ? '技能' : 'Skills', icon: Puzzle },
     { id: 'tools', label: zh ? '工具' : 'Tools', icon: ShieldCheck },
     { id: 'runtime', label: zh ? '运行' : 'Runtime', icon: Gauge },
@@ -93,18 +92,28 @@ function AgentDefaultsEditor({
         </div>
       ) : null}
 
-      <SlidingTabList as="nav" className="grid w-full max-w-md grid-cols-3 rounded-full bg-surface-hover/50 p-0.5" aria-label={zh ? '默认配置分区' : 'Default configuration sections'} indicatorClassName="rounded-full bg-surface-active">
-        {tabs.map(({ id, label, icon: Icon }) => (
-          <button key={id} type="button" aria-pressed={activePanel === id} onClick={() => setActivePanel(id)} className={cn('flex min-w-0 items-center justify-center gap-2 rounded-full px-4 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent', activePanel === id ? 'bg-surface-active text-fg' : 'text-fg-muted hover:text-fg')}>
-            <Icon className={cn('size-4 shrink-0', activePanel === id ? 'text-fg' : 'text-fg-subtle')} />
-            <span className="text-sm font-medium">{label}</span>
-          </button>
-        ))}
-      </SlidingTabList>
+      <PageTabs
+        items={tabs}
+        activeTab={activePanel}
+        onChange={setActivePanel}
+        ariaLabel={zh ? '默认配置分区' : 'Default configuration sections'}
+        tabIdPrefix="agent-defaults-tab"
+        panelIdPrefix="agent-defaults-panel"
+        scrollActiveIntoView
+      />
 
-      {activePanel === 'skills' ? <AgentDefaultsSkillsPanel draft={draft} setDraft={setDraft} zh={zh} /> : null}
-      {activePanel === 'tools' ? <AgentDefaultsToolsPanel draft={draft} setDraft={setDraft} builtinTools={builtinTools} zh={zh} /> : null}
-      {activePanel === 'runtime' ? <AgentDefaultsRuntimePanel draft={draft} setDraft={setDraft} zh={zh} /> : null}
+      <SettingsTabPanel
+        id={activePanel}
+        activeTab={activePanel}
+        tabIdPrefix="agent-defaults-tab"
+        panelIdPrefix="agent-defaults-panel"
+        showHeading={false}
+        framed={false}
+      >
+        {activePanel === 'skills' ? <AgentDefaultsSkillsPanel draft={draft} setDraft={setDraft} zh={zh} /> : null}
+        {activePanel === 'tools' ? <AgentDefaultsToolsPanel draft={draft} setDraft={setDraft} builtinTools={builtinTools} zh={zh} /> : null}
+        {activePanel === 'runtime' ? <AgentDefaultsRuntimePanel draft={draft} setDraft={setDraft} zh={zh} /> : null}
+      </SettingsTabPanel>
     </SettingsPageFrame>
   );
 }

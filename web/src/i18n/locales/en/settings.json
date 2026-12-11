@@ -261,13 +261,32 @@
         "title": "Connection route",
         "first": "Tries first",
         "fallbacks": "View fallback routes",
-        "fallbackHint": "If the first route is unreachable, the mobile app tries these addresses in order.",
+        "fallbackHint": "If the first route is unreachable, the mobile app tries these addresses in order and switches automatically on network changes.",
         "tailscaleHint": "Connect your phone to the same Tailscale network to use this route.",
+        "dualChannelBadge": "Dual-channel bundled · Auto-switch on mobile",
+        "dualChannelHint": "One scan binds both Built-in Direct and Public Tunnel so your phone automatically picks the best path across Wi-Fi and 5G.",
+        "addPublicFallback": "Add Public Tunnel fallback",
+        "addDirectP2p": "Add Built-in Direct (faster on Wi-Fi)",
+        "addingDirectP2p": "Enabling Built-in Direct…",
         "kind": {
           "xopc-secure-link": "XOPC Secure Link (public tunnel)",
           "tailscale": "Tailscale",
           "custom-https": "Custom HTTPS"
         }
+      },
+      "dualChannel": {
+        "title": "Enable dual-channel & scan",
+        "subtitle": "Prepare Built-in Direct and Public Tunnel together so one QR code pairs both channels automatically.",
+        "directLabel": "Built-in Direct (XOPC Link)",
+        "directHint": "Low-latency LAN, IPv6, and P2P direct encrypted link",
+        "tunnelLabel": "Public Tunnel",
+        "tunnelHint": "Automatic fallback on cellular NAT and strict firewalls",
+        "statusReady": "Ready",
+        "statusStarting": "Starting…",
+        "statusPending": "Not started",
+        "statusUnavailable": "Unavailable",
+        "retryDirect": "Retry Direct P2P",
+        "skipWaitAndScan": "Continue now with active channel"
       },
       "browserConnect": "Connect browser extension",
       "browserConnectHint": "Copy the invitation and paste it into the unified connection field in the xopc Chrome extension.",

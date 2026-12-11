@@ -21,7 +21,7 @@ export const CapabilitySurfaceSchema = z.enum(['http', 'agent', 'cli', 'automati
 export type CapabilitySurface = z.infer<typeof CapabilitySurfaceSchema>;
 export const SettingsSectionSchema = z.union([
   z.enum(['overview', 'imports', 'sessions', 'tracing', 'usage', 'logs', 'computer-use',
-    'agent-browser', 'extensions/debug', 'connector-service', 'appearance', 'keyboard-shortcuts',
+    'agent-browser', 'connector-service', 'appearance', 'keyboard-shortcuts',
     'system', 'desktop-pet', 'desktop-app', 'agent-defaults', 'gateway', 'runtimes', 'devices',
     'remote-access', 'shares', 'capabilities/models', 'capabilities/image', 'capabilities/voice',
     'capabilities/search']),

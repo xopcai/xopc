@@ -30,7 +30,6 @@ const SIMPLE_MODE_HIDDEN_SETTINGS_PATH_PREFIXES = [
   '/settings/usage',
   '/settings/logs',
   '/settings/tracing',
-  '/settings/extensions/debug',
 ] as const;
 
 export function isSettingsTabVisibleInMode(tab: Tab, mode: SettingsMode): boolean {

@@ -19,7 +19,7 @@ import { normalizeVoiceSettings } from '@/features/settings/voice-config-api';
 import { modelsJsonPresetKeyForProviderId } from '@/features/settings/models/models-settings-lib';
 
 import type { ConnectedProvidersData } from './connected-providers-grid';
-import { ModelUseGroup, ModelUseRow, ModelUseService } from './model-use-layout';
+import { ModelUseGroup, ModelUseRow, ModelUseService, modelPickerTriggerClassName } from './model-use-layout';
 import { applyModelSetup, fetchModelSetup, previewModelSetup } from './provider-setup-api';
 
 const CLEAR_NATURAL_MODEL = 'clear-natural-model';
@@ -44,12 +44,12 @@ function ModelUsePicker({ label, value, currentLabel, options, loading, disabled
   const modelLabel = selected?.label ?? (value?.endsWith('/default') ? (zh ? '默认模型' : 'Default model') : currentLabel ?? value);
   const selectedLabel = source ? `${modelLabel} · ${source}` : modelLabel;
   if (!loading && !options.length) return <Button variant="secondary" className="min-h-11 w-full sm:justify-start" aria-label={`${zh ? '连接' : 'Connect'} ${label}`} disabled={disabled} onClick={onConnect}>{zh ? '连接服务以启用' : 'Connect a service to enable'}</Button>;
-  return <div className="space-y-0.5"><PopoverSelect value={value ?? ''} options={filtered} selectedLabel={modelLabel} title={selectedLabel}
+  return <div className="space-y-1"><PopoverSelect value={value ?? ''} options={filtered} selectedLabel={modelLabel} title={selectedLabel}
     placeholder={zh ? '选择模型' : 'Choose a model'} ariaLabel={`${zh ? '选择' : 'Select'} ${label}`}
     allowEmpty={false} disabled={disabled} loading={loading} onChange={onSelect}
     searchPlaceholder={zh ? '搜索模型或服务' : 'Search models or services'} searchValue={query} onSearchChange={setQuery}
     statusMessage={!filtered.length ? (zh ? '没有可用模型' : 'No available models') : undefined}
-    triggerClassName="min-h-11" />
+    triggerClassName={modelPickerTriggerClassName} />
     <ModelUseService name={source} manageLabel={zh ? '管理服务' : 'Manage services'} onManage={onManage} disabled={disabled} />
   </div>;
 }
@@ -132,7 +132,7 @@ export function ModelUsesList({ data, zh, onChange, onSettings, onlyUse, disable
   ];
   return <section ref={listRef} className="@container min-w-0">
     <h2 className={onlyUse ? "mb-2 text-sm font-semibold text-fg" : "sr-only"}>{onlyUse ? (zh ? '当前模型' : 'Current model') : (zh ? '能力总览' : 'Capabilities')}</h2>
-    <div className={onlyUse ? 'space-y-4' : 'overflow-hidden rounded-2xl bg-surface-inset'}>{capabilityGroups.filter(group => (!onlyUse || group.uses.includes(onlyUse))).map(group => {
+    <div className={onlyUse ? 'space-y-4' : 'space-y-6'}>{capabilityGroups.filter(group => (!onlyUse || group.uses.includes(onlyUse))).map(group => {
       const groupRows = group.uses.filter(id => !onlyUse || id === onlyUse).map(id => {
         const row = rows.find(row => row.id === id)!;
         const options = modelUseOptions(catalog?.previews ?? [], row.id, zh);
@@ -146,9 +146,13 @@ export function ModelUsesList({ data, zh, onChange, onSettings, onlyUse, disable
         }
         const model = row.ref ? data.allModels.find(model => model.id === row.ref) : undefined;
         const current = model ? modelDisplayName(model, zh ? 'zh' : 'en') : row.ref;
+        const isConfiguredOption = Boolean(row.ref && options.some(option => option.value === row.ref || (row.ref?.endsWith('/default') && option.value.split('/')[0] === row.ref.split('/')[0])));
+        const statusBadge = row.ref
+          ? (isConfiguredOption ? null : <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning-fg">{zh ? '待连接' : 'Connection needed'}</span>)
+          : <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[11px] font-medium text-fg-subtle">{zh ? '未配置' : 'Not set up'}</span>;
         return <div key={row.id} data-capability={row.id}><ModelUseRow inline={Boolean(onlyUse)} actionColumn={Boolean(onSettings)}
-          description={<><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p className="text-sm font-medium text-fg">{capabilityLabels[row.id][zh ? 0 : 1]}</p><span className="text-xs text-fg-subtle">{row.ref ? (options.some(option => option.value === row.ref || (row.ref?.endsWith('/default') && option.value.split('/')[0] === row.ref.split('/')[0])) ? null : (zh ? '待连接' : 'Connection needed')) : (zh ? '未配置' : 'Not set up')}</span></div><p className="mt-1 text-xs leading-relaxed text-fg-muted">{capabilityDescriptions[row.id][zh ? 0 : 1]}</p>
-            {row.inherited ? <p className="mt-1 text-xs text-fg-muted">{row.id === 'browser' ? (zh ? '继承快速/默认模型' : 'Inherits fast/chat default') : (zh ? '继承默认对话' : 'Inherits chat default')}</p> : null}
+          description={<><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p className="text-sm font-medium text-fg">{capabilityLabels[row.id][zh ? 0 : 1]}</p>{statusBadge}</div><p className="mt-1 text-xs leading-relaxed text-fg-muted">{capabilityDescriptions[row.id][zh ? 0 : 1]}</p>
+            {row.inherited ? <p className="mt-1 text-[11px] text-fg-subtle">{row.id === 'browser' ? (zh ? '继承快速/默认模型' : 'Inherits fast/chat default') : (zh ? '继承默认对话' : 'Inherits chat default')}</p> : null}
           </>}
           picker={<>
             <ModelUsePicker label={row.id === 'conversation' ? row.label : capabilityLabels[row.id][zh ? 0 : 1]} value={row.ref} currentLabel={current} options={options} loading={data.loading || loadingCatalog || loadingMedia} disabled={saving !== null || disabled}

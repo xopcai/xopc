@@ -506,6 +506,40 @@ extension XopcLinkTests {
         ) == nil)
     }
 
+    @MainActor
+    @Test func orderedCandidateRoutesBreaksStickyHttpsFallbackInAutoModeAndAdaptsStagger() throws {
+        let peer = try P2pLinkInvitation(
+            endpointId: String(repeating: "ab", count: 32),
+            relayUrl: #require(URL(string: "https://relay.xopc.ai/")),
+            discoveryUrl: nil
+        )
+        let httpsFrp = try #require(URL(string: "https://gw.example.com"))
+        let httpsTailscale = try #require(URL(string: "https://gw.ts.net"))
+
+        // Auto mode (not pinned): even when currentOrigin fell back to HTTPS, P2P is placed first so Happy Eyeballs can upgrade back.
+        let autoOrdered = GatewayPairingService.orderedCandidateRoutes(
+            routes: [httpsFrp, peer.routeURL, httpsTailscale],
+            currentOrigin: httpsFrp,
+            peer: peer,
+            pinned: false
+        )
+        #expect(autoOrdered == [peer.routeURL, httpsFrp, httpsTailscale])
+
+        // Manually pinned HTTPS route stays first and respects user's pin.
+        let pinnedOrdered = GatewayPairingService.orderedCandidateRoutes(
+            routes: [peer.routeURL, httpsFrp, httpsTailscale],
+            currentOrigin: httpsFrp,
+            peer: peer,
+            pinned: true
+        )
+        #expect(pinnedOrdered == [httpsFrp, peer.routeURL, httpsTailscale])
+
+        // Cellular uses a shorter Happy Eyeballs stagger than Wi-Fi for faster failover under CGNAT.
+        #expect(NetworkEnvironment.cellular.happyEyeballsDelay < NetworkEnvironment.wifi.happyEyeballsDelay)
+        #expect(NetworkEnvironment.wifi.happyEyeballsDelay == .milliseconds(1500))
+        #expect(NetworkEnvironment.cellular.happyEyeballsDelay == .milliseconds(700))
+    }
+
     @Test func networkChangeDebounceCoalescesBurstsAndHonorsLifecycleThresholds() async throws {
         let clock = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_000_000))
         let probeCount = OSAllocatedUnfairLock(initialState: 0)

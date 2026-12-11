@@ -13,7 +13,7 @@ import { fetchJson } from '@/lib/fetch';
 import { isMaskedSecret } from '@/lib/is-masked-secret';
 import { apiUrl } from '@/lib/url';
 
-import { ModelUseRow, ModelUseService } from './model-use-layout';
+import { ModelUseRow, ModelUseService, modelPickerTriggerClassName } from './model-use-layout';
 
 const settingsUrl = () => apiUrl('/api/music-generation/settings');
 const apiKeyPortals = new Map([
@@ -90,28 +90,36 @@ export function MusicModelSettingsPanel({ zh, disabled, onManageCloud }: { zh: b
       description={<>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <p className="text-sm font-medium text-fg">{zh ? '创作音乐' : 'Music generation'}</p>
-          {selected && <span className="text-xs text-fg-subtle">{credentialLabel(data?.credentials[selected.providerId])}</span>}
+          {selected && (() => {
+            const source = data?.credentials[selected.providerId];
+            const ready = source === 'saved' || source === 'oauth' || source === 'environment';
+            return <span className={ready
+              ? 'rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-medium text-success-fg'
+              : 'rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning-fg'}>
+              {credentialLabel(source)}
+            </span>;
+          })()}
         </div>
         <p className="mt-1 text-xs leading-relaxed text-fg-muted">{zh ? '生成带歌词的歌曲和纯音乐' : 'Generate songs with lyrics and instrumental tracks'}</p>
       </>}
-      picker={data && selected ? <>
+      picker={data && selected ? <div className="space-y-1">
         <PopoverSelect placeholder={zh ? '选择模型' : 'Choose a model'}
           ariaLabel={zh ? '选择音乐生成模型' : 'Select music generation model'}
-          value={data.modelRef} allowEmpty={false} triggerClassName="min-h-11"
+          value={data.modelRef} allowEmpty={false} triggerClassName={modelPickerTriggerClassName}
           disabled={disabled || pending}
           onChange={ref => { if (ref !== data.modelRef) void save(settingsUrl(), 'PUT', { modelRef: ref }); }}
           options={data.models.map(model => ({ value: model.ref, label: model.name, group: providerLabel(model.providerId, zh) }))} />
         <ModelUseService name={providerLabel(selected.providerId, zh)} manageLabel={zh ? '管理服务' : 'Manage services'}
           disabled={disabled || pending} onManage={selected.providerId === 'xopc-cloud' ? onManageCloud : () => { setFailure(''); setProvider(selected.providerId); }} />
-        {selected.creditMicroPerTrack && <p className="text-xs text-fg-muted">
+        {selected.creditMicroPerTrack && <p className="text-xs text-fg-subtle">
           {creditDecimal(String(selected.creditMicroPerTrack))} {zh ? 'Credits / 首' : 'Credits / track'}
         </p>}
         {pending && !provider && !defaults && <p role="status" className="text-xs text-fg-muted">{zh ? '正在切换…' : 'Switching…'}</p>}
         {!provider && !defaults && failure && <p role="alert" className="text-xs text-danger">{failure}</p>}
-      </> : error ? <div role="alert" className="text-sm text-danger">
+      </div> : error ? <div role="alert" className="text-sm text-danger">
         {zh ? '音乐模型加载失败' : 'Could not load music models'}
         <Button variant="ghost" onClick={() => void mutate()}>{zh ? '重试' : 'Retry'}</Button>
-      </div> : <Skeleton className="h-11 w-full rounded-xl" />}
+      </div> : <Skeleton className="h-11 w-full rounded-lg" />}
       actions={data && selected && <Button variant="ghost" className="min-h-11" disabled={disabled || pending} onClick={() => {
         setFailure('');
         setDefaults({ modelRef: data.modelRef, mode: data.defaults?.mode ?? selected.modes[0] ?? 'song' });

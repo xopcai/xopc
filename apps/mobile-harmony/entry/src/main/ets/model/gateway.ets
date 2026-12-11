@@ -41,9 +41,10 @@ export interface XopcPairingResponse {
   request: XopcPairingStatus; gateway: XopcGatewayIdentity; nonce: string;
   routes?: XopcRoute[]; scopes?: string[];
 }
+export type XopcNetworkEnvironment = 'offline' | 'wifi' | 'cellular' | 'other';
 export interface XopcProfile {
   gatewayId: string; name: string; gatewayPublicKey: string; deviceId: string;
-  routes: XopcRoute[]; activeRouteId: string;
+  routes: XopcRoute[]; activeRouteId: string; pinnedRoute?: boolean;
 }
 export interface XopcGatewayProbe {
   gatewayId: string; status: string; latencyMs: number; routeUrl: string; checkedAt: number; version: string;

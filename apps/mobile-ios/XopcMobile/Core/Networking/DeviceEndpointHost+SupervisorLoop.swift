@@ -115,6 +115,12 @@ extension DeviceEndpointHost {
             generation: generation, established: true, failedProbe: sessionEnd.failedProbe, classification: classification
         )
         publishConnectionState()
+        if sessionEnd.failedProbe, classification.blockedReason == nil,
+           let profileID = client.configuration.localIdentity
+        {
+            let env = NetworkEnvironment.from(connectionState.networkPath)
+            Task { await DeviceEndpointPool.shared.notifyRouteFailure(profileID: profileID, environment: env) }
+        }
         await handleDisconnectDecision(decision)
     }
 
@@ -138,6 +144,13 @@ extension DeviceEndpointHost {
             generation: generation, established: false, failedProbe: false, classification: classification
         )
         publishConnectionState()
+        if classification.blockedReason == nil,
+           connectionState.supervisor.effectiveNetwork != .offline,
+           let profileID = client.configuration.localIdentity
+        {
+            let env = NetworkEnvironment.from(connectionState.networkPath)
+            Task { await DeviceEndpointPool.shared.notifyRouteFailure(profileID: profileID, environment: env) }
+        }
         await handleDisconnectDecision(decision)
     }
 

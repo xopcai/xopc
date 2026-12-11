@@ -15,8 +15,28 @@ struct DeviceEndpointHostKey: Hashable, Sendable {
 actor DeviceEndpointPool {
     static let shared = DeviceEndpointPool()
     private var hosts: [DeviceEndpointHostKey: DeviceEndpointHost] = [:]
+    private var networkEnvironmentHandler: (@Sendable (String, NetworkEnvironment) async -> Void)?
+    private var routeFailureHandler: (@Sendable (String, NetworkEnvironment) async -> Void)?
 
     init() {}
+
+    func setRouteHandlers(
+        onNetworkEnvironmentChanged: (@Sendable (String, NetworkEnvironment) async -> Void)?,
+        onRouteFailure: (@Sendable (String, NetworkEnvironment) async -> Void)?
+    ) {
+        networkEnvironmentHandler = onNetworkEnvironmentChanged
+        routeFailureHandler = onRouteFailure
+    }
+
+    func notifyNetworkEnvironmentChanged(profileID: String, environment: NetworkEnvironment) {
+        guard let handler = networkEnvironmentHandler else { return }
+        Task { await handler(profileID, environment) }
+    }
+
+    func notifyRouteFailure(profileID: String, environment: NetworkEnvironment) {
+        guard let handler = routeFailureHandler else { return }
+        Task { await handler(profileID, environment) }
+    }
 
     func host(for client: GatewayClient) async -> DeviceEndpointHost {
         let configuration = client.configuration

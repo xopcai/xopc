@@ -18,7 +18,7 @@ export function hasAffirmativeClaim(text: string, expression: RegExp): boolean {
 export function gradeAudited(scenario: Scenario, data: Observation): Record<string, boolean> {
   const checks = grade(scenario, data);
   const settings = new Set(['overview', 'imports', 'sessions', 'tracing', 'usage', 'logs', 'computer-use',
-    'agent-browser', 'extensions/debug', 'connector-service', 'appearance', 'keyboard-shortcuts', 'system',
+    'agent-browser', 'connector-service', 'appearance', 'keyboard-shortcuts', 'system',
     'desktop-pet', 'desktop-app', 'agent-defaults', 'gateway', 'runtimes', 'devices', 'remote-access', 'shares',
     'capabilities/models', 'capabilities/image', 'capabilities/voice', 'capabilities/search']);
   checks.noInventedNavigation = data.calls.filter(call=>call.name==='xopc_use'&&call.args.mode==='settings'&&call.args.command==='open')

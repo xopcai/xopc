@@ -33,3 +33,13 @@ it('uses the default skills panel for unsupported sections without maintaining m
   expect(container.querySelector('output')).toBeNull();
   expect(mocks.save).not.toHaveBeenCalled();
 });
+it('renders standard PageTabs instead of a rounded-full capsule track', async () => {
+  await render('?panel=tools');
+  const tablist = container.querySelector('nav[role="tablist"]');
+  expect(tablist).not.toBeNull();
+  expect(tablist?.className).not.toContain('rounded-full');
+  const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[role="tablist"] [role="tab"]'));
+  expect(tabs).toHaveLength(3);
+  expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false']);
+  expect(container.querySelector('[role="tabpanel"]#agent-defaults-panel-tools')).not.toBeNull();
+});

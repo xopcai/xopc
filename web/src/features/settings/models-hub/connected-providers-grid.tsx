@@ -174,7 +174,7 @@ export function ConnectedProvidersGrid({ labels, data, onAdd, onManage }: Connec
 
       {/* Empty state */}
       {configuredCards.length === 0 ? (
-        <div className="rounded-xl bg-surface-hover/25 px-6 py-10 text-center">
+        <div className="rounded-xl border border-dashed border-edge bg-surface-grouped/50 px-6 py-10 text-center">
           <p className="text-sm font-medium text-fg">{labels.empty}</p>
           <p className="mt-1 text-sm text-fg-muted">{labels.emptyHint}</p>
           <Button type="button" variant="primary" className="mt-4 gap-1.5" onClick={onAdd}>
@@ -183,7 +183,7 @@ export function ConnectedProvidersGrid({ labels, data, onAdd, onManage }: Connec
           </Button>
         </div>
       ) : (
-        <div className="flex flex-col gap-1 rounded-xl bg-surface-hover/20 p-1">
+        <div className="divide-y divide-edge-subtle overflow-hidden rounded-xl border border-edge bg-surface-panel dark:bg-surface-grouped/60">
           {configuredCards.map((card) => (
             <ProviderCard
               key={card.id}
@@ -212,13 +212,13 @@ function ProviderCard({
       type="button"
       onClick={onManage}
       className={cn(
-        'group relative flex min-h-16 w-full flex-col justify-center gap-2 rounded-lg bg-surface-base/45 px-3 py-3 text-left transition-colors sm:flex-row sm:items-center sm:gap-4',
-        'hover:bg-surface-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+        'group relative flex min-h-14 w-full flex-col justify-center gap-2 px-4 py-3 text-left transition-colors sm:flex-row sm:items-center sm:gap-4 sm:px-5',
+        'hover:bg-surface-grouped/70 dark:hover:bg-surface-hover/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent',
         interaction.pressCard,
       )}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <CheckCircle2 className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+        <CheckCircle2 className="size-4 shrink-0 text-success-fg" aria-hidden />
         <span className="min-w-0 text-sm font-semibold leading-snug text-fg">{card.name}</span>
         {card.isCustom ? (
           <span className="shrink-0 rounded bg-surface-hover px-1.5 py-0.5 text-[10px] font-medium text-fg-subtle">

@@ -129,7 +129,7 @@ it('presents never-configured optional capabilities without warnings', async () 
   expect(container.querySelector('.lucide-triangle-alert')).toBeNull();
 });
 
-it('presents provider sync failures as temporarily unverified with repair actions', async () => {
+it('keeps sync errors in diagnostics without surfacing unavailable reference warnings', async () => {
   window.electronAPI = undefined;
   mockState.catalog = {
     sources: {},
@@ -149,35 +149,29 @@ it('presents provider sync failures as temporarily unverified with repair action
   root = createRoot(container);
   await act(async () => root!.render(<MemoryRouter><ModelCatalogStatus /></MemoryRouter>));
 
-  expect(container.textContent).toContain('Temporarily unverified');
-  expect(container.textContent).not.toContain('deepseek/deepseek-v4-flash is unavailable');
-  expect(container.textContent).toContain('Check again');
-  expect(container.textContent).toContain('Replace model');
-  expect(container.textContent).toContain('View 1 reference');
-  expect(container.querySelector('a[href="/settings/capabilities/models"]')).not.toBeNull();
+  expect(container.textContent).not.toContain('deepseek/deepseek-v4-flash');
+  expect(container.textContent).not.toContain('Temporarily unverified');
   expect(container.querySelector('[role="alert"]')).toBeNull();
   expect(container.querySelector('[aria-label="Sync error details"]')?.textContent).toContain('deepseek: fetch failed');
 });
 
-it('keeps confirmed unresolved references actionable without exposing a generic page error', async () => {
+it('does not expose unactionable unavailable reference warnings in the catalog status card', async () => {
   window.electronAPI = undefined;
   mockState.catalog = {
     sources: {},
     references: [{
-      ref: 'removed/model',
+      ref: 'codex',
       availability: 'unavailable',
-      locations: ['agentCatalog.agents.reviewer.models.intents.review.primary'],
+      locations: ['sessions.conv-1.modelOverride'],
     }],
     sync: { refreshing: false, lastSuccessAt: 1_750_000_000_000 },
   };
   const container = document.createElement('div');
   root = createRoot(container);
-  await act(async () => root!.render(<MemoryRouter><ModelCatalogStatus /></MemoryRouter>));
+  await act(async () => root!.render(<MemoryRouter><ModelCatalogStatus showCapabilities={false} embedded /></MemoryRouter>));
 
-  expect(container.textContent).toContain('Unavailable');
-  expect(container.textContent).toContain('Adjust configuration');
-  expect(container.textContent).toContain('Agent reviewer');
-  expect(container.querySelector('a[href="/capabilities/agents/reviewer"]')).not.toBeNull();
+  expect(container.textContent).not.toContain('codex');
+  expect(container.textContent).not.toMatch(/Unavailable|不可用/);
   expect(container.querySelector('[role="alert"]')).toBeNull();
 });
 

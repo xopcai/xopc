@@ -13,6 +13,13 @@ enum XopcLinkPathKind: String, Codable, Sendable {
     case directIpv4 = "direct_ipv4"
     case relay
     case unknown
+
+    var isDirect: Bool {
+        switch self {
+        case .directLan, .directIpv6, .directIpv4: true
+        case .relay, .unknown: false
+        }
+    }
 }
 
 struct XopcLinkPathSnapshot: Codable, Equatable, Sendable {

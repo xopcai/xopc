@@ -100,16 +100,5 @@
     "loadFailed": "The plugin panel failed to load.",
     "loadFailedConnectionHint": "If the frame shows “connection refused”, start the xopc gateway (and if you use Vite for web/, match the proxy target in web/vite.config.ts).",
     "retryLoad": "Reload panel"
-  },
-  "extensionDebug": {
-    "nav": "Plugin debug",
-    "title": "Plugin debug",
-    "subtitle": "Inspect discovered plugins and their declared permissions.",
-    "listHeading": "Plugins from gateway",
-    "colId": "ID",
-    "colName": "Name",
-    "colPermissions": "Manifest permissions",
-    "futureHeading": "Coming later",
-    "futureBody": "PostMessage capture, per-plugin storage preview, and live permission overrides are planned for a future iteration."
   }
 }

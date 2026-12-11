@@ -108,6 +108,7 @@ internal interface RealtimeGatewayAdapter {
   fun request(path: String, method: String = "GET", body: String = "", expectedGatewayId: String? = null): String
   fun activeVerifiedOrigin(): String
   fun connectionProof(origin: String, path: String, ticket: String): String
+  fun selectBestRoute(forceFailover: Boolean = false): Boolean = false
   suspend fun probeLinkHealth(origin: String, expectedGatewayId: String): Boolean {
     request("/api/health", expectedGatewayId = expectedGatewayId)
     return true
@@ -124,6 +125,9 @@ private class SessionGatewayAdapter(private val gateway: GatewaySession, http: O
   override fun activeVerifiedOrigin(): String = gateway.activeVerifiedOrigin()
   override fun connectionProof(origin: String, path: String, ticket: String): String =
     DeviceRequestProof.connection(origin, path, ticket)
+
+  override fun selectBestRoute(forceFailover: Boolean): Boolean =
+    gateway.evaluateBestRoute(gateway.currentNetworkEnvironment(), forceFailover)
 
   override suspend fun probeLinkHealth(origin: String, expectedGatewayId: String): Boolean {
     if (gateway.currentProfile()?.gatewayId != expectedGatewayId) return false
@@ -767,6 +771,9 @@ internal class RealtimeClient internal constructor(
     val clientId = "android:${profile.deviceId}"
     val displayName = "xopc Android"
     val origin = runInterruptible(ioDispatcher) {
+      if (failureCount > 0 || recovering) {
+        runCatching { hostGateway.selectBestRoute(forceFailover = true) }
+      }
       hostGateway.request("/api/health", expectedGatewayId = profile.gatewayId)
       hostGateway.activeVerifiedOrigin()
     }
