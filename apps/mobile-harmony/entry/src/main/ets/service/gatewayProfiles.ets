@@ -66,13 +66,14 @@ export class XopcGatewayProfiles {
     await this.commit({ profiles: this.catalog.profiles, activeGatewayId: gatewayId });
   }
 
-  async setActiveRoute(gatewayId: string, routeId: string): Promise<XopcProfile> {
+  async setActiveRoute(gatewayId: string, routeId: string, pinnedRoute?: boolean): Promise<XopcProfile> {
     const current = this.active();
     if (!current || current.gatewayId !== gatewayId) throw new Error('GATEWAY_CHANGED');
     if (!current.routes.some((route: XopcRoute): boolean => route.id === routeId)) throw new Error('NO_VERIFIED_ROUTE');
     const selected: XopcProfile = {
       gatewayId: current.gatewayId, name: current.name, gatewayPublicKey: current.gatewayPublicKey,
-      deviceId: current.deviceId, routes: current.routes, activeRouteId: routeId
+      deviceId: current.deviceId, routes: current.routes, activeRouteId: routeId,
+      pinnedRoute: pinnedRoute !== undefined ? pinnedRoute : current.pinnedRoute
     };
     await this.commit({ profiles: this.catalog.profiles.map((profile: XopcProfile): XopcProfile =>
       profile.gatewayId === gatewayId ? selected : profile), activeGatewayId: gatewayId });

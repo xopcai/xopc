@@ -22,6 +22,7 @@ import {
   XOPC_REALTIME_PROTOCOL_VERSION, XopcCursors, XopcSubscriptionState, XopcTransportState
 } from '../common/realtimeProtocol';
 import { APP_PROVIDER_ID, APP_PROVIDER_JSON } from '../common/deviceToolCatalog';
+import { XopcNetworkEnvironment } from '../model/gateway';
 import {
   XopcEndpointHello, XopcEndpointRegistration, XopcTicketRequest, XopcTicket, XopcPayload,
   XopcHello, XopcFrame, XopcTurnClaim, XopcReady, XopcEvent, XopcGap, XopcRealtimeError,
@@ -51,6 +52,7 @@ export class XopcRealtimeClient {
   private silentCheckTimer: number = -1;
   private stabilityTimer: number = -1;
   private networkLossTimer: number = -1;
+  private routeEvalTimer: number = -1;
   private errorRetryTimer: number = -1;
   private networkWatch?: connection.NetConnection;
   private networkId?: number;
@@ -458,15 +460,50 @@ export class XopcRealtimeClient {
     try { return connection.getDefaultNetSync().netId; } catch (_) { return undefined; }
   }
 
+  private classifyNetworkEnvironment(handle?: connection.NetHandle): XopcNetworkEnvironment {
+    try {
+      const target = handle ?? connection.getDefaultNetSync();
+      if (!target || !target.netId) return 'offline';
+      const caps = connection.getNetCapabilitiesSync(target);
+      const types = caps.bearerTypes ?? [];
+      if (types.includes(connection.NetBearType.BEARER_WIFI) || types.includes(connection.NetBearType.BEARER_ETHERNET)) {
+        return 'wifi';
+      }
+      if (types.includes(connection.NetBearType.BEARER_CELLULAR)) {
+        return 'cellular';
+      }
+      return 'other';
+    } catch (_) {
+      return this.currentNetworkStatus() === 'offline' ? 'offline' : 'other';
+    }
+  }
+
+  private scheduleBestRouteEvaluation(environment: XopcNetworkEnvironment): void {
+    clearTimeout(this.routeEvalTimer);
+    this.routeEvalTimer = -1;
+    if (environment === 'offline' || this.stopped) return;
+    const generation = this.generation;
+    this.routeEvalTimer = setTimeout((): void => {
+      this.routeEvalTimer = -1;
+      if (this.stopped || generation !== this.generation) return;
+      void gatewaySession.evaluateBestRoute(environment, false).then((switched: boolean): void => {
+        if (switched && !this.stopped && generation === this.generation) {
+          this.restartConnection(true);
+        }
+      });
+    }, 700);
+  }
+
   private watchNetwork(): void {
     try {
       const watcher = connection.createNetConnection();
       this.networkWatch = watcher;
       this.networkId = this.defaultNetworkId();
+      gatewaySession.updateNetworkEnvironment(this.classifyNetworkEnvironment());
       watcher.on('netAvailable', (handle: connection.NetHandle): void => {
         if (this.networkWatch !== watcher || !handle.netId) return;
         clearTimeout(this.networkLossTimer); this.networkLossTimer = -1;
-        this.networkChanged(handle.netId);
+        this.networkChanged(handle.netId, handle);
       });
       watcher.on('netLost', (handle: connection.NetHandle): void => {
         if (this.networkWatch !== watcher || (this.networkId !== undefined && handle.netId !== this.networkId)) return;
@@ -494,15 +531,18 @@ export class XopcRealtimeClient {
     }, 400);
   }
 
-  private networkChanged(id: number): void {
+  private networkChanged(id: number, handle?: connection.NetHandle): void {
     if (id === this.networkId) return;
     const previous = this.networkId;
     this.networkId = id;
+    const environment: XopcNetworkEnvironment = id === 0 ? 'offline' : this.classifyNetworkEnvironment(handle);
+    gatewaySession.updateNetworkEnvironment(environment);
     if (xopcLinkTransport.hasActiveRuntime()) {
       xopcLinkTransport.scheduleNetworkChanged();
     }
     const status = this.currentNetworkStatus();
     if (status === 'offline') {
+      clearTimeout(this.routeEvalTimer); this.routeEvalTimer = -1;
       if (this.ready && this.socket) {
         this.probeRoute('network-changed');
       } else {
@@ -516,6 +556,7 @@ export class XopcRealtimeClient {
     }
     if (this.ready && this.socket) {
       this.probeRoute('network-changed');
+      this.scheduleBestRouteEvaluation(environment);
     } else if (previous !== undefined || this.reconnectTimer !== -1 || this.transportPhase === 'offline') {
       this.restartConnection(true);
     }
@@ -527,6 +568,7 @@ export class XopcRealtimeClient {
 
   private stopNetworkWatch(): void {
     clearTimeout(this.networkLossTimer); this.networkLossTimer = -1;
+    clearTimeout(this.routeEvalTimer); this.routeEvalTimer = -1;
     const watcher = this.networkWatch;
     this.networkWatch = undefined; this.networkId = undefined;
     if (watcher) this.unregisterNetworkWatch(watcher);
@@ -632,8 +674,12 @@ export class XopcRealtimeClient {
       if (!profile) throw new Error('NOT_PAIRED');
       let health: string = '';
       if (recovering || !this.activeOriginSafe()) {
-        // Resolve a reachable route with a read before requesting a one-time ticket.
+        // Resolve the best reachable route via environment-aware Happy Eyeballs before requesting a one-time ticket.
         phase = 'route';
+        if (recovering) {
+          await gatewaySession.evaluateBestRoute(this.classifyNetworkEnvironment(), true);
+          if (generation !== this.generation) return;
+        }
         health = await gatewaySession.request('/api/health');
         if (generation !== this.generation) return;
       }

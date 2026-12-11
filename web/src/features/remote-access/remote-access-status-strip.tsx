@@ -168,7 +168,7 @@ export function RemoteAccessStatusStrip({ onOpenTab }: { onOpenTab: (tab: Remote
   ];
 
   return (
-    <div className="grid gap-1 rounded-xl bg-surface-hover/20 p-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+    <div className="grid gap-1.5 rounded-xl bg-surface-hover/20 p-1.5 sm:grid-cols-2 lg:grid-cols-3">
       {items.map((item) => {
         const Icon = item.icon;
         return (
@@ -177,17 +177,17 @@ export function RemoteAccessStatusStrip({ onOpenTab }: { onOpenTab: (tab: Remote
             type="button"
             onClick={() => onOpenTab(item.tab)}
             className={cn(
-              'flex items-start gap-3 rounded-lg bg-surface-base/45 px-2 py-3 text-left transition-colors',
+              'flex items-start gap-3 rounded-lg bg-surface-base/45 px-3 py-3 text-left transition-colors',
               'hover:bg-surface-hover/30',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
             )}
           >
-            <span className="flex size-8 shrink-0 items-center justify-center text-fg-muted">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-hover/60 text-fg-muted">
               <Icon className="size-4" strokeWidth={1.75} aria-hidden />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-1.5">
-                <span className="truncate text-sm font-medium text-fg">{item.title}</span>
+              <span className="flex flex-wrap items-center gap-1.5">
+                <span className="text-sm font-medium text-fg">{item.title}</span>
                 {item.recommended ? (
                   <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium leading-none text-accent-fg">
                     {g.recommended}

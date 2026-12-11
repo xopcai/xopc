@@ -22,7 +22,6 @@ import {
   loadTaskDetailPage,
   loadProjectDetailPage,
   loadProjectsPage,
-  loadExtensionDebugPage,
   loadExtensionPage,
   loadExtensionSettingsPage,
   loadLogsPage,
@@ -75,9 +74,6 @@ const ComputerSettingsPage = lazy(() => loadComputerSettingsPage().then(m => ({ 
 const ExtensionPage = lazy(() => loadExtensionPage().then((m) => ({ default: m.ExtensionPage })));
 const ExtensionSettingsPage = lazy(() =>
   loadExtensionSettingsPage().then((m) => ({ default: m.ExtensionSettingsPage })),
-);
-const ExtensionDebugPage = lazy(() =>
-  loadExtensionDebugPage().then((m) => ({ default: m.ExtensionDebugPage })),
 );
 const SharePreviewPage = lazy(() => loadSharePreviewPage().then((m) => ({ default: m.SharePreviewPage })));
 const DesktopPetPage = lazy(() => import('@/pages/desktop-pet').then((m) => ({ default: m.DesktopPetPage })));
@@ -467,14 +463,6 @@ const router = createHashRouter([
             element: (
               <Suspense fallback={<SettingsRouteFallback />}>
                 <CapabilitiesSettingsPanel />
-              </Suspense>
-            ),
-          },
-          {
-            path: 'extensions/debug',
-            element: (
-              <Suspense fallback={<SettingsRouteFallback />}>
-                <ExtensionDebugPage />
               </Suspense>
             ),
           },
