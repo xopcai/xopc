@@ -643,10 +643,17 @@ export class AgentManager implements AgentInstanceGateway {
   expandSkillTextForSession(conversationId: string, text: string, agentId?: string): string {
     const trimmed = text.trimStart();
     if (!trimmed.startsWith('/skill:')) return text;
-    const rt = this.getWorkspaceRuntimeForSession(conversationId);
     const inst = this.agents.get(conversationId);
-    const skillAllowlist = agentId
-      ? resolveEffectiveAgentProfile(agentId).skillsAllowlist
+    const normalizedAgentId = agentId?.trim().toLowerCase() || undefined;
+    const rt = normalizedAgentId
+      ? this.workspaceRuntimes.getOrCreate(
+          this.getResolvedWorkspaceForSession(conversationId),
+          normalizedAgentId,
+          this.projectIdForSession(conversationId),
+        )
+      : this.getWorkspaceRuntimeForSession(conversationId);
+    const skillAllowlist = normalizedAgentId
+      ? this.materializeSkillAllowlist(resolveEffectiveAgentProfile(normalizedAgentId), rt).skillsAllowlist
       : inst?.effectiveProfile.skillsAllowlist;
     return rt.skillManager.expandCommand(trimmed, {
       skillAllowlist,

@@ -3,16 +3,26 @@ export type ProductDomainId = 'work' | 'space' | 'capabilities' | 'apps' | 'me';
 export type ProductSectionId =
   'work-overview' | 'work-calendar' | 'work-tasks' | 'work-projects' | 'work-automations' | 'space-files' | 'space-notes' | 'capabilities-agents' | 'capabilities-skills' | 'capabilities-connectors' | 'capabilities-devices' | 'capabilities-channels' | 'capabilities-extensions' | 'apps-library' | 'me-overview';
 
-type ProductSectionDefinition = {
+export type ProductSectionDefinition = {
   id: ProductSectionId;
   domain: ProductDomainId;
   path: string;
 };
 
-type ProductDomainDefinition = {
+export type ProductDomainDefinition = {
   id: ProductDomainId;
   path: string;
   sections: readonly ProductSectionDefinition[];
+};
+
+export type FlatNavGroupId = 'work' | 'space' | 'capabilities' | 'apps';
+export type FlatNavSectionId = Exclude<ProductSectionId, 'me-overview'>;
+
+export type FlatNavEntry = {
+  id: `nav:${FlatNavSectionId}`;
+  sectionId: FlatNavSectionId;
+  group: FlatNavGroupId;
+  path: string;
 };
 
 export const WORK_PATH = '/work';
@@ -87,7 +97,7 @@ export function productDomainAtPath(pathname: string): ProductDomainId | null {
 export function productSectionAtLocation(pathname: string, _search = ''): ProductSectionId | null {
   if (isPath(pathname, WORK_PATH)) return 'work-overview';
   if (isPath(pathname, '/calendar')) return 'work-calendar';
-  if (pathname === '/tasks') return 'work-tasks';
+  if (isPath(pathname, '/tasks')) return 'work-tasks';
   if (isPath(pathname, '/projects')) return 'work-projects';
   if (isPath(pathname, '/automations')) return 'work-automations';
 
@@ -103,6 +113,43 @@ export function productSectionAtLocation(pathname: string, _search = ''): Produc
       : capabilitySections[0].id;
   }
   return null;
+}
+
+export const FLAT_NAV_GROUPS: readonly FlatNavGroupId[] = ['work', 'space', 'capabilities', 'apps'] as const;
+
+export const FLAT_SIDEBAR_NAV_ENTRIES: readonly FlatNavEntry[] = [
+  // Default visible items ordered by daily frequency
+  { id: 'nav:work-overview', sectionId: 'work-overview', group: 'work', path: WORK_PATH },
+  { id: 'nav:work-tasks', sectionId: 'work-tasks', group: 'work', path: '/tasks' },
+  { id: 'nav:space-notes', sectionId: 'space-notes', group: 'space', path: '/notes' },
+  { id: 'nav:space-files', sectionId: 'space-files', group: 'space', path: '/space' },
+  // Default overflow items (grouped cleanly in "More")
+  { id: 'nav:work-projects', sectionId: 'work-projects', group: 'work', path: '/projects' },
+  { id: 'nav:work-calendar', sectionId: 'work-calendar', group: 'work', path: '/calendar' },
+  { id: 'nav:work-automations', sectionId: 'work-automations', group: 'work', path: '/automations' },
+  { id: 'nav:capabilities-extensions', sectionId: 'capabilities-extensions', group: 'capabilities', path: '/capabilities/extensions' },
+  { id: 'nav:capabilities-skills', sectionId: 'capabilities-skills', group: 'capabilities', path: '/capabilities/skills' },
+  { id: 'nav:capabilities-connectors', sectionId: 'capabilities-connectors', group: 'capabilities', path: '/capabilities/connectors' },
+  { id: 'nav:capabilities-agents', sectionId: 'capabilities-agents', group: 'capabilities', path: '/capabilities/agents' },
+  { id: 'nav:capabilities-devices', sectionId: 'capabilities-devices', group: 'capabilities', path: '/capabilities/devices' },
+  { id: 'nav:capabilities-channels', sectionId: 'capabilities-channels', group: 'capabilities', path: '/capabilities/channels' },
+  { id: 'nav:apps-library', sectionId: 'apps-library', group: 'apps', path: '/apps' },
+] as const;
+
+export const MOBILE_PRIMARY_SECTIONS: readonly ProductSectionId[] = [
+  'work-overview',
+  'work-tasks',
+  'space-notes',
+  'space-files',
+  'me-overview',
+] as const;
+
+const PRODUCT_SECTIONS_BY_ID = new Map<ProductSectionId, ProductSectionDefinition>(
+  PRODUCT_DOMAINS.flatMap((domain) => domain.sections.map((section) => [section.id, section] as const)),
+);
+
+export function productSectionDefinition(id: ProductSectionId): ProductSectionDefinition {
+  return PRODUCT_SECTIONS_BY_ID.get(id)!;
 }
 
 export function productDomainDefinition(id: ProductDomainId): ProductDomainDefinition {

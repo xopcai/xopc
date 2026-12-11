@@ -12,7 +12,7 @@ import { createConversation } from '../../storage/sqlite/conversation-repository
 import { closeXopcDatabase, openXopcDatabase, getSqliteDatabase } from '../../storage/sqlite/index.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
 import { archiveSpaceGeneratedMedia, archiveSpaceTaskDelivery } from '../ingest.js';
-import { changeSpaceItem, findSpaceArtifact, findSpaceTaskDelivery, getSpaceItem, listSpaceItems, purgeSpaceItem, readSpaceContent, saveSpaceReply, saveSpaceVersion } from '../repository.js';
+import { changeSpaceItem, findSavedSpaceRepliesByEntryIds, findSpaceArtifact, findSpaceTaskDelivery, getSpaceItem, listSpaceItems, purgeSpaceItem, readSpaceContent, saveSpaceReply, saveSpaceVersion } from '../repository.js';
 import { SpaceWorker } from '../worker.js';
 
 function pdfWithText(text: string): Buffer {
@@ -212,5 +212,46 @@ describe('Space', () => {
     expect(detail.currentVersion.id).toBe(detail.versions[0].id);
     expect(findSpaceTaskDelivery('delivery-three')?.versionId).toBe(detail.currentVersion.id);
     expect(await new Response((await readSpaceContent(item.id, detail.versions[1].id))!.body).text()).toBe('Second report');
+  });
+
+  it('saves by turnId across trailing thinking/tool entries and maps saved entries back for history', async () => {
+    const turnId = 'turn-multi-step';
+    appendTranscriptEntry(conversationId, {
+      role: 'assistant',
+      turnId,
+      content: [
+        { type: 'text', text: 'Checking files first...' },
+        { type: 'toolCall', id: 'tc-1', name: 'read_file', arguments: {} },
+      ],
+      timestamp: 1,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+    const finalReply = appendTranscriptEntry(conversationId, {
+      role: 'assistant',
+      turnId,
+      content: [{ type: 'text', text: '# Summary\n\nAll checks passed.' }],
+      timestamp: 2,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+    const trailingThinking = appendTranscriptEntry(conversationId, {
+      role: 'assistant',
+      turnId,
+      content: [{ type: 'thinking', thinking: 'Final reflection' }],
+      timestamp: 3,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+
+    const byTurn = saveSpaceReply(conversationId, { turnId });
+    expect(byTurn).toBeTruthy();
+    expect(saveSpaceReply(conversationId, finalReply.entry_id)).toBe(byTurn);
+    expect(saveSpaceReply(conversationId, trailingThinking.entry_id)).toBe(byTurn);
+
+    const saved = getSpaceItem(byTurn!)!;
+    expect(saved.title).toBe('Summary');
+    expect(await new Response((await readSpaceContent(saved.id, saved.currentVersion.id))!.body).text()).toBe('# Summary\n\nAll checks passed.');
+
+    const lookup = findSavedSpaceRepliesByEntryIds([finalReply.entry_id, trailingThinking.entry_id]);
+    expect(lookup.get(finalReply.entry_id)).toBe(byTurn);
+    expect(lookup.has(trailingThinking.entry_id)).toBe(false);
+
+    expect(changeSpaceItem(saved.id, saved.revision, { trash: true })).toBe('ok');
+    expect(findSavedSpaceRepliesByEntryIds([finalReply.entry_id]).size).toBe(0);
   });
 });

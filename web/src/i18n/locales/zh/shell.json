@@ -71,7 +71,16 @@
       "capabilities-extensions": "插件",
       "apps-library": "应用工坊",
       "me-overview": "我的"
-    }
+    },
+    "pinToSidebar": "放到左侧导航",
+    "moveToMore": "收进「更多」",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "resetSidebarOrder": "恢复默认导航",
+    "dropToMore": "松手收进「更多」",
+    "navReorderedAria": "已将「{{label}}」移至第 {{position}} 位",
+    "navMovedToMoreAria": "已将「{{label}}」收进「更多」",
+    "navResetAria": "已恢复默认左侧导航"
   },
   "token": {
     "title": "需要身份验证",

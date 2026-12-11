@@ -12,8 +12,8 @@ export const SpacePatchSchema = z.object({
 
 export const SpaceSaveReplySchema = z.object({
   conversationId: z.string().min(1).max(160),
-  entryId: z.string().min(1).max(160).optional(),
-  turnId: z.string().min(1).max(160).optional(),
+  entryId: z.string().min(1).max(256).optional(),
+  turnId: z.string().min(1).max(256).optional(),
 }).strict().refine(input => Boolean(input.entryId) !== Boolean(input.turnId));
 
 export const SpaceSaveVersionSchema = z.object({

@@ -16,21 +16,20 @@ import {
 } from '@/features/chat/composer/composer-input-history';
 import type { ResetEditorOptions } from '@/features/chat/composer/composer.types';
 
-export function useComposerInputHistoryWalk(opts: {
-  conversationId: string | null;
+export function useInputHistoryWalk(opts: {
+  scopeKey: string | null;
+  getHistory: () => readonly string[];
   editorRef: MutableRefObject<HTMLDivElement | null>;
   valueRef: MutableRefObject<string>;
   resetEditor: (opts?: ResetEditorOptions) => void;
   onWireInput: (wire: string, caret: number) => void;
 }): {
-  onUserTextCommitted: (text: string, targetConversationId?: string) => void;
+  clearWalk: () => void;
   onWireInputClearWalk: (wire: string, caret: number) => void;
   tryInputHistoryArrow: (dir: 'up' | 'down') => boolean;
 } {
-  const { conversationId, editorRef, valueRef, resetEditor, onWireInput } = opts;
+  const { scopeKey, getHistory, editorRef, valueRef, resetEditor, onWireInput } = opts;
 
-  const activeConversationRef = useRef(conversationId);
-  activeConversationRef.current = conversationId;
   const walkRef = useRef<{ index: number; stash: string } | null>(null);
 
   const clearWalk = useCallback(() => {
@@ -39,34 +38,7 @@ export function useComposerInputHistoryWalk(opts: {
 
   useEffect(() => {
     clearWalk();
-  }, [conversationId, clearWalk]);
-
-  useEffect(() => {
-    if (conversationId) void loadComposerInputHistory(conversationId, true);
-    const onAppend = (event: Event) => {
-      if (applyComposerHistoryAppended((event as CustomEvent).detail) === conversationId) clearWalk();
-    };
-    const onClear = (event: Event) => {
-      if (applyComposerHistoryCleared((event as CustomEvent).detail) === conversationId) clearWalk();
-    };
-    const onReconnect = () => { if (conversationId) void loadComposerInputHistory(conversationId, true); };
-    window.addEventListener('composer-history-appended', onAppend);
-    window.addEventListener('composer-history-cleared', onClear);
-    window.addEventListener('gateway-realtime-connected', onReconnect);
-    return () => {
-      window.removeEventListener('composer-history-appended', onAppend);
-      window.removeEventListener('composer-history-cleared', onClear);
-      window.removeEventListener('gateway-realtime-connected', onReconnect);
-    };
-  }, [conversationId, clearWalk]);
-
-  const onUserTextCommitted = useCallback(
-    (text: string, targetConversationId = conversationId) => {
-      if (targetConversationId && !parseUserTurnDocument(text)) recordComposerInputHistory(targetConversationId, text);
-      if (targetConversationId === activeConversationRef.current) clearWalk();
-    },
-    [conversationId, clearWalk],
-  );
+  }, [scopeKey, clearWalk]);
 
   const onWireInputClearWalk = useCallback(
     (wire: string, caret: number) => {
@@ -78,8 +50,8 @@ export function useComposerInputHistoryWalk(opts: {
 
   const tryInputHistoryArrow = useCallback(
     (dir: 'up' | 'down'): boolean => {
-      if (!conversationId) return false;
-      const history = getComposerInputHistory(conversationId);
+      if (!scopeKey) return false;
+      const history = getHistory();
       if (history.length === 0) return false;
 
       const walk = walkRef.current;
@@ -117,7 +89,67 @@ export function useComposerInputHistoryWalk(opts: {
       resetEditor({ nextText: line, caretOffset: line.length, focus: true });
       return true;
     },
-    [conversationId, editorRef, valueRef, resetEditor],
+    [scopeKey, getHistory, editorRef, valueRef, resetEditor],
+  );
+
+  return { clearWalk, onWireInputClearWalk, tryInputHistoryArrow };
+}
+
+export function useComposerInputHistoryWalk(opts: {
+  conversationId: string | null;
+  editorRef: MutableRefObject<HTMLDivElement | null>;
+  valueRef: MutableRefObject<string>;
+  resetEditor: (opts?: ResetEditorOptions) => void;
+  onWireInput: (wire: string, caret: number) => void;
+}): {
+  onUserTextCommitted: (text: string, targetConversationId?: string) => void;
+  onWireInputClearWalk: (wire: string, caret: number) => void;
+  tryInputHistoryArrow: (dir: 'up' | 'down') => boolean;
+} {
+  const { conversationId, editorRef, valueRef, resetEditor, onWireInput } = opts;
+
+  const activeConversationRef = useRef(conversationId);
+  activeConversationRef.current = conversationId;
+
+  const getHistory = useCallback(
+    () => (conversationId ? getComposerInputHistory(conversationId) : []),
+    [conversationId],
+  );
+
+  const { clearWalk, onWireInputClearWalk, tryInputHistoryArrow } = useInputHistoryWalk({
+    scopeKey: conversationId,
+    getHistory,
+    editorRef,
+    valueRef,
+    resetEditor,
+    onWireInput,
+  });
+
+  useEffect(() => {
+    if (conversationId) void loadComposerInputHistory(conversationId, true);
+    const onAppend = (event: Event) => {
+      if (applyComposerHistoryAppended((event as CustomEvent).detail) === conversationId) clearWalk();
+    };
+    const onClear = (event: Event) => {
+      if (applyComposerHistoryCleared((event as CustomEvent).detail) === conversationId) clearWalk();
+    };
+    const onReconnect = () => { if (conversationId) void loadComposerInputHistory(conversationId, true); };
+    window.addEventListener('composer-history-appended', onAppend);
+    window.addEventListener('composer-history-cleared', onClear);
+    window.addEventListener('gateway-realtime-connected', onReconnect);
+    return () => {
+      window.removeEventListener('composer-history-appended', onAppend);
+      window.removeEventListener('composer-history-cleared', onClear);
+      window.removeEventListener('gateway-realtime-connected', onReconnect);
+    };
+  }, [conversationId, clearWalk]);
+
+  const onUserTextCommitted = useCallback(
+    (text: string, targetConversationId = conversationId) => {
+      if (targetConversationId && !parseUserTurnDocument(text)) recordComposerInputHistory(targetConversationId, text);
+      if (targetConversationId === activeConversationRef.current) clearWalk();
+    },
+    [conversationId, clearWalk],
   );
 
   return { onUserTextCommitted, onWireInputClearWalk, tryInputHistoryArrow };

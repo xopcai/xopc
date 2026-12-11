@@ -80,6 +80,7 @@ type SideChatPaneState = StoredState & {
   claimPendingCreate: (parentConversationId: string, requestId: string) => PendingCreate | null;
   finishCreate: (parentConversationId: string, requestId: string) => void;
   addTab: (tab: SideChatTab, activate?: boolean) => void;
+  reorderTabs: (draggedId: string, targetId: string, position: 'before' | 'after') => void;
   removeTab: (id: string) => void;
   setActive: (id: string) => void;
   setTabStatus: (id: string, status: { waiting: boolean; disconnected: boolean; unread: boolean }) => void;
@@ -196,6 +197,21 @@ export const useSideChatStore = create<SideChatPaneState>((set, get) => {
           [tab.parentConversationId]: { ...current, activeId: tab.id, open: true },
         },
       });
+    },
+    reorderTabs: (draggedId, targetId, position) => {
+      if (!draggedId || !targetId || draggedId === targetId) return;
+      const current = get().tabs;
+      const fromIndex = current.findIndex((tab) => tab.id === draggedId);
+      const targetIndex = current.findIndex((tab) => tab.id === targetId);
+      if (fromIndex < 0 || targetIndex < 0) return;
+      if (current[fromIndex].parentConversationId !== current[targetIndex].parentConversationId) return;
+      const tabs = [...current];
+      const [moved] = tabs.splice(fromIndex, 1);
+      const nextTargetIndex = tabs.findIndex((tab) => tab.id === targetId);
+      const insertIndex = position === 'before' ? nextTargetIndex : nextTargetIndex + 1;
+      if (insertIndex === fromIndex) return;
+      tabs.splice(insertIndex, 0, moved);
+      commit({ tabs });
     },
     removeTab: (id) => {
       const removed = get().tabs.find((tab) => tab.id === id);

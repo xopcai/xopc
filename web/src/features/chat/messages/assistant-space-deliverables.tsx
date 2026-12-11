@@ -1,5 +1,5 @@
 import { resultReferenceId, resultReferenceVersion } from '@xopcai/gateway-contract';
-import { Check } from 'lucide-react';
+import { Archive, ArrowUpRight, Check, FileText } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 import type { Message } from '@/features/chat/messages/messages.types';
@@ -47,6 +47,7 @@ export function AssistantSpaceDeliverables({
   message,
   personal,
   spaceId,
+  savedNoteHref,
   conversationId,
   language,
   readonly,
@@ -56,6 +57,7 @@ export function AssistantSpaceDeliverables({
   message: Message;
   personal: boolean;
   spaceId?: string;
+  savedNoteHref?: string;
   conversationId?: string | null;
   language: StoredLanguage;
   readonly: boolean;
@@ -67,7 +69,7 @@ export function AssistantSpaceDeliverables({
   )?.filter((file) => file.availability === 'available' && file.uri?.startsWith('media://outbound/')
     && !excludeArtifactIds?.includes(file.artifactId));
 
-  const showLinks = Boolean(spaceId || message.taskResultDelivery || spaceDeliverables?.length);
+  const showLinks = Boolean(spaceId || savedNoteHref || message.taskResultDelivery || spaceDeliverables?.length);
   const showFollowUp = Boolean(!personal && message.taskResultDelivery && conversationId);
 
   if (!showLinks && !showFollowUp) return null;
@@ -75,13 +77,27 @@ export function AssistantSpaceDeliverables({
   return (
     <>
       {showLinks ? (
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           {spaceId ? (
             <Link
               to={`/space?item=${encodeURIComponent(spaceId)}`}
-              className="rounded-lg px-2 py-1 text-xs text-accent-fg hover:bg-surface-hover"
+              data-saved-space-link
+              className="inline-flex items-center gap-1.5 rounded-lg border border-edge-subtle bg-surface-grouped px-2.5 py-1 text-xs font-medium text-accent-fg transition-colors hover:border-edge hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
-              {language === 'zh' ? '在资料库中查看回复' : 'View reply in Space'}
+              <Archive className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+              <span>{language === 'zh' ? '已存到资料库 · 查看' : 'Saved to Space · View'}</span>
+              <ArrowUpRight className="size-3.5 shrink-0" strokeWidth={1.9} aria-hidden />
+            </Link>
+          ) : null}
+          {savedNoteHref ? (
+            <Link
+              to={savedNoteHref}
+              data-saved-note-link
+              className="inline-flex items-center gap-1.5 rounded-lg border border-edge-subtle bg-surface-grouped px-2.5 py-1 text-xs font-medium text-accent-fg transition-colors hover:border-edge hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <FileText className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+              <span>{language === 'zh' ? '已存为笔记 · 查看' : 'Saved as note · View'}</span>
+              <ArrowUpRight className="size-3.5 shrink-0" strokeWidth={1.9} aria-hidden />
             </Link>
           ) : null}
           {message.taskResultDelivery && !spaceDeliverables?.length ? (

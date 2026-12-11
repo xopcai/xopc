@@ -1003,4 +1003,135 @@ describe('SideChatConversation composer', () => {
     expect(container.textContent).toContain('text only');
   });
 
+  it('cycles previously sent user messages with ArrowUp/ArrowDown like main chat and restores the stashed draft', async () => {
+    getSideChatMessages.mockResolvedValue([
+      { role: 'user', content: [{ type: 'text', text: 'first prompt' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'first reply' }] },
+      { role: 'user', content: [{ type: 'text', text: 'second prompt' }] },
+      { role: 'user', content: [{ type: 'text', text: 'second prompt' }] },
+    ]);
+    await renderConversation();
+
+    const input = await typeDraft('unsent draft');
+    expect(input).not.toBeNull();
+
+    const pressKey = async (key: string, init: KeyboardEventInit = {}) => {
+      let event!: KeyboardEvent;
+      await act(async () => {
+        event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+        input?.dispatchEvent(event);
+      });
+      return event;
+    };
+
+    const setCaret = (offset: number) => {
+      const textNode = input?.firstChild;
+      const range = document.createRange();
+      if (textNode && textNode.nodeType === Node.TEXT_NODE) {
+        range.setStart(textNode, offset);
+        range.collapse(true);
+      } else if (input) {
+        range.setStart(input, 0);
+        range.collapse(true);
+      }
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    };
+
+    // Caret not at offset 0 -> ArrowUp must not hijack cursor navigation.
+    setCaret('unsent draft'.length);
+    const ignored = await pressKey('ArrowUp');
+    expect(ignored.defaultPrevented).toBe(false);
+    expect(input?.textContent).toBe('unsent draft');
+
+    // Caret at offset 0 -> ArrowUp enters history walk (consecutive duplicates collapsed).
+    setCaret(0);
+    const up1 = await pressKey('ArrowUp');
+    expect(up1.defaultPrevented).toBe(true);
+    expect(input?.textContent).toBe('second prompt');
+
+    const up2 = await pressKey('ArrowUp');
+    expect(up2.defaultPrevented).toBe(true);
+    expect(input?.textContent).toBe('first prompt');
+
+    // Past oldest stays pinned at oldest and still prevents default.
+    const up3 = await pressKey('ArrowUp');
+    expect(up3.defaultPrevented).toBe(true);
+    expect(input?.textContent).toBe('first prompt');
+
+    const down1 = await pressKey('ArrowDown');
+    expect(down1.defaultPrevented).toBe(true);
+    expect(input?.textContent).toBe('second prompt');
+
+    // Stepping down past newest restores the stashed draft.
+    const down2 = await pressKey('ArrowDown');
+    expect(down2.defaultPrevented).toBe(true);
+    expect(input?.textContent).toBe('unsent draft');
+
+    // Walking is now cleared; further ArrowDown does nothing.
+    const down3 = await pressKey('ArrowDown');
+    expect(down3.defaultPrevented).toBe(false);
+
+    // IME composition must not trigger history walk.
+    setCaret(0);
+    const imeUp = await pressKey('ArrowUp', { isComposing: true });
+    expect(imeUp.defaultPrevented).toBe(false);
+    expect(input?.textContent).toBe('unsent draft');
+  });
+
+  it('keeps active history walk across streaming deltas, clears walk on typing, and excludes failed sends', async () => {
+    sendSideChatInput
+      .mockResolvedValueOnce({ runId: 'run-1', delivery: 'next' })
+      .mockRejectedValueOnce(new Error('network down'));
+    await renderConversation();
+
+    const input = await typeDraft('sent once');
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(input?.textContent).toBe('');
+
+    // Start walking while assistant is streaming.
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    });
+    expect(input?.textContent).toBe('sent once');
+
+    // Assistant deltas must not reset the active walk.
+    await act(async () => {
+      realtime.onEvent?.({ event: 'assistant_delta', data: { payload: { messageId: 'm1', delta: 'streaming...' } } });
+    });
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    });
+    expect(input?.textContent).toBe('');
+
+    // Recall again, then edit manually: typing clears the walk so ArrowDown does not wipe edits.
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    });
+    expect(input?.textContent).toBe('sent once');
+    await typeDraft('sent once edited');
+    let downAfterEdit!: KeyboardEvent;
+    await act(async () => {
+      downAfterEdit = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
+      input?.dispatchEvent(downAfterEdit);
+    });
+    expect(downAfterEdit.defaultPrevented).toBe(false);
+    expect(input?.textContent).toBe('sent once edited');
+
+    // A failed steer restores the draft and does not pollute history with the failed prompt.
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(input?.textContent).toBe('sent once edited');
+    await typeDraft('');
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    });
+    expect(input?.textContent).toBe('sent once');
+  });
+
 });
