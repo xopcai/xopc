@@ -278,7 +278,7 @@ describe('native session against real Gateway pairing/auth routes', () => {
     expect(mocks.records.has('xopc-link-key')).toBe(false);
   });
 
-  it('races P2P vs HTTPS with 1800ms Happy Eyeballs stagger in refresh() and probeProfile() while keeping healthy P2P first', async () => {
+  it('uses the Wi-Fi and cellular Happy Eyeballs delays while keeping healthy P2P first', async () => {
     app.get('/api/status', (c) => c.json({ status: 'ok', version: '2.1.0' }));
     mocks.p2pAvailable = true;
     mocks.p2pHasActiveRuntime = true;
@@ -307,11 +307,12 @@ describe('native session against real Gateway pairing/auth routes', () => {
     expect(fastProbe.routeUrl).toBe('xopc-p2p://' + p2pLink.endpointId);
     expect(mocks.request.mock.calls.some((call) => call[0] === httpsOrigin)).toBe(false);
 
-    // 2) Stalled P2P in refresh() triggers HTTPS fallback at 1800ms and adopts HTTPS cleanly
+    // 2) Stalled P2P during refresh on Wi-Fi falls back to HTTPS after 1500ms.
     vi.useFakeTimers();
     try {
       const freshSession = new XopcGatewaySession();
       await freshSession.restore();
+      freshSession.updateNetworkEnvironment('wifi');
       const restored = freshSession.currentProfile()!;
       restored.activeRouteId = 'xopc-link';
 
@@ -326,7 +327,7 @@ describe('native session against real Gateway pairing/auth routes', () => {
       });
 
       const refreshPromise = freshSession.accessToken();
-      await vi.advanceTimersByTimeAsync(1700);
+      await vi.advanceTimersByTimeAsync(1400);
       expect(mocks.request.mock.calls.some((call) => call[0] === httpsOrigin)).toBe(false);
 
       await vi.advanceTimersByTimeAsync(150);
@@ -340,11 +341,12 @@ describe('native session against real Gateway pairing/auth routes', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(freshSession.activeOrigin()).toBe(httpsOrigin);
 
-      // 3) Stalled P2P in probeProfile() (with cached token) also races HTTPS at 1800ms
+      // 3) Stalled P2P during a probe on cellular falls back to HTTPS after 700ms.
       restored.activeRouteId = 'xopc-link';
+      freshSession.updateNetworkEnvironment('cellular');
       mocks.request.mockClear();
       const probePromise = freshSession.probeProfile(restored.gatewayId);
-      await vi.advanceTimersByTimeAsync(1700);
+      await vi.advanceTimersByTimeAsync(600);
       expect(mocks.request.mock.calls.some((call) => call[0] === httpsOrigin)).toBe(false);
       await vi.advanceTimersByTimeAsync(150);
       const probed = await probePromise;
