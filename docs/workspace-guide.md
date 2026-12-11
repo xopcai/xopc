@@ -51,4 +51,4 @@ Workbook import preserves basic data and supported formulas. Excel macros, chart
 | A file contains wrong numbers | Original inputs, calculation rules, and exceptions; request a correction |
 | Project context is missing on another device | Connection to the same Gateway and selected Project |
 
-[Practical tutorials](https://xopc.ai/en/learn) include sales workbooks, editable presentations, proposals, and research. Videos and detailed walkthroughs are currently in Chinese; practice material is fictional. Continue with [Projects, Tasks, and Notes](./projects-tasks-notes.md), [Task acceptance](./task-review.md), and [Data and file locations](./workspace.md).
+Continue with [Delegate and receive results](./task-delegation.md), [Projects, Tasks, and Notes](./projects-tasks-notes.md), [Task acceptance](./task-review.md), and [Data and file locations](./workspace.md).
