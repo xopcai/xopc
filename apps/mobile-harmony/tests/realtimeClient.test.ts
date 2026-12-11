@@ -8,11 +8,17 @@ const mocks = vi.hoisted(() => {
     create: vi.fn(), request: vi.fn(), watch: vi.fn(), networkId: 1, foreground: true, origin: '',
     p2pOwnsOrigin: vi.fn(() => false), p2pHasActiveRuntime: vi.fn(() => false),
     p2pNotifyNetworkChanged: vi.fn(async () => {}), p2pScheduleNetworkChanged: vi.fn(),
+    updateNetworkEnvironment: vi.fn(), evaluateBestRoute: vi.fn(async () => false),
   };
 });
 vi.mock('@kit.NetworkKit', () => ({
   webSocket: { createWebSocket: mocks.create },
-  connection: { createNetConnection: mocks.watch, getDefaultNetSync: () => ({ netId: mocks.networkId }) },
+  connection: {
+    createNetConnection: mocks.watch,
+    getDefaultNetSync: () => ({ netId: mocks.networkId }),
+    getNetCapabilitiesSync: ({ netId }: { netId: number }) => ({ bearerTypes: [netId === 2 ? 0 : 1] }),
+    NetBearType: { BEARER_CELLULAR: 0, BEARER_WIFI: 1, BEARER_ETHERNET: 3 },
+  },
 }));
 vi.mock('../entry/src/main/ets/service/deviceLocation.ets', () => ({ invokeDeviceLocation: vi.fn(), cancelDeviceLocation: vi.fn(), cancelAllDeviceLocations: vi.fn() }));
 vi.mock('../entry/src/main/ets/service/deviceDataTools.ets', () => ({ invokeDeviceDataTool: vi.fn(), cancelDeviceDataTool: vi.fn(), cancelAllDeviceDataTools: vi.fn() }));
@@ -26,6 +32,7 @@ vi.mock('../entry/src/main/ets/service/deviceCrypto.ets', () => ({ XopcDeviceCry
 vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({ gatewaySession: {
   currentProfile: () => ({ deviceId: 'device-1' }), request: mocks.request,
   activeOrigin: () => mocks.origin, verifyRoute: async () => {},
+  updateNetworkEnvironment: mocks.updateNetworkEnvironment, evaluateBestRoute: mocks.evaluateBestRoute,
   isForeground: () => mocks.foreground,
 } }));
 vi.mock('../entry/src/main/ets/service/transport.ets', () => ({
@@ -124,9 +131,11 @@ describe('Harmony realtime lifecycle', () => {
     network.emit('netLost', 1);
     await vi.advanceTimersByTimeAsync(200);
     mocks.networkId = 2; network.emit('netAvailable', 2);
+    expect(mocks.updateNetworkEnvironment).toHaveBeenLastCalledWith('cellular');
     expect(socket.frames().at(-1)?.kind).toBe('realtime.ping');
     socket.frame('realtime.pong', {});
     await vi.advanceTimersByTimeAsync(3000);
+    expect(mocks.evaluateBestRoute).toHaveBeenCalledWith('cellular', false);
     expect(socket.close).not.toHaveBeenCalled();
     expect(states).not.toHaveBeenCalled();
   });

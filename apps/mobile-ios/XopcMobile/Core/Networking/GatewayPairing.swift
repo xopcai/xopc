@@ -721,6 +721,20 @@ final class GatewayPairingService {
         guard let peer = stored.p2pLink else { return nil }
         await linkTransport.notifyNetworkChanged()
 
+        return await evaluatePeerRoute(
+            profileID: profileID,
+            stored: stored,
+            peer: peer,
+            networkEnvironment: networkEnvironment
+        )
+    }
+
+    private func evaluatePeerRoute(
+        profileID: String,
+        stored: StoredPairing,
+        peer: P2pLinkInvitation,
+        networkEnvironment: NetworkEnvironment
+    ) async -> GatewayPairedConnection? {
         if stored.origin == peer.routeURL {
             // Currently on P2P: verify P2P stays healthy on the new network; fail over to HTTPS if broken.
             do {
