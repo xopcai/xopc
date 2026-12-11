@@ -25,11 +25,7 @@ The Discord server is the fastest place for informal conversation. Start in `#we
 
 ## WeChat
 
-The WeChat group is for Chinese-language community conversation. The QR code below is currently a placeholder and will be replaced with the active community QR code. It is not the QR code used to configure xopc's `channels.weixin` product integration.
-
-![Placeholder for the xopc WeChat community QR code](/community/wechat-qr-placeholder.svg)
-
-If the QR code is unavailable or the group is full, use [GitHub Discussions](https://github.com/xopcai/xopc/discussions) while the community entry is being refreshed.
+A public WeChat community QR code is not currently published on this page. For Chinese-language discussion, onboarding help, and release updates, use [GitHub Discussions](https://github.com/xopcai/xopc/discussions) or [Discord](https://discord.gg/ZmK8FzZHG). Note that the community entry is separate from the QR login used to configure xopc's `channels.weixin` messaging integration.
 
 ## Security and private reports
 
