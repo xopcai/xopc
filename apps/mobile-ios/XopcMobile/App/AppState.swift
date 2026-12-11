@@ -24,27 +24,6 @@ final class AppState {
     private(set) var listCacheRevision = 0
     var externalIntakeError: String?
 
-    func openExternalIntake(_ batch: ExternalIntakeBatch, conversation: ConversationSelection) {
-        guard batch.target?.scope == ComposerDraftStore.accountScope(gatewayConfiguration) else {
-            externalIntakeRevision += 1
-            return
-        }
-        externalIntakeError = nil
-        if let assistantID = assistantConversation?.id, conversation.id == assistantID {
-            openAssistant()
-        } else {
-            openOrdinaryConversation(conversation)
-        }
-        externalIntake = batch
-    }
-
-    func externalIntakeFinished(_ id: UUID, error: String?) {
-        guard externalIntake?.id == id else { return }
-        externalIntake = nil
-        externalIntakeError = error
-        externalIntakeRevision += 1
-    }
-
     private(set) var gatewayConfiguration: GatewayConfiguration {
         didSet { handleGatewayScopeChangeIfNeeded() }
     }
@@ -290,150 +269,27 @@ final class AppState {
 }
 
 extension AppState {
-    var resolvedMobileTabLayout: ResolvedMobileTabLayout {
-        SpaceScheduleResolver.resolveMobileTabLayout(
-            layout: spacesLayout,
-            installedExtensionIDs: Set(spaces.filter { $0.enabled && $0.installationState == "installed" }.map(\.extensionId)),
-            attentionSpaceIDs: spacesAttentionIDs,
-            preferFourCoreTabs: true
-        )
-    }
-
-    var visibleBottomTabs: [MobileTab] {
-        resolvedMobileTabLayout.visibleBottomTabs
-    }
-
-    var relocatedCoreTabs: [ReplaceableMobileTab] {
-        resolvedMobileTabLayout.relocatedCoreTabs
-    }
-
-    var pinnedSpaceTabs: [MobileTab] {
-        visibleBottomTabs.filter {
-            if case .pinnedSpace = $0 {
-                return true
-            }
-            return false
+    func openExternalIntake(_ batch: ExternalIntakeBatch, conversation: ConversationSelection) {
+        guard batch.target?.scope == ComposerDraftStore.accountScope(gatewayConfiguration) else {
+            externalIntakeRevision += 1
+            return
         }
-    }
-
-    var spaceLabels: [String: String] {
-        Dictionary(uniqueKeysWithValues: spaces.map { ($0.extensionId, $0.name) })
-    }
-
-    func space(forExtensionID extensionID: String) -> SpaceSummary? {
-        spaces.first { $0.extensionId == extensionID || $0.id == extensionID }
-    }
-
-    func loadCachedSpaces() {
-        let scope = ComposerDraftStore.accountScope(gatewayConfiguration)
-        if let data = UserDefaults.standard.data(forKey: "xopc.spaces.cache.\(scope)"),
-           let decoded = try? JSONDecoder().decode([SpaceSummary].self, from: data)
-        {
-            spaces = decoded
+        externalIntakeError = nil
+        if let assistantID = assistantConversation?.id, conversation.id == assistantID {
+            openAssistant()
         } else {
-            spaces = []
+            openOrdinaryConversation(conversation)
         }
-        if let data = UserDefaults.standard.data(forKey: "xopc.spaces.layout.\(scope)"),
-           let decoded = try? JSONDecoder().decode(SpacesLayout.self, from: data)
-        {
-            spacesLayout = decoded
-        } else {
-            spacesLayout = .empty
-        }
+        externalIntake = batch
     }
 
-    func saveCachedSpaces() {
-        let scope = ComposerDraftStore.accountScope(gatewayConfiguration)
-        if let encoded = try? JSONEncoder().encode(spaces) {
-            UserDefaults.standard.set(encoded, forKey: "xopc.spaces.cache.\(scope)")
-        }
-        if let encoded = try? JSONEncoder().encode(spacesLayout) {
-            UserDefaults.standard.set(encoded, forKey: "xopc.spaces.layout.\(scope)")
-        }
+    func externalIntakeFinished(_ id: UUID, error: String?) {
+        guard externalIntake?.id == id else { return }
+        externalIntake = nil
+        externalIntakeError = error
+        externalIntakeRevision += 1
     }
 
-    func refreshSpaces() async {
-        loadCachedSpaces()
-        let config = gatewayConfiguration
-        guard config.isUsableForNetwork else { return }
-        let client = GatewayClient(configuration: config)
-        async let fetchedSpaces = try? client.fetchSpaces()
-        async let fetchedLayout = try? client.fetchSpacesLayout()
-        let (nextSpaces, nextLayout) = await (fetchedSpaces, fetchedLayout)
-        guard config == gatewayConfiguration else { return }
-        if let nextSpaces {
-            spaces = nextSpaces
-        }
-        if let nextLayout {
-            spacesLayout = nextLayout
-        }
-        saveCachedSpaces()
-        if !MobileTab.primaryTabs.contains(selectedTab), !visibleBottomTabs.contains(selectedTab) {
-            selectedTab = .ada
-        }
-        prefetchPinnedSpaceBundles(using: config)
-        await spaceBuildTracker.refresh(using: config)
-    }
-
-    private func prefetchPinnedSpaceBundles(using config: GatewayConfiguration) {
-        let scope = ComposerDraftStore.accountScope(config)
-        let pinnedExtensionIDs = Set(pinnedSpaceTabs.compactMap { tab -> String? in
-            if case let .pinnedSpace(extID) = tab {
-                return extID
-            }
-            return nil
-        })
-        let targets = spaces.filter {
-            pinnedExtensionIDs.contains($0.extensionId) && $0.activeReleaseId != nil
-        }
-        guard !targets.isEmpty else { return }
-        Task.detached(priority: .utility) {
-            let client = GatewayClient(configuration: config)
-            for space in targets {
-                guard let releaseID = space.activeReleaseId else { continue }
-                if await SpaceBundleCache.shared.hasBundle(
-                    scope: scope,
-                    extensionID: space.extensionId,
-                    releaseID: releaseID
-                ) {
-                    continue
-                }
-                if let manifest = try? await client.fetchSpaceBundle(appID: space.id, releaseID: releaseID) {
-                    try? await SpaceBundleCache.shared.store(bundle: manifest, scope: scope)
-                }
-            }
-        }
-    }
-
-    func applySpacesLayout(_ nextLayout: SpacesLayout) async throws {
-        let previousLayout = spacesLayout
-        let config = gatewayConfiguration
-        spacesLayout = nextLayout
-        saveCachedSpaces()
-        if case .pinnedSpace = selectedTab, !visibleBottomTabs.contains(selectedTab) {
-            selectedTab = .ada
-        }
-        do {
-            let synced = try await GatewayClient(configuration: config).patchSpacesLayout(
-                BottomTabLayoutEditor.patch(for: nextLayout)
-            )
-            guard config == gatewayConfiguration else { return }
-            spacesLayout = synced
-            saveCachedSpaces()
-            if case .pinnedSpace = selectedTab, !visibleBottomTabs.contains(selectedTab) {
-                selectedTab = .ada
-            }
-        } catch {
-            if config == gatewayConfiguration {
-                spacesLayout = previousLayout
-                saveCachedSpaces()
-            }
-            throw error
-        }
-    }
-}
-
-extension AppState {
     func startCapabilityChat(agentId: String, prompt: String, agentSetupLanguage: String?) {
         let draft = makeDraft(agentId: agentId, agentSetupLanguage: agentSetupLanguage)
         do {
@@ -534,13 +390,12 @@ private extension AppState {
         environment: NetworkEnvironment,
         forceFailover: Bool
     ) async {
-        guard profileID == activeGatewayProfileID else { return }
-        guard let next = await GatewayPairingService.shared.evaluateBestRoute(
-            profileID: profileID,
-            networkEnvironment: environment,
-            forceFailover: forceFailover
-        ) else { return }
-        guard profileID == activeGatewayProfileID,
+        guard profileID == activeGatewayProfileID, let next = await GatewayPairingService.shared.evaluateBestRoute(
+                  profileID: profileID,
+                  networkEnvironment: environment,
+                  forceFailover: forceFailover
+              ),
+              profileID == activeGatewayProfileID,
               next.baseURL != gatewayConfiguration.baseURL
         else { return }
         _ = try? applyPairedConnection(next, profileID: profileID, clearError: true)
