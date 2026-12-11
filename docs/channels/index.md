@@ -27,7 +27,7 @@ Extensions may add more channel types.
 
 ## Configure and check status
 
-<!-- Screenshot placeholder: /screenshots/channels.png -->
+![Channels overview in the xopc Gateway console showing Telegram connected alongside other available channels](/screenshots/channels.png)
 
 Use the **Channels** page in the Gateway console. In a terminal:
 

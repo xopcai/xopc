@@ -10,7 +10,7 @@ See [Models and providers](../models.md) for supported authentication methods an
 
 ## Using the desktop or web console
 
-<!-- Screenshot placeholder: /screenshots/model-setup.png -->
+![Model service setup dialog in xopc Settings showing available cloud and local model providers](/screenshots/model-setup.png)
 
 1. Open the model setup prompt, or go to **Settings → Capabilities → Models**.
 2. Choose a provider.

@@ -20,10 +20,21 @@
 <p align="center">
   <a href="https://xopc.ai/en#download"><strong>Download the desktop app →</strong></a> ·
   <a href="https://xopcai.github.io/xopc/">Read the docs</a> ·
-  <a href="https://xopc.ai/en/learn">Watch demos and tutorials</a>
+  <a href="https://xopcai.github.io/xopc/getting-started">Getting started</a>
 </p>
 
 https://github.com/user-attachments/assets/b9f96383-dac3-4071-96ce-9696ccb1e559
+
+<p align="center">
+  <sub>72-second product preview: delegating a multi-file report to Ada, reviewing workbook edits in Library, and inspecting governed preferences (see also the <a href="https://xopcai.github.io/xopc/workspace-guide">English workspace guide</a>).</sub>
+</p>
+
+## Why xopc
+
+- **Governed user memory.** Confirmed facts and unconfirmed inferences stay separate, traceable to evidence, editable, and tombstone-protected so deleted items are not silently re-learned. [User understanding](https://xopcai.github.io/xopc/user-understanding)
+- **Delegation with real delivery.** Hand off multi-step work with explicit acceptance criteria, steer running tasks mid-flight, and inspect actual files and checks on the Task card. [Task delegation](https://xopcai.github.io/xopc/task-delegation) · [Task review](https://xopcai.github.io/xopc/task-review)
+- **Progressive authority with live takeover.** Watch the Agent work in the built-in browser or desktop Computer Use in real time, approve high-impact actions, and take over or return control in one click—even from mobile. [Computer Use](https://xopcai.github.io/xopc/computer-use)
+- **Local-first across every channel.** Core state stays on your machine under `~/.xopc/` with bring-your-own API keys or local models, reachable from desktop, web, terminal, mobile (over embedded P2P `xopc Link`), and WeChat, Feishu/Lark, DingTalk, WeCom, Telegram, Slack, and Discord. [Channels](https://xopcai.github.io/xopc/channels/)
 
 ## Our vision
 
@@ -41,9 +52,9 @@ Conversation and the workspace are two ways to begin; both can help with work an
 
 ## Recent product updates
 
-- **From request to result.** The home page can turn repeated requests into Task drafts. Ada can track what was delivered and check it against your acceptance criteria. [Task review](https://xopcai.github.io/xopc/task-review)
-- **Keep project work together.** Start a project schedule from the project, save revised files in Library, and review Agent-proposed workbook edits on desktop or web. [Workspace guide](https://xopcai.github.io/xopc/workspace-guide)
-- **Work from more places.** Continue on mobile, connect Slack or Discord, or give an external MCP client scoped access to Gateway tools and Agent delegation. [What’s new](https://xopcai.github.io/xopc/whats-new)
+- **Live browser & Computer Use takeover.** Native Electron built-in browser (`WebContentsView`), self-owned Rust `xopc-HCU` desktop driver, and real-time H.264 WebRTC live view with one-click human takeover across desktop, web, iOS, Android, and HarmonyOS. [Computer Use](https://xopcai.github.io/xopc/computer-use)
+- **Embedded P2P `xopc Link` & Rich UI.** Direct peer-to-peer connectivity between your mobile devices and local Gateway, plus interactive A2UI v1.0 cards, sandboxed MCP Apps, and cross-platform action approvals. [Remote access](https://xopcai.github.io/xopc/remote-access) · [MCP](https://xopcai.github.io/xopc/mcp)
+- **External agent runtimes, Side Chat & more.** Run Codex, Claude Code, or Antigravity alongside native agents, open parallel Side Chats, delegate background async subagents, and connect WeCom, Slack, or Discord. [What’s new](https://xopcai.github.io/xopc/whats-new)
 
 ## Finish something real
 
@@ -54,7 +65,7 @@ Conversation and the workspace are two ways to begin; both can help with work an
 | Turn material into a report | “Combine these sales files into a summary. Keep sources, calculations, and exceptions.” | Saved file, totals, and exceptions |
 | Delegate and keep talking | “Turn this week's plan into a one-page file and tell me when it is ready. Let's keep discussing next week.” | Task card, actual file, and revisions |
 
-File work requires the relevant access, tools, or skills. Voice, image generation, browser access, and external services need their own setup. [Delegate and receive results](https://xopcai.github.io/xopc/task-delegation) · [Practical tutorials](https://xopc.ai/en/learn) (videos and detailed walkthroughs are currently in Chinese).
+File work requires the relevant access, tools, or skills. Voice, image generation, browser access, and external services need their own setup. [Delegate and receive results](https://xopcai.github.io/xopc/task-delegation) · [Workspace walkthroughs](https://xopcai.github.io/xopc/workspace-guide) · [Quick start](https://xopcai.github.io/xopc/getting-started).
 
 ## Core capabilities
 
@@ -64,7 +75,7 @@ File work requires the relevant access, tools, or skills. Voice, image generatio
 | **Delegation and delivery** | Delegate tasks, answer follow-up questions, receive artifacts, and check acceptance criteria |
 | **Files and projects** | Work with authorized material and retain files, notes, execution records, and next actions |
 | **Tools and connections** | Enable skills, MCP, connectors, browser control, images, and voice as needed |
-| **Access across devices** | Desktop, web, terminal, mobile, Telegram, WeChat, Feishu/Lark, Slack, and Discord |
+| **Access across devices** | Desktop, web, terminal, mobile, Telegram, WeChat, Feishu/Lark, DingTalk, WeCom, Slack, and Discord |
 
 [Computer Use](https://xopcai.github.io/xopc/computer-use) is currently a macOS and Windows x64 desktop preview requiring local application access and a compatible GUI or visual main model. Mobile capabilities vary by platform and version; the Agent runs on the connected computer.
 
