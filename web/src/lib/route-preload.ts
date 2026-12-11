@@ -18,7 +18,6 @@ export const loadAgentBrowserSettingsPage = () => import('@/features/settings/br
 export const loadComputerSettingsPage = () => import('@/features/settings/computer/computer-settings-page');
 export const loadExtensionPage = () => import('@/features/extensions/extension-page');
 export const loadExtensionSettingsPage = () => import('@/features/extensions/extension-settings-page');
-export const loadExtensionDebugPage = () => import('@/features/extensions/extension-debug-page');
 export const loadSharePreviewPage = () => import('@/pages/share-preview-page');
 export const loadLocalAppsPage = () => import('@/pages/local-apps-page');
 export const loadLocalAppWorkbenchPage = () => import('@/pages/local-app-workbench-page');
@@ -117,7 +116,6 @@ export function preloadRouteForPath(to: string) {
   if (path === '/settings/sessions') return preload(loadSessionsPage);
   if (path === '/settings/usage') return preload(loadUsagePage);
   if (path === '/settings/logs') return preload(loadLogsPage);
-  if (path === '/settings/extensions/debug') return preload(loadExtensionDebugPage);
   if (path.startsWith('/settings/ext/')) return preload(loadExtensionSettingsPage);
   if (path.startsWith('/settings/')) return preloadSettingsSection(path);
 }

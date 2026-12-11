@@ -17,15 +17,15 @@ export function ModelSectionNavigation({ zh, children }: { zh: boolean; children
     contentRef, toolbarRef, navRef, sectionAttribute: 'data-model-section', initialSectionId: sections[0].id,
   });
 
-  return <div ref={contentRef} className="flex min-w-0 flex-col gap-5">
+  return <div ref={contentRef} className="flex min-w-0 flex-col gap-6">
     <div ref={toolbarRef} className="sticky top-0 z-10 min-w-0 bg-surface-panel py-1">
       <SlidingTabList as="nav" ref={navRef} aria-label={zh ? '模型配置分区' : 'Model settings sections'}
-        scrollFocusedItemIntoView={false} className="flex w-full gap-0.5 overflow-x-auto rounded-xl bg-surface-inset p-1"
-        indicatorClassName="rounded-lg bg-surface-panel ring-1 ring-edge-subtle motion-reduce:transition-none">
+        scrollFocusedItemIntoView={false} className="flex w-full gap-0.5 overflow-x-auto rounded-xl border border-edge-subtle bg-surface-grouped p-1"
+        indicatorClassName="rounded-lg bg-surface-panel shadow-surface ring-1 ring-edge-subtle/80 dark:bg-surface-inset dark:ring-edge motion-reduce:transition-none">
         {sections.map(section => <button key={section.id} type="button"
           aria-current={active === section.id ? 'location' : undefined}
           aria-pressed={active === section.id}
-          className={cn('touch-target relative z-10 min-h-9 min-w-max flex-1 whitespace-nowrap rounded-lg px-3 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent',
+          className={cn('touch-target relative z-10 min-h-9 min-w-max flex-1 whitespace-nowrap rounded-lg px-3 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent',
             active === section.id ? 'text-fg' : 'text-fg-muted hover:text-fg')}
           onClick={() => jumpTo(section.id)}>
           {section.label[zh ? 0 : 1]}

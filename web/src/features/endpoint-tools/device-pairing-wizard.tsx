@@ -36,11 +36,12 @@ const LOCAL_BROWSER_SETTINGS_PATH = '/settings/agent-browser?driver=extension&br
 
 type WizardStep = DevicePairingTargetKind | 'local-browser';
 
-export function DevicePairingWizard({ open, onOpenChange, onPaired, targetKind }: {
+export function DevicePairingWizard({ open, onOpenChange, onPaired, targetKind, preferDualChannel = false }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPaired?: () => void;
   targetKind?: DevicePairingTargetKind;
+  preferDualChannel?: boolean;
 }) {
   const navigate = useNavigate();
   const [selectedStep, setSelectedStep] = useState<WizardStep | undefined>(targetKind);
@@ -65,6 +66,7 @@ export function DevicePairingWizard({ open, onOpenChange, onPaired, targetKind }
       : selectedStep
         ? <DevicePairingWizardContent
             targetKind={selectedStep}
+            preferDualChannel={preferDualChannel && selectedStep === 'mobile'}
             onBack={targetKind ? undefined : () => setSelectedStep(undefined)}
             onClose={() => handleOpenChange(false)}
             onPaired={onPaired}
@@ -453,7 +455,19 @@ function LocalBrowserPairingContent({
   </Dialog.Portal>;
 }
 
-function MobilePairingRoutes({ routes, p2p }: { routes: DevicePairingSetup['routes']; p2p: boolean }) {
+function MobilePairingRoutes({
+  routes,
+  p2p,
+  addingDirectP2p,
+  onAddPublicFallback,
+  onAddDirectP2p,
+}: {
+  routes: DevicePairingSetup['routes'];
+  p2p: boolean;
+  addingDirectP2p?: boolean;
+  onAddPublicFallback?: () => void;
+  onAddDirectP2p?: () => void;
+}) {
   const language = useLocaleStore((state) => state.language);
   const m = messages(language);
   const copy = m.endpointToolsSettings.deviceAccess.mobileRoutes;
@@ -462,10 +476,20 @@ function MobilePairingRoutes({ routes, p2p }: { routes: DevicePairingSetup['rout
     name: copy.kind[httpsFirst.kind], url: httpsFirst.url, tailscale: httpsFirst.kind === 'tailscale',
   };
   const fallbacks = p2p ? routes : httpsFallbacks;
+  const isDualChannel = p2p && routes.length > 0;
   if (!first) return null;
 
   return (
     <section aria-label={copy.title} className="mt-3 rounded-xl bg-surface-grouped px-3 py-2.5">
+      {isDualChannel ? (
+        <div className="mb-2 flex items-start gap-2 rounded-lg bg-emerald-500/10 px-2.5 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+          <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          <div className="space-y-0.5">
+            <div className="font-medium">{copy.dualChannelBadge}</div>
+            <div className="opacity-90">{copy.dualChannelHint}</div>
+          </div>
+        </div>
+      ) : null}
       <div className="flex items-start gap-2.5">
         <Network className="mt-0.5 size-4 shrink-0 text-fg-muted" aria-hidden />
         <div className="min-w-0 space-y-0.5">
@@ -495,12 +519,38 @@ function MobilePairingRoutes({ routes, p2p }: { routes: DevicePairingSetup['rout
           </ol>
         </details>
       ) : null}
+      {!isDualChannel && p2p && onAddPublicFallback ? (
+        <div className="mt-2 border-t border-edge-subtle pt-2">
+          <button
+            type="button"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-accent-fg transition-colors hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            onClick={onAddPublicFallback}
+          >
+            <Network className="size-3.5" aria-hidden />
+            {copy.addPublicFallback}
+          </button>
+        </div>
+      ) : null}
+      {!isDualChannel && !p2p && onAddDirectP2p ? (
+        <div className="mt-2 border-t border-edge-subtle pt-2">
+          <button
+            type="button"
+            disabled={addingDirectP2p}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-accent-fg transition-colors hover:bg-accent-soft disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            onClick={onAddDirectP2p}
+          >
+            {addingDirectP2p ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Radio className="size-3.5" aria-hidden />}
+            {addingDirectP2p ? copy.addingDirectP2p : copy.addDirectP2p}
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }
 
-function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
+function DevicePairingWizardContent({ targetKind, preferDualChannel = false, onBack, onClose, onPaired }: {
   targetKind: DevicePairingTargetKind;
+  preferDualChannel?: boolean;
   onBack?: () => void;
   onClose: () => void;
   onPaired?: () => void;
@@ -519,6 +569,10 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
   const [error, setError] = useState<'create' | 'decision' | 'background' | 'download' | null>(null);
   const [busy, setBusy] = useState(false);
   const [enablingP2p, setEnablingP2p] = useState(false);
+  const [addingDirectToQr, setAddingDirectToQr] = useState(false);
+  const [dualChannelMode, setDualChannelMode] = useState(preferDualChannel && targetKind === 'mobile');
+  const [dualChannelSkipped, setDualChannelSkipped] = useState(false);
+  const [dualP2pState, setDualP2pState] = useState<'idle' | 'starting' | 'unavailable' | 'failed'>('idle');
   const [clock, setClock] = useState(Date.now());
   const [alternative, setAlternative] = useState<'choices' | 'p2p-link' | 'tailscale' | 'https' | null>(null);
   const [preferLegacyQr, setPreferLegacyQr] = useState(false);
@@ -526,11 +580,15 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
   const activeSetup = useRef<string | null>(null);
   const creating = useRef(false);
   const delivered = useRef(false);
+  const autoStartedDualP2p = useRef(false);
   const status = useSWR(setup ? ['device-pairing-setup', setup.id] : null, () => fetchDevicePairingSetup(setup!.id), { refreshInterval: 1500 });
   const request = status.data?.request;
   const credentialsCommitted = request?.status === 'completed';
   const connected = credentialsCommitted && request.connectedAt !== undefined;
   const background = useSWR(connected && window.electronAPI?.system ? 'system-behavior' : null, () => window.electronAPI!.system!.getBehavior());
+  const p2pReady = readiness.data?.p2pLink?.active === true;
+  const httpsReady = (readiness.data?.routes.length ?? 0) > 0;
+  const bothChannelsReady = p2pReady && httpsReady;
   const targetReady = Boolean(
     readiness.data && (
       targetKind === 'browser'
@@ -538,6 +596,17 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
         : (readiness.data.mobileReady ?? readiness.data.ready)
     ),
   );
+  const waitingForDualChannel = Boolean(
+    targetKind === 'mobile'
+    && dualChannelMode
+    && !dualChannelSkipped
+    && readiness.data
+    && !bothChannelsReady
+    && !setup
+    && !connected
+    && !request,
+  );
+  const readyToCreateSetup = targetReady && !waitingForDualChannel;
   const hasLegacyFallback = Boolean(
     setup?.targetKind === 'mobile'
     && setup.universalLinkV5
@@ -590,8 +659,35 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
     finally { creating.current = false; if (mounted.current) setBusy(false); }
   }, [readiness, targetKind]);
   useEffect(() => {
-    if (targetReady && !setup && error !== 'create' && !creating.current) void create();
-  }, [targetReady, setup, error, create]);
+    if (readyToCreateSetup && !setup && error !== 'create' && !creating.current) void create();
+  }, [readyToCreateSetup, setup, error, create]);
+  const startDualP2p = useCallback(async () => {
+    setDualP2pState('starting');
+    try {
+      const next = await startP2pLink({ autoStart: true });
+      if (!mounted.current) return;
+      if (next.binaryAvailable === false) {
+        setDualP2pState('unavailable');
+        return;
+      }
+      void mutate('p2p-link-status', next, { revalidate: false });
+      void mutate('exposure-status');
+      await readiness.mutate();
+      setDualP2pState(next.state === 'running' ? 'idle' : 'failed');
+    } catch {
+      if (mounted.current) setDualP2pState('failed');
+    }
+  }, [mutate, readiness]);
+  useEffect(() => {
+    if (!waitingForDualChannel || p2pReady || autoStartedDualP2p.current) return;
+    autoStartedDualP2p.current = true;
+    void startDualP2p();
+  }, [waitingForDualChannel, p2pReady, startDualP2p]);
+  useEffect(() => {
+    if (p2pReady && dualP2pState !== 'idle') {
+      setDualP2pState('idle');
+    }
+  }, [p2pReady, dualP2pState]);
   useEffect(() => {
     if (connected && !delivered.current) {
       delivered.current = true;
@@ -626,7 +722,7 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
   };
   const preparationTitle = copy.browserPrepareTitle;
   const preparationHint = copy.browserPrepareHint;
-  const needsRouteSetup = Boolean(started && readiness.data && !targetReady && !setup && !connected && !request && !ended && !expired);
+  const needsRouteSetup = Boolean(started && readiness.data && (!targetReady || waitingForDualChannel) && !setup && !connected && !request && !ended && !expired);
   const title = !started
     ? preparationTitle
     : connected
@@ -637,9 +733,11 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
           ? f.waiting
           : setup
             ? targetCopy.connect
-            : needsRouteSetup
-              ? copy.routeSetupTitle
-              : f.title;
+            : waitingForDualChannel
+              ? copy.dualChannel.title
+              : needsRouteSetup
+                ? copy.routeSetupTitle
+                : f.title;
   const errorMessage = error === 'create' ? f.createFailed
     : error === 'decision' ? f.decisionFailed
       : error === 'background' ? f.backgroundFailed
@@ -650,6 +748,40 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
     try { await downloadBrowserExtensionArchive(); }
     catch { setError('download'); }
     finally { if (mounted.current) setBusy(false); }
+  };
+  const handleAddPublicFallbackFromQr = async () => {
+    if (activeSetup.current) {
+      const prevId = activeSetup.current;
+      activeSetup.current = null;
+      await cancelDevicePairingSetup(prevId).catch(() => {});
+    }
+    setSetup(undefined);
+    setDualChannelSkipped(false);
+    setDualChannelMode(true);
+    await readiness.mutate();
+  };
+  const handleAddDirectP2pFromQr = async () => {
+    setAddingDirectToQr(true);
+    setError(null);
+    try {
+      const next = await startP2pLink({ autoStart: true });
+      if (!mounted.current) return;
+      if (next.state !== 'running' || next.binaryAvailable === false) {
+        onClose();
+        navigate('/settings/remote-access?tab=p2p-link');
+        return;
+      }
+      void mutate('p2p-link-status', next, { revalidate: false });
+      void mutate('exposure-status');
+      await readiness.mutate();
+      await create();
+    } catch {
+      if (!mounted.current) return;
+      onClose();
+      navigate('/settings/remote-access?tab=p2p-link');
+    } finally {
+      if (mounted.current) setAddingDirectToQr(false);
+    }
   };
   const enableDirectP2p = async () => {
     setEnablingP2p(true);
@@ -735,9 +867,11 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
                   ? request.displayName
                   : setup
                     ? targetCopy.connectHint
-                    : needsRouteSetup
-                      ? copy.routeSetupReturnHint
-                      : f.intro}
+                    : waitingForDualChannel
+                      ? copy.dualChannel.subtitle
+                      : needsRouteSetup
+                        ? copy.routeSetupReturnHint
+                        : f.intro}
         </Dialog.Description>
         {errorMessage ? <p role="alert" className="mt-4 text-sm text-danger">{errorMessage}</p> : null}
         {started && readiness.error ? <p role="alert" className="mt-4 text-sm text-danger">{f.readinessFailed}</p> : null}
@@ -768,7 +902,13 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
             <p className="mt-3 text-xs text-fg-muted">{f.compare}</p>
             <details className="mt-6 text-xs text-fg-muted"><summary className="cursor-pointer py-2">{f.access}</summary><p>{f.accessHint}</p></details>
           </> : setup?.targetKind === 'mobile' ? <>
-            <MobilePairingRoutes routes={setup.routes} p2p={Boolean(setup.universalLinkV5) && !usingLegacyQr} />
+            <MobilePairingRoutes
+              routes={setup.routes}
+              p2p={Boolean(setup.universalLinkV5) && !usingLegacyQr}
+              addingDirectP2p={addingDirectToQr}
+              onAddPublicFallback={setup.routes.length === 0 ? () => void handleAddPublicFallbackFromQr() : undefined}
+              onAddDirectP2p={!setup.universalLinkV5 ? () => void handleAddDirectP2pFromQr() : undefined}
+            />
             <div className="my-3 flex flex-col items-center">
               <div className="rounded-[1.75rem] border border-edge bg-surface-hover/55 p-2.5 shadow-surface">
                 <div className="rounded-[1.25rem] bg-white p-2 shadow-sm ring-1 ring-black/5">
@@ -811,7 +951,67 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
             </ol>
             <div className="mt-6"><CopyTextRow text={setup.browserInvitation} labels={{ copy: copy.copy, copied: copy.copied, copyFailed: m.clipboard.copyFailed }} /></div>
             <p className="mt-3 text-center text-xs text-fg-muted">{setup.expiresAt - serverNow < 60_000 ? `${Math.max(0, Math.ceil((setup.expiresAt - serverNow) / 1000))}s` : f.valid}</p>
-          </> : targetReady ? <div className="mt-8"><Skeleton className="mx-auto size-[216px]" /></div> :
+          </> : waitingForDualChannel ? (
+            <div className="mt-5 flex flex-1 flex-col gap-3">
+              <div className="rounded-xl border border-edge bg-surface-panel p-3.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg', p2pReady ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-accent-soft text-accent-fg')}>
+                      <Radio className="size-4" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-fg">{copy.dualChannel.directLabel}</p>
+                      <p className="mt-0.5 text-xs text-fg-muted">{copy.dualChannel.directHint}</p>
+                    </div>
+                  </div>
+                  <span className={cn('inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium', p2pReady ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-surface-hover text-fg-muted')}>
+                    {p2pReady ? <CheckCircle2 className="size-3.5" aria-hidden="true" /> : dualP2pState === 'starting' ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+                    {p2pReady
+                      ? copy.dualChannel.statusReady
+                      : dualP2pState === 'starting'
+                        ? copy.dualChannel.statusStarting
+                        : dualP2pState === 'unavailable'
+                          ? copy.dualChannel.statusUnavailable
+                          : copy.dualChannel.statusPending}
+                  </span>
+                </div>
+                {!p2pReady && dualP2pState === 'failed' ? (
+                  <Button variant="secondary" className="mt-3 h-8 px-3 text-xs" onClick={() => void startDualP2p()}>
+                    {copy.dualChannel.retryDirect}
+                  </Button>
+                ) : null}
+              </div>
+
+              <div className="rounded-xl border border-edge bg-surface-panel p-3.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg', httpsReady ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-surface-hover text-fg-muted')}>
+                      <Network className="size-4" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-fg">{copy.dualChannel.tunnelLabel}</p>
+                      <p className="mt-0.5 text-xs text-fg-muted">{copy.dualChannel.tunnelHint}</p>
+                    </div>
+                  </div>
+                  <span className={cn('inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium', httpsReady ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-surface-hover text-fg-muted')}>
+                    {httpsReady ? <CheckCircle2 className="size-3.5" aria-hidden="true" /> : null}
+                    {httpsReady ? copy.dualChannel.statusReady : copy.dualChannel.statusPending}
+                  </span>
+                </div>
+                {!httpsReady ? (
+                  <div className="mt-3 border-t border-edge-subtle pt-3">
+                    <DevicePairingRouteSetup onEnabled={() => void readiness.mutate()} />
+                  </div>
+                ) : null}
+              </div>
+
+              {targetReady ? (
+                <Button variant="ghost" className="w-full text-xs text-fg-muted" onClick={() => setDualChannelSkipped(true)}>
+                  {copy.dualChannel.skipWaitAndScan}
+                </Button>
+              ) : null}
+            </div>
+          ) : readyToCreateSetup ? <div className="mt-8"><Skeleton className="mx-auto size-[216px]" /></div> :
           <div className="mt-6 flex flex-1 flex-col">
             {alternative === 'p2p-link' ? <P2pLinkSection /> : alternative === 'tailscale' ? <TailscaleServeSection embedded /> : alternative === 'https' ? <ReverseProxySection /> : alternative === 'choices' ? <div className="space-y-3">
               {targetKind === 'mobile' ? (

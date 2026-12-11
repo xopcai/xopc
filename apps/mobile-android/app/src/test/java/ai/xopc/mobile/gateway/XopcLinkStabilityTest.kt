@@ -39,6 +39,34 @@ class XopcLinkStabilityTest {
   }
 
   @Test
+  fun orderedCandidateRoutesBreaksStickyHttpsFallbackAndAdaptsStaggerByEnvironment() {
+    val autoProfileOnHttps = GatewayProfile(
+      gatewayId = "00000000-0000-4000-8000-000000000001",
+      name = "Mac",
+      gatewayPublicKey = "pk",
+      deviceId = "dev-1",
+      routes = listOf(httpsRoute, p2pRoute, customHttpsRoute),
+      activeRouteId = httpsRoute.id,
+      p2pLink = samplePeer,
+      pinnedRoute = false,
+    )
+    assertEquals(
+      listOf(p2pRoute, httpsRoute, customHttpsRoute),
+      orderedCandidateRoutes(autoProfileOnHttps),
+    )
+
+    val pinnedProfileOnHttps = autoProfileOnHttps.copy(pinnedRoute = true)
+    assertEquals(
+      listOf(httpsRoute, p2pRoute, customHttpsRoute),
+      orderedCandidateRoutes(pinnedProfileOnHttps),
+    )
+
+    assertTrue(NetworkEnvironment.CELLULAR.happyEyeballsStaggerMs < NetworkEnvironment.WIFI.happyEyeballsStaggerMs)
+    assertEquals(1_500L, NetworkEnvironment.WIFI.happyEyeballsStaggerMs)
+    assertEquals(700L, NetworkEnvironment.CELLULAR.happyEyeballsStaggerMs)
+  }
+
+  @Test
   fun happyEyeballsPrefersFastP2pWithoutTouchingHttpsFallback() {
     val httpsCalled = AtomicBoolean(false)
     val winner = raceRoutesStaggered(

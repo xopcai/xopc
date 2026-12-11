@@ -55,10 +55,10 @@ export function XopcCloudAccountCard({ labels, children }: { labels: XopcCloudAc
 
   if (error || !data) {
     return (
-      <section className="rounded-xl bg-surface-hover/25 p-4">
+      <section className="rounded-xl border border-edge bg-surface-panel p-4 dark:bg-surface-grouped/60">
         <div className="flex items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3">
-            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-500" aria-hidden />
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning-fg" aria-hidden />
             <div>
               <h2 className="text-sm font-semibold text-fg">{labels.title}</h2>
               <p className="mt-1 text-sm text-fg-muted">{labels.unavailable}</p>
@@ -80,12 +80,12 @@ export function XopcCloudAccountCard({ labels, children }: { labels: XopcCloudAc
     .replace('{{requests}}', number.format(data.usage.requests));
 
   return (
-    <section className="rounded-xl bg-surface-hover/40 p-4 sm:p-5">
+    <section className="rounded-xl border border-edge bg-surface-panel p-4 sm:p-5 dark:bg-surface-grouped/60">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-center gap-2">
           <Cloud className="size-4 text-accent-fg" aria-hidden />
           <h2 className="text-sm font-semibold text-fg">{labels.title}</h2>
-          <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+          <span className="rounded-full bg-success-soft px-2 py-0.5 text-xs font-medium text-success-fg">
             {labels.connected}
           </span>
         </div>
@@ -105,7 +105,7 @@ export function XopcCloudAccountCard({ labels, children }: { labels: XopcCloudAc
         </div>
       </div>
 
-      <div className="mt-4 grid gap-4 rounded-lg bg-surface-base/45 p-3 sm:grid-cols-[minmax(12rem,0.7fr)_minmax(0,1.3fr)] sm:gap-6">
+      <div className="mt-4 grid gap-4 rounded-lg border border-edge-subtle bg-surface-grouped/75 p-3.5 sm:grid-cols-[minmax(12rem,0.7fr)_minmax(0,1.3fr)] sm:gap-6 dark:bg-surface-panel/50">
         <div>
           <p className="text-xs font-medium text-fg-subtle">{labels.availableCredits}</p>
           <p className="mt-1 text-2xl font-semibold tracking-tight text-fg">
@@ -120,7 +120,7 @@ export function XopcCloudAccountCard({ labels, children }: { labels: XopcCloudAc
             <div>{labels.granted}: {formatCredits(data.balance.grantedCreditMicro)} Credits</div>
             <div>{labels.reserved}: {formatCredits(String(BigInt(data.balance.usageReservedCreditMicro) + BigInt(data.balance.refundReservedCreditMicro)))} Credits</div>
           </div>
-          {data.balance.expiring[0] ? <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+          {data.balance.expiring[0] ? <p className="mt-2 text-xs text-warning-fg">
             {labels.expiring.replace('{{credits}}', formatCredits(data.balance.expiring[0].creditMicro))
               .replace('{{date}}', new Date(data.balance.expiring[0].expiresAt).toLocaleDateString(locale))}
           </p> : null}

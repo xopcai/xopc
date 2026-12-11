@@ -137,10 +137,10 @@ describe('product delivery contract', () => {
     expect(parseProductReferenceDeepLink('https://example.com')).toBeNull();
     expect(productReferenceRoute({
       kind: 'settings',
-      id: 'extensions/debug',
-      title: 'Extension debug',
+      id: 'capabilities/models',
+      title: 'Models settings',
       capabilities: ['open'],
-    })).toBe('/settings/extensions/debug');
+    })).toBe('/settings/capabilities/models');
     expect(productReferenceRoute({
       kind: 'local_app',
       id: 'app/with spaces',

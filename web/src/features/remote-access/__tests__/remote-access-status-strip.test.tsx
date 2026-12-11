@@ -69,7 +69,7 @@ function makeP2pStatus(state: P2pLinkStatusResponse['state']): P2pLinkStatusResp
   };
 }
 
-it('renders error state, updates live via p2p-link-status window event, and uses 6-column xl grid', async () => {
+it('renders error state, updates live via p2p-link-status window event, and uses responsive 3-column grid without truncating labels', async () => {
   const initialExposure: ExposureStatusResponse = {
     bindMode: 'loopback',
     tailscale: { mode: 'off', active: false, hostname: null, resetOnExit: false },
@@ -91,7 +91,7 @@ it('renders error state, updates live via p2p-link-status window event, and uses
     await Promise.resolve();
   });
 
-  const grid = container.querySelector('.xl\\:grid-cols-6');
+  const grid = container.querySelector('.lg\\:grid-cols-3');
   expect(grid).not.toBeNull();
   const cards = Array.from(container.querySelectorAll('button'));
   const p2pCard = cards.find((b) => b.textContent?.includes('Built-in Direct'));

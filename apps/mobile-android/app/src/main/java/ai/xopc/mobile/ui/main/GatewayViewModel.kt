@@ -107,6 +107,8 @@ import ai.xopc.mobile.gateway.SubscriptionSyncState
 import ai.xopc.mobile.gateway.TopicSubscriptionState
 import ai.xopc.mobile.gateway.TransportPhase
 import ai.xopc.mobile.gateway.WakeupReason
+import ai.xopc.mobile.gateway.NetworkEnvironment
+import ai.xopc.mobile.gateway.classifyNetworkEnvironment
 import ai.xopc.mobile.gateway.defaultNetworkChanges
 import ai.xopc.mobile.gateway.RealtimeKeepAliveController
 import ai.xopc.mobile.gateway.RunStreamEvent
@@ -790,9 +792,11 @@ class GatewayViewModel internal constructor(application: Application, private va
       viewModelScope.launch {
         var previous = connectivity.activeNetwork
         phoneOffline = previous == null
+        session.updateNetworkEnvironment(connectivity.classifyNetworkEnvironment(previous))
         realtime.onNetworkChanged(if (previous == null) NetworkStatus.OFFLINE else NetworkStatus.ONLINE)
         connectivity.defaultNetworkChanges().catch {
           phoneOffline = false
+          session.updateNetworkEnvironment(NetworkEnvironment.OTHER)
           if (realtimeEnabled) realtime.onNetworkChanged(NetworkStatus.UNKNOWN)
         }.collectLatest { event ->
           val network = if (event == null) {
@@ -802,8 +806,22 @@ class GatewayViewModel internal constructor(application: Application, private va
           val changed = network != previous
           previous = network
           phoneOffline = network == null
+          val environment = connectivity.classifyNetworkEnvironment(network)
+          session.updateNetworkEnvironment(environment)
           if (changed && realtimeEnabled) {
             realtime.onNetworkChanged(if (network == null) NetworkStatus.OFFLINE else NetworkStatus.ONLINE)
+            if (network != null) {
+              delay(700)
+              val switched = withContext(Dispatchers.IO) {
+                runCatching { session.evaluateBestRoute(environment, forceFailover = false) }.getOrDefault(false)
+              }
+              if (switched) {
+                session.currentProfile()?.let { updated ->
+                  mutableState.update { it.copy(profile = updated) }
+                }
+                realtime.retryNow()
+              }
+            }
           }
         }
       }
@@ -3237,6 +3255,21 @@ class GatewayViewModel internal constructor(application: Application, private va
         WakeupReason.APPLICATION_ACTIVE
       }
       realtime.onWakeup(reason)
+      if (backgroundDurationMs >= 5_000L) {
+        viewModelScope.launch(Dispatchers.IO) {
+          runCatching { session.reprobeP2pNetwork() }
+          delay(700)
+          val switched = runCatching {
+            session.evaluateBestRoute(session.currentNetworkEnvironment(), forceFailover = false)
+          }.getOrDefault(false)
+          if (switched) {
+            session.currentProfile()?.let { updated ->
+              mutableState.update { it.copy(profile = updated) }
+            }
+            realtime.retryNow()
+          }
+        }
+      }
     }
   }
 

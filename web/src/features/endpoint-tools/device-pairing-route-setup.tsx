@@ -25,7 +25,7 @@ import { openExternalHttpLink } from '@/lib/app-link';
 type RouteSetupError = 'key-limit' | 'registration-rejected' | 'recovery-rejected' | 'failed' | null;
 
 /** Compact presentation of the existing tunnel services for the pairing wizard. */
-export function DevicePairingRouteSetup() {
+export function DevicePairingRouteSetup({ onEnabled }: { onEnabled?: () => void } = {}) {
   const language = useLocaleStore(s => s.language);
   const m = messages(language);
   const f = m.endpointToolsSettings.deviceAccess.flow;
@@ -39,10 +39,20 @@ export function DevicePairingRouteSetup() {
   const [errorDetail, setErrorDetail] = useState('');
   const [authorizationUrl, setAuthorizationUrl] = useState('');
   const alive = useRef(true);
+  const notifiedConnected = useRef(false);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
-    if (data?.state === 'connected') { setError(null); setErrorDetail(''); }
-  }, [data?.state]);
+    if (data?.state === 'connected') {
+      setError(null);
+      setErrorDetail('');
+      if (!notifiedConnected.current) {
+        notifiedConnected.current = true;
+        onEnabled?.();
+      }
+    } else {
+      notifiedConnected.current = false;
+    }
+  }, [data?.state, onEnabled]);
   const registrationRejected = error ? error === 'registration-rejected'
     : data?.state === 'error' && tunnelRegistrationKeyRejected(new Error(data.lastError ?? ''));
   const recoveryRejected = error ? error === 'recovery-rejected'

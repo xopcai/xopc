@@ -1,4 +1,4 @@
-import { ArrowRight, Loader2, Power, Radio, RefreshCw, ShieldCheck, Smartphone, UserX, Wifi } from 'lucide-react';
+import { ChevronRight, Loader2, Power, QrCode, Radio, RefreshCw, ShieldCheck, Smartphone, UserX, Wifi } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import useSWR, { useSWRConfig } from 'swr';
@@ -59,7 +59,13 @@ function formatPeerPlatform(platform: string | null | undefined): string | null 
   }
 }
 
-export function P2pLinkSection({ showConnectionGuide = false }: { showConnectionGuide?: boolean }) {
+export function P2pLinkSection({
+  showConnectionGuide = false,
+  onPairMobile,
+}: {
+  showConnectionGuide?: boolean;
+  onPairMobile?: () => void;
+}) {
   const language = useLocaleStore((s) => s.language);
   const ra = messages(language).remoteAccess;
   const t = ra.p2pLink;
@@ -211,7 +217,7 @@ export function P2pLinkSection({ showConnectionGuide = false }: { showConnection
   if (!hasToken) return null;
 
   return (
-    <div className="flex max-w-3xl flex-col gap-5">
+    <div className="flex max-w-3xl flex-col gap-4">
       <SettingsFormSection>
         <SettingsFormSectionHeader
           icon={Radio}
@@ -222,57 +228,82 @@ export function P2pLinkSection({ showConnectionGuide = false }: { showConnection
               {ra.guide.recommended}
             </span>
           )}
+          trailing={!isLoading || data ? (
+            running || connecting ? (
+              <Button variant="secondary" disabled={busy} onClick={() => void onStop()}>
+                {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Power className="size-3.5" aria-hidden />}
+                {t.disable}
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                disabled={busy || !binaryAvailable}
+                onClick={() => void onToggleStart(true)}
+              >
+                {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Power className="size-3.5" aria-hidden />}
+                {t.enable}
+              </Button>
+            )
+          ) : undefined}
         />
 
         {isLoading && !data ? (
           <div className="mt-4 flex flex-col gap-3">
-            <Skeleton className="h-12 w-full rounded-lg" />
+            <Skeleton className="h-10 w-full rounded-lg" />
             <Skeleton className="h-10 w-2/3 rounded-lg" />
           </div>
         ) : (
           <div className="mt-4 flex flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-edge bg-surface-base/60 px-4 py-3">
-              <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-edge-subtle pt-4">
+              <div className="flex flex-wrap items-center gap-2.5 text-sm">
                 <span
                   className={cn(
-                    'flex size-9 shrink-0 items-center justify-center rounded-lg',
+                    'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium',
                     running
-                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                       : connecting
-                        ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                        : 'bg-surface-hover text-fg-muted',
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        : data?.state === 'error'
+                          ? 'bg-danger-soft text-danger-fg'
+                          : 'bg-surface-hover text-fg-muted',
                   )}
                 >
-                  <Radio className="size-4" aria-hidden />
+                  <span
+                    className={cn(
+                      'size-1.5 rounded-full',
+                      running ? 'bg-emerald-500' : connecting ? 'bg-amber-500 animate-pulse' : data?.state === 'error' ? 'bg-danger' : 'bg-fg-subtle',
+                    )}
+                    aria-hidden
+                  />
+                  {running
+                    ? t.stateRunning
+                    : connecting
+                      ? t.stateConnecting
+                      : data?.state === 'error'
+                        ? t.stateError
+                        : t.stateStopped}
                 </span>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold text-fg">
-                      {running
-                        ? t.stateRunning
-                        : connecting
-                          ? t.stateConnecting
-                          : data?.state === 'error'
-                            ? t.stateError
-                            : t.stateStopped}
-                    </span>
-                    <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[11px] font-medium text-fg-muted">
-                      {t.pairedPeersCount.replace('{count}', String(data?.allowedPeerCount ?? 0))}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-xs text-fg-muted">
-                    {!binaryAvailable
-                      ? t.binaryMissing
-                      : running
-                        ? t.coexistHint
-                        : t.readyHint}
-                  </p>
-                </div>
+                <span className="text-xs text-fg-muted">
+                  {t.pairedPeersCount.replace('{count}', String(data?.allowedPeerCount ?? 0))}
+                </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {running ? (
+                  <label className="mr-2 flex cursor-pointer items-center gap-1.5 text-xs text-fg-muted">
+                    <input
+                      type="checkbox"
+                      className="size-3.5 rounded border-edge accent-accent"
+                      checked={Boolean(data?.config.autoStart)}
+                      disabled={busy}
+                      onChange={() => void onToggleAutoStart()}
+                    />
+                    {t.autoStartLabel}
+                  </label>
+                ) : null}
                 <Button
                   variant="ghost"
+                  className="h-8 px-2.5 text-xs"
                   disabled={busy || probing || isValidating}
                   onClick={() => void onRefreshStatus()}
                 >
@@ -282,6 +313,7 @@ export function P2pLinkSection({ showConnectionGuide = false }: { showConnection
                 {running ? (
                   <Button
                     variant="ghost"
+                    className="h-8 px-2.5 text-xs"
                     disabled={busy || probing}
                     onClick={() => void onReprobeNetwork()}
                   >
@@ -289,79 +321,29 @@ export function P2pLinkSection({ showConnectionGuide = false }: { showConnection
                     {t.reprobeNetwork}
                   </Button>
                 ) : null}
-                {running || connecting ? (
-                  <Button variant="secondary" disabled={busy} onClick={() => void onStop()}>
-                    {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Power className="size-3.5" aria-hidden />}
-                    {t.disable}
-                  </Button>
-                ) : (
-                  <Button
-                    variant="primary"
-                    disabled={busy || !binaryAvailable}
-                    onClick={() => void onToggleStart(true)}
-                  >
-                    {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Power className="size-3.5" aria-hidden />}
-                    {t.enable}
-                  </Button>
-                )}
               </div>
             </div>
 
+            {!binaryAvailable ? (
+              <div className="rounded-lg bg-warning-soft px-3.5 py-2.5 text-xs text-warning-fg" role="status">
+                {t.binaryMissing}
+              </div>
+            ) : null}
+
             {error || statusError || data?.lastError ? (
-              <div className="rounded-xl bg-danger-soft px-4 py-3 text-xs text-danger-fg" role="alert">
+              <div className="rounded-lg bg-danger-soft px-3.5 py-2.5 text-xs text-danger-fg" role="alert">
                 {error ?? data?.lastError ?? (statusError instanceof Error ? statusError.message : t.statusFailed)}
               </div>
             ) : null}
 
-            {running && data?.endpointId ? (
-              <div className="flex flex-col gap-3 rounded-xl border border-edge bg-surface-base/40 p-4">
-                <div>
-                  <p className="mb-1.5 text-xs font-medium text-fg-muted">{t.endpointIdLabel}</p>
-                  <CopyTextRow text={data.endpointId} labels={copyLabels} />
-                </div>
-
-                <div className="grid gap-3 text-xs sm:grid-cols-2">
-                  <div className="rounded-lg bg-surface-hover/40 px-3 py-2">
-                    <p className="text-fg-subtle">{t.relayLabel}</p>
-                    <p className="mt-0.5 truncate font-mono text-fg">
-                      {data.disableRelays ? t.relaysDisabled : (data.relayUrls[0] ?? 'https://relay.xopc.ai/')}
-                    </p>
-                  </div>
-                  <div className="rounded-lg bg-surface-hover/40 px-3 py-2">
-                    <p className="text-fg-subtle">{t.discoveryLabel}</p>
-                    <p className="mt-0.5 truncate font-mono text-fg">
-                      {data.discoveryUrl ?? '—'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between border-t border-edge pt-3">
-                  <div className="flex items-center gap-2 text-xs text-fg-muted">
-                    <ShieldCheck className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden />
-                    <span>{t.e2eeNote}</span>
-                  </div>
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-fg">
-                    <input
-                      type="checkbox"
-                      className="size-3.5 rounded border-edge accent-accent"
-                      checked={Boolean(data.config.autoStart)}
-                      disabled={busy}
-                      onChange={() => void onToggleAutoStart()}
-                    />
-                    {t.autoStartLabel}
-                  </label>
-                </div>
-              </div>
-            ) : null}
-
             {running ? (
-              <div className="rounded-xl border border-edge bg-surface-base/40 p-4">
+              <div className="border-t border-edge-subtle pt-4">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-semibold text-fg">{t.activePeersTitle}</h3>
                   <span className="text-xs text-fg-subtle">{data?.activePeers.length ?? 0}</span>
                 </div>
                 {data && data.activePeers.length > 0 ? (
-                  <ul className="mt-3 flex flex-col gap-2">
+                  <ul className="mt-2.5 flex flex-col gap-2">
                     {data.activePeers.map((peer) => {
                       const platformLabel = formatPeerPlatform(peer.platform);
                       const deviceId = peer.deviceId ?? null;
@@ -433,26 +415,66 @@ export function P2pLinkSection({ showConnectionGuide = false }: { showConnection
                     })}
                   </ul>
                 ) : (
-                  <p className="mt-2 text-xs text-fg-muted">{t.noActivePeers}</p>
+                  <p className="mt-1.5 text-xs text-fg-muted">{t.noActivePeers}</p>
                 )}
               </div>
+            ) : null}
+
+            {running && data?.endpointId ? (
+              <details className="group border-t border-edge-subtle pt-3">
+                <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-medium text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
+                  <span className="inline-flex items-center gap-1.5">
+                    <ShieldCheck className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden />
+                    {t.detailsToggle}
+                  </span>
+                  <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" aria-hidden />
+                </summary>
+                <div className="mt-3 flex flex-col gap-3">
+                  <div>
+                    <p className="mb-1 text-xs text-fg-subtle">{t.endpointIdLabel}</p>
+                    <CopyTextRow text={data.endpointId} labels={copyLabels} />
+                  </div>
+                  <div className="grid gap-2 text-xs sm:grid-cols-2">
+                    <div className="rounded-lg bg-surface-hover/40 px-3 py-2">
+                      <p className="text-fg-subtle">{t.relayLabel}</p>
+                      <p className="mt-0.5 truncate font-mono text-fg">
+                        {data.disableRelays ? t.relaysDisabled : (data.relayUrls[0] ?? 'https://relay.xopc.ai/')}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-surface-hover/40 px-3 py-2">
+                      <p className="text-fg-subtle">{t.discoveryLabel}</p>
+                      <p className="mt-0.5 truncate font-mono text-fg">
+                        {data.discoveryUrl ?? '—'}
+                      </p>
+                    </div>
+                  </div>
+                  <p className="text-xs text-fg-subtle">{t.e2eeNote}</p>
+                </div>
+              </details>
             ) : null}
           </div>
         )}
       </SettingsFormSection>
 
       {showConnectionGuide && running ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-accent-soft px-4 py-3">
-          <div className="flex items-center gap-2.5 text-sm text-fg">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-edge bg-surface-panel px-4 py-3">
+          <div className="flex items-center gap-2 text-sm text-fg">
             <Smartphone className="size-4 text-accent" aria-hidden />
-            <span>{messages(language).remoteAccess.mobilePairingFlow.ready}</span>
+            <span>{ra.mobilePairingFlow.ready}</span>
           </div>
-          <Button asChild variant="primary">
-            <Link to="/settings/devices?startDevicePairing=mobile">
-              {messages(language).remoteAccess.mobilePairingFlow.continue}
-              <ArrowRight className="size-4" aria-hidden />
-            </Link>
-          </Button>
+          {onPairMobile ? (
+            <Button variant="primary" onClick={onPairMobile}>
+              <QrCode className="size-4" aria-hidden />
+              {ra.connection.connectPhone}
+            </Button>
+          ) : (
+            <Button asChild variant="primary">
+              <Link to="/settings/devices?startDevicePairing=mobile">
+                <QrCode className="size-4" aria-hidden />
+                {ra.connection.connectPhone}
+              </Link>
+            </Button>
+          )}
         </div>
       ) : null}
     </div>

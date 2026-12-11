@@ -1,7 +1,33 @@
 // swiftlint:disable file_length
 import CryptoKit
 import Foundation
+import Network
 import Security
+
+enum NetworkEnvironment: String, Equatable, Sendable {
+    case wifi
+    case cellular
+    case other
+
+    static func from(_ path: NWPath?) -> NetworkEnvironment {
+        guard let path else { return .other }
+        if path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet) {
+            return .wifi
+        }
+        if path.usesInterfaceType(.cellular) {
+            return .cellular
+        }
+        return .other
+    }
+
+    var happyEyeballsDelay: Duration {
+        switch self {
+        case .wifi: .milliseconds(1500)
+        case .cellular: .milliseconds(700)
+        case .other: .milliseconds(1500)
+        }
+    }
+}
 
 struct P2pLinkInvitation: Codable, Equatable, Sendable {
     let endpointId: String
@@ -377,6 +403,9 @@ final class GatewayPairingService {
     private var proofOrigins: [String: String] = [:]
     private var key: P256.Signing.PrivateKey?
     private var refreshTasks: [String: (id: UUID, task: Task<GatewayPairedConnection?, Error>)] = [:]
+    private var lastProactiveEvaluationAt: [String: Date] = [:]
+    private var evaluatingProfiles: Set<String> = []
+    private static let proactiveSwitchCooldown: TimeInterval = 10
 
     // swiftlint:disable:next function_body_length
     func pair(link: String, onCode: @escaping @MainActor (String) -> Void) async throws -> GatewayPairedConnection {
@@ -528,12 +557,14 @@ final class GatewayPairingService {
         try saveSecret(JSONEncoder().encode(journal).base64EncodedString(), for: "pairing-journal")
     }
 
-    func save(_ connection: GatewayPairedConnection, profileID: String) throws {
+    func save(_ connection: GatewayPairedConnection, profileID: String, pinnedRoute: Bool? = nil) throws {
+        let existingPinned = storedPairing(profileID: profileID)?.pinnedRoute ?? false
+        let resolvedPinned = pinnedRoute ?? existingPinned
         let stored = StoredPairing(
             gatewayID: connection.gatewayID, name: connection.name,
             origin: connection.storedOrigin, publicKey: connection.gatewayPublicKey,
             refreshToken: connection.refreshToken, routes: connection.routes, routeKinds: connection.routeKinds,
-            p2pLink: connection.p2pLink
+            p2pLink: connection.p2pLink, pinnedRoute: resolvedPinned
         )
         let data = try JSONEncoder().encode(stored)
         try saveSecret(data.base64EncodedString(), for: "profile:\(profileID)")
@@ -580,6 +611,25 @@ final class GatewayPairingService {
         await linkTransport.invalidatePeerProxy(for: url)
     }
 
+    static func orderedCandidateRoutes(
+        routes: [URL],
+        currentOrigin: URL,
+        peer: P2pLinkInvitation?,
+        pinned: Bool
+    ) -> [URL] {
+        var unique: [URL] = []
+        for route in routes where !unique.contains(route) {
+            unique.append(route)
+        }
+        if !unique.contains(currentOrigin) {
+            unique.insert(currentOrigin, at: 0)
+        }
+        if !pinned, let p2pURL = peer?.routeURL, unique.contains(p2pURL) {
+            return [p2pURL] + unique.filter { $0 != p2pURL }
+        }
+        return [currentOrigin] + unique.filter { $0 != currentOrigin }
+    }
+
     static func happyEyeballsCandidatePair(
         routes: [URL],
         routeKinds: [String: String],
@@ -602,7 +652,12 @@ final class GatewayPairingService {
         return (p2p: first, httpsFallback: httpsFallback)
     }
 
-    func refresh(profileID: String, requiredOrigin: URL? = nil) async throws -> GatewayPairedConnection? {
+    func refresh(
+        profileID: String,
+        requiredOrigin: URL? = nil,
+        networkEnvironment: NetworkEnvironment = .other,
+        pinManualSelection: Bool = false
+    ) async throws -> GatewayPairedConnection? {
         while let previous = refreshTasks[profileID] {
             if requiredOrigin == nil {
                 return try await previous.task.value
@@ -614,7 +669,14 @@ final class GatewayPairingService {
             }
         }
         let id = UUID()
-        let task = Task { try await refreshStoredProfile(profileID: profileID, requiredOrigin: requiredOrigin) }
+        let task = Task {
+            try await refreshStoredProfile(
+                profileID: profileID,
+                requiredOrigin: requiredOrigin,
+                networkEnvironment: networkEnvironment,
+                pinManualSelection: pinManualSelection
+            )
+        }
         refreshTasks[profileID] = (id, task)
         defer {
             if refreshTasks[profileID]?.id == id {
@@ -624,13 +686,97 @@ final class GatewayPairingService {
         return try await task.value
     }
 
+    func evaluateBestRoute(
+        profileID: String,
+        networkEnvironment: NetworkEnvironment,
+        forceFailover: Bool
+    ) async -> GatewayPairedConnection? {
+        guard let stored = storedPairing(profileID: profileID),
+              stored.routes.count >= 2,
+              !evaluatingProfiles.contains(profileID)
+        else { return nil }
+        if !forceFailover {
+            if stored.pinnedRoute {
+                return nil
+            }
+            if let last = lastProactiveEvaluationAt[profileID],
+               Date().timeIntervalSince(last) < Self.proactiveSwitchCooldown
+            {
+                return nil
+            }
+        }
+        evaluatingProfiles.insert(profileID)
+        defer { evaluatingProfiles.remove(profileID) }
+
+        if forceFailover {
+            return try? await refresh(
+                profileID: profileID,
+                requiredOrigin: nil,
+                networkEnvironment: networkEnvironment,
+                pinManualSelection: false
+            )
+        }
+
+        lastProactiveEvaluationAt[profileID] = Date()
+        guard let peer = stored.p2pLink else { return nil }
+        await linkTransport.notifyNetworkChanged()
+
+        if stored.origin == peer.routeURL {
+            // Currently on P2P: verify P2P stays healthy on the new network; fail over to HTTPS if broken.
+            do {
+                _ = try await verifyRefreshRoute(
+                    logicalOrigin: peer.routeURL,
+                    gatewayID: stored.gatewayID,
+                    publicKey: stored.publicKey,
+                    peer: peer
+                )
+                return nil
+            } catch {
+                return try? await refresh(
+                    profileID: profileID,
+                    requiredOrigin: nil,
+                    networkEnvironment: networkEnvironment,
+                    pinManualSelection: false
+                )
+            }
+        }
+
+        // Currently on HTTPS fallback: probe P2P in background (make-before-break) and upgrade when optimal.
+        do {
+            _ = try await verifyRefreshRoute(
+                logicalOrigin: peer.routeURL,
+                gatewayID: stored.gatewayID,
+                publicKey: stored.publicKey,
+                peer: peer
+            )
+            let snapshot = await linkTransport.peerPathSnapshot(for: peer)
+            let isDirectPath = snapshot?.selectedKind.isDirect == true
+            guard networkEnvironment == .wifi || isDirectPath else {
+                return nil
+            }
+            return try await refresh(
+                profileID: profileID,
+                requiredOrigin: peer.routeURL,
+                networkEnvironment: networkEnvironment,
+                pinManualSelection: false
+            )
+        } catch {
+            return nil
+        }
+    }
+
     private func storedPairing(profileID: String) -> StoredPairing? {
         guard let text = readSecret("profile:\(profileID)"),
               let data = Data(base64Encoded: text) else { return nil }
         return try? JSONDecoder().decode(StoredPairing.self, from: data)
     }
 
-    private func refreshStoredProfile(profileID: String, requiredOrigin: URL?) async throws -> GatewayPairedConnection? {
+    private func refreshStoredProfile(
+        profileID: String,
+        requiredOrigin: URL?,
+        networkEnvironment: NetworkEnvironment,
+        pinManualSelection: Bool
+    ) async throws -> GatewayPairedConnection? {
         guard let stored = storedPairing(profileID: profileID) else { return nil }
         if let requiredOrigin, !stored.routes.contains(requiredOrigin) {
             throw GatewayPairingError.noVerifiedRoute
@@ -650,15 +796,27 @@ final class GatewayPairingService {
             )
             try saveSecret(JSONEncoder().encode(attempt).base64EncodedString(), for: attemptKey)
         }
+        let orderedRoutes = Self.orderedCandidateRoutes(
+            routes: stored.routes,
+            currentOrigin: stored.origin,
+            peer: stored.p2pLink,
+            pinned: stored.pinnedRoute
+        )
         let connection = try await refresh(
             gatewayID: stored.gatewayID, name: stored.name,
-            routes: [stored.origin] + stored.routes.filter { $0 != stored.origin },
+            routes: orderedRoutes,
             publicKey: stored.publicKey, refreshToken: stored.refreshToken,
             nextToken: attempt.nextRefreshToken, requestID: attempt.requestID,
-            routeKinds: stored.routeKinds, requiredOrigin: requiredOrigin, peer: stored.p2pLink
+            routeKinds: stored.routeKinds, requiredOrigin: requiredOrigin, peer: stored.p2pLink,
+            fallbackDelay: networkEnvironment.happyEyeballsDelay
         )
         try Task.checkCancellation()
-        try save(connection, profileID: profileID)
+        let nextPinned: Bool? = if pinManualSelection, let requiredOrigin {
+            requiredOrigin != stored.p2pLink?.routeURL
+        } else {
+            nil
+        }
+        try save(connection, profileID: profileID, pinnedRoute: nextPinned)
         deleteSecret(attemptKey)
         return connection
     }
@@ -900,10 +1058,12 @@ final class GatewayPairingService {
     private func raceRefreshPair(
         pair: (p2p: URL, httpsFallback: URL),
         candidateRoutes: [URL],
-        context: RefreshContext
+        context: RefreshContext,
+        fallbackDelay: Duration
     ) async throws -> RefreshRaceOutcome {
         do {
             let winner = try await StaggeredRouteRace.race(
+                fallbackDelay: fallbackDelay,
                 isFatal: Self.isFatalRefreshError,
                 primary: { try await self.verifyRefreshRoute(logicalOrigin: pair.p2p, gatewayID: context.gatewayID, publicKey: context.publicKey, peer: context.peer) },
                 fallback: { try await self.verifyRefreshRoute(logicalOrigin: pair.httpsFallback, gatewayID: context.gatewayID, publicKey: context.publicKey, peer: nil) }
@@ -925,7 +1085,7 @@ final class GatewayPairingService {
     private func refresh(
         gatewayID: String, name: String, routes: [URL], publicKey: String, refreshToken: String,
         nextToken: String? = nil, requestID: String? = nil, routeKinds: [String: String] = [:], requiredOrigin: URL? = nil,
-        peer: P2pLinkInvitation? = nil
+        peer: P2pLinkInvitation? = nil, fallbackDelay: Duration = StaggeredRouteRace.defaultFallbackDelay
     ) async throws -> GatewayPairedConnection {
         let parts = refreshToken.dropFirst("xopc_rt_".count).split(separator: "_")
         guard let credentialID = parts.first else { throw GatewayPairingError.missingCredentials }
@@ -941,7 +1101,9 @@ final class GatewayPairingService {
         if let pair = Self.happyEyeballsCandidatePair(
             routes: candidateRoutes, routeKinds: routeKinds, peer: peer, requiredOrigin: requiredOrigin
         ) {
-            switch try await raceRefreshPair(pair: pair, candidateRoutes: candidateRoutes, context: context) {
+            switch try await raceRefreshPair(
+                pair: pair, candidateRoutes: candidateRoutes, context: context, fallbackDelay: fallbackDelay
+            ) {
             case let .connected(connection):
                 return connection
             case let .fallback(remaining, error):
@@ -1123,9 +1285,10 @@ private struct StoredPairing: Codable {
     let routes: [URL]
     let routeKinds: [String: String]
     let p2pLink: P2pLinkInvitation?
+    let pinnedRoute: Bool
 
     init(gatewayID: String, name: String, origin: URL, publicKey: String, refreshToken: String,
-         routes: [URL], routeKinds: [String: String], p2pLink: P2pLinkInvitation?)
+         routes: [URL], routeKinds: [String: String], p2pLink: P2pLinkInvitation?, pinnedRoute: Bool = false)
     {
         self.gatewayID = gatewayID
         self.name = name
@@ -1135,6 +1298,7 @@ private struct StoredPairing: Codable {
         self.routes = routes
         self.routeKinds = routeKinds
         self.p2pLink = p2pLink
+        self.pinnedRoute = pinnedRoute
     }
 
     init(from decoder: Decoder) throws {
@@ -1147,6 +1311,7 @@ private struct StoredPairing: Codable {
         routes = try container.decodeIfPresent([URL].self, forKey: .routes) ?? [origin]
         routeKinds = try container.decodeIfPresent([String: String].self, forKey: .routeKinds) ?? [:]
         p2pLink = try container.decodeIfPresent(P2pLinkInvitation.self, forKey: .p2pLink)
+        pinnedRoute = try container.decodeIfPresent(Bool.self, forKey: .pinnedRoute) ?? false
     }
 }
 
