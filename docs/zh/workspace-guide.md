@@ -51,4 +51,4 @@ Project 用于共享文件、对话和背景；结果、阻塞或下一步需要
 | 文件数字错误 | 原始输入、计算规则和异常项，并要求纠正 |
 | 换设备后缺少项目背景 | 是否连接同一网关并打开同一 Project |
 
-[实战教程](https://xopc.ai/zh/learn)包含销售表格、可编辑演示文稿、提案和研究。练习材料为虚构资料。继续阅读 [Project、Task 与笔记](./projects-tasks-notes.md)、[任务验收](./task-review.md)和[数据与文件位置](./workspace.md)。
+继续阅读[交办与接收结果](./task-delegation.md)、[Project、Task 与笔记](./projects-tasks-notes.md)、[任务验收](./task-review.md)和[数据与文件位置](./workspace.md)。

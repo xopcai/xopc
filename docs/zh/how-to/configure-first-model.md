@@ -10,7 +10,7 @@
 
 ## 使用桌面或网页控制台
 
-<!-- 截图占位：/screenshots/model-setup.png -->
+![xopc 设置中的模型服务接入弹窗，展示可选的云端与本地模型服务商](/screenshots/model-setup.png)
 
 1. 打开模型设置提示，或进入 **设置 → 能力 → 模型**。
 2. 选择服务商。
