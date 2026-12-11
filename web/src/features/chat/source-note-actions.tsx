@@ -114,14 +114,17 @@ export function useChatSourceNoteActions({
   const handleSaveAssistantAsNote = useCallback(async (content: string) => {
     try {
       const note = await quickCapture(content.trim(), 'web');
+      const href = noteDetailHref(currentPath, note.id);
       showComposerNotification('success', m.chat.messageSavedToNote, undefined, {
-        href: noteDetailHref(currentPath, note.id),
+        href,
+        actionLabel: language === 'zh' ? '打开笔记' : 'Open note',
       });
+      return { id: note.id, href };
     } catch (err) {
       showComposerNotification('error', err instanceof Error ? err.message : m.notes.quickCaptureFailed);
       throw err;
     }
-  }, [currentPath, m.chat.messageSavedToNote, m.notes.quickCaptureFailed]);
+  }, [currentPath, language, m.chat.messageSavedToNote, m.notes.quickCaptureFailed]);
 
   const handleConfirmSourceNoteSave = useCallback(async () => {
     const pending = pendingSourceNoteSaveRef.current;

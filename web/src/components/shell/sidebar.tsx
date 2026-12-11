@@ -1,40 +1,22 @@
 import { Plus } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
-import { NewChatLink } from '@/features/chat/session/new-chat-navigation';
-
-import { messages } from '@/i18n/messages';
-import { useLocaleStore } from '@/stores/locale-store';
-import { cn } from '@/lib/cn';
 
 import { SidebarFooter } from '@/components/shell/sidebar-footer';
 import { DEFAULT_VISIBLE_NAV_ITEMS, SidebarNavItems } from '@/components/shell/sidebar-nav-items';
 import { SidebarTaskList } from '@/components/shell/sidebar-task-list';
+import { NewChatLink } from '@/features/chat/session/new-chat-navigation';
+import { messages } from '@/i18n/messages';
+import { cn } from '@/lib/cn';
+import { useLocaleStore } from '@/stores/locale-store';
+import {
+  clampVisibleAppCount,
+  MAX_VISIBLE_NAV_ITEMS,
+  MIN_VISIBLE_NAV_ITEMS,
+  useNavOrderStore,
+} from '@/stores/nav-order-store';
 
-const NAV_ITEM_PITCH_PX = 42;
-const MIN_VISIBLE_NAV_ITEMS = 1;
-const MAX_VISIBLE_NAV_ITEMS = 5;
-const VISIBLE_APP_COUNT_STORAGE_KEY = 'xopc-web-sidebar-visible-app-count-v3';
-const PREVIOUS_VISIBLE_APP_COUNT_STORAGE_KEY = 'xopc-web-sidebar-visible-app-count-v2';
-
-function clampVisibleAppCount(value: number): number {
-  return Math.min(MAX_VISIBLE_NAV_ITEMS, Math.max(MIN_VISIBLE_NAV_ITEMS, value));
-}
-
-function readVisibleAppCount(): number {
-  try {
-    const stored = Number.parseInt(
-      globalThis.localStorage?.getItem(VISIBLE_APP_COUNT_STORAGE_KEY) ?? '',
-      10,
-    );
-    if (Number.isFinite(stored)) return clampVisibleAppCount(stored);
-    // Space previously occupied a row outside the adjustable shortcuts.
-    const previous = Number.parseInt(globalThis.localStorage?.getItem(PREVIOUS_VISIBLE_APP_COUNT_STORAGE_KEY) ?? '', 10);
-    return Number.isFinite(previous) ? clampVisibleAppCount(previous + 1) : DEFAULT_VISIBLE_NAV_ITEMS;
-  } catch {
-    return DEFAULT_VISIBLE_NAV_ITEMS;
-  }
-}
+const NAV_ITEM_PITCH_PX = 38;
 
 export function SidebarNav({
   onNavigate,
@@ -45,16 +27,9 @@ export function SidebarNav({
 }) {
   const language = useLocaleStore((s) => s.language);
   const m = messages(language);
-  const [visibleAppCount, setVisibleAppCount] = useState(readVisibleAppCount);
+  const visibleAppCount = useNavOrderStore((s) => s.visibleAppCount);
+  const setVisibleAppCount = useNavOrderStore((s) => s.setVisibleAppCount);
   const resizeStartRef = useRef<{ clientY: number; visibleCount: number } | null>(null);
-
-  useEffect(() => {
-    try {
-      globalThis.localStorage?.setItem(VISIBLE_APP_COUNT_STORAGE_KEY, String(visibleAppCount));
-    } catch {
-      /* Ignore unavailable storage and private-mode quota errors. */
-    }
-  }, [visibleAppCount]);
 
   function onResizePointerDown(event: PointerEvent<HTMLDivElement>) {
     event.preventDefault();
@@ -79,10 +54,10 @@ export function SidebarNav({
   function onResizeKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
       event.preventDefault();
-      setVisibleAppCount((count) => clampVisibleAppCount(count + 1));
+      setVisibleAppCount(clampVisibleAppCount(visibleAppCount + 1));
     } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
       event.preventDefault();
-      setVisibleAppCount((count) => clampVisibleAppCount(count - 1));
+      setVisibleAppCount(clampVisibleAppCount(visibleAppCount - 1));
     } else if (event.key === 'Home') {
       event.preventDefault();
       setVisibleAppCount(MIN_VISIBLE_NAV_ITEMS);

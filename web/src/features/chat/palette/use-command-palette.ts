@@ -403,14 +403,14 @@ export function useCommandPalette(
   const itemsResource = useAsyncResource(
     async () => {
       const [commandsResult, skillsResult, agentsResult] = await Promise.allSettled([
-        fetchCommandsCached(),
-        getChatSkillsCached(options?.currentAgentId, options?.conversationId),
+        capabilities.commands ? fetchCommandsCached() : Promise.resolve([]),
+        capabilities.skills ? getChatSkillsCached(options?.currentAgentId, options?.conversationId) : Promise.resolve({ skills: [] }),
         fetchChatAgents(),
       ]);
       const failedKinds: PaletteItemKind[] = [];
-      if (skillsResult.status === 'rejected') failedKinds.push('skill');
-      if (commandsResult.status === 'rejected') failedKinds.push('command');
-      if (agentsResult.status === 'rejected') failedKinds.push('agent');
+      if (capabilities.skills && skillsResult.status === 'rejected') failedKinds.push('skill');
+      if (capabilities.commands && commandsResult.status === 'rejected') failedKinds.push('command');
+      if (capabilities.agentSwitch && agentsResult.status === 'rejected') failedKinds.push('agent');
 
       const commandItems: CommandPaletteItem[] = (commandsResult.status === 'fulfilled' ? commandsResult.value : []).map((c) => ({
         kind: 'command' as const,

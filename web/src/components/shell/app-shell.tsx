@@ -39,7 +39,9 @@ import { closeTaskDetailModalHref, TASK_DETAIL_MODAL_PARAM } from '@/features/ta
 import { useTaskDetailQuery } from '@/features/tasks/use-task-detail';
 import { OnboardingDialog } from '@/components/shell/onboarding-dialog';
 import { UiSurfaceHostEffectsLayer } from '@/features/chat/ui-surface/ui-surface-host-effects-layer';
+import { ActionFeedbackToast } from '@/components/shell/action-feedback-toast';
 import { DesktopHabitToast } from '@/features/onboarding/desktop-habit-toast';
+import { NavDragHost } from '@/features/navigation/nav-drag-overlay';
 import { TopBannerStack } from '@/components/shell/top-banner-stack';
 import { UnderstandingActivityCoordinator } from '@/features/work-discovery/understanding-activity-coordinator';
 import {
@@ -265,6 +267,8 @@ function AppShellContent() {
       <TokenDialog />
       {!pathname.startsWith('/mcp-setup/') && !pathname.startsWith('/configuration/') ? <OnboardingDialog /> : null}
       <DesktopHabitToast />
+      <ActionFeedbackToast />
+      <NavDragHost />
       <UiSurfaceHostEffectsLayer />
       {productPreviewTarget ? (
         <Suspense fallback={null}>

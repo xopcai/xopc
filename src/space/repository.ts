@@ -9,6 +9,7 @@ import { parseByteRange } from '../media-shared/http/byte-range.js';
 import { toFileWebStream } from '../media-shared/http/file-response.js';
 import { MEDIA_ARTIFACT_MAX_BYTES, resolveMediaBufferPath } from '../media/store.js';
 import { escapeFts5Query, escapeSqlLike } from '../storage/sqlite/fts.js';
+import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { archiveSpaceContent, spaceMarkdown, SPACE_VIDEO_MAX_BYTES } from './ingest.js';
 import { purgeWorkbookProposals } from './workbook-proposals.js';
@@ -218,21 +219,124 @@ export function findSpaceTaskDelivery(deliveryId: string): SpaceLink | null {
   return typeof row?.id === 'string' ? { id: row.id, versionId: typeof row.version_id === 'string' ? row.version_id : undefined } : null;
 }
 
+type ReplyTranscriptRow = {
+  entry_id: string;
+  payload_json: string;
+  transcript_id: string;
+  created_at: number;
+  name: string | null;
+  project_id: string | null;
+};
+
+type ParsedReplyPayload = {
+  body: string;
+  hasToolCalls: boolean;
+  turnId?: string;
+};
+
+function parseSpaceReplyPayload(payloadJson: string): ParsedReplyPayload | null {
+  let message: {
+    stopReason?: string;
+    content?: unknown;
+    metadata?: { hiddenFromClient?: boolean };
+    tool_calls?: unknown[];
+    toolCalls?: unknown[];
+    turnId?: unknown;
+  };
+  try {
+    message = JSON.parse(payloadJson) as typeof message;
+  } catch {
+    return null;
+  }
+  const turnId = typeof message.turnId === 'string' && message.turnId.trim() ? message.turnId.trim() : undefined;
+  if (message.metadata?.hiddenFromClient || message.stopReason === 'aborted' || message.stopReason === 'error') {
+    return { body: '', hasToolCalls: false, turnId };
+  }
+  const hasToolCalls = Boolean(
+    (Array.isArray(message.tool_calls) && message.tool_calls.length > 0)
+    || (Array.isArray(message.toolCalls) && message.toolCalls.length > 0)
+    || (Array.isArray(message.content) && message.content.some(
+      block => block && typeof block === 'object' && ((block as { type?: unknown }).type === 'toolCall' || (block as { type?: unknown }).type === 'tool_use'),
+    )),
+  );
+  const body = typeof message.content === 'string'
+    ? message.content.trim()
+    : Array.isArray(message.content)
+      ? message.content
+        .filter(block => block?.type === 'text' && block.presentation !== 'narration' && typeof block.text === 'string')
+        .map(block => block.text)
+        .join('\n\n')
+        .trim()
+      : '';
+  return {
+    body: body === 'NO_REPLY' ? '' : body,
+    hasToolCalls,
+    turnId,
+  };
+}
+
+function selectReplyCandidate(rows: readonly ReplyTranscriptRow[]): { row: ReplyTranscriptRow; body: string } | null {
+  const withText: Array<{ row: ReplyTranscriptRow; body: string; hasToolCalls: boolean }> = [];
+  for (const row of rows) {
+    const parsed = parseSpaceReplyPayload(String(row.payload_json));
+    if (!parsed?.body) continue;
+    withText.push({ row, body: parsed.body, hasToolCalls: parsed.hasToolCalls });
+  }
+  if (withText.length === 0) return null;
+  const finalCandidates = withText.filter(candidate => !candidate.hasToolCalls);
+  const chosen = (finalCandidates.length > 0 ? finalCandidates : withText).at(-1)!;
+  return { row: chosen.row, body: chosen.body };
+}
+
+export function findSavedSpaceRepliesByEntryIds(entryIds: readonly string[]): Map<string, string> {
+  const unique = [...new Set(entryIds.filter((id): id is string => typeof id === 'string' && id.length > 0))];
+  if (unique.length === 0 || !isXopcDatabaseOpen()) return new Map();
+  const keys = unique.map(id => `reply:${id}`);
+  const placeholders = keys.map(() => '?').join(', ');
+  const rows = getSqliteDatabase().prepare(`SELECT o.entry_id, o.item_id
+    FROM space_origins o
+    JOIN space_items i ON i.id = o.item_id
+    WHERE o.source_key IN (${placeholders}) AND i.trashed_at IS NULL AND o.entry_id IS NOT NULL`).all(...keys) as Array<{
+    entry_id: string;
+    item_id: string;
+  }>;
+  return new Map(rows.map(row => [String(row.entry_id), String(row.item_id)]));
+}
+
 export function saveSpaceReply(conversationId: string, reference: string | { turnId: string }): string | null {
   return runSqliteWriteTransaction(db => {
     const byEntry = typeof reference === 'string';
-    const row = db.prepare(`SELECT e.entry_id, e.payload_json, e.transcript_id, e.created_at, s.name, s.project_id
+    const baseSelect = `SELECT e.entry_id, e.payload_json, e.transcript_id, e.created_at, s.name, s.project_id
       FROM transcript_entries e JOIN transcripts t ON t.transcript_id = e.transcript_id
-      JOIN sessions s ON s.conversation_id = t.conversation_id
-      WHERE ${byEntry ? 'e.entry_id = ?' : "json_extract(e.payload_json, '$.turnId') = ?"}
-        AND t.conversation_id = ? AND e.role = 'assistant' AND e.entry_kind = 'message'
-      ORDER BY e.created_at DESC, e.seq DESC LIMIT 1`).get(byEntry ? reference : reference.turnId, conversationId);
-    if (!row) return null;
-    const message = JSON.parse(String(row.payload_json)) as { stopReason?: string; content?: unknown; metadata?: { hiddenFromClient?: boolean } };
-    if (message.metadata?.hiddenFromClient || message.stopReason === 'aborted' || message.stopReason === 'error') return null;
-    const body = typeof message.content === 'string' ? message.content.trim() : Array.isArray(message.content)
-      ? message.content.filter(block => block?.type === 'text' && block.presentation !== 'narration' && typeof block.text === 'string').map(block => block.text).join('\n\n').trim() : '';
-    if (!body || body === 'NO_REPLY') return null;
+      JOIN sessions s ON s.conversation_id = t.conversation_id`;
+    const loadByTurnId = (turnId: string): { row: ReplyTranscriptRow; body: string } | null => {
+      const rows = db.prepare(`${baseSelect}
+        WHERE json_extract(e.payload_json, '$.turnId') = ?
+          AND t.conversation_id = ? AND e.role = 'assistant' AND e.entry_kind = 'message'
+        ORDER BY e.created_at ASC, e.seq ASC`).all(turnId, conversationId) as ReplyTranscriptRow[];
+      return selectReplyCandidate(rows);
+    };
+
+    let selected: { row: ReplyTranscriptRow; body: string } | null = null;
+    if (byEntry) {
+      const row = db.prepare(`${baseSelect}
+        WHERE e.entry_id = ?
+          AND t.conversation_id = ? AND e.role = 'assistant' AND e.entry_kind = 'message'
+        LIMIT 1`).get(reference, conversationId) as ReplyTranscriptRow | undefined;
+      if (row) {
+        const parsed = parseSpaceReplyPayload(String(row.payload_json));
+        if (parsed?.body) {
+          selected = { row, body: parsed.body };
+        } else if (parsed?.turnId) {
+          selected = loadByTurnId(parsed.turnId);
+        }
+      }
+    } else {
+      selected = loadByTurnId(reference.turnId);
+    }
+
+    if (!selected) return null;
+    const { row, body } = selected;
     const title = body.split('\n').find(line => line.trim())?.replace(/^#+\s*/, '').trim().slice(0, 100) || 'Chat reply';
     const entryId = String(row.entry_id);
     const key = `reply:${entryId}`;

@@ -45,6 +45,7 @@ import { useTerminalPanelStore } from '@/stores/terminal-panel-store';
 import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
 import { useWorkspaceNavigation } from './workspace-navigation';
 import { useWorkspaceMotion } from './use-workspace-motion';
+import { useWorkspaceTabDrag } from './use-workspace-tab-drag';
 import { useWorkspaceTreeInset } from './use-workspace-tree-inset';
 import { WorkspaceStartPage } from './workspace-start-page';
 import { canCloseFile } from './file-close-guards';
@@ -95,6 +96,11 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   const personalPreview = assistantWorkspace && (active?.kind === 'file' || active?.kind === 'browser');
   const floatingPersonalTasks = visible && personalPreview && pane.assistantDetailsOpen === true;
   const workspaceTabs = personalPreview ? pane.tabs.filter(tab => tab.kind !== 'personal-tasks') : pane.tabs;
+  const tabDrag = useWorkspaceTabDrag({
+    containerRef: tabListRef,
+    tabCount: workspaceTabs.length,
+    onReorder: (draggedId, targetId, position) => store.reorderTabs(draggedId, targetId, position, scope),
+  });
   const singleFileHeader = personalPreview && active?.kind === 'file' && !active.reference && workspaceTabs.length === 1;
   const showWorkspaceTabs = !singleFileHeader && (!personalTasks || workspaceTabs.length > 1);
   const taskDock = useRef<HTMLDivElement>(null);
@@ -390,23 +396,50 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
           setPanelWidth(0);
         }
       }} /> : null}
-    {resizing ? <div data-browser-occluder className="fixed inset-0 z-[120] cursor-col-resize" /> : null}
+    {resizing || tabDrag.draggedId ? <div data-browser-occluder className={cn('fixed inset-0 z-[120]', resizing ? 'cursor-col-resize' : 'cursor-grabbing')} /> : null}
     {!singleFileHeader ? <div data-workspace-tab-bar className={cn('flex shrink-0 items-center justify-end gap-1 bg-surface-base px-2', personalTasks ? 'h-12 px-3' : 'h-14')}>
       {personalPreviewTasksButton}
       {showWorkspaceTabs ? <SlidingTabList ref={tabListRef} role="tablist" aria-label={zh ? '工作区标签' : 'Workspace tabs'} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         onKeyDown={(event) => {
           const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
           const index = tabs.indexOf(document.activeElement as HTMLButtonElement);
+          if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && index >= 0 && workspaceTabs.length > 1) {
+            const targetIndex = event.key === 'ArrowLeft' ? index - 1 : index + 1;
+            if (targetIndex < 0 || targetIndex >= workspaceTabs.length) return;
+            event.preventDefault();
+            const currentTab = workspaceTabs[index];
+            const neighborTab = workspaceTabs[targetIndex];
+            store.reorderTabs(currentTab.id, neighborTab.id, event.key === 'ArrowLeft' ? 'before' : 'after', scope);
+            requestAnimationFrame(() => {
+              document.getElementById(`workspace-tab-${currentTab.id}`)?.focus({ preventScroll: true });
+            });
+            return;
+          }
           const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index - 1 + tabs.length) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1;
           if (next >= 0) { event.preventDefault(); tabs[next]?.focus(); }
-        }} indicatorClassName="rounded-md bg-surface-panel">
+        }} indicatorClassName={cn('rounded-md bg-surface-panel', tabDrag.draggedId === pane.activeId && 'opacity-0')}>
         {workspaceTabs.map((tab) => {
           const side = tab.kind === 'sidechat' ? sideTabs.find((t) => t.id === tab.sideChatId) : undefined;
           const title = tabTitle(tab);
           const stateLabel = side?.waiting ? (zh ? '待处理' : 'Needs attention') : side?.disconnected ? (zh ? '连接中断' : 'Disconnected') : side?.ended ? (zh ? '已结束' : 'Ended') : side?.runId ? (zh ? '运行中' : 'Running') : side?.unread ? (zh ? '未读' : 'Unread') : fileStatus[tab.id] ? (zh ? '未保存' : 'Unsaved') : '';
-          return <div key={tab.id} data-sliding-active={tab.id === pane.activeId} className={cn('group flex h-9 shrink-0 items-center rounded-md transition-colors', tab.id === pane.activeId ? 'bg-surface-panel text-fg' : 'text-fg-muted hover:bg-surface-hover')}>
+          const dragging = tabDrag.draggedId === tab.id;
+          const dropBefore = tabDrag.dropTarget?.id === tab.id && tabDrag.dropTarget.position === 'before';
+          const dropAfter = tabDrag.dropTarget?.id === tab.id && tabDrag.dropTarget.position === 'after';
+          const canDrag = workspaceTabs.length > 1;
+          return <div key={tab.id} data-workspace-tab-id={tab.id} data-sliding-active={tab.id === pane.activeId} data-tab-dragging={dragging ? 'true' : undefined}
+            draggable={false}
+            onPointerDown={(event) => tabDrag.handleTabPointerDown(tab.id, event)}
+            style={dragging ? { transform: `translate3d(${tabDrag.dragOffsetX}px, 0, 0)`, zIndex: 20 } : undefined}
+            className={cn(
+              'group relative flex h-9 shrink-0 items-center rounded-md transition-colors',
+              tab.id === pane.activeId ? 'bg-surface-panel text-fg' : 'text-fg-muted hover:bg-surface-hover',
+              canDrag && 'select-none cursor-grab',
+              dragging && 'cursor-grabbing border border-edge bg-surface-panel text-fg opacity-95 shadow-popover',
+            )}>
+            {dropBefore ? <span data-tab-drop-indicator="before" aria-hidden className="pointer-events-none absolute -left-0.5 top-1/2 z-30 h-5 w-0.5 -translate-y-1/2 rounded-full bg-accent shadow-[0_0_0_2px_var(--color-surface-base)]" /> : null}
             <button role="tab" id={`workspace-tab-${tab.id}`} aria-controls="workspace-content" aria-selected={tab.id === pane.activeId} tabIndex={tab.id === pane.activeId ? 0 : -1}
-              title={tab.kind === 'file' ? tab.path || title : title} className="flex max-w-56 items-center gap-1.5 rounded-md px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => select(tab.id)} onDoubleClick={() => { if (tab.kind === 'file') store.keepFileOpen(tab.id); }}>
+              draggable={false}
+              title={tab.kind === 'file' ? tab.path || title : title} className={cn('flex max-w-56 items-center gap-1.5 rounded-md px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent', canDrag && (dragging ? 'cursor-grabbing' : 'cursor-grab'))} onClick={() => select(tab.id)} onDoubleClick={() => { if (tab.kind === 'file') store.keepFileOpen(tab.id); }}>
               {tab.kind === 'browser' ? (
                 embeddedBrowserTabs[tab.id]?.managed?.status === 'running' || embeddedBrowserTabs[tab.id]?.control?.status === 'active'
                   ? <Play className="size-3 shrink-0 fill-current text-fg" aria-hidden />
@@ -414,12 +447,13 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
               ) : tab.kind === 'browser-preview' ? <Globe className="size-4 shrink-0" aria-hidden /> : tab.kind === 'sidechat' ? <MessageSquare className="size-4 shrink-0" aria-hidden /> : tab.kind === 'files' ? <FolderOpen className="size-4 shrink-0" aria-hidden /> : tab.kind === 'personal-tasks' ? <ListTodo className="size-4 shrink-0" aria-hidden /> : <FileIcon name={tab.title} />}
               <span className={cn("truncate", tab.kind === 'file' && tab.preview && "italic")}>{title}</span>{stateLabel ? <span className="shrink-0 text-xs text-fg-muted">{stateLabel}</span> : null}
             </button>
-            <button className={cn(buttonClass, 'size-7')} tabIndex={tab.id === pane.activeId ? 0 : -1} aria-label={`${zh ? '关闭' : 'Close'} ${title}`} disabled={closing === tab.id} onClick={() => {
+            <button data-tab-close draggable={false} className={cn(buttonClass, 'size-7')} tabIndex={tab.id === pane.activeId ? 0 : -1} aria-label={`${zh ? '关闭' : 'Close'} ${title}`} disabled={closing === tab.id} onClick={() => {
               if (tab.kind === 'file') void closeFile(tab.id);
               else if (tab.kind === 'browser') void closeBrowser(tab.id);
               else if (tab.kind !== 'sidechat') store.remove(tab.id, scope);
               else window.dispatchEvent(new CustomEvent('workspace-close-sidechat', { detail: tab.sideChatId }));
             }}><X className="size-3.5" aria-hidden /></button>
+            {dropAfter ? <span data-tab-drop-indicator="after" aria-hidden className="pointer-events-none absolute -right-0.5 top-1/2 z-30 h-5 w-0.5 -translate-y-1/2 rounded-full bg-accent shadow-[0_0_0_2px_var(--color-surface-base)]" /> : null}
           </div>;
         })}
       </SlidingTabList> : null}
