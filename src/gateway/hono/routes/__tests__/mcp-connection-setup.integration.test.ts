@@ -237,12 +237,13 @@ it('detects authentication and completes native OAuth through authenticated Gate
       const result = await response.json(); expect(response.status, JSON.stringify(result)).toBe(200);
       if (method === 'POST' && (body as { action?: string } | undefined)?.action === 'prepare') {
         expect(result.payload.state).toBe('running');
-        for (let i = 0; i < 100; i++) {
+        const deadline = performance.now() + 10_000;
+        while (performance.now() < deadline) {
           const job = await pluginRequest(path);
           if (job.state !== 'running') return job;
           await new Promise(resolve => setTimeout(resolve, 25));
         }
-        throw new Error('Plugin setup did not finish');
+        throw new Error('Plugin setup did not finish within 10 seconds');
       }
       return result.payload;
     };
