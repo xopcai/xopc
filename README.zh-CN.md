@@ -20,10 +20,21 @@
 <p align="center">
   <a href="https://xopc.ai/zh#download"><strong>下载桌面应用 →</strong></a> ·
   <a href="https://xopcai.github.io/xopc/zh/">使用文档</a> ·
-  <a href="https://xopc.ai/zh/learn">观看演示与实战教程</a>
+  <a href="https://xopcai.github.io/xopc/zh/getting-started">快速上手指南</a>
 </p>
 
 https://github.com/user-attachments/assets/b9f96383-dac3-4071-96ce-9696ccb1e559
+
+<p align="center">
+  <sub>72 秒产品演示：向 Ada 交办多文件汇总任务、在资料库审阅工作簿修改，并查看受治理的用户偏好（另见<a href="https://xopcai.github.io/xopc/zh/workspace-guide">工作空间实战指南</a>）。</sub>
+</p>
+
+## 为什么选择 xopc
+
+- **受治理的用户记忆。** 已确认事实与待核实推断分离存放，可追溯来源、随时编辑，并具备删除墓碑保护，避免被悄悄重新学回。[用户理解与隐私](https://xopcai.github.io/xopc/zh/user-understanding)
+- **可验收的任务委派。** 用明确的验收条件交办多步骤事务，执行中随时纠偏或补充要求，并在任务卡上核对真实文件与检查结果。[交办与接收结果](https://xopcai.github.io/xopc/zh/task-delegation) · [任务验收](https://xopcai.github.io/xopc/zh/task-review)
+- **渐进式授权与实时接管。** 实时观看 Agent 在内置浏览器或桌面电脑控制中的每一步操作，高影响动作停下确认，桌面或手机端均可一键「我来操作」与交还控制。[电脑控制](https://xopcai.github.io/xopc/zh/computer-use)
+- **本地优先，多端直达。** 核心状态默认保存在本机 `~/.xopc/`，支持自带 API Key 或本地模型；可通过桌面、网页、终端、手机端（内置 P2P `xopc Link` 直连）以及微信、飞书/Lark、钉钉、企业微信、Telegram、Slack 与 Discord 随时协作。[消息通道](https://xopcai.github.io/xopc/zh/channels/)
 
 ## 我们的愿景
 
@@ -41,9 +52,9 @@ https://github.com/user-attachments/assets/b9f96383-dac3-4071-96ce-9696ccb1e559
 
 ## 近期产品更新
 
-- **从请求到交付。** 首页可以把重复请求整理成任务草稿。Ada 可以记录实际交付内容，并按验收条件检查结果。[任务验收](https://xopcai.github.io/xopc/zh/task-review)
-- **在项目里持续推进。** 从项目发起定时任务，在资料库保存文件新版本，在桌面或网页上审阅 Agent 建议的工作簿修改。[工作空间指南](https://xopcai.github.io/xopc/zh/workspace-guide)
-- **从更多入口继续工作。** 在手机上接续工作，连接 Slack 或 Discord，或为外部 MCP 客户端授予限定范围的 Gateway 工具与 Agent 委派权限。[近期变化](https://xopcai.github.io/xopc/zh/whats-new)
+- **内置浏览器与电脑控制实时接管。** 默认采用 Electron 原生内置浏览器（`WebContentsView`）与自研 Rust 桌面驱动 `xopc-HCU`，并在桌面、网页及 iOS / Android / HarmonyOS 上支持 H.264 WebRTC 实时画面与一键接管。[电脑控制](https://xopcai.github.io/xopc/zh/computer-use)
+- **内置 P2P `xopc Link` 与交互式富界面。** 移动端可通过内嵌 Iroh P2P 通道直连本机 Gateway；新增 A2UI v1.0 交互卡片、沙箱化 MCP Apps 及跨端高风险动作审批。[远程访问](https://xopcai.github.io/xopc/zh/remote-access) · [MCP](https://xopcai.github.io/xopc/zh/mcp)
+- **外部 Agent 运行时、侧边对话与异步子代理。** 支持接入 Codex、Claude Code 与 Antigravity 等外部运行时，新增并行侧边对话（Side Chat）、异步后台子代理调度，以及企业微信、Slack 与 Discord 通道支持。[近期变化](https://xopcai.github.io/xopc/zh/whats-new)
 
 ## 先完成一件实际的事
 
@@ -54,7 +65,7 @@ https://github.com/user-attachments/assets/b9f96383-dac3-4071-96ce-9696ccb1e559
 | 把资料做成报告 | “把这些销售文件整理为汇总表，保留来源、计算依据和异常项。” | 保存的文件、汇总数字和异常项 |
 | 交办后继续聊 | “把本周计划整理成一页文件，做好后告诉我；我们继续讨论下周的重点。” | 任务卡、实际文件和修改结果 |
 
-资料处理需要相应文件访问权限、工具或技能；语音、图像、浏览器和外部服务也需要各自配置。[交办与接收结果](https://xopcai.github.io/xopc/zh/task-delegation) · [实战教程](https://xopc.ai/zh/learn)。
+资料处理需要相应文件访问权限、工具或技能；语音、图像、浏览器和外部服务也需要各自配置。[交办与接收结果](https://xopcai.github.io/xopc/zh/task-delegation) · [工作空间实战指南](https://xopcai.github.io/xopc/zh/workspace-guide) · [快速上手](https://xopcai.github.io/xopc/zh/getting-started)。
 
 ## 核心能力
 
@@ -64,7 +75,7 @@ https://github.com/user-attachments/assets/b9f96383-dac3-4071-96ce-9696ccb1e559
 | **委派与交付** | 交办任务、处理补充问题、接收成果，并按验收条件检查结果 |
 | **文件与项目** | 处理授权资料，保留文件、笔记、执行记录和下一步 |
 | **工具与连接** | 技能、MCP、连接器、浏览器自动化、图像和语音；按需启用 |
-| **多端访问** | 桌面、网页、终端、手机，以及 Telegram、微信、飞书/Lark、Slack 和 Discord |
+| **多端访问** | 桌面、网页、终端、手机，以及 Telegram、微信、飞书/Lark、钉钉、企业微信、Slack 和 Discord |
 
 [电脑控制](https://xopcai.github.io/xopc/zh/computer-use)在 macOS 和 Windows x64 上提供桌面预览，需要本机应用授权和兼容的 GUI 模型或视觉主模型。移动端能力随平台与版本变化，Agent 仍在连接的电脑上运行。
 
