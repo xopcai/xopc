@@ -149,6 +149,7 @@ export class SideChatRunService {
           accepted = await agentService.steerEphemeralTurn({
             executionConversationId: active.executionConversationId,
             parentConversationId: active.parentConversationId,
+            agentId: active.config.agentId,
             runId: active.runId,
             content: text,
             attachments: input.attachments,

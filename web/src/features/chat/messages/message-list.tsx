@@ -59,6 +59,7 @@ export const MessageList = memo(function MessageList({
   onRetryUserMessageRound,
   deleteRoundDisabled,
   onSaveAssistantAsNote,
+  allowSaveToSpace = true,
   onSaveAssistantToSourceNote,
   onExtractAssistantTask,
   onForkAssistantTurn,
@@ -97,7 +98,8 @@ export const MessageList = memo(function MessageList({
   onDeleteRound?: (messageIndex: number) => void;
   onRetryUserMessageRound?: (messageIndex: number) => void;
   deleteRoundDisabled?: boolean;
-  onSaveAssistantAsNote?: (content: string) => Promise<void> | void;
+  onSaveAssistantAsNote?: (content: string) => Promise<{ id: string; href: string } | void> | void;
+  allowSaveToSpace?: boolean;
   onSaveAssistantToSourceNote?: (content: string) => Promise<void> | void;
   onExtractAssistantTask?: (content: string) => Promise<void> | void;
   onForkAssistantTurn?: (turnId: string) => Promise<void> | void;
@@ -279,6 +281,7 @@ export const MessageList = memo(function MessageList({
           // session-wide flag to every historical row defeats MessageBubble's memo.
           deleteRoundDisabled={Boolean(deleteRoundDisabled && isLastUserRow)}
           onSaveAssistantAsNote={onSaveAssistantAsNote}
+          allowSaveToSpace={allowSaveToSpace}
           onSaveAssistantToSourceNote={onSaveAssistantToSourceNote}
           onExtractAssistantTask={onExtractAssistantTask}
           onForkAssistantTurn={onForkAssistantTurn}

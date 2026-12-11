@@ -131,6 +131,7 @@ export interface AgentMessageReaction { emoji: string; actorName: string; entryI
 export interface Message {
   agentReaction?: AgentMessageReaction;
   transcriptEntryId?: string;
+  savedSpaceItemId?: string;
   role: 'user' | 'assistant' | 'task';
   content: MessageContent[];
   clarificationChoice?: ClarificationChoiceReceipt;

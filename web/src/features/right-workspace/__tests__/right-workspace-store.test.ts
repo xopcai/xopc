@@ -233,3 +233,33 @@ it('does not persist browser URLs, titles or native identities in session storag
   expect(saved).not.toContain('Private document');
   expect(JSON.parse(saved).panes.parent.tabs).toEqual([]);
 });
+
+it('reorders mixed sidechat and file tabs while keeping activeId and persistence intact', () => {
+  const s = workspace.getState();
+  s.addSideChat('s1', 'Side 1', 'parent');
+  s.addSideChat('s2', 'Side 2', 'parent');
+  const file = s.openFile({ path: 'report.md' });
+  s.keepFileOpen(file);
+  s.addSideChat('s3', 'Side 3', 'parent');
+
+  expect(workspace.getState().panes.parent.tabs.map((t) => t.id)).toEqual(['side:s1', 'side:s2', file, 'side:s3']);
+  expect(workspace.getState().panes.parent.activeId).toBe('side:s3');
+
+  // Move last tab before first tab.
+  s.reorderTabs('side:s3', 'side:s1', 'before', 'parent');
+  expect(workspace.getState().panes.parent.tabs.map((t) => t.id)).toEqual(['side:s3', 'side:s1', 'side:s2', file]);
+  expect(workspace.getState().panes.parent.activeId).toBe('side:s3');
+
+  // Move first tab after side:s2.
+  s.reorderTabs('side:s3', 'side:s2', 'after', 'parent');
+  expect(workspace.getState().panes.parent.tabs.map((t) => t.id)).toEqual(['side:s1', 'side:s2', 'side:s3', file]);
+
+  // No-op when inserting right back into original position.
+  s.reorderTabs('side:s2', 'side:s1', 'after', 'parent');
+  expect(workspace.getState().panes.parent.tabs.map((t) => t.id)).toEqual(['side:s1', 'side:s2', 'side:s3', file]);
+
+  // Persisted order in sessionStorage matches.
+  const persistedIds = (JSON.parse(sessionStorage.getItem('xopc:right-workspace:v1')!).panes.parent.tabs as Array<{ id: string }>)
+    .map((t) => t.id);
+  expect(persistedIds).toEqual(['side:s1', 'side:s2', 'side:s3', file]);
+});

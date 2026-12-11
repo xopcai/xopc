@@ -75,8 +75,8 @@ it('keeps file views accessible below the Library header', async () => {
 
   try {
     await act(async () => root.render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><RouterProvider router={router} /></SWRConfig>));
-    const headerTabs = [...container.querySelectorAll('header [role="tab"]')];
-    expect(headerTabs.map(tab => tab.textContent)).toEqual(['Files', 'Notes']);
+    expect(container.querySelector('header h1')?.textContent).toBe('Files');
+    expect(container.querySelectorAll('header [role="tab"]')).toHaveLength(0);
     const views = [...container.querySelectorAll<HTMLButtonElement>('main [role="tab"]')];
     expect(views.map(tab => tab.textContent)).toEqual(['All files', 'Favorites', 'Trash']);
     await act(async () => views[1].click());

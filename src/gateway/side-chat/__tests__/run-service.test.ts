@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { describe, expect, it, vi } from 'vitest';
@@ -299,6 +299,7 @@ describe('SideChatRunService', () => {
     expect(steered).toEqual({ runId, delivery: 'steer' });
     expect(steerEphemeralTurn).toHaveBeenCalledWith(expect.objectContaining({
       parentConversationId,
+      agentId: 'main',
       runId,
       content: 'actually do B',
       modelRef: 'openai/test',
@@ -444,6 +445,46 @@ describe('SideChatRunService', () => {
       expect(secondCall.existingBinding?.nativeSessionId).toBe('native-agy-steer');
       expect(secondCall.content).toBe('pivot to B');
       expect(ctx.published.filter((item) => item.event === 'user_message')).toHaveLength(2);
+      await ctx.manager.disposeAll();
+    } finally {
+      runTurnSpy.mockRestore();
+      closeXopcDatabase();
+      resetXopcDatabaseSingletonForTest();
+      await rm(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it('expands @file references for external side-chat turns while keeping authored text in transcript', async () => {
+    const stateDir = await mkdtemp(`${tmpdir()}/xopc-side-chat-ext-at-file-`);
+    await writeFile(`${stateDir}/notes.txt`, 'important side-chat detail', 'utf8');
+    resetXopcDatabaseSingletonForTest();
+    openXopcDatabase({ path: `${stateDir}/xopc.db` });
+    const driver = getExternalAgentDriver('agy');
+    const runTurnSpy = vi.spyOn(driver, 'runTurn').mockImplementation(async (turnCtx) => {
+      turnCtx.emit({ type: 'session_bound', nativeSessionId: 'native-agy-file', model: 'gemini-4-neon' });
+      turnCtx.emit({ type: 'text_done', itemId: 'm1', text: 'checked' });
+      turnCtx.emit({ type: 'turn_done', status: 'completed' });
+    });
+    try {
+      seedTestAgentCatalog({
+        agents: [
+          { id: 'main', enabled: true },
+          { id: 'agy-1', enabled: true, execution: { kind: 'agy', model: 'gemini-4-neon' } },
+        ],
+      });
+      const ctx = await setup(async () => ({ ok: true }), { getWorkspacePath: () => stateDir });
+      await ctx.manager.patchConfig(ctx.sideChat.id, 'tab-1', { agentId: 'agy-1' });
+
+      const { runId } = ctx.service.submit(ctx.sideChat.id, 'tab-1', {
+        content: '@file:notes.txt summarize this',
+      });
+      await vi.waitFor(() => expect(ctx.completed).toContain(`run:${runId}`));
+
+      const sentContent = runTurnSpy.mock.calls[0]![0].content;
+      expect(sentContent).toContain('<file path="notes.txt">\nimportant side-chat detail\n</file>');
+      expect(sentContent).toContain('@file:notes.txt summarize this');
+      const storedUser = ctx.manager.getMessages(ctx.sideChat.id, 'tab-1')[0];
+      expect(storedUser?.content).toBe('@file:notes.txt summarize this');
       await ctx.manager.disposeAll();
     } finally {
       runTurnSpy.mockRestore();

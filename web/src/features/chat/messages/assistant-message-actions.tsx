@@ -1,6 +1,7 @@
 import * as Popover from '@radix-ui/react-popover';
 import {
   Archive,
+  ArrowUpRight,
   Check,
   CircleHelp,
   Copy,
@@ -15,6 +16,7 @@ import {
   ThumbsUp,
 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer-dispatch';
@@ -68,6 +70,7 @@ export function AssistantMessageActions({
   spaceReference,
   spaceReferenceKey,
   spaceId,
+  savedNoteHref,
   onSavedToSpace,
   onSaveAssistantAsNote,
   onSaveAssistantToSourceNote,
@@ -86,8 +89,9 @@ export function AssistantMessageActions({
   spaceReference: { entryId?: string; turnId?: string } | null;
   spaceReferenceKey?: string;
   spaceId?: string;
+  savedNoteHref?: string;
   onSavedToSpace: (entryKey: string, id: string) => void;
-  onSaveAssistantAsNote?: (content: string) => Promise<void> | void;
+  onSaveAssistantAsNote?: (content: string) => Promise<{ id: string; href: string } | void> | void;
   onSaveAssistantToSourceNote?: (content: string) => Promise<void> | void;
   onExtractAssistantTask?: (content: string) => Promise<void> | void;
   onForkAssistantTurn?: (turnId: string) => Promise<void> | void;
@@ -143,12 +147,17 @@ export function AssistantMessageActions({
         'success',
         language === 'zh' ? '已保存到资料库' : 'Saved to Space',
         undefined,
-        { href: `/space?item=${encodeURIComponent(id)}` },
+        {
+          href: `/space?item=${encodeURIComponent(id)}`,
+          actionLabel: language === 'zh' ? '去查看' : 'View',
+        },
       );
-    } catch {
+    } catch (err) {
       showComposerNotification(
         'error',
-        language === 'zh' ? '保存失败，请重试' : 'Could not save to Space. Try again.',
+        err instanceof Error && err.message.trim()
+          ? (language === 'zh' ? `保存到资料库失败：${err.message}` : `Could not save to Space: ${err.message}`)
+          : (language === 'zh' ? '保存到资料库失败，请重试' : 'Could not save to Space. Try again.'),
       );
     } finally {
       setSavingToSpace(false);
@@ -395,7 +404,22 @@ export function AssistantMessageActions({
                     </button>
                   </Popover.Close>
                 ) : null}
-                {conversationId && spaceReference && !spaceId ? (
+                {spaceId ? (
+                  <Popover.Close asChild>
+                    <Link
+                      to={`/space?item=${encodeURIComponent(spaceId)}`}
+                      className="flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-accent-fg hover:bg-surface-hover"
+                    >
+                      <span className="inline-flex min-w-0 items-center gap-2">
+                        <Archive className="size-4 shrink-0" aria-hidden />
+                        <span className="truncate">
+                          {language === 'zh' ? '在资料库中查看' : 'View in Space'}
+                        </span>
+                      </span>
+                      <ArrowUpRight className="size-3.5 shrink-0" strokeWidth={1.9} aria-hidden />
+                    </Link>
+                  </Popover.Close>
+                ) : conversationId && spaceReference ? (
                   <Popover.Close asChild>
                     <button
                       type="button"
@@ -408,7 +432,22 @@ export function AssistantMessageActions({
                     </button>
                   </Popover.Close>
                 ) : null}
-                {onSaveAssistantAsNote ? (
+                {savedNoteHref ? (
+                  <Popover.Close asChild>
+                    <Link
+                      to={savedNoteHref}
+                      className="flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-accent-fg hover:bg-surface-hover"
+                    >
+                      <span className="inline-flex min-w-0 items-center gap-2">
+                        <FileText className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+                        <span className="truncate">
+                          {language === 'zh' ? '查看已保存笔记' : 'Open saved note'}
+                        </span>
+                      </span>
+                      <ArrowUpRight className="size-3.5 shrink-0" strokeWidth={1.9} aria-hidden />
+                    </Link>
+                  </Popover.Close>
+                ) : onSaveAssistantAsNote ? (
                   <Popover.Close asChild>
                     <button
                       type="button"

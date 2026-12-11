@@ -110,6 +110,7 @@ export function useAtMentionPicker(
     conversationId: string | null;
     currentAgentId?: string;
     capabilities?: Readonly<ComposerCapabilities>;
+    allowedKinds?: ReadonlySet<AtMentionItemKind>;
     slashPaletteOpen: boolean;
     isComposing?: boolean;
     selectedContextKeys?: ReadonlySet<string>;
@@ -137,6 +138,16 @@ export function useAtMentionPicker(
   const conversationId = options.conversationId?.trim() ?? '';
   const selectedContextKeys = options.selectedContextKeys ?? new Set<string>();
   const selectedContextKeysKey = [...selectedContextKeys].sort().join('\0');
+  const allowedKindsKey = options.allowedKinds ? [...options.allowedKinds].sort().join('\0') : '*';
+  const activeKinds = useMemo(() => {
+    const allowedSet = allowedKindsKey === '*' ? null : new Set(allowedKindsKey.split('\0'));
+    return PROVIDER_ORDER.filter(
+      (kind) =>
+        (!allowedSet || allowedSet.has(kind))
+        && (kind !== 'skill' || capabilities.skills)
+        && (kind !== 'agent' || capabilities.agentSwitch),
+    );
+  }, [allowedKindsKey, capabilities.skills, capabilities.agentSwitch]);
 
   useEffect(() => {
     const generation = ++requestGeneration.current;
@@ -198,7 +209,8 @@ export function useAtMentionPicker(
     }
 
     setProviderState(emptyProviderState(true));
-    for (const provider of atMentionProviders.filter(provider => (provider.kind !== 'skill' || capabilities.skills) && (provider.kind !== 'agent' || capabilities.agentSwitch))) {
+    const activeKindSet = new Set<AtMentionItemKind>(activeKinds);
+    for (const provider of atMentionProviders.filter((provider) => activeKindSet.has(provider.kind))) {
       void provider.search(debouncedQuery, context)
         .then((items) => {
           if (requestGeneration.current !== generation) return;
@@ -226,14 +238,16 @@ export function useAtMentionPicker(
     options.currentAgentId,
     options.prepareSession,
     selectedContextKeysKey,
-    capabilities.skills,
-    capabilities.agentSwitch,
+    activeKinds,
   ]);
 
-  const sections = useMemo<AtMentionSection[]>(() => PROVIDER_ORDER.filter(kind => (kind !== 'skill' || capabilities.skills) && (kind !== 'agent' || capabilities.agentSwitch)).map((kind) => ({
-    kind,
-    ...providerState[kind],
-  })), [providerState, capabilities.skills, capabilities.agentSwitch]);
+  const sections = useMemo<AtMentionSection[]>(
+    () => activeKinds.map((kind) => ({
+      kind,
+      ...providerState[kind],
+    })),
+    [activeKinds, providerState],
+  );
   const items = pickerActive ? sections.flatMap((section) => section.items) : [];
   const loading = pickerActive && sections.some((section) => section.loading);
   const errors = sections.flatMap((section) => section.error ? [section.error] : []);

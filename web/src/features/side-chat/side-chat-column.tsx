@@ -1,5 +1,5 @@
 import type { ClarificationPresentation, ClarificationSubmission } from '@xopcai/gateway-contract';
-import { readClarificationPresentation } from '@xopcai/gateway-contract';
+import { parseUserTurnDocument, readClarificationPresentation } from '@xopcai/gateway-contract';
 import { ChevronRight, MessageSquarePlus, MessageSquareText, Plus, Save, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -14,12 +14,26 @@ import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api
 import { ClarifyPrompt } from '@/features/chat/composer/clarify-prompt';
 import { ChatComposerInput, type ComposerKbdContext } from '@/features/chat/composer/chat-composer-input';
 import { ComposerAttachmentChips } from '@/features/chat/composer/composer-attachment-chips';
+import { SIDE_CHAT_COMPOSER_CAPABILITIES } from '@/features/chat/composer/composer-capabilities';
 import { ComposerFrame } from '@/features/chat/composer/composer-frame';
 import { ComposerAttachButton, ComposerRunControl, ComposerToolbarRow } from '@/features/chat/composer/composer-toolbar';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
+import {
+  interpolate,
+  type ComposerContextRef,
+  type ComposerSendHandler,
+} from '@/features/chat/composer/composer.types';
+import { COMPOSER_INPUT_HISTORY_MAX } from '@/features/chat/composer/composer-input-history';
 import { useComposerAttachments } from '@/features/chat/composer/use-composer-attachments';
 import { useComposerEditor } from '@/features/chat/composer/use-composer-editor';
+import { useInputHistoryWalk } from '@/features/chat/composer/use-composer-input-history-walk';
+import { useComposerPickers } from '@/features/chat/composer/use-composer-pickers';
 import { ComposerModelConfigControl } from '@/features/chat/model/composer-model-config-control';
+import type { AtMentionItemKind } from '@/features/chat/palette/at-mention-api';
+import { AtMentionPicker } from '@/features/chat/palette/at-mention-picker';
+import { CommandPalette } from '@/features/chat/palette/command-palette';
+import { addSkillToAgentAllowlist } from '@/features/chat/palette/command-palette-api';
+import type { SkillPaletteItem } from '@/features/chat/palette/command-palette.types';
 import { MAX_CHAT_ATTACHMENTS, type Attachment } from '@/features/chat/attachments/attachment-utils';
 import { MessageList } from '@/features/chat/messages/message-list';
 import { AgentRunErrorBanner } from '@/features/chat/messages/agent-run-error-banner';
@@ -49,6 +63,7 @@ import {
 } from '@/stores/side-chat-store';
 import { cn } from '@/lib/cn';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
+import { useWorkspaceTabDrag } from '@/features/right-workspace/use-workspace-tab-drag';
 import { quickCapture } from '@/features/notes/notes-api';
 import {
   abortSideChat,
@@ -77,6 +92,11 @@ type SideChatClarifyPrompt = ClarificationPresentation & {
 const SIDE_CHAT_CLOSE_CONFIRM_DISABLED_KEY = 'xopc:side-chat-close-confirm-disabled:v1';
 const loadNoOlderSideChatMessages = () => {};
 const EMPTY_SIDE_CHAT_ATTACHMENTS: Attachment[] = [];
+const EMPTY_SIDE_CHAT_CONTEXT_REFS: ComposerContextRef[] = [];
+const SIDE_CHAT_AT_MENTION_KINDS: ReadonlySet<AtMentionItemKind> = new Set(['file', 'skill']);
+const ignoreSideChatSend: ComposerSendHandler = () => undefined;
+const ignoreSideChatContextRef = () => null;
+const noop = () => {};
 
 function isSideChatCloseConfirmDisabled(): boolean {
   try {
@@ -101,6 +121,22 @@ function userMessageText(message: Message): string {
     .map((block) => block.text)
     .join('\n')
     .trim();
+}
+
+function buildSideChatInputHistory(messages: readonly Message[]): string[] {
+  const history: string[] = [];
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const text = userMessageText(messages[i]);
+    if (!text || parseUserTurnDocument(text)) continue;
+    if (history[history.length - 1] === text) continue;
+    history.push(text);
+    if (history.length >= COMPOSER_INPUT_HISTORY_MAX) break;
+  }
+  return history;
+}
+
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
 }
 
 function attachmentNames(message: Message): string {
@@ -174,6 +210,7 @@ export function SideChatColumn({ parentConversationId, embedded = false, visible
   const claimPendingCreate = useSideChatStore((state) => state.claimPendingCreate);
   const finishCreate = useSideChatStore((state) => state.finishCreate);
   const addTab = useSideChatStore((state) => state.addTab);
+  const reorderTabs = useSideChatStore((state) => state.reorderTabs);
   const removeTab = useSideChatStore((state) => state.removeTab);
   const setActive = useSideChatStore((state) => state.setActive);
   const setOpen = useSideChatStore((state) => state.setOpen);
@@ -187,6 +224,12 @@ export function SideChatColumn({ parentConversationId, embedded = false, visible
   const [resizing, setResizing] = useState(false);
   const [pendingCloseId, setPendingCloseId] = useState<string | null>(null);
   const [dontAskCloseAgain, setDontAskCloseAgain] = useState(false);
+  const headerRef = useRef<HTMLDivElement | null>(null);
+  const headerTabDrag = useWorkspaceTabDrag({
+    containerRef: headerRef,
+    tabCount: tabs.length,
+    onReorder: reorderTabs,
+  });
 
   useEffect(() => {
     if (!pendingCreate || pendingCreate.parentConversationId !== parentConversationId) return;
@@ -317,15 +360,36 @@ export function SideChatColumn({ parentConversationId, embedded = false, visible
         className="absolute left-0 top-0 z-20 hidden h-full w-2 cursor-col-resize touch-none md:block"
       />
       : null}
-      <div data-side-chat-header className={cn("h-11 shrink-0 items-center gap-1 overflow-x-auto px-2", embedded ? "hidden" : "flex")}>
-        {tabs.map((tab) => (
-          <div key={tab.id} className={cn('flex h-8 shrink-0 items-center rounded-lg pl-3 text-sm', tab.id === activeId ? 'bg-surface-hover text-fg' : 'text-fg-muted')}>
-            <button type="button" className="max-w-40 truncate" onClick={() => setActive(tab.id)}>{tab.title === 'Side chat' ? m.title : tab.title}{tab.ended ? ` · ${tab.ended === 'promoted' ? m.savedLabel : m.endedLabel}` : ''}</button>
-            <button type="button" className="flex size-8 items-center justify-center rounded-md hover:bg-surface-active" aria-label={m.closeAria} onClick={() => requestCloseTab(tab.id)}>
-              <X className="size-3.5" />
-            </button>
-          </div>
-        ))}
+      <div ref={headerRef} data-side-chat-header className={cn("h-11 shrink-0 items-center gap-1 overflow-x-auto px-2", embedded ? "hidden" : "flex")}>
+        {tabs.map((tab) => {
+          const dragging = headerTabDrag.draggedId === tab.id;
+          const dropBefore = headerTabDrag.dropTarget?.id === tab.id && headerTabDrag.dropTarget.position === 'before';
+          const dropAfter = headerTabDrag.dropTarget?.id === tab.id && headerTabDrag.dropTarget.position === 'after';
+          const canDrag = tabs.length > 1;
+          return (
+            <div
+              key={tab.id}
+              data-workspace-tab-id={tab.id}
+              data-tab-dragging={dragging ? 'true' : undefined}
+              draggable={false}
+              onPointerDown={(event) => headerTabDrag.handleTabPointerDown(tab.id, event)}
+              style={dragging ? { transform: `translate3d(${headerTabDrag.dragOffsetX}px, 0, 0)`, zIndex: 20 } : undefined}
+              className={cn(
+                'relative flex h-8 shrink-0 items-center rounded-lg pl-3 text-sm',
+                tab.id === activeId ? 'bg-surface-hover text-fg' : 'text-fg-muted',
+                canDrag && 'select-none cursor-grab',
+                dragging && 'cursor-grabbing border border-edge bg-surface-panel text-fg opacity-95 shadow-popover',
+              )}
+            >
+              {dropBefore ? <span data-tab-drop-indicator="before" aria-hidden className="pointer-events-none absolute -left-0.5 top-1/2 z-30 h-5 w-0.5 -translate-y-1/2 rounded-full bg-accent" /> : null}
+              <button type="button" draggable={false} className={cn('max-w-40 truncate', canDrag && (dragging ? 'cursor-grabbing' : 'cursor-grab'))} onClick={() => setActive(tab.id)}>{tab.title === 'Side chat' ? m.title : tab.title}{tab.ended ? ` · ${tab.ended === 'promoted' ? m.savedLabel : m.endedLabel}` : ''}</button>
+              <button type="button" data-tab-close draggable={false} className="flex size-8 items-center justify-center rounded-md hover:bg-surface-active" aria-label={m.closeAria} onClick={() => requestCloseTab(tab.id)}>
+                <X className="size-3.5" />
+              </button>
+              {dropAfter ? <span data-tab-drop-indicator="after" aria-hidden className="pointer-events-none absolute -right-0.5 top-1/2 z-30 h-5 w-0.5 -translate-y-1/2 rounded-full bg-accent" /> : null}
+            </div>
+          );
+        })}
         <Button
           type="button"
           variant="ghost"
@@ -506,6 +570,8 @@ export function SideChatConversation({
     [selectableAgents, currentAgentId],
   );
   const externalAgentId = selectedAgent?.execution ? selectedAgent.id : undefined;
+  const workspaceConversationId = parentConversationId ?? view?.context.parentConversationId ?? null;
+  const commandPalettePanelRef = useRef<HTMLDivElement | null>(null);
   const [agentSwitching, setAgentSwitching] = useState(false);
   const attachments = useComposerAttachments({
     conversationId: sideChatId,
@@ -515,13 +581,89 @@ export function SideChatConversation({
   });
   const editor = useComposerEditor({
     receiveExternalFill: false,
-    conversationId: sideChatId,
+    capabilities: SIDE_CHAT_COMPOSER_CAPABILITIES,
+    agentId: currentAgentId,
+    externalAgentId,
+    conversationId: workspaceConversationId,
     disabled: !visible || Boolean(ended) || connectionUnavailable,
     initialValue: draftText,
     onValueChange: setDraftText,
     autoFocusKey: visible ? sideChatId : null,
     shouldSyncSelectionRef,
   });
+  const onUnavailableSkill = useCallback(
+    (item: SkillPaletteItem) => {
+      const reason = item.availability.status === 'agent-denied'
+        ? m.chat.commandPalette.skillAgentDeniedReason
+        : m.chat.commandPalette.skillDisabledReason;
+      const message = interpolate(m.chat.commandPalette.skillUnavailableMessage, {
+        name: item.name,
+        agent: currentAgentId || 'main',
+        reason,
+      });
+      if (item.availability.status === 'agent-denied' && window.confirm(`${message}\n\n${m.chat.commandPalette.skillAddToAllowlistConfirm}`)) {
+        void addSkillToAgentAllowlist(currentAgentId, item.canonicalName, workspaceConversationId).catch((err) => {
+          window.alert(err instanceof Error ? err.message : String(err));
+        });
+        return;
+      }
+      window.alert(message);
+    },
+    [currentAgentId, m.chat.commandPalette, workspaceConversationId],
+  );
+  const pickers = useComposerPickers({
+    capabilities: SIDE_CHAT_COMPOSER_CAPABILITIES,
+    atMentionAllowedKinds: SIDE_CHAT_AT_MENTION_KINDS,
+    fileReferenceMode: 'inline-wire',
+    conversationId: workspaceConversationId,
+    editorValue: editor.value,
+    editorCursor: editor.cursor,
+    isComposing: editor.isComposing || !visible || Boolean(ended) || connectionUnavailable,
+    runBusy: running,
+    thinkingLevel: view?.config.thinkingLevel ?? 'medium',
+    editorRef: editor.editorRef,
+    valueRef: editor.valueRef,
+    resetEditor: editor.resetEditor,
+    clearAttachments: attachments.clearAttachments,
+    onSend: ignoreSideChatSend,
+    currentAgentId,
+    contextRefs: EMPTY_SIDE_CHAT_CONTEXT_REFS,
+    onAddContextRef: ignoreSideChatContextRef,
+    onUnavailableSkill,
+    pendingFollowUpsCount: 0,
+    maxPendingFollowUps: 0,
+    clearContextRefs: noop,
+    commandPalettePanelRef,
+  });
+  shouldSyncSelectionRef.current = pickers.shouldSyncSelection;
+  const inputHistory = useMemo(() => buildSideChatInputHistory(messages), [messages]);
+  const inputHistoryRef = useRef<string[]>(inputHistory);
+  inputHistoryRef.current = inputHistory;
+  const getInputHistory = useCallback(() => inputHistoryRef.current, []);
+  const onSideChatWireInput = useCallback((wire: string, caret: number) => {
+    const next = limitSideChatDraft(wire);
+    if (textBytes(wire) > SIDE_CHAT_DRAFT_BYTES) setError(sideChatMessages.draftTooLong);
+    editor.onWireInput(next, Math.min(caret, next.length));
+  }, [editor.onWireInput, sideChatMessages.draftTooLong]);
+  const {
+    clearWalk: clearInputHistoryWalk,
+    onWireInputClearWalk,
+    tryInputHistoryArrow,
+  } = useInputHistoryWalk({
+    scopeKey: sideChatId,
+    getHistory: getInputHistory,
+    editorRef: editor.editorRef,
+    valueRef: editor.valueRef,
+    resetEditor: editor.resetEditor,
+    onWireInput: onSideChatWireInput,
+  });
+  const prevInputHistoryRef = useRef<string[]>(inputHistory);
+  useEffect(() => {
+    if (!sameStringList(prevInputHistoryRef.current, inputHistory)) {
+      prevInputHistoryRef.current = inputHistory;
+      clearInputHistoryWalk();
+    }
+  }, [inputHistory, clearInputHistoryWalk]);
   const kbdRef = useRef({} as ComposerKbdContext);
   const {
     scrollRef,
@@ -818,16 +960,18 @@ export function SideChatConversation({
   }, [ended, isCurrent, mutateAssistant, onRunIdChange, reload, runId, sideChatId, sideChatMessages.failed]);
 
   const submitDraft = () => {
-    const content = draftText.trim();
+    const currentText = editor.valueRef.current;
+    const content = currentText.trim();
     const wireAttachments = attachments.wireAttachmentsPayload();
     if ((!content && wireAttachments.length === 0) || stoppingRef.current || submittingRef.current || endedRef.current || connectionUnavailable) return;
     if (textBytes(content) > SIDE_CHAT_DRAFT_BYTES) { setError(sideChatMessages.draftTooLong); return; }
     const isSteer = running;
     const sentDraft = {
-      text: draftText,
+      text: currentText,
       attachments: [...attachments.attachmentsRef.current],
     };
     submittingRef.current = true;
+    clearInputHistoryWalk();
     editor.resetEditor();
     attachments.clearAttachments();
     setError(null);
@@ -877,6 +1021,7 @@ export function SideChatConversation({
           attachments: [...sentDraft.attachments, ...currentDraft.attachments],
         };
         if (isCurrent()) {
+          clearInputHistoryWalk();
           editor.resetEditor({ nextText: restoredDraft.text });
           attachments.setAttachments(restoredDraft.attachments);
         } else {
@@ -929,21 +1074,25 @@ export function SideChatConversation({
   };
 
   const editUserMessage = useCallback((text: string) => {
+    clearInputHistoryWalk();
     editor.resetEditor({ nextText: text, focus: true });
-  }, [editor.resetEditor]);
+  }, [clearInputHistoryWalk, editor.resetEditor]);
 
   const currentPath = `${location.pathname}${location.search}`;
   const saveAssistantAsNote = useCallback(async (content: string) => {
     try {
       const note = await quickCapture(content.trim(), 'web');
+      const href = noteDetailHref(currentPath, note.id);
       showComposerNotification('success', m.chat.messageSavedToNote, undefined, {
-        href: noteDetailHref(currentPath, note.id),
+        href,
+        actionLabel: language === 'zh' ? '打开笔记' : 'Open note',
       });
+      return { id: note.id, href };
     } catch (cause) {
       showComposerNotification('error', cause instanceof Error ? cause.message : m.notes.quickCaptureFailed);
       throw cause;
     }
-  }, [currentPath, m.chat.messageSavedToNote, m.notes.quickCaptureFailed]);
+  }, [currentPath, language, m.chat.messageSavedToNote, m.notes.quickCaptureFailed]);
 
   const saveAsChat = useCallback(async () => {
     if (promotingRef.current || running || endedRef.current || messages.length === 0) return;
@@ -1007,7 +1156,7 @@ export function SideChatConversation({
   }, [agentSwitching, handleFailure, isCurrent, running, sideChatId, sideChatMessages, view?.config.agentId]);
 
   kbdRef.current = {
-    adapters: [],
+    adapters: pickers.adapters,
     send: submitDraft,
     steerDraft: submitDraft,
     interruptDraft: submitDraft,
@@ -1021,6 +1170,7 @@ export function SideChatConversation({
     valueRef: editor.valueRef,
     adjustHeight: editor.adjustHeight,
     editorRef: editor.editorRef,
+    tryInputHistoryArrow,
   };
   const draftTooLong = textBytes(draftText) > SIDE_CHAT_DRAFT_BYTES;
   const hasDraft = Boolean(draftText.trim()) || attachments.attachments.length > 0;
@@ -1053,6 +1203,7 @@ export function SideChatConversation({
               registerListContentRef={registerListContentRef}
               deleteRoundDisabled={running || Boolean(ended)}
               onSaveAssistantAsNote={saveAssistantAsNote}
+              allowSaveToSpace={false}
               onEditUserMessage={ended ? undefined : (message) => editUserMessage(userMessageText(message))}
               responseFeedbackEnabled={false}
             />
@@ -1177,16 +1328,67 @@ export function SideChatConversation({
               </span>
             </div>
           ) : null}
-          <div className={view?.context.selections.length ? 'px-3 sm:px-4' : 'px-3 pt-1 sm:px-4'}>
+          <div className={cn('relative', view?.context.selections.length ? 'px-3 sm:px-4' : 'px-3 pt-1 sm:px-4')}>
+            <AtMentionPicker
+              open={pickers.atPicker.open}
+              anchorRef={editor.editorRef}
+              items={pickers.atPicker.items}
+              selectedIndex={pickers.atPicker.selectedIndex}
+              loading={pickers.atPicker.loading}
+              query={pickers.atPicker.query}
+              noResults={pickers.atPicker.error ?? m.chat.atMention.noResults}
+              conversationId={workspaceConversationId}
+              recentLabel={m.chat.atMention.recentBadge}
+              sectionLabels={{
+                file: m.chat.atMention.files,
+                endpoint: m.chat.atMention.endpoints,
+                note: m.chat.atMention.notes,
+                session: m.chat.atMention.chats,
+                skill: m.chat.atMention.skills,
+                agent: m.chat.atMention.agents,
+                browser_tab: m.chat.atMention.browserTabs,
+              }}
+              ariaLabel={m.chat.atMention.placeholder}
+              onSelectItem={pickers.applyAtMention}
+            />
+            <CommandPalette
+              open={pickers.palette.open}
+              anchorRef={editor.editorRef}
+              panelRef={commandPalettePanelRef}
+              sections={pickers.palette.loadError ? [] : pickers.palette.sections}
+              flatItems={pickers.palette.loadError ? [] : pickers.palette.flatItems}
+              loading={pickers.palette.loading}
+              failedKinds={pickers.palette.failedKinds}
+              selectedIndex={pickers.palette.selectedIndex}
+              noResults={pickers.palette.loadError ?? m.chat.commandPalette.noResults}
+              sectionLoadFailedLabel={m.chat.commandPalette.sectionLoadFailed}
+              query={pickers.palette.query}
+              skillsLabel={m.chat.commandPalette.skillsSection}
+              commandsLabel={m.chat.commandPalette.commandsSection}
+              agentsLabel={m.chat.commandPalette.agentsSection}
+              currentAgentId={currentAgentId}
+              currentBadgeLabel={m.chat.commandPalette.currentBadge}
+              runBusy={running}
+              pendingFollowUpsCount={0}
+              maxPendingFollowUps={0}
+              queueBadgeLabel={m.chat.commandPalette.queueBadge}
+              queueFullBadgeLabel={m.chat.commandPalette.queueFullBadge}
+              queueFullTooltip={m.chat.commandPalette.queueFullTooltip}
+              skillUnavailableLabel={m.chat.commandPalette.skillUnavailableBadge}
+              skillAgentDeniedLabel={m.chat.commandPalette.skillAgentDeniedBadge}
+              skillSourceLabels={{
+                builtin: m.chat.commandPalette.sourceBuiltin,
+                workspace: m.chat.commandPalette.sourceWorkspace,
+                global: m.chat.commandPalette.sourceGlobal,
+                extra: m.chat.commandPalette.sourceExtra,
+              }}
+              onSelectItem={pickers.applyPalette}
+            />
             <ChatComposerInput
               editorRef={editor.editorRef}
               disabled={connectionUnavailable}
               placeholder={m.chat.typeMessage}
-              onWireInput={(wire, caret) => {
-                const next = limitSideChatDraft(wire);
-                if (textBytes(wire) > SIDE_CHAT_DRAFT_BYTES) setError(sideChatMessages.draftTooLong);
-                editor.onWireInput(next, Math.min(caret, next.length));
-              }}
+              onWireInput={onWireInputClearWalk}
               adjustHeight={editor.adjustHeight}
               processFiles={attachments.processFiles}
               processPastedText={attachments.processPastedText}

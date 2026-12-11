@@ -14,6 +14,7 @@ import { isVoiceConversationMessage, VOICE_CHAT_MESSAGE_TYPE } from './voice-tra
 export interface ClientHistoryMessage {
   id?: string;
   transcriptEntryId?: string;
+  savedSpaceItemId?: string;
   agentReaction?: import('@xopcai/gateway-contract').SessionAgentReaction;
   turnId?: string;
   /** A background Agent turn starts a new visible assistant bubble without a visible user row. */

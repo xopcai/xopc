@@ -23,6 +23,7 @@ export interface WireMessage {
   agentReaction?: unknown;
   id?: string;
   transcriptEntryId?: string;
+  savedSpaceItemId?: string;
   stopReason?: string;
   role?: string;
   turnId?: string;

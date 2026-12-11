@@ -128,4 +128,20 @@ describe('side chat store session isolation', () => {
     expect(useSideChatStore.getState().readings).toEqual({});
   });
 
+  it('reorders side chat tabs within the same parent conversation only', async () => {
+    const { useSideChatStore } = await import('@/stores/side-chat-store');
+    const state = useSideChatStore.getState();
+    state.addTab({ id: 'a', parentConversationId: 'parent-1', title: 'A' });
+    state.addTab({ id: 'b', parentConversationId: 'parent-1', title: 'B' });
+    state.addTab({ id: 'c', parentConversationId: 'parent-1', title: 'C' });
+    state.addTab({ id: 'other', parentConversationId: 'parent-2', title: 'Other' });
+
+    state.reorderTabs('c', 'a', 'before');
+    expect(useSideChatStore.getState().tabs.map((t) => t.id)).toEqual(['c', 'a', 'b', 'other']);
+
+    // Cross-parent reorder is ignored.
+    state.reorderTabs('other', 'c', 'before');
+    expect(useSideChatStore.getState().tabs.map((t) => t.id)).toEqual(['c', 'a', 'b', 'other']);
+  });
+
 });

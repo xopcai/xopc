@@ -25,6 +25,7 @@ vi.mock('@/components/shell/sidebar-task-list', () => ({
 }));
 
 import { SidebarNav } from '@/components/shell/sidebar';
+import { MAX_VISIBLE_NAV_ITEMS, useNavOrderStore } from '@/stores/nav-order-store';
 
 let container: HTMLDivElement;
 let unmount: () => void;
@@ -32,6 +33,7 @@ let unmount: () => void;
 afterEach(() => {
   act(unmount);
   container.remove();
+  useNavOrderStore.getState().resetNav();
   localStorage.clear();
   extensions.items.length = 0;
 });
@@ -63,8 +65,10 @@ describe('sidebar scroll layout', () => {
     expect(scrollRegion?.querySelector('[role="separator"] span')?.className).toContain('bg-transparent');
     expect(scrollRegion?.querySelector('[role="separator"]')?.getAttribute('aria-valuenow')).toBe('4');
     expect(menu?.querySelector('a[href="/assistant"]')).not.toBeNull();
+    expect(menu?.querySelector('a[href="/work"]')).not.toBeNull();
+    expect(menu?.querySelector('a[href="/tasks"]')).not.toBeNull();
+    expect(menu?.querySelector('a[href="/notes"]')).not.toBeNull();
     expect(menu?.querySelector('a[href="/space"]')).not.toBeNull();
-    expect(menu?.querySelectorAll('a:not([href="/assistant"], [href="/space"])')).toHaveLength(3);
     expect(newChat?.className).toContain('leading-6');
     expect(newChat?.className).toContain('text-fg-muted');
     expect(newChat?.className).toContain('md:py-1.5');
@@ -80,11 +84,7 @@ describe('sidebar scroll layout', () => {
     expect(container.querySelector('[data-testid="sidebar-footer"]')).not.toBeNull();
   });
 
-  it('allows the shortcut area to expand from four to five with the keyboard', () => {
-    extensions.items.push({
-      id: 'reading',
-      ui: { contributions: { pages: [{ id: 'list', title: 'Reading list', path: '/list', showInNav: true }] } },
-    });
+  it('allows expanding the visible shortcut area up to MAX_VISIBLE_NAV_ITEMS with the keyboard', () => {
     container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
@@ -95,10 +95,10 @@ describe('sidebar scroll layout', () => {
     });
 
     const separator = container.querySelector<HTMLElement>('[role="separator"]')!;
-    expect(container.querySelector('nav[aria-label="Main"] a[href="/extensions/reading/list"]')).toBeNull();
+    expect(container.querySelector('nav[aria-label="Main"] a[href="/capabilities/extensions"]')).toBeNull();
     act(() => separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
 
-    expect(separator.getAttribute('aria-valuenow')).toBe('5');
-    expect(container.querySelector('nav[aria-label="Main"] a[href="/extensions/reading/list"]')).not.toBeNull();
+    expect(separator.getAttribute('aria-valuenow')).toBe(String(MAX_VISIBLE_NAV_ITEMS));
+    expect(container.querySelector('nav[aria-label="Main"] a[href="/capabilities/extensions"]')).not.toBeNull();
   });
 });

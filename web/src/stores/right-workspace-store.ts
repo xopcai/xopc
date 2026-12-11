@@ -115,6 +115,7 @@ type State = Stored & {
   addSideChat: (sideChatId: string, title: string, scope: string, activate?: boolean) => void;
   resolveFileIdentity: (id: string, resourceId: string) => void;
   replaceSideChat: (oldId: string, id: string, scope: string) => void;
+  reorderTabs: (draggedId: string, targetId: string, position: 'before' | 'after', scope?: string) => void;
   remove: (id: string, scope?: string) => void;
   setWidth: (width: number) => void;
   setPersonalTasksWidth: (width: number) => void;
@@ -359,6 +360,21 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
       activeId: p.activeId === `side:${oldId}` ? `side:${id}` : p.activeId,
       tabs: p.tabs.map((t) => t.id === `side:${oldId}` ? { ...t, id: `side:${id}`, kind: 'sidechat', sideChatId: id } : t),
     })),
+    reorderTabs: (draggedId, targetId, position, scope = get().scope) => {
+      if (!draggedId || !targetId || draggedId === targetId) return;
+      const pane = get().panes[scope];
+      if (!pane) return;
+      const fromIndex = pane.tabs.findIndex((t) => t.id === draggedId);
+      const targetIndex = pane.tabs.findIndex((t) => t.id === targetId);
+      if (fromIndex < 0 || targetIndex < 0) return;
+      const tabs = [...pane.tabs];
+      const [moved] = tabs.splice(fromIndex, 1);
+      const nextTargetIndex = tabs.findIndex((t) => t.id === targetId);
+      const insertIndex = position === 'before' ? nextTargetIndex : nextTargetIndex + 1;
+      if (insertIndex === fromIndex) return;
+      tabs.splice(insertIndex, 0, moved);
+      commit(scope, (p) => ({ ...p, tabs }));
+    },
     remove: (id, scope = get().scope) => {
       const removed = get().panes[scope]?.tabs.find((t) => t.id === id);
       commit(scope, (p) => {

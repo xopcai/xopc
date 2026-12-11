@@ -14,7 +14,7 @@ import {
 import type { PickerKeyAdapter } from '@/features/chat/composer/picker-key-adapter';
 import type { ComposerContextRef, ComposerSendHandler, ResetEditorOptions, WireAttachment } from '@/features/chat/composer/composer.types';
 import { useDismissOnOutsideClick } from '@/features/chat/composer/use-dismiss-on-outside-click';
-import type { AtMentionItem } from '@/features/chat/palette/at-mention-api';
+import type { AtMentionItem, AtMentionItemKind } from '@/features/chat/palette/at-mention-api';
 import { recordRecentAtPath } from '@/features/chat/palette/at-mention-recent';
 import type { PaletteItem, SkillPaletteItem } from '@/features/chat/palette/command-palette.types';
 import {
@@ -30,6 +30,8 @@ import { CHAT_COMPOSER_CAPABILITIES, type ComposerCapabilities } from './compose
 
 export interface UseComposerPickersOptions {
   capabilities?: Readonly<ComposerCapabilities>;
+  atMentionAllowedKinds?: ReadonlySet<AtMentionItemKind>;
+  fileReferenceMode?: 'context-ref' | 'inline-wire';
   conversationId: string | null;
   editorValue: string;
   editorCursor: number;
@@ -78,6 +80,14 @@ export interface UseComposerPickersReturn {
   applyPalette: (item: PaletteItem) => void;
   /** Externally invoked when user clicks a row in the @-mention picker. */
   applyAtMention: (item: AtMentionItem) => void;
+}
+
+const UNQUOTED_FILE_WIRE_RE = /^[a-zA-Z0-9_./\-\p{L}\p{N}]+$/u;
+
+export function formatFilePathForWire(path: string): string {
+  if (UNQUOTED_FILE_WIRE_RE.test(path)) return path;
+  const escaped = path.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  return `"${escaped}"`;
 }
 
 export function contextRefFromAtMentionItem(item: AtMentionItem): ComposerContextRef | null {
@@ -150,6 +160,7 @@ export function useComposerPickers(opts: UseComposerPickersOptions): UseComposer
   } = opts;
 
   const capabilities = opts.capabilities ?? CHAT_COMPOSER_CAPABILITIES;
+  const fileReferenceMode = opts.fileReferenceMode ?? 'context-ref';
   const atRangeRaw = useMemo(
     () => detectAtRange(editorValue, editorCursor),
     [editorValue, editorCursor],
@@ -166,6 +177,7 @@ export function useComposerPickers(opts: UseComposerPickersOptions): UseComposer
     currentAgentId,
     slashPaletteOpen: palette.open,
     capabilities,
+    allowedKinds: opts.atMentionAllowedKinds,
     isComposing,
     precomputedAtRange: atRangeRaw,
     selectedContextKeys: new Set(contextRefs.map((ref) => `${ref.kind}:${ref.sourceId}`)),
@@ -231,6 +243,25 @@ export function useComposerPickers(opts: UseComposerPickersOptions): UseComposer
     (item: AtMentionItem) => {
       const range = atPicker.atRange;
       if (!range) return;
+      if (fileReferenceMode === 'inline-wire' && item.kind === 'file') {
+        if (item.isBrowseUp) {
+          const parentDir = browseParentDir(browseDirFromQuery(range.query));
+          const newQuery = parentDir ? `${parentDir}/` : '';
+          const insert = `@${escapeAtQuery(newQuery)}`;
+          const next = replaceRange(valueRef.current, range.start, range.end, insert);
+          resetEditor({ nextText: next, caretOffset: range.start + insert.length, focus: true });
+          return;
+        }
+        const path = item.relativePath.trim();
+        if (!path) return;
+        const insert = `@file:${formatFilePathForWire(path)} `;
+        const next = replaceRange(valueRef.current, range.start, range.end, insert);
+        resetEditor({ nextText: next, caretOffset: range.start + insert.length, focus: true });
+        if (conversationId) {
+          recordRecentAtPath(conversationId, item.relativePath);
+        }
+        return;
+      }
       const contextRef = contextRefFromAtMentionItem(item);
       if (contextRef) {
         const selectedRef = onAddContextRef(contextRef);
@@ -311,6 +342,7 @@ export function useComposerPickers(opts: UseComposerPickersOptions): UseComposer
     [
       atPicker.atRange,
       capabilities,
+      fileReferenceMode,
       onAddContextRef,
       conversationId,
       onChatAgentChange,

@@ -193,7 +193,7 @@ export const ChatComposerInput = memo(function ChatComposerInput({
         }
 
         // 4. Input history walk (only when no picker open — adapters above already returned).
-        if (!k.isComposing && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        if (!k.isComposing && !disabled && !hidden && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
           const dir = e.key === 'ArrowUp' ? 'up' : 'down';
           if (k.tryInputHistoryArrow?.(dir)) {
             e.preventDefault();

@@ -11,6 +11,7 @@ import {
   type ClientHistoryMessage,
 } from '../../../../session/client-history.js';
 import { readAgentReactions } from '../../../../storage/sqlite/agent-reaction-repository.js';
+import { findSavedSpaceRepliesByEntryIds } from '../../../../space/repository.js';
 import { getAssistantByConversation, resolveMessageReactionsEnabled } from '../../../../assistant/repository.js';
 import { evictEmbeddedSessionRunner } from '../../../../agent/embedded/session-runner.js';
 import {
@@ -194,6 +195,17 @@ export function registerSessionHistoryAndTranscriptRoutes(authenticated: Hono, d
           const saved = reactions.get(entryId);
           if (saved) row.agentReaction = saved;
         }
+      }
+    }
+
+    const historyMessages = result.session.messages as unknown as ClientHistoryMessage[];
+    const assistantEntryIds = historyMessages.flatMap(row => row.role === 'assistant' && row.transcriptEntryId ? [row.transcriptEntryId] : []);
+    if (assistantEntryIds.length > 0) {
+      const savedSpaceReplies = findSavedSpaceRepliesByEntryIds(assistantEntryIds);
+      for (const row of historyMessages) {
+        if (row.role !== 'assistant' || !row.transcriptEntryId) continue;
+        const itemId = savedSpaceReplies.get(row.transcriptEntryId);
+        if (itemId) row.savedSpaceItemId = itemId;
       }
     }
 

@@ -1,6 +1,7 @@
 import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage, ToolResultMessage, UserMessage } from '@earendil-works/pi-ai';
 
+import { expandAtFileMentionsInPlainText } from '../../agent/context/expand-at-file-mentions.js';
 import type { InMemoryTranscriptRuntime } from '../../agent/embedded/transcript-runtime.js';
 import { prepareExternalAttachments } from '../../agent/external/attachments.js';
 import {
@@ -542,9 +543,10 @@ export async function runSideChatExternalTurn(
         return false;
       }
       attachmentCleanups.push(preparedSteerAttachments.cleanup);
+      const expandedSteerText = await expandAtFileMentionsInPlainText(steerText, cwd);
       try {
         await nativeSteerHandler({
-          content: steerText,
+          content: expandedSteerText,
           attachments: preparedSteerAttachments.attachments,
           clientMessageId: steerInput.clientMessageId,
         });
@@ -569,9 +571,10 @@ export async function runSideChatExternalTurn(
     return true;
   };
 
+  const expandedInitialContent = await expandAtFileMentionsInPlainText(input.content, cwd);
   let activeContent = contextPrompt
-    ? `${contextPrompt}\n\n<current_user_request>\n${input.content}\n</current_user_request>`
-    : input.content;
+    ? `${contextPrompt}\n\n<current_user_request>\n${expandedInitialContent}\n</current_user_request>`
+    : expandedInitialContent;
   let activeAttachments = preparedAttachments.attachments;
   let activeClientMessageId = input.clientMessageId;
 
@@ -654,9 +657,10 @@ export async function runSideChatExternalTurn(
           cwd,
         });
         attachmentCleanups.push(preparedNext.cleanup);
+        const expandedNextSteer = await expandAtFileMentionsInPlainText(nextSteer.content, cwd);
         activeContent = restartContextPrompt
-          ? `${restartContextPrompt}\n\n<current_user_request>\n${nextSteer.content}\n</current_user_request>`
-          : nextSteer.content;
+          ? `${restartContextPrompt}\n\n<current_user_request>\n${expandedNextSteer}\n</current_user_request>`
+          : expandedNextSteer;
         activeAttachments = preparedNext.attachments;
         activeClientMessageId = nextSteer.clientMessageId;
         continue;

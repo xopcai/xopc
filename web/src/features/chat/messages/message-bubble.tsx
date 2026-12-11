@@ -73,6 +73,7 @@ export const MessageBubble = memo(function MessageBubble({
   userMessageCanRetry = false,
   deleteRoundDisabled = false,
   onSaveAssistantAsNote,
+  allowSaveToSpace = true,
   onSaveAssistantToSourceNote,
   onExtractAssistantTask,
   onForkAssistantTurn,
@@ -106,7 +107,9 @@ export const MessageBubble = memo(function MessageBubble({
   /** When true, omit delete control (e.g. while sending or streaming). */
   deleteRoundDisabled?: boolean;
   /** Create a new Note from this assistant reply. */
-  onSaveAssistantAsNote?: (content: string) => Promise<void> | void;
+  onSaveAssistantAsNote?: (content: string) => Promise<{ id: string; href: string } | void> | void;
+  /** Whether this message list supports saving assistant replies to Space. */
+  allowSaveToSpace?: boolean;
   /** Append this assistant reply back to the source Note for note-bound chat threads. */
   onSaveAssistantToSourceNote?: (content: string) => Promise<void> | void;
   /** Create a task Note from this assistant reply for note-bound chat threads. */
@@ -274,8 +277,9 @@ export const MessageBubble = memo(function MessageBubble({
     return extractUserMessagePlainText(message.content);
   }, [isUser, message.content, message.contextRefs, message.userTurnDocument]);
 
-  const [savedSpaceItem, setSavedSpaceItem] = useState<{ entryId: string; id: string }>();
-  const spaceReference = isAssistant
+  const [savedSpaceItem, setSavedSpaceItem] = useState<{ keys: Set<string>; id: string }>();
+  const [savedNoteLink, setSavedNoteLink] = useState<{ keys: Set<string>; id: string; href: string }>();
+  const spaceReference = isAssistant && allowSaveToSpace
     ? (message.transcriptEntryId
       ? { entryId: message.transcriptEntryId }
       : message.turnId && !message.taskResultDelivery
@@ -283,10 +287,35 @@ export const MessageBubble = memo(function MessageBubble({
         : null)
     : null;
   const spaceReferenceKey = spaceReference?.entryId ?? spaceReference?.turnId;
-  const spaceId = savedSpaceItem?.entryId === spaceReferenceKey ? savedSpaceItem?.id : undefined;
-  const handleSavedToSpace = useCallback((entryId: string, id: string) => {
-    setSavedSpaceItem({ entryId, id });
-  }, []);
+  const messageIdentityKeys = useMemo(() => {
+    const keys: string[] = [];
+    if (message.transcriptEntryId) keys.push(`entry:${message.transcriptEntryId}`);
+    if (message.turnId) keys.push(`turn:${message.turnId}`);
+    if (message.renderKey) keys.push(`render:${message.renderKey}`);
+    if (keys.length === 0) keys.push(`slot:${messageIndex ?? 0}:${message.timestamp ?? 0}`);
+    return keys;
+  }, [message.renderKey, message.timestamp, message.transcriptEntryId, message.turnId, messageIndex]);
+  const spaceId = (
+    savedSpaceItem && messageIdentityKeys.some((key) => savedSpaceItem.keys.has(key))
+      ? savedSpaceItem.id
+      : undefined
+  ) ?? message.savedSpaceItemId;
+  const savedNoteHref = savedNoteLink && messageIdentityKeys.some((key) => savedNoteLink.keys.has(key))
+    ? savedNoteLink.href
+    : undefined;
+  const handleSavedToSpace = useCallback((_entryKey: string, id: string) => {
+    setSavedSpaceItem({ keys: new Set(messageIdentityKeys), id });
+  }, [messageIdentityKeys]);
+  const handleSaveAssistantAsNoteWithReceipt = useMemo(() => {
+    if (!onSaveAssistantAsNote) return undefined;
+    return async (content: string) => {
+      const result = await onSaveAssistantAsNote(content);
+      if (result && typeof result === 'object' && typeof result.href === 'string' && result.href) {
+        setSavedNoteLink({ keys: new Set(messageIdentityKeys), id: result.id, href: result.href });
+      }
+      return result;
+    };
+  }, [messageIdentityKeys, onSaveAssistantAsNote]);
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [inlineImagePreview, setInlineImagePreview] = useState<MessageAttachment | null>(null);
@@ -593,6 +622,7 @@ export const MessageBubble = memo(function MessageBubble({
                   excludeArtifactIds={assistantTurnView?.browserActivity?.files.map(file => file.artifactId)}
                   personal={personal}
                   spaceId={spaceId}
+                  savedNoteHref={savedNoteHref}
                   conversationId={conversationId}
                   language={language}
                   readonly={readonly}
@@ -716,8 +746,9 @@ export const MessageBubble = memo(function MessageBubble({
               spaceReference={spaceReference}
               spaceReferenceKey={spaceReferenceKey}
               spaceId={spaceId}
+              savedNoteHref={savedNoteHref}
               onSavedToSpace={handleSavedToSpace}
-              onSaveAssistantAsNote={onSaveAssistantAsNote}
+              onSaveAssistantAsNote={handleSaveAssistantAsNoteWithReceipt}
               onSaveAssistantToSourceNote={onSaveAssistantToSourceNote}
               onExtractAssistantTask={onExtractAssistantTask}
               onForkAssistantTurn={onForkAssistantTurn}

@@ -298,7 +298,7 @@ export function SpacePage() {
   useLayoutEffect(() => {
     setPageHeader({
       startExtra: null,
-      main: null,
+      main: <h1 className="truncate text-base font-semibold tracking-tight text-fg">{zh ? '资料' : 'Files'}</h1>,
       end: <SpaceHeaderFilters zh={zh} />,
       className: '@max-[40rem]/space-list:h-auto @max-[40rem]/space-list:min-h-14 @max-[40rem]/space-list:gap-y-2 @max-[40rem]/space-list:py-2 @max-[40rem]/space-list:[&>:last-child]:col-span-full',
     });
