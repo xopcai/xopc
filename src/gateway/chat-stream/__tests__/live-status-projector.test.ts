@@ -58,12 +58,12 @@ describe('LiveStatusProjector', () => {
     const safeCode = projector.onToolStart('r1', 'read_file', { path: 'apps/mobile-harmony/entry/src/main/ets/view/ChatView.ets' });
     expect(safeCode?.text).toBe('正在查阅 ChatView.ets 源码');
     expect(safeCode?.ambientText).toBe('正在查阅相关代码');
-    projector.onToolEnd('r1', false);
+    projector.onToolEnd('r1', false, 1_000);
 
     const sensitive = projector.onToolStart('r2', 'read_file', { path: '/Users/alice/.env.local' });
     expect(sensitive?.text).toBe('正在查阅相关文件内容');
     expect(JSON.stringify(sensitive)).not.toMatch(/\.env|alice/);
-    projector.onToolEnd('r2', false);
+    projector.onToolEnd('r2', false, 2_400);
 
     const secretPath = projector.onToolStart('r3', 'read_file', { path: 'secret-path' });
     expect(secretPath?.text).toBe('正在查阅相关文件内容');
@@ -79,6 +79,21 @@ describe('LiveStatusProjector', () => {
 
     const remaining = projector.onToolEnd('r1', false);
     expect(remaining?.text).toBe('正在查阅 b.ts 源码');
+  });
+
+  it('coalesces rapid repeated command statuses while keeping later progress visible', () => {
+    const projector = new LiveStatusProjector({ locale: 'en' });
+    const args = { command: 'pwd' };
+    expect(projector.onToolStart('c1', 'exec_command', args)).toBeDefined();
+    const firstEnd = projector.onToolEnd('c1', false, 1_000);
+    expect(firstEnd?.text).toBe('Reviewing execution results');
+
+    expect(projector.onToolStart('c2', 'exec_command', args)).toBeDefined();
+    expect(projector.onToolEnd('c2', false, 1_100)).toBeUndefined();
+    expect(projector.onToolStart('c3', 'exec_command', args)).toBeUndefined();
+    const laterEnd = projector.onToolEnd('c3', false, 2_300);
+    expect(laterEnd?.text).toBe(firstEnd?.text);
+    expect(laterEnd!.seq).toBeGreaterThan(firstEnd!.seq);
   });
 
   it('formats MCP tools and English sessions naturally', () => {

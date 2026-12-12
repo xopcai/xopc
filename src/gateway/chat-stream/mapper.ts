@@ -466,6 +466,7 @@ export class ChatStreamMapper {
       });
     }
     const details = asRecord(fullResult?.details);
+    const postToolStatus = this.statusProjector.onToolEnd(toolCallId, Boolean(event.isError));
     let planLiveStatus = undefined;
     if (toolName === 'update_plan' && details && !event.isError) {
       const plan = extractTurnPlan(details);
@@ -482,7 +483,6 @@ export class ChatStreamMapper {
         );
       }
     }
-    const postToolStatus = this.statusProjector.onToolEnd(toolCallId, Boolean(event.isError));
     const liveStatus = planLiveStatus ?? postToolStatus;
     const events: ChatStreamEvent[] = [
       this.make('tool_end', {
