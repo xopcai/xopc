@@ -24,7 +24,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
-        with:
 
       - name: Install pnpm
         uses: pnpm/action-setup@v5
@@ -53,7 +52,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
-        with:
 
       - name: Install pnpm
         uses: pnpm/action-setup@v5
@@ -127,7 +125,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
-        with:
 
       - name: Install pnpm
         uses: pnpm/action-setup@v5
