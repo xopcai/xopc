@@ -57,6 +57,7 @@ internal static class VoiceHotkeyHelper
                 {
                     Console.WriteLine("{\"ok\":false,\"reason\":\"invalid_args\"}");
                     Environment.Exit(2);
+                    return;
                 }
                 SetCursorPos(x, y);
                 bool ok = SendMouseWheel(delta);
@@ -270,12 +271,10 @@ internal static class VoiceHotkeyHelper
                 int y;
                 int delta;
                 int moveCursor;
-                bool parsed =
-                    int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out x) &&
-                    int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out y) &&
-                    int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out delta) &&
-                    int.TryParse(parts[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out moveCursor);
-                if (!parsed)
+                if (!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out x) ||
+                    !int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out y) ||
+                    !int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out delta) ||
+                    !int.TryParse(parts[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out moveCursor))
                 {
                     WriteFrame(output, 0, null, 0);
                     continue;
@@ -294,12 +293,10 @@ internal static class VoiceHotkeyHelper
                 int y;
                 int w;
                 int h;
-                bool parsed =
-                    int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out x) &&
-                    int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out y) &&
-                    int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out w) &&
-                    int.TryParse(parts[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out h);
-                if (!parsed)
+                if (!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out x) ||
+                    !int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out y) ||
+                    !int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out w) ||
+                    !int.TryParse(parts[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out h))
                 {
                     WriteFrame(output, 0, null, 0);
                     continue;
