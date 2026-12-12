@@ -19,6 +19,7 @@ import type { ThinkingLevel } from '@/features/chat/composer/composer.types';
 import { ThinkingEffortSlider } from '@/features/chat/model/thinking-effort-slider';
 import { ModelPickerList } from '@/features/chat/model/model-selector';
 import { buildPickerModels } from '@/features/chat/model/model-selector.utils';
+import { agentsAppDetailPath } from '@/features/settings/agents/agents-app-path';
 import type { MessageBundle } from '@/i18n/messages';
 import { modelDisplayName } from '@/lib/model-display-name';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -272,7 +273,7 @@ export function ComposerModelConfigControl({ chat: m, sessionModel, modelDisable
             {error ? <span role="alert" className="text-danger">{error}</span>
               : <button type="button" onClick={() => void revalidateRegistry()} className={cn('text-accent-fg', interaction.focusRingPanel)}>{m.modelRetry}</button>}
           </div>}
-          {view === 'models' && <Link to={externalAgentId ? '/settings/agents' : '/settings/capabilities/models'} className={cn('shrink-0 rounded-lg border-t border-edge-subtle px-3 py-3 text-sm text-fg-muted hover:bg-surface-hover', interaction.focusRingPanel)}>
+          {view === 'models' && <Link to={externalAgentId ? agentsAppDetailPath(externalAgentId) : '/settings/capabilities/models'} className={cn('shrink-0 rounded-lg border-t border-edge-subtle px-3 py-3 text-sm text-fg-muted hover:bg-surface-hover', interaction.focusRingPanel)}>
             {models.length ? m.modelManage : m.modelConfigure}
           </Link>}
         </Popover.Content>

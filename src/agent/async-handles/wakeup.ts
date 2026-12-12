@@ -1,3 +1,6 @@
+import { isAsyncHandleClientMessageId } from '@xopcai/gateway-contract';
+import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
+import { findSessionInputByRunId } from '../../storage/sqlite/session-input-repository.js';
 import { createLogger } from '../../utils/logger.js';
 import { resolveGlobalSingleton } from '../../utils/global-singleton.js';
 import { injectEmbeddedAsyncCompletion } from '../embedded/runs.js';
@@ -163,4 +166,15 @@ export function ensureEmbeddedAsyncHandleWakeup(): AsyncHandleWakeupCoordinator 
 
 export function registerAsyncHandleHostHooks(hooks: AsyncHandleHostHooks): () => void {
   return ensureEmbeddedAsyncHandleWakeup().setHostHooks(hooks);
+}
+
+/** Only host-created async-handle idle wakeup inputs may be hidden from user message bubbles. */
+export function getAsyncHandleWakeupInput(conversationId: string, runId: string) {
+  if (!isXopcDatabaseOpen()) return undefined;
+  const input = findSessionInputByRunId(conversationId, runId);
+  return input?.origin.type === 'system'
+    && input.origin.source === 'internal'
+    && isAsyncHandleClientMessageId(input.clientMessageId)
+    ? { content: input.content, clientMessageId: input.clientMessageId }
+    : undefined;
 }

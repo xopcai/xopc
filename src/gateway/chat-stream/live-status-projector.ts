@@ -18,6 +18,26 @@ export interface LiveStatusProjectorOptions {
   hasFileAttachment?: boolean;
 }
 
+export interface LiveStatusNarrationSnapshot {
+  locale: LiveStatusLocale;
+  userText: string;
+  recentThinking: string;
+  recentTools: string[];
+  currentText: string;
+  currentAmbientText: string;
+  signalRevision: number;
+}
+
+type TurnArchetype =
+  | 'repo'
+  | 'debug'
+  | 'compare'
+  | 'build'
+  | 'search'
+  | 'write'
+  | 'schedule'
+  | 'general';
+
 interface TurnIntentContext {
   repoSlug?: string;
   urlHost?: string;
@@ -25,6 +45,7 @@ interface TurnIntentContext {
   hasImage: boolean;
   hasAudio: boolean;
   hasFile: boolean;
+  archetype: TurnArchetype;
 }
 
 interface ActiveToolRecord {
@@ -132,7 +153,7 @@ function stripTrailingPunctuation(text: string): string {
   return text.trim().replace(/[。！？.!?…,:：;；]+$/g, '').trim();
 }
 
-function isSensitiveText(text: string): boolean {
+export function isSensitiveLiveStatusText(text: string): boolean {
   if (!text) return false;
   if (SENSITIVE_NAME_RE.test(text)) return true;
   if (/\b(?:sk|pk|ghp|gho|ghu|ghs|glpat|xox[baprs]|AIza)[A-Za-z0-9_-]{8,}\b/.test(text)) return true;
@@ -151,7 +172,7 @@ function extractRepoSlugFromText(text: string): string | undefined {
   if (!match) return undefined;
   const owner = match[1];
   const repo = match[2].replace(/\.git$/i, '');
-  if (!owner || !repo || isSensitiveText(owner) || isSensitiveText(repo)) return undefined;
+  if (!owner || !repo || isSensitiveLiveStatusText(owner) || isSensitiveLiveStatusText(repo)) return undefined;
   if (['settings', 'notifications', 'explore', 'marketplace', 'topics', 'login'].includes(owner.toLowerCase())) {
     return undefined;
   }
@@ -168,7 +189,7 @@ function cleanUrlHost(rawUrl: string): string | undefined {
   try {
     const parsed = new URL(rawUrl.trim());
     const host = parsed.hostname.replace(/^www\./i, '').toLowerCase();
-    if (!host || host === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(host) || isSensitiveText(host)) {
+    if (!host || host === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(host) || isSensitiveLiveStatusText(host)) {
       return undefined;
     }
     return truncateText(host, 32);
@@ -183,11 +204,39 @@ function friendlyHostLabel(host: string, locale: LiveStatusLocale): string {
   return host;
 }
 
+function classifyTurnArchetype(text: string, repoSlug?: string): TurnArchetype {
+  if (repoSlug) return 'repo';
+  const trimmed = text.trim();
+  if (!trimmed) return 'general';
+  if (/(?:代码库|代码仓库|源码|架构|仓库|pull\s*request|\bpr\b|\brepo(?:sitory)?\b|\bcodebase\b)/i.test(trimmed)) {
+    return 'repo';
+  }
+  if (/(?:报错|错误|异常|崩溃|失败|排查|定位|修复|为什么不|不能用|没生效|\bbug\b|\berror\b|\bcrash\b|\bdebug\b|\bfix\b|\bissue\b)/i.test(trimmed)) {
+    return 'debug';
+  }
+  if (/(?:对比|比较|区别|差异|调研|评估|选型|哪个好|优缺点|\bcompare\b|\bversus\b|\bvs\.?\b|\bresearch\b|\bevaluate\b)/i.test(trimmed)) {
+    return 'compare';
+  }
+  if (/(?:提醒|日程|安排|待办|会议|明天|下周|闹钟|定时|\bschedule\b|\bremind(?:er)?\b|\btodo\b|\bcalendar\b|\bmeeting\b)/i.test(trimmed)) {
+    return 'schedule';
+  }
+  if (/(?:查一下|搜一下|搜索|最新|天气|新闻|价格|行情|官网|文档|\bsearch\b|\blatest\b|\bnews\b|\bweather\b|\blook\s*up\b)/i.test(trimmed)) {
+    return 'search';
+  }
+  if (/(?:总结|概括|提炼|翻译|润色|改写|起草|周报|日报|邮件|\bsummar(?:ize|y)\b|\btranslate\b|\brewrite\b|\bdraft\b|\bpolish\b)/i.test(trimmed)) {
+    return 'write';
+  }
+  if (/(?:实现|开发|重构|设计|优化|写一个|写段|方案|组件|接口|\bimplement\b|\bdesign\b|\brefactor\b|\bbuild\b|\bcreate\b)/i.test(trimmed)) {
+    return 'build';
+  }
+  return 'general';
+}
+
 function extractSafeFileName(rawPath: string): { name: string; kind: 'code' | 'doc' | 'config' | 'other' } | null {
   const normalized = rawPath.replace(/\\/g, '/').replace(/\/+$/, '').trim();
-  if (!normalized || isSensitiveText(normalized)) return null;
+  if (!normalized || isSensitiveLiveStatusText(normalized)) return null;
   const base = normalized.split('/').filter(Boolean).at(-1) ?? '';
-  if (!base || base.startsWith('.') || isSensitiveText(base)) return null;
+  if (!base || base.startsWith('.') || isSensitiveLiveStatusText(base)) return null;
   if (!SAFE_FILE_EXT_RE.test(base)) return null;
   const kind = CODE_FILE_EXT_RE.test(base)
     ? 'code'
@@ -215,7 +264,7 @@ function extractSafeSearchQuery(args: unknown, locale: LiveStatusLocale): string
   }
   if (!raw) return '';
   const cleaned = redactSensitiveOutput(raw).replace(/\s+/g, ' ').trim();
-  if (!cleaned || isSensitiveText(cleaned) || cleaned.includes('[REDACTED')) return '';
+  if (!cleaned || isSensitiveLiveStatusText(cleaned) || cleaned.includes('[REDACTED')) return '';
   return truncateText(cleaned, locale === 'zh' ? 16 : 28);
 }
 
@@ -257,19 +306,29 @@ function extractMcpService(toolName: string): { service: string; actionName: str
   if (parts.length < 2) return null;
   const service = parts[0] === 'mcp' && parts.length >= 3 ? parts[1] : parts[0];
   const actionName = parts.at(-1) ?? '';
-  if (!service || isSensitiveText(service)) return null;
+  if (!service || isSensitiveLiveStatusText(service)) return null;
   return { service, actionName };
+}
+
+function canonicalToolId(toolName: string): string {
+  const raw = toolActivityId(toolName);
+  if (raw.startsWith('sandbox_')) {
+    return raw.slice('sandbox_'.length);
+  }
+  return raw;
 }
 
 function parseTurnContext(opts: LiveStatusProjectorOptions): TurnIntentContext {
   const text = opts.userText ?? '';
+  const repoSlug = extractRepoSlugFromText(text);
   return {
-    repoSlug: extractRepoSlugFromText(text),
+    repoSlug,
     urlHost: extractUrlHostFromText(text),
     hasCodeBlock: text.includes('```'),
     hasImage: Boolean(opts.hasImageAttachment),
     hasAudio: Boolean(opts.hasAudioAttachment),
     hasFile: Boolean(opts.hasFileAttachment),
+    archetype: classifyTurnArchetype(text, repoSlug),
   };
 }
 
@@ -306,10 +365,9 @@ function sanitizeThinkingHeading(line: string, locale: LiveStatusLocale): string
       .replace(/\s+/g, ' ')
       .trim(),
   );
-  if (!cleaned || isSensitiveText(cleaned) || cleaned.includes('[REDACTED')) return null;
+  if (!cleaned || isSensitiveLiveStatusText(cleaned) || cleaned.includes('[REDACTED')) return null;
   if (/[{}[\]<>\\/]/.test(cleaned)) return null;
 
-  // Match session locale so English CoT headings do not disrupt Chinese chats and vice versa.
   if (locale === 'zh') {
     if (!CJK_RE.test(cleaned)) return null;
     if (cleaned.length < 4 || cleaned.length > 22) return null;
@@ -318,6 +376,48 @@ function sanitizeThinkingHeading(line: string, locale: LiveStatusLocale): string
   if (CJK_RE.test(cleaned)) return null;
   if (cleaned.length < 6 || cleaned.length > 42) return null;
   return cleaned;
+}
+
+/**
+ * Classifies unheaded or cross-language Chain-of-Thought cues (e.g. English CoT in a
+ * Chinese session) into calm, human-readable progress milestones without leaking raw CoT.
+ */
+function inferThinkingMilestone(snippet: string, locale: LiveStatusLocale): ProjectedCopy | null {
+  const clean = snippet.replace(/\s+/g, ' ').trim();
+  if (clean.length < 24) return null;
+  const zh = locale === 'zh';
+
+  if (/(?:summariz|conclud|final\s+answer|draft\s+(?:the\s+)?(?:response|reply)|organiz(?:e|ing)\s+(?:the\s+)?(?:response|answer)|now\s+i\s+(?:can|will)\s+(?:write|respond|answer)|总结|汇总|整理回复|组织答案|得出结论)/i.test(clean)) {
+    return zh
+      ? { phase: 'responding', text: '正在组织回复要点', ambientText: '正在整理回复' }
+      : { phase: 'responding', text: 'Organizing key points', ambientText: 'Putting together a reply' };
+  }
+  if (/(?:verify|validat|double[- ]?check|make\s+sure|edge\s+case|confirm\s+that|test\s+case|核对|验证|确认边界|检查遗漏)/i.test(clean)) {
+    return zh
+      ? { phase: 'verifying', text: '正在核对关键细节', ambientText: '正在核对细节' }
+      : { phase: 'verifying', text: 'Verifying key details', ambientText: 'Double-checking details' };
+  }
+  if (/(?:compar|trade-?off|alternativ|weigh|approach|design\s+(?:a|the)|architect|对比|权衡|比较方案|设计思路|架构设计)/i.test(clean)) {
+    return zh
+      ? { phase: 'analyzing', text: '正在权衡分析方案', ambientText: '正在梳理方案' }
+      : { phase: 'analyzing', text: 'Weighing the best approach', ambientText: 'Mapping out the approach' };
+  }
+  if (/(?:root\s+cause|debug|why\s+(?:is|does|did)|traceback|stack\s*trace|failing|bug|根因|排查|报错原因|定位问题)/i.test(clean)) {
+    return zh
+      ? { phase: 'analyzing', text: '正在推理问题根因', ambientText: '正在排查原因' }
+      : { phase: 'analyzing', text: 'Tracing the root cause', ambientText: 'Looking into the cause' };
+  }
+  if (/(?:codebase|repository|module|function|implementation|source\s+code|代码库|仓库结构|核心模块|实现逻辑)/i.test(clean)) {
+    return zh
+      ? { phase: 'analyzing', text: '正在分析代码结构与实现', ambientText: '正在分析代码逻辑' }
+      : { phase: 'analyzing', text: 'Analyzing code structure', ambientText: 'Reviewing the codebase' };
+  }
+  if (/(?:let\s+me\s+(?:check|look|search|find|inspect)|need\s+to\s+(?:check|find|look|search)|先看|查找|检索|了解一下)/i.test(clean)) {
+    return zh
+      ? { phase: 'searching', text: '正在梳理需要核查的内容', ambientText: '正在梳理要点' }
+      : { phase: 'searching', text: 'Identifying what to check', ambientText: 'Gathering key context' };
+  }
+  return null;
 }
 
 function sanitizePlanStep(step: string, locale: LiveStatusLocale): { text: string; ambientText: string } | null {
@@ -329,7 +429,7 @@ function sanitizePlanStep(step: string, locale: LiveStatusLocale): { text: strin
       .replace(/\s+/g, ' ')
       .trim(),
   );
-  if (!cleaned || isSensitiveText(cleaned) || cleaned.includes('[REDACTED')) return null;
+  if (!cleaned || isSensitiveLiveStatusText(cleaned) || cleaned.includes('[REDACTED')) return null;
   if (locale === 'zh') {
     if (!CJK_RE.test(cleaned)) return null;
     const body = truncateText(cleaned, 22);
@@ -342,36 +442,61 @@ function sanitizePlanStep(step: string, locale: LiveStatusLocale): { text: strin
 
 /**
  * Projects raw runtime execution signals (user intent, tool calls + args, plans,
- * thinking headings, retries) into concise, redacted, human-readable LiveExecutionStatus
- * payloads for both personal assistant (Layer-1) and work agents (Layer-2).
+ * thinking milestones, retries, fast-LLM narration) into concise, redacted,
+ * human-readable LiveExecutionStatus payloads for both Ada (Layer-1) and work agents (Layer-2).
  */
 export class LiveStatusProjector {
   private seq = 0;
   private locale: LiveStatusLocale;
+  private userText: string;
   private context: TurnIntentContext;
   private activeTools = new Map<string, ActiveToolRecord>();
-  private lastFinishedCategory: string | null = null;
+  private recentToolLabels: string[] = [];
   private lastSignature = '';
   private lastPostToolTransition?: { signature: string; emittedAt: number };
+  private currentText = '';
+  private currentAmbientText = '';
   private thinkingBuffer = '';
-  private lastThinkingHeading = '';
+  private thinkingSegmentBuffer = '';
+  private lastThinkingMilestone = '';
   private lastThinkingEmittedAt = 0;
+  private responseStatusEmitted = false;
+  private signalRevision = 0;
 
   constructor(opts: LiveStatusProjectorOptions = {}) {
-    this.locale = opts.locale ?? detectLocaleFromText(opts.userText, 'zh');
+    this.userText = (opts.userText ?? '').trim();
+    this.locale = opts.locale ?? detectLocaleFromText(this.userText, 'zh');
     this.context = parseTurnContext(opts);
+  }
+
+  getLocale(): LiveStatusLocale {
+    return this.locale;
+  }
+
+  /** Snapshot of redacted recent turn signals for optional async fast-LLM narration. */
+  getNarrationSnapshot(): LiveStatusNarrationSnapshot {
+    return {
+      locale: this.locale,
+      userText: truncateText(redactSensitiveOutput(this.userText), 320),
+      recentThinking: truncateText(redactSensitiveOutput(this.thinkingBuffer.slice(-600)), 500),
+      recentTools: this.recentToolLabels.slice(-5),
+      currentText: this.currentText,
+      currentAmbientText: this.currentAmbientText,
+      signalRevision: this.signalRevision,
+    };
   }
 
   /** Update intent context if the user message arrives as a stream event after start(). */
   observeUserMessage(text: string | undefined, media?: unknown): void {
     if (text && text.trim()) {
-      const detected = detectLocaleFromText(text, this.locale);
-      this.locale = detected;
-      const repoSlug = extractRepoSlugFromText(text);
+      this.userText = text.trim();
+      this.locale = detectLocaleFromText(this.userText, this.locale);
+      const repoSlug = extractRepoSlugFromText(this.userText);
       if (repoSlug) this.context.repoSlug = repoSlug;
-      const urlHost = extractUrlHostFromText(text);
+      const urlHost = extractUrlHostFromText(this.userText);
       if (urlHost) this.context.urlHost = urlHost;
-      if (text.includes('```')) this.context.hasCodeBlock = true;
+      if (this.userText.includes('```')) this.context.hasCodeBlock = true;
+      this.context.archetype = classifyTurnArchetype(this.userText, this.context.repoSlug);
     }
     if (Array.isArray(media) && media.length > 0) {
       for (const item of media) {
@@ -386,33 +511,39 @@ export class LiveStatusProjector {
   }
 
   onRunStart(): LiveExecutionStatus {
+    this.responseStatusEmitted = false;
     return this.emit(this.buildOpener(), true);
   }
 
   onToolStart(toolCallId: string, toolName: string, args: unknown): LiveExecutionStatus | undefined {
-    const id = toolActivityId(toolName);
+    const id = canonicalToolId(toolName);
     if (INTERNAL_DISCOVERY_TOOLS.has(id)) {
       return undefined;
     }
+    this.responseStatusEmitted = false;
     const activity = resolveToolActivity(toolName, 'running');
     this.activeTools.set(toolCallId, { id: toolCallId, toolName, toolId: id, activity, args });
-    return this.emit(this.projectActiveTools(), false);
+    const projected = this.projectActiveTools();
+    this.recentToolLabels = [...this.recentToolLabels.slice(-7), projected.text];
+    this.signalRevision += 1;
+    return this.emit(projected, false);
   }
 
   onToolEnd(toolCallId: string, _isError: boolean, nowMs = Date.now()): LiveExecutionStatus | undefined {
     const finished = this.activeTools.get(toolCallId);
     if (!finished) return undefined;
     this.activeTools.delete(toolCallId);
-    this.lastFinishedCategory = finished.activity.category;
+    this.signalRevision += 1;
 
     if (this.activeTools.size > 0) {
       return this.emit(this.projectActiveTools(), false);
     }
     const transition = this.buildPostToolTransition(finished);
     const signature = JSON.stringify(transition);
-    // Repeated short tool calls can finish before the previous status line has changed on screen.
-    if (this.lastPostToolTransition?.signature === signature
-      && nowMs - this.lastPostToolTransition.emittedAt < 1_200) {
+    if (
+      this.lastPostToolTransition?.signature === signature
+      && nowMs - this.lastPostToolTransition.emittedAt < 1_200
+    ) {
       return undefined;
     }
     const status = this.emit(transition, false);
@@ -420,11 +551,32 @@ export class LiveStatusProjector {
     return status;
   }
 
+  onResponseStart(): LiveExecutionStatus | undefined {
+    if (this.responseStatusEmitted || this.activeTools.size > 0) return undefined;
+    this.responseStatusEmitted = true;
+    const zh = this.locale === 'zh';
+    if (this.context.repoSlug) {
+      return this.emit(
+        zh
+          ? { phase: 'responding', text: `正在撰写 ${this.context.repoSlug} 分析结论`, ambientText: '正在整理回复' }
+          : { phase: 'responding', text: `Writing ${this.context.repoSlug} summary`, ambientText: 'Writing reply' },
+        false,
+      );
+    }
+    return this.emit(
+      zh
+        ? { phase: 'responding', text: '正在整理回复', ambientText: '正在整理回复' }
+        : { phase: 'responding', text: 'Writing reply', ambientText: 'Writing reply' },
+      false,
+    );
+  }
+
   onPlanUpdated(steps: Array<{ title: string; status: string }>): LiveExecutionStatus | undefined {
     const active = steps.find((step) => step.status === 'in_progress');
     if (!active) return undefined;
     const projected = sanitizePlanStep(active.title, this.locale);
     if (!projected) return undefined;
+    this.signalRevision += 1;
     return this.emit({
       phase: 'analyzing',
       text: projected.text,
@@ -442,7 +594,7 @@ export class LiveStatusProjector {
         true,
       );
     }
-    if (publicSummary && !isSensitiveText(publicSummary)) {
+    if (publicSummary && !isSensitiveLiveStatusText(publicSummary)) {
       const clean = stripTrailingPunctuation(truncateText(redactSensitiveOutput(publicSummary), 36));
       if (clean) {
         return this.emit({
@@ -457,30 +609,60 @@ export class LiveStatusProjector {
 
   onThinkingDelta(delta: string, nowMs = Date.now()): LiveExecutionStatus | undefined {
     if (!delta || this.activeTools.size > 0) return undefined;
-    this.thinkingBuffer = (this.thinkingBuffer + delta).slice(-1200);
-    if (!delta.includes('\n')) return undefined;
-
-    const lines = this.thinkingBuffer.split('\n');
-    // Only inspect completed lines (exclude trailing incomplete line).
-    const completedLines = lines.slice(0, -1);
-    for (let i = completedLines.length - 1; i >= 0; i--) {
-      const heading = sanitizeThinkingHeading(completedLines[i], this.locale);
-      if (!heading) continue;
-      if (heading === this.lastThinkingHeading) return undefined;
-      if (nowMs - this.lastThinkingEmittedAt < 2200) return undefined;
-      this.lastThinkingHeading = heading;
-      this.lastThinkingEmittedAt = nowMs;
-      return this.emit({
-        phase: 'thinking',
-        text: heading,
-        ambientText: this.calmThinkingAmbient(),
-      }, false);
+    this.thinkingBuffer = (this.thinkingBuffer + delta).slice(-1600);
+    this.thinkingSegmentBuffer = (this.thinkingSegmentBuffer + delta).slice(-420);
+    if (this.thinkingSegmentBuffer.length >= 120) {
+      this.signalRevision += 1;
     }
-    return undefined;
+
+    // 1. Prefer explicit same-locale Markdown headings when available.
+    if (delta.includes('\n')) {
+      const lines = this.thinkingBuffer.split('\n');
+      const completedLines = lines.slice(0, -1);
+      for (let i = completedLines.length - 1; i >= 0; i--) {
+        const heading = sanitizeThinkingHeading(completedLines[i], this.locale);
+        if (!heading) continue;
+        if (heading === this.lastThinkingMilestone) return undefined;
+        if (nowMs - this.lastThinkingEmittedAt < 2000) return undefined;
+        this.lastThinkingMilestone = heading;
+        this.lastThinkingEmittedAt = nowMs;
+        this.thinkingSegmentBuffer = '';
+        return this.emit({
+          phase: 'thinking',
+          text: heading,
+          ambientText: this.calmThinkingAmbient(heading),
+        }, false);
+      }
+    }
+
+    // 2. Fallback: infer human-readable milestone from English or unheaded CoT segments.
+    const segmentReady = delta.includes('\n') || this.thinkingSegmentBuffer.length >= 140;
+    if (!segmentReady || nowMs - this.lastThinkingEmittedAt < 2200) return undefined;
+    const inferred = inferThinkingMilestone(this.thinkingSegmentBuffer, this.locale);
+    if (!inferred || inferred.text === this.lastThinkingMilestone) return undefined;
+    this.lastThinkingMilestone = inferred.text;
+    this.lastThinkingEmittedAt = nowMs;
+    this.thinkingSegmentBuffer = '';
+    return this.emit(inferred, false);
+  }
+
+  /** Accepts a validated, redacted short phrase from the optional async fast-LLM narrator. */
+  onNarratedStatus(params: { text: string; ambientText?: string; phase?: LiveExecutionPhase }): LiveExecutionStatus | undefined {
+    const cleanText = stripTrailingPunctuation(truncateText(redactSensitiveOutput(params.text), 40));
+    if (!cleanText || isSensitiveLiveStatusText(cleanText) || cleanText.includes('[REDACTED')) return undefined;
+    const rawAmbient = params.ambientText ? redactSensitiveOutput(params.ambientText) : cleanText;
+    const cleanAmbient = stripTrailingPunctuation(truncateText(rawAmbient, 24));
+    if (!cleanAmbient || isSensitiveLiveStatusText(cleanAmbient) || cleanAmbient.includes('[REDACTED')) return undefined;
+    return this.emit({
+      phase: params.phase ?? 'analyzing',
+      text: cleanText,
+      ambientText: cleanAmbient,
+    }, false);
   }
 
   resetThinkingBuffer(): void {
     this.thinkingBuffer = '';
+    this.thinkingSegmentBuffer = '';
   }
 
   private emit(copy: ProjectedCopy, force: true): LiveExecutionStatus;
@@ -497,14 +679,19 @@ export class LiveStatusProjector {
       locale: this.locale,
     };
     const signature = JSON.stringify(status);
+    this.currentText = text;
+    this.currentAmbientText = ambientText;
     if (!force && signature === this.lastSignature) return undefined;
     this.lastSignature = signature;
     return { seq: ++this.seq, ...status };
   }
 
-  private calmThinkingAmbient(): string {
+  private calmThinkingAmbient(heading?: string): string {
     if (this.context.repoSlug) {
       return this.locale === 'zh' ? '正在分析代码仓库' : 'Analyzing the repository';
+    }
+    if (heading && this.locale === 'zh' && heading.length <= 14) {
+      return heading;
     }
     return this.locale === 'zh' ? '正在梳理思路' : 'Thinking it through';
   }
@@ -518,7 +705,7 @@ export class LiveStatusProjector {
             text: `正在分析代码仓库 ${this.context.repoSlug}`,
             ambientText: '正在分析代码仓库',
             carouselHints: ['正在梳理项目结构与核心模块', '正在理解你的分析重点'],
-            ambientHints: ['正在梳理核心内容'],
+            ambientHints: ['正在梳理核心内容', '正在查看关键模块'],
           }
         : {
             phase: 'analyzing',
@@ -536,17 +723,25 @@ export class LiveStatusProjector {
             text: `正在查看 ${host} 链接内容`,
             ambientText: '正在查看链接内容',
             carouselHints: ['正在理解页面重点'],
+            ambientHints: ['正在梳理页面要点'],
           }
         : {
             phase: 'browsing',
             text: `Checking ${host}`,
             ambientText: 'Checking the shared link',
             carouselHints: ['Reviewing page details'],
+            ambientHints: ['Reviewing page details'],
           };
     }
     if (this.context.hasImage) {
       return zh
-        ? { phase: 'reading', text: '正在查看你发送的图片', ambientText: '正在查看图片' }
+        ? {
+            phase: 'reading',
+            text: '正在查看你发送的图片',
+            ambientText: '正在查看图片内容',
+            carouselHints: ['正在识别图片细节'],
+            ambientHints: ['正在理解图片细节'],
+          }
         : { phase: 'reading', text: 'Viewing your image', ambientText: 'Viewing your image' };
     }
     if (this.context.hasAudio) {
@@ -561,22 +756,146 @@ export class LiveStatusProjector {
     }
     if (this.context.hasCodeBlock) {
       return zh
-        ? { phase: 'analyzing', text: '正在阅读你提供的代码', ambientText: '正在查看这段代码' }
+        ? {
+            phase: 'analyzing',
+            text: '正在阅读你提供的代码',
+            ambientText: '正在查看这段代码',
+            carouselHints: ['正在分析代码逻辑'],
+            ambientHints: ['正在分析关键逻辑'],
+          }
         : { phase: 'analyzing', text: 'Reviewing your code', ambientText: 'Looking over your code' };
     }
-    return zh
-      ? {
-          phase: 'understanding',
-          text: '正在理解你的问题',
-          ambientText: '正在思考',
-          carouselHints: ['正在梳理思路'],
-        }
-      : {
-          phase: 'understanding',
-          text: 'Understanding your request',
-          ambientText: 'Thinking',
-          carouselHints: ['Organizing approach'],
-        };
+
+    switch (this.context.archetype) {
+      case 'repo':
+        return zh
+          ? {
+              phase: 'analyzing',
+              text: '正在分析代码与架构',
+              ambientText: '正在分析代码架构',
+              carouselHints: ['正在梳理核心模块与链路'],
+              ambientHints: ['正在梳理核心内容'],
+            }
+          : {
+              phase: 'analyzing',
+              text: 'Analyzing code and architecture',
+              ambientText: 'Analyzing the architecture',
+              carouselHints: ['Mapping core modules'],
+              ambientHints: ['Reviewing key modules'],
+            };
+      case 'debug':
+        return zh
+          ? {
+              phase: 'analyzing',
+              text: '正在定位问题原因',
+              ambientText: '正在排查问题原因',
+              carouselHints: ['正在梳理可能的触发链路'],
+              ambientHints: ['正在核对细节'],
+            }
+          : {
+              phase: 'analyzing',
+              text: 'Investigating the issue',
+              ambientText: 'Looking into the issue',
+              carouselHints: ['Tracing likely root causes'],
+              ambientHints: ['Checking key details'],
+            };
+      case 'compare':
+        return zh
+          ? {
+              phase: 'analyzing',
+              text: '正在调研并对比方案',
+              ambientText: '正在对比相关方案',
+              carouselHints: ['正在梳理核心差异'],
+              ambientHints: ['正在整理要点'],
+            }
+          : {
+              phase: 'analyzing',
+              text: 'Comparing options and trade-offs',
+              ambientText: 'Comparing the options',
+              carouselHints: ['Identifying key differences'],
+              ambientHints: ['Organizing key points'],
+            };
+      case 'build':
+        return zh
+          ? {
+              phase: 'analyzing',
+              text: '正在构思实现方案',
+              ambientText: '正在构思方案',
+              carouselHints: ['正在梳理关键设计细节'],
+              ambientHints: ['正在整理思路'],
+            }
+          : {
+              phase: 'analyzing',
+              text: 'Designing the solution',
+              ambientText: 'Working out the plan',
+              carouselHints: ['Structuring key details'],
+              ambientHints: ['Organizing approach'],
+            };
+      case 'search':
+        return zh
+          ? {
+              phase: 'searching',
+              text: '正在梳理检索方向',
+              ambientText: '正在查找相关资料',
+              carouselHints: ['正在准备获取最新信息'],
+              ambientHints: ['正在整理相关信息'],
+            }
+          : {
+              phase: 'searching',
+              text: 'Preparing information lookup',
+              ambientText: 'Looking up relevant info',
+              carouselHints: ['Gathering current sources'],
+              ambientHints: ['Checking latest details'],
+            };
+      case 'write':
+        return zh
+          ? {
+              phase: 'analyzing',
+              text: '正在提炼核心内容',
+              ambientText: '正在整理内容',
+              carouselHints: ['正在组织表达结构'],
+              ambientHints: ['正在组织语言'],
+            }
+          : {
+              phase: 'analyzing',
+              text: 'Distilling key points',
+              ambientText: 'Organizing the content',
+              carouselHints: ['Structuring the draft'],
+              ambientHints: ['Shaping the response'],
+            };
+      case 'schedule':
+        return zh
+          ? {
+              phase: 'understanding',
+              text: '正在核对你的安排',
+              ambientText: '正在核对你的安排',
+              carouselHints: ['正在整理日程与提醒细节'],
+              ambientHints: ['正在确认时间与细节'],
+            }
+          : {
+              phase: 'understanding',
+              text: 'Checking your schedule details',
+              ambientText: 'Checking your schedule',
+              carouselHints: ['Reviewing timing and tasks'],
+              ambientHints: ['Confirming the details'],
+            };
+      default:
+        return zh
+          ? {
+              phase: 'understanding',
+              text: '正在理解你的问题',
+              ambientText: '正在理解你的问题',
+              carouselHints: ['正在梳理思路'],
+              ambientHints: ['正在梳理思路'],
+            }
+          : {
+              phase: 'understanding',
+              text: 'Understanding your request',
+              ambientText: 'Understanding your request',
+              carouselHints: ['Organizing approach'],
+              ambientHints: ['Organizing thoughts'],
+            };
+    }
   }
 
   private buildPostToolTransition(finished: ActiveToolRecord): ProjectedCopy {
@@ -658,11 +977,11 @@ export class LiveStatusProjector {
     const zh = this.locale === 'zh';
     const id = tool.toolId;
 
-    // 1. Creative & specialized built-in tools
+    // 1. Creative, personal assistant & specialized built-in tools
     if (id === 'computer_use') {
       const input = asRecord(tool.args);
       const app = [input?.app, input?.appName, input?.application].find(
-        (v): v is string => typeof v === 'string' && v.trim().length > 0 && !isSensitiveText(v),
+        (v): v is string => typeof v === 'string' && v.trim().length > 0 && !isSensitiveLiveStatusText(v),
       );
       return zh
         ? {
@@ -677,6 +996,11 @@ export class LiveStatusProjector {
           };
     }
 
+    if (id === 'device_use') {
+      return zh
+        ? { phase: 'running', text: '正在连接并查看设备信息', ambientText: '正在查看设备信息' }
+        : { phase: 'running', text: 'Checking connected device', ambientText: 'Checking your device' };
+    }
     if (id === 'image_generate' || id === 'image_generation') {
       return zh
         ? { phase: 'creating', text: '正在生成图片', ambientText: '正在绘制图片' }
@@ -692,10 +1016,97 @@ export class LiveStatusProjector {
         ? { phase: 'creating', text: '正在制作视频', ambientText: '正在制作视频' }
         : { phase: 'creating', text: 'Generating video', ambientText: 'Creating a video' };
     }
+    if (id === 'text_to_speech') {
+      return zh
+        ? { phase: 'creating', text: '正在合成语音回复', ambientText: '正在生成语音' }
+        : { phase: 'creating', text: 'Synthesizing voice audio', ambientText: 'Generating audio' };
+    }
     if (id === 'delegate_task' || id === 'delegate_subagent' || id === 'invoke_subagent') {
       return zh
         ? { phase: 'delegating', text: '正在委派专项处理任务', ambientText: '正在帮你安排处理' }
         : { phase: 'delegating', text: 'Delegating specialized work', ambientText: 'Setting that up' };
+    }
+    if (id === 'managed_job' || id === 'wait_async') {
+      return zh
+        ? { phase: 'delegating', text: '正在跟进后台任务进展', ambientText: '正在跟进处理进度' }
+        : { phase: 'delegating', text: 'Checking background progress', ambientText: 'Following up on progress' };
+    }
+    if (id === 'read_task_result' || id === 'publish_task_result' || id === 'task_collaboration') {
+      return zh
+        ? { phase: 'reading', text: '正在核对任务执行结果', ambientText: '正在查看任务进展' }
+        : { phase: 'reading', text: 'Reviewing task results', ambientText: 'Checking task progress' };
+    }
+    if (id === 'inbox') {
+      return zh
+        ? { phase: 'reading', text: '正在查看收件箱动态', ambientText: '正在查看新消息' }
+        : { phase: 'reading', text: 'Checking inbox updates', ambientText: 'Checking your inbox' };
+    }
+    if (id === 'follow_up') {
+      return zh
+        ? { phase: 'reading', text: '正在查看跟进事项', ambientText: '正在查看你的关注事项' }
+        : { phase: 'reading', text: 'Checking follow-up items', ambientText: 'Checking your follow-ups' };
+    }
+    if (id === 'automation') {
+      return zh
+        ? { phase: 'editing', text: '正在处理自动化规则', ambientText: '正在帮你安排自动化' }
+        : { phase: 'editing', text: 'Updating automation workflow', ambientText: 'Setting up automation' };
+    }
+    if (id === 'chat_schedule') {
+      return zh
+        ? { phase: 'editing', text: '正在整理定时日程安排', ambientText: '正在核对日程安排' }
+        : { phase: 'editing', text: 'Updating schedule settings', ambientText: 'Checking your schedule' };
+    }
+    if (id === 'session_search' || id === 'session_recall' || id === 'session_status') {
+      return zh
+        ? { phase: 'searching', text: '正在检索历史对话记录', ambientText: '正在回顾之前的对话' }
+        : { phase: 'searching', text: 'Searching past conversations', ambientText: 'Recalling earlier chats' };
+    }
+    if (id === 'product_search' || id === 'data_batch') {
+      return zh
+        ? { phase: 'searching', text: '正在检索工作区记录', ambientText: '正在查找相关记录' }
+        : { phase: 'searching', text: 'Searching workspace records', ambientText: 'Looking through records' };
+    }
+    if (id === 'workbook_read') {
+      return zh
+        ? { phase: 'reading', text: '正在查阅表格数据', ambientText: '正在查看表格内容' }
+        : { phase: 'reading', text: 'Reading spreadsheet data', ambientText: 'Checking the spreadsheet' };
+    }
+    if (id === 'workbook_edit') {
+      return zh
+        ? { phase: 'editing', text: '正在更新表格数据', ambientText: '正在整理表格内容' }
+        : { phase: 'editing', text: 'Updating spreadsheet data', ambientText: 'Updating the spreadsheet' };
+    }
+    if (id === 'review_workspace' || id === 'language_diagnostics') {
+      return zh
+        ? { phase: 'verifying', text: '正在审查代码与类型检查', ambientText: '正在检查代码质量' }
+        : { phase: 'verifying', text: 'Reviewing code diagnostics', ambientText: 'Checking code quality' };
+    }
+    if (id === 'emit_a2ui_surface' || id === 'update_a2ui_surface') {
+      return zh
+        ? { phase: 'creating', text: '正在生成交互视图', ambientText: '正在整理展示内容' }
+        : { phase: 'creating', text: 'Preparing interactive view', ambientText: 'Preparing visual layout' };
+    }
+    if (id === 'research_checkpoint') {
+      return zh
+        ? { phase: 'analyzing', text: '正在整理阶段调研结论', ambientText: '正在整理阶段进展' }
+        : { phase: 'analyzing', text: 'Recording research findings', ambientText: 'Organizing findings' };
+    }
+    if (id === 'create_share' || id === 'publish_artifacts' || id === 'send_media' || id === 'send_message'
+      || id === 'endpoint_export_artifact' || id === 'endpoint_import_artifact') {
+      return zh
+        ? { phase: 'editing', text: '正在准备输出结果与文件', ambientText: '正在整理输出内容' }
+        : { phase: 'editing', text: 'Preparing output files', ambientText: 'Preparing your result' };
+    }
+    if (id === 'skill_install' || id === 'skill_manage' || id === 'skills_marketplace_search'
+      || id === 'skills_list' || id === 'capability_catalog' || id === 'mcp_setup') {
+      return zh
+        ? { phase: 'searching', text: '正在检索扩展能力', ambientText: '正在准备所需能力' }
+        : { phase: 'searching', text: 'Checking available capabilities', ambientText: 'Checking capabilities' };
+    }
+    if (id === 'clarify' || id === 'request_secret') {
+      return zh
+        ? { phase: 'waiting', text: '等待你的确认', ambientText: '等待你的确认' }
+        : { phase: 'waiting', text: 'Waiting for your confirmation', ambientText: 'Waiting for your input' };
     }
 
     // 2. xopc workspace / notes / tasks / projects
@@ -927,7 +1338,7 @@ export class LiveStatusProjector {
       'mail_sources', 'preview_edit', 'resolve_workspace',
     ].includes(command);
     const rawTitle = typeof input?.title === 'string' ? input.title : typeof input?.name === 'string' ? input.name : '';
-    const safeTitle = rawTitle && !isSensitiveText(rawTitle) ? truncateText(redactSensitiveOutput(rawTitle), 14) : '';
+    const safeTitle = rawTitle && !isSensitiveLiveStatusText(rawTitle) ? truncateText(redactSensitiveOutput(rawTitle), 14) : '';
 
     if (mode === 'note') {
       return zh

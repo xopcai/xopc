@@ -3,8 +3,9 @@ import { extname } from 'node:path';
 
 import type { ImageContent } from '@earendil-works/pi-ai';
 
-import type { DiscussionDetail } from '../discussions/types.js';
+import type { NoteRecording } from '@xopcai/gateway-contract';
 import type { Config } from '../config/schema.js';
+import { formatRecordingsForAgentContext } from './recordings/service.js';
 import type { AgentSourceContext } from '../agent/source-context/types.js';
 import { getNoteAgentContextRecord, upsertNoteAgentContextRecord } from '../storage/sqlite/index.js';
 import { extractDocumentText } from '../document-understanding/extract.js';
@@ -301,11 +302,14 @@ export async function buildNoteAgentContextArtifact(params: {
   notesService: NoteAgentContextNotesService;
   config?: Config;
   force?: boolean;
-  meeting?: DiscussionDetail | null;
+  recordings?: NoteRecording[];
 }): Promise<NoteAgentContextArtifact> {
-  const { note, notesService, config, force, meeting } = params;
-  const contextVersion = meeting
-    ? `${note.updatedAt}:meeting:${meeting.transcript.revision}:${meeting.organization?.revision ?? 0}`
+  const { note, notesService, config, force, recordings = [] } = params;
+  const recordingsFingerprint = recordings.length > 0
+    ? recordings.map((r) => `${r.id}:${r.updatedAt}:${r.segments.length}`).join(',')
+    : '';
+  const contextVersion = recordingsFingerprint
+    ? `${note.updatedAt}:rec:${recordingsFingerprint}`
     : String(note.updatedAt);
   if (!force) {
     const cached = getNoteAgentContextRecord<NoteAgentContextArtifact>(note.id);
@@ -314,16 +318,26 @@ export async function buildNoteAgentContextArtifact(params: {
     }
   }
 
+  const recordingAttachmentIds = new Set(
+    recordings.map((r) => r.audioAttachmentId).filter((id): id is string => Boolean(id)),
+  );
   const markdown = truncateText(note.markdown.trim() || '(empty)', MAX_NOTE_MARKDOWN_CHARS);
   let truncated = markdown.truncated;
   const attachmentContexts: NoteAgentAttachmentContext[] = [];
   for (const att of note.attachments ?? []) {
-    if (meeting && (att.id === meeting.discussion.audioAttachmentId
-      || (att.retainWithoutReference && att.fileName.startsWith(`recording-part-${meeting.discussion.id}-`)))) {
-      attachmentContexts.push({ attachmentId: att.id, type: att.type, fileName: att.fileName, mimeType: att.mimeType,
-        size: att.size, status: meeting.transcript.text ? 'ready' : 'unsupported',
-        summary: 'Meeting audio. Use the versioned meeting transcript below; do not transcribe this attachment again.' });
-    } else attachmentContexts.push(await buildAttachmentContext({ note, att, notesService, config }));
+    if (recordingAttachmentIds.has(att.id)) {
+      attachmentContexts.push({
+        attachmentId: att.id,
+        type: att.type,
+        fileName: att.fileName,
+        mimeType: att.mimeType,
+        size: att.size,
+        status: 'ready',
+        summary: 'Attached voice recording audio. Use the timestamped recording transcript below; do not transcribe this attachment again.',
+      });
+    } else {
+      attachmentContexts.push(await buildAttachmentContext({ note, att, notesService, config }));
+    }
   }
 
   const blocks = [
@@ -339,24 +353,14 @@ export async function buildNoteAgentContextArtifact(params: {
     '## Markdown',
     markdown.text,
   ];
-  if (meeting) {
-    const summary = meeting.organization?.organization;
-    const meetingText = truncateText([
-      '## Meeting reference (separate from My notes)',
-      `- discussionId: ${meeting.discussion.id}`,
-      `- transcriptRevision: ${meeting.transcript.revision}`,
-      `- organizationRevision: ${meeting.organization?.revision ?? 0}`,
-      `- noteRevision: ${note.remoteVersion ?? 1}`,
-      'The Markdown above is the editable My notes document. Use xopc_use mode note command get/update/append with this noteId to read and edit it. Read the latest note before replacing Markdown and pass expectedRevision. Meeting references are source material; editing My notes does not change the stored meeting summary or transcript. Never claim those changed after updating Markdown.',
-      '### Meeting summary',
-      summary ? JSON.stringify(summary) : '(not available yet)',
-      '### Transcript (segment references)',
-      ...meeting.transcript.segments.filter(segment => segment.status === 'confirmed').map(segment =>
-        `[segment ${segment.sequence}] ${segment.speakerLabel ?? ''}: ${segment.displayText ?? segment.rawText ?? ''}`),
-      meeting.transcript.segments.length ? '' : meeting.transcript.text,
+  if (recordings.length > 0) {
+    const recordingsText = truncateText([
+      formatRecordingsForAgentContext(recordings),
+      '',
+      `Note editing hint: The Markdown above is the editable note document (noteId: ${note.id}, revision: ${note.remoteVersion ?? 1}). When asked to organize, summarize, or update the note, provide clean Markdown or update the note via xopc_use mode note.`,
     ].join('\n'), 36_000);
-    truncated ||= meetingText.truncated;
-    blocks.push('', meetingText.text);
+    truncated ||= recordingsText.truncated;
+    blocks.push('', recordingsText.text);
   }
   if (attachmentContexts.length > 0) {
     blocks.push('', '## Attachments');
@@ -393,7 +397,7 @@ export async function buildNoteAgentContext(params: {
   notesService: NoteAgentContextNotesService;
   config?: Config;
   force?: boolean;
-  meeting?: DiscussionDetail | null;
+  recordings?: NoteRecording[];
 }): Promise<AgentSourceContext> {
   const artifact = await buildNoteAgentContextArtifact(params);
   const images = await loadNativeVisionImages(params.notesService, params.note);

@@ -142,6 +142,36 @@ describe('product delivery contract', () => {
       capabilities: ['open'],
     })).toBe('/settings/capabilities/models');
     expect(productReferenceRoute({
+      kind: 'settings',
+      id: 'capabilities/channels',
+      title: 'Channels',
+      capabilities: ['open'],
+    })).toBe('/capabilities/channels');
+    expect(productReferenceRoute({
+      kind: 'settings',
+      id: 'agents',
+      title: 'Agents',
+      capabilities: ['open'],
+    })).toBe('/capabilities/agents');
+    expect(productReferenceRoute({
+      kind: 'settings',
+      id: 'capabilities/voice',
+      title: 'Voice',
+      capabilities: ['open'],
+    })).toBe('/settings/capabilities/models?configure=speech');
+    expect(productReferenceRoute({
+      kind: 'settings',
+      id: 'capabilities/web-search',
+      title: 'Web search',
+      capabilities: ['open'],
+    })).toBe('/settings/capabilities/search');
+    expect(productReferenceRoute({
+      kind: 'settings',
+      id: 'agent-computer',
+      title: 'Computer Use',
+      capabilities: ['open'],
+    })).toBe('/settings/computer-use');
+    expect(productReferenceRoute({
       kind: 'local_app',
       id: 'app/with spaces',
       title: 'Local app',

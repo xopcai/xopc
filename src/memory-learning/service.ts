@@ -1,4 +1,5 @@
 import type { Config } from '../config/schema.js';
+import { getMemoryFileStore } from '../memory-store/index.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/index.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
@@ -21,11 +22,24 @@ export class MemoryLearningService {
   }) {}
 
   start(): void {
+    try {
+      getMemoryFileStore().startWatcher();
+    } catch {
+      // Ignore watcher startup errors in restricted environments
+    }
     this.timer = setInterval(() => { void this.runNow(); }, 30_000);
     this.timer.unref();
   }
 
-  stop(): void { this.stopped = true; clearInterval(this.timer); }
+  stop(): void {
+    this.stopped = true;
+    clearInterval(this.timer);
+    try {
+      getMemoryFileStore().stopWatcher();
+    } catch {
+      // Ignore
+    }
+  }
 
   async runNow(): Promise<void> {
     const config = this.options.getConfig();

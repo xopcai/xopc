@@ -21,11 +21,20 @@ export function patchProactivitySettings(ownerId: string, input: ProactivitySett
 }
 
 export function localDay(now: number, timezone: string): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  } catch {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  }
 }
 
 export function isQuiet(now: number, settings: ProactivitySettings): boolean {
-  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: settings.timezone, hour: '2-digit', hourCycle: 'h23' }).format(now));
+  let hour: number;
+  try {
+    hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: settings.timezone, hour: '2-digit', hourCycle: 'h23' }).format(now));
+  } catch {
+    hour = new Date(now).getUTCHours();
+  }
   const { quietStart: start, quietEnd: end } = settings;
   return start === end ? false : start < end ? hour >= start && hour < end : hour >= start || hour < end;
 }

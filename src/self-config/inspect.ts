@@ -188,9 +188,10 @@ export async function inspectSelfConfig(
             },
           },
           settingsSection: 'capabilities/models',
+          settingsPath: '/settings/capabilities/models',
           setupScene: 'models',
           ...(blockers.length > 0
-            ? { nextAction: 'Run xopc_use({ mode: "setup", command: "start", args: { scene: "models" } }) to configure provider keys or default models.' }
+            ? { nextAction: 'Direct the user to [Models & capabilities](/settings/capabilities/models) to connect a provider or select a default model.' }
             : {}),
         };
       }
@@ -232,10 +233,11 @@ export async function inspectSelfConfig(
               readiness: sttPlan?.status ?? 'unknown',
             },
           },
-          settingsSection: 'capabilities/voice',
+          settingsSection: 'capabilities/models',
+          settingsPath: '/settings/capabilities/models?configure=speech',
           setupScene: 'voice',
           ...(blockers.length > 0
-            ? { nextAction: 'Run xopc_use({ mode: "setup", command: "start", args: { scene: "voice" } }) to configure TTS/STT providers.' }
+            ? { nextAction: 'Direct the user to [Voice settings](/settings/capabilities/models?configure=speech) (or /settings/capabilities/models?configure=transcription for STT) to configure voice providers.' }
             : {}),
         };
       }
@@ -279,10 +281,11 @@ export async function inspectSelfConfig(
             cloudSearchAvailable,
             effectiveSource,
           },
-          settingsSection: 'capabilities/web-search',
+          settingsSection: 'capabilities/search',
+          settingsPath: '/settings/capabilities/search',
           setupScene: 'web_search',
           ...(blockers.length > 0
-            ? { nextAction: 'Run xopc_use({ mode: "setup", command: "start", args: { scene: "web_search" } }) to add a Brave, Tavily, Bing, DeepSeek, or SearXNG search provider.' }
+            ? { nextAction: 'Direct the user to [Web Search settings](/settings/capabilities/search) to add a Brave, Tavily, Bing, DeepSeek, or SearXNG search provider.' }
             : {}),
         };
       }
@@ -323,10 +326,11 @@ export async function inspectSelfConfig(
           blockers,
           summary: `Telegram: ${telegram.enabled ? 'enabled' : 'disabled'}; Weixin: ${weixin.enabled ? `enabled (${weixin.deliverableRecipientCount} deliverable recipient(s))` : 'disabled'}${otherReadyChannels.length > 0 ? `; other ready: ${otherReadyChannels.join(', ')}` : ''}.`,
           details: { telegram, weixin, otherReadyChannels },
-          settingsSection: 'channels',
+          settingsSection: 'capabilities/channels',
+          settingsPath: '/capabilities/channels',
           setupScene: 'channels',
           ...(!configured || blockers.length > 0
-            ? { nextAction: 'Run xopc_use({ mode: "setup", command: "start", args: { scene: "channels" } }) to connect Telegram or Weixin.' }
+            ? { nextAction: 'Direct the user to [Channels](/capabilities/channels) (or /capabilities/channels/weixin for WeChat QR scan, /capabilities/channels/telegram for Telegram, /capabilities/channels/feishu for Feishu) instead of running in-chat setup.' }
             : {}),
         };
       }
@@ -346,9 +350,10 @@ export async function inspectSelfConfig(
             driverKind,
           },
           settingsSection: 'agent-browser',
+          settingsPath: '/settings/agent-browser',
           setupScene: 'browser',
           ...(blockers.length > 0
-            ? { nextAction: 'Run xopc_use({ mode: "browser_setup", command: "inspect" }) or mode "setup" with scene "browser".' }
+            ? { nextAction: 'Direct the user to [Browser settings](/settings/agent-browser) or run xopc_use({ mode: "browser_setup", command: "inspect" }) when they explicitly want guided Chrome extension setup.' }
             : {}),
         };
       }
@@ -372,10 +377,11 @@ export async function inspectSelfConfig(
             model: catalog?.defaults.models.computerUse?.primary ?? null,
             readiness: plan?.status ?? 'unknown',
           },
-          settingsSection: 'agent-computer',
+          settingsSection: 'computer-use',
+          settingsPath: '/settings/computer-use',
           setupScene: 'computer',
           ...(blockers.length > 0
-            ? { nextAction: 'Run xopc_use({ mode: "setup", command: "start", args: { scene: "computer" } }) to enable Computer Use and verify OS permissions.' }
+            ? { nextAction: 'Direct the user to [Computer Use settings](/settings/computer-use) to enable Computer Use and check OS permissions.' }
             : {}),
         };
       }
@@ -405,6 +411,7 @@ export async function inspectSelfConfig(
               : null,
           },
           settingsSection: 'assistant',
+          settingsPath: '/settings/assistant',
         };
       }
 
@@ -421,6 +428,7 @@ export async function inspectSelfConfig(
             userAvatarConfigured: userAvatar.ok,
           },
           settingsSection: 'appearance',
+          settingsPath: '/settings/appearance',
         };
       }
 
@@ -440,7 +448,8 @@ export async function inspectSelfConfig(
             keepRecentTokens: compaction?.keepRecentTokens ?? 20_000,
             qualityGuard: compaction?.qualityGuard ?? true,
           },
-          settingsSection: 'session',
+          settingsSection: 'sessions',
+          settingsPath: '/settings/sessions',
         };
       }
     }
@@ -453,6 +462,7 @@ export async function inspectSelfConfig(
       domain: entry.domain,
       reason,
       ...(entry.setupScene ? { setupScene: entry.setupScene } : {}),
+      settingsPath: entry.settingsPath,
       ...(entry.nextAction ? { nextAction: entry.nextAction } : {}),
     })),
   );

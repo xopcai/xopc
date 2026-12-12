@@ -13,9 +13,9 @@ const IMPLICIT_RELATION_CHECKS = [
   ['queued session input', `SELECT COUNT(*) AS count FROM session_inputs i
     LEFT JOIN sessions s ON s.conversation_id = i.conversation_id
     WHERE s.conversation_id IS NULL`],
-  ['discussion action task', `SELECT COUNT(*) AS count FROM discussion_action_tasks a
-    LEFT JOIN tasks t ON t.task_id = a.task_id
-    WHERE t.task_id IS NULL`],
+  ['note recording', `SELECT COUNT(*) AS count FROM note_recordings r
+    LEFT JOIN notes n ON n.note_id = r.note_id
+    WHERE n.note_id IS NULL`],
   ['local app active release', `SELECT COUNT(*) AS count FROM local_apps a
     LEFT JOIN local_app_releases r ON r.release_id = a.active_release_id
     WHERE a.active_release_id IS NOT NULL AND r.release_id IS NULL`],

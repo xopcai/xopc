@@ -225,7 +225,8 @@ describe('chat bottom region composition', () => {
     expect(sidebar).not.toContain('XopcSessionsViewModel');
     expect(home).toContain("startSearching: page === 'sessions-search'");
     expect(sessions).toContain('this.searchOpen = this.startSearching');
-    expect(sessions).toContain("searchId: 'sessions-open-search'");
+    expect(sessions).toContain("searchButtonId: 'sessions-open-search'");
+    expect(sessions).not.toContain("searchId: 'sessions-open-search'");
     expect(home).toContain('onExit: (): void => { this.popActiveStack(); }');
     expect(home).toContain('layoutState.dismissSidebar = (): boolean => this.closeSidebar();');
     expect(sessions).toContain('.virtualScroll({ totalCount: this.rows.length })');
@@ -242,6 +243,13 @@ describe('chat bottom region composition', () => {
     expect(sessions).toContain('XopcAssistantAvatar({');
     expect(sessions).not.toContain("actionId: 'sessions-new'");
     expect(sessions).not.toContain("Button('+').id('sessions-new')");
+    expect(sessions).toContain('XopcBottomActionSearchBar({');
+    expect(sessions).toContain('XopcActiveSearchChip({');
+    expect(notesTab).toContain('XopcBottomActionSearchBar({');
+    expect(notesTab).toContain('XopcActiveSearchChip({');
+    expect(notesTab).not.toContain("searchId: this.dockSearchQuery");
+    expect(home).toContain("this.selectedTab !== 'notes'");
+    expect(home).toContain('!(this.selectedTab === \'notes\' && this.notesSearchOpen)');
   });
 
   it('keeps routine Gateway connection progress quiet and limits the chat options to ordinary conversations', () => {

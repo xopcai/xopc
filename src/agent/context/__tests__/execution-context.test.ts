@@ -257,7 +257,8 @@ describe('execution context', () => {
     const plan = await coordinator.prepare(message, conversationId, 'turn-local');
 
     expect(plan.dynamicSystemContext).toContain('Release requires a green deployment.');
-    expect(plan.dynamicSystemContext).toContain('<user-context>');
+    expect(plan.dynamicSystemContext).toContain('<recalled_memory>');
+    expect(plan.stableSystemContext).toContain('<user_memory_profile>');
     expect(getExecutionContextAudit('turn-local')).toMatchObject({
       metrics: { knowledge: 1, includedKnowledge: 1 },
     });

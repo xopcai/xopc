@@ -173,6 +173,7 @@ export function registerEndpointToolRoutes(
       if (accessRevoked) {
         deps.service.realtime.disconnectPrincipal(id);
         deps.service.voiceRealtime.disconnectPrincipal(id);
+        deps.service.noteRecordingLiveStreams?.disconnectPrincipal(id);
         p2pRevocations.push(getP2pLinkService().revokeDevicePeer(id));
       }
       if (principalRevoked) {

@@ -1,13 +1,16 @@
 package ai.xopc.mobile.ui.main
 
-import ai.xopc.mobile.gateway.PendingVoiceNote
-import ai.xopc.mobile.gateway.VoiceNoteConsent
-import ai.xopc.mobile.gateway.VoiceNoteDetail
-import ai.xopc.mobile.gateway.VoiceNotesGateway
-import ai.xopc.mobile.gateway.VoiceNoteLive
-import java.io.File
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.flow.MutableStateFlow
+import ai.xopc.mobile.R
+import ai.xopc.mobile.gateway.NOTE_RECORDING_LIVE_WS_PATH
+import ai.xopc.mobile.gateway.NOTE_RECORDING_LIVE_WS_PROTOCOL
+import ai.xopc.mobile.gateway.NoteDetail
+import ai.xopc.mobile.gateway.NoteRecording
+import ai.xopc.mobile.gateway.NoteRecordingLive
+import ai.xopc.mobile.gateway.NoteRecordingSegment
+import ai.xopc.mobile.gateway.NoteRecordingStreamCapabilities
+import ai.xopc.mobile.gateway.NoteRecordingStreamTicket
+import ai.xopc.mobile.gateway.NoteRecordingsGateway
+import ai.xopc.mobile.gateway.noteRecordingWav
 import android.Manifest
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -15,7 +18,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -23,159 +30,239 @@ import org.junit.Test
 class VoiceNoteJourneyTest {
   @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-  @Test fun capsTwoHoursOfPcmAndFlushesPartialRecordings() {
-    val whole = VoicePcmChunks()
-    val frame = ByteArray(640) { 23 }
-    val framesPerSecond = 50
-    var completeChunks = 0
-    repeat(120 * 60 * framesPerSecond + 1) {
-      whole.append(frame)?.let { wav ->
-        assertEquals(96_044, wav.size)
-        assertEquals(23.toByte(), wav.last())
-        completeChunks++
-      }
+  @Test fun wavCaptureWriterEnforcesMaxCapAndPatchesHeader() {
+    val file = File.createTempFile("wav-cap-", ".wav", rule.activity.cacheDir)
+    try {
+      val writer = WavCaptureWriter(file, maxPcmBytes = 1280)
+      val frame = ByteArray(640) { 23 }
+      assertEquals(640, writer.append(frame))
+      assertEquals(640, writer.append(frame))
+      assertTrue(writer.atLimit)
+      assertEquals(0, writer.append(frame))
+      val durationMs = writer.finish()
+      assertEquals(40L, durationMs)
+      val bytes = file.readBytes()
+      assertEquals(1280 + 44, bytes.size)
+      assertEquals("RIFF", bytes.copyOfRange(0, 4).decodeToString())
+      assertEquals(23.toByte(), bytes.last())
+    } finally {
+      file.delete()
     }
-    assertTrue(whole.atLimit)
-    assertEquals(230_400_000, whole.bytes)
-    assertEquals(2400, completeChunks)
-    assertEquals(null, whole.takeTail())
-
-    val short = VoicePcmChunks()
-    short.append(frame)
-    assertEquals(684, short.takeTail()?.size)
-    assertEquals(null, short.takeTail())
   }
 
-  @Test fun recordsPausesAndResumesThenReopensSavedOriginalAndRetriesTranscription() {
+  @Test fun appendsMultipleClipsToUnifiedNoteWithoutOverwritingHandwrittenNotesAndWiresAiSuggestions() {
     InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
-      rule.activity.packageName, Manifest.permission.RECORD_AUDIO)
-    val access = VoiceFixture()
-    var selected = ""
+      rule.activity.packageName,
+      Manifest.permission.RECORD_AUDIO,
+    )
+    val note = NoteDetail(
+      id = "note-unified",
+      title = "Architecture scratchpad",
+      markdown = "- My handwritten point A\n- Keep this untouched",
+      status = "inbox",
+      kind = "thought",
+      updatedAt = 2_000L,
+      pinned = false,
+      tags = listOf("design"),
+      remoteVersion = 3L,
+    )
+    val access = MultiClipFixture()
+    var openedChatNoteId = ""
+    var openedChatPrompt: String? = null
+    var openedConversationId = ""
+
     rule.setContent {
-      NotesScreen(NotesUiState(gatewayId = "testing"), PaddingValues(), { _, _ -> }, {},
-        { selected = it }, voiceNotes = access, onExit = {})
+      NotesScreen(
+        state = NotesUiState(gatewayId = "testing", selectedId = note.id, detail = note),
+        insets = PaddingValues(),
+        onSearch = { _, _ -> },
+        onLoadMore = {},
+        onOpen = {},
+        onContinueChat = { noteId, prompt ->
+          openedChatNoteId = noteId
+          openedChatPrompt = prompt
+          "conv-note-unified"
+        },
+        onOpenChat = { openedConversationId = it },
+        noteRecordings = access,
+        initialNoteId = note.id,
+        onExit = {},
+      )
     }
-    rule.onNodeWithTag("notes-new-voice").performClick()
-    rule.onNodeWithTag("voice-note-consent").performClick()
-    rule.onNodeWithTag("voice-note-record").performClick()
+
+    // 1. Existing handwritten note content is visible on the unified canvas
+    rule.onNodeWithTag("note-detail-body").assertExists()
+    rule.onNodeWithText("My handwritten point A", substring = true).assertExists()
+
+    // 2. Tap mic button inside the note to record Clip 1
+    rule.onNodeWithTag("note-detail-record").performClick()
     rule.onNodeWithTag("voice-note-timer").assertExists()
-    rule.waitUntil(5_000) { rule.onAllNodesWithText("Speaking now").fetchSemanticsNodes().isNotEmpty() }
+    rule.waitUntil(5_000) {
+      rule.onAllNodesWithText("Speaking clip one").fetchSemanticsNodes().isNotEmpty()
+    }
     rule.onNodeWithTag("voice-note-pause").performClick()
-    rule.onNodeWithTag("voice-note-pause").assertTextContains(rule.activity.getString(ai.xopc.mobile.R.string.voice_note_resume))
+    rule.onNodeWithTag("voice-note-pause")
+      .assertTextContains(rule.activity.getString(R.string.voice_note_resume))
     val pausedAt = access.frames
-    SystemClock.sleep(300)
+    SystemClock.sleep(250)
     assertTrue(access.frames <= pausedAt + 1)
     rule.onNodeWithTag("voice-note-pause").performClick()
-    rule.waitUntil(5_000) { rule.onAllNodesWithText("More speech").fetchSemanticsNodes().isNotEmpty() }
-    SystemClock.sleep(700)
+    SystemClock.sleep(300)
     rule.onNodeWithTag("voice-note-finish").performClick()
-    rule.waitUntil(8_000) { rule.onAllNodesWithTag("voice-note-upload-retry").fetchSemanticsNodes().isNotEmpty() }
-    rule.onNodeWithTag("voice-note-error").assertExists()
-    rule.onNodeWithTag("voice-note-back").performClick()
-    rule.waitUntil(5_000) { rule.onAllNodesWithTag("notes-recover-voice").fetchSemanticsNodes().isNotEmpty() }
-    rule.onNodeWithTag("notes-recover-voice").performClick()
-    rule.onNodeWithTag("voice-note-upload-retry").performClick()
-    rule.waitUntil(6_000) { rule.onAllNodesWithTag("voice-note-result-retry").fetchSemanticsNodes().isNotEmpty() }
-    val playback = rule.onNodeWithTag("voice-note-playback")
-    playback.performClick()
-    val pauseLabel = rule.activity.getString(ai.xopc.mobile.R.string.voice_note_pause)
-    rule.waitUntil(5_000) {
-      rule.onAllNodes(hasTestTag("voice-note-playback") and hasText(pauseLabel)).fetchSemanticsNodes().isNotEmpty()
+
+    // 3. Returns to the same unified note canvas: handwritten notes untouched + compact clip pill + calm suggestion strip
+    rule.waitUntil(8_000) {
+      rule.onAllNodesWithTag("note-recording-pill").fetchSemanticsNodes().isNotEmpty()
     }
-    playback.performClick()
-    rule.onNodeWithTag("voice-note-result-retry").performClick()
-    rule.waitUntil(6_000) { rule.onAllNodesWithTag("voice-note-summary").fetchSemanticsNodes().isNotEmpty() }
-    rule.onNodeWithTag("voice-note-summary").assertTextContains("Summary of the discussion")
-    rule.onNodeWithTag("voice-note-tab-transcript").performClick()
-    rule.onNodeWithText("The transcript is ready").assertExists()
+    rule.onNodeWithText("My handwritten point A", substring = true).assertExists()
+    rule.onNodeWithTag("note-recording-suggestions").assertExists()
+
+    // 4. Tap mic button again to append Clip 2 onto the SAME note
+    rule.onNodeWithTag("note-detail-record").performClick()
+    rule.onNodeWithTag("voice-note-timer").assertExists()
+    SystemClock.sleep(350)
+    rule.onNodeWithTag("voice-note-finish").performClick()
+
+    // 5. Clip switcher appears with Clip 1 and Clip 2
+    rule.waitUntil(8_000) {
+      rule.onAllNodesWithTag("note-recording-clip-2").fetchSemanticsNodes().isNotEmpty()
+    }
+    rule.onNodeWithTag("note-recording-clip-1").assertExists()
+    rule.onNodeWithTag("note-recording-clip-2").assertExists()
+
+    // 6. Open raw transcript sheet and inspect transcript
+    rule.onNodeWithTag("note-recording-clip-1").performClick()
+    rule.onNodeWithTag("note-recording-transcript-button").performClick()
+    rule.onNodeWithTag("note-recording-transcript-sheet").assertExists()
+    rule.onNodeWithText("Speaking clip one").assertExists()
+    rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+
+    // 7. Tap post-recording suggestion strip action -> wired into note's unified AI chat
+    rule.onNodeWithTag("note-suggestion-organize").performClick()
+    rule.waitUntil(5_000) { openedConversationId == "conv-note-unified" }
     rule.runOnIdle {
-      assertEquals("note-voice", selected)
-      assertEquals(2, access.submitted.size)
-      assertEquals(access.submitted[0], access.submitted[1])
-      assertEquals(1, access.confirmedRetries)
-      assertTrue(access.audio.size > 12)
-      assertEquals("RIFF", access.audio.copyOfRange(0, 4).decodeToString())
+      assertEquals(note.id, openedChatNoteId)
+      assertNotNull(openedChatPrompt)
+      assertTrue(openedChatPrompt!!.isNotBlank())
+      assertEquals(2, access.clips.size)
+      assertEquals(listOf(1, 2), access.clips.map { it.clipIndex })
       assertTrue(access.didCommit)
+      assertTrue(access.lastUploadedAudio.size > 44)
+      assertEquals("RIFF", access.lastUploadedAudio.copyOfRange(0, 4).decodeToString())
     }
   }
 
-  @Test fun showsSegmentTranscriptWhileRecordingWhenRealtimeIsUnavailable() {
-    InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
-      rule.activity.packageName, Manifest.permission.RECORD_AUDIO)
-    val access = VoiceFixture(realtime = false)
-    rule.setContent {
-      VoiceNoteCapture("testing", access, PaddingValues(), onClose = {}, onOpen = {})
-    }
-    rule.onNodeWithTag("voice-note-consent").performClick()
-    rule.onNodeWithTag("voice-note-record").performClick()
-    rule.waitUntil(13_000) {
-      rule.onAllNodesWithText("Segment transcript").fetchSemanticsNodes().isNotEmpty()
-    }
-    rule.onNodeWithTag("voice-note-finish").assertExists().performClick()
-    rule.waitUntil(5_000) { rule.onAllNodesWithTag("voice-note-upload-retry").fetchSemanticsNodes().isNotEmpty() }
-  }
-
-  private class VoiceFixture(private val realtime: Boolean = true) : VoiceNotesGateway {
-    private var chunks = 0
-    var audio = byteArrayOf()
+  private class MultiClipFixture : NoteRecordingsGateway {
+    val clips = mutableListOf<NoteRecording>()
+    var lastUploadedAudio = byteArrayOf()
     @Volatile var frames = 0
     @Volatile var didCommit = false
-    private var resumedAt = 0
-    private val stream = object : VoiceNoteLive {
+    private var nextIndex = 0
+
+    override suspend fun list(gatewayId: String, noteId: String): List<NoteRecording> =
+      clips.filter { it.noteId == noteId }.sortedBy { it.clipIndex }
+
+    override suspend fun createNoteForRecording(gatewayId: String, title: String): NoteDetail =
+      NoteDetail("note-created", title, "", "inbox", "thought", 1_000L, false, emptyList(), 1L)
+
+    override suspend fun start(
+      gatewayId: String,
+      noteId: String,
+      language: String?,
+      recordedAt: Long?,
+    ): NoteRecording {
+      val index = ++nextIndex
+      val clip = NoteRecording(
+        id = "rec-$index",
+        noteId = noteId,
+        clipIndex = index,
+        status = "recording",
+        recordedAt = recordedAt ?: 1_000L,
+      )
+      clips += clip
+      return clip
+    }
+
+    override suspend fun streamTicket(
+      gatewayId: String,
+      noteId: String,
+      recordingId: String,
+      language: String?,
+    ): NoteRecordingStreamTicket = NoteRecordingStreamTicket(
+      ticket = "ticket-$recordingId",
+      wsPath = NOTE_RECORDING_LIVE_WS_PATH,
+      protocol = NOTE_RECORDING_LIVE_WS_PROTOCOL,
+      capabilities = NoteRecordingStreamCapabilities(streaming = true, dualTrack = false, sampleRate = 16_000),
+    )
+
+    override fun openLiveStream(
+      gatewayId: String,
+      noteId: String,
+      recordingId: String,
+      language: String?,
+    ): NoteRecordingLive = object : NoteRecordingLive {
       override val available = MutableStateFlow(false)
       override val transcript = MutableStateFlow("")
+      override val segments = MutableStateFlow<List<NoteRecordingSegment>>(emptyList())
+
       override suspend fun connect() {
         available.value = true
         try { awaitCancellation() } finally { available.value = false }
       }
-      override fun audio(pcm: ByteArray) {
-        check(pcm.size == 640)
-        frames++
-        if (available.value && frames == 5) {
-          resumedAt = 35
-          transcript.value = "Speaking now"
-        }
-        if (available.value && frames == resumedAt) transcript.value = "Speaking now\nMore speech"
-      }
-      override fun commit() { didCommit = true }
-    }
-    private var didAcknowledge = false
-    private var draft: PendingVoiceNote? = null
-    val submitted = mutableListOf<String>()
-    var confirmedRetries = 0
-    private var detailReads = 0
-    private var detail = VoiceNoteDetail("discussion", "note-voice", "Recorded voice note", "sealing",
-      true, null, "completed", "", emptyList(), "", emptyList())
 
-    override suspend fun settings(gatewayId: String) = VoiceNoteConsent(1, didAcknowledge)
-    override suspend fun acknowledge(gatewayId: String, version: Int) { didAcknowledge = true }
-    override suspend fun pending(gatewayId: String) = listOfNotNull(draft)
-    override fun liveTranscription(gatewayId: String): VoiceNoteLive? = stream.takeIf { realtime }
-    override suspend fun publishLive(gatewayId: String, draft: PendingVoiceNote, fallback: Boolean): String? =
-      "Segment transcript".takeIf { fallback && chunks >= 2 }
-    override suspend fun discard(gatewayId: String, draft: PendingVoiceNote) { this.draft = null }
-    override suspend fun append(gatewayId: String, draft: PendingVoiceNote, sequence: Int, wav: ByteArray) {
-      chunks++
-      this.audio = wav
-      this.draft = draft
+      override fun audio(pcm: ByteArray, audioOffsetMs: Double) {
+        frames++
+        if (available.value && transcript.value.isEmpty() && frames >= 3) {
+          val phrase = if (recordingId == "rec-1") "Speaking clip one" else "Speaking clip two"
+          transcript.value = phrase
+          segments.value = listOf(NoteRecordingSegment(0, 0L, 1_500L, phrase))
+        }
+      }
+
+      override fun pause() = Unit
+      override fun resume(timelineOffsetMs: Double) = Unit
+      override suspend fun commit() { didCommit = true }
+      override fun close() { available.value = false }
     }
-    override suspend fun submit(gatewayId: String, draft: PendingVoiceNote): VoiceNoteDetail {
-      submitted += draft.id
-      if (submitted.size == 1) error("OFFLINE")
-      this.draft = null
-      return detail
+
+    override suspend fun finish(
+      gatewayId: String,
+      noteId: String,
+      recordingId: String,
+      durationMs: Long,
+      audioFile: File?,
+      mimeType: String,
+      transcriptText: String?,
+      language: String?,
+      segments: List<NoteRecordingSegment>?,
+    ): NoteRecording {
+      if (audioFile != null && audioFile.exists()) {
+        lastUploadedAudio = audioFile.readBytes()
+      }
+      val existing = clips.first { it.id == recordingId }
+      val resolvedText = transcriptText?.takeIf(String::isNotBlank) ?: "Clip ${existing.clipIndex} transcript"
+      val resolvedSegments = segments?.takeIf { it.isNotEmpty() }
+        ?: listOf(NoteRecordingSegment(0, 0L, durationMs.coerceAtLeast(1_000L), resolvedText))
+      val finished = existing.copy(
+        status = "ready",
+        audioAttachmentId = "att-$recordingId",
+        audioUrl = "/api/notes/$noteId/recordings/$recordingId/audio",
+        mimeType = mimeType,
+        durationMs = durationMs.coerceAtLeast(1_000L),
+        transcriptText = resolvedText,
+        segments = resolvedSegments,
+      )
+      clips[clips.indexOfFirst { it.id == recordingId }] = finished
+      return finished
     }
-    override suspend fun detail(gatewayId: String, noteId: String): VoiceNoteDetail {
-      if (++detailReads == 2) detail = detail.copy(status = "needs_attention", failureStage = "transcript_sealing")
-      return detail
+
+    override suspend fun downloadAudio(gatewayId: String, noteId: String, recordingId: String, destination: File) {
+      val fallback = noteRecordingWav(ByteArray(3_200))
+      destination.writeBytes(if (lastUploadedAudio.isNotEmpty()) lastUploadedAudio else fallback)
     }
-    override suspend fun retry(gatewayId: String, detail: VoiceNoteDetail): VoiceNoteDetail {
-      confirmedRetries++
-      return detail.copy(status = "completed", transcript = "The transcript is ready",
-        summary = "Summary of the discussion", failureStage = null).also { this.detail = it }
-    }
-    override suspend fun downloadAudio(gatewayId: String, detail: VoiceNoteDetail, destination: File) {
-      destination.writeBytes(audio)
+
+    override suspend fun delete(gatewayId: String, noteId: String, recordingId: String) {
+      clips.removeAll { it.id == recordingId }
     }
   }
 }

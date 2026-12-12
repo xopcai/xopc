@@ -9,7 +9,6 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import { DesktopGatewayTransport } from '../gateway/desktop-transport.js';
-import { registerDiscussionRoutes } from '../../src/gateway/hono/routes/discussions.js';
 import { registerSideChatRoutes } from '../../src/gateway/hono/routes/side-chats.js';
 import { registerPublicLocalAppPreviewRoutes } from '../../src/gateway/hono/routes/local-apps.js';
 import { registerPublicExtensionAssetRoutes } from '../../src/gateway/hono/routes/extension-ui-assets.js';
@@ -198,30 +197,18 @@ it('preserves client ownership through real side chat routes for create, reads, 
   expect(operations).toEqual(['create', 'get', 'messages', 'heartbeat', 'delete']);
 });
 
-it('forwards recording chunk sha256 headers and query fallback through real discussion routes', async () => {
+it('forwards x-audio-sha256 headers, query params, and Idempotency-Key through the desktop transport', async () => {
   const expectedSha = 'a'.repeat(64);
-  const received: Array<{ id: string; sequence: number; sha256: string; bytes: number; idempotencyKey?: string }> = [];
+  const received: Array<{ id: string; sequence: number; sha256: string; bytes: number }> = [];
   const app = new Hono();
   app.post('/api/notes/idempotent-check', (c) => c.json({ idempotencyKey: c.req.header('idempotency-key') ?? null }));
-  registerDiscussionRoutes(app, {
-    strictRateLimitMiddleware: async (_c, next) => next(),
-    mediaRateLimitMiddleware: async (_c, next) => next(),
-    service: {
-      discussions: {
-        uploadRecordingChunk: async (id: string, sequence: number, sha256: string, body: ReadableStream<Uint8Array>) => {
-          const reader = body.getReader();
-          let bytes = 0;
-          while (true) {
-            const next = await reader.read();
-            if (next.done) break;
-            bytes += next.value.byteLength;
-          }
-          received.push({ id, sequence, sha256, bytes });
-          return { sequence, sha256, bytes };
-        },
-      },
-    },
-  } as unknown as AuthenticatedRouteDeps);
+  app.put('/api/notes/:id/recordings/chunks/:sequence', async (c) => {
+    const sha256 = (c.req.header('x-audio-sha256') ?? c.req.query('sha256') ?? '').toLowerCase();
+    const buf = new Uint8Array(await c.req.arrayBuffer());
+    const sequence = Number(c.req.param('sequence'));
+    received.push({ id: c.req.param('id'), sequence, sha256, bytes: buf.byteLength });
+    return c.json({ sequence, sha256, bytes: buf.byteLength }, 201);
+  });
   const server = createServer(async (req, res) => {
     if (req.url === '/api/browser-session') { res.setHeader('Content-Type', 'application/json'); res.end('{}'); return; }
     const chunks = []; for await (const chunk of req) chunks.push(chunk);
@@ -232,17 +219,17 @@ it('forwards recording chunk sha256 headers and query fallback through real disc
     res.writeHead(response.status, Object.fromEntries(response.headers)); res.end(await response.text());
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening'); servers.push(server);
-  transport.select({ origin: `http://127.0.0.1:${(server.address() as { port: number }).port}`, token: 'upstream', scope: 'discussions' });
+  transport.select({ origin: `http://127.0.0.1:${(server.address() as { port: number }).port}`, token: 'upstream', scope: 'notes' });
   const cookie = await login();
 
-  const headerRes = await fetch(`${transport.origin}/api/discussions/disc-1/recording/chunks/0`, {
+  const headerRes = await fetch(`${transport.origin}/api/notes/note-1/recordings/chunks/0`, {
     method: 'PUT',
     headers: { Cookie: cookie, Origin: transport.origin, 'Content-Type': 'application/octet-stream', 'x-audio-sha256': expectedSha },
     body: 'chunk-0',
   });
   expect(headerRes.status).toBe(201);
 
-  const queryFallbackRes = await fetch(`${transport.origin}/api/discussions/disc-1/recording/chunks/1?sha256=${expectedSha.toUpperCase()}`, {
+  const queryFallbackRes = await fetch(`${transport.origin}/api/notes/note-1/recordings/chunks/1?sha256=${expectedSha.toUpperCase()}`, {
     method: 'PUT',
     headers: { Cookie: cookie, Origin: transport.origin, 'Content-Type': 'application/octet-stream' },
     body: 'chunk-1',
@@ -257,8 +244,8 @@ it('forwards recording chunk sha256 headers and query fallback through real disc
   expect(await idempotentRes.json()).toEqual({ idempotencyKey: 'idem-123' });
 
   expect(received).toEqual([
-    { id: 'disc-1', sequence: 0, sha256: expectedSha, bytes: 7 },
-    { id: 'disc-1', sequence: 1, sha256: expectedSha, bytes: 7 },
+    { id: 'note-1', sequence: 0, sha256: expectedSha, bytes: 7 },
+    { id: 'note-1', sequence: 1, sha256: expectedSha, bytes: 7 },
   ]);
 });
 

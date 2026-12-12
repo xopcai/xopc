@@ -22,7 +22,6 @@ struct FloatingTabBar: View {
     var conversationsUnread: Int = 0
     var conversationsWorking: Bool = false
     let pendingAttention: Int
-    let hasPendingRecording: Bool
     var bottomPadding: CGFloat = 0
     let onSelect: (MobileTab) -> Void
     var onLongPressTab: ((MobileTab) -> Void)?
@@ -217,11 +216,7 @@ struct FloatingTabBar: View {
             if pendingAttention > 0 {
                 countBadge(pendingAttention, fill: mobileTheme.onAttention, foreground: mobileTheme.panel)
             }
-        case .notes:
-            if hasPendingRecording {
-                dotBadge(color: mobileTheme.onAttention)
-            }
-        case .library, .more, .pinnedSpace:
+        case .notes, .library, .more, .pinnedSpace:
             EmptyView()
         }
     }
@@ -298,12 +293,7 @@ private extension FloatingTabBar {
                 return Text("有 \(pendingAttention) 项待你处理")
             }
             return Text("")
-        case .notes:
-            if hasPendingRecording {
-                return Text("待恢复录音")
-            }
-            return Text("")
-        case .library, .more, .pinnedSpace:
+        case .notes, .library, .more, .pinnedSpace:
             return Text("")
         }
     }

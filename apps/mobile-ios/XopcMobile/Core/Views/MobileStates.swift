@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 enum MobileBannerTone: Sendable {
     case info
@@ -270,5 +273,213 @@ struct MobileBadge: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(colors.bg, in: .capsule)
+    }
+}
+
+struct ActiveSearchChip: View {
+    @Environment(\.mobileTheme) private var theme
+    let query: String
+    var chipID = "active-search-chip"
+    var clearID = "active-search-clear"
+    let onEdit: () -> Void
+    let onClear: () -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button(action: onEdit) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption.weight(.semibold))
+                        .accessibilityHidden(true)
+                    Text(query.trimmingCharacters(in: .whitespacesAndNewlines))
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(theme.action)
+                .padding(.leading, 12)
+                .padding(.trailing, 6)
+                .frame(minHeight: 34)
+                .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: 196, alignment: .leading)
+            .accessibilityIdentifier(chipID)
+
+            Button(action: onClear) {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(theme.action)
+                    .frame(width: 28, height: 28)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 3)
+            .accessibilityLabel("清除搜索")
+            .accessibilityIdentifier(clearID)
+        }
+        .background(theme.action.opacity(0.14), in: .capsule)
+    }
+}
+
+struct BottomActionSearchBar<Actions: View>: View {
+    @Environment(\.mobileTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let title: LocalizedStringKey
+    @Binding var expanded: Bool
+    @Binding var query: String
+    var hasTabBarBelow = false
+    var searchButtonID = "bottom-search-open"
+    var inputID = "bottom-search-input"
+    var closeButtonID = "bottom-search-close"
+    var onSubmit: () -> Void = {}
+    var onCollapse: () -> Void
+    var onClose: () -> Void
+    @ViewBuilder let actions: () -> Actions
+
+    @FocusState private var isFocused: Bool
+    @State private var keyboardSeenWhileOpen = false
+
+    private var hasActiveQuery: Bool {
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var bottomPadding: CGFloat {
+        if expanded { return MobileDockLayout.keyboardSpacing }
+        return hasTabBarBelow ? MobileDockLayout.searchTabPadding : 8
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if expanded {
+                expandedInput
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .leading)))
+                closeButton
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            } else {
+                searchButton
+                    .transition(.opacity.combined(with: .scale(scale: 0.88)))
+                Spacer(minLength: 8)
+                actions()
+                    .background {
+                        Capsule()
+                            .fill(theme.panel)
+                            .shadow(color: .black.opacity(0.09), radius: 6, y: 2)
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
+            }
+        }
+        .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: expanded)
+        .padding(.horizontal, MobileDockLayout.horizontalPadding)
+        .padding(.top, MobileDockLayout.topPadding)
+        .padding(.bottom, bottomPadding)
+        .mobileDockBackdrop(theme.canvas, extendsToBottomSafeArea: !hasTabBarBelow || expanded)
+        .task(id: expanded) {
+            if expanded {
+                await Task.yield()
+                if !Task.isCancelled {
+                    isFocused = true
+                }
+            } else {
+                keyboardSeenWhileOpen = false
+                isFocused = false
+            }
+        }
+        #if canImport(UIKit)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            if expanded { keyboardSeenWhileOpen = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            if expanded, keyboardSeenWhileOpen {
+                keyboardSeenWhileOpen = false
+                isFocused = false
+                onCollapse()
+            }
+        }
+        #endif
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("bottom-action-search-bar")
+    }
+
+    private var searchButton: some View {
+        Button {
+            MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                expanded = true
+            }
+        } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(hasActiveQuery ? theme.action : theme.foreground)
+                .frame(width: MobileDockLayout.controlHeight, height: MobileDockLayout.controlHeight)
+                .background {
+                    Circle()
+                        .fill(hasActiveQuery ? theme.action.opacity(0.14) : theme.panel)
+                        .shadow(color: .black.opacity(0.09), radius: 6, y: 2)
+                }
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(searchButtonID)
+    }
+
+    private var expandedInput: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(theme.foreground)
+                .accessibilityHidden(true)
+            TextField(title, text: $query)
+                .foregroundStyle(theme.foreground)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .lineLimit(1)
+                .submitLabel(.search)
+                .focused($isFocused)
+                .accessibilityIdentifier(inputID)
+                .onSubmit {
+                    isFocused = false
+                    onSubmit()
+                    onCollapse()
+                }
+                .onChange(of: query) { _, value in
+                    if value.count > 160 {
+                        query = String(value.prefix(160))
+                    }
+                }
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(theme.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .frame(height: MobileDockLayout.controlHeight)
+        .padding(.leading, 14)
+        .padding(.trailing, query.isEmpty ? 14 : 10)
+        .mobileDockControlSurface(theme)
+    }
+
+    private var closeButton: some View {
+        Button {
+            isFocused = false
+            onClose()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(theme.foreground)
+                .frame(width: MobileDockLayout.controlHeight, height: MobileDockLayout.controlHeight)
+                .background {
+                    Circle()
+                        .fill(theme.panel)
+                        .shadow(color: .black.opacity(0.09), radius: 6, y: 2)
+                }
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("关闭搜索")
+        .accessibilityIdentifier(closeButtonID)
     }
 }

@@ -95,10 +95,10 @@ describe('sidebar scroll layout', () => {
     });
 
     const separator = container.querySelector<HTMLElement>('[role="separator"]')!;
-    expect(container.querySelector('nav[aria-label="Main"] a[href="/capabilities/extensions"]')).toBeNull();
+    expect(container.querySelector('nav[aria-label="Main"] a[href="/automations"]')).toBeNull();
     act(() => separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
 
     expect(separator.getAttribute('aria-valuenow')).toBe(String(MAX_VISIBLE_NAV_ITEMS));
-    expect(container.querySelector('nav[aria-label="Main"] a[href="/capabilities/extensions"]')).not.toBeNull();
+    expect(container.querySelector('nav[aria-label="Main"] a[href="/automations"]')).not.toBeNull();
   });
 });

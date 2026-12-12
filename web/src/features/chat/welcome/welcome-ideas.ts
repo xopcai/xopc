@@ -18,7 +18,7 @@ export type WelcomeIdeaIcon =
   | 'customize';
 
 export type WelcomeIdeaCategory = 'context' | 'capability' | 'setup';
-export type WelcomeIdeaSubmitMode = 'prefill' | 'send';
+export type WelcomeIdeaSubmitMode = 'prefill' | 'send' | 'navigate';
 export type WelcomeIdeaSurface = 'chat' | 'home';
 
 export interface WelcomeIdeaItem {
@@ -31,6 +31,8 @@ export interface WelcomeIdeaItem {
   subtitle?: string;
   prompt: string;
   submitMode: WelcomeIdeaSubmitMode;
+  /** Internal SPA route to open directly when `submitMode === 'navigate'`. */
+  navigateTo?: string;
   /** Present when derived from a WelcomeRecommendation so existing handlers keep working. */
   suggestionId?: string;
 }
@@ -98,8 +100,10 @@ interface SetupIdeaDefinition {
   icon: WelcomeIdeaIcon;
   /** Only recommended when readiness is loaded and this predicate confirms the setup is still missing. */
   when: (readiness: WelcomeConfigReadiness) => boolean;
-  zh: { title: string; prompt: string };
-  en: { title: string; prompt: string };
+  /** Real settings/capability page where the user can configure this feature directly. */
+  navigateTo: string;
+  zh: { title: string };
+  en: { title: string };
 }
 
 const CORE_CAPABILITY_IDEAS: readonly CapabilityIdeaDefinition[] = [
@@ -174,91 +178,84 @@ const GUIDED_SETUP_IDEAS: readonly SetupIdeaDefinition[] = [
     id: 'setup:connect-mcp',
     icon: 'mcp',
     when: (readiness) => readiness.loaded && !readiness.hasConnectedTools,
+    navigateTo: '/capabilities/connectors',
     zh: {
-      title: '在对话里连接常用工具或 MCP 服务',
-      prompt: '帮我连接一个外部工具或 MCP 服务。先列出常见可接入的服务和方式，再一步步带我在对话里完成配置。',
+      title: '连接常用工具或 MCP 服务',
     },
     en: {
-      title: 'Connect tools or MCP services in chat',
-      prompt: 'Help me connect an external tool or MCP service. First outline common services or options available, then guide me step by step right here.',
+      title: 'Connect tools or MCP services',
     },
   },
   {
     id: 'setup:connect-channel',
     icon: 'channel',
     when: (readiness) => readiness.loaded && !readiness.hasChannels,
+    navigateTo: '/capabilities/channels',
     zh: {
-      title: '绑定 Telegram / 微信，在手机上随时派活',
-      prompt: '帮我配置一个消息通道（比如 Telegram、微信或飞书），让我能在手机上随时联系你。请先检查当前通道配置状态，再一步步带我在对话里完成。',
+      title: '绑定微信 / Telegram 等消息通道，在手机上随时派活',
     },
     en: {
-      title: 'Connect Telegram or WeChat to message on mobile',
-      prompt: 'Help me connect a messaging channel (such as Telegram, WeChat, or Feishu) so I can reach you from my phone. Check my current channel setup first, then guide me step by step here.',
+      title: 'Connect WeChat or Telegram to message on mobile',
     },
   },
   {
     id: 'setup:web-search',
     icon: 'search',
     when: (readiness) => readiness.loaded && !readiness.hasWebSearch,
+    navigateTo: '/settings/capabilities/search',
     zh: {
       title: '配置联网搜索，让助手实时查阅资料',
-      prompt: '帮我检查并配置联网搜索能力。请先查看当前搜索配置状态，再一步步引导我在对话里完成配置。',
     },
     en: {
       title: 'Set up live web search for real-time research',
-      prompt: 'Check my current web search setup and guide me step by step to configure live web search right here.',
     },
   },
   {
     id: 'setup:discover-skills',
     icon: 'skills',
     when: (readiness) => readiness.loaded && !readiness.hasCustomSkills,
+    navigateTo: '/capabilities/skills',
     zh: {
       title: '发现并安装适合你工作流的 Skills',
-      prompt: '帮我发现并安装适合我日常工作流的 Skills。先问我平时最常做什么，再从商店里推荐几个实用的 Skill 并带我完成安装。',
     },
     en: {
       title: 'Find and install Skills for your workflow',
-      prompt: 'Help me find and install useful Skills for my daily workflow. Ask what I work on most, recommend a few great matches, and guide me through installing them.',
     },
   },
   {
     id: 'setup:browser',
     icon: 'browser',
     when: (readiness) => readiness.loaded && !readiness.hasBrowser,
+    navigateTo: '/settings/agent-browser',
     zh: {
       title: '开启浏览器协助，让助手帮你查阅和操作网页',
-      prompt: '帮我检查并开启浏览器协助能力，让我可以让你直接查看或操作网页。请先检查当前状态，再一步步带我在对话里完成配置。',
     },
     en: {
       title: 'Enable browser assistance to read and act on web pages',
-      prompt: 'Check my current browser assistance setup and guide me step by step to enable it right here.',
     },
   },
   {
     id: 'setup:voice',
     icon: 'voice',
     when: (readiness) => readiness.loaded && !readiness.hasVoice,
+    navigateTo: '/settings/capabilities/models?configure=speech',
     zh: {
       title: '开启语音输入或朗读，边说边协作',
-      prompt: '帮我检查当前的语音（听写、朗读或实时语音）配置状态，并一步步带我在对话里完成开启。',
     },
     en: {
       title: 'Enable voice input and read-aloud in chat',
-      prompt: 'Check my current voice (STT, TTS, or realtime voice) setup and guide me step by step to enable it right here.',
     },
   },
   {
     id: 'setup:personalize-assistant',
     icon: 'customize',
     when: (readiness) => readiness.loaded && readiness.agentCount <= 1,
+    navigateTo: '/capabilities/agents',
     zh: {
       title: '调整助手偏好、模型或创建专属角色',
-      prompt: '帮我检查当前的助手配置（模型、偏好、能力等），告诉我还可以怎么个性化调整或创建一个专属角色，并在对话里带我完成设置。',
     },
     en: {
       title: 'Customize preferences, models, or a dedicated agent',
-      prompt: 'Review my current assistant setup (models, preferences, and capabilities), suggest useful customizations or a dedicated agent, and walk me through configuring it here.',
     },
   },
 ];
@@ -316,8 +313,9 @@ function localizeSetupIdea(def: SetupIdeaDefinition, language: StoredLanguage): 
     category: 'setup',
     icon: def.icon,
     title: copy.title,
-    prompt: copy.prompt,
-    submitMode: 'send',
+    prompt: '',
+    submitMode: 'navigate',
+    navigateTo: def.navigateTo,
   };
 }
 

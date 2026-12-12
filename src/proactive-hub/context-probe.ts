@@ -1,20 +1,25 @@
 import { createHash } from 'node:crypto';
 
 import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
+import { CalendarService } from '../calendar/index.js';
 import type { Config } from '../config/schema.js';
 import { listKnowledgeItems } from '../knowledge-memory/index.js';
 import type { AttentionThread } from './proactivity/repository.js';
+import { userText } from './proactivity/repository.js';
 import { getAssistant } from '../assistant/repository.js';
+import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
+import { listSessionMetadata } from '../storage/sqlite/session-repository.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { TaskRepository } from '../tasks/task-repository.js';
 import { TaskRunRepository } from '../tasks/task-run-repository.js';
 import { resolveUserContextSessionAccess } from '../user-context/access-policy.js';
+import { summarizeFocusRulesForPrompt } from './focus-rules.js';
 import type { ScoutReadOnlyContext } from './triage-service.js';
 import type { CoalescedSignal } from './types.js';
 
 export interface AttentionLiveContextItem {
   ref: string;
-  kind: 'task_state' | 'project_state' | 'proactive_signal' | 'knowledge_memory';
+  kind: 'task_state' | 'project_state' | 'proactive_signal' | 'knowledge_memory' | 'calendar_event' | 'recent_note' | 'cross_session';
   excerpt: string;
   updatedAt: number;
 }
@@ -369,17 +374,144 @@ export function collectFollowUpReadOnlyEvidence(
       .sort((a, b) => b.score - a.score)
       .slice(0, params.maxMemories ?? 3);
 
-    for (const { item } of memoryItems) {
-      push({
-        ref: `knowledge:${item.id}`,
-        kind: 'knowledge_memory',
-        excerpt: item.content.slice(0, 420),
-        updatedAt: item.updatedAt,
-      });
+      for (const { item } of memoryItems) {
+        push({
+          ref: `knowledge:${item.id}`,
+          kind: 'knowledge_memory',
+          excerpt: item.content.slice(0, 420),
+          updatedAt: item.updatedAt,
+        });
+      }
+    }
+
+  // Read-only upcoming calendar probe (next 48h) matching topic keywords.
+  if (keywords.length > 0) {
+    try {
+      const occurrences = new CalendarService().listOccurrences({
+        start: new Date(now).toISOString(),
+        end: new Date(now + 48 * 3_600_000).toISOString(),
+        includeCancelled: false,
+        limit: 12,
+      }).occurrences;
+      const matchedEvents = occurrences
+        .filter((occ) => !occ.allDay && occ.status !== 'cancelled')
+        .map((occ) => ({
+          occ,
+          score: keywordOverlapScore(keywords, `${occ.title} ${occ.notes ?? ''} ${occ.location ?? ''}`),
+        }))
+        .filter((entry) => entry.score >= 1)
+        .sort((a, b) => b.score - a.score || a.occ.startAtMs - b.occ.startAtMs)
+        .slice(0, 2);
+      for (const { occ } of matchedEvents) {
+        push({
+          ref: `calendar:${occ.eventId}:${occ.startAtMs}`,
+          kind: 'calendar_event',
+          excerpt: `Upcoming event "${occ.title}" at ${occ.startAt}${occ.location ? ` (${occ.location})` : ''}${occ.notes ? ` — ${occ.notes.slice(0, 220)}` : ''}`,
+          updatedAt: occ.startAtMs,
+        });
+      }
+    } catch {
+      // Calendar table may be uninitialized in isolated unit tests.
+    }
+
+    // Read-only recent active notes probe (last 7 days).
+    try {
+      const noteRows = db.prepare(`
+        SELECT note_id, title, snippet, updated_at
+        FROM notes
+        WHERE status IN ('inbox', 'processed') AND updated_at >= ?
+        ORDER BY updated_at DESC
+        LIMIT 20
+      `).all(now - 7 * 86_400_000) as Array<{ note_id: string; title: string | null; snippet: string | null; updated_at: number }>;
+      const matchedNotes = noteRows
+        .map((row) => ({
+          row,
+          score: keywordOverlapScore(keywords, `${row.title ?? ''} ${row.snippet ?? ''}`),
+        }))
+        .filter((entry) => entry.score >= 1)
+        .sort((a, b) => b.score - a.score || b.row.updated_at - a.row.updated_at)
+        .slice(0, 2);
+      for (const { row } of matchedNotes) {
+        push({
+          ref: `note:${row.note_id}`,
+          kind: 'recent_note',
+          excerpt: `Recent note "${(row.title ?? '').trim() || 'Untitled'}": ${(row.snippet ?? '').replace(/\s+/gu, ' ').trim().slice(0, 320)}`,
+          updatedAt: row.updated_at,
+        });
+      }
+    } catch {
+      // Notes table may be uninitialized in isolated unit tests.
+    }
+
+    // Read-only cross-conversation probe (strictly gated by crossSessionHistory access policy).
+    if (access.crossSessionHistory) {
+      try {
+        const recentSessions = listSessionMetadata({ limit: 15, excludeArchived: true }).items
+          .filter((session) => session.key !== conversationId && session.messageCount > 0);
+        let addedSessions = 0;
+        for (const session of recentSessions) {
+          if (addedSessions >= 2) break;
+          if (!resolveUserContextSessionAccess(config, session.key).crossSessionHistory) continue;
+          const tid = readCurrentTranscriptId(db, session.key);
+          if (!tid) continue;
+          const rows = db.prepare(`
+            SELECT payload_json, created_at
+            FROM transcript_entries
+            WHERE transcript_id = ? AND role IN ('user', 'assistant')
+            ORDER BY seq DESC
+            LIMIT 2
+          `).all(tid) as Array<{ payload_json: string; created_at: number }>;
+          const latestCreatedAt = rows[0]?.created_at;
+          const snippet = [...rows]
+            .reverse()
+            .map((r) => userText(JSON.parse(r.payload_json) as { content?: unknown }).replace(/\s+/gu, ' ').trim().slice(0, 160))
+            .filter(Boolean)
+            .join(' / ');
+          const title = session.name?.trim() || 'Conversation';
+          if (keywordOverlapScore(keywords, `${title} ${snippet}`) < 1) continue;
+          const updatedAt = latestCreatedAt ?? (Date.parse(session.updatedAt) || now);
+          push({
+            ref: `session:${session.key}`,
+            kind: 'cross_session',
+            excerpt: `Related conversation "${title}": ${snippet.slice(0, 320)}`,
+            updatedAt,
+          });
+          addedSessions += 1;
+        }
+      } catch {
+        // Ignore cross-session probe failures in isolated environments.
+      }
     }
   }
 
   return items;
+}
+
+/**
+ * Extended read-only investigation context for Ada's preparation step, combining live workspace,
+ * calendar, recent notes, cross-session highlights, and active user Focus Rules.
+ */
+export function collectReadOnlyInvestigationContext(params: {
+  ownerId: string;
+  thread: AttentionThread;
+  config: Config;
+  existing?: readonly AttentionLiveContextItem[];
+  now?: number;
+}): AttentionLiveContextItem[] {
+  const base = params.existing && params.existing.length > 0
+    ? [...params.existing]
+    : collectAttentionLiveContext(params);
+  const focusSummary = summarizeFocusRulesForPrompt(params.ownerId, params.thread.project_id ?? undefined);
+  if (focusSummary.length === 0) return base;
+  return [
+    ...base,
+    {
+      ref: `focus_rules:${params.ownerId}`,
+      kind: 'knowledge_memory',
+      excerpt: `Active user Focus Rules: ${focusSummary.slice(0, 5).join('; ')}`.slice(0, 700),
+      updatedAt: params.now ?? Date.now(),
+    },
+  ];
 }
 
 /**

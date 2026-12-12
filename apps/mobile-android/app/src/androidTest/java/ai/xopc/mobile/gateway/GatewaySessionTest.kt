@@ -9,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import android.util.Log
 import org.junit.Assume.assumeTrue
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.math.BigInteger
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
@@ -89,95 +90,101 @@ class GatewaySessionTest {
     }
   }
 
-  @Test fun fileAndVoiceRecordingUploadsUseTheScopedGatewayContracts() = runBlocking {
+  @Test fun fileAndMultiClipNoteRecordingUploadsUseTheScopedGatewayContracts() = runBlocking {
     val app = ApplicationProvider.getApplicationContext<Context>()
     val store = AndroidSecureStore(app, "product_media_credentials_test", "xopc.product.media.test")
     val base = FakeGateway()
-    var uploadAttempts = 0
-    var capture = "recording"
-    var acknowledged = false
-    var postedRequestId = ""
-    val originals = mutableListOf<ByteArray>()
-    var liveSegment = false
-    var draftId = ""
-    fun detail() = JSONObject()
-      .put("discussion", JSONObject().put("id", "discussion-test").put("noteId", "note-test").put("status", capture)
-        .apply { if (capture == "completed") put("audioAttachmentId", "audio-test") })
-      .put("note", JSONObject().put("id", "note-test").put("title", "Voice note"))
-      .put("transcript", JSONObject().put("text", if (capture == "completed") "Generated transcript" else ""))
-      .apply { if (capture == "completed") put("organization", JSONObject().put("organization",
-        JSONObject().put("summary", "Generated summary"))) }.toString()
+    val storedClips = linkedMapOf<String, JSONObject>()
+    val uploadedAudio = linkedMapOf<String, ByteArray>()
+    var nextClipIndex = 0
     val fake = object : GatewayHttp by base {
       override fun requestWithHeaders(origin: String, path: String, method: String, body: String, bearer: String,
         headers: Map<String, String>): String = when {
-        path == "/api/discussion-capture/settings" -> {
-          if (method == "PUT") {
-            assertEquals(1, JSONObject(body).getInt("consentPolicyVersion"))
-            acknowledged = true
-          }
-          JSONObject().put("consentPolicyVersion", 1)
-            .put("consentAcknowledgedAt", if (acknowledged) 1 else JSONObject.NULL).toString()
-        }
-        path == "/api/discussions" && method == "POST" -> {
+        path == "/api/notes/note-test/recordings" && method == "POST" -> {
           val request = JSONObject(body)
-          postedRequestId = request.getString("clientRequestId")
           assertEquals("mobile", request.getString("source"))
-          detail()
+          val clipIndex = ++nextClipIndex
+          val recId = "rec-$clipIndex"
+          val row = JSONObject()
+            .put("id", recId)
+            .put("noteId", "note-test")
+            .put("clipIndex", clipIndex)
+            .put("status", "recording")
+            .put("durationMs", 0)
+            .put("transcriptText", "")
+            .put("source", "mobile")
+            .put("recordedAt", request.optLong("recordedAt", 1_000L))
+            .put("createdAt", 1_000L)
+            .put("updatedAt", 1_000L)
+            .put("segments", JSONArray())
+          storedClips[recId] = row
+          row.toString()
         }
-        path == "/api/discussions/discussion-test/capture/seal" && method == "POST" -> {
-          val manifest = JSONObject(body)
-          assertEquals("audio/wav", manifest.getString("mimeType"))
-          assertEquals("independent_wav", manifest.getString("containerMode"))
-          assertEquals(3, manifest.getInt("chunkCount"))
-          assertEquals(-1, manifest.getInt("lastSequence"))
-          assertEquals(3, originals.size)
-          capture = "stopping"
-          """{"state":"queued"}"""
+        path == "/api/notes/note-test/recordings" && method == "GET" -> {
+          JSONObject()
+            .put("noteId", "note-test")
+            .put("recordings", JSONArray(storedClips.values.toList()))
+            .toString()
         }
-        path == "/api/discussions/by-note/note-test" -> detail()
-        path == "/api/discussions/discussion-test/transcript" ->
-          JSONObject().put("text", if (liveSegment) "Live words" else "").toString()
+        path == "/api/notes/note-test/recordings/rec-2/finish" && method == "POST" -> {
+          val payload = JSONObject(body)
+          val updated = JSONObject(storedClips.getValue("rec-2").toString())
+            .put("status", "ready")
+            .put("durationMs", payload.getLong("durationMs"))
+            .put("transcriptText", payload.getString("transcriptText"))
+            .put("segments", payload.getJSONArray("segments"))
+          storedClips["rec-2"] = updated
+          updated.toString()
+        }
+        path == "/api/notes/note-test/recordings/rec-1" && method == "DELETE" -> {
+          storedClips.remove("rec-1")
+          """{"deleted":true}"""
+        }
         else -> base.requestWithHeaders(origin, path, method, body, bearer, headers)
       }
 
       override fun downloadMedia(origin: String, path: String, bearer: String, destination: java.io.File) {
-        assertEquals("/api/discussions/discussion-test/audio", path)
-        destination.writeBytes(originals.first())
+        assertEquals("/api/notes/note-test/recordings/rec-1/audio", path)
+        destination.writeBytes(uploadedAudio.getValue("rec-1"))
       }
 
       override fun writeProductMedia(origin: String, path: String, method: String, bearer: String,
         contentType: String, parts: List<ByteArray>, headers: Map<String, String>): String {
         assertEquals("https://gateway.example", origin)
+        assertEquals("POST", method)
         if (path == "/api/files/spaces/space-test/upload") {
-          assertEquals("POST", method)
           check(contentType.startsWith("multipart/form-data; boundary="))
           check(parts.first().decodeToString().contains("name=\"directory\"\r\n\r\nReports"))
           check(parts.first().decodeToString().contains("filename=\"report.txt\""))
           assertEquals("test payload", parts[1].decodeToString())
           return """{"resource":{"id":"file-test","spaceId":"space-test","name":"report.txt","relativePath":"Reports/report.txt","kind":"file"}}"""
         }
-        assertEquals("PUT", method)
-        if (path == "/api/discussions/discussion-test/segments/0") {
-          check(contentType.startsWith("multipart/form-data; boundary="))
-          val fields = parts.first().decodeToString()
-          check(fields.contains("name=\"startedAtMs\"\r\n\r\n0"))
-          check(fields.contains("name=\"endedAtMs\"\r\n\r\n6000"))
-          check(fields.contains(DeviceRequestProof.digest(parts[1])))
-          assertEquals(VOICE_CHUNK_BYTES * 2 + 44, parts[1].size)
-          liveSegment = true
-          return "{}"
-        }
-        assertEquals("/api/discussions/discussion-test/recording/chunks/${originals.size}", path)
-        assertEquals("application/octet-stream", contentType)
-        if (++uploadAttempts == 2) throw GatewayHttpException(503)
-        val original = parts.single()
-        assertEquals(DeviceRequestProof.digest(original), headers.getValue("x-audio-sha256"))
-        originals += original
-        return """{"sequence":${originals.size - 1}}"""
+        assertEquals("/api/notes/note-test/recordings/rec-1/finish", path)
+        check(contentType.startsWith("multipart/form-data; boundary="))
+        val fields = parts.first().decodeToString()
+        check(fields.contains("name=\"durationMs\"\r\n\r\n3000"))
+        check(fields.contains("name=\"transcriptText\"\r\n\r\nClip one words"))
+        check(fields.contains("name=\"segmentsJson\""))
+        check(fields.contains("name=\"file\"; filename=\""))
+        uploadedAudio["rec-1"] = parts[1]
+        val updated = JSONObject(storedClips.getValue("rec-1").toString())
+          .put("status", "ready")
+          .put("audioAttachmentId", "att-rec-1")
+          .put("audioUrl", "/api/notes/note-test/recordings/rec-1/audio")
+          .put("mimeType", "audio/wav")
+          .put("durationMs", 3000)
+          .put("transcriptText", "Clip one words")
+          .put("segments", JSONArray().put(
+            JSONObject().put("sequence", 0).put("startedAtMs", 0).put("endedAtMs", 3000).put("text", "Clip one words"),
+          ))
+        storedClips["rec-1"] = updated
+        return updated.toString()
       }
     }
     val session = GatewaySession(app, fake, DeviceIdentity("xopc.product.media.device.test"), store)
     clear(store)
+    val wavFile = java.io.File.createTempFile("clip1-", ".wav", app.cacheDir)
+    val downloaded = java.io.File.createTempFile("clip1-download-", ".wav", app.cacheDir)
     try {
       session.pair(invitation()) {}
       val id = checkNotNull(session.currentProfile()).gatewayId
@@ -185,79 +192,88 @@ class GatewaySessionTest {
         FileRepository(session).upload("space-test", "Reports", "report.txt", "text/plain", "test payload".toByteArray())
       }
       assertEquals("file-test", file.id)
-      val voice = VoiceNotesAccess(app, session)
-      val pcm = ByteArray(VOICE_CHUNK_BYTES) { (it % 251).toByte() }
-      val payload = voiceWav(pcm, pcm.size)
-      voice.acknowledge(id, voice.settings(id).version)
-      val draft = PendingVoiceNote(java.util.UUID.randomUUID().toString(), 1, segmented = true)
-      draftId = draft.id
-      voice.append(id, draft, 0, payload)
-      voice.append(id, draft, 1, payload)
-      assertEquals("Live words", voice.publishLive(id, draft, fallback = true))
-      voice.append(id, draft, 2, voiceWav(pcm, 640))
-      assertEquals(503, (runCatching { voice.submit(id, draft) }.exceptionOrNull() as GatewayHttpException).status)
-      val restored = VoiceNotesAccess(app, session)
-      val pending = restored.pending(id).single { it.id == draft.id }
-      assertEquals("note-test", pending.noteId)
-      assertEquals("queued", restored.submit(id, pending).job)
-      assertEquals(draft.id, postedRequestId)
-      check(payload.contentEquals(originals.first()))
-      capture = "completed"
-      val complete = checkNotNull(restored.detail(id, "note-test"))
-      assertEquals("Generated transcript", complete.transcript)
-      assertEquals("Generated summary", complete.summary)
-      assertEquals(true, complete.audioSaved)
-      val downloaded = java.io.File.createTempFile("voice-test", ".wav", app.cacheDir)
-      try {
-        restored.downloadAudio(id, complete, downloaded)
-        check(payload.contentEquals(downloaded.readBytes()))
-      } finally { downloaded.delete() }
-      assertEquals(false, restored.pending(id).any { it.id == draft.id })
+
+      val recordings = NoteRecordingsAccess(session)
+      val pcm = ByteArray(NOTE_RECORDING_BYTES_PER_MS * 100) { (it % 251).toByte() }
+      val payload = noteRecordingWav(pcm)
+      wavFile.writeBytes(payload)
+
+      val started1 = recordings.start(id, "note-test", language = "zh", recordedAt = 2_000L)
+      assertEquals(1, started1.clipIndex)
+      assertEquals("recording", started1.status)
+      val finished1 = recordings.finish(
+        gatewayId = id,
+        noteId = "note-test",
+        recordingId = started1.id,
+        durationMs = 3_000L,
+        audioFile = wavFile,
+        transcriptText = "Clip one words",
+        language = "zh",
+        segments = listOf(NoteRecordingSegment(0, 0L, 3_000L, "Clip one words")),
+      )
+      assertEquals("ready", finished1.status)
+      assertEquals(true, finished1.hasAudio)
+      assertEquals("Clip one words", finished1.transcriptText)
+
+      val started2 = recordings.start(id, "note-test", recordedAt = 5_000L)
+      assertEquals(2, started2.clipIndex)
+      val finished2 = recordings.finish(
+        gatewayId = id,
+        noteId = "note-test",
+        recordingId = started2.id,
+        durationMs = 4_000L,
+        audioFile = null,
+        transcriptText = "Clip two follow-up",
+        segments = listOf(NoteRecordingSegment(0, 0L, 4_000L, "Clip two follow-up")),
+      )
+      assertEquals(2, finished2.clipIndex)
+      assertEquals("ready", finished2.status)
+
+      val listed = recordings.list(id, "note-test")
+      assertEquals(listOf(1, 2), listed.map { it.clipIndex })
+
+      recordings.downloadAudio(id, "note-test", started1.id, downloaded)
+      check(payload.contentEquals(downloaded.readBytes()))
+
+      recordings.delete(id, "note-test", started1.id)
+      assertEquals(listOf(2), recordings.list(id, "note-test").map { it.clipIndex })
     } finally {
-      if (draftId.isNotBlank()) {
-        VoiceRecordingStore(app).use { it.delete(gatewayId.toString(), draftId) }
-      }
+      wavFile.delete()
+      downloaded.delete()
       clear(store)
     }
   }
 
-  @Test fun discussionDictationSendsSignedPcmAndDisplaysRevisedText() = runBlocking {
+  @Test fun noteRecordingLiveStreamUsesNewWsProtocolAndParsesFinalSegments() = runBlocking {
     val app = ApplicationProvider.getApplicationContext<Context>()
-    val store = AndroidSecureStore(app, "discussion_dictation_test", "xopc.discussion.dictation.test")
+    val store = AndroidSecureStore(app, "note_recording_live_test", "xopc.note.recording.live.test")
     val base = FakeGateway()
-    val voiceSession = UUID.randomUUID().toString()
-    val epoch = 3_500_000_000L
-    val ticket = "dictation-ticket"
-    val operations = Channel<String>(8)
+    val ticket = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"
     val fake = object : GatewayHttp by base {
       override fun requestWithHeaders(origin: String, path: String, method: String, body: String, bearer: String,
         headers: Map<String, String>): String = when (path) {
-        "/api/voice/realtime/status" -> """{"payload":{"enabled":true,"capabilities":{"dictation":{"available":true}}}}"""
-        "/api/voice/realtime/preflight" -> {
-          assertEquals("dictation", JSONObject(body).getString("purpose"))
-          operations.trySend("preflight")
-          "{}"
-        }
-        "/api/voice/realtime/sessions" -> {
+        "/api/notes/note-1/recordings/rec-1/stream-ticket" -> {
           assertEquals("POST", method)
-          assertEquals("websocket-pcm", JSONObject(body).getJSONArray("mediaPreferences").getString(0))
-          """{"payload":{"sessionId":"$voiceSession","ticket":"$ticket","websocketPath":"$VOICE_WS_PATH","connectionEpoch":$epoch,
-            "protocolVersion":3,"inputFormat":{"sampleRate":16000},"limits":{"maxSessionMs":600000},"route":{"engine":"fixture"}}}"""
+          assertEquals("zh", JSONObject(body).getString("language"))
+          JSONObject()
+            .put("ticket", ticket)
+            .put("wsPath", NOTE_RECORDING_LIVE_WS_PATH)
+            .put("protocol", NOTE_RECORDING_LIVE_WS_PROTOCOL)
+            .put("capabilities", JSONObject().put("streaming", true).put("dualTrack", true).put("sampleRate", 16000))
+            .toString()
         }
         else -> base.requestWithHeaders(origin, path, method, body, bearer, headers)
-      }
-
-      override fun cancelVoiceCall(origin: String, bearer: String, body: String) {
-        assertEquals(ticket, JSONObject(body).getString("ticket"))
-        operations.trySend("cancel")
       }
     }
     val controls = Channel<JSONObject>(8)
     val audio = Channel<ByteString>(2)
     val events = Channel<Pair<WebSocket, WebSocketListener>>(1)
     val sockets = WebSocket.Factory { request, listener ->
-      assertEquals("wss://gateway.example$VOICE_WS_PATH", request.url.toString().replaceFirst("https://", "wss://"))
-      check(!request.header("X-Xopc-Proof").isNullOrBlank())
+      assertEquals(
+        "wss://gateway.example$NOTE_RECORDING_LIVE_WS_PATH",
+        request.url.toString().replaceFirst("https://", "wss://"),
+      )
+      assertEquals("$NOTE_RECORDING_LIVE_WS_PROTOCOL, $ticket", request.header("Sec-WebSocket-Protocol"))
       val socket = object : WebSocket {
         override fun request(): Request = request
         override fun queueSize(): Long = 0
@@ -273,40 +289,64 @@ class GatewaySessionTest {
     }
     clear(store)
     try {
-      val gateway = GatewaySession(app, fake, DeviceIdentity("xopc.discussion.dictation.device.test"), store)
+      val gateway = GatewaySession(app, fake, DeviceIdentity("xopc.note.recording.live.device.test"), store)
       gateway.pair(invitation()) {}
-      val live = DiscussionLiveTranscription(gateway, checkNotNull(gateway.currentProfile()).gatewayId, sockets)
+      val live = NoteRecordingLiveStream(
+        gateway = gateway,
+        gatewayId = checkNotNull(gateway.currentProfile()).gatewayId,
+        noteId = "note-1",
+        recordingId = "rec-1",
+        language = "zh",
+        webSockets = sockets,
+      )
       val connection = launch { live.connect() }
       try {
         withTimeout(8_000) {
-          assertEquals("preflight", operations.receive())
           val (socket, listener) = events.receive()
           val start = controls.receive()
           assertEquals("session.start", start.getString("type"))
-          assertEquals(ticket, start.getJSONObject("payload").getString("ticket"))
-          var sequence = 0
-          fun emit(type: String, payload: JSONObject) {
-            listener.onMessage(socket, JSONObject().put("protocolVersion", 3).put("sessionId", voiceSession)
-              .put("seq", ++sequence).put("type", type).put("payload", payload).toString())
-          }
-          emit("session.ready", JSONObject().put("connectionEpoch", epoch).put("route", JSONObject().put("engine", "fixture")))
+          assertEquals("zh", start.getString("language"))
+          listener.onMessage(socket, JSONObject().put("type", "ready").put("tracks", JSONArray().put("mix")).toString())
           live.available.first { it }
-          live.audio(ByteArray(640) { 25 })
+          live.audio(ByteArray(640) { 25 }, 120.0)
           val frame = audio.receive().toByteArray()
-          assertEquals(epoch, ByteBuffer.wrap(frame).getInt(8).toLong() and 0xffffffffL)
+          val parsedFrame = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN)
+          assertEquals(0, parsedFrame.get().toInt())
+          assertEquals(1, parsedFrame.get().toInt())
+          assertEquals(120.0, parsedFrame.double, 0.001)
           assertEquals(25.toByte(), frame.last())
-          fun transcript(text: String, revision: Int) =
-            JSONObject().put("utteranceId", "utterance").put("revision", revision).put("text", text)
-          emit("input.transcript.delta", transcript("Partial", 3))
-          live.transcript.first { it == "Partial" }
-          emit("input.transcript.delta", transcript("Stale", 2))
-          emit("input.transcript.final", transcript("Final text", 3))
-          live.transcript.first { it == "Final text" }
-          live.commit()
-          assertEquals("input.commit", controls.receive().getString("type"))
-          emit("session.closed", JSONObject())
+
+          listener.onMessage(socket, JSONObject()
+            .put("type", "transcript.interim")
+            .put("utteranceId", "u1")
+            .put("text", "Partial phrase").toString())
+          live.transcript.first { it == "Partial phrase" }
+
+          listener.onMessage(socket, JSONObject()
+            .put("type", "transcript.final")
+            .put("segment", JSONObject()
+              .put("sequence", 0)
+              .put("startedAtMs", 100)
+              .put("endedAtMs", 1200)
+              .put("text", "Final segment text")
+              .put("speakerLabel", "我")).toString())
+          live.transcript.first { it == "Final segment text" }
+          assertEquals(1, live.segments.value.size)
+          assertEquals("Final segment text", live.segments.value.single().text)
+          assertEquals("我", live.segments.value.single().speakerLabel)
+
+          live.pause()
+          assertEquals("stream.pause", controls.receive().getString("type"))
+          live.resume(2500.0)
+          val resumeMsg = controls.receive()
+          assertEquals("stream.resume", resumeMsg.getString("type"))
+          assertEquals(2500.0, resumeMsg.getDouble("timelineOffsetMs"), 0.001)
+
+          val commitJob = launch { live.commit() }
+          assertEquals("session.commit", controls.receive().getString("type"))
+          listener.onMessage(socket, JSONObject().put("type", "session.committed").put("lastSequence", 0).toString())
+          commitJob.join()
           connection.join()
-          assertEquals("cancel", operations.receive())
           assertEquals(false, live.available.value)
         }
       } finally { connection.cancelAndJoin() }

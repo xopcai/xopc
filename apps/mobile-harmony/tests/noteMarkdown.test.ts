@@ -178,16 +178,17 @@ describe('Harmony native note Markdown bridge', () => {
     expect(applyHighlightToText('Hello =={purple}world==', 0, 23, '')).toBe('Hello world');
   });
 
-  it('keeps unified paper-first layout with zero bottom edit button and 3-tab voice note header', () => {
+  it('keeps unified paper-first layout with zero bottom edit button and multi-clip recording strip', () => {
     const notesView = readFileSync(new URL('../entry/src/main/ets/view/NotesView.ets', import.meta.url), 'utf8');
     const editorView = readFileSync(new URL('../entry/src/main/ets/view/NativeNoteEditor.ets', import.meta.url), 'utf8');
     expect(notesView).not.toContain('detailToolbar()');
     expect(notesView).not.toContain("app.string.edit_note");
     expect(notesView).not.toContain("id('note-add-attachment')");
-    expect(notesView).toContain("app.string.note_tab_summary");
-    expect(notesView).toContain("app.string.note_tab_transcript");
-    expect(notesView).toContain("app.string.note_tab_user_note");
-    expect(notesView).toContain('this.isAudioCapsuleActive(this.model.selected)');
+    expect(notesView).not.toContain("app.string.note_tab_summary");
+    expect(notesView).not.toContain("XopcDiscussionNoteView");
+    expect(notesView).toContain('XopcNoteLiveRecordingBar');
+    expect(notesView).toContain('XopcNoteRecordingsStrip');
+    expect(notesView).toContain('XopcNoteTranscriptSheet');
     expect(editorView).toContain("id('note-keyboard-accessory')");
     expect(editorView).toContain("id('note-format-drawer')");
   });

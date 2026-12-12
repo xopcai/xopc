@@ -81,7 +81,6 @@ internal fun FloatingTabBar(
   conversationsUnread: Int = 0,
   conversationsActive: Boolean = false,
   workbenchAttention: Int,
-  notesPendingRecording: Boolean,
   tabs: List<MobileTab> = MobileTab.primaryTabs,
   spaces: List<SpaceSummary> = emptyList(),
   spaceLabels: Map<String, String> = emptyMap(),
@@ -98,7 +97,6 @@ internal fun FloatingTabBar(
   val workbenchLabel = stringResource(R.string.tab_progress)
   val notesLabel = stringResource(R.string.tab_notes)
   val libraryLabel = stringResource(R.string.library_title)
-  val pendingRecordingDescription = stringResource(R.string.notes_pending_recording_indicator)
 
   Box(
     modifier = modifier
@@ -271,10 +269,10 @@ internal fun FloatingTabBar(
             badgeTextColor = scheme.onPrimary,
             badgeTag = null,
             badgeContentDescription = null,
-            showDot = notesPendingRecording,
+            showDot = false,
             dotColor = scheme.error,
-            dotTag = "floating-tab-notes-dot",
-            dotDescription = pendingRecordingDescription,
+            dotTag = null,
+            dotDescription = null,
             onClick = {
               haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               onSelectTab(MobileTab.Notes)

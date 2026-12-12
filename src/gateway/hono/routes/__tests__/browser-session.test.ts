@@ -15,7 +15,7 @@ function service(): GatewayService {
   return { currentConfig: ConfigSchema.parse({ gateway: { port: 18790, corsOrigins: [origin], auth } }),
     getResolvedAuth: () => auth, getEffectiveListenPort: () => 18790, getHealth: () => ({ status: 'healthy' }),
     realtime: { disconnectPrincipal: disconnect }, voiceRealtime: { disconnectPrincipal: disconnect },
-    discussionLiveStreams: { disconnectPrincipal: disconnect },
+    noteRecordingLiveStreams: { disconnectPrincipal: disconnect },
   } as unknown as GatewayService;
 }
 async function login() {

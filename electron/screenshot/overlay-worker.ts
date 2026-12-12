@@ -235,6 +235,18 @@ function bootOverlay(): void {
   let colorFormat: 'hex' | 'rgb' = 'hex';
   let scrollMode: ScrollCaptureProgress | null = null;
   let scrollIgnoreMouse: boolean | null = null;
+  let scrollDockBuiltLang: ScreenshotLanguage | null = null;
+  let scrollDockEls: {
+    dims: HTMLSpanElement;
+    frames: HTMLSpanElement;
+    previewWrap: HTMLDivElement;
+    previewImg: HTMLImageElement;
+    status: HTMLDivElement;
+    autoBtn: HTMLButtonElement;
+  } | null = null;
+  let lastScrollPreviewBase64: string | undefined;
+  let lastScrollFrameCount = -1;
+  let lastReportedDockBoundsKey = '';
   let committing = false;
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -1042,55 +1054,48 @@ function bootOverlay(): void {
     })) as ScrollCaptureProgress | null;
     if (!progress) return;
     scrollMode = progress;
-    renderScrollDock();
+    lastScrollPreviewBase64 = undefined;
+    lastScrollFrameCount = -1;
+    lastReportedDockBoundsKey = '';
+    renderScrollDock(true);
     render();
   }
 
-  function renderScrollDock(): void {
-    if (!scrollMode?.active || !selection) {
-      scrollDock.style.display = 'none';
-      return;
-    }
-    const t = LABELS[lang];
-    scrollDock.style.display = 'flex';
-    const dockW = 268;
-    const dockH = 220;
-    const vp = viewportSize();
-    // Prefer right or left outside selection first so the dock stays out of the capture region even on X11!
-    let dockPos: { x: number; y: number };
-    if (selection.x + selection.width + dockW + 16 <= vp.width) {
-      dockPos = {
-        x: Math.round(selection.x + selection.width + 10),
-        y: Math.round(Math.max(8, Math.min(selection.y, vp.height - dockH - 8))),
-      };
-    } else if (selection.x >= dockW + 16) {
-      dockPos = {
-        x: Math.round(selection.x - dockW - 10),
-        y: Math.round(Math.max(8, Math.min(selection.y, vp.height - dockH - 8))),
-      };
-    } else {
-      dockPos = computeToolbarPlacement(selection, { width: dockW, height: dockH }, vp, 0);
-    }
-    scrollDock.style.left = `${dockPos.x}px`;
-    scrollDock.style.top = `${dockPos.y}px`;
+  function reportScrollDockBounds(): void {
+    if (!session || !scrollMode?.active || scrollDock.style.display === 'none') return;
+    const rect = scrollDock.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const rounded: ScreenshotRect = {
+      x: Math.round(rect.left),
+      y: Math.round(rect.top),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    };
+    const key = `${rounded.x},${rounded.y},${rounded.width},${rounded.height}`;
+    if (key === lastReportedDockBoundsKey) return;
+    lastReportedDockBoundsKey = key;
+    ipcRenderer.send('screenshot-overlay:scroll-dock-bounds', {
+      sessionId: session.sessionId,
+      displayId: session.displayId,
+      rect: rounded,
+    });
+  }
 
+  function ensureScrollDockStructure(): void {
+    if (scrollDockEls && scrollDockBuiltLang === lang) return;
+    const t = LABELS[lang];
+    scrollDockBuiltLang = lang;
     scrollDock.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:600">
-        <span style="color:#66d89a">${scrollMode.pixelWidth} × ${scrollMode.pixelHeight}px</span>
-        <span style="font-size:11px;color:#9ca3af">${scrollMode.frameCount} ${t.screensSuffix}</span>
+        <span id="sc-dims" style="color:#66d89a"></span>
+        <span id="sc-frames" style="font-size:11px;color:#9ca3af"></span>
       </div>
-      ${
-        scrollMode.previewPngBase64
-          ? `<div class="scroll-preview-wrap"><img id="scroll-preview-img" src="data:image/png;base64,${scrollMode.previewPngBase64}" alt="" /></div>`
-          : ''
-      }
-      <div style="font-size:11px;color:#d1d5db;line-height:1.35">${escapeHtml(scrollMode.statusMessage ?? t.scrollHint)}</div>
+      <div id="sc-preview-wrap" class="scroll-preview-wrap" style="display:none">
+        <img id="scroll-preview-img" alt="" />
+      </div>
+      <div id="sc-status" style="font-size:11px;color:#d1d5db;line-height:1.35"></div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end">
-        ${
-          scrollMode.autoScrollSupported
-            ? `<button type="button" id="sc-auto-btn" class="pill-action">${scrollMode.autoScrolling ? t.autoScrollStop : t.autoScrollStart}</button>`
-            : ''
-        }
+        <button type="button" id="sc-auto-btn" class="pill-action"></button>
         <button type="button" id="sc-save-btn" class="pill-action">${SVG_ICONS['save']}</button>
         <button type="button" id="sc-pin-btn" class="pill-action">${SVG_ICONS['pin']}</button>
         <button type="button" id="sc-chat-btn" class="pill-action">${t.sendChat}</button>
@@ -1099,10 +1104,19 @@ function bootOverlay(): void {
       </div>
     `;
 
-    const previewWrap = scrollDock.querySelector('.scroll-preview-wrap');
-    if (previewWrap) previewWrap.scrollTop = previewWrap.scrollHeight;
+    const dims = scrollDock.querySelector('#sc-dims') as HTMLSpanElement;
+    const frames = scrollDock.querySelector('#sc-frames') as HTMLSpanElement;
+    const previewWrap = scrollDock.querySelector('#sc-preview-wrap') as HTMLDivElement;
+    const previewImg = scrollDock.querySelector('#scroll-preview-img') as HTMLImageElement;
+    const status = scrollDock.querySelector('#sc-status') as HTMLDivElement;
+    const autoBtn = scrollDock.querySelector('#sc-auto-btn') as HTMLButtonElement;
 
-    scrollDock.querySelector('#sc-auto-btn')?.addEventListener('click', () => {
+    previewImg.addEventListener('load', () => {
+      previewWrap.scrollTop = previewWrap.scrollHeight;
+      reportScrollDockBounds();
+    });
+
+    autoBtn.addEventListener('click', () => {
       if (!session) return;
       void ipcRenderer.invoke('screenshot-overlay:scroll-toggle-auto', { sessionId: session.sessionId });
     });
@@ -1123,6 +1137,66 @@ function bootOverlay(): void {
       if (!session) return;
       void ipcRenderer.invoke('screenshot-overlay:scroll-finish', { sessionId: session.sessionId, action: 'copy' });
     });
+
+    scrollDockEls = { dims, frames, previewWrap, previewImg, status, autoBtn };
+  }
+
+  function renderScrollDock(positionDock = false): void {
+    if (!scrollMode?.active || !selection) {
+      scrollDock.style.display = 'none';
+      return;
+    }
+    const t = LABELS[lang];
+    ensureScrollDockStructure();
+    const els = scrollDockEls!;
+
+    const wasHidden = scrollDock.style.display === 'none' || !scrollDock.style.display;
+    scrollDock.style.display = 'flex';
+
+    if (positionDock || wasHidden) {
+      const dockW = 268;
+      const dockH = 220;
+      const vp = viewportSize();
+      // Prefer right or left outside selection first so the dock stays out of the capture region even on X11!
+      let dockPos: { x: number; y: number };
+      if (selection.x + selection.width + dockW + 16 <= vp.width) {
+        dockPos = {
+          x: Math.round(selection.x + selection.width + 10),
+          y: Math.round(Math.max(8, Math.min(selection.y, vp.height - dockH - 8))),
+        };
+      } else if (selection.x >= dockW + 16) {
+        dockPos = {
+          x: Math.round(selection.x - dockW - 10),
+          y: Math.round(Math.max(8, Math.min(selection.y, vp.height - dockH - 8))),
+        };
+      } else {
+        dockPos = computeToolbarPlacement(selection, { width: dockW, height: dockH }, vp, 0);
+      }
+      scrollDock.style.left = `${dockPos.x}px`;
+      scrollDock.style.top = `${dockPos.y}px`;
+    }
+
+    els.dims.textContent = `${scrollMode.pixelWidth} × ${scrollMode.pixelHeight}px`;
+    els.frames.textContent = `${scrollMode.frameCount} ${t.screensSuffix}`;
+    els.status.textContent = scrollMode.statusMessage ?? t.scrollHint;
+    els.autoBtn.style.display = scrollMode.autoScrollSupported ? 'inline-flex' : 'none';
+    els.autoBtn.textContent = scrollMode.autoScrolling ? t.autoScrollStop : t.autoScrollStart;
+
+    if (scrollMode.previewPngBase64) {
+      els.previewWrap.style.display = 'flex';
+      if (scrollMode.previewPngBase64 !== lastScrollPreviewBase64) {
+        lastScrollPreviewBase64 = scrollMode.previewPngBase64;
+        els.previewImg.src = `data:image/png;base64,${scrollMode.previewPngBase64}`;
+      }
+      if (scrollMode.frameCount !== lastScrollFrameCount) {
+        lastScrollFrameCount = scrollMode.frameCount;
+        els.previewWrap.scrollTop = els.previewWrap.scrollHeight;
+      }
+    } else {
+      els.previewWrap.style.display = 'none';
+    }
+
+    reportScrollDockBounds();
   }
 
   async function commitAction(
@@ -1203,6 +1277,11 @@ function bootOverlay(): void {
     cursorY = e.clientY;
 
     if (scrollMode?.active && session) {
+      // On Windows, the main process tracks dock hover via GetCursorPos so the overlay can stay
+      // click-through without `{ forward: true }` (avoiding a global WH_MOUSE_LL hook).
+      if (session.platform === 'win32') {
+        return;
+      }
       const dockRect = scrollDock.getBoundingClientRect();
       const overDock =
         e.clientX >= dockRect.left - 8 &&
@@ -1619,6 +1698,9 @@ function bootOverlay(): void {
     editingTextState = null;
     scrollMode = null;
     scrollIgnoreMouse = null;
+    lastScrollPreviewBase64 = undefined;
+    lastScrollFrameCount = -1;
+    lastReportedDockBoundsKey = '';
     committing = false;
     drag = { kind: 'none' };
     history.reset();
@@ -1666,8 +1748,7 @@ function bootOverlay(): void {
   ipcRenderer.on('screenshot-overlay:scroll-progress', (_event, progress: ScrollCaptureProgress) => {
     if (!session || session.sessionId !== progress.sessionId) return;
     scrollMode = progress;
-    renderScrollDock();
-    render();
+    renderScrollDock(false);
   });
 
   ipcRenderer.on(

@@ -1,10 +1,11 @@
+import { getAsyncHandleWakeupInput } from '../async-handles/wakeup.js';
 import { getMcpSetupResumeInput } from '../mcp/continuation-input.js';
 import { withModelUsageOrigin, modelUsageOriginFromTurn } from '../../providers/model-usage.js';
 import { resolveAgentMainConversationId } from '../../routing/agent-session-key.js';
 import { resolveDefaultAgentId } from '../agent-scope.js';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
-import { parseUserTurnDocument, renderUserTurnDocument, stripRuntimeUserMessageEnvelope } from '@xopcai/gateway-contract';
+import { parseAsyncHandleCompletionMessage, parseUserTurnDocument, renderUserTurnDocument, stripRuntimeUserMessageEnvelope } from '@xopcai/gateway-contract';
 
 import { stripEnvelopeTimestampPrefix } from '../../channels/envelope-timestamp.js';
 import { isAsyncMediaChatChannel } from '../../media/async-chat-session.js';
@@ -293,6 +294,9 @@ async function* runProcessDirectStreamingInner(
     || Boolean(input.runId && getTaskContinuation(conversationId, input.runId));
   const isTaskUpdate = input.origin.type === 'system' && input.origin.source === 'task_update';
   const isUiSurfaceAction = input.origin.type === 'system' && input.origin.source === 'ui_surface';
+  const isAsyncHandleWakeup = input.origin.type === 'system' && input.origin.source === 'internal'
+    && Boolean((input.runId && getAsyncHandleWakeupInput(conversationId, input.runId))
+      || parseAsyncHandleCompletionMessage(input.content));
   const { channel, chatId } = await deps.resolveSessionEndpoint(conversationId);
   const context = deps.initDirectStreamingSession(conversationId, channel, chatId, input.origin);
 
@@ -552,20 +556,24 @@ async function* runProcessDirectStreamingInner(
             },
           } as unknown as TranscriptUserMessage
         : builtUserMessage;
-      if (isTaskUpdate || isUiSurfaceAction) {
+      if (isTaskUpdate || isUiSurfaceAction || isAsyncHandleWakeup) {
         const taskTrigger = isTaskUpdate && input.runId
           ? listTaskUpdateTriggers(conversationId).get(input.runId) : undefined;
+        const asyncHandleTrigger = isAsyncHandleWakeup
+          ? (parseAsyncHandleCompletionMessage(authoredText) ?? parseAsyncHandleCompletionMessage(input.content) ?? undefined)
+          : undefined;
         userMessage = {
           ...userMessage,
           metadata: {
             ...((userMessage as { metadata?: Record<string, unknown> }).metadata ?? {}),
             hiddenFromClient: true,
             ...(taskTrigger ? { taskTrigger } : {}),
+            ...(asyncHandleTrigger ? { asyncHandleTrigger } : {}),
           },
         } as unknown as TranscriptUserMessage;
       }
 
-      if (channel === 'webchat' && !isInternalResume && !isTaskUpdate && !isUiSurfaceAction) {
+      if (channel === 'webchat' && !isInternalResume && !isTaskUpdate && !isUiSurfaceAction && !isAsyncHandleWakeup) {
         pushVisible({
           type: 'user_message',
           timestamp: userMessage.timestamp ?? Date.now(),
@@ -610,7 +618,7 @@ async function* runProcessDirectStreamingInner(
                 presentation: input.presentation,
                 requireVisibleReply: isUiSurfaceAction || input.origin.type === 'endpoint'
                   || (input.origin.type === 'system' && input.origin.source === 'cli'),
-                disableDeepRecall: isTaskUpdate || isInternalResume || isUiSurfaceAction,
+                disableDeepRecall: isTaskUpdate || isInternalResume || isUiSurfaceAction || isAsyncHandleWakeup,
                 gatewayRunStartedMonotonic: input.gatewayRunStartedMonotonic,
                 runId: input.runId,
                 onEvent: (embeddedEvent) => {
@@ -626,7 +634,7 @@ async function* runProcessDirectStreamingInner(
               },
             ),
         );
-        const result = channel === 'webchat' && input.runId && !isInternalResume && !isTaskUpdate
+        const result = channel === 'webchat' && input.runId && !isInternalResume && !isTaskUpdate && !isAsyncHandleWakeup
           ? await withWorkbookTurn({ conversationId, runId: input.runId, text: workbookIntent, sources: turnSourceContexts, signal }, runTurn)
           : await runTurn();
 

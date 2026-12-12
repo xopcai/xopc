@@ -19,7 +19,6 @@ struct AppRootView: View {
     @State private var assistantReadTarget: AssistantReadTarget?
     @State private var sessionReadTarget: AssistantReadTarget?
     @State private var assistantWorking = false
-    @State private var hasPendingRecording = false
     @State private var settingsPresented = false
     @State private var tabEditorRequest: BottomTabEditorRequest?
     @State private var sidebarOpen = false
@@ -41,6 +40,7 @@ struct AppRootView: View {
     @State private var moreCapabilitiesExpanded = false
     @State private var dockSearchOpen = false
     @State private var dockSearchQuery = ""
+    @State private var notesSearchOpen = false
     @State private var dockWorkPage = WorkPage.progress
     @AppStorage("more.cardOrder") private var storedMoreOrder = ""
     @State private var moreMenu: MoreCardMenuSelection?
@@ -266,6 +266,7 @@ struct AppRootView: View {
 
     private var dockSearchAvailable: Bool {
         appState.activeStack.isEmpty && appState.selectedTab != .conversations && appState.selectedTab != .ada
+            && appState.selectedTab != .notes
             && !fullScreenOverlayActive && !sidebarOpen && projectChat.conversationID == nil
             && (appState.selectedTab != .more || moreEditingPage == nil)
     }
@@ -292,11 +293,13 @@ struct AppRootView: View {
     private func closeDockSearch() {
         dockSearchOpen = false
         dockSearchQuery = ""
+        notesSearchOpen = false
     }
 
     private var showBottomTabBar: Bool {
         appState.activeStack.isEmpty
             && !dockSearchOpen
+            && !(appState.selectedTab == .notes && notesSearchOpen)
             && !composerFocused
             && !keyboardVisible
             && !actionPanelVisible
@@ -387,7 +390,6 @@ struct AppRootView: View {
                             conversationsUnread: unreadState.conversationsTotal(using: appState.gatewayConfiguration),
                             conversationsWorking: unreadState.conversationsWorking(using: appState.gatewayConfiguration),
                             pendingAttention: pendingAttention,
-                            hasPendingRecording: hasPendingRecording,
                             bottomPadding: tabBarBottomPadding,
                             onSelect: { tab in
                                 appState.switchTab(tab)
@@ -535,13 +537,6 @@ struct AppRootView: View {
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
             }
         }
-        .task(id: PendingRecordingLoad(configuration: appState.gatewayConfiguration, active: scenePhase == .active)) {
-            guard scenePhase == .active else { return }
-            let configuration = appState.gatewayConfiguration
-            let pending = try? await PendingVoiceNoteStore(configuration: configuration).load()
-            guard !Task.isCancelled, configuration == appState.gatewayConfiguration else { return }
-            hasPendingRecording = pending != nil
-        }
         .task(id: appState.gatewayConfiguration) {
             guard appState.gatewayConfiguration.isUsableForNetwork else { return }
             await loadDefaultAgent(using: appState.gatewayConfiguration)
@@ -587,7 +582,6 @@ struct AppRootView: View {
             sidebarHistoryError = false
             pendingAttention = 0
             assistantWorking = false
-            hasPendingRecording = false
             assistantReadTarget = nil
             sessionReadTarget = nil
             unreadState.reset(for: appState.gatewayConfiguration)
@@ -1278,8 +1272,7 @@ struct AppRootView: View {
             onOpenConversation: appState.openConversation,
             onOpenSidebar: { setSidebar(true) },
             retapToken: appState.retapRevision(for: .notes),
-            dockSearchQuery: appState.selectedTab == .notes ? dockSearchQuery : "",
-            onPendingVoiceNoteChanged: { hasPendingRecording = $0 }
+            onSearchOpenChange: { notesSearchOpen = $0 }
         )
     }
 
@@ -2227,11 +2220,6 @@ private struct HomeChatLoad: Hashable {
 private struct SidebarAttentionLoad: Hashable {
     let configuration: GatewayConfiguration
     let language: String
-}
-
-private struct PendingRecordingLoad: Hashable {
-    let configuration: GatewayConfiguration
-    let active: Bool
 }
 
 private struct AssistantUnreadLoad: Hashable {

@@ -334,4 +334,15 @@ extension UIArchitectureGuardTests {
         )
         #expect(schedule.contains("accessibilityIdentifier(\"chat-schedule-pager\")"), "ChatScheduleSheetView must support horizontal swipe tab switching")
     }
+
+    @Test func notesAndConversationsAdoptBottomActionSearchBar() throws {
+        for rel in [
+            "Features/Conversations/ConversationsView.swift",
+            "Features/Notes/NotesView.swift"
+        ] {
+            let text = try String(contentsOf: Self.iosSourceRoot.appendingPathComponent(rel), encoding: .utf8)
+            #expect(text.contains("BottomActionSearchBar("), "\(rel) must adopt BottomActionSearchBar")
+            #expect(text.contains("ActiveSearchChip("), "\(rel) must adopt ActiveSearchChip")
+        }
+    }
 }

@@ -103,4 +103,25 @@ describe('ScrollStitcher (Phase 4 scrolling long screenshot)', () => {
     expect(after.accepted).toBe(false);
     expect(after.reachedLimit).toBe(true);
   });
+
+  it('builds a downsampled preview directly from chunks while preserving header, body, and footer', () => {
+    const stitcher = new ScrollStitcher(4000);
+    stitcher.pushFrame(renderSyntheticViewport({ width: 440, height: 220, scrollY: 0, headerH: 20, footerH: 20 }));
+    stitcher.pushFrame(renderSyntheticViewport({ width: 440, height: 220, scrollY: 80, headerH: 20, footerH: 20 }));
+    stitcher.pushFrame(renderSyntheticViewport({ width: 440, height: 220, scrollY: 160, headerH: 20, footerH: 20 }));
+
+    expect(stitcher.dimensions).toEqual({ width: 440, height: 380 });
+
+    const preview = stitcher.buildPreviewRgba(220, 1400);
+    expect(preview).not.toBeNull();
+    expect(preview!.width).toBe(220);
+    expect(preview!.height).toBe(190);
+    expect(preview!.data.byteLength).toBe(220 * 190 * 4);
+
+    // Top row matches sticky header RGB (24, 42, 88, 255)
+    expect(Array.from(preview!.data.subarray(0, 4))).toEqual([24, 42, 88, 255]);
+    // Bottom row matches sticky footer RGB (35, 38, 45, 255)
+    const lastRowOff = (preview!.height - 1) * preview!.width * 4;
+    expect(Array.from(preview!.data.subarray(lastRowOff, lastRowOff + 4))).toEqual([35, 38, 45, 255]);
+  });
 });

@@ -69,14 +69,12 @@ export function ExtensionPage() {
     setPageHeader({
       startExtra: null,
       main: (
-        <div className="w-full min-w-0 px-3 sm:px-5 xl:px-6">
-          <h1
-            className="min-w-0 truncate text-base font-semibold tracking-tight text-fg"
-            title={headline}
-          >
-            {headline}
-          </h1>
-        </div>
+        <h1
+          className="min-w-0 truncate text-base font-semibold tracking-tight text-fg"
+          title={headline}
+        >
+          {headline}
+        </h1>
       ),
       end: matchingLocalApp ? (
         <Button asChild variant="ghost" className="h-9 px-3 text-xs">

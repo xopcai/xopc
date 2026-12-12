@@ -91,7 +91,7 @@ describe('Gateway FRP listener', () => {
       getResolvedAuth: () => ({ mode: 'token', token: ownerToken }), getEffectiveListenPort: () => 18790,
       realtime,
       voiceRealtime: { handleUpgrade: () => false, hasConversation: () => false, disconnectPrincipal() {} },
-      discussionLiveStreams: { handleUpgrade: () => false, disconnectPrincipal() {} },
+      noteRecordingLiveStreams: { handleUpgrade: () => false, disconnectPrincipal() {} },
     });
     gateway = new GatewayServer({ port: 0, bindHost: '127.0.0.1', bind: 'loopback' });
     await gateway.start();

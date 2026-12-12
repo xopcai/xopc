@@ -347,11 +347,12 @@ describe('buildSystemPrompt memory gating', () => {
 
   it('does not instruct agents to invent dated memory markdown files', () => {
     const prompt = buildSystemPrompt('/ws', {
-      toolNames: ['user_context_search', 'knowledge_search', 'knowledge_get', 'session_search'],
+      toolNames: ['memory_write', 'memory_read', 'memory_search', 'session_search'],
     });
     expect(prompt).toContain('## Context and memory');
-    expect(prompt).toContain('user identity, preferences, routines, and current state');
-    expect(prompt).toContain('project facts, decisions, lessons, commitments, and open questions');
+    expect(prompt).toContain('<user_memory_profile>');
+    expect(prompt).toContain('`memory_write`');
+    expect(prompt).toContain('`memory_search`');
     expect(prompt).not.toContain('memory/YYYY-MM-DD.md');
     expect(prompt).not.toContain('memory/*.md');
     expect(prompt).not.toContain('Daily notes');

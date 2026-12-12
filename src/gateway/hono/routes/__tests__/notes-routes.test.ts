@@ -276,4 +276,108 @@ describe('notes routes', () => {
     const backlinksBody = (await backlinksRes.json()) as { items: Array<{ id: string }> };
     expect(backlinksBody.items.map((item) => item.id)).toContain('route-source');
   });
+
+  it('handles multi-clip /api/notes/:id/recordings CRUD through authenticated lazy bundle', async () => {
+    const { NoteRecordingsService } = await import('../../../../notes/recordings/index.js');
+    requireXopcDatabase();
+    const storedNote = {
+      id: 'rec-note-1',
+      title: 'Voice Canvas',
+      kind: 'thought' as const,
+      status: 'inbox' as const,
+      markdown: '- hand note',
+      createdAt: 100,
+      updatedAt: 100,
+      capturedVia: { channel: 'web' as const },
+    };
+    upsertNoteRecord(storedNote);
+
+    const mockNotesService = {
+      getNote: async (id: string) => (id === storedNote.id ? storedNote : null),
+      addAttachment: async () => ({
+        id: 'att-1',
+        type: 'audio' as const,
+        mimeType: 'audio/webm',
+        fileName: 'clip.webm',
+        size: 10,
+        relativePath: 'clip.webm',
+      }),
+      removeAttachment: async () => true,
+      getAttachmentPath: async () => null,
+    };
+    const noteRecordings = new NoteRecordingsService({
+      notesService: mockNotesService as never,
+      getConfig: () => ({} as never),
+    });
+
+    const bundle = AUTHENTICATED_LAZY_ROUTE_BUNDLES.find((b) => b.match('/api/notes/rec-note-1/recordings'));
+    expect(bundle?.id).toBe('notes');
+    const loaded = await bundle!.load();
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      setGatewayPrincipal(c, { kind: 'owner', principalId: 'test-owner', scopes: ['workspace.read', 'workspace.write'] });
+      await next();
+    });
+    loaded.register(app, {
+      service: {
+        notesServiceInstance: mockNotesService,
+        noteRecordings,
+        noteRecordingLiveStreams: {
+          issue: () => ({
+            ticket: 'tok',
+            wsPath: '/api/notes/recordings/live/v1/ws',
+            protocol: 'xopc-note-recording-live-v1',
+            capabilities: { streaming: true, dualTrack: true, sampleRate: 16_000 },
+          }),
+        },
+      },
+      strictRateLimitMiddleware: async (_c, next) => next(),
+    } as never);
+
+    const start1 = await app.request('/api/notes/rec-note-1/recordings', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'web' }),
+    });
+    expect(start1.status).toBe(201);
+    const clip1 = (await start1.json()) as { id: string; clipIndex: number };
+    expect(clip1.clipIndex).toBe(1);
+
+    const ticketRes = await app.request(`/api/notes/rec-note-1/recordings/${clip1.id}/stream-ticket`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ language: 'zh' }),
+    });
+    expect(ticketRes.status).toBe(200);
+
+    const finish1 = await app.request(`/api/notes/rec-note-1/recordings/${clip1.id}/finish`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        durationMs: 12_000,
+        transcriptText: 'First clip words',
+        segments: [{ sequence: 0, startedAtMs: 0, endedAtMs: 12_000, text: 'First clip words' }],
+      }),
+    });
+    expect(finish1.status).toBe(200);
+
+    const start2 = await app.request('/api/notes/rec-note-1/recordings', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'mobile' }),
+    });
+    expect(start2.status).toBe(201);
+    const clip2 = (await start2.json()) as { id: string; clipIndex: number };
+    expect(clip2.clipIndex).toBe(2);
+
+    const listRes = await app.request('/api/notes/rec-note-1/recordings');
+    expect(listRes.status).toBe(200);
+    const listed = (await listRes.json()) as { recordings: Array<{ id: string; clipIndex: number }> };
+    expect(listed.recordings.map((r) => r.clipIndex)).toEqual([1, 2]);
+
+    const delRes = await app.request(`/api/notes/rec-note-1/recordings/${clip1.id}`, { method: 'DELETE' });
+    expect(delRes.status).toBe(200);
+    const afterDel = (await (await app.request('/api/notes/rec-note-1/recordings')).json()) as { recordings: Array<{ clipIndex: number }> };
+    expect(afterDel.recordings.map((r) => r.clipIndex)).toEqual([2]);
+  });
 });

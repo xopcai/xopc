@@ -24,7 +24,7 @@ function DeviceForm({ interaction, path, complete }: { interaction: Interaction;
     finally { setPending(false); }
   };
   const fields = Object.entries(interaction.inputSchema.properties ?? {});
-  return <form className="space-y-2 rounded-xl border border-edge bg-surface p-3 text-sm" onSubmit={event => { event.preventDefault(); void submit('accept'); }}>
+  return <form className="mb-2 space-y-2 rounded-xl border border-edge bg-surface-overlay p-3 text-sm shadow-surface" onSubmit={event => { event.preventDefault(); void submit('accept'); }}>
     <p className="font-medium text-fg">{zh ? '设备需要补充信息' : 'Device needs input'}</p>
     <p className="whitespace-pre-wrap break-words text-fg-muted">{interaction.message}</p>
     {fields.length ? <ul className="max-h-24 overflow-y-auto text-xs text-fg-muted">
@@ -33,7 +33,7 @@ function DeviceForm({ interaction, path, complete }: { interaction: Interaction;
     </ul> : null}
     <textarea value={text} onChange={event => setText(event.target.value)} maxLength={7000}
       aria-label={zh ? '设备请求参数（JSON）' : 'Device response (JSON)'}
-      className="h-16 w-full resize-none rounded-md border border-edge bg-surface p-2 font-mono text-xs" />
+      className="h-16 w-full resize-none rounded-md border border-edge bg-surface-panel p-2 font-mono text-xs" />
     {error ? <p role="alert" className="text-xs text-danger">{zh ? '输入不符合要求，或设备请求已结束。' : 'The input is invalid or the device request has ended.'}</p> : null}
     <div className="flex justify-end gap-2">
       <Button type="button" variant="secondary" disabled={pending} onClick={() => void submit('decline')}>{zh ? '拒绝' : 'Decline'}</Button>

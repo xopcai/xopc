@@ -8,38 +8,35 @@ struct NotesView: View {
     var onOpenSidebar: (() -> Void)?
     var retapToken = 0
     var dockSearchQuery: String?
-    var onPendingVoiceNoteChanged: ((Bool) -> Void)?
+    var onSearchOpenChange: ((Bool) -> Void)?
 
     @State private var notes: [NoteSummary] = []
     @State private var search = ""
     @State private var searchOpen = false
-    @FocusState private var isSearchFocused: Bool
     @State private var status = ""
     @State private var isLoading = true
     @State private var isLoadingMore = false
     @State private var nextOffset: Int?
     @State private var error: String?
     @State private var pushedDestination: NotesDestination?
-    @State private var showingVoiceSheet = false
     @State private var pendingDeleteNote: NoteSummary?
     @State private var notesLoadRevision = 0
     @State private var loadedQuery: NotesSearch?
-    @State private var pendingVoiceNote: PendingVoiceNote?
-    @State private var pendingVoiceNoteLoadFailed = false
 }
 
 extension NotesView {
     var body: some View {
         let matchingNotes = loadedQuery == currentQuery ? notes : []
+        let activeFilter = (dockSearchQuery ?? search).trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(spacing: 0) {
-            if dockSearchQuery == nil, searchOpen {
-                PageSearchField("搜索笔记", text: $search, focused: $isSearchFocused,
-                                accessibilityID: "notes-search-field")
-                {
-                    Task { await load() }
+            if !searchOpen, !activeFilter.isEmpty {
+                HStack {
+                    ActiveSearchChip(query: activeFilter, chipID: "notes-active-search-chip", clearID: "notes-active-search-clear",
+                                     onEdit: { MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { searchOpen = true } },
+                                     onClear: { search = "" })
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-                .padding(.bottom, 8)
+                .padding(.horizontal, MobileDesignTokens.pagePaddingX).padding(.bottom, 8)
             }
             if onOpenSidebar == nil {
                 SegmentedTabs(options: statusOptions, selected: status, label: "筛选", minimumSegmentWidth: 56, swipeToSelect: true) { status = $0 }
@@ -55,17 +52,6 @@ extension NotesView {
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                    if pendingVoiceNote != nil || pendingVoiceNoteLoadFailed {
-                        NotesRecordingRecoveryRow(
-                            pendingVoiceNote: pendingVoiceNote,
-                            pendingVoiceNoteLoadFailed: pendingVoiceNoteLoadFailed
-                        ) {
-                            isSearchFocused = false
-                            showingVoiceSheet = true
-                        }
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                    }
                     if matchingNotes.isEmpty, isLoading || loadedQuery != currentQuery && error == nil {
                         MobileListSkeleton(rows: 4)
                             .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
@@ -81,7 +67,7 @@ extension NotesView {
                     }
                     ForEach(matchingNotes) { note in
                         Button {
-                            isSearchFocused = false
+                            collapseSearchKeepingFilter()
                             pushedDestination = .detail(note.id)
                         } label: {
                             NoteRow(note: note)
@@ -155,7 +141,7 @@ extension NotesView {
                 .environment(\.defaultMinListRowHeight, 0)
                 .scrollContentBackground(.hidden)
                 .contentMargins(.top, 0, for: .scrollContent)
-                .refreshable { await load(); await refreshPendingVoiceNote() }
+                .refreshable { await load() }
                 .onChange(of: retapToken) {
                     guard retapToken > 0 else { return }
                     MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
@@ -166,14 +152,17 @@ extension NotesView {
         }
         .background(mobileTheme.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            NotesCaptureActions(onRecord: {
-                isSearchFocused = false
-                showingVoiceSheet = true
-            }, onCreate: {
-                isSearchFocused = false
-                pushedDestination = .create
-            })
+            BottomActionSearchBar(
+                title: "搜索笔记", expanded: $searchOpen, query: $search, hasTabBarBelow: onOpenSidebar != nil,
+                searchButtonID: "notes-open-search", inputID: "notes-search-field", closeButtonID: "notes-open-search-close",
+                onSubmit: { Task { await load() } }, onCollapse: collapseSearchKeepingFilter, onClose: closeSearchAndClear
+            ) {
+                NotesCaptureActions(onRecord: { collapseSearchKeepingFilter(); pushedDestination = .createRecording },
+                                    onCreate: { collapseSearchKeepingFilter(); pushedDestination = .create })
+            }
         }
+        .onChange(of: searchOpen) { _, open in onSearchOpenChange?(open) }
+        .onDisappear { onSearchOpenChange?(false) }
         .mobilePageTitle(Text(onOpenSidebar == nil ? LocalizedStringResource("笔记") : selectedStatusTitle)) {
             if onOpenSidebar == nil {
                 Text("笔记").font(.system(.headline, weight: .medium)).accessibilityAddTraits(.isHeader)
@@ -181,23 +170,14 @@ extension NotesView {
                 MobilePageTitleMenu(options: statusOptions, selected: status, identifier: "notes-page-menu") { status = $0 }
             }
         }
-        .mobileSearchBack(onOpenSidebar == nil && searchOpen) {
-            isSearchFocused = false
-            searchOpen = false
-            search = ""
+        .mobileSearchBack(onOpenSidebar == nil && (searchOpen || !activeFilter.isEmpty)) {
+            if searchOpen { closeSearchAndClear() } else { search = "" }
         }
         .toolbar {
             if let onOpenSidebar {
                 ToolbarItem(placement: .topBarLeading) {
                     MobileHeaderIconButton("打开导航", systemImage: "line.3.horizontal", action: onOpenSidebar)
                         .accessibilityIdentifier("chat-header-sidebar")
-                }
-                .mobileTransparentToolbarItem()
-            }
-            if dockSearchQuery == nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    PageSearchButton("搜索笔记", isOpen: $searchOpen, query: $search,
-                                     accessibilityID: "notes-open-search")
                 }
                 .mobileTransparentToolbarItem()
             }
@@ -212,6 +192,15 @@ extension NotesView {
                     showsCloseButton: false,
                     startsEditing: true
                 )
+            case .createRecording:
+                NoteDetailView(
+                    configuration: configuration,
+                    noteID: nil,
+                    onOpenConversation: onOpenConversation,
+                    showsCloseButton: false,
+                    startsEditing: false,
+                    startsRecording: true
+                )
             case let .detail(id):
                 NoteDetailView(
                     configuration: configuration,
@@ -225,21 +214,8 @@ extension NotesView {
             if oldValue != nil, newValue == nil {
                 Task {
                     await load()
-                    await refreshPendingVoiceNote()
                 }
             }
-        }
-        .sheet(isPresented: $showingVoiceSheet, onDismiss: {
-            Task {
-                await load()
-                await refreshPendingVoiceNote()
-            }
-        }) {
-            VoiceNoteFlowView(
-                configuration: configuration,
-                onOpenConversation: onOpenConversation
-            )
-            .mobileSheetPreset(.large)
         }
         .confirmationDialog(
             "删除这条笔记？",
@@ -260,7 +236,6 @@ extension NotesView {
         } message: {
             Text("删除后将无法在移动端恢复。")
         }
-        .task(id: configuration) { await refreshPendingVoiceNote() }
         .task(id: currentQuery) {
             error = nil
             if !currentQuery.query.isEmpty {
@@ -417,25 +392,26 @@ private extension NotesView {
         }
     }
 
-    @MainActor
-    func refreshPendingVoiceNote() async {
-        do {
-            pendingVoiceNote = try await PendingVoiceNoteStore(configuration: configuration).load()
-            pendingVoiceNoteLoadFailed = false
-        } catch {
-            pendingVoiceNoteLoadFailed = true
-        }
-        onPendingVoiceNoteChanged?(pendingVoiceNote != nil || pendingVoiceNoteLoadFailed)
+    private func collapseSearchKeepingFilter() {
+        if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { search = "" }
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { searchOpen = false }
+    }
+
+    private func closeSearchAndClear() {
+        search = ""
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { searchOpen = false }
     }
 }
 
 private enum NotesDestination: Hashable, Identifiable {
     case create
+    case createRecording
     case detail(String)
 
     var id: String {
         switch self {
         case .create: "create"
+        case .createRecording: "create-recording"
         case let .detail(id): "detail-\(id)"
         }
     }
@@ -450,15 +426,17 @@ private struct NotesCaptureActions: View {
         HStack(spacing: 4) {
             Button(action: onRecord) {
                 Label("录音", systemImage: "mic")
+                    .lineLimit(1)
                     .padding(.horizontal, 12)
-                    .frame(minHeight: 46)
+                    .frame(height: MobileDockLayout.controlHeight - 8)
                     .contentShape(.capsule)
             }
             .accessibilityIdentifier("notes-create-voice")
             Button(action: onCreate) {
                 Label("新建笔记", systemImage: "square.and.pencil")
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 46)
+                    .lineLimit(1)
+                    .padding(.horizontal, 12)
+                    .frame(height: MobileDockLayout.controlHeight - 8)
                     .foregroundStyle(mobileTheme.action)
                     .background(mobileTheme.action.opacity(0.12), in: .capsule)
             }
@@ -466,11 +444,8 @@ private struct NotesCaptureActions: View {
         }
         .buttonStyle(.plain)
         .font(.subheadline.weight(.semibold))
-        .padding(5)
-        .background(mobileTheme.panel, in: .capsule)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
-        .frame(maxWidth: .infinity)
+        .padding(4)
+        .frame(height: MobileDockLayout.controlHeight)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("notes-capture-actions")
     }

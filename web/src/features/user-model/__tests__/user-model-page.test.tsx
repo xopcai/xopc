@@ -1,252 +1,210 @@
 // @vitest-environment jsdom
-
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import { SWRConfig } from 'swr';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useLocaleStore } from '@/stores/locale-store';
-import { usePageHeaderStore } from '@/stores/page-header-store';
-
-const { mutate, model, useSWR } = vi.hoisted(() => ({
-  mutate: vi.fn(),
-  useSWR: vi.fn(),
-  model: {
-    profile: { callName: 'Mic', role: 'Builder', timezone: 'Asia/Shanghai', locale: 'en-US' },
-    assertions: [
-      {
-        id: 'explicit-1', predicate: 'identity.role', statement: 'Builds developer tools.', kind: 'identity',
-        status: 'active', authority: 'user_explicit', usable: true, confidence: 1, inferredImportance: 0.8,
-        consequence: 'medium', actionability: 0.8, volatility: 'stable', sensitivity: 'normal',
-        observedAt: 1, recordedAt: 1, createdAt: 1, createdBy: 'user', scope: { type: 'global' },
-      },
-      {
-        id: 'learned-1', predicate: 'preference.detail', statement: 'Prefers visual summaries.', kind: 'preference',
-        status: 'active', authority: 'system_inferred', usable: true, confidence: 0.8, inferredImportance: 0.6,
-        consequence: 'low', actionability: 0.7, volatility: 'slow', sensitivity: 'normal',
-        observedAt: 2, recordedAt: 2, createdAt: 2, createdBy: 'runtime', scope: { type: 'global' },
-      },
-      {
-        id: 'pending-1', predicate: 'current_state.focus', statement: 'May be preparing a launch.', kind: 'current_state',
-        status: 'needs_review', authority: 'system_inferred', usable: false, confidence: 0.6, inferredImportance: 0.5,
-        consequence: 'low', actionability: 0.5, volatility: 'dynamic', sensitivity: 'normal',
-        observedAt: 3, recordedAt: 3, createdAt: 3, createdBy: 'runtime', scope: { type: 'global' },
-      },
-    ],
-    goals: [], priorities: [], rules: [],
-    knowledge: [
-      { id: 'project-1', content: 'Project uses React.', recordClass: 'memory', kind: 'project_fact', status: 'active', scope: { type: 'global' }, confidence: 1, importance: 0.8 },
-      { id: 'workspace-1', content: 'Workspace uses pnpm.', recordClass: 'memory', kind: 'workspace_fact', status: 'active', scope: { type: 'global' }, confidence: 1, importance: 0.7 },
-    ],
-    maintenance: { lastRun: null },
-    settings: { memoryEnabled: true, showMemoryReferences: true, sensitiveWritePolicy: 'confirm' },
-    counts: { activeAssertions: 2, reviewAssertions: 1, activeGoals: 0, activePriorities: 0, activeKnowledge: 2 },
-  },
-}));
-
-vi.mock('swr', () => ({
-  default: useSWR,
-}));
-vi.mock('@/features/work-discovery/understanding-status-button', () => ({
-  UnderstandingStatusButton: () => null,
-}));
-
 import { UserModelPage } from '../user-model-page';
 
-beforeAll(() => {
-  class TestResizeObserver implements ResizeObserver {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
+const mockTree = {
+  memoryDir: '/Users/tester/.xopc/memory',
+  profile: {
+    docId: 'profile',
+    relPath: 'PROFILE.md',
+    kind: 'profile',
+    title: '关于你',
+    scopeType: 'global',
+    scopeId: '',
+    summary: '核心画像',
+    contentHash: 'h1',
+    lineCount: 16,
+    charCount: 320,
+    entryCount: 2,
+    updatedAt: Date.now(),
+    indexedAt: Date.now(),
+  },
+  projects: [
+    {
+      docId: 'project-xopc',
+      relPath: 'projects/xopc.md',
+      kind: 'project',
+      title: 'xopc 项目',
+      scopeType: 'project',
+      scopeId: 'xopc',
+      summary: '架构决策与发布规范',
+      contentHash: 'h2',
+      lineCount: 12,
+      charCount: 240,
+      entryCount: 1,
+      updatedAt: Date.now(),
+      indexedAt: Date.now(),
+    },
+  ],
+  topics: [],
+  agents: [],
+  journals: [],
+  archives: [],
+  recentRevisionCount: 2,
+  totalEntries: 3,
+  profileCharLimit: 2500,
+};
+
+const mockProfileDoc = {
+  docId: 'profile',
+  relPath: 'PROFILE.md',
+  frontmatter: {
+    id: 'profile',
+    title: '关于你',
+    kind: 'profile',
+    scope: 'global',
+    scopeType: 'global',
+    scopeId: '',
+    summary: '核心画像',
+    updated: '2026-12-12',
+  },
+  narrativeSummary: '你是 Alex，全栈架构师，喜欢先给结论再给代码的中文回复风格。',
+  sections: [
+    { title: 'AI 眼中的你', lineStart: 10, lineEnd: 11, bodyText: '你是 Alex...', entries: [] },
+    {
+      title: '协作偏好与规则',
+      lineStart: 13,
+      lineEnd: 16,
+      bodyText: '',
+      entries: [
+        {
+          entryKey: 'e1',
+          docId: 'profile',
+          sectionTitle: '协作偏好与规则',
+          lineStart: 14,
+          lineEnd: 14,
+          entryDate: '2026-12-10',
+          pinned: true,
+          isHardRule: false,
+          checked: null,
+          origin: 'explicit',
+          rawText: '- [2026-12-10] [置顶] 技术讨论先给结论再给代码',
+          cleanText: '技术讨论先给结论再给代码',
+          normalizedHash: 'nh1',
+        },
+      ],
+    },
+  ],
+  entries: [],
+  rawMarkdown: '---\nid: profile\ntitle: 关于你\n---\n\n## AI 眼中的你\n你是 Alex\n',
+  contentHash: 'h1',
+  lineCount: 16,
+  charCount: 320,
+  updatedAt: Date.now(),
+};
+
+const mockRevisions = [
+  {
+    revisionId: 'rev-1',
+    batchId: 'b1',
+    docId: 'profile',
+    relPath: 'PROFILE.md',
+    docTitle: '关于你',
+    actor: 'agent_tool',
+    action: 'update',
+    summary: '新增偏好：先给结论再给代码',
+    diffUnified: '--- a/PROFILE.md\n+++ b/PROFILE.md\n@@ -1,1 +1,2 @@\n+- [2026-12-10] 技术讨论先给结论再给代码',
+    createdAt: Date.now(),
+  },
+];
+
+async function flush() {
+  for (let i = 0; i < 6; i++) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
   }
-
-  globalThis.ResizeObserver = TestResizeObserver;
-});
-
-function HeaderEnd() {
-  const end = usePageHeaderStore((state) => state.end);
-  return <header data-testid="header-end">{end}</header>;
 }
 
-function RouterState() {
-  const location = useLocation();
-  const navigate = useNavigate();
-  return (
-    <div>
-      <output data-testid="router-location">{`${location.pathname}${location.search}`}</output>
-      <button type="button" data-testid="router-back" onClick={() => navigate(-1)}>Back</button>
-    </div>
-  );
-}
-
-describe('UserModelPage summary navigation', () => {
+describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
   let container: HTMLDivElement;
   let root: Root;
 
-  beforeEach(async () => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-    useLocaleStore.setState({ language: 'en' });
-    useSWR.mockImplementation((key: string | null) => ({
-      data: key?.startsWith('/api/knowledge-memory') ? { items: model.knowledge } : key ? model : undefined,
-      isLoading: false, isValidating: false, mutate,
-    }));
-    usePageHeaderStore.getState().clearPageHeader();
+  beforeEach(() => {
     container = document.createElement('div');
-    document.body.append(container);
+    document.body.appendChild(container);
     root = createRoot(container);
-    await act(async () => root.render(
-      <MemoryRouter initialEntries={['/user-model']}>
-        <HeaderEnd />
-        <UserModelPage />
-        <RouterState />
-      </MemoryRouter>,
-    ));
+    useLocaleStore.setState({ language: 'zh' });
+    vi.restoreAllMocks();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url.includes('/api/memory/tree')) {
+        return new Response(JSON.stringify(mockTree), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/memory/docs/profile')) {
+        return new Response(JSON.stringify({ doc: mockProfileDoc }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/memory/revisions')) {
+        return new Response(JSON.stringify({ revisions: mockRevisions }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/user-model?view=about')) {
+        return new Response(JSON.stringify({ settings: { memoryEnabled: true, showMemoryReferences: true, sensitiveWritePolicy: 'confirm' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
   });
 
   afterEach(() => {
-    act(() => root.unmount());
-    container.remove();
-    usePageHeaderStore.getState().clearPageHeader();
-    vi.clearAllMocks();
-  });
-
-  function click(label: string) {
-    const button = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
-      .find((candidate) => candidate.textContent?.trim() === label);
-    expect(button).toBeDefined();
-    return act(async () => button?.click());
-  }
-
-  it('shows only collaboration preferences and actionable controls in the overview', () => {
-    expect(container.textContent).toContain('Set current focus');
-    expect(container.textContent).toContain('Add preference');
-    expect(container.textContent).toContain('Prefers visual summaries.');
-    expect(container.textContent).toContain('Inferred by xopc');
-    expect(container.textContent).not.toContain('Builds developer tools.');
-    expect(container.textContent).not.toContain('May be preparing a launch.');
-    expect(container.textContent).not.toContain('Project uses React.');
-    expect(useSWR.mock.calls.some(([key]) => key?.startsWith('/api/knowledge-memory'))).toBe(false);
-  });
-
-  it('provides a Markdown view of the collaboration notes', async () => {
-    await click('View Markdown');
-    const markdown = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown"]');
-    expect(markdown?.value).toContain('- Prefers visual summaries. (learned by xopc)');
-    expect(markdown?.value).not.toContain('Project uses React.');
-    expect(markdown?.readOnly).toBe(true);
-  });
-
-  it('searches personal details and lets the user recover from an empty result', async () => {
-    await click('View personal understanding');
-    const input = container.querySelector<HTMLInputElement>('input[placeholder="Search memories"]');
-    expect(input).not.toBeNull();
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'unmatched');
-      input?.dispatchEvent(new Event('input', { bubbles: true }));
+    act(() => {
+      root.unmount();
     });
-    expect(container.querySelector('[data-testid="router-location"]')?.textContent).toContain('search=unmatched');
-    expect(container.textContent).toContain('No matching details.');
-    await click('Clear filters');
-    expect(container.textContent).toContain('Prefers visual summaries.');
-    expect(container.querySelector('[data-testid="router-location"]')?.textContent).not.toContain('search=');
+    container.remove();
   });
 
-  it('loads work memory on demand from data and privacy', async () => {
-    const headerPrivacy = container.querySelector<HTMLButtonElement>('[data-testid="header-end"] button');
-    expect(headerPrivacy?.getAttribute('aria-label')).toBe('Data & privacy');
-    expect(container.querySelector('nav')).toBeNull();
-    await act(async () => headerPrivacy?.click());
-    expect(container.querySelector('[data-testid="router-location"]')?.textContent).toBe('/user-model?tab=privacy');
-    expect(useSWR.mock.calls.some(([key]) => key?.startsWith('/api/knowledge-memory'))).toBe(false);
-    const manage = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
-      .find((button) => button.textContent?.includes('Manage work memory'));
-    await act(async () => manage?.click());
-    expect(container.querySelector('[data-testid="router-location"]')?.textContent).toBe('/user-model?tab=work');
-    expect(useSWR.mock.calls.some(([key]) => key === '/api/knowledge-memory?view=manage')).toBe(true);
-    expect(container.textContent).toContain('Project uses React.');
-    expect(container.textContent).not.toContain('Prefers visual summaries.');
-    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="router-back"]')?.click());
-    expect(container.querySelector('[data-testid="router-location"]')?.textContent).toBe('/user-model?tab=privacy');
+  it('renders dual-pane Modified Option A with AI portrait, quick-correction box, card view, and 1-click Markdown toggle', async () => {
+    await act(async () => {
+      root.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+          <MemoryRouter initialEntries={['/user-model']}>
+            <UserModelPage />
+          </MemoryRouter>
+        </SWRConfig>,
+      );
+    });
+    await flush();
+
+    expect(container.textContent).toContain('AI 眼中的你');
+    expect(container.textContent).toContain('你是 Alex');
+    expect(container.textContent).toContain('技术讨论先给结论再给代码');
+    expect(container.textContent).toContain('xopc 项目');
+
+    const mdBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('Markdown 源码'));
+    expect(mdBtn).toBeTruthy();
+    await act(async () => {
+      mdBtn!.click();
+    });
+    const textarea = container.querySelector('textarea');
+    expect(textarea?.value).toContain('id: profile');
   });
 
-  it('keeps the Loopi brand mark for the profile identity', () => {
-    const mark = container.querySelector('[data-testid="overview-hero"] [data-loopi="ceramic-v4"]');
-    expect(mark?.getAttribute('data-mood')).toBe('listen');
-  });
+  it('shows revision timeline with expandable red/green diff and revert button', async () => {
+    await act(async () => {
+      root.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+          <MemoryRouter initialEntries={['/user-model?pane=timeline']}>
+            <UserModelPage />
+          </MemoryRouter>
+        </SWRConfig>,
+      );
+    });
+    await flush();
 
-  it('lets the user set a current focus from the empty state', async () => {
-    const setFocus = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
-      .find((button) => button.textContent?.includes('Set current focus'));
-    expect(setFocus).toBeDefined();
-
-    await act(async () => setFocus?.click());
-
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Set current focus');
-    expect(document.querySelector<HTMLInputElement>('input[placeholder="What matters most right now?"]'))
-      .not.toBeNull();
-    expect(document.querySelector('input[type="date"]')).toBeNull();
-    const dateTrigger = document.querySelector<HTMLButtonElement>('button[aria-label="Focus through"]');
-    expect(dateTrigger).not.toBeNull();
-
-    await act(async () => dateTrigger?.click());
-
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-    expect(dialog?.className).not.toContain('overflow-hidden');
-    expect(dialog?.querySelector('form')?.className).toContain('overflow-hidden');
-    expect(dialog?.querySelector('[role="grid"]')).not.toBeNull();
-  });
-
-  it('offers a searchable timezone picker in the profile editor', async () => {
-    const editProfile = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
-      .find((button) => button.textContent?.includes('Edit basics'));
-    await act(async () => editProfile?.click());
-
-    const timezone = document.querySelector<HTMLButtonElement>('button[aria-label="Timezone"]');
-    expect(timezone?.textContent).toContain('Asia/Shanghai');
-    await act(async () => timezone?.click());
-
-    const search = document.querySelector<HTMLInputElement>('input[aria-label="Search timezones…"]');
-    expect(search).not.toBeNull();
-    const scrollRegion = document.querySelector<HTMLElement>('[data-select-scroll-region]');
-    expect(scrollRegion?.className).toContain('overflow-y-auto');
-    expect(scrollRegion?.closest('.xopc-dialog-content')).not.toBeNull();
-    const newYork = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
-      .find((button) => button.textContent?.includes('America/New York'));
-    expect(newYork).toBeDefined();
-    await act(async () => newYork?.click());
-
-    expect(document.querySelector<HTMLButtonElement>('button[aria-label="Timezone"]')?.textContent)
-      .toContain('America/New_York');
-  });
-
-  it('places refresh in the shell header instead of the page footer', async () => {
-    const headerRefresh = container.querySelector<HTMLButtonElement>('[data-testid="header-end"] button[aria-label="Refresh"]');
-    expect(headerRefresh?.textContent).toBe('');
-    expect(headerRefresh?.getAttribute('aria-label')).toBe('Refresh');
-    expect(container.querySelector('footer button')).toBeNull();
-
-    await act(async () => headerRefresh?.click());
-    expect(mutate).toHaveBeenCalledTimes(1);
-    const refreshed = container.querySelector<HTMLButtonElement>('[data-testid="header-end"] button[aria-label="Refreshed"]');
-    expect(refreshed?.getAttribute('aria-label')).toBe('Refreshed');
-    expect(refreshed?.querySelector('.lucide-check')).not.toBeNull();
-  });
-
-  it('returns to the overview through browser history', async () => {
-    await click('View personal understanding');
-    expect(container.querySelector('[data-testid="router-location"]')?.textContent)
-      .toBe('/user-model?tab=understanding');
-    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="router-back"]')?.click());
-    expect(container.querySelector('[data-testid="router-location"]')?.textContent).toBe('/user-model');
-    expect(container.querySelector('[data-testid="overview-hero"]')).not.toBeNull();
-  });
-
-  it('keeps the memory settings and import/export in data and privacy', async () => {
-    await click('Data & privacy');
-    expect(container.textContent).toContain('Your information, under your control');
-    expect(container.textContent).toContain('Import from another AI');
-    expect(container.textContent).toContain('Download my memory');
-    expect(container.querySelectorAll('[role="switch"]')).toHaveLength(2);
-    expect(container.textContent).not.toContain('Coming soon');
+    expect(container.textContent).toContain('新增偏好：先给结论再给代码');
+    expect(container.textContent).toContain('还原');
+    const revBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('新增偏好：先给结论再给代码'));
+    expect(revBtn).toBeTruthy();
+    await act(async () => {
+      revBtn!.click();
+    });
+    expect(container.textContent).toContain('+- [2026-12-10]');
   });
 });

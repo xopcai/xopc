@@ -210,7 +210,7 @@ export class ScrollStitcher {
       };
     }
 
-    const minShift = Math.max(4, Math.floor(bandHeight * 0.02));
+    const minShift = Math.max(4, Math.min(12, Math.floor(bandHeight * 0.015)));
     const maxShift = Math.floor(bandHeight * 0.85);
     let bestShift = 0;
     let bestScore = Number.POSITIVE_INFINITY;
@@ -298,6 +298,68 @@ export class ScrollStitcher {
       totalHeight,
       reachedLimit,
       reason: 'appended',
+    };
+  }
+
+  /**
+   * Builds a compact downsampled RGBA preview directly from stitched chunks without allocating
+   * or PNG-encoding the full-resolution composite image on every capture tick.
+   */
+  buildPreviewRgba(maxWidth = 220, maxHeight = 1400): RgbaFrame | null {
+    const totalHeight = this.stitchedBodyRows + this.footerRows;
+    if (!this.chunks.length || this.width <= 0 || totalHeight <= 0) return null;
+
+    const scale = Math.min(1, maxWidth / this.width, maxHeight / totalHeight);
+    const outW = Math.max(1, Math.round(this.width * scale));
+    const outH = Math.max(1, Math.round(totalHeight * scale));
+    const out = new Uint8Array(outW * outH * 4);
+    const srcRowBytes = this.width * 4;
+
+    const colByteOffsets = new Int32Array(outW);
+    for (let x = 0; x < outW; x += 1) {
+      colByteOffsets[x] = Math.min(this.width - 1, Math.floor((x * this.width) / outW)) * 4;
+    }
+
+    let chunkIdx = 0;
+    let chunkStartRow = 0;
+    let chunkRows = Math.floor(this.chunks[0]!.byteLength / srcRowBytes);
+
+    for (let outY = 0; outY < outH; outY += 1) {
+      const srcY = Math.min(totalHeight - 1, Math.floor((outY * totalHeight) / outH));
+      let srcBuf: Uint8Array;
+      let localRow: number;
+
+      if (srcY < this.stitchedBodyRows) {
+        while (chunkIdx + 1 < this.chunks.length && srcY >= chunkStartRow + chunkRows) {
+          chunkStartRow += chunkRows;
+          chunkIdx += 1;
+          chunkRows = Math.floor(this.chunks[chunkIdx]!.byteLength / srcRowBytes);
+        }
+        srcBuf = this.chunks[chunkIdx]!;
+        localRow = Math.min(Math.max(0, chunkRows - 1), srcY - chunkStartRow);
+      } else if (this.footerChunk && this.footerRows > 0) {
+        srcBuf = this.footerChunk;
+        localRow = Math.min(this.footerRows - 1, srcY - this.stitchedBodyRows);
+      } else {
+        break;
+      }
+
+      const srcRowOff = localRow * srcRowBytes;
+      let dstOff = outY * outW * 4;
+      for (let outX = 0; outX < outW; outX += 1) {
+        const px = srcRowOff + colByteOffsets[outX]!;
+        out[dstOff] = srcBuf[px]!;
+        out[dstOff + 1] = srcBuf[px + 1]!;
+        out[dstOff + 2] = srcBuf[px + 2]!;
+        out[dstOff + 3] = srcBuf[px + 3]!;
+        dstOff += 4;
+      }
+    }
+
+    return {
+      width: outW,
+      height: outH,
+      data: out,
     };
   }
 

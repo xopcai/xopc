@@ -10,7 +10,6 @@ import {
 } from '@xopcai/gateway-contract';
 import type { Context, Hono } from 'hono';
 
-import { parseDiscussionShareOptions } from '../../../../discussions/share-projection.js';
 import {
   HostedNoteVersionConflictError,
   type HostedNotePublicationBuilder,
@@ -215,7 +214,6 @@ export function registerHostedPublicationRoutes(
           expectedNoteVersion: body.expectedNoteVersion,
           attachmentIds: body.attachmentIds,
           description: body.description,
-          discussionOptions: parseDiscussionShareOptions(body.discussionOptions),
         });
         const result = await hostedPublisher.createPublication(snapshot, {
           ttlMs: body.ttlMs ?? 86_400_000,
@@ -261,7 +259,6 @@ export function registerHostedPublicationRoutes(
           expectedNoteVersion: body.expectedNoteVersion,
           attachmentIds: body.attachmentIds ?? previous.attachmentIds,
           description: previous.description ?? undefined,
-          discussionOptions: parseDiscussionShareOptions(body.discussionOptions),
         });
         const result = await hostedPublisher.refreshPublication(previous.id, previous.snapshotRevision, previous.shareUrl, snapshot);
         const binding: HostedShareBinding = {

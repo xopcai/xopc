@@ -188,7 +188,7 @@ export function ChatScheduleDock({
   return (
     <div className="mb-2 space-y-1.5" data-chat-schedule-dock>
       {showDraft && draft ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/40 bg-accent-soft/40 px-3 py-2 text-xs text-fg transition-colors hover:bg-accent-soft/55">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/40 bg-accent-soft px-3 py-2 text-xs text-fg shadow-surface transition-colors hover:border-accent/60">
           <button
             type="button"
             onClick={openDraftSettings}
@@ -250,10 +250,10 @@ export function ChatScheduleDock({
       {hasVisibleSchedule && schedule ? (
         <div
           className={cn(
-            'flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs transition-colors',
-            isActive && 'border-edge bg-surface-panel/95 text-fg hover:bg-surface-hover/50',
-            isPaused && 'border-edge bg-surface-subtle/80 text-fg-muted hover:bg-surface-hover/50',
-            isTerminal && 'border-edge bg-surface-panel/95 text-fg hover:bg-surface-hover/50',
+            'flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs shadow-surface transition-colors',
+            isActive && 'border-edge bg-surface-overlay text-fg hover:bg-surface-hover',
+            isPaused && 'border-edge bg-surface-grouped text-fg-muted hover:bg-surface-hover',
+            isTerminal && 'border-edge bg-surface-overlay text-fg hover:bg-surface-hover',
           )}
         >
           <button

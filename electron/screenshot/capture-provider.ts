@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-import { app, desktopCapturer, nativeImage, screen, type Display, type NativeImage } from 'electron';
+import { app, desktopCapturer, nativeImage, screen, type BrowserWindow, type Display, type NativeImage } from 'electron';
 
 import { createLogger } from '../../src/utils/logger.js';
 
@@ -25,7 +25,12 @@ import {
 } from './linux-helper.js';
 import type { RgbaFrame } from './stitch.js';
 import type { DisplayCaptureFrame, ScreenshotOcrBlock, ScreenshotOcrResponse, ScreenshotRect, SnapWindowRect } from './types.js';
-import { queryWindowsSnapList, runWindowsNativeOcr, sendWindowsWheelScroll } from './windows-helper.js';
+import {
+  WindowsScrollSession,
+  queryWindowsSnapList,
+  runWindowsNativeOcr,
+  sendWindowsWheelScroll,
+} from './windows-helper.js';
 
 const execFileAsync = promisify(execFile);
 const log = createLogger('Screenshot');
@@ -35,6 +40,82 @@ export interface DesktopCaptureBundle {
   frames: DisplayCaptureFrame[];
   windows: SnapWindowRect[];
   isWayland: boolean;
+}
+
+function windowsHelperPath(): string | null {
+  if (process.platform !== 'win32') return null;
+  const candidate = resolveVoiceInputHotkeyHelperPath({
+    platform: 'win32',
+    packaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    mainDir: import.meta.dirname,
+  });
+  if (candidate && existsSync(candidate)) return candidate;
+  const repoCandidate = join(app.getAppPath(), 'dist', 'electron', 'native', 'voice-hotkey-helper.exe');
+  return existsSync(repoCandidate) ? repoCandidate : null;
+}
+
+export function createWindowsScrollSession(): WindowsScrollSession {
+  return new WindowsScrollSession({ helperPath: windowsHelperPath() });
+}
+
+export function toWindowsPhysicalPoint(
+  display: Pick<Display, 'bounds' | 'scaleFactor'>,
+  localX: number,
+  localY: number,
+): { x: number; y: number } {
+  const dipPoint = {
+    x: Math.round(display.bounds.x + localX),
+    y: Math.round(display.bounds.y + localY),
+  };
+  if (typeof screen.dipToScreenPoint === 'function') {
+    const converted = screen.dipToScreenPoint(dipPoint);
+    if (converted && Number.isFinite(converted.x) && Number.isFinite(converted.y)) {
+      return { x: Math.round(converted.x), y: Math.round(converted.y) };
+    }
+  }
+  const scale = display.scaleFactor > 0 ? display.scaleFactor : 1;
+  return {
+    x: Math.round(dipPoint.x * scale),
+    y: Math.round(dipPoint.y * scale),
+  };
+}
+
+export function toWindowsPhysicalRect(
+  display: Pick<Display, 'bounds' | 'scaleFactor'>,
+  localRect: ScreenshotRect,
+  overlayWindow?: BrowserWindow | null,
+): ScreenshotRect {
+  const dipRect = {
+    x: Math.round(display.bounds.x + localRect.x),
+    y: Math.round(display.bounds.y + localRect.y),
+    width: Math.max(16, Math.round(localRect.width)),
+    height: Math.max(32, Math.round(localRect.height)),
+  };
+  if (typeof screen.dipToScreenRect === 'function') {
+    const converted = screen.dipToScreenRect(overlayWindow ?? null, dipRect);
+    if (
+      converted &&
+      Number.isFinite(converted.x) &&
+      Number.isFinite(converted.y) &&
+      converted.width > 0 &&
+      converted.height > 0
+    ) {
+      return {
+        x: Math.round(converted.x),
+        y: Math.round(converted.y),
+        width: Math.max(16, Math.round(converted.width)),
+        height: Math.max(32, Math.round(converted.height)),
+      };
+    }
+  }
+  const scale = display.scaleFactor > 0 ? display.scaleFactor : 1;
+  return {
+    x: Math.round(dipRect.x * scale),
+    y: Math.round(dipRect.y * scale),
+    width: Math.max(16, Math.round(dipRect.width * scale)),
+    height: Math.max(32, Math.round(dipRect.height * scale)),
+  };
 }
 
 function macHelperPath(): string | null {
@@ -575,23 +656,32 @@ export function isAutoScrollSupported(): boolean {
   return false;
 }
 
+export function computeWindowsWheelDelta(captureHeight: number): number {
+  if (captureHeight < 300) return -120;
+  if (captureHeight < 600) return -240;
+  return -360;
+}
+
 export async function sendPlatformAutoScrollStep(
   displayId: number,
   localRect: ScreenshotRect,
   signal?: AbortSignal,
+  anchorLocal?: { x: number; y: number },
 ): Promise<boolean> {
   const display = screen.getAllDisplays().find((d) => d.id === displayId);
   if (!display) return false;
-  const centerX = display.bounds.x + localRect.x + localRect.width / 2;
-  const centerY = display.bounds.y + localRect.y + localRect.height / 2;
+  const localX = anchorLocal ? anchorLocal.x : localRect.x + localRect.width / 2;
+  const localY = anchorLocal ? anchorLocal.y : localRect.y + localRect.height / 2;
+  const centerX = display.bounds.x + localX;
+  const centerY = display.bounds.y + localY;
 
   if (process.platform === 'darwin') {
     return sendMacWheelScroll(centerX, centerY, -120, signal);
   }
   if (process.platform === 'win32') {
-    const physX = display.bounds.x * display.scaleFactor + (localRect.x + localRect.width / 2) * display.scaleFactor;
-    const physY = display.bounds.y * display.scaleFactor + (localRect.y + localRect.height / 2) * display.scaleFactor;
-    return sendWindowsWheelScroll(physX, physY, -240, signal);
+    const phys = toWindowsPhysicalPoint(display, localX, localY);
+    const delta = computeWindowsWheelDelta(localRect.height);
+    return sendWindowsWheelScroll(phys.x, phys.y, delta, signal, windowsHelperPath());
   }
   if (process.platform === 'linux') {
     return sendLinuxX11WheelScroll(centerX, centerY, 'down', signal);

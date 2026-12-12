@@ -1,4 +1,4 @@
-import { clarificationChoiceReceiptSchema, ProactiveProvenanceSchema } from '@xopcai/gateway-contract';
+import { clarificationChoiceReceiptSchema, normalizeAsyncHandleTrigger, ProactiveProvenanceSchema } from '@xopcai/gateway-contract';
 import { isUserTurnDocument, parseTaskResultDelivery, parseTurnOutcome, readRichUiDelivery, resolveToolActivity } from '@xopcai/gateway-contract';
 
 import type {
@@ -300,9 +300,18 @@ export function sessionWireToUiMessages(raw: readonly unknown[]): Message[] {
 
     if (role === 'task') {
       const trigger = normalizeTaskTrigger(m.taskTrigger);
-      if (trigger) out.push({ role: 'task', content: [], taskTrigger: trigger,
-        ...(m.turnId ? { turnId: m.turnId } : {}),
-        timestamp: typeof m.timestamp === 'number' ? m.timestamp : parseTs(m.timestamp) });
+      if (trigger) {
+        out.push({ role: 'task', content: [], taskTrigger: trigger,
+          ...(m.turnId ? { turnId: m.turnId } : {}),
+          timestamp: typeof m.timestamp === 'number' ? m.timestamp : parseTs(m.timestamp) });
+        continue;
+      }
+      const asyncTrigger = normalizeAsyncHandleTrigger(m.asyncHandleTrigger);
+      if (asyncTrigger) {
+        out.push({ role: 'task', content: [], asyncHandleTrigger: asyncTrigger,
+          ...(m.turnId ? { turnId: m.turnId } : {}),
+          timestamp: typeof m.timestamp === 'number' ? m.timestamp : parseTs(m.timestamp) });
+      }
       continue;
     }
 

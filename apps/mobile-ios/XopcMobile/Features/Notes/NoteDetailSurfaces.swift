@@ -4,46 +4,89 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension NoteDetailView {
-    // MARK: - Reading & Editing Surfaces
+    // MARK: - Unified Note Canvas (Editing & Reading Surfaces)
 
     var editingSurface: some View {
-        NoteRichCanvasView(
-            title: $title,
-            markdown: $markdown,
-            configuration: configuration,
-            noteID: activeNoteID,
-            attachments: note?.attachments ?? [],
-            initialFocusBlock: initialFocusBlock,
-            externalRevision: externalEditorRevision,
-            undoTrigger: undoTrigger,
-            redoTrigger: redoTrigger,
-            onHistoryChange: { undo, redo in
-                canUndo = undo
-                canRedo = redo
-            },
-            onActiveBlockChange: { idx in
-                activeBlockIndex = idx
-            },
-            onRequestPhoto: { isPickingPhoto = true },
-            onRequestScan: { isScanningDocument = true },
-            onRequestVoiceClip: { isRecordingVoiceClip = true },
-            onRequestFile: { isImportingFile = true },
-            onOpenAttachment: { attachment in Task { await openAttachmentPreview(attachment) } },
-            onDismissEditing: { finishEditing() }
-        )
-        .overlay(alignment: .top) {
-            if isUploadingMedia {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("正在插入附件…")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(mobileTheme.foreground)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: .capsule)
+        VStack(spacing: 0) {
+            if recordingCapture.isActive || recordingCapture.displayError != nil {
+                NoteRecordingLiveBanner(
+                    controller: recordingCapture,
+                    onTogglePause: { recordingCapture.togglePause() },
+                    onFinish: { Task { await finishActiveRecordingClip() } },
+                    onCancel: { Task { await cancelActiveRecordingClip() } }
+                )
+                .padding(.horizontal, 16)
                 .padding(.top, 8)
+                .padding(.bottom, 4)
             }
+
+            NoteRichCanvasView(
+                title: $title,
+                markdown: $markdown,
+                configuration: configuration,
+                noteID: activeNoteID,
+                attachments: note?.attachments ?? [],
+                initialFocusBlock: initialFocusBlock,
+                externalRevision: externalEditorRevision,
+                undoTrigger: undoTrigger,
+                redoTrigger: redoTrigger,
+                onHistoryChange: { undo, redo in
+                    canUndo = undo
+                    canRedo = redo
+                },
+                onActiveBlockChange: { idx in
+                    activeBlockIndex = idx
+                },
+                onRequestPhoto: { isPickingPhoto = true },
+                onRequestScan: { isScanningDocument = true },
+                onRequestVoiceClip: { Task { await startNewRecordingClip() } },
+                onRequestFile: { isImportingFile = true },
+                onOpenAttachment: { attachment in Task { await openAttachmentPreview(attachment) } },
+                onDismissEditing: { finishEditing() }
+            )
+            .overlay(alignment: .top) {
+                if isUploadingMedia {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在插入附件…")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(mobileTheme.foreground)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: .capsule)
+                    .padding(.top, 8)
+                }
+            }
+        }
+    }
+
+    var newRecordingCanvasSurface: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                if let noteID = activeNoteID {
+                    recordingsSection(noteID: noteID)
+                } else if recordingCapture.isActive || recordingCapture.displayError != nil {
+                    NoteRecordingLiveBanner(
+                        controller: recordingCapture,
+                        onTogglePause: { recordingCapture.togglePause() },
+                        onFinish: { Task { await finishActiveRecordingClip() } },
+                        onCancel: { Task { await cancelActiveRecordingClip() } }
+                    )
+                }
+
+                Text("轻点此处记录手记…")
+                    .foregroundStyle(mobileTheme.tertiary)
+                    .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { enterEditing(blockIndex: 0) }
+                    .accessibilityIdentifier("note-empty-canvas-tap")
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 32)
+            .frame(maxWidth: 740, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -53,11 +96,9 @@ extension NoteDetailView {
                 VStack(alignment: .leading, spacing: 18) {
                     noteHeader(note)
 
-                    if isVoiceNote {
-                        voiceReadingContent(note)
-                    } else {
-                        noteMarkdownReadingCanvas(note)
-                    }
+                    recordingsSection(noteID: note.id)
+
+                    noteMarkdownReadingCanvas(note)
 
                     let attachments = remainingAttachments(in: note)
                     if !attachments.isEmpty {
@@ -77,68 +118,49 @@ extension NoteDetailView {
         }
     }
 
-    private func voiceReadingContent(_ note: NoteDetail) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            SegmentedTabs(
-                options: VoiceNoteTab.allCases.map {
-                    SegmentOption(id: $0, title: $0.title, accessibilityID: "voice-note-tab-\($0.rawValue)")
-                },
-                selected: voiceTab,
-                label: "语音笔记视图",
-                swipeToSelect: true
-            ) { nextTab in
-                voiceTab = nextTab
-            }
-            .padding(.top, 2)
-
-            voiceTabBody(note)
-        }
-        .pageSelectionSwipe(VoiceNoteTab.allCases, selected: voiceTab) { nextTab in
-            voiceTab = nextTab
-        }
-    }
-
     @ViewBuilder
-    private func voiceTabBody(_ note: NoteDetail) -> some View {
-        switch voiceTab {
-        case .summary:
-            if let discussion {
-                DiscussionProcessingSection(
-                    detail: discussion,
-                    isRetrying: isRetryingDiscussion,
-                    retryUsesLocalAudio: hasLocalRecording && discussion.discussion.failureStage == "audio_upload",
-                    displayMode: .summary,
-                    onRetry: { Task { await triggerDiscussionRetry() } }
-                )
-            } else {
-                Text("暂无讨论纪要")
-                    .foregroundStyle(mobileTheme.secondary)
-            }
-        case .transcript:
-            if let discussion {
-                DiscussionProcessingSection(
-                    detail: discussion,
-                    isRetrying: isRetryingDiscussion,
-                    retryUsesLocalAudio: hasLocalRecording && discussion.discussion.failureStage == "audio_upload",
-                    displayMode: .transcript,
-                    onSeekTimestamp: { seconds in
-                        if let audio = originalRecording(in: note) {
-                            voicePlayback.seekAndPlay(
-                                configuration: configuration,
-                                noteID: note.id,
-                                attachment: audio,
-                                seconds: seconds
-                            )
+    func recordingsSection(noteID: String) -> some View {
+        let hasLiveBanner = recordingCapture.isActive || recordingCapture.displayError != nil
+        let readyRecordings = recordings.filter(\.isReady)
+        if hasLiveBanner || !recordings.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                if hasLiveBanner {
+                    NoteRecordingLiveBanner(
+                        controller: recordingCapture,
+                        onTogglePause: { recordingCapture.togglePause() },
+                        onFinish: { Task { await finishActiveRecordingClip() } },
+                        onCancel: { Task { await cancelActiveRecordingClip() } }
+                    )
+                }
+
+                if !recordings.isEmpty {
+                    NoteRecordingsBar(
+                        configuration: configuration,
+                        noteID: noteID,
+                        recordings: recordings,
+                        selectedRecordingID: $selectedRecordingID,
+                        playback: recordingPlayback,
+                        isRecordingActive: recordingCapture.isActive,
+                        onAppendClip: { Task { await startNewRecordingClip() } },
+                        onOpenTranscript: { clip in transcriptSheetRecording = clip },
+                        onRequestDelete: { clip in pendingDeleteRecording = clip }
+                    )
+                }
+
+                if showPostRecordingSuggestions, !readyRecordings.isEmpty, !recordingCapture.isActive {
+                    NoteRecordingSuggestionStrip(
+                        isOpeningChat: isOpeningChat,
+                        onSelect: { action in
+                            Task { await openNoteChat(initialPrompt: action.initialPrompt()) }
+                        },
+                        onDismiss: {
+                            MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                                showPostRecordingSuggestions = false
+                            }
                         }
-                    },
-                    onRetry: { Task { await triggerDiscussionRetry() } }
-                )
-            } else {
-                Text("暂无逐字稿")
-                    .foregroundStyle(mobileTheme.secondary)
+                    )
+                }
             }
-        case .notes:
-            noteMarkdownReadingCanvas(note)
         }
     }
 

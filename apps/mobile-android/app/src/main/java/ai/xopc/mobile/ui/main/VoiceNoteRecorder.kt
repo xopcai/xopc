@@ -1,10 +1,9 @@
 package ai.xopc.mobile.ui.main
 
-import ai.xopc.mobile.gateway.VOICE_BYTES_PER_MS
-import ai.xopc.mobile.gateway.VOICE_CHUNK_BYTES
-import ai.xopc.mobile.gateway.VOICE_RECORD_LIMIT_BYTES
-import ai.xopc.mobile.gateway.VOICE_SAMPLE_RATE
-import ai.xopc.mobile.gateway.voiceWav
+import ai.xopc.mobile.gateway.NOTE_RECORDING_BYTES_PER_MS
+import ai.xopc.mobile.gateway.NOTE_RECORDING_MAX_PCM_BYTES
+import ai.xopc.mobile.gateway.NOTE_RECORDING_SAMPLE_RATE
+import ai.xopc.mobile.gateway.noteRecordingWavHeader
 import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -12,36 +11,52 @@ import android.media.MediaRecorder
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.io.File
+import java.io.RandomAccessFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal class VoicePcmChunks {
-  private val pcm = ByteArray(VOICE_CHUNK_BYTES)
-  private var size = 0
-  var bytes = 0
-    private set
-  val atLimit get() = bytes >= VOICE_RECORD_LIMIT_BYTES
+internal data class FinishedAudioClip(
+  val file: File,
+  val durationMs: Long,
+)
 
-  fun append(frame: ByteArray): ByteArray? {
-    val count = minOf(frame.size, VOICE_RECORD_LIMIT_BYTES - bytes)
-    if (count == 0) return null
-    check(count <= VOICE_CHUNK_BYTES - size)
-    frame.copyInto(pcm, size, endIndex = count)
-    size += count
-    bytes += count
-    return if (size == VOICE_CHUNK_BYTES) takeTail() else null
+internal class WavCaptureWriter(private val file: File, private val maxPcmBytes: Int = NOTE_RECORDING_MAX_PCM_BYTES) {
+  private val raf = RandomAccessFile(file, "rw")
+  var pcmBytes: Int = 0
+    private set
+  val atLimit: Boolean get() = pcmBytes >= maxPcmBytes
+  val durationMs: Long get() = (pcmBytes.toLong() / NOTE_RECORDING_BYTES_PER_MS).coerceAtLeast(0L)
+
+  init {
+    raf.setLength(0L)
+    raf.write(noteRecordingWavHeader(0))
   }
 
-  fun takeTail(): ByteArray? {
-    if (size == 0) return null
-    return voiceWav(pcm, size).also { size = 0 }
+  fun append(frame: ByteArray, length: Int = frame.size): Int {
+    val allowed = minOf(length, maxPcmBytes - pcmBytes)
+    if (allowed <= 0) return 0
+    raf.write(frame, 0, allowed)
+    pcmBytes += allowed
+    return allowed
+  }
+
+  fun finish(): Long {
+    raf.seek(0L)
+    raf.write(noteRecordingWavHeader(pcmBytes))
+    raf.close()
+    return durationMs
+  }
+
+  fun abort() {
+    runCatching { raf.close() }
+    file.delete()
   }
 }
 
@@ -51,32 +66,45 @@ internal class VoiceNoteRecorder(private val scope: CoroutineScope) {
   var saveFailed by mutableStateOf(false)
     private set
   @Volatile private var durationBytes = 0
-  val elapsedSeconds get() = durationBytes / (VOICE_BYTES_PER_MS * 1000)
+  @Volatile private var finishedClip: FinishedAudioClip? = null
+  val elapsedMs: Long get() = durationBytes.toLong() / NOTE_RECORDING_BYTES_PER_MS
+  val elapsedSeconds: Int get() = (elapsedMs / 1_000L).toInt()
   private val command = MutableStateFlow("idle")
   private var job: Job? = null
 
   @SuppressLint("MissingPermission")
-  fun start(store: suspend (Int, ByteArray) -> Unit, stream: (ByteArray) -> Unit) {
+  fun start(cacheDir: File, onAudioFrame: (ByteArray, Double) -> Unit) {
     check(job?.isActive != true)
     ai.xopc.mobile.playback.MusicPlayback.pause()
+    finishedClip?.file?.delete()
+    finishedClip = null
     saveFailed = false
     phase = "recording"
     command.value = phase
     durationBytes = 0
     job = scope.launch {
       try {
-        withContext(Dispatchers.IO) {
-          val min = AudioRecord.getMinBufferSize(VOICE_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT)
+        val clip = withContext(Dispatchers.IO) {
+          val min = AudioRecord.getMinBufferSize(
+            NOTE_RECORDING_SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+          )
           check(min > 0) { "AUDIO_UNAVAILABLE" }
-          val mic = AudioRecord(MediaRecorder.AudioSource.MIC, VOICE_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 2560))
-          val chunks = VoicePcmChunks()
+          val mic = AudioRecord(
+            MediaRecorder.AudioSource.MIC,
+            NOTE_RECORDING_SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            maxOf(min, 2560),
+          )
+          val outputFile = File.createTempFile("note-recording-", ".wav", cacheDir)
+          val writer = WavCaptureWriter(outputFile)
           val frame = ByteArray(640)
-          var sequence = 0
+          var completed: FinishedAudioClip? = null
           try {
             check(mic.state == AudioRecord.STATE_INITIALIZED)
-            while (!chunks.atLimit) {
+            while (!writer.atLimit) {
               when (command.value) {
                 "paused" -> {
                   if (mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) mic.stop()
@@ -92,37 +120,42 @@ internal class VoiceNoteRecorder(private val scope: CoroutineScope) {
               }
               val read = mic.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
               check(read >= 0) { "CAPTURE_FAILED" }
-              if (read != frame.size || command.value != "recording") continue
-              val wav = chunks.append(frame)
-              durationBytes = chunks.bytes
-              stream(frame)
-              if (wav != null) {
-                try {
-                  store(sequence, wav)
-                  sequence++
-                } catch (error: Exception) {
-                  saveFailed = true
-                  throw error
-                }
+              if (read <= 0 || command.value != "recording") continue
+              val offsetMs = writer.durationMs.toDouble()
+              val written = try {
+                writer.append(frame, read)
+              } catch (error: Exception) {
+                saveFailed = true
+                throw error
+              }
+              if (written > 0) {
+                durationBytes = writer.pcmBytes
+                val slice = if (written == frame.size) frame.copyOf() else frame.copyOfRange(0, written)
+                onAudioFrame(slice, offsetMs)
               }
             }
+            if (!saveFailed && command.value != "discarding" && writer.pcmBytes > 0) {
+              val finalDurationMs = writer.finish()
+              completed = FinishedAudioClip(outputFile, finalDurationMs)
+            } else {
+              writer.abort()
+            }
+          } catch (error: Throwable) {
+            writer.abort()
+            throw error
           } finally {
             try {
               if (mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) mic.stop()
             } finally {
               mic.release()
-              if (!saveFailed && command.value != "discarding") chunks.takeTail()?.let { tail ->
-                try {
-                  withContext(NonCancellable) { store(sequence, tail) }
-                } catch (error: Exception) {
-                  saveFailed = true
-                  throw error
-                }
-              }
             }
           }
+          completed
         }
-        if (phase != "discarding") phase = if (durationBytes > 0) "ready" else "error"
+        finishedClip = clip
+        if (phase != "discarding") {
+          phase = if (clip != null) "ready" else "error"
+        }
       } catch (error: CancellationException) {
         throw error
       } catch (_: Exception) {
@@ -146,13 +179,34 @@ internal class VoiceNoteRecorder(private val scope: CoroutineScope) {
     if (phase == "recording" || phase == "paused") transitionTo("finishing")
   }
 
+  /** Non-suspending abort for Composable disposal: signals the capture loop to delete the temp WAV file. */
+  fun cancel() {
+    if (phase == "recording" || phase == "paused" || phase == "starting") {
+      transitionTo("discarding")
+    }
+    finishedClip?.file?.delete()
+    finishedClip = null
+  }
+
+  fun takeFinishedClip(): FinishedAudioClip? {
+    val clip = finishedClip
+    finishedClip = null
+    return clip
+  }
+
   suspend fun discard() {
     transitionTo("discarding")
     job?.join()
+    finishedClip?.file?.delete()
+    finishedClip = null
     transitionTo("idle")
   }
 
-  fun reset() = transitionTo("idle")
+  fun reset() {
+    finishedClip?.file?.delete()
+    finishedClip = null
+    transitionTo("idle")
+  }
 
   private fun transitionTo(value: String) {
     command.value = value

@@ -343,14 +343,35 @@ export class SelfConfigService {
           : rawTarget.includes('voice') || rawTarget.includes('tts') || rawTarget.includes('stt') ? 'voice'
             : rawTarget.includes('channel') || rawTarget.includes('telegram') || rawTarget.includes('weixin') ? 'channels'
               : 'models');
-      const settingsSection = tier3Match?.[1].settingsSection ?? 'capabilities/models';
+      const settingsPathMap: Record<SetupSceneId, string> = {
+        models: '/settings/capabilities/models',
+        web_search: '/settings/capabilities/search',
+        voice: '/settings/capabilities/models?configure=speech',
+        channels: rawTarget.includes('weixin')
+          ? '/capabilities/channels/weixin'
+          : rawTarget.includes('telegram')
+            ? '/capabilities/channels/telegram'
+            : '/capabilities/channels',
+        computer: '/settings/computer-use',
+        browser: '/settings/agent-browser',
+        mcp: '/capabilities/connectors',
+      };
+      const settingsSection = tier3Match?.[1].settingsSection
+        ?? (scene === 'web_search' ? 'capabilities/search'
+          : scene === 'channels' ? 'capabilities/channels'
+            : scene === 'computer' ? 'computer-use'
+              : 'capabilities/models');
+      const settingsPath = tier3Match?.[1].settingsSection === 'gateway'
+        ? '/settings/gateway'
+        : settingsPathMap[scene];
       return {
         ok: false,
         tier: 3,
         requiresInteraction: true,
         setupScene: scene,
         settingsSection,
-        error: `Credentials and secrets (${secretKey ?? rawTarget}) cannot be modified directly in chat. Start guided setup for scene "${scene}" to open a secure input modal.`,
+        settingsPath,
+        error: `Credentials and secrets (${secretKey ?? rawTarget}) cannot be modified directly in chat. Direct the user to ${settingsPath} to complete configuration securely.`,
       };
     }
 
@@ -620,7 +641,7 @@ export class SelfConfigService {
         const parsed = VoiceTtsPatchSchema.safeParse(rawPatch);
         if (!parsed.success) return { ok: false, tier, error: parsed.error.issues[0]?.message ?? 'Invalid TTS patch' };
         title = 'Voice (TTS) settings';
-        settingsSection = 'capabilities/voice';
+        settingsSection = 'capabilities/models';
         const prevTts = current.messages?.tts;
         const nextTts = {
           enabled: prevTts?.enabled ?? true,
@@ -667,7 +688,7 @@ export class SelfConfigService {
         const parsed = VoiceSttPatchSchema.safeParse(rawPatch);
         if (!parsed.success) return { ok: false, tier, error: parsed.error.issues[0]?.message ?? 'Invalid STT patch' };
         title = 'Voice (STT) settings';
-        settingsSection = 'capabilities/voice';
+        settingsSection = 'capabilities/models';
         const prevStt = current.tools?.media?.audio;
         const nextStt = {
           enabled: prevStt?.enabled ?? false,
@@ -690,7 +711,7 @@ export class SelfConfigService {
         const parsed = CompactionPatchSchema.safeParse(rawPatch);
         if (!parsed.success) return { ok: false, tier, error: parsed.error.issues[0]?.message ?? 'Invalid compaction patch' };
         title = 'Context compaction settings';
-        settingsSection = 'session';
+        settingsSection = 'sessions';
         const prevComp = current.userContext.contextPlanning.compaction;
         const nextComp = { ...prevComp };
         for (const key of ['enabled', 'triggerThreshold', 'recentTurnsPreserve', 'keepRecentTokens', 'qualityGuard'] as const) {
@@ -710,7 +731,7 @@ export class SelfConfigService {
         const parsed = WebSearchPatchSchema.safeParse(rawPatch);
         if (!parsed.success) return { ok: false, tier, error: parsed.error.issues[0]?.message ?? 'Invalid web search patch' };
         title = 'Web search settings';
-        settingsSection = 'capabilities/web-search';
+        settingsSection = 'capabilities/search';
         const prevWeb = current.tools?.web;
         const nextWeb = { ...(prevWeb ?? {}) };
         if (parsed.data.region !== undefined && parsed.data.region !== prevWeb?.region) {
@@ -758,7 +779,7 @@ export class SelfConfigService {
         const parsed = ComputerPatchSchema.safeParse(rawPatch);
         if (!parsed.success) return { ok: false, tier, error: parsed.error.issues[0]?.message ?? 'Invalid computer patch' };
         title = 'Computer Use settings';
-        settingsSection = 'agent-computer';
+        settingsSection = 'computer-use';
         if (parsed.data.enabled !== current.computer.enabled) {
           changes.push({ field: 'computer.enabled', before: String(current.computer.enabled), after: String(parsed.data.enabled) });
           next.computer = { ...next.computer, enabled: parsed.data.enabled };
@@ -771,7 +792,7 @@ export class SelfConfigService {
         if (!parsed.success) return { ok: false, tier, error: parsed.error.issues[0]?.message ?? 'Invalid channel policy patch' };
         const channelKey = target === 'channels.telegram' ? 'telegram' : 'weixin';
         title = `${channelKey === 'telegram' ? 'Telegram' : 'Weixin'} channel policy`;
-        settingsSection = 'channels';
+        settingsSection = 'capabilities/channels';
         const prevChannel = (current.channels?.[channelKey] && typeof current.channels[channelKey] === 'object'
           ? { ...(current.channels[channelKey] as Record<string, unknown>) }
           : {}) as Record<string, unknown>;

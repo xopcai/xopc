@@ -9,6 +9,7 @@ import type {
 } from '@xopcai/gateway-contract';
 import type { Hono } from 'hono';
 
+import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
 import { getExecutionContextAudit, recordExecutionContextFeedback } from '../../../agent/context/audit.js';
 import {
   getKnowledgeItem,
@@ -881,13 +882,60 @@ export function registerUserModelRoutes(authenticated: Hono, deps: Authenticated
     }
     const goals = new Map(listUserGoals().map((item) => [item.id, item]));
     const priorities = new Map(listPriorityWindows().map((item) => [item.id, item]));
-    const resolvedItems = audit.items.flatMap((item) => {
+    const db = getSqliteDatabase();
+    const resolvedItems: Array<{
+      objectType: 'rule' | 'assertion' | 'goal' | 'priority' | 'knowledge';
+      objectId: string;
+      score?: number;
+      reasons: string[];
+      included: boolean;
+      content: string;
+      origin: 'told_by_user' | 'observed' | 'inferred' | 'connected_source';
+      sourceLabel: string;
+      docId?: string;
+      docTitle?: string;
+      relPath?: string;
+      sectionTitle?: string;
+      entryKey?: string;
+      entryDate?: string;
+      sourceRef?: string;
+    }> = [];
+    for (const item of audit.items) {
+      if (item.objectId.startsWith('md:')) {
+        const parts = item.objectId.split(':');
+        const docId = parts[1] ?? '';
+        const entryKey = parts.slice(2).join(':');
+        const row = db.prepare(`
+          SELECT e.entry_key, e.doc_id, e.section_title, e.entry_date, e.origin, e.source_ref, e.clean_text,
+                 d.title AS doc_title, d.rel_path, d.scope_type, d.scope_id
+          FROM memory_entries e
+          JOIN memory_docs d ON d.doc_id = e.doc_id
+          WHERE e.entry_key = ? AND e.doc_id = ?
+        `).get(entryKey, docId) as Record<string, unknown> | undefined;
+        if (!row) continue;
+        const rawOrigin = String(row.origin ?? 'explicit');
+        const origin = rawOrigin === 'explicit' || rawOrigin === 'manual' ? 'told_by_user' : 'observed';
+        resolvedItems.push({
+          ...item,
+          content: String(row.clean_text ?? ''),
+          origin,
+          sourceLabel: `${String(row.doc_title ?? docId)} · ${String(row.section_title ?? '')}`,
+          docId: String(row.doc_id),
+          docTitle: String(row.doc_title ?? docId),
+          relPath: String(row.rel_path ?? ''),
+          sectionTitle: String(row.section_title ?? ''),
+          entryKey: String(row.entry_key),
+          entryDate: row.entry_date ? String(row.entry_date) : undefined,
+          sourceRef: row.source_ref ? String(row.source_ref) : undefined,
+        });
+        continue;
+      }
       const value = item.objectType === 'assertion' ? getUserAssertion(item.objectId)
         : item.objectType === 'knowledge' ? getKnowledgeItem(item.objectId)
           : item.objectType === 'rule' ? getCollaborationRule(item.objectId)
             : item.objectType === 'goal' ? goals.get(item.objectId)
               : priorities.get(item.objectId);
-      if (!value) return [];
+      if (!value) continue;
       const content = 'statement' in value ? value.statement
         : 'content' in value ? value.content
           : 'desiredOutcome' in value ? `${value.title}: ${value.desiredOutcome}`
@@ -897,8 +945,8 @@ export function registerUserModelRoutes(authenticated: Hono, deps: Authenticated
           : value.authority === 'system_inferred' ? 'inferred' : 'observed'
         : item.objectType === 'knowledge' && 'originClass' in value && value.originClass === 'untrusted'
           ? 'connected_source' : 'observed';
-      return [{ ...item, content, origin, sourceLabel: item.objectType }];
-    });
+      resolvedItems.push({ ...item, content, origin, sourceLabel: item.objectType });
+    }
     return c.json({ audit, resolvedItems });
   });
   authenticated.post('/api/turns/:turnId/execution-context/feedback', write, async (c) => {

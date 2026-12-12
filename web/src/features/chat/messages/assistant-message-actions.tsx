@@ -2,6 +2,7 @@ import * as Popover from '@radix-ui/react-popover';
 import {
   Archive,
   ArrowUpRight,
+  BookOpen,
   Check,
   CircleHelp,
   Copy,
@@ -15,7 +16,7 @@ import {
   ThumbsDown,
   ThumbsUp,
 } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
@@ -268,8 +269,34 @@ export function AssistantMessageActions({
     dispatchFillChatComposer(chatLabels.messageFeedbackRepairPrompts[responseFeedbackReason]);
   }, [chatLabels.messageFeedbackRepairPrompts, responseFeedbackReason]);
 
+  const actionsRootRef = useRef<HTMLDivElement | null>(null);
+  const feedbackAbortRef = useRef<AbortController | null>(null);
+  const loadedTurnIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (loadedTurnIdRef.current !== (message.turnId ?? null)) {
+      feedbackAbortRef.current?.abort();
+      feedbackAbortRef.current = null;
+      loadedTurnIdRef.current = null;
+      setResponseFeedbackLoaded(false);
+      setResponseUserContext([]);
+    }
+  }, [message.turnId]);
+
+  useEffect(() => {
+    return () => {
+      feedbackAbortRef.current?.abort();
+      feedbackAbortRef.current = null;
+    };
+  }, []);
+
   const loadResponseFeedback = useCallback(() => {
-    if (!message.turnId || responseFeedbackLoaded || responseFeedbackBusy) return;
+    const turnId = message.turnId;
+    if (!turnId || loadedTurnIdRef.current === turnId || responseFeedbackBusy) return;
+    loadedTurnIdRef.current = turnId;
+    feedbackAbortRef.current?.abort();
+    const controller = new AbortController();
+    feedbackAbortRef.current = controller;
     setResponseFeedbackBusy(true);
     void fetchJson<{
       resolvedItems: Array<{
@@ -279,9 +306,16 @@ export function AssistantMessageActions({
         content: string;
         sourceLabel: string;
         origin: ResponseUserContext['origin'];
+        docId?: string;
+        docTitle?: string;
+        sectionTitle?: string;
+        entryKey?: string;
+        entryDate?: string;
+        sourceRef?: string;
       }>;
-    }>(apiUrl(`/api/turns/${encodeURIComponent(message.turnId)}/execution-context`))
+    }>(apiUrl(`/api/turns/${encodeURIComponent(turnId)}/execution-context`), { signal: controller.signal })
       .then((result) => {
+        if (controller.signal.aborted) return;
         setResponseUserContext(
           result.resolvedItems
             .filter((item) => item.included)
@@ -290,20 +324,49 @@ export function AssistantMessageActions({
               statement: item.content,
               origin: item.origin,
               sourceName: item.sourceLabel,
+              docId: item.docId,
+              docTitle: item.docTitle,
+              sectionTitle: item.sectionTitle,
+              entryKey: item.entryKey,
+              entryDate: item.entryDate,
+              sourceRef: item.sourceRef,
             })),
         );
       })
       .catch(() => undefined)
       .finally(() => {
-        setResponseFeedbackLoaded(true);
-        setResponseFeedbackBusy(false);
+        if (!controller.signal.aborted) {
+          setResponseFeedbackLoaded(true);
+          setResponseFeedbackBusy(false);
+        }
       });
-  }, [message.turnId, responseFeedbackBusy, responseFeedbackLoaded]);
+  }, [message.turnId, responseFeedbackBusy]);
+
+  useEffect(() => {
+    if (!message.turnId || responseFeedbackLoaded) return undefined;
+    const node = actionsRootRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          loadResponseFeedback();
+        }
+      },
+      { rootMargin: '120px 0px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [loadResponseFeedback, message.turnId, responseFeedbackLoaded]);
 
   return (
     <>
       <ChatActionTooltipProvider>
         <div
+          ref={actionsRootRef}
+          onMouseEnter={loadResponseFeedback}
           data-assistant-message-actions
           className={cn(
             assistantActionRowHeight,
@@ -312,10 +375,21 @@ export function AssistantMessageActions({
             'pointer-events-none opacity-0 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100',
             'group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100',
             '[@media(hover:none)_and_(pointer:coarse)]:pointer-events-auto [@media(hover:none)_and_(pointer:coarse)]:opacity-100',
-            (moreActionsOpen || responseFeedbackPromptOpen || responseFeedbackError)
+            (moreActionsOpen || responseFeedbackPromptOpen || responseFeedbackError || responsePersonalContext.length > 0)
               && 'pointer-events-auto opacity-100',
           )}
         >
+          {responsePersonalContext.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setResponseContextOpen(true)}
+              className="mr-1 inline-flex h-7 items-center gap-1 rounded-full border border-edge-subtle bg-surface-panel/90 px-2.5 text-[11px] font-medium text-fg-muted transition-colors hover:border-edge hover:bg-surface-hover hover:text-fg"
+              title={chatLabels.messageWhyThisAnswer}
+            >
+              <BookOpen className="size-3 text-accent-fg" strokeWidth={1.75} aria-hidden />
+              <span>{language === 'zh' ? `参考了 ${responsePersonalContext.length} 条记忆` : `${responsePersonalContext.length} memories`}</span>
+            </button>
+          ) : null}
           <ChatActionTooltip
             label={copyFeedback === 'plain' ? chatLabels.messageCopied : chatLabels.messageCopyPlainText}
           >

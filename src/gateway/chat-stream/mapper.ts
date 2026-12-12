@@ -1,4 +1,4 @@
-import { AgentStreamUiSurfacePayloadSchema, readClarificationPresentation, secretRequestViewSchema } from '@xopcai/gateway-contract';
+import { AgentStreamUiSurfacePayloadSchema, readClarificationPresentation, secretRequestViewSchema, type AsyncHandleTrigger } from '@xopcai/gateway-contract';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { isUserTurnDocument, parseTurnOutcome, resolveToolActivity } from '@xopcai/gateway-contract';
 
@@ -20,6 +20,7 @@ export interface ChatStreamMapperOptions {
   channel: string;
   startsNewBubble?: boolean;
   taskTrigger?: TaskUpdateTrigger;
+  asyncHandleTrigger?: AsyncHandleTrigger;
   /** Public text is visible immediately, independently of tool-call classification. */
   textSurface?: 'conversation';
   /** Optional user turn text used to project human-readable live status copy. */
@@ -227,6 +228,7 @@ export class ChatStreamMapper {
     return [this.make('run_start', { channel: this.opts.channel,
       ...(this.opts.startsNewBubble ? { startsNewBubble: true } : {}),
       ...(this.opts.taskTrigger ? { taskTrigger: this.opts.taskTrigger } : {}),
+      ...(this.opts.asyncHandleTrigger ? { asyncHandleTrigger: this.opts.asyncHandleTrigger } : {}),
       liveStatus })];
   }
 
@@ -246,6 +248,26 @@ export class ChatStreamMapper {
 
   getLastAssistantText(): string {
     return this.currentAssistantText || this.lastAssistantText;
+  }
+
+  getLiveStatusSnapshot() {
+    return this.statusProjector.getNarrationSnapshot();
+  }
+
+  emitNarratedLiveStatus(params: {
+    text: string;
+    ambientText?: string;
+    phase?: import('@xopcai/gateway-contract').LiveExecutionPhase;
+  }): ChatStreamEvent | null {
+    if (this.ended) return null;
+    const liveStatus = this.statusProjector.onNarratedStatus(params);
+    if (!liveStatus) return null;
+    return this.make('progress', {
+      stage: 'narrating',
+      message: '',
+      liveStatus,
+      petFeedback: createPetFeedback('progress'),
+    });
   }
 
   private mapMessageStart(raw: unknown): ChatStreamEvent[] {
@@ -306,9 +328,17 @@ export class ChatStreamMapper {
 
   private appendAssistantText(messageId: string, delta: string): ChatStreamEvent[] {
     if (!delta) return [];
+    const responding = !this.currentAssistantText && delta.trim()
+      ? this.statusProjector.onResponseStart()
+      : undefined;
     const offset = this.currentAssistantText.length;
     this.currentAssistantText += delta;
-    return [this.make('assistant_delta', { messageId, delta, offset })];
+    return [this.make('assistant_delta', {
+      messageId,
+      delta,
+      offset,
+      ...(responding ? { liveStatus: responding } : {}),
+    })];
   }
 
   private mapAssistantTextSnapshot(messageId: string, message: AgentMessage, complete = false): ChatStreamEvent[] {

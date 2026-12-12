@@ -1,6 +1,6 @@
 import { PROACTIVE_MESSAGE_TYPE, ProactiveProvenanceSchema, parseProactiveMessage, readRichUiDelivery, type ProactiveProvenance } from '@xopcai/gateway-contract';
-import { clarificationChoiceReceiptSchema, isUserTurnDocument, parseTurnOutcome, parseTaskResultDelivery, projectBrowserActivityDetails, toolActivityId, stripUserMessageForDisplay, TASK_RESULT_DELIVERY_TYPE,
-  type ClarificationChoiceReceipt, type TaskResultDelivery, type TurnOutcome, type UserTurnDocument } from '@xopcai/gateway-contract';
+import { clarificationChoiceReceiptSchema, isAsyncHandleClientMessageId, isUserTurnDocument, normalizeAsyncHandleTrigger, parseAsyncHandleCompletionMessage, parseTurnOutcome, parseTaskResultDelivery, projectBrowserActivityDetails, toolActivityId, stripUserMessageForDisplay, TASK_RESULT_DELIVERY_TYPE,
+  type AsyncHandleTrigger, type ClarificationChoiceReceipt, type TaskResultDelivery, type TurnOutcome, type UserTurnDocument } from '@xopcai/gateway-contract';
 
 import type { Message } from './types.js';
 import { storedTranscriptEntryId } from '../storage/sqlite/row-mappers.js';
@@ -22,6 +22,7 @@ export interface ClientHistoryMessage {
   role: 'user' | 'assistant' | 'system' | 'task';
   content: string;
   taskTrigger?: TaskUpdateTrigger;
+  asyncHandleTrigger?: AsyncHandleTrigger;
   displayIndex?: number;
   rawContent?: string | unknown[];
   /** Preserve interruption semantics for clients rendering the final reply. */
@@ -128,6 +129,22 @@ function isUiSurfaceContinuation(metadata: unknown): boolean {
 function isDesktopOrBrowserContinuation(metadata: unknown): boolean {
   const clientMessageId = (metadata as { clientMessageId?: unknown } | null)?.clientMessageId;
   return typeof clientMessageId === 'string' && /^(?:browser|computer)-assistance:[0-9a-f-]{36}$/i.test(clientMessageId);
+}
+
+function isAsyncHandleWakeup(metadata: unknown): boolean {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return false;
+  const record = metadata as { clientMessageId?: unknown; asyncHandleTrigger?: unknown };
+  return isAsyncHandleClientMessageId(record.clientMessageId)
+    || normalizeAsyncHandleTrigger(record.asyncHandleTrigger) !== null;
+}
+
+function asyncHandleTriggerFromRow(metadata: unknown, content: string | unknown[]): AsyncHandleTrigger | undefined {
+  const record = metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+    ? metadata as { asyncHandleTrigger?: unknown }
+    : undefined;
+  return normalizeAsyncHandleTrigger(record?.asyncHandleTrigger)
+    ?? parseAsyncHandleCompletionMessage(flattenMessageContent(content))
+    ?? undefined;
 }
 
 function sourceContextDisplayMetadata(metadata: unknown): ClientHistoryMessage['metadata'] {
@@ -439,7 +456,8 @@ export function messagesToClientHistory(
   const out: ClientHistoryMessage[] = [];
   const hiddenTurnIds = new Set(slice.flatMap((message) =>
     ((message.metadata as { hiddenFromClient?: boolean } | undefined)?.hiddenFromClient === true
-      || isUiSurfaceContinuation(message.metadata))
+      || isUiSurfaceContinuation(message.metadata)
+      || isAsyncHandleWakeup(message.metadata))
       && typeof (message as unknown as { turnId?: unknown }).turnId === 'string'
       ? [(message as unknown as { turnId: string }).turnId] : []));
   const assistantTurnIds = new Set(slice.filter((message) => message.role === 'assistant')
@@ -453,13 +471,24 @@ export function messagesToClientHistory(
     }
 
     if (m.role === 'user' || m.role === 'system') {
+      const asyncWakeup = isAsyncHandleWakeup(m.metadata);
       if ((m.metadata as { hiddenFromClient?: boolean } | undefined)?.hiddenFromClient === true
-        || isUiSurfaceContinuation(m.metadata) || isDesktopOrBrowserContinuation(m.metadata)) {
+        || isUiSurfaceContinuation(m.metadata) || isDesktopOrBrowserContinuation(m.metadata) || asyncWakeup) {
         const turnId = (m as { turnId?: string }).turnId;
         const trigger = turnId && assistantTurnIds.has(turnId)
           ? taskTriggerFromMetadata(m.metadata) : undefined;
-        if (trigger) out.push({ role: 'task', turnId, content: '', taskTrigger: trigger,
-          timestamp: parseTimestamp(m.timestamp) });
+        if (trigger) {
+          out.push({ role: 'task', turnId, content: '', taskTrigger: trigger,
+            timestamp: parseTimestamp(m.timestamp) });
+          continue;
+        }
+        if (asyncWakeup && (!turnId || assistantTurnIds.has(turnId))) {
+          const asyncTrigger = asyncHandleTriggerFromRow(m.metadata, m.content);
+          if (asyncTrigger) {
+            out.push({ role: 'task', ...(turnId ? { turnId } : {}), content: '',
+              asyncHandleTrigger: asyncTrigger, timestamp: parseTimestamp(m.timestamp) });
+          }
+        }
         continue;
       }
       const text = flattenMessageContent(m.content);
@@ -719,6 +748,7 @@ function customRowToClientHistory(row: TranscriptStoredRow): ClientHistoryMessag
   const customType = optionalString(r.customType)?.trim();
   if (!customType) return null;
   if (customType === 'secret_resume' || customType === 'secret_request_required') return null;
+  if (customType === 'async_handle_completion' && r.display === false) return null;
   if (customType === 'clarification_answers' && r.display !== false) {
     const details = r.details as { waitId?: unknown; choice?: unknown } | undefined;
     const parsed = clarificationChoiceReceiptSchema.safeParse(details?.choice);
@@ -791,6 +821,7 @@ function customStateRowToClientHistory(row: TranscriptStoredRow): ClientHistoryM
   const customType = optionalString(r.customType)?.trim();
   if (!customType) return null;
   if (customType === 'secret_resume' || customType === 'secret_request_required') return null;
+  if (customType === 'async_handle_completion' && r.display === false) return null;
   if (customType === 'turn_outcome') {
     const outcome = parseTurnOutcome(r.data);
     if (!outcome) return null;
@@ -883,7 +914,8 @@ export function transcriptRowsToClientHistory(
     .map((message) => message.turnId).filter((turnId): turnId is string => Boolean(turnId)));
   const uiSurfaceTurnIds = new Set(rows.flatMap((row) => {
     const message = asHistoryMessageRow(row);
-    return message?.role === 'user' && message.turnId && isUiSurfaceContinuation(message.metadata)
+    return message?.role === 'user' && message.turnId
+      && (isUiSurfaceContinuation(message.metadata) || isAsyncHandleWakeup(message.metadata))
       ? [message.turnId] : [];
   }));
   const out: ClientHistoryMessage[] = [];
@@ -1014,14 +1046,26 @@ export function transcriptRowsToClientHistory(
     }
 
     if (messageRow.role === 'user' || messageRow.role === 'system') {
+      const asyncWakeup = isAsyncHandleWakeup(messageRow.metadata);
       if ((messageRow.metadata as { hiddenFromClient?: boolean } | undefined)?.hiddenFromClient === true
-        || isUiSurfaceContinuation(messageRow.metadata) || isDesktopOrBrowserContinuation(messageRow.metadata)) {
+        || isUiSurfaceContinuation(messageRow.metadata) || isDesktopOrBrowserContinuation(messageRow.metadata) || asyncWakeup) {
         const trigger = messageRow.turnId && assistantTurnIds.has(messageRow.turnId)
           ? taskTriggerFromMetadata(messageRow.metadata)
             ?? opts?.taskUpdateTriggers?.get(messageRow.turnId) : undefined;
-        if (trigger) out.push({ id, turnId: messageRow.turnId, role: 'task', kind: 'message',
-          content: '', taskTrigger: trigger, timestamp: parseTimestampValue(messageRow.timestamp),
-          ...(displayIndex !== undefined ? { displayIndex } : {}) });
+        if (trigger) {
+          out.push({ id, turnId: messageRow.turnId, role: 'task', kind: 'message',
+            content: '', taskTrigger: trigger, timestamp: parseTimestampValue(messageRow.timestamp),
+            ...(displayIndex !== undefined ? { displayIndex } : {}) });
+          continue;
+        }
+        if (asyncWakeup && (!messageRow.turnId || assistantTurnIds.has(messageRow.turnId))) {
+          const asyncTrigger = asyncHandleTriggerFromRow(messageRow.metadata, messageRow.content ?? '');
+          if (asyncTrigger) {
+            out.push({ id, ...(messageRow.turnId ? { turnId: messageRow.turnId } : {}), role: 'task', kind: 'message',
+              content: '', asyncHandleTrigger: asyncTrigger, timestamp: parseTimestampValue(messageRow.timestamp),
+              ...(displayIndex !== undefined ? { displayIndex } : {}) });
+          }
+        }
         continue;
       }
       const transcriptEntryId = messageRow.role === 'user' ? storedTranscriptEntryId(row) : undefined;
