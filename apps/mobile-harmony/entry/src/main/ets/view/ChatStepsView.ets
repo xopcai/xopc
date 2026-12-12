@@ -241,7 +241,8 @@ export struct XopcChatStepsView {
     Row({ space: 10 }) {
       XopcAssistantAvatar({
         extent: 22,
-        activePage: this.animateDots,
+        activePage: this.animateDots && (this.isActivelyRunning || this.stageStatus === 'waiting'),
+        waiting: this.stageStatus === 'waiting',
         agentId: this.agentId,
         appearance: this.agentAppearance,
         avatarReference: this.agentAvatarReference,

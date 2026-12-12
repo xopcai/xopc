@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,6 +91,43 @@ internal fun AssistantAvatar(
   }
 }
 
+internal enum class StarterAvatarActivity { Idle, Working, Waiting, Delivered }
+
+@Composable
+private fun StarterMotionAvatar(atlas: Int, extent: Dp, activity: StarterAvatarActivity, active: Boolean, modifier: Modifier) {
+  val image = ImageBitmap.imageResource(atlas)
+  val enabled = active && rememberMotionAllowed()
+  var frame by remember(atlas) { mutableIntStateOf(0) }
+  var previous by remember(atlas) { mutableStateOf(activity) }
+  LaunchedEffect(atlas, activity, enabled) {
+    val completed = activity == StarterAvatarActivity.Delivered && previous == StarterAvatarActivity.Working
+    previous = activity
+    frame = when (activity) {
+      StarterAvatarActivity.Waiting -> 3
+      StarterAvatarActivity.Working -> 4
+      else -> 0
+    }
+    if (!enabled || activity == StarterAvatarActivity.Waiting) return@LaunchedEffect
+    if (activity == StarterAvatarActivity.Working) {
+      while (true) {
+        for (step in 4..11) { frame = step; delay(170) }
+      }
+    }
+    if (completed) {
+      for (step in 12..15) { frame = step; delay(145) }
+    }
+    while (true) {
+      frame = 0; delay(3600)
+      for (step in listOf(1, 2, 1)) { frame = step; delay(75) }
+    }
+  }
+  Canvas(modifier.size(extent)) {
+    val tile = image.width / 4
+    drawImage(image, srcOffset = IntOffset(frame % 4 * tile, frame / 4 * tile),
+      srcSize = IntSize(tile, tile), dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
+  }
+}
+
 @Composable
 internal fun AgentAvatar(
   avatar: Bitmap?,
@@ -90,9 +138,21 @@ internal fun AgentAvatar(
   modifier: Modifier = Modifier,
   fallbackName: String = agentId,
   working: Boolean = false,
+  waiting: Boolean = false,
+  delivered: Boolean = false,
 ) {
-  val builtInAvatar = builtInAgentAvatar(agentId)
-  if (avatar != null) {
+  val runtime = runtimeAvatar(reference)
+  val builtInAvatar = runtime?.still ?: builtInAgentAvatar(agentId)
+  val atlas = if (reference.isBlank()) starterMotionAtlas(agentId) else runtime?.atlas
+  if (atlas != null && active) {
+    val activity = when {
+      waiting -> StarterAvatarActivity.Waiting
+      working -> StarterAvatarActivity.Working
+      delivered -> StarterAvatarActivity.Delivered
+      else -> StarterAvatarActivity.Idle
+    }
+    StarterMotionAvatar(atlas, extent, activity, active, modifier)
+  } else if (avatar != null && atlas == null) {
     AssistantAvatar(avatar, "custom", extent, active, modifier, working = working)
   } else if (reference.startsWith("xopc:loopi:")) {
     AssistantAvatar(

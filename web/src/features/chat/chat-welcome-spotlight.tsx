@@ -1,6 +1,9 @@
 import { ChevronRight } from 'lucide-react';
 import { memo } from 'react';
 
+import { starterAvatarRole } from '../../../../src/agent/starter-avatar';
+import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
+import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
 import { Loopi } from '@/components/brand/loopi';
 import type {
   WelcomeSpotlightModel,
@@ -11,10 +14,12 @@ import { interaction } from '@/lib/interaction';
 import { useLocaleStore } from '@/stores/locale-store';
 
 export const ChatWelcomeSpotlight = memo(function ChatWelcomeSpotlight({
+  agent,
   spotlight,
   onPickPrompt,
   compact = false,
 }: {
+  agent?: ChatAgentOption;
   spotlight: WelcomeSpotlightModel;
   onPickPrompt: (selection: WelcomeSuggestionSelection) => void;
   compact?: boolean;
@@ -31,7 +36,10 @@ export const ChatWelcomeSpotlight = memo(function ChatWelcomeSpotlight({
           : 'gap-5 pb-6 pt-32 sm:pt-36 [@media(max-height:800px)]:pt-12',
       )}
     >
-      <Loopi
+      {agent && (agent.avatar || agent.execution) ? (
+        <AgentAvatarDisplay agentId={agent.id} avatar={agent.avatar} mood="idle" runtimeBadge={agent.execution} size={compact ? 96 : 112} />
+      ) : <Loopi
+        role={agent && starterAvatarRole(agent.id)}
         className={cn(
           'shrink-0',
           compact
@@ -41,7 +49,7 @@ export const ChatWelcomeSpotlight = memo(function ChatWelcomeSpotlight({
         interactive
         language={language}
         mood="listen"
-      />
+      />}
       <h1 className="max-w-xl text-balance text-xl font-semibold tracking-tight text-fg">
         {spotlight.headline}
       </h1>
