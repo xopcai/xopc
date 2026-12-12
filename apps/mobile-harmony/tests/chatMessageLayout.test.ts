@@ -56,7 +56,7 @@ describe('chat message layout parity', () => {
     expect(generatedMedia).toContain('.wordBreak(WordBreak.BREAK_ALL)');
     expect(assistantLayout).toContain('.backgroundColor(this.colors.assistantBubble).borderRadius(this.colors.corner(20))');
     expect(content).toContain(": this.colors.assistantBubble;");
-    const workspace = chat.slice(chat.indexOf('  chatWorkspace()'), chat.indexOf('  executionDetailSheet()'));
+    const workspace = chat.slice(chat.indexOf('  chatWorkspace()'), chat.indexOf('  messageTimeSeparator('));
     expect(workspace).toContain(".width('100%').height('100%').backgroundColor(this.colors.chat.canvas)");
     expect(workspace).not.toContain('.linearGradient(');
     expect(workspace).toContain(".id('chat-status-bar-background').width('100%').height(this.chatTopInset)");

@@ -103,6 +103,52 @@ describe('compact run transport', () => {
     expect(output).toMatchObject({ payload: { data: { payload: { result: { details: { status: 'waiting', kind: 'approval' } } } } } });
     expect(JSON.stringify(output)).not.toMatch(/private-output|internal-id/);
   });
+  it('forwards redacted liveStatus on run_start, tool_start, tool_end, and progress without leaking raw args', () => {
+    const mapper = new ChatStreamMapper({
+      runId: 'r',
+      conversationId: 'c',
+      channel: 'webchat',
+      userText: 'https://github.com/xopcai/xopc 分析下这个仓库',
+    });
+    const broker = new RealtimeBroker();
+    const startEvents = mapper.start();
+    const compactStart = compactRunEvent(broker.publish('run:r', startEvents[0].type, startEvents[0]));
+    expect(compactStart).toMatchObject({
+      payload: {
+        data: {
+          payload: {
+            liveStatus: {
+              phase: 'analyzing',
+              text: '正在分析代码仓库 xopcai/xopc',
+              ambientText: '正在分析代码仓库',
+            },
+          },
+        },
+      },
+    });
+
+    const toolStart = mapper.map({
+      type: 'tool_execution_start',
+      toolCallId: 't1',
+      toolName: 'exec_command',
+      args: { command: 'TOKEN=ghp_1234567890abcdef pnpm vitest run' },
+    })[0];
+    const compactToolStart = compactRunEvent(broker.publish('run:r', toolStart.type, toolStart));
+    expect(compactToolStart).toMatchObject({
+      payload: {
+        data: {
+          payload: {
+            liveStatus: {
+              phase: 'verifying',
+              text: '正在运行自动化测试',
+              ambientText: '正在验证修改结果',
+            },
+          },
+        },
+      },
+    });
+    expect(JSON.stringify(compactToolStart)).not.toMatch(/TOKEN|ghp_|vitest|"args"/);
+  });
   it.each(['error', 'clarify_request', 'run_end', 'tts_audio', 'review'])('retains %s', type => {
     const event = new RealtimeBroker().publish('run:r', type, { type, payload: { message: 'important' } });
     expect(compactRunEvent(event)).toEqual(event);

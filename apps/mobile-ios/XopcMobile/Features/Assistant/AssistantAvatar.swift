@@ -17,8 +17,9 @@ struct AssistantAvatar: View {
                     .scaledToFill()
                     .frame(width: size, height: size)
                     .clipShape(Circle())
+                    .modifier(WorkingAvatarPulseModifier(active: active && working))
             } else {
-                LoopiIcon(size: size, active: active, working: working, interactive: false)
+                LoopiIcon(size: size, active: active, compact: size < 32, working: working, interactive: false)
             }
         }
         .task(id: AvatarLoadKey(configuration: configuration, agentID: agent?.agentId, appearance: agent?.appearance, revision: agent?.revision)) {
@@ -51,6 +52,7 @@ struct ConfiguredAgentAvatar: View {
     let agent: AgentSummary?
     let size: CGFloat
     let active: Bool
+    var working = false
     var resolveUnconfigured = true
     @State private var picture: UIImage?
 
@@ -58,15 +60,20 @@ struct ConfiguredAgentAvatar: View {
         Group {
             if let picture {
                 Image(uiImage: picture).resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
+                    .modifier(WorkingAvatarPulseModifier(active: active && working))
             } else if agent?.avatar?.hasPrefix("xopc:loopi:") == true {
-                LoopiIcon(size: size, active: active)
+                LoopiIcon(size: size, active: active, compact: size < 32, working: working, interactive: false)
             } else if let name = agent?.builtInAvatar {
                 Image(name).resizable().scaledToFit().frame(width: size, height: size).clipShape(Circle())
-            } else {
+                    .modifier(WorkingAvatarPulseModifier(active: active && working))
+            } else if agent != nil {
                 Text(verbatim: (agent?.localizedName(locale).uppercased().first).map(String.init) ?? "?")
                     .font(size <= 24 ? .caption2.weight(.medium) : .body)
                     .lineLimit(1)
                     .frame(width: size, height: size).background(Color.accentColor.opacity(0.12), in: Circle())
+                    .modifier(WorkingAvatarPulseModifier(active: active && working))
+            } else {
+                LoopiIcon(size: size, active: active, compact: size < 32, working: working, interactive: false)
             }
         }
         .accessibilityHidden(true)
@@ -98,4 +105,25 @@ private struct ConfiguredAvatarKey: Hashable {
     let configuration: GatewayConfiguration
     let agentID: String?
     let reference: String?
+}
+
+private struct WorkingAvatarPulseModifier: ViewModifier {
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var pulsing = false
+
+    private var shouldAnimate: Bool {
+        active && !reduceMotion && scenePhase == .active
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(shouldAnimate && pulsing ? 1.06 : 0.96)
+            .opacity(shouldAnimate && pulsing ? 1.0 : 0.86)
+            .animation(shouldAnimate ? .easeInOut(duration: 1.1).repeatForever(autoreverses: true) : nil, value: pulsing)
+            .onChange(of: shouldAnimate, initial: true) { _, enabled in
+                pulsing = enabled
+            }
+    }
 }

@@ -177,9 +177,18 @@ export interface XopcRun { active: boolean; runId?: string; }
 export interface XopcAbort { runId: string; }
 export interface XopcRename { name: string; }
 export interface XopcStreamToolActivity { id?: string; category?: string; action?: string; status?: string; }
+export interface XopcLiveExecutionStatus {
+  seq: number;
+  phase: string;
+  text: string;
+  ambientText?: string;
+  carouselHints?: string[];
+  ambientHints?: string[];
+  locale?: string;
+}
 export interface XopcStreamPayload { delta?: string; messageId?: string; message?: string; toolName?: string; status?: string;
   kind?: string; surfaceId?: string; operation?: string; revision?: number; messagesV09?: XopcA2uiPacket[];
-  stage?: string; toolCallId?: string; activity?: XopcStreamToolActivity; textSurface?: string;
+  stage?: string; toolCallId?: string; activity?: XopcStreamToolActivity; liveStatus?: XopcLiveExecutionStatus; textSurface?: string;
   offset?: number; deliveries?: XopcProductDelivery[]; generatedMediaId?: string;
   args?: Object; result?: Object; details?: Object; textDelta?: string; presentation?: string;
   command?: string; cwd?: string; exitCode?: number; timedOut?: boolean; diff?: string; review?: XopcContentBlock;
@@ -187,8 +196,6 @@ export interface XopcStreamPayload { delta?: string; messageId?: string; message
 }
 export interface XopcStreamEvent { type: string; runId: string; conversationId: string; payload: XopcStreamPayload; }
 export interface XopcChatTool { id: string; name: string; input?: Object; result?: string; isError?: boolean; status?: string; details?: Object; }
-export interface XopcExecutionStep { id: string; kind: string; category?: string; text?: string; preview?: string; failure?: string; status?: string; }
-export interface XopcExecutionDetail { turnId: string; steps: XopcExecutionStep[]; }
 export interface XopcLiveActivityTool { id: string; kind: string; status: string; toolName?: string; category?: string; action?: string; }
 export interface XopcChatRow { id: string; role: string; text: string; thinking?: string; tools?: string; media?: XopcHistoryMedia[]; refs?: XopcContextRef[];
   a2uiUpdates?: XopcA2uiUpdate[];
@@ -200,6 +207,7 @@ export interface XopcChatRow { id: string; role: string; text: string; thinking?
   toolCalls?: XopcChatTool[]; toolResultId?: string; toolResultError?: boolean; toolResultDetails?: Object;
   blocks?: XopcChatBlock[]; outcome?: XopcTurnOutcome; turnId?: string; live?: boolean; progress?: string; sourceIds?: string[];
   activity?: string; activityTools?: XopcLiveActivityTool[]; activityUpdatedAtMs?: number; executionActivity?: boolean; runStatus?: string;
+  liveStatus?: XopcLiveExecutionStatus;
   textSurface?: string;
 }
 export interface XopcDrawerProfile { profile?: XopcProfileFields; suggestedCallName?: string; }

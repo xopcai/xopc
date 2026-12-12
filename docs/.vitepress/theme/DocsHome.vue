@@ -16,14 +16,14 @@ const copy = computed(() => zh.value ? {
   groups: [
     { title: '对话与个人智能体', description: '从一次对话开始，让背景和偏好持续积累。', links: [['认识 Ada', 'personal-ai'], ['聊天与 Session', 'session'], ['用户理解', 'user-understanding'], ['分享会话', 'session-sharing']] },
     { title: '文件与任务交付', description: '带入资料、组织工作，把想法变成可以验收的成果。', links: [['工作空间', 'workspace-guide'], ['任务交付', 'task-delegation'], ['任务验收', 'task-review'], ['Project、Task 与笔记', 'projects-tasks-notes']] },
-    { title: '流程与自动化', description: '选择合适的智能体，让重复工作按流程或计划运行。', links: [['Agent', 'routing-system'], ['Workflow', 'workflows'], ['Automation', 'automations'], ['连接器', 'connectors/']] },
+    { title: '智能体、操控与自动化', description: '选择合适的智能体，实时观看并接管浏览器或桌面操作，按计划运行重复工作。', links: [['Agent', 'routing-system'], ['电脑控制', 'computer-use'], ['自动化', 'automations'], ['连接器', 'connectors/']] },
     { title: '随时随地使用', description: '从你常用的设备、浏览器和消息应用继续工作。', links: [['消息通道', 'channels/'], ['Chrome 浏览器扩展', 'browser-extension'], ['手机应用', 'mobile-app'], ['远程访问', 'remote-access']] },
   ],
   more: '配置与维护',
   moreIntro: '需要调整能力、部署方式或本地数据时，再从这里深入。',
   links: [['配置指南', 'configuration'], ['模型与提供商', 'models'], ['XOPC Platform', 'platform'], ['备份与恢复', 'backup'], ['数据和文件位置', 'workspace'], ['故障排查', 'how-to/diagnose-broken-setup']],
   demo: '看看 xopc 如何工作',
-  tutorials: '官网实战教程',
+  tutorials: '工作空间实战指南',
   philosophy: '产品理念',
   loop: '了解 Task 闭环',
 } : {
@@ -38,14 +38,14 @@ const copy = computed(() => zh.value ? {
   groups: [
     { title: 'Chat and your agent', description: 'Start a conversation and carry context and preferences forward.', links: [['Meet Ada', 'personal-ai'], ['Chat and Sessions', 'session'], ['User understanding', 'user-understanding'], ['Share a conversation', 'session-sharing']] },
     { title: 'Files and task delivery', description: 'Bring your material, organize the work, and review tangible results.', links: [['Workspace', 'workspace-guide'], ['Task delivery', 'task-delegation'], ['Task acceptance', 'task-review'], ['Projects, Tasks, and Notes', 'projects-tasks-notes']] },
-    { title: 'Workflows and automations', description: 'Choose an agent and run repeatable work on a process or schedule.', links: [['Agents', 'routing-system'], ['Workflows', 'workflows'], ['Automations', 'automations'], ['Connectors', 'connectors/']] },
+    { title: 'Agents, control & automations', description: 'Choose an agent, watch and take over browser or desktop work live, and schedule repeatable runs.', links: [['Agents', 'routing-system'], ['Computer Use', 'computer-use'], ['Automations', 'automations'], ['Connectors', 'connectors/']] },
     { title: 'Work from anywhere', description: 'Continue from your devices, browser, and messaging apps.', links: [['Channels', 'channels/'], ['Chrome extension', 'browser-extension'], ['Mobile app', 'mobile-app'], ['Remote access', 'remote-access']] },
   ],
   more: 'Configuration and maintenance',
   moreIntro: 'Go deeper when you need to adjust capabilities, deployment, or local data.',
   links: [['Configuration', 'configuration'], ['Models and providers', 'models'], ['XOPC Platform', 'platform'], ['Back up and restore', 'backup'], ['Data and file locations', 'workspace'], ['Troubleshooting', 'how-to/diagnose-broken-setup']],
   demo: 'See xopc in action',
-  tutorials: 'Practical tutorials (in Chinese)',
+  tutorials: 'Workspace walkthroughs',
   philosophy: 'Product philosophy',
   loop: 'How the Task Loop works',
 })
@@ -94,7 +94,7 @@ const href = (path: string) => withBase(`/${zh.value ? 'zh/' : ''}${path}`)
       <h2 id="demo-title">{{ copy.demo }}</h2>
       <LaunchFilm />
       <div class="docs-footer-links">
-        <a :href="`https://xopc.ai/${zh ? 'zh' : 'en'}/learn`">{{ copy.tutorials }}</a>
+        <a :href="href('workspace-guide')">{{ copy.tutorials }}</a>
         <a :href="href('product')">{{ copy.philosophy }}</a>
         <a :href="href('concepts/loops')">{{ copy.loop }}</a>
       </div>

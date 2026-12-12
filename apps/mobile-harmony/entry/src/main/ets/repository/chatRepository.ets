@@ -22,7 +22,7 @@ import {
   XopcChatModels, XopcChatAgents, XopcAgentConfig, XopcInputState, XopcContextRef,
   XopcSessionApprovalGrant, XopcSessionInteractionPolicyPayload, XopcSessionInteractionPolicyPatch,
   XopcSessionApprovalRevokePayload,
-  XopcInputResult, XopcExecutionDetail, XopcNextTurnSuggestion, XopcNextTurnSuggestionResponse,
+  XopcInputResult, XopcNextTurnSuggestion, XopcNextTurnSuggestionResponse,
   XopcSessionHandoffRequest, XopcSessionHandoffResponse, XopcSidebarTaskGroup,
   XopcSecretRequestView, XopcSecretSubmission, XopcSecretRequestsListResponse,
   XopcSecretRequestResponseResult
@@ -43,7 +43,6 @@ interface XopcReplaceTurnCommand {
 interface XopcCommandFailure { error?: XopcCommandFailureCode; }
 interface XopcCommandFailureCode { code?: string; }
 interface XopcSendNetworkError { code?: number; }
-interface XopcExecutionDetailResponse { detail?: XopcExecutionDetail; }
 interface XopcTaskConversationResult { ok: boolean; conversationId: string; }
 interface XopcTaskInputState { activeRunId?: string; }
 interface XopcTaskInputPayload { conversationId?: string; state?: XopcTaskInputState; }
@@ -581,14 +580,6 @@ export class XopcChatRepository {
       await chatHistoryCache.writePage(gatewayId, id, transcriptId, before, page);
     }
     return page;
-  }
-  async executionDetail(id: string, turnId: string): Promise<XopcExecutionDetail> {
-    const connection = gatewaySession.connectionRevision();
-    const response = JSON.parse(await gatewaySession.request('/api/sessions/' + encodeURIComponent(id)
-      + '/execution-detail?turnId=' + encodeURIComponent(turnId))) as XopcExecutionDetailResponse;
-    gatewaySession.assertConnection(connection);
-    if (!response.detail || response.detail.turnId !== turnId || !Array.isArray(response.detail.steps)) throw new Error('INVALID_EXECUTION_DETAIL');
-    return response.detail;
   }
   async cachedHistory(id: string): Promise<XopcHistory | undefined> {
     const revision = gatewaySession.connectionRevision();

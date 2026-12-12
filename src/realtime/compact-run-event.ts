@@ -12,7 +12,8 @@ export function compactRunEvent(message: RealtimeDelivery): RealtimeDelivery | n
     case 'tool_start':
       if (!event.payload.toolCallId) return null;
       payload = { toolCallId: event.payload.toolCallId, messageId: event.payload.messageId,
-        toolName: event.payload.toolName, activity: event.payload.activity };
+        toolName: event.payload.toolName, activity: event.payload.activity,
+        ...(event.payload.liveStatus ? { liveStatus: event.payload.liveStatus } : {}) };
       break;
     case 'tool_end': {
       const details = event.payload.result?.details as { id?: unknown } | undefined;
@@ -24,6 +25,7 @@ export function compactRunEvent(message: RealtimeDelivery): RealtimeDelivery | n
       ) ? id : undefined;
       payload = { toolCallId: event.payload.toolCallId, messageId: event.payload.messageId,
         toolName: event.payload.toolName, status: event.payload.status, activity: event.payload.activity,
+        ...(event.payload.liveStatus ? { liveStatus: event.payload.liveStatus } : {}),
         ...(waiting ? { result: { details: waiting } } : {}),
         ...(generatedMediaId ? { generatedMediaId } : {}),
         ...(event.payload.status === 'success' && event.payload.deliveries?.length
@@ -32,11 +34,16 @@ export function compactRunEvent(message: RealtimeDelivery): RealtimeDelivery | n
     }
     case 'progress':
       if (event.payload.stage === 'model_retry' || event.payload.stage === 'model_fallback') {
-        payload = { stage: event.payload.stage, message: '', completed: event.payload.completed, total: event.payload.total };
+        payload = { stage: event.payload.stage, message: '', completed: event.payload.completed, total: event.payload.total,
+          ...(event.payload.liveStatus ? { liveStatus: event.payload.liveStatus } : {}) };
         break;
       }
-      if (!event.payload.petFeedback.publicSummary) return null;
-      payload = { message: conciseProgress(event.payload.petFeedback.publicSummary) };
+      if (!event.payload.petFeedback.publicSummary && !event.payload.liveStatus) return null;
+      payload = {
+        ...(event.payload.stage ? { stage: event.payload.stage } : {}),
+        ...(event.payload.petFeedback.publicSummary ? { message: conciseProgress(event.payload.petFeedback.publicSummary) } : {}),
+        ...(event.payload.liveStatus ? { liveStatus: event.payload.liveStatus } : {}),
+      };
       break;
     case 'turn_outcome':
       payload = { ...event.payload, evidence: [], changeSet: undefined };

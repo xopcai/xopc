@@ -49,6 +49,7 @@ Global options such as `--config <path>` and `--workspace <path>` select a diffe
 | `search` | Configure web-search providers |
 | `skills` | Install, configure, audit, and test Skills |
 | `connectors` | Browse and install connector capabilities |
+| `app` | Verify and package local apps (`type=app`) |
 | `tailscale` | Inspect Tailscale access status |
 | `browser` | Diagnose browser control and install the Chrome extension bridge |
 | `agents` | Create, list, and remove Agents |
