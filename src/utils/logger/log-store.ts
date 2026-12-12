@@ -23,6 +23,7 @@ import { gunzip } from 'zlib';
 import { promisify } from 'util';
 import { Readable } from 'stream';
 import type { LogLevel, LogFileMeta, LogQuery, LogStats, LogEntry } from './types.js';
+import { getLogDir } from './config.js';
 import { logEntrySearchText, pinoRecordToLogEntry } from './pino-record.js';
 
 const gunzipAsync = promisify(gunzip);
@@ -40,11 +41,12 @@ interface ParsedLogEntry extends LogEntry {
 // Configuration
 // ============================================
 
-const LOG_DIR = process.env.XOPC_LOG_DIR || join(process.env.HOME || '.', '.xopc', 'logs');
+const LOG_DIR = getLogDir();
 
 function ensureLogDir(): void {
-  if (!existsSync(LOG_DIR)) {
-    mkdirSync(LOG_DIR, { recursive: true });
+  const dir = getLogDir();
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true });
   }
 }
 
@@ -57,11 +59,12 @@ function ensureLogDir(): void {
  */
 export function getLogFiles(): LogFileMeta[] {
   ensureLogDir();
+  const dir = getLogDir();
 
-  const files = readdirSync(LOG_DIR)
+  const files = readdirSync(dir)
     .filter(f => f.endsWith('.log') || f.endsWith('.log.gz'))
     .map(f => {
-      const filePath = join(LOG_DIR, f);
+      const filePath = join(dir, f);
       const stats = statSync(filePath);
       
       let type: LogFileMeta['type'] = 'app';
@@ -92,7 +95,7 @@ export function getLogPath(
 ): string {
   ensureLogDir();
   const dateStr = date.toISOString().split('T')[0];
-  return join(LOG_DIR, `${type}-${dateStr}.log`);
+  return join(getLogDir(), `${type}-${dateStr}.log`);
 }
 
 /**
