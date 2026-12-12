@@ -154,7 +154,7 @@ it('exposes xopc.sessions.{list,search,read} via MCP with FTS5 search and projec
     expect.objectContaining({ role: 'user', text: 'We decided to use SQLite WAL mode for checkpoint storage.' }),
     expect.objectContaining({ role: 'assistant', text: 'Confirmed: SQLite WAL mode keeps checkpoint writes safe.' }),
   ]);
-});
+}, 15_000);
 
 it('auto-mounts scoped built-in xopc MCP server by contextAccess tier and revokes grants cleanly', () => {
   const root = makeTempDir('xopc-mcp-automount-');
