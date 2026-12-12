@@ -4,48 +4,50 @@ import Testing
 
 @MainActor
 struct NoteRecordingsTests {
-    @Test func decodesMultiClipNoteRecordingsListResponse() throws {
-        let payload = """
+    private static let multiClipPayload = """
+    {
+      "noteId": "note-1",
+      "recordings": [
         {
+          "id": "rec-1",
           "noteId": "note-1",
-          "recordings": [
-            {
-              "id": "rec-1",
-              "noteId": "note-1",
-              "clipIndex": 1,
-              "status": "ready",
-              "audioAttachmentId": "att-1",
-              "audioUrl": "/api/notes/note-1/recordings/rec-1/audio",
-              "mimeType": "audio/wav",
-              "durationMs": 34000,
-              "transcriptText": "First clip transcript",
-              "language": "zh",
-              "source": "mobile",
-              "recordedAt": 1700000000000,
-              "finishedAt": 1700000034000,
-              "createdAt": 1700000000000,
-              "updatedAt": 1700000034000,
-              "segments": [
-                {"sequence": 0, "startedAtMs": 0, "endedAtMs": 12000, "text": "Hello team", "speakerLabel": "Me"},
-                {"sequence": 1, "startedAtMs": 12000, "endedAtMs": 34000, "text": "Next steps"}
-              ]
-            },
-            {
-              "id": "rec-2",
-              "noteId": "note-1",
-              "clipIndex": 2,
-              "status": "recording",
-              "durationMs": 0,
-              "transcriptText": "",
-              "source": "mobile",
-              "recordedAt": 1700000100000,
-              "createdAt": 1700000100000,
-              "updatedAt": 1700000100000,
-              "segments": []
-            }
+          "clipIndex": 1,
+          "status": "ready",
+          "audioAttachmentId": "att-1",
+          "audioUrl": "/api/notes/note-1/recordings/rec-1/audio",
+          "mimeType": "audio/wav",
+          "durationMs": 34000,
+          "transcriptText": "First clip transcript",
+          "language": "zh",
+          "source": "mobile",
+          "recordedAt": 1700000000000,
+          "finishedAt": 1700000034000,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000034000,
+          "segments": [
+            {"sequence": 0, "startedAtMs": 0, "endedAtMs": 12000, "text": "Hello team", "speakerLabel": "Me"},
+            {"sequence": 1, "startedAtMs": 12000, "endedAtMs": 34000, "text": "Next steps"}
           ]
+        },
+        {
+          "id": "rec-2",
+          "noteId": "note-1",
+          "clipIndex": 2,
+          "status": "recording",
+          "durationMs": 0,
+          "transcriptText": "",
+          "source": "mobile",
+          "recordedAt": 1700000100000,
+          "createdAt": 1700000100000,
+          "updatedAt": 1700000100000,
+          "segments": []
         }
-        """
+      ]
+    }
+    """
+
+    @Test func decodesMultiClipNoteRecordingsListResponse() throws {
+        let payload = Self.multiClipPayload
 
         let response = try JSONDecoder().decode(NoteRecordingsListResponse.self, from: Data(payload.utf8))
 
@@ -163,13 +165,13 @@ struct NoteRecordingsTests {
     }
 
     @Test func suggestionActionsMatchLockedProductPrompts() {
-        let zh = Locale(identifier: "zh-Hans")
-        #expect(AppLocalization.resolve(NoteRecordingSuggestionAction.synthesizeWithNotes.title, locale: zh) == "结合手记整理成笔记")
-        #expect(AppLocalization.resolve(NoteRecordingSuggestionAction.extractKeyPointsAndTodos.title, locale: zh) == "提炼要点与待办")
-        #expect(AppLocalization.resolve(NoteRecordingSuggestionAction.openDirectChat.title, locale: zh) == "直接对话梳理")
+        let chineseLocale = Locale(identifier: "zh-Hans")
+        #expect(AppLocalization.resolve(NoteRecordingSuggestionAction.synthesizeWithNotes.title, locale: chineseLocale) == "结合手记整理成笔记")
+        #expect(AppLocalization.resolve(NoteRecordingSuggestionAction.extractKeyPointsAndTodos.title, locale: chineseLocale) == "提炼要点与待办")
+        #expect(AppLocalization.resolve(NoteRecordingSuggestionAction.openDirectChat.title, locale: chineseLocale) == "直接对话梳理")
 
-        #expect(NoteRecordingSuggestionAction.synthesizeWithNotes.initialPrompt(locale: zh) != nil)
-        #expect(NoteRecordingSuggestionAction.extractKeyPointsAndTodos.initialPrompt(locale: zh) != nil)
-        #expect(NoteRecordingSuggestionAction.openDirectChat.initialPrompt(locale: zh) == nil)
+        #expect(NoteRecordingSuggestionAction.synthesizeWithNotes.initialPrompt(locale: chineseLocale) != nil)
+        #expect(NoteRecordingSuggestionAction.extractKeyPointsAndTodos.initialPrompt(locale: chineseLocale) != nil)
+        #expect(NoteRecordingSuggestionAction.openDirectChat.initialPrompt(locale: chineseLocale) == nil)
     }
 }

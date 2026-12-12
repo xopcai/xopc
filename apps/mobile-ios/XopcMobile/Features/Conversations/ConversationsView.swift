@@ -137,7 +137,11 @@ struct ConversationsView: View {
             }
         }
         .mobileSearchBack(onOpenSidebar == nil && (searchOpen || !activeSearchFilter.isEmpty)) {
-            if searchOpen { closeSearchAndClear() } else { state.searchText = "" }
+            if searchOpen {
+                closeSearchAndClear()
+            } else {
+                state.searchText = ""
+            }
         }
         .mobilePageTitle(Text("对话")) {
             MobilePageTitleMenu(options: ConversationHistoryMode.allCases.map {
