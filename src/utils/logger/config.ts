@@ -3,12 +3,35 @@
  * Centralized configuration loading from environment variables
  */
 
-import path from 'path';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { resolveStateDir } from '../../config/paths-state.js';
 import type { LoggerConfig, LogLevel } from './types.js';
 
-const DEFAULT_CONFIG: LoggerConfig = {
+/**
+ * Resolve the log directory without ever falling back to relative `.` (which breaks on Windows
+ * when `HOME` is unset and `cwd` is non-writable, e.g. `C:\Windows\system32` on protocol launch).
+ */
+export function resolveLogDir(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = env.XOPC_LOG_DIR?.trim();
+  if (explicit) {
+    return explicit;
+  }
+
+  try {
+    const stateDir = resolveStateDir(env);
+    if (stateDir) {
+      return path.join(stateDir, 'logs');
+    }
+  } catch {
+    // Fall back to OS temp directory if home directory resolution fails.
+  }
+
+  return path.join(tmpdir(), 'xopc', 'logs');
+}
+
+const DEFAULT_CONFIG: Omit<LoggerConfig, 'logDir'> = {
   level: 'info',
-  logDir: path.join(process.env.HOME || '.', '.xopc', 'logs'),
   consoleOutput: true,
   fileOutput: true,
   errorFileOutput: true,
@@ -20,34 +43,32 @@ const DEFAULT_CONFIG: LoggerConfig = {
 /**
  * Load configuration from environment variables
  */
-export function loadConfig(): LoggerConfig {
-  const config: LoggerConfig = { ...DEFAULT_CONFIG };
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): LoggerConfig {
+  const config: LoggerConfig = {
+    ...DEFAULT_CONFIG,
+    logDir: resolveLogDir(env),
+  };
 
   // Log level
-  if (process.env.XOPC_LOG_LEVEL) {
-    config.level = process.env.XOPC_LOG_LEVEL.toLowerCase() as LogLevel;
-  }
-
-  // Log directory
-  if (process.env.XOPC_LOG_DIR) {
-    config.logDir = process.env.XOPC_LOG_DIR;
+  if (env.XOPC_LOG_LEVEL) {
+    config.level = env.XOPC_LOG_LEVEL.toLowerCase() as LogLevel;
   }
 
   // Output options
-  if (process.env.XOPC_LOG_CONSOLE === 'false') {
+  if (env.XOPC_LOG_CONSOLE === 'false') {
     config.consoleOutput = false;
   }
-  if (process.env.XOPC_LOG_FILE === 'false') {
+  if (env.XOPC_LOG_FILE === 'false') {
     config.fileOutput = false;
   }
 
   // Retention
-  if (process.env.XOPC_LOG_RETENTION_DAYS) {
-    config.retentionDays = parseInt(process.env.XOPC_LOG_RETENTION_DAYS, 10);
+  if (env.XOPC_LOG_RETENTION_DAYS) {
+    config.retentionDays = parseInt(env.XOPC_LOG_RETENTION_DAYS, 10);
   }
 
   // Pretty print for development
-  if (process.env.NODE_ENV === 'development' || process.env.XOPC_PRETTY_LOGS === 'true') {
+  if (env.NODE_ENV === 'development' || env.XOPC_PRETTY_LOGS === 'true') {
     config.prettyPrint = true;
   }
 
