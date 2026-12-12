@@ -6,7 +6,10 @@ import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
 import { DurableState } from '../storage/sqlite/durable-state.js';
 import type { ComputerExpectation, ComputerVerification } from './task-state.js';
 
-const Label = z.string().trim().min(1).max(160).refine(value => !/[\x00-\x1f\x7f]/.test(value) && inferMemorySensitivity(value) === 'normal');
+// UI labels can identify sensitive controls even when they contain no credential value.
+const SENSITIVE_CONTROL_LABEL = /\b(?:api[_-]?key|access[_-]?key|token|password|passwd|secret|credential|private[_-]?key|bearer|ssn|social security|bank account|credit card|medical record)\b|密钥|密码|令牌|私钥|身份证|银行卡|信用卡|医疗记录|家庭|住址|生日|健康|关系|family|address|birthday|health/i;
+const Label = z.string().trim().min(1).max(160).refine(value =>
+  !/[\x00-\x1f\x7f]/.test(value) && !SENSITIVE_CONTROL_LABEL.test(value) && inferMemorySensitivity(value) === 'normal');
 const Hint = z.object({ kind: z.enum(['activate', 'showMenu']), role: z.string().regex(/^AX[A-Za-z]+$/).max(80), label: Label }).strict();
 const NativeTree = z.object({ text: z.string().optional(), truncated: z.boolean().optional(), elements: z.array(z.object({
   role: z.string(), ref: z.string().optional(), label: z.string().optional(),
