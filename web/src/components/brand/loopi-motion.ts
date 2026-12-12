@@ -1,3 +1,5 @@
+import type { StarterAvatarRole } from '../../../../src/agent/starter-avatar';
+
 export type LoopiMood = 'idle' | 'listen' | 'work' | 'curious' | 'decision' | 'done' | 'care' | 'rest';
 
 const expressions = {
@@ -11,10 +13,11 @@ const sequence: LoopiMood[] = ['listen', 'curious', 'work', 'decision', 'done', 
 
 /** Scoped to one SVG; offscreen, hidden and reduced-motion instances never tick. */
 export function animateLoopi(svg: SVGSVGElement, host: HTMLElement, options: {
-  mood: LoopiMood; ambient: boolean; cycle: boolean; avatar: boolean;
+  role?: StarterAvatarRole; mood: LoopiMood; ambient: boolean; cycle: boolean; avatar: boolean;
 }) {
   const node = (part: string) => svg.querySelector<SVGElement>(`[data-part="${part}"]`)!;
   const parts = Object.fromEntries(['ring', 'core', 'shape', 'face', 'mouth', 'cheeks', 'cue', 'left', 'right'].map(key => [key, node(key)]));
+  const detail = svg.querySelector<SVGGElement>('[data-role-detail]');
   const eyes = ['left', 'right'].map(side => ({
     fill: parts[side].querySelector('ellipse')!,
     glint: parts[side].querySelector('circle')!,
@@ -38,7 +41,7 @@ export function animateLoopi(svg: SVGSVGElement, host: HTMLElement, options: {
     values[key] += velocities[key] * dt;
   }
   function draw(dt: number, snap = false) {
-    const quiet = snap || reduce?.matches;
+    const quiet = snap || reduce?.matches || (options.role && mood === 'decision');
     if (options.cycle) {
       if (!quiet && time >= nextState) {
         step = (step + 1) % sequence.length;
@@ -66,7 +69,22 @@ export function animateLoopi(svg: SVGSVGElement, host: HTMLElement, options: {
       nextGlance = time + 2.8 + Math.random() * 4;
     }
     const blinking = !quiet && time - blinkAt < .17 ? Math.sin((time - blinkAt) / .17 * Math.PI) : 0;
-    spring('gx', quiet ? 0 : hovering ? pointerX * 9 : time < glanceUntil ? glanceX : 0, dt, 370, 31, snap);
+    let gaze = hovering ? pointerX * 9 : time < glanceUntil ? glanceX : 0;
+    let detailTransform = '';
+    if (!quiet && mood === 'work' && options.role) {
+      const beat = Math.sin(time * 3);
+      switch (options.role) {
+        case 'coder': gaze = Math.min(1, (time % 2.4) / 1.7) * 18 - 9; break;
+        case 'researcher': gaze = clamp(beat * 16, -10, 10); break;
+        case 'writer': detailTransform = translate(beat * 4, Math.abs(beat) * -5); break;
+        case 'conductor': detailTransform = `rotate(${beat * 14} 250 244)`; break;
+        case 'data-analyst': detailTransform = `translate(0 249) scale(1 ${.86 + .14 * beat}) translate(0 -249)`; break;
+        case 'creative': detailTransform = `rotate(${beat * 4} 194 151)`; break;
+        case 'main': gaze = Math.sin(time * 1.8) * 7; break;
+      }
+    }
+    detail?.setAttribute('transform', detailTransform);
+    spring('gx', quiet ? 0 : gaze, dt, 370, 31, snap);
     spring('gy', quiet ? 0 : hovering ? pointerY * 5 : time < glanceUntil ? glanceY : 0, dt, 370, 31, snap);
     spring('cx', values.gx * .68 + x, dt, 145, 20, snap);
     spring('cy', values.gy * .52 + y + hop + (quiet ? 0 : Math.sin(time * 1.42) * 1.2 + Math.sin(time * .73) * .4) - (boop ? 4 * Math.sin(touch * Math.PI) : 0), dt, 160, 19, snap);
@@ -86,7 +104,7 @@ export function animateLoopi(svg: SVGSVGElement, host: HTMLElement, options: {
     eyes.forEach((part, i) => {
       const curved = clamp(Math.abs(values.curve), 0, 1);
       const wink = boop && i === 1 ? Math.sin(Math.PI * clamp(touch / .65, 0, 1)) ** 2 : 0;
-      part.fill.setAttribute('ry', String(6.2 * Math.max(.04, values.eye * (1 - blinking) * (1 - wink))));
+      part.fill.setAttribute('ry', String((options.role ? 9 : 6.2) * Math.max(.04, values.eye * (1 - blinking) * (1 - wink))));
       part.fill.setAttribute('opacity', String(1 - curved));
       part.glint.setAttribute('opacity', String(Math.max(0, 1 - curved - blinking - wink)));
       part.curve.setAttribute('opacity', String(curved));
@@ -102,6 +120,7 @@ export function animateLoopi(svg: SVGSVGElement, host: HTMLElement, options: {
   }
   function allowed() {
     return !disposed && !document.hidden && visible && !reduce?.matches
+      && !(options.role && mood === 'decision')
       && (options.ambient || hovering || focused || time < wakeUntil);
   }
   function stop() { cancelAnimationFrame(raf); raf = 0; last = 0; }

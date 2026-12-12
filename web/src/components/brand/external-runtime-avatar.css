@@ -1,0 +1,36 @@
+[data-runtime-avatar="agy"] { --runtime-frames: url("./artwork/agy-motion.png"); }
+[data-runtime-avatar="codex"] { --runtime-frames: url("./artwork/codex-motion.png"); }
+[data-runtime-avatar="claude"] { --runtime-frames: url("./artwork/claude-motion.png"); }
+
+.runtime-avatar-frames {
+  background: var(--runtime-frames) 0 0 / 400% 400% no-repeat;
+}
+[data-mood="decision"] > .runtime-avatar-frames { background-position: 100% 0; }
+[data-mood="work"] > .runtime-avatar-frames { background-position: 0 33.333333%; }
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-mood="idle"] > .runtime-avatar-frames { animation: runtime-idle 3.825s step-end infinite; }
+  [data-mood="work"] > .runtime-avatar-frames { animation: runtime-work 1.36s step-end infinite; }
+  [data-mood="done"] > .runtime-avatar-frames { animation: runtime-deliver .58s step-end; }
+}
+@keyframes runtime-idle {
+  0%, 100% { background-position: 0 0; }
+  94%, 98% { background-position: 33.333333% 0; }
+  96% { background-position: 66.666667% 0; }
+}
+@keyframes runtime-work {
+  0%, 100% { background-position: 0 33.333333%; }
+  12.5% { background-position: 33.333333% 33.333333%; }
+  25% { background-position: 66.666667% 33.333333%; }
+  37.5% { background-position: 100% 33.333333%; }
+  50% { background-position: 0 66.666667%; }
+  62.5% { background-position: 33.333333% 66.666667%; }
+  75% { background-position: 66.666667% 66.666667%; }
+  87.5% { background-position: 100% 66.666667%; }
+}
+@keyframes runtime-deliver {
+  0% { background-position: 0 100%; }
+  25% { background-position: 33.333333% 100%; }
+  50% { background-position: 66.666667% 100%; }
+  75%, 100% { background-position: 100% 100%; }
+}

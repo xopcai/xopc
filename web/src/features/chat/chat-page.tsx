@@ -578,6 +578,8 @@ export function ChatPage({
 
   const wasRunning = useRef(false);
   const running = stream.sending || stream.streaming;
+  const waitingForInput = Boolean(clarify.clarifyPrompt || secretRequests.pending.length);
+  const avatarState = useMemo(() => ({ running, waiting: waitingForInput }), [running, waitingForInput]);
   useEffect(() => {
     const settled = wasRunning.current && !running;
     wasRunning.current = running;
@@ -756,6 +758,7 @@ export function ChatPage({
         {!embedded || automationWorkspace ? (
           <ChatPageHeaderRegistration
             inline={automationWorkspace}
+            avatarState={!personal && !automationWorkspace && !agentSetup && !isSessionTransitioning ? avatarState : undefined}
             chatHeadline={agentSetup ? m.agentsSettings.setupTitle : skillDiscovery && msgSlice.items.length === 0 ? m.skills.findTitle : chatHeadline}
             chatAgents={agents.selectableAgents}
             showChatAgentSelector={false}
@@ -916,6 +919,7 @@ export function ChatPage({
                         registerListContentRef={registerListContentRef}
                         replySpaceRef={replySpaceRef}
                         onPickWelcomePrompt={onPickWelcomePrompt}
+                        welcomeAgent={welcomeAgent}
                         welcomeSpotlight={displayWelcomeSpotlight}
                         welcomeOverlay={buildChatWelcomeOverlay({
                           personal,

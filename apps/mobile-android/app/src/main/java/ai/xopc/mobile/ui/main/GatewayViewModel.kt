@@ -5327,6 +5327,7 @@ class GatewayViewModel internal constructor(application: Application, private va
         val ordered = catalog.agents.sortedBy { it.id != mutableState.value.selectedAgentId }
         for (agent in ordered) {
           if (!isCurrent()) break
+          if (runtimeAvatar(agent.avatar) != null || (agent.avatar.isBlank() && starterMotionAtlas(agent.id) != null)) continue
           val bitmap = try {
             runInterruptible(Dispatchers.IO) {
               conversations.agentAvatar(agent)?.let { bytes -> android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
