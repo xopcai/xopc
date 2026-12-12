@@ -352,6 +352,7 @@ export class LiveStatusProjector {
   private activeTools = new Map<string, ActiveToolRecord>();
   private lastFinishedCategory: string | null = null;
   private lastSignature = '';
+  private lastPostToolTransition?: { signature: string; emittedAt: number };
   private thinkingBuffer = '';
   private lastThinkingHeading = '';
   private lastThinkingEmittedAt = 0;
@@ -398,7 +399,7 @@ export class LiveStatusProjector {
     return this.emit(this.projectActiveTools(), false);
   }
 
-  onToolEnd(toolCallId: string, _isError: boolean): LiveExecutionStatus | undefined {
+  onToolEnd(toolCallId: string, _isError: boolean, nowMs = Date.now()): LiveExecutionStatus | undefined {
     const finished = this.activeTools.get(toolCallId);
     if (!finished) return undefined;
     this.activeTools.delete(toolCallId);
@@ -407,7 +408,16 @@ export class LiveStatusProjector {
     if (this.activeTools.size > 0) {
       return this.emit(this.projectActiveTools(), false);
     }
-    return this.emit(this.buildPostToolTransition(finished), false);
+    const transition = this.buildPostToolTransition(finished);
+    const signature = JSON.stringify(transition);
+    // Repeated short tool calls can finish before the previous status line has changed on screen.
+    if (this.lastPostToolTransition?.signature === signature
+      && nowMs - this.lastPostToolTransition.emittedAt < 1_200) {
+      return undefined;
+    }
+    const status = this.emit(transition, false);
+    if (status) this.lastPostToolTransition = { signature, emittedAt: nowMs };
+    return status;
   }
 
   onPlanUpdated(steps: Array<{ title: string; status: string }>): LiveExecutionStatus | undefined {
@@ -473,25 +483,12 @@ export class LiveStatusProjector {
     this.thinkingBuffer = '';
   }
 
-  private emit(copy: ProjectedCopy, force: boolean): LiveExecutionStatus {
+  private emit(copy: ProjectedCopy, force: true): LiveExecutionStatus;
+  private emit(copy: ProjectedCopy, force: false): LiveExecutionStatus | undefined;
+  private emit(copy: ProjectedCopy, force: boolean): LiveExecutionStatus | undefined {
     const text = stripTrailingPunctuation(truncateText(copy.text, 48));
     const ambientText = stripTrailingPunctuation(truncateText(copy.ambientText, 32));
-    const signature = `${copy.phase}|${text}|${ambientText}`;
-    if (!force && signature === this.lastSignature) {
-      return {
-        seq: this.seq,
-        phase: copy.phase,
-        text,
-        ambientText,
-        carouselHints: dedupeHints(text, copy.carouselHints),
-        ambientHints: dedupeHints(ambientText, copy.ambientHints),
-        locale: this.locale,
-      };
-    }
-    this.seq += 1;
-    this.lastSignature = signature;
-    return {
-      seq: this.seq,
+    const status = {
       phase: copy.phase,
       text,
       ambientText,
@@ -499,6 +496,10 @@ export class LiveStatusProjector {
       ambientHints: dedupeHints(ambientText, copy.ambientHints),
       locale: this.locale,
     };
+    const signature = JSON.stringify(status);
+    if (!force && signature === this.lastSignature) return undefined;
+    this.lastSignature = signature;
+    return { seq: ++this.seq, ...status };
   }
 
   private calmThinkingAmbient(): string {
