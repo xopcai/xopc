@@ -154,6 +154,16 @@ jobs:
         with:
           name: xopc-native-android-production
           path: release-assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: xopc-native-android-beta
+          path: beta-assets
+      - name: Add Beta APK to release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp beta-assets/xopc-android-beta.apk release-assets/
+          (cd release-assets && sha256sum xopc-android.apk xopc-android.aab xopc-android-beta.apk > SHA256SUMS)
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -163,6 +173,7 @@ jobs:
           body: |
             Native Android release. Package: `ai.xopc.xopc`.
             Signed with the existing Production Android certificate. Data from the retired client is not migrated; pair again if needed.
+            Beta APK: `xopc-android-beta.apk`. Package: `ai.xopc.xopc.beta`.
             Verify downloads against `SHA256SUMS`.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
