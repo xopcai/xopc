@@ -49,10 +49,10 @@ async function render(language: 'zh' | 'en', displayName?: string) {
 }
 
 function expectName(name: string) {
-  expect(container.querySelector('a[href="/settings/assistant"]')?.textContent).toBe(name);
+  expect(container.querySelector('a[href="/settings/assistant"]')?.textContent?.trim()).toBe(name);
   const headings = [...container.querySelectorAll('h1')];
   expect(headings).toHaveLength(2);
-  expect(headings.map(heading => heading.textContent)).toEqual([name, name]);
+  expect(headings.map(heading => heading.textContent?.trim())).toEqual([name, name]);
   expect(container.textContent).not.toContain('Personal AI');
 }
 
