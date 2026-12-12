@@ -71,23 +71,27 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
             isPaused = false
             duration = 0
             errorMessage = nil
-            timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-                Task { @MainActor in
-                    self?.duration = recorder.currentTime
-                    if recorder.currentTime >= maxDuration {
-                        recorder.pause()
-                        self?.isPaused = true
-                        self?.errorMessage = maxDuration <= 120
-                            ? AppLocalization.resolve("录音最长 120 秒，请完成录制")
-                            : AppLocalization.resolve("单段录音已达上限，请完成当前片段后继续录制下一段")
-                        self?.timer?.invalidate()
-                    }
-                }
-            }
+            startDurationTimer(for: recorder, maxDuration: maxDuration)
             scheduleInterruptionForUITest()
         } catch {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func startDurationTimer(for recorder: AVAudioRecorder, maxDuration: TimeInterval) {
+        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.duration = recorder.currentTime
+                if recorder.currentTime >= maxDuration {
+                    recorder.pause()
+                    self?.isPaused = true
+                    self?.errorMessage = maxDuration <= 120
+                        ? AppLocalization.resolve("录音最长 120 秒，请完成录制")
+                        : AppLocalization.resolve("单段录音已达上限，请完成当前片段后继续录制下一段")
+                    self?.timer?.invalidate()
+                }
+            }
         }
     }
 
