@@ -82,7 +82,6 @@ struct AssistantView<Dock: View>: View {
     @State private var scheduleAfterOptions = false
     @State private var showingMessageSearch = false
     @State private var scheduleSheetPresentation: ChatScheduleSheetPresentation?
-    @State private var executionPresentation: ExecutionActivityPresentation?
     private let readAloud = ChatReadAloud.shared
     @State private var readAloudOwner = UUID()
     @State private var assistantAudio = AssistantAudioAutoplay()
@@ -652,7 +651,6 @@ struct AssistantView<Dock: View>: View {
                 voiceMode = false
                 showingPhotoPicker = false; showingFilePicker = false; showingCameraPicker = false
                 assistantAudio.stop()
-                executionPresentation = nil
                 presentedGeneratedVideo = nil
                 resetTimelineIfNeeded()
                 if let agent = state.agents.first(where: { $0.id == conversation?.agentId }) {
@@ -966,15 +964,6 @@ struct AssistantView<Dock: View>: View {
                         presentation: presentation
                     )
                 }
-            }
-            .sheet(item: $executionPresentation) { presentation in
-                AssistantExecutionSheet(
-                    presentation: presentation,
-                    configuration: configuration,
-                    assistantState: state,
-                    onDismiss: { executionPresentation = nil }
-                )
-                .mobileSheetPreset(.immersive)
             }
             .sheet(isPresented: $showingReferencePicker) {
                 ReferencePickerView(
@@ -1523,20 +1512,29 @@ struct AssistantView<Dock: View>: View {
     @ViewBuilder
     private var timelineActivity: some View {
         if showsStagedProgress {
-            AssistantStagesView(progress: state.runProgress,
-                                answerStarted: state.messages.contains {
-                                    $0.role == "assistant" && $0.turnId == state.runProgress.runID && $0.answerConfirmed && !$0.text.isEmpty
-                                }, paused: state.clarification != nil || state.activePendingSecretRequest != nil,
-                                connected: canSendOnChatConnection)
-                .id(state.runProgress.runID ?? "sending")
+            LiveExecutionStatusBar(
+                configuration: configuration,
+                isAssistantConversation: false,
+                assistantRecord: assistantRecord,
+                agent: currentAgent,
+                progress: state.runProgress,
+                paused: state.clarification != nil || state.activePendingSecretRequest != nil,
+                connected: canSendOnChatConnection
+            )
+            .id(state.runProgress.runID ?? "sending")
         } else if isAssistantConversation, state.isRunActive, state.errorMessage == nil,
                   state.clarification == nil, state.activePendingSecretRequest == nil,
                   state.runProgress.runningTool != nil
                   || !state.messages.contains(where: { $0.role == "assistant" && $0.turnId == state.runID && $0.isVisibleInTimeline && !$0.text.isEmpty })
         {
-            AssistantActivityView(
-                connected: canSendOnChatConnection,
-                ambientStatus: state.runProgress.assistantAmbientStatus
+            LiveExecutionStatusBar(
+                configuration: configuration,
+                isAssistantConversation: true,
+                assistantRecord: assistantRecord,
+                agent: currentAgent,
+                progress: state.runProgress,
+                paused: false,
+                connected: canSendOnChatConnection
             )
             .id(state.runID ?? "sending")
         }

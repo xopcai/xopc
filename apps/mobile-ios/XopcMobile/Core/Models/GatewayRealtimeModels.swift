@@ -5,6 +5,16 @@ struct RunToolActivity: Decodable, Equatable, Sendable {
     let status: String?
 }
 
+struct RunLiveExecutionStatus: Decodable, Equatable, Sendable {
+    let seq: Int
+    let phase: String
+    let text: String
+    let ambientText: String?
+    let carouselHints: [String]?
+    let ambientHints: [String]?
+    let locale: String?
+}
+
 struct RunStreamEvent: Equatable, Sendable {
     let name: String
     let sequence: Int
@@ -20,6 +30,7 @@ struct RunStreamEvent: Equatable, Sendable {
     var sessionUnread: SessionUnreadEvent?
     var toolCallId: String?
     var toolActivity: RunToolActivity?
+    var liveStatus: RunLiveExecutionStatus?
     var textSurface: String?
     var a2uiSurfaces: [ChatA2uiSurface] = []
 

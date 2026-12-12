@@ -145,6 +145,7 @@ struct AssistantRunProgress: Equatable {
     var stages: [ExecutionActivityItem] = []
     var activeTools: [LiveToolActivity] = []
     var phase: String = "thinking"
+    var liveStatus: RunLiveExecutionStatus?
     var textSurface: String?
     var status: String?
 
@@ -168,6 +169,43 @@ struct AssistantRunProgress: Equatable {
         AssistantLiveActivityClassifier.agentStatusKey(phase: phase, runningTool: runningTool)
     }
 
+    /// Resolves ordered human-readable marquee lines for the current active run.
+    func liveDisplayLines(isAssistant: Bool, locale: Locale) -> [String] {
+        var candidates: [String] = []
+        if let liveStatus {
+            let ambient = liveStatus.ambientText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let primary = isAssistant ? (ambient.isEmpty ? liveStatus.text : ambient) : liveStatus.text
+            let cleanedPrimary = primary.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanedPrimary.isEmpty {
+                candidates.append(cleanedPrimary)
+            }
+            let hints = isAssistant ? (liveStatus.ambientHints ?? []) : (liveStatus.carouselHints ?? [])
+            for hint in hints {
+                let cleaned = hint.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty {
+                    candidates.append(cleaned)
+                }
+            }
+        }
+        if candidates.isEmpty {
+            let fallbackKey: String = if isAssistant {
+                assistantAmbientStatus?.labelKey ?? "正在思考…"
+            } else {
+                agentStatusKey
+            }
+            let resolved = AppLocalization.string(fallbackKey, locale: locale)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "….").union(.whitespacesAndNewlines))
+            if !resolved.isEmpty {
+                candidates.append(resolved)
+            }
+        }
+        var seen = Set<String>()
+        return candidates.filter { line in
+            let key = line.lowercased()
+            return seen.insert(key).inserted
+        }
+    }
+
     mutating func begin(_ id: String) {
         if runID != id {
             self = Self(runID: id)
@@ -177,6 +215,11 @@ struct AssistantRunProgress: Equatable {
     mutating func apply(_ event: RunStreamEvent) {
         if let surface = event.textSurface, !surface.isEmpty {
             textSurface = surface
+        }
+        if let incomingStatus = event.liveStatus {
+            if liveStatus == nil || incomingStatus.seq >= (liveStatus?.seq ?? 0) {
+                liveStatus = incomingStatus
+            }
         }
         switch event.name {
         case "run_start", "thinking_delta":

@@ -30,7 +30,7 @@ struct RealtimeServerFrame: Decodable {
             offset: body?.offset, status: body?.status ?? payload.data?.status, errorMessage: body?.message,
             toolName: body?.toolName, stage: body?.stage, presentation: body?.presentation,
             conversationId: payload.data?.conversationId, sessionUnread: sessionUnread,
-            toolCallId: body?.toolCallId, toolActivity: body?.activity, textSurface: body?.textSurface,
+            toolCallId: body?.toolCallId, toolActivity: body?.activity, liveStatus: body?.liveStatus, textSurface: body?.textSurface,
             a2uiSurfaces: body?.a2uiSurfaces ?? []
         )
     }
@@ -70,6 +70,7 @@ struct RealtimeRunPayload: Decodable {
     let presentation: String?
     let toolCallId: String?
     let activity: RunToolActivity?
+    let liveStatus: RunLiveExecutionStatus?
     let textSurface: String?
     let deliveries: [HistoryProductDelivery]?
     let kind: String?

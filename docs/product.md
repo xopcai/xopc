@@ -1,10 +1,10 @@
 # Product philosophy
 
-> **Your AI assistant for work and everyday life.**
+> **Keep what matters moving.**
 >
-> Think things through, get help with tasks, and make time for what matters to you.
+> Your open-source, local-first personal AI agent for work and everyday life—AI carries the execution, you keep the direction.
 
-xopc is an AI assistant for work and everyday life. It is open-source and local-first. It learns your habits and goals over time, remembers relevant context, and works with the tools you authorize to help across work and everyday life. Start with a conversation or hand over something to do, then pick up where you left off when you return.
+xopc is an open-source, local-first personal AI agent for work and everyday life. It builds a governed, inspectable understanding of your habits and goals, takes on delegated multi-step work with verifiable deliverables, operates authorized browsers and desktop windows with one-click takeover, and lets you pick up right where you left off across devices.
 
 ## Our vision
 
@@ -128,11 +128,12 @@ The current product includes the foundations of this experience:
 
 | Product need | Current foundation |
 | --- | --- |
-| Local ownership | Desktop app, self-hosted Gateway, local state, bring-your-own keys, cloud and local models |
-| Automatic understanding | Source-backed personalization, explicit collaboration rules, user edits and deletion, quiet stale/conflict handling |
+| Local ownership | Desktop app, self-hosted Gateway, local state under `~/.xopc/`, bring-your-own keys, cloud and local models |
+| Governed understanding | Source-backed personalization separating facts from inferences, explicit collaboration rules, user edits and tombstone-protected deletion, quiet stale/conflict handling |
 | Visible work discovery | Bounded, read-only analysis of explicitly selected folders with evidence-backed next steps; optional native context on macOS |
-| Durable work | Conversations, Tasks, Projects, Notes, workspaces, evidence, and run history |
-| Access surfaces | Desktop, web, CLI, TUI, mobile, Telegram, Weixin, Feishu/Lark, and APIs |
+| Durable work & delivery | Conversations, Side Chat, Tasks with acceptance checks, Projects, Notes, versioned Library, editable Workbooks with AI diff review, and run history |
+| Controlled execution | Native built-in browser and `xopc-HCU` desktop Computer Use with real-time live view, high-impact approvals, one-click human takeover, bidirectional MCP & MCP Apps, Local Apps, and external agent runtimes |
+| Access surfaces | Desktop, web, CLI, TUI, mobile (iOS, Android, HarmonyOS over embedded P2P `xopc Link`), WeChat, Feishu/Lark, DingTalk, WeCom, Telegram, Slack, Discord, and APIs |
 
 On macOS, the experimental Work Discovery onboarding can request separate operating-system access to Apple Notes, Calendar, and Reminders. It uses bounded, read-only scans and does not store raw native-source content in the xopc database. Availability and exact behavior may vary by release.
 

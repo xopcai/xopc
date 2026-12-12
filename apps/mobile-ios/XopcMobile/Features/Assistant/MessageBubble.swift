@@ -49,7 +49,6 @@ struct MessageBubble: View {
     @State private var isActionsPresented = false
     @State private var isDetailPresented = false
     @State private var isSelectingText = false
-    @State private var isExecutionPresented = false
     @State private var isSavingNote = false
     @State private var isSaveFeedbackPresented = false
     @State private var saveFeedback = ""
@@ -139,7 +138,7 @@ struct MessageBubble: View {
         .accessibilityIdentifier("chat-message-\(message.role)-\(message.id)")
         .sensoryFeedback(.success, trigger: copyHapticCount)
         .frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
-        .onChange(of: isDetailPresented || isExecutionPresented || isActionsPresented || isSelectingText) { _, presented in
+        .onChange(of: isDetailPresented || isActionsPresented || isSelectingText) { _, presented in
             if presented {
                 onReading()
             }
@@ -163,22 +162,6 @@ struct MessageBubble: View {
                 parentOpenURL(url)
                 return .handled
             })
-        }
-        .sheet(isPresented: $isExecutionPresented) {
-            if let conversationID {
-                NavigationStack {
-                    ExecutionProcessView(configuration: configuration, conversationID: conversationID,
-                                         turnID: message.turnId ?? message.id, assistantState: assistantState)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("完成") { isExecutionPresented = false }
-                            }
-                        }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .mobileSheetPreset(.immersive)
-                .presentationContentInteraction(.scrolls)
-            }
         }
         .confirmationDialog("消息操作", isPresented: $isActionsPresented, titleVisibility: .visible) {
             messageMenuActions
@@ -328,9 +311,6 @@ struct MessageBubble: View {
             ShareLink(item: message.text) { Label("分享", systemImage: "square.and.arrow.up") }
         }
         Button("消息详情", systemImage: "info.circle") { isDetailPresented = true }
-        if conversationID != nil {
-            Button("执行过程", systemImage: "list.bullet.rectangle") { isExecutionPresented = true }
-        }
         if !codeBlocks.isEmpty {
             Button("复制代码", systemImage: "chevron.left.forwardslash.chevron.right") {
                 UIPasteboard.general.string = codeBlocks

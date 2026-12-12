@@ -47,9 +47,10 @@ describe('chat message interactions', () => {
     expect(chat).toContain('this.assistantMessageMenu(item.item) : undefined, ResponseType.LongPress');
     expect(chat).toContain('this.userMessageMenu(item.item) : undefined, ResponseType.LongPress');
     expect(chat.match(/hapticFeedbackMode: HapticFeedbackMode.ENABLED/g)).toHaveLength(2);
-    for (const id of ['copy', 'select', 'save', 'read', 'detail', 'execution', 'regenerate', 'copy-code']) {
+    for (const id of ['copy', 'select', 'save', 'read', 'detail', 'regenerate', 'copy-code']) {
       expect(chat).toContain(`id: '${id}'`);
     }
+    expect(chat).not.toContain("id: 'execution'");
     expect(chat).toContain(".id('chat-assistant-menu-' + action.id)");
     expect(chat).toMatch(/if \(action === 'select'\) \{[\s\S]*?this.selectingMessageId = row.id;/);
     expect(chat).toContain("else if (action === 'detail') this.openMessageDetail(row);");

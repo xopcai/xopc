@@ -1,182 +1,309 @@
 import SwiftUI
 
-struct AssistantActivityView: View {
+private struct LiveStatusWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+/// Grokbot-inspired bottom execution progress bar:
+/// - Left: agent's own avatar (falls back to LoopiIcon) with subtle working animation
+/// - Right: human-readable status line with shimmer sweep, vertical ticker transition,
+///   anti-flicker dwell pacing, and horizontal overflow marquee
+/// - Display-only: communicates what the agent is doing right now without opening a detail sheet
+struct LiveExecutionStatusBar: View {
+    @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
-    var connected = true
-    var ambientStatus: AssistantAmbientStatus?
 
-    private var animateDots: Bool {
-        connected && !reduceMotion && scenePhase == .active
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                ForEach(0 ..< 3, id: \.self) { index in
-                    WaitingReplyDot(index: index, animate: animateDots)
-                }
-            }
-            if let ambientStatus {
-                HStack(spacing: 5) {
-                    Text(verbatim: ambientStatus.emoji)
-                        .accessibilityHidden(true)
-                    Text(LocalizedStringKey(ambientStatus.labelKey))
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                .transition(.opacity)
-            }
-        }
-        .padding(.horizontal, ambientStatus == nil ? 12 : 14)
-        .frame(minWidth: 72, minHeight: 44)
-        .background(Color.secondary.opacity(0.1), in: .capsule)
-        .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: ambientStatus)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(ambientStatus.map { AppLocalization.string($0.labelKey, locale: locale) }
-            ?? AppLocalization.string("助手正在处理", locale: locale))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("assistant-waiting")
-    }
-}
-
-struct AssistantStagesView: View {
+    let configuration: GatewayConfiguration
+    let isAssistantConversation: Bool
+    let assistantRecord: AssistantRecord?
+    let agent: AgentSummary?
     let progress: AssistantRunProgress
-    let answerStarted: Bool
-    let paused: Bool
+    var paused = false
     var connected = true
-    @State private var expanded = false
 
-    private var status: String? {
+    @State private var displayedText = ""
+    @State private var displayedToken = 0
+    @State private var lastSwitchAt: Date = .distantPast
+    @State private var carouselIndex = 0
+
+    private let minDwellSeconds: TimeInterval = 1.2
+    private let carouselIntervalSeconds: TimeInterval = 4.0
+
+    private var terminalStatus: String? {
         paused ? "suspended" : progress.terminalStatus
     }
 
-    private var stages: [ExecutionActivityItem] {
-        progress.visibleStages(answerStarted: answerStarted)
+    private var isActivelyRunning: Bool {
+        terminalStatus == nil
     }
 
-    private var statusLabel: LocalizedStringKey {
-        switch status {
-        case "error": "助手执行失败，请重试。"
-        case "suspended": "等待你的操作，完成确认或补充信息后继续。"
-        default: "执行已中断，已完成的操作会保留。"
+    private var motionActive: Bool {
+        connected && isActivelyRunning && !reduceMotion && scenePhase == .active
+    }
+
+    private var candidateLines: [String] {
+        if let terminalStatus {
+            let key: String = switch terminalStatus {
+            case "error": "助手执行失败，请重试。"
+            case "suspended": "等待你的操作，完成确认或补充信息后继续。"
+            default: "执行已中断，已完成的操作会保留。"
+            }
+            return [AppLocalization.string(key, locale: locale)]
         }
+        return progress.liveDisplayLines(isAssistant: isAssistantConversation, locale: locale)
+    }
+
+    private var targetPrimaryLine: String {
+        candidateLines.first ?? AppLocalization.string("正在思考", locale: locale)
+    }
+
+    private var textColor: Color {
+        terminalStatus == "error" ? mobileTheme.danger : mobileTheme.secondary
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if stages.count > 3 {
-                Button {
-                    expanded.toggle()
-                } label: {
-                    if expanded {
-                        Text("收起较早进展")
-                    } else {
-                        Text("展开前 \(stages.count - 3) 条进展")
-                    }
+        HStack(spacing: 10) {
+            avatarView
+            LiveStatusMarqueeSlot(
+                text: displayedText.isEmpty ? targetPrimaryLine : displayedText,
+                token: displayedToken,
+                shimmerActive: motionActive,
+                marqueeActive: motionActive,
+                baseColor: textColor,
+                highlightColor: mobileTheme.foreground,
+                reduceMotion: reduceMotion
+            )
+        }
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(displayedText.isEmpty ? targetPrimaryLine : displayedText)
+        .accessibilityIdentifier(isAssistantConversation ? "assistant-waiting" : "assistant-stages")
+        .task(id: "\(targetPrimaryLine)|\(terminalStatus ?? "live")") {
+            await applyTargetLine(targetPrimaryLine, immediate: terminalStatus != nil || displayedText.isEmpty)
+        }
+        .task(id: "\(candidateLines.joined(separator: "\u{1F}"))|\(motionActive)") {
+            guard motionActive, candidateLines.count > 1 else { return }
+            carouselIndex = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(carouselIntervalSeconds))
+                guard !Task.isCancelled, candidateLines.count > 1 else { break }
+                carouselIndex = (carouselIndex + 1) % candidateLines.count
+                let nextLine = candidateLines[carouselIndex]
+                await applyTargetLine(nextLine, immediate: false)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var avatarView: some View {
+        if isAssistantConversation {
+            AssistantAvatar(
+                configuration: configuration,
+                agent: assistantRecord,
+                size: 22,
+                active: connected && scenePhase == .active,
+                working: isActivelyRunning
+            )
+        } else {
+            ConfiguredAgentAvatar(
+                configuration: configuration,
+                agent: agent,
+                size: 22,
+                active: connected && scenePhase == .active,
+                working: isActivelyRunning
+            )
+        }
+    }
+
+    @MainActor
+    private func applyTargetLine(_ nextLine: String, immediate: Bool) async {
+        let trimmed = nextLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != displayedText else { return }
+        if !immediate {
+            let elapsed = Date().timeIntervalSince(lastSwitchAt)
+            if elapsed < minDwellSeconds {
+                let remaining = minDwellSeconds - elapsed
+                try? await Task.sleep(for: .seconds(remaining))
+                guard !Task.isCancelled else { return }
+            }
+        }
+        guard trimmed != displayedText else { return }
+        lastSwitchAt = Date()
+        let transitionAnimation = MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion)
+        withAnimation(transitionAnimation) {
+            displayedText = trimmed
+            displayedToken += 1
+        }
+    }
+}
+
+private struct LiveStatusMarqueeSlot: View {
+    let text: String
+    let token: Int
+    let shimmerActive: Bool
+    let marqueeActive: Bool
+    let baseColor: Color
+    let highlightColor: Color
+    let reduceMotion: Bool
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            LiveStatusMarqueeLine(
+                text: text,
+                shimmerActive: shimmerActive,
+                marqueeActive: marqueeActive,
+                baseColor: baseColor,
+                highlightColor: highlightColor,
+                reduceMotion: reduceMotion
+            )
+            .id(token)
+            .transition(
+                reduceMotion
+                    ? .opacity
+                    : .asymmetric(
+                        insertion: .offset(y: 8).combined(with: .opacity),
+                        removal: .offset(y: -8).combined(with: .opacity)
+                    )
+            )
+        }
+        .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+        .clipped()
+    }
+}
+
+private struct LiveStatusMarqueeLine: View {
+    let text: String
+    let shimmerActive: Bool
+    let marqueeActive: Bool
+    let baseColor: Color
+    let highlightColor: Color
+    let reduceMotion: Bool
+
+    @State private var containerWidth: CGFloat = 0
+    @State private var textWidth: CGFloat = 0
+    @State private var scrolling = false
+    @State private var shimmerPhase: CGFloat = -0.7
+
+    private let gap: CGFloat = 32
+
+    private var overflows: Bool {
+        containerWidth > 0 && textWidth > containerWidth + 1
+    }
+
+    private var shouldScroll: Bool {
+        marqueeActive && overflows && !reduceMotion
+    }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if shouldScroll {
+                HStack(spacing: gap) {
+                    shimmeringText
+                    shimmeringText
+                        .accessibilityHidden(true)
                 }
-                .font(.subheadline)
-                .frame(minHeight: 44)
-                .accessibilityIdentifier("assistant-stages-toggle")
-            }
-            ForEach(expanded ? stages : Array(stages.suffix(3))) { stage in
-                Text(verbatim: stage.title)
-                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                    .accessibilityIdentifier("assistant-stage-\(stage.id)")
-            }
-            if status != nil {
-                Text(statusLabel).font(.subheadline)
-                    .foregroundStyle(status == "error" ? Color.red : Color.secondary)
-                    .accessibilityIdentifier("assistant-stages-status")
+                .fixedSize(horizontal: true, vertical: false)
+                .offset(x: scrolling ? -(textWidth + gap) : 0)
             } else {
-                AssistantActivityView(connected: connected)
+                shimmeringText
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("assistant-stages")
-    }
-}
-
-private struct WaitingReplyDot: View {
-    let index: Int
-    let animate: Bool
-    @State private var lifted = false
-
-    var body: some View {
-        Circle().fill(.secondary)
-            .frame(width: 7, height: 7)
-            .opacity(animate && lifted ? 0.85 : 0.4)
-            .scaleEffect(animate && lifted ? 1.08 : 0.92)
-            .offset(y: animate && lifted ? -3 : 0)
-            .animation(animate ? .easeInOut(duration: 0.6).repeatForever(autoreverses: true)
-                .delay(Double(index) * 0.15) : nil, value: lifted)
-            .onChange(of: animate, initial: true) { lifted = animate }
-            .accessibilityHidden(true)
-    }
-}
-
-struct ExecutionActivityPresentation: Identifiable {
-    let id = UUID()
-    let conversationID: String?
-    let runID: String?
-    let items: [ExecutionActivityItem]
-}
-
-struct AssistantExecutionSheet: View {
-    let presentation: ExecutionActivityPresentation
-    let configuration: GatewayConfiguration
-    let assistantState: AssistantState
-    let onDismiss: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                if let conversationID = presentation.conversationID, let runID = presentation.runID {
-                    ExecutionProcessView(
-                        configuration: configuration,
-                        conversationID: conversationID,
-                        turnID: runID,
-                        assistantState: assistantState
-                    )
-                } else {
-                    List(presentation.items) { item in
-                        Label {
-                            Text(item.title)
-                        } icon: {
-                            Image(systemName: symbol(for: item.status))
-                                .foregroundStyle(color(for: item.status))
-                        }
+        .background(
+            plainLabel
+                .fixedSize(horizontal: true, vertical: false)
+                .hidden()
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: LiveStatusWidthKey.self, value: proxy.size.width)
                     }
-                    .navigationTitle("执行步骤")
-                }
+                )
+        )
+        .onPreferenceChange(LiveStatusWidthKey.self) { width in
+            textWidth = width
+        }
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { containerWidth = proxy.size.width }
+                    .onChange(of: proxy.size.width) { _, width in containerWidth = width }
             }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成", action: onDismiss)
-                }
+        )
+        .clipped()
+        .mask {
+            if shouldScroll {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .black, location: 0.06),
+                        .init(color: .black, location: 0.92),
+                        .init(color: .clear, location: 1),
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            } else {
+                Rectangle()
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .mobileSheetPreset(.immersive)
-        .presentationContentInteraction(.scrolls)
+        .task(id: "\(text)|\(shouldScroll)|\(Int(textWidth))") {
+            scrolling = false
+            guard shouldScroll else { return }
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled else { return }
+            let duration = min(20, max(5.5, Double(textWidth + gap) / 36.0))
+            withAnimation(reduceMotion ? nil : .linear(duration: duration).repeatForever(autoreverses: false)) {
+                scrolling = true
+            }
+        }
+        .task(id: "\(shimmerActive)|\(reduceMotion)") {
+            shimmerPhase = -0.7
+            guard shimmerActive, !reduceMotion else { return }
+            withAnimation(reduceMotion ? nil : .linear(duration: 2.0).repeatForever(autoreverses: false)) {
+                shimmerPhase = 1.7
+            }
+        }
     }
 
-    private func symbol(for status: String) -> String {
-        switch status {
-        case "done": "checkmark.circle.fill"
-        case "error": "xmark.circle.fill"
-        default: "circle.dotted"
+    @ViewBuilder
+    private var shimmeringText: some View {
+        if shimmerActive, !reduceMotion {
+            plainLabel
+                .overlay {
+                    GeometryReader { proxy in
+                        let width = max(proxy.size.width, 60)
+                        let band = max(width * 0.42, 48)
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: highlightColor.opacity(0.68), location: 0.5),
+                                .init(color: .clear, location: 1),
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: band)
+                        .offset(x: shimmerPhase * width - band * 0.5)
+                    }
+                    .allowsHitTesting(false)
+                }
+                .mask(plainLabel)
+        } else {
+            plainLabel
         }
     }
 
-    private func color(for status: String) -> Color {
-        switch status {
-        case "done": .green
-        case "error": .red
-        default: .blue
-        }
+    private var plainLabel: some View {
+        Text(verbatim: text)
+            .font(.subheadline)
+            .foregroundStyle(baseColor)
     }
 }

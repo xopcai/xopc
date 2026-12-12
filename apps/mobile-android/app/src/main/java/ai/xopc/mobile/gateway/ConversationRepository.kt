@@ -139,9 +139,6 @@ data class ConversationHistory(val conversationId: String, val transcriptId: Str
   val agentId: String? = null, val nextBeforeCursor: String? = null, val lastSeq: Long? = null,
   val handoffFrom: SessionHandoffFromMeta? = null, val handoffs: List<SessionHandoffLinkMeta> = emptyList(),
   val syncMode: String? = null, val syncToken: String? = null)
-data class ExecutionStep(val id: String, val kind: String, val category: String, val text: String,
-  val preview: String, val failure: String, val status: String)
-data class ExecutionDetail(val turnId: String, val steps: List<ExecutionStep>)
 data class ConversationContextRef(val kind: String, val sourceId: String,
   val expectedVersion: String, val title: String)
 data class PendingInput(val clientMessageId: String, val content: String, val taskId: String? = null,
@@ -988,13 +985,6 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       historyCache?.writeHead(gatewayId, conversationId, effectiveRaw)
     }
     return parsed
-  }
-
-  fun executionDetail(conversationId: String, turnId: String): ExecutionDetail {
-    require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
-    require(turnId.isNotBlank() && turnId.length <= 256) { "INVALID_TURN_ID" }
-    require(draft(conversationId) == null) { "LOCAL_DRAFT" }
-    return parseExecutionDetail(turnId, gateway.request("/api/sessions/$conversationId/execution-detail?turnId=${encode(turnId)}"))
   }
 
   fun readMessageMedia(conversationId: String, media: ConversationMedia): ByteArray {
@@ -2184,22 +2174,6 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         .put("pagination", mergedPagination)
         .toString()
     }.getOrDefault(incomingRaw)
-
-    fun parseExecutionDetail(turnId: String, raw: String): ExecutionDetail {
-      val detail = JSONObject(raw).getJSONObject("detail")
-      require(detail.getString("turnId") == turnId) { "INVALID_EXECUTION_DETAIL" }
-      val rows = detail.getJSONArray("steps")
-      require(rows.length() <= 200) { "INVALID_EXECUTION_DETAIL" }
-      val steps = (0 until rows.length()).map { index ->
-        val row = rows.getJSONObject(index)
-        val kind = row.getString("kind")
-        require(kind in setOf("tool", "progress", "thinking")) { "INVALID_EXECUTION_DETAIL" }
-        ExecutionStep(row.getString("id"), kind, row.optString("category", "other"),
-          row.optString("text").take(500), row.optString("preview").take(160),
-          row.optString("failure").take(240), row.optString("status", "done"))
-      }
-      return ExecutionDetail(turnId, steps)
-    }
 
     private fun parseMessages(messages: JSONArray): List<ConversationMessage> {
       val parsed = (0 until messages.length()).mapNotNull { index ->

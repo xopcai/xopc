@@ -1,6 +1,6 @@
 # Where xopc fits
 
-xopc is open-source, local-first personal AI with Ada and a workspace for files and projects. It sits between a personal knowledge system, a long-running work manager, and an agent runtime—but its product is not any one of those parts. It develops a reviewable understanding of one person and helps that person move important work forward across conversations, tools, and time.
+xopc is an open-source, local-first personal AI agent combining Ada, a workspace for files and projects, governed memory, and live browser & Computer Use with one-click takeover. It sits between a personal knowledge system, a long-running work manager, and an agent runtime—but its product is not any one of those parts. It develops a reviewable understanding of one person and helps move important work forward across conversations, tools, devices, and time.
 
 This page explains product boundaries rather than ranking vendors.
 
@@ -39,9 +39,9 @@ Facts, inferences, and collaboration rules are distinct. The user can inspect, c
 
 xopc's intended progression is observation, reminder, proposal, confirmed execution, then explicitly authorized low-risk automation. High-impact external actions do not become acceptable merely because the model is confident.
 
-### One agent across surfaces
+### One local hub across surfaces
 
-Desktop, web, terminal, mobile, and messaging channels can reach the same Agents, Conversations, Projects, Tasks, and user understanding. Surfaces do not need to become separate agents that forget one another.
+Desktop, web, terminal, mobile (over embedded P2P `xopc Link`), and messaging channels (WeChat, Feishu/Lark, DingTalk, WeCom, Telegram, Slack, Discord) all reach the same Agents, Conversations, Projects, Tasks, and user understanding. Surfaces do not become separate agents that forget one another.
 
 ## Choose xopc when
 

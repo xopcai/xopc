@@ -21,6 +21,37 @@ export type PetFeedbackActionType = 'open_session' | 'confirm' | 'review_error';
 export type PetFeedbackActionLabel = PetFeedbackActionType;
 export type PetFeedbackProgress = { completed: number; total: number };
 
+export type LiveExecutionPhase =
+  | 'understanding'
+  | 'thinking'
+  | 'searching'
+  | 'reading'
+  | 'analyzing'
+  | 'editing'
+  | 'running'
+  | 'browsing'
+  | 'creating'
+  | 'delegating'
+  | 'verifying'
+  | 'responding'
+  | 'retrying'
+  | 'waiting';
+
+/** Bounded, redacted, human-readable status projected server-side for live execution UI. */
+export interface LiveExecutionStatus {
+  seq: number;
+  phase: LiveExecutionPhase;
+  /** Layer-2 copy for work agents (concise, meaningful, may include safe entity/file/repo names). */
+  text: string;
+  /** Layer-1 calmer, de-technicalized short copy for personal assistant Ada. */
+  ambientText: string;
+  /** Optional grounded context hints for gentle vertical marquee rotation on long steps. */
+  carouselHints?: string[];
+  /** Optional calmer hints for personal assistant Ada. */
+  ambientHints?: string[];
+  locale: 'zh' | 'en';
+}
+
 export type PetFeedback = {
   version: 2;
   taskState: PetFeedbackTaskState;
@@ -190,6 +221,7 @@ export type RunStartEvent = ChatStreamEnvelope<'run_start', {
   startsNewBubble?: boolean;
   taskTrigger?: TaskUpdateTrigger;
   textSurface?: 'conversation';
+  liveStatus?: LiveExecutionStatus;
 }>;
 export type UserMessageEvent = ChatStreamEnvelope<'user_message', { message: unknown }>;
 export type UserTranscriptEvent = ChatStreamEnvelope<'user_transcript', { text: string; media?: unknown }>;
@@ -214,6 +246,7 @@ export type ToolStartEvent = ChatStreamEnvelope<
     toolName: string;
     args?: unknown;
     activity: ToolActivity;
+    liveStatus?: LiveExecutionStatus;
   } & AgentStreamToolExecutionMetadata
 >;
 export type ToolUpdateEvent = ChatStreamEnvelope<
@@ -234,6 +267,7 @@ export type ToolEndEvent = ChatStreamEnvelope<
     toolName: string;
     status: ChatStreamStatus;
     activity: ToolActivity;
+    liveStatus?: LiveExecutionStatus;
     result?: { content?: unknown[]; details?: unknown; text?: string };
     generatedMediaId?: string;
     deliveries?: ProductDeliveryEnvelope[];
@@ -331,6 +365,7 @@ export type ProgressEvent = ChatStreamEnvelope<'progress', {
   completed?: number;
   total?: number;
   petFeedback: PetFeedback;
+  liveStatus?: LiveExecutionStatus;
 }>;
 export type CompactionEvent = ChatStreamEnvelope<'compaction', {
   status: 'started' | 'completed' | 'skipped';

@@ -1,38 +1,41 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
+import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.foundation.background
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -41,91 +44,194 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
-@Composable
-internal fun AssistantWaitingBubble(
-  connected: Boolean,
-  ambientStatus: AssistantAmbientStatus? = null,
-) {
-  val waitingLabel = ambientStatus?.let { stringResource(it.labelResId) } ?: stringResource(R.string.assistant_running)
-  val animate = connected && android.animation.ValueAnimator.areAnimatorsEnabled()
-  Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("assistant-waiting")) {
-    Row(
-      horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-      verticalAlignment = Alignment.CenterVertically,
-      modifier = Modifier
-        .defaultMinSize(minWidth = 72.dp, minHeight = 44.dp)
-        .clip(CircleShape)
-        .background(MaterialTheme.colorScheme.surfaceContainer, CircleShape)
-        .padding(horizontal = if (ambientStatus == null) 12.dp else 14.dp, vertical = 10.dp)
-        .semantics(mergeDescendants = true) { contentDescription = waitingLabel }
-    ) {
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        repeat(3) { index ->
-          WaitingReplyDot(index, animate)
-        }
-      }
-      if (ambientStatus != null) {
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-          Text(ambientStatus.emoji, style = MaterialTheme.typography.bodySmall)
-          Text(
-            stringResource(ambientStatus.labelResId),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-    }
-  }
-}
+private const val LIVE_STATUS_MIN_DWELL_MS = 1200L
+private const val LIVE_STATUS_CAROUSEL_MS = 4000L
 
 @Composable
-internal fun AssistantStagesView(
+internal fun LiveExecutionStatusBar(
+  isAssistantChat: Boolean,
   progress: AssistantRunProgress,
-  answerStarted: Boolean,
   connected: Boolean,
   paused: Boolean,
+  assistantAvatar: Bitmap?,
+  assistantAppearance: String,
+  agentAvatar: Bitmap?,
+  agentAvatarReference: String,
+  agentId: String,
+  agentDisplayName: String,
+  modifier: Modifier = Modifier,
 ) {
-  var expanded by remember(progress.runId) { mutableStateOf(false) }
-  val stages = progress.visibleStages(answerStarted)
-  val status = if (paused) "suspended" else progress.terminalStatus
-  Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("assistant-stages")) {
-    if (stages.size > 3) TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("assistant-stages-toggle")) {
-      Text(if (expanded) stringResource(R.string.assistant_stages_collapse)
-        else stringResource(R.string.assistant_stages_expand, stages.size - 3))
+  val motionAllowed = rememberMotionAllowed()
+  val terminalStatus = if (paused) "suspended" else progress.terminalStatus
+  val isActivelyRunning = terminalStatus == null
+  val animate = connected && isActivelyRunning && motionAllowed
+
+  val fallbackText = if (isAssistantChat) {
+    progress.assistantAmbientStatus?.let { stringResource(it.labelResId) }
+      ?: stringResource(R.string.agent_live_thinking)
+  } else {
+    stringResource(progress.agentStatusResId)
+  }
+
+  val candidateLines = when (terminalStatus) {
+    "error" -> listOf(stringResource(R.string.assistant_run_error))
+    "suspended" -> listOf(stringResource(R.string.assistant_stages_waiting))
+    "cancelled" -> listOf(stringResource(R.string.assistant_stages_interrupted))
+    else -> progress.liveDisplayLines(isAssistant = isAssistantChat, fallbackText = fallbackText)
+  }
+  val targetPrimary = candidateLines.firstOrNull().orEmpty().ifBlank { fallbackText.trimEnd('…', '.') }
+
+  var displayedText by remember(progress.runId) { mutableStateOf(targetPrimary) }
+  var lastSwitchMs by remember(progress.runId) { mutableLongStateOf(0L) }
+
+  LaunchedEffect(targetPrimary, terminalStatus) {
+    val trimmed = targetPrimary.trim()
+    if (trimmed.isEmpty() || trimmed == displayedText) return@LaunchedEffect
+    val immediate = terminalStatus != null || lastSwitchMs == 0L
+    if (!immediate) {
+      val elapsed = System.currentTimeMillis() - lastSwitchMs
+      if (elapsed < LIVE_STATUS_MIN_DWELL_MS) {
+        delay(LIVE_STATUS_MIN_DWELL_MS - elapsed)
+      }
     }
-    (if (expanded) stages else stages.takeLast(3)).forEach { stage -> key(stage.id) {
-      Text(stage.text, style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.testTag("assistant-stage-${stage.id}"))
-    } }
-    if (status != null) Text(stringResource(when (status) {
-      "error" -> R.string.assistant_run_error
-      "suspended" -> R.string.assistant_stages_waiting
-      else -> R.string.assistant_stages_interrupted
-    }), style = MaterialTheme.typography.bodySmall,
-      color = if (status == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.testTag("assistant-stages-status"))
-    else AssistantWaitingBubble(connected = connected)
+    displayedText = trimmed
+    lastSwitchMs = System.currentTimeMillis()
+  }
+
+  LaunchedEffect(candidateLines, animate) {
+    if (!animate || candidateLines.size <= 1) return@LaunchedEffect
+    var index = 0
+    while (true) {
+      delay(LIVE_STATUS_CAROUSEL_MS)
+      index = (index + 1) % candidateLines.size
+      val next = candidateLines[index].trim()
+      if (next.isNotEmpty() && next != displayedText) {
+        displayedText = next
+        lastSwitchMs = System.currentTimeMillis()
+      }
+    }
+  }
+
+  val baseColor = if (terminalStatus == "error") {
+    MaterialTheme.colorScheme.error
+  } else {
+    MaterialTheme.colorScheme.onSurfaceVariant
+  }
+  val highlightColor = MaterialTheme.colorScheme.onSurface
+
+  Row(
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(vertical = 6.dp)
+      .semantics(mergeDescendants = true) { contentDescription = displayedText }
+      .testTag(if (isAssistantChat) "assistant-waiting" else "assistant-stages"),
+  ) {
+    if (isAssistantChat) {
+      AssistantAvatar(
+        avatar = assistantAvatar,
+        appearance = assistantAppearance,
+        extent = 22.dp,
+        active = connected,
+        working = isActivelyRunning,
+      )
+    } else {
+      AgentAvatar(
+        avatar = agentAvatar,
+        reference = agentAvatarReference,
+        agentId = agentId,
+        extent = 22.dp,
+        active = connected,
+        fallbackName = agentDisplayName,
+        working = isActivelyRunning,
+      )
+    }
+
+    Box(modifier = Modifier.weight(1f).clipToBounds()) {
+      AnimatedContent(
+        targetState = displayedText,
+        transitionSpec = {
+          if (motionAllowed) {
+            (slideInVertically(animationSpec = tween(220)) { it / 2 } + fadeIn(tween(220))) togetherWith
+              (slideOutVertically(animationSpec = tween(180)) { -it / 2 } + fadeOut(tween(180)))
+          } else {
+            fadeIn(tween(120)) togetherWith fadeOut(tween(120))
+          }
+        },
+        label = "live-execution-ticker",
+      ) { line ->
+        LiveStatusShimmerMarqueeText(
+          text = line,
+          shimmerActive = animate,
+          marqueeActive = animate,
+          baseColor = baseColor,
+          highlightColor = highlightColor,
+        )
+      }
+    }
   }
 }
 
 @Composable
-private fun WaitingReplyDot(index: Int, animate: Boolean) {
-  val lift = if (animate) {
-    val transition = rememberInfiniteTransition(label = "waiting-dot-$index")
-    transition.animateFloat(initialValue = 0f, targetValue = 1f,
-      animationSpec = infiniteRepeatable(tween(600, easing = FastOutSlowInEasing),
-        repeatMode = RepeatMode.Reverse, initialStartOffset = StartOffset(index * 150)),
-      label = "waiting-dot-lift-$index")
-  } else rememberUpdatedState(0f)
-  Box(Modifier.size(7.dp).graphicsLayer {
-    alpha = 0.4f + lift.value * 0.45f
-    translationY = -3.dp.toPx() * lift.value
-    scaleX = 0.92f + lift.value * 0.16f
-    scaleY = scaleX
-  }.background(MaterialTheme.colorScheme.onSurfaceVariant, CircleShape))
+private fun LiveStatusShimmerMarqueeText(
+  text: String,
+  shimmerActive: Boolean,
+  marqueeActive: Boolean,
+  baseColor: Color,
+  highlightColor: Color,
+) {
+  var widthPx by remember { mutableStateOf(240f) }
+  val shimmerBrush: Brush? = if (shimmerActive) {
+    val transition = rememberInfiniteTransition(label = "live-status-shimmer")
+    val fraction by transition.animateFloat(
+      initialValue = -0.6f,
+      targetValue = 1.6f,
+      animationSpec = infiniteRepeatable(
+        animation = tween(durationMillis = 2000, easing = LinearEasing),
+        repeatMode = RepeatMode.Restart,
+      ),
+      label = "live-status-shimmer-x",
+    )
+    val span = maxOf(widthPx, 120f)
+    val band = maxOf(span * 0.42f, 96f)
+    val center = fraction * span
+    Brush.linearGradient(
+      colors = listOf(
+        baseColor,
+        highlightColor.copy(alpha = 0.85f),
+        baseColor,
+      ),
+      start = Offset(center - band * 0.5f, 0f),
+      end = Offset(center + band * 0.5f, band * 0.18f),
+    )
+  } else {
+    null
+  }
+
+  val baseStyle = MaterialTheme.typography.bodyMedium
+  val effectiveStyle = if (shimmerBrush != null) {
+    baseStyle.copy(brush = shimmerBrush)
+  } else {
+    baseStyle.copy(color = baseColor)
+  }
+
+  Text(
+    text = text,
+    style = effectiveStyle,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+    modifier = Modifier
+      .fillMaxWidth()
+      .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+      .then(
+        if (marqueeActive) {
+          Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1200)
+        } else {
+          Modifier
+        },
+      ),
+  )
 }
 
 /** Reveal only newly confirmed answers; transport drafts never reach the Markdown surface. */

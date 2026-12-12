@@ -11,6 +11,7 @@ export function reduceChatStream(previous: XopcChatRow | undefined, event: strin
     refs: previous.refs, outcome: previous.outcome, turnId: previous.turnId, live: previous.live,
     progress: previous.progress, sourceIds: previous.sourceIds, deliveries: previous.deliveries, generatedMediaIds: previous.generatedMediaIds, runStatus: previous.runStatus,
     activity: previous.activity, activityUpdatedAtMs: previous.activityUpdatedAtMs,
+    liveStatus: previous.liveStatus,
     executionActivity: previous.executionActivity,
     textSurface: payload.textSurface || previous.textSurface,
     activityTools: event === 'tool_start' || event === 'tool_end'
