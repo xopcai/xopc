@@ -2247,7 +2247,7 @@ export struct XopcChatView {
                   agentId: this.options.agentId || this.chat.agentId,
                   agentAppearance: this.currentChatAgentAppearance(),
                   agentAvatarReference: this.currentChatAgent()?.avatar ?? '',
-                  agentFallbackLabel: this.currentChatAgentName(),
+                  agentFallbackLabel: this.currentChatAgentNameText(),
                   agentRevision: 0,
                 })
               }

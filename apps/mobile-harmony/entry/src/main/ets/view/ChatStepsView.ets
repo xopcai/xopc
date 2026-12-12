@@ -97,6 +97,18 @@ export struct XopcChatStepsView {
     return fallbackStatusResource(chatAgentLiveStatusKey(this.row));
   }
 
+  @Computed get terminalResource(): Resource {
+    if (this.stageStatus === 'failed') return $r('app.string.chat_response_failed');
+    if (this.stageStatus === 'waiting') return $r('app.string.chat_response_waiting');
+    return $r('app.string.chat_response_interrupted');
+  }
+
+  @Computed get accessibilityStatusText(): string {
+    if (!this.stageStatus && this.displayedText) return this.displayedText;
+    const resource = this.stageStatus ? this.terminalResource : this.fallbackResource;
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(resource) ?? '';
+  }
+
   @Computed get serverLines(): string[] {
     if (!this.isActivelyRunning) return [];
     return chatLiveDisplayLines(this.row, !this.staged, '');
@@ -240,34 +252,34 @@ export struct XopcChatStepsView {
       })
       if (this.stageStatus) {
         this.statusText(
-          this.stageStatus === 'failed'
-            ? $r('app.string.chat_response_failed')
-            : this.stageStatus === 'waiting'
-              ? $r('app.string.chat_response_waiting')
-              : $r('app.string.chat_response_interrupted'),
+          this.terminalResource,
           this.stageStatus === 'failed' ? this.colors.danger : this.colors.secondary,
           false,
         )
       } else {
         Stack({ alignContent: Alignment.Start }) {
           if (this.exitingText) {
-            this.statusText(this.exitingText, this.colors.secondary, false)
-              .translate({ y: this.exitOffsetY })
-              .opacity(this.exitOpacity)
+            Stack({ alignContent: Alignment.Start }) {
+              this.statusText(this.exitingText, this.colors.secondary, false)
+            }
+            .translate({ y: this.exitOffsetY })
+            .opacity(this.exitOpacity)
           }
-          this.statusText(
-            this.displayedText || this.fallbackResource,
-            this.colors.secondary,
-            this.animateDots,
-          )
-            .translate({ y: this.enterOffsetY })
-            .opacity(this.enterOpacity * (this.animateDots && this.shimmerGlow ? 0.56 : 1.0))
-            .animation({
-              duration: this.animateDots ? 1050 : 0,
-              curve: Curve.EaseInOut,
-              iterations: this.animateDots ? -1 : 1,
-              playMode: PlayMode.Alternate,
-            })
+          Stack({ alignContent: Alignment.Start }) {
+            this.statusText(
+              this.displayedText || this.fallbackResource,
+              this.colors.secondary,
+              this.animateDots,
+            )
+          }
+          .translate({ y: this.enterOffsetY })
+          .opacity(this.enterOpacity * (this.animateDots && this.shimmerGlow ? 0.56 : 1.0))
+          .animation({
+            duration: this.animateDots ? 1050 : 0,
+            curve: Curve.EaseInOut,
+            iterations: this.animateDots ? -1 : 1,
+            playMode: PlayMode.Alternate,
+          })
         }
         .layoutWeight(1)
         .constraintSize({ minHeight: 22 })
@@ -278,6 +290,6 @@ export struct XopcChatStepsView {
     .width('100%')
     .padding({ top: 6, bottom: 6 })
     .alignItems(VerticalAlign.Center)
-    .accessibilityText(this.displayedText || this.fallbackResource)
+    .accessibilityText(this.accessibilityStatusText)
   }
 }
