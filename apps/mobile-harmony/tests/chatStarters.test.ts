@@ -277,7 +277,10 @@ describe('XopcChatStartersService', () => {
     mocks.prefs.clear();
   });
 
-  it('caches responses for SWR and dispatches feedback & background actions', async () => {
+  it('caches responses for SWR and dispatches feedback & background actions', async ({ onTestFinished }) => {
+    const now = 1797088000000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    onTestFinished(() => { clock.mockRestore(); });
     const service = new XopcChatStartersService();
     mocks.request.mockResolvedValueOnce(makeEnvelope());
 
@@ -287,7 +290,7 @@ describe('XopcChatStartersService', () => {
       'GET',
     );
     expect(loaded.cards).toHaveLength(1);
-    expect(service.cached('zh-CN', 'proj-xopc', 1797088000000)?.cards).toHaveLength(1);
+    expect(service.cached('zh-CN', 'proj-xopc', now)?.cards).toHaveLength(1);
 
     // Home opportunity discussed action (routes to /action with mode='discuss', then syncs attention)
     mocks.request.mockResolvedValueOnce('{"ok":true}');
@@ -304,7 +307,7 @@ describe('XopcChatStartersService', () => {
       'POST',
       expect.stringContaining('"action":"consumed"'),
     );
-    expect(service.cached('zh-CN', 'proj-xopc', 1797088000000)?.cards).toHaveLength(0);
+    expect(service.cached('zh-CN', 'proj-xopc', now)?.cards).toHaveLength(0);
 
     // Proactive inbox snooze & mute_rule
     const proactiveCard: XopcStarterCard = {
