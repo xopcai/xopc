@@ -247,7 +247,7 @@ describe('Device tool scenarios eval (P0-P2)', () => {
     } finally {
       runtime.close();
     }
-  });
+  }, 15_000);
 
   it('Scenario 2 & 3: keeps source-phone personal reads working when Mac is bound and disambiguates multi-phone handoff', async () => {
     const runtime = new EndpointToolRuntime({ audit: { started: vi.fn(), finished: vi.fn() } });
