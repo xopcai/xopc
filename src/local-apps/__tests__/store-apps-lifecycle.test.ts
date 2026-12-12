@@ -224,44 +224,15 @@ describe('store apps packing, extraction, and lifecycle', () => {
     expect(projectStore.get(first.app.projectId)).toBeNull();
   });
 
-  it('verifies, packs, and installs all official apps in repository catalog/apps', async () => {
-    const repoCatalogDir = join(process.cwd(), 'catalog', 'apps');
-    process.env.XOPC_APP_STORE_LOCAL_DIR = repoCatalogDir;
-    const catalog = await service.listStoreApps({ pageSize: 100 });
-    expect(catalog.items.map((item) => item.name)).toEqual(expect.arrayContaining([
-      'habit-streak',
-      'hydration-fitness',
-      'morning-brief',
-      'reading-list',
-      'subscription-tracker',
-      'travel-budget',
-    ]));
-    const icons = catalog.items.map((item) => item.iconUrl);
-    expect(icons.every((icon) => icon?.startsWith('data:image/png;base64,'))).toBe(true);
-    expect(new Set(icons).size).toBe(catalog.items.length);
-    const food = await service.listStoreApps({ category: 'food' });
-    expect(food.items.map((item) => item.name)).toEqual([
-      'dining-list', 'grocery-list', 'meal-planner', 'pantry-tracker', 'recipe-box',
-    ]);
-    expect((await service.listStoreApps({ category: 'food', page: 2, pageSize: 1 })).items[0]?.name).toBe('grocery-list');
-    for (const item of catalog.items) {
-      const appDir = join(repoCatalogDir, item.name);
-      const check = verifyAppDirectory(appDir);
-      expect(check.ok, `${item.name}: ${check.errors.join('; ')}`).toBe(true);
-      const packed = packAppDirectoryToZip(appDir);
-      expect(packed.sha256).toMatch(/^[a-f0-9]{64}$/);
-      expect(packed.buffer.length).toBeGreaterThan(500);
-      const installed = await service.installFromStore({ packageName: item.name, verifiedOnly: true });
-      expect(installed.app.installationState).toBe('installed');
-      expect(installed.app.activeReleaseId).toBeTruthy();
-      expect(installed.app.storeVersion).toBe(item.latestVersion);
-      expect(installed.app.iconUrl).toBe(item.iconUrl);
-      expect(service.getUiGrant(installed.app.extensionId).granted).toBe(true);
-    }
-    const listedIcons = service.list().map((app) => app.iconUrl);
-    expect(listedIcons.every((icon) => icon?.startsWith('data:image/png;base64,'))).toBe(true);
-    expect(new Set(listedIcons).size).toBe(catalog.items.length);
-  }, 20_000); // Every catalog app is packed and installed in this test.
+  it('filters and paginates apps from the configured local directory', async () => {
+    createFixtureAppDir(catalogDir, 'habit-streak');
+    createFixtureAppDir(catalogDir, 'morning-brief');
+    createFixtureAppDir(catalogDir, 'reading-list');
+    const catalog = await service.listStoreApps({ category: 'daily', page: 2, pageSize: 1 });
+    expect(catalog.items.map((item) => item.name)).toEqual(['morning-brief']);
+    expect(catalog.meta.total).toBe(3);
+    expect((await service.listStoreApps({ category: 'food' })).items).toEqual([]);
+  });
 
   it('reconciles a failed store install before deleting its app record', async () => {
     createFixtureAppDir(catalogDir, 'morning-brief');

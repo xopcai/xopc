@@ -63,13 +63,10 @@ function resolveDefaultLocalCatalogDir(): string | null {
     const resolved = resolve(envDir);
     return existsSync(resolved) ? resolved : null;
   }
-  // Auto-discover `<repoRoot>/catalog/apps` for local dev and offline bundled fallback.
+  // The CLI and Electron builds can bundle an explicitly supplied offline catalog.
   const currentDir = dirname(fileURLToPath(import.meta.url));
   const candidates = [
     resolve(currentDir, 'catalog/apps'),
-    resolve(currentDir, '../../catalog/apps'),
-    resolve(currentDir, '../../../catalog/apps'),
-    resolve(process.cwd(), 'catalog/apps'),
   ];
   for (const candidate of candidates) {
     if (existsSync(candidate) && statSync(candidate).isDirectory()) {

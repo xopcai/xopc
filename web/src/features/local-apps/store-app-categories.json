@@ -1,0 +1,16 @@
+{
+  "daily": { "zh-CN": "每日安排", "en": "Daily planning" },
+  "life": { "zh-CN": "日常生活", "en": "Lifestyle" },
+  "home": { "zh-CN": "家庭事务", "en": "Home & family" },
+  "food": { "zh-CN": "饮食与备餐", "en": "Food & cooking" },
+  "shopping": { "zh-CN": "采购与购物", "en": "Shopping" },
+  "health": { "zh-CN": "健康与运动", "en": "Health & fitness" },
+  "finance": { "zh-CN": "财务与账单", "en": "Money & bills" },
+  "travel": { "zh-CN": "旅行与出行", "en": "Travel" },
+  "learning": { "zh-CN": "阅读与学习", "en": "Reading & learning" },
+  "leisure": { "zh-CN": "兴趣与休闲", "en": "Hobbies & leisure" },
+  "relationships": { "zh-CN": "亲友与社交", "en": "Friends & family" },
+  "productivity": { "zh-CN": "效率与创作", "en": "Productivity & creation" },
+  "business": { "zh-CN": "商务与交付", "en": "Business & delivery" },
+  "utility": { "zh-CN": "实用工具", "en": "Utilities" }
+}
