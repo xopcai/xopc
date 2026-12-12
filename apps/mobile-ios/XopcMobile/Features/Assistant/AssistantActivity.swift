@@ -213,14 +213,7 @@ struct AssistantRunProgress: Equatable {
     }
 
     mutating func apply(_ event: RunStreamEvent) {
-        if let surface = event.textSurface, !surface.isEmpty {
-            textSurface = surface
-        }
-        if let incomingStatus = event.liveStatus {
-            if liveStatus == nil || incomingStatus.seq >= (liveStatus?.seq ?? 0) {
-                liveStatus = incomingStatus
-            }
-        }
+        updatePresentation(from: event)
         switch event.name {
         case "run_start", "thinking_delta":
             if runningTool == nil {
@@ -240,6 +233,15 @@ struct AssistantRunProgress: Equatable {
             finishRunningTools(event)
         default:
             break
+        }
+    }
+
+    private mutating func updatePresentation(from event: RunStreamEvent) {
+        if let surface = event.textSurface, !surface.isEmpty {
+            textSurface = surface
+        }
+        if let incomingStatus = event.liveStatus, liveStatus == nil || incomingStatus.seq >= (liveStatus?.seq ?? 0) {
+            liveStatus = incomingStatus
         }
     }
 
