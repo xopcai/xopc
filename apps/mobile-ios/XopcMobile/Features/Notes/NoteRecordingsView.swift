@@ -243,25 +243,7 @@ struct NoteRecordingsBar: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Button {
-                    playback.toggle(configuration: configuration, noteID: noteID, recording: recording)
-                } label: {
-                    Group {
-                        if isLoading {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(mobileTheme.onAction)
-                        }
-                    }
-                    .frame(width: 36, height: 36)
-                    .background(mobileTheme.action, in: .circle)
-                }
-                .buttonStyle(.plain)
-                .disabled(isLoading || !recording.isReady)
-                .accessibilityLabel(isPlaying ? Text("暂停播放") : Text("播放录音"))
-                .accessibilityIdentifier("note-recording-play-toggle")
+                playbackToggle(for: recording, isPlaying: isPlaying, isLoading: isLoading)
 
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
@@ -284,88 +266,17 @@ struct NoteRecordingsBar: View {
                             .foregroundStyle(mobileTheme.secondary)
                     }
 
-                    GeometryReader { proxy in
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(mobileTheme.grouped)
-                            Capsule()
-                                .fill(mobileTheme.action)
-                                .frame(width: max(4, proxy.size.width * progress))
-                        }
-                        .contentShape(Rectangle())
-                        .gesture(
-                            DragGesture(minimumDistance: 0)
-                                .onEnded { value in
-                                    guard proxy.size.width > 0 else { return }
-                                    let ratio = max(0, min(1, value.location.x / proxy.size.width))
-                                    if isCurrent {
-                                        playback.seek(to: ratio)
-                                    } else {
-                                        playback.seekAndPlay(
-                                            configuration: configuration,
-                                            noteID: noteID,
-                                            recording: recording,
-                                            seconds: ratio * totalDuration
-                                        )
-                                    }
-                                }
-                        )
-                    }
-                    .frame(height: 6)
+                    playbackScrubber(
+                        recording: recording,
+                        isCurrent: isCurrent,
+                        progress: progress,
+                        totalDuration: totalDuration
+                    )
                 }
 
-                Button {
-                    playback.cyclePlaybackRate()
-                } label: {
-                    Text(verbatim: playback.formattedRate)
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(mobileTheme.foreground)
-                        .padding(.horizontal, 8)
-                        .frame(minWidth: 38, minHeight: 30)
-                        .background(mobileTheme.grouped, in: .capsule)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("切换倍速")
-                .accessibilityIdentifier("note-recording-speed")
+                playbackActions(for: recording)
 
-                Button {
-                    onOpenTranscript(recording)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "text.alignleft")
-                            .font(.caption.weight(.semibold))
-                        Text("逐字稿")
-                            .font(.caption.weight(.medium))
-                    }
-                    .foregroundStyle(mobileTheme.action)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 32)
-                    .background(mobileTheme.active, in: .capsule)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("note-recording-open-transcript")
-
-                Menu {
-                    Button("查看逐字稿", systemImage: "text.alignleft") {
-                        onOpenTranscript(recording)
-                    }
-                    if !isRecordingActive {
-                        Button("添加录音片段", systemImage: "mic.badge.plus") {
-                            onAppendClip()
-                        }
-                    }
-                    Divider()
-                    Button("删除片段", systemImage: "trash", role: .destructive) {
-                        onRequestDelete(recording)
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.subheadline)
-                        .foregroundStyle(mobileTheme.secondary)
-                        .frame(width: 30, height: 30)
-                }
-                .accessibilityLabel("录音更多操作")
-                .accessibilityIdentifier("note-recording-more")
+                recordingMenu(for: recording)
             }
 
             if isCurrent, let playbackError = playback.errorMessage {
@@ -378,6 +289,122 @@ struct NoteRecordingsBar: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd)))
+    }
+
+    private func playbackToggle(for recording: NoteRecording, isPlaying: Bool, isLoading: Bool) -> some View {
+        Button {
+            playback.toggle(configuration: configuration, noteID: noteID, recording: recording)
+        } label: {
+            Group {
+                if isLoading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(mobileTheme.onAction)
+                }
+            }
+            .frame(width: 36, height: 36)
+            .background(mobileTheme.action, in: .circle)
+        }
+        .buttonStyle(.plain)
+        .disabled(isLoading || !recording.isReady)
+        .accessibilityLabel(isPlaying ? Text("暂停播放") : Text("播放录音"))
+        .accessibilityIdentifier("note-recording-play-toggle")
+    }
+
+    @ViewBuilder
+    private func playbackActions(for recording: NoteRecording) -> some View {
+        Button {
+            playback.cyclePlaybackRate()
+        } label: {
+            Text(verbatim: playback.formattedRate)
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(mobileTheme.foreground)
+                .padding(.horizontal, 8)
+                .frame(minWidth: 38, minHeight: 30)
+                .background(mobileTheme.grouped, in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("切换倍速")
+        .accessibilityIdentifier("note-recording-speed")
+
+        Button {
+            onOpenTranscript(recording)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "text.alignleft")
+                    .font(.caption.weight(.semibold))
+                Text("逐字稿")
+                    .font(.caption.weight(.medium))
+            }
+            .foregroundStyle(mobileTheme.action)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 32)
+            .background(mobileTheme.active, in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("note-recording-open-transcript")
+    }
+
+    private func playbackScrubber(
+        recording: NoteRecording,
+        isCurrent: Bool,
+        progress: Double,
+        totalDuration: TimeInterval
+    ) -> some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(mobileTheme.grouped)
+                Capsule()
+                    .fill(mobileTheme.action)
+                    .frame(width: max(4, proxy.size.width * progress))
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onEnded { value in
+                        guard proxy.size.width > 0 else { return }
+                        let ratio = max(0, min(1, value.location.x / proxy.size.width))
+                        if isCurrent {
+                            playback.seek(to: ratio)
+                        } else {
+                            playback.seekAndPlay(
+                                configuration: configuration,
+                                noteID: noteID,
+                                recording: recording,
+                                seconds: ratio * totalDuration
+                            )
+                        }
+                    }
+            )
+        }
+        .frame(height: 6)
+    }
+
+    private func recordingMenu(for recording: NoteRecording) -> some View {
+        Menu {
+            Button("查看逐字稿", systemImage: "text.alignleft") {
+                onOpenTranscript(recording)
+            }
+            if !isRecordingActive {
+                Button("添加录音片段", systemImage: "mic.badge.plus") {
+                    onAppendClip()
+                }
+            }
+            Divider()
+            Button("删除片段", systemImage: "trash", role: .destructive) {
+                onRequestDelete(recording)
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.subheadline)
+                .foregroundStyle(mobileTheme.secondary)
+                .frame(width: 30, height: 30)
+        }
+        .accessibilityLabel("录音更多操作")
+        .accessibilityIdentifier("note-recording-more")
     }
 
     private func clipLabel(_ clipIndex: Int) -> String {
@@ -444,164 +471,5 @@ struct NoteRecordingSuggestionStrip: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd)))
         .accessibilityIdentifier("note-recording-suggestion-strip")
-    }
-}
-
-/// Raw transcript sheet/drawer for any recorded clip on a note.
-struct NoteRecordingTranscriptSheet: View {
-    @Environment(\.mobileTheme) private var mobileTheme
-    @Environment(\.dismiss) private var dismiss
-
-    let configuration: GatewayConfiguration
-    let noteID: String
-    let recordings: [NoteRecording]
-    @State private var selectedID: String
-    let playback: NoteRecordingPlaybackController
-    @State private var copied = false
-
-    init(
-        configuration: GatewayConfiguration,
-        noteID: String,
-        recordings: [NoteRecording],
-        initialRecordingID: String,
-        playback: NoteRecordingPlaybackController
-    ) {
-        self.configuration = configuration
-        self.noteID = noteID
-        self.recordings = recordings
-        _selectedID = State(initialValue: initialRecordingID)
-        self.playback = playback
-    }
-
-    private var activeRecording: NoteRecording? {
-        recordings.first(where: { $0.id == selectedID }) ?? recordings.first
-    }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if recordings.count > 1 {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(recordings) { clip in
-                                    let selected = clip.id == activeRecording?.id
-                                    Button {
-                                        selectedID = clip.id
-                                    } label: {
-                                        Text(clipLabel(clip.clipIndex))
-                                            .font(.caption.weight(selected ? .semibold : .medium))
-                                            .foregroundStyle(selected ? mobileTheme.action : mobileTheme.foreground)
-                                            .padding(.horizontal, 12)
-                                            .frame(minHeight: 32)
-                                            .background(selected ? mobileTheme.active : mobileTheme.panel, in: .capsule)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-
-                    if let recording = activeRecording {
-                        if !recording.segments.isEmpty {
-                            ForEach(recording.segments) { segment in
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HStack(spacing: 8) {
-                                        Button {
-                                            playback.seekAndPlay(
-                                                configuration: configuration,
-                                                noteID: noteID,
-                                                recording: recording,
-                                                seconds: Double(max(0, segment.startedAtMs)) / 1000.0
-                                            )
-                                        } label: {
-                                            HStack(spacing: 4) {
-                                                Image(systemName: "play.fill")
-                                                    .font(.caption2)
-                                                Text(Self.formatTimestamp(segment.startedAtMs))
-                                                    .font(.caption.weight(.medium).monospacedDigit())
-                                            }
-                                            .foregroundStyle(mobileTheme.action)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(mobileTheme.active, in: .capsule)
-                                        }
-                                        .buttonStyle(.plain)
-
-                                        if let speaker = segment.speakerLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
-                                           !speaker.isEmpty
-                                        {
-                                            Text(speaker)
-                                                .font(.caption.weight(.medium))
-                                                .foregroundStyle(mobileTheme.secondary)
-                                        }
-                                    }
-
-                                    Text(segment.text)
-                                        .foregroundStyle(mobileTheme.foreground)
-                                        .textSelection(.enabled)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                .padding(14)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd)))
-                            }
-                        } else if !recording.transcriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text(recording.transcriptText)
-                                .foregroundStyle(mobileTheme.foreground)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(16)
-                                .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd)))
-                        } else {
-                            MobileEmptyState(
-                                message: AppLocalization.string("暂无逐字稿内容", locale: AppLocalization.selectedLocale),
-                                systemImage: "text.alignleft"
-                            )
-                        }
-                    }
-                }
-                .padding(MobileDesignTokens.sheetPaddingX)
-            }
-            .background(mobileTheme.canvas)
-            .navigationTitle(sheetTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                }
-                if let recording = activeRecording, recording.hasTranscript {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            let fullText = recording.segments.isEmpty
-                                ? recording.transcriptText
-                                : recording.segments.map(\.text).joined(separator: "\n")
-                            UIPasteboard.general.string = fullText
-                            copied = true
-                        } label: {
-                            Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private var sheetTitle: String {
-        let locale = AppLocalization.selectedLocale
-        guard let clipIndex = activeRecording?.clipIndex else {
-            return AppLocalization.string("逐字稿", locale: locale)
-        }
-        return "\(clipLabel(clipIndex)) · \(AppLocalization.string("逐字稿", locale: locale))"
-    }
-
-    private func clipLabel(_ clipIndex: Int) -> String {
-        let locale = AppLocalization.selectedLocale
-        return String(format: AppLocalization.string("录音 %lld", locale: locale), locale: locale, clipIndex)
-    }
-
-    private static func formatTimestamp(_ milliseconds: Int64) -> String {
-        let seconds = max(0, milliseconds / 1000)
-        return String(format: "%02lld:%02lld", seconds / 60, seconds % 60)
     }
 }

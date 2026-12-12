@@ -703,11 +703,6 @@ extension GatewayClient {
         }
 
         let boundary = "xopc-ios-rec-\(UUID().uuidString)"
-        let safeFileName = audio.fileName
-            .replacingOccurrences(of: "\"", with: "_")
-            .replacingOccurrences(of: "\\", with: "_")
-            .replacingOccurrences(of: "\r", with: "")
-            .replacingOccurrences(of: "\n", with: "")
         var body = Data()
         body.appendMultipart(name: "durationMs", value: String(max(0, durationMs)), boundary: boundary)
         if let transcriptText, !transcriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -722,11 +717,7 @@ extension GatewayClient {
         {
             body.appendMultipart(name: "segmentsJson", value: segmentsJSON, boundary: boundary)
         }
-        body.append("--\(boundary)\r\n")
-        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeFileName.isEmpty ? "recording.wav" : safeFileName)\"\r\n")
-        body.append("Content-Type: \(audio.mimeType)\r\n\r\n")
-        body.append(audio.data)
-        body.append("\r\n--\(boundary)--\r\n")
+        appendNoteRecordingFile(audio, boundary: boundary, body: &body)
 
         var urlRequest = try URLRequest(url: makeURL(path: path, queryItems: []))
         urlRequest.httpMethod = "POST"
@@ -745,6 +736,19 @@ extension GatewayClient {
         }
         do { return try decoder.decode(NoteRecording.self, from: data) }
         catch { throw GatewayClientError.invalidPayload(error.localizedDescription) }
+    }
+
+    private func appendNoteRecordingFile(_ audio: RecordedAudio, boundary: String, body: inout Data) {
+        let safeFileName = audio.fileName
+            .replacingOccurrences(of: "\"", with: "_")
+            .replacingOccurrences(of: "\\", with: "_")
+            .replacingOccurrences(of: "\r", with: "")
+            .replacingOccurrences(of: "\n", with: "")
+        body.append("--\(boundary)\r\n")
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeFileName.isEmpty ? "recording.wav" : safeFileName)\"\r\n")
+        body.append("Content-Type: \(audio.mimeType)\r\n\r\n")
+        body.append(audio.data)
+        body.append("\r\n--\(boundary)--\r\n")
     }
 
     func fetchNoteRecordingAudio(noteID: String, recordingID: String) async throws -> Data {
