@@ -116,14 +116,22 @@ const ExtractionSchema = z.object({
   })).max(3),
 }).strict();
 
+export interface ProactiveOutreachNotificationDetails {
+  text: string;
+  authority: 'user_explicit' | 'inferred';
+  threadId?: string;
+  subject?: string;
+}
+
 export interface ProactivityDeps {
   ownerId?: string;
   getConfig: () => Config;
   isAvailable: (conversationId: string) => boolean;
-  notify: (conversationId: string, outreachId: string) => void;
+  notify: (conversationId: string, outreachId: string, details?: ProactiveOutreachNotificationDetails) => void;
   onFollowUpUpdated?: (change: OneShotStateChange) => void;
   onBeforePublishOneShot?: (info: { ownerId: string; taskId: string; waitId: string; followUpId: string; outreachId: string; now: number }) => void;
   collectLiveContext?: (thread: AttentionThread, now: number) => Promise<AttentionLiveContextItem[]> | AttentionLiveContextItem[];
+  investigateReadOnly?: (thread: AttentionThread, existing: readonly AttentionLiveContextItem[], now: number) => Promise<AttentionLiveContextItem[]> | AttentionLiveContextItem[];
   call?: (conversationId: string, operation: string, prompt: string, signal: AbortSignal) => Promise<string>;
   now?: () => number;
 }
@@ -427,11 +435,19 @@ export class ProactivityService {
       ].join('\n')))));
       if (getAttention(thread.id)?.revision !== thread.revision) return;
       if (result.decision === 'prepare' || (result.decision === 'contact' && strategy.preparation === 'thorough')) {
+        const extraContext = this.deps.investigateReadOnly
+          ? await this.deps.investigateReadOnly(thread, liveContext, now)
+          : [];
+        const mergedLiveContext = [
+          ...liveContext,
+          ...extraContext.filter((item) => !allowedSourceIds.has(item.ref)),
+        ];
+        for (const item of mergedLiveContext) allowedSourceIds.add(item.ref);
         result = DecisionSchema.parse(JSON.parse(stripCodeFences(await this.call(thread.conversation_id, 'personal.proactive_preparation', [
           PERSONAL_PERSONA_GUIDANCE,
-          'Prepare a useful synthesis with concrete options or next steps using ONLY the supplied user evidence and liveContext. No tools or fabricated facts. Do not claim independent research.',
+          'Prepare a useful synthesis with concrete options or next steps using ONLY the supplied user evidence and verified read-only liveContext. No write tools or fabricated facts. Do not claim unverified external actions.',
           'Return JSON {decision:"contact"|"silent",reason,sourceIds,text?,nextCheckAt?}. If no useful grounded result can be prepared, choose silent.',
-          JSON.stringify({ subject: thread.subject, summary: thread.summary, sources, liveContext: liveContext.length > 0 ? liveContext : undefined, strategy }),
+          JSON.stringify({ subject: thread.subject, summary: thread.summary, sources, liveContext: mergedLiveContext.length > 0 ? mergedLiveContext : undefined, strategy }),
         ].join('\n')))));
         if (result.decision !== 'contact' && result.decision !== 'silent') throw new Error('Preparation must complete or stay quiet');
       }
@@ -495,6 +511,7 @@ export class ProactivityService {
     const now = this.now();
     const rows = listPublishableRecurringOutreach();
     for (const row of rows) {
+      let publishedDetails: ProactiveOutreachNotificationDetails | undefined;
       const published = runSqliteWriteTransaction((db) => {
         const currentState = getOutreachState(row.id, db);
         if (currentState === 'published') return true;
@@ -554,12 +571,18 @@ export class ProactivityService {
           timestamp: now,
         });
         markOutreachPublished(row.id, entry.entry_id, now, db);
+        publishedDetails = {
+          text: message.text,
+          authority: thread.authority,
+          threadId: thread.id,
+          subject: thread.subject,
+        };
         return true;
       });
       if (!published) continue;
       try {
         emitSessionTranscriptUpdate({ conversationId: row.conversation_id });
-        this.deps.notify(row.conversation_id, row.id);
+        this.deps.notify(row.conversation_id, row.id, publishedDetails);
         markOutreachNotified(row.id, now);
       } catch (err) { log.warn({ err, outreachId: row.id, phase: 'notify' }, 'Published proactive message synchronization will retry'); }
     }

@@ -232,6 +232,13 @@ extension NoteDetailView {
     @MainActor
     func initializeView() async {
         if initialNoteID == nil {
+            if startsRecording {
+                hasLoadedOnce = true
+                isLoading = false
+                isEditing = false
+                await startNewRecordingClip()
+                return
+            }
             restoreLocalDraftOnly()
             hasLoadedOnce = true
             isLoading = false
@@ -239,7 +246,7 @@ extension NoteDetailView {
             return
         }
         await load()
-        await monitorDiscussion()
+        await loadRecordings()
     }
 
     @MainActor

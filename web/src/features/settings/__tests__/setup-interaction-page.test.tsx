@@ -23,22 +23,11 @@ beforeEach(() => {
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
-function button(text: string) { return [...document.querySelectorAll('button')].find(node => node.textContent === text)!; }
-it.each([{ state: 'cancelled' }, { stale: true }, { conversationId: 'foreign-chat' }])('does not expose credential forms for an invalid original setup: %j', async patch => {
+
+it.each([{ state: 'cancelled' }, { stale: true }, { conversationId: 'foreign-chat' }])('does not expose browser verification controls for an invalid setup: %j', async patch => {
   mock.data = { ...mock.data, ...patch };
-  await act(async () => root.render(<MemoryRouter initialEntries={[`/configuration/models/goal?conversationId=${conversationId}`]}><Routes><Route path="/configuration/:scene/:setupId" element={<SetupInteractionPage />} /><Route path="/chat/:conversationId" element={<p>Original chat</p>} /></Routes><LocationProbe /></MemoryRouter>));
-  expect(document.querySelector('[role="alert"]')).not.toBeNull(); expect(mock.fetch).not.toHaveBeenCalled();
-});
-it('submits managed scene credentials to /api/setup/:scene and preserves resumeObjective on return', async () => {
-  mock.data = {
-    id: 'setup-models-1',
-    conversationId,
-    revision: 1,
-    state: 'needs_input',
-    resumeObjective: '帮我画一只猫头像',
-  };
   await act(async () => root.render(
-    <MemoryRouter initialEntries={[`/configuration/models/setup-models-1?conversationId=${conversationId}`]}>
+    <MemoryRouter initialEntries={[`/configuration/browser/goal?conversationId=${conversationId}`]}>
       <Routes>
         <Route path="/configuration/:scene/:setupId" element={<SetupInteractionPage />} />
         <Route path="/chat/:conversationId" element={<p>Original chat</p>} />
@@ -46,25 +35,30 @@ it('submits managed scene credentials to /api/setup/:scene and preserves resumeO
       <LocationProbe />
     </MemoryRouter>,
   ));
-  expect(document.body.textContent).toContain('帮我画一只猫头像');
-  const input = document.querySelector('input[type="password"]') as HTMLInputElement;
-  await act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-    setter.call(input, 'sk-demo-key');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  await act(async () => button('保存并返回原对话继续').click());
-  const [url, req] = mock.fetch.mock.calls[0];
-  expect(url).toBe('/api/setup/models');
-  expect(JSON.parse(req.body)).toMatchObject({
-    action: 'submit_secret',
-    setupId: 'setup-models-1',
-    payload: { providerId: 'openai', apiKey: 'sk-demo-key' },
-  });
-  const destination = container.querySelector('output')!.textContent;
-  expect(destination.startsWith(`/chat/${conversationId}?`)).toBe(true);
-  const query = new URL(destination, 'https://xopc.test').searchParams;
-  expect(query.get('autoSend')).toBe('1');
-  expect(query.get('draft')).toContain('帮我画一只猫头像');
-  expect(query.get('draft')).not.toContain('sk-demo-key');
+  expect(document.querySelector('[role="alert"]')).not.toBeNull();
+  expect(mock.fetch).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['channels', '/capabilities/channels', 'Channels page'],
+  ['models', `/settings/capabilities/models?returnTo=${encodeURIComponent(`/chat/${conversationId}`)}`, 'Models page'],
+  ['voice', `/settings/capabilities/models?configure=speech&returnTo=${encodeURIComponent(`/chat/${conversationId}`)}`, 'Models page'],
+  ['web_search', '/settings/capabilities/search', 'Search page'],
+  ['computer', '/settings/computer-use', 'Computer page'],
+])('redirects managed %s setup routes straight to the real dedicated configuration page', async (scene, expectedLocation, label) => {
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={[`/configuration/${scene}/setup-1?conversationId=${conversationId}`]}>
+      <Routes>
+        <Route path="/configuration/:scene/:setupId" element={<SetupInteractionPage />} />
+        <Route path="/capabilities/channels" element={<p>Channels page</p>} />
+        <Route path="/settings/capabilities/models" element={<p>Models page</p>} />
+        <Route path="/settings/capabilities/search" element={<p>Search page</p>} />
+        <Route path="/settings/computer-use" element={<p>Computer page</p>} />
+      </Routes>
+      <LocationProbe />
+    </MemoryRouter>,
+  ));
+  expect(container.querySelector('output')!.textContent).toBe(expectedLocation);
+  expect(container.textContent).toContain(label);
+  expect(mock.fetch).not.toHaveBeenCalled();
 });

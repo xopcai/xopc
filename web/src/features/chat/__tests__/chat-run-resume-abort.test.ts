@@ -534,7 +534,7 @@ describe('MessageSender terminal state', () => {
     };
     dispatch._dispatchStreamEvent('run_start', { runId: 'task-run',
       payload: { startsNewBubble: true, taskTrigger: trigger } }, { onStreamStart });
-    expect(onStreamStart).toHaveBeenCalledWith('task-run', true, trigger);
+    expect(onStreamStart).toHaveBeenCalledWith('task-run', true, trigger, undefined);
   });
 
   afterEach(() => {

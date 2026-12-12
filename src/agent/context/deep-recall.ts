@@ -163,6 +163,7 @@ export async function deepenExecutionContext(input: {
       WHERE s.agent_id = ? AND COALESCE(s.project_id, '') = ?`).all(request.agentId, request.projectId ?? '') as Array<{ cwd: string }>)
       .map(row => row.cwd).filter(cwd => canonicalWorkspacePath(cwd) === canonicalWorkspace);
     if (!aliases.length) return { ...context, recall };
+    if (!terms.length) return { ...context, recall };
     const sessions = db.prepare(`SELECT s.conversation_id, t.transcript_id FROM sessions s
       JOIN transcripts t ON t.transcript_id = s.active_transcript_id
       LEFT JOIN session_config cfg ON cfg.conversation_id = s.conversation_id
@@ -201,7 +202,7 @@ export async function deepenExecutionContext(input: {
           const text = projectUnadmittedForgottenFields(stripped, request, request.query);
           if (!text.trim()) continue;
           if (/(?:什么|为什么|怎么|哪[条个天日]|由谁|\?|？)/u.test(text)
-            && !/(?:记住|记下|纠正|更正|改为|原因(?:是|为)|因为|决定(?:从|使用|采用|由))/u.test(text)) continue;
+            && !/(?:记住|记下|纠正|更正|改为|原因(?:是|为)|因为|决定(?:从|使用|采用|由)|\b(?:remember|decided|because|reason|switched|changed|prefer)\b)/iu.test(text)) continue;
           const lowerText = text.toLowerCase();
           const terms = query.split(/\s+/u).filter(Boolean);
           const at = Math.max(0, ...terms.map(term => lowerText.indexOf(term.toLowerCase())).filter(index => index >= 0).slice(0, 1));

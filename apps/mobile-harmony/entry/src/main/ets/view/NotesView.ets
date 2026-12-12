@@ -1,5 +1,5 @@
 import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, xopcBackIcon, xopcMoreIcon } from '../common/designTokens';
-import { xopcConfirmDialog, xopcSheetOptions } from '../common/dialogActions';
+import { xopcConfirmDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import { xopcClickEffect } from '../common/motionTokens';
 import { markdownBlocks, XopcMarkdownCell, XopcMarkdownTableRow } from '../common/markdown';
 import { markdownReadingBlocks } from '../common/markdownLayout';
@@ -10,6 +10,7 @@ import { XopcHistoryMedia } from '../model/chat';
 import { XopcShareResult } from '../model/share';
 import { shareService } from '../service/shareService';
 import { XopcNoteViewModel } from '../viewmodel/noteViewModel';
+import { XopcNoteRecordingViewModel } from '../viewmodel/noteRecordingViewModel';
 import { XopcMarkdownView } from './MarkdownView';
 import {
   XOPC_PAGE_HEADER_HEIGHT_VP,
@@ -22,20 +23,17 @@ import {
   XopcSheetHeader,
 } from './MobileComponents';
 import { XopcNativeNoteEditor } from './NativeNoteEditor';
-import { XopcPageSwipe, XopcSegmentedTabs } from './SegmentedTabs';
 import { XopcShareResultView } from './ShareResultView';
-import { XopcVoiceCapture } from '../service/voiceCapture';
 import { XopcChatMediaView } from './ChatMediaView';
-import { XopcDiscussionReviewPlayer } from './DiscussionReviewPlayer';
-import { XopcDiscussionNoteView } from './DiscussionNoteView';
-import { discussionReviewPlayback, XopcDiscussionReviewPlayback } from '../service/discussionReviewPlayback';
-import { readChatMedia } from '../service/chatMedia';
+import { XopcNoteLiveRecordingBar, XopcNoteRecordingsStrip, XopcNoteTranscriptSheet } from './NoteRecordingViews';
+import { noteRecordingCapture, XopcNoteRecordingCapture } from '../service/noteRecordingCapture';
+import { noteRecordingPlayback, XopcNoteRecordingPlayback } from '../service/noteRecordingPlayback';
+import { generatedMusicPlayback } from '../service/generatedMusicPlayback';
 import { userErrorMessage } from '../common/userError';
 import { formatNoteTimestamp } from '../common/notePresentation';
-import { xopcFormatCaptureTime } from '../common/discussionAudio';
 import { appSettings } from '../service/settings';
 
-type XopcNoteSheet = 'history' | 'ai' | 'share' | 'tags' | 'more' | 'attachment' | 'voice' | 'reading';
+type XopcNoteSheet = 'history' | 'ai' | 'share' | 'tags' | 'more' | 'attachment' | 'reading' | 'transcript';
 
 interface XopcNoteReadingEntry {
   index: number;
@@ -43,26 +41,26 @@ interface XopcNoteReadingEntry {
   level: number;
 }
 
-/** Unified Paper-First note canvas with seamless tap-to-edit, WYSIWYG rich text, and 3-tab voice notes. */
+/** Unified Paper-First note canvas with seamless tap-to-edit, WYSIWYG rich text, and multi-clip voice recordings. */
 @ComponentV2
 export struct XopcNotesView {
   @Local colors: XopcThemeColors = appThemeColors;
-  @Local playback: XopcDiscussionReviewPlayback = discussionReviewPlayback;
+  @Local capture: XopcNoteRecordingCapture = noteRecordingCapture;
+  @Local playback: XopcNoteRecordingPlayback = noteRecordingPlayback;
   @Param initialId: string = '';
   @Param createOnAppear: boolean = false;
   @Param projectId: string = '';
   @Param embedded: boolean = false;
   @Event onExit: () => void = (): void => {};
-  @Event onOpenConversation: (id: string) => void = (_id: string): void => {};
+  @Event onOpenConversation: (id: string, prompt?: string) => void = (_id: string, _prompt?: string): void => {};
   @Local model: XopcNoteViewModel = new XopcNoteViewModel();
+  @Local recordings: XopcNoteRecordingViewModel = new XopcNoteRecordingViewModel();
   @Local aiInstruction: string = '';
   @Local tagsText: string = '';
   @Local sheetOpen: boolean = false;
   @Local activeSheet: XopcNoteSheet = 'more';
   @Local shareResult?: XopcShareResult;
   @Local editorPreview?: XopcHistoryMedia;
-  @Local voice: XopcVoiceCapture = new XopcVoiceCapture();
-  @Local voiceTab: string = 'summary';
   @Local readingQuery: string = '';
   @Local readingTarget: number = -1;
   @Local editorFlush: number = 0;
@@ -75,6 +73,7 @@ export struct XopcNotesView {
   private restoreDetailOffset: number = 0;
   private startTask?: Promise<void>;
   private visible: boolean = false;
+  private startingRecording: boolean = false;
 
   aboutToAppear(): void {
     this.visible = true;
@@ -85,15 +84,38 @@ export struct XopcNotesView {
   private async start(context: common.Context): Promise<void> {
     await this.model.start(context, this.initialId, '', this.projectId, !this.createOnAppear);
     if (this.createOnAppear && !this.model.draft) this.model.create(this.projectId);
+    const id = this.model.selected?.id ?? '';
+    if (id) void this.recordings.load(id);
   }
 
   aboutToDisappear(): void {
     this.visible = false;
-    void this.model.saveNow(); this.model.dispose(); void this.voice.cancel();
+    if (this.playback.noteId && this.playback.noteId === this.model.selected?.id) void this.playback.stop();
+    this.recordings.clear();
+    void this.model.saveNow();
+    this.model.dispose();
   }
 
   @Monitor('initialId')
   onInitialIdChanged(): void { void this.openInitialIdAfterStart(); }
+
+  @Monitor('model.selected')
+  onSelectedNoteChanged(): void {
+    const id = this.model.selected?.id ?? '';
+    if (id) {
+      if (id !== this.recordings.noteId) void this.recordings.load(id);
+    } else {
+      this.recordings.clear();
+    }
+  }
+
+  @Monitor('capture.completionRevision')
+  onRecordingCompleted(): void {
+    const finished = this.capture.lastFinishedRecording;
+    if (finished && finished.noteId === this.model.selected?.id) {
+      this.recordings.onRecordingFinished(finished);
+    }
+  }
 
   private async openInitialIdAfterStart(): Promise<void> {
     const startup = this.startTask;
@@ -104,7 +126,6 @@ export struct XopcNotesView {
       this.readingTarget = -1;
       this.restoreDetailOffset = 0;
       this.readingQuery = '';
-      this.voiceTab = 'summary';
       await this.model.open(id);
     }
   }
@@ -116,11 +137,11 @@ export struct XopcNotesView {
 
   private sheetHeight(): number | string {
     if (this.activeSheet === 'history' || this.activeSheet === 'reading') return '88%';
+    if (this.activeSheet === 'transcript') return '82%';
     if (this.activeSheet === 'ai') return '76%';
     if (this.activeSheet === 'share') return '92%';
     if (this.activeSheet === 'tags') return 280;
     if (this.activeSheet === 'attachment') return 520;
-    if (this.activeSheet === 'voice') return 340;
     return 540;
   }
 
@@ -200,15 +221,35 @@ export struct XopcNotesView {
     this.insertCommandRevision++;
   }
 
-  private recordVoice(): void {
-    this.openSheet('voice');
+  private async startNoteRecording(): Promise<void> {
+    this.sheetOpen = false;
+    const currentId = this.model.selected?.id ?? '';
+    if (currentId && this.capture.isRecordingNote(currentId)) return;
+    if (this.capture.active) {
+      xopcToast(this.getUIContext(), $r('app.string.note_recording_other_active'));
+      return;
+    }
+    if (this.startingRecording) return;
+    this.startingRecording = true;
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    void this.voice.start(context);
+    try {
+      const note = await this.model.ensureRemoteNote();
+      if (!note) return;
+      if (this.recordings.noteId !== note.id) void this.recordings.load(note.id);
+      await generatedMusicPlayback.pause();
+      await this.playback.stop();
+      const language = appSettings.effectiveLanguage().startsWith('zh') ? 'zh' : 'en';
+      await this.capture.start(context, note.id, language);
+    } catch (caught) {
+      xopcToast(this.getUIContext(), userErrorMessage((caught as Error).message, 'save'));
+    } finally {
+      this.startingRecording = false;
+    }
   }
 
-  private async continueInChat(): Promise<void> {
+  private async continueInChat(prompt: string = ''): Promise<void> {
     const conversationId = await this.model.openConversation();
-    if (conversationId) this.onOpenConversation(conversationId);
+    if (conversationId) this.onOpenConversation(conversationId, prompt || undefined);
   }
 
   private attachmentMedia(note: XopcNote, attachment: XopcNoteAttachment): XopcHistoryMedia {
@@ -224,29 +265,15 @@ export struct XopcNotesView {
     return note.markdown.includes(target);
   }
 
-  private primaryVoiceAudio(note: XopcNote): XopcNoteAttachment | undefined {
-    if (note.kind !== 'voice') return undefined;
-    return (note.attachments ?? []).find((attachment: XopcNoteAttachment): boolean => attachment.type === 'audio');
-  }
-
   private visibleAttachments(note: XopcNote): XopcNoteAttachment[] {
-    const primaryId = this.primaryVoiceAudio(note)?.id ?? '';
+    const recordingAttachmentIds = new Set<string>();
+    for (const recording of this.recordings.recordings) {
+      if (recording.audioAttachmentId) recordingAttachmentIds.add(recording.audioAttachmentId);
+    }
     return (note.attachments ?? []).filter((attachment: XopcNoteAttachment): boolean => {
-      if (attachment.id === primaryId) return false;
-      if (this.attachmentInBody(note, attachment)) return false;
-      return note.kind !== 'voice' || attachment.mimeType !== 'application/json' ||
-        !/^recording-(events|sources)-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.json$/i.test(attachment.fileName);
+      if (recordingAttachmentIds.has(attachment.id)) return false;
+      return !this.attachmentInBody(note, attachment);
     });
-  }
-
-  private playPrimaryVoiceAudio(note: XopcNote, audio: XopcNoteAttachment): void {
-    const context = this.getUIContext().getHostContext() as common.Context;
-    const media = this.attachmentMedia(note, audio);
-    void this.playback.playAttachment(context, note.id, media, (): Promise<ArrayBuffer> => readChatMedia(media, note.id, context));
-  }
-
-  private isAudioCapsuleActive(note: XopcNote): boolean {
-    return this.playback.noteId === note.id;
   }
 
   @Builder
@@ -296,6 +323,14 @@ export struct XopcNotesView {
         }.id('note-redo').width(40).height(40).padding(0).backgroundColor(this.colors.panel)
           .hitTestBehavior(HitTestMode.Default).enabled(this.model.canRedo).clickEffect(xopcClickEffect())
           .accessibilityText($r('app.string.note_redo')).onClick((): void => { this.redoRevision++; })
+        if (this.model.selected || this.model.draft) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.mic')).fontSize(17)
+              .fontColor([this.capture.isRecordingNote(this.model.selected?.id ?? '') ? this.colors.danger : this.colors.foreground])
+          }.id('note-record-trigger').width(40).height(40).padding(0).backgroundColor(this.colors.panel)
+            .hitTestBehavior(HitTestMode.Default).clickEffect(xopcClickEffect())
+            .accessibilityText($r('app.string.note_record_audio')).onClick((): void => { void this.startNoteRecording(); })
+        }
         if (this.model.selected) {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.star')).fontSize(17).fontColor([this.colors.accent])
@@ -321,6 +356,13 @@ export struct XopcNotesView {
             .accessibilityText($r('app.string.note_reading_tools')).onClick((): void => { this.openSheet('reading'); })
         }
         if (this.model.selected) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.mic')).fontSize(18)
+              .fontColor([this.capture.isRecordingNote(this.model.selected.id) ? this.colors.danger : this.colors.foreground])
+          }.id('note-record-trigger').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
+            .hitTestBehavior(HitTestMode.Default)
+            .clickEffect(xopcClickEffect())
+            .accessibilityText($r('app.string.note_record_audio')).onClick((): void => { void this.startNoteRecording(); })
           Button({ type: ButtonType.Circle }) { SymbolGlyph($r('sys.symbol.message')).fontSize(18).fontColor([this.colors.foreground]) }
             .id('note-continue-chat').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
             .hitTestBehavior(HitTestMode.Default)
@@ -359,6 +401,7 @@ export struct XopcNotesView {
   editor() {
     Column({ space: 6 }) {
       this.conflictCard()
+      XopcNoteLiveRecordingBar({ noteId: this.model.selected?.id ?? '' })
       TextInput({ text: this.model.draft?.title ?? '', placeholder: $r('app.string.note_title_placeholder') })
         .id('note-title-input')
         .width('100%').fontSize(26).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground)
@@ -431,7 +474,7 @@ export struct XopcNotesView {
   }
 
   @Builder
-  noteBodyReadingSurface(note: XopcNote, isVoiceNote: boolean) {
+  noteBodyReadingSurface(note: XopcNote) {
     if (note.markdown.trim()) {
       XopcMarkdownView({
         content: note.markdown,
@@ -451,7 +494,7 @@ export struct XopcNotesView {
       })
     } else {
       Button({ type: ButtonType.Normal }) {
-        Text(isVoiceNote ? $r('app.string.note_tap_to_write') : $r('app.string.note_editor_placeholder'))
+        Text($r('app.string.note_editor_placeholder'))
           .fontSize(16).lineHeight(25).fontColor(this.colors.tertiary)
           .width('100%').textAlign(TextAlign.Start)
       }.id('note-empty-tap-to-edit').width('100%').constraintSize({ minHeight: 160 })
@@ -464,108 +507,57 @@ export struct XopcNotesView {
   @Builder
   detail() {
     if (this.model.selected) {
-      Stack({ alignContent: Alignment.Bottom }) {
-        List({ space: 0, scroller: this.detailScroller }) {
-          ListItem() {
-            Column({ space: 14 }) {
-              // Title & compact metadata header (tap title to edit in-place)
-              Column({ space: 8 }) {
-                Text(this.model.selected.kind === 'voice' && /^Discussion · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(this.model.selected.title)
-                  ? $r('app.string.note_voice_option')
-                  : this.model.selected.title || $r('app.string.untitled'))
-                  .id('note-detail-title')
-                  .fontSize(26).lineHeight(34).fontWeight(FontWeight.Bold)
-                  .fontColor(this.colors.foreground).width('100%')
-                  .onClick((): void => {
-                    if (this.model.selected?.kind === 'voice') this.voiceTab = 'note';
-                    this.enterEditing(0);
-                  })
-                Row({ space: 8 }) {
-                  Text(formatNoteTimestamp(this.model.selected.updatedAt, appSettings.effectiveLanguage()))
-                    .fontSize(13).fontColor(this.colors.tertiary).layoutWeight(1)
-                  if (this.primaryVoiceAudio(this.model.selected)) {
-                    Button({ type: ButtonType.Normal }) {
-                      Row({ space: 5 }) {
-                        SymbolGlyph(this.isAudioCapsuleActive(this.model.selected) && this.playback.player.state === 'playing'
-                          ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
-                          .fontSize(11).fontColor([this.colors.accent])
-                        Text((this.primaryVoiceAudio(this.model.selected)?.duration ?? 0) > 0
-                          ? xopcFormatCaptureTime(Math.round((this.primaryVoiceAudio(this.model.selected)?.duration ?? 0) * 1000))
-                          : $r('app.string.note_play_recording'))
-                          .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
-                      }
-                    }.id('voice-play-toggle').height(28).padding({ left: 10, right: 10 })
-                      .borderRadius(14).backgroundColor(this.colors.accentSoft).clickEffect(xopcClickEffect())
-                      .onClick((): void => {
-                        const audio = this.primaryVoiceAudio(this.model.selected as XopcNote);
-                        if (audio && this.model.selected) this.playPrimaryVoiceAudio(this.model.selected, audio);
-                      })
-                  }
-                  Text(this.statusLabel(this.model.selected.status)).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
-                    .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-                    .borderRadius(999).backgroundColor(this.colors.panel)
-                }.width('100%').alignItems(VerticalAlign.Center)
-                this.noteTagsRow(this.model.selected)
-              }.width('100%').alignItems(HorizontalAlign.Start)
+      List({ space: 0, scroller: this.detailScroller }) {
+        ListItem() {
+          Column({ space: 14 }) {
+            // Title & compact metadata header (tap title to edit in-place)
+            Column({ space: 8 }) {
+              Text(this.model.selected.title || $r('app.string.untitled'))
+                .id('note-detail-title')
+                .fontSize(26).lineHeight(34).fontWeight(FontWeight.Bold)
+                .fontColor(this.colors.foreground).width('100%')
+                .onClick((): void => { this.enterEditing(0); })
+              Row({ space: 8 }) {
+                Text(formatNoteTimestamp(this.model.selected.updatedAt, appSettings.effectiveLanguage()))
+                  .fontSize(13).fontColor(this.colors.tertiary).layoutWeight(1)
+                Text(this.statusLabel(this.model.selected.status)).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+                  .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                  .borderRadius(999).backgroundColor(this.colors.panel)
+              }.width('100%').alignItems(VerticalAlign.Center)
+              this.noteTagsRow(this.model.selected)
+            }.width('100%').alignItems(HorizontalAlign.Start)
 
-              // Voice / Discussion note: compact top [纪要 | 逐字稿 | 笔记] segmented switcher
-              if (this.model.selected.kind === 'voice') {
-                XopcSegmentedTabs({
-                  options: [
-                    { key: 'summary', label: $r('app.string.note_tab_summary'), testId: 'discussion-tab-summary' },
-                    { key: 'transcript', label: $r('app.string.note_tab_transcript'), testId: 'discussion-tab-transcript' },
-                    { key: 'note', label: $r('app.string.note_tab_user_note'), testId: 'discussion-tab-note' },
-                  ],
-                  selectedKey: this.voiceTab,
-                  swipeToSelect: true,
-                  onSelect: (key: string): void => { this.voiceTab = key; },
-                }).width('100%')
+            // Live recording bar (when recording a clip on this note)
+            XopcNoteLiveRecordingBar({ noteId: this.model.selected.id })
 
-                if (this.voiceTab === 'note') {
-                  Column() {
-                    this.noteBodyReadingSurface(this.model.selected, true)
-                  }.width('100%')
-                    .gestureModifier(new XopcPageSwipe(['summary', 'transcript', 'note'], this.voiceTab,
-                      (key: string): void => { this.voiceTab = key; }, true))
-                } else {
-                  Column() {
-                    XopcDiscussionNoteView({
-                      noteId: this.model.selected.id,
-                      externalTab: this.voiceTab,
-                      onNoteUpdated: (): void => { void this.model.refreshSelected(); },
-                    })
-                  }.width('100%')
-                    .gestureModifier(new XopcPageSwipe(['summary', 'transcript', 'note'], this.voiceTab,
-                      (key: string): void => { this.voiceTab = key; }, true))
-                }
-              } else {
-                this.noteBodyReadingSurface(this.model.selected, false)
-              }
+            // Multi-clip audio pills + transcript trigger + calm post-recording AI suggestions
+            XopcNoteRecordingsStrip({
+              recordingsModel: this.recordings,
+              noteId: this.model.selected.id,
+              onOpenTranscript: (): void => { this.openSheet('transcript'); },
+              onStartRecording: (): void => { void this.startNoteRecording(); },
+              onAskAiWithPrompt: (prompt: string): void => { void this.continueInChat(prompt); },
+            })
 
-              // Unreferenced extra attachments (kept cleanly inline at bottom of scroll flow)
-              ForEach(this.visibleAttachments(this.model.selected), (attachment: XopcNoteAttachment) => {
-                this.noteAttachment(this.model.selected as XopcNote, attachment)
-              }, (attachment: XopcNoteAttachment): string => attachment.id)
-            }.width('100%')
-              .padding({ left: 20, right: 20, top: 8, bottom: this.isAudioCapsuleActive(this.model.selected) ? 84 : 36 })
-              .alignItems(HorizontalAlign.Start)
-          }
-        }.id('note-detail-content').width('100%').height('100%').scrollBar(BarState.Off)
-          .edgeEffect(EdgeEffect.Spring)
-          .onAreaChange((_previous: Area, current: Area): void => {
-            if (this.restoreDetailOffset <= 0 || Number(current.height) <= 0) return;
-            const offset = this.restoreDetailOffset;
-            this.restoreDetailOffset = 0;
-            this.detailScroller.scrollTo({ xOffset: 0, yOffset: offset });
-          })
+            // Unified note content surface
+            this.noteBodyReadingSurface(this.model.selected)
 
-        // Floating Mini Audio Control Capsule: ONLY visible while audio playback is active!
-        if (this.model.selected.kind === 'voice' && this.isAudioCapsuleActive(this.model.selected)) {
-          Column() {
-            XopcDiscussionReviewPlayer({ noteId: this.model.selected.id })
-          }.width('100%').padding({ left: 16, right: 16, bottom: 14 }).hitTestBehavior(HitTestMode.Default)
+            // Unreferenced extra attachments (kept cleanly inline at bottom of scroll flow)
+            ForEach(this.visibleAttachments(this.model.selected), (attachment: XopcNoteAttachment) => {
+              this.noteAttachment(this.model.selected as XopcNote, attachment)
+            }, (attachment: XopcNoteAttachment): string => attachment.id)
+          }.width('100%')
+            .padding({ left: 20, right: 20, top: 8, bottom: 36 })
+            .alignItems(HorizontalAlign.Start)
         }
-      }.layoutWeight(1).width('100%').clip(true)
+      }.id('note-detail-content').layoutWeight(1).width('100%').scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .onAreaChange((_previous: Area, current: Area): void => {
+          if (this.restoreDetailOffset <= 0 || Number(current.height) <= 0) return;
+          const offset = this.restoreDetailOffset;
+          this.restoreDetailOffset = 0;
+          this.detailScroller.scrollTo({ xOffset: 0, yOffset: offset });
+        })
     }
   }
 
@@ -723,7 +715,7 @@ export struct XopcNotesView {
           XopcHubRow({ heading: $r('app.string.note_take_photo'), symbol: $r('sys.symbol.camera'), compact: true,
             onOpen: (): void => { this.attach('camera'); } })
           XopcHubRow({ heading: $r('app.string.note_record_audio'), symbol: $r('sys.symbol.mic'), compact: true,
-            onOpen: (): void => { this.recordVoice(); } })
+            onOpen: (): void => { void this.startNoteRecording(); } })
           XopcHubRow({ heading: $r('app.string.note_choose_file'), symbol: $r('sys.symbol.folder'), compact: true,
             onOpen: (): void => { this.attach('file'); } })
           XopcHubRow({ heading: $r('app.string.note_insert_table'), symbol: $r('sys.symbol.square_grid_2x2'), compact: true,
@@ -738,52 +730,6 @@ export struct XopcNotesView {
             onOpen: (): void => { this.dispatchEditorInsert('divider'); } })
         }.width('100%').padding({ left: 20, right: 20, top: 4, bottom: 24 }).alignItems(HorizontalAlign.Start)
       }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
-    }.width('100%').height('100%').backgroundColor(this.colors.surface).alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder
-  voiceSheet() {
-    Column() {
-      XopcSheetHeader({ heading: $r('app.string.note_record_audio'), onClose: (): void => { void this.voice.cancel(); this.sheetOpen = false; } })
-      Column({ space: 16 }) {
-        Text(this.voice.state === 'recording' ? this.voice.seconds.toString() + ' s' : $r('app.string.note_voice_ready'))
-          .fontSize(32).fontFamily('monospace').fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-          .width('100%').textAlign(TextAlign.Center).padding({ top: 8, bottom: 8 })
-        if (this.voice.error) { Text(userErrorMessage(this.voice.error, 'save')).fontSize(13).fontColor(this.colors.danger).width('100%') }
-        if (this.voice.state === 'recording') {
-          Button($r('app.string.stop'), { type: ButtonType.Normal }).width('100%').height(46)
-            .fontSize(15).fontWeight(FontWeight.Medium).borderRadius(23)
-            .backgroundColor(this.colors.danger).fontColor(this.colors.onAccent)
-            .enabled(!this.voice.busy).clickEffect(xopcClickEffect())
-            .onClick((): void => { void this.voice.stop(); })
-        } else if (this.voice.state === 'ready') {
-          Row({ space: 10 }) {
-            Button($r('app.string.chat_media_play'), { type: ButtonType.Normal }).layoutWeight(1).height(46)
-              .fontSize(15).fontWeight(FontWeight.Medium).borderRadius(23)
-              .backgroundColor(this.colors.input).fontColor(this.colors.foreground)
-              .enabled(!this.voice.busy).clickEffect(xopcClickEffect()).onClick((): void => { void this.voice.play(); })
-            Button($r('app.string.note_attach_recording'), { type: ButtonType.Normal }).layoutWeight(1).height(46)
-              .fontSize(15).fontWeight(FontWeight.Medium).borderRadius(23)
-              .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
-              .enabled(!this.voice.busy).clickEffect(xopcClickEffect()).onClick((): void => {
-                void this.voice.send(async (attachment): Promise<boolean> => {
-                  const result = await this.model.attachPayload(attachment); if (result) this.sheetOpen = false; return result;
-                });
-              })
-          }.width('100%')
-        } else if (this.voice.state === 'playing') {
-          Button($r('app.string.stop'), { type: ButtonType.Normal }).width('100%').height(46)
-            .fontSize(15).fontWeight(FontWeight.Medium).borderRadius(23)
-            .backgroundColor(this.colors.input).fontColor(this.colors.foreground)
-            .enabled(!this.voice.busy).clickEffect(xopcClickEffect())
-            .onClick((): void => { void this.voice.stopPlayback(); })
-        }
-        Button($r('app.string.cancel'), { type: ButtonType.Normal }).width('100%').height(44)
-          .fontSize(14).fontWeight(FontWeight.Medium).borderRadius(22)
-          .backgroundColor(this.colors.input).fontColor(this.colors.secondary)
-          .enabled(!this.voice.busy).clickEffect(xopcClickEffect())
-          .onClick((): void => { void this.voice.cancel(); this.sheetOpen = false; })
-      }.width('100%').padding({ left: 20, right: 20, top: 4, bottom: 20 }).alignItems(HorizontalAlign.Start)
     }.width('100%').height('100%').backgroundColor(this.colors.surface).alignItems(HorizontalAlign.Start)
   }
 
@@ -867,12 +813,18 @@ export struct XopcNotesView {
           .width('100%').padding({ left: 20, right: 20, bottom: 8 })
       }
       if (this.activeSheet === 'reading') { this.readingSheet() }
+      else if (this.activeSheet === 'transcript') {
+        XopcNoteTranscriptSheet({
+          recordingsModel: this.recordings,
+          onClose: (): void => { this.sheetOpen = false; },
+          onAskAi: (prompt: string): void => { void this.continueInChat(prompt); },
+        })
+      }
       else if (this.activeSheet === 'history') { this.historySheet() }
       else if (this.activeSheet === 'ai') { this.aiSheet() }
       else if (this.activeSheet === 'share') { this.shareSheet() }
       else if (this.activeSheet === 'tags') { this.tagsSheet() }
       else if (this.activeSheet === 'attachment') { this.attachmentSheet() }
-      else if (this.activeSheet === 'voice') { this.voiceSheet() }
       else { this.moreSheet() }
     }.id('note-sheet-' + this.activeSheet).width('100%').height('100%')
       .backgroundColor(this.colors.surface)
@@ -909,7 +861,6 @@ export struct XopcNotesView {
         height: this.sheetHeight(),
         backgroundColor: this.colors.surface,
         onDisappear: (): void => {
-          if (this.activeSheet === 'voice') void this.voice.cancel();
           if (this.activeSheet === 'reading') this.jumpToReadingResult();
         },
       }))

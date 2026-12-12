@@ -4,9 +4,13 @@ import { ROOT_DOCK_CONTROL_HEIGHT_VP, ROOT_DOCK_HORIZONTAL_PADDING_VP, ROOT_DOCK
 import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, XOPC_RADIUS_COMPOSER, xopcBackIcon } from '../common/designTokens';
 import { FLOATING_TAB_BAR_COMPOSER_GAP_VP } from '../common/mobileTabNavigation';
 import {
+  XOPC_MOTION_EXIT_MS,
   XOPC_MOTION_SKELETON_MS,
+  XOPC_MOTION_STANDARD_MS,
   xopcClickEffect,
+  xopcMotionDuration,
   xopcRevealTransition,
+  xopcStandardCurve,
 } from '../common/motionTokens';
 import { appThemeColors, xopcSurfaceBackgroundHex, XopcThemeColors } from '../common/themePalette';
 import { userErrorMessage, userErrorTitle } from '../common/userError';
@@ -360,6 +364,191 @@ export struct XopcDockSearchBar {
       left: ROOT_DOCK_HORIZONTAL_PADDING_VP, right: ROOT_DOCK_HORIZONTAL_PADDING_VP, top: ROOT_DOCK_TOP_PADDING_VP,
       bottom: (this.expanded ? ROOT_DOCK_KEYBOARD_SPACING_VP : ROOT_DOCK_SEARCH_TAB_SPACING_VP) + this.bottomInset,
     }).hitTestBehavior(HitTestMode.Default)
+  }
+}
+
+@ComponentV2
+export struct XopcActiveSearchChip {
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
+  @Param chipId: string = 'active-search-chip';
+  @Param clearId: string = 'active-search-clear';
+  @Param query: string = '';
+  @Event onEdit: () => void = (): void => {};
+  @Event onClear: () => void = (): void => {};
+
+  build() {
+    Row({ space: 2 }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(13).fontColor([this.colors.accent])
+            .accessibilityLevel('no')
+          Text(this.query.trim()).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: 180 })
+        }
+      }.id(this.chipId).height(34).padding({ left: 12, right: 6 }).borderRadius(17)
+        .backgroundColor(Color.Transparent).clickEffect(xopcClickEffect())
+        .onClick((): void => { this.onEdit(); })
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.xmark')).fontSize(12).fontColor([this.colors.accent])
+      }.id(this.clearId).width(28).height(28).padding(0).margin({ right: 3 })
+        .backgroundColor(Color.Transparent).clickEffect(xopcClickEffect())
+        .accessibilityText($r('app.string.note_ui_close_search'))
+        .onClick((): void => { this.onClear(); })
+    }.height(34).borderRadius(17).backgroundColor(this.colors.accentSoft)
+      .hitTestBehavior(HitTestMode.Default)
+      .transition(xopcRevealTransition(TransitionEdge.TOP, this.layout.reduceMotion))
+  }
+}
+
+@ComponentV2
+export struct XopcBottomActionSearchBar {
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
+  @Param searchLabel: Resource = $r('app.string.search');
+  @Param expanded: boolean = false;
+  @Param query: string = '';
+  @Param bottomInset: number = 0;
+  @Param hasTabBarBelow: boolean = false;
+  @Param searchButtonId: string = 'bottom-search-open';
+  @Param inputId: string = 'bottom-search-input';
+  @Param closeButtonId: string = 'bottom-search-close';
+  @Event onOpen: () => void = (): void => {};
+  @Event onChange: (text: string) => void = (_text: string): void => {};
+  @Event onSubmit: () => void = (): void => {};
+  @Event onCollapse: () => void = (): void => {};
+  @Event onClose: () => void = (): void => {};
+  @BuilderParam actions: () => void = this.emptyActions;
+  @Local measuredHeight: number = 0;
+  private focusTimer: number = -1;
+  private keyboardSeenWhileOpen: boolean = false;
+
+  @Builder
+  private emptyActions() {}
+
+  private hasActiveQuery(): boolean {
+    return this.query.trim().length > 0;
+  }
+
+  private bottomPadding(): number {
+    if (this.expanded) return ROOT_DOCK_KEYBOARD_SPACING_VP + this.bottomInset;
+    return (this.hasTabBarBelow ? ROOT_DOCK_SEARCH_TAB_SPACING_VP : 12) + this.bottomInset;
+  }
+
+  @Monitor('expanded')
+  onExpandedChanged(): void {
+    clearTimeout(this.focusTimer);
+    if (this.expanded) {
+      this.keyboardSeenWhileOpen = this.layout.keyboardVisible;
+    } else {
+      this.keyboardSeenWhileOpen = false;
+    }
+  }
+
+  @Monitor('layout.keyboardVisible')
+  onKeyboardVisibilityChanged(): void {
+    if (!this.expanded) {
+      this.keyboardSeenWhileOpen = false;
+      return;
+    }
+    if (this.layout.keyboardVisible) {
+      this.keyboardSeenWhileOpen = true;
+    } else if (this.keyboardSeenWhileOpen) {
+      this.keyboardSeenWhileOpen = false;
+      this.onCollapse();
+    }
+  }
+
+  aboutToDisappear(): void {
+    clearTimeout(this.focusTimer);
+  }
+
+  private morphTransition(scale: number, translateX: number = 0): TransitionEffect {
+    const duration = xopcMotionDuration(XOPC_MOTION_STANDARD_MS, this.layout.reduceMotion);
+    if (duration === 0) return TransitionEffect.OPACITY.animation({ duration: 0 });
+    let effect = TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: scale, y: scale }));
+    if (translateX !== 0) effect = effect.combine(TransitionEffect.translate({ x: translateX }));
+    return effect.animation({ duration, curve: xopcStandardCurve() });
+  }
+
+  build() {
+    Column() {
+      Blank().height(XOPC_DOCK_FADE_HEIGHT_VP).hitTestBehavior(HitTestMode.None)
+      Row({ space: 8 }) {
+        if (this.expanded) {
+          Row({ space: 10 }) {
+            SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(20).fontColor([this.colors.foreground])
+              .accessibilityLevel('no')
+            TextInput({ text: this.query, placeholder: this.searchLabel }).id(this.inputId)
+              .layoutWeight(1).height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding(0).maxLength(160).fontSize(16)
+              .fontColor(this.colors.foreground).placeholderColor(this.colors.secondary)
+              .backgroundColor(Color.Transparent).enterKeyType(EnterKeyType.Search).defaultFocus(true)
+              .onChange(this.onChange)
+              .onSubmit((): void => {
+                this.getUIContext().getFocusController().clearFocus();
+                this.onSubmit();
+                this.onCollapse();
+              })
+              .onAppear((): void => {
+                this.focusTimer = setTimeout((): void => {
+                  if (this.expanded) this.getUIContext().getFocusController().requestFocus(this.inputId);
+                }, 50);
+              })
+              .onDisAppear((): void => { clearTimeout(this.focusTimer); })
+            if (this.query.length > 0) {
+              Button({ type: ButtonType.Circle }) {
+                SymbolGlyph($r('sys.symbol.xmark_circle_fill')).fontSize(18).fontColor([this.colors.tertiary])
+              }.width(28).height(28).padding(0).backgroundColor(Color.Transparent)
+                .accessibilityText($r('app.string.capability_clear'))
+                .onClick((): void => { this.onChange(''); })
+            }
+          }.layoutWeight(1).height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding({ left: 14, right: this.query.length > 0 ? 10 : 14 })
+            .borderRadius(this.colors.corner(XOPC_RADIUS_COMPOSER)).backgroundColor(this.colors.panel)
+            .clip(true).hitTestBehavior(HitTestMode.Default)
+            .transition(this.morphTransition(0.96, -8))
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.xmark')).fontSize(21).fontColor([this.colors.foreground])
+          }.id(this.closeButtonId).width(ROOT_DOCK_CONTROL_HEIGHT_VP).height(ROOT_DOCK_CONTROL_HEIGHT_VP)
+            .padding(0).backgroundColor(this.colors.panel)
+            .hitTestBehavior(HitTestMode.Default)
+            .clickEffect(xopcClickEffect())
+            .accessibilityText($r('app.string.note_ui_close_search'))
+            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.85, y: 0.85 }))
+              .animation({ duration: xopcMotionDuration(XOPC_MOTION_EXIT_MS, this.layout.reduceMotion), curve: xopcStandardCurve() }))
+            .onClick((): void => {
+              this.getUIContext().getFocusController().clearFocus();
+              this.onClose();
+            })
+        } else {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(20)
+              .fontColor([this.hasActiveQuery() ? this.colors.accent : this.colors.foreground])
+              .accessibilityLevel('no')
+          }.id(this.searchButtonId).width(ROOT_DOCK_CONTROL_HEIGHT_VP).height(ROOT_DOCK_CONTROL_HEIGHT_VP)
+            .padding(0).backgroundColor(this.hasActiveQuery() ? this.colors.accentSoft : this.colors.panel)
+            .hitTestBehavior(HitTestMode.Default)
+            .clickEffect(xopcClickEffect())
+            .accessibilityText(this.searchLabel)
+            .transition(this.morphTransition(0.88))
+            .onClick((): void => { this.onOpen(); })
+          Blank().layoutWeight(1).hitTestBehavior(HitTestMode.None)
+          Row() {
+            this.actions()
+          }.flexShrink(1).hitTestBehavior(HitTestMode.Default)
+            .transition(this.morphTransition(0.94, 14))
+        }
+      }.id('bottom-action-search-bar').width('100%').alignItems(VerticalAlign.Center).padding({
+        left: ROOT_DOCK_HORIZONTAL_PADDING_VP,
+        right: ROOT_DOCK_HORIZONTAL_PADDING_VP,
+        top: ROOT_DOCK_TOP_PADDING_VP,
+        bottom: this.bottomPadding(),
+      }).hitTestBehavior(HitTestMode.None)
+    }.width('100%')
+      .linearGradient(xopcDockGradient(this.colors, this.measuredHeight, true))
+      .onAreaChange((_previous: Area, current: Area): void => {
+        this.measuredHeight = Number(current.height);
+      })
+      .hitTestBehavior(HitTestMode.None)
   }
 }
 

@@ -174,6 +174,7 @@ export const HomeOpportunitySchema = z.strictObject({
   proposedSteps: z.array(z.string().trim().min(1).max(500)).min(1).max(6),
   capabilities: z.array(HomeCapabilityReadinessSchema).max(12),
   verification: z.array(z.string().trim().min(1).max(500)).max(8),
+  ctaLabel: z.string().trim().min(1).max(60).optional(),
   actionPrompt: z.string().trim().min(1).max(4_000),
   degradedActionPrompt: z.string().trim().min(1).max(4_000).optional(),
   continuation: z.discriminatedUnion('kind', [
@@ -399,6 +400,90 @@ export const TaskValueMetricsSchema = z.object({
   }),
 });
 
+export const MobileChatStarterCitationSchema = z.strictObject({
+  anchorText: z.string().trim().min(1).max(120),
+  sourceType: z.enum([
+    'project',
+    'task',
+    'conversation',
+    'calendar',
+    'mail',
+    'communication',
+    'github',
+    'local_git',
+    'local_folder',
+    'web_watch',
+    'file',
+    'user_model',
+  ]),
+  sourceLabel: z.string().trim().min(1).max(120),
+  excerpt: z.string().trim().min(1).max(600),
+  observedAt: z.number().int().nonnegative().optional(),
+  href: z.string().trim().min(1).max(2_000).optional(),
+});
+
+export const MobileChatStarterCardSchema = z.strictObject({
+  id: z.string().trim().min(1).max(240),
+  source: z.enum([
+    'project_context',
+    'proactive_inbox',
+    'follow_up_matter',
+    'home_opportunity',
+    'pulse_digest',
+    'welcome_readiness',
+  ]),
+  iconKind: z.enum([
+    'integration',
+    'code_change',
+    'mail',
+    'calendar',
+    'risk',
+    'research',
+    'digest',
+    'project',
+    'setup',
+  ]),
+  title: z.string().trim().min(1).max(180),
+  teaser: z.string().trim().min(1).max(240),
+  summary: z.string().trim().min(1).max(800),
+  citations: z.array(MobileChatStarterCitationSchema).max(6).default([]),
+  ctaLabel: z.string().trim().min(1).max(60),
+  prefillPrompt: z.string().trim().min(1).max(4_000),
+  contextBinding: z.strictObject({
+    projectId: z.string().trim().min(1).max(200).optional(),
+    projectName: z.string().trim().min(1).max(200).optional(),
+    evidenceCount: z.number().int().nonnegative(),
+  }).optional(),
+  backgroundAction: z.strictObject({
+    kind: z.enum(['start_opportunity', 'approve_proactive_item']),
+    targetId: z.string().trim().min(1).max(200),
+    expectedRevision: z.number().int().positive().optional(),
+    label: z.string().trim().min(1).max(60),
+  }).optional(),
+  feedbackTarget: z.strictObject({
+    kind: z.enum(['home_opportunity', 'proactive_item', 'follow_up_matter', 'readiness_idea']),
+    targetId: z.string().trim().min(1).max(200),
+    expectedRevision: z.number().int().positive().optional(),
+  }).optional(),
+  expiresAt: z.number().int().nonnegative().optional(),
+});
+
+export const MobileChatStartersResponseSchema = z.strictObject({
+  greeting: z.strictObject({
+    callName: z.string().trim().min(1).max(120).optional(),
+    timezone: z.string().trim().min(1).max(100).optional(),
+  }),
+  scope: z.strictObject({
+    kind: z.enum(['global', 'project']),
+    projectId: z.string().trim().min(1).max(200).optional(),
+    projectName: z.string().trim().min(1).max(200).optional(),
+  }),
+  cards: z.array(MobileChatStarterCardSchema).max(5),
+  clarification: HomeClarificationSchema.optional(),
+  isColdStart: z.boolean(),
+  generatedAt: z.number().int().nonnegative(),
+});
+
 export type HomeDecision = z.infer<typeof HomeDecisionSchema>;
 export type HomeAttention = z.infer<typeof HomeAttentionSchema>;
 export type HomeAction = z.infer<typeof HomeActionSchema>;
@@ -424,6 +509,9 @@ export type HomeDelivery = HomeResponse['recentDeliveries'][number];
 export type HomeResumeItem = HomeResponse['resumable'][number];
 export type HomeAdviceMetrics = z.infer<typeof HomeAdviceMetricsSchema>;
 export type TaskValueMetrics = z.infer<typeof TaskValueMetricsSchema>;
+export type MobileChatStarterCitation = z.infer<typeof MobileChatStarterCitationSchema>;
+export type MobileChatStarterCard = z.infer<typeof MobileChatStarterCardSchema>;
+export type MobileChatStartersResponse = z.infer<typeof MobileChatStartersResponseSchema>;
 
 export function parseHomeResponse(value: unknown): HomeResponse {
   return HomeResponseSchema.parse(value);

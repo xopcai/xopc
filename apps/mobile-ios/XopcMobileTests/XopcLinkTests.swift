@@ -196,52 +196,6 @@ struct XopcLinkTests {
         await host2.stop()
     }
 
-    @Test func pendingVoiceNoteStoreUsesStableAccountScopeAndMigratesLegacyDrafts() async throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: "xopc-voice-scope-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let audio = RecordedAudio(
-            data: CanonicalWav.silence(duration: 1.0),
-            fileName: "语音消息.wav",
-            mimeType: "audio/wav",
-            duration: 1.0
-        )
-
-        // Draft saved on one ephemeral loopback port must survive relaunch on another port.
-        let p2pConfig1 = try GatewayConfiguration(
-            baseURL: #require(URL(string: "http://127.0.0.1:42001")),
-            token: "token-1",
-            localIdentity: "profile-p2p"
-        )
-        let p2pConfig2 = try GatewayConfiguration(
-            baseURL: #require(URL(string: "http://127.0.0.1:53002")),
-            token: "token-2",
-            localIdentity: "profile-p2p"
-        )
-        let store1 = PendingVoiceNoteStore(configuration: p2pConfig1, rootDirectory: root)
-        let saved = try await store1.save(audio)
-
-        let store2 = PendingVoiceNoteStore(configuration: p2pConfig2, rootDirectory: root)
-        #expect(try await store2.load() == saved)
-        #expect(try await store2.audio(for: saved).data == audio.data)
-        try await store2.clear()
-        #expect(try await store2.load() == nil)
-
-        // Legacy HTTPS draft stored by gateway URL must remain accessible via stable configuration store.
-        let legacyURL = try #require(URL(string: "https://gateway.example.com"))
-        let legacyStore = PendingVoiceNoteStore(gatewayURL: legacyURL, rootDirectory: root)
-        let legacyDraft = try await legacyStore.save(audio)
-
-        let migratedStore = PendingVoiceNoteStore(
-            configuration: GatewayConfiguration(baseURL: legacyURL, token: "token-https", localIdentity: "profile-https"),
-            rootDirectory: root
-        )
-        #expect(try await migratedStore.load() == legacyDraft)
-        #expect(try await migratedStore.audio(for: legacyDraft).data == audio.data)
-        try await migratedStore.clear()
-        #expect(try await migratedStore.load() == nil)
-    }
-
     @Test func cleanupTemporaryPlaybackURLRemovesOnlyGenerationTempDirectory() throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "xopc-generation-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -20,7 +20,7 @@ import { appSettings } from '../service/settings';
 import { XopcMarkdownView } from './MarkdownView';
 import { filePreviewKind, htmlPreviewTextLimit, normalizedFileMimeType, previewTextLimit, safeHtmlPreview, XopcFilePreviewKind } from '../common/filePreview';
 import { generatedMediaTime } from '../common/generatedMedia';
-import { xopcFormatCaptureTime } from '../common/discussionAudio';
+import { xopcFormatCaptureTime } from '../common/noteRecordingAudio';
 import { clampVideoTime, fittedVideoFrame, XopcVideoFrameSize } from '../common/videoPreview';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { xopcLinkTransport } from '../service/xopcLinkNative';

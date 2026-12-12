@@ -128,6 +128,8 @@ export interface PreparedScoutPackage {
   verifiedFacts: string[];
   evidenceRefs: string[];
   preparedDraft?: string;
+  ctaLabel?: string;
+  discussPrompt?: string;
   proposedAction?: ProactiveProposedAction;
 }
 

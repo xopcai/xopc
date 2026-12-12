@@ -8,7 +8,7 @@ struct NoteRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            MobileListGlyph(systemImage: note.kind == "voice" ? "waveform" : "doc.text")
+            MobileListGlyph(systemImage: note.voiceDurationSec != nil ? "waveform" : "doc.text")
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     if note.pinned == true {
@@ -17,9 +17,7 @@ struct NoteRow: View {
                             .foregroundStyle(mobileTheme.action)
                             .accessibilityHidden(true)
                     }
-                    Text(isDefaultVoiceNoteTitle(note.title, kind: note.kind)
-                        ? AppLocalization.string("语音记录", locale: AppLocalization.selectedLocale)
-                        : note.displayTitle)
+                    Text(note.displayTitle)
                         .mobileTextStyle(.rowTitle)
                         .foregroundStyle(mobileTheme.foreground)
                         .lineLimit(1)

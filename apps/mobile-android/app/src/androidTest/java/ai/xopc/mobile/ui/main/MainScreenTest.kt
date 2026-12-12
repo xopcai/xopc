@@ -4356,7 +4356,8 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("floating-tab-workbench").assertDoesNotExist()
     composeTestRule.onNodeWithTag("floating-tab-more").assertIsSelected()
     composeTestRule.onNodeWithTag("floating-tab-notes").performClick()
-    assertDockAligned("dock-search-open")
+    assertDockAligned("notes-open-search")
+    composeTestRule.onNodeWithTag("notes-capture-actions").assertIsDisplayed()
     composeTestRule.onNodeWithTag("floating-tab-conversations").performClick()
     composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
     composeTestRule.onNodeWithTag("chat-sidebar-more").performClick()
@@ -4395,7 +4396,6 @@ class MainScreenTest {
           assistantUnread = 0,
           assistantActive = false,
           workbenchAttention = 0,
-          notesPendingRecording = false,
           tabs = tabs.value,
           modifier = Modifier.testTag("floating-tab-host"),
         )
@@ -4471,7 +4471,6 @@ class MainScreenTest {
           assistantUnread = 0,
           assistantActive = false,
           workbenchAttention = 0,
-          notesPendingRecording = false,
           tabs = MobileTab.primaryTabs,
         )
       }

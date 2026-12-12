@@ -166,6 +166,53 @@ describe('messagesToClientHistory', () => {
       { ...original, taskTitle: 'Renamed title' }]]) });
     expect(history[0]?.taskTrigger?.taskTitle).toBe('Original title');
   });
+
+  it('projects async-handle idle wakeups (including legacy rows without hiddenFromClient) into structured triggers', () => {
+    const rawWakeup = [
+      '<async_handle_completed id="h-legacy" kind="command" status="failed" duration_s="576.1">',
+      'Label: acemusic.exe service start',
+      'Command exited with code 1',
+      '</async_handle_completed>',
+    ].join('\n');
+    const legacyRows = [
+      { role: 'assistant', content: 'Waiting on background download.', turnId: 'earlier' },
+      { role: 'user', content: rawWakeup, turnId: 'wake-run', timestamp: 200,
+        metadata: { clientMessageId: 'async-handle:h-legacy' } },
+      { role: 'assistant', content: 'The background command failed.', turnId: 'wake-run', timestamp: 205 },
+    ] as never[];
+
+    for (const project of [messagesToClientHistory, transcriptRowsToClientHistory]) {
+      const history = project([...legacyRows]);
+      expect(history).toMatchObject([
+        { role: 'assistant', content: 'Waiting on background download.' },
+        {
+          role: 'task',
+          turnId: 'wake-run',
+          content: '',
+          asyncHandleTrigger: {
+            handleId: 'h-legacy',
+            kind: 'command',
+            status: 'failed',
+            label: 'acemusic.exe service start',
+            durationSec: 576.1,
+            output: 'Command exited with code 1',
+          },
+        },
+        { role: 'assistant', content: 'The background command failed.', startsNewBubble: true },
+      ]);
+      expect(history.some((item) => item.role === 'user')).toBe(false);
+    }
+  });
+
+  it('omits hidden mid-turn async_handle_completion custom rows from client history', () => {
+    const rows = [
+      { role: 'custom', customType: 'async_handle_completion', display: false, content: '<async_handle_completed id="h-1">done</async_handle_completed>', timestamp: 1 },
+      { role: 'assistant', content: 'All set.', timestamp: 2 },
+    ] as TranscriptStoredRow[];
+    expect(transcriptRowsToClientHistory(rows)).toMatchObject([
+      { role: 'assistant', content: 'All set.' },
+    ]);
+  });
   it('renders native voice text without exposing internal interruption annotations', () => {
     const rows = [{ role: 'custom', customType: 'voice_omni_transcript', content: 'Hello', timestamp: 1, details: { role: 'assistant', interrupted: true } }] as TranscriptStoredRow[];
     expect(transcriptRowsToClientHistory(rows)[0]).toMatchObject({ role: 'assistant', kind: 'message', content: 'Hello', rawContent: 'Hello' });

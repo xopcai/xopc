@@ -36,7 +36,7 @@ export async function reconcileHomeIntelligenceAutomation(
     await automationService.create({
       id: HOME_ADVISOR_REFRESH_AUTOMATION_ID,
       projectId: undefined,
-      enabled: false,
+      enabled: true,
       trigger: { kind: 'schedule', schedule: { kind: 'interval', everyMs: 30 * 60_000, anchorMs: Date.now() } },
       ...managed,
     });

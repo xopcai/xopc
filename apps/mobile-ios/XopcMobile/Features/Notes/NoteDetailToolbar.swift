@@ -41,6 +41,16 @@ extension NoteDetailView {
                     .opacity(canRedo ? 1 : MobileDesignTokens.disabledOpacity)
                     .accessibilityIdentifier("note-toolbar-redo")
 
+                    MobileHeaderIconButton("录制语音片段", systemImage: recordingCapture.isActive ? "mic.fill" : "mic", size: 36) {
+                        if recordingCapture.isActive {
+                            Task { await finishActiveRecordingClip() }
+                        } else {
+                            Task { await startNewRecordingClip() }
+                        }
+                    }
+                    .disabled(recordingCapture.isStarting || recordingCapture.isFinishing)
+                    .accessibilityIdentifier("note-toolbar-record")
+
                     MobileHeaderIconButton("AI 编辑", systemImage: "sparkles", size: 36) {
                         aiEditOpen = true
                     }
@@ -59,6 +69,20 @@ extension NoteDetailView {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("note-toolbar-done")
                 } else {
+                    MobileHeaderIconButton(
+                        recordingCapture.isActive ? "完成录音" : "录制语音片段",
+                        systemImage: recordingCapture.isActive ? "stop.circle.fill" : "mic",
+                        size: 36
+                    ) {
+                        if recordingCapture.isActive {
+                            Task { await finishActiveRecordingClip() }
+                        } else {
+                            Task { await startNewRecordingClip() }
+                        }
+                    }
+                    .disabled(recordingCapture.isStarting || recordingCapture.isFinishing)
+                    .accessibilityIdentifier("note-detail-record-clip")
+
                     if !readingParts.isEmpty {
                         MobileHeaderIconButton("在笔记中查找", systemImage: "magnifyingglass", size: 36) {
                             readingTarget = nil
@@ -68,7 +92,7 @@ extension NoteDetailView {
                     }
                     if let note {
                         MobileHeaderIconButton("继续对话", systemImage: "bubble.left", size: 36) {
-                            Task { await openConversation(note) }
+                            Task { await openNoteChat() }
                         }
                         .accessibilityIdentifier("note-detail-chat")
 
@@ -124,9 +148,7 @@ extension NoteDetailView {
     func noteHeader(_ note: NoteDetail) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Group {
-                if isDefaultVoiceNoteTitle(title.isEmpty ? note.title : title, kind: note.kind) {
-                    Text("语音记录").font(.title.bold())
-                } else if !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text(verbatim: title).font(.title.bold())
                 } else if let raw = note.title, !raw.isEmpty {
                     Text(verbatim: raw).font(.title.bold())
@@ -138,9 +160,6 @@ extension NoteDetailView {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture {
-                if isVoiceNote {
-                    voiceTab = .notes
-                }
                 enterEditing(blockIndex: nil)
             }
 
@@ -179,33 +198,6 @@ extension NoteDetailView {
         if note.pinned == true {
             Label("已置顶", systemImage: "pin.fill")
                 .foregroundStyle(mobileTheme.action)
-        }
-        if isVoiceNote, let audio = originalRecording(in: note) {
-            let active = voicePlayback.activeAttachmentID == audio.id && voicePlayback.isPlaying
-            Button {
-                voicePlayback.toggle(configuration: configuration, noteID: note.id, attachment: audio)
-            } label: {
-                HStack(spacing: 5) {
-                    if voicePlayback.isLoading, voicePlayback.activeAttachmentID == audio.id {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: active ? "pause.fill" : "play.fill")
-                            .font(.caption2.weight(.bold))
-                    }
-                    Text(active ? "暂停录音" : "播放录音")
-                        .font(.caption.weight(.semibold))
-                    if let duration = audio.duration {
-                        Text(voiceNoteTime(duration))
-                            .font(.caption2.monospacedDigit())
-                    }
-                }
-                .foregroundStyle(mobileTheme.action)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(mobileTheme.active, in: .capsule)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("voice-note-header-play")
         }
     }
 

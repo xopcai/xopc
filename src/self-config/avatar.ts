@@ -354,7 +354,7 @@ export async function setAvatarFromSource(
     agentId,
     beforeLabel: previousProfileAvatar ?? 'default',
     afterLabel,
-    settingsSection: 'agents',
+    settingsSection: 'capabilities/agents',
     rollback: {
       target: 'agent',
       agentId,
@@ -477,7 +477,7 @@ export async function deleteAvatarForTarget(
     agentId,
     beforeLabel: previousProfileAvatar ?? 'default',
     afterLabel: 'default',
-    settingsSection: 'agents',
+    settingsSection: 'capabilities/agents',
     rollback: {
       target: 'agent',
       agentId,

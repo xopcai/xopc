@@ -267,7 +267,7 @@ export {
   listNoteBacklinks,
   listNoteRecords,
   listNoteTagSummaries,
-  syncNoteDiscussionIndex,
+  syncNoteRecordingsIndex,
   upsertNoteRecord,
   type NoteBacklinkSummary,
   type NoteTagSummary,

@@ -37,6 +37,25 @@ import {
   listMatters,
   patchMatter,
 } from '../matters.js';
+import {
+  CreateProactiveFocusRuleSchema,
+  PatchProactiveFocusRuleSchema,
+  createFocusRule,
+  deleteFocusRule,
+  listFocusRules,
+  patchFocusRule,
+} from '../focus-rules.js';
+import {
+  acceptAutonomyPromotion,
+  dismissAutonomyPromotion,
+  listAutonomyPromotions,
+  rollbackAutonomyPromotion,
+} from '../graduated-autonomy.js';
+import {
+  ConsumeAttentionInputSchema,
+  recordAttentionConsumption,
+} from '../attention-sync.js';
+import { getProactivityObservabilitySnapshot } from '../metrics.js';
 
 const AttentionPatch = z.object({ revision: z.number().int().positive(), status: z.enum(['active', 'paused', 'completed']).optional(),
   nextCheckAt: z.number().int().positive().optional() }).strict();
@@ -163,6 +182,124 @@ export function registerProactivityRoutes(app: Hono, deps: AuthenticatedRouteDep
     if (!deleted) return c.json({ ok: false, error: 'Follow-up matter not found' }, 404);
     deps.service.emit?.('proactivity.follow_up.updated', { matterId, deleted: true });
     return c.json({ ok: true });
+  });
+
+  app.get('/api/proactivity/focus-rules', c => {
+    const ownerId = owner(c);
+    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    const projectId = c.req.query('projectId')?.trim() || undefined;
+    return c.json({ ok: true, payload: { rules: listFocusRules(ownerId, { projectId }) } });
+  });
+
+  app.post('/api/proactivity/focus-rules', deps.strictRateLimitMiddleware, async c => {
+    const ownerId = owner(c);
+    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    const parsed = CreateProactiveFocusRuleSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ ok: false, error: 'Invalid focus rule' }, 400);
+    try {
+      const rule = createFocusRule(ownerId, parsed.data);
+      deps.service.emit?.('proactivity.focus_rules.updated', { ruleId: rule.id });
+      return c.json({ ok: true, payload: rule }, 201);
+    } catch (error) {
+      return c.json({ ok: false, error: error instanceof Error ? error.message : 'Failed to create focus rule' }, 409);
+    }
+  });
+
+  app.patch('/api/proactivity/focus-rules/:ruleId', deps.strictRateLimitMiddleware, async c => {
+    const ownerId = owner(c);
+    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    const parsed = PatchProactiveFocusRuleSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ ok: false, error: 'Invalid focus rule patch' }, 400);
+    try {
+      const updated = patchFocusRule(ownerId, c.req.param('ruleId'), parsed.data);
+      deps.service.emit?.('proactivity.focus_rules.updated', { ruleId: updated.id });
+      return c.json({ ok: true, payload: updated });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to update focus rule';
+      const status = /not found/i.test(msg) ? 404 : 409;
+      return c.json({ ok: false, error: msg }, status);
+    }
+  });
+
+  app.delete('/api/proactivity/focus-rules/:ruleId', deps.strictRateLimitMiddleware, c => {
+    const ownerId = owner(c);
+    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    const ruleId = c.req.param('ruleId');
+    if (!deleteFocusRule(ownerId, ruleId)) {
+      return c.json({ ok: false, error: 'Focus rule not found' }, 404);
+    }
+    deps.service.emit?.('proactivity.focus_rules.updated', { ruleId, deleted: true });
+    return c.json({ ok: true });
+  });
+
+  app.get('/api/proactivity/metrics', c => {
+    const ownerId = owner(c);
+    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    const rawDays = Number(c.req.query('days'));
+    const windowDays = Number.isInteger(rawDays) && rawDays >= 1 && rawDays <= 90 ? rawDays : 7;
+    return c.json({ ok: true, payload: getProactivityObservabilitySnapshot(ownerId, { windowDays }) });
+  });
+
+  app.get('/api/proactivity/autonomy-promotions', c => {
+    const ownerId = owner(c);
+    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    const projectId = c.req.query('projectId')?.trim() || undefined;
+    const rawStatus = c.req.query('status')?.trim();
+    const allowedStatuses = ['pending', 'accepted', 'dismissed', 'rolled_back'] as const;
+    const status = rawStatus && (allowedStatuses as readonly string[]).includes(rawStatus)
+      ? (rawStatus as (typeof allowedStatuses)[number])
+      : undefined;
+    if (rawStatus && !status) {
+      return c.json({ ok: false, error: 'Invalid promotion status filter' }, 400);
+    }
+    return c.json({ ok: true, payload: { items: listAutonomyPromotions(ownerId, { status, projectId }) } });
+  });
+
+  app.post('/api/proactivity/autonomy-promotions/:id/accept', deps.strictRateLimitMiddleware, c => {
+    const ownerId = owner(c);
+    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    try {
+      const updated = acceptAutonomyPromotion(ownerId, c.req.param('id'));
+      deps.service.emit?.('proactivity.focus_rules.updated', { promotionId: updated.id, status: updated.status });
+      deps.service.emit?.('proactive.attention.synced', { itemKey: `promotion:${updated.id}`, action: 'done' });
+      return c.json({ ok: true, payload: updated });
+    } catch (error) {
+      return c.json({ ok: false, error: error instanceof Error ? error.message : 'Promotion not found' }, 404);
+    }
+  });
+
+  app.post('/api/proactivity/autonomy-promotions/:id/dismiss', deps.strictRateLimitMiddleware, c => {
+    const ownerId = owner(c);
+    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    try {
+      const updated = dismissAutonomyPromotion(ownerId, c.req.param('id'));
+      deps.service.emit?.('proactive.attention.synced', { itemKey: `promotion:${updated.id}`, action: 'muted' });
+      return c.json({ ok: true, payload: updated });
+    } catch (error) {
+      return c.json({ ok: false, error: error instanceof Error ? error.message : 'Promotion not found' }, 404);
+    }
+  });
+
+  app.post('/api/proactivity/autonomy-promotions/:id/rollback', deps.strictRateLimitMiddleware, c => {
+    const ownerId = owner(c);
+    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    try {
+      const updated = rollbackAutonomyPromotion(ownerId, c.req.param('id'));
+      deps.service.emit?.('proactivity.focus_rules.updated', { promotionId: updated.id, status: updated.status });
+      return c.json({ ok: true, payload: updated });
+    } catch (error) {
+      return c.json({ ok: false, error: error instanceof Error ? error.message : 'Promotion not found' }, 404);
+    }
+  });
+
+  app.post('/api/proactivity/attention-sync/consume', deps.strictRateLimitMiddleware, async c => {
+    const ownerId = owner(c);
+    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    const parsed = ConsumeAttentionInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ ok: false, error: 'Invalid attention sync payload' }, 400);
+    const receipt = recordAttentionConsumption(ownerId, parsed.data);
+    deps.service.emit?.('proactive.attention.synced', receipt);
+    return c.json({ ok: true, payload: receipt });
   });
 
   app.get('/api/proactivity/settings', c => {

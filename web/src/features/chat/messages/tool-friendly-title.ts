@@ -126,6 +126,8 @@ const BUILTIN_SEMANTICS: Readonly<Record<string, keyof ToolExecutionLabels['buil
   video_draft: 'videoDraft',
   language_diagnostics: 'diagnostics',
   managed_job: 'job',
+  memory_read: 'memoryRead',
+  memory_write: 'memoryUpdate',
   knowledge_get: 'memoryRead',
   knowledge_write: 'memoryUpdate',
   user_context_get: 'memoryRead',

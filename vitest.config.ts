@@ -8,7 +8,6 @@ const coreTests = ['src/**/*.{test,spec}.{ts,tsx}'];
 const integrationTests = [
   'src/**/*{integration,e2e,live}*.test.{ts,tsx}',
   'src/channels/attachments/__tests__/voice-stt-webchat.test.ts',
-  'src/discussions/__tests__/service.test.ts',
   'src/voice/audio/__tests__/normalize.test.ts',
 ];
 const componentTests = [
@@ -18,7 +17,6 @@ const componentTests = [
   'src/capabilities/**/*.{test,spec}.{ts,tsx}',
   'src/chat-previews/**/*.{test,spec}.{ts,tsx}',
   'src/connectors/**/*.{test,spec}.{ts,tsx}',
-  'src/discussions/**/*.{test,spec}.{ts,tsx}',
   'src/execution-environments/**/*.{test,spec}.{ts,tsx}',
   'src/gateway/**/*.{test,spec}.{ts,tsx}',
   'src/history/**/*.{test,spec}.{ts,tsx}',

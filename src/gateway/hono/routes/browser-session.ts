@@ -14,7 +14,7 @@ import { logTunnelAudit } from '../../../tunnel/tunnel-audit.js';
 export function disconnectBrowser(service: GatewayService, principalId: string): void {
   service.realtime.disconnectPrincipal(principalId);
   service.voiceRealtime.disconnectPrincipal(principalId);
-  service.discussionLiveStreams.disconnectPrincipal(principalId);
+  service.noteRecordingLiveStreams.disconnectPrincipal(principalId);
 }
 
 export function registerPublicTunnelBrowserExchange(app: Hono, service: GatewayService): void {

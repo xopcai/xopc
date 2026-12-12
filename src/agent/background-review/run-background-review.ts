@@ -38,6 +38,7 @@ import {
   type UserModelInterpretation,
 } from '../../user-model/capture/index.js';
 import { getAssertionSlot, listUserAssertions } from '../../user-model/repository.js';
+import { extractMarkdownMemoryFromTranscript } from '../../memory-store/index.js';
 import { createExtensionAwareStreamFn } from '../../providers/extension-stream-bridge.js';
 import { trackAiUsageStream } from '../../usage/recorder.js';
 import { createLogger } from '../../utils/logger.js';
@@ -548,7 +549,28 @@ async function runPersistentLearningJobInner(job: LearningJob, getConfig: () => 
     finishContextExtractionRun({ runId: extraction.run.id, status: 'failed', errorCode: 'apply_failed' });
     throw err;
   }
-  if (!committed) finishContextExtractionRun({ runId: extraction.run.id, status: 'skipped', errorCode: 'lease_lost' });
+  if (!committed) {
+    finishContextExtractionRun({ runId: extraction.run.id, status: 'skipped', errorCode: 'lease_lost' });
+    return;
+  }
+  // Memory 2.0: also write lightweight Markdown journal summary & atomic patches into ~/.xopc/memory/
+  try {
+    const mdTurns = evidence
+      .filter((e): e is EvidenceMessage & { role: 'user' | 'assistant' } => e.role === 'user' || e.role === 'assistant')
+      .map((e) => ({ role: e.role, text: e.text }));
+    if (mdTurns.length > 0) {
+      await extractMarkdownMemoryFromTranscript({
+        config: current,
+        agentId,
+        conversationId: job.conversation_id,
+        projectId: getSessionMetadata(job.conversation_id)?.projectId,
+        turns: mdTurns,
+        modelOverride: runtime.model,
+      });
+    }
+  } catch (err) {
+    log.warn({ err, conversationId: job.conversation_id }, 'Markdown memory background extraction failed');
+  }
 }
 
 async function executeReview(params: Parameters<typeof executeReviewInner>[0]) {

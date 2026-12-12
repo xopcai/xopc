@@ -27,7 +27,6 @@ import { GlobalCommandPaletteHost } from '@/features/search/global-command-palet
 import { closeNotePreviewModalHref, NOTE_PREVIEW_MODAL_PARAM } from '@/features/notes/note-detail-route';
 import { closeProductPreviewHref, PRODUCT_PREVIEW_PARAM, resolveProductPreviewTarget } from '@/features/chat/product-preview/product-preview-route';
 import { GlobalQuickCaptureHost } from '@/features/notes/global-quick-capture';
-import { GlobalDiscussionCaptureHost } from '@/features/discussions/global-discussion-capture';
 import { GatewayRealtimeBridge } from '@/features/gateway/gateway-realtime-bridge';
 import { ProductNotificationCoordinator } from '@/features/notifications/product-notification-coordinator';
 import { ReadAloudDockProvider } from '@/features/voice/read-aloud-dock';
@@ -211,7 +210,7 @@ function AppShellContent() {
   const routeKey = pathname.split('/')[1] || 'root';
   const usesWorkbenchCanvas = routeKey === 'capabilities' || WORKBENCH_CANVAS_PATHS.has(pathname.replace(/\/+$/, '') || '/');
   /** Routes that scroll inside the page (not on this shell wrapper). */
-  const routeUsesInternalScroll = routeKey === 'chat' || routeKey === 'notes' || routeKey === 'space' || routeKey === 'assistant' || routeKey === 'automations';
+  const routeUsesInternalScroll = routeKey === 'chat' || routeKey === 'notes' || routeKey === 'space' || routeKey === 'assistant' || routeKey === 'automations' || routeKey === 'calendar' || routeKey === 'tasks' || routeKey === 'user-model';
   const reservePageScrollGutters = !isSettingsRoute && (!routeUsesInternalScroll || usesWorkbenchCanvas || routeKey === 'notes');
 
   if (isWorkDiscoveryRoute) {
@@ -257,7 +256,6 @@ function AppShellContent() {
       <ExtensionNavigateListener />
       <GlobalCommandPaletteHost />
       <GlobalQuickCaptureHost />
-      <GlobalDiscussionCaptureHost />
       <Suspense fallback={null}>
         <CapabilitySettingsSheet />
         <SupportReportHost />

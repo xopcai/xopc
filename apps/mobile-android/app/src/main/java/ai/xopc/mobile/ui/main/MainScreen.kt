@@ -617,7 +617,7 @@ internal fun MainScreen(
   onNoteFiles: suspend (String?, String, String) -> List<ManagedFile> = { _, _, _ -> emptyList() },
   onNoteFileContent: suspend (String) -> ByteArray = { byteArrayOf() },
   onUploadSpaceFile: (suspend (String, String, String, Uri, String?) -> ManagedFile)? = null,
-  voiceNotes: ai.xopc.mobile.gateway.VoiceNotesGateway? = null,
+  noteRecordings: ai.xopc.mobile.gateway.NoteRecordingsGateway? = null,
   onLoadMoreNotes: () -> Unit = {},
   onOpenNote: (String) -> Unit = {},
   onNewNote: () -> Unit = {},
@@ -638,7 +638,7 @@ internal fun MainScreen(
   onDismissNoteShare: () -> Unit = {},
   onNoteAiPreview: suspend (String) -> NoteAiPreview = { throw IllegalStateException("AI_UNAVAILABLE") },
   onApplyNoteAi: (NoteAiPreview) -> Unit = {},
-  onContinueNoteChat: suspend (String) -> String = { throw IllegalStateException("CHAT_UNAVAILABLE") },
+  onContinueNoteChat: suspend (String, String?) -> String = { _, _ -> throw IllegalStateException("CHAT_UNAVAILABLE") },
   onAttachNoteFile: suspend (Uri) -> Unit = { throw IllegalStateException("MEDIA_UNAVAILABLE") },
   onAttachNoteVoice: suspend (ByteArray, Int) -> Unit = { _, _ ->
     throw IllegalStateException("MEDIA_UNAVAILABLE")
@@ -848,7 +848,10 @@ internal fun MainScreen(
   }
   ComputerTakeoverHost(computerTakeoverTransport, connection) {
   BrowserPreviewHost(browserPreviewAccess, connection) {
-  androidx.compose.runtime.CompositionLocalProvider(LocalSideChatController provides gatewayVm?.sideChats) {
+  androidx.compose.runtime.CompositionLocalProvider(
+    LocalSideChatController provides gatewayVm?.sideChats,
+    LocalChatStartersController provides gatewayVm?.chatStarters,
+  ) {
   MainContent(navState = navState, mobilePush = mobilePush, connection = connection,
     onPair = onPair, onCancelPairing = onCancelPairing, onScanPairing = scanPairingCode,
     pairingScanning = pairingScannerOpen || pairingPermissionRequesting,
@@ -984,7 +987,7 @@ internal fun MainScreen(
     },
     onLoadNotes = onLoadNotes, onNoteFileSpaces = onNoteFileSpaces,
     onNoteFiles = onNoteFiles,
-    onNoteFileContent = onNoteFileContent, onUploadSpaceFile = onUploadSpaceFile, voiceNotes = voiceNotes,
+    onNoteFileContent = onNoteFileContent, onUploadSpaceFile = onUploadSpaceFile, noteRecordings = noteRecordings,
     onLoadMoreNotes = onLoadMoreNotes, onOpenNote = onOpenNote,
     onNewNote = onNewNote, onNoteDraftChange = onNoteDraftChange, onSaveNoteDraft = onSaveNoteDraft,
     onCreatedNoteHandled = onCreatedNoteHandled,
@@ -1237,7 +1240,7 @@ internal fun MainContent(
   onNoteFiles: suspend (String?, String, String) -> List<ManagedFile> = { _, _, _ -> emptyList() },
   onNoteFileContent: suspend (String) -> ByteArray = { byteArrayOf() },
   onUploadSpaceFile: (suspend (String, String, String, Uri, String?) -> ManagedFile)? = null,
-  voiceNotes: ai.xopc.mobile.gateway.VoiceNotesGateway? = null,
+  noteRecordings: ai.xopc.mobile.gateway.NoteRecordingsGateway? = null,
   onLoadMoreNotes: () -> Unit = {},
   onOpenNote: (String) -> Unit = {},
   onNewNote: () -> Unit = {},
@@ -1258,7 +1261,7 @@ internal fun MainContent(
   onDismissNoteShare: () -> Unit = {},
   onNoteAiPreview: suspend (String) -> NoteAiPreview = { throw IllegalStateException("AI_UNAVAILABLE") },
   onApplyNoteAi: (NoteAiPreview) -> Unit = {},
-  onContinueNoteChat: suspend (String) -> String = { throw IllegalStateException("CHAT_UNAVAILABLE") },
+  onContinueNoteChat: suspend (String, String?) -> String = { _, _ -> throw IllegalStateException("CHAT_UNAVAILABLE") },
   onAttachNoteFile: suspend (Uri) -> Unit = { throw IllegalStateException("MEDIA_UNAVAILABLE") },
   onAttachNoteVoice: suspend (ByteArray, Int) -> Unit = { _, _ ->
     throw IllegalStateException("MEDIA_UNAVAILABLE")
@@ -1313,6 +1316,8 @@ internal fun MainContent(
   val topRoute = navState.topRoute
   val sideChats = LocalSideChatController.current
   val sideChatState = sideChats?.state?.collectAsState()?.value ?: SideChatUiState()
+  val chatStarters = LocalChatStartersController.current
+  val starterDeckState = chatStarters?.state?.collectAsState()?.value ?: ChatStartersUiState()
   val isAdaRoot = activeTab == MobileTab.Ada && topRoute == null
   val isChatRoute = isAdaRoot ||
     topRoute is MobileRoute.SessionChat ||
@@ -1676,7 +1681,6 @@ internal fun MainContent(
     }
   }
   val latestGatewayScope by rememberUpdatedState(gatewayScope)
-  var notesPendingVoiceCount by remember(gatewayId) { mutableIntStateOf(0) }
   val latestGateway by rememberUpdatedState(gatewayId)
   val latestConversation by rememberUpdatedState(conversationId)
   val latestProject by rememberUpdatedState(connection.progress.projectId)
@@ -1956,6 +1960,7 @@ internal fun MainContent(
     mutableStateOf(TextFieldValue(activeChatConnection.draftText, selection = TextRange(activeChatConnection.draftText.length)))
   }
   val assistantComposerFocus = remember(conversationId) { FocusRequester() }
+  var assistantComposerFocused by remember(conversationId) { mutableStateOf(false) }
   var assistantFocusRevision by remember(conversationId) { mutableIntStateOf(0) }
   var assistantReferenceKind by remember(gatewayId, conversationId) {
     mutableStateOf<String?>(null)
@@ -2067,13 +2072,13 @@ internal fun MainContent(
   val fullScreenOverlayActive = musicPlayerOpen || (voiceCall.phase != "idle" && voiceExpanded)
   val dockSearch = rememberTabDockSearch(gatewayScope, activeTab, topRoute, fullScreenOverlayActive)
   val showDockSearch = dockSearch.isVisible(isPaired && navState.isAtRoot, imeVisible, fullScreenOverlayActive)
-  val showBottomTabBar = isPaired && !dockSearch.open && navState.showBottomTabBar(
+  val showBottomTabBar = isPaired && !dockSearch.anyOpen && navState.showBottomTabBar(
     imeVisible = imeVisible,
     fullScreenOverlayActive = fullScreenOverlayActive,
   )
   val allowSidebarEdgeSwipe = isPaired &&
     navState.allowSidebarEdgeSwipe(fullScreenOverlayActive = fullScreenOverlayActive) &&
-    !assistantActionsOpen && !messageSearchOpen && !inputVoiceHeld && !dockSearch.open
+    !assistantActionsOpen && !messageSearchOpen && !inputVoiceHeld && !dockSearch.anyOpen
   val showOverview = topRoute is MobileRoute.AssistantOverview
   val showMusicMini = activeMusic != null &&
     (!isChatRoute || inlineMusicKey != activeMusic.key || activeMusic.conversationId != conversationId)
@@ -2145,86 +2150,20 @@ internal fun MainContent(
     }
   }
   if (mobilePush != null) {
-    val refreshBrowserPreview = LocalBrowserPreviewRefresh.current
-    val clickRevision by ai.xopc.mobile.gateway.MobilePushInbox.revision.collectAsStateWithLifecycle()
-    val tokenRevision by ai.xopc.mobile.gateway.MobilePushInbox.tokenRevision.collectAsStateWithLifecycle()
-    val lifecycle by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
-    val profile = connection.profile
-    val active = lifecycle.isAtLeast(Lifecycle.State.STARTED)
-    LaunchedEffect(active, profile?.deviceId, gatewayId, tokenRevision) {
-      if (active && profile != null) {
-        try { mobilePush.restore(profile, tokenRevision) }
-        catch (error: kotlinx.coroutines.CancellationException) { throw error }
-        catch (_: Exception) { }
-      }
-    }
-    LaunchedEffect(active, clickRevision, gatewayId, connection.gatewayProfiles) {
-      if (!active || profile == null) return@LaunchedEffect
-      val inbox = ai.xopc.mobile.gateway.MobilePushInbox
-      val route = inbox.pending(voiceContext).firstOrNull() ?: return@LaunchedEffect
-      val click = ai.xopc.mobile.gateway.MobilePushClick.decode(route)
-      if (click == null || connection.gatewayProfiles.none { it.gatewayId == click.gatewayId } &&
-        click.gatewayId != gatewayId) {
-        inbox.forget(voiceContext, route)
-        return@LaunchedEffect
-      }
-      if (click.gatewayId != gatewayId) {
-        onActivateGateway(click.gatewayId)
-        return@LaunchedEffect
-      }
-      while (true) {
-        try {
-          val target = mobilePush.acknowledge(click)
-          setSidebarOpen(false)
-          when (target?.optString("kind")) {
-            "task" -> {
-              val tid = target.getString("taskId")
-              navState.openPushTarget(PushNavTarget.TaskDetail(tid))
-              onOpenProgressTask(tid)
-            }
-            "task_chat" -> {
-              val tid = target.getString("taskId")
-              navState.openPushTarget(PushNavTarget.TaskChat(tid))
-            }
-            "chat", "work_discovery", "browser_takeover" -> {
-              val cid = target.getString("conversationId")
-              if (target.isBrowserTakeoverTarget()) refreshBrowserPreview(cid)
-              if (cid == assistantConversationId) {
-                navState.openPushTarget(PushNavTarget.AdaHome)
-                onOpenAssistant()
-              } else {
-                navState.openPushTarget(PushNavTarget.OrdinaryChat(cid))
-                onSelectConversation(cid)
-              }
-            }
-            "automation_run" -> {
-              val rid = target.getString("runId")
-              navState.openPushTarget(PushNavTarget.AutomationRun(rid))
-              onOpenAutomationRun(rid)
-            }
-            "note" -> {
-              val nid = target.getString("noteId")
-              navState.openPushTarget(PushNavTarget.NoteDetail(nid))
-              onOpenNote(nid)
-            }
-            "home" -> {
-              navState.openPushTarget(PushNavTarget.AdaHome)
-              onOpenAssistant()
-            }
-          }
-          inbox.forget(voiceContext, route)
-          return@LaunchedEffect
-        } catch (error: kotlinx.coroutines.CancellationException) {
-          throw error
-        } catch (error: ai.xopc.mobile.gateway.GatewayHttpException) {
-          if (error.status == 404) {
-            inbox.forget(voiceContext, route)
-            return@LaunchedEffect
-          }
-        } catch (_: Exception) { }
-        delay(5_000)
-      }
-    }
+    MainMobilePushHandler(
+      mobilePush = mobilePush,
+      connection = connection,
+      gatewayId = gatewayId,
+      assistantConversationId = assistantConversationId,
+      navState = navState,
+      onActivateGateway = onActivateGateway,
+      onCloseSidebar = { setSidebarOpen(false) },
+      onOpenProgressTask = onOpenProgressTask,
+      onOpenAssistant = onOpenAssistant,
+      onSelectConversation = onSelectConversation,
+      onOpenAutomationRun = onOpenAutomationRun,
+      onOpenNote = onOpenNote,
+    )
   }
   val closeKeyboard: () -> Unit = {
     focusManager.clearFocus(force = true)
@@ -2256,8 +2195,9 @@ internal fun MainContent(
   // 2. Sidebar drawer
   // 3. Active tab stack non-empty -> pop()
   // 4. Any tab root -> disabled (system exits/backgrounds app)
+  val starterOverlayOpen = isChatRoute && starterDeckState.mode != ChatStarterDeckMode.COLLAPSED
   val hasTransientUi = assistantActionsOpen || messageSearchOpen || musicPlayerOpen ||
-    linkedMcp != null || dockSearch.open
+    linkedMcp != null || dockSearch.open || starterOverlayOpen
   val canHandleBack = (isPaired && (
     hasTransientUi ||
     sidebar.open ||
@@ -2271,6 +2211,19 @@ internal fun MainContent(
         dockSearch.open -> dockSearch.close()
         messageSearchOpen -> messageSearchOpen = false
         assistantActionsOpen -> assistantActionsOpen = false
+        starterOverlayOpen -> {
+          if (starterDeckState.mode == ChatStarterDeckMode.FOCUSED) {
+            val prefill = starterDeckState.focusedCard?.prefillPrompt
+            if (prefill != null && assistantComposerValue.text == prefill) {
+              assistantComposerValue = TextFieldValue("")
+              onDraftChange("")
+            }
+            closeKeyboard()
+            chatStarters?.returnToExpanded()
+          } else {
+            chatStarters?.collapse()
+          }
+        }
       }
       return@BackHandler
     }
@@ -2299,7 +2252,6 @@ internal fun MainContent(
       conversationsUnread = connection.conversationUnreadTotal,
       conversationsActive = connection.conversationsActiveRunCount > 0,
       workbenchAttention = workbenchAttention,
-      notesPendingRecording = notesPendingVoiceCount > 0,
       tabs = resolvedSpaceLayout.visibleBottomTabs,
       spaces = spaces,
     )
@@ -2374,8 +2326,13 @@ internal fun MainContent(
               sideChatState.itemsForParent(activeChatConnection.selectedConversationId)
             } else emptyList()
             val sideChatAttention = canUseSideChat && sideChatState.hasAttentionForParent(activeChatConnection.selectedConversationId)
-            val hasCollarContent = isTaskChatBottom || bottomContextStrip != null || sessionSideChats.isNotEmpty() || bottomDesktopTarget != null || showsDraftCollar
-            val hasAttentionContext = bottomContextStrip?.needsAttention == true || sideChatAttention || desktopTargetNeedsAttention || taskChatNeedsAttention
+            val starterContextBinding = starterDeckState.focusedContextBinding.takeIf {
+              starterDeckState.mode == ChatStarterDeckMode.FOCUSED &&
+                activeChatConnection.messages.isEmpty() &&
+                activeChatConnection.activeRunId == null
+            }
+            val hasCollarContent = isTaskChatBottom || bottomContextStrip != null || sessionSideChats.isNotEmpty() || bottomDesktopTarget != null || showsDraftCollar || starterContextBinding != null
+            val hasAttentionContext = bottomContextStrip?.needsAttention == true || sideChatAttention || desktopTargetNeedsAttention || taskChatNeedsAttention || starterContextBinding != null
             val showCollar = hasCollarContent && (!imeVisible || hasAttentionContext)
             val canUseChatSchedule = !isTaskChatBottom && !isAutomationBottom &&
               bottomSelectedSummary?.isLocalDraft != true &&
@@ -2466,6 +2423,12 @@ internal fun MainContent(
                     onOpenConversation = { cid -> openConversationRoute(cid) },
                   )
                 }
+                starterContextBinding?.let { binding ->
+                  StarterContextCollarChip(
+                    binding = binding,
+                    onRemove = { chatStarters?.clearFocusedContextBinding() },
+                  )
+                }
                 bottomDesktopTarget?.let { target ->
                   DesktopTargetCollarChip(
                     target = target,
@@ -2483,7 +2446,12 @@ internal fun MainContent(
                     onDraftChange(value.text)
                   }, assistantComposerFocus, assistantActionsOpen, { assistantActionsOpen = it },
                     onRemoveDraftRef, onRemoveDraftAttachment, onPreviewDraftImage, onPreviewDraftFile,
-                    { conversationId?.let(onSendMessage) }, onStopRun,
+                    {
+                      conversationId?.let { cid ->
+                        chatStarters?.onSentFromFocusedCard(gatewayId)
+                        onSendMessage(cid)
+                      }
+                    }, onStopRun,
                     inputVoiceMode, inputVoiceHeld, inputVoiceBusy, inputVoice.phase, inputVoiceError,
                     inputVoiceDestination, inputVoiceElapsed,
                     ::toggleInputVoice, onVoiceStart = ::startInputVoice, onVoiceMove = { dx, dy ->
@@ -2494,7 +2462,8 @@ internal fun MainContent(
                     onDismissVoiceError = inputVoiceNotice::clear,
                     onDismissError = { onDismissComposerErrors(gatewayId, conversationId) },
                     onObserveSuggestion = onObserveSuggestion, onAcceptSuggestion = onAcceptSuggestion,
-                    onLoadComposerPalette = onLoadComposerPalette, rootChat = rootChatComposer)
+                    onLoadComposerPalette = onLoadComposerPalette, rootChat = rootChatComposer,
+                    onFocusChange = { assistantComposerFocused = it })
                   val panelMotionAllowed = rememberMotionAllowed()
                   AnimatedVisibility(visible = assistantActionsOpen,
                     enter = xopcExpandPanelEnter(panelMotionAllowed, Alignment.Bottom),
@@ -2571,21 +2540,14 @@ internal fun MainContent(
               .height(if (rootChatComposer && imeVisible) ROOT_DOCK_KEYBOARD_SPACING else 0.dp).testTag("bottom-content-mask"))
           }
       } else if (showBottomTabBar || showDockSearch) {
-        Column(
-          modifier = Modifier.fillMaxWidth()
-            .then(if (showDockSearch) Modifier.dockBackdrop(MaterialTheme.colorScheme.background) else Modifier),
-          horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-          if (showMusicMini && !showOverview) {
-            MusicMiniPlayer(
-              activeMusic,
-              openMusicPlayer,
-              Modifier.padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 4.dp),
-            )
-          }
-          if (showDockSearch) dockSearch.Content()
-          if (showBottomTabBar) floatingTabBarSlot()
-        }
+        MainTabBottomDock(
+          showDockSearch = showDockSearch,
+          showBottomTabBar = showBottomTabBar,
+          activeMusic = activeMusic.takeIf { showMusicMini && !showOverview },
+          onOpenMusicPlayer = openMusicPlayer,
+          dockSearch = dockSearch,
+          floatingTabBarSlot = floatingTabBarSlot,
+        )
       } else if (showMusicMini && !showOverview) {
         MusicMiniPlayer(activeMusic, openMusicPlayer, Modifier.navigationBarsPadding()
           .padding(horizontal = 12.dp, vertical = 7.dp))
@@ -2708,6 +2670,14 @@ internal fun MainContent(
                   onDraftChange(value.text)
                 },
                 onFocusDraft = { assistantFocusRevision++ },
+                composerHasText = assistantComposerValue.text.isNotBlank(),
+                composerFocused = assistantComposerFocused,
+                onClearUnchangedStarterDraft = { prefill ->
+                  if (assistantComposerValue.text == prefill) {
+                    assistantComposerValue = TextFieldValue("")
+                    onDraftChange("")
+                  }
+                },
                 referenceKind = assistantReferenceKind,
                 onReferenceKindChange = { assistantReferenceKind = it },
                 referenceQuery = assistantReferenceQuery,
@@ -2918,14 +2888,13 @@ internal fun MainContent(
                 onNoteFiles = onNoteFiles,
                 onNoteFileContent = onNoteFileContent,
                 onUploadSpaceFile = onUploadSpaceFile,
-                voiceNotes = voiceNotes,
+                noteRecordings = noteRecordings,
                 onExit = if (route == MobileRoute.NotesBrowse) ::popCurrentRoute else null,
                 onOpenSidebar = if (route == MobileRoute.NotesBrowse) null else openSidebar,
-                dockSearchQuery = dockSearch.query.takeIf { route == null },
+                onSearchOpenChange = dockSearch::updateExternalOpen,
                 bottomChromeInset = tabBottomChromeInset,
                 scrollToTopRevision = navState.scrollToTopRevision(MobileTab.Notes),
                 onNavigateRoute = { nextRoute -> navState.push(nextRoute) },
-                onPendingVoiceCountChange = { notesPendingVoiceCount = it },
                 sidebarGesture = sidebarGesture,
               )
               MobileTab.More -> MobileMoreScreen(
@@ -2940,59 +2909,36 @@ internal fun MainContent(
                   .takeIf { MobileTab.Workbench !in resolvedSpaceLayout.visibleBottomTabs },
                 onOpen = { navState.push(it) },
               )
-              MobileTab.Library -> {
-                val profile = connection.profile
-                if (profile != null && spaceLibraryAccess != null) {
-                  SpaceLibraryScreen(
-                    insets = tabRootInsets,
-                    profile = profile,
-                    access = spaceLibraryAccess,
-                    onExit = {},
-                    onSource = { source ->
-                      when {
-                        source.kind == "task" && source.taskId != null -> openTaskConversation(source.taskId)
-                        source.kind == "automation" && source.automationRunId != null -> {
-                          onOpenAutomationRun(source.automationRunId)
-                          navState.push(MobileRoute.AutomationRun(source.automationRunId))
-                        }
-                        else -> openConversationRoute(source.conversationId)
-                      }
-                    },
-                    onUse = onUseLibraryFile,
-                    onOpenSidebar = openSidebar,
-                    dockSearchQuery = dockSearch.query,
-                    bottomChromeInset = tabBottomChromeInset,
-                    scrollToTopRevision = navState.scrollToTopRevision(target.tab),
-                    sidebarGesture = sidebarGesture,
-                  )
-                }
-              }
-              is MobileTab.PinnedSpace -> {
-                val spaceTab = target.tab as MobileTab.PinnedSpace
-                val profile = connection.profile
-                val pinnedSpace = spaces.firstOrNull {
-                  it.extensionId == spaceTab.spaceId || it.id == spaceTab.spaceId
-                }
-                if (profile != null && spacesAccess != null && pinnedSpace != null) {
-                  SpaceContainerScreen(
-                    space = pinnedSpace,
-                    profile = profile,
-                    spacesAccess = spacesAccess,
-                    isPinnedTabRoot = true,
-                    findInPage = dockSearch.query,
-                    bottomChromeInset = tabBottomChromeInset,
-                    onOpenSidebar = openSidebar,
-                    onBack = null,
-                    onOpenHub = { navState.openSidebarTool(MobileRoute.SpacesHub) },
-                    isPinnedToBottomBar = true,
-                    onToggleBottomPin = { toggleSpaceBottomPin(pinnedSpace) },
-                    onEditBottomTabs = {
-                      tabEditorRequest = BottomTabEditorRequest(initialSelectedTab = target.tab)
-                    },
-                    modifier = sidebarGesture,
-                  )
-                }
-              }
+              MobileTab.Library -> MainLibraryTabHost(
+                profile = connection.profile,
+                spaceLibraryAccess = spaceLibraryAccess,
+                insets = tabRootInsets,
+                dockSearchQuery = dockSearch.query,
+                bottomChromeInset = tabBottomChromeInset,
+                scrollToTopRevision = navState.scrollToTopRevision(target.tab),
+                sidebarGesture = sidebarGesture,
+                onOpenSidebar = openSidebar,
+                onUseLibraryFile = onUseLibraryFile,
+                onOpenTaskConversation = ::openTaskConversation,
+                onOpenAutomationRun = { runId ->
+                  onOpenAutomationRun(runId)
+                  navState.push(MobileRoute.AutomationRun(runId))
+                },
+                onOpenConversationRoute = ::openConversationRoute,
+              )
+              is MobileTab.PinnedSpace -> MainPinnedSpaceTabHost(
+                spaceTab = target.tab as MobileTab.PinnedSpace,
+                spaces = spaces,
+                profile = connection.profile,
+                spacesAccess = spacesAccess,
+                dockSearchQuery = dockSearch.query,
+                bottomChromeInset = tabBottomChromeInset,
+                sidebarGesture = sidebarGesture,
+                onOpenSidebar = openSidebar,
+                onOpenHub = { navState.openSidebarTool(MobileRoute.SpacesHub) },
+                onToggleBottomPin = ::toggleSpaceBottomPin,
+                onEditBottomTabs = { tabEditorRequest = BottomTabEditorRequest(initialSelectedTab = target.tab) },
+              )
             }
           } else {
             // L1 Pushed Routes (bottom tab bar automatically hidden, `< Back` shown)
@@ -3229,7 +3175,7 @@ internal fun MainContent(
                   onOpenLibrary = { navState.selectTab(MobileTab.Library) },
                 )
               }
-              is MobileRoute.NoteDetail, is MobileRoute.NoteEditor, is MobileRoute.DiscussionNote,
+              is MobileRoute.NoteDetail, is MobileRoute.NoteEditor,
               is MobileRoute.VoiceNoteCapture, MobileRoute.NoteFiles -> NotesScreen(
                 state = connection.notes.takeIf { it.gatewayId == gatewayId }
                   ?: NotesUiState(gatewayId = gatewayId),
@@ -3266,17 +3212,16 @@ internal fun MainContent(
                 onNoteFiles = onNoteFiles,
                 onNoteFileContent = onNoteFileContent,
                 onUploadSpaceFile = onUploadSpaceFile,
-                voiceNotes = voiceNotes,
+                noteRecordings = noteRecordings,
                 initialNoteId = when (route) {
                   is MobileRoute.NoteDetail -> route.noteId
-                  is MobileRoute.DiscussionNote -> route.noteId
                   is MobileRoute.NoteEditor -> route.noteId
+                  is MobileRoute.VoiceNoteCapture -> route.noteId
                   else -> null
                 },
                 initialProjectDraft = route is MobileRoute.NoteEditor && route.projectId != null,
                 initialEditorOpen = route is MobileRoute.NoteEditor,
                 initialVoiceCapture = route is MobileRoute.VoiceNoteCapture,
-                initialVoiceRecoveryOnly = route is MobileRoute.VoiceNoteCapture && route.recoveryOnly,
                 initialFileBrowser = route is MobileRoute.NoteFiles,
                 onExit = ::popCurrentRoute,
               )
@@ -3960,6 +3905,203 @@ private fun ConnectionUiState.matchesComposer(gatewayId: String?, conversationId
   profile?.gatewayId == gatewayId && selectedConversationId == conversationId
 
 @Composable
+private fun MainMobilePushHandler(
+  mobilePush: ai.xopc.mobile.gateway.MobilePushClient,
+  connection: ConnectionUiState,
+  gatewayId: String?,
+  assistantConversationId: String?,
+  navState: MobileTabNavState,
+  onActivateGateway: (String) -> Unit,
+  onCloseSidebar: () -> Unit,
+  onOpenProgressTask: (String) -> Unit,
+  onOpenAssistant: () -> Unit,
+  onSelectConversation: (String) -> Unit,
+  onOpenAutomationRun: (String) -> Unit,
+  onOpenNote: (String) -> Unit,
+) {
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val refreshBrowserPreview = LocalBrowserPreviewRefresh.current
+  val clickRevision by ai.xopc.mobile.gateway.MobilePushInbox.revision.collectAsStateWithLifecycle()
+  val tokenRevision by ai.xopc.mobile.gateway.MobilePushInbox.tokenRevision.collectAsStateWithLifecycle()
+  val lifecycle by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+  val profile = connection.profile
+  val active = lifecycle.isAtLeast(Lifecycle.State.STARTED)
+  LaunchedEffect(active, profile?.deviceId, gatewayId, tokenRevision) {
+    if (active && profile != null) {
+      try { mobilePush.restore(profile, tokenRevision) }
+      catch (error: kotlinx.coroutines.CancellationException) { throw error }
+      catch (_: Exception) { }
+    }
+  }
+  LaunchedEffect(active, clickRevision, gatewayId, connection.gatewayProfiles) {
+    if (!active || profile == null) return@LaunchedEffect
+    val inbox = ai.xopc.mobile.gateway.MobilePushInbox
+    val route = inbox.pending(context).firstOrNull() ?: return@LaunchedEffect
+    val click = ai.xopc.mobile.gateway.MobilePushClick.decode(route)
+    if (click == null || connection.gatewayProfiles.none { it.gatewayId == click.gatewayId } &&
+      click.gatewayId != gatewayId) {
+      inbox.forget(context, route)
+      return@LaunchedEffect
+    }
+    if (click.gatewayId != gatewayId) {
+      onActivateGateway(click.gatewayId)
+      return@LaunchedEffect
+    }
+    while (true) {
+      try {
+        val target = mobilePush.acknowledge(click)
+        onCloseSidebar()
+        when (target?.optString("kind")) {
+          "task" -> {
+            val tid = target.getString("taskId")
+            navState.openPushTarget(PushNavTarget.TaskDetail(tid))
+            onOpenProgressTask(tid)
+          }
+          "task_chat" -> {
+            val tid = target.getString("taskId")
+            navState.openPushTarget(PushNavTarget.TaskChat(tid))
+          }
+          "chat", "work_discovery", "browser_takeover" -> {
+            val cid = target.getString("conversationId")
+            if (target.isBrowserTakeoverTarget()) refreshBrowserPreview(cid)
+            if (cid == assistantConversationId) {
+              navState.openPushTarget(PushNavTarget.AdaHome)
+              onOpenAssistant()
+            } else {
+              navState.openPushTarget(PushNavTarget.OrdinaryChat(cid))
+              onSelectConversation(cid)
+            }
+          }
+          "automation_run" -> {
+            val rid = target.getString("runId")
+            navState.openPushTarget(PushNavTarget.AutomationRun(rid))
+            onOpenAutomationRun(rid)
+          }
+          "note" -> {
+            val nid = target.getString("noteId")
+            navState.openPushTarget(PushNavTarget.NoteDetail(nid))
+            onOpenNote(nid)
+          }
+          "home" -> {
+            navState.openPushTarget(PushNavTarget.AdaHome)
+            onOpenAssistant()
+          }
+        }
+        inbox.forget(context, route)
+        return@LaunchedEffect
+      } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+      } catch (error: ai.xopc.mobile.gateway.GatewayHttpException) {
+        if (error.status == 404) {
+          inbox.forget(context, route)
+          return@LaunchedEffect
+        }
+      } catch (_: Exception) { }
+      delay(5_000)
+    }
+  }
+}
+
+@Composable
+private fun MainTabBottomDock(
+  showDockSearch: Boolean,
+  showBottomTabBar: Boolean,
+  activeMusic: MusicTrack?,
+  onOpenMusicPlayer: () -> Unit,
+  dockSearch: TabDockSearch,
+  floatingTabBarSlot: @Composable () -> Unit,
+) {
+  Column(
+    modifier = Modifier.fillMaxWidth()
+      .then(if (showDockSearch) Modifier.dockBackdrop(MaterialTheme.colorScheme.background) else Modifier),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    if (activeMusic != null) {
+      MusicMiniPlayer(
+        activeMusic,
+        onOpenMusicPlayer,
+        Modifier.padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 4.dp),
+      )
+    }
+    if (showDockSearch) dockSearch.Content()
+    if (showBottomTabBar) floatingTabBarSlot()
+  }
+}
+
+@Composable
+private fun MainLibraryTabHost(
+  profile: ai.xopc.mobile.gateway.GatewayProfile?,
+  spaceLibraryAccess: ai.xopc.mobile.gateway.SpaceLibraryAccess?,
+  insets: PaddingValues,
+  dockSearchQuery: String,
+  bottomChromeInset: Dp,
+  scrollToTopRevision: Int,
+  sidebarGesture: Modifier,
+  onOpenSidebar: () -> Unit,
+  onUseLibraryFile: suspend (String, ai.xopc.mobile.gateway.LibraryVersion, ai.xopc.mobile.gateway.LibraryOrigin?) -> Unit,
+  onOpenTaskConversation: (String) -> Unit,
+  onOpenAutomationRun: (String) -> Unit,
+  onOpenConversationRoute: (String) -> Unit,
+) {
+  if (profile == null || spaceLibraryAccess == null) return
+  SpaceLibraryScreen(
+    insets = insets,
+    profile = profile,
+    access = spaceLibraryAccess,
+    onExit = {},
+    onSource = { source ->
+      when {
+        source.kind == "task" && source.taskId != null -> onOpenTaskConversation(source.taskId)
+        source.kind == "automation" && source.automationRunId != null -> onOpenAutomationRun(source.automationRunId)
+        else -> onOpenConversationRoute(source.conversationId)
+      }
+    },
+    onUse = onUseLibraryFile,
+    onOpenSidebar = onOpenSidebar,
+    dockSearchQuery = dockSearchQuery,
+    bottomChromeInset = bottomChromeInset,
+    scrollToTopRevision = scrollToTopRevision,
+    sidebarGesture = sidebarGesture,
+  )
+}
+
+@Composable
+private fun MainPinnedSpaceTabHost(
+  spaceTab: MobileTab.PinnedSpace,
+  spaces: List<ai.xopc.mobile.gateway.SpaceSummary>,
+  profile: ai.xopc.mobile.gateway.GatewayProfile?,
+  spacesAccess: ai.xopc.mobile.gateway.SpacesAccess?,
+  dockSearchQuery: String,
+  bottomChromeInset: Dp,
+  sidebarGesture: Modifier,
+  onOpenSidebar: () -> Unit,
+  onOpenHub: () -> Unit,
+  onToggleBottomPin: (ai.xopc.mobile.gateway.SpaceSummary) -> Unit,
+  onEditBottomTabs: () -> Unit,
+) {
+  val pinnedSpace = spaces.firstOrNull {
+    it.extensionId == spaceTab.spaceId || it.id == spaceTab.spaceId
+  }
+  if (profile == null || spacesAccess == null || pinnedSpace == null) return
+  SpaceContainerScreen(
+    space = pinnedSpace,
+    profile = profile,
+    spacesAccess = spacesAccess,
+    isPinnedTabRoot = true,
+    findInPage = dockSearchQuery,
+    bottomChromeInset = bottomChromeInset,
+    onOpenSidebar = onOpenSidebar,
+    onBack = null,
+    onOpenHub = onOpenHub,
+    isPinnedToBottomBar = true,
+    onToggleBottomPin = { onToggleBottomPin(pinnedSpace) },
+    onEditBottomTabs = onEditBottomTabs,
+    modifier = sidebarGesture,
+  )
+}
+
+@Composable
 private fun MainBottomSurface(tag: String, expanded: Boolean,
   content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
   Column(modifier = Modifier.fillMaxWidth().padding(horizontal = ROOT_DOCK_HORIZONTAL_PADDING).testTag(tag)
@@ -4084,7 +4226,8 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
   onVoiceCancel: () -> Unit, onVoiceRetry: () -> Unit,
   onDismissVoiceError: () -> Unit, onDismissError: () -> Unit,
   onObserveSuggestion: (String?) -> Unit, onAcceptSuggestion: (String) -> String?,
-  onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem>, rootChat: Boolean) {
+  onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem>, rootChat: Boolean,
+  onFocusChange: (Boolean) -> Unit = {}) {
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
   var composerFocused by remember { mutableStateOf(false) }
@@ -4211,6 +4354,7 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
           modifier = Modifier.weight(1f).heightIn(min = 48.dp).focusRequester(composerFocus)
             .onFocusChanged {
               composerFocused = it.isFocused
+              onFocusChange(it.isFocused)
               if (it.isFocused) onActionsOpenChange(false)
             }
             .padding(horizontal = 12.dp, vertical = 10.dp).testTag("assistant-input"),
@@ -4507,6 +4651,9 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   onOpenMessageTarget: (ConversationTarget) -> Unit,
   onComposerValueChange: (TextFieldValue) -> Unit,
   onFocusDraft: () -> Unit,
+  composerHasText: Boolean = false,
+  composerFocused: Boolean = false,
+  onClearUnchangedStarterDraft: (String) -> Unit = {},
   referenceKind: String?, onReferenceKindChange: (String?) -> Unit,
   referenceQuery: String, onReferenceQueryChange: (String) -> Unit,
   agentPickerOpen: Boolean, onAgentPickerOpenChange: (Boolean) -> Unit,
@@ -4950,6 +5097,28 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
     } == true
   var stickyMusicHeightPx by remember { mutableIntStateOf(0) }
   val timelineHeaderClearance = headerClearance + if (showStickyMusic) with(density) { stickyMusicHeightPx.toDp() } + 4.dp else 0.dp
+  val chatStarters = LocalChatStartersController.current
+  val starterState = chatStarters?.state?.collectAsState()?.value ?: ChatStartersUiState()
+  val starterGatewayId = connection.profile?.gatewayId?.takeIf(String::isNotBlank)
+  val starterLocale = if (modelLanguage == "zh") "zh" else "en"
+  val starterProjectId = connection.context?.project?.id?.takeIf(String::isNotBlank)
+    ?: connection.projectChatOriginId?.takeIf(String::isNotBlank)
+  val isEmptyForWelcome = !connection.historyLoading && displayMessages.isEmpty() && generatedCards.isEmpty() &&
+    answeredSecrets.isEmpty() &&
+    connection.historyBefore == null && connection.activeRunId == null &&
+    connection.liveText.isBlank() && connection.optimisticText.isBlank() && !showStagedProgress
+  val isStarterEligible = chatStarters != null && starterGatewayId != null &&
+    !isTaskChat(connection) && !connection.automationConfigurationChat
+  LaunchedEffect(isStarterEligible, starterGatewayId, starterProjectId, starterLocale, connection.selectedConversationId) {
+    if (isStarterEligible) {
+      chatStarters.ensureLoaded(starterGatewayId, starterLocale, starterProjectId)
+    }
+  }
+  LaunchedEffect(connection.selectedConversationId, isEmptyForWelcome) {
+    if (!isEmptyForWelcome) {
+      chatStarters?.collapse()
+    }
+  }
   Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(insets)
     .onGloballyPositioned { chatContentBounds = it.boundsInWindow() }
     .pointerInput(focusManager, keyboardController) {
@@ -5091,7 +5260,23 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
           if (connection.automationConfigurationChat) AutomationConfigurationWelcome()
-          else {
+          else if (isStarterEligible) {
+            val activeProjectTitle = connection.context?.project?.title?.takeIf(String::isNotBlank)
+              ?: connection.projectWelcome?.projectName?.takeIf(String::isNotBlank)
+            ChatStarterWelcomeView(
+              viewportHeight = viewportMaxHeight,
+              state = starterState,
+              isZh = modelLanguage == "zh",
+              projectTitle = activeProjectTitle,
+              composerHasText = composerHasText,
+              composerFocused = composerFocused,
+              onExpandDeck = {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+                chatStarters.expand()
+              },
+            )
+          } else {
             val activeAgentId = connection.selectedAgentId.ifBlank { selected?.agentId.orEmpty().ifBlank { connection.defaultAgentId } }
             val activeAgent = connection.agents.firstOrNull { it.id == activeAgentId }
             val activeAgentName = activeAgent?.let { agentDisplayName(it) } ?: activeAgentId.ifBlank { "Main" }
@@ -5728,6 +5913,43 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
           modifier = Modifier.testTag("assistant-jump-arrow"))
       }
     }
+  }
+  if (isStarterEligible && isEmptyForWelcome) {
+    ChatStarterDeckOverlay(
+      state = starterState,
+      topInset = chatTopInset,
+      bottomClearance = bottomChromeHeight,
+      isZh = modelLanguage == "zh",
+      onCollapse = { chatStarters.collapse() },
+      onReturnToExpanded = {
+        starterState.focusedCard?.prefillPrompt?.let(onClearUnchangedStarterDraft)
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        chatStarters.returnToExpanded()
+      },
+      onRefresh = {
+        chatStarters.ensureLoaded(starterGatewayId, starterLocale, starterProjectId, forceRefresh = true)
+      },
+      onSelectCardCta = { card ->
+        onActionsOpenChange(false)
+        chatStarters.focusCard(card)
+        onComposerValueChange(TextFieldValue(card.prefillPrompt, selection = TextRange(card.prefillPrompt.length)))
+        onFocusDraft()
+      },
+      onFeedback = { card, action ->
+        chatStarters.dismissWithFeedback(starterGatewayId, card, action)
+        showStarterFeedbackToast(context, action)
+      },
+      onBackgroundAction = { card, bgAction ->
+        chatStarters.runBackgroundAction(starterGatewayId, card, bgAction) { succeeded ->
+          xopcShowToast(
+            context,
+            if (succeeded) R.string.starter_deck_action_started else R.string.starter_deck_action_failed,
+          )
+        }
+      },
+      onOpenLink = openLink,
+    )
   }
   }
   val referenceFileSaving by rememberUpdatedState(referenceKind == "file" && connection.contextPanel.saving)
@@ -6571,6 +6793,21 @@ private fun ConversationsScreen(
     destructive = true,
     confirmTag = "conversations-batch-delete-confirm",
   )
+  val activeSearchQuery = if (browsingGroups) groupQuery else connection.conversationSearch
+  fun collapseSearchKeepingFilter() {
+    focusManager.clearFocus(force = true)
+    keyboardController?.hide()
+    if (browsingGroups) {
+      if (groupQuery.isBlank()) groupQuery = ""
+    } else if (connection.conversationSearch.isBlank() && connection.conversationSearch.isNotEmpty()) {
+      onSearchChange("")
+    }
+    searchOpen = false
+  }
+  fun clearSearchFilter() {
+    if (browsingGroups) groupQuery = ""
+    else if (connection.conversationSearch.isNotEmpty()) onSearchChange("")
+  }
   fun closeSearch() {
     if (connection.conversationSearch.isNotEmpty()) onSearchChange("")
     groupQuery = ""
@@ -6587,8 +6824,12 @@ private fun ConversationsScreen(
     selecting = false
     selectedIds = emptyList()
   }
-  BackHandler(enabled = !selecting && (searchOpen || groupId.isNotEmpty())) {
-    if (searchOpen) closeSearch() else clearGroup()
+  BackHandler(enabled = !selecting && (searchOpen || activeSearchQuery.isNotBlank() || groupId.isNotEmpty())) {
+    when {
+      searchOpen -> closeSearch()
+      activeSearchQuery.isNotBlank() -> clearSearchFilter()
+      else -> clearGroup()
+    }
   }
   val historyModes = listOf(
     SegmentOption("recent", stringResource(R.string.conversations_recent), "sessions-mode-recent"),
@@ -6680,44 +6921,29 @@ private fun ConversationsScreen(
               )
             }
           }
-          if (!selecting && !searchOpen) XopcHeaderIconButton(onClick = { searchOpen = true },
-            modifier = Modifier.semantics { contentDescription = searchLabel }
-              .testTag("conversations-open-search")) {
-            Icon(painterResource(R.drawable.action_search), contentDescription = null,
-              tint = MaterialTheme.colorScheme.onSurface,
-              modifier = Modifier.size(XopcDesignTokens.IconHeader).testTag("conversations-search-icon"))
-          }
         }
-        if (groupId.isNotEmpty()) {
-          Box(Modifier.padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 4.dp)) {
-            XopcHeaderPillButton(
-              label = "$groupName ×",
-              onClick = ::clearGroup,
-              modifier = Modifier.testTag("sessions-clear-group"),
-            )
-          }
-        }
-        AnimatedVisibility(
-          visible = searchOpen && !selecting,
-          enter = xopcExpandPanelEnter(sessionsMotionAllowed, Alignment.Top),
-          exit = xopcExpandPanelExit(sessionsMotionAllowed, Alignment.Top),
-        ) {
-          Row(modifier = Modifier.fillMaxWidth().padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, bottom = 8.dp),
+        val showActiveSearchChip = !selecting && !searchOpen && activeSearchQuery.isNotBlank()
+        if (groupId.isNotEmpty() || showActiveSearchChip) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            XopcPageSearchField(
-              query = if (browsingGroups) groupQuery else connection.conversationSearch,
-              onQueryChange = { if (browsingGroups) groupQuery = it else onSearchChange(it) },
-              placeholder = searchLabel,
-              tag = "conversations-search",
-              autoFocus = true,
-              modifier = Modifier.weight(1f),
-              trailingAction = {},
-            )
-            XopcHeaderIconButton(onClick = ::closeSearch,
-              modifier = Modifier.semantics { contentDescription = clearLabel }
-              .testTag("conversations-clear")) {
-              ActionIcon(R.drawable.action_close, size = XopcDesignTokens.IconRow, contentDescription = null)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            if (groupId.isNotEmpty()) {
+              XopcHeaderPillButton(
+                label = "$groupName ×",
+                onClick = ::clearGroup,
+                modifier = Modifier.testTag("sessions-clear-group"),
+              )
+            }
+            if (showActiveSearchChip) {
+              ActiveSearchChip(
+                query = activeSearchQuery,
+                onEdit = { searchOpen = true },
+                onClear = ::clearSearchFilter,
+                chipTag = "conversations-active-search-chip",
+                clearTag = "conversations-active-search-clear",
+              )
             }
           }
         }
@@ -6949,50 +7175,67 @@ private fun ConversationsScreen(
       }
     }
     }
-    if (!selecting) {
-      Surface(
-        modifier = Modifier
-          .align(Alignment.BottomCenter)
-          .padding(bottom = bottomChromeInset + 8.dp)
-          .testTag("conversations-capture-actions"),
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    if (!selecting && connection.pendingDeleteId == null) {
+      BottomActionSearchBar(
+        label = searchLabel,
+        expanded = searchOpen,
+        query = activeSearchQuery,
+        onOpen = { searchOpen = true },
+        onChange = { if (browsingGroups) groupQuery = it else onSearchChange(it) },
+        onCollapse = ::collapseSearchKeepingFilter,
+        onClose = ::closeSearch,
+        bottomInset = bottomChromeInset,
+        hasTabBarBelow = isConversationsRoot,
+        searchButtonTag = "conversations-open-search",
+        inputTag = "conversations-search",
+        closeButtonTag = "conversations-clear",
+        modifier = Modifier.align(Alignment.BottomCenter),
       ) {
-        Row(
-          Modifier.padding(5.dp),
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-          verticalAlignment = Alignment.CenterVertically,
+        Surface(
+          modifier = Modifier
+            .height(ROOT_DOCK_CONTROL_HEIGHT)
+            .testTag("conversations-capture-actions"),
+          shape = CircleShape,
+          color = floatingPillSurfaceColor(MaterialTheme.colorScheme),
         ) {
-          TextButton(
-            onClick = {
-              focusManager.clearFocus(force = true)
-              expertPickerQuery = ""
-              expertPickerOpen = true
-            },
-            modifier = Modifier.heightIn(min = 46.dp).testTag("conversations-choose-expert"),
-            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+          Row(
+            Modifier.padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-              ActionIcon(R.drawable.material_contacts, size = 18.dp)
-              Text(stringResource(R.string.conversations_choose_expert))
+            TextButton(
+              onClick = {
+                focusManager.clearFocus(force = true)
+                expertPickerQuery = ""
+                expertPickerOpen = true
+              },
+              modifier = Modifier.height(ROOT_DOCK_CONTROL_HEIGHT - 8.dp).testTag("conversations-choose-expert"),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+              colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+            ) {
+              Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                ActionIcon(R.drawable.material_contacts, size = 17.dp)
+                Text(stringResource(R.string.conversations_choose_expert), maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
             }
-          }
-          Button(
-            onClick = {
-              focusManager.clearFocus(force = true)
-              onCreateConversation()
-            },
-            modifier = Modifier.heightIn(min = 46.dp).testTag("chats-new"),
-            enabled = !connection.creatingConversation,
-            shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(
-              containerColor = MaterialTheme.colorScheme.primaryContainer,
-              contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ),
-          ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-              ActionIcon(R.drawable.action_new_chat, size = 18.dp)
-              Text(newConversationLabel)
+            Button(
+              onClick = {
+                focusManager.clearFocus(force = true)
+                onCreateConversation()
+              },
+              modifier = Modifier.height(ROOT_DOCK_CONTROL_HEIGHT - 8.dp).testTag("chats-new"),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+              enabled = !connection.creatingConversation,
+              shape = CircleShape,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              ),
+            ) {
+              Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                ActionIcon(R.drawable.action_new_chat, size = 17.dp)
+                Text(newConversationLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
             }
           }
         }

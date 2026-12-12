@@ -64,6 +64,20 @@ describe('ChatStreamMapper', () => {
     expect(m.start()[0]).toMatchObject({ type: 'run_start',
       payload: { startsNewBubble: true, taskTrigger } });
   });
+  it('includes async handle provenance on an idle wakeup run start', () => {
+    const asyncHandleTrigger = {
+      handleId: 'h-1',
+      kind: 'command' as const,
+      status: 'failed' as const,
+      label: 'pnpm test',
+      durationSec: 12.3,
+      output: 'exit code 1',
+    };
+    const m = new ChatStreamMapper({ runId: 'wake-run', conversationId: 'sk', channel: 'webchat',
+      startsNewBubble: true, asyncHandleTrigger });
+    expect(m.start()[0]).toMatchObject({ type: 'run_start',
+      payload: { startsNewBubble: true, asyncHandleTrigger } });
+  });
   it('forwards session configuration invalidation events', () => {
     const m = mapper();
     expect(m.map({ type: 'session_config_updated' })).toEqual([

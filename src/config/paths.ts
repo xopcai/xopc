@@ -61,6 +61,13 @@ export const WORKSPACE_FILES = {
 // ============================================
 
 /**
+ * Resolve the global Memory 2.0 Markdown directory (`~/.xopc/memory`).
+ */
+export function resolveMemoryDir(): string {
+  return join(resolveStateDir(), 'memory');
+}
+
+/**
  * Resolve the main config file path
  */
 export function resolveConfigPath(): string {

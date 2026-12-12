@@ -1,4 +1,5 @@
 export * from './agent-stream.js';
+export * from './async-handle-trigger.js';
 export * from './agent-stream-reducer.js';
 export * from './http-envelope.js';
 export * from './turn-outcome.js';
@@ -45,7 +46,7 @@ export * from './clarifications.js';
 export * from './secrets.js';
 
 
-export * from './discussions.js';
+export * from './note-recordings.js';
 export * from './capabilities.js';
 export * from './app-context.js';
 export * from './extension-capabilities.js';
@@ -64,7 +65,6 @@ export * from './specialists.js';
 export * from './result-reference.js';
 export * from './provider-setup.js';
 
-export * from './recording-outcome.js';
 
 export * from './browser-setup.js';
 

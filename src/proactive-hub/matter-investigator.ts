@@ -52,7 +52,18 @@ const MatterDecisionSchema = z.object({
 
 export interface MatterEvidenceItem {
   ref: string;
-  kind: 'matter' | 'task_state' | 'project_state' | 'web_page' | 'web_error' | 'web_search' | 'proactive_signal' | 'knowledge_memory';
+  kind:
+    | 'matter'
+    | 'task_state'
+    | 'project_state'
+    | 'web_page'
+    | 'web_error'
+    | 'web_search'
+    | 'proactive_signal'
+    | 'knowledge_memory'
+    | 'calendar_event'
+    | 'recent_note'
+    | 'cross_session';
   excerpt: string;
   untrusted?: boolean;
 }

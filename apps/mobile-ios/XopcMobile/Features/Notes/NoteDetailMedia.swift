@@ -141,47 +141,55 @@ extension NoteDetailView {
 
     // MARK: - Attachments Filtering & Actions
 
-    func originalRecording(in note: NoteDetail) -> NoteAttachment? {
-        guard note.kind == "voice" else { return nil }
-        let audio = note.attachments?.filter { $0.mimeType.hasPrefix("audio/") || $0.type == "audio" } ?? []
-        if let originalID = discussion?.discussion.audioAttachmentId {
-            return audio.first(where: { $0.id == originalID }) ?? audio.first
-        }
-        return audio.first
-    }
-
     func remainingAttachments(in note: NoteDetail) -> [NoteAttachment] {
-        let originalID = originalRecording(in: note)?.id
-        return (note.attachments ?? []).filter { attachment in
-            guard attachment.id != originalID else { return false }
-            let link = "xopc-attachment://notes/\(note.id)/\(attachment.id)"
-            if markdown.contains(link) {
-                return false
-            }
-            guard note.kind == "voice", attachment.mimeType == "application/json" else { return true }
-            return !isRecordingManifest(attachment.fileName)
-        }
+        Self.filterNonRecordingAttachments(
+            attachments: note.attachments ?? [],
+            noteID: note.id,
+            markdown: markdown,
+            recordings: recordings
+        )
     }
 
-    private func isRecordingManifest(_ name: String) -> Bool {
-        guard name.hasSuffix(".json"),
-              let prefix = ["recording-events-", "recording-sources-"].first(where: { name.hasPrefix($0) })
-        else { return false }
-        return UUID(uuidString: String(name.dropFirst(prefix.count).dropLast(5))) != nil
+    static func filterNonRecordingAttachments(
+        attachments: [NoteAttachment],
+        noteID: String,
+        markdown: String,
+        recordings: [NoteRecording]
+    ) -> [NoteAttachment] {
+        let recordingAttachmentIDs = Set(recordings.compactMap(\.audioAttachmentId))
+        return attachments.filter { attachment in
+            guard !recordingAttachmentIDs.contains(attachment.id) else { return false }
+            let link = "xopc-attachment://notes/\(noteID)/\(attachment.id)"
+            return !markdown.contains(link)
+        }
     }
 
     @MainActor
-    func openConversation(_ note: NoteDetail) async {
+    func openNoteChat(initialPrompt: String? = nil) async {
+        guard !isOpeningChat else { return }
+        isOpeningChat = true
+        defer { isOpeningChat = false }
         await flushAutoSave()
+        guard let targetID = await ensureNoteExistsForAction() else { return }
         do {
-            let id = try await GatewayClient(configuration: configuration).openNoteConversation(id: note.id)
+            let conversationID = try await GatewayClient(configuration: configuration).openNoteConversation(id: targetID)
+            if let prompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty {
+                try? ComposerDraftStore().save(
+                    SavedComposerDraft(text: prompt),
+                    scope: ComposerDraftStore.scope(configuration, conversationID: conversationID)
+                )
+            }
             if showsCloseButton {
                 dismiss()
             }
             let locale = AppLocalization.selectedLocale
-            let name = note.title ?? AppLocalization.string("笔记", locale: locale)
+            let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedNoteTitle = note?.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let name = !trimmedTitle.isEmpty
+                ? trimmedTitle
+                : (!trimmedNoteTitle.isEmpty ? trimmedNoteTitle : AppLocalization.string("笔记", locale: locale))
             let convTitle = String(format: AppLocalization.string("讨论：%@", locale: locale), locale: locale, name)
-            onOpenConversation(id, convTitle, "main")
+            onOpenConversation(conversationID, convTitle, "main")
         } catch {
             self.error = error.localizedDescription
         }
@@ -211,81 +219,81 @@ extension NoteDetailView {
         }
     }
 
-    // MARK: - Discussion Monitoring
+    // MARK: - Multi-Clip Voice Recordings
 
     @MainActor
-    func triggerDiscussionRetry() async {
-        guard let discussion else { return }
-        if hasLocalRecording, discussion.discussion.failureStage == "audio_upload" {
-            await retryLocalRecording()
-        } else {
-            await retryDiscussion()
-        }
-    }
-
-    @MainActor
-    func monitorDiscussion() async {
+    func loadRecordings() async {
         guard let targetID = activeNoteID else { return }
-        while !Task.isCancelled {
-            do {
-                let next = try await GatewayClient(configuration: configuration).fetchDiscussion(noteID: targetID)
-                let store = PendingVoiceNoteStore(configuration: configuration)
-                if next.discussion.audioAttachmentId != nil {
-                    _ = try? await store.clearIfUploaded(noteID: targetID)
-                }
-                hasLocalRecording = await (try? store.load())?.noteID == targetID
-                let shouldReloadNote = discussion?.discussion.audioAttachmentId != next.discussion.audioAttachmentId
-                    || discussion?.discussion.status != next.discussion.status
-                discussion = next
-                if shouldReloadNote {
-                    await load()
-                }
-                guard next.isProcessing else { return }
-                try await Task.sleep(for: .seconds(3))
-            } catch let clientError as GatewayClientError {
-                if case .http(statusCode: 404, message: _) = clientError {
-                    return
-                }
-                error = clientError.localizedDescription
-                return
-            } catch is CancellationError {
-                return
-            } catch {
-                self.error = error.localizedDescription
+        do {
+            let list = try await GatewayClient(configuration: configuration).fetchNoteRecordings(noteID: targetID)
+            recordings = list.sorted { $0.clipIndex < $1.clipIndex }
+            if selectedRecordingID == nil || !recordings.contains(where: { $0.id == selectedRecordingID }) {
+                selectedRecordingID = recordings.last?.id
+            }
+            if recordings.contains(where: \.isReady), !showPostRecordingSuggestions {
+                showPostRecordingSuggestions = true
+            }
+        } catch let clientError as GatewayClientError {
+            if case .http(statusCode: 404, message: _) = clientError {
+                recordings = []
                 return
             }
-        }
-    }
-
-    @MainActor
-    private func retryDiscussion() async {
-        guard let id = discussion?.discussion.id else { return }
-        isRetryingDiscussion = true
-        defer { isRetryingDiscussion = false }
-        do {
-            discussion = try await GatewayClient(configuration: configuration).retryDiscussion(id: id)
-            await monitorDiscussion()
+            error = clientError.localizedDescription
+        } catch is CancellationError {
+            return
         } catch {
             self.error = error.localizedDescription
         }
     }
 
     @MainActor
-    private func retryLocalRecording() async {
+    func startNewRecordingClip() async {
+        guard !recordingCapture.isActive else { return }
+        recordingPlayback.stop()
+        guard let targetID = await ensureNoteExistsForAction() else { return }
+        let language = AppLocalization.selectedLocale.language.languageCode?.identifier
+        _ = await recordingCapture.start(configuration: configuration, noteID: targetID, language: language)
+    }
+
+    @MainActor
+    func finishActiveRecordingClip() async {
+        guard let finished = await recordingCapture.finish(configuration: configuration) else { return }
+        var merged = recordings.filter { $0.id != finished.id }
+        merged.append(finished)
+        merged.sort { $0.clipIndex < $1.clipIndex }
+        recordings = merged
+        selectedRecordingID = finished.id
+        showPostRecordingSuggestions = true
+        // Refresh note metadata (attachments) without overwriting handwritten draft content.
+        if let targetID = activeNoteID,
+           let refreshed = try? await GatewayClient(configuration: configuration).fetchNote(id: targetID)
+        {
+            note = refreshed
+            draftBaseRevision = refreshed.remoteVersion
+        }
+    }
+
+    @MainActor
+    func cancelActiveRecordingClip() async {
+        await recordingCapture.cancel(configuration: configuration)
+    }
+
+    @MainActor
+    func deleteRecordingClip(_ recording: NoteRecording) async {
         guard let targetID = activeNoteID else { return }
-        let store = PendingVoiceNoteStore(configuration: configuration)
-        isRetryingDiscussion = true
-        defer { isRetryingDiscussion = false }
         do {
-            guard let pending = try await store.load(), pending.noteID == targetID else {
-                hasLocalRecording = false
-                return
+            try await GatewayClient(configuration: configuration).deleteNoteRecording(
+                noteID: targetID,
+                recordingID: recording.id
+            )
+            recordingPlayback.invalidateCache(recordingID: recording.id)
+            recordings.removeAll { $0.id == recording.id }
+            if selectedRecordingID == recording.id {
+                selectedRecordingID = recordings.last?.id
             }
-            _ = try await VoiceNoteSubmission(
-                store: store,
-                gateway: GatewayClient(configuration: configuration)
-            ).resume(pending)
-            await monitorDiscussion()
+            if !recordings.contains(where: \.isReady) {
+                showPostRecordingSuggestions = false
+            }
         } catch {
             self.error = error.localizedDescription
         }

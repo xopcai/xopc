@@ -109,7 +109,7 @@ export function UnderstandingStatusButton() {
 
   const openConnectors = () => {
     closeReview();
-    navigate('/connectors');
+    navigate('/capabilities/connectors');
   };
 
   return (

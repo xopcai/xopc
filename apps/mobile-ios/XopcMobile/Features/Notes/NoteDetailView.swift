@@ -1,21 +1,8 @@
+import AVFoundation
 import PhotosUI
 import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
-
-enum VoiceNoteTab: String, CaseIterable, Hashable, Sendable {
-    case summary
-    case transcript
-    case notes
-
-    var title: LocalizedStringResource {
-        switch self {
-        case .summary: "纪要"
-        case .transcript: "逐字稿"
-        case .notes: "笔记"
-        }
-    }
-}
 
 enum NoteSyncBadgeState: Equatable {
     case clean
@@ -33,6 +20,7 @@ struct NoteDetailView: View {
     let onOpenConversation: (String, String, String) -> Void
     var showsCloseButton = false
     var startsEditing = false
+    var startsRecording = false
     var dismissOnFinish = false
 
     @Environment(\.dismiss) var dismiss
@@ -64,17 +52,19 @@ struct NoteDetailView: View {
     @State var autoSaveTask: Task<Void, Never>?
 
     @State var confirmsDelete = false
-    @State var discussion: DiscussionDetail?
-    @State var isRetryingDiscussion = false
-    @State var hasLocalRecording = false
-    @State var voiceTab: VoiceNoteTab = .summary
-    @State var voicePlayback = NoteVoicePlaybackController()
+    @State var recordings: [NoteRecording] = []
+    @State var selectedRecordingID: String?
+    @State var recordingCapture = NoteRecordingCaptureController()
+    @State var recordingPlayback = NoteRecordingPlaybackController()
+    @State var transcriptSheetRecording: NoteRecording?
+    @State var showPostRecordingSuggestions = false
+    @State var isOpeningChat = false
+    @State var pendingDeleteRecording: NoteRecording?
 
     @State var isImportingFile = false
     @State var isPickingPhoto = false
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State var isScanningDocument = false
-    @State var isRecordingVoiceClip = false
     @State var isUploadingMedia = false
 
     @State var readingParts: [MarkdownPart] = []
@@ -97,6 +87,7 @@ struct NoteDetailView: View {
         self.onOpenConversation = onOpenConversation
         self.showsCloseButton = showsCloseButton
         startsEditing = false
+        startsRecording = false
         dismissOnFinish = false
         _resolvedNoteID = State(initialValue: noteID)
     }
@@ -108,6 +99,7 @@ struct NoteDetailView: View {
         onOpenConversation: @escaping (String, String, String) -> Void,
         showsCloseButton: Bool = false,
         startsEditing: Bool = false,
+        startsRecording: Bool = false,
         dismissOnFinish: Bool = false
     ) {
         self.configuration = configuration
@@ -116,18 +108,15 @@ struct NoteDetailView: View {
         self.onOpenConversation = onOpenConversation
         self.showsCloseButton = showsCloseButton
         self.startsEditing = startsEditing
+        self.startsRecording = startsRecording
         self.dismissOnFinish = dismissOnFinish
         _resolvedNoteID = State(initialValue: noteID)
-        _isEditing = State(initialValue: startsEditing || noteID == nil)
+        _isEditing = State(initialValue: startsEditing || (noteID == nil && !startsRecording))
         _isLoading = State(initialValue: noteID != nil)
     }
 
     var activeNoteID: String? {
         note?.id ?? resolvedNoteID ?? initialNoteID
-    }
-
-    var isVoiceNote: Bool {
-        note?.kind == "voice" || discussion != nil
     }
 
     var recovery: NoteEditorRecoveryStore {
@@ -146,7 +135,7 @@ struct NoteDetailView: View {
             } else if let note {
                 readingSurface(note)
             } else if initialNoteID == nil {
-                editingSurface
+                newRecordingCanvasSurface
             } else {
                 ContentUnavailableView {
                     Label("无法打开笔记", systemImage: "exclamationmark.triangle")
@@ -167,14 +156,8 @@ struct NoteDetailView: View {
         .navigationTitle(isEditing && activeNoteID == nil ? LocalizedStringResource("新建笔记") : LocalizedStringResource("笔记"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbarContent }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !isEditing, isVoiceNote, voicePlayback.isSessionActive, let note, let audio = originalRecording(in: note) {
-                NoteFloatingMiniAudioCapsule(
-                    controller: voicePlayback,
-                    onToggle: { voicePlayback.toggle(configuration: configuration, noteID: note.id, attachment: audio) },
-                    onClose: { voicePlayback.stop() }
-                )
-            }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
+            recordingCapture.handleAudioInterruption(notification)
         }
         .task(id: markdown) {
             let source = markdown
@@ -201,7 +184,12 @@ struct NoteDetailView: View {
             }
         }
         .onDisappear {
-            voicePlayback.stop()
+            recordingPlayback.stop()
+            if recordingCapture.isActive {
+                let config = configuration
+                let capture = recordingCapture
+                Task { await capture.cancel(configuration: config) }
+            }
             autoSaveTask?.cancel()
             persistLocalDraft()
             let shouldFlush = syncState == .dirty || syncState == .offline
@@ -230,14 +218,20 @@ struct NoteDetailView: View {
             )
             .ignoresSafeArea()
         }
-        .sheet(isPresented: $isRecordingVoiceClip) {
-            NoteInlineVoiceClipSheet { data, fileName, duration in
-                Task { await uploadInlineMedia(name: fileName, mimeType: "audio/mp4", data: data, duration: duration) }
-            }
-            .mobileSheetPreset(.compact)
-        }
         .fileImporter(isPresented: $isImportingFile, allowedContentTypes: [.item]) { result in
             Task { await uploadFile(result) }
+        }
+        .sheet(item: $transcriptSheetRecording) { selected in
+            if let noteID = activeNoteID {
+                NoteRecordingTranscriptSheet(
+                    configuration: configuration,
+                    noteID: noteID,
+                    recordings: recordings,
+                    initialRecordingID: selected.id,
+                    playback: recordingPlayback
+                )
+                .mobileSheetPreset(.medium)
+            }
         }
         .sheet(isPresented: $readingToolsOpen) {
             NoteReadingTools(parts: readingParts) { target in
@@ -283,7 +277,7 @@ struct NoteDetailView: View {
             }
         })) {
             if activeNoteID != nil {
-                Button("刷新") { Task { await load(); await monitorDiscussion() } }
+                Button("刷新") { Task { await load(); await loadRecordings() } }
             }
             Button("好", role: .cancel) {}
         } message: { Text(error ?? AppLocalization.string("未知错误", locale: AppLocalization.selectedLocale)) }
@@ -291,6 +285,22 @@ struct NoteDetailView: View {
             Button("删除", role: .destructive) { Task { await remove() } }
             Button("取消", role: .cancel) {}
         } message: { Text("删除后将无法在移动端恢复。") }
+        .confirmationDialog(
+            "删除这段录音？",
+            isPresented: Binding(
+                get: { pendingDeleteRecording != nil },
+                set: { if !$0 { pendingDeleteRecording = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除片段", role: .destructive) {
+                if let target = pendingDeleteRecording {
+                    pendingDeleteRecording = nil
+                    Task { await deleteRecordingClip(target) }
+                }
+            }
+            Button("取消", role: .cancel) { pendingDeleteRecording = nil }
+        } message: { Text("删除后这段录音及逐字稿将无法恢复，笔记手记内容会保留。") }
         .confirmationDialog("笔记在其他设备上有更新", isPresented: $showsConflict, titleVisibility: .visible) {
             Button("使用我的草稿") { resolveConflict(keepDraft: true) }
             Button("使用同步版本", role: .destructive) { resolveConflict(keepDraft: false) }

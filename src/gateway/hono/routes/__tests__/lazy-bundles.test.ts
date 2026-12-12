@@ -200,6 +200,9 @@ describe('lazy route bundles', () => {
       '/api/proactive/inbox/item-1/act',
       '/api/proactive/digests',
       '/api/proactive/digests/flush',
+      '/api/proactive/briefings',
+      '/api/proactive/briefings/generate',
+      '/api/proactive/signals/endpoint',
       '/api/proactive/subscriptions',
       '/api/proactive/subscriptions/sub-1',
     ]) {
@@ -554,6 +557,8 @@ describe('lazy route bundles', () => {
     for (const path of [
       '/api/home',
       '/api/home/welcome-readiness',
+      '/api/home/starters',
+      '/api/home/drafts',
       '/api/home/follow-ups',
       '/api/home/follow-ups/id/command',
       '/api/home/observation/command',
@@ -567,6 +572,7 @@ describe('lazy route bundles', () => {
       '/api/home/advisor/metrics',
       '/api/home/advisor/history',
       '/api/home/opportunities/id/action',
+      '/api/home/opportunities/id/prepare-draft',
       '/api/home/opportunities/id/feedback',
       '/api/home/opportunities/id/feedback/undo',
     ]) expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('home');
@@ -629,6 +635,29 @@ describe('lazy route bundles', () => {
     }
     expect(findAuthenticatedLazyRouteBundle('/api/connectors-other')).toBeUndefined();
   });
+  it('routes Memory 2.0 Markdown API paths without overlapping memory-learning or memory-maintenance', () => {
+    for (const path of [
+      '/api/memory/tree',
+      '/api/memory/docs/profile',
+      '/api/memory/docs/project-xopc/patch',
+      '/api/memory/docs/project-xopc/raw',
+      '/api/memory/quick-correct',
+      '/api/memory/search',
+      '/api/memory/revisions',
+      '/api/memory/revisions/rev-1/revert',
+      '/api/memory/consolidate',
+      '/api/memory/reindex',
+      '/api/memory/debug-recall',
+      '/api/memory/feedback',
+      '/api/memory/export',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('memory-v2');
+    }
+    expect(findAuthenticatedLazyRouteBundle('/api/memory-other')).toBeUndefined();
+    expect(findAuthenticatedLazyRouteBundle('/api/memory-learning/status')?.id).toBe('user-model');
+    expect(findAuthenticatedLazyRouteBundle('/api/memory-maintenance/runs')?.id).toBe('user-model');
+  });
+
   it('routes manual understanding updates ahead of general user-model routes', () => {
     for (const path of ['/api/user-model/refresh', '/api/user-model/refresh/batch-1', '/api/user-model/refresh/sources/run-1/collection']) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('user-model-refresh');
@@ -696,12 +725,20 @@ describe('lazy route bundles', () => {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('project-understanding');
     }
   });
-  it('maps meeting capture and nested upload resources without swallowing notes or voice', () => {
-    expect(findAuthenticatedLazyRouteBundle('/api/discussion-capture/preflight')?.id).toBe('discussions');
-    for (const path of ['/api/discussions', '/api/discussion-capture/settings', '/api/discussions/metrics', '/api/discussions/by-note/id', '/api/discussions/id/recording/chunks/0', '/api/discussions/id/capture/seal', '/api/discussions/id/recording/job', '/api/discussions/id/audio', '/api/discussions/id/export', '/api/discussions/id/actions/action/convert', '/api/discussions/id/transcript', '/api/discussions/id/annotations', '/api/discussions/id/annotations/annotation', '/api/discussions/id/evidence', '/api/discussions/id/review', '/api/discussions/id/audio-clip', '/api/discussions/id/organize', '/api/discussions/id/summary', '/api/discussions/id/retry', '/api/discussions/id/segments/0/retry', '/api/discussions/id/seal/skip-failed', '/api/discussions/id/live-stream/ticket', '/api/discussions/id/waveform', '/api/discussions/id/rolling-chapters', '/api/discussions/id/live-ask']) {
-      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('discussions');
+  it('maps note recordings under notes and does not load retired discussion routes', () => {
+    for (const path of [
+      '/api/notes/note-1/recordings',
+      '/api/notes/note-1/recordings/rec-1/stream-ticket',
+      '/api/notes/note-1/recordings/rec-1/finish',
+      '/api/notes/note-1/recordings/rec-1/audio',
+      '/api/notes/note-1/recordings/rec-1',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('notes');
     }
-    for (const path of ['/api/discussions-other', '/api/discussion-capture/preflight-other', '/api/notes/id', '/api/voice']) expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('discussions');
+    expect(findAuthenticatedLazyRouteBundle('/api/notes/note-1/hosted-publications')?.id).not.toBe('notes');
+    for (const retired of ['/api/discussions', '/api/discussions/id', '/api/discussion-capture/settings', '/api/discussion-capture/preflight']) {
+      expect(findAuthenticatedLazyRouteBundle(retired)).toBeUndefined();
+    }
   });
   it('maps browser sessions without swallowing browser control routes', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/browser-session')?.id).toBe('browser-session');
@@ -955,6 +992,12 @@ it('maps the screenshot AI analysis endpoint without matching neighboring routes
 
 it('maps personal one-shot follow-up detail, stop, and home acknowledge routes without neighboring overlap', () => {
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/following')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/focus-rules')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/focus-rules/rule-1')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/metrics')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/autonomy-promotions')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/autonomy-promotions/promo-1/accept')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/attention-sync/consume')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/matters/matter-1')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/matters/matter-1/check')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/attention/thread-1')?.id).toBe('proactivity');

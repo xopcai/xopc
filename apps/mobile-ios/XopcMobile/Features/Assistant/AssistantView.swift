@@ -135,6 +135,7 @@ struct AssistantView<Dock: View>: View {
     @State private var backgroundPauseTask: Task<Void, Never>?
     @State private var conversationSuspendedInBackground = false
     @State private var timestampReferenceDate = Date()
+    @State var starterDeck = ChatStarterDeckController()
 
     var body: some View {
         chatBody
@@ -334,10 +335,17 @@ struct AssistantView<Dock: View>: View {
         return sideChats.items(for: conversation?.id)
     }
 
+    private var activeStarterContextBinding: MobileChatStarterContextBinding? {
+        guard isEmptyChatEligibleForStarters else { return nil }
+        return starterDeck.activeContextBinding
+    }
+
     private var showsBottomContextCollar: Bool {
         guard showsFloatingHeader, !isAssistantConversation else { return false }
+        let hasStarterContext = activeStarterContextBinding != nil
         let hasSideChats = !sessionSideChats.isEmpty
         let hasContent = chatContextStrip != nil
+            || hasStarterContext
             || hasSideChats
             || desktopChatTarget?.deviceName != nil
             || showsDraftQuickSetup
@@ -345,17 +353,24 @@ struct AssistantView<Dock: View>: View {
         let hasAttention = chatContextStrip?.needsAttention == true
             || desktopTargetNeedsAttention
             || (hasSideChats && sideChats.hasAttention(for: conversation?.id))
-        return !composerFocused || hasAttention
+        return !composerFocused || hasAttention || hasStarterContext
     }
 
     @ViewBuilder
     private var composerContextChips: some View {
+        if let starterBinding = activeStarterContextBinding {
+            ChatStarterContextChip(binding: starterBinding) {
+                MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                    starterDeck.dismissFocusedContextChip()
+                }
+            }
+        }
         if let contextStrip = chatContextStrip {
             ChatContextStripButton(model: contextStrip) {
                 sessionSheetDestination = .context
                 showingSessionActions = true
             }
-        } else if showsDraftQuickSetup {
+        } else if showsDraftQuickSetup, !composerFocused {
             DraftQuickSetupChips(
                 configuration: configuration,
                 agent: currentAgent,
@@ -455,7 +470,41 @@ struct AssistantView<Dock: View>: View {
                 .clipped()
                 .contentShape(.rect)
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false },
-                                     including: composerFocused ? .all : .none)
+                                     including: composerFocused && !isStarterDeckOverlayActive ? .all : .none)
+                .overlay {
+                    if isStarterDeckOverlayActive {
+                        ChatStarterDeckOverlayView(
+                            mode: starterDeck.mode,
+                            cards: starterDeck.visibleCards,
+                            topInset: chatTopInset,
+                            isRefreshing: starterDeck.isRefreshing,
+                            runningBackgroundCardID: starterDeck.runningBackgroundCardID,
+                            onClose: handleStarterOverlayClose,
+                            onRefresh: {
+                                Task {
+                                    await starterDeck.refresh(
+                                        configuration: configuration,
+                                        projectID: starterObservationKey.projectID,
+                                        locale: starterObservationKey.locale,
+                                        manual: true
+                                    )
+                                }
+                            },
+                            onSelectCitation: { citation in
+                                composerFocused = false
+                                starterDeck.selectedCitation = citation
+                            },
+                            onFocusCard: handleStarterFocusCard,
+                            onFeedback: { action, card in
+                                handleStarterFeedback(action, card: card)
+                            },
+                            onBackgroundAction: { card in
+                                starterDeck.runBackgroundAction(for: card, configuration: configuration)
+                            }
+                        )
+                        .transition(.opacity)
+                    }
+                }
                 .modifier(ChatScrollEdgeEffect())
                 .ignoresSafeArea(.container, edges: .top)
             VStack(spacing: 0) {
@@ -549,7 +598,7 @@ struct AssistantView<Dock: View>: View {
                 .accessibilityHidden(true)
         }
         .overlay(alignment: .top) {
-            if showsFloatingHeader {
+            if showsFloatingHeader, !isStarterDeckOverlayActive {
                 VStack(spacing: isAssistantConversation ? 4 : 6) {
                     floatingHeader.padding(.horizontal, 12)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -661,6 +710,12 @@ struct AssistantView<Dock: View>: View {
                 }
                 restoreComposerDraft()
                 isActionPanelExpanded = false
+                starterDeck.resetPresentationState()
+            }
+            .onChange(of: state.messages.isEmpty) { _, isEmpty in
+                if !isEmpty {
+                    starterDeck.resetPresentationState()
+                }
             }
             .onChange(of: configuration) {
                 attachmentError = nil
@@ -683,6 +738,7 @@ struct AssistantView<Dock: View>: View {
             .onChange(of: sidebarOpen) {
                 if sidebarOpen {
                     isActionPanelExpanded = false
+                    starterDeck.resetPresentationState()
                 }
             }
             .onDisappear(perform: chatDidDisappear)
@@ -823,6 +879,23 @@ struct AssistantView<Dock: View>: View {
                       let conversation, !conversation.isDraft else { return }
                 await state.observeTaskResults(in: conversation, using: GatewayClient(configuration: configuration))
             }
+            .onChange(of: starterObservationKey, initial: true) { _, key in
+                guard key.eligible else { return }
+                starterDeck.hydrate(
+                    accountScope: ComposerDraftStore.accountScope(key.configuration),
+                    projectID: key.projectID,
+                    locale: key.locale
+                )
+            }
+            .task(id: starterObservationKey) {
+                let key = starterObservationKey
+                guard key.eligible, key.configuration.isUsableForNetwork else { return }
+                await starterDeck.refresh(
+                    configuration: key.configuration,
+                    projectID: key.projectID,
+                    locale: key.locale
+                )
+            }
     }
 
     private func retryChatConnection() {
@@ -953,6 +1026,9 @@ struct AssistantView<Dock: View>: View {
                     )
                     .mobileSheetPreset(.large)
                 }
+            }
+            .sheet(item: $starterDeck.selectedCitation) { citation in
+                ChatStarterEvidenceSheet(citation: citation)
             }
             .sheet(item: $scheduleSheetPresentation) { presentation in
                 if let conversation, !conversation.isDraft {
@@ -2009,35 +2085,134 @@ struct AssistantView<Dock: View>: View {
         .accessibilityIdentifier("chat-read-aloud-bar")
     }
 
-    private var welcome: some View {
-        VStack(spacing: 18) {
-            if !isAssistantConversation {
-                ConfiguredAgentAvatar(
-                    configuration: configuration,
-                    agent: currentAgent,
-                    size: 52,
-                    active: isActive,
-                    resolveUnconfigured: false
-                )
+    private var supportsChatStarters: Bool {
+        showsFloatingHeader
+            && !isAssistantConversation
+            && !automationSetup
+            && conversation != nil
+            && conversation?.taskID == nil
+            && conversation?.agentSetupLanguage == nil
+    }
+
+    private var isEmptyChatEligibleForStarters: Bool {
+        supportsChatStarters
+            && state.messages.isEmpty
+            && mediaCards.isEmpty
+            && state.answeredSecretRequests.isEmpty
+            && !showsStagedProgress
+            && !isAwaitingConversationHistory
+    }
+
+    private var isStarterDeckOverlayActive: Bool {
+        isEmptyChatEligibleForStarters
+            && starterDeck.mode.isOverlayActive
+            && !starterDeck.visibleCards.isEmpty
+    }
+
+    private var starterObservationKey: ChatStarterObservationKey {
+        let projectID = conversation?.projectId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ChatStarterObservationKey(
+            configuration: configuration,
+            projectID: projectID?.isEmpty == false ? projectID : nil,
+            locale: isChineseLocale ? "zh" : "en",
+            eligible: supportsChatStarters
+                && isActive
+                && !conversationSuspendedInBackground
+                && state.messages.isEmpty
+        )
+    }
+
+    private func handleStarterFocusCard(_ card: MobileChatStarterCard) {
+        isActionPanelExpanded = false
+        voiceMode = false
+        draft = card.prefillPrompt
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+            starterDeck.focusCard(card)
+        }
+        Task { @MainActor in
+            await Task.yield()
+            composerFocused = true
+        }
+    }
+
+    private func handleStarterOverlayClose() {
+        if case .focused = starterDeck.mode {
+            composerFocused = false
+            if let prefilled = starterDeck.lastPrefilledPrompt, draft == prefilled {
+                draft = ""
             }
-            Text(verbatim: isAssistantConversation
-                ? (locale.language.languageCode?.identifier == "zh"
-                    ? "你好，我是\(assistantRecord?.displayName ?? "Ada")。" : "Hi, I'm \(assistantRecord?.displayName ?? "Ada").")
-                : (locale.language.languageCode?.identifier == "zh"
-                    ? "今天想聊点什么？" : "What’s on your mind?"))
-                .font(.system(size: 20, weight: .medium))
-                .multilineTextAlignment(.center)
-            if isAssistantConversation {
-                Text(locale.language.languageCode?.identifier == "zh"
-                    ? "想聊一件事、理清思路，或让我帮你推进工作，都可以直接说。"
-                    : "Tell me what is on your mind, or what you would like to move forward.")
-                    .mobileTextStyle(.secondary)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+            MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                starterDeck.exitFocus()
+            }
+        } else {
+            MobileMotion.perform(MobileMotion.exitDuration, reduceMotion: reduceMotion) {
+                starterDeck.collapse()
             }
         }
-        .padding(.vertical, 28)
-        .frame(maxWidth: .infinity)
+    }
+
+    private func handleStarterFeedback(_ action: ChatStarterFeedbackAction, card: MobileChatStarterCard) {
+        let wasFocused = starterDeck.mode.focusedCardID == card.id
+        if wasFocused {
+            composerFocused = false
+            if let prefilled = starterDeck.lastPrefilledPrompt, draft == prefilled {
+                draft = ""
+            }
+        }
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+            starterDeck.submitFeedback(action, for: card, configuration: configuration)
+        }
+    }
+
+    @ViewBuilder
+    private var welcome: some View {
+        if supportsChatStarters {
+            ChatStarterWelcomeView(
+                greeting: starterDeck.response?.greeting,
+                projectName: starterDeck.response?.scope.projectName ?? currentProjectTitle,
+                cards: starterDeck.visibleCards,
+                isSuppressed: composerFocused
+                    || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || voiceMode,
+                referenceDate: timestampReferenceDate,
+                onExpand: {
+                    composerFocused = false
+                    isActionPanelExpanded = false
+                    MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                        starterDeck.expand()
+                    }
+                }
+            )
+        } else {
+            VStack(spacing: 18) {
+                if !isAssistantConversation {
+                    ConfiguredAgentAvatar(
+                        configuration: configuration,
+                        agent: currentAgent,
+                        size: 52,
+                        active: isActive,
+                        resolveUnconfigured: false
+                    )
+                }
+                Text(verbatim: isAssistantConversation
+                    ? (locale.language.languageCode?.identifier == "zh"
+                        ? "你好，我是\(assistantRecord?.displayName ?? "Ada")。" : "Hi, I'm \(assistantRecord?.displayName ?? "Ada").")
+                    : (locale.language.languageCode?.identifier == "zh"
+                        ? "今天想聊点什么？" : "What’s on your mind?"))
+                    .font(.system(size: 20, weight: .medium))
+                    .multilineTextAlignment(.center)
+                if isAssistantConversation {
+                    Text(locale.language.languageCode?.identifier == "zh"
+                        ? "想聊一件事、理清思路，或让我帮你推进工作，都可以直接说。"
+                        : "Tell me what is on your mind, or what you would like to move forward.")
+                        .mobileTextStyle(.secondary)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .padding(.vertical, 28)
+            .frame(maxWidth: .infinity)
+        }
     }
 
     private var suggestionKey: NextTurnObservationKey {
@@ -3127,6 +3302,13 @@ private struct DraftProjectKey: Equatable {
     let configuration: GatewayConfiguration
     let projectID: String?
     let isActive: Bool
+}
+
+private struct ChatStarterObservationKey: Equatable {
+    let configuration: GatewayConfiguration
+    let projectID: String?
+    let locale: String
+    let eligible: Bool
 }
 
 private struct DesktopChatTarget: Decodable {

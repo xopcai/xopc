@@ -45,6 +45,12 @@ const TOOL_ACTIVITY_CATALOG: Readonly<Record<string, ToolActivityDefinition>> = 
   memory_search: {
     category: 'memory', action: 'search', source: 'memory', sensitivity: 'private', purpose: 'user_context',
   },
+  memory_read: {
+    category: 'memory', action: 'read', source: 'memory', sensitivity: 'private', purpose: 'user_context',
+  },
+  memory_write: {
+    category: 'memory', action: 'write', source: 'memory', sensitivity: 'private', purpose: 'user_context',
+  },
   memory_get: {
     category: 'memory', action: 'read', source: 'memory', sensitivity: 'private', purpose: 'user_context',
   },

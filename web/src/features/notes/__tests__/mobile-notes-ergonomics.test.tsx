@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { isSystemAudioMixSupported } from '@/features/discussions/audio-capture-mixer';
+import { isSystemAudioMixSupported } from '@/features/notes/recordings/audio-capture-mixer';
 
 import { NoteMarkdownView, toggleMarkdownTaskAtIndex } from '../note-markdown-view';
 

@@ -84,6 +84,8 @@ const ScoutEvaluationSchema = z.object({
   verifiedFacts: z.array(z.string().trim().min(1).max(600)).max(8),
   evidenceRefs: z.array(z.string().trim().min(1).max(200)).min(1).max(12),
   preparedDraft: z.string().trim().max(8_000).optional(),
+  ctaLabel: z.string().trim().min(1).max(60).optional(),
+  discussPrompt: z.string().trim().min(1).max(4_000).optional(),
   proposedActionLabel: z.string().trim().max(120).optional(),
   proposedActionKind: z.enum(['approve_draft', 'create_task', 'acknowledge']).optional(),
 }).strict();
@@ -465,7 +467,8 @@ export class ProactiveHubService {
         'Cross-check the external signal against supplied authorized context. Prepare a concise, high-value synthesis and an optional ready-to-review draft (e.g. reply draft, checklist, or task brief).',
         'External mutations are NEVER executed automatically; any proposed action stays ask_before_apply.',
         'Every evidenceRefs entry MUST come from allowedEvidenceRefs.',
-        'Return strict JSON matching {title,summary,category,actionability:0..3,urgency:0..3,novelty:0..2,preparedness:0..2,reason,verifiedFacts,evidenceRefs,preparedDraft?,proposedActionLabel?,proposedActionKind?}.',
+        'Return strict JSON matching {title,summary,category,actionability:0..3,urgency:0..3,novelty:0..2,preparedness:0..2,reason,verifiedFacts,evidenceRefs,preparedDraft?,ctaLabel?,discussPrompt?,proposedActionLabel?,proposedActionKind?}.',
+        'Optional ctaLabel should be a concise verb-led button label (e.g. "评估接入方案" / "Compare backup options"); optional discussPrompt should be a grounded, editable prompt citing verified facts and explicit read-only / non-destructive safety boundaries.',
         JSON.stringify({
           allowedEvidenceRefs: [...allowedEvidenceRefs],
           authorizedContext: [...localContext, ...externalExcerpts],
@@ -500,6 +503,8 @@ export class ProactiveHubService {
         verifiedFacts: scout.verifiedFacts,
         evidenceRefs: scout.evidenceRefs,
         ...(scout.preparedDraft ? { preparedDraft: scout.preparedDraft } : {}),
+        ...(scout.ctaLabel ? { ctaLabel: scout.ctaLabel } : {}),
+        ...(scout.discussPrompt ? { discussPrompt: scout.discussPrompt } : {}),
       };
       const proposedAction: ProactiveProposedAction | undefined = scout.proposedActionKind && scout.proposedActionLabel
         ? {

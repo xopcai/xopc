@@ -38,7 +38,7 @@ function methodScope(
 const mediaPathSegment = '[a-zA-Z0-9_-]+';
 const libraryPlaybackPath = new RegExp(`^/api/spaces/items/${mediaPathSegment}/versions/${mediaPathSegment}/content$`);
 const generatedPlaybackPath = new RegExp(`^/api/(?:music-generation/sessions/${mediaPathSegment}/jobs/[a-f0-9]{64}/audio|image-generation/sessions/${mediaPathSegment}/jobs/[a-f0-9]{64}/images/[0-9]+|video-generation/sessions/${mediaPathSegment}/jobs/${mediaPathSegment}/video)$`);
-const chatPlaybackPath = new RegExp(`^/api/(?:media/read|files/${mediaPathSegment}\\.${mediaPathSegment}(?:/versions/[a-fA-F0-9-]{36})?/content|notes/${mediaPathSegment}/media/${mediaPathSegment})$`);
+const chatPlaybackPath = new RegExp(`^/api/(?:media/read|files/${mediaPathSegment}\\.${mediaPathSegment}(?:/versions/[a-fA-F0-9-]{36})?/content|notes/${mediaPathSegment}/(?:media/${mediaPathSegment}|recordings/${mediaPathSegment}/audio))$`);
 
 export function isMediaPlaybackPath(path: string): boolean {
   return path.length <= 2048 && (libraryPlaybackPath.test(path) || generatedPlaybackPath.test(path) || chatPlaybackPath.test(path));
@@ -230,8 +230,7 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
     return 'workspace.write';
   }
   if (
-    path === '/api/discussions' || path.startsWith('/api/discussions/') || path === '/api/discussion-capture/settings' || path === '/api/discussion-capture/preflight'
-    || path.startsWith('/api/workspace')
+    path.startsWith('/api/workspace')
     || path.startsWith('/api/files')
     || path === '/api/spaces/items' || path.startsWith('/api/spaces/items/')
     || path.startsWith('/api/spaces/artifacts/') || path.startsWith('/api/spaces/deliveries/')

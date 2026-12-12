@@ -144,6 +144,14 @@ export function appendHistoryToChatLog(
       return;
     }
 
+    if (hm.role === 'task' && hm.asyncHandleTrigger) {
+      const kind = hm.asyncHandleTrigger.kind === 'command' ? 'Background command' : 'Background sub-agent';
+      chatLog.addSystem(`${kind} (${hm.asyncHandleTrigger.status}) · ${hm.asyncHandleTrigger.label}`, {
+        displayIndex, historyIndex, role: 'system',
+      });
+      return;
+    }
+
     chatLog.finalizeAssistant(assistantHistoryMessage(hm.content), runId, {
       displayIndex,
       historyIndex,

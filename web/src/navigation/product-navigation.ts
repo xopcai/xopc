@@ -16,7 +16,7 @@ export type ProductDomainDefinition = {
 };
 
 export type FlatNavGroupId = 'work' | 'space' | 'capabilities' | 'apps';
-export type FlatNavSectionId = Exclude<ProductSectionId, 'me-overview'>;
+export type FlatNavSectionId = ProductSectionId;
 
 export type FlatNavEntry = {
   id: `nav:${FlatNavSectionId}`;
@@ -123,6 +123,7 @@ export const FLAT_SIDEBAR_NAV_ENTRIES: readonly FlatNavEntry[] = [
   { id: 'nav:work-tasks', sectionId: 'work-tasks', group: 'work', path: '/tasks' },
   { id: 'nav:space-notes', sectionId: 'space-notes', group: 'space', path: '/notes' },
   { id: 'nav:space-files', sectionId: 'space-files', group: 'space', path: '/space' },
+  { id: 'nav:me-overview', sectionId: 'me-overview', group: 'space', path: '/user-model' },
   // Default overflow items (grouped cleanly in "More")
   { id: 'nav:work-projects', sectionId: 'work-projects', group: 'work', path: '/projects' },
   { id: 'nav:work-calendar', sectionId: 'work-calendar', group: 'work', path: '/calendar' },

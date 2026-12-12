@@ -1120,6 +1120,10 @@ export function ChatPage({
                     disabled={readOnly || isLoadingHistory || projectComposer.busy || updatingContext}
                     className="mb-2.5 px-1 sm:px-2"
                     onSelect={(item: WelcomeIdeaItem) => {
+                      if (item.submitMode === 'navigate' && item.navigateTo) {
+                        navigate(item.navigateTo);
+                        return;
+                      }
                       const canSendNow = !(
                         followUp.controlPending
                         || followUp.control.phase === 'stopping'

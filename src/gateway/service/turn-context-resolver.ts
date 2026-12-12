@@ -6,7 +6,7 @@ import { buildTaskAgentContext } from '../../agent/source-context/task-context.j
 import { buildUserAssertionAgentContext } from '../../agent/source-context/user-assertion-context.js';
 import { RealtimeExtensionBrowserProvider } from '../../browser/providers/realtime-extension.js';
 import type { Config } from '../../config/schema.js';
-import type { DiscussionService } from '../../discussions/index.js';
+import type { NoteRecordingsService } from '../../notes/recordings/index.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
 import type { FileSpaceService } from '../../files/file-service.js';
 import { buildNoteAgentContext, type NotesService } from '../../notes/index.js';
@@ -19,7 +19,7 @@ import type { GatewayAgentRunner } from './agent-runner.js';
 export interface GatewayTurnContextResolverDeps {
   sessionIndex: SessionIndex;
   notesService: NotesService;
-  discussions: DiscussionService;
+  noteRecordings: NoteRecordingsService;
   endpointTools: EndpointToolRuntime;
   getConfig: () => Config;
   getFileSpaces: () => FileSpaceService;
@@ -78,7 +78,7 @@ export function createGatewayTurnContextResolver(deps: GatewayTurnContextResolve
     const context = await buildNoteAgentContext({
       note,
       notesService: deps.notesService,
-      meeting: await deps.discussions.getByNoteId(note.id),
+      recordings: await deps.noteRecordings.list(note.id).catch(() => []),
       config: deps.getConfig(),
     });
     const { images: _images, ...snapshot } = context;

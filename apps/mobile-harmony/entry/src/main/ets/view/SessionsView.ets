@@ -1,6 +1,14 @@
+import { ROOT_DOCK_CONTROL_HEIGHT_VP } from '../common/composerLayout';
 import { XOPC_PAGE_PADDING_X } from '../common/designTokens';
 import { xopcConfirmDialog, xopcSheetOptions } from '../common/dialogActions';
-import { xopcClickEffect, xopcPagerAnimated, xopcPagerDuration } from '../common/motionTokens';
+import {
+  XOPC_MOTION_STANDARD_MS,
+  xopcClickEffect,
+  xopcPagerAnimated,
+  xopcPagerDuration,
+  xopcStandardCurve,
+  xopcWithMotion,
+} from '../common/motionTokens';
 import { SEGMENTED_PAGE_TAP_SLOP_VP } from './SegmentedTabs';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
@@ -10,7 +18,9 @@ import { agentDisplayDescription, agentDisplayName, agentExternalRuntimeBadge } 
 import { formatSessionTimestamp, groupChatSessions, secondarySessionAgentName } from '../common/sessionGroups';
 import {
   XOPC_PAGE_HEADER_HEIGHT_VP,
+  XopcActiveSearchChip,
   XopcBatchActionBar,
+  XopcBottomActionSearchBar,
   XopcEmptyHint,
   XopcErrorState,
   XopcHubRow,
@@ -297,6 +307,7 @@ export struct XopcSessionsView {
   @Param totalUnreadCount: number = 0;
   @Event onExit: () => void = (): void => {};
   @Event onOpenSidebar: () => void = (): void => {};
+  @Event onSearchOpenChange: (open: boolean) => void = (_open: boolean): void => {};
   @Event onBackHandler: (handler?: () => boolean) => void = (_handler?: () => boolean): void => {};
   @Event onOpen: (id: string) => void = (_id: string): void => {};
   @Event onTask: (id: string) => void = (_id: string): void => {};
@@ -481,7 +492,7 @@ export struct XopcSessionsView {
         }
       }
     }.width('100%').layoutWeight(1).padding({ left: 20, right: 20 })
-      .contentEndOffset(this.bottomChromeInset + 72)
+      .contentEndOffset(this.bottomActionBarInset() + 78)
   }
 
   @Computed
@@ -538,6 +549,7 @@ export struct XopcSessionsView {
   private open(item: XopcSessionItem): void {
     if (this.sessions.selecting) this.sessions.select(item.key);
     else if (!this.opening) {
+      if (this.searchOpen) this.collapseSearchKeepingFilter();
       this.opening = true;
       this.getUIContext().getFocusController().clearFocus();
       this.onOpen(item.key);
@@ -545,6 +557,7 @@ export struct XopcSessionsView {
   }
   private openTask(id: string): void {
     if (!this.opening && !this.sessions.selecting) {
+      if (this.searchOpen) this.collapseSearchKeepingFilter();
       this.getUIContext().getFocusController().clearFocus();
       this.onTask(id);
     }
@@ -568,11 +581,52 @@ export struct XopcSessionsView {
     this.getUIContext().getFocusController().clearFocus();
     this.onNew(id);
   }
+  private activeSearchQuery(): string {
+    return this.browsingGroups() ? this.groupQuery : this.sessions.search;
+  }
+
+  private hasActiveSearchChip(): boolean {
+    return !this.searchOpen && !this.sessions.selecting && this.activeSearchQuery().trim().length > 0;
+  }
+
+  private bottomActionBarInset(): number {
+    if (this.searchOpen) {
+      return this.layout.keyboardVisible ? 0 : this.getUIContext().px2vp(this.layout.systemBottomInsetPx);
+    }
+    return this.rootTab ? this.bottomChromeInset : this.getUIContext().px2vp(this.layout.systemBottomInsetPx);
+  }
+
+  private setSearchOpen(open: boolean): void {
+    if (this.searchOpen === open) return;
+    xopcWithMotion(this.getUIContext(), XOPC_MOTION_STANDARD_MS, xopcStandardCurve(), (): void => {
+      this.searchOpen = open;
+      this.onSearchOpenChange(open);
+    }, undefined, this.layout.reduceMotion);
+  }
+
+  private collapseSearchKeepingFilter(): void {
+    this.getUIContext().getFocusController().clearFocus();
+    if (this.browsingGroups()) {
+      if (!this.groupQuery.trim()) this.groupQuery = '';
+    } else if (!this.sessions.search.trim()) {
+      this.sessions.setSearch('');
+    }
+    this.setSearchOpen(false);
+  }
+
+  private clearSearchFilter(): void {
+    if (this.browsingGroups()) {
+      this.groupQuery = '';
+    } else {
+      this.sessions.setSearch('');
+    }
+  }
+
   private closeSearch(): void {
     this.getUIContext().getFocusController().clearFocus();
-    this.searchOpen = false;
     this.groupQuery = '';
     if (!this.browsingGroups()) this.sessions.setSearch('');
+    this.setSearchOpen(false);
   }
 
   private back(): boolean {
@@ -582,6 +636,7 @@ export struct XopcSessionsView {
     if (this.renameOpen) { this.renameOpen = false; return true; }
     if (this.sessions.selecting) { this.sessions.cancelSelection(); return true; }
     if (this.searchOpen) { this.closeSearch(); return true; }
+    if (this.activeSearchQuery().trim().length > 0) { this.clearSearchFilter(); return true; }
     if (this.groupId) { this.clearGroup(); return true; }
     return false;
   }
@@ -694,12 +749,12 @@ export struct XopcSessionsView {
     Row({ space: 4 }) {
       Button({ type: ButtonType.Normal }) {
         Row({ space: 6 }) {
-          SymbolGlyph($r('sys.symbol.person')).fontSize(18).fontColor([this.colors.secondary])
+          SymbolGlyph($r('sys.symbol.person')).fontSize(17).fontColor([this.colors.secondary])
           Text($r('app.string.sessions_choose_expert')).fontSize(14).fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.foreground).maxLines(1)
+            .fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         }.justifyContent(FlexAlign.Center)
-      }.id('sessions-choose-expert').height(46).padding({ left: 12, right: 12 })
-        .borderRadius(23).backgroundColor(Color.Transparent)
+      }.id('sessions-choose-expert').height(ROOT_DOCK_CONTROL_HEIGHT_VP - 8).padding({ left: 12, right: 12 })
+        .borderRadius(20).backgroundColor(Color.Transparent)
         .enabled(!this.sessions.busy)
         .onClick((): void => {
           this.getUIContext().getFocusController().clearFocus();
@@ -709,20 +764,20 @@ export struct XopcSessionsView {
         }, SEGMENTED_PAGE_TAP_SLOP_VP)
       Button({ type: ButtonType.Normal }) {
         Row({ space: 6 }) {
-          SymbolGlyph($r('sys.symbol.square_and_pencil')).fontSize(18).fontColor([this.colors.accent])
+          SymbolGlyph($r('sys.symbol.square_and_pencil')).fontSize(17).fontColor([this.colors.accent])
           Text($r('app.string.new_chat')).fontSize(14).fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.accent).maxLines(1)
+            .fontColor(this.colors.accent).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         }.justifyContent(FlexAlign.Center)
-      }.id('sessions-new').height(46).padding({ left: 14, right: 14 })
-        .borderRadius(23).backgroundColor(this.colors.accentSoft)
+      }.id('sessions-new').height(ROOT_DOCK_CONTROL_HEIGHT_VP - 8).padding({ left: 12, right: 12 })
+        .borderRadius(20).backgroundColor(this.colors.accentSoft)
         .enabled(!this.sessions.busy)
         .accessibilityText($r('app.string.new_chat'))
         .onClick((): void => {
           this.getUIContext().getFocusController().clearFocus();
           void this.createConversation();
         }, SEGMENTED_PAGE_TAP_SLOP_VP)
-    }.id('sessions-capture-actions').padding(5).margin({ bottom: 12 + this.bottomChromeInset })
-      .borderRadius(30).backgroundColor(this.colors.panel)
+    }.id('sessions-capture-actions').height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding(4)
+      .borderRadius(ROOT_DOCK_CONTROL_HEIGHT_VP / 2).backgroundColor(this.colors.panel)
   }
 
   private filteredPickerAgents(): XopcChatAgent[] {
@@ -846,8 +901,9 @@ export struct XopcSessionsView {
   }
   private headerClearance(): number {
     let total = XOPC_PAGE_HEADER_HEIGHT_VP;
-    if (this.groupId) total += 48;
-    if (this.searchOpen && !this.sessions.selecting) total += 54;
+    if (this.groupId || this.hasActiveSearchChip() || (!this.sessions.selecting && !this.searchOpen && this.totalUnreadCount > 0)) {
+      total += 44;
+    }
     return total;
   }
 
@@ -911,7 +967,7 @@ export struct XopcSessionsView {
                     }
                   }.id('sessions-list').width('100%').height('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X }).cachedCount(5)
                     .contentStartOffset((this.sessions.error || this.sessions.actionError) && this.sessions.items.length ? 0 : this.headerClearance())
-                    .contentEndOffset((!this.sessions.selecting && !this.sessions.undoId ? 72 : 24) + this.bottomChromeInset)
+                    .contentEndOffset(!this.sessions.selecting && !this.sessions.undoId ? 78 + this.bottomActionBarInset() : 24 + this.bottomChromeInset)
                 }.layoutWeight(1).pullToRefresh(!this.sessions.busy).onRefreshing((): void => { this.sessions.load(false, true); })
               }
             }.width('100%').height('100%')
@@ -923,7 +979,25 @@ export struct XopcSessionsView {
           .onChange((index: number): void => { this.commitMode(index); })
           .width('100%').height('100%')
           if (!this.sessions.selecting && !this.sessions.undoId) {
-            this.captureActions()
+            XopcBottomActionSearchBar({
+              searchLabel: this.searchLabel(),
+              expanded: this.searchOpen,
+              query: this.activeSearchQuery(),
+              bottomInset: this.bottomActionBarInset(),
+              hasTabBarBelow: this.rootTab,
+              searchButtonId: 'sessions-open-search',
+              inputId: 'sessions-search',
+              closeButtonId: 'sessions-open-search-close',
+              onOpen: (): void => { this.setSearchOpen(true); },
+              onChange: (text: string): void => {
+                if (this.browsingGroups()) this.groupQuery = text;
+                else { this.scroller.scrollTo({ xOffset: 0, yOffset: 0 }); this.sessions.setSearch(text); }
+              },
+              onSubmit: (): void => { if (!this.browsingGroups()) void this.sessions.load(); },
+              onCollapse: (): void => { this.collapseSearchKeepingFilter(); },
+              onClose: (): void => { this.closeSearch(); },
+              actions: (): void => { this.captureActions(); },
+            })
           }
         }.layoutWeight(1).width('100%')
         if (this.sessions.undoId) {
@@ -965,27 +1039,30 @@ export struct XopcSessionsView {
           drawerVisible: this.rootTab && !this.sessions.selecting && !this.groupId,
           drawerId: 'sessions-header-sidebar',
           onOpenDrawer: (): void => { this.onOpenSidebar(); },
-          searchId: 'sessions-open-search',
-          searchOpen: this.searchOpen,
-          searchLabel: this.searchLabel(),
-          onSearch: (): void => {
-            if (this.searchOpen) this.closeSearch(); else this.searchOpen = true;
-          },
         })
-        if (this.groupId || (!this.sessions.selecting && !this.searchOpen && this.totalUnreadCount > 0)) {
+        if (this.groupId || this.hasActiveSearchChip() || (!this.sessions.selecting && !this.searchOpen && this.totalUnreadCount > 0)) {
           Row({ space: 8 }) {
             if (this.groupId) {
               Button(this.groupText(this.groupName) + ' ×').onClick((): void => { this.clearGroup(); })
-                .height(36).padding({ left: 14, right: 14 }).borderRadius(18)
+                .height(34).padding({ left: 12, right: 12 }).borderRadius(17)
                 .backgroundColor(this.colors.panel).fontColor(this.colors.foreground)
                 .hitTestBehavior(HitTestMode.Default)
+            }
+            if (this.hasActiveSearchChip()) {
+              XopcActiveSearchChip({
+                chipId: 'sessions-active-search-chip',
+                clearId: 'sessions-active-search-clear',
+                query: this.activeSearchQuery(),
+                onEdit: (): void => { this.setSearchOpen(true); },
+                onClear: (): void => { this.clearSearchFilter(); },
+              })
             }
             Blank()
             if (!this.sessions.selecting && !this.searchOpen && this.totalUnreadCount > 0) {
               Button($r('app.string.sessions_mark_all_read'))
                 .id('sessions-mark-all-read')
                 .fontSize(13).fontWeight(FontWeight.Medium)
-                .height(36).padding({ left: 14, right: 14 }).borderRadius(18)
+                .height(34).padding({ left: 14, right: 14 }).borderRadius(17)
                 .backgroundColor(this.colors.panel).fontColor(this.colors.accent)
                 .clickEffect(xopcClickEffect())
                 .hitTestBehavior(HitTestMode.Default)
@@ -993,18 +1070,6 @@ export struct XopcSessionsView {
             }
           }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 })
             .hitTestBehavior(HitTestMode.None)
-        }
-        if (this.searchOpen && !this.sessions.selecting) {
-          Column() {
-            XopcPageSearchField({ searchId: 'sessions-search', text: this.browsingGroups() ? this.groupQuery : this.sessions.search,
-              placeholder: this.searchLabel(),
-              onChange: (text: string): void => {
-                if (this.browsingGroups()) this.groupQuery = text;
-                else { this.scroller.scrollTo({ xOffset: 0, yOffset: 0 }); this.sessions.setSearch(text); }
-              },
-              onSubmit: (): void => { if (!this.browsingGroups()) void this.sessions.load(); } })
-          }.padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 })
-            .hitTestBehavior(HitTestMode.Default)
         }
       }.width('100%').backgroundColor(Color.Transparent).hitTestBehavior(HitTestMode.None)
     }.width('100%').height('100%')

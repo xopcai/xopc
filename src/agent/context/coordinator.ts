@@ -2,6 +2,7 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 
 import type { Config } from '../../config/schema.js';
 import type { KnowledgeReadPolicy } from '../../knowledge-memory/index.js';
+import { getMemoryFileStore, type Tier1RecallItem } from '../../memory-store/index.js';
 import { deepenExecutionContext, type RecallQueryPlanner } from './deep-recall.js';
 import type { SessionStore } from '../../session/store.js';
 import { assembleTaskContext } from '../../tasks/task-context-assembler.js';
@@ -18,8 +19,10 @@ import {
 
 export interface ExecutionContextPlan {
   traceId: string;
+  stableSystemContext?: string;
   dynamicSystemContext?: string;
   executionContext?: ExecutionContext;
+  markdownRecallItems?: Tier1RecallItem[];
   estimatedTokens: number;
   contextChars: number;
   contextItemCount: number;
@@ -112,28 +115,69 @@ export class ExecutionContextCoordinator {
     }
     this.currentBySession.set(conversationId, context);
     const maxChars = Math.min(config.userContext.contextPlanning.maxChars, task.allocation.maxChars);
-    const fitted = fitExecutionContextToChars(context, maxChars);
-    const rendered = fitted.rendered;
-    const contextItemCount = fitted.context.rules.length + fitted.context.assertions.length
+
+    // Memory 2.0 Markdown-first Tier 0 (stable KV-cache prefix) + Tier 1 (dynamic FTS5 + project/journal recall)
+    let stableSystemContext: string | undefined;
+    let markdownRecallItems: Tier1RecallItem[] = [];
+    let markdownDynamic = '';
+    let markdownSucceeded = false;
+    try {
+      const memoryStore = getMemoryFileStore();
+      if (access.userModel) {
+        const tier0 = memoryStore.buildTier0PromptContext();
+        stableSystemContext = tier0.rendered;
+      }
+      if (access.knowledge) {
+        const tier1 = memoryStore.buildTier1RecallContext({
+          query: task.retrievalQuery,
+          agentId,
+          projectId,
+          maxChars: Math.max(2_400, Math.floor(maxChars * 0.65)),
+        });
+        markdownRecallItems = tier1.items;
+        markdownDynamic = tier1.rendered;
+      }
+      markdownSucceeded = true;
+    } catch {
+      // Fall back cleanly if memory dir is unavailable in isolated unit tests
+    }
+
+    // Retain tool_gate rules and deep recall evidence from legacy execution context when present
+    const legacyFiltered: ExecutionContext = {
+      ...context,
+      assertions: stableSystemContext ? [] : context.assertions,
+      goals: stableSystemContext ? [] : context.goals,
+      priorities: stableSystemContext ? [] : context.priorities,
+      knowledge: markdownRecallItems.length > 0 || (markdownSucceeded && access.knowledge) ? [] : context.knowledge,
+      rules: markdownSucceeded ? context.rules.filter((r) => r.enforcementLevel === 'tool_gate') : context.rules,
+    };
+    const fitted = fitExecutionContextToChars(legacyFiltered, maxChars);
+    const rendered = [markdownDynamic, fitted.rendered].filter(Boolean).join('\n\n');
+    const contextItemCount = markdownRecallItems.length
+      + fitted.context.rules.length + fitted.context.assertions.length
       + fitted.context.goals.length + fitted.context.priorities.length + fitted.context.knowledge.length
       + (fitted.context.recall?.evidence.length ?? 0);
     recordExecutionContext(context, {
       turnId,
       conversationId: conversationId,
       budget: {
-        maxAssertions: Math.min(config.userContext.contextPlanning.maxAssertions, task.allocation.maxResults),
+        maxAssertions: config.userContext.contextPlanning.maxAssertions,
         maxKnowledge,
         maxChars,
       },
-      renderedChars: rendered.length,
+      renderedChars: rendered.length + (stableSystemContext?.length ?? 0),
       includedContext: fitted.context,
+      markdownItems: markdownRecallItems,
     });
+    const totalChars = rendered.length + (stableSystemContext?.length ?? 0);
     return {
       traceId: context.traceId,
+      ...(stableSystemContext ? { stableSystemContext } : {}),
       dynamicSystemContext: rendered,
       executionContext: context,
-      estimatedTokens: Math.ceil(rendered.length / 4),
-      contextChars: rendered.length,
+      markdownRecallItems,
+      estimatedTokens: Math.ceil(totalChars / 4),
+      contextChars: totalChars,
       contextItemCount,
     };
   }

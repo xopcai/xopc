@@ -1,3 +1,4 @@
+import type { AsyncHandleTrigger } from './async-handle-trigger.js';
 import type { ClarificationPresentation } from './clarifications.js';
 import type { NotificationTarget } from './notifications.js';
 import type { ProductDeliveryEnvelope } from './product-delivery.js';
@@ -220,6 +221,7 @@ export type RunStartEvent = ChatStreamEnvelope<'run_start', {
   channel: string;
   startsNewBubble?: boolean;
   taskTrigger?: TaskUpdateTrigger;
+  asyncHandleTrigger?: AsyncHandleTrigger;
   textSurface?: 'conversation';
   liveStatus?: LiveExecutionStatus;
 }>;
@@ -235,6 +237,7 @@ export type AssistantDeltaEvent = ChatStreamEnvelope<'assistant_delta', {
   textSurface?: 'conversation';
   /** UTF-16 offset before this delta. */
   offset?: number;
+  liveStatus?: LiveExecutionStatus;
 }>;
 export type ThinkingDeltaEvent = ChatStreamEnvelope<'thinking_delta', { messageId: string; delta: string }>;
 export type ThinkingEndEvent = ChatStreamEnvelope<'thinking_end', { messageId: string }>;

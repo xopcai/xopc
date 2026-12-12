@@ -117,14 +117,12 @@ export const noteShareCreateBodySchema = z.object({
   ttlMs: z.number().optional().catch(undefined),
   maxViews: z.union([z.number(), z.null()]).optional().catch(undefined),
   description: optionalTrimmedStringSchema,
-  discussionOptions: z.unknown().optional(),
 });
 export type NoteShareCreateBody = z.infer<typeof noteShareCreateBodySchema>;
 
 export const noteShareRefreshBodySchema = z.object({
   expectedNoteVersion: z.number().optional().catch(undefined),
   attachmentIds: optionalStringArrayFilterSchema,
-  discussionOptions: z.unknown().optional(),
 });
 export type NoteShareRefreshBody = z.infer<typeof noteShareRefreshBodySchema>;
 
@@ -539,7 +537,6 @@ export const hostedNotePublicationCreateBodySchema = z.object({
   expectedNoteVersion: z.number().optional().catch(undefined),
   attachmentIds: optionalStringArrayFilterSchema,
   description: z.string().optional().catch(undefined),
-  discussionOptions: z.unknown().optional(),
   ttlMs: z.number().optional().catch(undefined),
   maxViews: z.union([z.number(), z.null()]).optional().catch(undefined),
 });

@@ -1,4 +1,4 @@
-import type { AgentStreamRunStatus, ClarificationChoiceReceipt, ProactiveProvenance } from '@xopcai/gateway-contract';
+import type { AgentStreamRunStatus, AsyncHandleTrigger, ClarificationChoiceReceipt, ProactiveProvenance } from '@xopcai/gateway-contract';
 import type { AppContextEnvelope, TaskResultDelivery, ToolActivity, TurnOutcome, UserTurnDocument } from '@xopcai/gateway-contract';
 
 /** Canonical chat message model for the web UI (gateway chat + embedded agent chat). */
@@ -144,6 +144,8 @@ export interface Message {
     taskTitle: string;
     kind: 'progress' | 'question' | 'result' | 'failure';
   };
+  /** Visible provenance for a detached background command or sub-agent completion; never model input. */
+  asyncHandleTrigger?: AsyncHandleTrigger;
   /** Client-only delivery state for an optimistic user message. */
   deliveryStatus?: 'sending' | 'accepted' | 'failed';
   /** Client-only status shown before the first assistant stream event. */

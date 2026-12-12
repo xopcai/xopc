@@ -106,6 +106,42 @@ describe('direct stream input visibility', () => {
     expect(mocks.clearPending).not.toHaveBeenCalled();
   });
 
+  it('hides async-handle idle wakeup payloads from user bubbles and titles while keeping structured provenance', async () => {
+    const { deps, title } = setup();
+    const wakeupPayload = [
+      '<async_handle_completed id="h-cmd-1" kind="command" status="failed" duration_s="576.1">',
+      'Label: acemusic.exe service start',
+      'Command exited with code 1',
+      '</async_handle_completed>',
+    ].join('\n');
+    const events = [];
+    for await (const event of runProcessDirectStreaming(deps, {
+      content: wakeupPayload,
+      conversationId: 'conversation',
+      runId: 'async-wake-run',
+      origin: { type: 'system', source: 'internal' },
+    })) events.push(event);
+
+    expect(events.map(event => event.type)).toEqual(['message_end']);
+    expect(title).not.toHaveBeenCalled();
+    expect(mocks.run).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      disableDeepRecall: true,
+      userMessage: expect.objectContaining({
+        metadata: expect.objectContaining({
+          hiddenFromClient: true,
+          asyncHandleTrigger: {
+            handleId: 'h-cmd-1',
+            kind: 'command',
+            status: 'failed',
+            label: 'acemusic.exe service start',
+            durationSec: 576.1,
+            output: 'Command exited with code 1',
+          },
+        }),
+      }),
+    }));
+  });
+
   it('still publishes and records actual user input', async () => {
     const { deps, title } = setup();
     const events = [];
