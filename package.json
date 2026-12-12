@@ -1,6 +1,6 @@
 {
   "name": "@xopcai/xopc",
-  "version": "0.0.563",
+  "version": "0.0.564",
   "description": "Open-source, local-first personal AI agent for work and life. Governed memory, verifiable task delivery, and live browser & Computer Use with one-click takeover—runs on your machine across desktop, mobile, and messengers.",
   "packageManager": "pnpm@11.9.0",
   "type": "module",
