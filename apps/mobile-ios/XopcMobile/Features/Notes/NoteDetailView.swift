@@ -289,7 +289,11 @@ struct NoteDetailView: View {
             "删除这段录音？",
             isPresented: Binding(
                 get: { pendingDeleteRecording != nil },
-                set: { if !$0 { pendingDeleteRecording = nil } }
+                set: {
+                    if !$0 {
+                        pendingDeleteRecording = nil
+                    }
+                }
             ),
             titleVisibility: .visible
         ) {

@@ -1,6 +1,6 @@
 import SwiftUI
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 enum MobileBannerTone: Sendable {
@@ -344,7 +344,9 @@ struct BottomActionSearchBar<Actions: View>: View {
     }
 
     private var bottomPadding: CGFloat {
-        if expanded { return MobileDockLayout.keyboardSpacing }
+        if expanded {
+            return MobileDockLayout.keyboardSpacing
+        }
         return hasTabBarBelow ? MobileDockLayout.searchTabPadding : 8
     }
 
@@ -386,7 +388,9 @@ struct BottomActionSearchBar<Actions: View>: View {
         }
         #if canImport(UIKit)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            if expanded { keyboardSeenWhileOpen = true }
+            if expanded {
+                keyboardSeenWhileOpen = true
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
             if expanded, keyboardSeenWhileOpen {

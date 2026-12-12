@@ -122,7 +122,7 @@ extension GatewayClient {
     ) async throws {
         guard action != .discussed else { return }
         let idempotencyKey = UUID().uuidString.lowercased()
-        let payload: StarterProactiveActRequest = switch action {
+        let payload = switch action {
         case .snoozed:
             StarterProactiveActRequest(action: "snooze", idempotencyKey: idempotencyKey, untilMs: nowMs + 86_400_000, mode: nil)
         case .alreadyDone:
@@ -192,7 +192,7 @@ extension GatewayClient {
         action: ChatStarterFeedbackAction,
         nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
     ) async throws {
-        let syncAction: String = switch action {
+        let syncAction = switch action {
         case .discussed: "consumed"
         case .alreadyDone: "done"
         case .snoozed: "snoozed"

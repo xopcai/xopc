@@ -133,7 +133,9 @@ struct LiveExecutionStatusBar: View {
     private func applyTargetLine(_ nextLine: String, immediate: Bool, markServerStatus: Bool) async {
         let trimmed = nextLine.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != displayedText else {
-            if markServerStatus { hasShownServerStatus = true }
+            if markServerStatus {
+                hasShownServerStatus = true
+            }
             return
         }
         if !immediate {

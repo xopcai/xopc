@@ -171,7 +171,11 @@ extension NotesView {
             }
         }
         .mobileSearchBack(onOpenSidebar == nil && (searchOpen || !activeFilter.isEmpty)) {
-            if searchOpen { closeSearchAndClear() } else { search = "" }
+            if searchOpen {
+                closeSearchAndClear()
+            } else {
+                search = ""
+            }
         }
         .toolbar {
             if let onOpenSidebar {
@@ -393,7 +397,9 @@ private extension NotesView {
     }
 
     private func collapseSearchKeepingFilter() {
-        if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { search = "" }
+        if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            search = ""
+        }
         MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { searchOpen = false }
     }
 
