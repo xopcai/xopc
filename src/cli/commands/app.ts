@@ -60,7 +60,7 @@ function createAppCommand(_ctx: CLIContext): Command {
   command
     .command('pack-catalog')
     .description('Verify and package every official app under a catalog directory')
-    .option('--dir <dir>', 'Catalog directory', 'catalog/apps')
+    .requiredOption('--dir <dir>', 'Catalog directory')
     .option('-o, --out <dir>', 'Output directory', 'dist/app-store-packages')
     .option('--app <id...>', 'Pack only these catalog apps')
     .option('--json', 'Output JSON manifest')
@@ -119,9 +119,9 @@ register({
   metadata: {
     category: 'utility',
     examples: [
-      'xopc app verify catalog/apps/morning-brief',
-      'xopc app pack catalog/apps/morning-brief',
-      'xopc app pack-catalog --dir catalog/apps --out dist/app-store-packages',
+      'xopc app verify ./morning-brief',
+      'xopc app pack ./morning-brief',
+      'xopc app pack-catalog --dir ../xopc-apps/apps --out dist/app-store-packages',
     ],
   },
 });

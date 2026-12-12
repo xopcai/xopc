@@ -1,7 +1,7 @@
 # 应用商店（xopc-store `type=app`）与官方精品应用目录设计方案
 
 > 状态：已对齐定稿（Proposed） · 2026-12-01  
-> 适用范围：`xopc-store` 服务端契约、`catalog/apps/`、`packages/gateway-contract`、`src/local-apps/`、`src/gateway/`、`src/cli/`、`web/`、`apps/mobile-{ios,android,harmony}`  
+> 适用范围：`xopc-store` 服务端契约、`xopc-apps/apps/`、`packages/gateway-contract`、`src/local-apps/`、`src/gateway/`、`src/cli/`、`web/`、`apps/mobile-{ios,android,harmony}`
 > 前置基线：[Spaces（自定义空间）产品与技术设计](./spaces-customizable-mobile-and-web-design.md) · [Local Apps PRD](./local-apps-prd.md) · [插件生态兼容与安装](./plugin-ecosystem-compatibility-and-setup.md)
 
 ---
@@ -17,7 +17,7 @@
 本方案将应用生态升级为 **「商店一键安装（开箱即用） + 按需微调（Remix） + 一句话自建」** 三位一体：
 
 - **`xopc-store` 新增一等公民包类型 `type=app`**，复用既有公开目录、版本管理、不可变 ZIP 与 SHA-256 校验链路；
-- **官方应用维护在公开仓库 [xopc-apps](https://github.com/xopcai/xopc-apps)**。xopc 通过固定版本的 `catalog` 子模块使用 `catalog/apps/<slug>/` 作为开发和离线打包目录。
+- **官方应用维护在公开仓库 [xopc-apps](https://github.com/xopcai/xopc-apps)**。xopc 默认从应用商店获取应用。开发或离线打包时可通过 `XOPC_APP_STORE_LOCAL_DIR` 指定本地应用目录。
 - **安装后直接落入 `LocalAppService` 已发布态（`installed` + 有效 `activeReleaseId`）**：Web 与三端移动端安装完成即可直接打开、离线读写 `client.records`、一键固定到底栏，并可随时通过 `✨ 微调` 转入个性化改版。
 
 ---
@@ -27,7 +27,7 @@
 ```mermaid
 flowchart TB
   subgraph Repo["xopc 主仓库"]
-    Cat["catalog/apps/<slug>/\n首批 6 个官方应用源码"]
+    Cat["apps/<slug>/\n首批 6 个官方应用源码"]
     CLI["CLI: xopc app verify / pack / publish\n(validate + 390x844 验收 + ZIP 打包)"]
     Cat --> CLI
   end
@@ -99,10 +99,10 @@ flowchart TB
 
 ---
 
-## 4. 官方应用目录规范（当前仓库 `catalog/apps/`）
+## 4. 官方应用目录规范（`xopc-apps/apps/`）
 
 ### 4.1 存放位置与构建规范
-源码统一存放在 xopc-apps 的 **`apps/<slug>/`**。xopc 开发环境可运行 `git submodule update --init catalog` 来初始化目录。独立检出时，可通过 `XOPC_APP_STORE_LOCAL_DIR` 指向该仓库的 `apps/`。
+源码统一存放在 xopc-apps 的 **`apps/<slug>/`**。可通过 `XOPC_APP_STORE_LOCAL_DIR` 指向该仓库的 `apps/`。
 
 ```text
 catalog/
@@ -117,7 +117,7 @@ catalog/
 
 单个官方应用目录结构：
 ```text
-catalog/apps/morning-brief/
+apps/morning-brief/
 ├── xopc.extension.json      # 标准 Local App 清单（通用 slug 作为 id；安装时改写为本机 local-<slug>-<hex>）
 ├── README.md                # 中英文功能说明与使用提示
 ├── .xopc/
@@ -168,7 +168,7 @@ catalog/apps/morning-brief/
 新增方法：
 1. **`installFromStore({ packageName, version?, verifiedOnly?, remix? })`**：
    - **单实例幂等**：当 `remix !== true` 且本机已安装同一 `store_package_name` 的未自定义实例时，直接返回已安装实例（避免重复安装同名应用）；
-   - **来源解析与本地兜底**：优先从 `xopc-store`（`type=app`）校验下载（同源 HTTPS + `sha256`）；当配置 `XOPC_APP_STORE_LOCAL_DIR` 或商店不可达且存在本地 `catalog/apps/<slug>` 目录时，支持从本地官方目录打包兜底；
+   - **来源解析与本地兜底**：优先从 `xopc-store`（`type=app`）校验下载（同源 HTTPS + `sha256`）；当配置 `XOPC_APP_STORE_LOCAL_DIR` 或构建时已打包离线目录时，支持从本地官方目录打包兜底；
    - **安全信任边界（方案 A）**：移动端（非 `gateway.admin`）仅允许一键安装 `verified` 官方认证且不包含高敏外部能力（或外部能力默认未授权）的纯本地应用；社区未认证包需管理员权限或 Web 端确认；
    - 在临时目录安全解压 ZIP（限制文件数 ≤ 100、总大小 ≤ 5MB、拦截 `..` 与符号链接）；
    - 生成符合 `/^local-[\p{L}\p{N}-]+$/u` 规范的唯一 `extensionId`（`local-${slug}-${8位hex}`），同步改写清单 `id` 与 `ui.contributions.pages[0].path`；
@@ -210,7 +210,7 @@ catalog/apps/morning-brief/
 新增 `xopc app` 子命令（复用 `src/local-apps/` 校验逻辑）：
 - `xopc app verify <dir>`：校验清单、`ui/` 静态资源安全规则、`.xopc/acceptance.json` 及 `390×844` / 桌面双视口渲染检查；
 - `xopc app pack <dir> --out <zip>`：生成规范的 `type=app` 归档包（自动剔除多余文件与敏感文件，输出 `sha256` 与包体大小）；
-- `xopc app publish <dir>`（或 CI 脚本 `scripts/publish-official-apps.mts`）：在 CI 中批量验证并发布 `catalog/apps/*` 中有版本变更的官方应用至 `xopc-store`。
+- `xopc app publish <dir>`（或 CI 脚本 `scripts/publish-official-apps.mts`）：在 CI 中批量验证并发布 `apps/*` 中有版本变更的官方应用至 `xopc-store`。
 
 ---
 
@@ -245,7 +245,7 @@ catalog/apps/morning-brief/
 - `src/gateway/hono/routes/local-app-spaces.ts`（或独立 `local-app-store.ts`）+ `lazy-bundles.ts` + `gateway-scopes.ts` + HTTP 集成测试。
 
 ### Phase 2 · 首批 6 个官方应用源码 + 打包校验 CLI
-- 在 `catalog/apps/` 落地 6 个生产级官方应用（全部通过 `validateLocalAppPackage` + `client.records` 联调 + `390×844` 亮暗色验收）；
+- 在 `apps/` 落地 6 个生产级官方应用（全部通过 `validateLocalAppPackage` + `client.records` 联调 + `390×844` 亮暗色验收）；
 - 新增 `xopc app verify` / `xopc app pack` 命令与打包脚本，生成可直接上传 `xopc-store` 的标准 ZIP + 清单；
 - 同步对接 `xopc-store` 服务端 `type=app` 上架首批 6 个官方应用。
 

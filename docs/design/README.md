@@ -15,7 +15,7 @@ See [Documentation information architecture](./documentation-information-archite
 Active proposed designs:
 
 - [移动端丝滑应用创作与微调交互 PRD](./mobile-app-creation-ux-prd.md)：移动端「说一句/拍张图/选配方/改现成 → 后台异步建造 + 自动验收发布 → 圈选+语音微调 & 一键撤销」的完整双状态机、页面线框规范与 Gateway 增量契约。
-- [应用商店（xopc-store `type=app`）与官方精品应用目录设计方案](./apps-store-and-official-catalog.md)：在 `xopc-store` 新增一等公民 `type=app`、主仓库 `catalog/apps/` 官方应用规范、Gateway 原子安装/升级与安全边界、以及 Web 与三端移动端一键安装落地计划。
+- [应用商店（xopc-store `type=app`）与官方精品应用目录设计方案](./apps-store-and-official-catalog.md)：在 `xopc-store` 新增一等公民 `type=app`、`xopc-apps` 官方应用规范、Gateway 原子安装/升级与安全边界、以及 Web 与三端移动端一键安装落地计划。
 - [Spaces（自定义空间）：移动端与 WebUI 产品与技术设计方案](./spaces-customizable-mobile-and-web-design.md)：统一「Spaces（空间）」品牌、L3 受控 WebView 优先路线、`client.records` 结构化数据与离线同步、`pinnedSpace(id)` 动态底栏与时段调度、WebUI Space Studio 及 M1–M3 分阶段交付方案。
 - [事件驱动主动感知与能力沉淀优先（RSI）建设方案](./proactive-event-driven-rsi-plan.md)：全域信号接入、四级严出过滤漏斗、受限只读预准备、Inbox/脉冲简报/对话穿透分层触达，以及带三道门禁与 SIM 的技能/Routine/过滤规则受控自进化。
 - [对话优先配置：Skill、MCP 与定时任务](./conversation-first-configuration-product-plan-2026-10-28.md)：当前实现与缺口、原 Chat 配置闭环、安全输入，以及第一阶段任务和验收标准。
