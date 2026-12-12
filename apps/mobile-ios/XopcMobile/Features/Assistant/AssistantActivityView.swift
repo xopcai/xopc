@@ -48,7 +48,7 @@ struct LiveExecutionStatusBar: View {
 
     private var candidateLines: [String] {
         if let terminalStatus {
-            let key: String = switch terminalStatus {
+            let key = switch terminalStatus {
             case "error": "助手执行失败，请重试。"
             case "suspended": "等待你的操作，完成确认或补充信息后继续。"
             default: "执行已中断，已完成的操作会保留。"
@@ -245,7 +245,7 @@ private struct LiveStatusMarqueeLine: View {
                         .init(color: .clear, location: 0),
                         .init(color: .black, location: 0.06),
                         .init(color: .black, location: 0.92),
-                        .init(color: .clear, location: 1),
+                        .init(color: .clear, location: 1)
                     ],
                     startPoint: .leading,
                     endPoint: .trailing
@@ -285,7 +285,7 @@ private struct LiveStatusMarqueeLine: View {
                             stops: [
                                 .init(color: .clear, location: 0),
                                 .init(color: highlightColor.opacity(0.68), location: 0.5),
-                                .init(color: .clear, location: 1),
+                                .init(color: .clear, location: 1)
                             ],
                             startPoint: .leading,
                             endPoint: .trailing
