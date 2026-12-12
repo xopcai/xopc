@@ -35,7 +35,8 @@ await buildTaskResultWorker(root, join(root, 'dist/src/tasks/result-reader/resul
 copySqliteAssets(join(root, 'src/storage/sqlite'), join(root, 'dist/src/storage/sqlite'));
 const catalogDir = join(root, 'dist/src/local-apps/catalog/apps');
 rmSync(catalogDir, { recursive: true, force: true });
-cpSync(join(root, 'catalog/apps'), catalogDir, { recursive: true });
+const localCatalog = process.env.XOPC_APP_STORE_LOCAL_DIR?.trim();
+if (localCatalog) cpSync(localCatalog, catalogDir, { recursive: true });
 
 const srcTpl = join(root, 'src/agent/context/workspace-templates');
 const distTpl = join(root, 'dist/src/agent/context/workspace-templates');

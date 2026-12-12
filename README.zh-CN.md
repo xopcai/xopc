@@ -197,7 +197,6 @@ xopc 会接触个人上下文，也可能获得执行工具，因此能力边界
 ## 参与贡献
 
 ```bash
-git submodule update --init catalog
 pnpm install && pnpm run dev
 pnpm run dev:gateway            # 开发 gateway 使用 ~/.xopc-dev + info 日志
 pnpm run build && pnpm run test:all && pnpm run lint

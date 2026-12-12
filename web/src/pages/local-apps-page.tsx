@@ -27,8 +27,6 @@ import {
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import useSWR, { useSWRConfig } from 'swr';
 
-import storeAppCategories from '../../../catalog/categories.json';
-
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { createComposerAttachmentHandoff } from '@/features/chat/composer/composer-attachment-handoff';
@@ -43,6 +41,7 @@ import {
   type LocalApp,
   type StoreAppCatalogItem,
 } from '@/features/local-apps/api';
+import storeAppCategories from '@/features/local-apps/store-app-categories.json';
 import {
   APP_STARTER_TEMPLATES,
   deriveAppName,

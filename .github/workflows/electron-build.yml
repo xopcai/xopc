@@ -121,7 +121,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          submodules: true
 
       - name: Install pnpm
         uses: pnpm/action-setup@v5
@@ -411,7 +410,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          submodules: true
 
       - name: Download all build artifacts
         uses: actions/download-artifact@v8
