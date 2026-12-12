@@ -1,5 +1,6 @@
 import { useMemo, useState, useEffect } from 'react';
 
+import { starterAvatarRole, type StarterAvatarRole } from '../../../../../src/agent/starter-avatar';
 import { ExternalRuntimeAvatar, parseExternalRuntimeAvatar } from '@/components/brand/external-runtime-avatar';
 import { ExternalRuntimeCornerBadge } from '@/components/brand/external-runtime-badge';
 import { Loopi, type LoopiMood } from '@/components/brand/loopi';
@@ -35,7 +36,7 @@ function fallbackAvatarDataUri(agentId: string, size = 128): string {
 
 type ResolvedAvatar =
   | { kind: 'sync'; src: string }
-  | { kind: 'loopi'; mood: LoopiMood }
+  | { kind: 'loopi'; mood: LoopiMood; role?: StarterAvatarRole }
   | { kind: 'runtime'; runtimeKind: ExternalAgentKind }
   | { kind: 'authenticated'; url: string; fallbackSrc: string }
   | { kind: 'dicebear'; styleId: DicebearStyleId; seed: string; fallbackSrc: string };
@@ -45,10 +46,11 @@ function resolveAvatar(
   avatar: string | undefined,
   size: number,
   cacheRevision: number,
+  execution?: ExternalAgentKind,
 ): ResolvedAvatar {
   const trimmed = avatar?.trim() ?? '';
   const fallbackSrc = fallbackAvatarDataUri(agentId, size);
-  const runtimeKind = parseExternalRuntimeAvatar(trimmed);
+  const runtimeKind = trimmed ? parseExternalRuntimeAvatar(trimmed) : execution;
   if (runtimeKind) {
     return { kind: 'runtime', runtimeKind };
   }
@@ -57,6 +59,8 @@ function resolveAvatar(
     if (mood === 'idle' || mood === 'listen' || mood === 'curious' || mood === 'care') return { kind: 'loopi', mood };
   }
   if (!trimmed) {
+    const role = starterAvatarRole(agentId);
+    if (role) return { kind: 'loopi', mood: 'idle', role };
     return { kind: 'dicebear', styleId: 'adventurer', seed: agentId, fallbackSrc };
   }
   if (trimmed === XOPC_CUSTOM_AVATAR) {
@@ -84,6 +88,8 @@ export function AgentAvatarDisplay(props: {
   size?: number;
   className?: string;
   token?: string | null;
+  /** Only the focused conversation supplies a live mood. */
+  mood?: LoopiMood;
   /** Optional external runtime badge overlaid on non-runtime (custom) avatars. */
   runtimeBadge?: ExternalAgentKind;
 }) {
@@ -105,8 +111,8 @@ export function AgentAvatarDisplay(props: {
 
   const cacheRevision = getAgentAvatarCacheRevision(agentId);
   const resolved = useMemo(
-    () => resolveAvatar(agentId, avatar, size, cacheRevision),
-    [agentId, avatar, token, size, cacheRevision],
+    () => resolveAvatar(agentId, avatar, size, cacheRevision, props.runtimeBadge),
+    [agentId, avatar, size, cacheRevision, props.runtimeBadge],
   );
   const primarySrc =
     resolved.kind === 'sync'
@@ -158,12 +164,13 @@ export function AgentAvatarDisplay(props: {
   }, [resolved, size]);
 
   if (resolved.kind === 'runtime') {
-    return <ExternalRuntimeAvatar kind={resolved.runtimeKind} size={size} className={props.className} />;
+    return <ExternalRuntimeAvatar kind={resolved.runtimeKind} mood={props.mood} size={size} className={props.className} />;
   }
 
   const avatarNode = resolved.kind === 'loopi' ? (
     <span className={cn('inline-flex items-center justify-center rounded-full bg-surface-hover', props.className)} style={{ width: size, height: size }}>
-      <Loopi variant="avatar" mood={resolved.mood} className="size-full" />
+      <Loopi variant="avatar" role={resolved.role} mood={(resolved.role && props.mood) || resolved.mood}
+        still={Boolean(resolved.role && !props.mood)} ambient={Boolean(resolved.role && props.mood)} className="size-full" />
     </span>
   ) : (
     <img

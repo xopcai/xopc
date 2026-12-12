@@ -305,30 +305,34 @@ enum ChatHeaderPresentation {
 
 struct ChatHeaderIdentityButton: View {
     let identity: ChatHeaderIdentityModel
+    let avatar: ConfiguredAgentAvatar
     let action: () -> Void
 
     @Environment(\.mobileTheme) private var mobileTheme
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 1) {
-                Text(verbatim: identity.primaryText)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(mobileTheme.foreground)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if let secondaryText = identity.secondaryText, !secondaryText.isEmpty {
-                    HStack(spacing: 4) {
-                        Text(verbatim: secondaryText)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(mobileTheme.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Image(systemName: "chevron.down")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(mobileTheme.secondary)
-                            .fixedSize()
-                            .accessibilityHidden(true)
+            HStack(spacing: 6) {
+                avatar
+                VStack(spacing: 1) {
+                    Text(verbatim: identity.primaryText)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(mobileTheme.foreground)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if let secondaryText = identity.secondaryText, !secondaryText.isEmpty {
+                        HStack(spacing: 4) {
+                            Text(verbatim: secondaryText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(mobileTheme.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(mobileTheme.secondary)
+                                .fixedSize()
+                                .accessibilityHidden(true)
+                        }
                     }
                 }
             }

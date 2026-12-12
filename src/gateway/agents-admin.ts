@@ -23,6 +23,7 @@ import {
   parseExternalRuntimeAvatar,
   renderExternalRuntimeAvatarSvg,
 } from '../agent/external/index.js';
+import { renderStarterAvatarSvg, starterAvatarRole } from '../agent/starter-avatar.js';
 import type {
   AgentEntry,
   AgentModelsOverride,
@@ -724,12 +725,13 @@ export async function resolveAgentAvatarImage(agentId: string): Promise<AgentAdm
   const runtimeAvatarKind =
     parseExternalRuntimeAvatar(reference)
     ?? (!reference && entry?.execution ? entry.execution.kind : undefined);
-  if (runtimeAvatarKind) {
-    const key = `runtime:${runtimeAvatarKind}`;
+  const role = !reference && !runtimeAvatarKind ? starterAvatarRole(id) : undefined;
+  if (runtimeAvatarKind || role) {
+    const key = runtimeAvatarKind ? `runtime:${runtimeAvatarKind}` : `starter:${role}`;
     const cached = renderedAvatarCache.get(key);
     if (cached) return { ok: true, data: { buffer: cached, contentType: 'image/png' } };
     const { default: sharp } = await import('sharp');
-    const svg = renderExternalRuntimeAvatarSvg(runtimeAvatarKind, 128);
+    const svg = runtimeAvatarKind ? renderExternalRuntimeAvatarSvg(runtimeAvatarKind, 128) : renderStarterAvatarSvg(role!);
     const buffer = await sharp(Buffer.from(svg)).png().toBuffer();
     if (renderedAvatarCache.size >= 64) renderedAvatarCache.delete(renderedAvatarCache.keys().next().value!);
     renderedAvatarCache.set(key, buffer);

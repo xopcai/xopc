@@ -32,6 +32,25 @@ private val builtIns = mapOf(
 
 internal fun builtInAgentAvatar(id: String): Int? = builtIns[id]?.avatar
 
+internal data class RuntimeAvatar(val still: Int, val atlas: Int)
+private val runtimeAvatars = mapOf(
+  "xopc:runtime:codex" to RuntimeAvatar(R.drawable.agent_runtime_codex, R.drawable.agent_runtime_codex_motion),
+  "xopc:runtime:agy" to RuntimeAvatar(R.drawable.agent_runtime_agy, R.drawable.agent_runtime_agy_motion),
+  "xopc:runtime:claude" to RuntimeAvatar(R.drawable.agent_runtime_claude, R.drawable.agent_runtime_claude_motion),
+)
+internal fun runtimeAvatar(reference: String): RuntimeAvatar? = runtimeAvatars[reference.trim()]
+
+internal fun starterMotionAtlas(id: String): Int? = when (id) {
+  "main" -> R.drawable.agent_main_motion
+  "conductor" -> R.drawable.agent_conductor_motion
+  "coder" -> R.drawable.agent_coder_motion
+  "writer" -> R.drawable.agent_writer_motion
+  "researcher" -> R.drawable.agent_researcher_motion
+  "data-analyst" -> R.drawable.agent_data_analyst_motion
+  "creative" -> R.drawable.agent_creative_motion
+  else -> null
+}
+
 private fun String.matchesDefault(values: List<String>): Boolean = isBlank() || values.any { equals(it, ignoreCase = true) }
 
 @Composable

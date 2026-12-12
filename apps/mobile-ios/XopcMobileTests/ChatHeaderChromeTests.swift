@@ -1,8 +1,53 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import XopcMobile
 
 struct ChatHeaderChromeTests {
+    @Test @MainActor func starterAvatarAnimatesWorkAndHoldsWhenWaiting() async throws {
+        try await verifyAvatar(["id": "researcher"])
+    }
+
+    @Test @MainActor func runtimeAvatarFollowsReferenceForRenamedAgents() async throws {
+        for kind in ["codex", "agy", "claude"] {
+            try await verifyAvatar(["id": "my-agent", "avatar": "xopc:runtime:" + kind])
+        }
+    }
+
+    @MainActor private func verifyAvatar(_ record: [String: String]) async throws {
+        let agent = try JSONDecoder().decode(AgentSummary.self, from: JSONEncoder().encode(record))
+        func avatar(waiting: Bool) -> some View {
+            ConfiguredAgentAvatar(configuration: .local, agent: agent, size: 96,
+                                  active: true, working: true, waiting: waiting)
+                .environment(\.scenePhase, .active)
+        }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: avatar(waiting: false))
+        window.rootViewController = host
+        window.frame = CGRect(x: 0, y: 0, width: 96, height: 96)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        func capture() -> Data? {
+            UIGraphicsImageRenderer(size: host.view.bounds.size).image { _ in
+                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            }.pngData()
+        }
+        try await Task.sleep(for: .milliseconds(110))
+        let first = try #require(capture())
+        try await Task.sleep(for: .milliseconds(370))
+        if UIAccessibility.isReduceMotionEnabled {
+            #expect(capture() == first)
+        } else {
+            #expect(capture() != first)
+        }
+        host.rootView = avatar(waiting: true)
+        try await Task.sleep(for: .milliseconds(100))
+        let waiting = try #require(capture())
+        try await Task.sleep(for: .milliseconds(370))
+        #expect(capture() == waiting)
+    }
+
     @Test func formatsModelSubtitleWithThinkingAndFastMode() {
         let zhLocale = Locale(identifier: "zh-Hans")
         let enLocale = Locale(identifier: "en-US")

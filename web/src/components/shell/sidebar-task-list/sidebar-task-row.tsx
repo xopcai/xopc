@@ -20,7 +20,7 @@ import { memo, useContext, useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import useSWR from 'swr';
 
-import { ExternalRuntimeAvatar, parseExternalRuntimeAvatar } from '@/components/brand/external-runtime-avatar';
+import { externalRuntimeDefaultAvatar } from '@/components/brand/external-runtime-avatar';
 import {
   ExternalRuntimeCornerBadge,
   externalRuntimeLabel,
@@ -30,6 +30,7 @@ import { automationApi } from '@/features/automations/automation-api';
 import { AutomationRunList } from '@/features/automations/automation-run-list';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { useChatRunPresenceStore } from '@/features/chat/session/chat-run-presence-store';
+import { SessionAgentAvatar } from '@/features/chat/session/session-agent-avatar';
 import { useSidebarSessionAgentRun } from '@/features/chat/session/use-sidebar-session-agent-run';
 import { resolveSessionAgentId } from '@/features/sessions/session-agent-resolve';
 import { pinSession, unpinSession } from '@/features/sessions/session-api';
@@ -242,16 +243,12 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
       title={iconTooltip}
       data-session-runtime={externalRuntime}
     >
-      {sessionAgent?.avatar && !parseExternalRuntimeAvatar(sessionAgent.avatar) ? (
-        <AgentAvatarDisplay
-          agentId={sessionAgentId}
-          avatar={sessionAgent.avatar}
-          runtimeBadge={externalRuntime}
-          size={14}
-          className="size-3.5 shrink-0"
-        />
+      {isActive ? (
+        <SessionAgentAvatar conversationId={session.key} running={agentRunActive} agentId={sessionAgentId}
+          avatar={sessionAgent?.avatar || externalRuntimeDefaultAvatar(externalRuntime)} runtimeBadge={externalRuntime} size={14} />
       ) : (
-        <ExternalRuntimeAvatar kind={externalRuntime} size={13} />
+        <AgentAvatarDisplay agentId={sessionAgentId} avatar={sessionAgent?.avatar || externalRuntimeDefaultAvatar(externalRuntime)}
+          runtimeBadge={externalRuntime} size={14} />
       )}
     </span>
   ) : null;
@@ -298,6 +295,11 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
               onRequestRename(session);
             }}
           >
+            {!showChannelIcon && !externalRuntime && sessionAgent ? (
+              isActive ? <SessionAgentAvatar conversationId={session.key} running={agentRunActive}
+                agentId={sessionAgentId} avatar={sessionAgent.avatar} size={20} className="shrink-0" />
+                : <AgentAvatarDisplay agentId={sessionAgentId} avatar={sessionAgent.avatar} size={20} className="shrink-0" />
+            ) : null}
             {agentRunActive ? (
               <span
                 className="relative flex size-2 shrink-0 items-center justify-center"

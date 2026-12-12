@@ -108,6 +108,9 @@ export struct XopcChatWelcome {
           }
         } else if (this.projectName) {
           SymbolGlyph($r('sys.symbol.folder')).fontSize(43).fontColor([this.colors.accent])
+        } else if (!this.assistant && this.agentId) {
+          XopcAssistantAvatar({ extent: this.logoSize(), activePage: this.activePage, agentId: this.agentId,
+            appearance: this.agentAppearance, avatarReference: this.agentAvatar })
         } else if (!this.assistant) {
           XopcLoopi({ extent: this.logoSize(), activePage: this.activePage, interactive: true,
             mood: this.loadError ? 'care' : this.contextPending ? 'work' : 'listen' }).id('chat-welcome-loopi')

@@ -13,6 +13,9 @@ import { Resvg } from '@resvg/resvg-js';
 import sharp from 'sharp';
 import { optimize } from 'svgo';
 
+import { renderExternalRuntimeAvatarSvg } from '../src/agent/external/avatar-artwork.ts';
+import { renderStarterAvatarSvg, STARTER_AVATAR_ROLES } from '../src/agent/starter-avatar.ts';
+
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const sourcePath = join(root, 'assets/brand/xopc-mark.svg');
 const markSource = readFileSync(sourcePath, 'utf8');
@@ -588,6 +591,81 @@ queue(
     2,
   )}\n`,
 );
+
+// 4 × 4 atlas: neutral / two blink frames / attentive, eight work frames, four delivery frames.
+function mobileAvatarPose(role, frame) {
+  const pose = { gaze: 0, eyeOpen: 1, lift: 0, smile: 213 };
+  if (frame < 4) {
+    pose.eyeOpen = [1, .52, .09, 1.22][frame];
+    if (frame === 3) { pose.lift = -3; pose.smile = 209; }
+  } else if (frame < 12) {
+    const phase = (frame - 4) / 8;
+    const beat = Math.sin(2 * Math.PI * phase);
+    pose.lift = -2 * beat;
+    pose.eyeOpen = .8;
+    switch (role) {
+      case 'main': pose.gaze = 7 * beat; break;
+      case 'coder': pose.gaze = -10 + Math.min(1, phase / .75) * 20; break;
+      case 'researcher':
+        pose.detailTransform = `translate(${8 * beat} 0)`;
+        pose.gaze = 8 * beat;
+        break;
+      case 'writer': pose.detailTransform = `translate(${6 * beat} ${-5 * Math.abs(beat)})`; break;
+      case 'creative': pose.detailTransform = `rotate(${6 * beat} 194 151)`; break;
+      case 'conductor': pose.detailTransform = `rotate(${15 * beat} 250 244)`; break;
+      case 'data-analyst': pose.detailTransform = `translate(0 249) scale(1 ${.83 + .17 * beat}) translate(0 -249)`; break;
+    }
+  } else {
+    pose.lift = [1, -9, -4, 0][frame - 12];
+    pose.eyeOpen = [.6, .16, .52, 1][frame - 12];
+    pose.smile = 220;
+  }
+  return pose;
+}
+
+async function mobileAvatarAtlas(renderFrame) {
+  const size = 96;
+  const tiles = Array.from({ length: 16 }, (_, frame) => ({
+    input: new Resvg(renderFrame(size, frame), { font: { loadSystemFonts: false } }).render().asPng(),
+    left: (frame % 4) * size,
+    top: Math.floor(frame / 4) * size,
+  }));
+  return sharp({ create: { width: size * 4, height: size * 4, channels: 4, background: '#00000000' } })
+    .composite(tiles).png().toBuffer();
+}
+
+const iosImageSet = readFileSync(join(root, 'apps/mobile-ios/XopcMobile/Resources/Assets.xcassets/agent-main.imageset/Contents.json'));
+
+function queueMobileAvatar(name, png, atlas) {
+  const android = 'apps/mobile-android/app/src/main/res/drawable-nodpi/agent_' + name.replaceAll('-', '_');
+  const ios = 'apps/mobile-ios/XopcMobile/Resources/Assets.xcassets/agent-' + name;
+  const harmony = 'apps/mobile-harmony/entry/src/main/resources/rawfile/agent-avatars/' + name;
+  for (const [suffix, data] of [['', png], ['-motion', atlas]]) {
+    queue('ios', `${ios}${suffix}.imageset/Contents.json`, iosImageSet);
+    queue('ios', `${ios}${suffix}.imageset/avatar.png`, data);
+    queue('android', `${android}${suffix.replace('-', '_')}.png`, data);
+    queue('harmony', `${harmony}${suffix}.png`, data);
+  }
+}
+
+const mobileAvatars = ['android', 'ios', 'harmony'].some(isEnabled);
+if (mobileAvatars) {
+  for (const role of STARTER_AVATAR_ROLES) {
+    const png = new Resvg(renderStarterAvatarSvg(role)).render().asPng();
+    const atlas = await mobileAvatarAtlas((size, frame) => renderStarterAvatarSvg(role, size, mobileAvatarPose(role, frame)));
+    queueMobileAvatar(role, png, atlas);
+  }
+}
+
+if (mobileAvatars || isEnabled('web')) {
+  for (const kind of ['codex', 'agy', 'claude']) {
+    const svg = renderExternalRuntimeAvatarSvg(kind);
+    const atlas = await mobileAvatarAtlas((size, frame) => renderExternalRuntimeAvatarSvg(kind, size, frame));
+    queueMobileAvatar('runtime-' + kind, new Resvg(svg).render().asPng(), atlas);
+    queue('web', `web/src/components/brand/artwork/${kind}.svg`, svg);
+    queue('web', `web/src/components/brand/artwork/${kind}-motion.png`, atlas);
+  }
+}
 
 // Preserve the mobile artwork, compensating for Android's adaptive viewport.
 queue('harmony', 'apps/mobile-harmony/AppScope/resources/base/media/app_icon.png', renderPng('harmony-app-light', 1024));

@@ -46,6 +46,54 @@ private struct AvatarLoadKey: Hashable {
     let revision: Int?
 }
 
+private enum StarterAvatarActivity { case idle, working, waiting, delivered }
+
+private struct StarterMotionAvatar: View {
+    let atlas: String
+    let size: CGFloat
+    let activity: StarterAvatarActivity
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var frame = 0
+    @State private var previous: StarterAvatarActivity?
+
+    private struct Playback: Equatable {
+        let activity: StarterAvatarActivity
+        let enabled: Bool
+    }
+
+    var body: some View {
+        let playback = Playback(activity: activity, enabled: !reduceMotion && scenePhase == .active)
+        Image(atlas).resizable()
+            .frame(width: size * 4, height: size * 4)
+            .offset(x: -size * CGFloat(frame % 4), y: -size * CGFloat(frame / 4))
+            .frame(width: size, height: size, alignment: .topLeading)
+            .clipped()
+            .task(id: playback) {
+                let completed = previous == .working && activity == .delivered
+                previous = activity
+                frame = activity == .waiting ? 3 : activity == .working ? 4 : 0
+                guard playback.enabled, activity != .waiting else { return }
+                do {
+                    if activity == .working {
+                        while !Task.isCancelled {
+                            for step in 4...11 { frame = step; try await Task.sleep(for: .milliseconds(170)) }
+                        }
+                    } else {
+                        if completed {
+                            for step in 12...15 { frame = step; try await Task.sleep(for: .milliseconds(145)) }
+                        }
+                        while !Task.isCancelled {
+                            frame = 0
+                            try await Task.sleep(for: .milliseconds(3600))
+                            for step in [1, 2, 1] { frame = step; try await Task.sleep(for: .milliseconds(75)) }
+                        }
+                    }
+                } catch { /* The view or playback state changed. */ }
+            }
+    }
+}
+
 struct ConfiguredAgentAvatar: View {
     @Environment(\.locale) private var locale
     let configuration: GatewayConfiguration
@@ -53,17 +101,39 @@ struct ConfiguredAgentAvatar: View {
     let size: CGFloat
     let active: Bool
     var working = false
+    var waiting = false
+    var delivered = false
     var resolveUnconfigured = true
     @State private var picture: UIImage?
 
+    private var runtimeAsset: String? {
+        switch agent?.avatar?.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "xopc:runtime:codex": "agent-runtime-codex"
+        case "xopc:runtime:agy": "agent-runtime-agy"
+        case "xopc:runtime:claude": "agent-runtime-claude"
+        default: nil
+        }
+    }
+
+    private var motionAtlas: String? {
+        if let runtimeAsset { return runtimeAsset + "-motion" }
+        guard let agent, agent.id != "task-router", let name = agent.builtInAvatar,
+              (agent.avatar ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return name + "-motion"
+    }
+
     var body: some View {
         Group {
-            if let picture {
+            if let motionAtlas, active {
+                StarterMotionAvatar(atlas: motionAtlas, size: size,
+                                    activity: waiting ? .waiting : working ? .working : delivered ? .delivered : .idle)
+                    .id(motionAtlas)
+            } else if let picture, motionAtlas == nil {
                 Image(uiImage: picture).resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
                     .modifier(WorkingAvatarPulseModifier(active: active && working))
             } else if agent?.avatar?.hasPrefix("xopc:loopi:") == true {
                 LoopiIcon(size: size, active: active, compact: size < 32, working: working, interactive: false)
-            } else if let name = agent?.builtInAvatar {
+            } else if let name = runtimeAsset ?? agent?.builtInAvatar {
                 Image(name).resizable().scaledToFit().frame(width: size, height: size).clipShape(Circle())
                     .modifier(WorkingAvatarPulseModifier(active: active && working))
             } else if agent != nil {
@@ -79,7 +149,7 @@ struct ConfiguredAgentAvatar: View {
         .accessibilityHidden(true)
         .task(id: ConfiguredAvatarKey(configuration: configuration, agentID: agent?.id, reference: agent?.avatar)) {
             picture = nil
-            guard let agent, !agent.id.isEmpty, agent.avatar?.hasPrefix("xopc:loopi:") != true, resolveUnconfigured || agent.avatar?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return }
+            guard motionAtlas == nil, let agent, !agent.id.isEmpty, agent.avatar?.hasPrefix("xopc:loopi:") != true, resolveUnconfigured || agent.avatar?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return }
             do {
                 let data: Data
                 if let reference = agent.avatar, let url = URL(string: reference), url.scheme == "https" {

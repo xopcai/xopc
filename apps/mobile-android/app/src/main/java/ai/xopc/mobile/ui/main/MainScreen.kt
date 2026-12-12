@@ -383,11 +383,11 @@ private fun AssistantWelcome(viewportHeight: androidx.compose.ui.unit.Dp,
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically)) {
     if (assistantName == null && !standaloneDraft) {
-      LoopiIcon(extent = if (viewportHeight < 620.dp) 88.dp else 108.dp, active = true, interactive = true,
-        modifier = Modifier.testTag("assistant-welcome-loopi"))
+      AgentAvatar(agentAvatar, agentAvatarRef, agentId, if (viewportHeight < 620.dp) 88.dp else 108.dp,
+        active = true, fallbackName = agentName, modifier = Modifier.testTag("assistant-welcome-loopi"))
     } else if (standaloneDraft) {
       if (showQuickSetup && agentName.isNotBlank()) {
-        AgentAvatar(agentAvatar, agentAvatarRef, agentId, 52.dp, active = false, fallbackName = agentName)
+        AgentAvatar(agentAvatar, agentAvatarRef, agentId, 52.dp, active = true, fallbackName = agentName)
       } else {
         val mark = if (MaterialTheme.colorScheme.background.luminance() < 0.2f)
           R.drawable.sidebar_brand_dark else R.drawable.sidebar_brand_light
@@ -5650,6 +5650,15 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             center = {
               ChatHeaderIdentityPill(
                 identity = headerIdentity,
+                avatar = {
+                  androidx.compose.runtime.key(connection.selectedConversationId, headerAgentId) {
+                    AgentAvatar(connection.agentAvatars[headerAgentId], headerAgent?.avatar.orEmpty(), headerAgentId, 24.dp,
+                      active = true, working = connection.activeRunId != null || connection.sending,
+                      waiting = connection.clarification != null || connection.activeSecretRequest != null ||
+                        connection.runProgress.terminalStatus == "suspended",
+                      delivered = connection.runProgress.status in setOf("success", "completed"))
+                  }
+                },
                 onClick = { optionsOpen = true },
               )
             },

@@ -2451,10 +2451,16 @@ struct AssistantView<Dock: View>: View {
                                 .accessibilityIdentifier("chat-header-sidebar")
                         }
                     }
-                    ChatHeaderIdentityButton(identity: chatHeaderIdentity) {
+                    ChatHeaderIdentityButton(identity: chatHeaderIdentity, avatar: ConfiguredAgentAvatar(
+                        configuration: configuration, agent: currentAgent, size: 24,
+                        active: isActive && !sidebarOpen, working: state.isRunActive || state.isSending,
+                        waiting: state.clarification != nil || state.activePendingSecretRequest != nil || state.runProgress.terminalStatus == "suspended",
+                        delivered: state.runProgress.status == "success" || state.runProgress.status == "completed"
+                    )) {
                         sessionSheetDestination = .actions
                         showingSessionActions = true
                     }
+                    .id(conversation?.id)
                     HStack(spacing: 8) {
                         computerTakeoverHeaderButton
                         if let browserStatus = activeBrowserLiveStatus, browserStatus.available,
