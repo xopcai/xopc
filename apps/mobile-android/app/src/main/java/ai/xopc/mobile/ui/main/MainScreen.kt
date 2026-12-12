@@ -56,7 +56,6 @@ import ai.xopc.mobile.gateway.ConversationTarget
 import ai.xopc.mobile.gateway.CameraCaptureStore
 import ai.xopc.mobile.gateway.CameraTakePictureContract
 import ai.xopc.mobile.gateway.ChatAttachment
-import ai.xopc.mobile.gateway.ExecutionDetail
 import ai.xopc.mobile.gateway.TaskWelcomeInfo
 import ai.xopc.mobile.gateway.ProjectWelcomeInfo
 import ai.xopc.mobile.gateway.ProgressHomeAction
@@ -583,9 +582,6 @@ internal fun MainScreen(
   onSaveProgressTask: (String, Int, ProgressTaskEdit) -> Unit = { _, _, _ -> },
   onProgressTaskSearchChange: (String) -> Unit = {},
   onSubmitProgressTaskSearch: () -> Unit = {},
-  onOpenExecution: (String) -> Unit = {},
-  onRetryExecution: () -> Unit = {},
-  onCloseExecution: () -> Unit = {},
   onSaveMessageAsNote: (String) -> Unit = {},
   onReuseMessage: (String) -> Boolean = { false },
   onRegenerateMessage: (String) -> Boolean = { false },
@@ -968,8 +964,6 @@ internal fun MainScreen(
     onRestoreTaskConversation = onRestoreTaskConversation,
     onSaveProgressTask = onSaveProgressTask,
     onSubmitProgressTaskSearch = onSubmitProgressTaskSearch,
-    onOpenExecution = onOpenExecution, onRetryExecution = onRetryExecution,
-    onCloseExecution = onCloseExecution,
     onSaveMessageAsNote = onSaveMessageAsNote, onReuseMessage = onReuseMessage,
     onRegenerateMessage = onRegenerateMessage,
     onLoadMessageMedia = onLoadMessageMedia,
@@ -1208,9 +1202,6 @@ internal fun MainContent(
   onSaveProgressTask: (String, Int, ProgressTaskEdit) -> Unit = { _, _, _ -> },
   onProgressTaskSearchChange: (String) -> Unit = {},
   onSubmitProgressTaskSearch: () -> Unit = {},
-  onOpenExecution: (String) -> Unit = {},
-  onRetryExecution: () -> Unit = {},
-  onCloseExecution: () -> Unit = {},
   onSaveMessageAsNote: (String) -> Unit = {},
   onReuseMessage: (String) -> Boolean = { false },
   onRegenerateMessage: (String) -> Boolean = { false },
@@ -2677,9 +2668,6 @@ internal fun MainContent(
                 onRespondToClarification = onRespondToClarification,
                 onRefreshConnectionWait = onRefreshConnectionWait,
                 onConnectionWaitAction = onConnectionWaitAction,
-                onOpenExecution = onOpenExecution,
-                onRetryExecution = onRetryExecution,
-                onCloseExecution = onCloseExecution,
                 onCopyMessageText = onCopyMessageText,
                 onSaveMessageAsNote = onSaveMessageAsNote,
                 onAskInSideChat = sideChatAskSelection(
@@ -4508,8 +4496,6 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   onRespondToClarification: (ClarificationCommand) -> Unit,
   onRefreshConnectionWait: () -> Unit,
   onConnectionWaitAction: suspend (ai.xopc.mobile.gateway.ConnectionWaitSnapshot, String, String?, String?) -> String?,
-  onOpenExecution: (String) -> Unit,
-  onRetryExecution: () -> Unit, onCloseExecution: () -> Unit,
   onCopyMessageText: (String) -> Unit,
   onSaveMessageAsNote: (String) -> Unit,
   onAskInSideChat: ((String, String) -> Unit)? = null,
@@ -5326,10 +5312,6 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                     messageActionsId = null
                     messageDetailId = actionsMessage.id
                   }
-                  MessageMenuItem(R.string.assistant_execution, R.drawable.action_task_list, "execution") {
-                    messageActionsId = null
-                    onOpenExecution(actionsMessage.id)
-                  }
                   if (codeText.isNotEmpty()) MessageMenuItem(R.string.assistant_copy_code, R.drawable.message_copy, "copy-code") {
                     messageActionsId = null
                     onCopyMessageText(codeText)
@@ -5417,17 +5399,23 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             onStopTask = browserStopTaskAction,
           )
         }
-        if (showStagedProgress) {
+        if (showStagedProgress || showAssistantWaiting) {
           item(key = "assistant-waiting") {
-            AssistantStagesView(progress = connection.runProgress, answerStarted = answerStarted,
+            val activeAgent = connection.agents.firstOrNull { it.id == connection.selectedAgentId }
+            val activeAgentId = activeAgent?.id ?: connection.selectedAgentId
+            val activeAgentName = activeAgent?.let { agentDisplayName(it) } ?: activeAgentId
+            val activeAssistantAppearance = connection.me.agent?.appearance ?: "loopi"
+            LiveExecutionStatusBar(
+              isAssistantChat = isAssistantChat,
+              progress = connection.runProgress,
               connected = connection.realtimeStatus == "connected",
-              paused = connection.clarification != null || connection.activeSecretRequest != null)
-          }
-        } else if (showAssistantWaiting) {
-          item(key = "assistant-waiting") {
-            AssistantWaitingBubble(
-              connected = connection.realtimeStatus == "connected",
-              ambientStatus = connection.runProgress.assistantAmbientStatus,
+              paused = !isAssistantChat && (connection.clarification != null || connection.activeSecretRequest != null),
+              assistantAvatar = connection.me.agentAvatar,
+              assistantAppearance = activeAssistantAppearance,
+              agentAvatar = connection.agentAvatars[activeAgentId],
+              agentAvatarReference = activeAgent?.avatar.orEmpty(),
+              agentId = activeAgentId,
+              agentDisplayName = activeAgentName,
             )
           }
         }
@@ -6161,6 +6149,11 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   if (detailMessage != null) XopcBottomSheet(XopcSheetPreset.Large, onDismissRequest = { messageDetailId = null }) {
     Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f)
       .padding(start = 12.dp, end = 12.dp, bottom = 16.dp).testTag("message-detail-panel")) {
+      XopcSheetHeader(
+        title = stringResource(R.string.assistant_message_detail),
+        onClose = { messageDetailId = null },
+        closeTag = "message-detail-close",
+      )
       Column(modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(messageDetailScroll)
         .testTag("message-detail-scroll")) {
         detailMessage.timestampMs?.let { ts ->
@@ -6181,19 +6174,6 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             { media -> access.playbackUrl(requireNotNull(connection.selectedConversationId), media) }
           })
       }
-    }
-  }
-  if (connection.executionMessageId != null) XopcBottomSheet(XopcSheetPreset.Immersive,
-    onDismissRequest = onCloseExecution, dragHandle = null) {
-    Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f).testTag("execution-sheet")) {
-      XopcSheetHeader(
-        title = stringResource(R.string.assistant_execution),
-        onClose = onCloseExecution,
-        closeTag = "execution-back",
-      )
-      HorizontalDivider()
-      ExecutionDetails(connection.executionDetail, connection.executionLoading, connection.executionError,
-        connection.activeRunId != null, onRetryExecution, openLink, Modifier.weight(1f))
     }
   }
   val downloadPreviewMusic = rememberMusicDownload(generatedMediaAccess)
@@ -6333,116 +6313,6 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
     )
   }
 }
-
-@Composable
-private fun ExecutionDetails(detail: ExecutionDetail?, loading: Boolean, error: Boolean, live: Boolean,
-  onRetry: () -> Unit, onOpenLink: (String) -> Unit, modifier: Modifier = Modifier) {
-  var expandedGroupId by remember(detail?.turnId) { mutableStateOf<String?>(null) }
-  val groups = remember(detail, live) { ExecutionGroups.group(detail?.steps.orEmpty(), live) }
-  LazyColumn(modifier = modifier.fillMaxWidth().testTag("execution-scroll"),
-    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    if (loading && detail == null) item(key = "loading") {
-      BrandLoadingPanel(modifier = Modifier.testTag("execution-loading"))
-    }
-    if (error) item(key = "error") {
-      Column {
-        Text(stringResource(R.string.assistant_execution_error), color = MaterialTheme.colorScheme.error)
-        TextButton(onClick = onRetry, modifier = Modifier.testTag("execution-retry")) {
-          Text(stringResource(R.string.assistant_execution_retry))
-        }
-      }
-    }
-    if (!loading && !error && groups.isEmpty()) item(key = "empty") {
-      Text(stringResource(R.string.assistant_execution_empty))
-    }
-    items(groups, key = { "group-${it.id}" }) { group ->
-      if (group.kind == "progress") {
-        SelectionContainer { Text(group.steps.first().text, style = MaterialTheme.typography.bodyMedium) }
-      } else {
-        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          val canExpand = group.steps.any { it.preview.isNotBlank() || it.failure.isNotBlank() }
-          TextButton(onClick = { if (canExpand) expandedGroupId = if (expandedGroupId == group.id) null else group.id },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("execution-group-${group.id}")) {
-            Text(executionCategoryLabel(group.category) + if (group.steps.size > 1) " · ${group.steps.size}" else "",
-              modifier = Modifier.weight(1f))
-            Text(executionStatusLabel(group.status), color = MaterialTheme.colorScheme.onSurfaceVariant)
-          }
-          if (expandedGroupId == group.id && canExpand) {
-            group.steps.forEachIndexed { index, step ->
-              Column(modifier = Modifier.padding(start = 12.dp)
-                .testTag("execution-detail-${step.id}")) {
-                if (group.steps.size > 1) Text("${index + 1}. ${executionCategoryLabel(group.category)}",
-                  style = MaterialTheme.typography.labelMedium)
-                if (step.preview.isNotBlank()) ExecutionPreview(step.preview, step.id, false, onOpenLink)
-                if (step.failure.isNotBlank()) SelectionContainer {
-                  Text(step.failure, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error)
-                }
-              }
-            }
-          } else if (canExpand) {
-            group.steps.firstOrNull { it.preview.isNotBlank() }?.let { step ->
-              ExecutionPreview(step.preview, step.id, true, onOpenLink)
-            }
-            group.steps.firstOrNull { it.failure.isNotBlank() }?.let { step ->
-              Text(step.failure, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error, maxLines = 2,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
-            }
-          }
-        }
-        HorizontalDivider()
-      }
-    }
-  }
-}
-
-private fun executionPreviewUrl(preview: String): String? {
-  val value = preview.trim()
-  if (value.any(Char::isWhitespace) || value.any { it.code < 0x20 }) return null
-  return runCatching { URI(value) }.getOrNull()?.takeIf {
-    value.startsWith("https://") && !it.host.isNullOrBlank() && it.rawUserInfo == null
-  }?.toString()
-}
-
-@Composable
-private fun ExecutionPreview(preview: String, stepId: String, compact: Boolean,
-  onOpenLink: (String) -> Unit) {
-  val url = remember(preview) { executionPreviewUrl(preview) }
-  if (url != null) TextButton(onClick = { onOpenLink(url) },
-    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("execution-preview-$stepId")) {
-    Text(url, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall,
-      maxLines = if (compact) 2 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
-  } else SelectionContainer {
-    Text(preview, style = MaterialTheme.typography.bodySmall,
-      color = if (compact) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-      maxLines = if (compact) 2 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
-      modifier = Modifier.testTag("execution-preview-$stepId"))
-  }
-}
-
-@Composable
-private fun executionCategoryLabel(category: String): String = stringResource(when (category) {
-  "search" -> R.string.assistant_step_search
-  "read" -> R.string.assistant_step_read
-  "command" -> R.string.assistant_step_command
-  "write", "edit" -> R.string.assistant_step_edit
-  "fetch" -> R.string.assistant_step_fetch
-  "share" -> R.string.assistant_step_share
-  "speech" -> R.string.assistant_step_speech
-  "plan" -> R.string.assistant_step_plan
-  else -> R.string.assistant_step_other
-})
-
-@Composable
-private fun executionStatusLabel(status: String): String = stringResource(when (status) {
-  "running" -> R.string.assistant_step_running
-  "error" -> R.string.assistant_step_error
-  "stopped" -> R.string.assistant_step_stopped
-  else -> R.string.assistant_step_done
-})
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

@@ -50,6 +50,42 @@ data class TurnClaim(
   fun json(): JSONObject = JSONObject().put("type", "endpoint").put("endpointId", endpointId).put("token", token)
 }
 
+data class LiveExecutionStatus(
+  val seq: Int,
+  val phase: String,
+  val text: String,
+  val ambientText: String? = null,
+  val carouselHints: List<String> = emptyList(),
+  val ambientHints: List<String> = emptyList(),
+  val locale: String? = null,
+) {
+  companion object {
+    fun parse(json: JSONObject?): LiveExecutionStatus? {
+      if (json == null) return null
+      val text = json.optString("text").trim()
+      if (text.isEmpty()) return null
+      fun stringList(key: String): List<String> {
+        val arr = json.optJSONArray(key) ?: return emptyList()
+        return buildList {
+          for (i in 0 until arr.length()) {
+            val item = arr.optString(i).trim()
+            if (item.isNotEmpty()) add(item)
+          }
+        }
+      }
+      return LiveExecutionStatus(
+        seq = json.optInt("seq", 0),
+        phase = json.optString("phase", "thinking").ifBlank { "thinking" },
+        text = text,
+        ambientText = json.optString("ambientText").trim().takeIf(String::isNotEmpty),
+        carouselHints = stringList("carouselHints"),
+        ambientHints = stringList("ambientHints"),
+        locale = json.optString("locale").trim().takeIf(String::isNotEmpty),
+      )
+    }
+  }
+}
+
 data class RunStreamEvent(
   val runId: String,
   val conversationId: String,
@@ -64,6 +100,7 @@ data class RunStreamEvent(
   val toolCategory: String? = null,
   val toolAction: String? = null,
   val stage: String? = null,
+  val liveStatus: LiveExecutionStatus? = null,
   val textSurface: String? = null,
   val a2uiSurfaces: List<ChatA2uiSurface> = emptyList(),
 ) {
@@ -92,6 +129,7 @@ data class RunStreamEvent(
         toolCategory = activity?.optString("category")?.takeIf(String::isNotBlank),
         toolAction = activity?.optString("action")?.takeIf(String::isNotBlank),
         stage = (payload.opt("stage") as? String)?.takeIf(String::isNotBlank),
+        liveStatus = LiveExecutionStatus.parse(payload.optJSONObject("liveStatus")),
         textSurface = (payload.opt("textSurface") as? String)?.takeIf(String::isNotBlank),
         a2uiSurfaces = when (event) {
           "ui_surface" -> listOfNotNull(ChatA2uiSurface.stream(payload))

@@ -223,48 +223,42 @@ struct GatewayModelsTests {
         #expect(message.metadata?.sourceContexts?.first?.title == "Release plan")
     }
 
-    @Test func executionDetailGroupsPublicStepsWithoutReasoning() throws {
+    @Test func liveExecutionStatusProjectsHumanReadableLinesForAdaAndAgent() throws {
         let data = Data(#"""
         {
-          "detail": {
-            "turnId": "turn-1",
-            "steps": [
-              { "id": "thought", "kind": "thinking" },
-              { "id": "search-1", "kind": "tool", "category": "search",
-                "preview": "first query", "status": "done" },
-              { "id": "search-2", "kind": "tool", "category": "search",
-                "preview": "second query", "status": "done" },
-              { "id": "open-1", "kind": "tool", "category": "fetch",
-                "preview": "https://example.com/article", "status": "done" },
-              { "id": "failed", "kind": "tool", "category": "fetch",
-                "failure": "Unavailable", "status": "error" }
-            ]
+          "kind": "realtime.event",
+          "payload": {
+            "topic": "run:turn-1",
+            "seq": 2,
+            "event": "tool_start",
+            "data": {
+              "type": "tool_start",
+              "payload": {
+                "toolCallId": "c1",
+                "toolName": "web_fetch",
+                "liveStatus": {
+                  "seq": 2,
+                  "phase": "analyzing",
+                  "text": "正在分析代码仓库 xopcai/xopc",
+                  "ambientText": "正在分析代码仓库",
+                  "carouselHints": ["正在分析代码仓库 xopcai/xopc", "正在梳理项目结构"],
+                  "ambientHints": ["正在分析代码仓库", "正在梳理核心内容"],
+                  "locale": "zh"
+                }
+              }
+            }
           }
         }
         """#.utf8)
 
-        let detail = try JSONDecoder().decode(ExecutionDetailEnvelope.self, from: data).detail
-        let groups = detail.groups(live: false)
+        let frame = try JSONDecoder().decode(RealtimeServerFrame.self, from: data)
+        let event = try #require(frame.runEvent)
+        var progress = AssistantRunProgress(runID: "turn-1")
+        progress.apply(event)
 
-        #expect(detail.turnId == "turn-1")
-        #expect(groups.map(\.category) == ["search", "fetch", "fetch"])
-        #expect(groups.map(\.steps.count) == [2, 1, 1])
-        #expect(groups[0].hasDetails)
-        #expect(groups[0].firstPreview == "first query")
-        #expect(groups[1].steps[0].previewURL?.host == "example.com")
-        #expect(groups[2].status == "error")
-    }
-
-    @Test func executionDetailMarksUnfinishedToolStoppedAfterTurn() throws {
-        let data = Data(#"""
-        { "turnId": "turn-2", "steps": [
-          { "id": "tool-1", "kind": "tool", "category": "read", "status": "running" }
-        ] }
-        """#.utf8)
-        let detail = try JSONDecoder().decode(ExecutionDetail.self, from: data)
-
-        #expect(detail.groups(live: false)[0].status == "stopped")
-        #expect(detail.groups(live: true)[0].status == "running")
+        let zhLocale = Locale(identifier: "zh-Hans")
+        #expect(progress.liveDisplayLines(isAssistant: true, locale: zhLocale) == ["正在分析代码仓库", "正在梳理核心内容"])
+        #expect(progress.liveDisplayLines(isAssistant: false, locale: zhLocale) == ["正在分析代码仓库 xopcai/xopc", "正在梳理项目结构"])
     }
 
     @MainActor @Test func timelineKeepsTurnIdentityForExecutionLookup() throws {

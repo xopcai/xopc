@@ -241,6 +241,7 @@ export class SideChatRunService {
       runId: run.runId,
       conversationId: run.sideChatId,
       channel: 'side-chat',
+      userText: input.content,
     });
     const publish = (event: ReturnType<ChatStreamMapper['start']>[number]) => {
       this.options.publishRealtime(topic, event.type, event);

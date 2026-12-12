@@ -3,8 +3,8 @@ layout: home
 
 hero:
   name: xopc
-  text: Your AI assistant for work and everyday life
-  tagline: "Think things through, get help with tasks, and make time for what matters to you. Set up xopc, then explore conversations, files, tasks, and automations."
+  text: Keep what matters moving.
+  tagline: "Open-source, local-first personal AI agent for work and life. Governed memory, verifiable task delivery, and live browser & Computer Use with one-click takeover—running on your machine across desktop, mobile, and messengers."
   image:
     src: /loopi.svg
     alt: Loopi, your friendly xopc companion

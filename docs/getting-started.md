@@ -1,6 +1,6 @@
 # Get started with xopc
 
-xopc is an AI assistant for work and everyday life. It helps you think things through, handle tasks, and make time for what matters to you. It is open-source, local-first, and runs on a computer you choose. Start with the desktop app, connect one model, then chat with Ada or work directly with files and projects.
+xopc is an open-source, local-first personal AI agent for work and everyday life. It keeps governed memory on your machine, delegates tasks for verifiable deliverables, supports live browser and Computer Use with one-click takeover, and syncs across desktop, mobile, and messengers. Start with the desktop app, connect one model, then talk with Ada or open your workspace for files and projects.
 
 ## Choose a model and a starting point
 
@@ -64,7 +64,9 @@ Some desktop releases also offer experimental **Connect recent work** onboarding
 | Agent | A named agent with its own role, model choices, tools, and workspace | [Agents](./routing-system.md) |
 | Project and Task | Long-running work with an explicit result, status, and next action | [Projects, Tasks, and Notes](./projects-tasks-notes.md) |
 | Automation | A schedule, webhook, or manual trigger that starts work | [Automations](./automations.md) |
-| Channel | Telegram, Weixin, or Feishu access to the same agent | [Channels](./channels/index.md) |
+| Browser & Computer Use | Live built-in browser and desktop screen control with approvals and one-click takeover | [Computer Use](./computer-use.md) |
+| Mobile & Remote access | Pair iOS, Android, or HarmonyOS over embedded P2P `xopc Link` or remote tunnels | [Mobile app](./mobile-app.md) |
+| Channel | WeChat, Feishu/Lark, DingTalk, WeCom, Telegram, Slack, or Discord access to the same agent | [Channels](./channels/index.md) |
 
 
 ## Recommended next steps

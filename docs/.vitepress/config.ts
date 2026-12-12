@@ -5,11 +5,11 @@ const base = '/xopc/'
 
 export default defineConfig({
   title: 'xopc',
-  description: 'An open-source, local-first AI assistant for work and everyday life. Think things through, get help with tasks, and make time for what matters to you.',
+  description: 'Open-source, local-first personal AI agent for work and life. Governed memory, verifiable task delivery, and live browser & Computer Use with one-click takeover.',
   base,
   // Product documentation is published here. Engineering plans and ADRs stay
   // in the repository, but are deliberately excluded from the user site.
-  srcExclude: ['design/**', 'adr/**', 'mobile-reference/**'],
+  srcExclude: ['design/**', 'adr/**', 'mobile-reference/**', 'articles/**'],
   // esbuild 0.28+ errors when downleveling destructuring for Vite's legacy
   // default dev target. Apply the feature override to both Vite transforms and
   // dependency pre-bundling, because docs:dev fails during optimizeDeps.
@@ -32,13 +32,13 @@ export default defineConfig({
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }],
     ['link', { rel: 'apple-touch-icon', sizes: '180x180', href: `${base}apple-touch-icon.png` }],
-    ['meta', { property: 'og:title', content: 'xopc · Your AI assistant for work and everyday life' }],
-    ['meta', { property: 'og:description', content: 'An open-source, local-first AI assistant for work and everyday life. Think things through, get help with tasks, and make time for what matters to you.' }],
+    ['meta', { property: 'og:title', content: 'xopc · Keep what matters moving' }],
+    ['meta', { property: 'og:description', content: 'Open-source, local-first personal AI agent for work and life. Governed memory, verifiable task delivery, and live browser & Computer Use with one-click takeover.' }],
     ['meta', { property: 'og:image', content: `https://xopcai.github.io${base}social-preview.png` }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
-    ['meta', { name: 'twitter:title', content: 'xopc · Your AI assistant for work and everyday life' }],
-    ['meta', { name: 'twitter:description', content: 'An open-source, local-first AI assistant for work and everyday life. Think things through, get help with tasks, and make time for what matters to you.' }],
+    ['meta', { name: 'twitter:title', content: 'xopc · Keep what matters moving' }],
+    ['meta', { name: 'twitter:description', content: 'Open-source, local-first personal AI agent for work and life. Governed memory, verifiable task delivery, and live browser & Computer Use with one-click takeover.' }],
     ['meta', { name: 'twitter:image', content: `https://xopcai.github.io${base}social-preview.png` }],
   ],
   locales: {
@@ -101,6 +101,8 @@ export default defineConfig({
               { text: 'Telegram', link: '/channels/telegram' },
               { text: 'Weixin (WeChat)', link: '/channels/weixin' },
               { text: 'Feishu (Lark)', link: '/channels/feishu' },
+              { text: 'DingTalk', link: '/channels/dingtalk' },
+              { text: 'WeCom', link: '/channels/wecom' },
               { text: 'Slack', link: '/channels/slack' },
               { text: 'Discord', link: '/channels/discord' },
               { text: 'Web console', link: '/channels/webui' }
@@ -164,7 +166,7 @@ export default defineConfig({
     zh: {
       label: '简体中文',
       lang: 'zh-CN',
-      description: '工作与生活中的 AI 助理，帮你理清想法，处理事务，留出时间做自己在意的事。开源、本地优先。',
+      description: '开源、本地优先的个人 AI 助理。透明可治理的长期记忆、可验收的任务交付，以及实时可见、一键接管的浏览器与电脑控制，全端无缝接续。',
       link: '/zh/',
       themeConfig: {
         siteTitle: 'xopc',
@@ -222,6 +224,8 @@ export default defineConfig({
               { text: 'Telegram', link: '/zh/channels/telegram' },
               { text: '微信（Weixin）', link: '/zh/channels/weixin' },
               { text: '飞书（Feishu / Lark）', link: '/zh/channels/feishu' },
+              { text: '钉钉（DingTalk）', link: '/zh/channels/dingtalk' },
+              { text: '企业微信（WeCom）', link: '/zh/channels/wecom' },
               { text: 'Slack', link: '/zh/channels/slack' },
               { text: 'Discord', link: '/zh/channels/discord' },
               { text: '网页控制台', link: '/zh/channels/webui' }

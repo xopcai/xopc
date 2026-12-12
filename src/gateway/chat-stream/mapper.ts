@@ -7,6 +7,7 @@ import { LeadingAssistantReasoningFilter } from '../../session/assistant-reasoni
 import { productDeliveries } from '../../session/compact-history.js';
 import { stripRuntimeContextFromUserContent } from '../../session/user-message-display.js';
 import { createPetFeedback } from './pet-feedback.js';
+import { LiveStatusProjector, type LiveStatusLocale } from './live-status-projector.js';
 import type { ChatStreamEvent, ChatStreamStatus } from './protocol.js';
 import type { TaskUpdateTrigger } from '../../storage/sqlite/session-input-repository.js';
 import type { ToolOutputHub } from '../../realtime/tool-output-hub.js';
@@ -21,6 +22,10 @@ export interface ChatStreamMapperOptions {
   taskTrigger?: TaskUpdateTrigger;
   /** Public text is visible immediately, independently of tool-call classification. */
   textSurface?: 'conversation';
+  /** Optional user turn text used to project human-readable live status copy. */
+  userText?: string;
+  /** Optional explicit locale override for live status copy. */
+  locale?: LiveStatusLocale;
   /** Optional bypass hub for high-frequency streaming tool output. */
   toolOutputHub?: Pick<ToolOutputHub, 'append' | 'finish'>;
 }
@@ -53,8 +58,14 @@ export class ChatStreamMapper {
   private turnDiffRemoved = 0;
   private started = false;
   private ended = false;
+  private readonly statusProjector: LiveStatusProjector;
 
-  constructor(private readonly opts: ChatStreamMapperOptions) {}
+  constructor(private readonly opts: ChatStreamMapperOptions) {
+    this.statusProjector = new LiveStatusProjector({
+      userText: opts.userText,
+      locale: opts.locale,
+    });
+  }
 
   map(input: RuntimeStreamEvent): ChatStreamEvent[] {
     const event = input as { type: string; [key: string]: unknown };
@@ -97,23 +108,32 @@ export class ChatStreamMapper {
           status: event.status === 'error' ? 'error' : 'complete',
           ...(typeof event.message === 'string' && event.message ? { message: event.message } : {}),
         })];
-      case 'user_message':
+      case 'user_message': {
+        const stripped = typeof event.content === 'string'
+          ? stripRuntimeContextFromUserContent(event.content)
+          : undefined;
+        this.statusProjector.observeUserMessage(typeof stripped === 'string' ? stripped : undefined, event.media);
         return [this.make('user_message', { message: userMessageFromEvent(event, this.opts.runId) })];
+      }
       case 'user_transcript':
         return [this.make('user_transcript', { text: String(event.text ?? ''), media: event.media })];
       case 'progress': {
         const completed = typeof event.completed === 'number' ? event.completed : undefined;
         const total = typeof event.total === 'number' ? event.total : undefined;
+        const stage = String(event.stage ?? '');
+        const publicSummary = typeof event.publicSummary === 'string' ? event.publicSummary : undefined;
+        const liveStatus = this.statusProjector.onProgress(stage, publicSummary);
         return [
           this.make('progress', {
-            stage: String(event.stage ?? ''),
+            stage,
             message: String(event.message ?? ''),
             ...(typeof event.detail === 'string' ? { detail: event.detail } : {}),
             ...(typeof event.toolName === 'string' ? { toolName: event.toolName } : {}),
             ...(completed !== undefined ? { completed } : {}),
             ...(total !== undefined ? { total } : {}),
+            ...(liveStatus ? { liveStatus } : {}),
             petFeedback: createPetFeedback('progress', {
-              publicSummary: typeof event.publicSummary === 'string' ? event.publicSummary : undefined,
+              publicSummary,
               progress: { completed, total },
             }),
           }),
@@ -203,9 +223,11 @@ export class ChatStreamMapper {
   start(): ChatStreamEvent[] {
     if (this.started) return [];
     this.started = true;
+    const liveStatus = this.statusProjector.onRunStart();
     return [this.make('run_start', { channel: this.opts.channel,
       ...(this.opts.startsNewBubble ? { startsNewBubble: true } : {}),
-      ...(this.opts.taskTrigger ? { taskTrigger: this.opts.taskTrigger } : {}) })];
+      ...(this.opts.taskTrigger ? { taskTrigger: this.opts.taskTrigger } : {}),
+      liveStatus })];
   }
 
   end(status: ChatStreamStatus, summary?: string): ChatStreamEvent[] {
@@ -254,6 +276,15 @@ export class ChatStreamMapper {
     }
     if (delta?.type === 'thinking_delta' && typeof delta.delta === 'string' && delta.delta) {
       events.push(this.make('thinking_delta', { messageId, delta: delta.delta }));
+      const thinkingStatus = this.statusProjector.onThinkingDelta(delta.delta);
+      if (thinkingStatus) {
+        events.push(this.make('progress', {
+          stage: 'thinking',
+          message: '',
+          liveStatus: thinkingStatus,
+          petFeedback: createPetFeedback('progress'),
+        }));
+      }
     }
     if (!delta) {
       events.push(...this.mapAssistantTextSnapshot(messageId, message));
@@ -307,6 +338,7 @@ export class ChatStreamMapper {
     }
     events.push(...this.mapAssistantTextSnapshot(messageId, message, true));
     events.push(this.make('thinking_end', { messageId }));
+    this.statusProjector.resetThinkingBuffer();
     if (this.turnDiffs.length > 0) {
       events.push(
         this.make('turn_diff', {
@@ -342,6 +374,7 @@ export class ChatStreamMapper {
     const messageId = this.ensureAssistantMessageId();
     const toolName = String(event.toolName ?? 'unknown');
     this.toolCallToMessageId.set(toolCallId, messageId);
+    const liveStatus = this.statusProjector.onToolStart(toolCallId, toolName, event.args);
     const events: ChatStreamEvent[] = [
       this.make('tool_start', {
         ...toolExecutionMetadata(event),
@@ -350,6 +383,7 @@ export class ChatStreamMapper {
         toolName,
         args: event.args,
         activity: resolveToolActivity(toolName, 'running'),
+        ...(liveStatus ? { liveStatus } : {}),
       }),
     ];
     if (toolName === 'exec_command') {
@@ -431,6 +465,25 @@ export class ChatStreamMapper {
         isError: Boolean(event.isError),
       });
     }
+    const details = asRecord(fullResult?.details);
+    let planLiveStatus = undefined;
+    if (toolName === 'update_plan' && details && !event.isError) {
+      const plan = extractTurnPlan(details);
+      if (plan) {
+        planLiveStatus = this.statusProjector.onPlanUpdated(
+          plan.plan.map((item) => ({ title: item.step, status: item.status })),
+        );
+      }
+    } else if (toolName === 'todo' && details && !event.isError) {
+      const items = extractTodoItems(details);
+      if (items) {
+        planLiveStatus = this.statusProjector.onPlanUpdated(
+          items.map((item) => ({ title: item.title, status: item.status })),
+        );
+      }
+    }
+    const postToolStatus = this.statusProjector.onToolEnd(toolCallId, Boolean(event.isError));
+    const liveStatus = planLiveStatus ?? postToolStatus;
     const events: ChatStreamEvent[] = [
       this.make('tool_end', {
         ...toolExecutionMetadata(event),
@@ -439,6 +492,7 @@ export class ChatStreamMapper {
         toolName,
         status: event.isError ? 'error' : 'success',
         activity: resolveToolActivity(toolName, event.isError ? 'failed' : 'completed', fullResult),
+        ...(liveStatus ? { liveStatus } : {}),
         result,
         deliveries: event.isError ? undefined : productDeliveries(fullResult),
         errorMessage: event.isError ? result?.text ?? extractText(result?.content) : undefined,
@@ -446,7 +500,6 @@ export class ChatStreamMapper {
     ];
     // Derived semantic events still use the complete in-process result. Only the
     // realtime `tool_end` copy above is bounded.
-    const details = asRecord(fullResult?.details);
     if (toolName === 'text_to_speech' && !event.isError && details) {
       const media = Array.isArray(details.media) ? details.media : [];
       const audio = media

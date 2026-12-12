@@ -36,7 +36,6 @@ export struct XopcChatMessageContent {
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
   @Event onFillDraft: (text: string) => void = (_text: string): void => {};
   @Event onShowMore: (row: XopcChatRow) => void = (_row: XopcChatRow): void => {};
-  @Event onShowExecution: (row: XopcChatRow) => void = (_row: XopcChatRow): void => {};
   @Param activeSchedule: XopcChatSchedule | null = null;
   @Param draftSchedule: XopcChatSchedule | null = null;
   @Param scheduleLoaded: boolean = false;
@@ -111,7 +110,7 @@ export struct XopcChatMessageContent {
     Column({ space: this.showPreview ? 2 : 8 }) {
       if (this.row.role === 'assistant' && this.row.live && this.showWaiting && !chatAnswerStarted(this.row)) {
         XopcChatStepsView({ row: this.row,
-          animateDots: this.connection === 'connected' && this.animateStreaming, onShowDetail: this.onShowExecution })
+          animateDots: this.connection === 'connected' && this.animateStreaming })
       }
       if (this.showFailure && this.row.outcome?.status === 'failed') {
         Text($r('app.string.chat_response_failed')).fontSize(13).fontColor(this.colors.danger)

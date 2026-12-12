@@ -1,13 +1,19 @@
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
-import { XopcChatBlock, XopcChatRow } from '../model/chat';
+import { XopcChatRow } from '../model/chat';
 import {
-  chatLiveStages,
+  chatAgentLiveStatusKey,
   chatAssistantAmbientStatus,
+  chatLiveDisplayLines,
   chatStageStatus,
   XopcAssistantAmbientStatus,
 } from '../common/chatLiveActivity';
+import { XopcAssistantAvatar } from './AssistantAvatar';
 
-function ambientStatusResource(key: string): Resource {
+const LIVE_STATUS_MIN_DWELL_MS: number = 1200;
+const LIVE_STATUS_CAROUSEL_MS: number = 4000;
+const LIVE_STATUS_TRANSITION_MS: number = 220;
+
+function fallbackStatusResource(key: string): Resource {
   switch (key) {
     case 'assistant_ambient_computer': return $r('app.string.assistant_ambient_computer');
     case 'assistant_ambient_browser': return $r('app.string.assistant_ambient_browser');
@@ -21,6 +27,25 @@ function ambientStatusResource(key: string): Resource {
     case 'assistant_ambient_materials': return $r('app.string.assistant_ambient_materials');
     case 'assistant_ambient_content': return $r('app.string.assistant_ambient_content');
     case 'assistant_ambient_working': return $r('app.string.assistant_ambient_working');
+    case 'agent_live_preparing_tools': return $r('app.string.agent_live_preparing_tools');
+    case 'agent_live_computer': return $r('app.string.agent_live_computer');
+    case 'agent_live_browser': return $r('app.string.agent_live_browser');
+    case 'agent_live_image': return $r('app.string.agent_live_image');
+    case 'agent_live_music': return $r('app.string.agent_live_music');
+    case 'agent_live_video': return $r('app.string.agent_live_video');
+    case 'agent_live_delegate': return $r('app.string.agent_live_delegate');
+    case 'agent_live_memory': return $r('app.string.agent_live_memory');
+    case 'agent_live_search': return $r('app.string.agent_live_search');
+    case 'agent_live_webpage': return $r('app.string.agent_live_webpage');
+    case 'agent_live_code': return $r('app.string.agent_live_code');
+    case 'agent_live_read': return $r('app.string.agent_live_read');
+    case 'agent_live_edit': return $r('app.string.agent_live_edit');
+    case 'agent_live_command': return $r('app.string.agent_live_command');
+    case 'agent_live_plan': return $r('app.string.agent_live_plan');
+    case 'agent_live_tool': return $r('app.string.agent_live_tool');
+    case 'agent_live_responding': return $r('app.string.agent_live_responding');
+    case 'agent_live_retrying': return $r('app.string.agent_live_retrying');
+    case 'agent_live_thinking': return $r('app.string.agent_live_thinking');
     default: return $r('app.string.chat_steps_working');
   }
 }
@@ -32,67 +57,227 @@ export struct XopcChatStepsView {
   @Param animateDots: boolean = true;
   @Param staged: boolean = false;
   @Param paused: boolean = false;
-  @Event onShowDetail: (row: XopcChatRow) => void = (_row: XopcChatRow): void => {};
-  @Computed get stages(): XopcChatBlock[] { return this.staged ? chatLiveStages(this.row) : []; }
-  @Computed get stageStatus(): string { return this.staged ? (this.paused ? 'waiting' : chatStageStatus(this.row)) : ''; }
+  @Param agentId: string = '';
+  @Param agentAppearance: string = 'loopi';
+  @Param agentAvatarReference: string = '';
+  @Param agentFallbackLabel: string = '';
+  @Param agentRevision: number = 0;
+
+  @Local displayedText: string = '';
+  @Local exitingText: string = '';
+  @Local enterOffsetY: number = 0;
+  @Local enterOpacity: number = 1;
+  @Local exitOffsetY: number = 0;
+  @Local exitOpacity: number = 0;
+  @Local shimmerGlow: boolean = false;
+
+  private lastSwitchMs: number = 0;
+  private pendingTimer: number = -1;
+  private carouselTimer: number = -1;
+  private exitTimer: number = -1;
+  private carouselIndex: number = 0;
+  private mounted: boolean = false;
+
+  @Computed get stageStatus(): string {
+    return this.staged ? (this.paused ? 'waiting' : chatStageStatus(this.row)) : '';
+  }
+
+  @Computed get isActivelyRunning(): boolean {
+    return !this.stageStatus;
+  }
+
   @Computed get ambientStatus(): XopcAssistantAmbientStatus | undefined {
     return this.staged ? undefined : chatAssistantAmbientStatus(this.row);
   }
 
-  build() {
-    Column({ space: 8 }) {
-      if (this.staged) {
-        ForEach(this.stages, (stage: XopcChatBlock) => {
-          Text(stage.text).id('chat-stage-' + stage.id).fontSize(13).lineHeight(20)
-            .fontColor(this.colors.secondary).width('100%').textAlign(TextAlign.Start)
-        }, (stage: XopcChatBlock): string => stage.id)
-      }
-      if (this.stageStatus) {
-        Text(this.stageStatus === 'failed' ? $r('app.string.chat_response_failed')
-          : this.stageStatus === 'waiting' ? $r('app.string.chat_response_waiting') : $r('app.string.chat_response_interrupted'))
-          .fontSize(13).fontColor(this.stageStatus === 'failed' ? this.colors.danger : this.colors.secondary)
-          .width('100%').textAlign(TextAlign.Start)
-      } else {
-        Row({ space: 8 }) {
-          Row({ space: 6 }) {
-            ForEach([0, 1, 2], (index: number) => {
-              XopcWaitingDot({ dotIndex: index, animate: this.animateDots })
-            }, (index: number): string => index.toString())
-          }
-          if (this.ambientStatus) {
-            Row({ space: 5 }) {
-              Text(this.ambientStatus.emoji).fontSize(13).accessibilityLevel('no')
-              Text(ambientStatusResource(this.ambientStatus.key))
-                .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
-                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            }.alignItems(VerticalAlign.Center)
-          }
-        }.id('chat-waiting-dots-' + this.row.id)
-          .constraintSize({ minWidth: 72, minHeight: 44 })
-          .padding({ left: this.ambientStatus ? 14 : 12, right: this.ambientStatus ? 14 : 12, top: 10, bottom: 10 })
-          .justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
-          .borderRadius(this.colors.corner(22)).backgroundColor(this.colors.input)
-          .accessibilityText(this.ambientStatus ? ambientStatusResource(this.ambientStatus.key) : $r('app.string.chat_steps_working'))
-      }
-    }.id('chat-waiting-' + this.row.id).width('100%').alignItems(HorizontalAlign.Start)
+  @Computed get fallbackResource(): Resource {
+    if (!this.staged) {
+      return fallbackStatusResource(this.ambientStatus?.key || 'agent_live_thinking');
+    }
+    return fallbackStatusResource(chatAgentLiveStatusKey(this.row));
   }
-}
 
-@ComponentV2
-struct XopcWaitingDot {
-  @Local colors: XopcThemeColors = appThemeColors;
-  @Param dotIndex: number = 0;
-  @Param animate: boolean = true;
-  @Local lifted: boolean = false;
-  @Monitor('animate') onAnimationChange(): void { this.lifted = this.animate; }
+  @Computed get serverLines(): string[] {
+    if (!this.isActivelyRunning) return [];
+    return chatLiveDisplayLines(this.row, !this.staged, '');
+  }
+
+  @Computed get serverSignature(): string {
+    return this.serverLines.join('\u001f');
+  }
+
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.syncDisplayedText(true);
+    this.syncCarousel();
+    this.shimmerGlow = this.animateDots && this.isActivelyRunning;
+  }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.clearTimers();
+  }
+
+  @Monitor('serverSignature', 'stageStatus')
+  onStatusSourceChange(): void {
+    this.syncDisplayedText(false);
+    this.syncCarousel();
+  }
+
+  @Monitor('animateDots', 'stageStatus')
+  onAnimationModeChange(): void {
+    this.shimmerGlow = this.animateDots && this.isActivelyRunning;
+    this.syncCarousel();
+  }
+
+  private clearTimers(): void {
+    if (this.pendingTimer !== -1) { clearTimeout(this.pendingTimer); this.pendingTimer = -1; }
+    if (this.carouselTimer !== -1) { clearInterval(this.carouselTimer); this.carouselTimer = -1; }
+    if (this.exitTimer !== -1) { clearTimeout(this.exitTimer); this.exitTimer = -1; }
+  }
+
+  private syncDisplayedText(immediate: boolean): void {
+    const target = this.serverLines[0] || '';
+    if (!target) {
+      if (this.pendingTimer !== -1) { clearTimeout(this.pendingTimer); this.pendingTimer = -1; }
+      this.displayedText = '';
+      this.exitingText = '';
+      return;
+    }
+    this.scheduleTransition(target, immediate || !this.displayedText);
+  }
+
+  private syncCarousel(): void {
+    if (this.carouselTimer !== -1) { clearInterval(this.carouselTimer); this.carouselTimer = -1; }
+    this.carouselIndex = 0;
+    if (!this.animateDots || !this.isActivelyRunning || this.serverLines.length <= 1) return;
+    this.carouselTimer = setInterval((): void => {
+      if (!this.mounted || this.serverLines.length <= 1) return;
+      this.carouselIndex = (this.carouselIndex + 1) % this.serverLines.length;
+      const next = this.serverLines[this.carouselIndex];
+      if (next) this.scheduleTransition(next, false);
+    }, LIVE_STATUS_CAROUSEL_MS);
+  }
+
+  private scheduleTransition(target: string, immediate: boolean): void {
+    const trimmed = target.trim();
+    if (!trimmed || trimmed === this.displayedText) return;
+    if (this.pendingTimer !== -1) { clearTimeout(this.pendingTimer); this.pendingTimer = -1; }
+    const elapsed = Date.now() - this.lastSwitchMs;
+    if (!immediate && this.lastSwitchMs > 0 && elapsed < LIVE_STATUS_MIN_DWELL_MS) {
+      this.pendingTimer = setTimeout((): void => {
+        this.pendingTimer = -1;
+        if (this.mounted) this.commitTransition(trimmed);
+      }, LIVE_STATUS_MIN_DWELL_MS - elapsed);
+      return;
+    }
+    this.commitTransition(trimmed);
+  }
+
+  private commitTransition(nextText: string): void {
+    if (nextText === this.displayedText) return;
+    const previous = this.displayedText;
+    this.lastSwitchMs = Date.now();
+    if (!previous || !this.animateDots) {
+      this.exitingText = '';
+      this.displayedText = nextText;
+      this.enterOffsetY = 0;
+      this.enterOpacity = 1;
+      return;
+    }
+    if (this.exitTimer !== -1) { clearTimeout(this.exitTimer); this.exitTimer = -1; }
+    this.exitingText = previous;
+    this.exitOffsetY = 0;
+    this.exitOpacity = 1;
+    this.displayedText = nextText;
+    this.enterOffsetY = 8;
+    this.enterOpacity = 0;
+    this.getUIContext().animateTo({ duration: LIVE_STATUS_TRANSITION_MS, curve: Curve.EaseOut }, (): void => {
+      this.exitOffsetY = -8;
+      this.exitOpacity = 0;
+      this.enterOffsetY = 0;
+      this.enterOpacity = 1;
+    });
+    this.exitTimer = setTimeout((): void => {
+      this.exitTimer = -1;
+      if (this.mounted) this.exitingText = '';
+    }, LIVE_STATUS_TRANSITION_MS + 20);
+  }
+
+  @Builder
+  statusText(content: ResourceStr, color: ResourceColor, enableMarquee: boolean) {
+    Text(content)
+      .fontSize(14)
+      .lineHeight(20)
+      .fontColor(color)
+      .maxLines(1)
+      .textOverflow({ overflow: enableMarquee ? TextOverflow.MARQUEE : TextOverflow.Ellipsis })
+      .marqueeOptions({
+        start: enableMarquee,
+        fromStart: true,
+        step: 4,
+        loop: -1,
+        delay: 1200,
+        fadeout: true,
+        marqueeStartPolicy: MarqueeStartPolicy.DEFAULT,
+      })
+      .width('100%')
+      .textAlign(TextAlign.Start)
+  }
+
   build() {
-    Circle().width(7).height(7).fill(this.colors.secondary)
-      .opacity(this.animate && this.lifted ? 0.85 : 0.4)
-      .translate({ y: this.animate && this.lifted ? -3 : 0 })
-      .scale({ x: this.animate && this.lifted ? 1.08 : 0.92, y: this.animate && this.lifted ? 1.08 : 0.92 })
-      .animation({ duration: this.animate ? 600 : 0, curve: Curve.EaseInOut,
-        delay: this.animate ? this.dotIndex * 150 : 0, iterations: this.animate ? -1 : 1, playMode: PlayMode.Alternate })
-      .onAppear((): void => { this.lifted = this.animate; })
-      .accessibilityLevel('no')
+    Row({ space: 10 }) {
+      XopcAssistantAvatar({
+        extent: 22,
+        activePage: this.animateDots,
+        agentId: this.agentId,
+        appearance: this.agentAppearance,
+        avatarReference: this.agentAvatarReference,
+        fallbackLabel: this.agentFallbackLabel,
+        revision: this.agentRevision,
+        compact: true,
+        working: this.isActivelyRunning,
+      })
+      if (this.stageStatus) {
+        this.statusText(
+          this.stageStatus === 'failed'
+            ? $r('app.string.chat_response_failed')
+            : this.stageStatus === 'waiting'
+              ? $r('app.string.chat_response_waiting')
+              : $r('app.string.chat_response_interrupted'),
+          this.stageStatus === 'failed' ? this.colors.danger : this.colors.secondary,
+          false,
+        )
+      } else {
+        Stack({ alignContent: Alignment.Start }) {
+          if (this.exitingText) {
+            this.statusText(this.exitingText, this.colors.secondary, false)
+              .translate({ y: this.exitOffsetY })
+              .opacity(this.exitOpacity)
+          }
+          this.statusText(
+            this.displayedText || this.fallbackResource,
+            this.colors.secondary,
+            this.animateDots,
+          )
+            .translate({ y: this.enterOffsetY })
+            .opacity(this.enterOpacity * (this.animateDots && this.shimmerGlow ? 0.56 : 1.0))
+            .animation({
+              duration: this.animateDots ? 1050 : 0,
+              curve: Curve.EaseInOut,
+              iterations: this.animateDots ? -1 : 1,
+              playMode: PlayMode.Alternate,
+            })
+        }
+        .layoutWeight(1)
+        .constraintSize({ minHeight: 22 })
+        .clip(true)
+      }
+    }
+    .id('chat-waiting-' + this.row.id)
+    .width('100%')
+    .padding({ top: 6, bottom: 6 })
+    .alignItems(VerticalAlign.Center)
+    .accessibilityText(this.displayedText || this.fallbackResource)
   }
 }
