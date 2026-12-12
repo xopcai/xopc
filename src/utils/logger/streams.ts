@@ -25,11 +25,19 @@ export function getLogPath(type: 'app' | 'error' | 'audit' | 'access' = 'app', d
 }
 
 /**
- * Ensure log directory exists
+ * Ensure log directory exists. Returns false when the directory cannot be created
+ * so callers can degrade to console-only logging instead of crashing process startup.
  */
-function ensureLogDir(): void {
-  if (!existsSync(config.logDir)) {
-    mkdirSync(config.logDir, { recursive: true });
+function ensureLogDir(): boolean {
+  try {
+    if (!existsSync(config.logDir)) {
+      mkdirSync(config.logDir, { recursive: true });
+    }
+    return true;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`[Logger] Failed to initialize log directory "${config.logDir}": ${message}\n`);
+    return false;
   }
 }
 
@@ -37,7 +45,11 @@ function ensureLogDir(): void {
  * Create log stream
  */
 function createLogStream(filePath: string): ReturnType<typeof createWriteStream> {
-  return createWriteStream(filePath, { flags: 'a', encoding: 'utf-8' });
+  const stream = createWriteStream(filePath, { flags: 'a', encoding: 'utf-8' });
+  stream.on('error', (err) => {
+    process.stderr.write(`[Logger] File log stream error (${filePath}): ${err.message}\n`);
+  });
+  return stream;
 }
 
 /** Push parsed Pino lines to live realtime subscribers when any are connected. */
@@ -61,8 +73,6 @@ function createLiveEmitStream(): DestinationStream {
  * Initialize and get all output streams
  */
 export function initializeStreams(): Array<{ stream: DestinationStream | NodeJS.WriteStream; level: LogLevel }> {
-  ensureLogDir();
-  
   const streams: Array<{ stream: DestinationStream | NodeJS.WriteStream; level: LogLevel }> = [];
 
   streams.push({
@@ -77,22 +87,35 @@ export function initializeStreams(): Array<{ stream: DestinationStream | NodeJS.
     });
   }
 
-  if (config.fileOutput) {
-    const appStream = createLogStream(getLogPath('app'));
-    fileStreams.push(appStream);
-    streams.push({
-      stream: appStream as unknown as DestinationStream,
-      level: config.level,
-    });
-  }
+  const wantsFileStreams = config.fileOutput || config.errorFileOutput;
+  if (wantsFileStreams && ensureLogDir()) {
+    if (config.fileOutput) {
+      try {
+        const appStream = createLogStream(getLogPath('app'));
+        fileStreams.push(appStream);
+        streams.push({
+          stream: appStream as unknown as DestinationStream,
+          level: config.level,
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`[Logger] Failed to open app log file: ${message}\n`);
+      }
+    }
 
-  if (config.errorFileOutput) {
-    const errorStream = createLogStream(getLogPath('error'));
-    fileStreams.push(errorStream);
-    streams.push({
-      stream: errorStream as unknown as DestinationStream,
-      level: 'error',
-    });
+    if (config.errorFileOutput) {
+      try {
+        const errorStream = createLogStream(getLogPath('error'));
+        fileStreams.push(errorStream);
+        streams.push({
+          stream: errorStream as unknown as DestinationStream,
+          level: 'error',
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`[Logger] Failed to open error log file: ${message}\n`);
+      }
+    }
   }
 
   return streams;

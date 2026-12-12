@@ -13,7 +13,7 @@ export function getWorkspacePath(customPath?: string): string {
 export function createPathResolver(extensionDir: string, workspaceDir: string) {
   return (input: string): string => {
     if (input.startsWith('~')) {
-      return input.replace('~', process.env.HOME || '');
+      return input.replace(/^~/, homedir());
     }
     if (input.startsWith('.')) {
       return resolve(extensionDir, input);
@@ -30,7 +30,7 @@ export function createPathResolver(extensionDir: string, workspaceDir: string) {
  */
 export function resolveToCwd(path: string, cwd: string): string {
   if (path.startsWith('~')) {
-    return path.replace(/^~/, process.env.HOME || process.env.USERPROFILE || '');
+    return path.replace(/^~/, homedir());
   }
   if (isAbsolute(path)) {
     return path;

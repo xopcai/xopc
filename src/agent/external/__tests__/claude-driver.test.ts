@@ -40,6 +40,7 @@ const argValue = (flag) => {
 
 const isFork = process.argv.includes('--fork-session');
 const resumed = argValue('--resume');
+const permissionPromptTool = argValue('--permission-prompt-tool');
 let sessionId = isFork ? 'claude-session-forked-2' : (resumed || 'claude-session-1');
 let currentModel = argValue('--model') || 'claude-sonnet-4-6';
 let currentPerm = argValue('--permission-mode') || 'bypassPermissions';
@@ -135,30 +136,66 @@ rl.on('line', async (line) => {
       : (Array.isArray(content) ? content.map((b) => b.text || '').join('') : '');
 
     if (text.includes('ask-tool')) {
-      const approval = await askHost('can_use_tool', {
-        tool_name: 'Bash',
-        input: { command: 'npm test', description: 'Run unit tests' },
-      });
-      recordLog({ event: 'approval_reply', approval });
       const toolId = 'toolu_bash_1';
-      send({
-        type: 'assistant',
-        session_id: sessionId,
-        message: {
-          content: [
-            { type: 'tool_use', id: 'toolu_todo_1', name: 'TodoWrite', input: { todos: [{ content: 'Run tests', status: 'in_progress' }] } },
-            { type: 'tool_use', id: toolId, name: 'Bash', input: { command: 'npm test' } },
+      if (permissionPromptTool !== 'stdio') {
+        send({
+          type: 'assistant',
+          session_id: sessionId,
+          message: {
+            content: [{ type: 'tool_use', id: toolId, name: 'Bash', input: { command: 'npm test' } }],
+          },
+        });
+        send({
+          type: 'user',
+          session_id: sessionId,
+          message: {
+            content: [{ type: 'tool_result', tool_use_id: toolId, content: 'This command requires approval', is_error: true }],
+          },
+        });
+      } else {
+        const approval = await askHost('can_use_tool', {
+          tool_name: 'Bash',
+          input: { command: 'npm test', description: 'Run unit tests' },
+        });
+        recordLog({ event: 'approval_reply', approval });
+        send({
+          type: 'assistant',
+          session_id: sessionId,
+          message: {
+            content: [
+              { type: 'tool_use', id: 'toolu_todo_1', name: 'TodoWrite', input: { todos: [{ content: 'Run tests', status: 'in_progress' }] } },
+              { type: 'tool_use', id: toolId, name: 'Bash', input: { command: 'npm test' } },
+            ],
+          },
+        });
+        send({
+          type: 'user',
+          session_id: sessionId,
+          message: {
+            content: [{ type: 'tool_result', tool_use_id: toolId, content: 'All passed', is_error: false }],
+          },
+          tool_use_result: { stdout: 'All passed', stderr: '' },
+        });
+      }
+    }
+
+    if (text.includes('ask-question') && permissionPromptTool === 'stdio') {
+      const reply = await askHost('can_use_tool', {
+        tool_name: 'AskUserQuestion',
+        input: {
+          questions: [
+            {
+              header: 'Color',
+              question: 'Which color do you prefer?',
+              options: [
+                { label: 'Red', description: 'Pick red' },
+                { label: 'Blue', description: 'Pick blue' },
+              ],
+            },
           ],
         },
       });
-      send({
-        type: 'user',
-        session_id: sessionId,
-        message: {
-          content: [{ type: 'tool_result', tool_use_id: toolId, content: 'All passed', is_error: false }],
-        },
-        tool_use_result: { stdout: 'All passed', stderr: '' },
-      });
+      recordLog({ event: 'question_reply', reply });
     }
 
     send({
@@ -294,6 +331,11 @@ it('streams Claude Code turns, bridges tool approvals, reuses warm pooled proces
   const logsBeforeFork = readFileSync(logPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   const spawnsBeforeFork = logsBeforeFork.filter((e) => e.event === 'spawn');
   expect(spawnsBeforeFork).toHaveLength(1);
+  expect(spawnsBeforeFork[0].argv).toEqual(
+    expect.arrayContaining(['--permission-prompt-tool', 'stdio']),
+  );
+  const promptToolIdx = spawnsBeforeFork[0].argv.indexOf('--permission-prompt-tool');
+  expect(spawnsBeforeFork[0].argv[promptToolIdx + 1]).toBe('stdio');
   expect(logsBeforeFork.some((e) => e.event === 'in' && e.msg?.request?.subtype === 'set_model' && e.msg?.request?.model === 'claude-opus-4-6')).toBe(true);
 
   // Fork session and verify `--resume <id> --fork-session` rotates to the new native session id
@@ -325,4 +367,76 @@ it('streams Claude Code turns, bridges tool approvals, reuses warm pooled proces
     .prepare('SELECT native_session_id FROM external_agent_session_bindings WHERE transcript_id = ?')
     .get(forkedConv.transcriptId!) as { native_session_id: string } | undefined;
   expect(bindingRow?.native_session_id).toBe('claude-session-forked-2');
+});
+
+it('handles AskUserQuestion via can_use_tool in full_access mode and denies when cancelled', async () => {
+  root = mkdtempSync(join(tmpdir(), 'xopc-claude-question-'));
+  const logPath = join(root, 'claude.log');
+  const bin = createFakeClaudeBinary(root, logPath);
+  openXopcDatabase({ path: join(root, 'xopc.db') });
+  initializeTestAgentCatalog({
+    defaults: {
+      models: { chat: { primary: 'openai/gpt-5', fallbacks: [] }, intents: {} },
+      skills: { mode: 'all-enabled', exclude: [] },
+      tools: {},
+      runtime: {},
+    },
+    agents: [
+      { id: 'main', enabled: true, profile: { name: 'Main' } },
+      { id: 'claude-agent', enabled: true, execution: { kind: 'claude', binaryPath: bin, permissionMode: 'full_access' }, profile: { name: 'Claude Code' } },
+    ],
+  });
+  const project = new ProjectStore().create({ name: 'Claude Question Project', workspaceRoot: root });
+  const conv = createConversation({ agentId: 'claude-agent', projectId: project.id }, root);
+
+  for await (const ev of runExternalProjectTurn({
+    conversationId: conv.key,
+    transcriptId: conv.transcriptId!,
+    agentId: 'claude-agent',
+    execution: { kind: 'claude', binaryPath: bin, permissionMode: 'full_access' },
+    runId: 'claude-q-answer',
+    content: 'Please ask-question now',
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  })) {
+    if (ev.type === 'clarify_request' && typeof ev.requestId === 'string') {
+      resolveExternalInteraction({
+        id: ev.requestId,
+        expectedVersion: 1,
+        action: 'answer',
+        response: { choiceId: 'Red' },
+      });
+    }
+  }
+
+  for await (const ev of runExternalProjectTurn({
+    conversationId: conv.key,
+    transcriptId: conv.transcriptId!,
+    agentId: 'claude-agent',
+    execution: { kind: 'claude', binaryPath: bin, permissionMode: 'full_access' },
+    runId: 'claude-q-cancel',
+    content: 'Please ask-question again',
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  })) {
+    if (ev.type === 'clarify_request' && typeof ev.requestId === 'string') {
+      resolveExternalInteraction({
+        id: ev.requestId,
+        expectedVersion: 1,
+        action: 'cancel',
+      });
+    }
+  }
+
+  const logs = readFileSync(logPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const replies = logs.filter((e) => e.event === 'question_reply').map((e) => e.reply);
+  expect(replies).toHaveLength(2);
+  expect(replies[0]).toMatchObject({
+    behavior: 'allow',
+    updatedInput: { answers: { 'Which color do you prefer?': 'Red' } },
+  });
+  expect(replies[1]).toEqual({
+    behavior: 'deny',
+    message: 'User cancelled question.',
+  });
 });

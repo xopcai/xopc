@@ -370,6 +370,7 @@ export const claudeExternalDriver: ExternalAgentDriver = {
           ? toolInput.questions.map(claudeRecord).filter((q): q is ClaudeRecord => Boolean(q))
           : [];
         const answers: Record<string, string> = {};
+        let cancelled = false;
         for (const q of questions) {
           const prompt = text(q.question).trim();
           if (!prompt) continue;
@@ -390,14 +391,19 @@ export const claudeExternalDriver: ExternalAgentDriver = {
             ...(choices.length > 0 ? { choices } : {}),
             allowFreeText: true,
           });
-          if (res.kind === 'question' && !res.cancelled) {
-            const answer = (
-              choices.length > 0 && res.choiceId
-                ? res.choiceId
-                : (res.text ?? res.choiceId ?? '')
-            ).trim();
-            if (answer) answers[prompt] = answer;
+          if (res.kind !== 'question' || res.cancelled) {
+            cancelled = true;
+            break;
           }
+          const answer = (
+            choices.length > 0 && res.choiceId
+              ? res.choiceId
+              : (res.text ?? res.choiceId ?? '')
+          ).trim();
+          if (answer) answers[prompt] = answer;
+        }
+        if (cancelled) {
+          return { behavior: 'deny', message: 'User cancelled question.' };
         }
         return {
           behavior: 'allow',
@@ -705,6 +711,8 @@ export const claudeExternalDriver: ExternalAgentDriver = {
         const cliArgs: string[] = [
           '--permission-mode',
           effectivePermissionMode,
+          '--permission-prompt-tool',
+          'stdio',
         ];
         if (requestedModel) cliArgs.push('--model', requestedModel);
         if (requestedEffort && requestedEffort !== 'off') cliArgs.push('--effort', requestedEffort);

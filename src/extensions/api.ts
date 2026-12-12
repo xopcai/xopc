@@ -37,6 +37,7 @@ import {
 } from './types/hooks.js';
 import type { Config } from '../config/config-surface.js';
 import type { Config as SchemaConfig } from '../config/schema.js';
+import { homedir } from 'node:os';
 import { resolve, isAbsolute } from 'path';
 import { EventEmitter } from 'events';
 import { createLogger } from '../utils/logger.js';
@@ -574,7 +575,7 @@ export function createExtensionLogger(prefix: string): ExtensionLogger {
 export function createPathResolver(extensionDir: string, workspaceDir: string) {
   return (input: string): string => {
     if (input.startsWith('~')) {
-      return input.replace('~', process.env.HOME || '');
+      return input.replace(/^~/, homedir());
     }
     if (input.startsWith('.')) {
       return resolve(extensionDir, input);
