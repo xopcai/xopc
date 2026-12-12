@@ -38,6 +38,7 @@ vi.mock('../../providers/index.js', () => ({
   resolveModel: () => ({ provider: 'test', id: 'model', baseUrl: 'http://localhost:1234', contextWindow: 10000, api: 'test' }),
 }));
 vi.mock('../../providers/extension-stream-bridge.js', () => ({ createExtensionAwareStreamFn: () => vi.fn() }));
+vi.mock('../../memory-store/index.js', () => ({ extractMarkdownMemoryFromTranscript: vi.fn() }));
 
 const id = '4dffa204-0300-4d2d-89ce-55305490c550';
 describe('learning worker integration', () => {
