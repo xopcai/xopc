@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { LockKeyhole, X } from 'lucide-react';
+import { ExternalLink, LockKeyhole, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 
 import { Button } from '@/components/ui/button';
@@ -20,19 +20,31 @@ type Setup = {
   source?: string;
   resumeObjective?: string;
   summary?: string;
-  missingSteps?: string[];
-  readiness?: {
-    model: { ref?: string };
-    devices: Array<{ id: string; name: string; enabled: boolean }>;
-    localDiscovery: Array<{ serial?: string; name: string; state: string }>;
-  };
+  settingsPath?: string;
   endpoints?: Array<{ endpointId: string; displayName: string }>;
 };
 
-const MANAGED_SCENES = new Set(['models', 'web_search', 'voice', 'channels', 'computer']);
-const LEGACY_SCENES = new Set(['browser']);
+const MANAGED_SCENE_REDIRECTS: Record<string, (conversationId: string) => string> = {
+  models: (conversationId) => (
+    conversationId
+      ? `/settings/capabilities/models?returnTo=${encodeURIComponent(`/chat/${encodeURIComponent(conversationId)}`)}`
+      : '/settings/capabilities/models'
+  ),
+  web_search: () => '/settings/capabilities/search',
+  voice: (conversationId) => (
+    conversationId
+      ? `/settings/capabilities/models?configure=speech&returnTo=${encodeURIComponent(`/chat/${encodeURIComponent(conversationId)}`)}`
+      : '/settings/capabilities/models?configure=speech'
+  ),
+  channels: () => '/capabilities/channels',
+  computer: () => '/settings/computer-use',
+};
 
-/** Owner-authenticated manual steps only. Saving never grants a new task or a broader device scope. */
+/**
+ * Redirects managed setup scenes directly to their full configuration pages
+ * (supporting QR pairing, OAuth, all providers, and OS permission diagnostics),
+ * while keeping the bounded Chrome-extension verification modal for `browser`.
+ */
 export function SetupInteractionPage() {
   const { scene, setupId } = useParams();
   const [params] = useSearchParams();
@@ -43,25 +55,18 @@ export function SetupInteractionPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState('');
-  const [providerId, setProviderId] = useState('openai');
-  const [secretValue, setSecretValue] = useState('');
-  const [secondaryValue, setSecondaryValue] = useState('');
-  const [voiceCapability, setVoiceCapability] = useState<'tts' | 'stt'>('tts');
-  const [channelId, setChannelId] = useState<'telegram' | 'weixin'>('telegram');
   const returning = useRef(false);
 
   useEffect(() => {
     returning.current = false;
     setSelected('');
-    setSecretValue('');
-    setSecondaryValue('');
     setError('');
   }, [scene, setupId, conversationId]);
 
-  const isManaged = MANAGED_SCENES.has(scene ?? '');
-  const isLegacy = LEGACY_SCENES.has(scene ?? '');
-  const valid = (isManaged || isLegacy) && Boolean(setupId && conversationId);
-  const endpointUrl = isManaged ? apiUrl(`/api/setup/${scene}`) : apiUrl(`/api/${scene}/setup`);
+  const managedRedirect = scene ? MANAGED_SCENE_REDIRECTS[scene] : undefined;
+  const isBrowserScene = scene === 'browser';
+  const valid = isBrowserScene && Boolean(setupId && conversationId);
+  const endpointUrl = apiUrl('/api/browser/setup');
 
   const request = async (action: string, extra: Record<string, unknown> = {}) =>
     (await fetchJson<{ payload: Setup }>(endpointUrl, {
@@ -69,11 +74,15 @@ export function SetupInteractionPage() {
       body: JSON.stringify({ conversationId, setupId, action, ...extra }),
     })).payload;
 
-  const { data, error: loadError, mutate } = useSWR(
+  const { data, error: loadError } = useSWR(
     valid ? ['setup-interaction', scene, setupId, conversationId] : null,
     () => request('get'),
-    { refreshInterval: isLegacy ? 2000 : 0 },
+    { refreshInterval: 2000 },
   );
+
+  if (managedRedirect) {
+    return <Navigate to={managedRedirect(conversationId)} replace />;
+  }
 
   const current = (value: Setup) =>
     value.id === setupId
@@ -87,7 +96,7 @@ export function SetupInteractionPage() {
     }
   };
 
-  const resume = async (selection = '', overrideObjective?: string) => {
+  const resume = async (selection = '') => {
     if (returning.current) return;
     returning.current = true;
     setBusy(true);
@@ -95,30 +104,15 @@ export function SetupInteractionPage() {
     try {
       const fresh = await request('recheck');
       if (!current(fresh)) throw new Error('changed');
-      if (scene === 'browser' && !fresh.endpoints?.some(endpoint => endpoint.endpointId === selection)) {
+      if (!fresh.endpoints?.some(endpoint => endpoint.endpointId === selection)) {
         throw new Error('not-connected');
       }
-      const objective = overrideObjective ?? fresh.resumeObjective;
-      const sceneLabel = scene === 'browser'
-        ? 'Browser Use'
-        : scene === 'models'
-            ? (zh ? '模型与密钥' : 'Models')
-            : scene === 'web_search'
-              ? (zh ? '联网搜索' : 'Web Search')
-              : scene === 'voice'
-                ? (zh ? '语音服务' : 'Voice')
-                : scene === 'channels'
-                  ? (zh ? '消息渠道' : 'Channels')
-                  : (zh ? '电脑控制' : 'Computer Use');
-      const approval = scene === 'browser'
-        ? (zh ? '允许仅在独立测试页进行读取、点击和示例输入的有界验收，完成后关闭并确认释放，不操作业务网页。' : 'I authorize bounded read, click and sample input on the isolated test page only; close and confirm release afterwards. Do not operate business pages.')
-        : '';
-      const objectiveSuffix = objective
-        ? (zh ? `验证通过后请继续完成原任务：${objective}` : ` After verification passes, resume the original request: ${objective}`)
-        : '';
+      const approval = zh
+        ? '允许仅在独立测试页进行读取、点击和示例输入的有界验收，完成后关闭并确认释放，不操作业务网页。'
+        : 'I authorize bounded read, click and sample input on the isolated test page only; close and confirm release afterwards. Do not operate business pages.';
       const draft = zh
-        ? `人工配置步骤已完成。${approval}请先重新检查并验证本对话 ${sceneLabel} 的配置进度，继续此前已授权的流程。${selection ? `本次选择：${selection}。` : ''}${objectiveSuffix}不要扩大设备、权限或任务范围；取消或过期的授权不能恢复。`
-        : `The manual setup step is complete. ${approval} Recheck and verify this conversation’s ${sceneLabel} setup before continuing the previously authorized flow.${selection ? ` Selected target: ${selection}.` : ''}${objectiveSuffix} Do not widen device, permission or task scope, or revive cancelled or expired grants.`;
+        ? `人工配置步骤已完成。${approval}请先重新检查并验证本对话 Browser Use 的配置进度，继续此前已授权的流程。${selection ? `本次选择：${selection}。` : ''}不要扩大设备、权限或任务范围；取消或过期的授权不能恢复。`
+        : `The manual setup step is complete. ${approval} Recheck and verify this conversation’s Browser Use setup before continuing the previously authorized flow.${selection ? ` Selected target: ${selection}.` : ''} Do not widen device, permission or task scope, or revive cancelled or expired grants.`;
       const query = new URLSearchParams({ draft, autoSend: '1' });
       navigate(`/chat/${encodeURIComponent(conversationId)}?${query}`, { replace: true });
     } catch {
@@ -129,63 +123,8 @@ export function SetupInteractionPage() {
     }
   };
 
-  const submitManagedSecret = async () => {
-    if (!data) return;
-    setBusy(true);
-    setError('');
-    try {
-      let payload: Record<string, unknown> = {};
-      if (scene === 'models') {
-        if (!secretValue.trim()) throw new Error(zh ? '请输入 API Key。' : 'API key is required.');
-        payload = { providerId, apiKey: secretValue.trim() };
-      } else if (scene === 'web_search') {
-        const searchType = selected || 'tavily';
-        if (searchType === 'searxng') {
-          if (!secondaryValue.trim()) throw new Error(zh ? '请输入 SearXNG URL。' : 'SearXNG URL is required.');
-          payload = { providerType: 'searxng', url: secondaryValue.trim() };
-        } else {
-          if (!secretValue.trim()) throw new Error(zh ? '请输入搜索 API Key。' : 'Search API key is required.');
-          payload = { providerType: searchType, apiKey: secretValue.trim() };
-        }
-      } else if (scene === 'voice') {
-        payload = {
-          capability: voiceCapability,
-          provider: providerId,
-          ...(secretValue.trim() ? { apiKey: secretValue.trim() } : {}),
-          ...(secondaryValue.trim() ? { voice: secondaryValue.trim() } : {}),
-        };
-      } else if (scene === 'channels') {
-        payload = {
-          channel: channelId,
-          ...(secretValue.trim() ? { botToken: secretValue.trim() } : {}),
-        };
-      } else if (scene === 'computer') {
-        payload = { enabled: true, permissionsConfirmed: true };
-      }
-
-      const updated = await request('submit_secret', { payload });
-      await mutate(updated, false);
-      setBusy(false);
-      await resume('', updated.resumeObjective);
-    } catch (err) {
-      setBusy(false);
-      setError(err instanceof Error ? err.message : (zh ? '保存配置失败。' : 'Failed to save configuration.'));
-    }
-  };
-
   const active = data && current(data);
-
-  const title = scene === 'browser'
-    ? (zh ? '完成浏览器连接' : 'Finish browser connection')
-    : scene === 'models'
-        ? (zh ? '配置模型供应商密钥' : 'Configure model provider')
-        : scene === 'web_search'
-          ? (zh ? '配置联网搜索' : 'Configure web search')
-          : scene === 'voice'
-            ? (zh ? '配置语音服务' : 'Configure voice service')
-            : scene === 'channels'
-              ? (zh ? '配置消息渠道' : 'Configure channel')
-              : (zh ? '开启电脑控制并确认权限' : 'Enable Computer Use');
+  const fullSettingsPath = data?.settingsPath || '/settings/agent-browser';
 
   return (
     <main className="h-full bg-surface-base">
@@ -202,7 +141,7 @@ export function SetupInteractionPage() {
               </Button>
               <LockKeyhole className="mx-auto mb-4 size-6 text-accent-fg" aria-hidden />
               <Dialog.Title ref={titleRef} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
-                {title}
+                {zh ? '完成浏览器连接' : 'Finish browser connection'}
               </Dialog.Title>
               <Dialog.Description className="mt-3 text-sm text-fg-muted">
                 {zh ? '只完成需要你操作的一步，密钥不会进入对话。' : 'Complete only the step that needs you. Secrets never enter the conversation.'}
@@ -216,7 +155,7 @@ export function SetupInteractionPage() {
                 <p role="alert" className="text-sm text-fg-muted">
                   {zh ? '此配置请求已失效或无法读取，请返回原对话重新检查。' : 'This setup is no longer valid or could not be loaded. Return to the original chat to recheck.'}
                 </p>
-              ) : isLegacy ? (
+              ) : (
                 <>
                   <p className="text-sm leading-relaxed text-fg-muted">
                     {zh ? '在 Gateway 所在电脑的 Chrome 加载已准备的扩展，并接受你同意的原生权限。随后选择这个 Chrome，系统会在独立测试页验证读取、点击和输入，再释放控制。' : 'Load the prepared extension in Chrome on the Gateway computer and accept the native permissions you agree to. Select that Chrome to verify read, click and fill on an isolated test page, then release control.'}
@@ -231,179 +170,23 @@ export function SetupInteractionPage() {
                     </Select>
                   </label>
                 </>
-              ) : (
-                <div className="space-y-4">
-                  {data.resumeObjective ? (
-                    <div className="rounded-xl border border-edge bg-surface-subtle/60 px-3.5 py-2.5 text-xs text-fg-muted">
-                      <span className="font-medium text-fg">{zh ? '完成后将继续任务：' : 'Will resume: '}</span>
-                      {data.resumeObjective}
-                    </div>
-                  ) : null}
-
-                  {scene === 'models' ? (
-                    <>
-                      <label className="block space-y-1.5 text-sm">
-                        <span>{zh ? '模型供应商' : 'Provider'}</span>
-                        <Select value={providerId} onChange={e => setProviderId(e.target.value)}>
-                          <SelectOption value="openai">OpenAI</SelectOption>
-                          <SelectOption value="anthropic">Anthropic</SelectOption>
-                          <SelectOption value="google">Google Gemini</SelectOption>
-                          <SelectOption value="openrouter">OpenRouter</SelectOption>
-                          <SelectOption value="deepseek">DeepSeek</SelectOption>
-                          <SelectOption value="dashscope">DashScope</SelectOption>
-                        </Select>
-                      </label>
-                      <label className="block space-y-1.5 text-sm">
-                        <span>API Key</span>
-                        <input
-                          type="password"
-                          autoComplete="off"
-                          value={secretValue}
-                          onChange={e => setSecretValue(e.target.value)}
-                          placeholder="sk-..."
-                          className="w-full rounded-xl border border-edge bg-surface-base px-3 py-2.5 text-sm text-fg focus:border-accent focus:outline-none"
-                        />
-                      </label>
-                    </>
-                  ) : null}
-
-                  {scene === 'web_search' ? (
-                    <>
-                      <label className="block space-y-1.5 text-sm">
-                        <span>{zh ? '搜索供应商' : 'Search provider'}</span>
-                        <Select value={selected || 'tavily'} onChange={e => setSelected(e.target.value)}>
-                          <SelectOption value="tavily">Tavily</SelectOption>
-                          <SelectOption value="brave">Brave Search</SelectOption>
-                          <SelectOption value="bing">Bing</SelectOption>
-                          <SelectOption value="deepseek">DeepSeek</SelectOption>
-                          <SelectOption value="searxng">SearXNG</SelectOption>
-                        </Select>
-                      </label>
-                      {(selected || 'tavily') === 'searxng' ? (
-                        <label className="block space-y-1.5 text-sm">
-                          <span>SearXNG URL</span>
-                          <input
-                            type="url"
-                            value={secondaryValue}
-                            onChange={e => setSecondaryValue(e.target.value)}
-                            placeholder="https://search.example.com"
-                            className="w-full rounded-xl border border-edge bg-surface-base px-3 py-2.5 text-sm text-fg focus:border-accent focus:outline-none"
-                          />
-                        </label>
-                      ) : (
-                        <label className="block space-y-1.5 text-sm">
-                          <span>API Key</span>
-                          <input
-                            type="password"
-                            autoComplete="off"
-                            value={secretValue}
-                            onChange={e => setSecretValue(e.target.value)}
-                            placeholder="tvly-..."
-                            className="w-full rounded-xl border border-edge bg-surface-base px-3 py-2.5 text-sm text-fg focus:border-accent focus:outline-none"
-                          />
-                        </label>
-                      )}
-                    </>
-                  ) : null}
-
-                  {scene === 'voice' ? (
-                    <>
-                      <label className="block space-y-1.5 text-sm">
-                        <span>{zh ? '语音能力' : 'Capability'}</span>
-                        <Select value={voiceCapability} onChange={e => setVoiceCapability(e.target.value as 'tts' | 'stt')}>
-                          <SelectOption value="tts">{zh ? '语音合成 (TTS)' : 'Text-to-Speech (TTS)'}</SelectOption>
-                          <SelectOption value="stt">{zh ? '语音转文字 (STT)' : 'Speech-to-Text (STT)'}</SelectOption>
-                        </Select>
-                      </label>
-                      <label className="block space-y-1.5 text-sm">
-                        <span>{zh ? '语音供应商' : 'Voice provider'}</span>
-                        <Select value={providerId} onChange={e => setProviderId(e.target.value)}>
-                          <SelectOption value="edge">Edge (免费免密钥)</SelectOption>
-                          <SelectOption value="openai">OpenAI</SelectOption>
-                          <SelectOption value="alibaba">DashScope / Alibaba</SelectOption>
-                          <SelectOption value="minimax">MiniMax</SelectOption>
-                        </Select>
-                      </label>
-                      {providerId !== 'edge' ? (
-                        <label className="block space-y-1.5 text-sm">
-                          <span>{zh ? 'API Key（可选，如已全局配置可留空）' : 'API Key (optional if already configured)'}</span>
-                          <input
-                            type="password"
-                            autoComplete="off"
-                            value={secretValue}
-                            onChange={e => setSecretValue(e.target.value)}
-                            className="w-full rounded-xl border border-edge bg-surface-base px-3 py-2.5 text-sm text-fg focus:border-accent focus:outline-none"
-                          />
-                        </label>
-                      ) : null}
-                      {voiceCapability === 'tts' ? (
-                        <label className="block space-y-1.5 text-sm">
-                          <span>{zh ? '默认音色（可选）' : 'Default voice (optional)'}</span>
-                          <input
-                            type="text"
-                            value={secondaryValue}
-                            onChange={e => setSecondaryValue(e.target.value)}
-                            placeholder="zh-CN-XiaoxiaoNeural"
-                            className="w-full rounded-xl border border-edge bg-surface-base px-3 py-2.5 text-sm text-fg focus:border-accent focus:outline-none"
-                          />
-                        </label>
-                      ) : null}
-                    </>
-                  ) : null}
-
-                  {scene === 'channels' ? (
-                    <>
-                      <label className="block space-y-1.5 text-sm">
-                        <span>{zh ? '消息渠道' : 'Channel'}</span>
-                        <Select value={channelId} onChange={e => setChannelId(e.target.value as 'telegram' | 'weixin')}>
-                          <SelectOption value="telegram">Telegram</SelectOption>
-                          <SelectOption value="weixin">{zh ? '微信 (Weixin)' : 'Weixin'}</SelectOption>
-                        </Select>
-                      </label>
-                      {channelId === 'telegram' ? (
-                        <label className="block space-y-1.5 text-sm">
-                          <span>Bot Token</span>
-                          <input
-                            type="password"
-                            autoComplete="off"
-                            value={secretValue}
-                            onChange={e => setSecretValue(e.target.value)}
-                            placeholder="123456:ABC-DEF..."
-                            className="w-full rounded-xl border border-edge bg-surface-base px-3 py-2.5 text-sm text-fg focus:border-accent focus:outline-none"
-                          />
-                        </label>
-                      ) : (
-                        <p className="text-sm text-fg-muted">
-                          {zh ? '启用微信通道后，请在设置页完成扫码配对。' : 'Enable Weixin channel, then complete pairing in Channel settings.'}
-                        </p>
-                      )}
-                    </>
-                  ) : null}
-
-                  {scene === 'computer' ? (
-                    <p className="text-sm leading-relaxed text-fg-muted">
-                      {zh
-                        ? '请在系统设置中确认已授予 xopc「辅助功能」和「录屏」权限，然后点击下方按钮启用 Computer Use 并返回原对话继续。'
-                        : 'Confirm that xopc has Accessibility and Screen Recording permissions in system settings, then enable Computer Use and return to the original conversation.'}
-                    </p>
-                  ) : null}
-                </div>
               )}
 
               {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
             </div>
 
             <footer className="shrink-0 space-y-2 border-t border-edge p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-              {active && isLegacy ? (
+              {active ? (
                 <Button variant="primary" className="min-h-12 w-full" disabled={busy || !selected} onClick={() => { void resume(selected); }}>
                   {zh ? '核对并开始安全验收' : 'Recheck and start safe test'}
                 </Button>
               ) : null}
-              {active && isManaged ? (
-                <Button variant="primary" className="min-h-12 w-full" disabled={busy} onClick={() => { void submitManagedSecret(); }}>
-                  {zh ? '保存并返回原对话继续' : 'Save and continue in chat'}
-                </Button>
-              ) : null}
+              <Button asChild variant="secondary" className="min-h-11 w-full">
+                <Link to={fullSettingsPath}>
+                  <ExternalLink className="size-4" aria-hidden />
+                  {zh ? '前往完整设置页' : 'Open full settings page'}
+                </Link>
+              </Button>
               <Button variant="ghost" className="min-h-11 w-full" disabled={busy} onClick={close}>
                 {zh ? '返回原对话' : 'Return to original chat'}
               </Button>

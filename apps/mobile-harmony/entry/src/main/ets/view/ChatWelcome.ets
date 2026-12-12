@@ -1,8 +1,11 @@
+import { formatStarterGreeting } from '../common/chatStartersProtocol';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcContextSummary } from '../model/chat';
+import { XopcStarterCard, XopcStarterGreeting } from '../model/chatStarters';
 import { XopcWelcomeData } from '../common/chatWelcome';
 import { XopcChatWelcomeViewModel } from '../viewmodel/chatWelcomeViewModel';
 import { fromUtf8 } from '../service/secureStore';
+import { XopcStarterCollapsedStack } from './ChatStarterDeck';
 import { XopcLoopi } from './Loopi';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 
@@ -27,6 +30,11 @@ export struct XopcChatWelcome {
   @Param agentAvatar: string = '';
   @Param modelLabel: string = '';
   @Param projectLabel: string = '';
+  @Param proactiveEnabled: boolean = false;
+  @Param starterGreeting?: XopcStarterGreeting = undefined;
+  @Param starterCards: XopcStarterCard[] = [];
+  @Param composerActive: boolean = false;
+  @Event onExpandStarters: () => void = (): void => {};
   @Event onSelectAgent: () => void = (): void => {};
   @Event onSelectModel: () => void = (): void => {};
   @Event onSelectProject: () => void = (): void => {};
@@ -60,9 +68,9 @@ export struct XopcChatWelcome {
     }
   }
 
-  @Monitor('scope', 'contextPending')
+  @Monitor('scope', 'contextPending', 'proactiveEnabled')
   reload(): void {
-    if (!this.data || this.contextPending) {
+    if (this.proactiveEnabled || !this.data || this.contextPending) {
       this.model.clear();
       return;
     }
@@ -71,6 +79,18 @@ export struct XopcChatWelcome {
 
   private headline(): ResourceStr {
     return this.model.model?.headline ?? $r('app.string.chat_welcome');
+  }
+
+  private activeProjectTitle(): string {
+    return this.projectLabel || this.projectName;
+  }
+
+  private proactiveHeadline(): string {
+    return formatStarterGreeting(this.starterGreeting, this.language, Date.now(), this.activeProjectTitle()).headline;
+  }
+
+  private proactiveSubtitle(): string {
+    return formatStarterGreeting(this.starterGreeting, this.language, Date.now(), this.activeProjectTitle()).subtitle;
   }
 
   private logoSize(): number {
@@ -115,41 +135,68 @@ export struct XopcChatWelcome {
           XopcLoopi({ extent: this.logoSize(), activePage: this.activePage, interactive: true,
             mood: this.loadError ? 'care' : this.contextPending ? 'work' : 'listen' }).id('chat-welcome-loopi')
         }
-        Text(this.assistant ? $r('app.string.assistant_chat_greeting', this.assistantName) : this.standaloneDraft ? $r('app.string.chat_draft_greeting')
-            : this.projectName ? $r('app.string.project_chat_greeting') : this.headline())
-          .fontSize(this.standaloneDraft ? 27 : 20).lineHeight(this.standaloneDraft ? 38 : 28)
-          .fontWeight(this.standaloneDraft ? FontWeight.Bold : FontWeight.Medium)
-          .fontColor(this.colors.foreground).width('100%').textAlign(TextAlign.Center)
-        if (this.assistant) {
-          Text($r('app.string.assistant_chat_invitation')).fontSize(14).lineHeight(22)
-            .fontColor(this.colors.secondary).width('100%').textAlign(TextAlign.Center)
-        }
-        if (this.projectName) {
-          Text($r('app.string.project_chat_scope', this.projectName)).fontSize(14).lineHeight(22)
-            .fontColor(this.colors.secondary).width('100%').textAlign(TextAlign.Center)
-        }
-        if (!this.assistant && this.model.model?.recommendation) {
-          Button({ type: ButtonType.Normal }) {
-            Row({ space: 12 }) {
-              Column({ space: 4 }) {
-                Text(this.model.model.recommendation.title).fontSize(15).lineHeight(21)
-                  .fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).width('100%')
-                  .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(this.model.model.recommendation.reason).fontSize(12).lineHeight(17)
-                  .fontColor(this.colors.secondary).width('100%').maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([this.colors.tertiary])
-            }.width('100%')
-          }.id('chat-starter-' + this.model.model.recommendation.id).width('100%')
-            .constraintSize({ minHeight: 68, maxWidth: 380 }).padding({ left: 16, right: 14, top: 12, bottom: 12 })
-            .borderRadius(this.colors.corner(14)).clipShape(this.colors.cornerClip(14)).backgroundColor(this.colors.panel)
-            .accessibilityText(this.recommendationAccessibility())
-            .onClick((): void => { this.chooseRecommendation(); })
-        }
-        if (this.loadError) {
-          Button($r('app.string.retry')).height(44).backgroundColor(Color.Transparent)
-            .fontColor(this.colors.accent).onClick((): void => { this.loadCopy(); })
+        if (this.proactiveEnabled && !this.assistant) {
+          Column({ space: 6 }) {
+            Text(this.proactiveHeadline())
+              .id('chat-welcome-proactive-headline')
+              .fontSize(this.standaloneDraft ? 26 : 22)
+              .lineHeight(this.standaloneDraft ? 34 : 30)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.colors.foreground)
+              .width('100%')
+              .textAlign(TextAlign.Center)
+            Text(this.proactiveSubtitle())
+              .id('chat-welcome-proactive-subtitle')
+              .fontSize(14)
+              .lineHeight(21)
+              .fontColor(this.colors.secondary)
+              .width('100%')
+              .textAlign(TextAlign.Center)
+          }
+            .width('100%')
+          if (this.starterCards.length > 0 && !this.composerActive) {
+            XopcStarterCollapsedStack({
+              cards: this.starterCards,
+              onExpand: (): void => { this.onExpandStarters(); },
+            })
+          }
+        } else {
+          Text(this.assistant ? $r('app.string.assistant_chat_greeting', this.assistantName) : this.standaloneDraft ? $r('app.string.chat_draft_greeting')
+              : this.projectName ? $r('app.string.project_chat_greeting') : this.headline())
+            .fontSize(this.standaloneDraft ? 27 : 20).lineHeight(this.standaloneDraft ? 38 : 28)
+            .fontWeight(this.standaloneDraft ? FontWeight.Bold : FontWeight.Medium)
+            .fontColor(this.colors.foreground).width('100%').textAlign(TextAlign.Center)
+          if (this.assistant) {
+            Text($r('app.string.assistant_chat_invitation')).fontSize(14).lineHeight(22)
+              .fontColor(this.colors.secondary).width('100%').textAlign(TextAlign.Center)
+          }
+          if (this.projectName) {
+            Text($r('app.string.project_chat_scope', this.projectName)).fontSize(14).lineHeight(22)
+              .fontColor(this.colors.secondary).width('100%').textAlign(TextAlign.Center)
+          }
+          if (!this.assistant && this.model.model?.recommendation) {
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 12 }) {
+                Column({ space: 4 }) {
+                  Text(this.model.model.recommendation.title).fontSize(15).lineHeight(21)
+                    .fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).width('100%')
+                    .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(this.model.model.recommendation.reason).fontSize(12).lineHeight(17)
+                    .fontColor(this.colors.secondary).width('100%').maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([this.colors.tertiary])
+              }.width('100%')
+            }.id('chat-starter-' + this.model.model.recommendation.id).width('100%')
+              .constraintSize({ minHeight: 68, maxWidth: 380 }).padding({ left: 16, right: 14, top: 12, bottom: 12 })
+              .borderRadius(this.colors.corner(14)).clipShape(this.colors.cornerClip(14)).backgroundColor(this.colors.panel)
+              .accessibilityText(this.recommendationAccessibility())
+              .onClick((): void => { this.chooseRecommendation(); })
+          }
+          if (this.loadError) {
+            Button($r('app.string.retry')).height(44).backgroundColor(Color.Transparent)
+              .fontColor(this.colors.accent).onClick((): void => { this.loadCopy(); })
+          }
         }
       }.width('100%').constraintSize({ minHeight: this.viewportHeight }).justifyContent(FlexAlign.Center)
         .padding({ top: this.viewportHeight > 0 && this.viewportHeight < 620 ? 16 : 28,

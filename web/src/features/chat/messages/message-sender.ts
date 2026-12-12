@@ -1,6 +1,6 @@
 import { readInputControl } from '@/features/chat/session/session-input-control';
 import { readClarificationCapabilities } from '@/features/chat/clarification/clarification-capabilities';
-import { readClarificationPresentation } from '@xopcai/gateway-contract';
+import { normalizeAsyncHandleTrigger, readClarificationPresentation } from '@xopcai/gateway-contract';
 import { captureTurnEnvironment } from '@/features/endpoint-tools/turn-environment';
 import { useChatSessionStore } from '../session/chat-session-store';
 import { useEmbeddedBrowserStore } from '@/features/browser/browser-store';
@@ -289,7 +289,12 @@ export type MessagingCallbacks = {
   onTextSurface?: (textSurface: 'conversation') => void;
   /** The server durably accepted this input, before its run finishes. */
   onInputAccepted?: () => void;
-  onStreamStart: (turnId: string, startsNewBubble?: boolean, taskTrigger?: Message['taskTrigger']) => void;
+  onStreamStart: (
+    turnId: string,
+    startsNewBubble?: boolean,
+    taskTrigger?: Message['taskTrigger'],
+    asyncHandleTrigger?: Message['asyncHandleTrigger'],
+  ) => void;
   onReplayGap?: (recovery?: { runId?: string; signal: AbortSignal; terminal?: boolean }) => void | Promise<void>;
   onToken: (delta: string, messageId?: string, offset?: number) => void;
   onAssistantMessageEnd?: (
@@ -952,7 +957,8 @@ export class MessageSender {
           setPendingAgentRun(this._chatId, parsed.runId);
         }
         if (typeof parsed.runId === 'string') cb?.onStreamStart(parsed.runId, payload.startsNewBubble === true,
-          normalizeTaskTrigger(payload.taskTrigger) ?? undefined);
+          normalizeTaskTrigger(payload.taskTrigger) ?? undefined,
+          normalizeAsyncHandleTrigger(payload.asyncHandleTrigger) ?? undefined);
         break;
       case 'user_message': {
         const rawMessage = payload.message && typeof payload.message === 'object'

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import type { Tier1RecallItem } from '../../memory-store/index.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 import type { ExecutionContext } from './execution-context.types.js';
 
@@ -36,6 +37,7 @@ export function recordExecutionContext(
     budget: ExecutionContextBudget;
     renderedChars: number;
     includedContext?: ExecutionContext;
+    markdownItems?: Tier1RecallItem[];
   },
 ): void {
   const createdAt = Date.now();
@@ -87,18 +89,25 @@ export function recordExecutionContext(
       reasons: ['historical_quote', `citation:${item.id}`, `recorded_at:${item.observedAt}`],
       included: included.has(`knowledge:history:${item.conversationId}:${item.entryId}`),
     })),
+    ...(input.markdownItems ?? []).map(item => ({
+      objectType: 'knowledge' as const,
+      objectId: `md:${item.docId}:${item.entryKey ?? item.id}`,
+      score: item.score,
+      reasons: ['markdown_memory', item.reason, `doc:${item.docId}`, `section:${item.sectionTitle}`],
+      included: true,
+    })),
   ];
   const metrics = {
     rules: context.rules.length,
     assertions: context.assertions.length,
     goals: context.goals.length,
     priorities: context.priorities.length,
-    knowledge: context.knowledge.length,
+    knowledge: context.knowledge.length + (selected.knowledge.length === 0 && context.knowledge.length === 0 ? (input.markdownItems?.length ?? 0) : 0),
     includedRules: selected.rules.length,
     includedAssertions: selected.assertions.length,
     includedGoals: selected.goals.length,
     includedPriorities: selected.priorities.length,
-    includedKnowledge: selected.knowledge.length,
+    includedKnowledge: selected.knowledge.length + (input.markdownItems?.length ?? 0),
     recallModelCalls: context.recall?.modelCalls ?? 0,
     recallQueryCount: context.recall?.queries.length ?? 0,
     recallSearchedSessions: context.recall?.searchedSessions ?? 0,

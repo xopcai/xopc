@@ -30,34 +30,6 @@ struct ProductStateTests {
         #expect(normalized?.subdata(in: 36 ..< 40) == Data("data".utf8))
     }
 
-    @Test func voiceNoteDraftSurvivesStoreRecreationAndKeepsRequestIdentity() async throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: "xopc-voice-test-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let gateway = try #require(URL(string: "http://127.0.0.1:8765"))
-        let audio = RecordedAudio(
-            data: CanonicalWav.silence(duration: 1.2),
-            fileName: "语音消息.wav",
-            mimeType: "audio/wav",
-            duration: 1.2
-        )
-        let firstStore = PendingVoiceNoteStore(gatewayURL: gateway, rootDirectory: root)
-        let pending = try await firstStore.save(audio)
-        var updated = pending
-        updated.noteID = "note-1"
-        try await firstStore.update(updated)
-
-        let reopenedStore = PendingVoiceNoteStore(gatewayURL: gateway, rootDirectory: root)
-        #expect(try await reopenedStore.load() == updated)
-        #expect(try await reopenedStore.audio(for: updated).data == audio.data)
-        await #expect(throws: PendingVoiceNoteError.self) {
-            try await reopenedStore.save(audio)
-        }
-        #expect(try await reopenedStore.clearIfUploaded(noteID: "another-note") == false)
-        #expect(try await reopenedStore.audio(for: updated).data == audio.data)
-        #expect(try await reopenedStore.clearIfUploaded(noteID: "note-1"))
-        #expect(try await reopenedStore.load() == nil)
-    }
-
     @Test func gatewayProbeDistinguishesHighLatencyWithoutBlockingReachableConnection() {
         let checkedAt = Date(timeIntervalSince1970: 1_791_100_800)
         let fast = GatewayProbeState.reachable(milliseconds: 142, checkedAt: checkedAt)
@@ -114,64 +86,6 @@ struct ProductStateTests {
         #expect(AutomationRunErrorCopy.display("not_found", locale: Locale(identifier: "zh-Hans")) == "自动化目标不存在或已被移除。")
         #expect(AutomationRunErrorCopy.display("NOT_FOUND", locale: Locale(identifier: "en")) == "The automation target does not exist or has been removed.")
         #expect(AutomationRunErrorCopy.display("Backend diagnostic", locale: Locale(identifier: "zh-Hans")) == "Backend diagnostic")
-    }
-
-    @Test func voiceNoteDraftRecoversAudioWrittenBeforeMetadata() async throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: "xopc-voice-recovery-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let gateway = try #require(URL(string: "http://127.0.0.1:8765"))
-        let store = PendingVoiceNoteStore(gatewayURL: gateway, rootDirectory: root)
-        let audio = RecordedAudio(
-            data: CanonicalWav.silence(duration: 1),
-            fileName: "语音消息.wav",
-            mimeType: "audio/wav",
-            duration: 1
-        )
-        _ = try await store.save(audio)
-        let directory = try #require(FileManager.default.contentsOfDirectory(
-            at: root, includingPropertiesForKeys: nil
-        ).first)
-        try FileManager.default.removeItem(at: directory.appending(path: "draft.json"))
-
-        let recovered = try #require(await store.load())
-
-        #expect(try await store.audio(for: recovered).data == audio.data)
-        #expect(recovered.duration == audio.duration)
-    }
-
-    @Test func voiceNoteKeepsLocalAudioAcrossUploadAndSealFailures() async throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: "xopc-voice-failure-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let gatewayURL = try #require(URL(string: "http://127.0.0.1:8765"))
-        let audio = RecordedAudio(
-            data: CanonicalWav.silence(duration: 1.2),
-            fileName: "语音消息.wav",
-            mimeType: "audio/wav",
-            duration: 1.2
-        )
-        let store = PendingVoiceNoteStore(gatewayURL: gatewayURL, rootDirectory: root)
-        let pending = try await store.save(audio)
-        let gateway = FaultingVoiceNoteGateway()
-        let submission = VoiceNoteSubmission(store: store, gateway: gateway)
-
-        await #expect(throws: VoiceNoteTestError.self) { try await submission.resume(pending) }
-        let reopened = PendingVoiceNoteStore(gatewayURL: gatewayURL, rootDirectory: root)
-        let afterUploadFailure = try #require(await reopened.load())
-        #expect(afterUploadFailure.noteID == "note-1")
-        #expect(try await reopened.audio(for: afterUploadFailure).data == audio.data)
-
-        await #expect(throws: VoiceNoteTestError.self) { try await submission.resume(afterUploadFailure) }
-        let afterSealFailure = try #require(await reopened.load())
-        #expect(try await reopened.audio(for: afterSealFailure).data == audio.data)
-
-        #expect(try await submission.resume(afterSealFailure) == "note-1")
-        #expect(try await reopened.load() != nil)
-        await gateway.markSealing()
-        #expect(try await submission.resume(afterSealFailure) == "note-1")
-        #expect(try await reopened.audio(for: afterSealFailure).data == audio.data)
-        await gateway.confirmAttachment()
-        #expect(try await submission.resume(afterSealFailure) == "note-1")
-        #expect(try await reopened.load() == nil)
     }
 
     @Test func renamingGatewayKeepsItsIdentityAndAddress() throws {
@@ -266,54 +180,6 @@ struct ProductStateTests {
         #expect(approval.command?.kind == "connector_approval")
         #expect(approval.command?.approvalId == "approval-1")
         #expect(invalid.command == nil)
-    }
-}
-
-private enum VoiceNoteTestError: Error {
-    case injected
-}
-
-private actor FaultingVoiceNoteGateway: VoiceNoteUploading {
-    private var uploadFailuresRemaining = 1
-    private var sealFailuresRemaining = 1
-    private var attachmentConfirmed = false
-    private var status = "recording"
-
-    func fetchDiscussionCaptureSettings() async throws -> DiscussionCaptureSettings {
-        DiscussionCaptureSettings(consentPolicyVersion: 1, consentAcknowledgedAt: 1)
-    }
-
-    func createDiscussion(consentPolicyVersion _: Int, clientRequestID _: String, recordedAt _: Int64) async throws -> DiscussionDetail {
-        let attachment = attachmentConfirmed ? ",\"audioAttachmentId\":\"audio-1\"" : ""
-        let payload = """
-        {"discussion":{"id":"discussion-1","noteId":"note-1","status":"\(status)","updatedAt":1\(attachment)},
-         "note":{"id":"note-1","title":"Voice","markdown":"","kind":"voice","status":"inbox","createdAt":1,"updatedAt":1},
-         "transcript":{"revision":0,"segments":[],"text":"","stats":{"uploaded":0,"transcribing":0,"confirmed":0,"failed":0}}}
-        """
-        return try JSONDecoder().decode(DiscussionDetail.self, from: Data(payload.utf8))
-    }
-
-    func uploadDiscussionRecording(id _: String, audio _: RecordedAudio) async throws {
-        if uploadFailuresRemaining > 0 {
-            uploadFailuresRemaining -= 1
-            throw VoiceNoteTestError.injected
-        }
-    }
-
-    func sealDiscussion(id _: String, audio _: RecordedAudio) async throws -> DiscussionRecordingJob {
-        if sealFailuresRemaining > 0 {
-            sealFailuresRemaining -= 1
-            throw VoiceNoteTestError.injected
-        }
-        return DiscussionRecordingJob(state: "queued", error: nil)
-    }
-
-    func confirmAttachment() {
-        attachmentConfirmed = true
-    }
-
-    func markSealing() {
-        status = "stopping"
     }
 }
 

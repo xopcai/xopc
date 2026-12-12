@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
+import { release } from 'node:os';
 import { join } from 'node:path';
 
 import {
@@ -11,6 +12,7 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  screen,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
 } from 'electron';
@@ -25,9 +27,13 @@ import { loadPrivateRendererDocument } from '../private-renderer-document.js';
 import {
   captureDesktopFrames,
   captureDisplayRegionRgba,
+  computeWindowsWheelDelta,
+  createWindowsScrollSession,
   isAutoScrollSupported,
   runPlatformLocalOcr,
   sendPlatformAutoScrollStep,
+  toWindowsPhysicalPoint,
+  toWindowsPhysicalRect,
 } from './capture-provider.js';
 import { displayToScreenRect } from './geometry.js';
 import { ScreenshotPinManager } from './pin-manager.js';
@@ -44,9 +50,15 @@ import type {
   ScreenshotTranslateResponse,
   ScrollCaptureProgress,
 } from './types.js';
+import type { WindowsScrollSession } from './windows-helper.js';
 
 const PREFS_FILE = 'screenshot-prefs.json';
 const MAX_HISTORY = 10;
+const SCROLL_MANUAL_TICK_MS = 150;
+const SCROLL_AUTO_TICK_MS = 100;
+const SCROLL_AUTO_SETTLE_MS = 110;
+const SCROLL_CURSOR_WATCH_MS = 32;
+const SCROLL_AUTO_MAX_QUIET_TICKS = 5;
 const log = createLogger('Screenshot');
 
 interface ActiveOverlaySession {
@@ -58,12 +70,74 @@ interface ActiveOverlaySession {
   scrollState?: {
     displayId: number;
     rect: ScreenshotRect;
+    captureRect: ScreenshotRect;
     stitcher: ScrollStitcher;
-    timer?: ReturnType<typeof setInterval>;
+    timer?: ReturnType<typeof setTimeout>;
+    cursorWatchTimer?: ReturnType<typeof setInterval>;
+    dockLocalRect?: ScreenshotRect;
+    mouseOverDock: boolean;
     busy: boolean;
     autoScrolling: boolean;
     quietTicks: number;
+    windowsSession?: WindowsScrollSession | null;
   };
+}
+
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    timer.unref();
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function shouldEnableScrollContentProtection(): boolean {
+  if (process.platform !== 'win32') return true;
+  // WDA_EXCLUDEFROMCAPTURE requires Windows 10 2004 (build 19041) or newer.
+  // Older builds map setContentProtection(true) to WDA_MONITOR, which turns captures black.
+  const build = Number(release().split('.')[2]);
+  return Number.isFinite(build) && build >= 19041;
+}
+
+function isPointInRect(
+  x: number,
+  y: number,
+  rect: ScreenshotRect,
+  padding = 0,
+): boolean {
+  return (
+    x >= rect.x - padding &&
+    x <= rect.x + rect.width + padding &&
+    y >= rect.y - padding &&
+    y <= rect.y + rect.height + padding
+  );
+}
+
+export function computeAutoScrollAnchorLocal(
+  captureRect: ScreenshotRect,
+  dockLocalRect?: ScreenshotRect,
+): { x: number; y: number } {
+  const candidates: Array<{ x: number; y: number }> = [
+    { x: captureRect.x + captureRect.width * 0.5, y: captureRect.y + captureRect.height * 0.5 },
+    { x: captureRect.x + captureRect.width * 0.25, y: captureRect.y + captureRect.height * 0.5 },
+    { x: captureRect.x + captureRect.width * 0.5, y: captureRect.y + captureRect.height * 0.25 },
+    { x: captureRect.x + captureRect.width * 0.25, y: captureRect.y + captureRect.height * 0.25 },
+  ];
+  if (!dockLocalRect) return candidates[0]!;
+  for (const pt of candidates) {
+    if (!isPointInRect(pt.x, pt.y, dockLocalRect, 12)) {
+      return pt;
+    }
+  }
+  return candidates[0]!;
 }
 
 export function rgbaFrameToPngBuffer(frame: RgbaFrame): Buffer {
@@ -292,9 +366,40 @@ export class ScreenshotManager {
         const entry = session.overlays.get(data.displayId);
         if (!entry || entry.window.isDestroyed()) return;
         if (data.ignore) {
-          entry.window.setIgnoreMouseEvents(true, { forward: true });
+          if (process.platform === 'win32') {
+            entry.window.setIgnoreMouseEvents(true);
+          } else {
+            entry.window.setIgnoreMouseEvents(true, { forward: true });
+          }
         } else {
           entry.window.setIgnoreMouseEvents(false);
+        }
+      },
+    );
+
+    ipcMain.on(
+      'screenshot-overlay:scroll-dock-bounds',
+      (event, data: { sessionId?: unknown; displayId?: unknown; rect?: unknown }) => {
+        const session = verifyOverlaySender(event, data?.sessionId);
+        if (!session?.scrollState || typeof data.displayId !== 'number' || !data.rect || typeof data.rect !== 'object') {
+          return;
+        }
+        if (session.scrollState.displayId !== data.displayId) return;
+        const raw = data.rect as Partial<ScreenshotRect>;
+        if (
+          typeof raw.x === 'number' &&
+          typeof raw.y === 'number' &&
+          typeof raw.width === 'number' &&
+          typeof raw.height === 'number' &&
+          raw.width > 0 &&
+          raw.height > 0
+        ) {
+          session.scrollState.dockLocalRect = {
+            x: raw.x,
+            y: raw.y,
+            width: raw.width,
+            height: raw.height,
+          };
         }
       },
     );
@@ -363,13 +468,22 @@ export class ScreenshotManager {
 
     ipcMain.handle(
       'screenshot-overlay:scroll-toggle-auto',
-      (event, data: { sessionId?: unknown }) => {
+      async (event, data: { sessionId?: unknown }) => {
         const session = verifyOverlaySender(event, data?.sessionId);
         if (!session?.scrollState) return { ok: false };
-        session.scrollState.autoScrolling = !session.scrollState.autoScrolling;
-        session.scrollState.quietTicks = 0;
+        const sc = session.scrollState;
+        sc.autoScrolling = !sc.autoScrolling;
+        sc.quietTicks = 0;
+
+        if (sc.autoScrolling) {
+          await this.prepareAutoScrollTarget(session);
+        }
+
         this.emitScrollProgress(session);
-        return { ok: true, autoScrolling: session.scrollState.autoScrolling };
+        if (sc.autoScrolling && this.active === session) {
+          this.scheduleNextScrollTick(session, 40);
+        }
+        return { ok: true, autoScrolling: sc.autoScrolling };
       },
     );
 
@@ -860,6 +974,100 @@ export class ScreenshotManager {
     }
   }
 
+  private async captureScrollRegionRgba(
+    session: ActiveOverlaySession,
+    displayId: number,
+    captureRect: ScreenshotRect,
+    windowsSession?: WindowsScrollSession | null,
+  ): Promise<RgbaFrame | null> {
+    if (process.platform === 'win32' && windowsSession?.isReady) {
+      const display = screen.getAllDisplays().find((d) => d.id === displayId);
+      if (display) {
+        const overlayWindow = session.overlays.get(displayId)?.window;
+        const physRect = toWindowsPhysicalRect(
+          display,
+          captureRect,
+          overlayWindow && !overlayWindow.isDestroyed() ? overlayWindow : null,
+        );
+        const fastFrame = await windowsSession.captureRegion(physRect, session.controller.signal);
+        if (fastFrame) return fastFrame;
+      }
+    }
+    return captureDisplayRegionRgba(displayId, captureRect, session.controller.signal);
+  }
+
+  private startWindowsScrollCursorWatch(session: ActiveOverlaySession): void {
+    const sc = session.scrollState;
+    if (!sc || process.platform !== 'win32') return;
+    if (sc.cursorWatchTimer) clearInterval(sc.cursorWatchTimer);
+    const watch = setInterval(() => {
+      if (this.active !== session || !session.scrollState) {
+        clearInterval(watch);
+        return;
+      }
+      const entry = session.overlays.get(sc.displayId);
+      if (!entry || entry.window.isDestroyed()) {
+        clearInterval(watch);
+        return;
+      }
+      if (!sc.dockLocalRect || typeof screen.getCursorScreenPoint !== 'function') return;
+      const cursor = screen.getCursorScreenPoint();
+      const dockScreenRect: ScreenshotRect = {
+        x: entry.frame.bounds.x + sc.dockLocalRect.x,
+        y: entry.frame.bounds.y + sc.dockLocalRect.y,
+        width: sc.dockLocalRect.width,
+        height: sc.dockLocalRect.height,
+      };
+      const overDock = isPointInRect(cursor.x, cursor.y, dockScreenRect, 8);
+      if (overDock !== sc.mouseOverDock) {
+        sc.mouseOverDock = overDock;
+        entry.window.setIgnoreMouseEvents(!overDock);
+      }
+    }, SCROLL_CURSOR_WATCH_MS);
+    watch.unref();
+    sc.cursorWatchTimer = watch;
+  }
+
+  private async prepareAutoScrollTarget(session: ActiveOverlaySession): Promise<void> {
+    const sc = session.scrollState;
+    if (!sc) return;
+    const entry = session.overlays.get(sc.displayId);
+    if (!entry || entry.window.isDestroyed()) return;
+
+    if (process.platform === 'win32') {
+      sc.mouseOverDock = false;
+      entry.window.setIgnoreMouseEvents(true);
+      if (typeof entry.window.blur === 'function') {
+        entry.window.blur();
+      }
+      const display = screen.getAllDisplays().find((d) => d.id === sc.displayId);
+      if (display && sc.windowsSession?.isReady) {
+        const anchorLocal = computeAutoScrollAnchorLocal(sc.captureRect, sc.dockLocalRect);
+        const phys = toWindowsPhysicalPoint(display, anchorLocal.x, anchorLocal.y);
+        await sc.windowsSession.moveCursor(phys.x, phys.y, session.controller.signal);
+        await sc.windowsSession.focusWindowAt(phys.x, phys.y, process.pid, session.controller.signal);
+      }
+    } else {
+      entry.window.setIgnoreMouseEvents(true, { forward: true });
+    }
+  }
+
+  private scheduleNextScrollTick(session: ActiveOverlaySession, delayMs?: number): void {
+    const sc = session.scrollState;
+    if (!sc || this.active !== session || session.controller.signal.aborted) return;
+    if (sc.timer) {
+      clearTimeout(sc.timer);
+      sc.timer = undefined;
+    }
+    const waitMs = delayMs ?? (sc.autoScrolling ? SCROLL_AUTO_TICK_MS : SCROLL_MANUAL_TICK_MS);
+    const timer = setTimeout(() => {
+      if (sc.timer === timer) sc.timer = undefined;
+      void this.tickScrollCapture(session);
+    }, waitMs);
+    timer.unref();
+    sc.timer = timer;
+  }
+
   private async beginScrollCapture(
     session: ActiveOverlaySession,
     displayId: number,
@@ -904,42 +1112,73 @@ export class ScreenshotManager {
       }
     }
 
-    // Exclude our own overlay window from OS screen capture on macOS & Windows so neither border nor dock is captured!
-    try {
-      overlayEntry.window.setContentProtection(true);
-    } catch {
-      /* platform may not support content protection */
+    // Exclude our own overlay window from OS screen capture on macOS & Win10 2004+/Win11.
+    if (shouldEnableScrollContentProtection()) {
+      try {
+        overlayEntry.window.setContentProtection(true);
+      } catch {
+        /* platform may not support content protection */
+      }
     }
-    overlayEntry.window.setIgnoreMouseEvents(true, { forward: true });
 
-    // Capture slightly inset by 2px so even on Linux X11 our 2px green dashed border is never included in stitched frames!
+    // On Windows, avoid `{ forward: true }` because Electron implements it via a global WH_MOUSE_LL
+    // hook on the main thread, which stalls system-wide mouse and wheel input during capture.
+    if (process.platform === 'win32') {
+      overlayEntry.window.setIgnoreMouseEvents(true);
+      if (typeof overlayEntry.window.blur === 'function') {
+        overlayEntry.window.blur();
+      }
+    } else {
+      overlayEntry.window.setIgnoreMouseEvents(true, { forward: true });
+    }
+
+    // Capture slightly inset by 2px so even on Linux X11 our 2px dashed border is never included in stitched frames!
     const captureRect: ScreenshotRect = {
       x: rect.x + 2,
       y: rect.y + 2,
       width: Math.max(16, rect.width - 4),
       height: Math.max(32, rect.height - 4),
     };
-    if (stitcher.frameCount > 0) {
-      // Reset stitcher to match exact inset capture dimensions on first live frame.
-      const firstLive = await captureDisplayRegionRgba(displayId, captureRect, session.controller.signal);
+
+    let windowsSession: WindowsScrollSession | null = null;
+    if (process.platform === 'win32') {
+      const candidate = createWindowsScrollSession();
+      const started = await candidate.start(session.controller.signal);
       if (this.active !== session || session.controller.signal.aborted) {
+        candidate.close();
         return null;
       }
-      if (firstLive) {
-        const freshStitcher = new ScrollStitcher(16_384);
-        freshStitcher.pushFrame(firstLive);
-        session.scrollState = {
-          displayId,
-          rect,
-          stitcher: freshStitcher,
-          busy: false,
-          autoScrolling: false,
-          quietTicks: 0,
-        };
+      if (started) {
+        windowsSession = candidate;
+      } else {
+        candidate.close();
       }
     }
 
+    // Capture the first live frame at the exact inset dimensions so subsequent frames align cleanly.
+    const firstLive = await this.captureScrollRegionRgba(session, displayId, captureRect, windowsSession);
     if (this.active !== session || session.controller.signal.aborted) {
+      windowsSession?.close();
+      return null;
+    }
+    if (firstLive) {
+      const freshStitcher = new ScrollStitcher(16_384);
+      freshStitcher.pushFrame(firstLive);
+      session.scrollState = {
+        displayId,
+        rect,
+        captureRect,
+        stitcher: freshStitcher,
+        mouseOverDock: false,
+        busy: false,
+        autoScrolling: false,
+        quietTicks: 0,
+        windowsSession,
+      };
+    }
+
+    if (this.active !== session || session.controller.signal.aborted) {
+      windowsSession?.close();
       return null;
     }
 
@@ -947,50 +1186,124 @@ export class ScreenshotManager {
       session.scrollState = {
         displayId,
         rect,
+        captureRect,
         stitcher,
+        mouseOverDock: false,
         busy: false,
         autoScrolling: false,
         quietTicks: 0,
+        windowsSession,
       };
     }
 
-    const timer = setInterval(() => {
-      void this.tickScrollCapture(session, captureRect);
-    }, 210);
-    timer.unref();
-    session.scrollState.timer = timer;
+    this.startWindowsScrollCursorWatch(session);
+    this.scheduleNextScrollTick(session, SCROLL_MANUAL_TICK_MS);
 
     return this.buildScrollProgress(session);
   }
 
-  private async tickScrollCapture(session: ActiveOverlaySession, captureRect: ScreenshotRect): Promise<void> {
+  private async tickScrollCapture(session: ActiveOverlaySession): Promise<void> {
     const sc = session.scrollState;
     if (!sc || sc.busy || this.active !== session) return;
     sc.busy = true;
     try {
-      if (sc.autoScrolling) {
-        const scrolled = await sendPlatformAutoScrollStep(
-          sc.displayId,
-          captureRect,
-          session.controller.signal,
-        );
+      const captureRect = sc.captureRect;
+      let sentAutoScroll = false;
+
+      if (sc.autoScrolling && !sc.mouseOverDock) {
+        const anchorLocal = computeAutoScrollAnchorLocal(captureRect, sc.dockLocalRect);
+        let scrolled = false;
+
+        if (process.platform === 'win32') {
+          const entry = session.overlays.get(sc.displayId);
+          if (entry && !entry.window.isDestroyed()) {
+            entry.window.setIgnoreMouseEvents(true);
+          }
+          const display = screen.getAllDisplays().find((d) => d.id === sc.displayId);
+          if (display && sc.windowsSession?.isReady) {
+            const phys = toWindowsPhysicalPoint(display, anchorLocal.x, anchorLocal.y);
+            const delta = computeWindowsWheelDelta(captureRect.height);
+            let moveCursor = true;
+            if (typeof screen.getCursorScreenPoint === 'function') {
+              const cursor = screen.getCursorScreenPoint();
+              const captureScreenRect: ScreenshotRect = {
+                x: display.bounds.x + captureRect.x,
+                y: display.bounds.y + captureRect.y,
+                width: captureRect.width,
+                height: captureRect.height,
+              };
+              const dockScreenRect = sc.dockLocalRect
+                ? {
+                    x: display.bounds.x + sc.dockLocalRect.x,
+                    y: display.bounds.y + sc.dockLocalRect.y,
+                    width: sc.dockLocalRect.width,
+                    height: sc.dockLocalRect.height,
+                  }
+                : undefined;
+              const insideCapture = isPointInRect(cursor.x, cursor.y, captureScreenRect, -4);
+              const overDock = dockScreenRect ? isPointInRect(cursor.x, cursor.y, dockScreenRect, 8) : false;
+              if (insideCapture && !overDock) {
+                moveCursor = false;
+              }
+            }
+            scrolled = await sc.windowsSession.wheel(
+              phys.x,
+              phys.y,
+              delta,
+              moveCursor,
+              session.controller.signal,
+            );
+          } else {
+            scrolled = await sendPlatformAutoScrollStep(
+              sc.displayId,
+              captureRect,
+              session.controller.signal,
+              anchorLocal,
+            );
+          }
+        } else {
+          scrolled = await sendPlatformAutoScrollStep(
+            sc.displayId,
+            captureRect,
+            session.controller.signal,
+            anchorLocal,
+          );
+        }
+
         if (!scrolled) {
           sc.autoScrolling = false;
+          this.emitScrollProgress(
+            session,
+            this.language() === 'zh'
+              ? '自动滚动不可用，请手动向下滚动滚轮'
+              : 'Auto scroll unavailable; scroll down manually',
+          );
+          return;
+        } else {
+          sentAutoScroll = true;
+          // Give smooth-scrolling targets time to process WM_MOUSEWHEEL and composite the next frame.
+          await abortableDelay(SCROLL_AUTO_SETTLE_MS, session.controller.signal);
+          if (this.active !== session || session.controller.signal.aborted) return;
         }
       }
 
-      const rgba = await captureDisplayRegionRgba(sc.displayId, captureRect, session.controller.signal);
+      const rgba = await this.captureScrollRegionRgba(session, sc.displayId, captureRect, sc.windowsSession);
       if (!rgba || this.active !== session) return;
       const step = sc.stitcher.pushFrame(rgba);
       if (step.accepted) {
         sc.quietTicks = 0;
         if (step.reachedLimit) {
           sc.autoScrolling = false;
+          this.emitScrollProgress(
+            session,
+            this.language() === 'zh' ? '已达到最大长度，点击完成导出' : 'Reached maximum length',
+          );
+        } else {
+          this.emitScrollProgress(session);
         }
-        this.emitScrollProgress(session);
-      } else if (sc.autoScrolling) {
+      } else if (sc.autoScrolling && sentAutoScroll) {
         sc.quietTicks += 1;
-        if (sc.quietTicks >= 7) {
+        if (sc.quietTicks >= SCROLL_AUTO_MAX_QUIET_TICKS) {
           // Reached bottom of scrollable container automatically!
           sc.autoScrolling = false;
           this.emitScrollProgress(
@@ -1003,6 +1316,9 @@ export class ScreenshotManager {
       /* ignore transient frame failure */
     } finally {
       sc.busy = false;
+      if (this.active === session && session.scrollState === sc && !session.controller.signal.aborted) {
+        this.scheduleNextScrollTick(session);
+      }
     }
   }
 
@@ -1010,14 +1326,9 @@ export class ScreenshotManager {
     const sc = session.scrollState!;
     const dims = sc.stitcher.dimensions;
     let previewPngBase64: string | undefined;
-    const composite = sc.stitcher.buildComposite();
-    if (composite && composite.width > 0 && composite.height > 0) {
-      const png = rgbaFrameToPngBuffer(composite);
-      const previewImg = nativeImage.createFromBuffer(png);
-      if (!previewImg.isEmpty()) {
-        const thumbW = Math.min(220, composite.width);
-        previewPngBase64 = previewImg.resize({ width: thumbW }).toPNG().toString('base64');
-      }
+    const preview = sc.stitcher.buildPreviewRgba(220, 1400);
+    if (preview && preview.width > 0 && preview.height > 0) {
+      previewPngBase64 = rgbaFrameToPngBuffer(preview).toString('base64');
     }
     return {
       sessionId: session.sessionId,
@@ -1043,14 +1354,30 @@ export class ScreenshotManager {
     );
   }
 
+  private stopScrollRuntime(session: ActiveOverlaySession): void {
+    const sc = session.scrollState;
+    if (!sc) return;
+    if (sc.timer) {
+      clearTimeout(sc.timer);
+      sc.timer = undefined;
+    }
+    if (sc.cursorWatchTimer) {
+      clearInterval(sc.cursorWatchTimer);
+      sc.cursorWatchTimer = undefined;
+    }
+    if (sc.windowsSession) {
+      sc.windowsSession.close();
+      sc.windowsSession = null;
+    }
+  }
+
   private async finishScrollCapture(
     session: ActiveOverlaySession,
     action: 'copy' | 'save' | 'pin' | 'chat',
   ): Promise<void> {
     const sc = session.scrollState;
     if (!sc) return;
-    if (sc.timer) clearInterval(sc.timer);
-    sc.timer = undefined;
+    this.stopScrollRuntime(session);
 
     const composite = sc.stitcher.buildComposite();
     const displayFrame = session.overlays.get(sc.displayId)?.frame;
@@ -1080,9 +1407,7 @@ export class ScreenshotManager {
     const session = this.active;
     if (!session) return;
     this.active = null;
-    if (session.scrollState?.timer) {
-      clearInterval(session.scrollState.timer);
-    }
+    this.stopScrollRuntime(session);
     session.controller.abort();
     for (const entry of session.overlays.values()) {
       if (!entry.window.isDestroyed()) {
@@ -1116,6 +1441,7 @@ export class ScreenshotManager {
       ipcMain.removeAllListeners('screenshot-overlay:forward-command');
       ipcMain.removeAllListeners('screenshot-overlay:cancel');
       ipcMain.removeAllListeners('screenshot-overlay:set-ignore-mouse');
+      ipcMain.removeAllListeners('screenshot-overlay:scroll-dock-bounds');
       ipcMain.removeHandler('screenshot-overlay:copy-text');
       ipcMain.removeHandler('screenshot-overlay:ocr');
       ipcMain.removeHandler('screenshot-overlay:translate');

@@ -34,6 +34,12 @@ export {
 
 // Memory tools
 export {
+  createMemoryWriteTool,
+  createMemoryReadTool,
+  createMemorySearchTool,
+  type MemoryV2ToolOptions,
+} from './memory-v2-tools.js';
+export {
   createUserContextSearchTool,
   createUserContextGetTool,
   createUserContextUpdateTool,

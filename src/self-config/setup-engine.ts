@@ -32,11 +32,55 @@ const SCENE_TO_DOMAIN: Record<ManagedSetupSceneId, Exclude<SelfConfigDomain, 'al
 
 const SCENE_TO_SETTINGS_PATH: Record<ManagedSetupSceneId, string> = {
   models: '/settings/capabilities/models',
-  web_search: '/settings/capabilities/web-search',
-  voice: '/settings/capabilities/voice',
-  channels: '/settings/channels',
-  computer: '/settings/agent-computer',
+  web_search: '/settings/capabilities/search',
+  voice: '/settings/capabilities/models?configure=speech',
+  channels: '/capabilities/channels',
+  computer: '/settings/computer-use',
 };
+
+function resolveSceneSettingsPath(
+  scene: ManagedSetupSceneId,
+  target?: Record<string, string>,
+  conversationId?: string,
+): string {
+  const withReturnTo = (base: string): string => {
+    const cleanConversationId = conversationId?.trim();
+    if (!cleanConversationId) return base;
+    const sep = base.includes('?') ? '&' : '?';
+    return `${base}${sep}returnTo=${encodeURIComponent(`/chat/${encodeURIComponent(cleanConversationId)}`)}`;
+  };
+  if (scene === 'channels') {
+    const channel = target?.channel?.trim().toLowerCase();
+    if (channel && /^[a-z0-9_-]+$/.test(channel)) {
+      return `/capabilities/channels/${encodeURIComponent(channel)}`;
+    }
+    return SCENE_TO_SETTINGS_PATH.channels;
+  }
+  if (scene === 'models') {
+    const capability = target?.capability?.trim().toLowerCase();
+    if (capability === 'image-generation' || capability === 'image') {
+      return withReturnTo('/settings/capabilities/models?configure=image');
+    }
+    if (capability === 'vision') {
+      return withReturnTo('/settings/capabilities/models?configure=vision');
+    }
+    if (capability === 'chat') {
+      return withReturnTo('/settings/capabilities/models?configure=chat');
+    }
+    return withReturnTo(SCENE_TO_SETTINGS_PATH.models);
+  }
+  if (scene === 'voice') {
+    const capability = target?.capability?.trim().toLowerCase();
+    if (capability === 'stt' || capability === 'transcription') {
+      return withReturnTo('/settings/capabilities/models?configure=transcription');
+    }
+    if (capability === 'conversation' || capability === 'realtime') {
+      return withReturnTo('/settings/capabilities/models?configure=conversation');
+    }
+    return withReturnTo(SCENE_TO_SETTINGS_PATH.voice);
+  }
+  return SCENE_TO_SETTINGS_PATH[scene];
+}
 
 const ModelsSecretSchema = z.strictObject({
   providerId: z.string().trim().min(1).max(100),
@@ -186,6 +230,7 @@ export class UnifiedSetupSceneService {
         ? args.resumeObjective.trim().slice(0, 400)
         : existing?.resumeObjective;
       const target = this.extractTarget(args) ?? existing?.target;
+      const settingsPath = resolveSceneSettingsPath(scene, target, context.conversationId);
       if (existing) {
         const updated: UnifiedSetupRun = {
           ...existing,
@@ -195,6 +240,8 @@ export class UnifiedSetupSceneService {
           checks: { configured: status.configured, verified: existing.checks.verified },
           missingSteps: status.blockers,
           summary: status.summary,
+          interactionPath: settingsPath,
+          settingsPath,
           state: status.ready && status.blockers.length === 0 ? 'ready_to_verify' : 'needs_input',
           updatedAt: Date.now(),
         };
@@ -215,8 +262,9 @@ export class UnifiedSetupSceneService {
         checks: { configured: status.configured, verified: false },
         missingSteps: status.blockers,
         summary: status.summary,
-        interactionPath: `/configuration/${scene}/${id}?conversationId=${encodeURIComponent(context.conversationId)}`,
-        settingsPath: SCENE_TO_SETTINGS_PATH[scene],
+        // Route directly to the real dedicated configuration page (full providers, OAuth, QR scan, OS permissions).
+        interactionPath: settingsPath,
+        settingsPath,
         createdAt: now,
         updatedAt: now,
       };

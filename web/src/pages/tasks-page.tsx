@@ -1,11 +1,12 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import type { TaskPriority } from '@xopcai/gateway-contract';
 import { AlertCircle, CheckCircle2, Clock, FolderKanban, Plus, Search, Target, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import useSWR from 'swr';
 import useSWRInfinite from 'swr/infinite';
 
+import { Button } from '@/components/ui/button';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
@@ -25,6 +26,7 @@ import { cn } from '@/lib/cn';
 import { formatMediumDateTime } from '@/lib/date-formatters';
 import { showActivity } from '@/stores/activity-store';
 import { useLocaleStore } from '@/stores/locale-store';
+import { usePageHeaderStore } from '@/stores/page-header-store';
 
 type TaskStageFilter = 'open' | 'needs_user' | 'in_progress' | 'review' | 'ready' | 'closed' | 'all';
 
@@ -50,6 +52,8 @@ export function TasksPage() {
   const language = useLocaleStore((state) => state.language);
   const zh = language === 'zh';
   const copy = taskCopy(language);
+  const setPageHeader = usePageHeaderStore((state) => state.setPageHeader);
+  const clearPageHeader = usePageHeaderStore((state) => state.clearPageHeader);
   const location = useLocation();
   const returnTo = `${location.pathname}${location.search}`;
 
@@ -223,27 +227,26 @@ export function TasksPage() {
     }
   };
 
-  return (
-    <div className="workbench-content-width flex h-full flex-col py-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold text-fg">{zh ? '全部任务' : 'Tasks'}</h1>
-          <p className="mt-0.5 text-xs text-fg-muted">
-            {zh ? '统一查看跨项目、独立待办与后台委派任务。' : 'View project tasks, standalone todos, and background delegations in one place.'}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setCreateOpen(true)}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-sm font-medium text-white transition-colors hover:bg-accent/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          <Plus className="size-4" aria-hidden />
-          {zh ? '新建任务' : 'New task'}
-        </button>
-      </div>
+  const headerEnd = useMemo(() => (
+    <Button type="button" variant="primary" className="h-9 rounded-lg" onClick={() => setCreateOpen(true)}>
+      <Plus className="size-4" aria-hidden />
+      {zh ? '新建任务' : 'New task'}
+    </Button>
+  ), [zh]);
 
+  useLayoutEffect(() => {
+    setPageHeader({
+      startExtra: null,
+      main: <h1 className="truncate text-base font-semibold tracking-tight text-fg">{zh ? '全部任务' : 'Tasks'}</h1>,
+      end: headerEnd,
+    });
+    return () => clearPageHeader();
+  }, [clearPageHeader, headerEnd, setPageHeader, zh]);
+
+  return (
+    <div className="workbench-content-width flex min-h-0 flex-1 flex-col pt-3 lg:pt-4">
       {/* Filter tabs */}
-      <div className="mt-4 flex flex-wrap items-center gap-1.5 border-b border-edge-subtle pb-3" role="tablist" aria-label={zh ? '任务状态筛选' : 'Task status filter'}>
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-edge-subtle pb-3" role="tablist" aria-label={zh ? '任务状态筛选' : 'Task status filter'}>
         {tabs.map((tab) => {
           const active = filter === tab.id;
           const count = counts[tab.id];

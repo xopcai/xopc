@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { AutomationEventEnvelope } from '../automations/domain/types.js';
 import { hasCoveringOneShotFollowUp } from './proactivity/one-shot-coverage.js';
+import { evaluateFocusRulesForEvent } from './focus-rules.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import {
   computeCoalesceKey,
@@ -150,7 +151,7 @@ const SYSTEM_DEFAULT_SUBSCRIPTIONS: ReadonlyArray<{
     idSuffix: 'local-git',
     sourcePattern: 'local:git',
     eventTypePattern: 'local.git.repo_state_changed',
-    defaultRoute: 'digest_only',
+    defaultRoute: 'triage',
     coalesceWindowMs: 300_000,
   },
   {
@@ -476,9 +477,13 @@ export function admitSignalAtGate1(
     const subs = (db.prepare('SELECT * FROM proactive_subscriptions WHERE owner_id = ? AND enabled = 1')
       .all(ownerId) as unknown as SubscriptionRow[]).map(mapSubscription);
     const anchor = findActiveEntityAnchor(ownerId, event);
+    const focusMatch = evaluateFocusRulesForEvent(ownerId, event, anchor.projectId);
+    if (focusMatch.action === 'drop') {
+      return { outcome: 'dropped_rule' };
+    }
     const matchedSub = selectMatchingSubscription(subs, event, anchor.projectId);
 
-    if (!matchedSub && !anchor.projectId) {
+    if (!matchedSub && !anchor.projectId && focusMatch.action !== 'force_scout') {
       return { outcome: 'dropped_unmatched' };
     }
 
@@ -529,7 +534,9 @@ export function admitSignalAtGate1(
       return { outcome: 'dropped_duplicate', coalesceKey, subscriptionId: matchedSub?.id };
     }
 
-    const routeHint: ProactiveRouteHint = matchedSub?.defaultRoute ?? 'triage';
+    const routeHint: ProactiveRouteHint = focusMatch.action === 'force_scout'
+      ? 'force_scout'
+      : (matchedSub?.defaultRoute ?? 'triage');
     const windowMs = event.payload.urgent === true ? 0 : (matchedSub?.coalesceWindowMs ?? 120_000);
 
     if (existing && existing.status === 'buffering') {

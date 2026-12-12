@@ -14,10 +14,14 @@ extension AssistantView {
         let text = voice == nil ? draft : ""
         let selectedAttachments = voice.map { [$0] } ?? attachments
         let selectedReferences = voice == nil ? references : []
+        let activeStarterCard = starterDeck.focusedCard ?? starterDeck.focusedContextCard
         let candidate = state.acceptedSuggestion
         let impression = voice == nil && candidate?.gateway.configuration == configuration &&
             candidate?.suggestion.conversationId == conversation.id &&
             candidate?.suggestion.transcriptId == state.historyTranscriptID(for: conversation) ? candidate : nil
+        if let activeStarterCard {
+            starterDeck.markSent(card: activeStarterCard, configuration: configuration)
+        }
         if voice == nil {
             state.acceptedSuggestion = nil
             draft = ""

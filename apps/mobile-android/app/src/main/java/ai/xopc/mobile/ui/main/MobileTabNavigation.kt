@@ -137,12 +137,8 @@ internal sealed interface MobileRoute {
     override val routeKey: String get() = "noteEditor:${noteId.orEmpty()}:${projectId.orEmpty()}"
   }
 
-  data class DiscussionNote(val noteId: String) : MobileRoute {
-    override val routeKey: String get() = "discussionNote:$noteId"
-  }
-
-  data class VoiceNoteCapture(val recoveryOnly: Boolean = false) : MobileRoute {
-    override val routeKey: String get() = "voiceNoteCapture:$recoveryOnly"
+  data class VoiceNoteCapture(val noteId: String? = null) : MobileRoute {
+    override val routeKey: String get() = "voiceNoteCapture:${noteId.orEmpty()}"
   }
 
   data object NoteFiles : MobileRoute {

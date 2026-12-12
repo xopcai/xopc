@@ -3,7 +3,7 @@ import { loadDesktopChatTarget, reselectDesktopChatTarget, XopcDesktopChatTarget
 import { XopcConversationShare } from './ConversationShare';
 import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import { xopcConfirmDialog, xopcHandoffDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
-import { XOPC_MOTION_MICRO_MS, xopcMotionDuration, xopcWithMotion } from '../common/motionTokens';
+import { XOPC_MOTION_MICRO_MS, XOPC_MOTION_STANDARD_MS, xopcMotionDuration, xopcStandardCurve, xopcWithMotion } from '../common/motionTokens';
 import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcSegmentedTabs } from './SegmentedTabs';
 import { XopcTaskChatHeader } from './TaskChatHeader';
 import { XopcChatRenderKeys } from '../common/chatRenderKeys';
@@ -47,6 +47,15 @@ import { XopcChatOptions } from './ChatOptions';
 import { XopcChatOptionsViewModel } from '../viewmodel/chatOptionsViewModel';
 import { XopcMobileRoute } from '../model/home';
 import { XopcChatWelcome } from './ChatWelcome';
+import { XopcChatStarterDeck } from './ChatStarterDeck';
+import {
+  XopcStarterCard,
+  XopcStarterContextBinding,
+  XopcStarterDeckState,
+  XopcStarterFeedbackAction,
+  XopcStarterGreeting,
+} from '../model/chatStarters';
+import { chatStartersService } from '../service/chatStartersService';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { XopcChatContext } from './ChatContext';
 import { XopcChatContextViewModel } from '../viewmodel/chatContextViewModel';
@@ -271,6 +280,223 @@ export struct XopcChatView {
   @Local scheduleSheetOpen: boolean = false;
   @Local scheduleSheetTab: string = 'config';
   @Local scheduleSheetPrefill?: XopcChatSchedulePrefill = undefined;
+  @Local starterDeckState: XopcStarterDeckState = 'collapsed';
+  @Local starterCards: XopcStarterCard[] = [];
+  @Local starterGreeting?: XopcStarterGreeting = undefined;
+  @Local focusedStarterCard?: XopcStarterCard = undefined;
+  @Local starterRefreshing: boolean = false;
+  @Local starterBusyCardId: string = '';
+  private starterLoadGeneration: number = 0;
+
+  @Computed get proactiveStarterEligible(): boolean {
+    return !this.assistantConversation && !this.taskId && !this.embedded && !this.automationSetup
+      && !this.chat.loading && !this.chat.rows.length && !this.chat.liveRow && !this.chat.runId
+      && !this.generatedMediaGroups.size && !this.chat.answeredSecretRequests.length;
+  }
+
+  @Computed get starterProjectId(): string {
+    return this.context.summary?.work.project?.id || this.chat.projectId || '';
+  }
+
+  @Computed get starterProjectName(): string {
+    return this.context.summary?.work.project?.title || this.scopedProjectName || '';
+  }
+
+  @Computed get starterOverlayVisible(): boolean {
+    return this.proactiveStarterEligible && this.starterDeckState !== 'collapsed'
+      && (this.starterDeckState === 'expanded' || !!this.focusedStarterCard);
+  }
+
+  @Computed get starterComposerActive(): boolean {
+    return this.composerFocused || this.draft.trim().length > 0 || this.draftComposing
+      || this.attachments.length > 0 || this.refs.length > 0;
+  }
+
+  @Computed get focusedStarterBinding(): XopcStarterContextBinding | undefined {
+    return this.starterOverlayVisible && this.starterDeckState === 'focused'
+      ? this.focusedStarterCard?.contextBinding
+      : undefined;
+  }
+
+  @Monitor('activePage', 'proactiveStarterEligible', 'starterProjectId', 'preferences.language', 'chat.connection')
+  onStarterScopeChange(): void {
+    if (!this.proactiveStarterEligible) {
+      this.starterDeckState = 'collapsed';
+      this.focusedStarterCard = undefined;
+      return;
+    }
+    if (!this.activePage || this.disposed) return;
+    void this.loadStarters(false);
+  }
+
+  private async loadStarters(forceRefresh: boolean): Promise<void> {
+    const generation = ++this.starterLoadGeneration;
+    const language = appSettings.effectiveLanguage();
+    const projectId = this.starterProjectId;
+    if (!forceRefresh) {
+      const cached = chatStartersService.cached(language, projectId);
+      if (cached) {
+        this.starterGreeting = cached.greeting;
+        this.starterCards = cached.cards;
+      } else {
+        this.starterCards = [];
+        this.focusedStarterCard = undefined;
+        this.starterDeckState = 'collapsed';
+      }
+    }
+    if (this.chat.connection !== 'connected' && !forceRefresh) return;
+    if (forceRefresh) this.starterRefreshing = true;
+    try {
+      const fresh = await chatStartersService.load(language, projectId);
+      if (generation !== this.starterLoadGeneration || this.disposed) return;
+      this.starterGreeting = fresh.greeting;
+      this.starterCards = fresh.cards;
+      if (this.focusedStarterCard && !fresh.cards.some((item: XopcStarterCard): boolean => item.id === this.focusedStarterCard?.id)) {
+        this.focusedStarterCard = undefined;
+        this.starterDeckState = fresh.cards.length > 0 ? 'expanded' : 'collapsed';
+      } else if (this.starterDeckState !== 'collapsed' && fresh.cards.length === 0) {
+        this.starterDeckState = 'collapsed';
+      }
+    } catch (_) {
+      if (forceRefresh && generation === this.starterLoadGeneration && !this.disposed) {
+        xopcToast(this.getUIContext(), $r('app.string.chat_starter_action_failed'));
+      }
+    } finally {
+      if (generation === this.starterLoadGeneration) this.starterRefreshing = false;
+    }
+  }
+
+  private expandStarterDeck(): void {
+    if (!this.starterCards.length) return;
+    this.dismissComposer();
+    xopcWithMotion(this.getUIContext(), XOPC_MOTION_STANDARD_MS, xopcStandardCurve(), (): void => {
+      this.starterDeckState = 'expanded';
+    }, undefined, !this.visible || this.layout.reduceMotion);
+  }
+
+  private collapseStarterDeck(): void {
+    this.dismissComposer();
+    xopcWithMotion(this.getUIContext(), XOPC_MOTION_STANDARD_MS, xopcStandardCurve(), (): void => {
+      this.starterDeckState = 'collapsed';
+      this.focusedStarterCard = undefined;
+    }, undefined, !this.visible || this.layout.reduceMotion);
+  }
+
+  private focusStarterCard(card: XopcStarterCard): void {
+    this.focusedStarterCard = card;
+    xopcWithMotion(this.getUIContext(), XOPC_MOTION_STANDARD_MS, xopcStandardCurve(), (): void => {
+      this.starterDeckState = 'focused';
+    }, undefined, !this.visible || this.layout.reduceMotion);
+    void this.fillProductDraft(card.prefillPrompt);
+  }
+
+  private exitFocusedStarter(): void {
+    const prefill = this.focusedStarterCard?.prefillPrompt ?? '';
+    if (prefill && this.draft === prefill) {
+      this.draft = '';
+      this.cursor = 0;
+      this.saveDraft();
+    }
+    this.dismissComposer();
+    xopcWithMotion(this.getUIContext(), XOPC_MOTION_STANDARD_MS, xopcStandardCurve(), (): void => {
+      this.focusedStarterCard = undefined;
+      this.starterDeckState = this.starterCards.length > 0 ? 'expanded' : 'collapsed';
+    }, undefined, !this.visible || this.layout.reduceMotion);
+  }
+
+  private completeFocusedStarterOnSend(): void {
+    const focusedStarter = this.starterDeckState === 'focused' ? this.focusedStarterCard : undefined;
+    if (!focusedStarter) return;
+    const starterLanguage = appSettings.effectiveLanguage();
+    const starterProjectId = this.starterProjectId;
+    this.starterCards = this.starterCards.filter((item: XopcStarterCard): boolean => item.id !== focusedStarter.id);
+    this.focusedStarterCard = undefined;
+    this.starterDeckState = 'collapsed';
+    void chatStartersService.submitFeedback(focusedStarter, 'discussed', starterLanguage, starterProjectId)
+      .catch((): void => {});
+  }
+
+  private removeStarterCardOptimistic(cardId: string): void {
+    this.starterCards = this.starterCards.filter((item: XopcStarterCard): boolean => item.id !== cardId);
+    if (this.focusedStarterCard?.id === cardId) {
+      if (this.draft === this.focusedStarterCard.prefillPrompt) {
+        this.draft = '';
+        this.cursor = 0;
+        this.saveDraft();
+      }
+      this.focusedStarterCard = undefined;
+      this.starterDeckState = this.starterCards.length > 0 ? 'expanded' : 'collapsed';
+    } else if (this.starterCards.length === 0) {
+      this.starterDeckState = 'collapsed';
+    }
+  }
+
+  private async handleStarterFeedback(card: XopcStarterCard, action: XopcStarterFeedbackAction): Promise<void> {
+    const previous = this.starterCards.slice();
+    const language = appSettings.effectiveLanguage();
+    const projectId = this.starterProjectId;
+    this.removeStarterCardOptimistic(card.id);
+    try {
+      await chatStartersService.submitFeedback(card, action, language, projectId);
+      if (!this.disposed) {
+        xopcToast(
+          this.getUIContext(),
+          action === 'snoozed' ? $r('app.string.chat_starter_feedback_snoozed')
+            : action === 'less_like_this' ? $r('app.string.chat_starter_feedback_less')
+              : $r('app.string.chat_starter_feedback_done'),
+        );
+      }
+    } catch (_) {
+      if (!this.disposed) {
+        this.starterCards = previous;
+        xopcToast(this.getUIContext(), $r('app.string.chat_starter_action_failed'));
+      }
+    }
+  }
+
+  private async handleStarterBackgroundAction(card: XopcStarterCard): Promise<void> {
+    if (this.starterBusyCardId) return;
+    this.starterBusyCardId = card.id;
+    try {
+      await chatStartersService.runBackgroundAction(card, appSettings.effectiveLanguage(), this.starterProjectId);
+      if (!this.disposed) {
+        this.removeStarterCardOptimistic(card.id);
+        xopcToast(this.getUIContext(), $r('app.string.chat_starter_background_started'));
+      }
+    } catch (_) {
+      if (!this.disposed) {
+        xopcToast(this.getUIContext(), $r('app.string.chat_starter_action_failed'));
+      }
+    } finally {
+      if (this.starterBusyCardId === card.id) this.starterBusyCardId = '';
+    }
+  }
+
+  @Builder
+  private starterContextCollarChip(binding: XopcStarterContextBinding) {
+    Row({ space: 6 }) {
+      SymbolGlyph(binding.projectName ? $r('sys.symbol.folder') : $r('sys.symbol.doc_text'))
+        .fontSize(13)
+        .fontColor([this.colors.chat.action])
+        .accessibilityLevel('no')
+      Text(binding.projectName && binding.evidenceCount > 0
+        ? $r('app.string.chat_starter_context_project_sources', binding.projectName, binding.evidenceCount)
+        : binding.projectName ? binding.projectName
+          : $r('app.string.chat_starter_context_sources', binding.evidenceCount))
+        .fontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.colors.chat.action)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 200 })
+    }
+      .id('chat-starter-context-chip')
+      .constraintSize({ minHeight: 32 })
+      .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+      .borderRadius(16)
+      .backgroundColor(this.colors.accentSoft)
+      .alignItems(VerticalAlign.Center)
+  }
   @Computed get canManageSchedule(): boolean {
     return !this.chat.localDraft && !!this.chat.selectedId && !this.automationSetup && !this.embedded;
   }
@@ -687,6 +913,8 @@ export struct XopcChatView {
     const generation = ++this.draftGeneration;
     this.restoringDraft = true; this.draftScope = scope; this.intakeReceipts = []; this.draftComposing = false; this.draft = ''; this.refs = []; this.attachments = [];
     this.editingTurnId = '';
+    this.starterDeckState = 'collapsed';
+    this.focusedStarterCard = undefined;
     try {
       const saved = await this.drafts.read(scope);
       if (generation !== this.draftGeneration) return;
@@ -1071,6 +1299,7 @@ export struct XopcChatView {
     }
     this.syncBrowserLiveObservation();
     if (this.activePage && this.layout.foreground) void this.sideChats.syncAll();
+    this.onStarterScopeChange();
   }
   private syncBrowserLiveObservation(): void {
     const convId = this.chat.selectedId || this.requestedId;
@@ -1100,6 +1329,11 @@ export struct XopcChatView {
     this.onOverlayActiveChange(this.activePage && (this.searchOpen || this.generatedVideoOpen));
   }
   private dismissOverlay(): boolean {
+    if (this.starterOverlayVisible) {
+      if (this.starterDeckState === 'focused') this.exitFocusedStarter();
+      else this.collapseStarterDeck();
+      return true;
+    }
     if (this.selectingMessageId) { this.selectingMessageId = ''; return true; }
     if (this.searchOpen) { this.closeMessageSearch(); return true; }
     if (this.panelOpen) { this.setPanel(false); return true; }
@@ -1285,7 +1519,10 @@ export struct XopcChatView {
     if (this.layout.foreground && this.activePage) { this.chat.resume(); this.connectionWait.onReturn(); this.scheduleVm.resume(); }
     else { this.chat.pause(); this.connectionWait.pause(); this.scheduleVm.pause(); }
     this.syncBrowserLiveObservation();
-    if (this.activePage && this.layout.foreground) void this.sideChats.syncAll();
+    if (this.activePage && this.layout.foreground) {
+      void this.sideChats.syncAll();
+      this.onStarterScopeChange();
+    }
   }
   @Monitor('activePage')
   onActivityChange(): void {
@@ -1518,6 +1755,7 @@ export struct XopcChatView {
       return;
     }
     const sent = await this.chat.send(text, files, refs, (): void => {
+      if (this.focusedStarterCard) this.completeFocusedStarterOnSend();
       this.followAfterSend();
       if (this.draft === text) this.draft = '';
       if (this.attachments === files) this.attachments = [];
@@ -2091,6 +2329,11 @@ export struct XopcChatView {
           agentAvatar: this.currentChatAgent()?.avatar ?? '',
           modelLabel: this.currentChatModelSubtitle(),
           projectLabel: this.context.summary?.work.project?.title || this.scopedProjectName || '',
+          proactiveEnabled: this.proactiveStarterEligible,
+          starterGreeting: this.starterGreeting,
+          starterCards: this.starterCards,
+          composerActive: this.starterComposerActive,
+          onExpandStarters: (): void => { this.expandStarterDeck(); },
           onSelectAgent: (): void => { this.dismissComposer(); this.openSheet('agent'); },
           onSelectModel: (): void => { this.dismissComposer(); this.openSheet('model'); },
           onSelectProject: (): void => { this.dismissComposer(); this.openSheet('project'); },
@@ -2381,6 +2624,33 @@ export struct XopcChatView {
         if (current.getTag() !== CHAT_SIDEBAR_PAN_TAG) return GestureJudgeResult.CONTINUE;
         return this.judgeSidebarPan(event as PanGestureEvent, others);
       })
+    if (this.starterOverlayVisible) {
+      XopcChatStarterDeck({
+        deckState: this.starterDeckState,
+        cards: this.starterCards,
+        focusedCard: this.focusedStarterCard,
+        projectName: this.starterProjectName,
+        language: appSettings.effectiveLanguage(),
+        refreshing: this.starterRefreshing,
+        busyCardId: this.starterBusyCardId,
+        topInset: this.chatTopInset,
+        bottomClearance: this.bottomRegionHeight,
+        onClose: (): void => { this.collapseStarterDeck(); },
+        onBackToExpanded: (): void => { this.exitFocusedStarter(); },
+        onFocusCard: (card: XopcStarterCard): void => { this.focusStarterCard(card); },
+        onRefresh: (): void => { void this.loadStarters(true); },
+        onFeedback: (card: XopcStarterCard, action: XopcStarterFeedbackAction): void => {
+          void this.handleStarterFeedback(card, action);
+        },
+        onBackgroundAction: (card: XopcStarterCard): void => {
+          void this.handleStarterBackgroundAction(card);
+        },
+        onNavigate: (route: XopcMobileRoute): void => {
+          this.collapseStarterDeck();
+          this.navigateChatRoute(route);
+        },
+      })
+    }
     Column() {
     Blank().height(XOPC_DOCK_FADE_HEIGHT_VP)
     Column() {
@@ -2486,6 +2756,9 @@ export struct XopcChatView {
     if (this.showsBottomContextCollar()) {
       Scroll() {
         Row({ space: 6 }) {
+          if (this.focusedStarterBinding && (this.focusedStarterBinding.projectName || this.focusedStarterBinding.evidenceCount > 0)) {
+            this.starterContextCollarChip(this.focusedStarterBinding)
+          }
           if (this.taskId) {
             this.taskDetailsCollarChip()
           } else if (this.headerContextStrip) {
@@ -3067,6 +3340,9 @@ export struct XopcChatView {
   }
 
   private showsBottomContextCollar(): boolean {
+    if (this.focusedStarterBinding && (this.focusedStarterBinding.projectName || this.focusedStarterBinding.evidenceCount > 0)) {
+      return true;
+    }
     if (this.chat.selectedId && this.windowTakeover.availableConversation === this.chat.selectedId) return true;
     if (this.assistantConversation || this.embedded) return false;
     const hasSideChats = this.sessionSideChats.length > 0;
@@ -3474,7 +3750,7 @@ export struct XopcChatView {
       Column().id('chat-status-bar-background').width('100%').height(this.chatTopInset).backgroundColor(this.colors.chat.canvas)
         .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
     }
-    if (!this.embedded && !this.taskId) {
+    if (!this.embedded && !this.taskId && !this.starterOverlayVisible) {
       this.conversationHeader()
     }
     if (this.taskId) {

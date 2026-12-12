@@ -135,7 +135,9 @@ export function createXopcCodemodeExtension(
             const waiting = new Set<() => void>();
             const boundedContext: ExtensionToolContext = {
               ...ctx,
-              tools: ctx.tools.filter(tool => isAllowed(tool.name)),
+              get tools() {
+                return ctx.tools.filter(tool => isAllowed(tool.name));
+              },
               async executeTool(name, args, options) {
                 if (!isAllowed(name)) throw new Error(`Codemode tool ${name} is not authorized`);
                 if (++calls > policy.maxCalls) {

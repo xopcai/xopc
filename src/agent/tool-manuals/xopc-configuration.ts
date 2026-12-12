@@ -135,14 +135,22 @@ For typed self-configuration: settings patch {target, patch, confirm?} enforces 
   appearance.activity_detail, voice.tts, voice.stt, personal_agent.profile, compaction.
 - Tier 2 (broader operational policies, dryRun preview then confirm:true):
   defaults.models, web_search, browser, computer, channels.telegram, channels.weixin.
-- Tier 3 (secrets, API keys, tokens, OAuth, gateway.auth): never accepted in chat.
-  Start guided setup via xopc_use({mode:"setup", command:"start", args:{scene, resumeObjective?}})
-  for scenes models, web_search, voice, channels, computer (or browser/mcp) and return
-  the exact interactionPath link for the secure modal.
+- Tier 3 (secrets, API keys, tokens, QR pairing, OAuth, gateway.auth): never accepted in chat.
+  Direct the user to the dedicated configuration page via clickable Markdown link using the exact settingsPath
+  returned by settings inspect:
+  - Channels (WeChat QR scan, Telegram, Feishu, DingTalk, WeCom, Slack, Discord): /capabilities/channels
+    (or /capabilities/channels/<id>, e.g. /capabilities/channels/weixin, /capabilities/channels/telegram)
+  - Models & Voice: /settings/capabilities/models (TTS: /settings/capabilities/models?configure=speech,
+    STT: /settings/capabilities/models?configure=transcription)
+  - Web Search: /settings/capabilities/search
+  - Browser Use: /settings/agent-browser
+  - Computer Use: /settings/computer-use
+  - Connectors/MCP: /capabilities/connectors · Skills: /capabilities/skills · Agents: /capabilities/agents
+  Do not trap users in multi-turn in-chat setup modals for channels or full settings configuration.
 Every successful Tier 1/2 mutation returns a changeId; undo with settings rollback {changeId}
 or list recent changes with settings changes {limit?}.
-settings open remains available for navigation links (e.g. section:"capabilities/voice",
-"capabilities/models", "agent-browser"). Never edit storage files directly.
+settings open remains available for navigation links (e.g. section:"capabilities/models",
+"capabilities/search", "agent-browser", "computer-use"). Never edit storage files directly.
 Model names or credentials alone are not proof of readiness; distinguish saved, ready and tested.`,
   automation: `# xopc automations
 In a paired Weixin conversation the host pins result delivery to that exact original account

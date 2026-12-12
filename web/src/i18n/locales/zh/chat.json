@@ -111,6 +111,19 @@
       "progress": "有新进展", "question": "有个问题需要处理",
       "result": "有新结果", "failure": "遇到了问题", "openTask": "查看详情"
     },
+    "asyncHandleTrigger": {
+      "command": "后台命令",
+      "subagent": "后台子代理",
+      "showOutput": "查看详情",
+      "hideOutput": "收起",
+      "status": {
+        "completed": "已完成",
+        "failed": "执行失败",
+        "timed_out": "已超时",
+        "cancelled": "已取消",
+        "interrupted": "已中断"
+      }
+    },
     "pageContext": {
       "label": "页面上下文", "capture": "引用到新对话", "preview": "预览上下文",
       "remove": "移除页面上下文", "frozen": "已采集的快照，仅在发送这条消息时附带。",

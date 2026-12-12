@@ -97,7 +97,8 @@ describe('welcome-ideas', () => {
     expect(items).toHaveLength(3);
     expect(items.map((item) => item.id)).not.toContain('setup:web-search');
     expect(items[2].id).toBe('setup:discover-skills');
-    expect(items[2].submitMode).toBe('send');
+    expect(items[2].submitMode).toBe('navigate');
+    expect(items[2].navigateTo).toBe('/capabilities/skills');
   });
 
   it('prioritizes unexplored capabilities ahead of already-used ones', () => {
@@ -171,6 +172,8 @@ describe('welcome-ideas', () => {
     expect(items[1].category).toBe('capability');
     expect(items[2].category).toBe('setup');
     expect(items[2].id).toBe('setup:connect-mcp');
+    expect(items[2].submitMode).toBe('navigate');
+    expect(items[2].navigateTo).toBe('/capabilities/connectors');
   });
 
   it('respects dismissed keys and persists them in localStorage', () => {
@@ -190,5 +193,7 @@ describe('welcome-ideas', () => {
     expect(items.map((item) => item.id)).not.toContain('setup:connect-mcp');
     expect(items.map((item) => item.id)).not.toContain('idea:research-note');
     expect(items[2].id).toBe('setup:connect-channel');
+    expect(items[2].submitMode).toBe('navigate');
+    expect(items[2].navigateTo).toBe('/capabilities/channels');
   });
 });

@@ -20,6 +20,7 @@ export {
   AsyncHandleWakeupCoordinator,
   ensureEmbeddedAsyncHandleWakeup,
   formatAsyncHandleCompletionMessage,
+  getAsyncHandleWakeupInput,
   registerAsyncHandleHostHooks,
   type AsyncHandleHostHooks,
   type AsyncHandleWakeupOptions,

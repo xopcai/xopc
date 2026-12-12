@@ -40,6 +40,11 @@ describe('provider presentation catalog', () => {
     expect(recommendedIds).toEqual(['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-3.5-flash-lite']);
   });
 
+  it('recommends gpt-6.3-astra first for openai', () => {
+    const recommendedIds = getRecommendedModelsForProvider('openai').map(model => model.id);
+    expect(recommendedIds[0]).toBe('gpt-6.3-astra');
+  });
+
   it('does not recommend a GUI actor even when its public alias matches a chat recommendation', () => {
     expect(modelToCatalogView({ provider: 'openai', id: 'gpt-5', name: 'GUI alias', api: 'openai-completions',
       input: ['text', 'image'], computerUse: { profile: 'structured-tools-v1' } } as never).recommended).toBe(false);

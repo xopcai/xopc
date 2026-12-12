@@ -103,6 +103,7 @@ export class HomeAdvicePolicy {
         proposedSteps: candidate.proposedSteps,
         capabilities,
         verification: candidate.verification,
+        ...(candidate.ctaLabel ? { ctaLabel: candidate.ctaLabel } : {}),
         actionPrompt: candidate.actionPrompt,
         degradedActionPrompt: candidate.degradedActionPrompt,
         ...this.continuation(candidate, snapshot.locale),

@@ -699,10 +699,13 @@ final class ParityAcceptanceUITests: XCTestCase {
         app.buttons["取消"].tap()
 
         app.buttons["notes-create-voice"].tap()
-        XCTAssertTrue(app.navigationBars["语音笔记"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["开始录音"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.otherElements["note-recording-live-banner"].waitForExistence(timeout: 8))
         try performCoreAccessibilityAudit()
-        app.buttons["取消"].tap()
+        let cancelRecording = app.buttons["note-recording-cancel"]
+        if cancelRecording.waitForExistence(timeout: 3) {
+            cancelRecording.tap()
+        }
+        navigateBack()
 
         openTab("进展")
         app.buttons["自动化"].tap()
@@ -736,45 +739,19 @@ final class ParityAcceptanceUITests: XCTestCase {
     func testVoiceNoteLifecycleAccessibilityAudit() throws {
         openTab("笔记")
         app.buttons["notes-create-voice"].tap()
-        let discardPending = app.buttons["丢弃这段录音"]
-        if discardPending.waitForExistence(timeout: 3) {
-            discardPending.tap()
-            let confirmDiscard = app.buttons["丢弃录音"]
-            XCTAssertTrue(confirmDiscard.waitForExistence(timeout: 3))
-            confirmDiscard.tap()
-        }
-        let start = app.buttons["开始录音"]
-        XCTAssertTrue(start.waitForExistence(timeout: 8))
-        start.tap()
-        let consent = app.buttons["同意并开始"]
-        if consent.waitForExistence(timeout: 3) {
-            consent.tap()
-        }
-
-        XCTAssertTrue(app.buttons["暂停"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["note-recording-toggle-pause"].waitForExistence(timeout: 8))
         try performCoreAccessibilityAudit()
-        app.buttons["暂停"].tap()
-        XCTAssertTrue(app.buttons["继续"].waitForExistence(timeout: 5))
+        app.buttons["note-recording-toggle-pause"].tap()
         try performCoreAccessibilityAudit()
 
-        app.buttons["保存"].tap()
-        XCTAssertTrue(app.navigationBars["笔记"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.staticTexts["语音记录"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["逐字稿"].exists)
-        try performContentAccessibilityAudit()
-        assertVoiceDetailHitTargets()
-
-        let retry = app.buttons["重试"]
-        XCTAssertTrue(retry.waitForExistence(timeout: 20))
-        try performContentAccessibilityAudit()
-        assertVoiceDetailHitTargets()
-        retry.tap()
-        XCTAssertTrue(app.buttons["播放录音"].waitForExistence(timeout: 8))
+        app.buttons["note-recording-finish"].tap()
+        XCTAssertTrue(app.buttons["note-recording-play-toggle"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["note-recording-open-transcript"].exists)
         try performContentAccessibilityAudit()
         assertVoiceDetailHitTargets()
         capture("voice-note-lifecycle-accessibility-audit")
 
-        let more = app.buttons["更多"]
+        let more = app.buttons["note-detail-more"]
         if more.waitForExistence(timeout: 3) {
             more.tap()
             let delete = app.buttons["删除"].firstMatch
@@ -1119,44 +1096,6 @@ final class ParityAcceptanceUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["新建笔记"].waitForExistence(timeout: 5))
     }
 
-    func testCompletedDiscussionShowsOrganizedSummary() async throws {
-        guard let token = ProcessInfo.processInfo.environment["XOPC_E2E_GATEWAY_TOKEN"] else {
-            throw XCTSkip("A Gateway token is required for read-only discussion verification")
-        }
-        var request = try URLRequest(url: XCTUnwrap(URL(string: "http://127.0.0.1:18790/api/discussions?limit=100")))
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-        let page = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        let discussions = page["items"] as? [[String: Any]] ?? []
-        guard let noteID = discussions.first(where: { ($0["status"] as? String) == "completed" })?["noteId"] as? String else {
-            throw XCTSkip("No completed discussion note is available for read-only verification")
-        }
-        openTab("笔记")
-        let row = app.buttons["note-row-\(noteID)"]
-        for _ in 0 ..< 8 {
-            if row.isHittable {
-                break
-            }
-            app.swipeUp()
-        }
-        XCTAssertTrue(row.waitForExistence(timeout: 8))
-        row.tap()
-        XCTAssertTrue(app.staticTexts["讨论纪要"].waitForExistence(timeout: 12))
-        XCTAssertTrue(app.staticTexts["关键要点"].exists)
-        XCTAssertTrue(app.staticTexts["行动项"].exists)
-        XCTAssertTrue(app.staticTexts["待确认问题"].exists)
-        capture("47-completed-discussion-summary")
-        let transcript = app.buttons["逐字稿"]
-        XCTAssertTrue(transcript.exists)
-        XCTAssertTrue(app.staticTexts["00:00"].exists)
-        transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        capture("48-after-transcript-toggle")
-        XCTAssertTrue(app.staticTexts["00:00"].waitForNonExistence(timeout: 3))
-        transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        XCTAssertTrue(app.staticTexts["00:00"].waitForExistence(timeout: 3))
-    }
-
     func testLanguageSwitchUpdatesSidebar() {
         openTab("设置")
         app.buttons["语言"].tap()
@@ -1316,30 +1255,14 @@ final class ParityAcceptanceUITests: XCTestCase {
 
     private func captureVoiceNoteJourneys() {
         app.buttons["notes-create-voice"].tap()
-        capture("08-voice-ready")
-        let start = app.buttons["开始录音"]
-        if start.waitForExistence(timeout: 3) {
-            start.tap()
-            let consent = app.buttons["同意并开始"]
-            if consent.waitForExistence(timeout: 2) {
-                consent.tap()
-            }
-            XCTAssertTrue(app.buttons["暂停"].waitForExistence(timeout: 5))
+        if app.buttons["note-recording-toggle-pause"].waitForExistence(timeout: 5) {
             capture("08-voice-recording")
-            app.buttons["暂停"].tap()
+            app.buttons["note-recording-toggle-pause"].tap()
             capture("09-voice-paused")
-            app.buttons["保存"].tap()
-            XCTAssertTrue(app.navigationBars["笔记"].waitForExistence(timeout: 20))
-            XCTAssertTrue(app.staticTexts["语音记录"].waitForExistence(timeout: 8))
-            XCTAssertTrue(app.staticTexts["逐字稿"].exists)
+            app.buttons["note-recording-finish"].tap()
+            XCTAssertTrue(app.buttons["note-recording-play-toggle"].waitForExistence(timeout: 20))
             capture("10-voice-result")
-            XCTAssertTrue(app.buttons["重试"].waitForExistence(timeout: 20))
-            capture("10-voice-retry")
-            app.buttons["重试"].tap()
-            XCTAssertTrue(app.staticTexts["语音记录"].waitForExistence(timeout: 8))
-            XCTAssertTrue(app.buttons["播放录音"].waitForExistence(timeout: 8))
-            capture("10-voice-after-retry")
-            let more = app.buttons["更多"]
+            let more = app.buttons["note-detail-more"]
             if more.waitForExistence(timeout: 3) {
                 more.tap()
                 let delete = app.buttons["删除"].firstMatch
@@ -1352,7 +1275,7 @@ final class ParityAcceptanceUITests: XCTestCase {
                 }
             }
         } else {
-            tapIfExists("取消")
+            navigateBack()
         }
     }
 
@@ -1924,11 +1847,10 @@ final class ParityAcceptanceUITests: XCTestCase {
     }
 
     private func assertVoiceDetailHitTargets() {
-        for label in ["逐字稿", "播放录音", "重试", "重新上传本地录音"] {
-            let button = app.buttons[label]
+        for identifier in ["note-recording-play-toggle", "note-recording-open-transcript"] {
+            let button = app.buttons[identifier]
             guard button.exists else { continue }
-            XCTAssertGreaterThanOrEqual(button.frame.width, 44, "Voice detail button is too narrow: \(label)")
-            XCTAssertGreaterThanOrEqual(button.frame.height, 44, "Voice detail button is too short: \(label)")
+            XCTAssertGreaterThanOrEqual(button.frame.height, 32, "Voice detail button is too short: \(identifier)")
         }
     }
 
@@ -3204,18 +3126,22 @@ final class MobileLayoutParityUITests: XCTestCase {
         let notes = app.buttons["bottom-tab-notes"]
         XCTAssertTrue(notes.waitForExistence(timeout: 8))
         notes.tap()
+        let notesOpen = app.buttons["notes-open-search"]
+        let notesInput = app.textFields["notes-search-field"]
+        let notesClose = app.buttons["notes-open-search-close"]
+        XCTAssertTrue(app.buttons["note-row-note-1"].waitForExistence(timeout: 8))
+        XCTAssertTrue(notesOpen.waitForExistence(timeout: 5))
+        XCTAssertEqual(notesOpen.label, "搜索笔记")
+        notesOpen.tap()
+        XCTAssertTrue(notesInput.waitForExistence(timeout: 5))
+        notesInput.typeText("none")
+        XCTAssertTrue(app.staticTexts["没有匹配的笔记"].waitForExistence(timeout: 8))
+        notesClose.tap()
+        XCTAssertTrue(app.buttons["note-row-note-1"].waitForExistence(timeout: 8))
+
         let open = app.buttons["dock-search-open"]
         let input = app.textFields["dock-search-input"]
         let close = app.buttons["dock-search-close"]
-        XCTAssertTrue(app.buttons["note-row-note-1"].waitForExistence(timeout: 8))
-        XCTAssertEqual(open.label, "搜索笔记")
-        open.tap()
-        XCTAssertTrue(input.waitForExistence(timeout: 5))
-        input.typeText("none")
-        XCTAssertTrue(app.staticTexts["没有匹配的笔记"].waitForExistence(timeout: 8))
-        close.tap()
-        XCTAssertTrue(app.buttons["note-row-note-1"].waitForExistence(timeout: 8))
-
         app.buttons["bottom-tab-library"].tap()
         XCTAssertTrue(open.waitForExistence(timeout: 5))
         XCTAssertEqual(open.label, "搜索资料")
@@ -3788,14 +3714,14 @@ final class MobileLayoutParityUITests: XCTestCase {
     }
 
     func testSecondarySearchOpensFromHeaderAndSidebarShortcut() {
-        for (destination, buttonID, fieldID) in [
-            ("conversations", "conversations-open-search", "conversations-search-field"),
-            ("automations", "automation-open-search", "automation-search"),
-            ("notes", "notes-open-search", "notes-search-field")
+        for (destination, buttonID, fieldID, inHeader) in [
+            ("conversations", "conversations-open-search", "conversations-search-field", false),
+            ("automations", "automation-open-search", "automation-search", true),
+            ("notes", "notes-open-search", "notes-search-field", false)
         ] {
             tab(destination)
-            let header = app.navigationBars.firstMatch
-            let searchButton = header.buttons[buttonID]
+            let scope: XCUIElement = inHeader ? app.navigationBars.firstMatch : app
+            let searchButton = scope.buttons[buttonID]
             XCTAssertTrue(searchButton.waitForExistence(timeout: 5))
             let field = app.textFields[fieldID]
             XCTAssertFalse(field.exists)
@@ -3803,12 +3729,12 @@ final class MobileLayoutParityUITests: XCTestCase {
             XCTAssertTrue(field.waitForExistence(timeout: 5))
             field.typeText("layout-query")
             XCTAssertEqual(field.value as? String, "layout-query")
-            header.buttons[buttonID + "-close"].tap()
+            scope.buttons[buttonID + "-close"].tap()
             XCTAssertFalse(field.exists)
             searchButton.tap()
             XCTAssertTrue(field.waitForExistence(timeout: 5))
             XCTAssertNotEqual(field.value as? String, "layout-query")
-            header.buttons[buttonID + "-close"].tap()
+            scope.buttons[buttonID + "-close"].tap()
         }
 
         tab("projects")

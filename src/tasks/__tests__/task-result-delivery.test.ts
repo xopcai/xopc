@@ -1141,15 +1141,23 @@ describe('background task result delivery', () => {
       DROP TABLE local_app_presentation;
       DROP TABLE local_app_record_mutations;
       DROP TABLE local_app_records;
-      DROP INDEX idx_discussion_segments_pending;
-      DROP TABLE discussion_rolling_chapters; DROP TABLE discussion_audio_waveform;
-      ALTER TABLE discussion_transcription_checkpoints DROP COLUMN last_error;
-      ALTER TABLE discussion_transcription_checkpoints DROP COLUMN next_attempt_at;
-      ALTER TABLE discussion_transcription_checkpoints DROP COLUMN attempt_count;
-      ALTER TABLE discussion_transcription_checkpoints DROP COLUMN status;
-      ALTER TABLE discussion_transcript_segments DROP COLUMN is_gap_placeholder;
-      ALTER TABLE discussion_transcript_segments DROP COLUMN words_json;
-      ALTER TABLE discussion_transcript_segments DROP COLUMN track;
+      DROP TABLE IF EXISTS memory_entries_fts;
+      DROP TABLE IF EXISTS memory_entries;
+      DROP TABLE IF EXISTS memory_recall_stats;
+      DROP TABLE IF EXISTS memory_revisions;
+      DROP TABLE IF EXISTS memory_store_meta;
+      DROP TABLE IF EXISTS memory_docs;
+      DROP TABLE IF EXISTS note_recording_segments;
+      DROP TABLE IF EXISTS note_recordings;
+      CREATE TABLE discussion_captures (id TEXT PRIMARY KEY);
+      CREATE TABLE discussion_transcript_segments (
+        discussion_id TEXT NOT NULL,
+        sequence INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'confirmed',
+        next_attempt_at INTEGER,
+        PRIMARY KEY (discussion_id, sequence)
+      );
+      CREATE TABLE discussion_transcription_checkpoints (discussion_id TEXT PRIMARY KEY);
       DROP TABLE IF EXISTS conversation_ui_surface_actions;
       DROP TABLE IF EXISTS conversation_hidden_contexts;
       DROP TABLE IF EXISTS conversation_ui_surfaces;

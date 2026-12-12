@@ -274,19 +274,12 @@ export interface NoteShareItem {
   stale: boolean;
 }
 
-export interface DiscussionShareOptions {
-  includeSummary?: boolean;
-  includeTranscript?: boolean;
-  includePersonalNotes?: boolean;
-}
-
 export interface CreateNoteShareInput {
   expectedNoteVersion: number;
   attachmentIds?: string[];
   ttlMs?: number;
   maxViews?: number | null;
   description?: string;
-  discussionOptions?: DiscussionShareOptions;
 }
 
 export async function listNoteShares(id: string): Promise<{ items: NoteShareItem[]; total: number; noteVersion: number }> {
@@ -317,7 +310,7 @@ export async function createNoteShare(id: string, input: CreateNoteShareInput): 
   });
 }
 
-export async function refreshNoteShare(id: string, shareId: string, input: Pick<CreateNoteShareInput, 'expectedNoteVersion' | 'attachmentIds' | 'discussionOptions'>): Promise<void> {
+export async function refreshNoteShare(id: string, shareId: string, input: Pick<CreateNoteShareInput, 'expectedNoteVersion' | 'attachmentIds'>): Promise<void> {
   await fetchJson(apiUrl(`/api/notes/${encodeURIComponent(id)}/shares/${encodeURIComponent(shareId)}/refresh`), {
     method: 'POST',
     body: JSON.stringify(input),
@@ -359,7 +352,7 @@ export async function createHostedNotePublication(id: string, input: CreateNoteS
 export async function refreshHostedNotePublication(
   id: string,
   publicationId: string,
-  input: Pick<CreateNoteShareInput, 'expectedNoteVersion' | 'attachmentIds' | 'discussionOptions'>,
+  input: Pick<CreateNoteShareInput, 'expectedNoteVersion' | 'attachmentIds'>,
 ): Promise<HostedNotePublication> {
   return (await fetchJson<{ ok: true; payload: HostedNotePublication }>(
     apiUrl(`/api/notes/${encodeURIComponent(id)}/hosted-publications/${encodeURIComponent(publicationId)}/refresh`),

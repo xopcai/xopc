@@ -15,9 +15,10 @@ export function hasVisibleMessageRow(message: Message, options: {
   reasoningLevel: ReasoningLevel;
   showAssistantWorkLog: boolean;
   followUpTrigger?: Message['taskTrigger'];
+  followUpAsyncHandleTrigger?: Message['asyncHandleTrigger'];
 }): boolean {
   if (message.role !== 'assistant') return true;
-  if (options.isStreaming || options.followUpTrigger) return true;
+  if (options.isStreaming || options.followUpTrigger || options.followUpAsyncHandleTrigger) return true;
   const visibleMessage = assistantVisibleMessage(message, { hideSilentReply: true });
   const view = buildAssistantTurnViewModel({ message: visibleMessage, ...options });
   return Boolean(

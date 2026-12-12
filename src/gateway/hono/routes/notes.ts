@@ -4,6 +4,10 @@ import { access, stat } from 'node:fs/promises';
 import {
   NoteDeleteOutputSchema,
   NoteGetOutputSchema,
+  NoteRecordingCreateBodySchema,
+  NoteRecordingFinishJsonBodySchema,
+  NoteRecordingSegmentSchema,
+  NoteRecordingStreamTicketBodySchema,
   ProductReadContracts,
   noteAppendBodySchema,
   noteCatalysisFeedbackBodySchema,
@@ -28,7 +32,7 @@ import { CapabilityError } from '../../../capabilities/runtime/dispatcher.js';
 import { MAX_NOTE_MEDIA_FILE_BYTES } from '../../chat-limits.js';
 import { createProductDispatcher } from '../../../capabilities/runtime/product.js';
 import { resolveGatewayEffectiveHost } from '../../../config/gateway-bind.js';
-import { parseDiscussionShareOptions } from '../../../discussions/share-projection.js';
+import { NoteRecordingError } from '../../../notes/recordings/index.js';
 import { fileRangeResponse, isAudioVideoMime } from '../../../media-shared/http/file-response.js';
 import type { CaptureChannel, CaptureSource, Note, NoteKind } from '../../../notes/types.js';
 import { agentExists, getDefaultAgentId } from '../../../routing/resolve-route.js';
@@ -40,6 +44,7 @@ import { resolveShareUrl } from '../../../share/share-url.js';
 import { listNoteBacklinks, listNoteTagSummaries } from '../../../storage/sqlite/index.js';
 import { resolveReverseProxyPublicUrl } from '../../public-url.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
+import { resolveP2pIngressPeerId } from '../../security/tunnel-ingress.js';
 import { defineGatewayRoute } from './define-route.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
@@ -612,7 +617,6 @@ export function registerNotesRoutes(authenticated: Hono, deps: AuthenticatedRout
           maxViews: body.maxViews,
           description: body.description,
           gatewayTokenHash: createHash('sha256').update(principalId, 'utf8').digest('hex').slice(0, 12),
-          discussionOptions: parseDiscussionShareOptions(body.discussionOptions),
         });
         const resolved = resolveShareUrl(record.token, shareUrlContext());
         return c.json({
@@ -656,7 +660,6 @@ export function registerNotesRoutes(authenticated: Hono, deps: AuthenticatedRout
         const record = await shares.refresh(c.req.param('id'), c.req.param('shareId'), {
           expectedNoteVersion: body.expectedNoteVersion,
           attachmentIds: body.attachmentIds,
-          discussionOptions: parseDiscussionShareOptions(body.discussionOptions),
         });
         const resolved = resolveShareUrl(record.token, shareUrlContext());
         return c.json({
@@ -983,6 +986,246 @@ export function registerNotesRoutes(authenticated: Hono, deps: AuthenticatedRout
       const note = await service.notesServiceInstance.moveToGroup(c.req.param('id'), body.groupId);
       if (!note) return c.json({ error: 'Not found' }, 404);
       return c.json({ note });
+    },
+  });
+
+  // ── Multi-clip Voice Recordings (/api/notes/:id/recordings/*) ───────
+
+  const recordingErrorResponse = (c: Context, error: unknown) => {
+    if (error instanceof NoteRecordingError) {
+      const status = error.code === 'not_found' ? 404 : error.code === 'conflict' ? 409 : 400;
+      return c.json({ error: error.message, code: error.code }, status);
+    }
+    throw error;
+  };
+
+  defineGatewayRoute(authenticated, {
+    method: 'get',
+    path: '/api/notes/:id/recordings',
+    bundleId: BUNDLE_ID,
+    handler: async ({ c }) => {
+      const noteId = c.req.param('id');
+      try {
+        const recordings = await service.noteRecordings.list(noteId);
+        return c.json({ noteId, recordings });
+      } catch (error) {
+        return recordingErrorResponse(c, error);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/notes/:id/recordings',
+    bundleId: BUNDLE_ID,
+    bodySchema: NoteRecordingCreateBodySchema,
+    bodyParseMode: 'lenient-json',
+    errorFormat: 'legacy-error-string',
+    handler: async ({ c, body }) => {
+      const noteId = c.req.param('id');
+      try {
+        const recording = await service.noteRecordings.start({
+          noteId,
+          source: body.source ?? 'web',
+          ...(body.language ? { language: body.language } : {}),
+          ...(body.recordedAt !== undefined ? { recordedAt: body.recordedAt } : {}),
+        });
+        return c.json(recording, 201);
+      } catch (error) {
+        return recordingErrorResponse(c, error);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/notes/:id/recordings/:recordingId/stream-ticket',
+    bundleId: BUNDLE_ID,
+    bodySchema: NoteRecordingStreamTicketBodySchema,
+    bodyParseMode: 'lenient-json',
+    errorFormat: 'legacy-error-string',
+    handler: async ({ c, body }) => {
+      const noteId = c.req.param('id');
+      const recordingId = c.req.param('recordingId');
+      const rec = service.noteRecordings.get(recordingId, noteId);
+      if (!rec) return c.json({ error: 'Recording not found', code: 'not_found' }, 404);
+      if (rec.status !== 'recording') {
+        return c.json({ error: 'Recording is no longer active', code: 'conflict' }, 409);
+      }
+      const principal = getGatewayPrincipal(c);
+      const origin = c.req.header('Origin') ?? '';
+      const p2pPeerId = resolveP2pIngressPeerId(c);
+      return c.json(
+        service.noteRecordingLiveStreams.issue({
+          recordingId,
+          noteId,
+          origin,
+          principal: principal.principalId,
+          principalKind: principal.kind,
+          ...(p2pPeerId ? { p2pPeerId } : {}),
+          ...(body.language ? { language: body.language } : {}),
+        }),
+      );
+    },
+  });
+
+  const isAllowedRecordingAudioMime = (mimeType: string): boolean => {
+    const base = mimeType.split(';')[0]?.trim().toLowerCase() ?? '';
+    return base.startsWith('audio/');
+  };
+
+  defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/notes/:id/recordings/:recordingId/finish',
+    bundleId: BUNDLE_ID,
+    handler: async ({ c }) => {
+      const noteId = c.req.param('id');
+      const recordingId = c.req.param('recordingId');
+      const contentType = c.req.header('Content-Type') ?? '';
+      try {
+        if (contentType.includes('multipart/form-data')) {
+          let body: Record<string, unknown>;
+          try {
+            body = await c.req.parseBody({ all: true });
+          } catch {
+            return c.json({ error: 'Invalid multipart body' }, 400);
+          }
+          const rawFile = Array.isArray(body.file) ? body.file[0] : body.file;
+          let audio: { buffer: Buffer; mimeType: string; fileName?: string } | undefined;
+          if (rawFile instanceof File) {
+            if (rawFile.size > MAX_NOTE_MEDIA_FILE_BYTES) {
+              return c.json({ error: 'Uploaded audio exceeds 32 MB limit' }, 413);
+            }
+            const resolvedMime = (rawFile.type || 'audio/webm').trim();
+            if (!isAllowedRecordingAudioMime(resolvedMime)) {
+              return c.json({ error: 'Uploaded file must be an audio MIME type' }, 400);
+            }
+            const buffer = Buffer.from(await rawFile.arrayBuffer());
+            if (buffer.byteLength > MAX_NOTE_MEDIA_FILE_BYTES) {
+              return c.json({ error: 'Uploaded audio exceeds 32 MB limit' }, 413);
+            }
+            if (buffer.byteLength > 0) {
+              audio = {
+                buffer,
+                mimeType: resolvedMime,
+                fileName: rawFile.name || undefined,
+              };
+            }
+          } else if (rawFile && typeof (rawFile as Blob).arrayBuffer === 'function') {
+            const blob = rawFile as Blob;
+            if (blob.size > MAX_NOTE_MEDIA_FILE_BYTES) {
+              return c.json({ error: 'Uploaded audio exceeds 32 MB limit' }, 413);
+            }
+            const resolvedMime = (blob.type || 'audio/webm').trim();
+            if (!isAllowedRecordingAudioMime(resolvedMime)) {
+              return c.json({ error: 'Uploaded file must be an audio MIME type' }, 400);
+            }
+            const buffer = Buffer.from(await blob.arrayBuffer());
+            if (buffer.byteLength > MAX_NOTE_MEDIA_FILE_BYTES) {
+              return c.json({ error: 'Uploaded audio exceeds 32 MB limit' }, 413);
+            }
+            if (buffer.byteLength > 0) {
+              audio = { buffer, mimeType: resolvedMime };
+            }
+          }
+          const durationRaw = typeof body.durationMs === 'string' ? Number(body.durationMs) : undefined;
+          const durationMs = durationRaw !== undefined && Number.isFinite(durationRaw) && durationRaw >= 0
+            ? Math.round(durationRaw)
+            : undefined;
+          const transcriptText = typeof body.transcriptText === 'string' ? body.transcriptText : undefined;
+          const language = typeof body.language === 'string' && body.language.trim() ? body.language.trim() : undefined;
+          if (language && language.length > 32) {
+            return c.json({ error: 'Language code exceeds 32 characters' }, 400);
+          }
+          let segments: z.infer<typeof NoteRecordingSegmentSchema>[] | undefined;
+          if (typeof body.segmentsJson === 'string' && body.segmentsJson.trim()) {
+            let parsedRaw: unknown;
+            try {
+              parsedRaw = JSON.parse(body.segmentsJson);
+            } catch {
+              return c.json({ error: 'Invalid segmentsJson payload' }, 400);
+            }
+            const parsedSegs = z.array(NoteRecordingSegmentSchema).safeParse(parsedRaw);
+            if (!parsedSegs.success) {
+              return c.json({ error: 'Invalid segmentsJson schema' }, 400);
+            }
+            segments = parsedSegs.data;
+          }
+          const updated = await service.noteRecordings.finish({
+            noteId,
+            recordingId,
+            durationMs,
+            transcriptText,
+            language,
+            segments,
+            audio,
+          });
+          return c.json(updated);
+        }
+
+        const rawJson = await c.req.json().catch(() => ({}));
+        const parsed = NoteRecordingFinishJsonBodySchema.safeParse(rawJson);
+        if (!parsed.success) {
+          return c.json({ error: 'Invalid finish payload' }, 400);
+        }
+        const updated = await service.noteRecordings.finish({
+          noteId,
+          recordingId,
+          durationMs: parsed.data.durationMs,
+          transcriptText: parsed.data.transcriptText,
+          language: parsed.data.language,
+          segments: parsed.data.segments,
+        });
+        return c.json(updated);
+      } catch (error) {
+        return recordingErrorResponse(c, error);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'get',
+    path: '/api/notes/:id/recordings/:recordingId/audio',
+    bundleId: BUNDLE_ID,
+    handler: async ({ c }) => {
+      const noteId = c.req.param('id');
+      const recordingId = c.req.param('recordingId');
+      try {
+        const { filePath, mimeType, fileName } = await service.noteRecordings.getAudioPath(noteId, recordingId);
+        if (!isAudioVideoMime(mimeType)) {
+          return c.json({ error: 'Unsupported recording audio MIME type' }, 404);
+        }
+        try {
+          await access(filePath);
+        } catch {
+          return c.json({ error: 'Recording audio file missing' }, 404);
+        }
+        const fileStat = await stat(filePath);
+        return fileRangeResponse(filePath, fileStat.size, c.req.header('Range'), {
+          'Content-Type': mimeType,
+          'Content-Disposition': `inline; filename="${encodeURIComponent(fileName)}"`,
+          'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff',
+        }, c.req.method === 'HEAD');
+      } catch (error) {
+        return recordingErrorResponse(c, error);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'delete',
+    path: '/api/notes/:id/recordings/:recordingId',
+    bundleId: BUNDLE_ID,
+    handler: async ({ c }) => {
+      const noteId = c.req.param('id');
+      const recordingId = c.req.param('recordingId');
+      try {
+        const res = await service.noteRecordings.delete(noteId, recordingId);
+        return c.json(res);
+      } catch (error) {
+        return recordingErrorResponse(c, error);
+      }
     },
   });
 }

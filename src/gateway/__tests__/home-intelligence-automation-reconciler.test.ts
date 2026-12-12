@@ -30,10 +30,10 @@ describe('home intelligence automation reconciliation', () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
-  it('creates one protected periodic refresh automation disabled by default', async () => {
+  it('creates one protected periodic refresh automation enabled by default', async () => {
     expect(await reconcileHomeIntelligenceAutomation(service)).toBe('created');
     expect(await service.get(HOME_ADVISOR_REFRESH_AUTOMATION_ID)).toMatchObject({
-      enabled: false,
+      enabled: true,
       trigger: { kind: 'schedule', schedule: { kind: 'interval', everyMs: 1_800_000 } },
       action: { kind: 'system', capability: 'home.advisor.refresh' },
       management: {
@@ -50,13 +50,13 @@ describe('home intelligence automation reconciliation', () => {
     await reconcileHomeIntelligenceAutomation(service);
     const customTrigger = { kind: 'schedule' as const, schedule: { kind: 'interval' as const, everyMs: 3_600_000 } };
     await service.update(HOME_ADVISOR_REFRESH_AUTOMATION_ID, {
-      enabled: true,
+      enabled: false,
       trigger: customTrigger,
       name: 'Tampered name',
     });
     expect(await reconcileHomeIntelligenceAutomation(service)).toBe('updated');
     expect(await service.get(HOME_ADVISOR_REFRESH_AUTOMATION_ID)).toMatchObject({
-      enabled: true,
+      enabled: false,
       trigger: customTrigger,
       name: 'Refresh Home AI suggestions',
     });

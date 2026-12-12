@@ -405,13 +405,6 @@ CREATE TABLE knowledge_source_changes (
   FOREIGN KEY(source_item_id) REFERENCES knowledge_source_items(item_id) ON DELETE CASCADE
 );
 
-CREATE TABLE discussion_capture_settings (
-  workspace_id               TEXT PRIMARY KEY,
-  consent_policy_version     INTEGER NOT NULL,
-  consent_acknowledged_at    INTEGER,
-  updated_at                 INTEGER NOT NULL
-);
-
 CREATE TABLE session_task_plans (
   "transcript_id"  TEXT NOT NULL,
   plan_id     TEXT NOT NULL,
@@ -430,95 +423,35 @@ CREATE TABLE session_input_runtime (
   updated_at_ms INTEGER NOT NULL
 );
 
-CREATE TABLE discussion_captures (
-  id TEXT PRIMARY KEY,
-  client_request_id TEXT NOT NULL UNIQUE,
-  note_id TEXT NOT NULL UNIQUE,
-  project_id TEXT,
+CREATE TABLE note_recordings (
+  id                  TEXT PRIMARY KEY,
+  note_id             TEXT NOT NULL REFERENCES notes(note_id) ON DELETE CASCADE,
+  clip_index          INTEGER NOT NULL,
+  status              TEXT NOT NULL CHECK (status IN ('recording', 'ready', 'failed')),
   audio_attachment_id TEXT,
-  status TEXT NOT NULL CHECK (status IN (
-    'recording', 'stopping', 'sealing', 'organizing',
-    'completed', 'needs_attention', 'cancelled'
-  )),
-  duration_ms INTEGER,
-  expected_last_sequence INTEGER,
-  mime_type TEXT,
-  audio_size_bytes INTEGER,
-  audio_sha256 TEXT,
-  canonical_transcript TEXT,
-  canonical_transcript_sha256 TEXT,
-  transcript_language TEXT,
-  transcript_revision INTEGER NOT NULL DEFAULT 0,
-  generated_title TEXT,
-  project_inference_score REAL,
-  project_inference_source TEXT,
-  failure_stage TEXT CHECK (failure_stage IN (
-    'segment_upload', 'segment_transcription', 'audio_upload',
-    'transcript_sealing', 'organization'
-  )),
-  failure_code TEXT,
-  failure_message TEXT,
-  work_lease_owner TEXT,
-  work_lease_expires_at INTEGER,
-  recording_started_at INTEGER NOT NULL,
-  recording_stopped_at INTEGER,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  completed_at INTEGER,
-  audio_deleted_at INTEGER, organization_template TEXT NOT NULL DEFAULT 'general', source TEXT NOT NULL DEFAULT 'web'
-  CHECK (source IN ('web', 'electron', 'mobile')),
-  FOREIGN KEY (note_id) REFERENCES notes(note_id) ON DELETE CASCADE,
-  FOREIGN KEY (project_id) REFERENCES projects(project_id) ON DELETE SET NULL
+  mime_type           TEXT,
+  duration_ms         INTEGER NOT NULL DEFAULT 0,
+  transcript_text     TEXT NOT NULL DEFAULT '',
+  language            TEXT,
+  source              TEXT NOT NULL DEFAULT 'web' CHECK (source IN ('web', 'electron', 'mobile')),
+  recorded_at         INTEGER NOT NULL,
+  finished_at         INTEGER,
+  created_at          INTEGER NOT NULL,
+  updated_at          INTEGER NOT NULL,
+  UNIQUE (note_id, clip_index)
 );
 
-CREATE TABLE discussion_transcript_segments (
-  discussion_id TEXT NOT NULL,
-  sequence INTEGER NOT NULL,
-  audio_sha256 TEXT NOT NULL,
-  audio_blob BLOB,
-  started_at_ms INTEGER NOT NULL,
-  ended_at_ms INTEGER NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('uploaded', 'transcribing', 'confirmed', 'failed')),
-  raw_text TEXT,
-  display_text TEXT,
-  language TEXT,
-  provider TEXT,
-  confidence REAL,
-  speaker_label TEXT,
-  revision INTEGER NOT NULL DEFAULT 1,
-  corrected_by_user INTEGER NOT NULL DEFAULT 0,
-  corrected_at INTEGER,
-  attempt_count INTEGER NOT NULL DEFAULT 0,
-  next_attempt_at INTEGER,
-  lease_owner TEXT,
-  lease_expires_at INTEGER,
-  last_error TEXT,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  track TEXT NOT NULL DEFAULT 'mix',
-  words_json TEXT,
-  is_gap_placeholder INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (discussion_id, sequence),
-  FOREIGN KEY (discussion_id) REFERENCES discussion_captures(id) ON DELETE CASCADE
-);
-CREATE INDEX idx_discussion_segments_pending
-  ON discussion_transcript_segments(status, next_attempt_at, discussion_id, sequence)
-  WHERE status IN ('uploaded', 'transcribing');
+CREATE INDEX idx_note_recordings_note_order
+  ON note_recordings(note_id, clip_index ASC);
 
-CREATE TABLE discussion_organizations (
-  id TEXT PRIMARY KEY,
-  discussion_id TEXT NOT NULL,
-  revision INTEGER NOT NULL,
-  input_transcript_sha256 TEXT NOT NULL,
-  prompt_version TEXT NOT NULL,
-  model_ref TEXT NOT NULL,
-  organization_json TEXT,
-  status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
-  error_message TEXT,
-  created_at INTEGER NOT NULL,
-  completed_at INTEGER, transcript_revision INTEGER NOT NULL DEFAULT 0,
-  UNIQUE (discussion_id, revision),
-  FOREIGN KEY (discussion_id) REFERENCES discussion_captures(id) ON DELETE CASCADE
+CREATE TABLE note_recording_segments (
+  recording_id   TEXT NOT NULL REFERENCES note_recordings(id) ON DELETE CASCADE,
+  sequence       INTEGER NOT NULL,
+  started_at_ms  INTEGER NOT NULL,
+  ended_at_ms    INTEGER NOT NULL,
+  text           TEXT NOT NULL,
+  speaker_label  TEXT,
+  PRIMARY KEY (recording_id, sequence)
 );
 
 CREATE TABLE project_milestones (
@@ -1519,55 +1452,6 @@ CREATE TABLE device_pairing_requests (
   initial_token_hash TEXT,
   device_id TEXT REFERENCES devices(device_id),
   created_at INTEGER NOT NULL
-);
-
-CREATE TABLE discussion_recording_chunks (
-  discussion_id TEXT NOT NULL REFERENCES discussion_captures(id) ON DELETE CASCADE,
-  sequence INTEGER NOT NULL CHECK(sequence >= 0),
-  sha256 TEXT NOT NULL,
-  bytes INTEGER NOT NULL CHECK(bytes > 0),
-  PRIMARY KEY(discussion_id, sequence)
-);
-
-CREATE TABLE discussion_transcript_revisions (
-  discussion_id TEXT NOT NULL REFERENCES discussion_captures(id) ON DELETE CASCADE,
-  revision INTEGER NOT NULL,
-  segments_json TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  PRIMARY KEY(discussion_id, revision)
-);
-
-CREATE TABLE discussion_analysis_chunks (discussion_id TEXT NOT NULL REFERENCES discussion_captures(id) ON DELETE CASCADE, input_hash TEXT NOT NULL, result_json TEXT NOT NULL, PRIMARY KEY (discussion_id, input_hash));
-
-CREATE TABLE discussion_action_tasks (
-  discussion_id TEXT NOT NULL REFERENCES discussion_captures(id) ON DELETE CASCADE,
-  action_id TEXT NOT NULL,
-  task_id TEXT NOT NULL,
-  organization_revision INTEGER NOT NULL,
-  created_at INTEGER NOT NULL,
-  PRIMARY KEY(discussion_id, action_id)
-);
-
-CREATE TABLE discussion_edits (
-  discussion_id TEXT NOT NULL REFERENCES discussion_captures(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK (kind IN ('summary', 'decisions', 'actionItems', 'risks', 'openQuestions')),
-  item_id TEXT NOT NULL,
-  value_json TEXT NOT NULL,
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY (discussion_id, kind, item_id)
-);
-
-CREATE TABLE discussion_recording_jobs (
-  id TEXT PRIMARY KEY,
-  discussion_id TEXT NOT NULL UNIQUE REFERENCES discussion_captures(id) ON DELETE CASCADE,
-  input_json TEXT NOT NULL,
-  manifest_hash TEXT NOT NULL,
-  state TEXT NOT NULL CHECK(state IN ('queued', 'running', 'completed', 'failed', 'cancelled')),
-  lease_owner TEXT,
-  lease_until INTEGER,
-  error TEXT,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
 );
 
 CREATE TABLE capability_imports (
@@ -2867,82 +2751,6 @@ CREATE TABLE task_work_revisions (
   UNIQUE(task_id, contract_version)
 );
 
-CREATE TABLE discussion_processing (
-  discussion_id TEXT PRIMARY KEY REFERENCES discussion_captures(id) ON DELETE CASCADE,
-  run_id TEXT NOT NULL UNIQUE,
-  audio_sha256 TEXT,
-  base_transcript_revision INTEGER NOT NULL,
-  force_audio INTEGER NOT NULL DEFAULT 0 CHECK(force_audio IN (0,1)),
-  retry_stage TEXT,
-  attempt_count INTEGER NOT NULL DEFAULT 0,
-  next_attempt_at INTEGER,
-  lease_owner TEXT,
-  lease_until INTEGER
-);
-
-CREATE TABLE discussion_transcription_checkpoints (
-  run_id TEXT NOT NULL REFERENCES discussion_processing(run_id) ON DELETE CASCADE,
-  started_at_ms REAL NOT NULL,
-  ended_at_ms REAL NOT NULL,
-  result_json TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  status TEXT NOT NULL DEFAULT 'confirmed',
-  attempt_count INTEGER NOT NULL DEFAULT 0,
-  next_attempt_at INTEGER,
-  last_error TEXT,
-  PRIMARY KEY(run_id, started_at_ms, ended_at_ms)
-);
-
-CREATE TABLE discussion_audio_waveform (
-  discussion_id TEXT PRIMARY KEY REFERENCES discussion_captures(id) ON DELETE CASCADE,
-  audio_sha256 TEXT NOT NULL,
-  duration_ms INTEGER NOT NULL,
-  peaks_json TEXT NOT NULL,
-  silence_ranges_json TEXT NOT NULL,
-  created_at INTEGER NOT NULL
-);
-
-CREATE TABLE discussion_rolling_chapters (
-  discussion_id TEXT NOT NULL REFERENCES discussion_captures(id) ON DELETE CASCADE,
-  chapter_index INTEGER NOT NULL,
-  started_at_ms INTEGER NOT NULL,
-  ended_at_ms INTEGER NOT NULL,
-  input_hash TEXT NOT NULL,
-  chapter_json TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  PRIMARY KEY (discussion_id, chapter_index)
-);
-
-CREATE TABLE discussion_annotations (
-  discussion_id TEXT NOT NULL REFERENCES discussion_captures(id) ON DELETE CASCADE,
-  id TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK(kind IN ('highlight','question','note')),
-  text TEXT NOT NULL,
-  anchor_json TEXT NOT NULL,
-  revision INTEGER NOT NULL,
-  deleted INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY(discussion_id,id)
-);
-
-CREATE TABLE discussion_media_timeline (
-  discussion_id TEXT PRIMARY KEY REFERENCES discussion_captures(id) ON DELETE CASCADE,
-  audio_sha256 TEXT NOT NULL,
-  timeline_json TEXT NOT NULL
-);
-
-CREATE TABLE discussion_chapter_progress (
-  discussion_id TEXT NOT NULL REFERENCES discussion_captures(id) ON DELETE CASCADE,
-  source_sha256 TEXT NOT NULL,
-  transcript_revision INTEGER NOT NULL,
-  transcript_sha256 TEXT NOT NULL,
-  input_hash TEXT NOT NULL,
-  position INTEGER NOT NULL,
-  chapter_json TEXT NOT NULL,
-  PRIMARY KEY(discussion_id, source_sha256, transcript_revision, transcript_sha256, input_hash)
-);
-
 CREATE TABLE "task_main_update_deliveries" (
   entry_id TEXT PRIMARY KEY REFERENCES task_collaboration_entries(entry_id) ON DELETE CASCADE,
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
@@ -3110,18 +2918,6 @@ CREATE INDEX idx_knowledge_source_changes_changed_at
 
 CREATE INDEX idx_automation_runs_lease
   ON automation_runs(status, lease_expires_at_ms);
-
-CREATE INDEX idx_discussion_captures_queue
-  ON discussion_captures(status, work_lease_expires_at, updated_at);
-
-CREATE INDEX idx_discussion_captures_project
-  ON discussion_captures(project_id, updated_at DESC);
-
-CREATE INDEX idx_discussion_segments_queue
-  ON discussion_transcript_segments(status, next_attempt_at, created_at);
-
-CREATE INDEX idx_discussion_organizations_latest
-  ON discussion_organizations(discussion_id, revision DESC);
 
 CREATE INDEX idx_project_milestones_project_sort
   ON project_milestones(project_id, sort_order, created_at);
@@ -3360,8 +3156,6 @@ CREATE INDEX idx_device_pairing_sessions_expiry
 
 CREATE INDEX idx_device_pairing_requests_expiry
   ON device_pairing_requests(recovery_until);
-
-CREATE INDEX discussion_recording_jobs_pending ON discussion_recording_jobs(state, created_at);
 
 CREATE INDEX capability_imports_owner_kind ON capability_imports(owner, kind, created_at DESC);
 
@@ -3730,7 +3524,6 @@ CREATE TRIGGER task_result_documents_delete AFTER DELETE ON task_result_document
 END;
 
 INSERT INTO work_discovery_onboarding VALUES (1,'not_started',NULL,NULL,NULL,0);
-INSERT INTO discussion_capture_settings VALUES ('default',1,NULL,CAST(unixepoch('subsec') * 1000 AS INTEGER));
 INSERT INTO connector_runtime_identity VALUES (1,lower(hex(randomblob(16))));
 
 CREATE TABLE browser_setup_runs (
@@ -4393,3 +4186,108 @@ CREATE INDEX idx_hidden_contexts_pending
 
 CREATE INDEX idx_hidden_contexts_conv_transcript
   ON conversation_hidden_contexts(conversation_id, transcript_id, created_at_ms ASC);
+
+CREATE TABLE memory_docs (
+  doc_id TEXT PRIMARY KEY,
+  rel_path TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('profile', 'project', 'topic', 'agent', 'journal', 'archive')),
+  title TEXT NOT NULL,
+  scope_type TEXT NOT NULL CHECK (scope_type IN ('global', 'project', 'agent')),
+  scope_id TEXT NOT NULL DEFAULT '',
+  project_id TEXT,
+  summary TEXT NOT NULL DEFAULT '',
+  content_hash TEXT NOT NULL,
+  line_count INTEGER NOT NULL DEFAULT 0,
+  char_count INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  indexed_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_memory_docs_kind_updated
+  ON memory_docs(kind, updated_at DESC);
+
+CREATE INDEX idx_memory_docs_scope
+  ON memory_docs(scope_type, scope_id);
+
+CREATE INDEX idx_memory_docs_project
+  ON memory_docs(project_id)
+  WHERE project_id IS NOT NULL;
+
+CREATE TABLE memory_entries (
+  entry_key TEXT PRIMARY KEY,
+  doc_id TEXT NOT NULL REFERENCES memory_docs(doc_id) ON DELETE CASCADE,
+  section_title TEXT NOT NULL,
+  line_start INTEGER NOT NULL,
+  line_end INTEGER NOT NULL,
+  entry_date TEXT,
+  pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+  is_hard_rule INTEGER NOT NULL DEFAULT 0 CHECK (is_hard_rule IN (0, 1)),
+  checked INTEGER CHECK (checked IS NULL OR checked IN (0, 1)),
+  origin TEXT NOT NULL DEFAULT 'explicit'
+    CHECK (origin IN ('explicit', 'learned', 'verified', 'manual', 'migrated')),
+  source_ref TEXT,
+  raw_text TEXT NOT NULL,
+  clean_text TEXT NOT NULL,
+  normalized_hash TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_memory_entries_doc
+  ON memory_entries(doc_id, line_start ASC);
+
+CREATE INDEX idx_memory_entries_date
+  ON memory_entries(entry_date DESC)
+  WHERE entry_date IS NOT NULL;
+
+CREATE VIRTUAL TABLE memory_entries_fts USING fts5(
+  search_text,
+  entry_key UNINDEXED,
+  doc_id UNINDEXED,
+  tokenize='unicode61'
+);
+
+CREATE TABLE memory_revisions (
+  revision_id TEXT PRIMARY KEY,
+  batch_id TEXT NOT NULL,
+  doc_id TEXT NOT NULL,
+  rel_path TEXT NOT NULL,
+  doc_title TEXT NOT NULL,
+  actor TEXT NOT NULL
+    CHECK (actor IN ('user', 'agent_tool', 'background_learn', 'dreaming', 'external_edit', 'migration')),
+  action TEXT NOT NULL
+    CHECK (action IN ('create', 'update', 'delete', 'consolidate', 'revert', 'migrate')),
+  summary TEXT NOT NULL,
+  diff_unified TEXT NOT NULL,
+  before_content TEXT,
+  after_content TEXT,
+  created_at INTEGER NOT NULL,
+  reverted_at INTEGER
+);
+
+CREATE INDEX idx_memory_revisions_created
+  ON memory_revisions(created_at DESC, revision_id DESC);
+
+CREATE INDEX idx_memory_revisions_batch
+  ON memory_revisions(batch_id, created_at DESC);
+
+CREATE INDEX idx_memory_revisions_doc
+  ON memory_revisions(doc_id, created_at DESC);
+
+CREATE TABLE memory_recall_stats (
+  entry_key TEXT PRIMARY KEY,
+  doc_id TEXT NOT NULL REFERENCES memory_docs(doc_id) ON DELETE CASCADE,
+  recall_count INTEGER NOT NULL DEFAULT 0,
+  last_recalled_at INTEGER,
+  helpful_count INTEGER NOT NULL DEFAULT 0,
+  irrelevant_count INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_memory_recall_stats_doc
+  ON memory_recall_stats(doc_id);
+
+CREATE TABLE memory_store_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);

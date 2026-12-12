@@ -20,7 +20,9 @@ export interface HomeContextSnapshot {
     sourceType: Extract<HomeEvidence['sourceType'], 'calendar' | 'mail' | 'communication' | 'user_model'>;
     provider?: string;
   }>;
-  recentSessions: Array<{ id: string; title: string; projectId?: string; updatedAt: number }>;
+  recentSessions: Array<{ id: string; title: string; excerpt?: string; projectId?: string; updatedAt: number }>;
+  notes?: Array<{ id: string; title: string; snippet?: string; projectId?: string; updatedAt: number }>;
+  interests?: Array<{ id: string; subject: string; summary: string; updatedAt: number; expiresAt: number }>;
   successfulPatterns: HomeSuccessfulPattern[];
   evidence: HomeEvidence[];
   hash: string;
@@ -32,6 +34,9 @@ export interface HomeSnapshotSources {
   knowledge(): KnowledgeItem[];
   knowledgePolicy?(): KnowledgeReadPolicy;
   sessions?(): SessionMetadata[];
+  sessionExcerpt?(conversationId: string): string | undefined;
+  notes?(): Array<{ id: string; title: string; snippet?: string; projectId?: string; updatedAt: number }>;
+  interests?(): Array<{ id: string; subject: string; summary: string; updatedAt: number; expiresAt: number }>;
 }
 
 function contentHash(value: unknown): string {
@@ -101,15 +106,45 @@ export class HomeSnapshotBuilder {
       }));
     const recentSessions = (this.sources.sessions?.() ?? [])
       .filter((session) => session.messageCount > 0)
-      .map((session) => ({
-        id: session.key,
-        title: session.name?.trim() || (input.locale === 'zh' ? '未命名会话' : 'Untitled conversation'),
-        projectId: session.projectId,
-        updatedAt: Date.parse(session.lastInteractionAt ?? session.updatedAt),
-      }))
+      .map((session) => {
+        const excerpt = this.sources.sessionExcerpt?.(session.key)?.trim().slice(0, 320);
+        return {
+          id: session.key,
+          title: session.name?.trim() || (input.locale === 'zh' ? '未命名会话' : 'Untitled conversation'),
+          ...(excerpt ? { excerpt } : {}),
+          projectId: session.projectId,
+          updatedAt: Date.parse(session.lastInteractionAt ?? session.updatedAt),
+        };
+      })
       .filter((session) => Number.isFinite(session.updatedAt))
       .sort((left, right) => right.updatedAt - left.updatedAt)
       .slice(0, 12);
+
+    const recentNotes = (this.sources.notes?.() ?? [])
+      .filter((note) => note.updatedAt >= input.now - 7 * 24 * 60 * 60_000
+        && (!note.projectId || projectIds.has(note.projectId)))
+      .sort((left, right) => right.updatedAt - left.updatedAt)
+      .slice(0, 8)
+      .map((note) => ({
+        id: note.id,
+        title: note.title.trim().slice(0, 160),
+        ...(note.snippet?.trim() ? { snippet: note.snippet.trim().slice(0, 320) } : {}),
+        ...(note.projectId ? { projectId: note.projectId } : {}),
+        updatedAt: note.updatedAt,
+      }))
+      .filter((note) => note.title.length > 0 || Boolean(note.snippet));
+
+    const activeInterests = (this.sources.interests?.() ?? [])
+      .filter((interest) => interest.expiresAt > input.now && interest.subject.trim().length > 0)
+      .sort((left, right) => right.updatedAt - left.updatedAt)
+      .slice(0, 4)
+      .map((interest) => ({
+        id: interest.id,
+        subject: interest.subject.trim().slice(0, 160),
+        summary: interest.summary.trim().slice(0, 320),
+        updatedAt: interest.updatedAt,
+        expiresAt: interest.expiresAt,
+      }));
 
     const evidence: HomeEvidence[] = [
       ...projects.map((project): HomeEvidence => ({
@@ -151,10 +186,29 @@ export class HomeSnapshotBuilder {
         sourceType: 'conversation',
         sourceRef: session.id,
         revision: String(session.updatedAt),
-        observation: session.title.slice(0, 1_000),
+        observation: [session.title, session.excerpt].filter(Boolean).join('：').slice(0, 1_000),
         observedAt: session.updatedAt,
         freshUntil: input.now + 12 * 60 * 60_000,
         href: `/chat/${encodeURIComponent(session.id)}`,
+      })),
+      ...recentNotes.map((note): HomeEvidence => ({
+        id: `note:${note.id}:v${note.updatedAt}`,
+        sourceType: 'file',
+        sourceRef: note.id,
+        revision: String(note.updatedAt),
+        observation: [note.title, note.snippet].filter(Boolean).join('：').slice(0, 1_000),
+        observedAt: note.updatedAt,
+        freshUntil: input.now + 24 * 60 * 60_000,
+        href: `/notes?item=${encodeURIComponent(note.id)}`,
+      })),
+      ...activeInterests.map((interest): HomeEvidence => ({
+        id: `interest:${interest.id}:v${interest.updatedAt}`,
+        sourceType: 'user_model',
+        sourceRef: interest.id,
+        revision: String(interest.updatedAt),
+        observation: [interest.subject, interest.summary].filter(Boolean).join('：').slice(0, 1_000),
+        observedAt: interest.updatedAt,
+        freshUntil: Math.min(interest.expiresAt, input.now + 24 * 60 * 60_000),
       })),
     ];
     const successfulPatterns = [...(input.successfulPatterns ?? [])]
@@ -169,6 +223,8 @@ export class HomeSnapshotBuilder {
       tasks: tasks.map(({ updatedAt: _updatedAt, ...task }) => task),
       knowledge: knowledge.map(({ updatedAt: _updatedAt, ...item }) => item),
       recentSessions: recentSessions.map(({ updatedAt: _updatedAt, ...session }) => session),
+      ...(recentNotes.length > 0 ? { notes: recentNotes.map(({ updatedAt: _updatedAt, ...note }) => note) } : {}),
+      ...(activeInterests.length > 0 ? { interests: activeInterests.map(({ updatedAt: _updatedAt, ...interest }) => interest) } : {}),
       successfulPatterns,
     };
     return {
@@ -178,6 +234,8 @@ export class HomeSnapshotBuilder {
       tasks,
       knowledge,
       recentSessions,
+      ...(recentNotes.length > 0 ? { notes: recentNotes } : {}),
+      ...(activeInterests.length > 0 ? { interests: activeInterests } : {}),
       successfulPatterns,
       evidence,
       hash: contentHash(stableContent),

@@ -226,7 +226,11 @@ export function publishOneShotOutreach(
   deps: {
     getConfig: () => Config;
     isConversationAvailable: (conversationId: string) => boolean;
-    notifyPersonalTranscript: (conversationId: string, outreachId: string) => void;
+    notifyPersonalTranscript: (
+      conversationId: string,
+      outreachId: string,
+      details?: { text: string; authority: 'user_explicit' | 'inferred'; threadId?: string; subject?: string },
+    ) => void;
     onFollowUpUpdated?: (change: OneShotStateChange) => void;
     onBeforePublishDestination?: (info: { ownerId: string; taskId: string; waitId: string; followUpId: string; outreachId: string; now: number }) => void;
     canReadTask?: (taskId: string, ownerId: string) => boolean;
@@ -400,6 +404,8 @@ export function publishOneShotOutreach(
         conversationId: current.conversation_id,
         outreachId: current.id,
         destination: current.destination,
+        text: current.text,
+        subject: thread.subject,
       };
     });
 
@@ -422,7 +428,18 @@ export function publishOneShotOutreach(
       try {
         if (txOutcome.destination === 'assistant') {
           emitSessionTranscriptUpdate({ conversationId: txOutcome.conversationId });
-          deps.notifyPersonalTranscript(txOutcome.conversationId, txOutcome.outreachId);
+          deps.notifyPersonalTranscript(
+            txOutcome.conversationId,
+            txOutcome.outreachId,
+            txOutcome.text
+              ? {
+                  text: txOutcome.text,
+                  authority: 'user_explicit',
+                  threadId: txOutcome.followUpId,
+                  subject: txOutcome.subject,
+                }
+              : undefined,
+          );
         }
         deps.onFollowUpUpdated?.(change);
         markOneShotOutreachNotified(txOutcome.outreachId, now);

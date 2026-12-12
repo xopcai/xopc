@@ -3,6 +3,7 @@ import { memo, useState, type ReactNode, type RefObject } from 'react';
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
 import { ChatWelcomeSpotlight } from '@/features/chat/chat-welcome-spotlight';
 import { ConnectedMessageBubble } from '@/features/chat/rendering/connected-message-bubble';
+import { AsyncHandleTriggerCard } from '@/features/chat/messages/async-handle-trigger-card';
 import { TaskTriggerCard } from '@/features/chat/messages/task-trigger-card';
 import { InlinePreviewSchedulerProvider } from '@/features/chat/product-delivery/inline-preview-scheduler';
 import type { Message, ProgressState, ReasoningLevel } from '@/features/chat/messages/messages.types';
@@ -173,11 +174,15 @@ export const MessageList = memo(function MessageList({
   const followUpTriggerFor = (msg: Message, index: number) => msg.role === 'assistant'
     && Boolean(msg.turnId) && list[index - 1]?.role === 'task' && list[index - 1]?.turnId === msg.turnId
     ? list[index - 1].taskTrigger : undefined;
+  const followUpAsyncHandleTriggerFor = (msg: Message, index: number) => msg.role === 'assistant'
+    && Boolean(msg.turnId) && list[index - 1]?.role === 'task' && list[index - 1]?.turnId === msg.turnId
+    ? list[index - 1].asyncHandleTrigger : undefined;
 
   const rows: MessageRowDescriptor[] = list.flatMap((msg, index) => {
     if (!hasVisibleMessageRow(msg, { personal, isStreaming: isStreamingRow(msg, index), reasoningLevel,
-      showAssistantWorkLog, followUpTrigger: followUpTriggerFor(msg, index) })) return [];
-    if (msg.role === 'task' && msg.taskTrigger && msg.turnId
+      showAssistantWorkLog, followUpTrigger: followUpTriggerFor(msg, index),
+      followUpAsyncHandleTrigger: followUpAsyncHandleTriggerFor(msg, index) })) return [];
+    if (msg.role === 'task' && (msg.taskTrigger || msg.asyncHandleTrigger) && msg.turnId
       && list[index + 1]?.role === 'assistant' && list[index + 1]?.turnId === msg.turnId) return [];
     return [{ key: messageRowKey(msg, index), index, aliases: msg.role === 'assistant'
       && list[index - 1]?.role === 'task' && msg.turnId === list[index - 1]?.turnId ? [index - 1] : [] }];
@@ -227,16 +232,18 @@ export const MessageList = memo(function MessageList({
     const isLastUserRow = index === lastUserIndex;
     const precedingTask = list[index - 1];
     const followUpTrigger = followUpTriggerFor(msg, index);
+    const followUpAsyncHandleTrigger = followUpAsyncHandleTriggerFor(msg, index);
+    const hasFollowUpTrigger = Boolean(followUpTrigger || followUpAsyncHandleTrigger);
     const previousIndex = previousVisibleIndex.get(index);
     const previousMessage = previousIndex === undefined ? undefined : list[previousIndex];
     const priorMessageIndex = previousMessageIndex.get(index);
     const priorMessage = priorMessageIndex === undefined ? undefined : list[priorMessageIndex];
     const previousTimestamp = priorMessage && priorMessageIndex !== undefined
-      ? (followUpTriggerFor(priorMessage, priorMessageIndex)
+      ? (followUpTriggerFor(priorMessage, priorMessageIndex) || followUpAsyncHandleTriggerFor(priorMessage, priorMessageIndex)
         ? list[priorMessageIndex - 1]?.timestamp ?? priorMessage.timestamp : priorMessage.timestamp)
       : undefined;
     const key = messageRowKey(msg, index);
-    const rowTimestamp = followUpTrigger ? precedingTask?.timestamp ?? msg.timestamp : msg.timestamp;
+    const rowTimestamp = hasFollowUpTrigger ? precedingTask?.timestamp ?? msg.timestamp : msg.timestamp;
     const showTimeSeparator = shouldShowChatTimeSeparator(
       rowTimestamp,
       previousTimestamp,
@@ -247,13 +254,13 @@ export const MessageList = memo(function MessageList({
         id={`chat-message-${index}`}
         className={cn('scroll-mt-4', previousMessage
           && (previousMessage.role === 'user' || previousMessage.role === 'task')
-          && !followUpTrigger && !showTimeSeparator && '-mt-5')}
+          && !hasFollowUpTrigger && !showTimeSeparator && '-mt-5')}
         data-chat-message-index={index}
         data-chat-message-row
         data-client-submission-id={msg.clientSubmissionId}
         data-message-render-key={msg.renderKey}
       >
-        {followUpTrigger ? <span id={`chat-message-${index - 1}`} className="block h-0 scroll-mt-4" aria-hidden /> : null}
+        {hasFollowUpTrigger ? <span id={`chat-message-${index - 1}`} className="block h-0 scroll-mt-4" aria-hidden /> : null}
         {showTimeSeparator && rowTimestamp ? (
           <div className="mb-8 flex justify-center" data-chat-time-separator>
             <time
@@ -265,10 +272,13 @@ export const MessageList = memo(function MessageList({
             </time>
           </div>
         ) : null}
-        {msg.role === 'task' && msg.taskTrigger ? <TaskTriggerCard trigger={msg.taskTrigger} /> : <ConnectedMessageBubble
+        {msg.role === 'task' && msg.taskTrigger ? <TaskTriggerCard trigger={msg.taskTrigger} />
+          : msg.role === 'task' && msg.asyncHandleTrigger ? <AsyncHandleTriggerCard trigger={msg.asyncHandleTrigger} />
+          : <ConnectedMessageBubble
           message={msg}
           personal={personal}
           followUpTrigger={followUpTrigger}
+          followUpAsyncHandleTrigger={followUpAsyncHandleTrigger}
           authToken={authToken}
           conversationId={conversationId}
           externalAgentId={externalAgentId}

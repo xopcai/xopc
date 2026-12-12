@@ -1,14 +1,22 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { ChevronDown, CircleHelp, X } from 'lucide-react';
+import { ArrowUpRight, BookOpen, ChevronDown, CircleHelp, ThumbsDown, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
+import { patchMemoryDoc, submitMemoryItemFeedback } from '@/features/memory-v2/memory-api';
 import { cn } from '@/lib/cn';
+import { useLocaleStore } from '@/stores/locale-store';
 
 export type ResponseUserContext = {
   id: string;
   statement: string;
   origin: 'told_by_user' | 'observed' | 'inferred' | 'connected_source';
   sourceName: string;
+  docId?: string;
+  docTitle?: string;
+  sectionTitle?: string;
+  entryKey?: string;
+  entryDate?: string;
+  sourceRef?: string;
 };
 
 type ResponseContextDialogLabels = {
@@ -37,12 +45,16 @@ function buildGroups(
   for (const item of items) {
     const sourceName = item.sourceName.trim();
     const normalizedStatement = item.statement.trim().replace(/\s+/g, ' ');
-    const id = item.origin === 'connected_source'
-      ? `${item.origin}:${sourceName}`
-      : item.origin;
-    const label = item.origin === 'connected_source'
-      ? origins.connected_source.replace('{{source}}', sourceName)
-      : origins[item.origin];
+    const id = item.docId
+      ? `doc:${item.docId}`
+      : item.origin === 'connected_source'
+        ? `${item.origin}:${sourceName}`
+        : item.origin;
+    const label = item.docTitle
+      ? item.docTitle
+      : item.origin === 'connected_source'
+        ? origins.connected_source.replace('{{source}}', sourceName)
+        : origins[item.origin];
     const group = groups.get(id);
 
     if (group) {
@@ -69,7 +81,16 @@ export function ResponseContextDialog({
   items: ResponseUserContext[];
   labels: ResponseContextDialogLabels;
 }) {
-  const groups = useMemo(() => buildGroups(items, labels.origins), [items, labels.origins]);
+  const zh = useLocaleStore((s) => s.language) === 'zh';
+  const [hiddenItemIds, setHiddenItemIds] = useState<Set<string>>(new Set());
+  const [markedIrrelevantIds, setMarkedIrrelevantIds] = useState<Set<string>>(new Set());
+  const [busyItemId, setBusyItemId] = useState<string | null>(null);
+
+  const visibleItems = useMemo(
+    () => items.filter((item) => !hiddenItemIds.has(item.id)),
+    [hiddenItemIds, items],
+  );
+  const groups = useMemo(() => buildGroups(visibleItems, labels.origins), [visibleItems, labels.origins]);
   const displayedItemCount = useMemo(
     () => groups.reduce((count, group) => count + group.items.length, 0),
     [groups],
@@ -94,6 +115,36 @@ export function ResponseContextDialog({
       else next.add(groupId);
       return next;
     });
+  };
+
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const handleItemIrrelevant = async (item: ResponseUserContext) => {
+    if (!item.entryKey || !item.docId || busyItemId) return;
+    setBusyItemId(item.id);
+    setActionError(null);
+    try {
+      await submitMemoryItemFeedback(item.entryKey, item.docId, 'irrelevant');
+      setMarkedIrrelevantIds((prev) => new Set(prev).add(item.id));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to submit feedback');
+    } finally {
+      setBusyItemId(null);
+    }
+  };
+
+  const handleItemForget = async (item: ResponseUserContext) => {
+    if (!item.entryKey || !item.docId || busyItemId) return;
+    setBusyItemId(item.id);
+    setActionError(null);
+    try {
+      await patchMemoryDoc(item.docId, { action: 'remove', entryKey: item.entryKey });
+      setHiddenItemIds((prev) => new Set(prev).add(item.id));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to forget memory');
+    } finally {
+      setBusyItemId(null);
+    }
   };
 
   return (
@@ -131,6 +182,12 @@ export function ResponseContextDialog({
               </button>
             </Dialog.Close>
           </header>
+
+          {actionError ? (
+            <div className="shrink-0 border-b border-danger/30 bg-danger/10 px-4 py-2 text-xs text-danger sm:px-5" role="alert">
+              {actionError}
+            </div>
+          ) : null}
 
           <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-edge-subtle px-4 sm:px-5">
             <span className="text-xs text-fg-subtle">
@@ -173,15 +230,76 @@ export function ResponseContextDialog({
                       />
                     </button>
                     {expanded ? (
-                      <div className="border-t border-edge-subtle px-3.5">
-                        {group.items.map((item) => (
-                          <p
-                            key={item.id}
-                            className="border-b border-edge-subtle py-3 text-sm leading-6 text-fg last:border-b-0"
-                          >
-                            {item.statement}
-                          </p>
-                        ))}
+                      <div className="divide-y divide-edge-subtle border-t border-edge-subtle px-3.5">
+                        {group.items.map((item) => {
+                          const markedIrrelevant = markedIrrelevantIds.has(item.id);
+                          return (
+                            <div key={item.id} className="space-y-1.5 py-3">
+                              <p className="text-sm leading-6 text-fg">{item.statement}</p>
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-fg-subtle">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {item.sectionTitle ? <span>{item.sectionTitle}</span> : null}
+                                  {item.entryDate ? <span>· {item.entryDate}</span> : null}
+                                  {item.docId ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onOpenChange(false);
+                                        window.location.hash = `#/user-model?doc=${encodeURIComponent(item.docId!)}`;
+                                      }}
+                                      className="inline-flex items-center gap-0.5 text-accent-fg hover:underline"
+                                    >
+                                      <BookOpen className="size-3" aria-hidden />
+                                      <span>{zh ? '编辑记忆' : 'Edit memory'}</span>
+                                    </button>
+                                  ) : null}
+                                  {item.sourceRef?.startsWith('xopc://chat/') ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onOpenChange(false);
+                                        const convId = item.sourceRef!.slice('xopc://chat/'.length).split('#')[0];
+                                        window.dispatchEvent(new CustomEvent('navigate-to-chat', { detail: { conversationId: convId } }));
+                                      }}
+                                      className="inline-flex items-center gap-0.5 text-accent-fg hover:underline"
+                                    >
+                                      <span>{zh ? '原对话' : 'Source chat'}</span>
+                                      <ArrowUpRight className="size-3" aria-hidden />
+                                    </button>
+                                  ) : null}
+                                </div>
+
+                                {item.docId && item.entryKey ? (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={busyItemId === item.id || markedIrrelevant}
+                                      onClick={() => void handleItemIrrelevant(item)}
+                                      className={cn(
+                                        'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors hover:bg-surface-hover',
+                                        markedIrrelevant ? 'text-warning-fg' : 'text-fg-subtle hover:text-fg',
+                                      )}
+                                      title={zh ? '本次不相关' : 'Not relevant this time'}
+                                    >
+                                      <ThumbsDown className="size-3" aria-hidden />
+                                      <span>{markedIrrelevant ? (zh ? '已标记' : 'Marked') : (zh ? '不相关' : 'Irrelevant')}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busyItemId === item.id}
+                                      onClick={() => void handleItemForget(item)}
+                                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-fg-subtle transition-colors hover:bg-danger/10 hover:text-danger"
+                                      title={zh ? '遗忘此条记忆' : 'Forget this memory'}
+                                    >
+                                      <Trash2 className="size-3" aria-hidden />
+                                      <span>{zh ? '遗忘' : 'Forget'}</span>
+                                    </button>
+                                  </div>
+                                ) : null}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     ) : null}
                   </section>

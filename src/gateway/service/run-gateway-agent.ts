@@ -8,7 +8,8 @@ import { isClarificationSuspended } from '../../storage/sqlite/clarification-wai
 import { isSecretRequestSuspended } from '../../storage/sqlite/secret-request-repository.js';
 import crypto from 'crypto';
 import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
-import { parseTurnOutcome } from '@xopcai/gateway-contract';
+import { parseAsyncHandleCompletionMessage, parseTurnOutcome } from '@xopcai/gateway-contract';
+import { getAsyncHandleWakeupInput } from '../../agent/async-handles/wakeup.js';
 
 import type { AgentService } from '../../agent/service.js';
 import type { Config } from '../../config/schema.js';
@@ -51,6 +52,7 @@ import {
 } from '../../agent/external/index.js';
 
 import { ChatStreamMapper } from '../chat-stream/mapper.js';
+import { runLiveStatusNarrator } from '../chat-stream/live-status-narrator.js';
 import { coalesceThinkingDeltas } from '../chat-stream/thinking-delta-coalescer.js';
 import type { ChatStreamEvent } from '../chat-stream/protocol.js';
 import { MAX_CHAT_ATTACHMENTS } from '../chat-limits.js';
@@ -109,6 +111,8 @@ export async function *runGatewayAgent(
   const inputReceivedAtMs = runOptions?.inputReceivedAtMs ?? runStartedAtMs;
   let firstTextSeen = false;
   let reactionWindow: AbortController | undefined;
+  let narrationWindow: AbortController | undefined;
+  let activeToolCount = 0;
   const cappedAttachments =
     attachments && attachments.length > MAX_CHAT_ATTACHMENTS
       ? attachments.slice(0, MAX_CHAT_ATTACHMENTS)
@@ -167,11 +171,17 @@ export async function *runGatewayAgent(
   const streamConversationId = webchatConversationId ?? chatId;
   const personalTurn = channel === 'webchat' && isAssistantConversation(streamConversationId);
   const inputId = personalTurn ? findSessionInputByRunId(streamConversationId, runId)?.id : undefined;
+  const asyncHandleTrigger = origin.type === 'system' && origin.source === 'internal'
+    ? (parseAsyncHandleCompletionMessage(message) ?? undefined)
+    : undefined;
+  const isAsyncHandleWakeup = Boolean(asyncHandleTrigger)
+    || (origin.type === 'system' && origin.source === 'internal'
+      && Boolean(webchatConversationId && getAsyncHandleWakeupInput(webchatConversationId, runId)));
   if (webchatConversationId) {
     if (!webchatMetadata) throw new Error('Session metadata is unavailable');
     const parsedSession = getConversationRouting(webchatConversationId);
     if (!parsedSession) throw new Error('Resolved webchat session key is invalid');
-    if (!getConnectionResumeInput(webchatConversationId, runId)) {
+    if (!getConnectionResumeInput(webchatConversationId, runId) && !isAsyncHandleWakeup) {
       updateInteractionStateFromMessage({ conversationId: webchatConversationId, message });
       recordExplicitRelationshipFollowUp({
         conversationId: webchatConversationId,
@@ -193,11 +203,12 @@ export async function *runGatewayAgent(
     });
   }
   const mapper = new ChatStreamMapper({ runId, conversationId: streamConversationId, channel,
-    userText: message,
+    userText: isAsyncHandleWakeup ? undefined : message,
     ...(isAssistantConversation(streamConversationId) ? { textSurface: 'conversation' as const } : {}),
-    startsNewBubble: origin.type === 'system' && (origin.source === 'task_update' || origin.source === 'ui_surface'),
+    startsNewBubble: isAsyncHandleWakeup || (origin.type === 'system' && (origin.source === 'task_update' || origin.source === 'ui_surface')),
     ...(origin.type === 'system' && origin.source === 'task_update' && webchatConversationId
-      ? { taskTrigger: listTaskUpdateTriggers(webchatConversationId).get(runId) } : {}) });
+      ? { taskTrigger: listTaskUpdateTriggers(webchatConversationId).get(runId) } : {}),
+    ...(asyncHandleTrigger ? { asyncHandleTrigger } : {}) });
   const externalAgent = webchatMetadata && getExternalAgent(webchatMetadata.agentId);
   const interactionActor = externalAgent && webchatConversationId
     ? currentDeviceExecutionActor(webchatConversationId, runId)
@@ -236,9 +247,19 @@ export async function *runGatewayAgent(
   const emitAndYield = function *(events: ChatStreamEvent[]): Generator<ChatStreamEvent> {
     for (const event of events) {
       const firstText = !firstTextSeen && event.type === 'assistant_delta' && Boolean(event.payload.delta.trim());
+      if (event.type === 'tool_start') activeToolCount += 1;
+      if (event.type === 'tool_end') activeToolCount = Math.max(0, activeToolCount - 1);
       const reactionClosed = firstText || event.type === 'clarify_request' || event.type === 'secret_request' || event.type === 'review'
         || event.type === 'error' || event.type === 'run_end';
       if (reactionClosed) reactionWindow?.abort();
+      if (
+        event.type === 'clarify_request'
+        || event.type === 'secret_request'
+        || event.type === 'error'
+        || event.type === 'run_end'
+      ) {
+        narrationWindow?.abort();
+      }
       if (firstText) {
         firstTextSeen = true;
         const latencyMs = performance.now() - runStartedMonotonic;
@@ -314,6 +335,24 @@ export async function *runGatewayAgent(
           void reactions.consider({ target, text: message, started: runStartedMonotonic,
             signal: AbortSignal.any([mergedSignal, reactionWindow.signal]),
             eligible: reactionsEnabled, publish }).catch(() => {});
+        }
+        if (channel === 'webchat' && webchatMetadata && !runOptions?.taskRunId && origin.type !== 'system'
+          && !message.trimStart().startsWith('/')
+          && process.env.XOPC_LIVE_STATUS_LLM !== 'false') {
+          narrationWindow = new AbortController();
+          const narratorSignal = AbortSignal.any([mergedSignal, narrationWindow.signal]);
+          void runLiveStatusNarrator({
+            conversationId,
+            runId,
+            agentId: webchatMetadata.agentId,
+            signal: narratorSignal,
+            isActive: () => !firstTextSeen || activeToolCount > 0,
+            getSnapshot: () => mapper.getLiveStatusSnapshot(),
+            emit: (narrated) => {
+              const event = mapper.emitNarratedLiveStatus(narrated);
+              if (event) publishRealtime(runTopic, event.type, event);
+            },
+          }).catch(() => {});
         }
       }
       let streamError: string | undefined;
@@ -500,6 +539,7 @@ export async function *runGatewayAgent(
         return { status: 'error', summary: streamError };
       } finally {
         reactionWindow?.abort();
+        narrationWindow?.abort();
         if (mergedSignal.aborted) {
           terminalStatus = 'cancelled';
           taskRunStatus = 'cancelled';

@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { isElectron } from '@/lib/electron-env';
-import { openDiscussionCapture } from '@/features/discussions/discussion-events';
+import { createNoteAndStartRecording } from '@/features/notes/recordings/start-voice-note';
 import { useSidebarStore } from '@/stores/sidebar-store';
 
 export function ElectronMenuListener() {
@@ -22,7 +22,9 @@ export function ElectronMenuListener() {
     });
 
     const offQuickCapture = api.menu.onQuickCapture(() => {
-      openDiscussionCapture();
+      void createNoteAndStartRecording(navigate).catch((err) => {
+        console.error('[ElectronMenu] Failed to create note and start recording:', err);
+      });
     });
 
     const offSidebar = api.menu.onToggleSidebar(() => {

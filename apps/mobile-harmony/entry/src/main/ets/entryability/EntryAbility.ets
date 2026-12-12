@@ -23,7 +23,7 @@ import { chatHistoryCache } from '../service/chatHistoryCache';
 import { openChatHistoryRdb } from '../service/chatHistoryRdb';
 import { generatedMusicPlayback } from '../service/generatedMusicPlayback';
 import { assistantAudioAutoplay } from '../service/assistantAudioAutoplay';
-import { discussionCapture } from '../service/discussionCapture';
+import { noteRecordingCapture } from '../service/noteRecordingCapture';
 import { MUSIC_OPEN_URI } from '../model/musicPlayback';
 import { browserLiveController } from '../service/browserLiveAccess';
 
@@ -90,9 +90,9 @@ export default class EntryAbility extends UIAbility {
   }
   onCreate(want: Want): void {
     generatedMusicPlayback.attach(this.context, async (): Promise<boolean> => {
-      if (voiceCall.phase !== 'idle' || voiceCapture.state !== 'idle' || discussionCapture.active) return false;
+      if (voiceCall.phase !== 'idle' || voiceCapture.state !== 'idle' || noteRecordingCapture.active) return false;
       await Promise.all([chatReadAloud.stop(), assistantAudioAutoplay.interrupt()]);
-      return voiceCall.phase === 'idle' && voiceCapture.state === 'idle' && !discussionCapture.active;
+      return voiceCall.phase === 'idle' && voiceCapture.state === 'idle' && !noteRecordingCapture.active;
     });
     this.receiveWant(want);
   }

@@ -69,7 +69,7 @@ describe('WelcomeIdeasList and HomeStarterCapsules', () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
-  it('unifies HomeStarterCapsules with real readiness, guided chat launch, and non-jumping dismissal', async () => {
+  it('unifies HomeStarterCapsules with real readiness, direct setup page navigation, and non-jumping dismissal', async () => {
     useGatewayStore.setState({ conversationId: 'session-1' });
     fetchJsonMock.mockResolvedValue({
       ok: true,
@@ -91,6 +91,7 @@ describe('WelcomeIdeasList and HomeStarterCapsules', () => {
 
     const onSelect = vi.fn();
     const onStartConversation = vi.fn();
+    const onNavigate = vi.fn();
 
     await act(async () => {
       root.render(
@@ -99,6 +100,7 @@ describe('WelcomeIdeasList and HomeStarterCapsules', () => {
             language="zh"
             onSelect={onSelect}
             onStartConversation={onStartConversation}
+            onNavigate={onNavigate}
           />
         </SWRConfig>,
       );
@@ -115,11 +117,13 @@ describe('WelcomeIdeasList and HomeStarterCapsules', () => {
     act(() => rows()[0].querySelectorAll('button')[0].click());
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onStartConversation).not.toHaveBeenCalled();
+    expect(onNavigate).not.toHaveBeenCalled();
 
-    // Third row is a guided setup idea -> enters chat immediately via onStartConversation.
+    // Third row is a setup idea -> navigates directly to the dedicated configuration page.
     act(() => rows()[2].querySelectorAll('button')[0].click());
-    expect(onStartConversation).toHaveBeenCalledTimes(1);
-    expect(onStartConversation.mock.calls[0][0]).toContain('Skills');
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(onNavigate).toHaveBeenCalledWith('/capabilities/skills');
+    expect(onStartConversation).not.toHaveBeenCalled();
 
     // Dismissing shrinks 3 -> 2 without replacing under the cursor and persists across remount.
     const dismissedId = rows()[0].getAttribute('data-welcome-idea-id');
@@ -136,6 +140,7 @@ describe('WelcomeIdeasList and HomeStarterCapsules', () => {
             language="zh"
             onSelect={onSelect}
             onStartConversation={onStartConversation}
+            onNavigate={onNavigate}
           />
         </SWRConfig>,
       );

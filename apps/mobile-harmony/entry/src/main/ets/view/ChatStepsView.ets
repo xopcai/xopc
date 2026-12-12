@@ -9,8 +9,8 @@ import {
 } from '../common/chatLiveActivity';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 
-const LIVE_STATUS_MIN_DWELL_MS: number = 1200;
-const LIVE_STATUS_CAROUSEL_MS: number = 4000;
+const LIVE_STATUS_MIN_DWELL_MS: number = 650;
+const LIVE_STATUS_CAROUSEL_MS: number = 3200;
 const LIVE_STATUS_TRANSITION_MS: number = 220;
 
 function fallbackStatusResource(key: string): Resource {
@@ -72,6 +72,7 @@ export struct XopcChatStepsView {
   @Local shimmerGlow: boolean = false;
 
   private lastSwitchMs: number = 0;
+  private hasShownServerStatus: boolean = false;
   private pendingTimer: number = -1;
   private carouselTimer: number = -1;
   private exitTimer: number = -1;
@@ -154,9 +155,12 @@ export struct XopcChatStepsView {
       if (this.pendingTimer !== -1) { clearTimeout(this.pendingTimer); this.pendingTimer = -1; }
       this.displayedText = '';
       this.exitingText = '';
+      this.hasShownServerStatus = false;
       return;
     }
-    this.scheduleTransition(target, immediate || !this.displayedText);
+    const promoteFromPlaceholder = !this.hasShownServerStatus;
+    this.hasShownServerStatus = true;
+    this.scheduleTransition(target, immediate || !this.displayedText || promoteFromPlaceholder);
   }
 
   private syncCarousel(): void {

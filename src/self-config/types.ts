@@ -53,6 +53,7 @@ export interface SelfConfigDomainStatus {
   summary: string;
   details: Record<string, unknown>;
   settingsSection: string;
+  settingsPath: string;
   setupScene?: SetupSceneId;
   nextAction?: string;
 }
@@ -66,6 +67,7 @@ export interface SelfConfigInspectResult {
     domain: Exclude<SelfConfigDomain, 'all'>;
     reason: string;
     setupScene?: SetupSceneId;
+    settingsPath?: string;
     nextAction?: string;
   }>;
   summary: string;
@@ -79,6 +81,7 @@ export interface SelfConfigMutationResult {
   tier?: SelfConfigTier;
   setupScene?: SetupSceneId;
   settingsSection?: string;
+  settingsPath?: string;
   interactionPath?: string;
   receipt?: SelfConfigChangeReceipt;
   summary?: string;

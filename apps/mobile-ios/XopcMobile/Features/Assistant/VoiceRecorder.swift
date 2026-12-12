@@ -18,6 +18,10 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
     private var fileURL: URL?
     private var generation = 0
 
+    var activeRecordingFileURL: URL? {
+        fileURL
+    }
+
     var statusText: LocalizedStringResource {
         if isPaused {
             return "录音已暂停"
@@ -28,7 +32,10 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
         return "准备录音"
     }
 
-    func start(requestPermission: () async -> Bool = { await AVAudioApplication.requestRecordPermission() }) async {
+    func start(
+        maxDuration: TimeInterval = 120,
+        requestPermission: () async -> Bool = { await AVAudioApplication.requestRecordPermission() }
+    ) async {
         generation += 1
         let current = generation
         errorMessage = nil
@@ -62,14 +69,17 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
             fileURL = url
             isRecording = true
             isPaused = false
+            duration = 0
             errorMessage = nil
             timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     self?.duration = recorder.currentTime
-                    if recorder.currentTime >= 120 {
+                    if recorder.currentTime >= maxDuration {
                         recorder.pause()
                         self?.isPaused = true
-                        self?.errorMessage = AppLocalization.resolve("录音最长 120 秒，请完成录制")
+                        self?.errorMessage = maxDuration <= 120
+                            ? AppLocalization.resolve("录音最长 120 秒，请完成录制")
+                            : AppLocalization.resolve("单段录音已达上限，请完成当前片段后继续录制下一段")
                         self?.timer?.invalidate()
                     }
                 }

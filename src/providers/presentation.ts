@@ -119,7 +119,7 @@ const RECOMMENDED_MODEL_PATTERNS: Record<string, RegExp[]> = {
   'qwen-token-plan-cn': [/^qwen3\.8-flash$/i, /^qwen3\.8-max$/i, /^qwen3\.7-plus$/i, /^qwen3\.6-flash$/i],
   'qwen-token-plan-individual': [/^qwen4-max$/i, /^qwen3\.8-flash$/i, /^qwen3\.8-max$/i, /^qwen3\.7-plus$/i],
   'qwen-token-plan-individual-cn': [/^qwen4-max$/i, /^qwen3\.8-flash$/i, /^qwen3\.8-max$/i, /^qwen3\.7-plus$/i],
-  openai: [/^gpt-6\.2-sol$/i, /^gpt-6\.2-astra$/i, /^gpt-6-sol$/i, /^gpt-6-luna$/i, /^gpt-6-astra$/i, /^gpt-5\.6-sol$/i, /^gpt-5\.6-terra$/i, /^gpt-5\.6-luna$/i, /^gpt-5\.5$/i, /^gpt-5\.5-pro$/i],
+  openai: [/^gpt-6\.3-astra$/i, /^gpt-6\.2-sol$/i, /^gpt-6\.2-astra$/i, /^gpt-6-sol$/i, /^gpt-6-luna$/i, /^gpt-6-astra$/i, /^gpt-5\.6-sol$/i, /^gpt-5\.6-terra$/i, /^gpt-5\.6-luna$/i, /^gpt-5\.5$/i, /^gpt-5\.5-pro$/i],
   anthropic: [/^claude-sonnet-5-5$/i, /^claude-opus-5-5$/i, /^claude-sonnet-5$/i, /^claude-opus-5$/i, /^claude-opus-4-8$/i, /^claude-fable-5$/i, /^claude-sonnet-4-6$/i],
   google: [/^gemini-4-hydrogen$/i, /^gemini-4-neon$/i, /^gemini-4-carbon$/i, /^gemini-3\.5-flash$/i, /^gemini-3\.1-pro-preview$/i, /^gemini-3-flash-preview$/i, /^gemini-3-pro-preview$/i],
   'google-ai-ultra': [/^gemini-4-hydrogen$/i, /^gemini-4-neon$/i, /^gemini-4-carbon$/i, /^gemini-3\.5-flash-lite$/i],

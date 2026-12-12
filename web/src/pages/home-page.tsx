@@ -1168,6 +1168,9 @@ export function HomePage() {
                       intentInputRef.current?.focus();
                     }}
                     onStartConversation={startIdeaConversation}
+                    onNavigate={(path) => {
+                      navigate(path);
+                    }}
                   />
                   <div className="mt-3 flex flex-wrap justify-center gap-2">
                     <Button variant="ghost" onClick={() => window.dispatchEvent(new Event('open-command-palette'))}><Search className="size-4" aria-hidden />{work.findWork}</Button>

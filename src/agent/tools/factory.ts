@@ -53,6 +53,9 @@ import {
   createReadMediaTool,
   createCreateShareTool,
   isShareToolAvailable,
+  createMemoryWriteTool,
+  createMemoryReadTool,
+  createMemorySearchTool,
   createUserContextSearchTool,
   createUserContextGetTool,
   createUserContextUpdateTool,
@@ -1053,6 +1056,27 @@ export class AgentToolsFactory {
             }),
           ]
         : []),
+      createMemoryWriteTool({
+        agentId: resolvedAgentId,
+        getConversationId: currentConversationId,
+        getProjectId: currentProjectId,
+        canRead: () => currentAccess().userModel || currentAccess().knowledge,
+        canWrite: () => currentAccess().userModel || currentAccess().knowledge,
+      }),
+      createMemoryReadTool({
+        agentId: resolvedAgentId,
+        getConversationId: currentConversationId,
+        getProjectId: currentProjectId,
+        canRead: () => currentAccess().userModel || currentAccess().knowledge,
+        canWrite: () => currentAccess().userModel || currentAccess().knowledge,
+      }),
+      createMemorySearchTool({
+        agentId: resolvedAgentId,
+        getConversationId: currentConversationId,
+        getProjectId: currentProjectId,
+        canRead: () => currentAccess().userModel || currentAccess().knowledge,
+        canWrite: () => currentAccess().userModel || currentAccess().knowledge,
+      }),
       createUserContextSearchTool({
         getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
         agentId: resolvedAgentId,

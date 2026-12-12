@@ -395,6 +395,9 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
       '/api/proactive/inbox/:itemId/act',
       '/api/proactive/digests',
       '/api/proactive/digests/flush',
+      '/api/proactive/briefings',
+      '/api/proactive/briefings/generate',
+      '/api/proactive/signals/endpoint',
       '/api/proactive/subscriptions',
       '/api/proactive/subscriptions/:subscriptionId',
     ),
@@ -1049,24 +1052,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
-    id: 'discussions',
-    samplePaths: [
-      '/api/discussions',
-      '/api/discussion-capture/settings',
-      '/api/discussion-capture/preflight',
-    ],
-    match: anyOfMatchers(
-      prefixPaths('/api/discussions'),
-      exactPaths('/api/discussion-capture/settings', '/api/discussion-capture/preflight'),
-    ),
-    load: async () => {
-      const { registerDiscussionRoutes } = await import('./discussions.js');
-      return { register: registerDiscussionRoutes };
-    },
-  },
-  {
     id: 'notes',
-    samplePaths: ['/api/notes', '/api/notes/note-1', '/api/notes/tag-summaries'],
+    samplePaths: ['/api/notes', '/api/notes/note-1', '/api/notes/tag-summaries', '/api/notes/note-1/recordings'],
     match: excludePaths(
       prefixPaths('/api/notes'),
       resourcePrefixSubpaths('/api/notes', ['hosted-publications']),
@@ -1198,6 +1185,20 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     load: async () => {
       const { registerVoiceRoutes } = await import('./voice.js');
       return { register: registerVoiceRoutes };
+    },
+  },
+  {
+    id: 'memory-v2',
+    samplePaths: [
+      '/api/memory/tree',
+      '/api/memory/docs/profile',
+      '/api/memory/revisions',
+      '/api/memory/consolidate',
+    ],
+    match: prefixPaths('/api/memory'),
+    load: async () => {
+      const { registerMemoryV2Routes } = await import('./memory-v2.js');
+      return { register: registerMemoryV2Routes };
     },
   },
   {

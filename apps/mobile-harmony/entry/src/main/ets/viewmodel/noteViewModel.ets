@@ -187,7 +187,15 @@ export class XopcNoteViewModel {
       if (this.selected?.id !== id || this.editing) return;
       this.selected = note;
       if (this.draft?.noteId === id && this.draft.syncState === 'clean') this.draft = this.draftFromNote(note);
-    } catch (_error) { /* Discussion content remains available when the note refresh is delayed. */ }
+    } catch (_error) { /* Existing note view remains available when refresh is delayed. */ }
+  }
+
+  /** Ensures the active note exists on the Gateway before attaching a recording clip. */
+  async ensureRemoteNote(): Promise<XopcNote | undefined> {
+    if (this.selected) return this.selected;
+    if (!this.draft) return undefined;
+    const saved = await this.saveNow(true);
+    return saved ? this.selected : undefined;
   }
 
   create(projectId: string = this.projectId): void {

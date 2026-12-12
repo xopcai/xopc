@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { appendTranscriptToDraft } from '@/features/chat/composer/append-transcript-to-draft';
-import { openDiscussionCapture } from '@/features/discussions/discussion-events';
+import { createNoteAndStartRecording } from '@/features/notes/recordings/start-voice-note';
 import { ComposerVoiceInputBar } from '@/features/chat/composer/composer-voice-input-bar';
 import { useRealtimeVoice } from '@/features/voice/realtime/use-realtime-voice';
 import {
@@ -188,7 +188,9 @@ function GlobalQuickCaptureModal({ onClose }: { onClose: () => void }) {
               disabled={saving || voice.voiceActive}
               onClick={() => {
                 onClose();
-                openDiscussionCapture();
+                void createNoteAndStartRecording(navigate).catch((err) => {
+                  console.error('[QuickCapture] Failed to create note and start recording:', err);
+                });
               }}
             >
               <AudioLines className="size-3.5" aria-hidden />

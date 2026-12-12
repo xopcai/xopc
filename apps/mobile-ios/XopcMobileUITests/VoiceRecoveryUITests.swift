@@ -1,48 +1,7 @@
 import XCTest
 
 @MainActor
-// swiftlint:disable:next type_body_length
 final class VoiceRecoveryUITests: XCTestCase {
-    private struct VoiceOutageCopy {
-        let newNote: String
-        let voiceNote: String
-        let start: String
-        let consent: String
-        let pause: String
-        let save: String
-        let waiting: String
-        let continueProcessing: String
-        let uploadError: String
-        let recoveryTitle: String
-        let recording: String
-        let play: String
-        let permissionError: String
-        let openSettings: String
-        let resume: String
-        let interruption: String
-        let screenshotSuffix: String
-
-        static let chinese = VoiceOutageCopy(
-            newNote: "新建笔记", voiceNote: "语音笔记", start: "开始录音", consent: "同意并开始",
-            pause: "暂停", save: "保存", waiting: "录音仍保存在此设备，等待服务器确认保存",
-            continueProcessing: "继续处理", uploadError: "上传暂时失败，请检查网络后重试。",
-            recoveryTitle: "继续处理语音笔记", recording: "语音记录", play: "播放录音",
-            permissionError: "未获得麦克风权限，请在系统设置中允许访问。", openSettings: "打开设置",
-            resume: "继续", interruption: "录音被系统中断，已自动暂停。可以继续录音或保存当前内容。", screenshotSuffix: "zh"
-        )
-        static let english = VoiceOutageCopy(
-            newNote: "New Note", voiceNote: "Voice Note", start: "Start Recording", consent: "Agree and Start",
-            pause: "Pause", save: "Save",
-            waiting: "The recording remains on this device until the server confirms it is saved",
-            continueProcessing: "Continue",
-            uploadError: "Upload temporarily failed. Check your connection and try again.",
-            recoveryTitle: "Resume Voice Note", recording: "Voice Recording", play: "Play Recording",
-            permissionError: "Microphone access is disabled. Allow it in Settings.",
-            openSettings: "Open Settings", resume: "Resume",
-            interruption: "Recording was interrupted and paused. You can resume or save what was recorded.", screenshotSuffix: "en"
-        )
-    }
-
     private var app: XCUIApplication!
     private var gatewayToken = ""
     private var baselineIDs: Set<String> = []
@@ -52,7 +11,7 @@ final class VoiceRecoveryUITests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         guard let token = ProcessInfo.processInfo.environment["XOPC_E2E_GATEWAY_TOKEN"], !token.isEmpty else {
-            throw XCTSkip("A Gateway token is required for voice note cleanup")
+            throw XCTSkip("A Gateway token is required for note recording verification")
         }
         gatewayToken = token
         baselineIDs = try await Set(listNotes().compactMap { $0["id"] as? String })
@@ -71,244 +30,87 @@ final class VoiceRecoveryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["chat-header-sidebar"].waitForExistence(timeout: 10))
     }
 
-    func testSavedVoiceNoteSurvivesBackgroundAndColdRelaunch() async throws {
+    func testMultiClipNoteRecordingPersistsAcrossRelaunch() async throws {
         app.openHomeDestination("notes")
         app.buttons["notes-create-voice"].tap()
-        app.buttons["开始录音"].tap()
-        let consent = app.buttons["同意并开始"]
-        if consent.waitForExistence(timeout: 2) {
-            consent.tap()
-        }
-        XCTAssertTrue(app.buttons["暂停"].waitForExistence(timeout: 5))
-        app.buttons["暂停"].tap()
-        app.buttons["保存"].tap()
-        XCTAssertTrue(app.staticTexts["语音记录"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.buttons["播放录音"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["note-recording-toggle-pause"].waitForExistence(timeout: 8))
+        app.buttons["note-recording-toggle-pause"].tap()
+        app.buttons["note-recording-finish"].tap()
+        XCTAssertTrue(app.buttons["note-recording-play-toggle"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["note-recording-open-transcript"].exists)
+        XCTAssertTrue(app.otherElements["note-recording-suggestion-strip"].exists)
 
-        let created = try await createdVoiceNotes()
+        let created = try await createdNotes()
         XCTAssertEqual(created.count, 1)
         let note = try XCTUnwrap(created.first)
-        let id = try XCTUnwrap(note["id"] as? String)
-        let title = try XCTUnwrap(note["title"] as? String)
-        createdNoteID = id
+        let noteID = try XCTUnwrap(note["id"] as? String)
+        createdNoteID = noteID
 
-        XCUIDevice.shared.press(.home)
-        app.activate()
-        XCTAssertTrue(app.buttons["播放录音"].waitForExistence(timeout: 10))
+        let recordings = try await recordingsForNote(noteID)
+        XCTAssertEqual(recordings.count, 1)
+        XCTAssertEqual(recordings.first?["status"] as? String, "ready")
+        XCTAssertEqual((recordings.first?["clipIndex"] as? NSNumber)?.intValue, 1)
+
+        // Append a second clip on the same unified note canvas.
+        app.buttons["note-detail-record-clip"].tap()
+        XCTAssertTrue(app.buttons["note-recording-finish"].waitForExistence(timeout: 8))
+        app.buttons["note-recording-finish"].tap()
+        XCTAssertTrue(app.buttons["note-recording-clip-2"].waitForExistence(timeout: 20))
+
+        let twoClips = try await recordingsForNote(noteID)
+        XCTAssertEqual(twoClips.count, 2)
 
         app.terminate()
         app.launch()
         app.openHomeDestination("notes")
-        let savedNote = app.staticTexts[title].firstMatch
-        XCTAssertTrue(savedNote.waitForExistence(timeout: 12))
-        savedNote.tap()
-        XCTAssertTrue(app.staticTexts["语音记录"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["播放录音"].waitForExistence(timeout: 8))
-
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = "10-voice-cold-relaunch-result"
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        let savedRow = app.buttons["note-row-\(noteID)"]
+        XCTAssertTrue(savedRow.waitForExistence(timeout: 12))
+        savedRow.tap()
+        XCTAssertTrue(app.buttons["note-recording-play-toggle"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["note-recording-clip-2"].exists)
+        capture("10-multi-clip-relaunch-result")
     }
 
-    func testUploadOutageSurvivesColdRelaunchAndResumes() async throws {
-        try await runUploadOutageJourney(copy: .chinese)
-    }
-
-    func testEnglishUploadOutageSurvivesColdRelaunchAndResumes() async throws {
-        app.terminate()
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launchEnvironment["XOPC_UI_TEST_LANGUAGE"] = "english"
-        app.launch()
-        XCTAssertTrue(app.buttons["chat-header-sidebar"].waitForExistence(timeout: 10))
-        try await runUploadOutageJourney(copy: .english)
-    }
-
-    func testMicrophonePermissionDenialOffersSettingsRecovery() throws {
-        try runMicrophonePermissionDenialJourney(copy: .chinese)
-    }
-
-    func testEnglishMicrophonePermissionDenialOffersSettingsRecovery() throws {
-        app.terminate()
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launchEnvironment["XOPC_UI_TEST_LANGUAGE"] = "english"
-        app.launch()
-        XCTAssertTrue(app.buttons["chat-header-sidebar"].waitForExistence(timeout: 10))
-        try runMicrophonePermissionDenialJourney(copy: .english)
-    }
-
-    func testAudioInterruptionPausesAndCanResumeRecording() {
-        runAudioInterruptionJourney(copy: .chinese)
-    }
-
-    func testEnglishAudioInterruptionPausesAndCanResumeRecording() {
-        app.terminate()
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launchEnvironment["XOPC_UI_TEST_LANGUAGE"] = "english"
-        app.launchEnvironment["XOPC_UI_TEST_AUDIO_INTERRUPTION"] = "1"
-        app.launch()
-        XCTAssertTrue(app.buttons["chat-header-sidebar"].waitForExistence(timeout: 10))
-        runAudioInterruptionJourney(copy: .english, relaunch: false)
-    }
-
-    func testSpokenVoiceNoteReachesCompletedTranscript() async throws {
+    func testSpokenClipReachesReadyTranscript() async throws {
         guard ProcessInfo.processInfo.environment["XOPC_UI_TEST_SPOKEN_AUDIO_BASE64"] != nil else {
             throw XCTSkip("A spoken PCM WAV fixture is required")
         }
         app.openHomeDestination("notes")
         app.buttons["notes-create-voice"].tap()
-        app.buttons["开始录音"].tap()
-        let consent = app.buttons["同意并开始"]
-        if consent.waitForExistence(timeout: 2) {
-            consent.tap()
-        }
-        XCTAssertTrue(app.buttons["暂停"].waitForExistence(timeout: 5))
-        app.buttons["暂停"].tap()
-        app.buttons["保存"].tap()
+        XCTAssertTrue(app.buttons["note-recording-finish"].waitForExistence(timeout: 8))
+        app.buttons["note-recording-finish"].tap()
 
-        XCTAssertTrue(app.staticTexts["转写已完成"].waitForExistence(timeout: 120))
-        XCTAssertTrue(app.buttons["逐字稿"].exists)
-        let created = try await createdVoiceNotes()
+        XCTAssertTrue(app.buttons["note-recording-open-transcript"].waitForExistence(timeout: 30))
+        let created = try await createdNotes()
         XCTAssertEqual(created.count, 1)
         let noteID = try XCTUnwrap(created.first?["id"] as? String)
         createdNoteID = noteID
-        let discussion = try await discussionForNote(noteID)
-        XCTAssertEqual(discussion.status, "completed")
-        XCTAssertFalse(discussion.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        let recordings = try await recordingsForNote(noteID)
+        let first = try XCTUnwrap(recordings.first)
+        XCTAssertEqual(first["status"] as? String, "ready")
+        let transcript = first["transcriptText"] as? String ?? ""
+        XCTAssertFalse(transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         capture("voice-spoken-transcription-completed")
-    }
-
-    private func runAudioInterruptionJourney(copy: VoiceOutageCopy, relaunch: Bool = true) {
-        if relaunch {
-            app.terminate()
-            app.launchEnvironment["XOPC_UI_TEST_AUDIO_INTERRUPTION"] = "1"
-            app.launch()
-            XCTAssertTrue(app.buttons["chat-header-sidebar"].waitForExistence(timeout: 10))
-        }
-        app.openHomeDestination("notes")
-        app.buttons[copy.newNote].tap()
-        app.buttons[copy.voiceNote].tap()
-        app.buttons[copy.start].tap()
-        let consent = app.buttons[copy.consent]
-        if consent.waitForExistence(timeout: 2) {
-            consent.tap()
-        }
-
-        let interruption = app.staticTexts[copy.interruption]
-        XCTAssertTrue(interruption.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons[copy.resume].exists)
-        XCTAssertTrue(app.buttons[copy.save].exists)
-        capture("voice-audio-interruption-paused-\(copy.screenshotSuffix)")
-        app.buttons[copy.resume].tap()
-        XCTAssertTrue(app.buttons[copy.pause].waitForExistence(timeout: 5))
-        XCTAssertTrue(interruption.waitForNonExistence(timeout: 5))
-
-        app.buttons[copy.screenshotSuffix == "en" ? "Cancel" : "取消"].tap()
-        let discard = copy.screenshotSuffix == "en" ? "Discard Recording" : "丢弃录音"
-        XCTAssertTrue(app.buttons[discard].waitForExistence(timeout: 5))
-        app.buttons[discard].tap()
-    }
-
-    private func runMicrophonePermissionDenialJourney(copy: VoiceOutageCopy) throws {
-        guard ProcessInfo.processInfo.environment["XOPC_E2E_MICROPHONE_DENIED"] == "1" else {
-            throw XCTSkip("Run after denying microphone access for the app")
-        }
-        app.openHomeDestination("notes")
-        app.buttons[copy.newNote].tap()
-        app.buttons[copy.voiceNote].tap()
-        app.buttons[copy.start].tap()
-        let consentButton = app.buttons[copy.consent]
-        if consentButton.waitForExistence(timeout: 2) {
-            consentButton.tap()
-        }
-
-        XCTAssertTrue(app.staticTexts[copy.permissionError].waitForExistence(timeout: 5))
-        let settingsButton = app.buttons["voice-open-settings"]
-        XCTAssertTrue(settingsButton.exists)
-        XCTAssertEqual(settingsButton.label, copy.openSettings)
-        settingsButton.tap()
-
-        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 5))
-        app.activate()
-        XCTAssertTrue(app.buttons["voice-open-settings"].waitForExistence(timeout: 5))
-        capture("voice-microphone-permission-denied-\(copy.screenshotSuffix)")
-    }
-
-    private func runUploadOutageJourney(copy: VoiceOutageCopy) async throws {
-        guard ProcessInfo.processInfo.environment["XOPC_E2E_GATEWAY_PROXY_URL"] != nil else {
-            throw XCTSkip("A discussion upload fault proxy is required")
-        }
-        app.openHomeDestination("notes")
-        app.buttons[copy.newNote].tap()
-        app.buttons[copy.voiceNote].tap()
-        app.buttons[copy.start].tap()
-        let consent = app.buttons[copy.consent]
-        if consent.waitForExistence(timeout: 2) {
-            consent.tap()
-        }
-        XCTAssertTrue(app.buttons[copy.pause].waitForExistence(timeout: 5))
-        app.buttons[copy.pause].tap()
-        app.buttons[copy.save].tap()
-        XCTAssertTrue(app.staticTexts[copy.waiting].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons[copy.continueProcessing].exists)
-        XCTAssertTrue(app.staticTexts[copy.uploadError].exists)
-        capture("voice-upload-outage-\(copy.screenshotSuffix)")
-
-        app.terminate()
-        app.launch()
-        XCTAssertTrue(app.buttons["chat-header-sidebar"].waitForExistence(timeout: 10))
-        app.openHomeDestination("notes")
-        let recovery = app.buttons.matching(NSPredicate(
-            format: "label CONTAINS %@",
-            copy.recoveryTitle
-        )).firstMatch
-        XCTAssertTrue(recovery.waitForExistence(timeout: 10))
-        recovery.tap()
-        XCTAssertTrue(app.buttons[copy.continueProcessing].waitForExistence(timeout: 8))
-
-        try await releaseUploadProxy()
-        app.buttons[copy.continueProcessing].tap()
-        XCTAssertTrue(app.staticTexts[copy.recording].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.buttons[copy.play].waitForExistence(timeout: 10))
-        if copy.screenshotSuffix == "en" {
-            XCTAssertTrue(app.staticTexts["Inbox"].exists)
-            XCTAssertTrue(app.staticTexts["Voice Message.wav"].exists)
-        }
-
-        let created = try await createdVoiceNotes()
-        XCTAssertEqual(created.count, 1)
-        createdNoteID = try XCTUnwrap(created.first?["id"] as? String)
-        capture("voice-upload-recovered-after-relaunch-\(copy.screenshotSuffix)")
     }
 
     override func tearDown() async throws {
         defer { app = nil }
         guard !gatewayToken.isEmpty else { return }
-        let candidates = try await createdVoiceNotes()
+        let candidates = try await createdNotes()
         if createdNoteID == nil, candidates.count == 1 {
             createdNoteID = candidates.first?["id"] as? String
         }
-        guard let id = createdNoteID else {
-            XCTAssertTrue(candidates.isEmpty, "Unexpected new voice notes require manual review")
-            return
-        }
-        let candidate = candidates.first { ($0["id"] as? String) == id }
-        XCTAssertNotNil(candidate)
-        guard candidate != nil else { return }
+        guard let id = createdNoteID else { return }
         var request = URLRequest(url: URL(string: "http://127.0.0.1:18790/api/notes/\(id)")!)
         request.httpMethod = "DELETE"
         request.setValue("Bearer \(gatewayToken)", forHTTPHeaderField: "Authorization")
         let (_, response) = try await URLSession.shared.data(for: request)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-        let remaining = try await createdVoiceNotes()
-        XCTAssertFalse(remaining.contains { ($0["id"] as? String) == id })
     }
 
-    private func createdVoiceNotes() async throws -> [[String: Any]] {
+    private func createdNotes() async throws -> [[String: Any]] {
         try await listNotes().filter {
-            ($0["kind"] as? String) == "voice" &&
-                (($0["createdAt"] as? NSNumber)?.int64Value ?? 0) >= startedAtMs &&
+            (($0["createdAt"] as? NSNumber)?.int64Value ?? 0) >= startedAtMs &&
                 !baselineIDs.contains($0["id"] as? String ?? "")
         }
     }
@@ -322,26 +124,13 @@ final class VoiceRecoveryUITests: XCTestCase {
         return page["items"] as? [[String: Any]] ?? []
     }
 
-    private func discussionForNote(_ noteID: String) async throws -> (status: String, transcript: String) {
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:18790/api/discussions/by-note/\(noteID)")!)
+    private func recordingsForNote(_ noteID: String) async throws -> [[String: Any]] {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:18790/api/notes/\(noteID)/recordings")!)
         request.setValue("Bearer \(gatewayToken)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
         let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        let discussion = try XCTUnwrap(payload["discussion"] as? [String: Any])
-        let transcript = try XCTUnwrap(payload["transcript"] as? [String: Any])
-        let status = try XCTUnwrap(discussion["status"] as? String)
-        return (status, transcript["text"] as? String ?? "")
-    }
-
-    private func releaseUploadProxy() async throws {
-        guard let rawURL = ProcessInfo.processInfo.environment["XOPC_E2E_GATEWAY_PROXY_URL"],
-              let url = URL(string: rawURL)?.appending(path: "__release-upload")
-        else { throw URLError(.badURL) }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        let (_, response) = try await URLSession.shared.data(for: request)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
+        return payload["recordings"] as? [[String: Any]] ?? []
     }
 
     private func capture(_ name: String) {

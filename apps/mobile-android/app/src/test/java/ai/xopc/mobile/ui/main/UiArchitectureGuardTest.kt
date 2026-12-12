@@ -143,9 +143,14 @@ class UiArchitectureGuardTest {
 
   @Test
   fun unifiedSearchFieldAndHorizontalPagerAdoptedAcrossCoreScreens() {
-    for (file in listOf("CapabilitiesScreen.kt", "SpaceLibraryScreen.kt", "NotesScreen.kt", "MainScreen.kt")) {
+    for (file in listOf("CapabilitiesScreen.kt", "SpaceLibraryScreen.kt")) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must adopt XopcPageSearchField", text.contains("XopcPageSearchField("))
+    }
+    for (file in listOf("NotesScreen.kt", "MainScreen.kt")) {
+      val text = File(uiMainDir(), file).readText()
+      assertTrue("$file must adopt BottomActionSearchBar", text.contains("BottomActionSearchBar("))
+      assertTrue("$file must adopt ActiveSearchChip", text.contains("ActiveSearchChip("))
     }
     for (file in listOf("MainScreen.kt", "SpaceLibraryScreen.kt")) {
       val text = File(uiMainDir(), file).readText()
@@ -248,5 +253,28 @@ class UiArchitectureGuardTest {
     val chatHeaderChrome = File(uiMainDir(), "ChatHeaderChrome.kt").readText()
     assertTrue("ChatHeaderIdentityPill must render in a floating CircleShape capsule",
       chatHeaderChrome.contains("shape = CircleShape,\n    color = floatingPillSurfaceColor(MaterialTheme.colorScheme)"))
+  }
+
+  @Test
+  fun noRetiredDiscussionApiOrLegacyVoiceNoteSplit() {
+    val srcRoot = checkNotNull(uiMainDir().parentFile?.parentFile?.parentFile?.parentFile)
+    val kotlinFiles = srcRoot.walkTopDown()
+      .filter { it.isFile && it.extension == "kt" && it.name != "UiArchitectureGuardTest.kt" }
+      .toList()
+    val retiredEndpoints = listOf("/api/" + "discussions", "/api/" + "discussion-capture")
+    val apiOffenders = kotlinFiles
+      .filter { file ->
+        val text = file.readText()
+        retiredEndpoints.any { endpoint -> text.contains(endpoint, ignoreCase = true) }
+      }
+      .map { it.name }
+    assertTrue("Retired discussion endpoints must not exist in Android sources: $apiOffenders", apiOffenders.isEmpty())
+
+    val notesScreen = File(uiMainDir(), "NotesScreen.kt").readText()
+    assertTrue("NotesScreen must use unified NoteRecordingsSection without legacy VoiceNoteResult split",
+      notesScreen.contains("NoteRecordingsSection(") && !notesScreen.contains("VoiceNoteResult("))
+    val nav = File(uiMainDir(), "MobileTabNavigation.kt").readText()
+    assertTrue("MobileTabNavigation must not declare legacy DiscussionNote route",
+      !nav.contains("DiscussionNote"))
   }
 }

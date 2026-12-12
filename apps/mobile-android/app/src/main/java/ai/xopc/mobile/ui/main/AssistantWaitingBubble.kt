@@ -44,8 +44,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
-private const val LIVE_STATUS_MIN_DWELL_MS = 1200L
-private const val LIVE_STATUS_CAROUSEL_MS = 4000L
+private const val LIVE_STATUS_MIN_DWELL_MS = 650L
+private const val LIVE_STATUS_CAROUSEL_MS = 3200L
 
 @Composable
 internal fun LiveExecutionStatusBar(
@@ -83,11 +83,17 @@ internal fun LiveExecutionStatusBar(
 
   var displayedText by remember(progress.runId) { mutableStateOf(targetPrimary) }
   var lastSwitchMs by remember(progress.runId) { mutableLongStateOf(0L) }
+  var hasShownServerStatus by remember(progress.runId) { mutableStateOf(progress.liveStatus != null) }
 
-  LaunchedEffect(targetPrimary, terminalStatus) {
+  LaunchedEffect(targetPrimary, terminalStatus, progress.liveStatus?.seq) {
     val trimmed = targetPrimary.trim()
-    if (trimmed.isEmpty() || trimmed == displayedText) return@LaunchedEffect
-    val immediate = terminalStatus != null || lastSwitchMs == 0L
+    val isServerStatus = progress.liveStatus != null
+    if (trimmed.isEmpty() || trimmed == displayedText) {
+      if (isServerStatus) hasShownServerStatus = true
+      return@LaunchedEffect
+    }
+    val promoteFromPlaceholder = isServerStatus && !hasShownServerStatus
+    val immediate = terminalStatus != null || lastSwitchMs == 0L || promoteFromPlaceholder
     if (!immediate) {
       val elapsed = System.currentTimeMillis() - lastSwitchMs
       if (elapsed < LIVE_STATUS_MIN_DWELL_MS) {
@@ -95,7 +101,12 @@ internal fun LiveExecutionStatusBar(
       }
     }
     displayedText = trimmed
-    lastSwitchMs = System.currentTimeMillis()
+    if (isServerStatus) {
+      hasShownServerStatus = true
+      lastSwitchMs = System.currentTimeMillis()
+    } else if (hasShownServerStatus) {
+      lastSwitchMs = System.currentTimeMillis()
+    }
   }
 
   LaunchedEffect(candidateLines, animate) {

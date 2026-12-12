@@ -9,7 +9,7 @@ import type { BrowserSetupService } from '../../browser/setup/service.js';
 import type { ChannelManager } from '../../channels/manager.js';
 import type { ChatPreviewService } from '../../chat-previews/index.js';
 import { getAgentDefaultModelRef, type Config } from '../../config/schema.js';
-import type { DiscussionService } from '../../discussions/index.js';
+import type { NoteRecordingsService } from '../../notes/recordings/index.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
 import type { ExtensionLoader } from '../../extensions/index.js';
 import type { MessageBus } from '../../infra/bus/index.js';
@@ -47,7 +47,7 @@ export interface GatewayAgentServiceFactoryDeps {
   chatSchedules?: import('../../chat-schedules/index.js').ChatScheduleService;
   notesService: NotesService;
   projects: ProjectService;
-  discussions: DiscussionService;
+  noteRecordings: NoteRecordingsService;
   localApps: LocalAppService;
   chatPreviews: ChatPreviewService;
   agentRunner: GatewayAgentRunner;
@@ -160,7 +160,7 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
         return buildNoteAgentContext({
           note,
           notesService: deps.notesService,
-          meeting: await deps.discussions.getByNoteId(note.id),
+          recordings: await deps.noteRecordings.list(note.id).catch(() => []),
           config: deps.getConfig(),
         });
       }
