@@ -21,6 +21,8 @@ export {
   type CommandOutputDeltaEvent,
   type CommandStartedEvent,
   type CompactionEvent,
+  type LiveExecutionPhase,
+  type LiveExecutionStatus,
   type PatchAppliedEvent,
   type PetFeedback,
   type PetFeedbackActionLabel,

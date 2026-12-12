@@ -3,6 +3,7 @@ package ai.xopc.mobile.ui.main
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.ConversationNarration
+import ai.xopc.mobile.gateway.LiveExecutionStatus
 import ai.xopc.mobile.gateway.RunStreamEvent
 import ai.xopc.mobile.gateway.mergeChatA2uiSurfaces
 
@@ -100,6 +101,7 @@ data class AssistantRunProgress(
   val status: String? = null,
   val activeTools: List<LiveToolActivity> = emptyList(),
   val phase: String = "thinking",
+  val liveStatus: LiveExecutionStatus? = null,
   val textSurface: String? = null,
 ) {
   fun forRun(id: String): AssistantRunProgress = if (id == runId) this else AssistantRunProgress(id)
@@ -114,21 +116,47 @@ data class AssistantRunProgress(
   val agentStatusResId: Int
     get() = AssistantLiveActivityClassifier.agentStatusResId(phase, runningTool)
 
+  fun liveDisplayLines(isAssistant: Boolean, fallbackText: String): List<String> {
+    val candidates = mutableListOf<String>()
+    liveStatus?.let { status ->
+      val primary = if (isAssistant) {
+        status.ambientText?.takeIf(String::isNotBlank) ?: status.text
+      } else {
+        status.text
+      }.trim()
+      if (primary.isNotEmpty()) candidates += primary
+      val hints = if (isAssistant) status.ambientHints else status.carouselHints
+      hints.map(String::trim).filter(String::isNotEmpty).forEach { candidates += it }
+    }
+    if (candidates.isEmpty()) {
+      val cleaned = fallbackText.trim().trimEnd('…', '.')
+      if (cleaned.isNotEmpty()) candidates += cleaned
+    }
+    val seen = LinkedHashSet<String>()
+    return candidates.filter { seen.add(it.lowercase()) }
+  }
+
   fun apply(event: RunStreamEvent): AssistantRunProgress {
     val nextSurface = event.textSurface ?: textSurface
+    val incomingLiveStatus = event.liveStatus
+    val nextLiveStatus = if (incomingLiveStatus != null && (liveStatus == null || incomingLiveStatus.seq >= liveStatus.seq)) {
+      incomingLiveStatus
+    } else {
+      liveStatus
+    }
     return when (event.type) {
-      "run_start" -> copy(textSurface = nextSurface, phase = if (runningTool != null) "tool" else "thinking")
+      "run_start" -> copy(textSurface = nextSurface, liveStatus = nextLiveStatus, phase = if (runningTool != null) "tool" else "thinking")
       "tool_start" -> {
         val name = event.toolName
         val callId = event.toolCallId ?: name?.let { "tool:${activeTools.size}:$it" }
-        if (callId == null || name == null) copy(textSurface = nextSurface)
+        if (callId == null || name == null) copy(textSurface = nextSurface, liveStatus = nextLiveStatus)
         else {
           val updated = if (activeTools.any { it.id == callId }) {
             activeTools.map { if (it.id == callId) it.copy(status = "running") else it }
           } else {
             (activeTools + LiveToolActivity(callId, name, event.toolCategory, event.toolAction, "running")).takeLast(100)
           }
-          copy(activeTools = updated, phase = "tool", textSurface = nextSurface)
+          copy(activeTools = updated, phase = "tool", textSurface = nextSurface, liveStatus = nextLiveStatus)
         }
       }
       "tool_end" -> {
@@ -143,23 +171,26 @@ data class AssistantRunProgress(
           }
         }
         val stillRunning = updated.any { it.status == "running" }
-        copy(activeTools = updated, phase = if (stillRunning) "tool" else "thinking", textSurface = nextSurface)
+        copy(activeTools = updated, phase = if (stillRunning) "tool" else "thinking", textSurface = nextSurface, liveStatus = nextLiveStatus)
       }
       "progress" -> copy(
         phase = if (event.stage in setOf("model_retry", "model_fallback")) "retrying" else phase,
         textSurface = nextSurface,
+        liveStatus = nextLiveStatus,
       )
       "assistant_delta" -> copy(
         phase = if (!event.delta.isNullOrEmpty() && runningTool == null) "responding" else phase,
         textSurface = nextSurface,
+        liveStatus = nextLiveStatus,
       )
       "run_end", "error" -> copy(
         activeTools = activeTools.map {
           if (it.status == "running") it.copy(status = if (event.type == "error") "error" else "done") else it
         },
         textSurface = nextSurface,
+        liveStatus = nextLiveStatus,
       )
-      else -> copy(textSurface = nextSurface)
+      else -> copy(textSurface = nextSurface, liveStatus = nextLiveStatus)
     }
   }
 

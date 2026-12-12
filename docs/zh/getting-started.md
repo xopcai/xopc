@@ -1,6 +1,6 @@
 # 开始使用 xopc
 
-xopc 是工作与生活中的 AI 助理，帮你理清想法，处理事务，留出时间做自己在意的事。它开源、本地优先，运行在你选择的电脑上。从桌面应用开始，连接一个模型，再交给它一件真实的小事。
+xopc 是开源、本地优先的个人 AI 助理，陪你推进工作与日常。它在本机维护透明可治理的长期记忆，承接可验收的任务交付，支持实时可见、一键接管的浏览器与电脑控制，并在桌面、手机与聊天软件之间无缝接续。从桌面应用开始，连接一个模型，然后和 Ada 对话或直接进入工作空间处理文件与项目。
 
 ## 选择模型与开始方式
 
@@ -64,7 +64,9 @@ xopc 是工作与生活中的 AI 助理，帮你理清想法，处理事务，�
 | Agent | 有独立角色、模型、工具和工作区的智能体 | [Agent](./routing-system.md) |
 | Project 与 Task | 有明确结果、状态和下一步的长期工作 | [Project、Task 与笔记](./projects-tasks-notes.md) |
 | Automation | 按时间、Webhook 或手动触发工作 | [自动化](./automations.md) |
-| Channel | 从 Telegram、微信或飞书使用同一个智能体 | [消息通道](./channels/index.md) |
+| 浏览器与电脑控制 | 实时观看内置浏览器和桌面操作，遇高风险停下确认并支持一键接管 | [电脑控制](./computer-use.md) |
+| 手机端与远程访问 | 通过内置 P2P `xopc Link` 或远程通道配对 iOS、Android 或鸿蒙手机 | [手机端](./mobile-app.md) |
+| Channel | 从微信、飞书/Lark、钉钉、企业微信、Telegram、Slack 或 Discord 使用同一个智能体 | [消息通道](./channels/index.md) |
 
 
 ## 推荐的下一步

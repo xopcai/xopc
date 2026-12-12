@@ -237,8 +237,6 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onSaveProgressTask = gateway::saveProgressTask,
             onProgressTaskSearchChange = gateway::changeProgressTaskSearch,
             onSubmitProgressTaskSearch = gateway::submitProgressTaskSearch,
-            onOpenExecution = gateway::openExecution, onRetryExecution = gateway::retryExecution,
-            onCloseExecution = gateway::closeExecution,
             onSaveMessageAsNote = gateway::saveMessageAsNote,
             onReuseMessage = gateway::reuseMessage,
             onRegenerateMessage = gateway::regenerateMessage,

@@ -319,17 +319,6 @@ struct GatewayClient: GatewayServing, Sendable {
         }
     }
 
-    func fetchExecutionDetail(conversationID: String, turnID: String) async throws -> ExecutionDetail {
-        let response: ExecutionDetailEnvelope = try await request(
-            path: "/api/sessions/\(conversationID)/execution-detail",
-            queryItems: [URLQueryItem(name: "turnId", value: turnID)]
-        )
-        guard response.detail.turnId == turnID else {
-            throw GatewayClientError.invalidResponse
-        }
-        return response.detail
-    }
-
     func fetchContext(conversationID: String) async throws -> ConversationContextSummary {
         let response: ConversationContextResponse = try await request(
             path: "/api/sessions/\(conversationID)/context-summary"

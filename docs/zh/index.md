@@ -3,21 +3,21 @@ layout: home
 head:
   - - meta
     - property: og:title
-      content: xopc · 工作与生活中的 AI 助理
+      content: xopc · 让重要的事持续向前
   - - meta
     - property: og:description
-      content: 工作与生活中的 AI 助理，帮你理清想法，处理事务，留出时间做自己在意的事。开源、本地优先。
+      content: 开源、本地优先的个人 AI 助理。透明可治理的长期记忆、可验收的任务交付，以及实时可见、一键接管的浏览器与电脑控制，全端无缝接续。
   - - meta
     - name: twitter:title
-      content: xopc · 工作与生活中的 AI 助理
+      content: xopc · 让重要的事持续向前
   - - meta
     - name: twitter:description
-      content: 工作与生活中的 AI 助理，帮你理清想法，处理事务，留出时间做自己在意的事。开源、本地优先。
+      content: 开源、本地优先的个人 AI 助理。透明可治理的长期记忆、可验收的任务交付，以及实时可见、一键接管的浏览器与电脑控制，全端无缝接续。
 
 hero:
   name: xopc
-  text: 工作与生活中的 AI 助理
-  tagline: "帮你理清想法，处理事务，留出时间做自己在意的事。从初次设置开始，探索对话、文件、任务与自动化。"
+  text: 让重要的事持续向前。
+  tagline: "开源、本地优先的个人 AI 助理。透明可治理的长期记忆、可验收的任务交付，以及实时可见、一键接管的浏览器与电脑控制——运行在你的电脑上，全端无缝接续。"
   image:
     src: /loopi.svg
     alt: Loopi，xopc 的可爱伙伴

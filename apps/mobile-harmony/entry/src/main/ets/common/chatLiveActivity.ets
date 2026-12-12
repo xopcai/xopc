@@ -1,4 +1,4 @@
-import { XopcChatBlock, XopcChatRow, XopcLiveActivityTool, XopcStreamPayload } from '../model/chat';
+import { XopcChatBlock, XopcChatRow, XopcLiveActivityTool, XopcLiveExecutionStatus, XopcStreamPayload } from '../model/chat';
 import { chatAnswerStarted, chatToolDisplayKind } from './chatRichContent';
 
 export interface XopcAssistantAmbientStatus {
@@ -111,8 +111,55 @@ export function chatAgentLiveStatusKey(row: XopcChatRow): string {
   return 'agent_live_thinking';
 }
 
+/** Ordered human-readable marquee lines projected from server liveStatus (with fallback). */
+export function chatLiveDisplayLines(row: XopcChatRow, isAssistant: boolean, fallbackText: string): string[] {
+  const candidates: string[] = [];
+  const status: XopcLiveExecutionStatus | undefined = row.liveStatus;
+  if (status) {
+    const primary = (isAssistant ? (status.ambientText?.trim() || status.text) : status.text).trim();
+    if (primary) candidates.push(primary);
+    const hints = isAssistant ? (status.ambientHints || []) : (status.carouselHints || []);
+    for (const hint of hints) {
+      const cleaned = hint.trim();
+      if (cleaned) candidates.push(cleaned);
+    }
+  }
+  if (!candidates.length) {
+    const fallback = fallbackText.trim().replace(/[….]+$/, '').trim();
+    if (fallback) candidates.push(fallback);
+  }
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of candidates) {
+    const key = item.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(item);
+  }
+  return result;
+}
+
 /** Keep only bounded, user-readable activity metadata from the realtime stream. */
 export function reduceChatLiveActivity(row: XopcChatRow, event: string, payload: XopcStreamPayload): void {
+  const incomingStatus = payload.liveStatus;
+  if (incomingStatus && incomingStatus.text?.trim()) {
+    if (!row.liveStatus || incomingStatus.seq >= row.liveStatus.seq) {
+      row.liveStatus = {
+        seq: incomingStatus.seq,
+        phase: incomingStatus.phase,
+        text: incomingStatus.text,
+        ambientText: incomingStatus.ambientText,
+        carouselHints: incomingStatus.carouselHints?.slice(),
+        ambientHints: incomingStatus.ambientHints?.slice(),
+        locale: incomingStatus.locale,
+      };
+    }
+  }
+  if (event === 'run_start') {
+    if (!row.activity) row.activity = 'thinking';
+    row.activityUpdatedAtMs = Date.now();
+    return;
+  }
   if (event === 'tool_start' && payload.toolCallId) {
     const tools = row.activityTools || [];
     const existing = tools.find((item: XopcLiveActivityTool): boolean => item.id === payload.toolCallId);
@@ -164,6 +211,7 @@ export function reduceChatSnapshotActivity(previous: XopcChatRow | undefined, ev
     executionActivity: true,
     generatedMediaIds: previous?.generatedMediaIds,
     activity: previous?.activity, activityUpdatedAtMs: previous?.activityUpdatedAtMs,
+    liveStatus: previous?.liveStatus,
     activityTools: previous?.activityTools?.map((item: XopcLiveActivityTool): XopcLiveActivityTool => ({
       id: item.id, kind: item.kind, status: item.status,
       toolName: item.toolName, category: item.category, action: item.action })) };

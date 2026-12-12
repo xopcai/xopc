@@ -45,7 +45,6 @@ import ai.xopc.mobile.gateway.LocalConversationDraft
 import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.mergeChatA2uiSurfaces
 import ai.xopc.mobile.gateway.ConversationMedia
-import ai.xopc.mobile.gateway.ExecutionDetail
 import ai.xopc.mobile.gateway.PendingInput
 import ai.xopc.mobile.gateway.ConversationModel
 import ai.xopc.mobile.gateway.ModelSelection
@@ -374,10 +373,6 @@ data class ConnectionUiState(
   val handoffs: List<SessionHandoffLinkMeta> = emptyList(),
   val handoffSubmitting: Boolean = false,
   val handoffError: String? = null,
-  val executionMessageId: String? = null,
-  val executionDetail: ExecutionDetail? = null,
-  val executionLoading: Boolean = false,
-  val executionError: Boolean = false,
   val savingMessageNoteId: String? = null,
   val messageNoteFeedback: MessageNoteFeedback? = null,
   val recentConversations: List<ConversationSummary>? = null,
@@ -722,8 +717,6 @@ class GatewayViewModel internal constructor(application: Application, private va
   private var historyJob: Job? = null
   private var desktopTargetJob: Job? = null
   private var olderHistoryJob: Job? = null
-  private var executionJob: Job? = null
-  private var executionRevision = 0
   private var runStateJob: Job? = null
   private var modelJob: Job? = null
   private var interactionPolicyJob: Job? = null
@@ -3614,7 +3607,7 @@ class GatewayViewModel internal constructor(application: Application, private va
         noteDraftLock.withLock { noteDraftStore.save(oldId, draft) }
       }
     }
-    val readers = listOf(searchJob, recentConversationsJob, historyJob, desktopTargetJob, olderHistoryJob, executionJob, runStateJob, modelJob, agentJob,
+    val readers = listOf(searchJob, recentConversationsJob, historyJob, desktopTargetJob, olderHistoryJob, runStateJob, modelJob, agentJob,
       contextJob, contextPanelJob, connectionWaitJob, clarificationJob, secretRequestJob, secretRequestPollJob, referenceJob, suggestionJob,
       progressJob, progressHomeJob, progressMetricsJob, progressMoreJob, progressDetailJob, progressCommandJob, progressEditJob,
       projectsJob, projectDetailJob, automationJob, notesJob, sharesJob, noteDetailJob, noteHistoryJob,
@@ -3628,7 +3621,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     realtimeJob?.cancelAndJoin()
     realtimeJob = null
     realtime.watchRun(null)
-    listRevision++; historyRevision++; executionRevision++; contextRevision++; contextPanelRevision++
+    listRevision++; historyRevision++; contextRevision++; contextPanelRevision++
     connectionWaitRevision++; referenceRevision++
     progressRevision++; progressHomeRevision++; progressDetailRevision++
     projectsRevision++; projectDetailRevision++; automationRevision++
@@ -4435,8 +4428,6 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
     historyJob?.cancel()
     olderHistoryJob?.cancel()
-    executionJob?.cancel()
-    executionRevision++
     runStateJob?.cancel()
     modelJob?.cancel()
     agentJob?.cancel()
@@ -4487,7 +4478,6 @@ class GatewayViewModel internal constructor(application: Application, private va
       historyBefore = cached?.historyBefore,
       historyLoadingOlder = false,
       historyOlderError = false,
-      executionMessageId = null, executionDetail = null, executionLoading = false, executionError = false,
       draftModelLoading = false, draftModelReady = cached?.draftModelReady ?: false,
       chatError = false, chatSyncError = false,
       activeRunId = cached?.activeRunId,
@@ -4669,19 +4659,6 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
   }
 
-  fun openExecution(messageId: String) {
-    val current = mutableState.value
-    val conversationId = current.selectedConversationId ?: return
-    val message = current.messages.firstOrNull { it.id == messageId && it.role == "assistant" }
-      ?: current.liveMessages.firstOrNull { it.id == messageId && it.role == "assistant" }
-    val turnId = message?.turnId ?: message?.id
-      ?: messageId.takeIf { it == current.activeRunId || it == current.runProgress.runId }
-      ?: return
-    mutableState.update { it.copy(executionMessageId = messageId, executionDetail = null,
-      executionLoading = false, executionError = false) }
-    loadExecution(conversationId, messageId, turnId)
-  }
-
   fun saveMessageAsNote(messageId: String) {
     val current = mutableState.value
     val gatewayId = current.profile?.gatewayId ?: return
@@ -4713,25 +4690,6 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
   }
 
-  fun retryExecution() {
-    val current = mutableState.value
-    val conversationId = current.selectedConversationId ?: return
-    val messageId = current.executionMessageId ?: return
-    val message = current.messages.firstOrNull { it.id == messageId }
-      ?: current.liveMessages.firstOrNull { it.id == messageId }
-    val turnId = message?.turnId ?: message?.id
-      ?: messageId.takeIf { it == current.activeRunId || it == current.runProgress.runId }
-      ?: return
-    loadExecution(conversationId, messageId, turnId)
-  }
-
-  fun closeExecution() {
-    executionJob?.cancel()
-    executionRevision++
-    mutableState.update { it.copy(executionMessageId = null, executionDetail = null,
-      executionLoading = false, executionError = false) }
-  }
-
   suspend fun readMessageMedia(conversationId: String, media: ConversationMedia): ByteArray =
     withContext(Dispatchers.IO) { conversations.readMessageMedia(conversationId, media) }
 
@@ -4752,28 +4710,6 @@ class GatewayViewModel internal constructor(application: Application, private va
     val gatewayId = checkNotNull(session.currentProfile()?.gatewayId)
     return withContext(Dispatchers.IO) {
       session.request(path, method, body, expectedGatewayId = gatewayId)
-    }
-  }
-
-  private fun loadExecution(conversationId: String, messageId: String, turnId: String) {
-    executionJob?.cancel()
-    val revision = ++executionRevision
-    mutableState.update { it.copy(executionLoading = true, executionError = false) }
-    executionJob = viewModelScope.launch {
-      try {
-        val detail = runInterruptible(Dispatchers.IO) { conversations.executionDetail(conversationId, turnId) }
-        if (revision == executionRevision && mutableState.value.selectedConversationId == conversationId &&
-          mutableState.value.executionMessageId == messageId) mutableState.update {
-          it.copy(executionDetail = detail, executionLoading = false)
-        }
-      } catch (error: CancellationException) {
-        throw error
-      } catch (_: Exception) {
-        if (revision == executionRevision && mutableState.value.selectedConversationId == conversationId &&
-          mutableState.value.executionMessageId == messageId) mutableState.update {
-          it.copy(executionLoading = false, executionError = true)
-        }
-      }
     }
   }
 
@@ -6855,8 +6791,6 @@ class GatewayViewModel internal constructor(application: Application, private va
     if (wasSelected) {
       historyJob?.cancel()
       olderHistoryJob?.cancel()
-      executionJob?.cancel()
-      executionRevision++
       runStateJob?.cancel()
       modelJob?.cancel()
       agentJob?.cancel()
@@ -6885,7 +6819,6 @@ class GatewayViewModel internal constructor(application: Application, private va
       )
       if (!wasSelected) updated else updated.copy(selectedConversationId = null, messages = emptyList(),
         draftText = "", draftRefs = emptyList(), draftAttachments = emptyList(),
-        executionMessageId = null, executionDetail = null, executionLoading = false, executionError = false,
         historyLoading = false, activeRunId = null, liveMessages = emptyList(), clarification = null,
         clarificationBusy = false, clarificationError = null, secretRequests = emptyList(),
         secretRequestBusy = false, secretRequestError = null, runProgress = AssistantRunProgress(),

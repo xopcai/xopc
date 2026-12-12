@@ -5,10 +5,10 @@
 <h1 align="center"><a href="https://xopc.ai">xopc</a></h1>
 
 <p align="center">
-  <strong>工作与生活中的 AI 助理。</strong><br />
-  帮你理清想法，处理事务，<br />
-  留出时间做自己在意的事。<br />
-  开源、本地优先，运行在你选择的电脑上。
+  <strong>让重要的事持续向前。</strong><br />
+  开源、本地优先的个人 AI 助理，陪你推进工作与日常。<br />
+  透明可治理的长期记忆、可验收的任务交付，以及实时可见、一键接管的浏览器与电脑控制。<br />
+  运行在你的电脑上，桌面、手机与 7 个常用聊天软件无缝接续。
 </p>
 
 <p align="center">
@@ -21,6 +21,15 @@
   <a href="https://xopc.ai/zh#download"><strong>下载桌面应用 →</strong></a> ·
   <a href="https://xopcai.github.io/xopc/zh/">使用文档</a> ·
   <a href="https://xopcai.github.io/xopc/zh/getting-started">快速上手指南</a>
+</p>
+
+<p align="center">
+  <a href="https://xopc.ai/zh#handoff"><img src="docs/public/xopc-handoff-poster.jpg" width="720" alt="在电脑和手机上查看同一个 xopc 会话"></a>
+  <br />
+  在电脑上开始，到手机上接着聊。
+  <br />
+  <a href="https://xopc.ai/zh#handoff"><strong>看看 xopc 在电脑和手机上怎么用</strong></a> ·
+  <a href="https://xopc.ai/media/product/handoff/v1/video.mp4">直接打开 MP4</a>
 </p>
 
 https://github.com/user-attachments/assets/b9f96383-dac3-4071-96ce-9696ccb1e559
@@ -38,15 +47,15 @@ https://github.com/user-attachments/assets/b9f96383-dac3-4071-96ce-9696ccb1e559
 
 ## 我们的愿景
 
-让每个人都能拥有自己的 AI 助理，在工作和生活中获得持续的帮助，有更多时间和精力，去做自己在意的事。
+让每个人都能拥有自己的个人 AI 助理，在工作和生活中获得持续的帮助，有更多时间和精力，去做自己在意的事。
 
-我们希望 AI 能逐渐承担更多繁琐、重复和耗时的事务。省下的时间如何使用，由你决定。[了解产品理念](https://xopcai.github.io/xopc/zh/product)。
+**AI 承担执行，方向仍在你手里。** 我们希望 AI 逐渐接住繁琐、重复、可验证的执行工作，而目标、判断和最终决定始终归你。[了解产品理念](https://xopcai.github.io/xopc/zh/product)。
 
 ## 两种方式，从同一个 xopc 开始
 
-**先和 Ada 聊聊。** Ada 是 xopc 中的个人 Agent，无需单独安装。告诉它你的背景、回复偏好和想做的事；需要时交办任务，继续对话，再回来查看结果。[认识 Ada](https://xopcai.github.io/xopc/zh/personal-ai)。
+**先和 Ada 聊聊。** Ada 是 xopc 内置的个人 Agent，无需单独安装。通过文字或语音分享你的背景、偏好和目标；需要时把多步骤任务交办给后台专家推进，同时继续对话，再回来验收成品。[认识 Ada](https://xopcai.github.io/xopc/zh/personal-ai)。
 
-**直接进入工作空间。** 带入文件和目标，处理资料、分析数据、修改代码或制作汇报。把对话、成果与项目留在一起，稍后接着做。[工作空间指南](https://xopcai.github.io/xopc/zh/workspace-guide)。
+**直接进入工作空间。** 带入文件和目标，整理资料、在可编辑表格中先审阅 AI 修改再应用、修改代码或制作汇报。把对话、资料库多版本成品与项目背景留在一起，下次无缝接着做。[工作空间指南](https://xopcai.github.io/xopc/zh/workspace-guide)。
 
 对话和工作空间是两种开始方式，工作与生活中的事情都可以在这里处理。从整理工作资料到安排周末出行，在同一个 xopc 里开始。可用能力取决于连接的模型、工具和授权。
 
@@ -71,11 +80,12 @@ https://github.com/user-attachments/assets/b9f96383-dac3-4071-96ce-9696ccb1e559
 
 | 能力 | 用途 |
 | --- | --- |
-| **上下文与记忆** | 保存会话、项目背景和可查看、纠正、删除的用户理解 |
-| **委派与交付** | 交办任务、处理补充问题、接收成果，并按验收条件检查结果 |
-| **文件与项目** | 处理授权资料，保留文件、笔记、执行记录和下一步 |
-| **工具与连接** | 技能、MCP、连接器、浏览器自动化、图像和语音；按需启用 |
-| **多端访问** | 桌面、网页、终端、手机，以及 Telegram、微信、飞书/Lark、钉钉、企业微信、Slack 和 Discord |
+| **透明可治理的记忆** | 保存会话、项目背景和有据可查的用户理解，随时查看、纠正或彻底遗忘 |
+| **委派与可验收交付** | 将多步骤任务交给 Ada、后台专家或外部运行时（Codex、Claude Code、Antigravity），中途随时纠偏并按验收条件核对成果 |
+| **工作空间与资料库** | 处理授权文件、笔记、多版本资料库成品、支持 AI 改动审阅的可编辑工作簿与运行记录 |
+| **实时浏览器与电脑控制** | 实时观看浏览器和桌面操作过程，高影响动作停下确认，桌面或手机端随时一键接管与交还 |
+| **工具与开放生态** | 按需启用技能、双向 MCP 与沙箱化 MCP Apps、50+ 本地应用、连接器、图像与语音 |
+| **一台本地中枢，全端接续** | 桌面、网页、终端、手机（内置 P2P `xopc Link` 直连），以及微信、飞书/Lark、钉钉、企业微信、Telegram、Slack 和 Discord |
 
 [电脑控制](https://xopcai.github.io/xopc/zh/computer-use)在 macOS 和 Windows x64 上提供桌面预览，需要本机应用授权和兼容的 GUI 模型或视觉主模型。移动端能力随平台与版本变化，Agent 仍在连接的电脑上运行。
 
@@ -180,7 +190,7 @@ xopc 会接触个人上下文，也可能获得执行工具，因此能力边界
 - 保持 gateway 监听地址、访问 token 和 API Key 私密；
 - 对发送、删除、购买以及其他高影响动作保留人工确认。
 
-详见[用户理解与隐私](./docs/user-understanding.md)、[频道安全](https://xopcai.github.io/xopc/zh/channels)和[配置参考](https://xopcai.github.io/xopc/zh/configuration)。
+详见[用户理解与隐私](./docs/zh/user-understanding.md)、[频道安全](https://xopcai.github.io/xopc/zh/channels)和[配置参考](https://xopcai.github.io/xopc/zh/configuration)。
 
 ---
 
@@ -202,7 +212,7 @@ pnpm run build && pnpm run test:all && pnpm run lint
 ## 致谢
 
 - 大模型接入：[@earendil-works/pi-ai](https://github.com/earendil-works/pi-mono) · 运行时：[@earendil-works/pi-agent-core](https://github.com/earendil-works/pi-mono)
-- 用户理解：受 [OpenWiki](https://github.com/langchain-ai/openwiki) 从证据沉淀知识的思想启发，在 XOPC 中重新实现为带治理合成和逐轮上下文规划的原生能力，详见[用户理解](./docs/user-understanding.md)
+- 用户理解：受 [OpenWiki](https://github.com/langchain-ai/openwiki) 从证据沉淀知识的思想启发，在 XOPC 中重新实现为带治理合成和逐轮上下文规划的原生能力，详见[用户理解](./docs/zh/user-understanding.md)
 - 灵感来自 [openclaw/openclaw](https://github.com/openclaw/openclaw) 与 [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent)
 
 ---

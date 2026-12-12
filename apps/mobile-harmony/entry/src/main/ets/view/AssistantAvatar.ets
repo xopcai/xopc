@@ -16,8 +16,10 @@ export struct XopcAssistantAvatar {
   @Param activePage: boolean = true;
   @Param compact: boolean = false;
   @Param interactive: boolean = false;
+  @Param working: boolean = false;
   @Param moodOverride: XopcLoopiMood | undefined = undefined;
   @Local picture: string = '';
+  @Local pulsing: boolean = false;
   @Local colors: XopcThemeColors = appThemeColors;
   private generation: number = 0;
 
@@ -25,8 +27,20 @@ export struct XopcAssistantAvatar {
     return this.appearance === 'configured' ? agentDefaultAvatar(this.agentId) : undefined;
   }
 
-  aboutToAppear(): void { void this.loadPicture(); }
-  aboutToDisappear(): void { this.generation++; }
+  @Computed get shouldPulse(): boolean {
+    return this.working && this.activePage;
+  }
+
+  aboutToAppear(): void {
+    void this.loadPicture();
+    this.pulsing = this.shouldPulse;
+  }
+  aboutToDisappear(): void { this.generation++; this.pulsing = false; }
+
+  @Monitor('working', 'activePage')
+  syncPulse(): void {
+    this.pulsing = this.shouldPulse;
+  }
 
   @Monitor('agentId', 'appearance', 'revision', 'avatarReference')
   async loadPicture(): Promise<void> {
@@ -44,13 +58,21 @@ export struct XopcAssistantAvatar {
     if (this.picture || this.defaultAvatar) {
       Image(this.picture || this.defaultAvatar).width(this.extent).height(this.extent).objectFit(ImageFit.Cover)
         .borderRadius(this.extent / 2).backgroundColor(this.colors.accentSoft).accessibilityLevel('no-hide-descendants')
-    } else if (this.appearance === 'configured') {
+        .scale({ x: this.shouldPulse && this.pulsing ? 1.06 : 0.96, y: this.shouldPulse && this.pulsing ? 1.06 : 0.96 })
+        .opacity(this.shouldPulse && this.pulsing ? 1.0 : 0.86)
+        .animation({ duration: this.shouldPulse ? 1100 : 0, curve: Curve.EaseInOut,
+          iterations: this.shouldPulse ? -1 : 1, playMode: PlayMode.Alternate })
+    } else if (this.appearance === 'configured' && (this.fallbackLabel.trim() || this.agentId.trim())) {
       Text(Array.from((this.fallbackLabel.trim() || this.agentId).toUpperCase())[0] ?? '?').fontSize(this.extent * 0.5)
         .width(this.extent).height(this.extent).textAlign(TextAlign.Center).borderRadius(this.extent / 2)
         .backgroundColor(this.colors.accentSoft).fontColor(this.colors.foreground).accessibilityLevel('no-hide-descendants')
+        .scale({ x: this.shouldPulse && this.pulsing ? 1.06 : 0.96, y: this.shouldPulse && this.pulsing ? 1.06 : 0.96 })
+        .opacity(this.shouldPulse && this.pulsing ? 1.0 : 0.86)
+        .animation({ duration: this.shouldPulse ? 1100 : 0, curve: Curve.EaseInOut,
+          iterations: this.shouldPulse ? -1 : 1, playMode: PlayMode.Alternate })
     } else {
       XopcLoopi({ extent: this.extent, compact: this.compact, activePage: this.activePage, interactive: this.interactive,
-        mood: this.moodOverride ?? (this.appearance === 'loopi-care' ? 'care' : 'listen') })
+        mood: this.moodOverride ?? (this.working ? 'work' : (this.appearance === 'loopi-care' ? 'care' : 'listen')) })
     }
   }
 }
