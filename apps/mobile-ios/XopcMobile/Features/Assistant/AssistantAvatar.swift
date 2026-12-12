@@ -77,16 +77,22 @@ private struct StarterMotionAvatar: View {
                 do {
                     if activity == .working {
                         while !Task.isCancelled {
-                            for step in 4...11 { frame = step; try await Task.sleep(for: .milliseconds(170)) }
+                            for step in 4 ... 11 {
+                                frame = step; try await Task.sleep(for: .milliseconds(170))
+                            }
                         }
                     } else {
                         if completed {
-                            for step in 12...15 { frame = step; try await Task.sleep(for: .milliseconds(145)) }
+                            for step in 12 ... 15 {
+                                frame = step; try await Task.sleep(for: .milliseconds(145))
+                            }
                         }
                         while !Task.isCancelled {
                             frame = 0
                             try await Task.sleep(for: .milliseconds(3600))
-                            for step in [1, 2, 1] { frame = step; try await Task.sleep(for: .milliseconds(75)) }
+                            for step in [1, 2, 1] {
+                                frame = step; try await Task.sleep(for: .milliseconds(75))
+                            }
                         }
                     }
                 } catch { /* The view or playback state changed. */ }
@@ -116,7 +122,9 @@ struct ConfiguredAgentAvatar: View {
     }
 
     private var motionAtlas: String? {
-        if let runtimeAsset { return runtimeAsset + "-motion" }
+        if let runtimeAsset {
+            return runtimeAsset + "-motion"
+        }
         guard let agent, agent.id != "task-router", let name = agent.builtInAvatar,
               (agent.avatar ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return name + "-motion"
@@ -149,7 +157,12 @@ struct ConfiguredAgentAvatar: View {
         .accessibilityHidden(true)
         .task(id: ConfiguredAvatarKey(configuration: configuration, agentID: agent?.id, reference: agent?.avatar)) {
             picture = nil
-            guard motionAtlas == nil, let agent, !agent.id.isEmpty, agent.avatar?.hasPrefix("xopc:loopi:") != true, resolveUnconfigured || agent.avatar?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return }
+            guard motionAtlas == nil,
+                  let agent,
+                  !agent.id.isEmpty,
+                  agent.avatar?.hasPrefix("xopc:loopi:") != true,
+                  resolveUnconfigured || agent.avatar?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            else { return }
             do {
                 let data: Data
                 if let reference = agent.avatar, let url = URL(string: reference), url.scheme == "https" {
