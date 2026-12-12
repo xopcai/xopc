@@ -2,7 +2,7 @@
  * RequestLimiter unit tests
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { RequestLimiter } from '../models/request-limiter.js';
 
 describe('RequestLimiter', () => {
@@ -229,13 +229,18 @@ describe('RequestLimiter', () => {
       expect(limiter.getRemaining()).toBe(50);
     });
 
-    it('should reset turn start time', () => {
-      const beforeReset = limiter.getTurnDuration();
-      
-      limiter.reset();
-      
-      const afterReset = limiter.getTurnDuration();
-      expect(afterReset).toBeLessThanOrEqual(beforeReset);
+    it('should reset turn start time', ({ onTestFinished }) => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+      onTestFinished(() => { clock.mockRestore(); });
+      const timedLimiter = new RequestLimiter();
+
+      clock.mockReturnValue(1250);
+      expect(timedLimiter.getTurnDuration()).toBe(250);
+      timedLimiter.reset();
+      expect(timedLimiter.getTurnDuration()).toBe(0);
+
+      clock.mockReturnValue(1275);
+      expect(timedLimiter.getTurnDuration()).toBe(25);
     });
   });
 
