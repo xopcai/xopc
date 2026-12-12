@@ -1101,7 +1101,7 @@ export class XopcChatViewModel {
       this.auxiliaryRevision++;
     }
     else if (this.snapshotMode) {
-      if (['thinking_delta', 'tool_start', 'tool_end', 'assistant_delta', 'progress'].includes(event.event)) {
+      if (['run_start', 'thinking_delta', 'tool_start', 'tool_end', 'assistant_delta', 'progress'].includes(event.event)) {
         this.liveActivityRow = reduceChatSnapshotActivity(this.liveActivityRow, event.event, payload, this.runId);
       }
       if (hasMediaReceipt && this.liveRow) {

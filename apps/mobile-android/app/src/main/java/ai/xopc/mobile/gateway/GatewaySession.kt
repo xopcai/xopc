@@ -479,7 +479,7 @@ class GatewaySession internal constructor(
     readMedia(expectedGatewayId) { origin, bearer -> http.downloadMedia(origin, path, bearer, destination) }
   }
 
-  internal fun downloadVoiceRecording(path: String, destination: java.io.File) =
+  internal fun downloadNoteRecording(path: String, destination: java.io.File) =
     readMedia { origin, bearer -> http.downloadMedia(origin, path, bearer, destination) }
 
   private fun <T> readMedia(expectedGatewayId: String? = null, request: (String, String) -> T): T {

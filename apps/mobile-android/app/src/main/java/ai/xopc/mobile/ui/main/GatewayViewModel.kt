@@ -687,7 +687,7 @@ class GatewayViewModel internal constructor(application: Application, private va
   private val noteRepository = NoteRepository(session)
   private var unfilteredNotes: NotesUiState? = null
   private val fileRepository = FileRepository(session)
-  internal val voiceNotes = ai.xopc.mobile.gateway.VoiceNotesAccess(application, session)
+  internal val noteRecordings = ai.xopc.mobile.gateway.NoteRecordingsAccess(session)
   private val shareRepository = ShareRepository(session)
   private val userModelRepository = UserModelRepository(session)
   private val assistantRepository = AssistantRepository(session)
@@ -696,6 +696,7 @@ class GatewayViewModel internal constructor(application: Application, private va
   internal val computerTakeoverTransport get() = realtime
   internal val browserPreview = ai.xopc.mobile.gateway.BrowserPreviewAccess(session, realtime)
   internal val sideChats = SideChatController(application, session, realtime, viewModelScope)
+  internal val chatStarters = ChatStartersController(application, session, viewModelScope)
   private val mutableState = MutableStateFlow(ConnectionUiState())
   private val cachedChatSnapshots = LinkedHashMap<String, ChatSessionSnapshot>()
   private val streamBuffer = ChatStreamBuffer()
@@ -1751,8 +1752,15 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
   }
 
-  suspend fun openNoteConversation(id: String): String {
-    val conversationId = runInterruptible(Dispatchers.IO) { noteRepository.openConversation(id) }
+  suspend fun openNoteConversation(id: String, prompt: String? = null): String {
+    draftWriteJob?.join()
+    val conversationId = runInterruptible(Dispatchers.IO) {
+      noteRepository.openConversation(id).also { cid ->
+        if (!prompt.isNullOrBlank()) {
+          conversations.saveComposerDraft(cid, prompt)
+        }
+      }
+    }
     selectConversation(conversationId)
     return conversationId
   }
@@ -3590,6 +3598,7 @@ class GatewayViewModel internal constructor(application: Application, private va
 
   /** Persist visible local input before any connection identity is changed. */
   private suspend fun quiesceGateway() {
+    chatStarters.reset()
     realtimeEnabled = false
     discardStream()
     draftWriteJob?.cancelAndJoin()
@@ -3796,6 +3805,7 @@ class GatewayViewModel internal constructor(application: Application, private va
         val cleanupFailed = runCatching { withContext(Dispatchers.IO) {
           conversations.removeGatewayLocal(gatewayId)
           noteDraftStore.removeGateway(gatewayId)
+          chatStarters.clearGateway(gatewayId)
         } }.isFailure
         if (quiesced) adoptGateway(next)
         else {

@@ -100,7 +100,7 @@ describe('LiveStatusProjector', () => {
     const projector = new LiveStatusProjector({ userText: 'Check open pull requests on GitHub' });
     const opener = projector.onRunStart();
     expect(opener.locale).toBe('en');
-    expect(opener.text).toBe('Understanding your request');
+    expect(opener.text).toBe('Analyzing code and architecture');
 
     const mcp = projector.onToolStart('m1', 'mcp__github__list_pull_requests', {});
     expect(mcp?.text).toBe('Fetching data from GitHub');
@@ -118,12 +118,38 @@ describe('LiveStatusProjector', () => {
     ]);
     expect(plan?.text).toBe('正在设计底部语义走马灯方案');
 
-    // English heading should be skipped in Chinese session
-    expect(projector.onThinkingDelta('**Inspecting mobile layout**\n', 10_000)).toBeUndefined();
+    // English CoT heading/paragraph in a Chinese session is inferred into a natural Chinese milestone
+    const inferred = projector.onThinkingDelta('Now let me compare the trade-offs between approaches carefully.\n', 10_000);
+    expect(inferred?.text).toBe('正在权衡分析方案');
+    expect(inferred?.ambientText).toBe('正在梳理方案');
 
-    // Chinese heading is extracted and prefixed cleanly
-    const heading = projector.onThinkingDelta('**对比三端动效实现**\n', 10_000);
+    // Chinese heading is extracted and prefixed cleanly after cooldown
+    const heading = projector.onThinkingDelta('**对比三端动效实现**\n', 13_000);
     expect(heading?.text).toBe('正在对比三端动效实现');
-    expect(heading?.ambientText).toBe('正在梳理思路');
+    expect(heading?.ambientText).toBe('正在对比三端动效实现');
+  });
+
+  it('classifies pure-text user intents and newly covered built-in tools including sandbox_*', () => {
+    const debugProjector = new LiveStatusProjector({ userText: '帮我排查一下为什么只看到 thinking 报错了' });
+    const opener = debugProjector.onRunStart();
+    expect(opener.text).toBe('正在定位问题原因');
+    expect(opener.ambientText).toBe('正在排查问题原因');
+    expect(opener.ambientHints?.length).toBeGreaterThan(1);
+
+    expect(debugProjector.onToolStart('s1', 'sandbox_read_file', { path: 'src/app.ts' })?.text).toBe('正在查阅 app.ts 源码');
+    debugProjector.onToolEnd('s1', false);
+
+    expect(debugProjector.onToolStart('i1', 'inbox', {})?.ambientText).toBe('正在查看新消息');
+    debugProjector.onToolEnd('i1', false);
+
+    expect(debugProjector.onToolStart('f1', 'follow_up', {})?.text).toBe('正在查看跟进事项');
+    debugProjector.onToolEnd('f1', false);
+
+    expect(debugProjector.onToolStart('r1', 'session_recall', {})?.ambientText).toBe('正在回顾之前的对话');
+    debugProjector.onToolEnd('r1', false);
+
+    const responding = debugProjector.onResponseStart();
+    expect(responding?.phase).toBe('responding');
+    expect(responding?.text).toBe('正在整理回复');
   });
 });

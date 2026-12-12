@@ -72,6 +72,25 @@ export class XopcSettings {
     } catch (_) {}
   }
 
+  readPreference(key: string): string {
+    try {
+      const value = this.data?.getSync(key, '');
+      return typeof value === 'string' ? value : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  writePreference(key: string, value: string): void {
+    const data = this.data;
+    if (!data) return;
+    try {
+      data.putSync(key, value);
+      this.navigationWrite = this.navigationWrite.then((): Promise<void> => data.flush())
+        .catch((): void => {});
+    } catch (_) {}
+  }
+
   private sideChatClientIds: Map<string, string> = new Map<string, string>();
 
   sideChatClientInstanceId(gatewayId: string): string {

@@ -62,27 +62,34 @@ struct ConversationsView: View {
 
     @State private var state = ConversationsState()
     @State private var searchOpen = false
-    @FocusState private var isSearchFocused: Bool
     @State private var renameTarget: ConversationSummary?
     @State private var renameText = ""
     @State private var expandedConversations: Set<String> = []
     @State private var deleteTarget: ConversationSummary?
 
     var body: some View {
+        let activeSearchFilter = state.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         VStack(spacing: 0) {
-            if let groupName {
-                Button { clearGroup() } label: {
-                    Label(groupName, systemImage: "xmark.circle").lineLimit(1)
+            if groupName != nil || (!searchOpen && !activeSearchFilter.isEmpty) {
+                HStack(spacing: 8) {
+                    if let groupName {
+                        Button { clearGroup() } label: {
+                            Label(groupName, systemImage: "xmark.circle").lineLimit(1)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    if !searchOpen, !activeSearchFilter.isEmpty {
+                        ActiveSearchChip(
+                            query: activeSearchFilter,
+                            chipID: "conversations-active-search-chip",
+                            clearID: "conversations-active-search-clear",
+                            onEdit: { MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { searchOpen = true } },
+                            onClear: { state.searchText = "" }
+                        )
+                    }
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.bordered)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20).padding(.bottom, 8)
-            }
-            if searchOpen {
-                PageSearchField(searchLabel, text: $state.searchText, focused: $isSearchFocused,
-                                accessibilityID: "conversations-search-field")
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 8)
             }
 
             ZStack {
@@ -106,16 +113,31 @@ struct ConversationsView: View {
         }
         .background(mobileTheme.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ConversationsCreateActions(
-                onChooseExpert: {
-                    isSearchFocused = false
-                    showingAgentPicker = true
-                },
-                onCreate: {
-                    isSearchFocused = false
-                    onStartNew()
-                }
-            )
+            BottomActionSearchBar(
+                title: searchLabel,
+                expanded: $searchOpen,
+                query: $state.searchText,
+                hasTabBarBelow: onOpenSidebar != nil,
+                searchButtonID: "conversations-open-search",
+                inputID: "conversations-search-field",
+                closeButtonID: "conversations-open-search-close",
+                onCollapse: collapseSearchKeepingFilter,
+                onClose: closeSearchAndClear
+            ) {
+                ConversationsCreateActions(
+                    onChooseExpert: {
+                        collapseSearchKeepingFilter()
+                        showingAgentPicker = true
+                    },
+                    onCreate: {
+                        collapseSearchKeepingFilter()
+                        onStartNew()
+                    }
+                )
+            }
+        }
+        .mobileSearchBack(onOpenSidebar == nil && (searchOpen || !activeSearchFilter.isEmpty)) {
+            if searchOpen { closeSearchAndClear() } else { state.searchText = "" }
         }
         .mobilePageTitle(Text("对话")) {
             MobilePageTitleMenu(options: ConversationHistoryMode.allCases.map {
@@ -130,17 +152,13 @@ struct ConversationsView: View {
                 }
                 .mobileTransparentToolbarItem()
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                HStack(spacing: 4) {
-                    if totalUnreadCount > 0, let onMarkAllRead {
-                        MobileHeaderIconButton("全部标为已读", systemImage: "checkmark.message", action: onMarkAllRead)
-                            .accessibilityIdentifier("conversations-mark-all-read")
-                    }
-                    PageSearchButton(searchLabel, isOpen: $searchOpen, query: $state.searchText,
-                                     accessibilityID: "conversations-open-search")
+            if totalUnreadCount > 0, let onMarkAllRead {
+                ToolbarItem(placement: .topBarTrailing) {
+                    MobileHeaderIconButton("全部标为已读", systemImage: "checkmark.message", action: onMarkAllRead)
+                        .accessibilityIdentifier("conversations-mark-all-read")
                 }
+                .mobileTransparentToolbarItem()
             }
-            .mobileTransparentToolbarItem()
         }
         .sheet(isPresented: $showingAgentPicker) {
             AgentPicker(
@@ -339,19 +357,33 @@ struct ConversationsView: View {
         return "搜索对话"
     }
 
+    private func collapseSearchKeepingFilter() {
+        if state.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            state.searchText = ""
+        }
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+            searchOpen = false
+        }
+    }
+
+    private func closeSearchAndClear() {
+        state.searchText = ""
+        MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+            searchOpen = false
+        }
+    }
+
     private func clearGroup() {
         groupName = nil
         state.scope = .recent
         state.searchText = ""
         searchOpen = false
-        isSearchFocused = false
         expandedConversations = []
     }
 
     private func choose(_ scope: ConversationHistoryScope, name: String) {
         state.searchText = ""
         searchOpen = false
-        isSearchFocused = false
         expandedConversations = []
         state.scope = scope
         groupName = name
@@ -851,15 +883,17 @@ private struct ConversationsCreateActions: View {
         HStack(spacing: 4) {
             Button(action: onChooseExpert) {
                 Label("选专家", systemImage: "person.2")
+                    .lineLimit(1)
                     .padding(.horizontal, 12)
-                    .frame(minHeight: 46)
+                    .frame(height: MobileDockLayout.controlHeight - 8)
                     .contentShape(.capsule)
             }
             .accessibilityIdentifier("conversations-choose-expert")
             Button(action: onCreate) {
                 Label("新建对话", systemImage: "square.and.pencil")
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 46)
+                    .lineLimit(1)
+                    .padding(.horizontal, 12)
+                    .frame(height: MobileDockLayout.controlHeight - 8)
                     .foregroundStyle(mobileTheme.action)
                     .background(mobileTheme.action.opacity(0.12), in: .capsule)
             }
@@ -867,11 +901,8 @@ private struct ConversationsCreateActions: View {
         }
         .buttonStyle(.plain)
         .font(.subheadline.weight(.semibold))
-        .padding(5)
-        .background(mobileTheme.panel, in: .capsule)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
-        .frame(maxWidth: .infinity)
+        .padding(4)
+        .frame(height: MobileDockLayout.controlHeight)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("conversations-capture-actions")
     }

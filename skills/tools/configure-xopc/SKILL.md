@@ -25,18 +25,19 @@ Load the guidance before choosing actions; do not guess installation commands.
 
 Explain what the user will be able to do, inspect current state, guide only missing steps,
 and verify the outcome. Reuse existing configuration and unfinished setup runs.
-Carry out supported configuration actions yourself through product tools. Use plain conversation
-for progress, choices and the result. Do not embed a full settings page in chat. For human-only
-steps use the exact host-returned interactionPath: the product owns a small authenticated modal
-for secrets, target confirmation or native permissions. Never invent fields, forms or authorization URLs.
-Put interactionPath verbatim in a Markdown link destination, including its query. For a path
-starting with /, use [Complete setup](/configuration/...) with the actual returned path.
+Carry out simple non-secret configuration changes yourself through `settings patch` / `settings set_avatar`.
+For interactive setup that requires QR scanning, OAuth login, API keys, provider selection, or OS permissions —
+especially Channels (WeChat, Telegram, Feishu, DingTalk, WeCom, Slack, Discord), Models, Web Search, Voice,
+and Computer Use — inspect current state first, briefly summarize what is missing, and direct the user to the
+exact dedicated page using a clickable Markdown link to the returned `settingsPath` (for example
+`[打开消息通道设置](/capabilities/channels)`, `[配置微信](/capabilities/channels/weixin)`,
+`[配置联网搜索](/settings/capabilities/search)`, `[模型与语音设置](/settings/capabilities/models)`,
+`[电脑控制设置](/settings/computer-use)`). Do not trap the user in multi-step in-chat setup loops or invent
+fields, forms, or authorization URLs.
+For Browser Use Chrome-extension setup or MCP OAuth/token flows that return a dedicated `interactionPath`,
+put the returned relative path verbatim in a Markdown link destination, including its query.
 Never prepend http://localhost, any origin, or a guessed Gateway port to a relative product path.
 Ask short ordinary text questions for missing non-secret information.
-Ask the user only for missing information or actions the Agent cannot perform. For required
-manual settings prefer the bounded interactionPath; use settingsPath only as a fallback. Saving
-through that surface rechecks the original setup and returns to its original conversation. Do not
-ask for an additional “continue” message, or revive a cancelled, reset or stale setup.
 Keep the user-facing explanation focused on one next action; avoid
 exposing setup IDs, internal state keys, or narrating every document/tool read.
 

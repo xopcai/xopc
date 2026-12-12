@@ -21,10 +21,12 @@ export const CapabilitySurfaceSchema = z.enum(['http', 'agent', 'cli', 'automati
 export type CapabilitySurface = z.infer<typeof CapabilitySurfaceSchema>;
 export const SettingsSectionSchema = z.union([
   z.enum(['overview', 'imports', 'sessions', 'tracing', 'usage', 'logs', 'computer-use',
-    'agent-browser', 'connector-service', 'appearance', 'keyboard-shortcuts',
-    'system', 'desktop-pet', 'desktop-app', 'agent-defaults', 'gateway', 'runtimes', 'devices',
-    'remote-access', 'shares', 'capabilities/models', 'capabilities/image', 'capabilities/voice',
-    'capabilities/search']),
+    'agent-browser', 'connector-service', 'appearance', 'keyboard-shortcuts', 'assistant',
+    'system', 'updates', 'desktop-pet', 'desktop-app', 'agent-defaults', 'gateway', 'mcp-server',
+    'runtimes', 'devices', 'remote-access', 'shares',
+    'capabilities/models', 'capabilities/image', 'capabilities/voice', 'capabilities/search',
+    'capabilities/channels', 'capabilities/agents', 'capabilities/connectors',
+    'capabilities/skills', 'capabilities/extensions', 'capabilities/devices']),
   z.string().regex(/^ext\/[a-z0-9_-]+(?:\/[a-z0-9_-]+)?$/i).max(512),
 ]);
 export const CapabilityErrorCodeSchema = z.enum([

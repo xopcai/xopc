@@ -7,7 +7,7 @@ import {
   unpinSpaceFromLayout,
   XopcBottomTabEditorRequest,
 } from '../common/bottomTabLayoutEditor';
-import { xopcConfirmDialog, xopcToast } from '../common/dialogActions';
+import { xopcToast } from '../common/dialogActions';
 import {
   XOPC_MOTION_EXIT_MS,
   XOPC_MOTION_MICRO_MS,
@@ -129,9 +129,9 @@ import {
   XopcPageTitleOption,
 } from './MobileComponents';
 import { common } from '@kit.AbilityKit';
-import { discussionCapture, XopcDiscussionCapture } from '../service/discussionCapture';
-import { XopcDiscussionRecordingPanel } from '../viewmodel/discussionRecordingPanel';
-import { XopcDiscussionRecordingPanelView } from './DiscussionRecordingPanel';
+import { noteRecordingCapture, XopcNoteRecordingCapture } from '../service/noteRecordingCapture';
+import { XopcNoteRepository } from '../repository/noteRepository';
+import { XopcDeviceCrypto } from '../service/deviceCrypto';
 import { generatedMusicPlayback, XopcGeneratedMusicPlayback } from '../service/generatedMusicPlayback';
 import { XopcMusicMiniPlayer } from './MusicPlaybackView';
 import { voiceCall, XopcVoiceCall } from '../service/voiceCall';
@@ -182,10 +182,8 @@ export struct XopcHomeView {
   @Param openSettingsOnMount: boolean = false;
   @Local profileOptions: XopcChatOptionsViewModel = new XopcChatOptionsViewModel();
   @Local colors: XopcThemeColors = appThemeColors;
-  @Local capture: XopcDiscussionCapture = discussionCapture;
-  @Local recordingPanel: XopcDiscussionRecordingPanel = new XopcDiscussionRecordingPanel();
+  @Local capture: XopcNoteRecordingCapture = noteRecordingCapture;
   @Local recordingViewportWidth: number = 0;
-  @Local recordingViewportHeight: number = 0;
   @Local sidebarOpen: boolean = false;
   @Local sidebarMounted: boolean = false;
   @Local sidebarProgress: number = 0;
@@ -222,6 +220,7 @@ export struct XopcHomeView {
   @Local moreCapabilitiesExpanded: boolean = false;
   @Local dockSearchOpen: boolean = false;
   @Local dockSearchQuery: string = '';
+  @Local notesSearchOpen: boolean = false;
   @Local dockHeight: number = 0;
   @Local dockWorkbenchPage: number = 0;
   @Local workbenchFilterCanSwipeRight: boolean = false;
@@ -290,6 +289,8 @@ export struct XopcHomeView {
   @Local intake: XopcShareIntake = shareIntake;
   private chatRepository: XopcChatRepository = new XopcChatRepository();
   private workspaceRepository: XopcWorkspaceRepository = new XopcWorkspaceRepository();
+  private noteRepository: XopcNoteRepository = new XopcNoteRepository();
+  private noteCrypto: XopcDeviceCrypto = new XopcDeviceCrypto();
   private taskOpening: boolean = false;
   private automationOpening: boolean = false;
   private ordinaryOpening: boolean = false;
@@ -332,12 +333,14 @@ export struct XopcHomeView {
 
   @Computed get showDockSearch(): boolean {
     return this.activeStackDepth === 0 && this.selectedTab !== 'conversations' && this.selectedTab !== 'ada' &&
+      this.selectedTab !== 'notes' &&
       !this.moreEditing && !this.fullScreenOverlayActive && !this.sidebarMounted &&
       (this.dockSearchOpen || !this.layout.keyboardVisible);
   }
 
   @Computed get showBottomTabBar(): boolean {
-    return !this.dockSearchOpen && shouldShowBottomTabBar(this.activeStackDepth, this.layout.keyboardVisible, this.fullScreenOverlayActive);
+    return !this.dockSearchOpen && !(this.selectedTab === 'notes' && this.notesSearchOpen) &&
+      shouldShowBottomTabBar(this.activeStackDepth, this.layout.keyboardVisible, this.fullScreenOverlayActive);
   }
 
   @Computed get bottomChromeInset(): number {
@@ -361,7 +364,8 @@ export struct XopcHomeView {
   }
 
   @Computed get allowSidebarEdgeSwipe(): boolean {
-    return !this.moreEditing && !this.dockSearchOpen && shouldAllowSidebarEdgeSwipe(this.activeStackDepth, this.sidebarMounted, this.fullScreenOverlayActive);
+    return !this.moreEditing && !this.dockSearchOpen && !(this.selectedTab === 'notes' && this.notesSearchOpen) &&
+      shouldAllowSidebarEdgeSwipe(this.activeStackDepth, this.sidebarMounted, this.fullScreenOverlayActive);
   }
 
   @Computed get viewedAssistant(): XopcAssistantReadTarget | undefined {
@@ -402,12 +406,8 @@ export struct XopcHomeView {
       && this.detailRoute !== 'task-conversation' && this.detailRoute !== 'automation-configuration-chat';
   }
 
-  @Computed get recordingDocked(): boolean {
-    return this.notesListVisible && this.recordingViewportWidth > 0 && this.recordingViewportWidth < 840;
-  }
-
   @Computed get recordingAvailable(): boolean {
-    return !this.recordingPanel.dismissed && (this.capture.active || this.capture.phase === 'completed');
+    return this.capture.active;
   }
 
   private stackFor(tab: XopcMobileTab): NavPathStack {
@@ -719,9 +719,6 @@ export struct XopcHomeView {
         return nativeScanDocument(captureContext, mode);
       },
     });
-    void this.capture.restore(captureContext).catch((caught: Error): void => {
-      xopcToast(this.getUIContext(), userErrorMessage(caught.message, 'save'));
-    });
     try {
       layoutState.reduceMotion = accessibility.isAnimationReduceEnabledSync();
       accessibility.onAnimationReduceStateChange(this.onMotionChange);
@@ -825,6 +822,7 @@ export struct XopcHomeView {
     this.ordinaryRootError = '';
     this.resetSidebarSessions();
     this.moreCapabilitiesExpanded = false;
+    this.notesSearchOpen = false;
     this.adaDepth = 0;
     this.conversationsDepth = 0;
     this.workbenchDepth = 0;
@@ -850,12 +848,6 @@ export struct XopcHomeView {
   onMusicSource(): void {
     const track = this.music.track;
     if (track) this.openConversationTarget(track.conversationId);
-  }
-
-  private collapseNotesRecording(): boolean {
-    if (!this.recordingDocked || !this.recordingAvailable || this.recordingPanel.small) return false;
-    this.recordingPanel.setCompact(true);
-    return true;
   }
 
   private popActiveStack(): void {
@@ -887,7 +879,10 @@ export struct XopcHomeView {
 
   @Monitor('activeStackDepth', 'fullScreenOverlayActive')
   closeDockSearchOnNavigation(): void {
-    if (this.activeStackDepth > 0 || this.fullScreenOverlayActive) this.closeDockSearch();
+    if (this.activeStackDepth > 0 || this.fullScreenOverlayActive) {
+      this.closeDockSearch();
+      this.notesSearchOpen = false;
+    }
   }
 
   private handleBackPress(): boolean {
@@ -906,7 +901,6 @@ export struct XopcHomeView {
     }
     const hasOverlay = this.layout.keyboardVisible
       || (layoutState.dismissChatOverlay?.() ?? false)
-      || this.collapseNotesRecording()
       || (this.selectedTab === 'notes' && this.notesDepth === 0 && (this.notesBackHandler?.() ?? false))
       || (this.selectedTab === 'library' && this.libraryDepth === 0 && (this.libraryBackHandler?.() ?? false));
     if (hasOverlay) {
@@ -928,6 +922,7 @@ export struct XopcHomeView {
 
   private selectTab(tab: XopcMobileTab): void {
     this.closeDockSearch();
+    this.notesSearchOpen = false;
     if (this.moreEditing) this.finishMoreEditing(false);
     this.navigationRevision++;
     this.closeSidebar();
@@ -1007,6 +1002,7 @@ export struct XopcHomeView {
     }
     if (route.page === 'project-chat') this.projectConversationId = route.itemId ?? '';
     if (route.page === 'chat') {
+      if (route.prompt && route.itemId) chatDraftIntake.stage(route.itemId, route.prompt, []);
       if (route.itemId && route.itemId !== (this.visibleConversationId || (this.selectedTab === 'ada' ? this.adaConversationId : ''))) this.openConversationFromSearch(route.itemId, true);
       return;
     }
@@ -1125,38 +1121,35 @@ export struct XopcHomeView {
   }
 
   private async startNoteCapture(): Promise<void> {
-    if (this.recordingAvailable) {
-      this.recordingPanel.setCompact(false);
+    if (this.capture.active && this.capture.noteId) {
+      this.selectedTab = 'notes';
+      this.tabNav.selectedTab = 'notes';
+      this.navigate({ page: 'notes', itemId: this.capture.noteId });
       return;
     }
     if (this.noteCaptureOpening) return;
     this.noteCaptureOpening = true;
-    this.recordingPanel.fresh();
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     try {
+      const now = Date.now();
+      const note = await this.noteRepository.create({
+        noteId: 'local:' + this.noteCrypto.uuid(),
+        title: '',
+        markdown: '',
+        baseRevision: 0,
+        localVersion: 1,
+        updatedAt: now,
+        syncState: 'dirty',
+        mutationId: this.noteCrypto.uuid(),
+      });
       await this.music.pause();
-      await this.capture.start(context);
+      const language = appSettings.effectiveLanguage().startsWith('zh') ? 'zh' : 'en';
+      await this.capture.start(context, note.id, language);
+      this.selectedTab = 'notes';
+      this.tabNav.selectedTab = 'notes';
+      this.navigate({ page: 'notes', itemId: note.id });
     } catch (caught) {
-      const message = (caught as Error).message;
-      if (!message.startsWith('CONSENT_REQUIRED:')) {
-        xopcToast(this.getUIContext(), userErrorMessage(message, 'save'));
-        return;
-      }
-      const version = Number(message.split(':')[1]);
-      try {
-        const confirmed = await xopcConfirmDialog(this.getUIContext(), {
-          title: $r('app.string.capture_consent_title'),
-          message: $r('app.string.capture_consent_message'),
-          confirmLabel: $r('app.string.capture_consent_continue'),
-        });
-        if (!confirmed) { this.capture.reset(); return; }
-        await this.capture.acknowledge(version);
-        this.capture.reset();
-        await this.music.pause();
-        await this.capture.start(context);
-      } catch (error) {
-        xopcToast(this.getUIContext(), userErrorMessage((error as Error).message, 'save'));
-      }
+      xopcToast(this.getUIContext(), userErrorMessage((caught as Error).message, 'save'));
     } finally {
       this.noteCaptureOpening = false;
     }
@@ -1650,7 +1643,7 @@ export struct XopcHomeView {
           onStartVoice: (): void => { void this.startNoteCapture(); },
           onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); } })
       }.hideTitleBar(true).backgroundColor(this.colors.surface)
-        .onBackPressed((): boolean => this.collapseNotesRecording() || (this.notesListBackHandler?.() ?? false))
+        .onBackPressed((): boolean => this.notesListBackHandler?.() ?? false)
     } else if (page === 'user-goals') {
       NavDestination() {
         XopcUserGoalsView({ onExit: (): void => { this.popActiveStack(); } })
@@ -1678,7 +1671,9 @@ export struct XopcHomeView {
       XopcNotesView({ initialId: (param as XopcMobileRoute).itemId,
         createOnAppear: page === 'note-create', projectId: (param as XopcMobileRoute).projectId ?? '',
         onExit: (): void => { this.popActiveStack(); },
-        onOpenConversation: (id: string): void => { this.navigate({ page: 'chat', itemId: id }); } })
+        onOpenConversation: (id: string, prompt?: string): void => {
+          this.navigate({ page: 'chat', itemId: id, prompt });
+        } })
     } else if (page === 'project-detail' || (page === 'projects' && !!(param as XopcMobileRoute).itemId)) {
       XopcProjectSpaceView({ projectId: (param as XopcMobileRoute).itemId, deliveries: this.attention.deliveries,
         attention: this.attention.needsUser,
@@ -1954,9 +1949,9 @@ export struct XopcHomeView {
         activePage: this.selectedTab === 'notes' && this.notesDepth === 0 && this.layout.foreground,
         rootTab: true,
         bottomChromeInset: this.tabContentBottomInset,
-        dockSearchQuery: this.selectedTab === 'notes' ? this.dockSearchQuery : '',
         scrollTopRevision: this.notesScrollRevision,
         recordingAvailable: this.recordingAvailable,
+        onSearchOpenChange: (open: boolean): void => { this.notesSearchOpen = open; },
         onOpenSidebar: (): void => { this.openSidebar(); },
         onBackHandler: (handler?: () => boolean): void => { this.notesBackHandler = handler; },
         onStartVoice: (): void => { if (!this.isRootTabClickSuppressed()) void this.startNoteCapture(); },
@@ -2613,33 +2608,6 @@ export struct XopcHomeView {
           .zIndex(60)
       }
 
-      if (this.recordingAvailable && (!this.recordingDocked || !this.recordingPanel.small) &&
-        this.recordingViewportWidth > 0 && this.recordingViewportHeight > 0) {
-        if (this.recordingDocked) {
-          Column() {}.width('100%').height('100%').backgroundColor(this.colors.scrim).zIndex(49)
-            .accessibilityLevel('no').onClick((): void => { this.collapseNotesRecording(); })
-        }
-        XopcDiscussionRecordingPanelView({ panel: this.recordingPanel,
-          viewportWidth: this.recordingViewportWidth,
-          viewportHeight: this.recordingViewportHeight,
-          bottomChromeInset: this.bottomChromeInset,
-          docked: this.recordingDocked,
-          onOpenNote: (id: string): void => {
-            this.recordingPanel.setCompact(true);
-            this.selectedTab = 'notes';
-            this.tabNav.selectedTab = 'notes';
-            this.navigate({ page: 'notes', itemId: id });
-          },
-          onRecovery: (): void => {
-            this.selectedTab = 'notes';
-            this.tabNav.selectedTab = 'notes';
-            this.tabNav.clearTab('notes');
-            this.notesStack.clear();
-            void this.capture.refreshPending(this.getUIContext().getHostContext() as common.UIAbilityContext);
-          },
-        })
-      }
-
       XopcShareIntakeDialog({
         currentConversationId: this.visibleConversationId || this.adaConversationId,
         onExplore: async (value: XopcIncomingShare, targetId: string): Promise<boolean> => await this.exploreShare(value, targetId),
@@ -2654,7 +2622,6 @@ export struct XopcHomeView {
     }.width('100%').height('100%')
       .onAreaChange((_previous: Area, current: Area): void => {
         this.recordingViewportWidth = Number(current.width);
-        this.recordingViewportHeight = Number(current.height);
       })
   }
 }

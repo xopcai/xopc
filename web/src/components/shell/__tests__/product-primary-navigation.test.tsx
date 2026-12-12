@@ -137,6 +137,7 @@ describe('flat product primary navigation', () => {
       '/projects',
       '/calendar',
       '/automations',
+      '/user-model',
       '/capabilities/extensions',
       '/capabilities/skills',
       '/capabilities/connectors',
@@ -145,9 +146,9 @@ describe('flat product primary navigation', () => {
       '/capabilities/channels',
       '/apps',
     ]);
-    // Both Library items (Notes & Files) are already visible, so the Library group heading is omitted in More.
+    // /user-model (Memory) lives in the Library (space) overflow group alongside Work, Capabilities, and Apps.
     const headings = [...document.body.querySelectorAll('[data-nav-popover-list] section > div[id]')].map((el) => el.textContent);
-    expect(headings).toEqual(['Work', 'Capabilities', 'Apps']);
+    expect(headings).toEqual(['Work', 'Library', 'Capabilities', 'Apps']);
   });
 
   it.each([

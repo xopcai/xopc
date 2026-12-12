@@ -213,8 +213,9 @@ describe('self-configuration engine (pillars 1-5)', () => {
       { resumeObjective: 'Generate a cute cat avatar for me', capability: 'image-generation' },
       { conversationId: 'conv-setup', agentId: 'main', canConfigure: true },
     );
-    const setup = started.setup as { id: string; interactionPath: string; resumeObjective?: string };
-    expect(setup.interactionPath).toContain('/configuration/models/');
+    const setup = started.setup as { id: string; interactionPath: string; settingsPath: string; resumeObjective?: string };
+    expect(setup.interactionPath).toBe('/settings/capabilities/models?configure=image&returnTo=%2Fchat%2Fconv-setup');
+    expect(setup.settingsPath).toBe(setup.interactionPath);
     expect(setup.resumeObjective).toBe('Generate a cute cat avatar for me');
 
     const submitted = await setupScenes.submitSecureInput(
@@ -298,11 +299,32 @@ describe('self-configuration engine (pillars 1-5)', () => {
       { mode: 'setup', command: 'start', args: { scene: 'web_search', resumeObjective: 'Search today news' } },
       AbortSignal.timeout(5000),
     );
-    expect(JSON.stringify(setupOut.content)).toContain('/configuration/web_search/');
+    expect(JSON.stringify(setupOut.content)).toContain('/settings/capabilities/search');
 
     const hint = buildSetupRecoveryHint({ scene: 'voice', capability: 'tts', reason: 'TTS disabled' });
     expect(hint.kind).toBe('setup_required');
-    expect(hint.nextAction).toContain('mode: "setup"');
+    expect(hint.settingsPath).toBe('/settings/capabilities/models?configure=speech');
+    expect(hint.nextAction).toContain('/settings/capabilities/models?configure=speech');
+
+    const imageHint = buildSetupRecoveryHint({ scene: 'models', capability: 'image-generation', reason: 'Image model missing' });
+    expect(imageHint.settingsPath).toBe('/settings/capabilities/models?configure=image');
+
+    const channelStart = await setupScenes.command(
+      'channels',
+      'start',
+      { channel: 'weixin' },
+      { conversationId: 'conv-tool', agentId: 'main', canConfigure: true },
+    );
+    expect(channelStart.setup).toMatchObject({
+      interactionPath: '/capabilities/channels/weixin',
+      settingsPath: '/capabilities/channels/weixin',
+    });
+
+    const channelInspect = await selfConfig.inspect('channels');
+    expect(channelInspect.domains[0]).toMatchObject({
+      domain: 'channels',
+      settingsPath: '/capabilities/channels',
+    });
   });
 
   it('requires an authorized conversation for agent-initiated settings changes', async () => {

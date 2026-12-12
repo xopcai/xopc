@@ -6,11 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Note } from '../../../notes/types.js';
 import {
-  completeDiscussionOrganization,
-  createDiscussionCapture,
-  createDiscussionOrganization,
-  updateDiscussionCapture,
-} from '../../../discussions/repository.js';
+  appendNoteRecordingSegment,
+  createNoteRecording,
+  finalizeNoteRecording,
+} from '../../../notes/recordings/repository.js';
 import {
   closeXopcDatabase,
   deleteNoteRecord,
@@ -20,7 +19,7 @@ import {
   listNoteTagSummaries,
   openXopcDatabase,
   resetXopcDatabaseSingletonForTest,
-  syncNoteDiscussionIndex,
+  syncNoteRecordingsIndex,
   upsertNoteRecord,
 } from '../index.js';
 
@@ -113,59 +112,54 @@ describe('sqlite notes repository', () => {
     expect(listNoteRecords({ status: 'trashed' }).items.map((item) => item.id)).toEqual(['note-trashed']);
   });
 
-  it('projects discussion summary, duration, and FTS/CJK search onto voice notes', () => {
+  it('projects multi-clip note recordings transcript, total duration, and FTS/CJK search onto notes', () => {
     upsertNoteRecord({
       id: 'voice-note-1',
       title: 'Q4 架构评审',
-      kind: 'voice',
-      status: 'processed',
+      kind: 'thought',
+      status: 'inbox',
       markdown: '',
       createdAt: 100,
       updatedAt: 200,
       capturedVia: { channel: 'web' },
     });
-    createDiscussionCapture({
-      id: 'disc-1',
-      clientRequestId: 'req-1',
+    const clip1 = createNoteRecording({ noteId: 'voice-note-1', source: 'web', recordedAt: 100 });
+    appendNoteRecordingSegment({
+      recordingId: clip1.id,
+      startedAtMs: 0,
+      endedAtMs: 65_000,
+      text: '我们决定采用 SQLite WAL 双索引架构。',
+    });
+    finalizeNoteRecording({
+      recordingId: clip1.id,
       noteId: 'voice-note-1',
-      source: 'web',
-      status: 'recording',
-      transcriptRevision: 1,
-      recordingStartedAt: 100,
-      createdAt: 100,
-      updatedAt: 100,
-    });
-    updateDiscussionCapture('disc-1', {
-      status: 'completed',
-      durationMs: 125_000,
       audioAttachmentId: 'att-audio-1',
-      canonicalTranscript: '[00:00-00:10] 我们决定采用 SQLite WAL 双索引架构。',
-    });
-    const orgRecord = createDiscussionOrganization({
-      discussionId: 'disc-1',
-      inputTranscriptSha256: 'sha-1',
-      promptVersion: 'v1',
-      modelRef: 'test/model',
-      transcriptRevision: 2,
-    });
-    completeDiscussionOrganization(orgRecord.id, {
-      title: 'Q4 架构评审纪要',
-      summary: '确定了笔记与妙记双索引融合方案。',
-      keyPoints: ['统一 FTS5 索引'],
-      decisions: [{ id: 'd-1', text: '下周上线灰度环境' }],
-      actionItems: [{ id: 'act-1', title: '补齐迁移脚本', owner: 'Alice' }],
-      risks: [],
-      openQuestions: [],
+      durationMs: 65_000,
     });
 
-    syncNoteDiscussionIndex('voice-note-1');
+    const clip2 = createNoteRecording({ noteId: 'voice-note-1', source: 'web', recordedAt: 200 });
+    appendNoteRecordingSegment({
+      recordingId: clip2.id,
+      startedAtMs: 0,
+      endedAtMs: 60_000,
+      text: '下午补充：下周上线灰度环境。',
+    });
+    finalizeNoteRecording({
+      recordingId: clip2.id,
+      noteId: 'voice-note-1',
+      audioAttachmentId: 'att-audio-2',
+      durationMs: 60_000,
+    });
+
+    syncNoteRecordingsIndex('voice-note-1');
 
     const listed = listNoteRecords();
     expect(listed.items[0]).toMatchObject({
       id: 'voice-note-1',
-      snippet: '确定了笔记与妙记双索引融合方案。',
+      voiceAttachmentId: 'att-audio-2',
       voiceDurationSec: 125,
     });
+    expect(listed.items[0]?.snippet).toContain('双索引架构');
     expect(listNoteRecords({ search: '双索引架构' }).items.map((item) => item.id)).toEqual(['voice-note-1']);
     expect(listNoteRecords({ search: '灰度环境' }).items.map((item) => item.id)).toEqual(['voice-note-1']);
   });

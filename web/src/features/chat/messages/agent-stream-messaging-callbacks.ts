@@ -164,11 +164,13 @@ export function createAgentStreamMessagingCallbacks(opts: {
       } else if (!shouldApplyStreamUpdate(chatId)) return;
       store().appendUserMessageIfMissing(chatId, message);
     },
-    onStreamStart: (turnId, startsNewBubble, taskTrigger) => {
+    onStreamStart: (turnId, startsNewBubble, taskTrigger, asyncHandleTrigger) => {
       markChatRunRunning(chatId);
       beforeAssistantDelta();
       if (taskTrigger) store().updateSessionMessages(chatId, (messages) =>
         dedupeTaskTriggerMessages([...messages, { role: 'task', content: [], taskTrigger, turnId, timestamp: Date.now() }]));
+      if (asyncHandleTrigger) store().updateSessionMessages(chatId, (messages) =>
+        dedupeTaskTriggerMessages([...messages, { role: 'task', content: [], asyncHandleTrigger, turnId, timestamp: Date.now() }]));
       store().updateSessionMessages(
         chatId,
         (messages) => claimLatestUnassignedUserTurn(messages, turnId),

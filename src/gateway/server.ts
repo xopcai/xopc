@@ -117,7 +117,7 @@ export class GatewayServer {
             return;
           }
           if (this.service.voiceRealtime.handleUpgrade(req, socket, head)) return;
-          if (ingressMode !== 'p2p' && this.service.discussionLiveStreams.handleUpgrade(req, socket, head)) return;
+          if (this.service.noteRecordingLiveStreams.handleUpgrade(req, socket, head)) return;
           if (this.service.realtime.handleUpgrade(req, socket, head)) return;
           if (
             ingressMode !== 'p2p'

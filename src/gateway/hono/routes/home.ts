@@ -29,8 +29,27 @@ import {
   listConnectorConnections,
 } from '../../../storage/sqlite/index.js';
 import { acknowledgeWorkbenchFollowUp, listUnreadWorkbenchFollowUps } from '../../../proactive-hub/proactivity/one-shot/queries.js';
+import {
+  getLatestDailyBriefing,
+  listActiveConsumedAttentionKeys,
+  listAutonomyPromotions,
+  listProactiveInboxItems,
+  listPulseDigests,
+  clearAttentionConsumption,
+  recordAttentionConsumption,
+  recordProactiveApprovalForAutonomy,
+  recordProactiveRejectionForAutonomy,
+} from '../../../proactive-hub/index.js';
+import { listMatters } from '../../../proactive-hub/matters.js';
+import { getUserProfileSnapshot } from '../../../user-model/profile.js';
 import { getAssistantOwnerId } from '../../security/gateway-principal.js';
 import { HomeQueryService } from '../../../tasks/home-query-service.js';
+import { ProjectOperatingViewService } from '../../../tasks/project-operating-view-service.js';
+import { buildMobileChatStarters, type WelcomeReadinessSnapshot } from '../../../home-intelligence/chat-starters.js';
+import {
+  listPreparedHomeDrafts,
+  preparePrivateDraftForOpportunity,
+} from '../../../home-intelligence/draft-preparer.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import {
   HomeOpportunityActionError,
@@ -51,9 +70,8 @@ export function registerHomeRoutes(authenticated: Hono, deps: AuthenticatedRoute
         ? service.homeIntelligence.getObservation() : undefined });
   });
 
-  authenticated.get('/api/home/welcome-readiness', async (c) => {
+  async function collectWelcomeReadiness(ownerId: string): Promise<WelcomeReadinessSnapshot> {
     const config = service.currentConfig as Config;
-    const ownerId = getAssistantOwnerId(c) ?? 'local-owner';
     const [inspection, notesResult] = await Promise.all([
       inspectSelfConfig(config, { domain: 'all', ownerId }),
       (async () => {
@@ -162,23 +180,193 @@ export function registerHomeRoutes(authenticated: Hono, deps: AuthenticatedRoute
       }
     })();
 
+    return {
+      hasWebSearch: webSearch?.configured === true,
+      hasConnectedTools: hasMcpServers || hasConnectorInstances || hasActiveConnectorConnections,
+      hasChannels: channels?.ready === true || channels?.configured === true || hasCatalogChannelReady,
+      hasVoice: hasRealtimeVoice || hasSttReady || hasExplicitTts,
+      hasBrowser: browser?.configured === true,
+      hasComputer: computer?.configured === true,
+      hasCustomSkills,
+      hasAutomations,
+      hasNotes: (notesResult?.total ?? 0) > 0,
+      hasLocalApps,
+      hasProjects,
+      agentCount,
+    };
+  }
+
+  authenticated.get('/api/home/welcome-readiness', async (c) => {
+    const ownerId = getAssistantOwnerId(c) ?? 'local-owner';
     return c.json({
       ok: true,
-      payload: {
-        hasWebSearch: webSearch?.configured === true,
-        hasConnectedTools: hasMcpServers || hasConnectorInstances || hasActiveConnectorConnections,
-        hasChannels: channels?.ready === true || channels?.configured === true || hasCatalogChannelReady,
-        hasVoice: hasRealtimeVoice || hasSttReady || hasExplicitTts,
-        hasBrowser: browser?.configured === true,
-        hasComputer: computer?.configured === true,
-        hasCustomSkills,
-        hasAutomations,
-        hasNotes: (notesResult?.total ?? 0) > 0,
-        hasLocalApps,
-        hasProjects,
-        agentCount,
-      },
+      payload: await collectWelcomeReadiness(ownerId),
     });
+  });
+
+  authenticated.get('/api/home/starters', async (c) => {
+    const ownerId = getAssistantOwnerId(c) ?? 'local-owner';
+    const rawLocale = c.req.query('locale');
+    const locale: 'zh' | 'en' = rawLocale?.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+    const rawProjectId = c.req.query('projectId')?.trim() || undefined;
+    const rawLimit = Number(c.req.query('limit'));
+    const limit = Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 5 ? rawLimit : 5;
+    const now = Date.now();
+
+    const greeting = (() => {
+      try {
+        const profile = getUserProfileSnapshot();
+        return { callName: profile.callName, timezone: profile.timezone };
+      } catch {
+        return {};
+      }
+    })();
+
+    const projectNameLookup = (projectId: string): string | undefined => {
+      try {
+        return service.projects?.getWithDetails?.(projectId)?.name ?? service.projects?.get?.(projectId)?.name;
+      } catch {
+        return undefined;
+      }
+    };
+
+    const projectOperatingView = (() => {
+      if (!rawProjectId || !service.projects) return undefined;
+      try {
+        return new ProjectOperatingViewService(service.projects).get(rawProjectId);
+      } catch {
+        return undefined;
+      }
+    })();
+
+    const advisor = (() => {
+      try {
+        return service.homeIntelligence?.getAdvisor?.(locale);
+      } catch {
+        return undefined;
+      }
+    })();
+
+    const proactiveItems = (() => {
+      try {
+        return listProactiveInboxItems(ownerId, { includeActed: false, limit: 12 });
+      } catch {
+        return [];
+      }
+    })();
+
+    const pulseDigests = (() => {
+      if (rawProjectId) return [];
+      try {
+        return listPulseDigests(ownerId);
+      } catch {
+        return [];
+      }
+    })();
+
+    const matters = (() => {
+      try {
+        return listMatters(ownerId, { includeClosed: false });
+      } catch {
+        return [];
+      }
+    })();
+
+    const latestBriefing = (() => {
+      if (rawProjectId) return undefined;
+      try {
+        return getLatestDailyBriefing(ownerId, now);
+      } catch {
+        return undefined;
+      }
+    })();
+
+    const preparedDrafts = (() => {
+      try {
+        return new Map(listPreparedHomeDrafts(ownerId, now).map((draft) => [draft.opportunityId, draft]));
+      } catch {
+        return undefined;
+      }
+    })();
+
+    const pendingPromotions = (() => {
+      if (rawProjectId) return [];
+      try {
+        return listAutonomyPromotions(ownerId, { status: 'pending' });
+      } catch {
+        return [];
+      }
+    })();
+
+    const consumedKeys = listActiveConsumedAttentionKeys(ownerId, now);
+
+    const preliminary = buildMobileChatStarters({
+      locale,
+      now,
+      limit,
+      projectId: rawProjectId,
+      projectName: rawProjectId ? projectNameLookup(rawProjectId) : undefined,
+      projectOperatingView,
+      greeting,
+      advisor,
+      proactiveItems,
+      pulseDigests,
+      latestBriefing,
+      preparedDrafts,
+      pendingPromotions,
+      consumedKeys,
+      matters,
+      projectNameLookup,
+    });
+
+    if (rawProjectId || preliminary.cards.length > 0 || preliminary.clarification) {
+      return c.json({ ok: true, payload: preliminary });
+    }
+
+    const readiness = await collectWelcomeReadiness(ownerId).catch(() => undefined);
+    const payload = buildMobileChatStarters({
+      locale,
+      now,
+      limit,
+      greeting,
+      advisor,
+      proactiveItems,
+      pulseDigests,
+      latestBriefing,
+      preparedDrafts,
+      pendingPromotions,
+      consumedKeys,
+      matters,
+      readiness,
+      projectNameLookup,
+    });
+    return c.json({ ok: true, payload });
+  });
+
+  authenticated.get('/api/home/drafts', (c) => {
+    const ownerId = getAssistantOwnerId(c) ?? 'local-owner';
+    return c.json({ ok: true, payload: { drafts: listPreparedHomeDrafts(ownerId) } });
+  });
+
+  authenticated.post('/api/home/opportunities/:id/prepare-draft', deps.strictRateLimitMiddleware, async (c) => {
+    const ownerId = getAssistantOwnerId(c) ?? 'local-owner';
+    const rawLocale = c.req.query('locale');
+    const locale: 'zh' | 'en' = rawLocale?.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+    const opportunityId = c.req.param('id');
+    const advisor = service.homeIntelligence?.getAdvisor?.(locale);
+    const opportunity = advisor?.state === 'ready'
+      ? [advisor.primary, ...advisor.alternatives].find((item) => item.id === opportunityId)
+      : undefined;
+    if (!opportunity) {
+      return c.json({ ok: false, error: 'Home opportunity is unavailable' }, 404);
+    }
+    const draft = await preparePrivateDraftForOpportunity({
+      ownerId,
+      opportunity,
+      locale,
+      force: true,
+    });
+    return c.json({ ok: true, payload: draft }, 201);
   });
 
   authenticated.get('/api/home/follow-ups',(c)=>c.json({items:service.homeIntelligence.followUps.list()}));
@@ -268,7 +456,31 @@ export function registerHomeRoutes(authenticated: Hono, deps: AuthenticatedRoute
     const parsed = HomeOpportunityActionRequestSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return c.json({ ok: false, error: 'Invalid opportunity action' }, 400);
     try {
-      return c.json(service.homeIntelligence.act(c.req.param('id'), parsed.data));
+      const opportunityId = c.req.param('id');
+      const ownerId = getAssistantOwnerId(c) ?? 'local-owner';
+      const advisorBefore = (() => {
+        try { return service.homeIntelligence.getAdvisor(); } catch { return undefined; }
+      })();
+      const matchedOpp = advisorBefore?.state === 'ready'
+        ? [advisorBefore.primary, ...advisorBefore.alternatives].find((item) => item.id === opportunityId)
+        : undefined;
+      const result = service.homeIntelligence.act(opportunityId, parsed.data);
+      const receipt = recordAttentionConsumption(ownerId, {
+        itemKey: `opportunity:${opportunityId}`,
+        surface: 'workbench',
+        action: 'consumed',
+      });
+      service.emit?.('proactive.attention.synced', receipt);
+      if (matchedOpp && (result.outcome === 'task' || result.outcome === 'chat_draft')) {
+        recordProactiveApprovalForAutonomy({
+          ownerId,
+          kind: matchedOpp.kind,
+          projectId: matchedOpp.projectId,
+          title: matchedOpp.title,
+          risk: matchedOpp.risk,
+        });
+      }
+      return c.json(result);
     } catch (error) {
       if (error instanceof HomeOpportunityNotFoundError) return c.json({ ok: false, error: error.message }, 404);
       if (error instanceof ObservationConflictError || error instanceof HomeOpportunityActionError || (error instanceof Error && error.message.includes('stale'))) {
@@ -282,7 +494,35 @@ export function registerHomeRoutes(authenticated: Hono, deps: AuthenticatedRoute
     const parsed = HomeOpportunityFeedbackRequestSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return c.json({ ok: false, error: 'Invalid opportunity feedback' }, 400);
     try {
-      service.homeIntelligence.feedback(c.req.param('id'), parsed.data);
+      const opportunityId = c.req.param('id');
+      const ownerId = getAssistantOwnerId(c) ?? 'local-owner';
+      const advisorBefore = (() => {
+        try { return service.homeIntelligence.getAdvisor(); } catch { return undefined; }
+      })();
+      const matchedOpp = advisorBefore?.state === 'ready'
+        ? [advisorBefore.primary, ...advisorBefore.alternatives].find((item) => item.id === opportunityId)
+        : undefined;
+      service.homeIntelligence.feedback(opportunityId, parsed.data);
+      const syncAction = parsed.data.kind === 'snoozed'
+        ? 'snoozed'
+        : parsed.data.kind === 'already_done'
+          ? 'done'
+          : 'muted';
+      const receipt = recordAttentionConsumption(ownerId, {
+        itemKey: `opportunity:${opportunityId}`,
+        surface: 'workbench',
+        action: syncAction,
+        ...(parsed.data.snoozedUntil ? { untilMs: parsed.data.snoozedUntil } : {}),
+      });
+      service.emit?.('proactive.attention.synced', receipt);
+      if (matchedOpp && (parsed.data.kind === 'irrelevant' || parsed.data.kind === 'less_like_this')) {
+        recordProactiveRejectionForAutonomy({
+          ownerId,
+          kind: matchedOpp.kind,
+          projectId: matchedOpp.projectId,
+          title: matchedOpp.title,
+        });
+      }
       return c.json({ ok: true });
     } catch (error) {
       if (error instanceof HomeOpportunityNotFoundError) return c.json({ ok: false, error: error.message }, 404);
@@ -296,8 +536,18 @@ export function registerHomeRoutes(authenticated: Hono, deps: AuthenticatedRoute
   authenticated.post('/api/home/opportunities/:id/feedback/undo', deps.strictRateLimitMiddleware, async (c) => {
     const parsed = HomeOpportunityFeedbackUndoRequestSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return c.json({ ok: false, error: 'Invalid feedback undo request' }, 400);
+    const opportunityId = c.req.param('id');
+    const ownerId = getAssistantOwnerId(c) ?? 'local-owner';
     try {
-      service.homeIntelligence.undoFeedback(c.req.param('id'), parsed.data.idempotencyKey);
+      service.homeIntelligence.undoFeedback(opportunityId, parsed.data.idempotencyKey);
+      const cleared = clearAttentionConsumption(ownerId, `opportunity:${opportunityId}`);
+      if (cleared) {
+        service.emit?.('proactive.attention.synced', {
+          itemKey: `opportunity:${opportunityId}`,
+          surface: 'workbench',
+          action: 'restored',
+        });
+      }
       return c.json({ ok: true });
     } catch (error) {
       if (error instanceof Error) return c.json({ ok: false, error: error.message }, 409);

@@ -79,6 +79,9 @@ describe('AsyncHandlesBar', () => {
     mocked.state.activeCount = 2;
 
     await act(async () => root.render(<AsyncHandlesBar conversationId="conv-1" />));
+    const bar = container.querySelector('[data-testid="async-handles-bar"]');
+    expect(bar?.className).toContain('bg-surface-overlay');
+    expect(bar?.className).not.toMatch(/bg-surface-\d|bg-surface-overlay\//);
     expect(container.textContent).toContain('2 background tasks running');
     expect(container.textContent).toContain('pnpm test');
     expect(container.textContent).toContain('research: pricing');

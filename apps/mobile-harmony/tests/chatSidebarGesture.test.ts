@@ -66,7 +66,7 @@ describe('chat sidebar swipe', () => {
     expect(sessions).toContain('if (this.entry.task) this.onOpenTask(this.entry.task.taskId);\n        }, SEGMENTED_PAGE_TAP_SLOP_VP)');
     expect(sessions).toContain('.onClick((): void => { if (this.entry.session) this.onOpen(this.entry.session); }, SEGMENTED_PAGE_TAP_SLOP_VP)');
     expect(sessions).toContain('onOpen: (): void => { this.chooseGroup(group); }');
-    expect(notes).toContain('.onClick((): void => { this.recoveriesOpen = !this.recoveriesOpen; }, SEGMENTED_PAGE_TAP_SLOP_VP)');
+    expect(notes).toContain('else this.openNote(item.id);\n              }, SEGMENTED_PAGE_TAP_SLOP_VP)');
     expect(library).toContain('.onClick((): void => { void this.open(item.id, item); }, SEGMENTED_PAGE_TAP_SLOP_VP)');
     expect(segmented).toContain('handler.tag(SEGMENTED_PAGE_RIGHT_PAN_TAG)');
     expect(home).toContain('shouldYieldSidebarPanToTag(recognizer.getTag())');

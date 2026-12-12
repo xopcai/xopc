@@ -26,6 +26,10 @@ import { assistantVisibleMessage } from '@/features/chat/messages/assistant-visi
 import { BrowserActivityCard } from '@/features/chat/messages/browser-activity-card';
 import { CloudEndpointTurnCards } from '@/features/chat/messages/cloud-endpoint-turn-cards';
 import { ChunkedContent } from '@/features/chat/messages/message-content-renderer';
+import {
+  extractMemoryReceiptsFromBlocks,
+  MemoryReceiptPills,
+} from '@/features/memory-v2/memory-receipt-pills';
 import { MessageContextAttachments } from '@/features/chat/messages/message-context-attachments';
 import { shouldShowAssistantWorkLog } from '@/features/chat/messages/message-row-visibility';
 import type {
@@ -38,6 +42,7 @@ import type {
 } from '@/features/chat/messages/messages.types';
 import { ProactiveProvenanceTail } from '@/features/chat/messages/proactive-provenance-tail';
 import { usesConversationText } from '@/features/chat/messages/assistant-text-surface';
+import { AsyncHandleTriggerCard } from '@/features/chat/messages/async-handle-trigger-card';
 import { TaskTriggerCard } from '@/features/chat/messages/task-trigger-card';
 import { useMessageStepLabels } from '@/features/chat/messages/use-message-step-labels';
 import {
@@ -59,6 +64,7 @@ export const MessageBubble = memo(function MessageBubble({
   message: rawMessage,
   personal = false,
   followUpTrigger,
+  followUpAsyncHandleTrigger,
   authToken,
   conversationId,
   externalAgentId,
@@ -88,6 +94,7 @@ export const MessageBubble = memo(function MessageBubble({
   message: Message;
   personal?: boolean;
   followUpTrigger?: NonNullable<Message['taskTrigger']>;
+  followUpAsyncHandleTrigger?: NonNullable<Message['asyncHandleTrigger']>;
   authToken?: string;
   conversationId?: string | null;
   externalAgentId?: string;
@@ -443,6 +450,7 @@ export const MessageBubble = memo(function MessageBubble({
           <span className="sr-only">{roleLabel}</span>
 
           {followUpTrigger ? <TaskTriggerCard trigger={followUpTrigger} /> : null}
+          {followUpAsyncHandleTrigger ? <AsyncHandleTriggerCard trigger={followUpAsyncHandleTrigger} /> : null}
 
           {isUser && showMeta ? (
             <div className="mb-2 flex w-full min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-0.5 text-xs">
@@ -504,6 +512,13 @@ export const MessageBubble = memo(function MessageBubble({
               ) : null}
 
               {personal ? assistantStepsBlock : null}
+
+              {isAssistant ? (
+                <MemoryReceiptPills
+                  receipts={extractMemoryReceiptsFromBlocks(message.content)}
+                  zh={language === 'zh'}
+                />
+              ) : null}
 
               {(displayForFlow?.length ?? 0) > 0 ? (
                 <>

@@ -1,4 +1,5 @@
 import { listAgentEntries, resolveDefaultAgentId } from '../../agent/agent-scope.js';
+import { inferMemorySensitivity } from '../../agent/memory/sensitivity.js';
 import { weixinPrivateIdentity } from '../../agent/mcp/weixin-setup-scope.js';
 import type { AgentService } from '../../agent/service.js';
 import type { AutomationAction } from '../../automations/domain/types.js';
@@ -29,19 +30,31 @@ import {
 } from '../../knowledge/index.js';
 import { listKnowledgeItems } from '../../knowledge-memory/index.js';
 import { runMemoryMaintenance } from '../../memory-maintenance/index.js';
+import { runDreamingConsolidation } from '../../memory-store/index.js';
 import type { NotificationService } from '../../notifications/service.js';
 import { reconcileProactivityAutomation } from '../../proactive-hub/proactivity/automation.js';
-import { ProactivityService } from '../../proactive-hub/proactivity/service.js';
+import { listInterestCandidates, userText } from '../../proactive-hub/proactivity/repository.js';
+import { ProactivityService, type ProactiveOutreachNotificationDetails } from '../../proactive-hub/proactivity/service.js';
 import { getAssistant, resolveAssistantOwnerId } from '../../assistant/repository.js';
 import {
+  CalendarTemporalSignalProducer,
+  collectReadOnlyInvestigationContext,
   collectSignalReadOnlyContext,
+  generateDailyBriefing,
+  listBufferedDigestCandidates,
   LocalEnvironmentSignalProducer,
   MatterInvestigatorService,
   ProactiveHubService,
   reconcileProactivePulseAutomations,
   WebWatchSignalProducer,
   type ProactiveItem,
+  type WatchedFolderDescriptor,
 } from '../../proactive-hub/index.js';
+import { getProactivitySettings } from '../../proactive-hub/proactivity/settings.js';
+import {
+  isOpportunityEligibleForPrivateDraft,
+  preparePrivateDraftForOpportunity,
+} from '../../home-intelligence/draft-preparer.js';
 import type { ProjectService } from '../../projects/index.js';
 import type { RealtimeRuntime } from '../../realtime/runtime.js';
 import { resolveAgentMainConversationId } from '../../routing/agent-session-key.js';
@@ -49,10 +62,12 @@ import { getDefaultAgentId } from '../../routing/resolve-route.js';
 import type { SessionIndex } from '../../session/index.js';
 import { onSessionTranscriptUpdate } from '../../session/transcript-events.js';
 import { getSessionMetadata, listSessionMetadata } from '../../storage/sqlite/session-repository.js';
+import { readCurrentTranscriptId } from '../../storage/sqlite/session-instance-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { TaskApplicationService, TaskRepository } from '../../tasks/index.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import { resolveKnowledgeReadPolicy } from '../../user-context/config.js';
+import { getUserProfileSnapshot } from '../../user-model/profile.js';
 import { createLogger } from '../../utils/logger.js';
 import type { VoiceRealtimeRuntime } from '../../voice/realtime/runtime.js';
 import type { WorkDiscoveryService } from '../../work-discovery/service.js';
@@ -64,6 +79,110 @@ import type { GatewayStartupTrace } from '../startup-trace.js';
 import type { GatewayAgentRunner } from './agent-runner.js';
 
 const log = createLogger('Gateway:ProactiveAutomation');
+
+export function resolveHomeIntelligenceLocale(config: Config): 'zh' | 'en' {
+  try {
+    const profileLocale = getUserProfileSnapshot().locale?.trim().toLowerCase();
+    if (profileLocale?.startsWith('zh')) return 'zh';
+    if (profileLocale?.startsWith('en')) return 'en';
+  } catch {
+    // Fall back to config or runtime locale when user model is unavailable.
+  }
+  const responseLanguage = config.userContext.preferences.responseLanguage;
+  if (responseLanguage.toLowerCase().startsWith('zh')) return 'zh';
+  if (responseLanguage.toLowerCase().startsWith('en')) return 'en';
+  try {
+    const runtimeLocale = Intl.DateTimeFormat().resolvedOptions().locale.toLowerCase();
+    if (runtimeLocale.startsWith('zh')) return 'zh';
+  } catch {
+    // Ignore Intl errors in constrained environments.
+  }
+  return 'en';
+}
+
+function isSafeHomeExcerpt(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  const sensitivity = inferMemorySensitivity(trimmed);
+  return sensitivity !== 'secret' && sensitivity !== 'regulated';
+}
+
+function readRecentSessionExcerpt(conversationId: string): string | undefined {
+  try {
+    const db = getSqliteDatabase();
+    const transcriptId = readCurrentTranscriptId(db, conversationId);
+    if (!transcriptId) return undefined;
+    const rows = db.prepare(`
+      SELECT payload_json
+      FROM transcript_entries
+      WHERE transcript_id = ? AND role IN ('user', 'assistant')
+      ORDER BY seq DESC
+      LIMIT 4
+    `).all(transcriptId) as Array<{ payload_json: string }>;
+    const snippets: string[] = [];
+    for (const row of rows.reverse()) {
+      const parsed = JSON.parse(row.payload_json) as { role?: string; content?: unknown };
+      const text = userText(parsed).replace(/\s+/gu, ' ').trim();
+      if (!text || !isSafeHomeExcerpt(text)) continue;
+      snippets.push(text.slice(0, 140));
+    }
+    if (!snippets.length) return undefined;
+    return snippets.slice(-2).join(' / ').slice(0, 320);
+  } catch {
+    return undefined;
+  }
+}
+
+function listRecentNotesForHome(): Array<{ id: string; title: string; snippet?: string; updatedAt: number }> {
+  try {
+    const db = getSqliteDatabase();
+    const rows = db.prepare(`
+      SELECT note_id, title, snippet, updated_at
+      FROM notes
+      WHERE status IN ('inbox', 'processed')
+      ORDER BY updated_at DESC
+      LIMIT 8
+    `).all() as Array<{ note_id: string; title: string | null; snippet: string | null; updated_at: number }>;
+    return rows.flatMap((row) => {
+      const title = (row.title ?? '').trim();
+      const snippet = (row.snippet ?? '').replace(/\s+/gu, ' ').trim();
+      const combined = `${title} ${snippet}`.trim();
+      if (!combined || !isSafeHomeExcerpt(combined)) return [];
+      return [{
+        id: row.note_id,
+        title: title || snippet.slice(0, 60),
+        ...(snippet ? { snippet: snippet.slice(0, 320) } : {}),
+        updatedAt: row.updated_at,
+      }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+function listHighConfidenceInterestsForHome(
+  ownerId: string,
+  config: Config,
+): Array<{ id: string; subject: string; summary: string; updatedAt: number; expiresAt: number }> {
+  try {
+    const personal = getAssistant(ownerId);
+    if (!personal || !resolveUserContextSessionAccess(config, personal.conversationId).userModel) {
+      return [];
+    }
+    return listInterestCandidates(personal.conversationId)
+      .filter((item) => item.status === 'candidate' && item.independentDays >= 2)
+      .filter((item) => isSafeHomeExcerpt(`${item.subject} ${item.summary}`))
+      .map((item) => ({
+        id: item.id,
+        subject: item.subject,
+        summary: item.summary,
+        updatedAt: item.lastSupportedAt,
+        expiresAt: item.expiresAt,
+      }));
+  } catch {
+    return [];
+  }
+}
 
 export interface GatewayProactiveAutomationDeps {
   getConfig: () => Config;
@@ -88,6 +207,7 @@ export class GatewayProactiveAutomationCoordinator {
   readonly personalProactivity: ProactivityService;
   readonly proactiveHub: ProactiveHubService;
   readonly localSignalProducer: LocalEnvironmentSignalProducer;
+  readonly calendarSignalProducer: CalendarTemporalSignalProducer;
   readonly webWatchProducer: WebWatchSignalProducer;
   readonly matterInvestigator: MatterInvestigatorService;
 
@@ -109,8 +229,22 @@ export class GatewayProactiveAutomationCoordinator {
     this.personalProactivity = new ProactivityService({
       getConfig: () => this.deps.getConfig(),
       isAvailable: isConversationAvailable,
-      notify: (conversationId, outreachId) => {
+      notify: (conversationId, outreachId, details) => {
         this.deps.emit('session.transcript_updated', { key: conversationId, outreachId });
+        if (details?.text) {
+          const personal = getAssistant(resolveAssistantOwnerId());
+          this.deps.emit('assistant.reply.delivered', {
+            conversationId,
+            deliveryId: `reply:proactive:${outreachId}`,
+            text: details.text,
+            ...(personal?.displayName ? { displayName: personal.displayName } : {}),
+          });
+          if (details.authority === 'user_explicit') {
+            void this.deliverPersonalOutreachWeixin(conversationId, outreachId, details).catch((err) => {
+              log.debug({ err, outreachId, phase: 'proactive_personal_weixin' }, 'Skipped companion Weixin proactive alert');
+            });
+          }
+        }
       },
       onFollowUpUpdated: (change) => {
         this.deps.emit('proactivity.follow_up.updated', change);
@@ -119,6 +253,13 @@ export class GatewayProactiveAutomationCoordinator {
       onBeforePublishOneShot: (info) => {
         this.proactiveHub.retireCoveredTaskWait(info.taskId, info.waitId, info.now);
       },
+      investigateReadOnly: (thread, existing, now) => collectReadOnlyInvestigationContext({
+        ownerId: thread.owner_id,
+        thread,
+        config: this.deps.getConfig(),
+        existing,
+        now,
+      }),
     });
 
     this.proactiveHub = new ProactiveHubService({
@@ -210,6 +351,31 @@ export class GatewayProactiveAutomationCoordinator {
       ingestEvent: (event) => {
         this.ingestAutomationEvent(event);
       },
+      extraFolders: (): readonly WatchedFolderDescriptor[] => {
+        try {
+          return this.deps.projects
+            .list({ status: ['active', 'planned'], limit: 25 })
+            .items
+            .flatMap((project) => {
+              const dir = (project.effectiveWorkspaceRoot ?? project.workspaceRoot)?.trim();
+              if (!dir) return [];
+              return [{
+                id: `project:${project.id}`,
+                path: dir,
+                label: project.name,
+                projectId: project.id,
+              }];
+            });
+        } catch {
+          return [];
+        }
+      },
+    });
+
+    this.calendarSignalProducer = new CalendarTemporalSignalProducer({
+      ingestEvent: (event) => {
+        this.ingestAutomationEvent(event);
+      },
     });
 
     this.webWatchProducer = new WebWatchSignalProducer({
@@ -266,13 +432,35 @@ export class GatewayProactiveAutomationCoordinator {
             : { scopes: [], contentSources: [] };
         },
         sessions: () => listSessionMetadata({ limit: 50, excludeArchived: true }).items,
+        sessionExcerpt: (conversationId) => {
+          const cfg = this.deps.getConfig();
+          if (!resolveUserContextSessionAccess(cfg, conversationId).crossSessionHistory) return undefined;
+          return readRecentSessionExcerpt(conversationId);
+        },
+        notes: () => listRecentNotesForHome(),
+        interests: () => listHighConfidenceInterestsForHome(resolveAssistantOwnerId(), this.deps.getConfig()),
       }),
       generator: new HomeAdviceGenerator(() => this.deps.getConfig()),
       capabilities: () => homeCapabilities.inventory(),
       resolveCapabilities: (requirements, options) => homeCapabilities.resolve(requirements, options),
-      publish: (type, payload) => this.deps.realtime.broker.publish('gateway', type, payload),
+      publish: (type, payload) => {
+        this.deps.realtime.broker.publish('gateway', type, payload);
+        if (type === 'home.advisor.updated') {
+          const locale = resolveHomeIntelligenceLocale(this.deps.getConfig());
+          const advisor = this.homeIntelligenceHost?.getAdvisor(locale);
+          if (advisor?.state === 'ready' && isOpportunityEligibleForPrivateDraft(advisor.primary)) {
+            void preparePrivateDraftForOpportunity({
+              ownerId: resolveAssistantOwnerId(),
+              opportunity: advisor.primary,
+              locale,
+            }).catch((err) => {
+              log.debug({ err, opportunityId: advisor.primary.id, phase: 'draft_first_prepare' }, 'Skipped automatic private draft preparation');
+            });
+          }
+        }
+      },
       notifyOpportunity: (payload) => this.deps.emit('home.opportunity.ready', payload),
-      locale: () => 'en',
+      locale: () => resolveHomeIntelligenceLocale(this.deps.getConfig()),
       enabled: () => {
         const cfg = this.deps.getConfig();
         return cfg.userContext.enabled && cfg.userContext.homeIntelligence.enabled;
@@ -461,6 +649,7 @@ export class GatewayProactiveAutomationCoordinator {
   }): { summary: string } {
     if (input.capability === 'proactivity.tick') {
       this.localSignalProducer.scanOnce();
+      this.calendarSignalProducer.scanOnce();
       void this.webWatchProducer.scanDue().catch((err) => {
         log.debug({ err, phase: 'web_watch_scan' }, 'Deferred web watch scan');
       });
@@ -472,8 +661,49 @@ export class GatewayProactiveAutomationCoordinator {
       return { summary: 'Personal attention and proactive hub checks queued' };
     }
     if (input.capability === 'proactive.pulse.flush') {
+      const ownerId = resolveAssistantOwnerId();
+      // Snapshot buffered digest signals BEFORE flushDigest() drains them so the daily briefing includes them.
+      const bufferedDigestItems = listBufferedDigestCandidates(ownerId);
       const digest = this.proactiveHub.flushDigest();
-      return { summary: digest ? `Pulse digest created: ${digest.id}` : 'Pulse digest buffer was empty' };
+      const settings = getProactivitySettings(ownerId);
+      const locale = resolveHomeIntelligenceLocale(this.deps.getConfig());
+      let localHour = new Date().getUTCHours();
+      try {
+        localHour = Number(new Intl.DateTimeFormat('en-GB', {
+          timeZone: settings.timezone,
+          hour: '2-digit',
+          hourCycle: 'h23',
+        }).format(Date.now()));
+      } catch {
+        // Fall back to UTC hour if settings.timezone is an invalid IANA string.
+      }
+      const window = localHour < 14 ? 'morning' : 'evening';
+      const advisor = (() => {
+        try { return this.homeIntelligenceHost?.getAdvisor(locale); } catch { return undefined; }
+      })();
+      const briefing = generateDailyBriefing({
+        ownerId,
+        window,
+        locale,
+        timezone: settings.timezone,
+        advisor,
+        bufferedDigestItems,
+      });
+      if (briefing) {
+        this.deps.emit('proactive.briefing.ready', {
+          briefingId: briefing.id,
+          window: briefing.window,
+          headline: briefing.headline,
+          itemCount: briefing.itemCount,
+        });
+      }
+      return {
+        summary: briefing
+          ? `Daily briefing (${briefing.window}) ready: ${briefing.id}${digest ? ` + pulse digest ${digest.id}` : ''}`
+          : digest
+            ? `Pulse digest created: ${digest.id}`
+            : 'Daily briefing and pulse digest buffer were empty',
+      };
     }
     if (input.capability === 'home.advisor.refresh') {
       const generationId = this.homeIntelligence.requestRefresh('scheduled_refresh', `automation:${input.runId}`);
@@ -492,6 +722,16 @@ export class GatewayProactiveAutomationCoordinator {
       evidenceThreshold: maintenance.evidenceThreshold,
     });
     if ((jobType === 'daily_reconciliation' || jobType === 'weekly_knowledge') && !result.skipped) {
+      void runDreamingConsolidation({
+        config,
+        agentId: resolveDefaultAgentId(),
+        trigger: 'scheduled',
+      }).then((dream) => {
+        this.deps.emit('memory.dreaming.completed', dream);
+      }).catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        log.warn({ err, jobType }, `Scheduled Dreaming 2.0 consolidation failed: ${message}`);
+      });
       void synthesizeConnectedSources({
         config,
         agentId: resolveDefaultAgentId(),
@@ -510,6 +750,28 @@ export class GatewayProactiveAutomationCoordinator {
 
   ingestAutomationEvent(event: AutomationEvent, options?: { targetAutomationIds?: string[] }) {
     return this.deps.automationService.ingestEvent(event, options?.targetAutomationIds);
+  }
+
+  private async deliverPersonalOutreachWeixin(
+    conversationId: string,
+    outreachId: string,
+    details: ProactiveOutreachNotificationDetails,
+  ): Promise<void> {
+    const destination = weixinPrivateIdentity(conversationId, this.deps.getConfig());
+    if (!destination) return;
+    const prefix = details.subject?.trim() ? `【跟进提醒 · ${details.subject.trim()}】\n` : '【跟进提醒】\n';
+    await this.deps.channelManager.send({
+      channel: 'weixin',
+      chat_id: destination.peerId,
+      content: `${prefix}${details.text}`.slice(0, 2000),
+      type: 'message',
+      metadata: {
+        accountId: destination.accountId,
+        conversationId,
+        outreachId,
+        strictWeixinIdentity: true,
+      },
+    }, { skipPersist: true, requireDelivery: true });
   }
 
   private async deliverTierSWeixinAlert(conversationId: string, item: ProactiveItem): Promise<void> {

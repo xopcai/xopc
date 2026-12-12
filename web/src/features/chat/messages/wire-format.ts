@@ -48,6 +48,7 @@ export interface WireMessage {
   usage?: unknown;
   metadata?: unknown;
   taskTrigger?: unknown;
+  asyncHandleTrigger?: unknown;
   timestamp?: string | number;
   tool_call_id?: string;
   toolCallId?: string;

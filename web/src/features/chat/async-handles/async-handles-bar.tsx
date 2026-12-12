@@ -68,7 +68,7 @@ export function AsyncHandlesBar({ conversationId, onResumePrompt }: AsyncHandles
 
   return (
     <div
-      className="mb-2 rounded-xl border border-edge bg-surface-2/80 text-xs text-fg"
+      className="mb-2 rounded-xl border border-edge bg-surface-overlay text-xs text-fg shadow-surface"
       data-testid="async-handles-bar"
     >
       <div className="flex items-center justify-between gap-2 px-3 py-2">
@@ -95,7 +95,7 @@ export function AsyncHandlesBar({ conversationId, onResumePrompt }: AsyncHandles
           type="button"
           onClick={() => setExpanded((value) => !value)}
           aria-label={expanded ? t.collapse : t.expand}
-          className="rounded-md p-1 text-fg-muted transition-colors hover:bg-surface-3 hover:text-fg"
+          className="rounded-md p-1 text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
         >
           {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
         </button>
@@ -108,7 +108,7 @@ export function AsyncHandlesBar({ conversationId, onResumePrompt }: AsyncHandles
             type="button"
             onClick={dismissError}
             aria-label={t.dismiss}
-            className="shrink-0 rounded p-0.5 hover:bg-surface-3"
+            className="shrink-0 rounded p-0.5 hover:bg-surface-hover"
           >
             <X className="h-3 w-3" />
           </button>
@@ -128,7 +128,7 @@ export function AsyncHandlesBar({ conversationId, onResumePrompt }: AsyncHandles
                   ) : (
                     <Bot className="h-3.5 w-3.5 shrink-0 text-accent" />
                   )}
-                  <span className="shrink-0 rounded border border-edge bg-surface-1 px-1.5 py-0.5 text-[10px] text-fg-muted">
+                  <span className="shrink-0 rounded border border-edge bg-surface-grouped px-1.5 py-0.5 text-[10px] text-fg-muted">
                     {handle.kind === 'command' ? t.commandKind : t.subagentKind}
                   </span>
                   <span className="min-w-0 truncate text-fg" title={handle.label}>
@@ -141,7 +141,7 @@ export function AsyncHandlesBar({ conversationId, onResumePrompt }: AsyncHandles
                     type="button"
                     disabled={busy}
                     onClick={() => void cancelHandle(handle.id)}
-                    className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface-1 px-2 py-0.5 text-[11px] font-medium text-fg-muted transition-colors hover:border-red-500/40 hover:text-red-500 disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface-panel px-2 py-0.5 text-[11px] font-medium text-fg-muted transition-colors hover:border-red-500/40 hover:bg-surface-hover hover:text-red-500 disabled:opacity-50"
                   >
                     {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Square className="h-2.5 w-2.5 fill-current" />}
                     <span>{t.cancel}</span>
@@ -194,7 +194,7 @@ export function AsyncHandlesBar({ conversationId, onResumePrompt }: AsyncHandles
                     disabled={busy}
                     onClick={() => void dismissHandle(handle.id)}
                     aria-label={t.dismiss}
-                    className="rounded-md p-1 text-fg-muted transition-colors hover:bg-surface-3 hover:text-fg disabled:opacity-50"
+                    className="rounded-md p-1 text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg disabled:opacity-50"
                   >
                     {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <X className="h-3 w-3" />}
                   </button>

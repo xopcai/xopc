@@ -98,88 +98,70 @@ struct NoteConversationEnvelope: Decodable, Sendable {
     let conversationId: String
 }
 
-struct DiscussionCaptureSettings: Decodable, Sendable {
-    let consentPolicyVersion: Int
-    let consentAcknowledgedAt: Int64?
-}
-
-struct DiscussionDetail: Decodable, Sendable {
-    let discussion: DiscussionCapture
-    let note: NoteDetail
-    let transcript: DiscussionTranscript
-    let recordingJob: DiscussionRecordingJob?
-    var organization: DiscussionOrganizationRecord?
-}
-
-struct DiscussionOrganizationRecord: Decodable, Sendable {
-    let status: String
-    let organization: DiscussionOrganization?
-}
-
-struct DiscussionOrganization: Decodable, Sendable {
-    let summary: String
-    let keyPoints: [String]
-    let decisions: [DiscussionFact]
-    let actionItems: [DiscussionActionItem]
-    let risks: [DiscussionFact]
-    let openQuestions: [DiscussionFact]
-}
-
-struct DiscussionFact: Decodable, Identifiable, Sendable {
-    let id: String
-    let text: String
-    let ignored: Bool?
-}
-
-struct DiscussionActionItem: Decodable, Identifiable, Sendable {
-    let id: String
-    let title: String
-    let ignored: Bool?
-}
-
-struct DiscussionCapture: Decodable, Sendable {
-    let id: String
-    let noteId: String
-    let status: String
-    let durationMs: Int64?
-    let audioAttachmentId: String?
-    let failureStage: String?
-    let failureMessage: String?
-    let updatedAt: Int64
-}
-
-struct DiscussionTranscript: Decodable, Sendable {
-    let revision: Int
-    let segments: [DiscussionTranscriptSegment]
-    let text: String
-    let stats: DiscussionTranscriptStats
-}
-
-struct DiscussionTranscriptSegment: Decodable, Identifiable, Sendable {
+struct NoteRecordingSegment: Codable, Equatable, Identifiable, Sendable {
     let sequence: Int
-    let status: String
-    var startedAtMs: Int64?
-    let rawText: String?
-    let displayText: String?
+    let startedAtMs: Int64
+    let endedAtMs: Int64
+    let text: String
     let speakerLabel: String?
-    let lastError: String?
 
     var id: Int {
         sequence
     }
 }
 
-struct DiscussionTranscriptStats: Decodable, Sendable {
-    let expected: Int?
-    let uploaded: Int
-    let transcribing: Int
-    let confirmed: Int
-    let failed: Int
+struct NoteRecording: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let noteId: String
+    let clipIndex: Int
+    let status: String
+    let audioAttachmentId: String?
+    let audioUrl: String?
+    let mimeType: String?
+    let durationMs: Int64
+    let transcriptText: String
+    let language: String?
+    let source: String
+    let recordedAt: Int64
+    let finishedAt: Int64?
+    let createdAt: Int64
+    let updatedAt: Int64
+    let segments: [NoteRecordingSegment]
+
+    var durationSeconds: Double {
+        Double(max(0, durationMs)) / 1000.0
+    }
+
+    var isReady: Bool {
+        status == "ready"
+    }
+
+    var hasTranscript: Bool {
+        !segments.isEmpty || !transcriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 }
 
-struct DiscussionRecordingJob: Decodable, Sendable {
-    let state: String
-    let error: String?
+struct NoteRecordingsListResponse: Decodable, Equatable, Sendable {
+    let noteId: String
+    let recordings: [NoteRecording]
+}
+
+struct NoteRecordingStreamCapabilities: Decodable, Equatable, Sendable {
+    let streaming: Bool
+    let dualTrack: Bool
+    let sampleRate: Int
+}
+
+struct NoteRecordingStreamTicket: Decodable, Equatable, Sendable {
+    let ticket: String
+    let wsPath: String
+    let protocolName: String
+    let capabilities: NoteRecordingStreamCapabilities
+
+    private enum CodingKeys: String, CodingKey {
+        case ticket, wsPath, capabilities
+        case protocolName = "protocol"
+    }
 }
 
 struct HomeSnapshot: Decodable, Sendable {

@@ -324,17 +324,15 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     && contentType?.includes('multipart/form-data') === true
   );
 
-  const discussionUploadBodyMax = (
+  const isNoteRecordingFinishUploadRequest = (
     path: string,
     method: string,
     contentType: string | undefined,
-  ): number | undefined => {
-    if (method !== 'PUT') return undefined;
-    if (/^\/api\/discussions\/[^/]+\/recording\/chunks\/\d+$/.test(path)) return 8 * 1024 * 1024;
-    if (contentType?.includes('multipart/form-data') !== true) return undefined;
-    if (/^\/api\/discussions\/[^/]+\/segments\/\d+$/.test(path)) return 2 * 1024 * 1024;
-    return undefined;
-  };
+  ): boolean => (
+    method === 'POST'
+    && /^\/api\/notes\/[^/]+\/recordings\/[^/]+\/finish$/.test(path)
+    && contentType?.includes('multipart/form-data') === true
+  );
 
   app.use('/api/skills/upload', bodyLimit({
     maxSize: SKILL_UPLOAD_BODY_MAX,
@@ -388,11 +386,11 @@ export function createHonoApp(config: HonoAppConfig): Hono {
           : c.req.path === '/api/media' && c.req.method === 'POST'
             ? MEDIA_UPLOAD_BODY_MAX
           : isNoteMediaUploadRequest(c.req.path, c.req.method, contentType)
+            || isNoteRecordingFinishUploadRequest(c.req.path, c.req.method, contentType)
             ? NOTE_MEDIA_BODY_MAX
             : isFileUploadRequest(c.req.path, c.req.method, contentType)
               ? FILE_UPLOAD_BODY_MAX
-              : discussionUploadBodyMax(c.req.path, c.req.method, contentType)
-                ?? DEFAULT_API_BODY_MAX;
+              : DEFAULT_API_BODY_MAX;
     const maxSizeMb = Math.ceil(maxSize / (1024 * 1024));
     return bodyLimit({
       maxSize,

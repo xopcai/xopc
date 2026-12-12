@@ -12,8 +12,8 @@ import ai.xopc.mobile.gateway.NoteSummary
 import ai.xopc.mobile.gateway.ManagedFile
 import ai.xopc.mobile.gateway.ManagedFileSpace
 import ai.xopc.mobile.gateway.GatewayHttpException
-import ai.xopc.mobile.gateway.VoiceNotesGateway
-import ai.xopc.mobile.gateway.VoiceNoteDetail
+import ai.xopc.mobile.gateway.NoteRecording
+import ai.xopc.mobile.gateway.NoteRecordingsGateway
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -122,7 +122,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   onShareNote: () -> Unit = {}, onDismissShare: () -> Unit = {},
   onAiPreview: suspend (String) -> NoteAiPreview = { throw IllegalStateException("AI_UNAVAILABLE") },
   onApplyAi: (NoteAiPreview) -> Unit = {},
-  onContinueChat: suspend (String) -> String = { throw IllegalStateException("CHAT_UNAVAILABLE") },
+  onContinueChat: suspend (String, String?) -> String = { _, _ -> throw IllegalStateException("CHAT_UNAVAILABLE") },
   onOpenChat: (String) -> Unit = {},
   onAttachFile: suspend (Uri) -> Unit = { throw IllegalStateException("MEDIA_UNAVAILABLE") },
   onAttachVoice: suspend (ByteArray, Int) -> Unit = { _, _ ->
@@ -135,20 +135,19 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   onNoteFiles: suspend (String?, String, String) -> List<ManagedFile> = { _, _, _ -> emptyList() },
   onNoteFileContent: suspend (String) -> ByteArray = { byteArrayOf() },
   onUploadSpaceFile: (suspend (String, String, String, Uri, String?) -> ManagedFile)? = null,
-  voiceNotes: VoiceNotesGateway? = null,
+  noteRecordings: NoteRecordingsGateway? = null,
   onExit: (() -> Unit)? = null,
   initialNoteId: String? = null,
   initialProjectDraft: Boolean = false,
   initialEditorOpen: Boolean = initialProjectDraft,
   initialVoiceCapture: Boolean = false,
-  initialVoiceRecoveryOnly: Boolean = false,
   initialFileBrowser: Boolean = false,
   onOpenSidebar: (() -> Unit)? = null,
   bottomChromeInset: Dp = 0.dp,
   scrollToTopRevision: Int = 0,
   dockSearchQuery: String? = null,
+  onSearchOpenChange: (Boolean) -> Unit = {},
   onNavigateRoute: ((MobileRoute) -> Unit)? = null,
-  onPendingVoiceCountChange: (Int) -> Unit = {},
   sidebarGesture: Modifier = Modifier) {
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
@@ -201,9 +200,18 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   val query = dockSearchQuery ?: localQuery
   val notesListState = rememberLazyListState()
   var searchOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
-  fun toggleSearch() {
-    searchOpen = !searchOpen
-    if (!searchOpen) localQuery = ""
+  fun collapseSearchKeepingFilter() {
+    focusManager.clearFocus(force = true)
+    if (localQuery.isBlank()) localQuery = ""
+    searchOpen = false
+  }
+  fun closeSearchAndClear() {
+    focusManager.clearFocus(force = true)
+    localQuery = ""
+    searchOpen = false
+  }
+  fun clearSearchFilter() {
+    localQuery = ""
   }
   LaunchedEffect(query, state.gatewayId) {
     if (query.trim() != state.search) {
@@ -213,50 +221,27 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   }
   var selectedId by rememberSaveable(state.gatewayId) { mutableStateOf(initialNoteId) }
   var voiceCapture by rememberSaveable(state.gatewayId) { mutableStateOf(initialVoiceCapture) }
-  var recoveryOnly by rememberSaveable(state.gatewayId) { mutableStateOf(initialVoiceRecoveryOnly) }
-  var openedVoice by remember(state.gatewayId) { mutableStateOf<VoiceNoteDetail?>(null) }
-  var voiceRevision by remember(state.gatewayId, selectedId) { mutableStateOf(0) }
-  var voiceBusy by remember(state.gatewayId, selectedId) { mutableStateOf(false) }
-  var voiceError by remember(state.gatewayId, selectedId) { mutableStateOf(false) }
-  var voiceLookupDone by remember(state.gatewayId, selectedId) { mutableStateOf(false) }
-  val voiceId = selectedId?.takeIf { id -> openedVoice?.noteId == id ||
-    (state.detail?.id == id && state.detail.kind == "voice") ||
-    state.items.any { it.id == id && it.kind == "voice" } }
+  var voiceCaptureNoteId by rememberSaveable(state.gatewayId) { mutableStateOf(initialNoteId) }
+  var recordings by remember(state.gatewayId, selectedId) { mutableStateOf<List<NoteRecording>>(emptyList()) }
+  var selectedRecordingId by remember(state.gatewayId, selectedId) { mutableStateOf<String?>(null) }
+  var recordingsRevision by remember(state.gatewayId, selectedId) { mutableIntStateOf(0) }
+  var suggestionsDismissed by remember(state.gatewayId, selectedId) { mutableStateOf(false) }
   val voiceScope = state.gatewayId
-  val pendingVoiceCount by key(voiceScope, voiceNotes) {
-    produceState(0, voiceCapture, selectedId) {
-      if (voiceCapture || selectedId != null || voiceScope == null || voiceNotes == null) return@produceState
-      value = try {
-        voiceNotes.pending(voiceScope).size
-      } catch (error: kotlinx.coroutines.CancellationException) {
-        throw error
-      } catch (_: Exception) {
-        0
-      }
-    }
-  }
-  LaunchedEffect(pendingVoiceCount) {
-    onPendingVoiceCountChange(pendingVoiceCount)
-  }
-  var discussion by remember(voiceScope, voiceId) {
-    mutableStateOf(openedVoice?.takeIf { it.noteId == voiceId })
-  }
-  LaunchedEffect(voiceScope, voiceId, voiceRevision, voiceNotes) {
-    val id = voiceId ?: return@LaunchedEffect
+  LaunchedEffect(voiceScope, selectedId, recordingsRevision, noteRecordings) {
+    val id = selectedId ?: return@LaunchedEffect
     val gatewayId = voiceScope ?: return@LaunchedEffect
-    val access = voiceNotes ?: return@LaunchedEffect
+    val access = noteRecordings ?: return@LaunchedEffect
     try {
-      do {
-        val current = access.detail(gatewayId, id)
-        if (current != null || discussion == null) discussion = current
-        if (current != null && openedVoice?.noteId == id) openedVoice = current
-        voiceLookupDone = true
-        voiceError = false
-        if (discussion?.processing != true) break
-        delay(2500)
-      } while (true)
-    } catch (error: kotlinx.coroutines.CancellationException) { throw error }
-    catch (_: Exception) { voiceError = true }
+      val fetched = access.list(gatewayId, id)
+      recordings = fetched
+      if (selectedRecordingId == null || fetched.none { it.id == selectedRecordingId }) {
+        selectedRecordingId = fetched.lastOrNull()?.id
+      }
+    } catch (error: kotlinx.coroutines.CancellationException) {
+      throw error
+    } catch (_: Exception) {
+      // Keep the note body readable even when recordings fail to refresh.
+    }
   }
   val detailScroll = key(state.gatewayId, selectedId) { rememberScrollState() }
   var editorOpen by rememberSaveable(state.gatewayId) { mutableStateOf(initialEditorOpen) }
@@ -386,7 +371,8 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     else onSaveDraft()
   }
   val closeNote = {
-    if ((initialProjectDraft || initialEditorOpen || initialNoteId != null && selectedId == initialNoteId) && onExit != null) onExit()
+    if ((initialProjectDraft || initialEditorOpen || initialVoiceCapture ||
+        (initialNoteId != null && selectedId == initialNoteId)) && onExit != null) onExit()
     else selectedId = null
   }
   val closeFile = {
@@ -403,7 +389,6 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     if (editorOpen) closeEditor() else closeNote()
   }
   BackHandler(enabled = fileBrowserOpen, onBack = closeFile)
-  BackHandler(enabled = searchOpen && !fileBrowserOpen && !editorOpen && selectedId == null, onBack = ::toggleSearch)
   LaunchedEffect(state.createdNoteId) {
     if (state.createdNoteId != null) {
       editorOpen = false
@@ -469,11 +454,11 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     historyOpen = true
     onLoadHistory()
   }
-  fun triggerContinueChat() {
+  fun triggerContinueChat(prompt: String? = null) {
     val targetId = selectedId ?: return
     if (!chatBusy) scope.launch {
       chatBusy = true
-      runCatching { onContinueChat(targetId) }.onSuccess(onOpenChat)
+      runCatching { onContinueChat(targetId, prompt) }.onSuccess(onOpenChat)
         .onFailure { aiError = true }
       chatBusy = false
     }
@@ -501,16 +486,27 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       }
     }
   }
-  if (voiceCapture && voiceNotes != null && voiceScope != null) {
-    VoiceNoteCapture(voiceScope, voiceNotes, insets, recoveryOnly = recoveryOnly, onClose = {
-      if (initialVoiceCapture && onExit != null) onExit() else voiceCapture = false
-    }) { result ->
-      openedVoice = result
-      selectedId = result.noteId
-      voiceCapture = false
-      onOpen(result.noteId)
-      onSearch(query.trim(), state.status)
-    }
+  if (voiceCapture && noteRecordings != null && voiceScope != null) {
+    NoteRecordingCapture(
+      gatewayId = voiceScope,
+      noteId = voiceCaptureNoteId,
+      access = noteRecordings,
+      insets = insets,
+      onClose = {
+        if (initialVoiceCapture && onExit != null) onExit() else voiceCapture = false
+      },
+      onFinished = { finished ->
+        voiceCapture = false
+        selectedId = finished.noteId
+        voiceCaptureNoteId = finished.noteId
+        recordings = (recordings.filterNot { it.id == finished.id } + finished).sortedBy { it.clipIndex }
+        selectedRecordingId = finished.id
+        suggestionsDismissed = false
+        recordingsRevision++
+        onOpen(finished.noteId)
+        onSearch(query.trim(), state.status)
+      },
+    )
     return
   }
   if (conflictUri != null) AlertDialog(onDismissRequest = { if (!uploadBusy) conflictUri = null },
@@ -528,6 +524,16 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     },
     dismissButton = { TextButton(enabled = !uploadBusy, onClick = { conflictUri = null }) { Text(stringResource(R.string.progress_cancel)) } })
   val isNotesRoot = onOpenSidebar != null && !fileBrowserOpen && !editorOpen && selectedId == null
+  val showingNotesList = !fileBrowserOpen && !editorOpen && selectedId == null
+  LaunchedEffect(searchOpen, showingNotesList) {
+    onSearchOpenChange(searchOpen && showingNotesList)
+  }
+  DisposableEffect(Unit) {
+    onDispose { onSearchOpenChange(false) }
+  }
+  androidx.activity.compose.BackHandler(enabled = showingNotesList && (searchOpen || query.isNotBlank())) {
+    if (searchOpen) closeSearchAndClear() else clearSearchFilter()
+  }
   val noteStatusOptions = listOf(
     "" to R.string.notes_all,
     "inbox" to R.string.notes_inbox,
@@ -543,10 +549,11 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
         fileBrowserOpen -> closeFile
         editorOpen -> closeEditor
         selectedId != null -> closeNote
-        searchOpen -> ::toggleSearch
+        searchOpen -> ::closeSearchAndClear
+        query.isNotBlank() -> ::clearSearchFilter
         else -> onExit ?: {}
       }
-      val showingNotesList = !fileBrowserOpen && !editorOpen && selectedId == null
+      Column(modifier = Modifier.fillMaxWidth()) {
       XopcPageHeader(
         backTag = "notes-back",
         onBack = back,
@@ -686,9 +693,25 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
               )
             }
           }
+          if (activeDetail != null && noteRecordings != null && voiceScope != null) {
+            XopcHeaderIconButton(
+              onClick = {
+                voiceCaptureNoteId = activeDetail.id
+                voiceCapture = true
+              },
+              enabled = !state.deleteBusy,
+              modifier = Modifier.testTag("note-detail-record"),
+            ) {
+              ActionIcon(
+                R.drawable.action_microphone,
+                size = 18.dp,
+                contentDescription = stringResource(R.string.note_recording_add_clip),
+              )
+            }
+          }
           if (activeDetail != null) {
             XopcHeaderIconButton(
-              onClick = ::triggerContinueChat,
+              onClick = { triggerContinueChat() },
               enabled = !chatBusy && !state.deleteBusy,
               modifier = Modifier.testTag("note-detail-chat"),
             ) {
@@ -711,7 +734,6 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
             }
           }
         } else {
-          if (dockSearchQuery == null) PageSearchButton(searchOpen, R.string.notes_search, "notes-open-search", ::toggleSearch)
           XopcHeaderIconButton(onClick = {
             focusManager.clearFocus(force = true)
             if (onNavigateRoute != null && isNotesRoot) {
@@ -728,9 +750,29 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
           }
         }
       }
+      if (showingNotesList) {
+        val motionAllowed = rememberMotionAllowed()
+        androidx.compose.animation.AnimatedVisibility(
+          visible = !searchOpen && query.isNotBlank(),
+          enter = xopcExpandPanelEnter(motionAllowed, Alignment.Top),
+          exit = xopcExpandPanelExit(motionAllowed, Alignment.Top),
+        ) {
+          Box(Modifier.padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 4.dp)) {
+            ActiveSearchChip(
+              query = query,
+              onEdit = { searchOpen = true },
+              onClear = ::clearSearchFilter,
+              chipTag = "notes-active-search-chip",
+              clearTag = "notes-active-search-clear",
+            )
+          }
+        }
+      }
+      }
     },
   ) { headerTopPadding ->
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = XopcDesignTokens.PagePaddingX),
+    val horizontalPad = if (showingNotesList) 0.dp else XopcDesignTokens.PagePaddingX
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = horizontalPad),
       verticalArrangement = Arrangement.spacedBy(12.dp)) {
     if (fileBrowserOpen && uploadBusy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = headerTopPadding))
     if (fileBrowserOpen && uploadIssue != 0) Text(stringResource(uploadIssue), color = MaterialTheme.colorScheme.error,
@@ -771,14 +813,16 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
         NotesListContent(state, query, { localQuery = it },
           { onSearch(query.trim(), state.status) }, { status -> onSearch(query.trim(), status) },
           { id ->
+            if (searchOpen) collapseSearchKeepingFilter()
             if (onNavigateRoute != null && isNotesRoot) {
               onOpen(id)
               onNavigateRoute(MobileRoute.NoteDetail(id))
             } else {
               selectedId = id; onOpen(id)
             }
-          }, onLoadMore, Modifier.fillMaxSize(),
+          }, onLoadMore, Modifier.fillMaxSize().padding(horizontal = XopcDesignTokens.PagePaddingX),
           { id ->
+            if (searchOpen) collapseSearchKeepingFilter()
             if (onNavigateRoute != null && isNotesRoot) {
               onOpenDraft(id)
               onNavigateRoute(MobileRoute.NoteEditor(noteId = id))
@@ -786,98 +830,87 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
               initialEditorFocusBlock = 0
               editorOpen = true; onOpenDraft(id)
             }
-          }, searchOpen = searchOpen,
+          }, searchOpen = false,
           statusOptions = if (isNotesRoot) emptyList() else noteStatusOptions,
-          listState = notesListState, bottomContentPadding = 76.dp + effectiveBottomInset,
-          pendingVoiceCount = pendingVoiceCount, onRecoverVoice = {
-            focusManager.clearFocus(force = true)
-            if (onNavigateRoute != null && isNotesRoot) {
-              onNavigateRoute(MobileRoute.VoiceNoteCapture(recoveryOnly = true))
-            } else {
-              recoveryOnly = true
-              voiceCapture = true
-            }
-          })
-        Surface(modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = effectiveBottomInset + 8.dp)
-          .testTag("notes-capture-actions"), shape = CircleShape,
-          color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-          Row(Modifier.padding(5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (voiceNotes != null && voiceScope != null) {
-              TextButton(onClick = {
-                focusManager.clearFocus(force = true)
-                if (onNavigateRoute != null && isNotesRoot) {
-                  onNavigateRoute(MobileRoute.VoiceNoteCapture(recoveryOnly = false))
-                } else {
-                  recoveryOnly = false
-                  voiceCapture = true
+          listState = notesListState, bottomContentPadding = 84.dp + effectiveBottomInset)
+        BottomActionSearchBar(
+          label = stringResource(R.string.notes_search),
+          expanded = searchOpen,
+          query = query,
+          onOpen = { searchOpen = true },
+          onChange = { localQuery = it },
+          onSubmit = { onSearch(query.trim(), state.status) },
+          onCollapse = ::collapseSearchKeepingFilter,
+          onClose = ::closeSearchAndClear,
+          bottomInset = effectiveBottomInset,
+          hasTabBarBelow = isNotesRoot,
+          searchButtonTag = "notes-open-search",
+          inputTag = "notes-search",
+          closeButtonTag = "notes-open-search-close",
+          modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+          Surface(
+            modifier = Modifier
+              .height(ROOT_DOCK_CONTROL_HEIGHT)
+              .testTag("notes-capture-actions"),
+            shape = CircleShape,
+            color = floatingPillSurfaceColor(MaterialTheme.colorScheme),
+          ) {
+            Row(
+              Modifier.padding(4.dp),
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              if (noteRecordings != null && voiceScope != null) {
+                TextButton(
+                  onClick = {
+                    focusManager.clearFocus(force = true)
+                    if (onNavigateRoute != null && isNotesRoot) {
+                      onNavigateRoute(MobileRoute.VoiceNoteCapture())
+                    } else {
+                      voiceCaptureNoteId = null
+                      voiceCapture = true
+                    }
+                  },
+                  modifier = Modifier.height(ROOT_DOCK_CONTROL_HEIGHT - 8.dp).testTag("notes-new-voice"),
+                  contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                  colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                ) {
+                  Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ActionIcon(R.drawable.action_microphone, size = 17.dp)
+                    Text(stringResource(R.string.notes_record), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  }
                 }
-              },
-                modifier = Modifier.heightIn(min = 46.dp).testTag("notes-new-voice"),
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) {
+              }
+              Button(
+                onClick = {
+                  focusManager.clearFocus(force = true)
+                  if (onNavigateRoute != null && isNotesRoot) {
+                    onNew()
+                    onNavigateRoute(MobileRoute.NoteEditor())
+                  } else {
+                    initialEditorFocusBlock = 0
+                    editorOpen = true; onNew()
+                  }
+                },
+                modifier = Modifier.height(ROOT_DOCK_CONTROL_HEIGHT - 8.dp).testTag("notes-new"),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                enabled = !state.draftLoading && !state.draftSaving,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                  containerColor = MaterialTheme.colorScheme.primaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+              ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                  ActionIcon(R.drawable.action_microphone, size = 18.dp)
-                  Text(stringResource(R.string.notes_record))
+                  ActionIcon(R.drawable.action_new_chat, size = 17.dp)
+                  Text(stringResource(R.string.notes_new), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-              }
-            }
-            Button(onClick = {
-              focusManager.clearFocus(force = true)
-              if (onNavigateRoute != null && isNotesRoot) {
-                onNew()
-                onNavigateRoute(MobileRoute.NoteEditor())
-              } else {
-                initialEditorFocusBlock = 0
-                editorOpen = true; onNew()
-              }
-            },
-              modifier = Modifier.heightIn(min = 46.dp).testTag("notes-new"),
-              enabled = !state.draftLoading && !state.draftSaving, shape = CircleShape,
-              colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer)) {
-              Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                ActionIcon(R.drawable.action_new_chat, size = 18.dp)
-                Text(stringResource(R.string.notes_new))
               }
             }
           }
         }
       }
-    } else if (discussion != null && voiceNotes != null && voiceScope != null) {
-      val note = requireNotNull(discussion)
-      VoiceNoteResult(
-        detail = note,
-        loadAudio = { file -> voiceNotes.downloadAudio(voiceScope, note, file) },
-        onRetry = {
-          if (!voiceBusy) scope.launch {
-            voiceBusy = true
-            voiceError = false
-            try {
-              if (note.canRetry) {
-                val updated = voiceNotes.retry(voiceScope, note)
-                discussion = updated
-                if (openedVoice?.noteId == updated.noteId) openedVoice = updated
-              }
-              voiceRevision++
-            } catch (error: kotlinx.coroutines.CancellationException) { throw error }
-            catch (_: Exception) { voiceError = true }
-            finally { voiceBusy = false }
-          }
-        },
-        busy = voiceBusy,
-        retryError = voiceError,
-        modifier = Modifier.weight(1f),
-        note = state.detail?.takeIf { it.id == note.noteId },
-        canEdit = canEditDetail,
-        onEditNote = ::enterEditing,
-        onToggleTask = onToggleTask,
-        onOpenLink = ::openNoteLink,
-        noteReader = detailReader,
-      )
-    } else if (voiceId != null && voiceNotes != null && !voiceLookupDone) {
-      if (voiceError) OutlinedButton(onClick = { voiceError = false; voiceRevision++ },
-        modifier = Modifier.testTag("voice-note-detail-retry")) { Text(stringResource(R.string.voice_note_load_error)) }
-      else BrandLoadingPanel(modifier = Modifier.weight(1f))
     } else NotesDetailContent(
       state = state,
       id = selectedId!!,
@@ -892,6 +925,40 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       onOpenLink = ::openNoteLink,
       onLoadAttachment = onLoadAttachment,
       onPreviewAttachment = { previewAttachment = it },
+      recordings = recordings,
+      selectedRecordingId = selectedRecordingId,
+      onSelectRecording = { selectedRecordingId = it },
+      onLoadRecordingAudio = { clip, file ->
+        val access = noteRecordings ?: throw IllegalStateException("RECORDINGS_UNAVAILABLE")
+        val gw = voiceScope ?: throw IllegalStateException("GATEWAY_UNAVAILABLE")
+        access.downloadAudio(gw, clip.noteId, clip.id, file)
+      },
+      onAddRecordingClip = if (noteRecordings != null && voiceScope != null) {
+        {
+          voiceCaptureNoteId = selectedId
+          voiceCapture = true
+        }
+      } else null,
+      onDeleteRecording = { clip ->
+        val access = noteRecordings ?: return@NotesDetailContent
+        val gw = voiceScope ?: return@NotesDetailContent
+        scope.launch {
+          runCatching { access.delete(gw, clip.noteId, clip.id) }
+            .onSuccess {
+              val remaining = recordings.filterNot { it.id == clip.id }
+              recordings = remaining
+              if (selectedRecordingId == clip.id) selectedRecordingId = remaining.lastOrNull()?.id
+              recordingsRevision++
+            }
+            .onFailure {
+              xopcShowToast(context, R.string.voice_note_discard_error)
+            }
+        }
+      },
+      showRecordingSuggestions = !suggestionsDismissed,
+      onDismissRecordingSuggestions = { suggestionsDismissed = true },
+      onRecordingSuggestionAction = { prompt -> triggerContinueChat(prompt) },
+      recordingSuggestionsBusy = chatBusy,
       reader = detailReader,
       scroll = detailScroll,
     )
@@ -1466,25 +1533,9 @@ internal fun NotesListContent(state: NotesUiState, search: String, onSearchChang
   onLoadMore: () -> Unit, modifier: Modifier = Modifier, onOpenDraft: (String) -> Unit = {},
   searchOpen: Boolean = false, listState: LazyListState = rememberLazyListState(),
   statusOptions: List<SegmentOption<String>> = emptyList(),
-  bottomContentPadding: Dp = 20.dp, pendingVoiceCount: Int = 0, onRecoverVoice: () -> Unit = {}) {
-  val motionAllowed = rememberMotionAllowed()
+  bottomContentPadding: Dp = 20.dp) {
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
   Column(modifier = modifier.padding(top = headerTopPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    androidx.compose.animation.AnimatedVisibility(
-      visible = searchOpen,
-      enter = xopcExpandPanelEnter(motionAllowed, Alignment.Top),
-      exit = xopcExpandPanelExit(motionAllowed, Alignment.Top),
-    ) {
-      XopcPageSearchField(
-        query = search,
-        onQueryChange = onSearchChange,
-        placeholder = stringResource(R.string.notes_search),
-        tag = "notes-search",
-        maxLength = 4096,
-        onSearch = onSubmit,
-
-      )
-    }
     if (statusOptions.isNotEmpty()) {
       SegmentedTabs(statusOptions, state.status, onStatus, minimumSegmentWidth = 56.dp, swipeToSelect = true)
     }
@@ -1497,26 +1548,6 @@ internal fun NotesListContent(state: NotesUiState, search: String, onSearchChang
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("notes-list"),
       verticalArrangement = Arrangement.spacedBy(8.dp),
       contentPadding = PaddingValues(bottom = bottomContentPadding)) {
-      if (pendingVoiceCount > 0) item(key = "voice-recovery") {
-        Surface(onClick = onRecoverVoice, modifier = Modifier.fillMaxWidth().testTag("notes-recover-voice"),
-          shape = themedCorners(14), color = MaterialTheme.colorScheme.surfaceContainer) {
-          Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Surface(shape = themedCorners(8), color = MaterialTheme.colorScheme.primaryContainer) {
-              Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.action_microphone), contentDescription = null,
-                  tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(18.dp))
-              }
-            }
-            Text(stringResource(R.string.voice_note_pending), style = MaterialTheme.typography.titleSmall,
-              modifier = Modifier.weight(1f))
-            Text(pendingVoiceCount.toString(), style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Icon(painterResource(R.drawable.action_chevron_right), contentDescription = null,
-              tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-          }
-        }
-      }
       if (state.loading && state.items.isEmpty()) item {
         XopcListSkeleton(modifier = Modifier.testTag("notes-loading"), rows = 4)
       }
@@ -1687,15 +1718,14 @@ private fun NoteSheetActionRow(iconRes: Int, label: String, enabled: Boolean = t
 
 @Composable
 private fun NoteCard(note: NoteSummary, onOpen: (String) -> Unit) {
-  val voice = note.kind == "voice"
   Card(onClick = { onOpen(note.id) }, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)
     .testTag("note-${note.id}"), shape = themedCorners(16),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-      XopcListGlyph(if (voice) R.drawable.action_waveform else R.drawable.tab_notes)
+      XopcListGlyph(R.drawable.tab_notes)
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        val title = if (voice) voiceRecordingTitle(note.title) else note.title.ifBlank { stringResource(R.string.notes_untitled) }
+        val title = note.title.ifBlank { stringResource(R.string.notes_untitled) }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
           if (note.pinned) {
             ActionIcon(R.drawable.action_pin, size = 14.dp, color = MaterialTheme.colorScheme.primary)
@@ -1706,7 +1736,7 @@ private fun NoteCard(note: NoteSummary, onOpen: (String) -> Unit) {
         if (note.snippet.isNotBlank()) Text(note.snippet, maxLines = 2,
           overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
           color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val date = if (voice) recordingDate(note.updatedAt) else DateFormat.getDateInstance().format(Date(note.updatedAt))
+        val date = DateFormat.getDateInstance().format(Date(note.updatedAt))
         val meta = buildString {
           append(date)
           if (note.projectNames.isNotEmpty()) {
@@ -1737,6 +1767,16 @@ internal fun NotesDetailContent(
   onOpenLink: (String) -> Unit = {},
   onLoadAttachment: suspend (String, String) -> ByteArray = { _, _ -> byteArrayOf() },
   onPreviewAttachment: (NoteAttachment) -> Unit = {},
+  recordings: List<NoteRecording> = emptyList(),
+  selectedRecordingId: String? = null,
+  onSelectRecording: (String) -> Unit = {},
+  onLoadRecordingAudio: suspend (NoteRecording, File) -> Unit = { _, _ -> },
+  onAddRecordingClip: (() -> Unit)? = null,
+  onDeleteRecording: (NoteRecording) -> Unit = {},
+  showRecordingSuggestions: Boolean = true,
+  onDismissRecordingSuggestions: () -> Unit = {},
+  onRecordingSuggestionAction: (String?) -> Unit = {},
+  recordingSuggestionsBusy: Boolean = false,
   reader: MarkdownNoteReadingState = remember(id) { MarkdownNoteReadingState() },
   scroll: ScrollState = rememberScrollState(),
 ) {
@@ -1786,6 +1826,16 @@ internal fun NotesDetailContent(
           onOpenLink = onOpenLink,
           onLoadAttachment = onLoadAttachment,
           onPreviewAttachment = onPreviewAttachment,
+          recordings = recordings,
+          selectedRecordingId = selectedRecordingId,
+          onSelectRecording = onSelectRecording,
+          onLoadRecordingAudio = onLoadRecordingAudio,
+          onAddRecordingClip = onAddRecordingClip,
+          onDeleteRecording = onDeleteRecording,
+          showRecordingSuggestions = showRecordingSuggestions,
+          onDismissRecordingSuggestions = onDismissRecordingSuggestions,
+          onRecordingSuggestionAction = onRecordingSuggestionAction,
+          recordingSuggestionsBusy = recordingSuggestionsBusy,
           reader = reader,
         )
       }
@@ -1803,6 +1853,16 @@ private fun NoteBody(
   onOpenLink: (String) -> Unit,
   onLoadAttachment: suspend (String, String) -> ByteArray,
   onPreviewAttachment: (NoteAttachment) -> Unit,
+  recordings: List<NoteRecording>,
+  selectedRecordingId: String?,
+  onSelectRecording: (String) -> Unit,
+  onLoadRecordingAudio: suspend (NoteRecording, File) -> Unit,
+  onAddRecordingClip: (() -> Unit)?,
+  onDeleteRecording: (NoteRecording) -> Unit,
+  showRecordingSuggestions: Boolean,
+  onDismissRecordingSuggestions: () -> Unit,
+  onRecordingSuggestionAction: (String?) -> Unit,
+  recordingSuggestionsBusy: Boolean,
   reader: MarkdownNoteReadingState,
 ) {
   Box(
@@ -1876,10 +1936,25 @@ private fun NoteBody(
       }
     }
   }
-  val unreferencedAttachments = remember(note.id, note.markdown, note.attachments) {
+  if (recordings.isNotEmpty()) {
+    NoteRecordingsSection(
+      recordings = recordings,
+      selectedRecordingId = selectedRecordingId,
+      onSelectRecording = onSelectRecording,
+      loadAudio = onLoadRecordingAudio,
+      onAddClip = onAddRecordingClip,
+      onDeleteRecording = onDeleteRecording,
+      showSuggestions = showRecordingSuggestions,
+      onDismissSuggestions = onDismissRecordingSuggestions,
+      onSuggestionAction = onRecordingSuggestionAction,
+      suggestionsBusy = recordingSuggestionsBusy,
+    )
+  }
+  val unreferencedAttachments = remember(note.id, note.markdown, note.attachments, recordings) {
+    val recordingAttachmentIds = recordings.mapNotNull { it.audioAttachmentId }.toSet()
     note.attachments.filter { attachment ->
       val target = "xopc-attachment://notes/${note.id}/${attachment.id}"
-      !note.markdown.contains(target)
+      attachment.id !in recordingAttachmentIds && !note.markdown.contains(target)
     }
   }
   if (note.markdown.isNotEmpty()) {

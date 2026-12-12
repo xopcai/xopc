@@ -50,101 +50,111 @@ function parseAttachmentNames(json: string | null): string[] | undefined {
   }
 }
 
-type DiscussionNoteProjection = {
+type NoteRecordingsProjection = {
   snippet?: string;
   searchText?: string;
   voiceAttachmentId?: string;
   voiceDurationSec?: number;
 };
 
-function readDiscussionProjectionForNote(
+function summarizeRecordingRows(
+  rows: Array<{
+    audio_attachment_id: string | null;
+    duration_ms: number | null;
+    transcript_text: string | null;
+  }>,
+): NoteRecordingsProjection | undefined {
+  if (!rows.length) return undefined;
+
+  const transcripts = rows.map((r) => r.transcript_text?.trim() ?? '').filter(Boolean);
+  const combinedTranscript = transcripts.join('\n').trim();
+  const normalizedSnippet = combinedTranscript.replace(/\s+/g, ' ').trim();
+  const snippet = normalizedSnippet
+    ? normalizedSnippet.length > 100
+      ? `${normalizedSnippet.slice(0, 100)}…`
+      : normalizedSnippet
+    : undefined;
+  const searchText = combinedTranscript || undefined;
+  const latestAudio = [...rows].reverse().find((r) => r.audio_attachment_id)?.audio_attachment_id ?? undefined;
+  const totalDurationMs = rows.reduce(
+    (sum, r) => sum + (r.duration_ms != null && Number.isFinite(r.duration_ms) && r.duration_ms > 0 ? r.duration_ms : 0),
+    0,
+  );
+  const voiceDurationSec = totalDurationMs > 0 ? Math.max(1, Math.round(totalDurationMs / 1000)) : undefined;
+
+  return { snippet, searchText, voiceAttachmentId: latestAudio, voiceDurationSec };
+}
+
+function readNoteRecordingsProjection(
   db: ReturnType<typeof getSqliteDatabase>,
   noteId: string,
-): DiscussionNoteProjection | undefined {
-  let row:
-    | {
-        audio_attachment_id: string | null;
-        audio_deleted_at: number | null;
-        duration_ms: number | null;
-        canonical_transcript: string | null;
-        generated_title: string | null;
-        organization_json: string | null;
-      }
-    | undefined;
+): NoteRecordingsProjection | undefined {
+  let rows: Array<{
+    audio_attachment_id: string | null;
+    duration_ms: number | null;
+    transcript_text: string | null;
+  }>;
   try {
-    row = db
+    rows = db
       .prepare(
-        `SELECT dc.audio_attachment_id, dc.audio_deleted_at, dc.duration_ms,
-                dc.canonical_transcript, dc.generated_title,
-                (SELECT do.organization_json FROM discussion_organizations do
-                 WHERE do.discussion_id = dc.id AND do.status = 'completed'
-                 ORDER BY do.revision DESC LIMIT 1) AS organization_json
-         FROM discussion_captures dc
-         WHERE dc.note_id = ?
-         LIMIT 1`,
+        `SELECT audio_attachment_id, duration_ms, transcript_text
+         FROM note_recordings
+         WHERE note_id = ?
+         ORDER BY clip_index ASC`,
       )
-      .get(noteId) as typeof row;
+      .all(noteId) as typeof rows;
   } catch {
     return undefined;
   }
-  if (!row) return undefined;
-
-  let orgSummary = '';
-  const orgParts: string[] = [];
-  if (row.organization_json) {
-    try {
-      const org = JSON.parse(row.organization_json) as {
-        title?: string;
-        summary?: string;
-        keyPoints?: Array<string | { text?: string }>;
-        decisions?: Array<{ text?: string }>;
-        actionItems?: Array<{ title?: string; owner?: string }>;
-        risks?: Array<{ text?: string }>;
-        openQuestions?: Array<{ text?: string }>;
-      };
-      if (org.title) orgParts.push(org.title);
-      if (org.summary) {
-        orgSummary = org.summary.replace(/\s+/g, ' ').trim();
-        orgParts.push(org.summary);
-      }
-      for (const kp of org.keyPoints ?? []) {
-        const text = typeof kp === 'string' ? kp : kp?.text;
-        if (text) orgParts.push(text);
-      }
-      for (const item of org.decisions ?? []) if (item?.text) orgParts.push(item.text);
-      for (const item of org.actionItems ?? []) {
-        if (item?.title) orgParts.push(item.title);
-        if (item?.owner) orgParts.push(item.owner);
-      }
-      for (const item of org.risks ?? []) if (item?.text) orgParts.push(item.text);
-      for (const item of org.openQuestions ?? []) if (item?.text) orgParts.push(item.text);
-    } catch {
-      // Ignore malformed organization JSON.
-    }
-  }
-
-  const transcript = row.canonical_transcript?.trim() ?? '';
-  const rawSnippet = orgSummary || transcript.replace(/\s+/g, ' ').trim();
-  const snippet = rawSnippet
-    ? rawSnippet.length > 100
-      ? `${rawSnippet.slice(0, 100)}…`
-      : rawSnippet
-    : undefined;
-  const searchText = [row.generated_title, ...orgParts, transcript].filter(Boolean).join('\n') || undefined;
-  const voiceAttachmentId = !row.audio_deleted_at && row.audio_attachment_id ? row.audio_attachment_id : undefined;
-  const voiceDurationSec =
-    row.duration_ms != null && Number.isFinite(row.duration_ms) && row.duration_ms > 0
-      ? Math.max(1, Math.round(row.duration_ms / 1000))
-      : undefined;
-
-  return { snippet, searchText, voiceAttachmentId, voiceDurationSec };
+  return summarizeRecordingRows(rows);
 }
 
-function rowToIndexEntry(row: NoteRow, db?: ReturnType<typeof getSqliteDatabase>): NoteIndexEntry {
-  const discussion =
-    db && row.kind === 'voice' && (!row.snippet || row.voice_duration_sec == null || !row.voice_attachment_id)
-      ? readDiscussionProjectionForNote(db, row.note_id)
-      : undefined;
+function readNoteRecordingsProjectionsBatch(
+  db: ReturnType<typeof getSqliteDatabase>,
+  noteIds: readonly string[],
+): Map<string, NoteRecordingsProjection> {
+  const result = new Map<string, NoteRecordingsProjection>();
+  if (noteIds.length === 0) return result;
+  const uniqueIds = [...new Set(noteIds)];
+  const chunkSize = 400;
+  try {
+    for (let offset = 0; offset < uniqueIds.length; offset += chunkSize) {
+      const chunk = uniqueIds.slice(offset, offset + chunkSize);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = db
+        .prepare(
+          `SELECT note_id, audio_attachment_id, duration_ms, transcript_text
+           FROM note_recordings
+           WHERE note_id IN (${placeholders})
+           ORDER BY note_id ASC, clip_index ASC`,
+        )
+        .all(...chunk) as Array<{
+          note_id: string;
+          audio_attachment_id: string | null;
+          duration_ms: number | null;
+          transcript_text: string | null;
+        }>;
+      const grouped = new Map<string, typeof rows>();
+      for (const row of rows) {
+        const list = grouped.get(row.note_id);
+        if (list) list.push(row);
+        else grouped.set(row.note_id, [row]);
+      }
+      for (const [id, group] of grouped) {
+        const summary = summarizeRecordingRows(group);
+        if (summary) result.set(id, summary);
+      }
+    }
+  } catch {
+    // Graceful fallback if note_recordings table is absent in legacy fixtures.
+  }
+  return result;
+}
+
+function rowToIndexEntry(
+  row: NoteRow,
+  recordings?: NoteRecordingsProjection,
+): NoteIndexEntry {
   return {
     id: row.note_id,
     title: row.title ?? undefined,
@@ -154,10 +164,10 @@ function rowToIndexEntry(row: NoteRow, db?: ReturnType<typeof getSqliteDatabase>
     updatedAt: row.updated_at,
     pinned: row.pinned ? true : undefined,
     tags: parseTags(row.tags_json),
-    snippet: row.snippet ?? discussion?.snippet ?? undefined,
+    snippet: row.snippet ?? recordings?.snippet ?? undefined,
     coverAttachmentId: row.cover_attachment_id ?? undefined,
-    voiceAttachmentId: row.voice_attachment_id ?? discussion?.voiceAttachmentId ?? undefined,
-    voiceDurationSec: row.voice_duration_sec ?? discussion?.voiceDurationSec ?? undefined,
+    voiceAttachmentId: row.voice_attachment_id ?? recordings?.voiceAttachmentId ?? undefined,
+    voiceDurationSec: row.voice_duration_sec ?? recordings?.voiceDurationSec ?? undefined,
     attachmentNames: parseAttachmentNames(row.attachment_names_json),
     groupId: row.group_id ?? undefined,
     lastOpenedAt: row.last_opened_at ?? undefined,
@@ -172,11 +182,11 @@ function rowToIndexEntry(row: NoteRow, db?: ReturnType<typeof getSqliteDatabase>
   };
 }
 
-function noteSearchContent(note: Note, discussionSearchText?: string): string {
+function noteSearchContent(note: Note, recordingsSearchText?: string): string {
   const plain = notePlainText(note);
   const attachmentText = note.attachments?.map((a) => a.transcript).filter(Boolean).join(' ') ?? '';
   const attachmentNames = extractAttachmentFileNames(note)?.join(' ') ?? '';
-  return [note.title, plain, note.ai?.summary, attachmentText, attachmentNames, discussionSearchText, ...(note.tags ?? [])]
+  return [note.title, plain, note.ai?.summary, attachmentText, attachmentNames, recordingsSearchText, ...(note.tags ?? [])]
     .filter(Boolean)
     .join('\n');
 }
@@ -184,7 +194,7 @@ function noteSearchContent(note: Note, discussionSearchText?: string): string {
 function rowMatchesPlainSearch(
   row: NoteRow,
   search: string,
-  db?: ReturnType<typeof getSqliteDatabase>,
+  recordings?: NoteRecordingsProjection,
 ): boolean {
   const needle = search.trim().toLocaleLowerCase();
   if (!needle) {
@@ -203,9 +213,8 @@ function rowMatchesPlainSearch(
     // Keep search usable even if a row has malformed payload JSON.
   }
 
-  if (db && row.kind === 'voice') {
-    const discussionText = readDiscussionProjectionForNote(db, row.note_id)?.searchText;
-    if (discussionText) chunks.push(discussionText);
+  if (recordings?.searchText) {
+    chunks.push(recordings.searchText);
   }
 
   return chunks.join('\n').toLocaleLowerCase().includes(needle);
@@ -213,7 +222,7 @@ function rowMatchesPlainSearch(
 
 function noteToRow(
   note: Note,
-  discussion?: DiscussionNoteProjection,
+  recordings?: NoteRecordingsProjection,
 ): Omit<NoteRow, 'payload_json'> & { payload_json: string } {
   const meta = buildNoteIndexMeta(note);
   const fallbackSummary = note.ai?.summary?.replace(/\s+/g, ' ').trim();
@@ -232,10 +241,10 @@ function noteToRow(
     updated_at: note.updatedAt,
     pinned: note.pinned ? 1 : 0,
     tags_json: JSON.stringify(note.tags ?? []),
-    snippet: meta.snippet ?? discussion?.snippet ?? aiSnippet ?? null,
+    snippet: meta.snippet ?? recordings?.snippet ?? aiSnippet ?? null,
     cover_attachment_id: meta.coverAttachmentId ?? null,
-    voice_attachment_id: meta.voiceAttachmentId ?? discussion?.voiceAttachmentId ?? null,
-    voice_duration_sec: meta.voiceDurationSec ?? discussion?.voiceDurationSec ?? null,
+    voice_attachment_id: meta.voiceAttachmentId ?? recordings?.voiceAttachmentId ?? null,
+    voice_duration_sec: meta.voiceDurationSec ?? recordings?.voiceDurationSec ?? null,
     attachment_names_json: meta.attachmentNames ? JSON.stringify(meta.attachmentNames) : null,
     group_id: note.groupId ?? null,
     last_opened_at: note.lastOpenedAt ?? null,
@@ -251,10 +260,10 @@ function noteToRow(
 function upsertNoteFts(
   db: ReturnType<typeof getSqliteDatabase>,
   note: Note,
-  discussionSearchText?: string,
+  recordingsSearchText?: string,
 ): void {
   db.prepare(`DELETE FROM notes_fts WHERE note_id = ?`).run(note.id);
-  const content = noteSearchContent(note, discussionSearchText);
+  const content = noteSearchContent(note, recordingsSearchText);
   if (!content.trim()) {
     return;
   }
@@ -263,8 +272,8 @@ function upsertNoteFts(
 
 export function upsertNoteRecord(note: Note): void {
   runSqliteWriteTransaction((db) => {
-    const discussion = note.kind === 'voice' ? readDiscussionProjectionForNote(db, note.id) : undefined;
-    const row = noteToRow(note, discussion);
+    const recordings = readNoteRecordingsProjection(db, note.id);
+    const row = noteToRow(note, recordings);
     db.prepare(
       `INSERT INTO notes (
         note_id, title, kind, status, payload_json, created_at, updated_at,
@@ -317,12 +326,12 @@ export function upsertNoteRecord(note: Note): void {
       row.unchecked_task_count,
       row.link_count,
     );
-    upsertNoteFts(db, note, discussion?.searchText);
+    upsertNoteFts(db, note, recordings?.searchText);
   });
 }
 
-/** Refresh derived note index metadata and FTS entries after discussion transcript/summary changes without bumping note revision. */
-export function syncNoteDiscussionIndex(noteId: string): void {
+/** Refresh derived note index metadata and FTS entries after recording transcript changes without bumping note revision. */
+export function syncNoteRecordingsIndex(noteId: string): void {
   const existing = getNoteRecord(noteId);
   if (!existing) return;
   upsertNoteRecord(existing);
@@ -447,13 +456,25 @@ export function listNoteRecords(
     const total = (db.prepare(`SELECT COUNT(*) AS total FROM notes ${where}`).get(...params) as { total: number }).total;
     const rows = db.prepare(`${select} ORDER BY ${pinnedOrder}${sortExpression} ${sortDirection}, note_id LIMIT ? OFFSET ?`)
       .all(...params, limit, offset) as NoteRow[];
-    const items = rows.map((row) => rowToIndexEntry(row, db));
+    const missingProjectionIds = rows
+      .filter((row) => !row.snippet || row.voice_duration_sec == null || !row.voice_attachment_id)
+      .map((row) => row.note_id);
+    const projections = readNoteRecordingsProjectionsBatch(db, missingProjectionIds);
+    const items = rows.map((row) => rowToIndexEntry(row, projections.get(row.note_id)));
     return { items, total, limit, offset, hasMore: offset + items.length < total };
   }
 
   const rows = db.prepare(select).all(...params) as NoteRow[];
+  const projections = readNoteRecordingsProjectionsBatch(
+    db,
+    query.search?.trim()
+      ? rows.map((row) => row.note_id)
+      : rows
+          .filter((row) => !row.snippet || row.voice_duration_sec == null || !row.voice_attachment_id)
+          .map((row) => row.note_id),
+  );
 
-  let entries = rows.map((row) => rowToIndexEntry(row, db));
+  let entries = rows.map((row) => rowToIndexEntry(row, projections.get(row.note_id)));
 
   if (query.tag) {
     entries = entries.filter((entry) => entry.tags?.includes(query.tag!));
@@ -475,7 +496,7 @@ export function listNoteRecords(
     }
     const plainIds = new Set(
       rows
-        .filter((row) => rowMatchesPlainSearch(row, search, db))
+        .filter((row) => rowMatchesPlainSearch(row, search, projections.get(row.note_id)))
         .map((row) => row.note_id),
     );
     entries = entries.filter((entry) => ftsIds.has(entry.id) || plainIds.has(entry.id));

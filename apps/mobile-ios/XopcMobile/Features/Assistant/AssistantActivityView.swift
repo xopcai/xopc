@@ -29,10 +29,11 @@ struct LiveExecutionStatusBar: View {
     @State private var displayedText = ""
     @State private var displayedToken = 0
     @State private var lastSwitchAt: Date = .distantPast
+    @State private var hasShownServerStatus = false
     @State private var carouselIndex = 0
 
-    private let minDwellSeconds: TimeInterval = 1.2
-    private let carouselIntervalSeconds: TimeInterval = 4.0
+    private let minDwellSeconds: TimeInterval = 0.65
+    private let carouselIntervalSeconds: TimeInterval = 3.2
 
     private var terminalStatus: String? {
         paused ? "suspended" : progress.terminalStatus
@@ -84,8 +85,14 @@ struct LiveExecutionStatusBar: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(displayedText.isEmpty ? targetPrimaryLine : displayedText)
         .accessibilityIdentifier(isAssistantConversation ? "assistant-waiting" : "assistant-stages")
-        .task(id: "\(targetPrimaryLine)|\(terminalStatus ?? "live")") {
-            await applyTargetLine(targetPrimaryLine, immediate: terminalStatus != nil || displayedText.isEmpty)
+        .task(id: "\(targetPrimaryLine)|\(terminalStatus ?? "live")|\(progress.liveStatus?.seq ?? -1)") {
+            let isServerStatus = progress.liveStatus != nil
+            let promoteFromPlaceholder = isServerStatus && !hasShownServerStatus
+            await applyTargetLine(
+                targetPrimaryLine,
+                immediate: terminalStatus != nil || displayedText.isEmpty || promoteFromPlaceholder,
+                markServerStatus: isServerStatus
+            )
         }
         .task(id: "\(candidateLines.joined(separator: "\u{1F}"))|\(motionActive)") {
             guard motionActive, candidateLines.count > 1 else { return }
@@ -95,7 +102,7 @@ struct LiveExecutionStatusBar: View {
                 guard !Task.isCancelled, candidateLines.count > 1 else { break }
                 carouselIndex = (carouselIndex + 1) % candidateLines.count
                 let nextLine = candidateLines[carouselIndex]
-                await applyTargetLine(nextLine, immediate: false)
+                await applyTargetLine(nextLine, immediate: false, markServerStatus: progress.liveStatus != nil)
             }
         }
     }
@@ -123,9 +130,12 @@ struct LiveExecutionStatusBar: View {
     }
 
     @MainActor
-    private func applyTargetLine(_ nextLine: String, immediate: Bool) async {
+    private func applyTargetLine(_ nextLine: String, immediate: Bool, markServerStatus: Bool) async {
         let trimmed = nextLine.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != displayedText else { return }
+        guard !trimmed.isEmpty, trimmed != displayedText else {
+            if markServerStatus { hasShownServerStatus = true }
+            return
+        }
         if !immediate {
             let elapsed = Date().timeIntervalSince(lastSwitchAt)
             if elapsed < minDwellSeconds {
@@ -135,7 +145,12 @@ struct LiveExecutionStatusBar: View {
             }
         }
         guard trimmed != displayedText else { return }
-        lastSwitchAt = Date()
+        if markServerStatus {
+            hasShownServerStatus = true
+            lastSwitchAt = Date()
+        } else if hasShownServerStatus {
+            lastSwitchAt = Date()
+        }
         let transitionAnimation = MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion)
         withAnimation(transitionAnimation) {
             displayedText = trimmed

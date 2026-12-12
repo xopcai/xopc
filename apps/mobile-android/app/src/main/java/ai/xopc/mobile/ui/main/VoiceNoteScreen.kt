@@ -1,31 +1,29 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
-import ai.xopc.mobile.gateway.NoteDetail
-import ai.xopc.mobile.gateway.PendingVoiceNote
+import ai.xopc.mobile.gateway.NoteRecording
+import ai.xopc.mobile.gateway.NoteRecordingLive
+import ai.xopc.mobile.gateway.NoteRecordingsGateway
 import ai.xopc.mobile.theme.themedCorners
-import ai.xopc.mobile.gateway.VoiceNoteConsent
-import ai.xopc.mobile.gateway.VoiceNoteDetail
-import ai.xopc.mobile.gateway.VoiceNotesGateway
-import ai.xopc.mobile.gateway.VoiceNoteLive
 import android.Manifest
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -34,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -41,363 +40,474 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun VoiceNoteCapture(gatewayId: String, access: VoiceNotesGateway, insets: PaddingValues,
-  recoveryOnly: Boolean = false, onClose: () -> Unit, onOpen: (VoiceNoteDetail) -> Unit) {
+internal fun NoteRecordingCapture(
+  gatewayId: String,
+  noteId: String?,
+  access: NoteRecordingsGateway,
+  insets: PaddingValues,
+  onClose: () -> Unit,
+  onFinished: (NoteRecording) -> Unit,
+) {
   val context = LocalContext.current
   val view = LocalView.current
   val owner = LocalLifecycleOwner.current
-  val scope = rememberCoroutineScope()
-  val recorder = remember(gatewayId) { VoiceNoteRecorder(scope) }
-  var draft by remember(gatewayId) { mutableStateOf<PendingVoiceNote?>(null) }
-  var live by remember(gatewayId) { mutableStateOf<VoiceNoteLive?>(null) }
-  var fallbackTranscript by remember(gatewayId) { mutableStateOf("") }
-  val streamText = live?.transcript?.collectAsState()?.value.orEmpty()
-  val liveAvailable = live?.available?.collectAsState()?.value == true
-  var elapsed by remember { mutableIntStateOf(0) }
-  var settings by remember { mutableStateOf<VoiceNoteConsent?>(null) }
-  var pending by remember { mutableStateOf<List<PendingVoiceNote>>(emptyList()) }
-  var busy by remember { mutableStateOf(false) }
-  var issue by remember { mutableIntStateOf(0) }
-  var revision by remember { mutableIntStateOf(0) }
-  var confirmClose by remember { mutableStateOf(false) }
-  var pendingDiscard by remember(gatewayId) { mutableStateOf<PendingVoiceNote?>(null) }
-  var pendingLoaded by remember(gatewayId) { mutableStateOf(false) }
-  val active = recorder.phase == "recording" || recorder.phase == "paused"
-  val finishing = recorder.phase == "finishing" || recorder.phase == "discarding"
-  val close: () -> Unit = {
-    if (!busy && !finishing) {
-      if (active || recorder.phase == "ready") confirmClose = true else onClose()
+  val localeTag = LocalConfiguration.current.locales[0].toLanguageTag()
+  val languageHint = remember(localeTag) {
+    when {
+      localeTag.startsWith("zh", ignoreCase = true) -> "zh"
+      localeTag.startsWith("en", ignoreCase = true) -> "en"
+      else -> null
     }
   }
-  BackHandler(onBack = close)
-  if (active) DisposableEffect(view) {
-    val previous = view.keepScreenOn
-    view.keepScreenOn = true
-    onDispose { view.keepScreenOn = previous }
+  val scope = rememberCoroutineScope()
+  val recorder = remember(gatewayId, noteId) { VoiceNoteRecorder(scope) }
+
+  var targetNoteId by remember(gatewayId, noteId) { mutableStateOf(noteId) }
+  var activeRecording by remember(gatewayId, noteId) { mutableStateOf<NoteRecording?>(null) }
+  var live by remember(gatewayId, noteId) { mutableStateOf<NoteRecordingLive?>(null) }
+  var pendingClip by remember(gatewayId, noteId) { mutableStateOf<FinishedAudioClip?>(null) }
+  val liveText = live?.transcript?.collectAsState()?.value.orEmpty()
+  val liveSegments = live?.segments?.collectAsState()?.value.orEmpty()
+  var elapsed by remember { mutableIntStateOf(0) }
+  var busy by remember { mutableStateOf(false) }
+  var issue by remember { mutableIntStateOf(0) }
+  var confirmClose by remember { mutableStateOf(false) }
+  var autoStartAttempted by remember(gatewayId, noteId) { mutableStateOf(false) }
+
+  val active = recorder.phase == "recording" || recorder.phase == "paused"
+  val finishing = recorder.phase == "finishing" || recorder.phase == "discarding"
+
+  val close: () -> Unit = {
+    if (!busy && !finishing) {
+      if (active || recorder.phase == "ready" || pendingClip != null) confirmClose = true else onClose()
+    }
   }
+
+  BackHandler(onBack = close)
+
+  if (active) {
+    DisposableEffect(view) {
+      val previous = view.keepScreenOn
+      view.keepScreenOn = true
+      onDispose { view.keepScreenOn = previous }
+    }
+  }
+
   DisposableEffect(owner, recorder) {
     val observer = LifecycleEventObserver { _, event ->
-      if (event == Lifecycle.Event.ON_STOP) recorder.stopRecording()
+      if (event == Lifecycle.Event.ON_STOP && (recorder.phase == "recording" || recorder.phase == "paused")) {
+        recorder.stopRecording()
+      }
     }
     owner.lifecycle.addObserver(observer)
     onDispose {
       owner.lifecycle.removeObserver(observer)
-      recorder.stopRecording()
+      live?.close()
+      pendingClip?.file?.delete()
+      recorder.cancel()
     }
   }
-  fun start() {
-    val recording = PendingVoiceNote(UUID.randomUUID().toString(), System.currentTimeMillis(), segmented = true)
-    val stream = access.liveTranscription(gatewayId)
-    draft = recording
-    live = stream
-    fallbackTranscript = ""
-    elapsed = 0
-    issue = 0
-    recorder.start({ index, wav -> access.append(gatewayId, recording, index, wav) },
-      { frame -> stream?.audio(frame) })
-  }
-  val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-    if (it) start() else issue = R.string.voice_note_permission
-  }
-  LaunchedEffect(gatewayId, revision) {
-    try {
-      pending = access.pending(gatewayId)
-      pendingLoaded = true
-      settings = access.settings(gatewayId)
-      if (issue == R.string.voice_note_load_error) issue = 0
-      val previous = pending
-      previous.mapNotNull { it.noteId }.distinct().forEach { id ->
-        try {
-          access.detail(gatewayId, id)
-        } catch (error: CancellationException) { throw error }
-        catch (_: Exception) { /* Keep the pending item when the Gateway is unavailable. */ }
+
+  fun beginCapture() {
+    if (busy || active) return
+    scope.launch {
+      busy = true
+      issue = 0
+      try {
+        val resolvedNoteId = targetNoteId ?: access.createNoteForRecording(gatewayId).id.also {
+          targetNoteId = it
+        }
+        val started = access.start(
+          gatewayId = gatewayId,
+          noteId = resolvedNoteId,
+          language = languageHint,
+          recordedAt = System.currentTimeMillis(),
+        )
+        activeRecording = started
+        val stream = access.openLiveStream(gatewayId, resolvedNoteId, started.id, languageHint)
+        live = stream
+        elapsed = 0
+        recorder.start(context.cacheDir) { pcm, offsetMs ->
+          stream?.audio(pcm, offsetMs)
+        }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        issue = R.string.voice_note_upload_error
+      } finally {
+        busy = false
       }
-      if (previous.any { it.noteId != null }) pending = access.pending(gatewayId)
-    } catch (error: CancellationException) { throw error }
-    catch (_: Exception) { issue = R.string.voice_note_load_error }
+    }
   }
+
+  fun submitFinishedClip(clip: FinishedAudioClip) {
+    val rec = activeRecording ?: return
+    val resolvedNoteId = targetNoteId ?: rec.noteId
+    scope.launch {
+      busy = true
+      issue = 0
+      try {
+        val stream = live
+        stream?.commit()
+        val finalSegments = stream?.segments?.value.orEmpty()
+        val finalTranscript = stream?.transcript?.value?.trim()?.takeIf(String::isNotEmpty)
+        val finished = access.finish(
+          gatewayId = gatewayId,
+          noteId = resolvedNoteId,
+          recordingId = rec.id,
+          durationMs = clip.durationMs,
+          audioFile = clip.file,
+          mimeType = "audio/wav",
+          transcriptText = finalTranscript,
+          language = languageHint,
+          segments = finalSegments.takeIf { it.isNotEmpty() },
+        )
+        stream?.close()
+        live = null
+        clip.file.delete()
+        pendingClip = null
+        activeRecording = null
+        recorder.reset()
+        onFinished(finished)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        issue = R.string.voice_note_upload_error
+      } finally {
+        busy = false
+      }
+    }
+  }
+
+  val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    if (granted) beginCapture() else issue = R.string.voice_note_permission
+  }
+
+  LaunchedEffect(gatewayId, noteId) {
+    if (!autoStartAttempted) {
+      autoStartAttempted = true
+      if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+        beginCapture()
+      }
+    }
+  }
+
+  LaunchedEffect(live) {
+    live?.connect()
+  }
+
   LaunchedEffect(recorder.phase) {
     while (recorder.phase == "recording") {
       elapsed = recorder.elapsedSeconds
       delay(250)
     }
   }
-  fun submit(draft: PendingVoiceNote) {
-    scope.launch {
-      busy = true
-      issue = 0
-      try {
-        onOpen(access.submit(gatewayId, draft))
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) {
-        live = null
-        issue = R.string.voice_note_upload_error
-        revision++
-      } finally { busy = false }
-    }
-  }
-  LaunchedEffect(live) { live?.connect() }
-  LaunchedEffect(draft, active) {
-    val recording = draft ?: return@LaunchedEffect
-    if (!active) return@LaunchedEffect
-    while (true) {
-      try {
-        access.publishLive(gatewayId, recording, live?.available?.value != true)?.let { fallbackTranscript = it }
-        delay(1_500)
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) { delay(3_000) }
-    }
-  }
+
   LaunchedEffect(recorder.phase, confirmClose) {
     if (recorder.phase == "ready" && !confirmClose) {
-      live?.commit()
-      val saved = draft ?: return@LaunchedEffect
-      pending = listOf(saved) + pending.filter { it.id != saved.id }
+      val clip = recorder.takeFinishedClip() ?: return@LaunchedEffect
+      pendingClip = clip
       recorder.reset()
-      submit(saved)
+      submitFinishedClip(clip)
     } else if (recorder.phase == "error") {
       confirmClose = false
+      live?.close()
       live = null
-      revision++
     }
   }
+
   XopcFloatingHeaderScaffold(
     modifier = Modifier.fillMaxSize().padding(insets).testTag("voice-note-capture"),
     header = {
+      val clipIndex = activeRecording?.clipIndex
       XopcPageHeader(
         backTag = "voice-note-back",
         onBack = close,
         backEnabled = !busy && !finishing,
-        title = stringResource(if (recoveryOnly) R.string.voice_note_pending else R.string.voice_note_title),
+        title = if (clipIndex != null) stringResource(R.string.note_recording_clip_label, clipIndex)
+          else stringResource(R.string.voice_note_title),
       )
     },
   ) { headerTopPadding ->
-    Column(Modifier.fillMaxSize().padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX, top = headerTopPadding + 4.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    if (confirmClose) XopcConfirmDialog(
-      onDismiss = { if (!busy && !finishing) confirmClose = false },
-      onConfirm = {
-        confirmClose = false
-        scope.launch {
-          val current = draft
-          recorder.discard()
-          live = null
-          busy = true
-          try {
-            if (current != null) access.discard(gatewayId, current)
-            onClose()
-          } catch (error: CancellationException) { throw error }
-          catch (_: Exception) {
-            issue = R.string.voice_note_discard_error
-            revision++
-          } finally { busy = false }
-        }
-      },
-      title = stringResource(R.string.voice_note_discard),
-      confirmLabel = stringResource(R.string.progress_confirm),
-      destructive = true,
-      confirmEnabled = !busy && !finishing,
-    )
-    pendingDiscard?.let { saved ->
-      XopcConfirmDialog(
-        onDismiss = { pendingDiscard = null },
-        onConfirm = {
-          pendingDiscard = null
-          busy = true
-          issue = 0
-          scope.launch {
-            try {
-              access.discard(gatewayId, saved)
-              pending = pending.filterNot { it.id == saved.id }
-            } catch (error: CancellationException) { throw error }
-            catch (_: Exception) { issue = R.string.voice_note_discard_error }
-            finally { busy = false }
-          }
-        },
-        title = stringResource(R.string.voice_note_discard),
-        message = stringResource(R.string.voice_note_discard_local_message),
-        confirmLabel = stringResource(R.string.voice_note_discard_action),
-        destructive = true,
-      )
-    }
-    if (issue != 0) Text(stringResource(issue), color = MaterialTheme.colorScheme.error,
-      modifier = Modifier.testTag("voice-note-error"))
-    if (busy || finishing) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("voice-note-saving"))
-    when {
-      active -> {
-        Surface(shape = themedCorners(20), color = MaterialTheme.colorScheme.surfaceContainerLow,
-          modifier = Modifier.fillMaxWidth()) {
-          Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Surface(shape = CircleShape,
-              color = if (recorder.phase == "paused") MaterialTheme.colorScheme.surfaceContainerHigh
-                else MaterialTheme.colorScheme.errorContainer) {
-              Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Surface(shape = CircleShape,
-                  color = if (recorder.phase == "paused") MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.error,
-                  modifier = Modifier.size(7.dp)) {}
-                Text(stringResource(if (recorder.phase == "paused") R.string.voice_recording_paused_seconds
-                  else R.string.voice_recording_seconds, elapsed),
-                  style = MaterialTheme.typography.labelMedium,
-                  color = if (recorder.phase == "paused") MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.onErrorContainer,
-                  modifier = Modifier.testTag("voice-note-timer"))
+    Column(
+      Modifier
+        .fillMaxSize()
+        .padding(
+          start = XopcDesignTokens.PagePaddingX,
+          end = XopcDesignTokens.PagePaddingX,
+          top = headerTopPadding + 4.dp,
+        ),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      if (confirmClose) {
+        XopcConfirmDialog(
+          onDismiss = { if (!busy && !finishing) confirmClose = false },
+          onConfirm = {
+            confirmClose = false
+            scope.launch {
+              val rec = activeRecording
+              val resolvedNoteId = targetNoteId ?: rec?.noteId
+              recorder.discard()
+              live?.close()
+              live = null
+              pendingClip?.file?.delete()
+              pendingClip = null
+              busy = true
+              try {
+                if (rec != null && resolvedNoteId != null) {
+                  runCatching { access.delete(gatewayId, resolvedNoteId, rec.id) }
+                }
+                activeRecording = null
+                onClose()
+              } catch (cancelled: CancellationException) {
+                throw cancelled
+              } finally {
+                busy = false
               }
             }
-            Text(recordingTime(elapsed * 1000L),
-              fontSize = 40.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace,
-              color = MaterialTheme.colorScheme.onSurface)
+          },
+          title = stringResource(R.string.voice_note_discard),
+          confirmLabel = stringResource(R.string.progress_confirm),
+          destructive = true,
+          confirmEnabled = !busy && !finishing,
+        )
+      }
+
+      if (issue != 0) {
+        Text(
+          text = stringResource(issue),
+          color = MaterialTheme.colorScheme.error,
+          style = MaterialTheme.typography.bodyMedium,
+          modifier = Modifier.testTag("voice-note-error"),
+        )
+      }
+      if (busy || finishing) {
+        LinearProgressIndicator(Modifier.fillMaxWidth().testTag("voice-note-saving"))
+      }
+
+      when {
+        active -> {
+          Surface(
+            shape = themedCorners(20),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 22.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Surface(
+                shape = CircleShape,
+                color = if (recorder.phase == "paused") MaterialTheme.colorScheme.surfaceContainerHigh
+                  else MaterialTheme.colorScheme.errorContainer,
+              ) {
+                Row(
+                  Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Surface(
+                    shape = CircleShape,
+                    color = if (recorder.phase == "paused") MaterialTheme.colorScheme.onSurfaceVariant
+                      else MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(7.dp),
+                  ) {}
+                  Text(
+                    text = stringResource(
+                      if (recorder.phase == "paused") R.string.voice_recording_paused_seconds
+                      else R.string.voice_recording_seconds,
+                      elapsed,
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (recorder.phase == "paused") MaterialTheme.colorScheme.onSurfaceVariant
+                      else MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.testTag("voice-note-timer"),
+                  )
+                }
+              }
+              Text(
+                text = formatRecordingClock(elapsed * 1_000L),
+                fontSize = 40.sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+            }
+          }
+
+          Surface(
+            shape = themedCorners(18),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+          ) {
+            Column(
+              Modifier.fillMaxSize().padding(16.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.voice_note_live_transcript),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              if (liveText.isBlank() && liveSegments.isEmpty()) {
+                Text(
+                  text = stringResource(R.string.voice_note_live_waiting),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              } else {
+                val lines = if (liveText.isNotBlank()) liveText.split('\n').filter { it.isNotBlank() }
+                  else liveSegments.map { it.text }
+                LazyColumn(
+                  modifier = Modifier.weight(1f).testTag("voice-note-live-text"),
+                  reverseLayout = true,
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  items(lines.asReversed()) { line ->
+                    Text(line, style = MaterialTheme.typography.bodyLarge)
+                  }
+                }
+              }
+            }
+          }
+
+          Row(
+            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            FilledTonalButton(
+              onClick = {
+                if (recorder.phase == "paused") {
+                  recorder.resumeRecording()
+                  live?.resume(recorder.elapsedMs.toDouble())
+                } else {
+                  elapsed = recorder.elapsedSeconds
+                  recorder.pauseRecording()
+                  live?.pause()
+                }
+              },
+              shape = CircleShape,
+              modifier = Modifier.weight(1f).height(48.dp).testTag("voice-note-pause"),
+            ) {
+              Text(
+                stringResource(
+                  if (recorder.phase == "paused") R.string.voice_note_resume else R.string.voice_note_pause,
+                ),
+              )
+            }
+            Button(
+              onClick = recorder::stopRecording,
+              shape = CircleShape,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError,
+              ),
+              modifier = Modifier.weight(1f).height(48.dp).testTag("voice-note-finish"),
+            ) {
+              Text(stringResource(R.string.voice_note_finish))
+            }
           }
         }
-        Surface(shape = themedCorners(18), color = MaterialTheme.colorScheme.surfaceContainerLow,
-          modifier = Modifier.fillMaxWidth().weight(1f)) {
-          Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(R.string.voice_note_live_transcript),
-              style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val preview = if (liveAvailable || fallbackTranscript.isBlank()) streamText else fallbackTranscript
-            if (preview.isBlank()) {
-              Text(stringResource(R.string.voice_note_live_waiting),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else {
-              LazyColumn(Modifier.weight(1f).testTag("voice-note-live-text"), reverseLayout = true,
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(preview.split('\n').asReversed()) { line ->
-                  Text(line, style = MaterialTheme.typography.bodyLarge)
+
+        pendingClip != null -> {
+          val clip = requireNotNull(pendingClip)
+          Surface(
+            shape = themedCorners(20),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              Modifier.fillMaxWidth().padding(20.dp),
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+              Text(
+                text = if (busy) stringResource(R.string.note_recording_finishing)
+                  else formatRecordingClock(clip.durationMs),
+                style = MaterialTheme.typography.titleMedium,
+                fontFamily = if (busy) FontFamily.Default else FontFamily.Monospace,
+              )
+              if (!busy) {
+                Button(
+                  onClick = { submitFinishedClip(clip) },
+                  shape = CircleShape,
+                  modifier = Modifier.fillMaxWidth().height(48.dp).testTag("voice-note-finish-retry"),
+                ) {
+                  Text(stringResource(R.string.voice_note_retry))
                 }
               }
             }
           }
         }
-        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-          FilledTonalButton(onClick = {
-            if (recorder.phase == "paused") recorder.resumeRecording()
-            else { elapsed = recorder.elapsedSeconds; recorder.pauseRecording() }
-          }, shape = CircleShape, modifier = Modifier.weight(1f).height(48.dp).testTag("voice-note-pause")) {
-            Text(stringResource(if (recorder.phase == "paused") R.string.voice_note_resume else R.string.voice_note_pause))
-          }
-          Button(onClick = recorder::stopRecording, shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
-              contentColor = MaterialTheme.colorScheme.onError),
-            modifier = Modifier.weight(1f).height(48.dp).testTag("voice-note-finish")) {
-            Text(stringResource(R.string.voice_note_finish))
-          }
-        }
-      }
-      finishing -> Unit
-      settings?.acknowledged == false -> {
-        Surface(shape = themedCorners(20), color = MaterialTheme.colorScheme.surfaceContainerLow,
-          modifier = Modifier.fillMaxWidth()) {
-          Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(stringResource(R.string.voice_note_consent), style = MaterialTheme.typography.bodyLarge,
-              color = MaterialTheme.colorScheme.onSurface)
-            Button(enabled = !busy, shape = CircleShape, onClick = {
-              val policy = settings ?: return@Button
-              scope.launch {
-                busy = true
-                try {
-                  access.acknowledge(gatewayId, policy.version)
-                  settings = policy.copy(acknowledged = true)
-                  issue = 0
-                } catch (error: CancellationException) { throw error }
-                catch (_: Exception) { issue = R.string.voice_note_load_error }
-                finally { busy = false }
-              }
-            }, modifier = Modifier.fillMaxWidth().height(48.dp).testTag("voice-note-consent")) {
-              Text(stringResource(R.string.voice_note_agree))
-            }
-          }
-        }
-      }
-      settings?.acknowledged == true && !recoveryOnly -> {
-        Surface(shape = themedCorners(20), color = MaterialTheme.colorScheme.surfaceContainerLow,
-          modifier = Modifier.fillMaxWidth()) {
-          Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer,
-              modifier = Modifier.size(64.dp)) {
-              Box(contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.action_microphone), contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
-              }
-            }
-            Text(stringResource(R.string.voice_note_record_limit), style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-            if (recorder.phase == "error") {
-              Text(stringResource(if (recorder.saveFailed) R.string.voice_note_save_error else R.string.voice_record_error),
-                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
-                textAlign = TextAlign.Center)
-            }
-            Button(enabled = !busy, shape = CircleShape, onClick = {
-              if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
-              else permission.launch(Manifest.permission.RECORD_AUDIO)
-            }, modifier = Modifier.fillMaxWidth().height(48.dp).testTag("voice-note-record")) {
-              Text(stringResource(R.string.voice_note_record))
-            }
-          }
-        }
-      }
-      issue == R.string.voice_note_load_error -> TextButton(onClick = { revision++ }) {
-        Text(stringResource(R.string.voice_note_retry))
-      }
-      recoveryOnly && pendingLoaded -> if (pending.isEmpty()) {
-        Text(stringResource(R.string.voice_note_no_pending), color = MaterialTheme.colorScheme.onSurfaceVariant)
-      }
-      else -> LinearProgressIndicator(Modifier.fillMaxWidth())
-    }
-    if (!active && !finishing && pending.isNotEmpty()) LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      if (!recoveryOnly) item {
-        Text(stringResource(R.string.voice_note_pending), style = MaterialTheme.typography.titleMedium)
-      }
-      items(pending, key = { it.id }) { saved ->
-        PendingRecordingCard(saved, !busy && settings?.acknowledged == true, !busy,
-          onRecover = { submit(saved) }, onDiscard = { pendingDiscard = saved })
-      }
-    }
-    }
-  }
-}
 
-@Composable
-private fun PendingRecordingCard(recording: PendingVoiceNote, canRecover: Boolean, canDiscard: Boolean,
-  onRecover: () -> Unit, onDiscard: () -> Unit) {
-  var menuOpen by remember { mutableStateOf(false) }
-  Surface(Modifier.fillMaxWidth(), shape = themedCorners(14), color = MaterialTheme.colorScheme.surfaceContainer) {
-    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      Text(recordingDate(recording.recordedAt), style = MaterialTheme.typography.titleSmall)
-      Text(stringResource(R.string.voice_note_local_copy), style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        FilledTonalButton(onClick = onRecover, enabled = canRecover,
-          colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.primary),
-          modifier = Modifier.testTag("voice-note-upload-retry")) {
-          Text(stringResource(R.string.voice_note_recover))
+        finishing -> {
+          Text(
+            text = stringResource(R.string.note_recording_finishing),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
         }
-        Spacer(Modifier.weight(1f))
-        Box {
-          IconButton(onClick = { menuOpen = true }, enabled = canDiscard) {
-            Icon(painterResource(R.drawable.action_more_horizontal), stringResource(R.string.notes_more))
-          }
-          DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            DropdownMenuItem(text = { Text(stringResource(R.string.voice_note_discard_action),
-              color = MaterialTheme.colorScheme.error) }, onClick = {
-              menuOpen = false
-              onDiscard()
-            })
+
+        else -> {
+          Surface(
+            shape = themedCorners(20),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 28.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+              Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(64.dp),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    painter = painterResource(R.drawable.action_microphone),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp),
+                  )
+                }
+              }
+              if (recorder.phase == "error") {
+                Text(
+                  text = stringResource(
+                    if (recorder.saveFailed) R.string.voice_note_save_error else R.string.voice_record_error,
+                  ),
+                  color = MaterialTheme.colorScheme.error,
+                  style = MaterialTheme.typography.bodySmall,
+                  textAlign = TextAlign.Center,
+                )
+              }
+              Button(
+                enabled = !busy,
+                shape = CircleShape,
+                onClick = {
+                  if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    beginCapture()
+                  } else {
+                    permission.launch(Manifest.permission.RECORD_AUDIO)
+                  }
+                },
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("voice-note-record"),
+              ) {
+                Text(stringResource(R.string.voice_note_record))
+              }
+            }
           }
         }
       }
@@ -406,36 +516,43 @@ private fun PendingRecordingCard(recording: PendingVoiceNote, canRecover: Boolea
 }
 
 @Composable
-internal fun VoiceNoteResult(
-  detail: VoiceNoteDetail,
-  loadAudio: suspend (File) -> Unit,
-  onRetry: () -> Unit,
-  busy: Boolean,
-  retryError: Boolean,
+internal fun NoteRecordingsSection(
+  recordings: List<NoteRecording>,
+  selectedRecordingId: String?,
+  onSelectRecording: (String) -> Unit,
+  loadAudio: suspend (NoteRecording, File) -> Unit,
+  onAddClip: (() -> Unit)?,
+  onDeleteRecording: (NoteRecording) -> Unit,
+  showSuggestions: Boolean,
+  onDismissSuggestions: () -> Unit,
+  onSuggestionAction: (prompt: String?) -> Unit,
+  suggestionsBusy: Boolean = false,
   modifier: Modifier = Modifier,
-  note: NoteDetail? = null,
-  canEdit: Boolean = note?.remoteVersion != null,
-  onEditNote: (Int) -> Unit = {},
-  onToggleTask: ((Int, Boolean) -> Unit)? = null,
-  onOpenLink: (String) -> Unit = {},
-  noteReader: MarkdownNoteReadingState? = null,
 ) {
+  if (recordings.isEmpty()) return
+
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  val headerTopPadding = LocalFloatingHeaderTopPadding.current
-  var tab by rememberSaveable(detail.id) { mutableStateOf("summary") }
+  val activeClip = remember(recordings, selectedRecordingId) {
+    recordings.firstOrNull { it.id == selectedRecordingId } ?: recordings.last()
+  }
 
-  // Floating mini audio playback state — capsule is visible ONLY while playback is active (playing or paused mid-session).
-  var player by remember(detail.id) { mutableStateOf<MediaPlayer?>(null) }
-  var sessionActive by remember(detail.id) { mutableStateOf(false) }
-  var playing by remember(detail.id) { mutableStateOf(false) }
-  var audioLoading by remember(detail.id) { mutableStateOf(false) }
-  var audioFailed by remember(detail.id) { mutableStateOf(false) }
-  var positionMs by remember(detail.id) { mutableLongStateOf(0L) }
-  var totalDurationMs by remember(detail.id) { mutableLongStateOf(detail.durationMs.coerceAtLeast(0L)) }
+  var transcriptSheetOpen by rememberSaveable(activeClip.noteId) { mutableStateOf(false) }
+  var pendingDelete by remember(activeClip.noteId) { mutableStateOf<NoteRecording?>(null) }
 
-  DisposableEffect(detail.id) {
+  // MediaPlayer state scoped to the active clip
+  var player by remember(activeClip.id) { mutableStateOf<MediaPlayer?>(null) }
+  var loadJob by remember(activeClip.id) { mutableStateOf<Job?>(null) }
+  var playing by remember(activeClip.id) { mutableStateOf(false) }
+  var audioLoading by remember(activeClip.id) { mutableStateOf(false) }
+  var audioFailed by remember(activeClip.id) { mutableStateOf(false) }
+  var positionMs by remember(activeClip.id) { mutableLongStateOf(0L) }
+  var totalDurationMs by remember(activeClip.id) { mutableLongStateOf(activeClip.durationMs.coerceAtLeast(0L)) }
+
+  DisposableEffect(activeClip.id) {
     onDispose {
+      loadJob?.cancel()
+      loadJob = null
       runCatching { player?.stop() }
       player?.release()
       player = null
@@ -451,17 +568,8 @@ internal fun VoiceNoteResult(
     }
   }
 
-  fun closeAudioSession() {
-    runCatching { player?.stop() }
-    player?.release()
-    player = null
-    playing = false
-    sessionActive = false
-    positionMs = 0L
-  }
-
-  fun toggleAudioPlayback(seekToMs: Long? = null) {
-    if (audioLoading) return
+  fun togglePlay(seekToMs: Long? = null) {
+    if (audioLoading || !activeClip.hasAudio) return
     val current = player
     if (current != null) {
       if (seekToMs != null) {
@@ -472,7 +580,6 @@ internal fun VoiceNoteResult(
           current.start()
           playing = true
         }
-        sessionActive = true
       } else {
         if (playing) {
           current.pause()
@@ -482,30 +589,38 @@ internal fun VoiceNoteResult(
           current.start()
           playing = true
         }
-        sessionActive = true
       }
       return
     }
-    scope.launch {
+    loadJob?.cancel()
+    loadJob = scope.launch {
       audioLoading = true
       audioFailed = false
       var preparing: MediaPlayer? = null
       try {
-        val file = withContext(Dispatchers.IO) { File.createTempFile("voice-note-", ".audio", context.cacheDir) }
+        val file = withContext(Dispatchers.IO) {
+          File.createTempFile("note-clip-${activeClip.clipIndex}-", ".audio", context.cacheDir)
+        }
         val ready = try {
-          loadAudio(file)
+          loadAudio(activeClip, file)
           withContext(Dispatchers.IO) {
-            MediaPlayer().also { tool ->
-              preparing = tool
-              tool.setDataSource(file.absolutePath)
-              tool.prepare()
+            MediaPlayer().also { mp ->
+              preparing = mp
+              mp.setDataSource(file.absolutePath)
+              mp.prepare()
             }
           }
-        } finally { file.delete() }
+        } finally {
+          file.delete()
+        }
+        if (!isActive) {
+          ready.release()
+          preparing = null
+          return@launch
+        }
         ai.xopc.mobile.playback.MusicPlayback.pause()
         ready.setOnCompletionListener {
           playing = false
-          sessionActive = false
           positionMs = 0L
         }
         if (seekToMs != null && seekToMs > 0L) {
@@ -517,411 +632,485 @@ internal fun VoiceNoteResult(
         player = ready
         preparing = null
         playing = true
-        sessionActive = true
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) { audioFailed = true }
-      finally { preparing?.release(); audioLoading = false }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        audioFailed = true
+      } finally {
+        preparing?.release()
+        audioLoading = false
+        loadJob = null
+      }
     }
   }
 
-  Box(modifier = modifier.fillMaxWidth()) {
-    LazyColumn(
-      modifier = Modifier.fillMaxSize()
-        .swipePageSelection(listOf("summary", "transcript", "note"), tab, onSelect = { tab = it })
-        .testTag("voice-note-detail"),
-      contentPadding = PaddingValues(
-        top = headerTopPadding + 8.dp,
-        bottom = if (sessionActive) 88.dp else 28.dp,
-      ),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      item(key = "voice-header") {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .clickable(enabled = canEdit) { onEditNote(0) }
-              .testTag("note-detail-edit"),
+  Column(
+    modifier = modifier.fillMaxWidth().testTag("note-recordings-section"),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    // Multi-clip switcher row when 2+ clips are attached
+    if (recordings.size > 1) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState())
+          .testTag("note-recording-clip-switcher"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        recordings.forEach { clip ->
+          val selected = clip.id == activeClip.id
+          Surface(
+            onClick = { onSelectRecording(clip.id) },
+            shape = CircleShape,
+            color = if (selected) MaterialTheme.colorScheme.primaryContainer
+              else MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.height(30.dp).testTag("note-recording-clip-${clip.clipIndex}"),
           ) {
-            Text(
-              text = voiceRecordingTitle(note?.title?.takeIf { it.isNotBlank() } ?: detail.title),
-              style = MaterialTheme.typography.headlineMedium,
-              fontWeight = FontWeight.Bold,
-              modifier = Modifier.fillMaxWidth().testTag("note-detail-title"),
-            )
-          }
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            if (note != null) {
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp),
+              horizontalArrangement = Arrangement.spacedBy(5.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
               Text(
-                text = recordingDate(note.updatedAt),
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = stringResource(R.string.note_recording_clip_label, clip.clipIndex),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.primary
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
               )
-            } else {
-              Spacer(Modifier.weight(1f))
-            }
-            if (detail.audioSaved) {
-              Surface(
-                enabled = !audioLoading,
-                onClick = { toggleAudioPlayback() },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.height(30.dp).testTag("voice-note-playback"),
-              ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 10.dp),
-                  horizontalArrangement = Arrangement.spacedBy(5.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  if (audioLoading) {
-                    CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.8.dp)
-                  } else {
-                    Icon(
-                      painter = painterResource(
-                        if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-                      ),
-                      contentDescription = null,
-                      tint = MaterialTheme.colorScheme.primary,
-                      modifier = Modifier.size(14.dp),
-                    )
-                  }
-                  Text(
-                    text = when {
-                      detail.durationMs > 0 -> recordingTime(detail.durationMs)
-                      playing -> stringResource(R.string.voice_note_pause)
-                      else -> stringResource(R.string.voice_note_play)
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    fontFamily = if (detail.durationMs > 0) FontFamily.Monospace else FontFamily.Default,
-                    color = MaterialTheme.colorScheme.primary,
-                  )
-                }
-              }
-            }
-            if (note != null) {
-              Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+              if (clip.durationMs > 0L) {
                 Text(
-                  text = noteStatusLabel(note.status),
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                  style = MaterialTheme.typography.labelMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  text = formatRecordingClock(clip.durationMs),
+                  style = MaterialTheme.typography.labelSmall,
+                  fontFamily = FontFamily.Monospace,
+                  color = if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
             }
           }
-          if (audioFailed) {
-            Text(
-              text = stringResource(R.string.voice_note_play_error),
-              color = MaterialTheme.colorScheme.error,
-              style = MaterialTheme.typography.bodySmall,
-            )
-          }
         }
-      }
-
-      if (detail.status != "completed" || detail.processing || detail.canRetry || retryError) {
-        item(key = "voice-status") { VoiceNoteStatus(detail, busy, retryError, onRetry) }
-      }
-
-      item(key = "voice-tabs") {
-        SegmentedTabs(
-          options = listOf(
-            SegmentOption("summary", stringResource(R.string.voice_note_summary), "voice-note-tab-summary"),
-            SegmentOption("transcript", stringResource(R.string.voice_note_transcript), "voice-note-tab-transcript"),
-            SegmentOption("note", stringResource(R.string.voice_note_tab_note), "voice-note-tab-note"),
-          ),
-          selected = tab,
-          onSelect = { tab = it },
-          swipeToSelect = true,
-        )
-      }
-
-      when (tab) {
-        "note" -> item(key = "voice-user-note") {
-          val noteMarkdown = note?.markdown.orEmpty()
-          if (noteMarkdown.isNotBlank()) {
-            MarkdownContent(
-              markdown = noteMarkdown,
-              modifier = Modifier.fillMaxWidth().testTag("note-detail-body"),
-              selectable = false,
-              onOpenLink = onOpenLink,
-              noteReader = noteReader,
-              onToggleTask = if (canEdit) onToggleTask else null,
-              collapsibleHeadings = true,
-              onBlockTap = if (canEdit) onEditNote else null,
-            )
-          } else {
-            Box(
-              modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 160.dp)
-                .clickable(enabled = canEdit) { onEditNote(0) }
-                .padding(vertical = 12.dp)
-                .testTag("note-detail-body"),
+        if (onAddClip != null) {
+          Surface(
+            onClick = onAddClip,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.height(30.dp).testTag("note-recording-append"),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp),
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text(
-                text = stringResource(R.string.notes_tap_to_write),
-                style = MaterialTheme.typography.bodyLarge,
+              ActionIcon(
+                R.drawable.action_microphone,
+                size = 13.dp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
-            }
-          }
-        }
-
-        "transcript" -> {
-          if (detail.segments.isEmpty()) item(key = "voice-transcript-fallback") {
-            if (detail.transcript.isNotBlank()) {
-              Surface(shape = themedCorners(16), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                SelectionContainer {
-                  Text(
-                    detail.transcript,
-                    Modifier.fillMaxWidth().padding(16.dp),
-                    style = MaterialTheme.typography.bodyLarge,
-                  )
-                }
-              }
-            } else {
               Text(
-                stringResource(R.string.voice_note_empty_transcript),
+                text = stringResource(R.string.note_recording_add_clip),
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
-            }
-          }
-          items(detail.segments, key = { it.index }) { segment ->
-            Surface(shape = themedCorners(16), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-              Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                  Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    onClick = { if (detail.audioSaved) toggleAudioPlayback(segment.startedAt) },
-                    enabled = detail.audioSaved && !audioLoading,
-                  ) {
-                    Text(
-                      recordingTime(segment.startedAt),
-                      Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                      style = MaterialTheme.typography.labelSmall,
-                      fontFamily = FontFamily.Monospace,
-                      color = MaterialTheme.colorScheme.primary,
-                    )
-                  }
-                  segment.speaker?.let { speaker ->
-                    Text(
-                      speaker,
-                      style = MaterialTheme.typography.labelMedium,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                  }
-                }
-                SelectionContainer { Text(segment.text, style = MaterialTheme.typography.bodyLarge) }
-              }
-            }
-          }
-        }
-
-        else -> {
-          if (detail.summary.isNotBlank() || detail.keyPoints.isNotEmpty()) item(key = "voice-summary") {
-            Surface(shape = themedCorners(18), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-              SelectionContainer {
-                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                  Text(
-                    stringResource(R.string.voice_note_summary),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                  )
-                  if (detail.summary.isNotBlank()) Text(
-                    detail.summary,
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.testTag("voice-note-summary"),
-                  )
-                  detail.keyPoints.forEach { point ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                      Text("•", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                      Text(point, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    }
-                  }
-                }
-              }
-            }
-          } else if (detail.transcript.isNotBlank()) item(key = "voice-summary-fallback") {
-            Surface(shape = themedCorners(16), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-              Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(detail.transcript.take(400), style = MaterialTheme.typography.bodyLarge)
-                TextButton(onClick = { tab = "transcript" }) { Text(stringResource(R.string.voice_note_transcript)) }
-              }
             }
           }
         }
       }
     }
 
-    // Floating Mini Audio Control Capsule — ONLY rendered while audio playback is active (playing or paused mid-session).
-    if (sessionActive) {
-      VoiceNoteMiniAudioCapsule(
-        playing = playing,
-        positionMs = positionMs,
-        durationMs = totalDurationMs,
-        onTogglePlayPause = { toggleAudioPlayback() },
-        onClose = ::closeAudioSession,
-        modifier = Modifier
-          .align(Alignment.BottomCenter)
-          .padding(bottom = 12.dp),
-      )
-    }
-  }
-}
+    // Compact audio clip pill (play/pause, progress, clip label, open raw transcript sheet)
+    val progress = if (totalDurationMs > 0L) {
+      (positionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
 
-@Composable
-private fun VoiceNoteMiniAudioCapsule(
-  playing: Boolean,
-  positionMs: Long,
-  durationMs: Long,
-  onTogglePlayPause: () -> Unit,
-  onClose: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-  Surface(
-    shape = CircleShape,
-    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    modifier = modifier
-      .fillMaxWidth()
-      .height(54.dp)
-      .testTag("voice-note-mini-player"),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-      verticalAlignment = Alignment.CenterVertically,
+    Surface(
+      shape = themedCorners(16),
+      color = MaterialTheme.colorScheme.surfaceContainerLow,
+      modifier = Modifier.fillMaxWidth().testTag("note-recording-pill"),
     ) {
-      Surface(
-        onClick = onTogglePlayPause,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.primaryContainer,
-        modifier = Modifier.size(38.dp).testTag("voice-note-mini-toggle"),
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
       ) {
-        Box(contentAlignment = Alignment.Center) {
-          Icon(
-            painter = painterResource(
-              if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-            ),
-            contentDescription = stringResource(if (playing) R.string.voice_note_pause else R.string.voice_note_play),
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(18.dp),
-          )
+        Surface(
+          onClick = { togglePlay() },
+          enabled = activeClip.hasAudio && !audioLoading && activeClip.status == "ready",
+          shape = CircleShape,
+          color = if (activeClip.hasAudio && activeClip.status == "ready") {
+            MaterialTheme.colorScheme.primaryContainer
+          } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+          },
+          modifier = Modifier.size(36.dp).testTag("note-recording-play"),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            if (audioLoading) {
+              CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else {
+              Icon(
+                painter = painterResource(
+                  if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                ),
+                contentDescription = stringResource(
+                  if (playing) R.string.voice_note_pause else R.string.voice_note_play,
+                ),
+                tint = if (activeClip.hasAudio && activeClip.status == "ready") {
+                  MaterialTheme.colorScheme.primary
+                } else {
+                  MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
         }
-      }
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-          Text(
-            text = recordingTime(positionMs),
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-          if (durationMs > 0L) {
+
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
             Text(
-              text = recordingTime(durationMs),
+              text = when (activeClip.status) {
+                "failed" -> stringResource(R.string.note_recording_failed)
+                "recording" -> stringResource(R.string.note_recording_in_progress)
+                else -> stringResource(R.string.note_recording_clip_label, activeClip.clipIndex)
+              },
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Medium,
+              color = if (activeClip.status == "failed") MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = if (playing || positionMs > 0L) {
+                "${formatRecordingClock(positionMs)} / ${formatRecordingClock(totalDurationMs)}"
+              } else {
+                formatRecordingClock(totalDurationMs)
+              },
               style = MaterialTheme.typography.labelSmall,
               fontFamily = FontFamily.Monospace,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
-        }
-        LinearProgressIndicator(
-          progress = { progress },
-          modifier = Modifier.fillMaxWidth().height(3.dp),
-        )
-      }
-      Surface(
-        onClick = onClose,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.size(34.dp).testTag("voice-note-mini-close"),
-      ) {
-        Box(contentAlignment = Alignment.Center) {
-          ActionIcon(
-            R.drawable.action_close,
-            size = 15.dp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            contentDescription = stringResource(R.string.assistant_close),
+          LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier.fillMaxWidth().height(3.dp),
           )
         }
-      }
-    }
-  }
-}
 
-private val GENERATED_RECORDING_TITLE = Regex("""Discussion · \d{4}-\d{2}-\d{2} \d{2}:\d{2}""")
-
-@Composable
-internal fun voiceRecordingTitle(title: String): String =
-  if (title.isBlank() || GENERATED_RECORDING_TITLE.matches(title)) stringResource(R.string.notes_create_voice) else title
-
-@Composable
-internal fun recordingDate(timestamp: Long): String {
-  val context = LocalContext.current
-  return android.text.format.DateUtils.formatDateTime(context, timestamp,
-    android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_YEAR or
-      android.text.format.DateUtils.FORMAT_SHOW_TIME)
-}
-
-private fun recordingTime(milliseconds: Long): String {
-  val seconds = milliseconds.coerceAtLeast(0) / 1000
-  return "%02d:%02d".format(seconds / 60, seconds % 60)
-}
-
-@Composable
-private fun VoiceNoteStatus(detail: VoiceNoteDetail, busy: Boolean, retryError: Boolean, onRetry: () -> Unit) {
-  var expanded by rememberSaveable(detail.id) { mutableStateOf(false) }
-  val status = when {
-    detail.status == "completed" -> R.string.voice_note_completed
-    detail.status == "cancelled" -> R.string.voice_note_cancelled
-    detail.canRetry && !detail.audioSaved -> R.string.voice_note_upload_attention
-    detail.canRetry && detail.failureStage == "organization" -> R.string.voice_note_summary_attention
-    detail.canRetry -> R.string.voice_note_attention
-    detail.status == "recording" -> R.string.voice_note_remote_recording
-    !detail.audioSaved -> R.string.voice_note_saving
-    detail.status == "organizing" -> R.string.voice_note_organizing
-    else -> R.string.voice_note_transcribing
-  }
-  Surface(shape = themedCorners(14), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-      if (detail.canRetry) {
-        Surface(onClick = { expanded = !expanded }, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-          Row(Modifier.fillMaxWidth().heightIn(min = 44.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(status), modifier = Modifier.weight(1f).testTag("voice-note-status"),
-              style = MaterialTheme.typography.titleSmall)
-            Icon(painterResource(R.drawable.action_chevron_down), null, Modifier.size(16.dp).rotate(if (expanded) 180f else 0f),
-              tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Surface(
+          onClick = { transcriptSheetOpen = true },
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.surfaceContainerHigh,
+          modifier = Modifier.height(32.dp).testTag("note-recording-transcript-button"),
+        ) {
+          Box(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = stringResource(R.string.voice_note_transcript),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+            )
           }
         }
-        if (expanded) {
-          Text(stringResource(if (detail.audioSaved) R.string.voice_note_retry_saved else R.string.voice_note_upload_error),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+    }
+
+    if (audioFailed) {
+      Text(
+        text = stringResource(R.string.voice_note_play_error),
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodySmall,
+      )
+    }
+
+    // Calm post-recording suggestion strip wired into the note's unified AI chat
+    if (showSuggestions && recordings.any { it.status == "ready" }) {
+      PostRecordingSuggestionStrip(
+        busy = suggestionsBusy,
+        onOrganize = onSuggestionAction,
+        onDismiss = onDismissSuggestions,
+      )
+    }
+  }
+
+  if (transcriptSheetOpen) {
+    NoteTranscriptSheet(
+      recordings = recordings,
+      activeClip = activeClip,
+      onSelectRecording = onSelectRecording,
+      onSeekAndPlay = { startMs -> togglePlay(startMs) },
+      onRequestDelete = { clip ->
+        transcriptSheetOpen = false
+        pendingDelete = clip
+      },
+      onDismiss = { transcriptSheetOpen = false },
+    )
+  }
+
+  pendingDelete?.let { clip ->
+    XopcConfirmDialog(
+      onDismiss = { pendingDelete = null },
+      onConfirm = {
+        pendingDelete = null
+        onDeleteRecording(clip)
+      },
+      title = stringResource(R.string.voice_note_discard_action),
+      message = stringResource(R.string.note_recording_delete_confirm),
+      confirmLabel = stringResource(R.string.voice_note_discard_action),
+      destructive = true,
+      confirmTag = "note-recording-confirm-delete",
+    )
+  }
+}
+
+@Composable
+internal fun PostRecordingSuggestionStrip(
+  busy: Boolean,
+  onOrganize: (prompt: String?) -> Unit,
+  onDismiss: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val organizePrompt = stringResource(R.string.note_recording_prompt_organize)
+  val extractPrompt = stringResource(R.string.note_recording_prompt_extract)
+  Surface(
+    shape = themedCorners(14),
+    color = MaterialTheme.colorScheme.surfaceContainerLow,
+    modifier = modifier.fillMaxWidth().testTag("note-recording-suggestions"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Row(
+        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        SuggestionChipPill(
+          label = stringResource(R.string.note_recording_suggest_organize),
+          accent = true,
+          enabled = !busy,
+          tag = "note-suggestion-organize",
+          onClick = { onOrganize(organizePrompt) },
+        )
+        SuggestionChipPill(
+          label = stringResource(R.string.note_recording_suggest_extract),
+          accent = false,
+          enabled = !busy,
+          tag = "note-suggestion-extract",
+          onClick = { onOrganize(extractPrompt) },
+        )
+        SuggestionChipPill(
+          label = stringResource(R.string.note_recording_suggest_chat),
+          accent = false,
+          enabled = !busy,
+          tag = "note-suggestion-chat",
+          onClick = { onOrganize(null) },
+        )
+      }
+      IconButton(
+        onClick = onDismiss,
+        enabled = !busy,
+        modifier = Modifier.size(28.dp).testTag("note-suggestions-dismiss"),
+      ) {
+        ActionIcon(
+          R.drawable.action_close,
+          size = 14.dp,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          contentDescription = stringResource(R.string.note_recording_dismiss_suggestions),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun SuggestionChipPill(
+  label: String,
+  accent: Boolean,
+  enabled: Boolean,
+  tag: String,
+  onClick: () -> Unit,
+) {
+  Surface(
+    onClick = onClick,
+    enabled = enabled,
+    shape = CircleShape,
+    color = if (accent) MaterialTheme.colorScheme.primaryContainer
+      else MaterialTheme.colorScheme.surfaceContainerHigh,
+    modifier = Modifier.height(34.dp).testTag(tag),
+  ) {
+    Box(
+      modifier = Modifier.padding(horizontal = 12.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Medium,
+        color = if (accent) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+      )
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NoteTranscriptSheet(
+  recordings: List<NoteRecording>,
+  activeClip: NoteRecording,
+  onSelectRecording: (String) -> Unit,
+  onSeekAndPlay: (Long) -> Unit,
+  onRequestDelete: (NoteRecording) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  XopcBottomSheet(
+    preset = XopcSheetPreset.Medium,
+    onDismissRequest = onDismiss,
+    modifier = Modifier.testTag("note-recording-transcript-sheet"),
+  ) {
+    XopcSheetHeader(
+      title = stringResource(R.string.note_recording_raw_transcript),
+      onClose = onDismiss,
+    )
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = XopcDesignTokens.SheetPaddingX)
+        .padding(bottom = 16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      if (recordings.size > 1) {
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          recordings.forEach { clip ->
+            val selected = clip.id == activeClip.id
+            Surface(
+              onClick = { onSelectRecording(clip.id) },
+              shape = CircleShape,
+              color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerLow,
+              modifier = Modifier.height(30.dp),
+            ) {
+              Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                Text(
+                  text = stringResource(R.string.note_recording_clip_label, clip.clipIndex),
+                  style = MaterialTheme.typography.labelMedium,
+                  color = if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+        }
+      }
+
+      if (activeClip.segments.isNotEmpty()) {
+        LazyColumn(
+          modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 380.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          items(activeClip.segments, key = { it.sequence }) { segment ->
+            Surface(
+              shape = themedCorners(14),
+              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Row(
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    onClick = { if (activeClip.hasAudio) onSeekAndPlay(segment.startedAtMs) },
+                    enabled = activeClip.hasAudio,
+                    modifier = Modifier.testTag("note-transcript-seek-${segment.sequence}"),
+                  ) {
+                    Text(
+                      text = formatRecordingClock(segment.startedAtMs),
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                      style = MaterialTheme.typography.labelSmall,
+                      fontFamily = FontFamily.Monospace,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  }
+                  segment.speakerLabel?.let { speaker ->
+                    Text(
+                      text = speaker,
+                      style = MaterialTheme.typography.labelMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+                SelectionContainer {
+                  Text(segment.text, style = MaterialTheme.typography.bodyLarge)
+                }
+              }
+            }
+          }
+        }
+      } else if (activeClip.transcriptText.isNotBlank()) {
+        Surface(
+          shape = themedCorners(14),
+          color = MaterialTheme.colorScheme.surfaceContainerLow,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          SelectionContainer {
+            Text(
+              text = activeClip.transcriptText,
+              style = MaterialTheme.typography.bodyLarge,
+              modifier = Modifier.fillMaxWidth().padding(14.dp),
+            )
+          }
         }
       } else {
-        Text(stringResource(status), Modifier.padding(vertical = 8.dp).testTag("voice-note-status"),
-          style = MaterialTheme.typography.titleSmall)
+        Text(
+          text = stringResource(R.string.voice_note_empty_transcript),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(vertical = 12.dp),
+        )
       }
-      if (detail.processing || busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 8.dp))
-      if (retryError) Text(stringResource(R.string.voice_note_load_error), color = MaterialTheme.colorScheme.error,
-        style = MaterialTheme.typography.bodySmall)
-      if (detail.canRetry || retryError) {
-        FilledTonalButton(onClick = onRetry, enabled = !busy,
-          colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.primary),
-          modifier = Modifier.testTag("voice-note-result-retry")) {
-          Text(stringResource(R.string.voice_note_retry))
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+      ) {
+        TextButton(
+          onClick = { onRequestDelete(activeClip) },
+          colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+          modifier = Modifier.testTag("note-recording-delete"),
+        ) {
+          Text(stringResource(R.string.voice_note_discard_action))
         }
       }
     }
   }
+}
+
+internal fun formatRecordingClock(milliseconds: Long): String {
+  val seconds = milliseconds.coerceAtLeast(0L) / 1_000L
+  return "%02d:%02d".format(seconds / 60, seconds % 60)
 }

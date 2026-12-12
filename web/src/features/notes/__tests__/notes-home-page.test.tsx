@@ -25,14 +25,6 @@ vi.mock('../notes-api', () => ({
   updateNote: vi.fn(),
 }));
 
-vi.mock('@/features/discussions/discussion-draft-store', () => ({
-  listDiscussionDrafts: vi.fn().mockResolvedValue([]),
-}));
-
-vi.mock('@/features/discussions/meeting-import-button', () => ({
-  MeetingImportButton: () => null,
-}));
-
 vi.mock('../note-detail-panel', () => ({
   NoteDetailPanel: () => <div data-testid="note-detail-panel" />,
 }));

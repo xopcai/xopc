@@ -8,30 +8,28 @@ export function buildMemorySection(params: {
 }): string {
   if (params.includeMemorySection === false) return '';
   const names = params.availableTools;
-  const hasRecall = ['user_context_search', 'user_context_get', 'knowledge_search', 'knowledge_get',
+  const hasRecall = ['memory_write', 'memory_read', 'memory_search', 'user_context_search', 'user_context_get', 'knowledge_search', 'knowledge_get',
     'session_recall', 'session_search'].some((name) => names.has(name));
   if (!hasRecall && !params.hasProfileMemory) return '';
 
   const lines = [
     '## Context and memory',
-    'Before relying on prior decisions, commitments, dates, people, or preferences, check the evidence in context or retrieve missing detail with memory/history tools—never reconstruct past events by guessing.',
-    'Distinguish explicit user statements from working assumptions; current user corrections win. State uncertainty if evidence is missing, and never claim a memory was saved, corrected, or forgotten without a successful tool result.',
+    'Your persistent user profile and memory index (`PROFILE.md` and `INDEX.md`) are already provided in `<user_memory_profile>`. Use them naturally without announcing you read memory unless asked.',
+    'Before relying on prior decisions, commitments, dates, people, or preferences not shown in context, retrieve them with memory/history tools—never reconstruct past events by guessing.',
+    'Never claim a memory was saved, corrected, or forgotten without a successful tool receipt.',
   ];
-  if (names.has('user_context_search')) {
-    lines.push('- `user_context_search`: user identity, preferences, routines, and current state.');
+  if (names.has('memory_write')) {
+    lines.push('- `memory_write`: use IMMEDIATELY when the user asks to remember, update, pin, or forget a preference, rule, goal, or project decision (`target`: `profile`, `project:<name>`, `topic:<name>`, `agent:<id>`, or `journal`).');
   }
-  if (names.has('user_context_update')) {
-    lines.push('- `user_context_update`: use immediately when the user explicitly corrects, confirms, rejects, or forgets an assertion (quote exact evidence; never for your own inference).');
+  if (names.has('memory_read')) {
+    lines.push('- `memory_read`: read a full Markdown memory file listed in `INDEX.md` whenever its summary is semantically relevant to the user question.');
   }
-  if (names.has('knowledge_search')) {
-    lines.push('- `knowledge_search`: project facts, decisions, lessons, commitments, and open questions.');
+  if (names.has('memory_search')) {
+    lines.push('- `memory_search`: full-text BM25 + recency search across `~/.xopc/memory/` Markdown notes.');
   }
   if (names.has('session_recall')) lines.push('- `session_recall` for exact raw content from the current session.');
   if (names.has('session_search')) lines.push('- `session_search` for other conversations across agents and projects (`since`/`until`/`agentId`/`projectId`, keyword, or `conversationId`).');
-  if (names.has('knowledge_write')) {
-    lines.push('- `knowledge_write`: reusable task knowledge (stored as a reviewable candidate with provenance).');
-  }
-  lines.push('User facts are declarative; reusable procedures belong in skills. Confidence = truth likelihood, importance = execution value.');
+  lines.push('User facts and project notes belong in Markdown memory; reusable multi-step procedures belong in skills.');
   return lines.join('\n');
 }
 

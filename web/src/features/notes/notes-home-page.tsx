@@ -46,9 +46,6 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PopoverSelect } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SlidingTabList } from '@/components/ui/sliding-tab-list';
-import { listDiscussionDrafts } from '@/features/discussions/discussion-draft-store';
-import { openDiscussionCapture } from '@/features/discussions/discussion-events';
-import { MeetingImportButton } from '@/features/discussions/meeting-import-button';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { htmlLangAttribute } from '@/lib/locale-default';
@@ -70,6 +67,7 @@ import {
 } from './notes-api';
 import { NotesHomeComposer } from './notes-home-composer';
 import { noteHomePreview, noteHomeTitle, notesHomeQuery, NOTES_HOME_PAGE_SIZE } from './notes-home-model';
+import { createNoteAndStartRecording } from './recordings/start-voice-note';
 import { VoiceMiniPlayer } from './voice-mini-player';
 import { useVoicePlayerStore } from './voice-player-store';
 
@@ -131,6 +129,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
   const unassigned = params.get('unassigned') === 'true' || view === 'unassigned';
   const search = params.get('search') || '';
   const autoFocusEditor = params.get('edit') === '1';
+  const autoStartRecording = Boolean(selectedNoteId) && params.get('record') === '1';
   const [debouncedSearch] = useDebounce(search, 220);
 
   const [railOpen, setRailOpen] = useState(readRailOpen);
@@ -175,19 +174,6 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
   const { data: tagData, mutate: mutateTags } = useSWR(
     token ? ['notes-home-tags', token] : null,
     () => listNoteTags().catch(() => ({ items: [] })),
-  );
-  const { data: rawRecoverableDrafts = [], mutate: mutateRecoveries } = useSWR(
-    token ? ['notes-home-recoveries', token] : null,
-    () => listDiscussionDrafts().catch(() => []),
-  );
-  const recoverableDrafts = useMemo(
-    () =>
-      rawRecoverableDrafts.filter(
-        (draft) =>
-          draft.chunkCount > 0 &&
-          (draft.state !== 'recording' || Date.now() - draft.updatedAt > 20_000),
-      ),
-    [rawRecoverableDrafts],
   );
 
   const projects = useMemo(() => projectData?.items ?? [], [projectData?.items]);
@@ -256,8 +242,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
     void mutate().catch(() => undefined);
     void mutateProjects().catch(() => undefined);
     void mutateTags().catch(() => undefined);
-    void mutateRecoveries().catch(() => undefined);
-  }, [mutate, mutateProjects, mutateTags, mutateRecoveries]);
+  }, [mutate, mutateProjects, mutateTags]);
 
   useEffect(() => {
     const events = [
@@ -267,7 +252,6 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
       'project-updated',
       'project-created',
       'project-deleted',
-      'discussion-drafts-changed',
     ];
     events.forEach((event) => window.addEventListener(event, refresh));
     return () => events.forEach((event) => window.removeEventListener(event, refresh));
@@ -307,6 +291,24 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
       { replace: true },
     );
   }, [autoFocusEditor, setParams]);
+
+  const consumeAutoRecord = useCallback(() => {
+    if (!autoStartRecording) return;
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete('record');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [autoStartRecording, setParams]);
+
+  const startVoiceNote = useCallback(() => {
+    void createNoteAndStartRecording(navigate, projectId || undefined).catch((err) => {
+      setActionError(err instanceof Error ? err.message : n.createBlankFailedHint);
+    });
+  }, [n.createBlankFailedHint, navigate, projectId]);
 
   const createBlank = useCallback(async () => {
     if (blankBusy.current || !token) return;
@@ -356,7 +358,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
   // Support PWA shortcuts & mobile search handoff (?new=1, ?record=1, ?focusSearch=1)
   const launchActionParam = params.get('new') === '1'
     ? 'new'
-    : params.get('record') === '1'
+    : !selectedNoteId && params.get('record') === '1'
       ? 'record'
       : params.get('focusSearch') === '1'
         ? 'focusSearch'
@@ -377,11 +379,11 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
     if (launchActionParam === 'new') {
       void createBlank();
     } else if (launchActionParam === 'record') {
-      openDiscussionCapture(projectId || undefined);
+      startVoiceNote();
     } else if (launchActionParam === 'focusSearch') {
       window.requestAnimationFrame(() => searchRef.current?.focus());
     }
-  }, [createBlank, launchActionParam, projectId, setParams, token]);
+  }, [createBlank, launchActionParam, setParams, startVoiceNote, token]);
 
   function chooseScope(id: string, nextView = 'all') {
     const next = new URLSearchParams();
@@ -889,18 +891,6 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                 </button>
               );
             })}
-            {recoverableDrafts.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('open-recording-recoveries'))}
-                className="mt-1 flex items-center gap-2 rounded-lg bg-accent-soft px-2.5 py-2 text-left text-xs font-medium text-accent-fg transition-colors hover:bg-accent-soft/80"
-              >
-                <AudioLines className="size-3.5 shrink-0" aria-hidden />
-                <span className="min-w-0 flex-1 truncate">
-                  {zh ? `${recoverableDrafts.length} 条待恢复录音` : `${recoverableDrafts.length} unsynced audio`}
-                </span>
-              </button>
-            ) : null}
           </div>
         </aside>
       ) : null}
@@ -958,7 +948,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
               ) : null}
               <button
                 type="button"
-                onClick={() => openDiscussionCapture(projectId || undefined)}
+                onClick={startVoiceNote}
                 title={h.recordAction}
                 aria-label={h.recordAction}
                 className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:size-7"
@@ -980,7 +970,6 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                 )}
               </button>
               <div className="flex items-center gap-0.5 lg:hidden">
-                <MeetingImportButton projectId={projectId || undefined} compact />
                 <button
                   type="button"
                   onClick={() => setMobileComposerOpen(true)}
@@ -1117,26 +1106,6 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
             </p>
           ) : null}
 
-          {recoverableDrafts.length > 0 ? (
-            <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-accent/30 bg-accent-soft px-3 py-2 text-xs text-fg">
-              <div className="flex min-w-0 items-center gap-2">
-                <AudioLines className="size-3.5 shrink-0 text-accent-fg" aria-hidden />
-                <span className="truncate">
-                  {zh
-                    ? `${recoverableDrafts.length} 条本地录音待恢复或同步`
-                    : `${recoverableDrafts.length} local recording(s) need recovery`}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('open-recording-recoveries'))}
-                className="shrink-0 rounded-md bg-accent px-2 py-1 text-[11px] font-medium text-on-accent hover:bg-accent-hover"
-              >
-                {n.discussionCapture.recoveredTitle}
-              </button>
-            </div>
-          ) : null}
-
           {projectError ? (
             <div role="alert" className="mb-2 flex items-center gap-2 px-2 text-xs text-danger">
               <span>{h.projectsLoadFailed}</span>
@@ -1201,7 +1170,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => openDiscussionCapture(projectId || undefined)}
+                    onClick={startVoiceNote}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-edge px-3 py-1.5 text-xs font-medium text-fg hover:bg-surface-hover"
                   >
                     <Mic className="size-3.5 text-fg-muted" aria-hidden />
@@ -1573,7 +1542,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
               </button>
               <button
                 type="button"
-                onClick={() => openDiscussionCapture(projectId || undefined)}
+                onClick={startVoiceNote}
                 className="inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium text-fg hover:bg-surface-hover"
               >
                 <Mic className="size-3.5 text-fg-muted" aria-hidden />
@@ -1664,7 +1633,9 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
               searchRef.current?.focus();
             }}
             autoFocus={autoFocusEditor}
+            autoStartRecording={autoStartRecording}
             onAutoFocusConsumed={consumeAutoFocus}
+            onAutoRecordConsumed={consumeAutoRecord}
           />
         ) : (
           <div className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto px-6 py-10">
@@ -1699,13 +1670,12 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                   <button
                     type="button"
                     aria-label={h.recordAction}
-                    onClick={() => openDiscussionCapture(projectId || undefined)}
+                    onClick={startVoiceNote}
                     className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-edge bg-surface-panel px-3.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
                     <Mic className="size-3.5 shrink-0 text-fg-muted" aria-hidden />
                     <span>{h.recordAction}</span>
                   </button>
-                  <MeetingImportButton projectId={projectId || undefined} variant="button" />
                 </div>
 
                 <div className="mt-3 flex justify-center">

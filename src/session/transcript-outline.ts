@@ -1,5 +1,5 @@
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
-import { parseTurnOutcome } from '@xopcai/gateway-contract';
+import { isAsyncHandleClientMessageId, parseTurnOutcome } from '@xopcai/gateway-contract';
 
 import {
   isTranscriptBashExecutionEntry,
@@ -417,8 +417,20 @@ function titleForEntry(params: {
   return params.label;
 }
 
+function isHiddenAsyncHandleUserRow(row: TranscriptStoredRow): boolean {
+  const record = asRecord(row);
+  if (record?.role !== 'user') return false;
+  const metadata = asRecord(record.metadata);
+  return Boolean(
+    isAsyncHandleClientMessageId(metadata?.clientMessageId)
+    || metadata?.asyncHandleTrigger
+    || metadata?.hiddenFromClient === true,
+  );
+}
+
 function isHiddenVoiceMessageRow(row: TranscriptStoredRow): boolean {
   return isVoiceConversationMessage(row)
+    || isHiddenAsyncHandleUserRow(row)
     || (isTranscriptCustomMessageEntry(row) && row.display === false
       && (row.customType === VOICE_TRANSCRIPT_TYPE
         || row.customType === VOICE_AGENT_INSTRUCTION_TYPE

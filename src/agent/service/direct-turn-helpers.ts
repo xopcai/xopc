@@ -1,3 +1,4 @@
+import { getAsyncHandleWakeupInput } from '../async-handles/wakeup.js';
 import { getMcpSetupResumeInput } from '../mcp/continuation-input.js';
 /**
  * Shared building blocks for the two direct-turn entry points (streaming
@@ -180,7 +181,10 @@ export async function runDirectAgentTurn(
   const isConnectionResume = Boolean(getConnectionResumeInput(input.conversationId, turnId));
   const isClarificationResume = Boolean(getClarificationResumeInput(input.conversationId, turnId));
   const isSecretResume = Boolean(getSecretResumeInput(input.conversationId, turnId));
-  const isResume = isConnectionResume || isClarificationResume || isSecretResume || Boolean(getTaskContinuation(input.conversationId, turnId))
+  const isAsyncHandleWakeup = Boolean(getAsyncHandleWakeupInput(input.conversationId, turnId))
+    || Boolean((input.userMessage as { metadata?: { asyncHandleTrigger?: unknown } }).metadata?.asyncHandleTrigger);
+  const isResume = isConnectionResume || isClarificationResume || isSecretResume || isAsyncHandleWakeup
+    || Boolean(getTaskContinuation(input.conversationId, turnId))
     || Boolean(getMcpSetupResumeInput(input.conversationId, turnId));
   const modelRef = deps.modelManager.getModelForSession(input.conversationId);
   // Media hydration does not depend on memory retrieval. Settle both before
@@ -223,13 +227,17 @@ export async function runDirectAgentTurn(
     : [];
   const llmImages = [...llmTurn.images, ...sourceImages];
 
+  const combinedStableSystemContext = [userContext.stableSystemContext, taskStableGuidance]
+    .filter(Boolean)
+    .join('\n\n');
+
   const result = await runEmbeddedTurnForSession({
     conversationId: input.conversationId,
     runId: turnId,
     gatewayRunStartedMonotonic: input.gatewayRunStartedMonotonic,
     preparationTimings: { ...preparationTimings, directPreparationMs: performance.now() - directStartedAt },
     userMessage: sourceEnrichedMessage,
-    ...(taskStableGuidance ? { stableSystemContext: taskStableGuidance } : {}),
+    ...(combinedStableSystemContext ? { stableSystemContext: combinedStableSystemContext } : {}),
     dynamicSystemContext: [userContext.dynamicSystemContext, taskContext].filter(Boolean).join('\n\n'),
     llmImages,
     presentation: input.presentation,

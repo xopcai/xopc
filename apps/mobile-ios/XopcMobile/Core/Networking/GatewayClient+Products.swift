@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 // swiftlint:disable file_length
@@ -630,104 +629,151 @@ extension GatewayClient {
         let _: UserMutationResult = try await request(path: "/api/shares/\(id)", method: "PATCH", body: body)
     }
 
-    func createVoiceNote(audio: RecordedAudio) async throws -> NoteDetail {
-        let boundary = "xopc-ios-\(UUID().uuidString)"
-        var body = Data()
-        body.appendMultipart(name: "kind", value: "voice", boundary: boundary)
-        body.appendMultipart(name: "markdown", value: "", boundary: boundary)
-        body.appendMultipart(name: "channel", value: "app", boundary: boundary)
-        body.appendMultipart(name: "platform", value: "ios", boundary: boundary)
-        body.appendMultipart(name: "duration", value: String(Int(audio.duration)), boundary: boundary)
-        body.append("--\(boundary)\r\n")
-        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(audio.fileName)\"\r\n")
-        body.append("Content-Type: \(audio.mimeType)\r\n\r\n")
-        body.append(audio.data)
-        body.append("\r\n--\(boundary)--\r\n")
+    // MARK: - Multi-Clip Note Recordings (/api/notes/:noteId/recordings)
 
-        var request = try URLRequest(url: makeURL(path: "/api/notes", queryItems: []))
-        request.httpMethod = "POST"
-        request.httpBody = body
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        if !configuration.token.isEmpty {
-            request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
-        }
-        let (data, response) = try await session.data(for: GatewayPairingService.shared.signedRequest(request))
-        guard let http = response as? HTTPURLResponse else { throw GatewayClientError.invalidResponse }
-        guard (200 ..< 300).contains(http.statusCode) else {
-            let payload = try? decoder.decode(GatewayErrorPayload.self, from: data)
-            throw GatewayClientError.http(statusCode: http.statusCode, message: payload?.message)
-        }
-        do { return try decoder.decode(NoteDetailEnvelope.self, from: data).note }
-        catch { throw GatewayClientError.invalidPayload(error.localizedDescription) }
+    func fetchNoteRecordings(noteID: String) async throws -> [NoteRecording] {
+        let noteSegment = try pathSegment(noteID)
+        let response: NoteRecordingsListResponse = try await request(path: "/api/notes/\(noteSegment)/recordings")
+        return response.recordings
     }
 
-    func fetchDiscussionCaptureSettings() async throws -> DiscussionCaptureSettings {
-        try await request(path: "/api/discussion-capture/settings")
+    func startNoteRecording(
+        noteID: String,
+        language: String? = nil,
+        recordedAt: Int64? = nil
+    ) async throws -> NoteRecording {
+        let noteSegment = try pathSegment(noteID)
+        let body = try encoder.encode(NoteRecordingCreateCommand(
+            source: "mobile",
+            language: language,
+            recordedAt: recordedAt
+        ))
+        return try await request(path: "/api/notes/\(noteSegment)/recordings", method: "POST", body: body)
     }
 
-    func acknowledgeDiscussionConsent(version: Int) async throws {
-        let body = try encoder.encode(DiscussionConsentCommand(consentPolicyVersion: version))
-        let _: DiscussionCaptureSettings = try await request(
-            path: "/api/discussion-capture/settings",
-            method: "PUT",
+    func issueNoteRecordingStreamTicket(
+        noteID: String,
+        recordingID: String,
+        language: String? = nil
+    ) async throws -> NoteRecordingStreamTicket {
+        let noteSegment = try pathSegment(noteID)
+        let recordingSegment = try pathSegment(recordingID)
+        let body = try encoder.encode(NoteRecordingStreamTicketCommand(language: language))
+        return try await request(
+            path: "/api/notes/\(noteSegment)/recordings/\(recordingSegment)/stream-ticket",
+            method: "POST",
             body: body
         )
     }
 
-    func createDiscussion(
-        consentPolicyVersion: Int,
-        clientRequestID: String,
-        recordedAt: Int64
-    ) async throws -> DiscussionDetail {
-        let body = try encoder.encode(DiscussionCreateCommand(
-            clientRequestId: clientRequestID,
-            consentPolicyVersion: consentPolicyVersion,
-            source: "mobile",
-            recordedAt: recordedAt
-        ))
-        return try await request(path: "/api/discussions", method: "POST", body: body)
+    func makeNoteRecordingLiveWebSocketRequest(ticket: NoteRecordingStreamTicket) async throws -> URLRequest {
+        var components = URLComponents(url: configuration.baseURL, resolvingAgainstBaseURL: false)
+        components?.scheme = configuration.baseURL.scheme == "https" ? "wss" : "ws"
+        components?.path = ticket.wsPath.hasPrefix("/") ? ticket.wsPath : "/\(ticket.wsPath)"
+        components?.query = nil
+        guard let wsURL = components?.url else {
+            throw GatewayClientError.invalidResponse
+        }
+        var request = URLRequest(url: wsURL)
+        request.timeoutInterval = 15
+        request.setValue("\(ticket.protocolName), \(ticket.ticket)", forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        return try await GatewayPairingService.shared.signedSocketRequest(request, ticket: ticket.ticket)
     }
 
-    func uploadDiscussionRecording(id: String, audio: RecordedAudio) async throws {
-        let digest = SHA256.hash(data: audio.data).map { String(format: "%02x", $0) }.joined()
-        var request = try URLRequest(url: makeURL(
-            path: "/api/discussions/\(id)/recording/chunks/0",
-            queryItems: []
-        ))
-        request.httpMethod = "PUT"
-        request.httpBody = audio.data
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        request.setValue(digest, forHTTPHeaderField: "x-audio-sha256")
-        if !configuration.token.isEmpty {
-            request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
+    func finishNoteRecording(
+        noteID: String,
+        recordingID: String,
+        audio: RecordedAudio?,
+        durationMs: Int64,
+        transcriptText: String? = nil,
+        language: String? = nil,
+        segments: [NoteRecordingSegment]? = nil
+    ) async throws -> NoteRecording {
+        let noteSegment = try pathSegment(noteID)
+        let recordingSegment = try pathSegment(recordingID)
+        let path = "/api/notes/\(noteSegment)/recordings/\(recordingSegment)/finish"
+        guard let audio, !audio.data.isEmpty else {
+            let body = try encoder.encode(NoteRecordingFinishJSONCommand(
+                durationMs: max(0, durationMs),
+                transcriptText: transcriptText,
+                language: language,
+                segments: segments
+            ))
+            return try await request(path: path, method: "POST", body: body, timeout: 120)
         }
-        let (data, response) = try await session.data(for: GatewayPairingService.shared.signedRequest(request))
+
+        let boundary = "xopc-ios-rec-\(UUID().uuidString)"
+        let safeFileName = audio.fileName
+            .replacingOccurrences(of: "\"", with: "_")
+            .replacingOccurrences(of: "\\", with: "_")
+            .replacingOccurrences(of: "\r", with: "")
+            .replacingOccurrences(of: "\n", with: "")
+        var body = Data()
+        body.appendMultipart(name: "durationMs", value: String(max(0, durationMs)), boundary: boundary)
+        if let transcriptText, !transcriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body.appendMultipart(name: "transcriptText", value: transcriptText, boundary: boundary)
+        }
+        if let language, !language.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body.appendMultipart(name: "language", value: language, boundary: boundary)
+        }
+        if let segments, !segments.isEmpty,
+           let segmentsData = try? encoder.encode(segments),
+           let segmentsJSON = String(data: segmentsData, encoding: .utf8)
+        {
+            body.appendMultipart(name: "segmentsJson", value: segmentsJSON, boundary: boundary)
+        }
+        body.append("--\(boundary)\r\n")
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeFileName.isEmpty ? "recording.wav" : safeFileName)\"\r\n")
+        body.append("Content-Type: \(audio.mimeType)\r\n\r\n")
+        body.append(audio.data)
+        body.append("\r\n--\(boundary)--\r\n")
+
+        var urlRequest = try URLRequest(url: makeURL(path: path, queryItems: []))
+        urlRequest.httpMethod = "POST"
+        urlRequest.httpBody = body
+        urlRequest.timeoutInterval = 120
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
+        urlRequest.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        if !configuration.token.isEmpty {
+            urlRequest.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
+        }
+        let (data, response) = try await session.data(for: GatewayPairingService.shared.signedRequest(urlRequest))
         guard let http = response as? HTTPURLResponse else { throw GatewayClientError.invalidResponse }
         guard (200 ..< 300).contains(http.statusCode) else {
             let payload = try? decoder.decode(GatewayErrorPayload.self, from: data)
             throw GatewayClientError.http(statusCode: http.statusCode, message: payload?.message)
         }
+        do { return try decoder.decode(NoteRecording.self, from: data) }
+        catch { throw GatewayClientError.invalidPayload(error.localizedDescription) }
     }
 
-    func sealDiscussion(id: String, audio: RecordedAudio) async throws -> DiscussionRecordingJob {
-        let body = try encoder.encode(DiscussionSealCommand(
-            lastSequence: -1,
-            chunkCount: 1,
-            mimeType: audio.mimeType,
-            fileName: audio.fileName,
-            containerMode: "independent_wav"
+    func fetchNoteRecordingAudio(noteID: String, recordingID: String) async throws -> Data {
+        let noteSegment = try pathSegment(noteID)
+        let recordingSegment = try pathSegment(recordingID)
+        var urlRequest = try URLRequest(url: makeURL(
+            path: "/api/notes/\(noteSegment)/recordings/\(recordingSegment)/audio",
+            queryItems: []
         ))
-        return try await request(path: "/api/discussions/\(id)/capture/seal", method: "POST", body: body)
+        urlRequest.httpMethod = "GET"
+        if !configuration.token.isEmpty {
+            urlRequest.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
+        }
+        let (data, response) = try await session.data(for: GatewayPairingService.shared.signedRequest(urlRequest))
+        guard let http = response as? HTTPURLResponse else { throw GatewayClientError.invalidResponse }
+        guard (200 ..< 300).contains(http.statusCode) else {
+            let payload = try? decoder.decode(GatewayErrorPayload.self, from: data)
+            throw GatewayClientError.http(statusCode: http.statusCode, message: payload?.message)
+        }
+        return data
     }
 
-    func fetchDiscussion(noteID: String) async throws -> DiscussionDetail {
-        try await request(path: "/api/discussions/by-note/\(noteID)")
-    }
-
-    func retryDiscussion(id: String) async throws -> DiscussionDetail {
-        try await request(path: "/api/discussions/\(id)/retry", method: "POST", body: encoder.encode(EmptyMutation()))
+    func deleteNoteRecording(noteID: String, recordingID: String) async throws {
+        let noteSegment = try pathSegment(noteID)
+        let recordingSegment = try pathSegment(recordingID)
+        let _: DeleteEnvelope = try await request(
+            path: "/api/notes/\(noteSegment)/recordings/\(recordingSegment)",
+            method: "DELETE"
+        )
     }
 }
 
@@ -899,21 +945,19 @@ private struct TaskCommandAcknowledgement: Decodable {
     let ok: Bool
 }
 
-private struct DiscussionConsentCommand: Encodable {
-    let consentPolicyVersion: Int
-}
-
-private struct DiscussionCreateCommand: Encodable {
-    let clientRequestId: String
-    let consentPolicyVersion: Int
+private struct NoteRecordingCreateCommand: Encodable {
     let source: String
-    let recordedAt: Int64
+    let language: String?
+    let recordedAt: Int64?
 }
 
-private struct DiscussionSealCommand: Encodable {
-    let lastSequence: Int
-    let chunkCount: Int
-    let mimeType: String
-    let fileName: String
-    let containerMode: String
+private struct NoteRecordingStreamTicketCommand: Encodable {
+    let language: String?
+}
+
+private struct NoteRecordingFinishJSONCommand: Encodable {
+    let durationMs: Int64
+    let transcriptText: String?
+    let language: String?
+    let segments: [NoteRecordingSegment]?
 }

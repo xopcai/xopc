@@ -215,8 +215,29 @@ export function productReferenceRoute(reference: ProductReference & Pick<Product
     case 'session':
       return `/chat/${id}`;
     case 'settings': {
-      const section = reference.id
-        .replace(/^\/+/, '')
+      const normalized = reference.id.replace(/^\/+/, '');
+      const capabilityHubRoutes: Record<string, string> = {
+        channels: '/capabilities/channels',
+        'capabilities/channels': '/capabilities/channels',
+        agents: '/capabilities/agents',
+        'capabilities/agents': '/capabilities/agents',
+        connectors: '/capabilities/connectors',
+        'capabilities/connectors': '/capabilities/connectors',
+        skills: '/capabilities/skills',
+        'capabilities/skills': '/capabilities/skills',
+        extensions: '/capabilities/extensions',
+        'capabilities/extensions': '/capabilities/extensions',
+        'capabilities/devices': '/capabilities/devices',
+        'capabilities/voice': '/settings/capabilities/models?configure=speech',
+        'capabilities/image': '/settings/capabilities/models?configure=image',
+        'capabilities/web-search': '/settings/capabilities/search',
+        'agent-computer': '/settings/computer-use',
+        session: '/settings/sessions',
+      };
+      if (Object.hasOwn(capabilityHubRoutes, normalized)) {
+        return capabilityHubRoutes[normalized]!;
+      }
+      const section = normalized
         .split('/')
         .map(encodeURIComponent)
         .join('/');

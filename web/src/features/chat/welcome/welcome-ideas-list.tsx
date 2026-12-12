@@ -1,4 +1,5 @@
 import {
+  ArrowUpRight,
   AudioLines,
   Calendar,
   Clock,
@@ -108,10 +109,17 @@ export const WelcomeIdeasList = memo(function WelcomeIdeasList({
                 strokeWidth={1.75}
                 aria-hidden
               />
-              <span className="flex min-w-0 flex-1 items-baseline gap-2">
+              <span className="flex min-w-0 flex-1 items-center gap-1.5">
                 <span className="truncate text-sm font-normal text-fg">
                   {item.title}
                 </span>
+                {item.submitMode === 'navigate' ? (
+                  <ArrowUpRight
+                    className="size-3.5 shrink-0 text-fg-subtle transition-colors group-hover:text-fg-muted"
+                    strokeWidth={1.75}
+                    aria-hidden
+                  />
+                ) : null}
                 {item.subtitle ? (
                   <span className="hidden shrink-0 truncate text-xs text-fg-subtle sm:inline">
                     · {item.subtitle}

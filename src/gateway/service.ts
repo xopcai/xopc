@@ -38,12 +38,9 @@ import { getWorkspacePath } from '../config/workspace-path-helpers.js';
 import { ConnectionRecoveryService } from '../connectors/connection-recovery-service.js';
 import type { ConnectorLearningCoordinator } from '../connectors/learning-coordinator.js';
 import {
-  DiscussionLiveStreamGateway,
-  type DiscussionLiveWorker,
-  type DiscussionOrganizerWorker,
-  type DiscussionSealer,
-  type DiscussionService,
-} from '../discussions/index.js';
+  NoteRecordingLiveStreamGateway,
+  NoteRecordingsService,
+} from '../notes/recordings/index.js';
 import {
   EndpointToolRuntime,
   LocalGatewayArtifactBroker,
@@ -148,7 +145,6 @@ import {
 } from './service/channel-extension-coordinator.js';
 import { GatewayConfigCoordinator } from './service/config-coordinator.js';
 import {
-  createGatewayDiscussionSuite,
   createGatewaySideChatSuite,
 } from './service/domain-workers-coordinator.js';
 import { GatewayMarketplaceService } from './service/marketplace-service.js';
@@ -301,7 +297,7 @@ export class GatewayService {
     this.managedBrowserLive,
     this.computerTakeovers,
   );
-  readonly discussionLiveStreams = new DiscussionLiveStreamGateway({
+  readonly noteRecordingLiveStreams = new NoteRecordingLiveStreamGateway({
     getConfig: () => this.config,
     principalActive: this.isRealtimePrincipalActive,
     emit: (type, payload) => this.emit(type, payload),
@@ -345,10 +341,7 @@ export class GatewayService {
   readonly projects: ProjectService;
   private _workDiscovery: WorkDiscoveryService | undefined;
 
-  readonly discussions: DiscussionService;
-  readonly discussionWorker: DiscussionOrganizerWorker;
-  readonly discussionLiveWorker: DiscussionLiveWorker;
-  readonly discussionSealer: DiscussionSealer;
+  readonly noteRecordings: NoteRecordingsService;
   readonly localApps: LocalAppService;
   readonly mobileAppBuilds: MobileAppBuildCoordinator;
   readonly chatPreviews: ChatPreviewService;
@@ -464,17 +457,11 @@ export class GatewayService {
     this.notesService = new NotesService(new NotesStore());
     this.projects = new ProjectService();
 
-    const discussionSuite = createGatewayDiscussionSuite({
-      notes: this.notesService,
-      projects: this.projects,
+    this.noteRecordings = new NoteRecordingsService({
+      notesService: this.notesService,
       getConfig: () => this.config,
       emit: (type, payload) => this.emit(type, payload),
-      ingestAutomationEvent: (event) => this.ingestAutomationEvent(event),
     });
-    this.discussions = discussionSuite.discussions;
-    this.discussionWorker = discussionSuite.discussionWorker;
-    this.discussionLiveWorker = discussionSuite.discussionLiveWorker;
-    this.discussionSealer = discussionSuite.discussionSealer;
 
     this.localApps = new LocalAppService({
       projects: this.projects,
@@ -554,7 +541,7 @@ export class GatewayService {
       resolveTurnContext: createGatewayTurnContextResolver({
         sessionIndex: this.sessionIndex,
         notesService: this.notesService,
-        discussions: this.discussions,
+        noteRecordings: this.noteRecordings,
         endpointTools: this.endpointTools,
         getConfig: () => this.config,
         getFileSpaces: () => getGatewayFileSpaceService(this),
@@ -804,7 +791,7 @@ export class GatewayService {
       chatSchedules: this.chatSchedules,
       notesService: this.notesService,
       projects: this.projects,
-      discussions: this.discussions,
+      noteRecordings: this.noteRecordings,
       localApps: this.localApps,
       chatPreviews: this.chatPreviews,
       agentRunner: this.agentRunner,
@@ -1133,14 +1120,11 @@ export class GatewayService {
     await this.proactiveAutomationCoordinator.initializeAutomationsAndProactivity(trace);
 
     await this.notesService.initialize();
-    this.discussionLiveWorker.start();
-    this.discussionSealer.start();
     this.videoGenerationWorker.start();
     this.musicGenerationWorker.start();
     this.imageGenerationWorker.start();
     this.mediaGenerationDelivery.start();
     this.spaceWorker.start();
-    this.discussionWorker.start();
 
     this.proactiveAutomationCoordinator.startConnectors();
 
@@ -1261,7 +1245,7 @@ export class GatewayService {
     if (!this.running) return;
     this.stopping = true;
     this.setupCoordinator.disposeMcpSetup();
-    this.discussionLiveStreams.close();
+    this.noteRecordingLiveStreams.close();
     this.managedBrowserLive.close();
     const { cancelAllPluginCliAuthorizations } = await import('../extensions/agent-plugins/cli-authorization.js');
     cancelAllPluginCliAuthorizations();
@@ -1305,9 +1289,6 @@ export class GatewayService {
       this.mediaGenerationDelivery.stop(),
       this.spaceWorker.stop(),
     ]);
-    await this.discussionWorker.stop();
-    await this.discussionSealer.stop();
-    await this.discussionLiveWorker.stop();
     this.notificationService?.stop();
 
     await stopTailscaleExposure().catch((err) => {

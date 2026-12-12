@@ -1,7 +1,6 @@
-import { Check, Loader2, Mic, Pause, Play, Radio, X } from 'lucide-react';
+import { Check, Loader2, Mic, Pause, Play, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { openDiscussionCapture } from '@/features/discussions/discussion-events';
 import { formatVoiceMemoLabel, noteAttachmentRef } from '@/features/notes/note-media';
 import { rebuildNoteAgentContext, uploadNoteMedia, type NoteAttachment } from '@/features/notes/notes-api';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -273,17 +272,6 @@ export function InlineVoiceRecorder({ noteId, onInserted, onCancel }: InlineVoic
                   />
                 ))}
               </div>
-            ) : null}
-            {elapsedSec >= 30 && status === 'recording' ? (
-              <button
-                type="button"
-                onClick={() => openDiscussionCapture()}
-                className="hidden items-center gap-1 rounded-full border border-accent/30 bg-accent-soft px-2 py-0.5 text-[11px] text-accent-fg hover:bg-accent-soft/80 md:inline-flex"
-                title={zh ? '长录音推荐使用会议录音模式，支持实时转写、双轨分人与断点防丢' : 'Use full meeting recording for live transcription & crash recovery'}
-              >
-                <Radio className="size-3" aria-hidden />
-                <span>{zh ? '长录音推荐实时转写模式' : 'Switch to live meeting mode'}</span>
-              </button>
             ) : null}
           </>
         ) : null}

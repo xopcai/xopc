@@ -18,8 +18,7 @@ import useSWR from 'swr';
 
 import { APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { Select, SelectOption } from '@/components/ui/popover-select';
-import { openDiscussionCapture } from '@/features/discussions/discussion-events';
-import { MeetingImportButton } from '@/features/discussions/meeting-import-button';
+import { createNoteAndStartRecording } from './recordings/start-voice-note';
 import { htmlLangAttribute } from '@/lib/locale-default';
 import { uiPatchReducer } from '@/lib/settings-form-draft';
 import { messages } from '@/i18n/messages';
@@ -291,7 +290,6 @@ export function NotesWorkbench({
           )}
         >
           <h1 className="min-w-0 truncate text-base font-semibold tracking-tight text-fg">{listTitle ?? n.title}</h1>
-          <button type="button" className="text-xs text-fg-muted" onClick={() => window.dispatchEvent(new CustomEvent('open-recording-recoveries'))}>{n.discussionCapture.recoveredTitle}</button>
           {noteCountLabel ? (
             <span className="shrink-0 text-xs text-fg-muted">{noteCountLabel}</span>
           ) : null}
@@ -670,8 +668,7 @@ export function NotesWorkbench({
               >
                 <PanelLeft className="size-4" strokeWidth={1.5} aria-hidden />
               </button>
-              <button type="button" onClick={() => openDiscussionCapture(projectId)} aria-label={language === 'zh' ? '开始录音' : 'Start recording'} className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent"><Mic className="size-4" aria-hidden /></button>
-              <MeetingImportButton projectId={projectId} compact />
+              <button type="button" onClick={() => void createNoteAndStartRecording(navigate, projectId).catch((err) => console.error('[NotesWorkbench] Failed to start voice note:', err))} aria-label={language === 'zh' ? '开始录音' : 'Start recording'} className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent"><Mic className="size-4" aria-hidden /></button>
               <button
                 type="button"
                 onClick={handleCreateBlankNote}
@@ -772,7 +769,7 @@ export function NotesWorkbench({
             onVoiceError={handleVoiceError}
             recordingLabel={n.recording}
             discussionCaptureLabel={n.discussionCapture.title}
-            onDiscussionCapture={() => openDiscussionCapture(projectId)}
+            onDiscussionCapture={() => void createNoteAndStartRecording(navigate, projectId).catch((err) => console.error('[NotesWorkbench] Failed to start voice note:', err))}
           />
         </div>
       </section>
@@ -845,7 +842,7 @@ export function NotesWorkbench({
               <StickyNote className="mx-auto size-9 text-fg-muted" aria-hidden />
               <h2 className="mt-4 text-base font-semibold text-fg">{n.emptyEditorTitle}</h2>
               <p className="mt-2 text-sm leading-6 text-fg-muted">{n.emptyEditorDescription}</p>
-              <button type="button" onClick={() => openDiscussionCapture(projectId)} aria-label={language === 'zh' ? '开始录音' : 'Start recording'} className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent"><Mic className="size-4" aria-hidden /></button>
+              <button type="button" onClick={() => void createNoteAndStartRecording(navigate, projectId).catch((err) => console.error('[NotesWorkbench] Failed to start voice note:', err))} aria-label={language === 'zh' ? '开始录音' : 'Start recording'} className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent"><Mic className="size-4" aria-hidden /></button>
               <button
                 type="button"
                 onClick={handleCreateBlankNote}

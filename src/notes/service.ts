@@ -11,6 +11,7 @@ import { buildNoteAttachmentRef } from './attachment-ref.js';
 import { partitionAttachmentsByReference } from './note-attachment-sync.js';
 import { parseNoteMarkdown } from './note-markdown.js';
 import { buildNoteAgentContextArtifact, getCachedNoteAgentContextArtifact } from './agent-context.js';
+import { listNoteRecordings } from './recordings/repository.js';
 import { NotesStore } from './store.js';
 import { listNoteProjectSummaries } from '../storage/sqlite/notes-repository.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
@@ -532,11 +533,18 @@ export class NotesService {
   async getAgentContextStatus(id: string, config?: Config, force = false): Promise<{ noteUpdatedAt: number; artifact: import('./agent-context.js').NoteAgentContextArtifact | null; stale: boolean } | null> {
     const note = await this.store.getNote(id);
     if (!note) return null;
+    const recordings = listNoteRecordings(id);
+    const recordingsFingerprint = recordings.length > 0
+      ? recordings.map((r) => `${r.id}:${r.updatedAt}:${r.segments.length}`).join(',')
+      : '';
+    const expectedContextVersion = recordingsFingerprint
+      ? `${note.updatedAt}:rec:${recordingsFingerprint}`
+      : String(note.updatedAt);
     const cached = getCachedNoteAgentContextArtifact(id);
-    if (!force && cached && cached.noteUpdatedAt === note.updatedAt) {
+    if (!force && cached && cached.contextVersion === expectedContextVersion) {
       return { noteUpdatedAt: note.updatedAt, artifact: cached, stale: false };
     }
-    const artifact = await buildNoteAgentContextArtifact({ note, notesService: this, config, force });
+    const artifact = await buildNoteAgentContextArtifact({ note, notesService: this, config, force, recordings });
     return { noteUpdatedAt: note.updatedAt, artifact, stale: false };
   }
 
