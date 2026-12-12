@@ -68,7 +68,6 @@ jobs:
         command: ['pnpm run lint', 'pnpm -C web run react-doctor', 'pnpm run mobile:test:stream']
     steps:
       - uses: actions/checkout@v6
-        with:
       - uses: pnpm/action-setup@v5
       - uses: actions/setup-node@v6
         with:

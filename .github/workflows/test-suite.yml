@@ -20,7 +20,6 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v6
-        with:
       - uses: pnpm/action-setup@v5
       - uses: actions/setup-node@v6
         with:
