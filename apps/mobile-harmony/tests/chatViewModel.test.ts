@@ -92,6 +92,17 @@ describe('chat history isolation', () => {
     } finally { chat.dispose(); }
   });
 
+  it.each(['success', 'cancelled', 'suspended'])('keeps the terminal status when sessions reports %s first', status => {
+    const chat = new XopcChatViewModel();
+    chat.selectedId = 'one'; chat.runId = 'run'; chat.loading = true; chat.activate(); chat.loading = false;
+    try {
+      realtimeClient.onEvent({ topic: 'sessions', seq: 1, event: 'run.completed',
+        data: { conversationId: 'one', runId: 'run', status } });
+      expect(chat.runId).toBe('');
+      expect(chat.settledRunStatus).toBe(status);
+    } finally { chat.dispose(); }
+  });
+
   it('commits continuous deltas on a fixed deadline and flushes before terminal history reconciliation', async () => {
     vi.useFakeTimers();
     const chat = new XopcChatViewModel();

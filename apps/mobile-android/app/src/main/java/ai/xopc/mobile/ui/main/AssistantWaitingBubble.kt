@@ -142,9 +142,10 @@ internal fun LiveExecutionStatusBar(
         reference = agentAvatarReference,
         agentId = agentId,
         extent = 22.dp,
-        active = connected,
+        active = connected && (isActivelyRunning || terminalStatus == "suspended"),
         fallbackName = agentDisplayName,
         working = isActivelyRunning,
+        waiting = terminalStatus == "suspended",
       )
     }
 

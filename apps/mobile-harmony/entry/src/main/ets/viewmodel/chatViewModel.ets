@@ -62,6 +62,7 @@ export class XopcChatViewModel {
   @Trace connectionError: string = '';
   @Trace subscriptionSyncState: SubscriptionSyncState = 'empty';
   @Trace runId: string = '';
+  @Trace settledRunStatus: string = '';
   @Trace liveReaction?: XopcAgentReaction;
   @Trace animatedReactionEntry: string = '';
   @Trace reactionsAvailable?: boolean;
@@ -337,6 +338,7 @@ export class XopcChatViewModel {
     this.selection++; this.historyRequest++; this.olderPending = false;
     this.clearAcceptedSuggestion();
     this.observeNextTurnSuggestion('');
+    this.settledRunStatus = '';
     this.selectedId = id; this.rows = []; this.runId = ''; this.stopping = false; this.streaming = ''; this.thinking = ''; this.tool = '';
     this.liveReaction = undefined; this.animatedReactionEntry = ''; this.firstAnswerRun = '';
     this.reactionsAvailable = undefined; this.reactionsAllowed = true;
@@ -657,6 +659,7 @@ export class XopcChatViewModel {
 
   private trackRun(id: string): void {
     if (this.runId !== id) {
+      if (id) this.settledRunStatus = '';
       if (!id) this.flushStream();
       else { clearTimeout(this.streamTimer); this.streamTimer = -1; this.streamBuffer.drain(); }
     }
@@ -975,6 +978,7 @@ export class XopcChatViewModel {
         if (!completedRunId || completedRunId === this.runId) {
           const finishedRunId = this.runId;
           this.completedActivityRunId = finishedRunId;
+          this.settledRunStatus = state.status ?? '';
           this.trackRun(''); this.stopping = false; this.streaming = ''; this.thinking = ''; this.tool = '';
           this.auxiliaryRevision++;
           this.snapshotMode = true;
@@ -1080,6 +1084,7 @@ export class XopcChatViewModel {
       return true;
     }
     if (event.event === 'run_end') {
+      this.settledRunStatus = payload.status ?? '';
       this.completedActivityRunId = this.runId;
       this.liveRow = reduceChatStream(this.liveRow || this.liveActivityRow, event.event, payload, this.runId);
       this.trackRun(''); this.stopping = false; this.streaming = ''; this.thinking = ''; this.tool = '';
@@ -1088,6 +1093,7 @@ export class XopcChatViewModel {
       void this.refreshCompletedHistory(this.completedActivityRunId);
       void this.refreshSecretRequests();
     } else if (event.event === 'error') {
+      this.settledRunStatus = 'error';
       this.error = payload.message ?? 'RUN_FAILED';
       this.liveRow = reduceChatStream(this.liveRow || this.liveActivityRow, event.event, payload, this.runId);
       this.liveActivityRow = undefined;
@@ -1150,6 +1156,7 @@ export class XopcChatViewModel {
         return;
       }
       if (idle) {
+        this.settledRunStatus = 'cancelled';
         this.completedActivityRunId = targetRunId;
         this.trackRun(''); this.stopping = false; this.streaming = ''; this.thinking = ''; this.tool = '';
         this.auxiliaryRevision++;

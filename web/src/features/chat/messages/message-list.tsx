@@ -1,5 +1,6 @@
 import { memo, useState, type ReactNode, type RefObject } from 'react';
 
+import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
 import { ChatWelcomeSpotlight } from '@/features/chat/chat-welcome-spotlight';
 import { ConnectedMessageBubble } from '@/features/chat/rendering/connected-message-bubble';
 import { TaskTriggerCard } from '@/features/chat/messages/task-trigger-card';
@@ -52,6 +53,7 @@ export const MessageList = memo(function MessageList({
   reasoningLevel,
   registerListContentRef,
   onPickWelcomePrompt,
+  welcomeAgent,
   welcomeSpotlight,
   welcomeOverlay,
   compactWelcome = false,
@@ -92,6 +94,7 @@ export const MessageList = memo(function MessageList({
   /** Measured transcript root in the shared scroll viewport. */
   registerListContentRef: (el: HTMLDivElement | null) => void;
   onPickWelcomePrompt?: (selection: WelcomeSuggestionSelection) => void;
+  welcomeAgent?: ChatAgentOption;
   welcomeSpotlight?: WelcomeSpotlightModel;
   welcomeOverlay?: ReactNode;
   compactWelcome?: boolean;
@@ -132,6 +135,7 @@ export const MessageList = memo(function MessageList({
     return (
       <div className="pb-1.5">
         <ChatWelcomeSpotlight
+          agent={welcomeAgent}
           spotlight={welcomeSpotlight ?? {
             headline: m.chat.welcomeSpotlight.headline,
             contextKind: 'empty',

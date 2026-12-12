@@ -115,8 +115,9 @@ struct LiveExecutionStatusBar: View {
                 configuration: configuration,
                 agent: agent,
                 size: 22,
-                active: connected && scenePhase == .active,
-                working: isActivelyRunning
+                active: connected && scenePhase == .active && (isActivelyRunning || terminalStatus == "suspended"),
+                working: isActivelyRunning,
+                waiting: terminalStatus == "suspended"
             )
         }
     }

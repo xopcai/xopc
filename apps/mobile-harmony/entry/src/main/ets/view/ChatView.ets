@@ -3080,33 +3080,47 @@ export struct XopcChatView {
     return !this.composerFocused || hasAttention;
   }
 
+  @Computed get avatarRunStatus(): string {
+    if (this.chat.runId || this.chat.sending) return '';
+    if (this.chat.settledRunStatus) return this.chat.settledRunStatus;
+    const last = this.chat.liveRow ?? this.chat.rows[this.chat.rows.length - 1];
+    return last?.role === 'assistant' && last.runStatus === 'suspended' ? 'suspended' : '';
+  }
+
   @Builder
   chatIdentityPill() {
     Button({ type: ButtonType.Normal }) {
-      Column({ space: 1 }) {
-        Text(this.headerIdentity.primaryText)
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.colors.foreground)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        if (this.headerIdentity.secondaryText) {
-          Row({ space: 4 }) {
-            Text(this.headerIdentity.secondaryText)
-              .fontSize(12)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.secondary)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .flexShrink(1)
-            SymbolGlyph($r('sys.symbol.chevron_down'))
-              .fontSize(11)
-              .fontColor([this.colors.secondary])
-              .flexShrink(0)
-              .accessibilityLevel('no')
-          }.constraintSize({ maxWidth: '100%' }).alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center)
-        }
-      }.constraintSize({ maxWidth: '100%' }).alignItems(HorizontalAlign.Center).justifyContent(FlexAlign.Center)
+      Row({ space: 6 }) {
+        XopcAssistantAvatar({ extent: 24, activePage: this.activePage && !this.searchOpen && !this.sheetOpen,
+          conversationId: this.chat.selectedId, agentId: this.options.agentId || this.chat.agentId,
+          appearance: this.currentChatAgentAppearance(), avatarReference: this.currentChatAgent()?.avatar ?? '',
+          waiting: !!this.prompt.prompt || !!this.chat.activeSecretRequest || this.avatarRunStatus === 'suspended',
+          working: !!this.chat.runId || this.chat.sending, delivered: this.avatarRunStatus === 'success' || this.avatarRunStatus === 'completed' })
+        Column({ space: 1 }) {
+          Text(this.headerIdentity.primaryText)
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.foreground)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.headerIdentity.secondaryText) {
+            Row({ space: 4 }) {
+              Text(this.headerIdentity.secondaryText)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.secondary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .flexShrink(1)
+              SymbolGlyph($r('sys.symbol.chevron_down'))
+                .fontSize(11)
+                .fontColor([this.colors.secondary])
+                .flexShrink(0)
+                .accessibilityLevel('no')
+            }.constraintSize({ maxWidth: '100%' }).alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center)
+          }
+        }.flexShrink(1).alignItems(HorizontalAlign.Center).justifyContent(FlexAlign.Center)
+      }.constraintSize({ maxWidth: '100%' }).alignItems(VerticalAlign.Center)
     }
     .id(this.sessionChat ? 'session-chat-header-title' : 'chat-header-identity')
     .constraintSize({

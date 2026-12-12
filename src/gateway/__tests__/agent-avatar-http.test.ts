@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { expect, it, vi } from 'vitest';
 
+import sharp from 'sharp';
+
+import { renderStarterAvatarSvg } from '../../agent/starter-avatar.js';
 import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
@@ -45,7 +48,7 @@ it('serves configured native avatars through authenticated HTTP and the Agent la
     expect(generated.status).toBe(200);
     expect(generated.headers.get('content-type')).toBe('image/png');
     const original = Buffer.from(await generated.arrayBuffer());
-    expect(original.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+    expect(original).toEqual(await sharp(Buffer.from(renderStarterAvatarSvg('main'))).png().toBuffer());
     expect((await fetch(base, { headers })).status).toBe(404);
     expect((await updateGatewayAgent('main', { profile: { name: '我的助手', avatar: 'xopc:dicebear:thumbs:review' } })).ok).toBe(true);
     const changed = await fetch(base + '?resolve=1', { headers });

@@ -394,6 +394,7 @@ internal fun ChatHeaderIdentityPill(
   identity: ChatHeaderIdentityModel,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  avatar: (@Composable () -> Unit)? = null,
 ) {
   Surface(
     onClick = onClick,
@@ -404,39 +405,42 @@ internal fun ChatHeaderIdentityPill(
       .semantics { contentDescription = identity.accessibilitySummary }
       .testTag("chat-header-identity"),
   ) {
-    Column(
-      modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(1.dp),
-    ) {
-      Text(
-        text = identity.primaryText,
-        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      if (!identity.secondaryText.isNullOrBlank()) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          Text(
-            text = identity.secondaryText,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-          )
-          Icon(
-            painter = painterResource(R.drawable.action_chevron_down),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(11.dp),
-          )
+    Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+      horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+      avatar?.invoke()
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(1.dp),
+      ) {
+        Text(
+          text = identity.primaryText,
+          style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        if (!identity.secondaryText.isNullOrBlank()) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Text(
+              text = identity.secondaryText,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Medium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false),
+            )
+            Icon(
+              painter = painterResource(R.drawable.action_chevron_down),
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(11.dp),
+            )
+          }
         }
       }
     }

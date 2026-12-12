@@ -194,7 +194,7 @@ export interface XopcStreamPayload { delta?: string; messageId?: string; message
   command?: string; cwd?: string; exitCode?: number; timedOut?: boolean; diff?: string; review?: XopcContentBlock;
   plan?: XopcPlanStep[]; explanation?: string; uri?: string; mimeType?: string; name?: string;
 }
-export interface XopcStreamEvent { type: string; runId: string; conversationId: string; payload: XopcStreamPayload; }
+export interface XopcStreamEvent { type: string; status?: string; runId: string; conversationId: string; payload: XopcStreamPayload; }
 export interface XopcChatTool { id: string; name: string; input?: Object; result?: string; isError?: boolean; status?: string; details?: Object; }
 export interface XopcLiveActivityTool { id: string; kind: string; status: string; toolName?: string; category?: string; action?: string; }
 export interface XopcChatRow { id: string; role: string; text: string; thinking?: string; tools?: string; media?: XopcHistoryMedia[]; refs?: XopcContextRef[];

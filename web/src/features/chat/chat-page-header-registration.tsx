@@ -29,6 +29,7 @@ import { useMediaQuery } from '@/lib/use-media-query';
 import { useTerminalPanelStore } from '@/stores/terminal-panel-store';
 import { NewChatLink } from '@/features/chat/session/new-chat-navigation';
 import { newChatHrefForProject } from '@/features/chat/session/composer-handoff-params';
+import { SessionAgentAvatar } from '@/features/chat/session/session-agent-avatar';
 import { ChatSessionMenu } from '@/features/chat/chat-session-menu';
 
 const MAX_MD = '(max-width: 767px)';
@@ -36,6 +37,7 @@ const MAX_MD = '(max-width: 767px)';
 type ChatPageHeaderRegistrationProps = {
   inline?: boolean;
   chatHeadline: string;
+  avatarState?: { running: boolean; waiting: boolean };
   chatAgents: ChatAgentOption[];
   showChatAgentSelector: boolean;
   chatAgentId: string;
@@ -64,6 +66,7 @@ type ChatPageHeaderRegistrationProps = {
 export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistration({
   inline = false,
   chatHeadline,
+  avatarState,
   chatAgents,
   showChatAgentSelector,
   chatAgentId,
@@ -206,6 +209,12 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
             'flex h-8 min-w-0 flex-1 items-center px-2 text-[0.9375rem] font-semibold leading-5 tracking-tight text-fg',
             showNewChatLink && 'md:justify-center',
           )}>
+            {avatarState && selectedChatAgent ? (
+              <SessionAgentAvatar key={activeConversationId ?? 'new'} conversationId={activeConversationId}
+                running={avatarState.running} waiting={avatarState.waiting}
+                agentId={selectedChatAgent.id} avatar={selectedChatAgent.avatar} runtimeBadge={selectedChatAgent.execution}
+                size={24} className="mr-2 shrink-0" />
+            ) : null}
             <span className="min-w-0 truncate" title={chatHeadline}>{chatHeadline}</span>
           </h1>
         </div>
@@ -277,6 +286,7 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
       ),
   }), [
     linkedChat,
+    avatarState,
     backLabel,
     navigate,
     chatHeadline,
