@@ -13,6 +13,7 @@ import { CredentialResolver } from '../../../../auth/credentials.js';
 import { probeMcpConnection } from '../../../../agent/mcp/connection-setup.js';
 import { McpConversationSetup } from '../../../../agent/mcp/conversation-setup.js';
 import { assertComposioAccessConfigured } from '../../../../connectors/composio-sessions.js';
+import { seedComposioCatalog } from '../../../../connectors/__tests__/composio-catalog-fixture.js';
 import { createConversation } from '../../../../storage/sqlite/conversation-repository.js';
 import { AgentPluginStore } from '../../../../extensions/agent-plugins/store.js';
 import type { ExtensionMetadataSnapshot } from '../../../../extensions/extension-metadata-snapshot.js';
@@ -321,6 +322,7 @@ describe('mobile capability panels guidance and schema-driven setup', () => {
     }));
 
     // Composio connector immediately explains desktop prerequisite on GET when unconfigured
+    seedComposioCatalog(['gmail']);
     vi.mocked(assertComposioAccessConfigured).mockRejectedValueOnce(new Error('not configured'));
     const composioUnready = await getPanel('connections', 'composio-gmail', 'zh-CN');
     expect(composioUnready.status).toBe(200);

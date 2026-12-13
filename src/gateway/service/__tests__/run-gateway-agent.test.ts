@@ -35,6 +35,7 @@ import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { insertSessionInput, claimNextSessionInput, finishSessionInputRun, getSessionInputState } from '../../../storage/sqlite/session-input-repository.js';
 import { requireSessionConnection, getConnectionWait, updateConnectionWait, queueConnectionResolution } from '../../../storage/sqlite/connection-wait-repository.js';
 import { resolveConnectionCandidate } from '../../../connectors/connection-candidates.js';
+import { seedComposioCatalog } from '../../../connectors/__tests__/composio-catalog-fixture.js';
 import { persistInboundAttachments, type InboundAttachmentInput } from '../../../channels/attachments/inbound-persist.js';
 import {
   getExternalAgentDriver,
@@ -145,6 +146,7 @@ describe('runGatewayAgent', () => {
     });
 
   it('honors Task cancellation during metadata startup and runs the next message only once', async () => {
+    seedComposioCatalog(['slack']);
     const conversationId = 'd3dcfc3b-3238-4056-8feb-c95014705996';
     const task = new TaskApplicationService().create(TaskCreateRequestSchema.parse({ idempotencyKey: 'startup-task',
       title: 'Read Slack', body: 'Read Slack', originConversationId: conversationId,
