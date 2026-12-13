@@ -13,6 +13,7 @@ import type {
 
 import type { Config } from '../../config/schema.js';
 import { BrowserHostFactsLedger, type BrowserHostFacts } from '../host-facts.js';
+import { resolveBrowserRuntimeProfile, type BrowserRuntimeProfile } from './browser-profile.js';
 import { checkPostRedirectUrl, assertBrowserUrlAllowed, containsApiKeyPattern, evaluateDomainPolicy } from '../url-policy.js';
 import { BrowserUploadStaging, isPathWithinAllowedRoots, isSensitiveUploadPath } from '../upload-staging.js';
 import type { BrowserDriver, BrowserPrimitiveInput, ManagedBrowserLiveHandle } from '../drivers/browser-driver.js';
@@ -133,6 +134,23 @@ export class BrowserRuntime {
 
   getActivityDriver(): BrowserActivityDriver | undefined {
     return this.driver?.activityDriver ?? this.driver?.kind;
+  }
+
+  describeProfile(taskKey?: string): BrowserRuntimeProfile {
+    const target = taskKey ? this.options.resolveTarget?.(taskKey) : undefined;
+    let configuredDriver: 'playwright' | 'extension' | 'cdp' | 'remote' | undefined;
+    try {
+      configuredDriver = this.options.getConfig()?.driver?.kind;
+    } catch {
+      configuredDriver = undefined;
+    }
+    return resolveBrowserRuntimeProfile({
+      driverKind: this.driver?.kind,
+      activityDriver: this.getActivityDriver(),
+      configuredDriver,
+      target,
+      supportsUserTakeover: this.supportsUserTakeover,
+    });
   }
 
   getLiveHandle(taskKey: string): ManagedBrowserLiveHandle | undefined {

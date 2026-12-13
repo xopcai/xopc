@@ -18,6 +18,7 @@ import { createAgentTurnPolicy } from './orchestration/agent-turn-policy.js';
 import { createDelegationBudgetPolicy, resolveDelegationBudget, type DelegationBudgetTier, type DelegationStopReason } from './orchestration/delegation-budget.js';
 import type { RunVerification } from './coding/run-verification.js';
 import { buildSubagentSystemPrompt } from './prompt/subagent-context.js';
+import type { BrowserRuntimeProfile } from '../browser/runtime/browser-profile.js';
 import { resolveResponseLanguageForSession } from './prompt/response-language.js';
 import { withDataToolPermissions } from './tools/dataBatch.js';
 import { withSearchCache } from './tools/search/cache.js';
@@ -85,6 +86,7 @@ export interface DelegateChildHandleOptions {
   verifyChanges?: boolean;
   researchCheckpoint?: ResearchCheckpointSink;
   mode?: string;
+  browserProfile?: BrowserRuntimeProfile;
 }
 
 export interface DelegateChildBrowserAssistance {
@@ -232,6 +234,7 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
           systemPrompt: buildSubagentSystemPrompt({ goal: options.goal, context: options.context,
             workspace: options.workspace, toolNames: tools.map(tool => tool.name),
             mode: options.mode,
+            browserProfile: options.browserProfile,
             responseLanguage: resolveResponseLanguageForSession(options.getConfig(), options.requesterConversationId) })
             + (options.researchCheckpoint ? '\n\nUse research_checkpoint after each verified source, before further searching. Address every requested field, including not_disclosed; keep nextSteps current. A final answer alone does not save findings.' : '')
             + `\n\nDelegation budget: ${JSON.stringify(budget.snapshot().limits)}. Tokens are cumulative across requests. Search before reading targeted chunks; continue truncated reads from their returned next position. If asked for a budget handoff, stop tools and summarize evidence, incomplete work and precise next steps.`,

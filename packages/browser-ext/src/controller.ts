@@ -1,4 +1,12 @@
-import { browserDom } from '@xopcai/browser-control-contract';
+import {
+  browserDom,
+  buildQueryDomScript,
+  normalizeQueryDomOptions,
+  sanitizeQueryDomItems,
+  type BrowserDomQueryResult,
+  type BrowserExtractedText,
+  type RawQueryDomEvalResult,
+} from '@xopcai/browser-control-contract';
 import type {
   BrowserActionInput,
   BrowserControlResult,
@@ -56,10 +64,10 @@ async function resolveAttachedTarget(input: BrowserActionInput): Promise<Attache
   if (!binding || binding.id !== input.target.bindingId || binding.expiresAt <= Date.now()) {
     return fail('SESSION_NOT_FOUND', 'The attached tab binding is unavailable or expired.');
   }
-  if (input.action === 'navigate' || input.action === 'tabs' || input.action === 'sequence') {
+  if (input.action === 'navigate' || input.action === 'tabs' || input.action === 'sequence' || input.action === 'history') {
     return fail('INVALID_INPUT', `${input.action} is unavailable for an attached tab.`);
   }
-  const needsAct = !['observe', 'resolve', 'wait', 'close'].includes(input.action);
+  const needsAct = !['observe', 'resolve', 'wait', 'close', 'extract', 'query_dom'].includes(input.action);
   if (needsAct && binding.mode !== 'act') {
     return fail('INVALID_INPUT', 'This tab is attached in read-only mode. Enable Control tab in the side panel.');
   }
@@ -155,6 +163,56 @@ async function execute(
   if (input.action === 'tabs') return tabs(sessionId, input, startedAt, timeoutMs);
   if (input.action === 'sequence') return fail('INVALID_INPUT', 'Sequences are expanded by the browser runtime.');
 
+  if (input.action === 'extract') {
+    const tabId = attached?.tabId ?? await getActiveTabId(sessionId);
+    const extracted = await extractPageText(tabId, sessionId, input, attached);
+    return {
+      ok: true,
+      receipt: { action: 'extract', risk: 'read', durationMs: Date.now() - startedAt, verified: true, extracted },
+    };
+  }
+  if (input.action === 'query_dom') {
+    const tabId = attached?.tabId ?? await getActiveTabId(sessionId);
+    const domQuery = await queryDomInTab(tabId, sessionId, input, attached);
+    if ('ok' in domQuery) return domQuery;
+    return {
+      ok: true,
+      receipt: { action: 'query_dom', risk: 'read', durationMs: Date.now() - startedAt, verified: true, domQuery },
+    };
+  }
+  if (input.action === 'history') {
+    const tabId = attached?.tabId ?? await getActiveTabId(sessionId);
+    await cdp.assertTabControl(tabId);
+    if (input.direction === 'reload') {
+      if (typeof chrome.tabs.reload === 'function') await chrome.tabs.reload(tabId);
+      else await cdp.evaluate(tabId, 'location.reload()');
+    } else if (input.direction === 'back') {
+      if (typeof chrome.tabs.goBack === 'function') await chrome.tabs.goBack(tabId);
+      else await cdp.evaluate(tabId, 'history.back()');
+    } else {
+      if (typeof chrome.tabs.goForward === 'function') await chrome.tabs.goForward(tabId);
+      else await cdp.evaluate(tabId, 'history.forward()');
+    }
+    await waitForTabLoad(tabId, timeoutMs).catch(() => {});
+    if (!attached) resetWindowIdleTimer(sessionId);
+    const observation = await observe(sessionId, visualFallback ? 'auto' : 'never', attached);
+    return verified(input, observation, startedAt, 'read');
+  }
+  if (input.action === 'click_at' || input.action === 'hover_at') {
+    const tabId = attached?.tabId ?? await getActiveTabId(sessionId);
+    await cdp.assertTabControl(tabId);
+    const coordinates = { x: input.x, y: input.y };
+    if (input.action === 'hover_at') {
+      await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseMoved', ...coordinates });
+    } else {
+      await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mousePressed', ...coordinates, button: 'left', clickCount: 1 });
+      await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseReleased', ...coordinates, button: 'left', clickCount: 1 });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const observation = await observe(sessionId, visualFallback ? 'auto' : 'never', attached);
+    return verified(input, observation, startedAt, input.action === 'hover_at' ? 'read' : 'draft');
+  }
+
   if (input.action === 'resolve') {
     const tabId = attached?.tabId ?? await getActiveTabId(sessionId);
     const resolved = await cdp.evaluate(tabId, `(${browserDom.toString()})(${JSON.stringify({ operation: 'resolve', target: input.semanticTarget })})`) as { matches: number; node?: BrowserNode };
@@ -163,6 +221,22 @@ async function execute(
     observation.nodes = [resolved.node];
     observations.get(stateKey)!.nodes = observation.nodes;
     return success('resolve', 'read', startedAt, observation);
+  }
+  if (
+    input.action !== 'click'
+    && input.action !== 'hover'
+    && input.action !== 'fill'
+    && input.action !== 'check'
+    && input.action !== 'select'
+    && input.action !== 'press'
+    && input.action !== 'scroll'
+    && input.action !== 'wait'
+    && input.action !== 'upload'
+  ) {
+    return fail(
+      'INVALID_INPUT',
+      `Action "${input.action}" is not supported by the Chrome extension driver. Supported actions: observe, navigate, extract, query_dom, click, click_at, hover, hover_at, fill, select, check, press, scroll, wait, history, tabs, upload, sequence, close.`,
+    );
   }
   const current = observations.get(stateKey);
   if (!current || current.revision !== input.revision) {
@@ -183,6 +257,14 @@ async function execute(
     const coordinates = point as { x: number; y: number };
     await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mousePressed', ...coordinates, button: 'left', clickCount: 1 });
     await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseReleased', ...coordinates, button: 'left', clickCount: 1 });
+  } else if (input.action === 'hover') {
+    const point = await evaluateRef(tabId, input.ref, `(element) => {
+      const rect = element.getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    }`);
+    if (!point) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not found.`);
+    const coordinates = point as { x: number; y: number };
+    await cdp.dispatchInput(tabId, 'dispatchMouseEvent', { type: 'mouseMoved', ...coordinates });
   } else if (input.action === 'fill') {
     const changed = await evaluateRef(tabId, input.ref, `(element, value) => {
       element.focus();
@@ -252,6 +334,11 @@ async function execute(
     }) as { nodeIds: number[] };
     if (query.nodeIds.length !== 1) return fail('TARGET_NOT_FOUND', `Target ${input.ref} was not uniquely found.`);
     await cdp.sendCommand(tabId, 'DOM.setFileInputFiles', { nodeId: query.nodeIds[0], files: input.paths });
+  } else {
+    return fail(
+      'INVALID_INPUT',
+      `Action "${input.action}" is not supported by the Chrome extension driver. Supported actions: observe, navigate, extract, query_dom, click, click_at, hover, hover_at, fill, select, check, press, scroll, wait, history, tabs, upload, sequence, close.`,
+    );
   }
 
   await new Promise((resolve) => setTimeout(resolve, 200));
@@ -446,5 +533,117 @@ function diff(previous: BrowserNode[], next: BrowserNode[]) {
     added: next.filter((node) => !before.has(node.ref)),
     changed: next.filter((node) => before.has(node.ref) && JSON.stringify(before.get(node.ref)) !== JSON.stringify(node)),
     removed: previous.filter((node) => !after.has(node.ref)).map((node) => node.ref),
+  };
+}
+
+async function extractPageText(
+  tabId: number,
+  sessionId: string,
+  input: Extract<BrowserActionInput, { action: 'extract' }>,
+  attached?: AttachedTarget,
+): Promise<BrowserExtractedText> {
+  const stateKey = attached?.stateKey ?? sessionId;
+  const obs = observations.get(stateKey) ? undefined : await observe(sessionId, 'never', attached);
+  const current = observations.get(stateKey)!;
+  const tab = await chrome.tabs.get(tabId);
+  const maxChars = Math.min(16_000, Math.max(500, input.maxChars ?? 6_000));
+  const offset = Math.max(0, input.offset ?? 0);
+  const raw = await cdp.evaluate(tabId, `((opts) => {
+    let root = document.body;
+    if (opts.ref) {
+      const el = document.querySelector('[data-xopc-ref="' + opts.ref.replace(/"/g, '\\\\"') + '"]');
+      if (el) root = el;
+    }
+    let full = (root && root.innerText ? root.innerText : '').replace(/\\r\\n?/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
+    let stoppedBeforeHeading;
+    if (opts.beforeHeading) {
+      const target = opts.beforeHeading.trim().toLowerCase();
+      const lines = full.split('\\n');
+      const idx = lines.findIndex((line) => line.trim().toLowerCase() === target);
+      if (idx >= 0) {
+        full = lines.slice(0, idx).join('\\n').trim();
+        stoppedBeforeHeading = opts.beforeHeading.trim();
+      }
+    }
+    if (opts.query) {
+      const needle = opts.query.trim().toLowerCase();
+      const blocks = full.split(/\\n\\n+/).filter((b) => b.toLowerCase().includes(needle));
+      full = blocks.join('\\n\\n');
+    }
+    const totalChars = full.length;
+    const slice = full.slice(opts.offset, opts.offset + opts.maxChars);
+    const hasMore = opts.offset + slice.length < totalChars;
+    return {
+      text: slice,
+      totalChars,
+      returnedChars: slice.length,
+      offset: opts.offset,
+      hasMore,
+      nextOffset: hasMore ? opts.offset + slice.length : undefined,
+      stoppedBeforeHeading,
+      scroll: {
+        scrollY: Math.round(globalThis.scrollY || document.documentElement.scrollTop || 0),
+        scrollHeight: Math.round(document.documentElement.scrollHeight || 0),
+        viewportHeight: Math.round(globalThis.innerHeight || 0),
+        scrollPercent: document.documentElement.scrollHeight > globalThis.innerHeight
+          ? Math.min(100, Math.round(((globalThis.scrollY || 0) + (globalThis.innerHeight || 0)) / document.documentElement.scrollHeight * 100))
+          : 100,
+      },
+    };
+  })(${JSON.stringify({ ref: input.ref, query: input.query, offset, maxChars, beforeHeading: input.beforeHeading })})`) as {
+    text: string;
+    totalChars: number;
+    returnedChars: number;
+    offset: number;
+    hasMore: boolean;
+    nextOffset?: number;
+    stoppedBeforeHeading?: string;
+    scroll?: BrowserExtractedText['scroll'];
+  };
+  return {
+    sessionId,
+    tabId: String(tabId),
+    revision: obs?.revision ?? current.revision,
+    url: tab.url ?? '',
+    title: tab.title ?? '',
+    text: raw?.text ?? '',
+    totalChars: raw?.totalChars ?? 0,
+    returnedChars: raw?.returnedChars ?? 0,
+    offset: raw?.offset ?? offset,
+    hasMore: Boolean(raw?.hasMore),
+    ...(raw?.nextOffset !== undefined ? { nextOffset: raw.nextOffset } : {}),
+    ...(input.query ? { query: input.query } : {}),
+    ...(raw?.stoppedBeforeHeading ? { stoppedBeforeHeading: raw.stoppedBeforeHeading } : {}),
+    ...(raw?.scroll ? { scroll: raw.scroll } : {}),
+  };
+}
+
+async function queryDomInTab(
+  tabId: number,
+  sessionId: string,
+  input: Extract<BrowserActionInput, { action: 'query_dom' }>,
+  attached?: AttachedTarget,
+): Promise<BrowserDomQueryResult | BrowserControlResult> {
+  const stateKey = attached?.stateKey ?? sessionId;
+  const obs = observations.get(stateKey) ? undefined : await observe(sessionId, 'never', attached);
+  const current = observations.get(stateKey)!;
+  const tab = await chrome.tabs.get(tabId);
+  const opts = normalizeQueryDomOptions(input);
+  if ('error' in opts) return fail('INVALID_INPUT', opts.error);
+  const script = buildQueryDomScript(opts);
+  const evalResult = await cdp.evaluate(tabId, script) as RawQueryDomEvalResult | null;
+  if (!evalResult) return fail('DRIVER_UNAVAILABLE', 'DOM query returned no result.');
+  if (evalResult.error) return fail('INVALID_INPUT', evalResult.error);
+  const items = sanitizeQueryDomItems(evalResult.items);
+  return {
+    sessionId,
+    tabId: String(tabId),
+    revision: obs?.revision ?? current.revision,
+    url: tab.url ?? '',
+    title: tab.title ?? '',
+    selector: opts.selector,
+    totalMatched: evalResult.totalMatched,
+    returnedCount: items.length,
+    items,
   };
 }

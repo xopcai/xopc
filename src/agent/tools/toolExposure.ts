@@ -7,6 +7,8 @@ import { getXopcToolMetadata, setXopcToolMetadata } from '../embedded/tool-metad
 export const EAGER_CORE_TOOLS: ReadonlySet<string> = new Set([
   'read_file', 'write_file', 'apply_patch', 'grep', 'find', 'list_dir', 'exec_command',
   'review_workspace',
+  // High-frequency lightweight web & clarification tools stay eager to avoid mid-turn tool_search KV cache busts.
+  'web_search', 'web_fetch', 'clarify',
   // Instruction readers & direct setup bootstrap on-demand discovery without loading all schemas.
   'skill_view', 'skills_list', 'tool_manual', 'mcp_setup',
   // Hot, lightweight memory recall stays eager to avoid mid-conversation tool_search cache busts.

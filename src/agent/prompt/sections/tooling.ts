@@ -87,6 +87,8 @@ const CORE_TOOL_SUMMARIES: Record<string, string> = {
   session_search: 'Search/read owner sessions across agents and projects',
   session_status: 'Show session usage/time/model state',
   tool_manual: 'Load built-in manuals for complex tools',
+  xopc_settings: 'Inspect and configure xopc settings with typed parameters and rollback',
+  xopc_agent: 'List, inspect, create, or patch xopc Agents with typed parameters',
   delegate_task: 'Create and manage persistent background tasks',
   delegate_subagent: 'Spawn an isolated sub-agent (supports parallel calls, background:true, mode="browser" / "implement")',
   wait_async: 'Event-driven wait, status, list, or cancel for background commands and sub-agents',
@@ -230,9 +232,13 @@ export function buildToolingSection(params: {
       `- Async coordination → call \`${waitAsyncToolName}\` (\`wakeOn="any"|"all"\`) to wait on ${sourcePhrase} instead of polling; completed handles notify automatically, and inspect interrupted post-restart handles before retrying.`,
     );
   }
-  if (hasDelegate && hasBrowser) {
+  if (hasBrowser && isPersonalDelegating) {
     orchestrationLines.push(
-      '- Live web & browser UI tasks → call `delegate_subagent(mode="browser", goal, context?)` on the first turn for interactive web apps, JS-rendered sites (flights, hotels, shopping, maps, forms), authenticated portals, multi-step browsing, or `localhost` UI checks—do not substitute `curl`/`web_fetch` unless explicitly asked for CLI. Resume post-login/CAPTCHA/payment or same-tab follow-ups via `resumeId`. Reserve `web_search`/`web_fetch` for static documentation and simple factual lookups.',
+      '- Live web & browser UI tasks → for a quick 1–2 step read on an already-bound tab, call `browser_use` directly; for multi-step browsing, logins, forms, or `localhost` UI workflows, delegate via `delegate_task(command="submit")`. Reserve `web_search`/`web_fetch` for static documentation and simple factual lookups.',
+    );
+  } else if (hasDelegate && hasBrowser) {
+    orchestrationLines.push(
+      '- Live web & browser UI tasks → for a quick 1-step read on an already-bound/attached tab, `browser_use` directly is fine; for interactive web apps, JS-rendered sites (flights, hotels, shopping, maps, forms), authenticated portals, multi-step browsing, or `localhost` UI checks, call `delegate_subagent(mode="browser", goal, context?)` on the first turn—do not substitute `curl`/`web_fetch` unless explicitly asked for CLI. Resume post-login/CAPTCHA/payment or same-tab follow-ups via `resumeId`. Reserve `web_search`/`web_fetch` for static documentation and simple factual lookups.',
     );
   } else if (hasBrowser) {
     orchestrationLines.push(
@@ -241,7 +247,7 @@ export function buildToolingSection(params: {
   }
   if (hasBrowser) {
     orchestrationLines.push(
-      '- Keep interactive tasks in the requested browser and tab. For a login or verification step, use the live page and request user control. If a chosen browser or tab is unavailable, explain how to reconnect it or ask the user to choose another browser before switching profiles. Launching a URL in the system browser does not perform the requested webpage interaction.',
+      '- Keep interactive tasks in the requested browser and tab (respect active browser driver capabilities/constraints reported by runtime). For a login or verification step, use the live page and call `request_user`. If a chosen browser or tab is unavailable, explain how to reconnect it or ask before switching profiles; launching a URL in the system browser does not perform webpage interaction.',
     );
   }
 
@@ -253,8 +259,8 @@ export function buildToolingSection(params: {
       : 'Use exact case-sensitive schema names; never probe invented names. Missing prerequisites: state the blocker without unrelated calls.',
     (hasToolSearch || availableTools.has('xopc_tool_execute'))
       ? (availableTools.has('codemode')
-        ? 'Use tool_search (keywords + optional server="<name>") for 1-2 step calls; use codemode for batching >2 calls, loops, or filtering large payloads; externalTools require xopc_tool_describe then xopc_tool_execute.'
-        : 'Use tool_search (keywords + optional server="<name>") for discovery; externalTools require xopc_tool_describe then xopc_tool_execute.')
+        ? 'Use tool_search (keywords + optional server="<name>") for 1-2 step calls (loads MCP, plugin, device, and connected app tools directly); use codemode for batching >2 calls, loops, or filtering large payloads; unresolved externalTools require xopc_tool_describe then xopc_tool_execute.'
+        : 'Use tool_search (keywords + optional server="<name>") for discovery (loads MCP, plugin, device, and connected app tools directly); unresolved externalTools require xopc_tool_describe then xopc_tool_execute.')
       : '',
     mediaCardTools.length > 0
       ? `For image, music, or video creation in this conversation, prefer the built-in async media tools (${mediaCardTools.map((n) => `\`${resolveToolName(n)}\``).join(', ')}${hasToolSearch ? '; load via `tool_search` if deferred' : ''}) over external MCP media tools; results deliver automatically.`

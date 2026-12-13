@@ -610,7 +610,7 @@ it.each([true, false])('bounds a promise-only Skill installation continuation (r
 });
 
 
-it('discovers connector-only tools through tool_search and preserves describe/execute revision checks', async () => {
+it('discovers connector-only tools through tool_search as direct-callable native tools and preserves revision checks', async () => {
   const { params } = await fixture();
   const contract = { toolRef: 'cli:wecom:doc.search', source: 'cli' as const, namespace: 'wecom', title: 'doc.search',
     summary: 'Search WeCom documents', description: 'Search WeCom documents', inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } };
@@ -622,19 +622,13 @@ it('discovers connector-only tools through tool_search and preserves describe/ex
   expect(JSON.stringify(found.calls[0])).toContain('tool_search');
   expect(JSON.stringify(found.calls[0])).not.toContain('xopc_tool_search');
   const payload = JSON.parse((found.result!.content[0] as { text: string }).text);
-  expect(payload.externalTools).toEqual([expect.objectContaining({ toolRef: contract.toolRef, nextAction: 'describe' })]);
-  expect(payload.loadedTools).toEqual([]);
-  const described = await runScript({ ...params, runId: crypto.randomUUID() }, '', 'xopc_tool_describe', { toolRefs: [contract.toolRef] });
-  const revision = JSON.parse((described.result!.content[0] as { text: string }).text).tools[0].revision;
-  const executed = await runScript({ ...params, runId: crypto.randomUUID() }, '', 'xopc_tool_execute', {
-    toolRef: contract.toolRef, revision, arguments: { query: 'report' },
-  });
+  expect(payload.loadedTools).toEqual([expect.objectContaining({ name: 'wecom__doc_search', nextAction: 'call' })]);
+  expect(payload.externalTools).toEqual([]);
+  const executed = await runScript({ ...params, runId: crypto.randomUUID() }, '', 'wecom__doc_search', { query: 'report' });
   expect(JSON.stringify(executed.result)).toContain('WeCom document evidence');
   expect(execute).toHaveBeenCalledOnce();
   contract.description = 'Changed WeCom contract';
-  const stale = await runScript({ ...params, runId: crypto.randomUUID() }, '', 'xopc_tool_execute', {
-    toolRef: contract.toolRef, revision, arguments: { query: 'report' },
-  });
+  const stale = await runScript({ ...params, runId: crypto.randomUUID() }, '', 'wecom__doc_search', { query: 'report' });
   expect(JSON.stringify(stale.result)).toContain('contract changed');
   expect(execute).toHaveBeenCalledOnce();
 }, 15000);
