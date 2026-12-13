@@ -28,7 +28,7 @@ import {
 import type { AgentsSettingsMessages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 
-export const agentDirectoryGrid = 'grid grid-cols-1 gap-2.5 @min-[42rem]/agent-directory:grid-cols-2 @min-[68rem]/agent-directory:grid-cols-3';
+export const agentDirectoryGrid = 'grid grid-cols-1 gap-3.5 @min-[42rem]/agent-directory:grid-cols-2 @min-[68rem]/agent-directory:grid-cols-3';
 
 export type AgentDirectoryTab = 'all' | 'standard' | 'external' | 'store';
 
@@ -52,7 +52,7 @@ function SectionHeading({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
       <div className="flex min-w-0 items-center gap-2">
         <h2 id={id} className="text-sm font-semibold text-fg">{title}</h2>
         {typeof count === 'number' && count > 0 ? (
@@ -193,7 +193,7 @@ export function AgentsListGrid({
       <li
         key={agent.id}
         data-agent-card={agent.id}
-        className="relative isolate grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_1fr] items-center gap-x-3 gap-y-2 rounded-xl bg-surface-panel p-3"
+        className="relative isolate grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_1fr] items-center gap-x-3.5 gap-y-2 rounded-xl bg-surface-panel p-3.5"
       >
         <button
           type="button"
@@ -278,7 +278,7 @@ export function AgentsListGrid({
       <li
         key={`connectable-${kind}`}
         data-connectable-runtime={kind}
-        className="relative isolate grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_1fr] items-center gap-x-3 gap-y-2 rounded-xl border border-dashed border-edge-strong bg-surface-grouped/75 p-3 transition-colors hover:bg-surface-panel"
+        className="relative isolate grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_1fr] items-center gap-x-3.5 gap-y-2 rounded-xl border border-dashed border-edge-strong bg-surface-grouped/75 p-3.5 transition-colors hover:bg-surface-panel"
       >
         <button
           type="button"
@@ -340,7 +340,7 @@ export function AgentsListGrid({
       : filteredBuckets.assistants.length > 0 || showExternalSectionInAll || filteredBuckets.experts.length > 0;
 
   return (
-    <div className="@container/agent-directory flex min-w-0 flex-col gap-5">
+    <div className="@container/agent-directory flex min-w-0 flex-col gap-6">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <PageTabs
           items={tabs}

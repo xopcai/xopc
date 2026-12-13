@@ -159,6 +159,14 @@ describe('Electron managed browser text receipts', () => {
     expect(textOptions).toEqual([{ maxChars: 600 }, { offset: 16, query: 'article' }]);
   });
 
+  it('review contract: a mismatched navigation title fails verification', async () => {
+    const { target } = articleTarget();
+    const result = await new ElectronManagedBrowserExecutor().execute(target, 'session', {
+      action: 'navigate', url: requestedUrl, expect: { titleIncludes: 'Missing title' },
+    });
+    expect(result).toMatchObject({ ok: false, error: { code: 'EXPECTATION_FAILED' } });
+  });
+
   it('honors a heading boundary without a maxChars override', async () => {
     const { target, textOptions } = articleTarget();
     const result = await new ElectronManagedBrowserExecutor().execute(target, 'session', {

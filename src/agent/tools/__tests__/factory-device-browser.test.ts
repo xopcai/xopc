@@ -69,6 +69,86 @@ it('routes the public browser_use tool to its explicit independent device withou
   expect(factory.hasBrowserSessions()).toBe(false);
 });
 
+it('review contract: follow-up stays on Chrome, routes both an attached Chrome tab and a selected Chrome endpoint to the extension driver', async () => {
+  vi.mocked(createBrowserDriver).mockReset();
+  vi.mocked(checkBrowserReadiness).mockReset();
+  vi.mocked(checkBrowserReadiness).mockResolvedValue(null);
+
+  const attachedConv = randomUUID();
+  const defaultConv = randomUUID();
+  const endpointConv = randomUUID();
+  createConversation({ agentId: 'main', channel: 'webchat', chatId: 'attached' }, '/tmp/xopc-attached-tab-factory', attachedConv);
+  const device = createDevice({
+    displayName: 'Local Chrome',
+    platform: 'chrome',
+    extensionId: 'a'.repeat(32),
+    publicKeyJwk: { kty: 'EC', crv: 'P-256', x: 'test-x', y: 'test-y' },
+    scopes: DEFAULT_BROWSER_EXTENSION_SCOPES,
+  });
+  const endpointId = randomUUID();
+  const endpoint = { endpointId, kind: 'browser', principalId: device.id, connectionId: 'chrome-session', tools: [{ descriptor: { name: BROWSER_CONTROL_ENDPOINT_TOOL_NAME }, revision: 'rev-1' }] };
+  const registry = {
+    get: () => endpoint,
+    list: () => [endpoint],
+    getTool: () => undefined,
+  };
+  const endpoints = { registry, targets: new EndpointTaskTargetService(registry as never) };
+  endpoints.targets.select(endpointConv, endpointId);
+  setBrowserTabBinding({
+    conversationId: attachedConv,
+    endpointId,
+    principalId: device.id,
+    tabId: '7',
+    windowId: '1',
+    documentId: 'doc-7',
+    urlOrigin: 'https://mail.example.com',
+    mode: 'act',
+  });
+
+  const makeMockDriver = (kind: 'playwright' | 'extension') => ({
+    kind,
+    connect: vi.fn(async () => {}),
+    disconnect: vi.fn(async () => {}),
+    createSession: vi.fn(async () => {}),
+    closeSession: vi.fn(async () => {}),
+    navigate: vi.fn(),
+    observe: vi.fn(async () => ({
+      sessionId: 'sess',
+      tabId: '7',
+      revision: 1,
+      documentId: 'doc',
+      url: 'https://mail.example.com/',
+      title: `via-${kind}`,
+      nodes: [],
+      changes: { added: [], changed: [], removed: [] },
+    })),
+    perform: vi.fn(),
+    tabs: vi.fn(),
+  });
+  const extension = makeMockDriver('extension');
+  vi.mocked(createBrowserDriver).mockImplementation(async (cfg) => (cfg.driver.kind === 'extension' ? extension : makeMockDriver('playwright')) as never);
+
+  let currentConv = defaultConv;
+  const defaultConfig = ConfigSchema.parse(undefined);
+  expect(defaultConfig.browser.driver).toEqual({ kind: 'playwright', headless: true });
+
+  const factory = new AgentToolsFactory({
+    workspace: '/tmp/xopc-attached-tab-factory',
+    bus: {} as never,
+    endpointTools: endpoints as never,
+    getCurrentContext: () => ({ conversationId: currentConv, origin: { type: 'gateway' } }) as never,
+    getConfig: () => defaultConfig,
+  });
+
+
+  const tool = factory.createCoreTools({ conversationId: defaultConv }).find(t => t.name === 'browser_use')!;
+  try {
+    const first = await tool.execute('one', { action: 'observe', visual: 'never', browserTarget: 'chrome' });
+    expect(first.details).toMatchObject({ ok: true, receipt: { observation: { title: 'via-extension' } } });
+    const second = await tool.execute('two', { action: 'observe', visual: 'never' });
+    expect(second.details).toMatchObject({ ok: true, receipt: { observation: { title: 'via-extension' } } });
+  } finally { deleteBrowserTabBinding(attachedConv); await factory.shutdownBrowser(); }
+});
 it('routes both an attached Chrome tab and a selected Chrome endpoint to the extension driver', async () => {
   vi.mocked(createBrowserDriver).mockReset();
   vi.mocked(checkBrowserReadiness).mockReset();
@@ -163,6 +243,65 @@ it('routes both an attached Chrome tab and a selected Chrome endpoint to the ext
   await factory.shutdownBrowser();
 });
 
+it('review contract: builtin stays local, enables Electron fallback on default extension runtime and switches back to extension when Chrome connects while idle', async () => {
+  vi.mocked(createBrowserDriver).mockReset();
+  vi.mocked(checkBrowserReadiness).mockReset();
+  vi.mocked(checkBrowserReadiness).mockResolvedValue(null);
+
+  const convId = randomUUID();
+  let chromeConnected = true;
+  const chromeEndpoint = {
+    endpointId: randomUUID(),
+    kind: 'browser' as const,
+    lastHeartbeatAt: Date.now(),
+    tools: [{ descriptor: { name: BROWSER_CONTROL_ENDPOINT_TOOL_NAME }, revision: 'rev-1' }],
+  };
+  const registry = {
+    get: (id: string) => (chromeConnected && id === chromeEndpoint.endpointId ? chromeEndpoint : undefined),
+    list: () => (chromeConnected ? [chromeEndpoint] : []),
+    getTool: () => undefined,
+  };
+  const endpoints = { registry, targets: new EndpointTaskTargetService(registry as never) };
+
+  const makeMockDriver = (kind: 'desktop' | 'extension') => ({
+    kind,
+    connect: vi.fn(async () => {}),
+    disconnect: vi.fn(async () => {}),
+    createSession: vi.fn(async () => {}),
+    closeSession: vi.fn(async () => {}),
+    navigate: vi.fn(),
+    observe: vi.fn(async () => ({
+      sessionId: 'sess',
+      tabId: 'tab-1',
+      revision: 1,
+      documentId: 'doc',
+      url: 'https://example.com/',
+      title: `via-${kind}`,
+      nodes: [],
+      changes: { added: [], changed: [], removed: [] },
+    })),
+    perform: vi.fn(),
+    tabs: vi.fn(),
+  });
+  vi.mocked(createBrowserDriver).mockImplementation(async (_cfg, _endpoints, options) => (
+    makeMockDriver(options?.extensionConnected ? 'extension' : 'desktop') as never
+  ));
+
+  const extensionConfig = ConfigSchema.parse({ browser: { enabled: true, driver: { kind: 'extension' } } });
+  const factory = new AgentToolsFactory({
+    workspace: '/tmp/xopc-extension-fallback-factory',
+    bus: {} as never,
+    endpointTools: endpoints as never,
+    getCurrentContext: () => ({ conversationId: convId, origin: { type: 'gateway' } }) as never,
+    getConfig: () => extensionConfig,
+  });
+
+  const tool = factory.createCoreTools({ conversationId: convId }).find((t) => t.name === 'browser_use')!;
+  try {
+    const result = await tool.execute('explicit', { action: 'observe', visual: 'never', browserTarget: 'builtin' });
+    expect(result.details).toMatchObject({ ok: true, receipt: { observation: { title: 'via-desktop' } } });
+  } finally { await factory.shutdownBrowser(); }
+});
 it('enables Electron fallback on default extension runtime and switches back to extension when Chrome connects while idle', async () => {
   vi.mocked(createBrowserDriver).mockReset();
   vi.mocked(checkBrowserReadiness).mockReset();

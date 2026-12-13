@@ -1,5 +1,5 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { MoreHorizontal, Plus, Settings, SlidersHorizontal, Terminal } from 'lucide-react';
+import { ChevronDown, Plus, Settings, SlidersHorizontal, Sparkles, Terminal } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
@@ -54,15 +54,15 @@ type PendingConfirmation =
 
 function AgentsSkeleton() {
   return (
-    <SettingsPageFrame gap="gap-5" padding={capabilityPagePadding} className={capabilityPageWidth}>
-      <div className="@container/agent-directory flex flex-col gap-5">
+    <SettingsPageFrame gap="gap-6" padding={capabilityPagePadding} className={capabilityPageWidth}>
+      <div className="@container/agent-directory flex flex-col gap-6">
         <div className="flex items-center gap-2">
           <Skeleton className="h-9 w-20 rounded-lg" />
           <Skeleton className="h-9 w-28 rounded-lg" />
           <Skeleton className="h-9 w-24 rounded-lg" />
         </div>
         {[2, 3].map((count) => (
-          <div key={count} className="space-y-2.5">
+          <div key={count} className="space-y-3">
             <Skeleton className="h-5 w-24" />
             <div className={agentDirectoryGrid}>
               {Array.from({ length: count }, (_, index) => <Skeleton key={index} className="h-24 rounded-xl" />)}
@@ -252,73 +252,135 @@ export function AgentsSettingsPanel({
     });
   }, []);
 
-  const headerContribution = useMemo(() => ({
-    search: (
-      <CapabilityHeaderSearch
-        value={search}
-        onChange={setSearch}
-        placeholder={agentsMessages.listSearchPlaceholder}
-      />
-    ),
-    searchLabel: agentsMessages.listSearchPlaceholder,
-    overflow: (
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild>
-          <Button variant="secondary" className="size-9 shrink-0 p-0" aria-label={messageBundle.capabilitiesHub.moreActions} title={messageBundle.capabilitiesHub.moreActions}>
-            <MoreHorizontal className="size-4" aria-hidden />
-          </Button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal>
-          <DropdownMenu.Content align="end" sideOffset={6} className="z-50 min-w-48 rounded-xl border border-edge bg-surface-overlay p-1 shadow-popover">
-            <DropdownMenu.Item
-              className={cn('touch-target flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm text-fg outline-none data-[highlighted]:bg-surface-hover', interaction.transition)}
-              onSelect={() => navigate('/settings/agent-defaults')}
+  const openManualCreate = useCallback(() => {
+    setManualError(null);
+    setManualDraft({
+      open: true,
+      name: '',
+      avatar: '',
+      pendingAvatar: null,
+      instructions: '',
+      workspace: '',
+      execution: 'embedded',
+      executionConfig: undefined,
+    });
+  }, []);
+
+  const searchPlaceholder = activeTab === 'store'
+    ? agentsMessages.listSearchStorePlaceholder
+    : activeTab === 'external'
+      ? agentsMessages.listSearchExternalPlaceholder
+      : agentsMessages.listSearchPlaceholder;
+
+  const headerContribution = useMemo(() => {
+    const menuItemClass = cn(
+      'touch-target flex cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 text-left text-fg outline-none data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 data-[highlighted]:bg-surface-hover',
+      interaction.transition,
+    );
+
+    return {
+      search: (
+        <CapabilityHeaderSearch
+          value={search}
+          onChange={setSearch}
+          placeholder={searchPlaceholder}
+        />
+      ),
+      searchLabel: searchPlaceholder,
+      primary: (
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <Button
+              variant="primary"
+              className="h-9 shrink-0 gap-1.5"
+              aria-label={agentsMessages.listNewAgentCard}
             >
-              <Settings className="size-4 text-fg-muted" aria-hidden />
-              {messageBundle.nav.settingsAgentDefaults}
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
-              className={cn('touch-target flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm text-fg outline-none data-[highlighted]:bg-surface-hover', interaction.transition)}
-              onSelect={() => {
-                setManualError(null);
-                setManualDraft((current) => ({ ...current, open: true }));
-              }}
+              <Plus className="size-4" aria-hidden />
+              <span className="hidden sm:inline">{agentsMessages.listNewAgentCard}</span>
+              <ChevronDown className="size-3.5 opacity-85" aria-hidden />
+            </Button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content
+              align="end"
+              sideOffset={6}
+              className="z-50 w-72 rounded-xl border border-edge bg-surface-overlay p-1.5 shadow-popover"
             >
-              <SlidersHorizontal className="size-4 text-fg-muted" strokeWidth={1.75} aria-hidden />
-              {agentsMessages.manualCreateMenu}
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
-              className={cn('touch-target flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm text-fg outline-none data-[highlighted]:bg-surface-hover', interaction.transition)}
-              onSelect={() => {
-                const preferred = externalRuntimes?.find((entry) => entry.installed)?.kind ?? 'codex';
-                openQuickAddRuntime(preferred);
-              }}
-            >
-              <Terminal className="size-4 text-fg-muted" strokeWidth={1.75} aria-hidden />
-              {zh ? '接入外部编程运行时' : 'Connect coding runtime'}
-            </DropdownMenu.Item>
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
-    ),
-    primary: (
-      <div className="flex shrink-0 items-center gap-2">
+              <DropdownMenu.Item
+                className={menuItemClass}
+                disabled={!data}
+                onSelect={startAgentCreation}
+              >
+                <Sparkles className="mt-0.5 size-4 shrink-0 text-accent-fg" strokeWidth={1.75} aria-hidden />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium leading-5 text-fg">{agentsMessages.createMenuChatTitle}</span>
+                  <span className="block text-xs leading-4 text-fg-muted">{agentsMessages.createMenuChatDescription}</span>
+                </span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                className={menuItemClass}
+                onSelect={openManualCreate}
+              >
+                <SlidersHorizontal className="mt-0.5 size-4 shrink-0 text-fg-muted" strokeWidth={1.75} aria-hidden />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium leading-5 text-fg">{agentsMessages.manualCreateMenu}</span>
+                  <span className="block text-xs leading-4 text-fg-muted">{agentsMessages.createMenuManualDescription}</span>
+                </span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator className="my-1 h-px bg-edge-subtle" />
+              <DropdownMenu.Item
+                className={menuItemClass}
+                onSelect={() => {
+                  if (activeTab === 'external') {
+                    const preferred = externalRuntimes?.find((entry) => entry.installed)?.kind ?? 'codex';
+                    openQuickAddRuntime(preferred);
+                    return;
+                  }
+                  handleTabChange('external');
+                }}
+              >
+                <Terminal className="mt-0.5 size-4 shrink-0 text-fg-muted" strokeWidth={1.75} aria-hidden />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium leading-5 text-fg">{agentsMessages.createMenuExternalTitle}</span>
+                  <span className="block text-xs leading-4 text-fg-muted">{agentsMessages.createMenuExternalDescription}</span>
+                </span>
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
+      ),
+      overflow: (
         <Button
           variant="secondary"
-          className="shrink-0"
-          aria-label={zh ? '接入外部 Agent' : 'Connect external agent'}
-          onClick={() => handleTabChange('external')}
+          className="size-9 shrink-0 p-0"
+          aria-label={agentsMessages.headerDefaultsAction}
+          title={agentsMessages.headerDefaultsAction}
+          onClick={() => navigate('/settings/agent-defaults')}
         >
-          <Terminal className="size-4" aria-hidden />
-          <span className="hidden md:inline">{zh ? '接入外部 Agent' : 'External agents'}</span>
+          <Settings className="size-4" aria-hidden />
         </Button>
-        <Button variant="primary" className="shrink-0" aria-label={agentsMessages.listNewAgentCard} onClick={startAgentCreation}>
-          <Plus className="size-4" aria-hidden />
-          <span className="hidden sm:inline">{agentsMessages.listNewAgentCard}</span>
-        </Button>
-      </div>
-    ),
-  }), [agentsMessages.listNewAgentCard, agentsMessages.listSearchPlaceholder, agentsMessages.manualCreateMenu, externalRuntimes, handleTabChange, messageBundle.capabilitiesHub.moreActions, messageBundle.nav.settingsAgentDefaults, navigate, openQuickAddRuntime, search, startAgentCreation, zh]);
+      ),
+    };
+  }, [
+    activeTab,
+    agentsMessages.createMenuChatDescription,
+    agentsMessages.createMenuChatTitle,
+    agentsMessages.createMenuExternalDescription,
+    agentsMessages.createMenuExternalTitle,
+    agentsMessages.createMenuManualDescription,
+    agentsMessages.headerDefaultsAction,
+    agentsMessages.listNewAgentCard,
+    agentsMessages.manualCreateMenu,
+    data,
+    externalRuntimes,
+    handleTabChange,
+    navigate,
+    openManualCreate,
+    openQuickAddRuntime,
+    search,
+    searchPlaceholder,
+    startAgentCreation,
+  ]);
 
   useLayoutEffect(() => {
     onHeaderActionChange?.(headerContribution);

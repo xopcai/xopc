@@ -3,6 +3,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { createXopcAgentTool, createXopcSettingsTool } from '../xopc-typed-tools.js';
 import { errorText } from '../xopc-use-shared.js';
 
+it('review contract: typed rollback preview cannot mutate settings', async () => {
+  const rollback = vi.fn(async () => ({ ok: true }));
+  const tool = createXopcSettingsTool({
+    canConfigureFromConversation: () => true,
+    getSelfConfigService: () => ({ rollback } as never),
+  });
+  await tool.execute('preview', { command: 'rollback', changeId: 'fixture', dryRun: true });
+  expect(rollback).not.toHaveBeenCalled();
+});
 describe('typed xopc product tools', () => {
   it('routes xopc_settings inspect directly through selfConfigService with typed parameters', async () => {
     const inspect = vi.fn().mockResolvedValue({
