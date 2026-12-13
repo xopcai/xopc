@@ -90,7 +90,7 @@ export function MemoryAuditPanel({ audits }: { audits: ExecutionContextAudit[] }
                   onClick={() => void handleFeedback(audit.turnId, 'helpful')}
                   className={cn(
                     'h-7 rounded-lg px-2.5 py-0 text-xs',
-                    fb === 'helpful' && 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400',
+                    fb === 'helpful' && 'bg-success-soft text-success-fg',
                   )}
                 >
                   <ThumbsUp className="size-3" aria-hidden />
@@ -102,7 +102,7 @@ export function MemoryAuditPanel({ audits }: { audits: ExecutionContextAudit[] }
                   onClick={() => void handleFeedback(audit.turnId, 'irrelevant')}
                   className={cn(
                     'h-7 rounded-lg px-2.5 py-0 text-xs',
-                    fb === 'irrelevant' && 'bg-rose-500/12 text-rose-600 dark:text-rose-400',
+                    fb === 'irrelevant' && 'bg-danger-soft text-danger-fg',
                   )}
                 >
                   <ThumbsDown className="size-3" aria-hidden />
@@ -124,7 +124,7 @@ export function MemoryAuditPanel({ audits }: { audits: ExecutionContextAudit[] }
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2">
                     {item.included ? (
-                      <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" aria-hidden />
+                      <CheckCircle2 className="size-3.5 shrink-0 text-success-fg" aria-hidden />
                     ) : (
                       <XCircle className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
                     )}

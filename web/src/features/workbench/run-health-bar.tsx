@@ -8,13 +8,13 @@ import { formatDuration, formatTokens, type RunHealthSummary } from './workbench
 function statusDotClass(status: string): string {
   switch (status) {
     case 'success':
-      return 'bg-emerald-500';
+      return 'bg-success-solid';
     case 'error':
-      return 'bg-rose-500';
+      return 'bg-danger-solid';
     case 'running':
       return 'bg-accent animate-pulse';
     default:
-      return 'bg-amber-500';
+      return 'bg-warning-solid';
   }
 }
 
@@ -85,7 +85,7 @@ export function RunHealthBar({
           <span className="inline-flex items-center gap-1 font-mono">
             <Wrench className="size-3.5 text-fg-subtle" aria-hidden />
             {health.toolCount}
-            {health.toolErrorCount > 0 && <span className="text-rose-600 dark:text-rose-400">({health.toolErrorCount} err)</span>}
+            {health.toolErrorCount > 0 && <span className="text-danger-fg">({health.toolErrorCount} err)</span>}
           </span>
 
           <span className="inline-flex items-center gap-1.5 rounded-lg bg-surface-grouped px-2.5 py-1 font-mono text-fg">
@@ -93,7 +93,7 @@ export function RunHealthBar({
             <span className="text-fg-subtle">/</span>
             <span>{formatTokens(health.tokens.output)} out</span>
             {health.tokens.cacheRead > 0 && (
-              <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400">
+              <span className="inline-flex items-center gap-0.5 text-success-fg">
                 <Zap className="size-3" aria-hidden />
                 {health.tokens.cacheHitRate}%
               </span>
@@ -127,8 +127,8 @@ export function RunHealthBar({
               <span className="shrink-0 text-[11px] font-medium text-fg-subtle">{t('Peak Context', '峰值上下文')}</span>
               <div className="flex h-1.5 flex-1 overflow-hidden rounded-full bg-surface-inset">
                 <div style={{ width: `${sysPct}%` }} className="bg-accent/80" title={`System Prompt: ${formatTokens(budget.systemPromptTokens)}`} />
-                <div style={{ width: `${toolPct}%` }} className="bg-violet-500/75" title={`Tool Schemas: ${formatTokens(budget.toolSchemaTokens)}`} />
-                <div style={{ width: `${histPct}%` }} className="bg-amber-500/75" title={`Messages: ${formatTokens(budget.transcriptTokens + budget.currentUserTokens)}`} />
+                <div style={{ width: `${toolPct}%` }} className="bg-fg-subtle/75" title={`Tool Schemas: ${formatTokens(budget.toolSchemaTokens)}`} />
+                <div style={{ width: `${histPct}%` }} className="bg-warning-solid/75" title={`Messages: ${formatTokens(budget.transcriptTokens + budget.currentUserTokens)}`} />
               </div>
               <span className="shrink-0 font-mono text-[11px] text-fg-muted">
                 {formatTokens(budget.estimatedTokens)} / {formatTokens(budget.hardLimitTokens)} ({Math.round(budget.usagePercent)}%)
@@ -147,8 +147,8 @@ export function RunHealthBar({
                   className={cn(
                     'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors',
                     item.severity === 'error'
-                      ? 'bg-rose-500/12 text-rose-600 dark:text-rose-400'
-                      : 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
+                      ? 'bg-danger-soft text-danger-fg'
+                      : 'bg-warning-soft text-warning-fg',
                     item.stepId && onSelectStep && 'cursor-pointer hover:opacity-80',
                   )}
                 >
