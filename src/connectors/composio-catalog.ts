@@ -3,57 +3,14 @@ import {
   replaceConnectorCatalogEntries,
 } from '../storage/sqlite/connector-repository.js';
 import { ComposioSessionsAdapter, type ComposioToolkitCatalogItem } from './composio-sessions.js';
-import {
-  COMPOSIO_AGENT_READY_TOOLKITS,
-  COMPOSIO_RECOMMENDED_TOOLKITS,
-  type ComposioAgentReadyToolkit,
-} from './composio-toolkits.js';
+import { COMPOSIO_AGENT_READY_TOOLKITS } from './composio-toolkits.js';
 import { composioIntegrationStrategy } from './integration-strategy.js';
 import { connectorUnderstandingCapability } from './learning-recipes.js';
 import { isExcludedComposioToolkit } from './excluded-connectors.js';
 import type { ConnectorBenefit, ConnectorCategory, ConnectorDefinition, ConnectorVerificationLevel } from './types.js';
 
-export {
-  COMPOSIO_AGENT_READY_TOOLKITS,
-  COMPOSIO_RECOMMENDED_TOOLKITS,
-  type ComposioAgentReadyToolkit,
-} from './composio-toolkits.js';
-
 const CATALOG_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
-export const COMPOSIO_TOOLKIT_DISPLAY_NAMES: Record<ComposioAgentReadyToolkit, string> = {
-  gmail: 'Gmail',
-  googlecalendar: 'Google Calendar',
-  googledrive: 'Google Drive',
-  slack: 'Slack',
-  github: 'GitHub',
-  linear: 'Linear via Composio',
-  outlook: 'Outlook',
-  microsoft_teams: 'Microsoft Teams',
-  jira: 'Jira',
-  dropbox: 'Dropbox',
-  discord: 'Discord',
-  googledocs: 'Google Docs',
-  googlesheets: 'Google Sheets',
-  trello: 'Trello',
-  asana: 'Asana',
-  clickup: 'ClickUp',
-  twitter: 'X (Twitter)',
-  spotify: 'Spotify',
-  telegram: 'Telegram',
-  whatsapp: 'WhatsApp',
-  shopify: 'Shopify',
-  stripe: 'Stripe',
-  hubspot: 'HubSpot',
-  salesforce: 'Salesforce',
-  airtable: 'Airtable',
-  figma: 'Figma',
-  youtube: 'YouTube',
-  one_drive: 'OneDrive',
-  excel: 'Microsoft Excel',
-};
-
-const RECOMMENDED = new Set<string>(COMPOSIO_RECOMMENDED_TOOLKITS);
 const AGENT_READY = new Set<string>(COMPOSIO_AGENT_READY_TOOLKITS);
 const LOCAL_TOOLKIT_LOGO_FILE_NAMES: Readonly<Record<string, string>> = {
   googlecalendar: 'google-calendar',
@@ -126,7 +83,7 @@ function categoryForToolkit(slug: string): ConnectorCategory {
 }
 
 function verificationForToolkit(slug: string): ConnectorVerificationLevel {
-  if (RECOMMENDED.has(slug) || AGENT_READY.has(slug)) return 'verified';
+  if (AGENT_READY.has(slug)) return 'verified';
   return 'experimental';
 }
 
@@ -179,6 +136,7 @@ type ComposioCatalogQuery = {
   page?: number;
   pageSize?: number;
   verification?: 'all' | ConnectorVerificationLevel;
+  understanding?: boolean;
 };
 
 function projectComposioCatalog(
@@ -188,9 +146,12 @@ function projectComposioCatalog(
   const query = options.query?.trim().toLocaleLowerCase() ?? '';
   const verification = options.verification ?? 'all';
   const filtered = connectors
-    .filter((connector) => connector.runtime.type !== 'composio' || !isExcludedComposioToolkit(connector.runtime.toolkit))
+    .filter((connector) => connector.runtime.type !== 'composio' || (
+      connector.integrationStrategy?.preferred !== false && !isExcludedComposioToolkit(connector.runtime.toolkit)
+    ))
     .map((connector) => ({ ...connector, source: 'registry' as const }))
     .filter((connector) => {
+      if (options.understanding && connector.understanding?.mode !== 'activity') return false;
       if (verification !== 'all' && connector.verificationLevel !== verification) return false;
       if (!query) return true;
       return [connector.displayName, connector.description, connector.category, ...(connector.tags ?? [])]
@@ -215,6 +176,7 @@ export async function listComposioConnectorCatalog(options: {
   page?: number;
   pageSize?: number;
   verification?: 'all' | ConnectorVerificationLevel;
+  understanding?: boolean;
 } = {}): Promise<ComposioCatalogResult> {
   const now = options.now ?? Date.now();
   const cached = listCachedConnectorCatalogEntries('composio');

@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { COMPOSIO_CONNECTORS } from '../composio.js';
+import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/index.js';
+import { seedComposioCatalog } from './composio-catalog-fixture.js';
 import {
   connectionCandidateAlternatives,
   connectionCandidates,
@@ -9,6 +10,12 @@ import {
 } from '../connection-candidates.js';
 
 describe('connection discovery', () => {
+  let onlineDefinitions: ReturnType<typeof seedComposioCatalog>;
+  beforeEach(() => {
+    openXopcDatabase({ path: ':memory:' });
+    onlineDefinitions = seedComposioCatalog();
+  });
+  afterEach(closeXopcDatabase);
   it('uses Store plugins instead of duplicate built-in connection candidates', () => {
     for (const query of ['Feishu', '飞书', '钉钉', '语雀', 'Notion', 'Todoist']) {
       expect(connectionCandidates(query)).toEqual([]);
@@ -20,7 +27,7 @@ describe('connection discovery', () => {
   });
 
   it('discovers every preferred agent-ready Composio connector from the shared catalog', () => {
-    for (const definition of COMPOSIO_CONNECTORS) {
+    for (const definition of onlineDefinitions) {
       if (definition.integrationStrategy?.preferred === false) {
         expect(connectionCandidates(`${definition.displayName} list my content`).map(c => c.candidateRef))
           .not.toContain(definition.id);

@@ -1,3 +1,4 @@
+import { seedComposioCatalog } from '../../connectors/__tests__/composio-catalog-fixture.js';
 import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -148,6 +149,7 @@ it('serves only category metadata to a signed mobile device through the authenti
     { id: 'disabled', enabled: false },
     { id: assistantAgentId('local-owner'), enabled: true, profile: { name: 'Ada' } },
   ] });
+  seedComposioCatalog(['gmail']);
   const ownerToken = 'mobile-catalog-owner-token';
   const keys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const device = createDevice({ displayName: 'Test mobile', platform: 'ios',

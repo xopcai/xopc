@@ -1,8 +1,10 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { AlertCircle, Archive, Copy, Folder, FolderPlus, Pin, PinOff, RotateCcw, Trash2 } from 'lucide-react';
+import { AlertCircle, Archive, ArrowUpRight, Copy, Folder, FolderPlus, Loader2, Pin, PinOff, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useCallback, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { ExternalRuntimeAvatar } from '@/components/brand/external-runtime-avatar';
+import { externalRuntimeLabel } from '@/components/brand/external-runtime-badge';
 import { AutosaveStatus } from '@/components/ui/autosave-status';
 import type { AutosaveStatus as AutosaveState } from '@/lib/use-autosave';
 import { Button } from '@/components/ui/button';
@@ -22,8 +24,14 @@ import {
   type ProjectWithDetails,
 } from '@/features/projects/api';
 import type { ProjectSettingsDraft } from '@/features/projects/project-settings-draft';
-import type { GatewayAgentRow } from '@/features/settings/agents-admin-api';
+import { probeExternalAgentRuntime, type GatewayAgentRow } from '@/features/settings/agents-admin-api';
 import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
+import {
+  useExternalRuntimesFast,
+  useQuickConnectExternalRuntime,
+} from '@/features/settings/agents/use-external-runtimes-discovery';
+import type { ExternalAgentKind } from '@/features/settings/types/agent-gateway';
+import { useLocaleStore } from '@/stores/locale-store';
 import { WorkspaceOpenLocationMenu } from '@/features/workspace/workspace-open-location-menu';
 import type { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
@@ -72,7 +80,29 @@ export function ProjectSettingsTab({
   wd: ReturnType<typeof messages>['chat']['workingDirectory'];
 }) {
   const navigate = useNavigate();
+  const zh = useLocaleStore((s) => s.language) === 'zh';
   const [saving, setSaving] = useState(false);
+  const { installedKinds: installedExternalKinds } = useExternalRuntimesFast(true);
+  const {
+    connectingKind: connectingExternalKind,
+    connect: quickConnectExternalRuntime,
+  } = useQuickConnectExternalRuntime();
+  const hasConnectedExternalAgent = agents.some((agent) => Boolean(agent.override.execution?.kind));
+  const connectableExternalKinds = installedExternalKinds.filter(
+    (kind) => !agents.some((agent) => agent.override.execution?.kind === kind),
+  );
+  const handleConnectExternalForProject = useCallback(async (kind: ExternalAgentKind) => {
+    try {
+      const result = await quickConnectExternalRuntime(kind);
+      onUpdateDraft({ defaultAgentId: result.agentId }, true);
+      const probe = await probeExternalAgentRuntime({ kind }).catch(() => null);
+      if (probe?.status === 'unauthenticated') {
+        navigate(`/capabilities/agents/${encodeURIComponent(result.agentId)}`);
+      }
+    } catch (cause) {
+      onError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [navigate, onError, onUpdateDraft, quickConnectExternalRuntime]);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deletingProject, setDeletingProject] = useState(false);
   const [projectActionBusy, setProjectActionBusy] = useState<'pin' | 'archive' | null>(null);
@@ -224,6 +254,44 @@ export function ProjectSettingsTab({
                       </SelectOption>
                     ))}
                   </Select>
+                  {connectableExternalKinds.length > 0 ? (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5" data-project-external-quick-connect>
+                      {connectableExternalKinds.map((kind) => {
+                        const busyKind = connectingExternalKind === kind;
+                        const label = externalRuntimeLabel(kind, 'short');
+                        return (
+                          <button
+                            key={kind}
+                            type="button"
+                            disabled={Boolean(connectingExternalKind)}
+                            onClick={() => void handleConnectExternalForProject(kind)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface-base px-2 py-1 text-xs font-medium text-fg-muted transition-colors hover:border-edge-strong hover:bg-surface-hover hover:text-fg disabled:cursor-wait disabled:opacity-60"
+                          >
+                            <ExternalRuntimeAvatar kind={kind} size={14} />
+                            {busyKind ? (
+                              <Loader2 className="size-3 animate-spin" aria-hidden />
+                            ) : (
+                              <Plus className="size-3" aria-hidden />
+                            )}
+                            <span>
+                              {busyKind
+                                ? (zh ? `接入 ${label}…` : `Connecting ${label}…`)
+                                : (zh ? `接入 ${label} 并设为默认` : `Connect ${label} as default`)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : !hasConnectedExternalAgent ? (
+                    <button
+                      type="button"
+                      onClick={() => navigate('/capabilities/agents?tab=external')}
+                      className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-fg-muted transition-colors hover:text-fg"
+                    >
+                      <span>{zh ? '接入本机 Claude Code / Codex / Antigravity 作为项目默认智能体' : 'Connect local Claude Code, Codex, or Antigravity for this project'}</span>
+                      <ArrowUpRight className="size-3" aria-hidden />
+                    </button>
+                  ) : null}
                 </Field>
                 <Field label={pm.settings.status}>
                   {projectIsArchived ? (

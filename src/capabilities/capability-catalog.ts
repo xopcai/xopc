@@ -4,7 +4,8 @@ import { getMcpConnectionCheck } from '../agent/mcp/connection-drafts.js';
 import { listStoreConnectorCatalog } from '../capabilities/store-connector.js';
 import { isBundledChannelExtension } from '../channels/bundled-channel-extensions.js';
 import { buildChannelCatalogForConfig, buildChannelCatalogFromSnapshot, getChannelSetupStatus } from '../channels/catalog/channel-catalog-service.js';
-import { listConnectorCatalog } from '../connectors/catalog.js';
+import { listComposioConnectorCatalog } from '../connectors/composio-catalog.js';
+import { getConnectorDefinition, listConnectorCatalog } from '../connectors/catalog.js';
 import { listConnectorInstances } from '../connectors/instances.js';
 import { projectComposioConnectionStatus } from '../connectors/runtime-status.js';
 import { listAgentPluginInventory } from '../extensions/agent-plugins/inventory.js';
@@ -101,7 +102,8 @@ async function plugins(source: CapabilityCatalogSource, locale: Locale): Promise
 }
 
 async function connections(config: Config, locale: Locale): Promise<CapabilityCatalogPage> {
-  const definitions = new Map(listConnectorCatalog().map(entry => [entry.id, entry]));
+  await listComposioConnectorCatalog({ verification: 'verified', pageSize: 1 }).catch(() => undefined);
+  const definitions = listConnectorCatalog();
   const instances = projectComposioConnectionStatus(
     listConnectorInstances(config), listConnectorConnections({ principalId: 'local-owner' }),
   );
@@ -114,10 +116,10 @@ async function connections(config: Config, locale: Locale): Promise<CapabilityCa
         ? 'attention' : 'configured';
     const priority = ['disabled', 'attention', 'configured', 'connected'];
     if (priority.indexOf(rows.get(id)?.group ?? '') >= priority.indexOf(group)) continue;
-    const definition = definitions.get(id);
+    const definition = getConnectorDefinition(id, config);
     rows.set(id, { id, name: instance.displayName, description: definition?.description, group, iconUrl: definition?.branding?.logoUrl });
   }
-  for (const entry of definitions.values()) {
+  for (const entry of definitions) {
     if (!rows.has(entry.id)) rows.set(entry.id, {
       id: entry.id, name: entry.displayName, description: entry.description, group: 'available', iconUrl: entry.branding?.logoUrl,
     });

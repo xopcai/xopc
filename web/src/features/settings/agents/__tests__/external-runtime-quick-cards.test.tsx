@@ -180,7 +180,67 @@ describe('AgentsListGrid and ExternalRuntimeCatalogSection', () => {
     });
 
     expect(container.querySelector('[data-external-agents-section]')).toBeNull();
+    expect(container.querySelector('[data-external-agents-promo]')).not.toBeNull();
     expect(container.querySelector('[data-agent-card="coder"]')).not.toBeNull();
+  });
+
+  it('supports one-click quick connect on ready runtimes and shows install command on missing runtimes', async () => {
+    const onQuickConnect = vi.fn();
+    const probesWithInstallHint: ExternalRuntimeProbeResult[] = [
+      {
+        kind: 'codex',
+        label: 'Codex',
+        status: 'ready',
+        installed: true,
+        checkedAt: 1,
+        version: '0.171.0',
+        models: [{ id: 'gpt-5.4-codex', label: 'GPT-5.4 Codex', isDefault: true }],
+      },
+      {
+        kind: 'agy',
+        label: 'Antigravity',
+        status: 'not_installed',
+        installed: false,
+        hintCommand: 'npm i -g @google/antigravity',
+        checkedAt: 1,
+        models: [],
+      },
+      {
+        kind: 'claude',
+        label: 'Claude Code',
+        status: 'unauthenticated',
+        installed: true,
+        checkedAt: 1,
+        models: [],
+      },
+    ];
+
+    await act(async () => {
+      root.render(
+        <ExternalRuntimeCatalogSection
+          runtimes={probesWithInstallHint}
+          loading={false}
+          refreshing={false}
+          agents={[]}
+          zh
+          messages={zhMessages}
+          onRefresh={vi.fn()}
+          onAddRuntime={vi.fn()}
+          onQuickConnect={onQuickConnect}
+          onOpenAgent={vi.fn()}
+        />,
+      );
+    });
+
+    const agyCard = container.querySelector('[data-external-runtime-card="agy"]');
+    expect(agyCard?.textContent).toContain('npm i -g @google/antigravity');
+
+    const codexBtn = container.querySelector<HTMLButtonElement>('[data-external-runtime-card="codex"] button');
+    expect(codexBtn?.textContent).toContain('一键接入');
+    await act(async () => {
+      codexBtn?.click();
+    });
+    expect(onQuickConnect).toHaveBeenCalledWith('codex');
   });
 
   it('renders connected external agents and all local coding runtimes in the External coding tab without rate-limit clutter', async () => {

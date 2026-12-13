@@ -6,6 +6,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
 
 import type { Config } from '../../../../../config/schema.js';
 import { resolveConnectedPlatformEndpoint } from '../../../../../platform/resolution.js';
@@ -519,6 +520,22 @@ export async function downloadAgentStoreZipBuffer(
     verifyStoreArtifactSha256(buf, expectedSha256);
   }
   return buf;
+}
+
+const recommendedConnections = z.object({ items: z.array(z.object({
+  name: z.string().regex(/^[a-z0-9.-]+$/),
+  type: z.enum(['connector', 'plugin']),
+  displayName: z.string(),
+  description: z.string(),
+  iconUrl: z.string().optional(),
+})) });
+
+export async function listRecommendedStoreConnections(config: Config, locale: string) {
+  const base = resolveSkillsStoreBaseUrl(config);
+  const query = new URLSearchParams({ locale: locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en' });
+  return recommendedConnections.parse(await fetchJson<unknown>(`${base}/api/v1/packages/recommended-connections?${query}`, {
+    signal: AbortSignal.timeout(8000),
+  }));
 }
 
 /** Public integration catalog exposed by xopc-store. */

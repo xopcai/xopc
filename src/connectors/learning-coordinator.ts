@@ -210,7 +210,7 @@ export function startConnectorLearningCoordinator(options: {
     }
     const syncPolicy = getConnectorSyncPolicyForConnection(connection.id);
     if (request.reason !== 'manual' && syncPolicy?.scanEnabled !== true) return null;
-    const definition = getConnectorDefinition(connection.connectorId);
+    const definition = getConnectorDefinition(connection.connectorId, options.getConfig());
     if (definition?.runtime.type !== 'composio' || definition.runtime.role !== 'toolkit') return null;
     if (!getConnectorLearningPlan(definition.runtime.toolkit)) return null;
     const sourceInstanceId = `composio:${connection.connectorId}:${connection.accountId}`;
@@ -240,7 +240,7 @@ export function startConnectorLearningCoordinator(options: {
     const normalized = toolkit.trim().toLowerCase();
     return activeAccountConnections()
       .filter((connection) => {
-        const definition = getConnectorDefinition(connection.connectorId);
+        const definition = getConnectorDefinition(connection.connectorId, options.getConfig());
         return definition?.runtime.type === 'composio'
           && definition.runtime.role === 'toolkit'
           && definition.runtime.toolkit === normalized;
@@ -251,7 +251,7 @@ export function startConnectorLearningCoordinator(options: {
 
   async function execute(job: ConnectorLearningJob): Promise<void> {
     publish(job);
-    const definition = getConnectorDefinition(job.connectorId);
+    const definition = getConnectorDefinition(job.connectorId, options.getConfig());
     if (definition?.runtime.type !== 'composio' || definition.runtime.role !== 'toolkit') {
       throw new Error(`Connector learning is unavailable for ${job.connectorId}.`);
     }
@@ -461,7 +461,7 @@ export function startConnectorLearningCoordinator(options: {
             finished: true,
           });
           publish(failed);
-          const definition = getConnectorDefinition(job.connectorId);
+          const definition = getConnectorDefinition(job.connectorId, options.getConfig());
           if (definition?.runtime.type === 'composio' && definition.runtime.role === 'toolkit') {
             const grant = listUnderstandingSourceGrants({ includeRevoked: true }).find((item) => item.sourceKey === `connector-account:${job.accountId}`);
             const sourceRun = grant && getConnectorUnderstandingSourceRun(job.id);

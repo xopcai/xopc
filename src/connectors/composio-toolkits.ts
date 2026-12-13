@@ -1,4 +1,4 @@
-export const COMPOSIO_RECOMMENDED_TOOLKITS = [
+export const COMPOSIO_AGENT_READY_TOOLKITS = [
   'gmail',
   'googlecalendar',
   'googledrive',
@@ -9,10 +9,6 @@ export const COMPOSIO_RECOMMENDED_TOOLKITS = [
   'microsoft_teams',
   'jira',
   'dropbox',
-] as const;
-
-export const COMPOSIO_AGENT_READY_TOOLKITS = [
-  ...COMPOSIO_RECOMMENDED_TOOLKITS,
   'discord',
   'googledocs',
   'googlesheets',

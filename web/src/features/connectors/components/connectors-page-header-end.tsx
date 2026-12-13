@@ -1,5 +1,5 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { ChevronDown, Loader2, MoreHorizontal, Plus, RefreshCw, Settings, Store, Wrench } from 'lucide-react';
+import { ChevronDown, FolderOpen, Loader2, MoreHorizontal, Plus, RefreshCw, Settings, Store, Wrench } from 'lucide-react';
 import { memo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -13,6 +13,7 @@ export const ConnectorsPageHeaderEnd = memo(function ConnectorsPageHeaderEnd({
   refreshLabel,
   onBrowseCatalog,
   onAddCustomServer,
+  localConnections,
   addLabel,
   browseLabel,
   customLabel,
@@ -24,6 +25,7 @@ export const ConnectorsPageHeaderEnd = memo(function ConnectorsPageHeaderEnd({
   refreshLabel: string;
   onBrowseCatalog: () => void;
   onAddCustomServer: () => void;
+  localConnections: Array<{ id: string; label: string; onSelect: () => void }>;
   addLabel: string;
   browseLabel: string;
   customLabel: string;
@@ -51,6 +53,12 @@ export const ConnectorsPageHeaderEnd = memo(function ConnectorsPageHeaderEnd({
               <Store className="size-4 text-fg-muted" strokeWidth={1.75} aria-hidden />
               {browseLabel}
             </DropdownMenu.Item>
+            {localConnections.map(({ id, label, onSelect }) => (
+              <DropdownMenu.Item key={id} className={menuItemClassName} onSelect={onSelect}>
+                <FolderOpen className="size-4 text-fg-muted" strokeWidth={1.75} aria-hidden />
+                {label}
+              </DropdownMenu.Item>
+            ))}
             <DropdownMenu.Item className={menuItemClassName} onSelect={onAddCustomServer}>
               <Wrench className="size-4 text-fg-muted" strokeWidth={1.75} aria-hidden />
               {customLabel}

@@ -10,7 +10,7 @@ import { ConfigPersistenceError, persistConfigMutation } from '../../../config/c
 import type { Config } from '../../../config/schema.js';
 import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
 import { startConnectorAuthorization } from '../../../connectors/auth-provider-registry.js';
-import { getConnectorDefinition, listConnectorCatalog, listConnectorProviders } from '../../../connectors/catalog.js';
+import { getConnectorDefinition, listLocalConnectors } from '../../../connectors/catalog.js';
 import { listComposioConnectorCatalog } from '../../../connectors/composio-catalog.js';
 import { composioLogoResponse } from '../../../connectors/composio-logo.js';
 import {
@@ -66,8 +66,8 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function defaultConnectorSyncInterval(connectorId: string): number {
-  const definition = getConnectorDefinition(connectorId);
+function defaultConnectorSyncInterval(connectorId: string, config: Config): number {
+  const definition = getConnectorDefinition(connectorId, config);
   return definition?.runtime.type === 'composio' && definition.runtime.role === 'toolkit'
     ? getConnectorLearningPlan(definition.runtime.toolkit)?.intervalMinutes ?? 30
     : 30;
@@ -81,13 +81,7 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
   authenticated.get('/api/connectors/catalog', (c) => {
     return c.json({
       ok: true,
-      payload: {
-        connectors: listConnectorCatalog(),
-        providers: listConnectorProviders().map((provider) => ({
-          id: provider.id,
-          displayName: provider.displayName,
-        })),
-      },
+      payload: { connectors: listLocalConnectors() },
     });
   });
 
@@ -204,7 +198,7 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
     const policy = getConnectorSyncPolicy(account.id) ?? {
       accountId: account.id,
       scanEnabled: false,
-      intervalMinutes: defaultConnectorSyncInterval(account.connectorId),
+      intervalMinutes: defaultConnectorSyncInterval(account.connectorId, service.currentConfig),
       revision: 0,
       updatedAt: account.updatedAt,
     };
@@ -230,7 +224,7 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
     const previous = getConnectorSyncPolicy(account.id);
     const policy = upsertConnectorSyncPolicy({
       accountId: account.id,
-      defaultIntervalMinutes: defaultConnectorSyncInterval(account.connectorId),
+      defaultIntervalMinutes: defaultConnectorSyncInterval(account.connectorId, service.currentConfig),
       ...(typeof row.scanEnabled === 'boolean' ? { scanEnabled: row.scanEnabled } : {}),
       ...(typeof row.intervalMinutes === 'number' ? { intervalMinutes: row.intervalMinutes } : {}),
     });
@@ -332,6 +326,7 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
         payload: await listComposioConnectorCatalog({
           refresh,
           verification,
+          understanding: c.req.query('understanding') === '1',
           query: c.req.query('q') ?? '',
           page: Number(c.req.query('page') ?? '1'),
           pageSize: Number(c.req.query('pageSize') ?? '24'),
@@ -452,11 +447,11 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
 
   authenticated.get('/api/connectors/:id', (c) => {
     const connectorId = c.req.param('id');
-    const connector = getConnectorDefinition(connectorId);
+    const config = service.currentConfig as Config;
+    const connector = getConnectorDefinition(connectorId, config);
     if (!connector) {
       return c.json({ ok: false, error: `Unknown connector: ${connectorId}` }, 404);
     }
-    const config = service.currentConfig as Config;
     const instances = listConnectorInstances(config).filter((instance) => instance.connectorId === connectorId);
     return c.json({ ok: true, payload: { connector, instances } });
   });
@@ -545,7 +540,7 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
     const instance = getConnectorInstance(config, connectorOrInstanceId);
     const connector = instance
       ? getInstalledConnectorDefinition(config, instance.instanceId)
-      : getConnectorDefinition(connectorOrInstanceId);
+      : getConnectorDefinition(connectorOrInstanceId, config);
     if (!connector) {
       return c.json({ ok: false, error: `Unknown connector: ${connectorOrInstanceId}` }, 404);
     }

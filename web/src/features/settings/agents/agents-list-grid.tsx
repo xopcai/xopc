@@ -1,4 +1,4 @@
-import { MessageSquarePlus, Plus, Settings2, Store } from 'lucide-react';
+import { ArrowRight, Loader2, MessageSquarePlus, Plus, Settings2, Store } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 
 import { ExternalRuntimeAvatar } from '@/components/brand/external-runtime-avatar';
@@ -71,6 +71,7 @@ export function AgentsListGrid({
   externalRuntimes,
   externalRuntimesLoading = false,
   refreshingRuntimes = false,
+  connectingRuntimeKind = null,
   activeTab,
   search,
   tuiDefaultAgentId,
@@ -81,6 +82,8 @@ export function AgentsListGrid({
   onOpen,
   onChat,
   onAddRuntime,
+  onQuickConnectRuntime,
+  onRuntimeSignedIn,
   onRefreshRuntimes,
   storeContent,
 }: {
@@ -88,6 +91,7 @@ export function AgentsListGrid({
   externalRuntimes?: ExternalRuntimeProbeResult[];
   externalRuntimesLoading?: boolean;
   refreshingRuntimes?: boolean;
+  connectingRuntimeKind?: ExternalAgentKind | null;
   activeTab: AgentDirectoryTab;
   search: string;
   tuiDefaultAgentId?: string;
@@ -98,6 +102,8 @@ export function AgentsListGrid({
   onOpen: (agentId: string) => void;
   onChat: (agentId: string) => void;
   onAddRuntime: (kind: ExternalAgentKind) => void;
+  onQuickConnectRuntime?: (kind: ExternalAgentKind) => void;
+  onRuntimeSignedIn?: (kind: ExternalAgentKind, probe?: ExternalRuntimeProbeResult) => void;
   onRefreshRuntimes: () => void;
   storeContent?: ReactNode;
 }) {
@@ -247,8 +253,23 @@ export function AgentsListGrid({
   const renderConnectableRuntimeCard = (kind: ExternalAgentKind) => {
     const probe = runtimeByKind.get(kind);
     const needsSignIn = probe?.status === 'unauthenticated';
+    const isReady = probe?.status === 'ready';
+    const isConnecting = connectingRuntimeKind === kind;
     const title = externalRuntimeDisplayName(kind);
-    const actionLabel = needsSignIn ? messages.listExternalSignInAndConnect : messages.listExternalConnectAction;
+    const actionLabel = isConnecting
+      ? (zh ? '接入中…' : 'Connecting…')
+      : needsSignIn
+        ? messages.listExternalSignInAndConnect
+        : isReady && onQuickConnectRuntime
+          ? (zh ? '一键接入' : 'Quick connect')
+          : messages.listExternalConnectAction;
+    const handleConnectClick = () => {
+      if (isReady && onQuickConnectRuntime) {
+        onQuickConnectRuntime(kind);
+        return;
+      }
+      onAddRuntime(kind);
+    };
     const hint = probe?.version
       ? `${probe.version} · ${needsSignIn ? messages.listExternalSignInHint : messages.listExternalDetectedHint}`
       : (probe?.message || (needsSignIn ? messages.listExternalSignInHint : messages.listExternalDetectedHint));
@@ -263,8 +284,8 @@ export function AgentsListGrid({
           type="button"
           className="absolute inset-0 cursor-pointer rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent disabled:cursor-default"
           aria-label={`${actionLabel} ${title}`}
-          disabled={busy}
-          onClick={() => onAddRuntime(kind)}
+          disabled={busy || isConnecting}
+          onClick={handleConnectClick}
         />
         <div className="pointer-events-none relative col-start-1 row-span-2 row-start-1 flex size-10 items-center justify-center">
           <ExternalRuntimeAvatar kind={kind} size={40} />
@@ -285,12 +306,16 @@ export function AgentsListGrid({
           {hint}
         </p>
         <Button
-          variant="secondary"
+          variant={isReady && onQuickConnectRuntime ? 'primary' : 'secondary'}
           className="relative col-start-3 row-start-2 h-9 shrink-0 gap-1 rounded-lg px-2.5 text-xs"
-          disabled={busy}
-          onClick={() => onAddRuntime(kind)}
+          disabled={busy || isConnecting}
+          onClick={handleConnectClick}
         >
-          <Plus className="size-3.5" aria-hidden />
+          {isConnecting ? (
+            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+          ) : (
+            <Plus className="size-3.5" aria-hidden />
+          )}
           <span>{actionLabel}</span>
         </Button>
       </li>
@@ -371,6 +396,45 @@ export function AgentsListGrid({
         </section>
       ) : null}
 
+      {activeTab === 'all' && !showExternalSectionInAll && !query ? (
+        <div
+          data-external-agents-promo
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-edge-strong bg-surface-panel/75 px-4 py-3"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div className="flex shrink-0 items-center -space-x-1.5">
+              <span className="flex size-8 items-center justify-center rounded-lg bg-surface-base ring-1 ring-edge">
+                <ExternalRuntimeAvatar kind="claude" size={20} />
+              </span>
+              <span className="flex size-8 items-center justify-center rounded-lg bg-surface-base ring-1 ring-edge">
+                <ExternalRuntimeAvatar kind="codex" size={20} />
+              </span>
+              <span className="flex size-8 items-center justify-center rounded-lg bg-surface-base ring-1 ring-edge">
+                <ExternalRuntimeAvatar kind="agy" size={20} />
+              </span>
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-fg">
+                {zh ? '接入 Claude Code、Codex 或 Antigravity' : 'Connect Claude Code, Codex, or Antigravity'}
+              </p>
+              <p className="mt-0.5 text-xs leading-5 text-fg-muted">
+                {zh
+                  ? '复用已有订阅，叠加 xopc 记忆上下文、内置浏览器与手机/消息渠道远程派活和审批。'
+                  : 'Reuse your subscriptions with xopc memory, built-in browser, and remote approvals from mobile & channels.'}
+              </p>
+            </div>
+          </div>
+          <Button
+            variant="secondary"
+            className="h-8 shrink-0 gap-1.5 rounded-lg px-3 text-xs"
+            onClick={() => onTabChange('external')}
+          >
+            <span>{zh ? '去接入' : 'Connect'}</span>
+            <ArrowRight className="size-3.5" aria-hidden />
+          </Button>
+        </div>
+      ) : null}
+
       {activeTab !== 'external' && filteredBuckets.experts.length > 0 ? (
         <section aria-labelledby={`${headingId}-experts`}>
           <SectionHeading
@@ -399,6 +463,7 @@ export function AgentsListGrid({
             runtimes={externalRuntimes}
             loading={externalRuntimesLoading}
             refreshing={refreshingRuntimes}
+            connectingKind={connectingRuntimeKind}
             agents={agents}
             zh={zh}
             messages={messages}
@@ -406,6 +471,8 @@ export function AgentsListGrid({
             headingId={`${headingId}-runtimes`}
             onRefresh={onRefreshRuntimes}
             onAddRuntime={onAddRuntime}
+            onQuickConnect={onQuickConnectRuntime}
+            onRuntimeSignedIn={onRuntimeSignedIn}
             onOpenAgent={onOpen}
           />
         </>
