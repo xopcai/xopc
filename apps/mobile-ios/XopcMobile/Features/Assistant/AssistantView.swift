@@ -1614,6 +1614,7 @@ struct AssistantView<Dock: View>: View {
             ChatBrowserActivityCard(
                 status: status,
                 isBusy: browserLive?.isBusy == true,
+                thumbnail: browserLive?.inlineThumbnail(for: conversation.id),
                 onOpen: {
                     composerFocused = false
                     browserLive?.openViewer(conversationID: conversation.id, preferMiniPiP: false)

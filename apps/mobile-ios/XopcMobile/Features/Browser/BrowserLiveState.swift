@@ -36,6 +36,7 @@ final class BrowserLiveStore {
     private(set) var videoSize: CGSize?
     private(set) var dataChannelOpen = false
     private(set) var fallbackFrameImage: UIImage?
+    private(set) var inlineThumbnailsByConversation: [String: UIImage] = [:]
     private(set) var remoteFocus: RemoteFocusInfo?
     private(set) var controlEpoch = 0
     private(set) var ownsControlLease = false
@@ -59,6 +60,8 @@ final class BrowserLiveStore {
     private var leaseRenewTask: Task<Void, Never>?
     private var controlHeartbeatTask: Task<Void, Never>?
     private var snapshotPollTask: Task<Void, Never>?
+    private var inlineThumbnailTask: Task<Void, Never>?
+    private var inlineThumbnailConversationID: String?
 
     init(clientID: String = "ios-\(UUID().uuidString.lowercased())") {
         self.clientID = clientID
@@ -118,6 +121,11 @@ final class BrowserLiveStore {
     func status(for conversationID: String?) -> BrowserPreviewStatus? {
         guard let conversationID, !conversationID.isEmpty else { return nil }
         return statusesByConversation[conversationID]
+    }
+
+    func inlineThumbnail(for conversationID: String?) -> UIImage? {
+        guard let conversationID, !conversationID.isEmpty else { return nil }
+        return inlineThumbnailsByConversation[conversationID]
     }
 
     func configure(configuration: GatewayConfiguration) {
@@ -202,6 +210,9 @@ final class BrowserLiveStore {
 
         activeConversationID = conversationID
         presentation = preferMiniPiP ? .miniPiP : .fullWatch
+        inlineThumbnailTask?.cancel()
+        inlineThumbnailTask = nil
+        inlineThumbnailConversationID = nil
 
         if switchingConversation || activeRequestID == nil {
             webViewSessionID = UUID()
@@ -223,6 +234,9 @@ final class BrowserLiveStore {
 
         activeConversationID = conversationID
         presentation = .takeover
+        inlineThumbnailTask?.cancel()
+        inlineThumbnailTask = nil
+        inlineThumbnailConversationID = nil
         if switchingConversation || activeRequestID == nil {
             webViewSessionID = UUID()
             startMediaSession(for: conversationID)
@@ -600,6 +614,10 @@ final class BrowserLiveStore {
                 return
             }
 
+            if status?.isManaged == true {
+                startManagedSnapshotLoop(conversationID: conversationID)
+            }
+
             let requestID = UUID().uuidString.lowercased()
             activeRequestID = requestID
             activeSnapshotToken = nil
@@ -961,19 +979,83 @@ final class BrowserLiveStore {
     }
 
     private func maybeAutoOpenMiniPiP(for conversationID: String, status: BrowserPreviewStatus) {
+        // Muse-aligned UX: render the live mini-browser inline in chat instead of covering messages with an auto-popup PiP.
+        // PiP opens only when the user explicitly minimizes from the expanded viewer.
+        syncInlineThumbnailLoop(for: conversationID, status: status)
+    }
+
+    private func syncInlineThumbnailLoop(for conversationID: String, status: BrowserPreviewStatus?) {
         guard observedConversationID == conversationID,
               presentation == .hidden,
+              !isAppInactive,
+              let status,
               status.available,
-              status.resolvedStatus == .running, status.assistanceId == nil
-        else { return }
-        let key = autoOpenKey(for: conversationID, status: status)
-        guard !dismissedAutoOpenKeys.contains(key) else { return }
-        openViewer(conversationID: conversationID, preferMiniPiP: true)
+              status.isManaged,
+              status.resolvedStatus == .running || status.resolvedStatus == .needsUser,
+              !status.isPrivacyPaused
+        else {
+            if inlineThumbnailConversationID == conversationID || observedConversationID != inlineThumbnailConversationID {
+                inlineThumbnailTask?.cancel()
+                inlineThumbnailTask = nil
+                inlineThumbnailConversationID = nil
+            }
+            if status?.isPrivacyPaused == true || status?.available == false || status?.resolvedStatus == .ended {
+                inlineThumbnailsByConversation.removeValue(forKey: conversationID)
+            }
+            return
+        }
+        guard inlineThumbnailConversationID != conversationID || inlineThumbnailTask == nil else { return }
+        inlineThumbnailTask?.cancel()
+        inlineThumbnailConversationID = conversationID
+        inlineThumbnailTask = Task { [weak self] in
+            var afterSeq = 0
+            while !Task.isCancelled {
+                guard let self,
+                      observedConversationID == conversationID,
+                      presentation == .hidden,
+                      !isAppInactive,
+                      let configuration, configuration.isUsableForNetwork
+                else {
+                    return
+                }
+                do {
+                    let response = try await GatewayClient(configuration: configuration).fetchManagedBrowserFrame(
+                        conversationID: conversationID,
+                        after: afterSeq,
+                        clientID: clientID,
+                        thumbnail: true
+                    )
+                    guard !Task.isCancelled else { return }
+                    switch response {
+                    case let .frame(data, seq, _, _):
+                        afterSeq = max(afterSeq, seq)
+                        if let image = UIImage(data: data) {
+                            inlineThumbnailsByConversation[conversationID] = image
+                        }
+                        try await Task.sleep(for: .milliseconds(180))
+                    case .empty:
+                        try await Task.sleep(for: .milliseconds(120))
+                    case .privacyPaused:
+                        inlineThumbnailsByConversation.removeValue(forKey: conversationID)
+                        try await Task.sleep(for: .milliseconds(800))
+                    case .unavailable:
+                        inlineThumbnailsByConversation.removeValue(forKey: conversationID)
+                        return
+                    }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    try? await Task.sleep(for: .milliseconds(600))
+                }
+            }
+        }
     }
 
     private func applyAuthoritativeStatus(_ status: BrowserPreviewStatus, for conversationID: String) {
         if !status.available || status.resolvedStatus == .ended {
             statusesByConversation[conversationID] = status.outcome == nil ? nil : status
+            inlineThumbnailsByConversation.removeValue(forKey: conversationID)
+            syncInlineThumbnailLoop(for: conversationID, status: nil)
             clearDismissedAutoOpen(for: conversationID)
             if activeConversationID == conversationID {
                 closeViewer(releaseRemoteControl: false, markDismissed: false)
@@ -1003,6 +1085,8 @@ final class BrowserLiveStore {
     private func applyBroadcastStatus(_ status: BrowserPreviewStatus, for conversationID: String) {
         if !status.available || status.resolvedStatus == .ended {
             statusesByConversation[conversationID] = status.outcome == nil ? nil : status
+            inlineThumbnailsByConversation.removeValue(forKey: conversationID)
+            syncInlineThumbnailLoop(for: conversationID, status: nil)
             clearDismissedAutoOpen(for: conversationID)
             if activeConversationID == conversationID {
                 closeViewer(releaseRemoteControl: false, markDismissed: false)

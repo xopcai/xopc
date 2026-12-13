@@ -256,7 +256,7 @@ const EXTRACT_PAGE_SCRIPT = (opts: BrowserTextOptions) => `(() => {
   }
   function isVisible(el) {
     if (!el || !el.isConnected) return false;
-    if (el.id === 'xopc-managed-agent-pill' || el.id === 'xopc-som-overlay') return false;
+    if (el.id === 'xopc-managed-agent-pill' || el.id === 'xopc-som-overlay' || el.id === 'xopc-managed-action-ripple') return false;
     if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
     const style = window.getComputedStyle(el);
     if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) return false;
@@ -287,7 +287,7 @@ const EXTRACT_PAGE_SCRIPT = (opts: BrowserTextOptions) => `(() => {
   for (const el of candidates) {
     if (boundary && (el === boundary || (boundary.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))) break;
     if (!isVisible(el)) continue;
-    if (el.closest('#xopc-managed-agent-pill, #xopc-som-overlay, script, style, noscript, svg')) continue;
+    if (el.closest('#xopc-managed-agent-pill, #xopc-som-overlay, #xopc-managed-action-ripple, script, style, noscript, svg')) continue;
     // Skip container blocks that have nested block children we will visit individually.
     if (el.tagName === 'DIV' && el.querySelector('h1,h2,h3,p,li,tr,article')) continue;
     let text = '';
@@ -371,6 +371,34 @@ const EXTRACT_PAGE_SCRIPT = (opts: BrowserTextOptions) => `(() => {
   };
 })()`;
 
+const ACTION_RIPPLE_SCRIPT = (x: number, y: number) => `(() => {
+  const id = 'xopc-managed-action-ripple';
+  const prev = document.getElementById(id);
+  if (prev) prev.remove();
+  const host = document.createElement('div');
+  host.id = id;
+  host.setAttribute('aria-hidden', 'true');
+  host.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none;margin:0;padding:0;';
+  const shadow = host.attachShadow({ mode: 'open' });
+  const style = document.createElement('style');
+  style.textContent = '@keyframes xopcRipple{0%{transform:translate(-50%,-50%) scale(0.45);opacity:0.92}100%{transform:translate(-50%,-50%) scale(1.75);opacity:0}}';
+  const ring = document.createElement('div');
+  ring.style.cssText = [
+    'position:fixed;',
+    'left:' + Math.round(${x}) + 'px;',
+    'top:' + Math.round(${y}) + 'px;',
+    'width:24px;height:24px;border-radius:9999px;',
+    'border:2px solid #2563eb;background:rgba(37,99,235,0.16);',
+    'box-shadow:0 0 0 1px rgba(255,255,255,0.75);',
+    'animation:xopcRipple 420ms cubic-bezier(0.22,1,0.36,1) forwards;',
+  ].join('');
+  shadow.appendChild(style);
+  shadow.appendChild(ring);
+  (document.documentElement || document.body)?.appendChild(host);
+  setTimeout(() => { if (host.isConnected) host.remove(); }, 460);
+  return true;
+})()`;
+
 const FLOATING_PILL_SCRIPT = (label: string | null) => `(() => {
   const id = 'xopc-managed-agent-pill';
   let host = document.getElementById(id);
@@ -382,22 +410,22 @@ const FLOATING_PILL_SCRIPT = (label: string | null) => `(() => {
     host = document.createElement('div');
     host.id = id;
     host.setAttribute('aria-hidden', 'true');
-    host.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;pointer-events:none;margin:0;padding:0;';
+    host.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:2147483647;pointer-events:none;margin:0;padding:0;';
     const shadow = host.attachShadow({ mode: 'open' });
     const pill = document.createElement('div');
     pill.id = 'pill';
     pill.style.cssText = [
-      'display:inline-flex;align-items:center;gap:8px;',
-      'max-width:360px;padding:6px 14px;border-radius:9999px;',
-      'background:rgba(255,255,255,0.96);color:#0f172a;',
-      'border:1px solid rgba(15,23,42,0.12);',
-      'box-shadow:0 6px 20px rgba(0,0,0,0.22);',
-      'font:500 12px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;',
+      'display:inline-flex;align-items:center;gap:6px;',
+      'max-width:260px;padding:4px 10px;border-radius:9999px;',
+      'background:rgba(15,23,42,0.76);color:#f8fafc;',
+      'border:1px solid rgba(255,255,255,0.12);',
+      'box-shadow:0 4px 12px rgba(0,0,0,0.18);',
+      'font:500 11px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;',
       'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;',
-      'backdrop-filter:blur(8px);',
+      'backdrop-filter:blur(6px);',
     ].join('');
     const dot = document.createElement('span');
-    dot.style.cssText = 'width:7px;height:7px;border-radius:9999px;background:#2563eb;flex-shrink:0;';
+    dot.style.cssText = 'width:6px;height:6px;border-radius:9999px;background:#3b82f6;flex-shrink:0;';
     const txt = document.createElement('span');
     txt.id = 'txt';
     txt.style.cssText = 'overflow:hidden;text-overflow:ellipsis;';
@@ -508,6 +536,11 @@ export class ElectronManagedBrowserExecutor {
   async updateFloatingPill(wc: Electron.WebContents, label: string | null): Promise<void> {
     if (wc.isDestroyed() || !wc.getURL()) return;
     await this.runIsolated(wc, FLOATING_PILL_SCRIPT(label)).catch(() => {});
+  }
+
+  private flashActionRipple(wc: Electron.WebContents, x: number, y: number): void {
+    if (wc.isDestroyed() || !wc.getURL() || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    void this.runIsolated(wc, ACTION_RIPPLE_SCRIPT(x, y)).catch(() => {});
   }
 
   private async attachCdpGuard(wc: Electron.WebContents, policy?: DesktopManagedBrowserPolicy): Promise<void> {
@@ -1158,7 +1191,7 @@ export class ElectronManagedBrowserExecutor {
   }> {
     if (wc.isDestroyed()) throw new Error('Tab is destroyed');
     const [captured, focus] = await Promise.all([
-      wc.capturePage(),
+      typeof wc.capturePage === 'function' ? wc.capturePage().catch(() => undefined) : Promise.resolve(undefined),
       options?.includeFocus
         ? this.runIsolated<RemoteFocusInfo>(wc, REMOTE_FOCUS_PROBE_SCRIPT).catch(() => undefined)
         : Promise.resolve(undefined),
@@ -1175,15 +1208,51 @@ export class ElectronManagedBrowserExecutor {
       this.interactiveBoundsCache.set(wc, cachedBounds);
     }
     const cssWidth = cachedBounds.w;
-    const raw = captured.getSize();
-    const targetWidth = Math.min(1280, cssWidth > 0 ? cssWidth : raw.width);
-    const image = raw.width > targetWidth && targetWidth > 0 ? captured.resize({ width: targetWidth, quality: 'good' }) : captured;
-    const size = image.getSize();
+    const cssHeight = cachedBounds.h;
+
+    let data = '';
+    let width = cssWidth || 1280;
+    let height = cssHeight || 720;
+
+    if (captured && !captured.isEmpty()) {
+      const raw = captured.getSize();
+      const targetWidth = Math.min(1280, cssWidth > 0 ? cssWidth : raw.width);
+      const image = raw.width > targetWidth && targetWidth > 0
+        ? captured.resize({ width: targetWidth, quality: 'good' })
+        : captured;
+      const size = image.getSize();
+      data = image.toJPEG(72).toString('base64');
+      width = size.width || width;
+      height = size.height || height;
+    }
+
+    // Hidden or unattached WebContentsViews return an empty NativeImage from capturePage();
+    // fall back to CDP Page.captureScreenshot so desktop preview and mobile live view stay populated.
+    if (!data && wc.debugger) {
+      try {
+        if (!wc.debugger.isAttached() && typeof wc.debugger.attach === 'function') {
+          wc.debugger.attach('1.3');
+        }
+        if (wc.debugger.isAttached()) {
+          const shot = await wc.debugger.sendCommand('Page.captureScreenshot', {
+            format: 'jpeg',
+            quality: 72,
+            fromSurface: true,
+          }) as { data?: string } | undefined;
+          if (shot?.data) {
+            data = shot.data;
+          }
+        }
+      } catch {
+        // Ignore transient CDP screenshot errors while the view is initializing or navigating.
+      }
+    }
+
     return {
-      data: image.toJPEG(72).toString('base64'),
+      data,
       mimeType: 'image/jpeg',
-      width: size.width || 1280,
-      height: size.height || 720,
+      width,
+      height,
       url: wc.getURL() || '',
       title: wc.getTitle() || 'Browser',
       ...(focus && typeof focus === 'object' ? { focus } : {}),
@@ -1191,6 +1260,58 @@ export class ElectronManagedBrowserExecutor {
   }
 
   private readonly interactiveBoundsCache = new WeakMap<Electron.WebContents, { w: number; h: number; at: number }>();
+  private readonly viewportPresets = new WeakMap<Electron.WebContents, 'mobile' | 'desktop'>();
+
+  async setViewportPreset(
+    wc: Electron.WebContents,
+    preset: 'mobile' | 'desktop',
+  ): Promise<{ width: number; height: number; dpr: number; preset: 'mobile' | 'desktop' }> {
+    if (wc.isDestroyed()) throw new Error('Tab is destroyed');
+    const isMobile = preset === 'mobile';
+    const dbg = wc.debugger;
+    if (dbg) {
+      try {
+        if (!dbg.isAttached() && typeof dbg.attach === 'function') {
+          dbg.attach('1.3');
+        }
+        if (dbg.isAttached()) {
+          if (isMobile) {
+            await dbg.sendCommand('Emulation.setDeviceMetricsOverride', {
+              width: 390,
+              height: 844,
+              deviceScaleFactor: 2,
+              mobile: true,
+              screenWidth: 390,
+              screenHeight: 844,
+            });
+          } else {
+            await dbg.sendCommand('Emulation.clearDeviceMetricsOverride');
+          }
+          await dbg.sendCommand('Emulation.setTouchEmulationEnabled', {
+            enabled: isMobile,
+            maxTouchPoints: isMobile ? 5 : 0,
+          }).catch(() => {});
+        }
+      } catch {
+        // Ignore transient CDP emulation errors while page is navigating.
+      }
+    }
+    this.viewportPresets.set(wc, preset);
+    this.interactiveBoundsCache.delete(wc);
+    if (isMobile) {
+      return { width: 390, height: 844, dpr: 2, preset: 'mobile' };
+    }
+    const measured = await this.runIsolated<{ w: number; h: number }>(
+      wc,
+      '(() => ({ w: window.innerWidth || 1280, h: window.innerHeight || 720 }))()',
+    ).catch(() => ({ w: 1280, h: 720 }));
+    return {
+      width: measured.w > 0 ? measured.w : 1280,
+      height: measured.h > 0 ? measured.h : 720,
+      dpr: 1,
+      preset: 'desktop',
+    };
+  }
 
   async dispatchInteractiveInput(wc: Electron.WebContents, event: Record<string, unknown>): Promise<void> {
     if (wc.isDestroyed()) return;
@@ -1208,10 +1329,48 @@ export class ElectronManagedBrowserExecutor {
     const zoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
     const clamp = (v: unknown) => Math.max(0, Math.min(1, Number(v) || 0));
     if (kind === 'pointer') {
-      const x = Math.round(clamp(event.x) * bounds.w * zoom);
-      const y = Math.round(clamp(event.y) * bounds.h * zoom);
+      const cssX = Math.round(clamp(event.x) * bounds.w);
+      const cssY = Math.round(clamp(event.y) * bounds.h);
+      const x = Math.round(cssX * zoom);
+      const y = Math.round(cssY * zoom);
       const button = event.button === 'right' ? 'right' : event.button === 'middle' ? 'middle' : 'left';
       const phase = String(event.phase ?? '');
+      const useTouch = event.inputMode === 'touch' && this.viewportPresets.get(wc) === 'mobile' && Boolean(wc.debugger);
+      if (useTouch && wc.debugger) {
+        try {
+          if (!wc.debugger.isAttached() && typeof wc.debugger.attach === 'function') {
+            wc.debugger.attach('1.3');
+          }
+          if (wc.debugger.isAttached()) {
+            const point = { x: cssX, y: cssY, id: 1, radiusX: 4, radiusY: 4, force: 1 };
+            if (phase === 'click') {
+              wc.focus();
+              await wc.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+              await wc.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+              return;
+            }
+            if (phase === 'down') {
+              wc.focus();
+              await wc.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+              return;
+            }
+            if (phase === 'move') {
+              await wc.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] });
+              return;
+            }
+            if (phase === 'up') {
+              await wc.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+              return;
+            }
+            if (phase === 'cancel') {
+              await wc.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+              return;
+            }
+          }
+        } catch {
+          // Fall through to mouse dispatch if touch emulation command fails.
+        }
+      }
       if (phase === 'click') {
         wc.focus();
         wc.sendInputEvent({ type: 'mouseMove', x, y });
@@ -1534,6 +1693,7 @@ export class ElectronManagedBrowserExecutor {
             return { x, y };
           })()`,
         );
+        this.flashActionRipple(wc, coords.x, coords.y);
         await this.dispatchClickCoords(wc, coords.x, coords.y);
         await this.settleActionNetwork(wc, signal);
         if (wc.isLoading()) await this.waitForLoad(wc, 8_000, signal);
@@ -1639,6 +1799,7 @@ export class ElectronManagedBrowserExecutor {
         wc.sendInputEvent({ type: 'mouseMove', x: Math.round(inspected.center.x * zoom), y: Math.round(inspected.center.y * zoom) });
       } else if (input.action === 'click' && inspected?.center && normalizedRef) {
         this.blockedNavigations.delete(wc);
+        this.flashActionRipple(wc, inspected.center.x, inspected.center.y);
         if (inspected.tagName === 'LABEL' || inspected.kind && ['link', 'button', 'checkbox', 'radio'].includes(inspected.kind)) {
           // Semantic activation does not require the browser view to be presented or focused.
           const activated = await this.runIsolated<EmbeddedDomInspectResult>(
@@ -1649,6 +1810,7 @@ export class ElectronManagedBrowserExecutor {
           await this.dispatchClickCoords(wc, inspected.center.x, inspected.center.y);
         }
       } else if (input.action === 'fill' && normalizedRef) {
+        if (inspected?.center) this.flashActionRipple(wc, inspected.center.x, inspected.center.y);
         const isCombo = inspected?.role === 'combobox';
         if (isCombo && inspected?.center) {
           await this.dispatchClickCoords(wc, inspected.center.x, inspected.center.y);
@@ -1680,6 +1842,7 @@ export class ElectronManagedBrowserExecutor {
           wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
         }
       } else if (input.action === 'check' && inspected?.center && normalizedRef) {
+        this.flashActionRipple(wc, inspected.center.x, inspected.center.y);
         const currentlyChecked = inspected.states?.includes('checked') === true;
         if (currentlyChecked !== input.checked) {
           if (inspected.kind === 'checkbox' || inspected.kind === 'radio') {
@@ -1692,6 +1855,7 @@ export class ElectronManagedBrowserExecutor {
           }
         }
       } else if (input.action === 'select' && normalizedRef) {
+        if (inspected?.center) this.flashActionRipple(wc, inspected.center.x, inspected.center.y);
         const applied = await this.runIsolated<{ ok: boolean; reason?: string }>(
           wc,
           buildEmbeddedDomScript({ op: 'apply_select', ref: normalizedRef, value: input.value }),

@@ -87,6 +87,21 @@ export interface EmbeddedBrowserControlBridge {
 const OAUTH_POPUP_HOST_PATTERN = /(?:^|\.)(?:accounts\.google\.com|login\.microsoftonline\.com|login\.live\.com|appleid\.apple\.com|auth0\.com|okta\.com|github\.com|gitlab\.com|slack\.com|feishu\.cn|larksuite\.com|dingtalk\.com)$/i;
 const OAUTH_POPUP_PATH_PATTERN = /\/(?:oauth|oauth2|authorize|login|signin|sso|auth|saml|oidc)(?:\/|$|\?)/i;
 
+function isSafeLoopbackPublisherUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:') return false;
+    if (parsed.hostname !== '127.0.0.1') return false;
+    const port = Number(parsed.port);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) return false;
+    if (parsed.pathname !== '/') return false;
+    const token = parsed.searchParams.get('token');
+    return Boolean(token && token.length >= 16);
+  } catch {
+    return false;
+  }
+}
+
 function shouldAllowControlledAuthPopup(details: Electron.HandlerDetails, safeUrl: string): boolean {
   const features = (details.features ?? '').toLowerCase();
   const hasPopupDimensions = /\b(?:width|height|popup)\s*=/.test(features);
@@ -113,6 +128,8 @@ type Entry = {
   closing?: (closed: boolean) => void;
   documentGeneration: number;
   navigating: boolean;
+  readOnly: boolean;
+  programmaticInputDepth: number;
   programmaticNavUrl?: string;
   hideDebounceTimer?: ReturnType<typeof setTimeout>;
   managedDownloads?: {
@@ -142,6 +159,7 @@ export class EmbeddedBrowserHost {
     actionLabel?: string;
     reason?: string;
   }>();
+  private readonly publisherWindows = new Map<string, { sessionId: string; window: BrowserWindow }>();
   private readonly profileStore?: EmbeddedBrowserProfileStore;
   private readonly siteLogins?: SiteLoginStore;
   readonly handoff: SiteSessionHandoffManager;
@@ -345,12 +363,18 @@ export class EmbeddedBrowserHost {
       },
       documentGeneration: 1,
       navigating: false,
+      readOnly: false,
+      programmaticInputDepth: 0,
     };
     this.tabs.set(tab.state.id, tab);
 
     const wc = view.webContents;
     wc.setAudioMuted(true);
     wc.on('before-input-event', (event, keyInput) => {
+      if (tab.readOnly && tab.programmaticInputDepth === 0) {
+        event.preventDefault();
+        return;
+      }
       if (keyInput.type !== 'keyDown' || !(keyInput.meta || keyInput.control)) return;
       if (keyInput.key.toLowerCase() === 'l') {
         event.preventDefault();
@@ -360,6 +384,11 @@ export class EmbeddedBrowserHost {
       if (keyInput.key.toLowerCase() === 'r') {
         event.preventDefault();
         this.command(tab.state.id, 'reload');
+      }
+    });
+    wc.on('before-mouse-event', (event) => {
+      if (tab.readOnly && tab.programmaticInputDepth === 0) {
+        event.preventDefault();
       }
     });
 
@@ -921,9 +950,10 @@ export class EmbeddedBrowserHost {
     }
   }
 
-  present(id: string, bounds: BrowserBounds | null) {
+  present(id: string, bounds: BrowserBounds | null, options?: { readOnly?: boolean }) {
     if (bounds === null && !this.tabs.has(id)) return;
     const tab = this.entry(id);
+    tab.readOnly = Boolean(options?.readOnly);
     if (!bounds) {
       if (this.active === id) {
         this.hideActive();
@@ -1056,6 +1086,7 @@ export class EmbeddedBrowserHost {
       }
 
       if (request.op === 'closeSession') {
+        this.closePublisherWindowsForSession(request.sessionId);
         const session = this.managedSessions.get(request.sessionId);
         if (session) {
           session.status = 'idle';
@@ -1074,6 +1105,55 @@ export class EmbeddedBrowserHost {
           }
           this.managedSessions.delete(request.sessionId);
         }
+        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
+      }
+
+      if (request.op === 'openPublisherPage') {
+        if (!isSafeLoopbackPublisherUrl(request.url)) {
+          return {
+            version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
+            ok: false,
+            error: { code: 'INVALID_PUBLISHER_URL', message: 'Publisher URL must be a token-authenticated 127.0.0.1 loopback page.' },
+          };
+        }
+        this.closePublisherWindow(request.publisherId);
+        const allowedOrigin = new URL(request.url).origin;
+        const pubWin = new BrowserWindow({
+          show: false,
+          width: 390,
+          height: 844,
+          paintWhenInitiallyHidden: true,
+          webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            sandbox: true,
+            backgroundThrottling: false,
+            partition: `ephemeral-webrtc-pub-${request.publisherId}`,
+          },
+        });
+        pubWin.webContents.setAudioMuted(true);
+        pubWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+        pubWin.webContents.on('will-navigate', (event, navUrl) => {
+          if (!isSafeLoopbackPublisherUrl(navUrl)) event.preventDefault();
+        });
+        pubWin.webContents.session.setPermissionCheckHandler((_wc, permission, requestingOrigin) => (
+          permission === 'media' && requestingOrigin === allowedOrigin
+        ));
+        pubWin.webContents.session.setPermissionRequestHandler((_wc, permission, callback, details) => {
+          const origin = details.requestingUrl ? (() => { try { return new URL(details.requestingUrl).origin; } catch { return ''; } })() : '';
+          callback(permission === 'media' && origin === allowedOrigin);
+        });
+        this.publisherWindows.set(request.publisherId, { sessionId: request.sessionId, window: pubWin });
+        pubWin.on('closed', () => {
+          const current = this.publisherWindows.get(request.publisherId);
+          if (current?.window === pubWin) this.publisherWindows.delete(request.publisherId);
+        });
+        await pubWin.loadURL(request.url);
+        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
+      }
+
+      if (request.op === 'closePublisherPage') {
+        this.closePublisherWindow(request.publisherId);
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
       }
 
@@ -1112,8 +1192,18 @@ export class EmbeddedBrowserHost {
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, frame };
       }
 
+      if (request.op === 'setViewportPreset') {
+        const viewport = await this.managedExecutor.setViewportPreset(tab.contents, request.preset);
+        return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true, viewport };
+      }
+
       if (request.op === 'dispatchInput') {
-        await this.managedExecutor.dispatchInteractiveInput(tab.contents, request.event);
+        tab.programmaticInputDepth += 1;
+        try {
+          await this.managedExecutor.dispatchInteractiveInput(tab.contents, request.event);
+        } finally {
+          tab.programmaticInputDepth = Math.max(0, tab.programmaticInputDepth - 1);
+        }
         return { version: EMBEDDED_BROWSER_PROTOCOL_VERSION, ok: true };
       }
 
@@ -1210,6 +1300,7 @@ export class EmbeddedBrowserHost {
         }
         const downloads = tab.managedDownloads;
         downloads.accepting = true;
+        tab.programmaticInputDepth += 1;
         const result = await this.managedExecutor.execute(
           {
             tabId: tab.state.id,
@@ -1236,7 +1327,10 @@ export class EmbeddedBrowserHost {
           input,
           request.policy,
           signal,
-        ).finally(() => { downloads.accepting = false; });
+        ).finally(() => {
+          downloads.accepting = false;
+          tab.programmaticInputDepth = Math.max(0, tab.programmaticInputDepth - 1);
+        });
         if (downloads.pending.size) {
           let timer: ReturnType<typeof setTimeout> | undefined;
           try {
@@ -1306,7 +1400,27 @@ export class EmbeddedBrowserHost {
     }
   }
 
+  private closePublisherWindow(publisherId: string): void {
+    const entry = this.publisherWindows.get(publisherId);
+    if (!entry) return;
+    this.publisherWindows.delete(publisherId);
+    if (!entry.window.isDestroyed()) {
+      entry.window.destroy();
+    }
+  }
+
+  private closePublisherWindowsForSession(sessionId: string): void {
+    for (const [publisherId, entry] of [...this.publisherWindows.entries()]) {
+      if (entry.sessionId === sessionId) {
+        this.closePublisherWindow(publisherId);
+      }
+    }
+  }
+
   dispose() {
+    for (const publisherId of [...this.publisherWindows.keys()]) {
+      this.closePublisherWindow(publisherId);
+    }
     this.managedSessions.clear();
     this.revokeAllGrants('host_disposed');
     this.handoff.dispose();
@@ -1410,7 +1524,7 @@ export function registerBrowserIpc(
   ipc.handle('browser:ensure', (e, input) => host(e).ensure(input));
   ipc.handle('browser:navigate', (e, id, url) => host(e).navigate(id, url));
   ipc.handle('browser:command', (e, id, command) => host(e).command(id, command));
-  ipc.handle('browser:present', (e, id, bounds) => host(e).present(id, bounds));
+  ipc.handle('browser:present', (e, id, bounds, options) => host(e).present(id, bounds, options));
   ipc.handle('browser:close', (e, id) => host(e).close(id));
   ipc.handle('browser:release', (e) => host(e).dispose());
 

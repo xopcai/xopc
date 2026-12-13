@@ -2327,6 +2327,9 @@ export struct XopcChatView {
       XopcChatBrowserActivityCard({
         status: this.activeBrowserStatus,
         busy: this.browserLive.busyAction !== '',
+        thumbnail: this.browserLive.inlineThumbnailConversationId === this.chat.selectedId
+          ? this.browserLive.inlineThumbnailPixelMap
+          : undefined,
         onOpen: (): void => {
           this.dismissComposer();
           void this.browserLive.openWatch(this.chat.selectedId);

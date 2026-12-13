@@ -1,5 +1,5 @@
 import type { BrowserActionInput, BrowserControlResult } from './index.js';
-import type { RemoteFocusInfo } from './managed-live.js';
+import type { ManagedViewportPreset, RemoteFocusInfo } from './managed-live.js';
 
 export const EMBEDDED_BROWSER_CONTROL_TOOL = 'desktop.embedded_browser.control';
 export const DESKTOP_MANAGED_BROWSER_TOOL = 'desktop.managed_browser.control';
@@ -414,6 +414,25 @@ export type DesktopManagedBrowserRequest =
       status: 'running' | 'needs_user' | 'idle';
       label?: string;
       reason?: string;
+    }
+  | {
+      version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
+      op: 'setViewportPreset';
+      sessionId: string;
+      preset: ManagedViewportPreset;
+    }
+  | {
+      version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
+      op: 'openPublisherPage';
+      sessionId: string;
+      publisherId: string;
+      url: string;
+    }
+  | {
+      version: typeof EMBEDDED_BROWSER_PROTOCOL_VERSION;
+      op: 'closePublisherPage';
+      sessionId: string;
+      publisherId: string;
     };
 
 export interface DesktopManagedBrowserReply {
@@ -429,6 +448,12 @@ export interface DesktopManagedBrowserReply {
     title: string;
     focus?: RemoteFocusInfo;
   };
+  viewport?: {
+    width: number;
+    height: number;
+    dpr?: number;
+    preset?: ManagedViewportPreset;
+  };
   error?: { code: string; message: string };
 }
 
@@ -440,7 +465,20 @@ export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
     type: 'object',
     properties: {
       version: { type: 'integer', const: EMBEDDED_BROWSER_PROTOCOL_VERSION },
-      op: { type: 'string', enum: ['createSession', 'closeSession', 'action', 'captureFrame', 'dispatchInput', 'setStatus'] },
+      op: {
+        type: 'string',
+        enum: [
+          'createSession',
+          'closeSession',
+          'action',
+          'captureFrame',
+          'dispatchInput',
+          'setStatus',
+          'setViewportPreset',
+          'openPublisherPage',
+          'closePublisherPage',
+        ],
+      },
       sessionId: { type: 'string', minLength: 1, maxLength: 128 },
       conversationId: { type: 'string', minLength: 1, maxLength: 128 },
       input: { type: 'object', additionalProperties: true },
@@ -450,6 +488,9 @@ export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
       status: { type: 'string', enum: ['running', 'needs_user', 'idle'] },
       label: { type: 'string', maxLength: 240 },
       reason: { type: 'string', maxLength: 500 },
+      preset: { type: 'string', enum: ['mobile', 'desktop'] },
+      publisherId: { type: 'string', minLength: 1, maxLength: 128 },
+      url: { type: 'string', minLength: 1, maxLength: 2048 },
     },
     required: ['version', 'op', 'sessionId'],
     additionalProperties: false,
@@ -471,6 +512,7 @@ export const DESKTOP_MANAGED_BROWSER_DESCRIPTOR = {
             ok: { type: 'boolean' },
             result: { type: 'object', additionalProperties: true },
             frame: { type: 'object', additionalProperties: true },
+            viewport: { type: 'object', additionalProperties: true },
             error: { type: 'object', additionalProperties: true },
           },
           required: ['version', 'ok'],

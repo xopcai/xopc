@@ -45,7 +45,7 @@ export interface BrowserRuntimeOptions {
     endpointId: string; browserSessionId: string; tabId: number; origin: string; documentId: string;
   }) => void;
   publishManagedLive?: (taskKey: string, source?: {
-    browserSessionId: string; handle: ManagedBrowserLiveHandle; url: string; title: string; driver?: BrowserActivityDriver;
+    browserSessionId: string; handle: ManagedBrowserLiveHandle; url: string; title: string; driver?: BrowserActivityDriver; actionLabel?: string;
   }) => void;
   isSessionPinned?: (taskKey: string) => boolean;
   isHumanControlled?: (taskKey: string) => boolean;
@@ -263,6 +263,18 @@ export class BrowserRuntime {
 
     if (effectiveInput.target?.kind === 'attached_tab') {
       this.options.publishPreview?.(taskKey);
+    } else if (input.action !== 'close') {
+      const initialLiveHandle = driver.getLiveHandle?.(session.id);
+      if (initialLiveHandle) {
+        this.options.publishManagedLive?.(taskKey, {
+          browserSessionId: session.id,
+          driver: this.getActivityDriver(),
+          handle: initialLiveHandle,
+          url: initialLiveHandle.getUrl() || session.observation?.url || (input.action === 'navigate' ? input.url : ''),
+          title: session.observation?.title || '',
+          actionLabel: formatLiveActionLabel(input),
+        });
+      }
     }
     this.options.emit?.('browser.action.started', { sessionId: session.id, action: input.action });
     const pinned = this.pinnedTasks.has(taskKey) || this.options.isSessionPinned?.(taskKey) === true;
@@ -343,6 +355,7 @@ export class BrowserRuntime {
             handle: liveHandle,
             url: session.observation.url,
             title: session.observation.title,
+            actionLabel: formatLiveActionLabel(input),
           });
         }
       }
@@ -351,7 +364,20 @@ export class BrowserRuntime {
         this.options.emit?.('browser.observation.created', withoutVisual(result.receipt.observation));
       }
     } else if ('error' in result) {
-      if (result.error.observation) session.observation = result.error.observation;
+      if (result.error.observation) {
+        session.observation = result.error.observation;
+        const liveHandle = driver.getLiveHandle?.(session.id);
+        if (liveHandle && effectiveInput.target?.kind !== 'attached_tab') {
+          this.options.publishManagedLive?.(taskKey, {
+            browserSessionId: session.id,
+            driver: this.getActivityDriver(),
+            handle: liveHandle,
+            url: session.observation.url,
+            title: session.observation.title,
+            actionLabel: formatLiveActionLabel(input),
+          });
+        }
+      }
       this.options.emit?.('browser.session.failed', { sessionId: session.id, error: result.error });
     }
     return result;
@@ -1503,4 +1529,54 @@ function parseHttpOrigin(rawUrl: string | undefined): string | undefined {
 function withoutVisual<T>(value: T): T {
   if (!value || typeof value !== 'object') return value;
   return JSON.parse(JSON.stringify(value, (key, child) => key === 'visual' ? undefined : child)) as T;
+}
+
+function formatLiveActionLabel(input: BrowserActionInput): string {
+  switch (input.action) {
+    case 'navigate': {
+      try {
+        const u = new URL(input.url);
+        return `Opening ${u.hostname}`;
+      } catch {
+        return 'Opening page';
+      }
+    }
+    case 'observe':
+      return 'Inspecting page';
+    case 'extract':
+      return input.query ? `Searching "${input.query.slice(0, 24)}"` : 'Reading page';
+    case 'query_dom':
+      return 'Reading page data';
+    case 'network':
+      return 'Inspecting network';
+    case 'webmcp_call':
+      return `Running ${input.toolName.slice(0, 24)}`;
+    case 'run_script':
+      return 'Working on page';
+    case 'click':
+    case 'click_at':
+      return 'Clicking element';
+    case 'hover':
+      return 'Hovering element';
+    case 'fill':
+      return 'Filling field';
+    case 'select':
+      return 'Choosing option';
+    case 'check':
+      return input.checked === false ? 'Unchecking option' : 'Checking option';
+    case 'press':
+      return `Pressing ${input.key}`;
+    case 'scroll':
+      return input.deltaY < 0 ? 'Scrolling up' : 'Scrolling down';
+    case 'wait':
+      return 'Waiting for page';
+    case 'history':
+      return input.direction === 'back' ? 'Going back' : input.direction === 'forward' ? 'Going forward' : 'Reloading page';
+    case 'upload':
+      return 'Uploading file';
+    case 'tabs':
+      return input.operation === 'create' ? 'Opening new tab' : input.operation === 'activate' ? 'Switching tab' : 'Managing tabs';
+    default:
+      return 'Working on page';
+  }
 }

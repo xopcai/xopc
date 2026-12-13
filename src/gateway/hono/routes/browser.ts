@@ -7,7 +7,7 @@ import { browserTabBindingRequestSchema } from '@xopcai/gateway-contract';
 import { BROWSER_EXTENSION_PROTOCOL_VERSION, BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
 
 import { ManagedBrowserLiveError } from '../../../browser/managed-live-runtime.js';
-import { latestBrowserOutcome } from '../../../browser/browser-outcome.js';
+import { getBrowserOutcomeThumbnail, latestBrowserOutcome } from '../../../browser/browser-outcome.js';
 import { createBrowserDriver } from '../../../browser/drivers/create-driver.js';
 import { findDesktopManagedBrowserEndpoint } from '../../../browser/drivers/desktop-managed-driver.js';
 import { checkBrowserReadiness } from '../../../browser/readiness.js';
@@ -289,6 +289,24 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     });
   });
 
+  authenticated.get('/api/browser/preview/:conversationId/outcome-thumbnail', (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    c.header('X-Content-Type-Options', 'nosniff');
+    if (!canViewBrowserPreview(c)) return c.body(null, 403);
+    const conversationId = c.req.param('conversationId');
+    const runId = c.req.query('runId')?.trim() || undefined;
+    const bytes = getBrowserOutcomeThumbnail(conversationId, runId);
+    if (!bytes) return c.body(null, 404);
+    return new Response(new Uint8Array(bytes), {
+      status: 200,
+      headers: {
+        'Content-Type': 'image/jpeg',
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  });
+
   const extensionWait = (c: Context) => {
     const principal = chromeDevicePrincipal(c);
     if (!principal || !hasGatewayScope(principal.scopes, 'sessions.read') || !hasGatewayScope(principal.scopes, 'agents.run')) return undefined;
@@ -338,7 +356,8 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     const thumbnail = c.req.query('thumbnail') === '1';
     const canShowThumbnail = () => {
       const status = service.managedBrowserLive?.status(conversationId);
-      return status?.status === 'running' && !status.takeoverPending && !status.approvalPending && !status.privacyPaused;
+      return (status?.status === 'running' || status?.status === 'needs_user')
+        && !status.takeoverPending && !status.approvalPending && !status.privacyPaused;
     };
     if (thumbnail && !canShowThumbnail()) return c.body(null, 423);
     const result = await service.managedBrowserLive.waitForFrame(

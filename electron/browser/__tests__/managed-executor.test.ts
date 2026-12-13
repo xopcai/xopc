@@ -186,3 +186,89 @@ describe('Electron managed browser text receipts', () => {
     expect(result).toMatchObject({ ok: false, error: { code: 'STALE_OBSERVATION', observation: { url: nextUrl } } });
   });
 });
+
+describe('ElectronManagedBrowserExecutor captureFrame fallback', () => {
+  it('falls back to CDP Page.captureScreenshot when capturePage returns an empty image for a hidden WebContentsView', async () => {
+    let attached = false;
+    const attach = vi.fn(() => { attached = true; });
+    const sendCommand = vi.fn(async (method: string) => {
+      if (method === 'Page.captureScreenshot') {
+        return { data: Buffer.from('cdp-jpeg-bytes').toString('base64') };
+      }
+      return {};
+    });
+    const wc = {
+      isDestroyed: () => false,
+      getURL: () => 'https://example.com/live',
+      getTitle: () => 'Live Page',
+      capturePage: vi.fn(async () => ({
+        isEmpty: () => true,
+        getSize: () => ({ width: 0, height: 0 }),
+        toJPEG: () => Buffer.alloc(0),
+      })),
+      executeJavaScriptInIsolatedWorld: vi.fn(async () => ({ w: 1280, h: 720 })),
+      debugger: {
+        isAttached: () => attached,
+        attach,
+        sendCommand,
+      },
+    } as unknown as Electron.WebContents;
+
+    const frame = await new ElectronManagedBrowserExecutor().captureFrame(wc);
+
+    expect(attach).toHaveBeenCalledWith('1.3');
+    expect(sendCommand).toHaveBeenCalledWith('Page.captureScreenshot', {
+      format: 'jpeg',
+      quality: 72,
+      fromSurface: true,
+    });
+    expect(frame).toMatchObject({
+      data: Buffer.from('cdp-jpeg-bytes').toString('base64'),
+      mimeType: 'image/jpeg',
+      width: 1280,
+      height: 720,
+      url: 'https://example.com/live',
+      title: 'Live Page',
+    });
+  });
+
+  it('switches mobile/desktop viewport presets via CDP emulation and dispatches touch events in mobile mode', async () => {
+    let attached = false;
+    const attach = vi.fn(() => { attached = true; });
+    const sendCommand = vi.fn(async () => ({}));
+    const sendInputEvent = vi.fn();
+    const wc = {
+      isDestroyed: () => false,
+      focus: vi.fn(),
+      getZoomFactor: () => 1,
+      sendInputEvent,
+      executeJavaScriptInIsolatedWorld: vi.fn(async () => ({ w: 390, h: 844 })),
+      debugger: {
+        isAttached: () => attached,
+        attach,
+        sendCommand,
+      },
+    } as unknown as Electron.WebContents;
+
+    const executor = new ElectronManagedBrowserExecutor();
+    const mobile = await executor.setViewportPreset(wc, 'mobile');
+    expect(mobile).toEqual({ width: 390, height: 844, dpr: 2, preset: 'mobile' });
+    expect(sendCommand).toHaveBeenCalledWith('Emulation.setDeviceMetricsOverride', expect.objectContaining({
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    }));
+    expect(sendCommand).toHaveBeenCalledWith('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+
+    await executor.dispatchInteractiveInput(wc, { kind: 'pointer', phase: 'click', x: 0.5, y: 0.5, inputMode: 'touch' });
+    expect(sendCommand).toHaveBeenCalledWith('Input.dispatchTouchEvent', expect.objectContaining({ type: 'touchStart' }));
+    expect(sendCommand).toHaveBeenCalledWith('Input.dispatchTouchEvent', expect.objectContaining({ type: 'touchEnd' }));
+    expect(sendInputEvent).not.toHaveBeenCalled();
+
+    const desktop = await executor.setViewportPreset(wc, 'desktop');
+    expect(desktop.preset).toBe('desktop');
+    expect(sendCommand).toHaveBeenCalledWith('Emulation.clearDeviceMetricsOverride');
+    expect(sendCommand).toHaveBeenCalledWith('Emulation.setTouchEmulationEnabled', { enabled: false, maxTouchPoints: 0 });
+  });
+});
