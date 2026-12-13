@@ -697,6 +697,10 @@
       "value": "#7A000000"
     },
     {
+      "name": "theme_browser_preview_background",
+      "value": "#0B0D10"
+    },
+    {
       "name": "theme_warning_fill_light",
       "value": "#FFF2D2"
     },

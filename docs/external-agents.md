@@ -24,7 +24,7 @@ xopc automatically detects local CLIs on your machine and offers one-click conne
 
 ### 1. Fix a bug and approve edits from your phone or chat app
 
-1. Connect a messaging channel ([Channels](/channels)) or pair the [Mobile app](/mobile-app).
+1. Connect a messaging channel ([Channels](/channels/)) or pair the [Mobile app](/mobile-app).
 2. Route that channel or start a chat with your connected **Claude Code** or **Codex** agent.
 3. Ask it to investigate a failing test or apply a fix. When permission mode requires confirmation, tap **Approve** right from your phone or chat app.
 
