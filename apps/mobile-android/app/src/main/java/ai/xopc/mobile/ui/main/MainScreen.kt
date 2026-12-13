@@ -83,7 +83,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
@@ -5631,7 +5630,6 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                 enabled = sendEnabled,
                 shape = themedCorners(16),
                 color = LocalChatColors.current.card,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                 modifier = Modifier
                   .widthIn(max = 320.dp)
                   .heightIn(min = 44.dp)
