@@ -1,8 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { Type } from '@sinclair/typebox';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ConfigSchema } from '../../../config/schema.js';
 import {
@@ -13,14 +10,7 @@ import {
 import { setXopcToolMetadata } from '../tool-metadata.js';
 
 describe('tool availability and MCP prompt alignment', () => {
-  const dirs: string[] = [];
-  afterEach(() => {
-    while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
-  });
-
   it('surfaces tool_search and codemode when configured MCP servers use codemode exposure', () => {
-    const workspace = mkdtempSync(join(tmpdir(), 'xopc-mcp-avail-'));
-    dirs.push(workspace);
     const config = ConfigSchema.parse({
       mcp: {
         servers: {
@@ -28,7 +18,7 @@ describe('tool availability and MCP prompt alignment', () => {
         },
       },
     });
-    const mcp = resolveConfiguredMcpAvailability({ config, workspaceDir: workspace, agentId: 'main', enabled: true });
+    const mcp = resolveConfiguredMcpAvailability({ config, enabled: true });
     expect(mcp).toEqual({ hasMcp: true, usesMcpCodemode: true });
 
     const eagerTool = {
@@ -49,6 +39,21 @@ describe('tool availability and MCP prompt alignment', () => {
     expect(names).toContain('codemode');
   });
 
+  it('ignores disabled and hidden-only servers and honors per-tool exposure', () => {
+    const disabled = { type: 'http', url: 'https://example.com/mcp', enabled: false };
+    const config = ConfigSchema.parse({ mcp: { servers: { disabled } } });
+    const empty = { hasMcp: false, usesMcpCodemode: false };
+    expect(resolveConfiguredMcpAvailability({ config })).toEqual(empty);
+    const servers = [{ config: disabled }, { config: { exposure: 'hidden' } }];
+    expect(resolveLoadedMcpAvailability(servers)).toEqual(empty);
+    for (const exposure of ['direct', 'codemode']) {
+      const override = { config: { exposure: 'hidden', toolExposure: { search: exposure } } };
+      expect(resolveLoadedMcpAvailability([...servers, override])).toEqual({
+        hasMcp: true, usesMcpCodemode: exposure === 'codemode',
+      });
+    }
+  });
+
   it('surfaces tool_search without codemode when MCP servers only use direct exposure', () => {
     const mcp = resolveLoadedMcpAvailability([
       { config: { enabled: true, exposure: 'direct' } },
@@ -61,8 +66,6 @@ describe('tool availability and MCP prompt alignment', () => {
   });
 
   it('hides deferred browser_use and disables MCP availability when execution policy restricts tools', () => {
-    const workspace = mkdtempSync(join(tmpdir(), 'xopc-mcp-disabled-'));
-    dirs.push(workspace);
     const config = ConfigSchema.parse({
       mcp: {
         servers: {
@@ -70,7 +73,7 @@ describe('tool availability and MCP prompt alignment', () => {
         },
       },
     });
-    const mcp = resolveConfiguredMcpAvailability({ config, workspaceDir: workspace, agentId: 'main', enabled: false });
+    const mcp = resolveConfiguredMcpAvailability({ config, enabled: false });
     expect(mcp).toEqual({ hasMcp: false, usesMcpCodemode: false });
 
     const deferredBrowser = setXopcToolMetadata({

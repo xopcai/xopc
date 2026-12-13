@@ -57,13 +57,17 @@ export function setSessionInteractionPolicy(
   assertSessionIdleForPolicyChange(conversationId);
   const previous = getSessionInteractionPolicy(conversationId);
   const nextTier = parsed.approvalTier ?? previous.approvalTier ?? getLastSelectedApprovalTier();
+  const stored = sessionInteractionPolicies().get(conversationId);
   const next: SessionInteractionPolicy = {
     ...parsed,
-    ...(parsed.approvalTier !== undefined || sessionInteractionPolicies().get(conversationId)?.approvalTier
+    ...(parsed.approvalTier !== undefined || stored?.approvalTier
       ? { approvalTier: nextTier }
       : {}),
   };
-  sessionInteractionPolicies().set(conversationId, next);
+  sessionInteractionPolicies().set(conversationId, {
+    ...next,
+    ...(parsed.approvalTier !== undefined || stored?.approvalTierExplicit ? { approvalTierExplicit: true as const } : {}),
+  });
   if (parsed.approvalTier && options.updateDefaultTier !== false) {
     setLastSelectedApprovalTier(parsed.approvalTier);
   }
@@ -122,7 +126,7 @@ export function applyAutomationInteractionPolicy(
     && stored.sandbox === next.sandbox
     && stored.network === next.network
   ) {
-    return stored;
+    return next;
   }
   return setSessionInteractionPolicy(conversationId, next, { updateDefaultTier: false });
 }

@@ -433,6 +433,10 @@ export const claudeExternalDriver: ExternalAgentDriver = {
         question,
         ...(detail ? { detail } : {}),
         actionKind: isCommand ? 'command' : isFileEdit ? 'file_change' : 'other',
+        operation: isCommand && text(toolInput.command)
+          ? { kind: 'command', runtime: 'claude', workspace: cwd, command: text(toolInput.command), cwd: text(toolInput.cwd) || cwd }
+          : isFileEdit ? { kind: 'file_change', runtime: 'claude', workspace: cwd, action: toolName,
+            file: text(toolInput.file_path) || text(toolInput.path) || text(toolInput.notebook_path) } : undefined,
       });
       if (res.kind === 'approval' && res.decision === 'approve') {
         return { behavior: 'allow', updatedInput: toolInput };
