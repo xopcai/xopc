@@ -127,6 +127,13 @@ describe('AgentToolsFactory', () => {
     }
   });
 
+  it('review contract: disabling product management also disables its new aliases', () => {
+    const factory = new AgentToolsFactory({
+      workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null, dispatchTaskRuns: () => {},
+    });
+    const names = factory.createCoreTools({ disabledTools: new Set(['xopc_use']) }).map(t => t.name);
+    expect(names.filter(name => ['xopc_use','xopc_agent','xopc_settings'].includes(name))).toEqual([]);
+  });
   it('applies an Agent tool allowlist to core and dynamic tools', () => {
     const factory = new AgentToolsFactory({
       workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null,

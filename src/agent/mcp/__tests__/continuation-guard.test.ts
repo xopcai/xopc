@@ -41,6 +41,18 @@ it('guides empty searches without performing configuration and distinguishes res
   expect(handlers.tool_result({ ...event, content: [{ type: 'text', text: 'Output:\n[{"name":"read"}]' }] })).toBeUndefined();
 });
 
+it('review contract: an external tool takes precedence over a native-only miss', () => {
+  state.input = undefined;
+  const details = {
+    loadedTools: [], alreadyLoaded: [], externalTools: [{ toolRef: 'cli:wecom:doc.search', nextAction: 'describe' }],
+    instruction: 'No matching tools found.',
+  };
+  const outcome = handlers.tool_result({
+    toolName: 'tool_search', details, content: [{ type: 'text', text: JSON.stringify(details) }],
+  });
+  expect(outcome?.content?.[1]?.text ?? '').not.toContain('No registered tool matches');
+});
+
 it('leaves initial intent routing to the general tool guidance instead of keyword-based MCP steering', () => {
   expect(handlers.before_agent_start).toBeUndefined();
 });

@@ -211,7 +211,7 @@ function AppShellContent() {
   const routeKey = pathname.split('/')[1] || 'root';
   const usesWorkbenchCanvas = routeKey === 'capabilities' || WORKBENCH_CANVAS_PATHS.has(pathname.replace(/\/+$/, '') || '/');
   /** Routes that scroll inside the page (not on this shell wrapper). */
-  const routeUsesInternalScroll = routeKey === 'chat' || routeKey === 'notes' || routeKey === 'space' || routeKey === 'assistant' || routeKey === 'automations' || routeKey === 'calendar' || routeKey === 'tasks' || routeKey === 'user-model';
+  const routeUsesInternalScroll = routeKey === 'chat' || routeKey === 'notes' || routeKey === 'space' || routeKey === 'assistant' || routeKey === 'automations' || routeKey === 'calendar' || routeKey === 'tasks' || routeKey === 'user-model' || routeKey === 'debug';
   const reservePageScrollGutters = !isSettingsRoute && (!routeUsesInternalScroll || usesWorkbenchCanvas || routeKey === 'notes');
 
   if (isWorkDiscoveryRoute) {

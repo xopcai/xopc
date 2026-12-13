@@ -6,9 +6,11 @@ import {
   Pin,
   Puzzle,
   RotateCcw,
+  Search,
+  X,
 } from 'lucide-react';
-import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
-import { Link, matchPath, useLocation } from 'react-router-dom';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { Link, matchPath, useLocation, useNavigate } from 'react-router-dom';
 
 import { AssistantAvatar } from '@/features/assistant/assistant-avatar';
 import { useAssistantProfile } from '@/features/assistant/use-assistant-profile';
@@ -29,11 +31,11 @@ import {
   navDragRegistry,
   useNavDragStore,
 } from '@/features/navigation/nav-drag-store';
+import { NavItemIcon } from '@/features/navigation/nav-item-icon';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { preloadRouteForPath } from '@/lib/route-preload';
 import {
-  FLAT_NAV_GROUPS,
   FLAT_SIDEBAR_NAV_ENTRIES,
   productSectionAtLocation,
   type FlatNavGroupId,
@@ -47,6 +49,8 @@ import {
 } from '@/stores/nav-order-store';
 
 export { DEFAULT_VISIBLE_NAV_ITEMS };
+export const MORE_SEARCH_THRESHOLD = 12;
+const GENERIC_EXTENSION_NAV_ICON = 'layout-dashboard';
 
 type MenuItem = {
   id: string;
@@ -55,23 +59,20 @@ type MenuItem = {
   Icon: LucideIcon;
   active: boolean;
   group: FlatNavGroupId | 'extensions';
+  isCustomApp?: boolean;
+  iconUrl?: string;
+  monogram?: string;
 };
 
-function rowClass(collapsed: boolean, active: boolean, popover = false): string {
+function rowClass(collapsed: boolean, active: boolean): string {
   return cn(
     'flex w-full select-none items-center text-[0.9375rem] font-medium transition-colors duration-150 ease-out',
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base',
-    popover
-      ? 'gap-2 rounded-md px-2 py-1.5 text-left leading-6'
-      : collapsed
-        ? 'justify-center rounded-xl p-2.5 leading-6'
-        : 'gap-2 rounded-lg px-3 py-2.5 text-left leading-6 md:py-1.5',
+    collapsed
+      ? 'justify-center rounded-xl p-2.5 leading-6'
+      : 'gap-2 rounded-lg px-3 py-2.5 text-left leading-6 md:py-1.5',
     active ? 'bg-surface-active text-fg' : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
   );
-}
-
-function NavIcon({ Icon }: { Icon: LucideIcon }) {
-  return <Icon className="size-4 shrink-0 opacity-90" strokeWidth={1.75} aria-hidden />;
 }
 
 function formatCopy(template: string, vars: Record<string, string | number>): string {
@@ -88,6 +89,7 @@ export function SidebarNavItems({
   visibleLimit?: number;
 }) {
   const { pathname, search } = useLocation();
+  const navigate = useNavigate();
   const language = useLocaleStore((state) => state.language);
   const m = messages(language);
   const copy = m.productNavigation;
@@ -96,6 +98,7 @@ export function SidebarNavItems({
   const { profile, displayName } = useAssistantProfile();
   const personalUnreadCount = useAssistantUnread();
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [moreQuery, setMoreQuery] = useState('');
   const [contextMenu, setContextMenu] = useState<NavContextMenuState | null>(null);
 
   const order = useNavOrderStore((state) => state.order);
@@ -109,8 +112,13 @@ export function SidebarNavItems({
   const activeZone = useNavDragStore((state) => state.activeZone);
   const previewIndex = useNavDragStore((state) => state.previewIndex);
   const sourceIndex = useNavDragStore((state) => state.sourceIndex);
+  const sourceOverflowIndex = useNavDragStore((state) => state.sourceOverflowIndex);
   const rowPitch = useNavDragStore((state) => state.rowPitch);
+  const overflowSlots = useNavDragStore((state) => state.overflowSlots);
+  const overflowAppendSlot = useNavDragStore((state) => state.overflowAppendSlot);
+  const overflowColumns = useNavDragStore((state) => state.overflowColumns);
   const settlingHiddenId = useNavDragStore((state) => state.settlingHiddenId);
+  const settlingHiddenZone = useNavDragStore((state) => state.settlingHiddenZone);
   const announce = useNavDragStore((state) => state.announce);
 
   const flatBuiltins: MenuItem[] = FLAT_SIDEBAR_NAV_ENTRIES.map((entry) => ({
@@ -124,17 +132,27 @@ export function SidebarNavItems({
 
   const extensionItems: MenuItem[] = uiExtensions.flatMap((extension) => {
     if (extension.activationEligible === false) return [];
+    const iconUrl = extension.branding?.iconUrl;
     return (extension.ui?.contributions?.pages ?? [])
       .filter((page) => page.showInNav)
       .map((page) => {
         const to = extensionPagePath(extension.id, page);
+        const rawNavIcon = page.navIcon?.trim().toLowerCase() ?? '';
+        const resolvedIcon = rawNavIcon ? resolveLucideIcon(rawNavIcon) : undefined;
+        const usesGenericIcon = !resolvedIcon || rawNavIcon === GENERIC_EXTENSION_NAV_ICON;
+        const monogram = !iconUrl && usesGenericIcon
+          ? (page.title.trim().slice(0, 1).toUpperCase() || undefined)
+          : undefined;
         return {
           id: `ext:${extension.id}:${page.id}`,
           label: page.title,
           to,
-          Icon: page.navIcon ? resolveLucideIcon(page.navIcon) ?? Puzzle : Puzzle,
+          Icon: resolvedIcon ?? Puzzle,
           active: pathname === to || pathname.startsWith(`${to}/`),
           group: 'extensions' as const,
+          isCustomApp: true,
+          iconUrl,
+          monogram,
         };
       });
   });
@@ -152,29 +170,35 @@ export function SidebarNavItems({
   const overflow = ordered.slice(limit);
   const overflowActive = overflow.some((item) => item.active);
 
-  const overflowGroups: Array<{ id: string; heading: string; items: MenuItem[] }> = [];
-  for (const groupId of FLAT_NAV_GROUPS) {
-    const groupItems = overflow.filter((item) => item.group === groupId);
-    if (groupItems.length > 0) {
-      overflowGroups.push({
-        id: `sidebar-more-group-${groupId}`,
-        heading: copy.domains[groupId],
-        items: groupItems,
-      });
+  const showMoreSearch = overflow.length > MORE_SEARCH_THRESHOLD;
+  const normalizedQuery = showMoreSearch ? moreQuery.trim().toLowerCase() : '';
+  const isMoreFiltered = normalizedQuery.length > 0;
+  const displayedOverflow = isMoreFiltered
+    ? overflow.filter((item) => item.label.toLowerCase().includes(normalizedQuery))
+    : overflow;
+
+  const handlePopoverOpenChange = useCallback((nextOpen: boolean) => {
+    setPopoverOpen(nextOpen);
+    if (!nextOpen) {
+      setMoreQuery('');
     }
-  }
-  const overflowExtensions = overflow.filter((item) => item.group === 'extensions');
-  if (overflowExtensions.length > 0) {
-    overflowGroups.push({
-      id: 'sidebar-more-extension-apps',
-      heading: m.sidebar.extensionAppsHeading,
-      items: overflowExtensions,
-    });
-  }
+  }, []);
 
   // Keep latest sidebar bridge synced for the imperative pointer drag controller.
-  const bridgeRef = useRef({ orderedIds, visibleIds: visibleItems.map((item) => item.id), limit, popoverOpen });
-  bridgeRef.current = { orderedIds, visibleIds: visibleItems.map((item) => item.id), limit, popoverOpen };
+  const bridgeRef = useRef({
+    orderedIds,
+    visibleIds: visibleItems.map((item) => item.id),
+    limit,
+    popoverOpen,
+    isMoreFiltered,
+  });
+  bridgeRef.current = {
+    orderedIds,
+    visibleIds: visibleItems.map((item) => item.id),
+    limit,
+    popoverOpen,
+    isMoreFiltered,
+  };
 
   useLayoutEffect(() => {
     navDragRegistry.sidebarBridge = {
@@ -182,24 +206,71 @@ export function SidebarNavItems({
       getVisibleIds: () => bridgeRef.current.visibleIds,
       getVisibleLimit: () => bridgeRef.current.limit,
       isMoreOpen: () => bridgeRef.current.popoverOpen,
-      setMoreOpen: (open) => setPopoverOpen(open),
+      setMoreOpen: (open) => handlePopoverOpenChange(open),
+      isMoreFiltered: () => bridgeRef.current.isMoreFiltered,
     };
     return () => {
       navDragRegistry.sidebarBridge = null;
       navDragRegistry.sidebarVisibleEl = null;
       navDragRegistry.sidebarMoreTriggerEl = null;
       navDragRegistry.sidebarPopoverEl = null;
+      navDragRegistry.sidebarPopoverGridEl = null;
     };
-  }, []);
+  }, [handlePopoverOpenChange]);
 
   const isDragging = dragPhase === 'dragging' && dragSource !== null;
+
+  // Keep iframes from swallowing outside clicks or drag moves while the popover / drag is active,
+  // and dismiss the popover reliably on capture-phase outside clicks or window blur.
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (popoverOpen || isDragging) {
+      document.documentElement.dataset.navMoreOpen = 'true';
+    } else {
+      delete document.documentElement.dataset.navMoreOpen;
+    }
+    return () => {
+      delete document.documentElement.dataset.navMoreOpen;
+    };
+  }, [popoverOpen, isDragging]);
+
+  useEffect(() => {
+    if (!popoverOpen || isDragging || typeof document === 'undefined') return;
+    const onDocumentPointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+      if (navDragRegistry.sidebarPopoverEl?.contains(target)) return;
+      if (navDragRegistry.sidebarMoreTriggerEl?.contains(target)) return;
+      if (navDragRegistry.sidebarVisibleEl?.contains(target)) return;
+      if (target.closest('[data-nav-context-menu]')) return;
+      handlePopoverOpenChange(false);
+    };
+    const onWindowBlur = () => {
+      handlePopoverOpenChange(false);
+    };
+    document.addEventListener('pointerdown', onDocumentPointerDown, true);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      document.removeEventListener('pointerdown', onDocumentPointerDown, true);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+  }, [popoverOpen, isDragging, handlePopoverOpenChange]);
   const isOverflowDragging = isDragging && dragSource.kind === 'overflow';
   const isVisibleDragging = isDragging && dragSource.kind === 'visible';
   const isHoveringVisible = isDragging && activeZone === 'sidebar-visible' && previewIndex !== null;
+  const isHoveringPopoverGrid =
+    isDragging && !isMoreFiltered && activeZone === 'sidebar-popover' && previewIndex !== null;
   const isHoveringMore =
     isVisibleDragging
     && (activeZone === 'sidebar-more-trigger' || activeZone === 'sidebar-popover');
   const showOverflowSpacer = isOverflowDragging && activeZone === 'sidebar-visible';
+  const showGridAppendSpacer =
+    isVisibleDragging
+    && !isMoreFiltered
+    && activeZone === 'sidebar-popover'
+    && overflowAppendSlot !== null
+    && overflowSlots.length > 0
+    && overflowSlots.length % Math.max(1, overflowColumns) === 0;
 
   const computeRowShiftY = (index: number): number => {
     if (!isHoveringVisible || previewIndex === null || !dragSource) return 0;
@@ -215,6 +286,45 @@ export function SidebarNavItems({
     }
     return 0;
   };
+
+  const computeOverflowTileShift = (index: number): { x: number; y: number } | null => {
+    if (!isHoveringPopoverGrid || previewIndex === null || !dragSource || overflowSlots.length === 0) {
+      return null;
+    }
+    const currentSlot = overflowSlots[index];
+    if (!currentSlot) return null;
+
+    let targetSlotIdx: number | null = null;
+    if (dragSource.kind === 'visible') {
+      if (index >= previewIndex) {
+        targetSlotIdx = index + 1;
+      }
+    } else if (sourceOverflowIndex !== null && index !== sourceOverflowIndex) {
+      if (previewIndex > sourceOverflowIndex && index > sourceOverflowIndex && index <= previewIndex) {
+        targetSlotIdx = index - 1;
+      } else if (previewIndex < sourceOverflowIndex && index >= previewIndex && index < sourceOverflowIndex) {
+        targetSlotIdx = index + 1;
+      }
+    }
+
+    if (targetSlotIdx === null) return null;
+    const targetSlot =
+      targetSlotIdx < overflowSlots.length
+        ? overflowSlots[targetSlotIdx]
+        : targetSlotIdx === overflowSlots.length
+          ? overflowAppendSlot
+          : null;
+    if (!targetSlot) return null;
+    return {
+      x: targetSlot.relLeft - currentSlot.relLeft,
+      y: targetSlot.relTop - currentSlot.relTop,
+    };
+  };
+
+  const gridPocketSlot =
+    isHoveringPopoverGrid && previewIndex !== null
+      ? (previewIndex < overflowSlots.length ? overflowSlots[previewIndex] : overflowAppendSlot)
+      : null;
 
   const openItemContextMenu = useCallback(
     (event: MouseEvent<HTMLElement>, item: MenuItem, inPopover: boolean, visibleIndex: number) => {
@@ -233,7 +343,7 @@ export function SidebarNavItems({
                   visibleLimit: limit,
                 });
                 announce(formatCopy(copy.navReorderedAria, { label: item.label, position: visibleItems.length + 1 }));
-                setPopoverOpen(false);
+                handlePopoverOpenChange(false);
               },
             },
             { type: 'separator', id: 'sep-reset' },
@@ -244,7 +354,7 @@ export function SidebarNavItems({
               onSelect: () => {
                 resetNav();
                 announce(copy.navResetAria);
-                setPopoverOpen(false);
+                handlePopoverOpenChange(false);
               },
             },
           ]
@@ -296,7 +406,17 @@ export function SidebarNavItems({
 
       setContextMenu({ x: event.clientX, y: event.clientY, items });
     },
-    [announce, copy, limit, moveToOverflow, moveToVisibleAt, orderedIds, resetNav, visibleItems.length],
+    [
+      announce,
+      copy,
+      handlePopoverOpenChange,
+      limit,
+      moveToOverflow,
+      moveToVisibleAt,
+      orderedIds,
+      resetNav,
+      visibleItems.length,
+    ],
   );
 
   const handleVisibleKeyDown = (event: KeyboardEvent<HTMLAnchorElement>, item: MenuItem, index: number) => {
@@ -312,12 +432,42 @@ export function SidebarNavItems({
     }
   };
 
-  const renderLink = (item: MenuItem, options: { inPopover: boolean; index: number }) => {
-    const { inPopover, index } = options;
+  const handleOverflowKeyDown = (event: KeyboardEvent<HTMLAnchorElement>, item: MenuItem, index: number) => {
+    if (!event.altKey || isMoreFiltered) return;
+    const cols = 3;
+    let delta = 0;
+    if (event.key === 'ArrowLeft') delta = -1;
+    else if (event.key === 'ArrowRight') delta = 1;
+    else if (event.key === 'ArrowUp') delta = -cols;
+    else if (event.key === 'ArrowDown') delta = cols;
+    else return;
+
+    const targetIndex = Math.max(0, Math.min(overflow.length - 1, index + delta));
+    if (targetIndex === index) return;
+    event.preventDefault();
+    moveToOverflow(item.id, orderedIds, {
+      fromVisible: false,
+      visibleLimit: limit,
+      overflowInsertIndex: targetIndex,
+    });
+    announce(formatCopy(copy.navReorderedAria, { label: item.label, position: targetIndex + 1 }));
+  };
+
+  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter' && displayedOverflow.length > 0) {
+      event.preventDefault();
+      const first = displayedOverflow[0];
+      handlePopoverOpenChange(false);
+      onNavigate?.();
+      void navigate(first.to);
+    }
+  };
+
+  const renderVisibleLink = (item: MenuItem, index: number) => {
     const isSourceHidden =
-      (isDragging && dragSource.id === item.id && (inPopover ? dragSource.kind === 'overflow' : dragSource.kind === 'visible'))
-      || (!inPopover && settlingHiddenId === item.id);
-    const shiftY = !inPopover ? computeRowShiftY(index) : 0;
+      (isVisibleDragging && dragSource.id === item.id)
+      || (settlingHiddenId === item.id && settlingHiddenZone === 'visible');
+    const shiftY = computeRowShiftY(index);
 
     return (
       <Link
@@ -325,31 +475,35 @@ export function SidebarNavItems({
         to={item.to}
         draggable={false}
         data-nav-slot-id={item.id}
+        data-nav-custom-app={item.isCustomApp ? 'true' : undefined}
         aria-current={item.active ? 'page' : undefined}
-        aria-label={collapsed && !inPopover ? item.label : undefined}
+        aria-label={collapsed ? item.label : undefined}
         className={cn(
-          rowClass(collapsed, item.active, inPopover),
-          !inPopover && isDragging && 'transition-[transform,opacity,background-color,color] duration-200 [transition-timing-function:cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none',
-          isSourceHidden && (inPopover ? 'opacity-35' : 'pointer-events-none opacity-0'),
+          rowClass(collapsed, item.active),
+          isDragging && 'transition-[transform,opacity,background-color,color] duration-200 [transition-timing-function:cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none',
+          isSourceHidden && 'pointer-events-none opacity-0',
         )}
         style={
-          !inPopover && shiftY !== 0
+          shiftY !== 0
             ? { transform: `translate3d(0, ${shiftY}px, 0)` }
-            : !inPopover && isDragging
+            : isDragging
               ? { transform: 'translate3d(0, 0, 0)' }
               : undefined
         }
-        title={item.label}
+        title={item.isCustomApp ? `${item.label} · ${copy.customAppBadge}` : item.label}
         onPointerDown={(event) => {
           beginNavPointerDrag(event, {
-            kind: inPopover ? 'overflow' : 'visible',
+            kind: 'visible',
             id: item.id,
             label: item.label,
             Icon: item.Icon,
+            isCustomApp: item.isCustomApp,
+            iconUrl: item.iconUrl,
+            monogram: item.monogram,
           });
         }}
-        onContextMenu={(event) => openItemContextMenu(event, item, inPopover, index)}
-        onKeyDown={!inPopover ? (event) => handleVisibleKeyDown(event, item, index) : undefined}
+        onContextMenu={(event) => openItemContextMenu(event, item, false, index)}
+        onKeyDown={(event) => handleVisibleKeyDown(event, item, index)}
         onMouseEnter={() => preloadRouteForPath(item.to)}
         onFocus={() => preloadRouteForPath(item.to)}
         onClick={(event) => {
@@ -357,12 +511,89 @@ export function SidebarNavItems({
             event.preventDefault();
             return;
           }
-          setPopoverOpen(false);
+          handlePopoverOpenChange(false);
           onNavigate?.();
         }}
       >
-        <NavIcon Icon={item.Icon} />
-        {!collapsed || inPopover ? <span className="truncate">{item.label}</span> : null}
+        <NavItemIcon
+          Icon={item.Icon}
+          variant="row"
+          isCustomApp={item.isCustomApp}
+          iconUrl={item.iconUrl}
+          monogram={item.monogram}
+        />
+        {!collapsed ? <span className="truncate">{item.label}</span> : null}
+      </Link>
+    );
+  };
+
+  const renderOverflowTile = (item: MenuItem, index: number) => {
+    const isDraggedSource = isOverflowDragging && dragSource.id === item.id;
+    const isSettlingSource = settlingHiddenId === item.id && settlingHiddenZone === 'overflow';
+    const isHiddenInGrid =
+      isSettlingSource || (isDraggedSource && activeZone === 'sidebar-popover');
+    const isFadedOutsideGrid = isDraggedSource && activeZone !== 'sidebar-popover';
+    const shift = !isMoreFiltered ? computeOverflowTileShift(index) : null;
+
+    return (
+      <Link
+        key={item.id}
+        to={item.to}
+        draggable={false}
+        data-nav-slot-id={item.id}
+        data-nav-custom-app={item.isCustomApp ? 'true' : undefined}
+        aria-current={item.active ? 'page' : undefined}
+        title={item.isCustomApp ? `${item.label} · ${copy.customAppBadge}` : item.label}
+        className={cn(
+          'flex min-w-0 select-none flex-col items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-center',
+          'transition-colors duration-150 ease-out',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-overlay',
+          isMoreFiltered ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing',
+          item.active ? 'bg-surface-active text-fg' : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
+          isDragging && !isMoreFiltered && 'transition-[transform,opacity,background-color,color] duration-200 [transition-timing-function:cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none',
+          isHiddenInGrid && 'pointer-events-none opacity-0',
+          isFadedOutsideGrid && 'opacity-35',
+        )}
+        style={
+          shift !== null
+            ? { transform: `translate3d(${shift.x}px, ${shift.y}px, 0)` }
+            : isDragging && !isMoreFiltered
+              ? { transform: 'translate3d(0, 0, 0)' }
+              : undefined
+        }
+        onPointerDown={(event) => {
+          if (isMoreFiltered) return;
+          beginNavPointerDrag(event, {
+            kind: 'overflow',
+            id: item.id,
+            label: item.label,
+            Icon: item.Icon,
+            isCustomApp: item.isCustomApp,
+            iconUrl: item.iconUrl,
+            monogram: item.monogram,
+          });
+        }}
+        onContextMenu={(event) => openItemContextMenu(event, item, true, index)}
+        onKeyDown={(event) => handleOverflowKeyDown(event, item, index)}
+        onMouseEnter={() => preloadRouteForPath(item.to)}
+        onFocus={() => preloadRouteForPath(item.to)}
+        onClick={(event) => {
+          if (isNavClickSuppressed()) {
+            event.preventDefault();
+            return;
+          }
+          handlePopoverOpenChange(false);
+          onNavigate?.();
+        }}
+      >
+        <NavItemIcon
+          Icon={item.Icon}
+          variant="tile"
+          isCustomApp={item.isCustomApp}
+          iconUrl={item.iconUrl}
+          monogram={item.monogram}
+        />
+        <span className="w-full truncate text-xs font-medium leading-4">{item.label}</span>
       </Link>
     );
   };
@@ -412,7 +643,7 @@ export function SidebarNavItems({
           />
         ) : null}
 
-        {visibleItems.map((item, index) => renderLink(item, { inPopover: false, index }))}
+        {visibleItems.map((item, index) => renderVisibleLink(item, index))}
 
         <div
           aria-hidden="true"
@@ -422,7 +653,7 @@ export function SidebarNavItems({
       </div>
 
       {overflow.length > 0 ? (
-        <Popover.Root open={popoverOpen} onOpenChange={setPopoverOpen}>
+        <Popover.Root open={popoverOpen} onOpenChange={handlePopoverOpenChange}>
           <Popover.Trigger asChild>
             <button
               ref={(node) => {
@@ -457,38 +688,97 @@ export function SidebarNavItems({
               collisionPadding={8}
               data-nav-popover-list=""
               className={cn(
-                'z-50 max-h-[min(32rem,var(--radix-popover-content-available-height))] min-w-[14rem] max-w-[20rem] overflow-y-auto rounded-lg border border-edge bg-surface-overlay p-1.5 shadow-popover',
+                'z-50 flex w-[min(calc(100vw-2rem),19.5rem)] flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay p-3 shadow-popover',
+                showMoreSearch
+                  ? 'h-[min(30rem,var(--radix-popover-content-available-height))]'
+                  : 'max-h-[min(30rem,var(--radix-popover-content-available-height))]',
                 'transition-opacity duration-150',
                 isOverflowDragging && activeZone === 'sidebar-visible' && 'opacity-45',
                 isVisibleDragging && activeZone === 'sidebar-popover' && 'ring-1 ring-accent/45',
               )}
               onOpenAutoFocus={(event) => event.preventDefault()}
+              onEscapeKeyDown={(event) => {
+                if (moreQuery.length > 0) {
+                  event.preventDefault();
+                  setMoreQuery('');
+                }
+              }}
               onPointerDownOutside={(event) => {
-                if (isDragging) event.preventDefault();
+                const target = event.target instanceof Element ? event.target : null;
+                if (isDragging || (target && navDragRegistry.sidebarVisibleEl?.contains(target))) {
+                  event.preventDefault();
+                }
               }}
               onInteractOutside={(event) => {
-                if (isDragging) event.preventDefault();
+                const target = event.target instanceof Element ? event.target : null;
+                if (isDragging || (target && navDragRegistry.sidebarVisibleEl?.contains(target))) {
+                  event.preventDefault();
+                }
               }}
             >
-              <nav className="flex flex-col gap-1.5" aria-label={m.sidebar.moreAppsAria}>
-                {overflowGroups.map((group, groupIndex) => (
-                  <section key={group.id} aria-labelledby={group.id}>
-                    <div
-                      id={group.id}
-                      className={cn(
-                        'px-2 pb-1 text-[11px] font-medium tracking-wide text-fg-subtle',
-                        groupIndex === 0 ? 'pt-0.5' : 'pt-1',
-                      )}
+              {showMoreSearch ? (
+                <div className="mb-2.5 flex items-center gap-2 rounded-full border border-edge bg-surface-base/70 px-3 py-1.5 transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
+                  <Search className="size-3.5 shrink-0 text-fg-subtle" strokeWidth={1.75} aria-hidden />
+                  <input
+                    type="text"
+                    value={moreQuery}
+                    onChange={(event) => setMoreQuery(event.target.value)}
+                    onKeyDown={handleSearchKeyDown}
+                    placeholder={copy.searchMoreApps}
+                    aria-label={copy.searchMoreApps}
+                    data-nav-more-search=""
+                    className="min-w-0 flex-1 bg-transparent text-xs leading-5 text-fg placeholder:text-fg-subtle"
+                  />
+                  {moreQuery.length > 0 ? (
+                    <button
+                      type="button"
+                      aria-label={m.closeMenu}
+                      className="flex size-4 shrink-0 items-center justify-center rounded-full text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg"
+                      onClick={() => setMoreQuery('')}
                     >
-                      {group.heading}
-                    </div>
-                    <div className="flex flex-col gap-0.5">
-                      {group.items.map((item, itemIndex) =>
-                        renderLink(item, { inPopover: true, index: itemIndex }),
-                      )}
-                    </div>
-                  </section>
-                ))}
+                      <X className="size-3" strokeWidth={2} aria-hidden />
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <nav className="min-h-0 flex-1 overflow-y-auto" aria-label={m.sidebar.moreAppsAria}>
+                {displayedOverflow.length > 0 ? (
+                  <div
+                    ref={(node) => {
+                      navDragRegistry.sidebarPopoverGridEl = node;
+                    }}
+                    data-nav-popover-grid=""
+                    className="relative grid grid-cols-3 gap-1.5"
+                  >
+                    {gridPocketSlot ? (
+                      <div
+                        aria-hidden="true"
+                        data-nav-grid-drop-pocket=""
+                        className="pointer-events-none absolute left-0 top-0 rounded-xl border border-dashed border-accent/45 bg-accent-soft/35 transition-transform duration-200 [transition-timing-function:cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
+                        style={{
+                          width: `${gridPocketSlot.width}px`,
+                          height: `${gridPocketSlot.height}px`,
+                          transform: `translate3d(${gridPocketSlot.relLeft}px, ${gridPocketSlot.relTop}px, 0)`,
+                        }}
+                      />
+                    ) : null}
+
+                    {displayedOverflow.map((item, index) => renderOverflowTile(item, index))}
+
+                    {showGridAppendSpacer && overflowAppendSlot ? (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none"
+                        style={{ height: `${overflowAppendSlot.height}px` }}
+                      />
+                    ) : null}
+                  </div>
+                ) : (
+                  <p className="flex h-full min-h-[8rem] items-center justify-center text-center text-xs text-fg-subtle">
+                    {copy.searchMoreAppsEmpty}
+                  </p>
+                )}
               </nav>
             </Popover.Content>
           </Popover.Portal>

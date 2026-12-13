@@ -109,6 +109,34 @@ function mockSidebarGeometry() {
   return { visibleList, visibleLinks, moreBtn };
 }
 
+function mockOverflowGridGeometry() {
+  const popover = document.body.querySelector<HTMLElement>('[data-nav-popover-list]')!;
+  const grid = document.body.querySelector<HTMLElement>('[data-nav-popover-grid]')!;
+  const tiles = [...grid.querySelectorAll<HTMLElement>('[data-nav-slot-id]')];
+  const cols = 3;
+  const tileW = 88;
+  const tileH = 74;
+  const gap = 6;
+  const originLeft = 252;
+  const originTop = 192;
+  tiles.forEach((tile, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    mockRect(tile, {
+      left: originLeft + col * (tileW + gap),
+      top: originTop + row * (tileH + gap),
+      width: tileW,
+      height: tileH,
+    });
+  });
+  const rows = Math.max(1, Math.ceil(tiles.length / cols));
+  const gridW = cols * tileW + (cols - 1) * gap;
+  const gridH = rows * tileH + (rows - 1) * gap;
+  mockRect(grid, { left: originLeft, top: originTop, width: gridW, height: gridH });
+  mockRect(popover, { left: originLeft - 12, top: originTop - 12, width: gridW + 24, height: gridH + 56 });
+  return { popover, grid, tiles };
+}
+
 describe('flat product primary navigation', () => {
   it('keeps the personal assistant first and active on its page', () => {
     renderAt('/assistant', <SidebarNavItems />);
@@ -117,7 +145,7 @@ describe('flat product primary navigation', () => {
     expect(container.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe('/assistant');
   });
 
-  it('flattens top-level navigation with Workbench first and groups remaining items inside More', () => {
+  it('flattens top-level navigation with Workbench first and renders remaining items in a flat 3-column More grid', () => {
     renderAt('/work', <SidebarNavItems />);
 
     const visibleLinks = [...container.querySelectorAll('a')];
@@ -132,6 +160,9 @@ describe('flat product primary navigation', () => {
     expect(container.querySelector('button[aria-label="More navigation items"]')).not.toBeNull();
 
     openMore();
+    const grid = document.body.querySelector('[data-nav-popover-grid]');
+    expect(grid).not.toBeNull();
+    expect(grid?.className).toContain('grid-cols-3');
     const popoverLinks = [...document.body.querySelectorAll('[data-nav-popover-list] a')];
     expect(popoverLinks.map((link) => link.getAttribute('href'))).toEqual([
       '/projects',
@@ -145,8 +176,12 @@ describe('flat product primary navigation', () => {
       '/capabilities/channels',
       '/apps',
     ]);
-    const headings = [...document.body.querySelectorAll('[data-nav-popover-list] section > div[id]')].map((el) => el.textContent);
-    expect(headings).toEqual(['Work', 'Capabilities', 'Apps']);
+    // Flat grid omits category headings, hides search, and expands naturally when <= 12 overflow items.
+    expect(document.body.querySelectorAll('[data-nav-popover-list] section')).toHaveLength(0);
+    expect(document.body.querySelector('[data-nav-more-search]')).toBeNull();
+    const popoverClass = document.body.querySelector('[data-nav-popover-list]')?.className ?? '';
+    expect(popoverClass).toContain('max-h-[min(30rem,var(--radix-popover-content-available-height))]');
+    expect(popoverClass).not.toContain(' h-[min(30rem,');
   });
 
   it.each([
@@ -266,6 +301,156 @@ describe('flat product primary navigation', () => {
     expect(document.body.querySelector('[data-nav-popover-list] a[href="/capabilities/skills"]')).not.toBeNull();
   });
 
+  it('reorders items inside the More 3-column grid via pointer drag in real time and persists across remount', () => {
+    renderAt('/', <SidebarNavItems />);
+    openMore();
+    mockSidebarGeometry();
+    const { tiles } = mockOverflowGridGeometry();
+    const projectsTile = tiles[0]; // /projects at (row 0, col 0)
+    const skillsTile = tiles[4]; // /capabilities/skills at (row 1, col 1)
+    const projectsRect = projectsTile.getBoundingClientRect();
+    const skillsRect = skillsTile.getBoundingClientRect();
+
+    dispatchPointer(projectsTile, 'pointerdown', {
+      clientX: projectsRect.left + 40,
+      clientY: projectsRect.top + 35,
+    });
+    dispatchPointer(window, 'pointermove', {
+      clientX: skillsRect.left + 44,
+      clientY: skillsRect.top + 37,
+    });
+
+    // Live 2D drop pocket and tile-shaped floating overlay render during drag.
+    expect(document.body.querySelector('[data-nav-grid-drop-pocket]')).not.toBeNull();
+    expect(document.body.querySelector('[data-nav-drag-overlay]')?.getAttribute('data-nav-drag-visual')).toBe('tile');
+
+    dispatchPointer(window, 'pointerup', {
+      clientX: skillsRect.left + 44,
+      clientY: skillsRect.top + 37,
+    });
+
+    // Popover stays open after in-grid reorder, and order updates immediately.
+    const reorderedHrefs = [...document.body.querySelectorAll('[data-nav-popover-grid] a')]
+      .map((link) => link.getAttribute('href'));
+    expect(reorderedHrefs.slice(0, 5)).toEqual([
+      '/calendar',
+      '/automations',
+      '/capabilities/extensions',
+      '/capabilities/skills',
+      '/projects',
+    ]);
+
+    // Persists across remount.
+    act(unmount);
+    container.remove();
+    renderAt('/', <SidebarNavItems />);
+    openMore();
+    const persistedHrefs = [...document.body.querySelectorAll('[data-nav-popover-grid] a')]
+      .map((link) => link.getAttribute('href'));
+    expect(persistedHrefs.slice(0, 5)).toEqual([
+      '/calendar',
+      '/automations',
+      '/capabilities/extensions',
+      '/capabilities/skills',
+      '/projects',
+    ]);
+  });
+
+  it('demotes a visible sidebar item into a targeted slot inside the More 3-column grid', () => {
+    renderAt('/', <SidebarNavItems />);
+    openMore();
+    const { visibleLinks } = mockSidebarGeometry();
+    const { tiles } = mockOverflowGridGeometry();
+    const tasksVisible = visibleLinks[1]; // /tasks
+    const calendarTile = tiles[1]; // overflow slot 1
+    const calendarRect = calendarTile.getBoundingClientRect();
+
+    dispatchPointer(tasksVisible, 'pointerdown', { clientX: 60, clientY: 155 });
+    dispatchPointer(window, 'pointermove', {
+      clientX: calendarRect.left + 44,
+      clientY: calendarRect.top + 37,
+    });
+    expect(document.body.querySelector('[data-nav-grid-drop-pocket]')).not.toBeNull();
+    expect(document.body.querySelector('[data-nav-drag-overlay]')?.getAttribute('data-nav-drag-visual')).toBe('tile');
+
+    dispatchPointer(window, 'pointerup', {
+      clientX: calendarRect.left + 44,
+      clientY: calendarRect.top + 37,
+    });
+
+    expect(useNavOrderStore.getState().visibleAppCount).toBe(DEFAULT_VISIBLE_NAV_ITEMS - 1);
+    openMore();
+    const overflowHrefs = [...document.body.querySelectorAll('[data-nav-popover-grid] a')]
+      .map((link) => link.getAttribute('href'));
+    expect(overflowHrefs.slice(0, 3)).toEqual(['/projects', '/tasks', '/calendar']);
+  });
+
+  it('shows search only when More exceeds 12 items, filters tiles, and disables drag while searching', () => {
+    renderAt('/', <SidebarNavItems visibleLimit={1} />);
+    openMore();
+
+    const searchInput = document.body.querySelector<HTMLInputElement>('[data-nav-more-search]');
+    expect(searchInput).not.toBeNull();
+    // Fixed height prevents visual jumps while typing/clearing search queries.
+    expect(document.body.querySelector('[data-nav-popover-list]')?.className).toContain(
+      'h-[min(30rem,var(--radix-popover-content-available-height))]',
+    );
+
+    const setInputValue = (input: HTMLInputElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      act(() => {
+        setter?.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+
+    setInputValue(searchInput!, 'skill');
+    const filteredLinks = [...document.body.querySelectorAll('[data-nav-popover-grid] a')];
+    expect(filteredLinks.map((link) => link.getAttribute('href'))).toEqual(['/capabilities/skills']);
+
+    // Dragging is disabled while search filtering is active.
+    mockOverflowGridGeometry();
+    const skillsTile = filteredLinks[0];
+    const skillsRect = skillsTile.getBoundingClientRect();
+    dispatchPointer(skillsTile, 'pointerdown', { clientX: skillsRect.left + 40, clientY: skillsRect.top + 35 });
+    dispatchPointer(window, 'pointermove', { clientX: skillsRect.left + 120, clientY: skillsRect.top + 35 });
+    expect(document.body.querySelector('[data-nav-drag-overlay]')).toBeNull();
+    dispatchPointer(window, 'pointerup', { clientX: skillsRect.left + 120, clientY: skillsRect.top + 35 });
+
+    // Empty query state
+    setInputValue(searchInput!, 'no-such-app-xyz');
+    expect(document.body.querySelector('[data-nav-popover-grid]')).toBeNull();
+    expect(document.body.querySelector('[data-nav-popover-list]')?.textContent).toContain('No matching apps');
+
+    // Escape clears search text without closing the popover.
+    act(() => {
+      searchInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(searchInput!.value).toBe('');
+    expect(document.body.querySelectorAll('[data-nav-popover-grid] a')).toHaveLength(13);
+  });
+
+  it('supports Alt+Arrow keyboard reordering inside the More 3-column grid', () => {
+    renderAt('/', <SidebarNavItems />);
+    openMore();
+    const projectsTile = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/projects"]')!;
+
+    act(() => {
+      projectsTile.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true }));
+    });
+    expect(
+      [...document.body.querySelectorAll('[data-nav-popover-grid] a')].slice(0, 2).map((l) => l.getAttribute('href')),
+    ).toEqual(['/calendar', '/projects']);
+
+    const movedProjects = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/projects"]')!;
+    act(() => {
+      movedProjects.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }));
+    });
+    expect(
+      [...document.body.querySelectorAll('[data-nav-popover-grid] a')].slice(0, 5).map((l) => l.getAttribute('href')),
+    ).toEqual(['/calendar', '/automations', '/capabilities/extensions', '/capabilities/skills', '/projects']);
+  });
+
   it('supports keyboard reordering (Alt+ArrowUp/Down) and right-click context menu actions', () => {
     renderAt('/', <SidebarNavItems />);
     const tasks = container.querySelector<HTMLAnchorElement>('a[href="/tasks"]')!;
@@ -346,9 +531,67 @@ describe('flat product primary navigation', () => {
     const extensionLink = document.body.querySelector<HTMLAnchorElement>('a[href="/extensions/sample-extension/dashboard"]');
     expect(extensionLink?.getAttribute('aria-current')).toBe('page');
     expect(extensionLink?.textContent).toBe('Sample dashboard');
-    expect(document.body.textContent).toContain('Plugin apps');
+    expect(extensionLink?.getAttribute('data-nav-custom-app')).toBe('true');
+    expect(extensionLink?.getAttribute('title')).toContain('Custom app');
+    expect(extensionLink?.querySelector('[data-nav-custom-badge]')).not.toBeNull();
+    // Built-in entries stay bare monochrome icons without the custom app badge.
+    const builtinLink = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/projects"]');
+    expect(builtinLink?.getAttribute('data-nav-custom-app')).toBeNull();
+    expect(builtinLink?.querySelector('[data-nav-custom-badge]')).toBeNull();
     expect(document.body.textContent).not.toContain('Hidden page');
     expect(document.body.textContent).not.toContain('Disabled dashboard');
+  });
+
+  it('renders a distinct monogram squircle for custom local apps using the generic default icon', () => {
+    extensionState.items.push({
+      id: 'local-reading-list',
+      name: 'Reading List',
+      source: 'global',
+      active: true,
+      activationEligible: true,
+      hasUi: true,
+      ui: {
+        contributions: {
+          pages: [
+            { id: 'app', title: '阅读清单', path: '/extensions/local-reading-list', entrypoint: 'ui/index.html', showInNav: true, navIcon: 'layout-dashboard' },
+          ],
+        },
+      },
+    });
+
+    renderAt('/', <SidebarNavItems />);
+    openMore();
+    const customLink = document.body.querySelector<HTMLAnchorElement>('a[href="/apps/run/local-reading-list/app"]');
+    expect(customLink?.getAttribute('data-nav-custom-app')).toBe('true');
+    expect(customLink?.querySelector('[data-nav-custom-badge]')?.textContent).toBe('阅');
+  });
+
+  it('closes More popover on outside click (including stopPropagation targets & iframes) and window blur', () => {
+    renderAt('/', <SidebarNavItems />);
+    openMore();
+    expect(document.documentElement.dataset.navMoreOpen).toBe('true');
+    expect(document.body.querySelector('[data-nav-popover-list]')).not.toBeNull();
+
+    // Outside click on an element that stops propagation still dismisses via capture phase.
+    const outside = document.createElement('div');
+    outside.addEventListener('pointerdown', (e) => e.stopPropagation());
+    document.body.append(outside);
+    try {
+      dispatchPointer(outside, 'pointerdown', { clientX: 600, clientY: 300 });
+      expect(document.body.querySelector('[data-nav-popover-list]')).toBeNull();
+      expect(document.documentElement.dataset.navMoreOpen).toBeUndefined();
+    } finally {
+      outside.remove();
+    }
+
+    // Window blur (e.g. clicking into an iframe/webview or another window) also dismisses.
+    openMore();
+    expect(document.body.querySelector('[data-nav-popover-list]')).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    expect(document.body.querySelector('[data-nav-popover-list]')).toBeNull();
+    expect(document.documentElement.dataset.navMoreOpen).toBeUndefined();
   });
 
   it('renders the five flat primary destinations in MobilePrimaryNav', () => {
