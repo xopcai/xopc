@@ -56,6 +56,16 @@
 "确认电脑上显示相同的核对码后批准连接。" = "Approve the connection after the codes match.";
 "正在等待批准…" = "Waiting for approval…";
 "扫描连接二维码" = "Scan Connection QR Code";
+"从本地图片扫码" = "Scan from Local Image";
+"正在识别二维码图片…" = "Reading QR Image…";
+"选择本地文件" = "Choose Local File";
+"从相册选择" = "Choose from Photos";
+"相册" = "Photos";
+"正在识别图片中的二维码…" = "Reading QR code from image…";
+"未在所选图片中识别到二维码，请重新选择或使用相机扫码。" = "No QR code found in the selected image. Try another image or use the camera.";
+"未在所选图片中识别到有效的 xopc 配对二维码，请重试或粘贴连接链接。" = "Could not read a valid xopc pairing QR code from the selected image. Try again or paste the connection link.";
+"无法读取所选图片，请重新选择或使用相机扫码。" = "Could not open the selected image. Try another image or use the camera.";
+"无法读取所选图片，请重试或粘贴连接链接。" = "Could not open the selected image. Try again or paste the connection link.";
 "粘贴连接链接" = "Paste Connection Link";
 "粘贴电脑生成的连接链接" = "Paste the connection link from your computer";
 "连接 Gateway" = "Connect Gateway";
@@ -64,6 +74,8 @@
 "在电脑上生成连接二维码后，点右上角添加。" = "Generate a connection QR code on your computer, then tap Add above.";
 "当前设备没有可用相机，请返回后粘贴连接链接。" = "No camera is available. Go back and paste the connection link.";
 "请允许相机访问，或返回后粘贴连接链接。" = "Allow camera access, or go back and paste the connection link.";
+"当前设备没有可用相机，可从下方选择本地图片或相册扫描二维码。" = "No camera is available. Choose a local file or photo below to scan a QR code.";
+"请允许相机访问，或从下方选择本地图片或相册扫描二维码。" = "Allow camera access, or choose a local file or photo below to scan a QR code.";
 "连接凭据保存在系统钥匙串中，不会在页面显示。" = "Connection credentials are stored in the system keychain and are never shown here.";
 "将从此设备移除连接凭据。若移除当前 Gateway，会切换到其他已保存的 Gateway。" = "Remove this Gateway's credentials from this device. If it is active, another saved Gateway will be selected.";
 "切换前必须先探测成功。连接凭据分别保存在系统钥匙串中。" = "Test the connection before switching. Each Gateway's credentials are stored in the system keychain.";

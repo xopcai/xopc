@@ -386,6 +386,41 @@ extension ChatRenderingTests {
         #expect(!ChatAppearance.isPreviewEligible(messageID: "latest", latestMessageID: "latest", collapseLongMessages: true))
     }
 
+    @Test func adaptiveStreamPacerSmoothsSingleCharFollowedByBurst() {
+        var pacer = AdaptiveStreamPacer(initialCount: 1)
+        var displayed = 1
+        let burstTotal = 120
+        pacer.observe(targetCount: burstTotal, nowMs: 250)
+
+        var steps: [Int] = []
+        var now = 274.0
+        while displayed < burstTotal, steps.count < 40 {
+            let next = pacer.nextCount(displayedCount: displayed, targetCount: burstTotal, nowMs: now, streamEnded: false)
+            #expect(next > displayed)
+            steps.append(next - displayed)
+            displayed = next
+            now += 24.0
+        }
+
+        #expect(displayed == burstTotal)
+        #expect(steps.count >= 8)
+        // First step after a 1-char start + 250ms burst must ease in gently instead of popping.
+        #expect((steps.first ?? 999) <= 4)
+
+        var tailPacer = AdaptiveStreamPacer(initialCount: 1)
+        tailPacer.observe(targetCount: 80, nowMs: 100)
+        let firstEndStep = tailPacer.nextCount(displayedCount: 1, targetCount: 80, nowMs: 124, streamEnded: true)
+        #expect(firstEndStep > 1 && firstEndStep < 20)
+
+        #expect(AdaptiveStreamPacer.initialDisplayCount(for: 1, isPending: true, conversationSurface: true, revealAnswer: false) == 1)
+        #expect(AdaptiveStreamPacer.initialDisplayCount(for: 120, isPending: true, conversationSurface: true, revealAnswer: false) == 4)
+        #expect(AdaptiveStreamPacer.initialDisplayCount(for: 300, isPending: true, conversationSurface: true, revealAnswer: false) == 300)
+        #expect(AdaptiveStreamPacer.initialDisplayCount(for: 120, isPending: false, conversationSurface: true, revealAnswer: false) == 120)
+        #expect(AdaptiveStreamPacer.commitIntervalMs(for: "普通文本") == 24)
+        #expect(AdaptiveStreamPacer.commitIntervalMs(for: "```swift\nlet x = 1") == 40)
+        #expect(AdaptiveStreamPacer.commitIntervalMs(for: "| a | b |\n| --- | --- |\n| 1 | 2 |") == 56)
+    }
+
     private func delta(_ text: String, offset: Int) -> RunStreamEvent {
         .init(name: "assistant_delta", sequence: 1, messageId: "answer", delta: text, offset: offset,
               status: nil, errorMessage: nil, toolName: nil, stage: nil)

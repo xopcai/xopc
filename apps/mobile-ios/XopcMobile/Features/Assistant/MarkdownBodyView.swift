@@ -15,15 +15,32 @@ struct MarkdownBodyView: View {
     var onBlockTap: ((Int) -> Void)?
     var onOpenAttachment: ((NoteAttachment) -> Void)?
 
+    private static let syncParseLimitUTF16 = 16384
+
     @Environment(\.chatTextSelectionEnabled) private var textSelectable
     @Environment(\.openURL) private var parentOpenURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var projectedParts: [MarkdownPart] = []
+    @State private var projectedMarkdown: String?
+    @State private var pendingMarkdown: String?
+    @State private var parseTask: Task<Void, Never>?
     @State private var pendingExternalURL: URL?
     @State private var collapsedHeadings: Set<UUID> = []
 
     var body: some View {
-        let allParts = markdown == nil || projectedParts.isEmpty ? parts : projectedParts
+        let allParts: [MarkdownPart] = if let markdown {
+            if !projectedParts.isEmpty {
+                projectedParts
+            } else if !parts.isEmpty {
+                parts
+            } else if markdown.utf16.count <= Self.syncParseLimitUTF16 {
+                MarkdownPart.project(MarkdownBlock.parse(markdown), previous: [])
+            } else {
+                []
+            }
+        } else {
+            parts
+        }
         let displayedParts = allParts.enumerated().filter { index, part in
             index + 1 >= allParts.count || !MarkdownBlock.redundantImageLink(part.block, followedBy: allParts[index + 1].block)
         }.map(\.element)
@@ -39,7 +56,7 @@ struct MarkdownBodyView: View {
                         conversationID: conversationID,
                         noteID: noteID,
                         noteAttachments: noteAttachments,
-                        streaming: streaming && entry.id == projectedParts.last?.id,
+                        streaming: streaming && entry.id == allParts.last?.id,
                         mathEnabled: mathEnabled,
                         collapsibleHeadings: collapsibleHeadings,
                         isCollapsed: collapsedHeadings.contains(entry.id),
@@ -92,16 +109,48 @@ struct MarkdownBodyView: View {
         } message: {
             Text(verbatim: pendingExternalURL?.absoluteString ?? "")
         }
-        .task(id: markdown) {
-            guard let markdown else { return }
-            let previous = projectedParts
-            let supplied = parts
-            let parse = Task.detached(priority: .userInitiated) {
-                MarkdownPart.project(supplied.isEmpty ? MarkdownBlock.parse(markdown) : supplied.map(\.block), previous: previous)
+        .onChange(of: markdown, initial: true) { _, next in
+            updateProjection(for: next)
+        }
+        .onDisappear {
+            parseTask?.cancel()
+            parseTask = nil
+        }
+    }
+
+    private func updateProjection(for target: String?) {
+        guard let target else {
+            parseTask?.cancel()
+            parseTask = nil
+            pendingMarkdown = nil
+            projectedMarkdown = nil
+            return
+        }
+        guard target != projectedMarkdown || projectedParts.isEmpty else { return }
+        if target.utf16.count <= Self.syncParseLimitUTF16 {
+            parseTask?.cancel()
+            parseTask = nil
+            pendingMarkdown = nil
+            let blocks = parts.isEmpty ? MarkdownBlock.parse(target) : parts.map(\.block)
+            projectedParts = MarkdownPart.project(blocks, previous: projectedParts)
+            projectedMarkdown = target
+            return
+        }
+        pendingMarkdown = target
+        guard parseTask == nil else { return }
+        parseTask = Task { @MainActor in
+            defer { parseTask = nil }
+            while !Task.isCancelled, let source = pendingMarkdown {
+                pendingMarkdown = nil
+                let previous = projectedParts
+                let supplied = parts
+                let projection = await Task.detached(priority: .userInitiated) {
+                    MarkdownPart.project(supplied.isEmpty ? MarkdownBlock.parse(source) : supplied.map(\.block), previous: previous)
+                }.value
+                guard !Task.isCancelled else { return }
+                projectedParts = projection
+                projectedMarkdown = source
             }
-            let projection = await withTaskCancellationHandler { await parse.value } onCancel: { parse.cancel() }
-            guard !Task.isCancelled else { return }
-            projectedParts = projection
         }
     }
 

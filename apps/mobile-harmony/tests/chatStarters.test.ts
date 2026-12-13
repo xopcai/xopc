@@ -429,6 +429,7 @@ describe('HarmonyOS starter deck strings & UI compliance', () => {
 
   it('wires ChatStarterDeck with Calm Intelligence primitives', () => {
     const deck = readFileSync(new URL('../entry/src/main/ets/view/ChatStarterDeck.ets', import.meta.url), 'utf8');
+    const chat = readFileSync(new URL('../entry/src/main/ets/view/ChatView.ets', import.meta.url), 'utf8');
     expect(deck).toContain('xopcSheetOptions(');
     expect(deck).toContain('XopcSheetHeader(');
     expect(deck).toContain('xopcMoreIcon()');
@@ -436,5 +437,11 @@ describe('HarmonyOS starter deck strings & UI compliance', () => {
     expect(deck).toContain('HapticFeedbackMode.ENABLED');
     expect(deck).toContain('xopcClickEffect()');
     expect(deck).not.toMatch(/['"]#[0-9a-fA-F]{6,8}['"]/);
+    expect(deck).not.toContain('this.colors.scrim');
+    expect(deck).toContain('.backgroundColor(this.colors.chat.canvas)');
+    expect(deck.match(/\.constraintSize\(\{ minHeight: this\.deckViewportHeight \}\)/g)).toHaveLength(2);
+    expect(deck.match(/\.justifyContent\(FlexAlign\.Center\)/g)).toHaveLength(2);
+    expect(deck.match(/\.transition\(this\.stageTransition\(\)\)/g)).toHaveLength(2);
+    expect(chat).toContain('.transition(this.starterOverlayTransition())');
   });
 });

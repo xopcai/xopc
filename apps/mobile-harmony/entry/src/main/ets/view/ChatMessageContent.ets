@@ -4,6 +4,7 @@ import { XopcChatRow, XopcArtifact, XopcChatBlock, XopcHistoryMedia, XopcReviewF
 import { XopcChatSchedule, XopcChatSchedulePrefill } from '../model/chatSchedule';
 import { XopcMobileRoute } from '../model/home';
 import { XopcMarkdownView } from './MarkdownView';
+import { XopcAdaptiveStreamPacer } from '../common/chatStreamBuffer';
 import { XopcChatMenuTouch, XopcChatSelectableText } from './ChatSelectableText';
 import { XopcChatStepsView } from './ChatStepsView';
 import { XopcChatImageGrid } from './ChatImageGrid';
@@ -142,6 +143,7 @@ export struct XopcChatMessageContent {
             if (item.item.kind === 'text' && item.item.text) {
               XopcChatAnswerView({ textSelectable: this.textSelectable, content: item.item.text, conversationId: this.conversationId,
                 reveal: this.animateStreaming && !item.item.conversationSurface,
+                liveStreaming: this.animateStreaming && item.item.conversationSurface === true,
                 onReading: this.onReading,
                 onNavigate: this.onNavigate })
             } else if (item.item.review) {
@@ -227,33 +229,79 @@ struct XopcChatAnswerView {
   @Param content: string = '';
   @Param conversationId: string = '';
   @Param reveal: boolean = false;
+  @Param liveStreaming: boolean = false;
   @Param textSelectable: boolean = false;
   @Event onReading: () => void = (): void => {};
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
   @Local displayedText: string = '';
+  private pacer: XopcAdaptiveStreamPacer = new XopcAdaptiveStreamPacer(0);
   private revealTimer: number = -1;
   private targetText: string = '';
-  aboutToAppear(): void { this.updateAnswer(); }
-  @Monitor('content', 'reveal') onContentChange(): void { this.updateAnswer(); }
-  aboutToDisappear(): void { clearInterval(this.revealTimer); this.revealTimer = -1; }
-  private updateAnswer(): void {
+  private engaged: boolean = false;
+  private initialized: boolean = false;
+  aboutToAppear(): void { this.syncAnswer(true); }
+  @Monitor('content', 'reveal', 'liveStreaming') onContentChange(): void { this.syncAnswer(false); }
+  aboutToDisappear(): void { clearTimeout(this.revealTimer); this.revealTimer = -1; }
+  private clearTimer(): void {
+    if (this.revealTimer !== -1) {
+      clearTimeout(this.revealTimer);
+      this.revealTimer = -1;
+    }
+  }
+  private syncAnswer(initial: boolean): void {
+    const now = Date.now();
     this.targetText = this.content;
-    if (!this.reveal || (this.displayedText && !this.content.startsWith(this.displayedText))) {
-      clearInterval(this.revealTimer); this.revealTimer = -1;
-      this.displayedText = this.content;
+    if (initial || !this.initialized) {
+      this.initialized = true;
+      this.clearTimer();
+      this.engaged = this.liveStreaming || this.reveal;
+      const opening = XopcAdaptiveStreamPacer.initialDisplayLength(this.content, this.liveStreaming, this.reveal);
+      this.pacer.reset(this.content.length);
+      this.displayedText = opening >= this.content.length ? this.content : this.content.slice(0, opening);
+      if (this.displayedText.length < this.targetText.length) this.scheduleStep();
       return;
     }
-    if (this.revealTimer !== -1 || this.displayedText === this.targetText) return;
-    this.revealTimer = setInterval((): void => {
-      let end = Math.min(this.targetText.length, this.displayedText.length + Math.max(12, Math.ceil(this.targetText.length / 32)));
-      const last = this.targetText.charCodeAt(end - 1);
-      if (last >= 0xD800 && last <= 0xDBFF && end < this.targetText.length) end++;
-      this.displayedText = this.targetText.slice(0, end);
-      if (end >= this.targetText.length) { clearInterval(this.revealTimer); this.revealTimer = -1; }
-    }, 24);
+    if (this.liveStreaming || this.reveal) this.engaged = true;
+    if (!this.engaged || (this.displayedText && !this.content.startsWith(this.displayedText))) {
+      this.clearTimer();
+      this.pacer.reset(this.content.length);
+      this.displayedText = this.content;
+      if (!this.liveStreaming && !this.reveal) this.engaged = false;
+      return;
+    }
+    this.pacer.observe(this.content.length, now);
+    if (this.displayedText.length < this.targetText.length) {
+      this.scheduleStep();
+    } else if (!this.liveStreaming && !this.reveal) {
+      this.engaged = false;
+    }
+  }
+  private scheduleStep(): void {
+    if (this.revealTimer !== -1 || this.displayedText.length >= this.targetText.length) return;
+    const intervalMs = XopcAdaptiveStreamPacer.commitIntervalMs(this.targetText);
+    this.revealTimer = setTimeout((): void => {
+      this.revealTimer = -1;
+      if (!this.targetText.startsWith(this.displayedText)) {
+        this.pacer.reset(this.targetText.length);
+        this.displayedText = this.targetText;
+        if (!this.liveStreaming && !this.reveal) this.engaged = false;
+        return;
+      }
+      const next = this.pacer.nextLength(
+        this.displayedText.length, this.targetText, Date.now(), !this.liveStreaming);
+      if (next !== this.displayedText.length) {
+        this.displayedText = next >= this.targetText.length ? this.targetText : this.targetText.slice(0, next);
+      }
+      if (this.displayedText.length < this.targetText.length) {
+        this.scheduleStep();
+      } else if (!this.liveStreaming && !this.reveal) {
+        this.engaged = false;
+      }
+    }, intervalMs);
   }
   build() {
     XopcMarkdownView({ textSelectable: this.textSelectable, content: this.displayedText, conversationId: this.conversationId, compactReading: true,
-      streaming: this.reveal, onReading: this.onReading, onNavigate: this.onNavigate })
+      streaming: this.liveStreaming || this.displayedText.length < this.content.length,
+      onReading: this.onReading, onNavigate: this.onNavigate })
   }
 }
