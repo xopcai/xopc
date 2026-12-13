@@ -373,3 +373,130 @@ it('does not inject a non-browser mobile endpoint target into browser_use', asyn
 
   await factory.shutdownBrowser();
 });
+
+it('reuses an active default built-in session on browserTarget=builtin and blocks switching until closed', async () => {
+  vi.mocked(createBrowserDriver).mockReset();
+  vi.mocked(checkBrowserReadiness).mockReset();
+  vi.mocked(checkBrowserReadiness).mockResolvedValue(null);
+
+  const convId = randomUUID();
+  const chromeEndpoint = {
+    endpointId: randomUUID(),
+    kind: 'browser' as const,
+    lastHeartbeatAt: Date.now(),
+    tools: [{ descriptor: { name: BROWSER_CONTROL_ENDPOINT_TOOL_NAME }, revision: 'rev-1' }],
+  };
+  const registry = {
+    get: (id: string) => (id === chromeEndpoint.endpointId ? chromeEndpoint : undefined),
+    list: () => [chromeEndpoint],
+    getTool: () => undefined,
+  };
+  const endpoints = { registry, targets: new EndpointTaskTargetService(registry as never) };
+  const makeMockDriver = (kind: 'playwright' | 'extension') => ({
+    kind,
+    connect: vi.fn(async () => {}),
+    disconnect: vi.fn(async () => {}),
+    createSession: vi.fn(async () => {}),
+    closeSession: vi.fn(async () => {}),
+    navigate: vi.fn(),
+    observe: vi.fn(async (sessionId: string) => ({
+      sessionId,
+      tabId: 'tab-1',
+      revision: 1,
+      documentId: 'doc',
+      url: 'https://example.com/',
+      title: `via-${kind}`,
+      nodes: [],
+      changes: { added: [], changed: [], removed: [] },
+    })),
+    perform: vi.fn(),
+    tabs: vi.fn(),
+  });
+  vi.mocked(createBrowserDriver).mockImplementation(async (cfg) => makeMockDriver(cfg.driver.kind === 'extension' ? 'extension' : 'playwright') as never);
+
+  const defaultConfig = ConfigSchema.parse(undefined);
+  const factory = new AgentToolsFactory({
+    workspace: '/tmp/xopc-builtin-reuse-factory',
+    bus: {} as never,
+    endpointTools: endpoints as never,
+    getCurrentContext: () => ({ conversationId: convId, origin: { type: 'gateway' } }) as never,
+    getConfig: () => defaultConfig,
+  });
+
+  const tool = factory.createCoreTools({ conversationId: convId }).find((t) => t.name === 'browser_use')!;
+  const first = await tool.execute('call-auto', { action: 'observe', visual: 'never' });
+  const firstSessionId = (first.details as { receipt?: { observation?: { sessionId?: string } } }).receipt?.observation?.sessionId;
+  expect(firstSessionId).toBeTruthy();
+
+  const second = await tool.execute('call-builtin', { action: 'observe', visual: 'never', browserTarget: 'builtin' });
+  const secondSessionId = (second.details as { receipt?: { observation?: { sessionId?: string } } }).receipt?.observation?.sessionId;
+  expect(secondSessionId).toBe(firstSessionId);
+  expect(vi.mocked(createBrowserDriver)).toHaveBeenCalledTimes(1);
+
+  const blockedSwitch = await tool.execute('call-chrome', { action: 'observe', visual: 'never', browserTarget: 'chrome' });
+  expect(JSON.stringify(blockedSwitch.content)).toContain('Close the built-in session before switching to Chrome');
+
+  await factory.closeBrowserPageForSession(convId);
+  const afterClose = await tool.execute('call-chrome-after-close', { action: 'observe', visual: 'never', browserTarget: 'chrome' });
+  expect(afterClose.details).toMatchObject({ ok: true, receipt: { observation: { title: 'via-extension' } } });
+
+  await factory.shutdownBrowser();
+});
+
+it('blocks switching from an active default Chrome extension session to builtin until closed', async () => {
+  vi.mocked(createBrowserDriver).mockReset();
+  vi.mocked(checkBrowserReadiness).mockReset();
+  vi.mocked(checkBrowserReadiness).mockResolvedValue(null);
+
+  const convId = randomUUID();
+  const chromeEndpoint = {
+    endpointId: randomUUID(),
+    kind: 'browser' as const,
+    lastHeartbeatAt: Date.now(),
+    tools: [{ descriptor: { name: BROWSER_CONTROL_ENDPOINT_TOOL_NAME }, revision: 'rev-1' }],
+  };
+  const registry = {
+    get: (id: string) => (id === chromeEndpoint.endpointId ? chromeEndpoint : undefined),
+    list: () => [chromeEndpoint],
+    getTool: () => undefined,
+  };
+  const endpoints = { registry, targets: new EndpointTaskTargetService(registry as never) };
+  vi.mocked(createBrowserDriver).mockImplementation(async (_cfg, _endpoints, options) => ({
+    kind: options?.extensionConnected ? 'extension' : 'playwright',
+    connect: vi.fn(async () => {}),
+    disconnect: vi.fn(async () => {}),
+    createSession: vi.fn(async () => {}),
+    closeSession: vi.fn(async () => {}),
+    navigate: vi.fn(),
+    observe: vi.fn(async (sessionId: string) => ({
+      sessionId,
+      tabId: 'tab-1',
+      revision: 1,
+      documentId: 'doc',
+      url: 'https://example.com/',
+      title: options?.extensionConnected ? 'via-extension' : 'via-playwright',
+      nodes: [],
+      changes: { added: [], changed: [], removed: [] },
+    })),
+    perform: vi.fn(),
+    tabs: vi.fn(),
+  }) as never);
+
+  const extensionConfig = ConfigSchema.parse({ browser: { enabled: true, driver: { kind: 'extension' } } });
+  const factory = new AgentToolsFactory({
+    workspace: '/tmp/xopc-extension-switch-guard',
+    bus: {} as never,
+    endpointTools: endpoints as never,
+    getCurrentContext: () => ({ conversationId: convId, origin: { type: 'gateway' } }) as never,
+    getConfig: () => extensionConfig,
+  });
+
+  const tool = factory.createCoreTools({ conversationId: convId }).find((t) => t.name === 'browser_use')!;
+  const first = await tool.execute('call-ext', { action: 'observe', visual: 'never' });
+  expect(first.details).toMatchObject({ ok: true, receipt: { observation: { title: 'via-extension' } } });
+
+  const blocked = await tool.execute('call-builtin', { action: 'observe', visual: 'never', browserTarget: 'builtin' });
+  expect(JSON.stringify(blocked.content)).toContain('Release the active Chrome binding or session before switching to the built-in browser');
+
+  await factory.shutdownBrowser();
+});
