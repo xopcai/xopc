@@ -127,10 +127,19 @@ describe('AgentToolsFactory', () => {
     }
   });
 
-  it('review contract: disabling product management also disables its new aliases', () => {
+  it('omits the dedicated settings entry without a configuration service', () => {
     const factory = new AgentToolsFactory({
       workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null, dispatchTaskRuns: () => {},
     });
+    expect(factory.createCoreTools().map(tool => tool.name)).not.toContain('xopc_settings');
+  });
+
+  it('disabling product management also disables its new aliases', () => {
+    const factory = new AgentToolsFactory({
+      workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null, dispatchTaskRuns: () => {},
+      getSelfConfigService: () => undefined,
+    });
+    expect(factory.createCoreTools().map(tool => tool.name)).toContain('xopc_settings');
     const names = factory.createCoreTools({ disabledTools: new Set(['xopc_use']) }).map(t => t.name);
     expect(names.filter(name => ['xopc_use','xopc_agent','xopc_settings'].includes(name))).toEqual([]);
   });

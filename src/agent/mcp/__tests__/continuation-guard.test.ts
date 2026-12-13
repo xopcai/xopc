@@ -41,7 +41,7 @@ it('guides empty searches without performing configuration and distinguishes res
   expect(handlers.tool_result({ ...event, content: [{ type: 'text', text: 'Output:\n[{"name":"read"}]' }] })).toBeUndefined();
 });
 
-it('review contract: an external tool takes precedence over a native-only miss', () => {
+it('an external tool takes precedence over a native-only miss', () => {
   state.input = undefined;
   const details = {
     loadedTools: [], alreadyLoaded: [], externalTools: [{ toolRef: 'cli:wecom:doc.search', nextAction: 'describe' }],

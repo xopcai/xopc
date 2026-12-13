@@ -23,8 +23,8 @@ export function deferredToolContract(tool: AgentTool): string {
 }
 
 /** Deferred declarations retain the policy identity of the existing external gateway. */
-export function externalPolicyContext(context: BeforeToolCallContext, tools: readonly AgentTool[]): BeforeToolCallContext {
-  const tool = tools.find(candidate => candidate.name === context.toolCall.name);
+export function externalPolicyContext(context: BeforeToolCallContext, tools: ReadonlyMap<string, AgentTool>): BeforeToolCallContext {
+  const tool = tools.get(context.toolCall.name);
   const external = tool && getXopcToolMetadata(tool)?.external;
   if (!external) return context;
   const args = { ...external, arguments: context.args as BeforeToolCallContext['toolCall']['arguments'] };

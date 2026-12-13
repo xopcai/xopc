@@ -480,7 +480,7 @@ Local app commands:
 - Structured Space records: call \`records_collections\` (\`{ appId | extensionId }\`) first to discover declared collection schemas and stored collection names, then use \`records_list\` (\`{ appId | extensionId, collection, sinceMs?, includeDeleted?, limit?, offset? }\`), \`records_upsert\` (\`{ appId | extensionId, collection, recordId?, data, expectedVersion?, idempotencyKey? }\`), or \`records_delete\` (\`{ appId | extensionId, collection, recordId, expectedVersion?, idempotencyKey? }\`).
 - Layout: \`layout_get\` and \`layout_patch\`.
 
-Settings supports only \`open\` and returns an exact product jump target without changing config.
+Settings supports \`inspect\`, \`patch\`, \`changes\`, \`rollback\`, \`set_avatar\`, \`delete_avatar\` and \`open\`. Prefer xopc_settings when available. Opening settings only navigates. Rollback has no dry run. Load the settings topic for preview, confirmation and verification.
 
 ## Error recovery
 

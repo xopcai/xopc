@@ -255,6 +255,7 @@ export async function handleDirectAdminCommand(
         return okText({ ...details, result: { ok: true, items: selfConfig.listChanges(limit) } });
       }
       if (command === 'rollback') {
+        if (dryRun) return errorText('Rollback preview is unavailable. Inspect changes and current settings without applying the rollback.', details);
         const changeId = trimString(args.changeId) ?? trimString(args.id);
         if (!changeId) return errorText('changeId is required', details);
         const result = await selfConfig.rollback(changeId);

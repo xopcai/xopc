@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { BrowserActivityDriver } from '@xopcai/gateway-contract';
 
 import type {
@@ -49,6 +50,8 @@ export interface BrowserRuntimeOptions {
   isSessionPinned?: (taskKey: string) => boolean;
   isHumanControlled?: (taskKey: string) => boolean;
   resolveTarget?: (taskKey: string) => BrowserTarget | undefined;
+  attachedMode?: (taskKey: string) => 'read' | 'act' | undefined;
+  isElectronManaged?: () => boolean;
   resolvePreferredViewport?: (taskKey: string) => ManagedViewportPreset | undefined;
   retainSessionsUntilStopped?: boolean;
   /** Optional custom visual grounder override for `click_visual` / `hover_visual` / `drag_visual`. */
@@ -65,6 +68,7 @@ interface RuntimeSession {
   id: string;
   taskKey: string;
   observation?: BrowserObservation;
+  boundTarget?: BrowserTarget;
   lastUsedAt: number;
   closing?: Promise<void>;
 }
@@ -149,6 +153,9 @@ export class BrowserRuntime {
       activityDriver: this.getActivityDriver(),
       configuredDriver,
       target,
+      attachedMode: taskKey && target?.kind === 'attached_tab' ? this.options.attachedMode?.(taskKey) : undefined,
+      isElectronManaged: !this.driver && (configuredDriver === 'playwright' || configuredDriver === 'extension')
+        && this.options.isElectronManaged?.(),
       supportsUserTakeover: this.supportsUserTakeover,
     });
   }
@@ -196,8 +203,13 @@ export class BrowserRuntime {
     if (input.action !== 'close' && (this.humanControlledTasks.has(taskKey) || this.options.isHumanControlled?.(taskKey))) {
       return failure('INVALID_INPUT', 'The user currently controls this browser session. Wait for explicit handback before continuing.');
     }
+    const boundTarget = this.sessionsByTask.get(taskKey)?.boundTarget;
+    const resolvedTarget = this.options.resolveTarget?.(taskKey);
+    if (boundTarget && input.action !== 'close'
+      && !isDeepStrictEqual(resolvedTarget, boundTarget)) {
+      return failure('SESSION_NOT_FOUND', 'The bound browser target changed. Restore the original binding or close this session before switching.');
+    }
     if (input.action === 'run_script') {
-      const resolvedTarget = input.target ? undefined : this.options.resolveTarget?.(taskKey);
       const scriptTarget = input.target ?? resolvedTarget;
       const existingSession = this.sessionsByTask.get(taskKey);
       const outcome = await this.scriptRepl.run({
@@ -228,12 +240,13 @@ export class BrowserRuntime {
       }
       return this.constrainResult(outcome.result);
     }
-    const resolvedTarget = input.target ? undefined : this.options.resolveTarget?.(taskKey);
-    const effectiveInput = input.target || !resolvedTarget ? input : { ...input, target: resolvedTarget };
+    const target = input.target ?? boundTarget ?? resolvedTarget;
+    const effectiveInput = target ? { ...input, target } : input;
     let session: RuntimeSession | null;
     let driver: BrowserDriver;
     try {
       session = await this.resolveSession(taskKey, effectiveInput.sessionId);
+      if (session && resolvedTarget) session.boundTarget ??= resolvedTarget;
       if (!session || session.closing) return failure('SESSION_NOT_FOUND', 'The browser session is unavailable for this task.');
       driver = await this.getDriver();
     } catch (error) {
@@ -372,7 +385,7 @@ export class BrowserRuntime {
       this.pinnedTasks.delete(session.taskKey);
       this.humanControlledTasks.delete(session.taskKey);
       this.scriptRepl.clearTaskState(session.taskKey);
-      await this.driver?.closeSession(session.id, target);
+      await this.driver?.closeSession(session.id, session.boundTarget ?? target);
       if (this.sessionsByTask.get(session.taskKey) === session) this.sessionsByTask.delete(session.taskKey);
       this.options.emit?.('browser.session.closed', { sessionId: session.id });
     }).catch((error: unknown) => {

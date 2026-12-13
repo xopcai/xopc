@@ -36,6 +36,19 @@ describe('buildSubagentSystemPrompt', () => {
     expect(prompt).toContain('Write all user-facing prose in Simplified Chinese.');
   });
 
+  it('keeps read-only Chrome guidance scoped to the attached document', () => {
+    const prompt = buildSubagentSystemPrompt({
+      mode: 'browser', goal: 'Read the current document',
+      browserProfile: {
+        driver: 'chrome_attached_tab', label: 'Chrome', capabilities: ['dom', 'query_dom', 'extract', 'visual'],
+        constraints: ['read_only', 'no_tabs', 'same_origin_only', 'no_takeover'],
+      },
+    });
+    expect(prompt).toContain('read-only');
+    expect(prompt).toContain('query_dom');
+    expect(prompt).not.toMatch(/navigate|read_pages|click_at|request_user|sequence/);
+  });
+
   it('adapts browser subagent prompt to active browser runtime capabilities', () => {
     const embeddedPrompt = buildSubagentSystemPrompt({
       goal: 'Check the active side tab',

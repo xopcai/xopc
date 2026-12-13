@@ -19,7 +19,7 @@ import { DELEGATION_CAPABILITIES, DELEGATION_TOOL_CAPABILITIES, resolveDelegatio
 import { formatBrowserHostFacts, type BrowserHostFacts } from '../../browser/host-facts.js';
 import type { BrowserRuntimeProfile } from '../../browser/runtime/browser-profile.js';
 import type { BrowserPreferredTarget } from './browser/tool/schemas.js';
-import { browserSubagentRegistry } from '../../browser/subagent-registry.js';
+import { browserDelegateContext, browserSubagentRegistry } from '../../browser/subagent-registry.js';
 import type { AgentTurnPolicy } from '../orchestration/agent-turn-policy.js';
 import { getDelegationScope } from '../orchestration/delegation-scope.js';
 import { resolveAgentAbortReason } from '../orchestration/run-termination.js';
@@ -209,7 +209,11 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
       if (mode === 'browser') lockKeys.push(`browser:${owner}`);
       if (input.resumeId) lockKeys.push(`resume:${input.resumeId}`);
 
-      const browserTarget = mode === 'browser' ? input.browserTarget : undefined;
+      const requestedTarget = mode === 'browser' && input.browserTarget !== 'auto' ? input.browserTarget : undefined;
+      if (requestedTarget && resumedBrowser?.browserTarget && requestedTarget !== resumedBrowser.browserTarget) {
+        throw new Error('Cannot switch browsers while resuming a browser task. Continue on the original target.');
+      }
+      const browserTarget = resumedBrowser?.browserTarget ?? requestedTarget;
       const executeLifecycle = async (childSignal: AbortSignal) => runWithKeyedLocks(lockKeys, async () => {
         if (mode === 'browser' && parentConversationId && !resumedBrowser) {
           deps.beginBrowserHostAudit?.(parentConversationId, browserTarget);
@@ -257,10 +261,11 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
                   if (candidate.name === 'browser_use' && parentConversationId && browserParentRunId) {
                     // Preview and durable assistance belong to the user's run, not the isolated model session.
                     return [{ ...candidate, execute: (id, args, toolSignal, onUpdate) => {
-                      const effectiveArgs = browserTarget && args && typeof args === 'object' && !('browserTarget' in args)
+                      const effectiveArgs = browserTarget && args && typeof args === 'object'
                         ? { ...(args as Record<string, unknown>), browserTarget }
                         : args;
-                      return runWithEmbeddedExecutionSession(parentConversationId, () => candidate.execute(id, effectiveArgs, toolSignal, onUpdate), browserParentRunId);
+                      return browserDelegateContext.run({ resumeId: browserChildId!, browserTarget }, () =>
+                        runWithEmbeddedExecutionSession(parentConversationId, () => candidate.execute(id, effectiveArgs, toolSignal, onUpdate), browserParentRunId));
                     } }];
                   }
                   return [protectDelegatedTool(candidate)];
@@ -319,6 +324,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
         if (mode === 'browser' && browserChildId && browserTranscriptRuntime) {
           browserSubagentRegistry.save({
             resumeId: browserChildId,
+            browserTarget,
             parentConversationId,
             workspace,
             transcriptRuntime: browserTranscriptRuntime,

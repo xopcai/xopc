@@ -177,6 +177,8 @@ it('refreshes Browser tool discovery in the same chat after shared configuration
     const after = manager.getOrCreateAgent(conversationId);
     expect(after).not.toBe(before);
     expect(after.state.tools.some(tool => tool.name === 'browser_use')).toBe(true);
+    expect(after.state.systemPrompt).toMatch(/Deferred tools .*tool_search.*browser_use/);
+    expect(after.state.systemPrompt).not.toMatch(/Active tools .*browser_use/);
     expect(shutdownBrowser).toHaveBeenCalledTimes(1);
     manager.updateRuntimeConfiguration(ConfigSchema.parse({ ...config, browser: { ...config.browser, enabled: true },
       userContext: { ...config.userContext, enabled: true } }));

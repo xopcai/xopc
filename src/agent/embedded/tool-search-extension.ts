@@ -4,7 +4,7 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { createToolSearchExtension, type ExtensionFactory, type ToolInfo } from '@earendil-works/pi-coding-agent';
 import { Type, type TSchema } from '@sinclair/typebox';
 
-import type { ExternalDiscoveryResult } from '../external-tools/discovery.js';
+import { codemodeToolCall } from '../tools/codemode-permissions.js';
 import { parseExternalToolRef } from '../external-tools/refs.js';
 import { getExternalToolRegistry, type ExternalToolRegistry } from '../external-tools/tool-registry.js';
 import type { VersionedExternalToolDescriptor } from '../external-tools/types.js';
@@ -37,7 +37,7 @@ const PINNED_SYSTEM_TOOLS = new Set([
 
 const xopcToolSearchSchema = Type.Object({
   query: Type.Optional(Type.String({
-    description: 'Concise capability keywords (English or Chinese). May be omitted only when `server` is provided to browse that MCP server.',
+    description: 'Concise capability keywords (English or Chinese). May be omitted only when `server` is provided to browse that MCP server or connector namespace.',
   })),
   server: Type.Optional(Type.String({
     description: 'Optional MCP server or namespace filter (e.g. "github" or "mcp__github") to scope search or browse its tools.',
@@ -95,25 +95,6 @@ function buildConnectorNativeToolName(
   return `${clean.slice(0, 55)}_${hash}`;
 }
 
-async function describeExternalHitsInBatches(
-  registry: ExternalToolRegistry,
-  toolRefs: readonly string[],
-): Promise<Map<string, VersionedExternalToolDescriptor>> {
-  const resolved = new Map<string, VersionedExternalToolDescriptor>();
-  for (let i = 0; i < toolRefs.length; i += 3) {
-    const chunk = toolRefs.slice(i, i + 3);
-    try {
-      const described = await registry.service.describe(chunk);
-      for (const descriptor of described.tools) {
-        resolved.set(descriptor.toolRef, descriptor);
-      }
-    } catch {
-      // Fall back to returning unresolved references in externalTools.
-    }
-  }
-  return resolved;
-}
-
 function toSearchableMetadata(
   tool: ToolInfo,
   deferredByName: ReadonlyMap<string, AgentTool>,
@@ -138,6 +119,7 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
   registry?: ExternalToolRegistry;
   externalTimeoutMs?: number;
   refreshNative?: () => Promise<AgentTool[]>;
+  liveTools?: Map<string, AgentTool>;
   enrichmentCache?: McpToolEnrichmentCache;
   maxActiveDynamicTools?: number;
   trimTargetDynamicTools?: number;
@@ -146,6 +128,8 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
   let deferred = tools.filter(tool => getXopcToolMetadata(tool)?.exposure === 'deferred');
   const registry = options.externalDiscovery === false ? undefined : options.registry ?? getExternalToolRegistry(tools);
   const nativeDiscovery = options.nativeDiscovery !== false;
+  // Use the host wrapper so aliases inherit timeouts, delegation limits and secret handling.
+  const gateway = tools.find(tool => tool.name === 'xopc_tool_execute');
   const mcpSetupAvailable = tools.some(tool => tool.name === 'mcp_setup');
   const enrichmentCache = options.enrichmentCache ?? defaultMcpToolEnrichmentCache;
   const maxActiveDynamicTools = options.maxActiveDynamicTools ?? DEFAULT_MAX_ACTIVE_DYNAMIC_TOOLS;
@@ -310,9 +294,14 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
               const fresh = await options.refreshNative();
               signal?.throwIfAborted();
               const names = new Set(fresh.map(tool => tool.name));
-              const previous = deferred.filter(tool => getXopcToolMetadata(tool)?.external);
+              // A device/plugin refresh only owns its own declarations.
+              const previous = deferred.filter(tool => {
+                const external = getXopcToolMetadata(tool)?.external;
+                return external && !materializedConnectorNamesByRef.has(external.toolRef);
+              });
               for (const tool of previous) {
                 if (names.has(tool.name)) continue;
+                options.liveTools?.delete(tool.name);
                 pi.registerTool({ ...xopcToolsToDefinitions([tool])[0], exposure: 'hidden' });
               }
               const previousByName = new Map(previous.map(tool => [tool.name, tool]));
@@ -322,7 +311,8 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
                 pi.registerTool(xopcToolsToDefinitions([tool])[0]);
                 return tool;
               });
-              deferred = [...deferred.filter(tool => !getXopcToolMetadata(tool)?.external), ...refreshed];
+              for (const tool of refreshed) options.liveTools?.set(tool.name, tool);
+              deferred = [...deferred.filter(tool => !previousByName.has(tool.name)), ...refreshed];
               const removed = new Set(previous.filter(tool => !names.has(tool.name)).map(tool => tool.name));
               setActiveTools(pi.getActiveTools().filter(name => !removed.has(name)));
             }
@@ -345,7 +335,38 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
                 .map(tool => toSearchableMetadata(tool, deferredByName))
               : [];
 
-            // Browse mode: return compact tool menu without activating schemas into context.
+            const connectorNames = new Set(materializedConnectorNamesByRef.values());
+            const nativeServerMatched = Boolean(serverFilter) && searchableNative.some(tool =>
+              matchesServerFilter(tool, serverFilter) && !connectorNames.has(tool.name));
+            const exactNative = nativeDiscovery && !serverFilter &&
+              (activeSet.has(rawQuery) || searchableNative.some(tool => tool.name === rawQuery));
+            const shouldQueryExternal = Boolean(registry) && !exactNative && !nativeServerMatched;
+            const discoveryBudgetMs = options.externalTimeoutMs ?? 8000;
+            const deadline = Date.now() + discoveryBudgetMs;
+            const external = shouldQueryExternal && registry
+              ? await boundedSearch(
+                () => registry.search({ query: `${serverFilter} ${rawQuery}`.trim(), limit, signal, timeoutMs: 4000 }),
+                discoveryBudgetMs, signal,
+              ) : undefined;
+            signal?.throwIfAborted();
+            const namespace = normalizeIdentifier(serverFilter);
+            const rawExternalTools = (external?.result?.tools ?? []).filter(hit => !serverFilter || Boolean(namespace)
+              && (normalizeIdentifier(hit.namespace) === namespace || normalizeIdentifier(`${hit.source}__${hit.namespace}`) === namespace));
+            const directory = {
+              connectionCandidates: external?.result?.connectionCandidates ?? [],
+              installCandidates: external?.result?.installCandidates ?? [],
+              selectedConnections: external?.result?.selectedConnections ?? [],
+              selectedAccountId: external?.result?.selectedAccountId,
+              waitingObjective: external?.result?.waitingObjective,
+              sourceErrors: [
+                ...(external?.result?.sourceErrors ?? []),
+                ...(external?.error ? [{ source: 'connectors', message: external.error }] : []),
+                ...(external?.result?.installCatalogError ? [{ source: 'store', message: external.result.installCatalogError }] : []),
+              ],
+              unavailableSources: external?.result?.unavailableSources ?? [],
+            };
+
+            // Browse never loads schemas or changes the active working set.
             if (browseMode) {
               const scoped = serverFilter
                 ? searchableNative.filter(tool => matchesServerFilter(tool, serverFilter))
@@ -358,7 +379,7 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
                   .slice(0, limit)
                   .map(tool => ({ name: tool.name, score: 1, exact: false, serverMatched: Boolean(serverFilter) }));
 
-              const browsedTools = rankedBrowse.map(match => {
+              const nativeMenu = rankedBrowse.map(match => {
                 const tool = allByName.get(match.name);
                 const meta = scoped.find(item => item.name === match.name);
                 const originalName = meta ? extractOriginalMcpToolName(meta) : undefined;
@@ -373,23 +394,29 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
                 };
               });
 
+              const externalMenu = rawExternalTools.flatMap(hit => {
+                const name = materializedConnectorNamesByRef.get(hit.toolRef) ?? hit.title;
+                return nativeMenu.some(entry => entry.name === name) ? [] : [{
+                  name, toolRef: hit.toolRef, summary: hit.summary, source: hit.source,
+                  alreadyLoaded: activeSet.has(name), nextAction: activeSet.has(name) ? 'call' : 'load',
+                }];
+              });
+              const browsedTools = [...nativeMenu, ...externalMenu].slice(0, limit);
               const payload = {
-                mode: 'browse',
+                mode: 'browse', empty: false,
                 ...(serverFilter ? { server: serverFilter } : {}),
-                totalMatchingInScope: scoped.length,
+                totalMatchingInScope: scoped.length + externalMenu.length,
                 browsedTools,
                 loadedTools: [],
                 alreadyLoaded: browsedTools.filter(item => item.alreadyLoaded).map(item => item.name),
                 externalTools: [],
-                connectionCandidates: [],
-                installCandidates: [],
-                selectedConnections: [],
-                sourceErrors: [],
-                unavailableSources: [],
-                scope: { native: nativeDiscovery, connectors: false },
+                ...directory,
+                scope: { native: nativeDiscovery, connectors: shouldQueryExternal },
                 instruction: browsedTools.length > 0
-                  ? `Showing ${browsedTools.length} of ${scoped.length} tools${serverFilter ? ` in "${serverFilter}"` : ''} (schemas not loaded yet). Call tool_search with specific keywords or exact tool names (without browse=true) to load the 1–3 tools you need.`
-                  : `No tools matched${serverFilter ? ` server "${serverFilter}"` : ''}. Check <mcp_servers> or retry tool_search with capability keywords.`,
+                  ? 'Call already loaded tools directly. For other entries, use tool_search with the namespace and operation name, without browse=true.'
+                  : directory.sourceErrors.length || directory.unavailableSources.length
+                    ? 'Discovery was incomplete. Retry the failed source before concluding a tool is unavailable.'
+                    : external?.result?.instruction || 'Try tool_search with specific capability keywords.',
               };
               return {
                 content: [{ type: 'text', text: JSON.stringify(payload) }],
@@ -399,12 +426,6 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
 
             const nonActiveNative = searchableNative.filter(tool => !activeSet.has(tool.name));
             const activeNative = searchableNative.filter(tool => activeSet.has(tool.name));
-
-            const nativeServerMatched = serverFilter
-              ? searchableNative.some(tool => matchesServerFilter(tool, serverFilter))
-              : false;
-
-            const shouldQueryExternal = Boolean(registry) && (!serverFilter || !nativeServerMatched);
 
             // Smart quota: favor native catalog (70%) when mixed, 100% when scoped to a native server.
             const nativeQuota = !nativeDiscovery
@@ -422,18 +443,6 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
                   ? 1
                   : Math.max(1, limit - nativeQuota);
 
-            const effectiveExternalQuery = serverFilter && !nativeServerMatched
-              ? `${serverFilter} ${rawQuery}`.trim()
-              : rawQuery;
-
-            const externalSearch = shouldQueryExternal && registry
-              ? boundedSearch(
-                () => registry.search({ query: effectiveExternalQuery, limit: Math.max(externalQuota, limit), signal, timeoutMs: 4000 }),
-                options.externalTimeoutMs ?? 8000,
-                signal,
-              )
-              : Promise.resolve(undefined);
-
             // Rank full native shortlist up to `limit` in memory so unused external slots backfill immediately.
             const allNativeRanked = nativeDiscovery
               ? rankToolsHybrid(rawQuery, nonActiveNative, {
@@ -443,10 +452,6 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
               })
               : [];
 
-            const external = await externalSearch;
-            signal?.throwIfAborted();
-
-            const rawExternalTools = external?.result?.tools ?? [];
             let nativeCount = Math.min(allNativeRanked.length, nativeQuota);
             let externalCount = Math.min(rawExternalTools.length, Math.max(0, Math.min(externalQuota, limit - nativeCount)));
 
@@ -463,6 +468,13 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
               }
             }
 
+            const requestedService = namespace || normalizeIdentifier(rawQuery.split(/\s+/)[0]);
+            const preferredHit = rawExternalTools.findIndex(hit => normalizeIdentifier(hit.namespace) === requestedService);
+            if (limit === 1 && !exactNative && !allNativeRanked[0]?.exact && requestedService && preferredHit >= 0) {
+              rawExternalTools.unshift(...rawExternalTools.splice(preferredHit, 1));
+              nativeCount = 0;
+              externalCount = 1;
+            }
             const loaded = allNativeRanked.slice(0, nativeCount).map(item => item.name);
             const rawSelectedExternal = rawExternalTools.slice(0, externalCount);
             const alreadyLoadedConnectorNames = new Set<string>();
@@ -470,11 +482,15 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
             // Dynamically materialize connected CLI / Composio connector hits into direct-callable native tools
             // so the model can invoke them in 1 hop instead of 2 extra describe -> execute round-trips.
             let externalTools = rawSelectedExternal;
-            if (nativeDiscovery && registry && rawSelectedExternal.length > 0) {
-              const describedMap = await describeExternalHitsInBatches(
-                registry,
-                rawSelectedExternal.map(hit => hit.toolRef),
-              );
+            if (nativeDiscovery && gateway && registry && rawSelectedExternal.length > 0) {
+              // Bound speculative schema loading. Remaining references stay usable through the gateway.
+              const remainingMs = deadline - Date.now();
+              const described = remainingMs > 0 ? await boundedSearch(
+                () => registry.service.describe(rawSelectedExternal.slice(0, 3).map(hit => hit.toolRef), signal),
+                remainingMs, signal,
+              ) : undefined;
+              signal?.throwIfAborted();
+              const describedMap = new Map(described?.result?.tools.map(tool => [tool.toolRef, tool]));
               if (describedMap.size > 0) {
                 const takenNames = new Set(allTools.map(tool => tool.name));
                 const remainingExternal: typeof rawSelectedExternal = [];
@@ -488,8 +504,8 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
                   takenNames.add(nativeName);
                   materializedConnectorNamesByRef.set(descriptor.toolRef, nativeName);
                   const existingTool = deferredByName.get(nativeName);
-                  const sameRevision = activeSet.has(nativeName)
-                    && getXopcToolMetadata(existingTool!)?.external?.revision === descriptor.revision;
+                  const sameRevision = existingTool && activeSet.has(nativeName)
+                    && getXopcToolMetadata(existingTool)?.external?.revision === descriptor.revision;
                   if (sameRevision) {
                     alreadyLoadedConnectorNames.add(nativeName);
                     continue;
@@ -497,16 +513,18 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
                   const connectorTool = setXopcToolMetadata({
                     name: nativeName,
                     label: descriptor.title,
-                    description: `${descriptor.description}\n${descriptor.summary}`.trim(),
+                    description: [descriptor.description, descriptor.summary,
+                      descriptor.batchRead ? 'For codemode batch reads, supply the exact xopcAccountId for the intended account.' : '',
+                    ].filter(Boolean).join('\n'),
                     parameters: descriptor.inputSchema as TSchema,
                     execute(id, args, toolSignal, update) {
                       const sessionId = getEmbeddedExecutionSession();
                       const runId = getEmbeddedExecutionRunId();
-                      const invoke = () => registry.execute(id, {
+                      const invoke = () => gateway.execute(id, {
                         toolRef: descriptor.toolRef,
                         revision: descriptor.revision,
                         arguments: args,
-                        ...(descriptor.batchRead ? { readOnly: true } : {}),
+                        ...(codemodeToolCall.getStore() === nativeName ? { readOnly: true } : {}),
                       }, toolSignal, update);
                       return sessionId ? runWithEmbeddedExecutionSession(sessionId, invoke, runId) : invoke();
                     },
@@ -523,6 +541,7 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
                   });
                   const [def] = xopcToolsToDefinitions([connectorTool]);
                   pi.registerTool(def);
+                  options.liveTools?.set(nativeName, connectorTool);
                   allByName.set(nativeName, def as unknown as ToolInfo);
                   deferred = [...deferred.filter(tool => tool.name !== nativeName), connectorTool];
                   deferredByName.set(nativeName, connectorTool);
@@ -544,6 +563,7 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
               })
               : [];
             const alreadyLoadedSet = new Set<string>(alreadyLoadedConnectorNames);
+            if (exactNative && activeSet.has(rawQuery)) alreadyLoadedSet.add(rawQuery);
             if (nativeDiscovery) {
               for (const tool of deferred) {
                 if (activeSet.has(tool.name) && !loaded.includes(tool.name) && queryNames.has(tool.name)) {
@@ -561,15 +581,21 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
             const extraPinned = externalTools.length > 0 ? ['xopc_tool_describe', 'xopc_tool_execute'] : [];
             const evictedTools = activateWithBoundedWorkingSet(loaded, alreadyLoadedSet, extraPinned, deferredByName);
 
+            const hasMatches = Boolean(loaded.length || alreadyLoaded.length || externalTools.length);
+            const hasRecovery = Boolean(external?.result?.connectionCandidates.length || external?.result?.installCandidates.length);
+            const incomplete = Boolean(external?.error || external?.result?.sourceErrors?.length
+              || external?.result?.installCatalogError || external?.result?.unavailableSources.length);
+            const empty = !hasMatches && !hasRecovery && !incomplete;
             const nativeSummaryText = loaded.length > 0
               ? `Loaded ${loaded.length} tool${loaded.length === 1 ? '' : 's'}. They are available from your next call:\n${loaded
                 .map(name => `- ${name}: ${firstLine(allByName.get(name)?.description)}`)
                 .join('\n')}`
-              : nativeDiscovery
+              : empty
                 ? 'No matching tools found.'
                 : '';
 
             const payload = {
+              empty,
               loadedTools: loaded.map(name => ({
                 name,
                 description: allByName.get(name)?.description,
@@ -578,17 +604,7 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
               alreadyLoaded,
               ...(evictedTools.length > 0 ? { evictedTools } : {}),
               externalTools: externalTools.map(tool => ({ ...tool, nextAction: 'describe' })),
-              connectionCandidates: external?.result?.connectionCandidates ?? [],
-              installCandidates: external?.result?.installCandidates ?? [],
-              selectedConnections: external?.result?.selectedConnections ?? [],
-              selectedAccountId: external?.result?.selectedAccountId,
-              waitingObjective: external?.result?.waitingObjective,
-              sourceErrors: [
-                ...(external?.result?.sourceErrors ?? []),
-                ...(external?.error ? [{ source: 'connectors', message: external.error }] : []),
-                ...(external?.result?.installCatalogError ? [{ source: 'store', message: external.result.installCatalogError }] : []),
-              ],
-              unavailableSources: external?.result?.unavailableSources ?? [],
+              ...directory,
               scope: {
                 native: nativeDiscovery,
                 connectors: shouldQueryExternal,
@@ -598,11 +614,13 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
               instruction: [
                 nativeSummaryText,
                 alreadyLoaded.length ? `Already loaded: ${alreadyLoaded.join(', ')}. Call these tools directly.` : '',
-                external?.result?.instruction ?? '',
-                mcpSetupAvailable && nativeDiscovery
+                !hasMatches ? external?.result?.instruction ?? '' : '',
+                incomplete ? 'Discovery was incomplete. Use available matches or retry the failed source.' : '',
+                mcpSetupAvailable && nativeDiscovery && empty
                   ? 'If none of these tools or connector candidates can do the requested task on its named service, call mcp_setup discover with that service name and original purpose before asking for an address or switching to a device. For a general public lookup, use web search instead.'
                   : '',
-                'loadedTools are declared from the next model call; externalTools are references and must be described before execution. No matches alone do not prove missing authorization.',
+                externalTools.length ? 'For unresolved externalTools, use xopc_tool_describe then xopc_tool_execute with the exact revision.' : '',
+                'No matches alone do not prove missing authorization.',
               ].filter(Boolean).join('\n'),
             };
 
@@ -619,8 +637,8 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
 }
 
 /** Bound directory latency without cancelling another source or executing any operation. */
-async function boundedSearch(search: () => Promise<ExternalDiscoveryResult>, timeoutMs: number, signal?: AbortSignal): Promise<{
-  result?: ExternalDiscoveryResult; error?: string;
+async function boundedSearch<T>(search: () => Promise<T>, timeoutMs: number, signal?: AbortSignal): Promise<{
+  result?: T; error?: string;
 }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;

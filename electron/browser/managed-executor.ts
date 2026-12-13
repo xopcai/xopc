@@ -16,6 +16,7 @@ import {
   sanitizeWebMcpOutput,
   REMOTE_FOCUS_PROBE_SCRIPT,
   WEBMCP_DISCOVER_SCRIPT,
+  verifyBrowserResult,
   type BrowserActionInput,
   type BrowserControlResult,
   type BrowserExtractInput,
@@ -1256,6 +1257,16 @@ export class ElectronManagedBrowserExecutor {
   }
 
   async execute(
+    target: ManagedWebContentsTarget,
+    sessionId: string,
+    input: BrowserActionInput,
+    policy?: DesktopManagedBrowserPolicy,
+    signal?: AbortSignal,
+  ): Promise<BrowserControlResult> {
+    return verifyBrowserResult(input, await this.executeAction(target, sessionId, input, policy, signal));
+  }
+
+  private async executeAction(
     target: ManagedWebContentsTarget,
     sessionId: string,
     input: BrowserActionInput,

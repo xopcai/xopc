@@ -124,6 +124,7 @@ Use normal browser_use calls on the returned attempt; close and read verificatio
 No API Key is needed. Preserve policy refusals and existing pairing; only manual steps need
 an ordinary link to interactionPath (settingsPath is the fallback). dryRun never writes; opening a page is not proof of success.`,
   settings: `# xopc settings, self-configuration and capability checks
+Use xopc_settings when available with command and fields at the top level. With xopc_use use mode="settings" and put fields under args. A rollback cannot be previewed. For a preview request, inspect changes without writing.
 settings inspect {domain?} returns a strictly redacted readiness snapshot across models, voice,
 web_search, channels, browser, computer, profile, appearance, and compaction.
 Use settings inspect first when diagnosing missing capabilities or answering "what is configured".
