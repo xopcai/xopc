@@ -1,7 +1,7 @@
 import Foundation
 
 extension AssistantView {
-    func send(voice: MessageAttachment? = nil) {
+    func send(voice: MessageAttachment? = nil, overrideText: String? = nil) {
         guard voice != nil || !importingChatPhotos,
               let conversation, let scope = composerDraftScope,
               scope == ComposerDraftStore.scope(configuration, conversationID: conversation.id) else { return }
@@ -11,9 +11,9 @@ extension AssistantView {
             }
             return
         }
-        let text = voice == nil ? draft : ""
-        let selectedAttachments = voice.map { [$0] } ?? attachments
-        let selectedReferences = voice == nil ? references : []
+        let text = overrideText ?? (voice == nil ? draft : "")
+        let selectedAttachments = voice.map { [$0] } ?? (overrideText == nil ? attachments : [])
+        let selectedReferences = voice == nil && overrideText == nil ? references : []
         let activeStarterCard = starterDeck.focusedCard ?? starterDeck.focusedContextCard
         let candidate = state.acceptedSuggestion
         let impression = voice == nil && candidate?.gateway.configuration == configuration &&
@@ -24,9 +24,11 @@ extension AssistantView {
         }
         if voice == nil {
             state.acceptedSuggestion = nil
-            draft = ""
-            attachments = []
-            references = []
+            if overrideText == nil {
+                draft = ""
+                attachments = []
+                references = []
+            }
         }
         attachmentError = nil
         Task {

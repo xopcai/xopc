@@ -9,6 +9,7 @@
     {"name":"dock_search_files","value":"Search files"},
     {"name":"dock_search_no_results","value":"No matching results"},
     {"name":"chat_fill_suggestion","value":"Fill suggestion: %s"},
+    {"name":"chat_send_suggestion","value":"Send suggestion: %s"},
     {"name":"agent_assistant_description","value":"A personal AI that adapts its responses to the user and coordinates work."},
     {"name":"agent_builtin_assistant_name","value":"General Assistant"},
     {"name":"agent_builtin_assistant_description","value":"Answers general questions and helps with everyday work."},

@@ -105,10 +105,18 @@ function composerAttachmentFromWire(attachment: WireAttachment): Attachment {
   };
 }
 
+export type TouchNextTurnSuggestion = {
+  id: string;
+  prompt: string;
+  disabled: boolean;
+  onSend: () => void;
+};
+
 export const ChatComposer = memo(function ChatComposer({
   personal = false,
   placeholder,
   nextTurnSuggestionsEnabled = false,
+  onTouchNextTurnSuggestionChange,
   disabled,
   sendDisabled = false,
   sending,
@@ -170,6 +178,7 @@ export const ChatComposer = memo(function ChatComposer({
   personal?: boolean;
   placeholder?: string;
   nextTurnSuggestionsEnabled?: boolean;
+  onTouchNextTurnSuggestionChange?: (suggestion: TouchNextTurnSuggestion | null) => void;
   disabled: boolean;
   sendDisabled?: boolean;
   sending: boolean;
@@ -600,6 +609,8 @@ export const ChatComposer = memo(function ChatComposer({
     lastLoadedEditFollowUpIdRef.current = null;
   }, []);
 
+  const hasFinePointer = useMediaQuery('(hover: hover) and (pointer: fine)');
+  const inlineNextTurnSuggestion = hasFinePointer || !onTouchNextTurnSuggestionChange;
   const suggestionEligible = nextTurnSuggestionsEnabled && !disabled && !sendDisabled && !runBusy
     && !editingFollowUpId && !editingUserTurnId && !voice.voiceActive && !editor.isComposing
     && editor.value.length === 0 && att.attachments.length === 0 && contextRefs.length === 0 && pendingFollowUps.length === 0;
@@ -701,6 +712,38 @@ export const ChatComposer = memo(function ChatComposer({
     [onBeginEditFollowUp],
   );
 
+  const sendTouchNextTurnSuggestionRef = useRef<() => void>(() => {});
+  sendTouchNextTurnSuggestionRef.current = () => {
+    if (!suggestionEligible || disabled || sendDisabled || editNeedsPause
+      || editor.valueRef.current.length > 0 || contextRefsRef.current.length > 0) return;
+    const text = nextTurn.accept();
+    if (!text) return;
+    editor.editorRef.current?.blur();
+    void onSend(text, [], thinkingLevelRef.current);
+  };
+  const touchSuggestionDisabled = disabled || sendDisabled || editNeedsPause;
+  useEffect(() => {
+    if (!onTouchNextTurnSuggestionChange) return;
+    if (!inlineNextTurnSuggestion && suggestionEligible && nextTurn.suggestion && !pickers.palette.open) {
+      onTouchNextTurnSuggestionChange({
+        id: nextTurn.suggestion.id,
+        prompt: nextTurn.suggestion.prompt,
+        disabled: touchSuggestionDisabled,
+        onSend: () => sendTouchNextTurnSuggestionRef.current(),
+      });
+    } else {
+      onTouchNextTurnSuggestionChange(null);
+    }
+    return () => onTouchNextTurnSuggestionChange(null);
+  }, [
+    inlineNextTurnSuggestion,
+    nextTurn.suggestion,
+    onTouchNextTurnSuggestionChange,
+    pickers.palette.open,
+    suggestionEligible,
+    touchSuggestionDisabled,
+  ]);
+
   const kbdRef = useRef({} as ComposerKbdContext);
 
   kbdRef.current = {
@@ -722,14 +765,14 @@ export const ChatComposer = memo(function ChatComposer({
     editorRef: editor.editorRef,
     tryInputHistoryArrow,
     acceptEmptySuggestion:
-      nextTurn.suggestion && suggestionEligible ? acceptNextTurnSuggestion :
+      inlineNextTurnSuggestion && nextTurn.suggestion && suggestionEligible ? acceptNextTurnSuggestion :
       !runBusy && !disabled && !sendDisabled && !editingUserTurnId && !voice.voiceActive && welcomeSuggestion && onAcceptWelcomeSuggestion
         ? () => {
             onAcceptWelcomeSuggestion(welcomeSuggestion);
             return true;
           }
         : undefined,
-    dismissEmptySuggestion: nextTurn.suggestion ? nextTurn.dismiss : undefined,
+    dismissEmptySuggestion: inlineNextTurnSuggestion && nextTurn.suggestion ? nextTurn.dismiss : undefined,
   };
 
   const runBusyState = runBusy && !editingFollowUpId && !editingUserTurnId;
@@ -738,7 +781,6 @@ export const ChatComposer = memo(function ChatComposer({
   const hasDraft =
     Boolean(editor.value.trim()) || att.attachments.length > 0 || contextRefs.length > 0;
   const showSteeringInterrupt = hasDraft && Boolean(onSteeringInterrupt);
-  const hasFinePointer = useMediaQuery('(hover: hover) and (pointer: fine)');
   const contextualPlaceholder =
     !runBusyState && !editingFollowUpId && welcomeSuggestion
       ? `${welcomeSuggestion.prompt}${hasFinePointer ? ` · ${m.chat.welcomeSpotlight.acceptSuggestionHint}` : ''}`
@@ -993,7 +1035,7 @@ export const ChatComposer = memo(function ChatComposer({
             compact={personal}
             ariaLabel={placeholder ?? m.chat.inputPlaceholder}
             placeholder={
-              (suggestionEligible && nextTurn.suggestion
+              (inlineNextTurnSuggestion && suggestionEligible && nextTurn.suggestion
                 ? `${nextTurn.suggestion.prompt}${hasFinePointer ? ` · ${m.chat.welcomeSpotlight.acceptSuggestionHint}` : ''}` : null)
               ?? placeholder ?? contextualPlaceholder ?? (runBusyState
                 ? editingFollowUpId

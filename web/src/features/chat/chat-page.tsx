@@ -23,6 +23,7 @@ import {
   ChatViewportTopBanners,
 } from '@/features/chat/chat-viewport-sections';
 import { MAX_COMPOSER_CONTEXT_REFS } from '@/features/chat/composer/composer.types';
+import type { TouchNextTurnSuggestion } from '@/features/chat/composer/chat-composer';
 import type {
   ComposerAttachmentSummary,
   ComposerContextRef,
@@ -46,6 +47,7 @@ import {
 } from '@/features/chat/messages/conversation-plan';
 import { isMediaTimelineId } from '@/features/chat/media-generation-replies';
 import { MessageList, type ChatTimelineEntry } from '@/features/chat/messages/message-list';
+import { NextTurnSuggestionChip } from '@/features/chat/messages/next-turn-suggestion-chip';
 import { useAssistantSendTransition } from '@/features/chat/messages/use-assistant-send-transition';
 import { useChatProjectScope } from '@/features/chat/scope/use-chat-project-scope';
 import { useChatScrollViewport } from '@/features/chat/scroll/use-chat-scroll-viewport';
@@ -88,6 +90,7 @@ import { folderDisplayName } from '@/features/fs/directory-path-utils';
 import { useTaskDetail } from '@/features/tasks/use-task-detail';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { useMediaQuery } from '@/lib/use-media-query';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useWorkspaceEditorAgentStore } from '@/stores/workspace-editor-agent-store';
@@ -755,6 +758,13 @@ export function ChatPage({
     m.chat.sourceNoteDigestAction,
   ]);
 
+  const hasFinePointer = useMediaQuery('(hover: hover) and (pointer: fine)');
+  const [touchNextTurnSuggestion, setTouchNextTurnSuggestion] = useState<TouchNextTurnSuggestion | null>(null);
+  const touchSuggestionSlotAvailable = !running
+    && msgSlice.items.at(-1)?.role === 'assistant'
+    && !firstConnectFollowup
+    && !showPersonalCalibration;
+
   if (!auth.hasToken) {
     return (
       <div className="mx-auto w-full max-w-[var(--max-width-chat-frame)] px-3 py-16 text-center text-sm leading-relaxed text-fg-muted sm:px-5">
@@ -1011,12 +1021,24 @@ export function ChatPage({
                             language={language}
                             onDismiss={dismissPersonalCalibration}
                           />
-                        ) : !embedded && sessionMetadata?.handoffs.length ? (
-                          <SessionHandoffOutgoingStrip
-                            handoffs={sessionMetadata.handoffs}
-                            agents={agents.selectableAgents}
-                          />
-                        ) : null}
+                        ) : (
+                          <>
+                            {!embedded && sessionMetadata?.handoffs.length ? (
+                              <SessionHandoffOutgoingStrip
+                                handoffs={sessionMetadata.handoffs}
+                                agents={agents.selectableAgents}
+                              />
+                            ) : null}
+                            {!hasFinePointer && touchSuggestionSlotAvailable && touchNextTurnSuggestion ? (
+                              <NextTurnSuggestionChip
+                                prompt={touchNextTurnSuggestion.prompt}
+                                disabled={touchNextTurnSuggestion.disabled}
+                                language={language}
+                                onSend={touchNextTurnSuggestion.onSend}
+                              />
+                            ) : null}
+                          </>
+                        )}
                       />
                     </>
                   )}
@@ -1090,7 +1112,8 @@ export function ChatPage({
                     ] : []),
                   ],
                 } : undefined,
-                nextTurnSuggestionsEnabled: !stream.streaming,
+                nextTurnSuggestionsEnabled: !stream.streaming && (hasFinePointer || touchSuggestionSlotAvailable),
+                onTouchNextTurnSuggestionChange: setTouchNextTurnSuggestion,
                 onPersonalSendDispatched: personal ? onPersonalSendDispatched : undefined,
                 placeholder: composerPlaceholder ?? (personal
                   ? running

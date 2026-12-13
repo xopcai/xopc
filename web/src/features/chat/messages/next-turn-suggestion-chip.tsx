@@ -1,0 +1,28 @@
+import { ArrowUpRight } from 'lucide-react';
+
+export function NextTurnSuggestionChip({
+  prompt,
+  disabled = false,
+  language,
+  onSend,
+}: {
+  prompt: string;
+  disabled?: boolean;
+  language: 'zh' | 'en';
+  onSend: () => void;
+}) {
+  return (
+    <div className="flex justify-start" data-next-turn-suggestion>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onSend}
+        aria-label={language === 'zh' ? `发送建议：${prompt}` : `Send suggestion: ${prompt}`}
+        className="inline-flex min-h-11 max-w-[min(100%,32rem)] items-center gap-2 rounded-2xl border border-edge-subtle bg-surface-panel px-3.5 py-2.5 text-left text-sm leading-snug text-fg transition-colors hover:bg-surface-hover active:bg-surface-active disabled:pointer-events-none disabled:opacity-50"
+      >
+        <span className="line-clamp-2">{prompt}</span>
+        <ArrowUpRight className="size-4 shrink-0 text-accent" aria-hidden />
+      </button>
+    </div>
+  );
+}
