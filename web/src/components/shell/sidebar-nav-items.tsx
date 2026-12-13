@@ -742,7 +742,10 @@ export function SidebarNavItems({
                 </div>
               ) : null}
 
-              <nav className="min-h-0 flex-1 overflow-y-auto" aria-label={m.sidebar.moreAppsAria}>
+              <nav
+                className="app-sidebar-nav-scroll min-h-0 flex-1 overflow-y-auto overscroll-y-contain"
+                aria-label={m.sidebar.moreAppsAria}
+              >
                 {displayedOverflow.length > 0 ? (
                   <div
                     ref={(node) => {
