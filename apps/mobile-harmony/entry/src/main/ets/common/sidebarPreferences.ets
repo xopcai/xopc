@@ -7,6 +7,14 @@ export type XopcSidebarRecentPeriod = 'today' | 'yesterday' | 'older';
 export const DEFAULT_EXPANDED_PROJECT_COUNT = 2;
 export const DEFAULT_PROJECT_PREVIEW_LIMIT = 3;
 export const ACTIVE_PROJECT_PREVIEW_LIMIT = 5;
+export const DEFAULT_PINNED_PREVIEW_LIMIT = 5;
+
+export interface XopcSidebarPinnedVisibility<T> {
+  visibleItems: T[];
+  remainingCount: number;
+  canToggle: boolean;
+  showLess: boolean;
+}
 
 export interface XopcSidebarCollapseState {
   collapsed: string[];
@@ -103,6 +111,27 @@ export function isSidebarProjectCollapsed(
   if (state.expanded.includes(projectId)) return false;
   if (activeProjectId && activeProjectId === projectId) return false;
   return index >= DEFAULT_EXPANDED_PROJECT_COUNT;
+}
+
+export function resolveSidebarPinnedVisibility<T>(
+  items: T[],
+  activeId: string,
+  isExpanded: boolean,
+  idOf: (item: T) => string,
+  defaultLimit: number = DEFAULT_PINNED_PREVIEW_LIMIT,
+): XopcSidebarPinnedVisibility<T> {
+  const activeIndex = activeId ? items.findIndex((item: T): boolean => idOf(item) === activeId) : -1;
+  const previewLimit = activeIndex >= 0 ? Math.max(defaultLimit, activeIndex + 1) : defaultLimit;
+  const visibleItems = isExpanded ? items.slice() : items.slice(0, previewLimit);
+  const remainingCount = Math.max(0, items.length - visibleItems.length);
+  const canToggle = items.length > previewLimit;
+  const showLess = isExpanded && canToggle;
+  return {
+    visibleItems,
+    remainingCount,
+    canToggle,
+    showLess,
+  };
 }
 
 export function parseSidebarTimestampMs(iso: string | undefined): number {

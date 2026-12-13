@@ -149,11 +149,7 @@ struct ChatSidebarView: View {
         let pinned = recentConversations.filter { $0.status == "pinned" }
         let unpinned = recentConversations.filter { $0.status != "pinned" }
         if !pinned.isEmpty {
-            sectionHeader("置顶", trailingOptions: true)
-            ForEach(pinned) { conversation in
-                historyRow(conversation, showProjectSubtitle: true)
-            }
-            Divider().padding(.horizontal, 8).padding(.vertical, 6)
+            pinnedSection(pinned)
         }
         let periods = SidebarOrdering.groupRecentByPeriod(unpinned)
         if periods.isEmpty {
@@ -174,11 +170,7 @@ struct ChatSidebarView: View {
         let pinned = store.pinnedSessions.filter(isVisible)
         let pinnedIDs = Set(pinned.map(\.key))
         if !pinned.isEmpty {
-            sectionHeader("置顶", trailingOptions: true)
-            ForEach(pinned) { conversation in
-                historyRow(conversation, showProjectSubtitle: true)
-            }
-            Divider().padding(.horizontal, 8).padding(.vertical, 6)
+            pinnedSection(pinned)
         }
         HStack(spacing: 4) {
             Text("项目")
@@ -266,6 +258,40 @@ struct ChatSidebarView: View {
 }
 
 private extension ChatSidebarView {
+    @ViewBuilder
+    func pinnedSection(_ pinned: [ConversationSummary]) -> some View {
+        let slice = SidebarPreferencesStore.resolvePinnedVisibility(
+            pinned,
+            activeID: selectedConversationID,
+            isExpanded: store.pinnedExpanded,
+            idOf: \.key
+        )
+        sectionHeader("置顶", trailingOptions: true)
+        ForEach(slice.visibleItems) { conversation in
+            historyRow(conversation, showProjectSubtitle: true)
+        }
+        if slice.canToggle {
+            Button {
+                store.pinnedExpanded.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: slice.showLess ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                    Text(slice.showLess ? "收起" : "展开其余 \(slice.remainingCount) 条")
+                        .font(.caption.weight(.medium))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(mobileTheme.secondary)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 32)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("chat-sidebar-pinned-toggle")
+        }
+        Divider().padding(.horizontal, 8).padding(.vertical, 6)
+    }
+
     func sectionHeader(_ title: LocalizedStringKey, trailingOptions: Bool) -> some View {
         HStack(spacing: 4) {
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(mobileTheme.secondary).accessibilityAddTraits(.isHeader)

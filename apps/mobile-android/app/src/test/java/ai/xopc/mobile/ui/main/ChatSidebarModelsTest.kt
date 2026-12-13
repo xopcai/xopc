@@ -59,4 +59,40 @@ class ChatSidebarModelsTest {
       grouped.map { it.first },
     )
   }
+
+  @Test
+  fun pinnedVisibilityLimitAndActiveProtection() {
+    val ids = (1..8).map { "pin-$it" }
+    val five = ids.take(5)
+
+    val atLimit = SidebarPreferencesStore.resolvePinnedVisibility(five, null, false) { it }
+    assertEquals(five, atLimit.visibleItems)
+    assertEquals(0, atLimit.remainingCount)
+    assertFalse(atLimit.canToggle)
+    assertFalse(atLimit.showLess)
+
+    val collapsed = SidebarPreferencesStore.resolvePinnedVisibility(ids, null, false) { it }
+    assertEquals(five, collapsed.visibleItems)
+    assertEquals(3, collapsed.remainingCount)
+    assertTrue(collapsed.canToggle)
+    assertFalse(collapsed.showLess)
+
+    val expanded = SidebarPreferencesStore.resolvePinnedVisibility(ids, null, true) { it }
+    assertEquals(ids, expanded.visibleItems)
+    assertEquals(0, expanded.remainingCount)
+    assertTrue(expanded.canToggle)
+    assertTrue(expanded.showLess)
+
+    val activeBeyond = SidebarPreferencesStore.resolvePinnedVisibility(ids, "pin-6", false) { it }
+    assertEquals(ids.take(6), activeBeyond.visibleItems)
+    assertEquals(2, activeBeyond.remainingCount)
+    assertTrue(activeBeyond.canToggle)
+    assertFalse(activeBeyond.showLess)
+
+    val activeLast = SidebarPreferencesStore.resolvePinnedVisibility(ids, "pin-8", false) { it }
+    assertEquals(ids, activeLast.visibleItems)
+    assertEquals(0, activeLast.remainingCount)
+    assertFalse(activeLast.canToggle)
+    assertFalse(activeLast.showLess)
+  }
 }

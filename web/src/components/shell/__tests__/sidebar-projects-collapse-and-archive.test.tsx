@@ -368,4 +368,90 @@ describe('sidebar project collapse persistence, status bubbling, and archive', (
     expect(row()).toBeNull();
   });
 
+  it('caps pinned sessions at 5 by default, expands/collapses on click, and keeps active pinned session visible', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    localStorage.setItem('xopc-web-sidebar-session-view', 'projects');
+
+    const project = { id: 'p1', name: 'Alpha', status: 'active' } as Project;
+    const pinnedSessions = Array.from({ length: 8 }, (_, idx) => ({
+      ...makeSession(`pin-${idx + 1}`, `Pinned ${idx + 1}`, 'p1'),
+      status: 'pinned' as const,
+    }));
+    const unpinnedSession = makeSession('unpinned-1', 'Regular chat', 'p1');
+
+    vi.mocked(fetchSidebarChatList).mockResolvedValue({
+      ok: true,
+      projects: {
+        items: [{ project, sessions: [...pinnedSessions, unpinnedSession], sessionTotal: 9, sessionHasMore: false }],
+        total: 1,
+        limit: 12,
+        offset: 0,
+        hasMore: false,
+      },
+      inbox: { items: [], total: 0, limit: 20, offset: 0, hasMore: false },
+      pinned: pinnedSessions,
+      layouts: {},
+      childrenByConversationId: {},
+    });
+    vi.mocked(listSessions).mockResolvedValue({
+      items: [...pinnedSessions, unpinnedSession],
+      total: 9,
+      limit: 20,
+      offset: 0,
+      hasMore: false,
+    });
+
+    const mountAt = async (path: string) => {
+      container = document.createElement('div');
+      document.body.append(container);
+      root = createRoot(container);
+      await act(async () => {
+        root.render(
+          <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
+            <MemoryRouter initialEntries={[path]}>
+              <SidebarTaskList />
+            </MemoryRouter>
+          </SWRConfig>,
+        );
+      });
+    };
+
+    await mountAt('/chat/unpinned-1');
+
+    const pinnedSection = () => container.querySelector('section[aria-label="Pinned"]')!;
+    expect(pinnedSection().querySelectorAll('a[href^="/chat/pin-"]')).toHaveLength(5);
+    expect(pinnedSection().querySelector('a[href="/chat/pin-6"]')).toBeNull();
+    // Hidden pinned items must not leak into their project group.
+    expect(container.querySelector('section[aria-label="Alpha"] a[href="/chat/pin-6"]')).toBeNull();
+    expect(container.querySelector('section[aria-label="Alpha"] a[href="/chat/unpinned-1"]')).not.toBeNull();
+
+    const showMoreBtn = [...pinnedSection().querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent?.trim() === 'Show 3 more',
+    )!;
+    expect(showMoreBtn).toBeDefined();
+    expect(showMoreBtn.hasAttribute('data-sidebar-load-more')).toBe(false);
+
+    await act(async () => showMoreBtn.click());
+    expect(pinnedSection().querySelectorAll('a[href^="/chat/pin-"]')).toHaveLength(8);
+    expect(pinnedSection().querySelector('a[href="/chat/pin-8"]')).not.toBeNull();
+
+    const collapseBtn = [...pinnedSection().querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent?.trim() === 'Collapse',
+    )!;
+    expect(collapseBtn).toBeDefined();
+    await act(async () => collapseBtn.click());
+    expect(pinnedSection().querySelectorAll('a[href^="/chat/pin-"]')).toHaveLength(5);
+
+    // Active pinned session beyond the default 5 remains visible.
+    await act(async () => root.unmount());
+    container.remove();
+    await mountAt('/chat/pin-6');
+    expect(pinnedSection().querySelectorAll('a[href^="/chat/pin-"]')).toHaveLength(6);
+    expect(pinnedSection().querySelector('a[href="/chat/pin-6"]')).not.toBeNull();
+    const showRemainingBtn = [...pinnedSection().querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent?.trim() === 'Show 2 more',
+    );
+    expect(showRemainingBtn).toBeDefined();
+  });
+
 });

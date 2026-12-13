@@ -69,4 +69,39 @@ final class ChatSidebarModelsTests: XCTestCase {
             "4d"
         )
     }
+
+    func testPinnedVisibilityLimitAndActiveProtection() {
+        let ids = (1 ... 8).map { "pin-\($0)" }
+
+        let five = Array(ids.prefix(5))
+        let atLimit = SidebarPreferencesStore.resolvePinnedVisibility(five, activeID: nil, isExpanded: false, idOf: { $0 })
+        XCTAssertEqual(atLimit.visibleItems, five)
+        XCTAssertEqual(atLimit.remainingCount, 0)
+        XCTAssertFalse(atLimit.canToggle)
+        XCTAssertFalse(atLimit.showLess)
+
+        let collapsed = SidebarPreferencesStore.resolvePinnedVisibility(ids, activeID: nil, isExpanded: false, idOf: { $0 })
+        XCTAssertEqual(collapsed.visibleItems, five)
+        XCTAssertEqual(collapsed.remainingCount, 3)
+        XCTAssertTrue(collapsed.canToggle)
+        XCTAssertFalse(collapsed.showLess)
+
+        let expanded = SidebarPreferencesStore.resolvePinnedVisibility(ids, activeID: nil, isExpanded: true, idOf: { $0 })
+        XCTAssertEqual(expanded.visibleItems, ids)
+        XCTAssertEqual(expanded.remainingCount, 0)
+        XCTAssertTrue(expanded.canToggle)
+        XCTAssertTrue(expanded.showLess)
+
+        let activeBeyond = SidebarPreferencesStore.resolvePinnedVisibility(ids, activeID: "pin-6", isExpanded: false, idOf: { $0 })
+        XCTAssertEqual(activeBeyond.visibleItems, Array(ids.prefix(6)))
+        XCTAssertEqual(activeBeyond.remainingCount, 2)
+        XCTAssertTrue(activeBeyond.canToggle)
+        XCTAssertFalse(activeBeyond.showLess)
+
+        let activeLast = SidebarPreferencesStore.resolvePinnedVisibility(ids, activeID: "pin-8", isExpanded: false, idOf: { $0 })
+        XCTAssertEqual(activeLast.visibleItems, ids)
+        XCTAssertEqual(activeLast.remainingCount, 0)
+        XCTAssertFalse(activeLast.canToggle)
+        XCTAssertFalse(activeLast.showLess)
+    }
 }

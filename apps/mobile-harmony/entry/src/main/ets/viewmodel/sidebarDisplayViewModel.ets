@@ -27,6 +27,7 @@ export class XopcSidebarDisplayViewModel {
   @Trace archivedOnly: boolean = false;
   @Trace collapseState: XopcSidebarCollapseState = { collapsed: [], expanded: [] };
   @Trace inboxCollapsed: boolean = false;
+  @Trace pinnedExpanded: boolean = false;
 
   @Trace projectGroups: XopcSidebarProjectGroup[] = [];
   @Trace inboxSessions: XopcSessionItem[] = [];
@@ -121,6 +122,7 @@ export class XopcSidebarDisplayViewModel {
     this.archivedGeneration++;
     this.archivedOnly = false;
     this.inboxCollapsed = false;
+    this.pinnedExpanded = false;
     this.projectGroups = [];
     this.inboxSessions = [];
     this.pinnedSessions = [];
@@ -279,6 +281,10 @@ export class XopcSidebarDisplayViewModel {
 
   toggleInboxCollapsed(): void {
     this.inboxCollapsed = !this.inboxCollapsed;
+  }
+
+  togglePinnedExpanded(): void {
+    this.pinnedExpanded = !this.pinnedExpanded;
   }
 
   private persistCollapseState(): void {

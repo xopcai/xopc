@@ -89,6 +89,13 @@ data class SidebarDisplayActions(
 
 internal enum class SidebarRecentPeriod { Today, Yesterday, Older }
 
+internal data class SidebarPinnedVisibility<T>(
+  val visibleItems: List<T>,
+  val remainingCount: Int,
+  val canToggle: Boolean,
+  val showLess: Boolean,
+)
+
 internal object SidebarPreferencesStore {
   private const val PREFS_NAME = "xopc_sidebar_prefs"
   private const val KEY_GROUP_BY = "group_by_v1"
@@ -97,6 +104,7 @@ internal object SidebarPreferencesStore {
   const val DEFAULT_EXPANDED_PROJECT_COUNT = 2
   const val DEFAULT_PROJECT_PREVIEW_LIMIT = 3
   const val ACTIVE_PROJECT_PREVIEW_LIMIT = 5
+  const val DEFAULT_PINNED_PREVIEW_LIMIT = 5
 
   private fun prefs(context: Context): SharedPreferences =
     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -166,6 +174,27 @@ internal object SidebarPreferencesStore {
     if (projectId in state.expanded) return false
     if (activeProjectId != null && activeProjectId == projectId) return false
     return index >= DEFAULT_EXPANDED_PROJECT_COUNT
+  }
+
+  fun <T> resolvePinnedVisibility(
+    items: List<T>,
+    activeId: String?,
+    isExpanded: Boolean,
+    defaultLimit: Int = DEFAULT_PINNED_PREVIEW_LIMIT,
+    idOf: (T) -> String,
+  ): SidebarPinnedVisibility<T> {
+    val activeIdx = if (activeId != null) items.indexOfFirst { idOf(it) == activeId } else -1
+    val previewLimit = if (activeIdx >= 0) maxOf(defaultLimit, activeIdx + 1) else defaultLimit
+    val visibleItems = if (isExpanded) items else items.take(previewLimit)
+    val remainingCount = (items.size - visibleItems.size).coerceAtLeast(0)
+    val canToggle = items.size > previewLimit
+    val showLess = isExpanded && canToggle
+    return SidebarPinnedVisibility(
+      visibleItems = visibleItems,
+      remainingCount = remainingCount,
+      canToggle = canToggle,
+      showLess = showLess,
+    )
   }
 }
 
