@@ -9,13 +9,14 @@ export type FillChatComposerDetail = {
   contextRefs?: ComposerContextRef[];
   conversationId?: string;
   replace?: boolean;
+  caretOffset?: number;
 };
 
 export function dispatchFillChatComposer(
   text: string,
   attachments?: WireAttachment[],
   contextRefs?: ComposerContextRef[],
-  options?: Pick<FillChatComposerDetail, 'conversationId' | 'replace'>,
+  options?: Pick<FillChatComposerDetail, 'conversationId' | 'replace' | 'caretOffset'>,
 ): void {
   window.dispatchEvent(
     new CustomEvent<FillChatComposerDetail>(FILL_CHAT_COMPOSER_EVENT, {

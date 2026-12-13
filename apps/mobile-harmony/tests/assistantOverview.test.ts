@@ -23,6 +23,7 @@ import {
   assistantNewTaskPrompt,
   assistantPromptNeedsAttention,
   assistantTaskStarterPrompts,
+  resolveAssistantPromptCaretOffset,
   countFollowingBadge,
   parseAutonomyPromotionsPage,
   parseFocusRulesPage,
@@ -229,6 +230,12 @@ it('builds exact chat-first creation and adjustment prompts in zh and en', () =>
 
   expect(assistantAddFocusRulePrompt('zh-CN')).toBe('以后重点帮我盯着「」相关的动态');
   expect(assistantAddFocusRulePrompt('en-US')).toBe('Keep a close watch on updates about "" for me');
+
+  expect(resolveAssistantPromptCaretOffset(assistantNewFollowUpPrompt('zh-CN'))).toBe('帮我持续跟进一下「'.length);
+  expect(resolveAssistantPromptCaretOffset(assistantNewFollowUpPrompt('en-US'))).toBe('Keep following up on "'.length);
+  expect(resolveAssistantPromptCaretOffset(assistantAddFocusRulePrompt('zh-CN'))).toBe('以后重点帮我盯着「'.length);
+  expect(resolveAssistantPromptCaretOffset(assistantAddFocusRulePrompt('en-US'))).toBe('Keep a close watch on updates about "'.length);
+  expect(resolveAssistantPromptCaretOffset(assistantNewSchedulePrompt('zh-CN'))).toBeUndefined();
 
   expect(assistantTaskStarterPrompts('zh-CN')).toHaveLength(2);
   expect(assistantTaskStarterPrompts('en-US')).toHaveLength(2);

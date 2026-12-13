@@ -286,6 +286,18 @@ export function assistantAddFocusRulePrompt(language: string): string {
     : 'Keep a close watch on updates about "" for me';
 }
 
+export function resolveAssistantPromptCaretOffset(prompt: string): number | undefined {
+  const pairs: string[] = ['「」', '""'];
+  let earliest = -1;
+  for (let i = 0; i < pairs.length; i++) {
+    const index = prompt.indexOf(pairs[i]);
+    if (index >= 0 && (earliest < 0 || index < earliest)) {
+      earliest = index;
+    }
+  }
+  return earliest >= 0 ? earliest + 1 : undefined;
+}
+
 export function assistantTaskStarterPrompts(language: string): string[] {
   if (isZhLanguage(language)) {
     return [

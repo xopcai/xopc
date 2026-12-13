@@ -212,7 +212,10 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
   const resetEditor = useCallback(
     (opts?: ResetEditorOptions) => {
       const nextText = opts?.nextText ?? '';
-      const caretOffset = opts?.caretOffset ?? nextText.length;
+      const rawCaretOffset = opts?.caretOffset ?? nextText.length;
+      const caretOffset = Number.isFinite(rawCaretOffset)
+        ? Math.max(0, Math.min(Math.trunc(rawCaretOffset), nextText.length))
+        : nextText.length;
 
       setValue(nextText);
       onValueChangeRef.current?.(nextText);
@@ -223,9 +226,9 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
 
       const el = editorRef.current;
       if (el) {
+        if (opts?.focus) el.focus({ preventScroll: true });
         applyWireToEditor(el, nextText, caretOffset, capabilities, currentExternalTokens());
         syncComposerPlaceholderClass(el, nextText);
-        if (opts?.focus) el.focus({ preventScroll: true });
       }
       adjustHeight();
     },
@@ -359,8 +362,15 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
       if (d.conversationId !== undefined && d.conversationId !== options.conversationId) return;
       if (d.replace !== false) onExternalTextReplace?.(d);
       const draft = valueRef.current;
-      const nextText = d.replace === false && draft ? `${draft}\n\n${d.text}` : d.text;
-      resetEditor({ nextText, focus: true });
+      const appended = d.replace === false && Boolean(draft);
+      const nextText = appended ? `${draft}\n\n${d.text}` : d.text;
+      const clampedOffset = typeof d.caretOffset === 'number' && Number.isFinite(d.caretOffset)
+        ? Math.max(0, Math.min(Math.trunc(d.caretOffset), d.text.length))
+        : undefined;
+      const caretOffset = clampedOffset !== undefined
+        ? (appended ? draft.length + 2 + clampedOffset : clampedOffset)
+        : undefined;
+      resetEditor({ nextText, caretOffset, focus: true });
     };
     window.addEventListener(FILL_CHAT_COMPOSER_EVENT, handler);
     return () => window.removeEventListener(FILL_CHAT_COMPOSER_EVENT, handler);

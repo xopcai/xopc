@@ -493,8 +493,8 @@ internal fun AssistantOverviewContent(
               Row(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .padding(vertical = 2.dp),
-                horizontalArrangement = Arrangement.End,
+                  .padding(top = 2.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 ChatFirstActionPill(

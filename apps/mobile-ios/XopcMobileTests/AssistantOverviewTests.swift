@@ -118,11 +118,28 @@ struct AssistantOverviewTests {
         #expect(state.path(for: .ada).isEmpty)
         let handoff = state.assistantDraftHandoff
         #expect(handoff?.text == "帮我完成一件事：")
+        #expect(handoff?.caretOffset == nil)
 
         if let id = handoff?.id {
             state.consumeAssistantDraftHandoff(id: id)
         }
         #expect(state.assistantDraftHandoff == nil)
+
+        let zhFollowUp = AssistantOverviewDrafts.newFollowUp(locale: Locale(identifier: "zh-Hans"))
+        state.handoffAssistantDraft(zhFollowUp)
+        #expect(state.assistantDraftHandoff?.text == zhFollowUp)
+        #expect(state.assistantDraftHandoff?.caretOffset == "帮我持续跟进一下「".utf16.count)
+
+        let enFollowUp = AssistantOverviewDrafts.newFollowUp(locale: Locale(identifier: "en"))
+        #expect(AssistantOverviewDrafts.caretOffset(for: enFollowUp) == "Keep following up on \"".utf16.count)
+        #expect(
+            AssistantOverviewDrafts.caretOffset(for: AssistantOverviewDrafts.addFocusRule(locale: Locale(identifier: "zh-Hans")))
+                == "以后重点帮我盯着「".utf16.count
+        )
+        #expect(
+            AssistantOverviewDrafts.caretOffset(for: AssistantOverviewDrafts.addFocusRule(locale: Locale(identifier: "en")))
+                == "Keep a close watch on updates about \"".utf16.count
+        )
     }
 }
 

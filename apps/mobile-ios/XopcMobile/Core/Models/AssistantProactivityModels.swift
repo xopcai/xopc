@@ -3,10 +3,12 @@ import Foundation
 struct AssistantDraftHandoff: Identifiable, Equatable, Sendable {
     let id: UUID
     let text: String
+    let caretOffset: Int?
 
-    init(id: UUID = UUID(), text: String) {
+    init(id: UUID = UUID(), text: String, caretOffset: Int? = nil) {
         self.id = id
         self.text = text
+        self.caretOffset = caretOffset
     }
 }
 
@@ -280,6 +282,20 @@ enum AssistantOverviewDrafts {
         isChinese(locale)
             ? "以后重点帮我盯着「」相关的动态"
             : "Keep a close watch on updates about \"\" for me"
+    }
+
+    static func caretOffset(for prompt: String) -> Int? {
+        let pairs = ["「」", "\"\""]
+        var earliest: String.Index?
+        for pair in pairs {
+            if let range = prompt.range(of: pair),
+               earliest == nil || range.lowerBound < earliest!
+            {
+                earliest = range.lowerBound
+            }
+        }
+        guard let start = earliest else { return nil }
+        return prompt.index(after: start).utf16Offset(in: prompt)
     }
 
     static func adjustFollowUp(title: String, locale: Locale) -> String {
