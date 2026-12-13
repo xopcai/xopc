@@ -18,7 +18,8 @@ export const sessionInteractionPolicySchema = z.object({
 }).strict();
 export type SessionInteractionPolicy = z.infer<typeof sessionInteractionPolicySchema>;
 
-export const sessionInteractionPolicies = () => new DurableState<SessionInteractionPolicy>('session-interaction-policy');
+type StoredInteractionPolicy = SessionInteractionPolicy & { approvalTierExplicit?: true };
+export const sessionInteractionPolicies = () => new DurableState<StoredInteractionPolicy>('session-interaction-policy');
 
 const approvalTierPreferenceState = () => new DurableState<ApprovalTier>('session-approval-tier-preference');
 let lastApprovalTierFallback: ApprovalTier = DEFAULT_APPROVAL_TIER;
@@ -48,10 +49,11 @@ export function resolveEffectiveApprovalTier(policy: Pick<SessionInteractionPoli
 }
 
 export function getSessionInteractionPolicy(conversationId: string): SessionInteractionPolicy {
-  const stored = isXopcDatabaseOpen() ? sessionInteractionPolicies().get(conversationId) : undefined;
+  const policy = isXopcDatabaseOpen() ? sessionInteractionPolicies().get(conversationId) : undefined;
+  const { approvalTierExplicit: _explicit, ...stored }: Partial<StoredInteractionPolicy> = policy ?? {};
   return {
-    ...(stored ?? { mode: 'default', access: 'configured' }),
-    approvalTier: stored?.approvalTier ?? (
+    mode: 'default', access: 'configured', ...stored,
+    approvalTier: stored.approvalTier ?? (
       isXopcDatabaseOpen() && readCurrentTranscriptId(getXopcDatabase().db, conversationId)
         ? DEFAULT_APPROVAL_TIER
         : getLastSelectedApprovalTier()
@@ -61,7 +63,7 @@ export function getSessionInteractionPolicy(conversationId: string): SessionInte
 
 export function initializeSessionApprovalTier(conversationId: string): void {
   const tier = getLastSelectedApprovalTier();
-  // Implicit Auto preserves the configured permission mode of external agents.
+  // Remember the inherited preference without treating it as a per-session override.
   if (tier === DEFAULT_APPROVAL_TIER) return;
   const policies = sessionInteractionPolicies();
   const stored = policies.get(conversationId);

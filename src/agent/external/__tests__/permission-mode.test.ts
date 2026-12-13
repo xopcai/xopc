@@ -8,7 +8,7 @@ import {
   setLastSelectedApprovalTier,
   setSessionInteractionPolicy,
 } from '../../session/interaction-policy.js';
-import { resetApprovalTierPreferenceForTest } from '../../session/interaction-policy-state.js';
+import { initializeSessionApprovalTier, resetApprovalTierPreferenceForTest } from '../../session/interaction-policy-state.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../../storage/sqlite/connection.js';
 import { resolveExternalPermissionMode } from '../permission-mode.js';
 
@@ -78,6 +78,24 @@ describe('resolveExternalPermissionMode', () => {
         execution: { permissionMode: 'ask' },
       }),
     ).toBe('full_access');
+  });
+
+  it('keeps inherited full access below the agent ceiling until an explicit session selection', () => {
+    root = mkdtempSync(join(tmpdir(), 'xopc-ext-perm-inherited-'));
+    openXopcDatabase({ path: join(root, 'xopc.db') });
+    setLastSelectedApprovalTier('full');
+    const conversationId = 'inherited';
+    initializeSessionApprovalTier(conversationId);
+    const effective = () => resolveExternalPermissionMode({
+      conversationId, sessionPolicy: getSessionInteractionPolicy(conversationId), execution: { permissionMode: 'ask' },
+    });
+    expect(getSessionInteractionPolicy(conversationId).approvalTier).toBe('full');
+    expect(effective()).toBe('ask');
+    setSessionInteractionPolicy(conversationId, { mode: 'default', access: 'configured', network: true });
+    expect(effective()).toBe('ask');
+    setSessionInteractionPolicy(conversationId, { mode: 'default', access: 'configured', approvalTier: 'full' });
+    expect(effective()).toBe('full_access');
+    expect(getSessionInteractionPolicy(conversationId)).not.toHaveProperty('approvalTierExplicit');
   });
 
   it('always tightens to ask in plan or read-only mode regardless of approvalTier or agent config', () => {

@@ -37,11 +37,10 @@ export function resolveExternalPermissionMode(params: {
   if (sessionPolicy.mode === 'plan' || sessionPolicy.access === 'read-only') {
     return 'ask';
   }
-  const explicitSessionTier = isXopcDatabaseOpen()
-    ? sessionInteractionPolicies().get(conversationId)?.approvalTier
-    : undefined;
-  if (explicitSessionTier) {
-    return mapApprovalTierToExternalPermissionMode(explicitSessionTier);
+  const stored = isXopcDatabaseOpen() ? sessionInteractionPolicies().get(conversationId) : undefined;
+  // Historical records have no provenance. Never infer an override from a copied preference.
+  if (stored?.approvalTierExplicit && stored.approvalTier && stored.approvalTier === sessionPolicy.approvalTier) {
+    return mapApprovalTierToExternalPermissionMode(stored.approvalTier);
   }
   const effectiveTier = resolveEffectiveApprovalTier(sessionPolicy);
   const tierMode = mapApprovalTierToExternalPermissionMode(effectiveTier);

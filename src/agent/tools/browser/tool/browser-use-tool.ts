@@ -36,7 +36,7 @@ import { BrowserUseSchema, browserUseInputError, decodeBrowserUseInput, type Bro
 export interface CreateBrowserUseToolDeps {
   getSetupService?: () => import('../../../../browser/setup/service.js').BrowserSetupService | undefined;
   getAgentId?: () => string;
-  getRuntime: (preferredTarget?: BrowserPreferredTarget) => BrowserRuntime;
+  getRuntime: (preferredTarget?: BrowserPreferredTarget, close?: { sessionId?: string }) => BrowserRuntime;
   getTaskId: () => string;
   getReadiness?: (preferredTarget?: BrowserPreferredTarget) => Promise<BrowserNotReadyError | null>;
   getWorkflowStore?: () => BrowserWorkflowStore;
@@ -134,7 +134,8 @@ export function createBrowserUseTool(
     signal?: AbortSignal,
   ): Promise<BrowserControlResult> {
     const taskId = deps.getTaskId();
-    const setupService = deps.getSetupService?.();
+    const setupService = input.action === 'close' && runtime.getActivityDriver?.() === 'device'
+      ? undefined : deps.getSetupService?.();
     const verification = setupService?.beforeAction(taskId, deps.getAgentId?.() ?? '', input);
     const result = await runtime.execute(verification?.taskKey ?? taskId, verification?.input ?? input, signal);
     if (verification) setupService!.afterAction(verification.setupId, verification.attemptId, verification.input, result);
@@ -153,7 +154,9 @@ export function createBrowserUseTool(
       const preferredTarget = browserDelegateContext.getStore()?.browserTarget ?? params.browserTarget;
       const resolveRuntime = () => {
         try {
-          return { runtime: deps.getRuntime(preferredTarget) };
+          return { runtime: params.action === 'close'
+            ? deps.getRuntime(preferredTarget, { sessionId: params.sessionId })
+            : deps.getRuntime(preferredTarget) };
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           return {
@@ -392,8 +395,8 @@ export function createBrowserUseTool(
           },
         };
       }
-      const readiness = await deps.getReadiness?.(preferredTarget);
-      if (readiness && input?.action !== 'close') {
+      const readiness = input?.action === 'close' ? null : await deps.getReadiness?.(preferredTarget);
+      if (readiness) {
         return {
           content: [{ type: 'text', text: `Browser is not ready: ${readiness.hint.detail || readiness.hint.reason}. Open Settings → Browser.` }],
           details: { ok: false, kind: 'browser_setup_required', hint: readiness.hint },

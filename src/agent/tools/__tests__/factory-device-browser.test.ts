@@ -436,11 +436,57 @@ it('reuses an active default built-in session on browserTarget=builtin and block
   const blockedSwitch = await tool.execute('call-chrome', { action: 'observe', visual: 'never', browserTarget: 'chrome' });
   expect(JSON.stringify(blockedSwitch.content)).toContain('Close the built-in session before switching to Chrome');
 
-  await factory.closeBrowserPageForSession(convId);
+  createConversation({ agentId: 'main', channel: 'webchat', chatId: 'late' }, '/tmp/xopc-builtin-reuse-factory', convId);
+  const device = createDevice({
+    displayName: 'Chrome', platform: 'chrome', extensionId: 'b'.repeat(32),
+    publicKeyJwk: { kty: 'EC', crv: 'P-256', x: 'test-x', y: 'test-y' },
+    scopes: DEFAULT_BROWSER_EXTENSION_SCOPES,
+  });
+  setBrowserTabBinding({
+    conversationId: convId, endpointId: chromeEndpoint.endpointId, principalId: device.id,
+    tabId: '7', windowId: '1', documentId: 'doc', urlOrigin: 'https://example.com', mode: 'act',
+  });
+  const closed = await tool.execute('close', { action: 'close', sessionId: firstSessionId });
+  expect(closed.details).toMatchObject({ ok: true });
+  expect(factory.hasBrowserSessions()).toBe(false);
   const afterClose = await tool.execute('call-chrome-after-close', { action: 'observe', visual: 'never', browserTarget: 'chrome' });
   expect(afterClose.details).toMatchObject({ ok: true, receipt: { observation: { title: 'via-extension' } } });
 
   await factory.shutdownBrowser();
+});
+
+it.each(['cdp', 'remote'] as const)('never reuses an active %s session as builtin', async kind => {
+  vi.mocked(createBrowserDriver).mockReset().mockImplementation(async () => ({
+    kind: 'playwright', activityDriver: kind,
+    connect: vi.fn(), disconnect: vi.fn(), createSession: vi.fn(), closeSession: vi.fn(),
+    observe: vi.fn(async (sessionId: string) => ({
+      sessionId, tabId: '7', revision: 1, documentId: 'doc', url: 'https://example.com/', title: kind,
+      nodes: [], changes: { added: [], changed: [], removed: [] },
+    })),
+  }) as never);
+  vi.mocked(checkBrowserReadiness).mockReset().mockResolvedValue(null);
+  const driver = kind === 'cdp' ? { kind, endpoint: 'ws://127.0.0.1:9222' } : { kind, provider: 'browserbase' };
+  const config = ConfigSchema.parse({ browser: { enabled: true, driver } });
+  const conversationId = randomUUID();
+  const factory = new AgentToolsFactory({
+    workspace: '/tmp/xopc-remote-browser', bus: {} as never, getConfig: () => config,
+    getCurrentContext: () => ({ conversationId, origin: { type: 'gateway' } }) as never,
+  });
+  try {
+    const tool = factory.createCoreTools({ conversationId }).find(tool => tool.name === 'browser_use')!;
+    const first = await tool.execute('observe', { action: 'observe', visual: 'never' });
+    expect(first.details).toMatchObject({ ok: true });
+    const blocked = await tool.execute('builtin', { action: 'observe', visual: 'never', browserTarget: 'builtin' });
+    expect(JSON.stringify(blocked.content)).toContain('Close the current remote or CDP');
+    expect(createBrowserDriver).toHaveBeenCalledTimes(1);
+    expect((await tool.execute('close', { action: 'close' })).details).toMatchObject({ ok: true });
+    expect(factory.hasBrowserSessions()).toBe(false);
+    const driverInstance = await vi.mocked(createBrowserDriver).mock.results[0]!.value;
+    expect((await tool.execute('close-again', { action: 'close' })).details).toMatchObject({ ok: true });
+    expect(driverInstance.createSession).toHaveBeenCalledTimes(1);
+  } finally {
+    await factory.shutdownBrowser();
+  }
 });
 
 it('blocks switching from an active default Chrome extension session to builtin until closed', async () => {
