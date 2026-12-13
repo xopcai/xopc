@@ -568,4 +568,46 @@ class MobileTabNavigationTest {
     registry.remove(token)
     assertFalse(registry.contains(androidx.compose.ui.geometry.Offset(100f, 50f)))
   }
+
+  @Test
+  fun homeScreenSessionChatDisablesBackHandlerSoSystemBackExitsApp() {
+    // Conversations home screen with its root SessionChat must NOT intercept system Back.
+    val home = MobileNavSnapshot().openOrdinaryChat(conversationId = "chat-home", title = "Home")
+    assertTrue(home.isAtRoot)
+    assertEquals(1, home.activeStack.size)
+    assertFalse(home.canHandleBack(isPaired = true, hasTransientUi = false))
+    assertEquals(BackAction.SystemBack, home.handleBack(hasTransientUi = false).action)
+
+    // Sidebar or transient UI on home DOES intercept Back.
+    assertTrue(home.canHandleBack(isPaired = true, hasTransientUi = true))
+    assertTrue(home.canHandleBack(isPaired = true, hasTransientUi = false, sidebarOpenOverride = true))
+    assertTrue(home.setSidebarOpen(true).canHandleBack(isPaired = true, hasTransientUi = false))
+
+    // Pushing an L1 route on top of root SessionChat intercepts Back, and popping returns to exitable root.
+    val pushed = home.push(MobileRoute.SessionFiles("chat-home"))
+    assertFalse(pushed.isAtRoot)
+    assertTrue(pushed.canHandleBack(isPaired = true, hasTransientUi = false))
+    val popped = pushed.handleBack(hasTransientUi = false)
+    assertEquals(BackAction.PoppedRoute(MobileRoute.SessionFiles("chat-home")), popped.action)
+    assertFalse(popped.state.canHandleBack(isPaired = true, hasTransientUi = false))
+
+    // All other tab roots also disable BackHandler so system Back exits.
+    for (tab in listOf(MobileTab.Ada, MobileTab.Workbench, MobileTab.Notes, MobileTab.Library, MobileTab.More)) {
+      val tabRoot = MobileNavSnapshot(selectedTab = tab)
+      assertFalse("Root of ${tab.key} must allow system back", tabRoot.canHandleBack(isPaired = true, hasTransientUi = false))
+    }
+
+    // Unpaired root allows system Back; pushed Settings("add") intercepts Back.
+    val unpairedRoot = MobileNavSnapshot()
+    assertFalse(unpairedRoot.canHandleBack(isPaired = false, hasTransientUi = false))
+    assertTrue(unpairedRoot.push(MobileRoute.Settings("add")).canHandleBack(isPaired = false, hasTransientUi = false))
+
+    // Architecture guard: MainScreen must delegate BackHandler enabled state to navState.canHandleBack.
+    val mainScreenFile = listOf(
+      File("src/main/java/ai/xopc/mobile/ui/main/MainScreen.kt"),
+      File("app/src/main/java/ai/xopc/mobile/ui/main/MainScreen.kt"),
+    ).first { it.isFile }
+    val mainScreen = mainScreenFile.readText()
+    assertTrue("MainScreen must use navState.canHandleBack", mainScreen.contains("navState.canHandleBack("))
+  }
 }

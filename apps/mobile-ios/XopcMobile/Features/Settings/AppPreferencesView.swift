@@ -9,8 +9,11 @@ struct AppSettingsView: View {
     let assistantError: String?
     let onOpenAssistant: () -> Void
     let onAssistantSaved: (AssistantRecord) -> Void
+    var onCacheCleared: (MobileCacheClearResult) -> Void = { _ in }
     @Environment(\.locale) private var locale
     @AppStorage(ChatAppearance.collapseLongMessagesKey) private var collapseLongMessages = ChatAppearance.defaultCollapseLongMessages
+    @State private var cacheTotalBytes: Int64?
+    @State private var scanningCache = false
 
     var body: some View {
         List {
@@ -59,6 +62,25 @@ struct AppSettingsView: View {
                 } label: {
                     Label("文件", systemImage: "folder")
                 }
+                NavigationLink {
+                    SettingsSectionView(configuration: configuration, section: .storage) { result in
+                        cacheTotalBytes = result.remainingBytes
+                        onCacheCleared(result)
+                    }
+                } label: {
+                    LabeledContent {
+                        if let cacheTotalBytes {
+                            Text(MobileCacheFormatter.formatBytes(cacheTotalBytes))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        } else {
+                            StorageSkeletonBar(width: 52, height: 14)
+                        }
+                    } label: {
+                        Label(AppLocalization.string("settings_storage_cache", locale: locale), systemImage: "internaldrive")
+                    }
+                }
+                .accessibilityIdentifier("settings-storage")
             }
             Section("偏好设置") {
                 NavigationLink {
@@ -92,18 +114,33 @@ struct AppSettingsView: View {
         }
         .listSectionSpacing(16)
         .mobilePageTitle(Text(verbatim: AppLocalization.string("设置", locale: locale)))
+        .onAppear {
+            Task { await refreshCacheSummary() }
+        }
+    }
+
+    @MainActor
+    private func refreshCacheSummary() async {
+        guard !scanningCache else { return }
+        scanningCache = true
+        defer { scanningCache = false }
+        let snapshot = await MobileCacheManager.shared.scanUsage()
+        guard !Task.isCancelled else { return }
+        cacheTotalBytes = snapshot.totalBytes
     }
 }
 
 struct SettingsSectionView: View {
     let configuration: GatewayConfiguration
     let section: MobileSettingsSection
+    var onCacheCleared: (MobileCacheClearResult) -> Void = { _ in }
 
     var body: some View {
         switch section {
         case .language: LanguageSettingsView()
         case .appearance: AppearanceSettingsView()
         case .notifications: NotificationSettingsView(configuration: configuration)
+        case .storage: StorageSettingsView(onCacheCleared: onCacheCleared)
         case .about: AboutView()
         }
     }

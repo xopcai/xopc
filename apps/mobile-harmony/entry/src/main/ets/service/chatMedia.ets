@@ -9,6 +9,14 @@ import { XopcHttpError } from './transport';
 import { CHAT_MEDIA_LIMIT, chatMediaSource } from '../common/chatMediaSource';
 import { downloadGatewayMediaFile, gatewayMediaPlaybackUrl, removeGeneratedMediaFile } from './generatedMediaFile';
 import { normalizedFileMimeType } from '../common/filePreview';
+import {
+  CHAT_MEDIA_MAX_DISK_BYTES,
+  MobileCacheFileEntry,
+  OPEN_FILES_MAX_AGE_MS,
+  OPEN_FILES_MAX_COUNT,
+  selectChatMediaLruEvictions,
+  selectOpenFilesEvictions,
+} from '../common/mobileCacheCore';
 import { XopcFileSpaceResult, XopcFileResult } from '../model/files';
 
 interface XopcChatMediaHeaders { Authorization: string; }
@@ -19,11 +27,101 @@ const mediaPending = new Map<string, Promise<ArrayBuffer>>();
 let mediaCacheRevision: number = -1;
 let mediaCacheGeneration: number = 0;
 let mediaCacheSize: number = 0;
-const CHAT_MEDIA_DISK_DIRECTORY: string = 'xopc-chat-media';
+export const CHAT_MEDIA_DISK_DIRECTORY: string = 'xopc-chat-media';
+export const CHAT_OPEN_FILES_DIRECTORY: string = 'xopc-open-files';
 const CHAT_MEDIA_DISK_FILE_LIMIT: number = 4 * 1024 * 1024;
+const PRUNE_THROTTLE_MS: number = 30 * 1000;
+let lastChatMediaPruneMs: number = 0;
+let lastOpenFilesPruneMs: number = 0;
+
+export function hasChatMediaMemoryCache(): boolean {
+  return mediaCache.size > 0;
+}
 
 export function clearChatMediaCache(): void {
   mediaCache.clear(); mediaPending.clear(); mediaCacheSize = 0; mediaCacheGeneration++;
+}
+
+function normalizeStatMtimeMs(mtime: number): number {
+  return mtime > 100000000000 ? mtime : mtime * 1000;
+}
+
+export async function pruneChatMediaDiskCache(context: common.Context | undefined): Promise<void> {
+  const cacheDir = context?.cacheDir || '';
+  if (!cacheDir) return;
+  const directory = cacheDir + '/' + CHAT_MEDIA_DISK_DIRECTORY;
+  try {
+    const names = await fs.listFile(directory);
+    if (!names || names.length === 0) return;
+    const entries: MobileCacheFileEntry[] = [];
+    for (const name of names) {
+      const fullPath = directory + '/' + name;
+      try {
+        const info = await fs.stat(fullPath);
+        if (info.isDirectory()) continue;
+        entries.push({ path: fullPath, size: Math.max(0, info.size), mtimeMs: normalizeStatMtimeMs(info.mtime) });
+      } catch (_) {}
+    }
+    const victims = selectChatMediaLruEvictions(entries, CHAT_MEDIA_MAX_DISK_BYTES);
+    for (const victim of victims) {
+      try { await fs.unlink(victim.path); } catch (_) {}
+    }
+  } catch (_) {}
+}
+
+export async function pruneOpenFilesDiskCache(context: common.Context | undefined): Promise<void> {
+  const cacheDir = context?.cacheDir || '';
+  if (!cacheDir) return;
+  const directory = cacheDir + '/' + CHAT_OPEN_FILES_DIRECTORY;
+  try {
+    const names = await fs.listFile(directory);
+    if (!names || names.length === 0) return;
+    const entries: MobileCacheFileEntry[] = [];
+    const isDirMap = new Map<string, boolean>();
+    for (const name of names) {
+      const fullPath = directory + '/' + name;
+      try {
+        const info = await fs.stat(fullPath);
+        const dir = info.isDirectory();
+        isDirMap.set(fullPath, dir);
+        let latestMtime = normalizeStatMtimeMs(info.mtime);
+        let size = dir ? 0 : Math.max(0, info.size);
+        if (dir) {
+          const children = await fs.listFile(fullPath);
+          for (const child of children) {
+            try {
+              const childInfo = await fs.stat(fullPath + '/' + child);
+              const childMtime = normalizeStatMtimeMs(childInfo.mtime);
+              if (childMtime > latestMtime) latestMtime = childMtime;
+              if (!childInfo.isDirectory()) size += Math.max(0, childInfo.size);
+            } catch (_) {}
+          }
+        }
+        entries.push({ path: fullPath, size, mtimeMs: latestMtime });
+      } catch (_) {}
+    }
+    const victims = selectOpenFilesEvictions(entries, Date.now(), OPEN_FILES_MAX_COUNT, OPEN_FILES_MAX_AGE_MS);
+    for (const victim of victims) {
+      try {
+        if (isDirMap.get(victim.path) === true) await fs.rmdir(victim.path);
+        else await fs.unlink(victim.path);
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+
+function scheduleChatMediaDiskPrune(context: common.Context | undefined): void {
+  const nowMs = Date.now();
+  if (nowMs - lastChatMediaPruneMs < PRUNE_THROTTLE_MS) return;
+  lastChatMediaPruneMs = nowMs;
+  void pruneChatMediaDiskCache(context).catch((): void => {});
+}
+
+function scheduleOpenFilesDiskPrune(context: common.Context | undefined): void {
+  const nowMs = Date.now();
+  if (nowMs - lastOpenFilesPruneMs < PRUNE_THROTTLE_MS) return;
+  lastOpenFilesPruneMs = nowMs;
+  void pruneOpenFilesDiskCache(context).catch((): void => {});
 }
 
 function chatMediaIdentity(file: XopcHistoryMedia, conversationId: string): string {
@@ -80,6 +178,7 @@ async function writeChatMediaDiskCache(context: common.Context | undefined, file
   try {
     output = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
     if (await fs.write(output.fd, bytes) !== bytes.byteLength) throw new Error('INCOMPLETE_MEDIA_CACHE_WRITE');
+    scheduleChatMediaDiskPrune(context);
   } catch (_error) {
     try { await fs.unlink(path); } catch (_) {}
   } finally { if (output) { try { await fs.close(output); } catch (_) {} } }
@@ -250,6 +349,9 @@ export async function openChatMedia(context: common.UIAbilityContext, file: Xopc
   const uri = fileUri.getUriFromPath(path);
   const want: Want = { action: 'ohos.want.action.viewData', uri, type: normalizedFileMimeType(file.name, file.mimeType),
     flags: wantConstant.Flags.FLAG_AUTH_READ_URI_PERMISSION };
-  try { await context.startAbility(want); }
+  try {
+    await context.startAbility(want);
+    scheduleOpenFilesDiskPrune(context);
+  }
   catch (error) { try { await fs.unlink(path); } catch (_) {} throw error as Error; }
 }

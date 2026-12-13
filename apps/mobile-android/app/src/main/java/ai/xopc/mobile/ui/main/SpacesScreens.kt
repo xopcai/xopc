@@ -118,7 +118,7 @@ internal fun SpaceContainerScreen(
   val isDark = isSystemInDarkTheme()
   val coroutineScope = rememberCoroutineScope()
   val accountScope = remember(profile.gatewayId, profile.deviceId) { "${profile.gatewayId}_${profile.deviceId}" }
-  val bundleCache = remember(context) { SpaceBundleCache(File(context.filesDir, "xopc-space-bundles")) }
+  val bundleCache = remember(context) { SpaceBundleCache.shared(context) }
   val recordsStore = remember(context) { AndroidSqliteSpaceOfflineRecordsStore(context) }
 
   var entryUrl by remember(space.id, space.activeReleaseId) { mutableStateOf<String?>(null) }
@@ -1162,7 +1162,7 @@ internal fun SpacesHubScreen(
               try {
                 spacesAccess.removeStoreApp(profile, target.id, deleteRecords = false)
                 withContext(Dispatchers.IO) {
-                  runCatching { SpaceBundleCache(File(context.filesDir, "xopc-space-bundles")).removeExtension(accountScope, target.extensionId) }
+                  runCatching { SpaceBundleCache.shared(context).removeExtension(accountScope, target.extensionId) }
                   runCatching { AndroidSqliteSpaceOfflineRecordsStore(context).purgeExtension(accountScope, target.extensionId) }
                 }
                 pendingRemoveSpace = null

@@ -50,6 +50,10 @@ export function cachedCapabilityIcon(origin: string, path: string): string {
   return iconCache.get(origin + path) ?? '';
 }
 
+export function hasCapabilityIconCache(): boolean {
+  return iconCache.size > 0;
+}
+
 export function clearCapabilityIconCache(): void {
   iconCache.clear();
 }

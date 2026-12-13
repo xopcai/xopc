@@ -1,5 +1,6 @@
 import { XopcHistory } from '../model/chat';
 import { historyRows } from '../common/chatProtocol';
+import { MobileCacheHistoryStats } from '../common/mobileCacheCore';
 import { XopcSecureStore, utf8 } from './secureStore';
 
 interface XopcCachedHistoryHead { gatewayId: string; conversationId: string; page: XopcHistory; }
@@ -26,6 +27,8 @@ export interface XopcChatHistoryDatabase {
   writePage(gatewayId: string, conversationId: string, transcriptId: string, before: string, payload: string, sizeBytes: number, updatedAt: number): Promise<void>;
   deletePage(gatewayId: string, conversationId?: string, transcriptId?: string, before?: string): Promise<void>;
   listPageMeta(): Promise<XopcHistoryCacheRowMeta[]>;
+  clearAll?(): Promise<void>;
+  rowCount?(): Promise<number>;
 }
 
 const CACHE_KEY: string = 'chat-history-heads.compact.v1';
@@ -200,6 +203,58 @@ export class XopcChatHistoryCache {
         || (conversationId !== undefined && entry.conversationId !== conversationId));
       await this.store.write(CACHE_KEY, JSON.stringify(retained));
       await this.store.write(PAGE_CACHE_KEY, JSON.stringify(retainedPages));
+    });
+  }
+
+  stats(): Promise<MobileCacheHistoryStats> {
+    return this.serialize(async (): Promise<MobileCacheHistoryStats> => {
+      if (this.database) {
+        if (this.database.rowCount) {
+          const totalRows = await this.database.rowCount();
+          if (totalRows <= 0) {
+            return { isEmpty: true, estimatedPayloadBytes: 0 };
+          }
+        }
+        const heads = await this.database.listHeadMeta();
+        const pages = await this.database.listPageMeta();
+        if (heads.length === 0 && pages.length === 0) {
+          return { isEmpty: true, estimatedPayloadBytes: 0 };
+        }
+        let estimated = 0;
+        for (const row of heads) estimated += Math.max(0, row.sizeBytes);
+        for (const row of pages) estimated += Math.max(0, row.sizeBytes);
+        return { isEmpty: false, estimatedPayloadBytes: estimated };
+      }
+      const heads = await this.entries();
+      const pages = await this.pageEntries();
+      if (heads.length === 0 && pages.length === 0) {
+        return { isEmpty: true, estimatedPayloadBytes: 0 };
+      }
+      const rawHeads = await this.store.read(CACHE_KEY) ?? '';
+      const rawPages = await this.store.read(PAGE_CACHE_KEY) ?? '';
+      return { isEmpty: false, estimatedPayloadBytes: utf8(rawHeads).length + utf8(rawPages).length };
+    });
+  }
+
+  clearAll(): Promise<void> {
+    ++this.generation;
+    return this.serialize(async (): Promise<void> => {
+      if (this.database) {
+        if (this.database.clearAll) {
+          await this.database.clearAll();
+        } else {
+          const heads = await this.database.listHeadMeta();
+          for (const row of heads) {
+            await this.database.deleteHead(row.gatewayId, row.conversationId);
+          }
+          const pages = await this.database.listPageMeta();
+          for (const row of pages) {
+            await this.database.deletePage(row.gatewayId, row.conversationId, row.transcriptId, row.before);
+          }
+        }
+      }
+      await this.store.remove(CACHE_KEY);
+      await this.store.remove(PAGE_CACHE_KEY);
     });
   }
 }

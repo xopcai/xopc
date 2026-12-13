@@ -112,6 +112,18 @@ export class XopcChatSessionCache {
       await this.store.write(SESSION_CACHE_KEY, JSON.stringify(retained));
     });
   }
+
+  hasMemoryEntries(): boolean {
+    return this.hot.size > 0;
+  }
+
+  clearAll(): Promise<void> {
+    this.hot.clear();
+    return this.serialize(async (): Promise<void> => {
+      this.hot.clear();
+      await this.store.remove(SESSION_CACHE_KEY);
+    });
+  }
 }
 
 export const chatSessionCache: XopcChatSessionCache = new XopcChatSessionCache();

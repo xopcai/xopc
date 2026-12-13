@@ -267,6 +267,12 @@ final class AppState {
             connectionStorageError = nil
         } catch { connectionStorageError = error.localizedDescription }
     }
+
+    func notifyCacheCleared(_ result: MobileCacheClearResult) {
+        if result.clearedCategories.contains(.chatAndMetadata) {
+            listCacheRevision += 1
+        }
+    }
 }
 
 extension AppState {

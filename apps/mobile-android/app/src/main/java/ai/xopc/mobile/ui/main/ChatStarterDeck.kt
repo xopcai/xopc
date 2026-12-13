@@ -160,6 +160,13 @@ internal class ChatStartersController(
     }
   }
 
+  fun clearCachedSnapshots() {
+    repository.clearAllSnapshots()
+    mutableState.value = mutableState.value.copy(loadedOnce = false)
+  }
+
+  fun hasCachedSnapshots(): Boolean = repository.hasCachedSnapshots()
+
   fun ensureLoaded(
     gatewayId: String,
     locale: String,

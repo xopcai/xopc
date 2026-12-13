@@ -139,6 +139,33 @@ actor SpaceBundleCache {
         try? FileManager.default.removeItem(at: scopeDir)
     }
 
+    func removeAll() {
+        mimeIndexCache.removeAll()
+        entrypointCache.removeAll()
+        if FileManager.default.fileExists(atPath: rootDirectory.path) {
+            try? FileManager.default.removeItem(at: rootDirectory)
+        }
+    }
+
+    func diskUsageBytes() -> Int64 {
+        guard FileManager.default.fileExists(atPath: rootDirectory.path) else { return 0 }
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .isRegularFileKey]
+        guard let enumerator = FileManager.default.enumerator(
+            at: rootDirectory, includingPropertiesForKeys: Array(keys), options: []
+        ) else { return 0 }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            guard let values = try? fileURL.resourceValues(forKeys: keys),
+                  values.isRegularFile == true else { continue }
+            total += Int64(values.fileSize ?? 0)
+        }
+        return total
+    }
+
+    func hasMemoryEntries() -> Bool {
+        !mimeIndexCache.isEmpty || !entrypointCache.isEmpty
+    }
+
     private func cacheKey(scope: String, extensionID: String, releaseID: String) -> String {
         "\(safeSegment(scope))|\(safeSegment(extensionID))|\(safeSegment(releaseID))"
     }

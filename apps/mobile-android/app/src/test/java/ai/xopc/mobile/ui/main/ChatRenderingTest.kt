@@ -349,4 +349,16 @@ class ChatRenderingTest {
     val table = markdownSelectableText("| A | B |\n| --- | --- |\n| 1 | 2 |").text
     assertTrue("Expected table cells, got '$table'", table.contains("A") && table.contains("2"))
   }
+
+  @Test fun scheduleProposalOnlyAssistantMessageRemainsVisibleInTimeline() {
+    val proposal = ai.xopc.mobile.gateway.ChatScheduleProposal(
+      scheduleId = "sched-1",
+      conversationId = "11111111-1111-4111-8111-111111111111",
+      mode = "watch",
+      prompt = "Check CI",
+      schedule = ai.xopc.mobile.gateway.ChatScheduleRule.Interval(15 * 60_000L),
+    )
+    val msg = ConversationMessage("sched-msg", "assistant", "", hasNonTextContent = true, scheduleProposals = listOf(proposal))
+    assertEquals(listOf("sched-msg"), chatPresentationMessages(listOf(msg), emptyList()).map { it.id })
+  }
 }

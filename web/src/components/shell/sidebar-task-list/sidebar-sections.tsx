@@ -245,9 +245,9 @@ export function SidebarProjectSection({
   const { activeDrag, setActiveDrag } = useContext(SidebarDragContext);
   const [isProjectDropTarget, setIsProjectDropTarget] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const unpinnedSessions = excludedConversationIds
-    ? group.sessions.filter((session) => !excludedConversationIds.has(session.key))
-    : group.sessions;
+  const unpinnedSessions = group.sessions.filter(
+    (session) => session.status !== 'pinned' && !excludedConversationIds?.has(session.key),
+  );
   const activeSessionIndex = activeConversationId
     ? unpinnedSessions.findIndex((session) => session.key === activeConversationId)
     : -1;
@@ -527,9 +527,9 @@ export function SidebarInboxSection({
   onReorder: (containerId: string, itemIds: string[]) => void;
   sortable?: boolean;
 }) {
-  const unpinnedSessions = excludedConversationIds
-    ? sessions.filter((session) => !excludedConversationIds.has(session.key))
-    : sessions;
+  const unpinnedSessions = sessions.filter(
+    (session) => session.status !== 'pinned' && !excludedConversationIds?.has(session.key),
+  );
   if (unpinnedSessions.length === 0 && !hasMore) return null;
 
   return (

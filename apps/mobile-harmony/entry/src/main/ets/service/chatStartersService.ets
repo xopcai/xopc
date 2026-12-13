@@ -215,6 +215,16 @@ export class XopcChatStartersService {
     this.writePersistedSnapshot(scope, path, next, nowMs);
   }
 
+  hasCachedSnapshots(): boolean {
+    return this.snapshots.hasEntries();
+  }
+
+  async clearAllCaches(): Promise<void> {
+    // Only clear starter response caches; never touch dismissed starter ids.
+    this.snapshots.clear();
+    await appSettings.removePreferencesByPrefix(CACHE_PREF_PREFIX);
+  }
+
   private async syncAttentionConsumption(cardId: string, action: XopcStarterFeedbackAction): Promise<void> {
     const syncAction = action === 'discussed'
       ? 'consumed'

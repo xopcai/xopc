@@ -91,6 +91,37 @@ export class XopcSettings {
     } catch (_) {}
   }
 
+  private isProtectedPreferenceKey(key: string): boolean {
+    return key === PREFERENCES_KEY
+      || key.startsWith('navigation.')
+      || key.startsWith('sidechat.client.')
+      || key.startsWith('chat.starters.dismissed.');
+  }
+
+  async removePreferencesByPrefix(prefix: string): Promise<number> {
+    const data = this.data;
+    if (!prefix || !data) return 0;
+    try {
+      const all = await data.getAll();
+      const record = all as Record<string, preferences.ValueType>;
+      const keys = Object.keys(record);
+      let removed = 0;
+      for (const key of keys) {
+        if (!key.startsWith(prefix) || this.isProtectedPreferenceKey(key)) continue;
+        await data.delete(key);
+        removed++;
+      }
+      if (removed > 0) {
+        const flushTask = this.navigationWrite.then((): Promise<void> => data.flush());
+        this.navigationWrite = flushTask.catch((): void => {});
+        await flushTask;
+      }
+      return removed;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   private sideChatClientIds: Map<string, string> = new Map<string, string>();
 
   sideChatClientInstanceId(gatewayId: string): string {

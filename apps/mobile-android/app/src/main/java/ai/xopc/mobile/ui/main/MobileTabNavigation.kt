@@ -583,6 +583,21 @@ internal data class MobileNavSnapshot(
   }
 
   /**
+   * Whether the app's unified BackHandler should intercept system Back.
+   * Disabled on every tab root (including Conversations root with its single SessionChat)
+   * when no transient UI or sidebar is open, so Android exits/backgrounds the app cleanly.
+   */
+  fun canHandleBack(
+    isPaired: Boolean,
+    hasTransientUi: Boolean,
+    sidebarOpenOverride: Boolean = sidebarOpen,
+  ): Boolean = if (isPaired) {
+    hasTransientUi || sidebarOpenOverride || !isAtRoot
+  } else {
+    !isAtRoot
+  }
+
+  /**
    * Strict 4-level Back consumption priority:
    * 1. Transient UI (IME / composer action panel / L2 sheet or dialog)
    * 2. Sidebar drawer
@@ -757,6 +772,12 @@ internal class MobileTabNavState(initial: MobileNavSnapshot = MobileNavSnapshot(
     snapshot = result.state
     return result.action
   }
+
+  fun canHandleBack(
+    isPaired: Boolean,
+    hasTransientUi: Boolean,
+    sidebarOpenOverride: Boolean = sidebarOpen,
+  ): Boolean = snapshot.canHandleBack(isPaired, hasTransientUi, sidebarOpenOverride)
 
   fun resetForGatewaySwitch() {
     snapshot = snapshot.resetForGatewaySwitch()

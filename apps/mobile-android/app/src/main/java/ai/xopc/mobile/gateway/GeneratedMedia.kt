@@ -67,6 +67,12 @@ class GeneratedMediaAccess internal constructor(private val gateway: GatewaySess
     snapshots.put(scope, Snapshot(android.os.SystemClock.elapsedRealtime(), items))
   }
 
+  fun clearCache() {
+    snapshots.evictAll()
+  }
+
+  fun hasCachedEntries(): Boolean = snapshots.size() > 0
+
   internal suspend fun list(scope: GeneratedMediaScope, kind: GeneratedMediaKind): List<GeneratedMediaItem> =
     runInterruptible(Dispatchers.IO) {
       val response = JSONObject(request(scope, path(kind, scope.conversationId)))

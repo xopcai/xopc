@@ -170,6 +170,7 @@ export interface SessionListQuery extends SessionDiscoveryQuery {
   updatedAfter?: number;
   updatedBefore?: number;
   includePinned?: boolean;
+  excludePinned?: boolean;
   includeConversationId?: string;
   sortBy?: 'updatedAt' | 'createdAt' | 'messageCount' | 'lastAccessedAt';
   sortOrder?: 'asc' | 'desc';

@@ -590,6 +590,7 @@ internal fun MainScreen(
   modelSettingsAccess: ai.xopc.mobile.gateway.ModelSettingsAccess? = null,
   spaceLibraryAccess: ai.xopc.mobile.gateway.SpaceLibraryAccess? = null,
   spacesAccess: ai.xopc.mobile.gateway.SpacesAccess? = null,
+  cacheManager: ai.xopc.mobile.gateway.MobileCacheManager? = null,
   onUseLibraryFile: suspend (String, ai.xopc.mobile.gateway.LibraryVersion, ai.xopc.mobile.gateway.LibraryOrigin?) -> Unit =
     { _, _, _ -> error("LIBRARY_UNAVAILABLE") },
   onLoadMessageMedia: suspend (String, ConversationMedia) -> ByteArray = { _, _ ->
@@ -981,7 +982,7 @@ internal fun MainScreen(
     onLoadMessageMedia = onLoadMessageMedia,
     messageMediaStreaming = messageMediaStreaming,
     generatedMediaAccess = generatedMediaAccess,
-    modelSettingsAccess = modelSettingsAccess, spaceLibraryAccess = spaceLibraryAccess, spacesAccess = spacesAccess, onUseLibraryFile = onUseLibraryFile,
+    modelSettingsAccess = modelSettingsAccess, spaceLibraryAccess = spaceLibraryAccess, spacesAccess = spacesAccess, cacheManager = cacheManager ?: gatewayVm?.cacheManager, onUseLibraryFile = onUseLibraryFile,
     onSpeechChunk = onSpeechChunk,
     onTranscribeAudio = onTranscribeAudio,
     onCreateVoiceCall = onCreateVoiceCall, onCancelVoiceCall = onCancelVoiceCall,
@@ -1211,6 +1212,7 @@ internal fun MainContent(
   modelSettingsAccess: ai.xopc.mobile.gateway.ModelSettingsAccess? = null,
   spaceLibraryAccess: ai.xopc.mobile.gateway.SpaceLibraryAccess? = null,
   spacesAccess: ai.xopc.mobile.gateway.SpacesAccess? = null,
+  cacheManager: ai.xopc.mobile.gateway.MobileCacheManager? = null,
   onUseLibraryFile: suspend (String, ai.xopc.mobile.gateway.LibraryVersion, ai.xopc.mobile.gateway.LibraryOrigin?) -> Unit =
     { _, _, _ -> error("LIBRARY_UNAVAILABLE") },
   onLoadMessageMedia: suspend (String, ConversationMedia) -> ByteArray = { _, _ ->
@@ -1481,9 +1483,9 @@ internal fun MainContent(
       val targets = currentSpaces.filter { it.extensionId in pinnedIds && it.activeReleaseId != null }
       if (targets.isNotEmpty()) {
         val accountScope = "${profile.gatewayId}_${profile.deviceId}"
-        val cacheDir = java.io.File(voiceContext.filesDir, "xopc-space-bundles")
+        val appContext = voiceContext.applicationContext
         spacesScope.launch(Dispatchers.IO) {
-          val bundleCache = ai.xopc.mobile.gateway.SpaceBundleCache(cacheDir)
+          val bundleCache = ai.xopc.mobile.gateway.SpaceBundleCache.shared(appContext)
           for (space in targets) {
             val releaseId = space.activeReleaseId ?: continue
             if (bundleCache.hasBundle(accountScope, space.extensionId, releaseId)) continue
@@ -1698,7 +1700,7 @@ internal fun MainContent(
       }
       route is MobileRoute.SessionChat -> {
         val cid = route.effectiveConversationId
-        if (cid != null && connection.selectedConversationId != cid) {
+        if (cid != null && cid != "pending-draft" && connection.selectedConversationId != cid) {
           onRestoreConversation(cid)
         }
       }
@@ -2178,11 +2180,11 @@ internal fun MainContent(
   val starterOverlayOpen = isChatRoute && starterDeckState.mode != ChatStarterDeckMode.COLLAPSED
   val hasTransientUi = assistantActionsOpen || messageSearchOpen || musicPlayerOpen ||
     linkedMcp != null || dockSearch.open || starterOverlayOpen
-  val canHandleBack = (isPaired && (
-    hasTransientUi ||
-    sidebar.open ||
-    navState.activeStack.isNotEmpty()
-  )) || (!isPaired && topRoute != null)
+  val canHandleBack = navState.canHandleBack(
+    isPaired = isPaired,
+    hasTransientUi = hasTransientUi,
+    sidebarOpenOverride = sidebar.open,
+  )
   BackHandler(enabled = canHandleBack) {
     if (hasTransientUi) {
       when {
@@ -2207,12 +2209,16 @@ internal fun MainContent(
       }
       return@BackHandler
     }
+    if (sidebar.open) {
+      setSidebarOpen(false)
+      return@BackHandler
+    }
     if (topRoute is MobileRoute.Settings) {
       if (topRoute.section == "gateways" && connection.gatewayBusy) return@BackHandler
       if (topRoute.section == "add" && (connection.pairing || pairingScanning)) return@BackHandler
     }
     when (val action = navState.handleBack(hasTransientUi = false)) {
-      BackAction.ClosedSidebar -> sidebar.open = false
+      BackAction.ClosedSidebar -> setSidebarOpen(false)
       is BackAction.PoppedRoute -> onRoutePopped(action.route)
       BackAction.DismissTransientUi, BackAction.SystemBack -> Unit
     }
@@ -3393,6 +3399,8 @@ internal fun MainContent(
                         onUpdateAssistantProfile, onUploadAssistantAvatar, onLoadAssistantModel, onSaveAssistantModel)
                     },
                     onOpenSharing = { navState.push(MobileRoute.ShareCenter) },
+                    onOpenStorage = { navState.push(MobileRoute.Settings("storage")) },
+                    cacheManager = cacheManager,
                     onOpenAppearance = { navState.push(MobileRoute.Settings("appearance")) },
                     onOpenLanguage = { navState.push(MobileRoute.Settings("language")) },
                     onAppearanceModeChange = onAppearanceModeChange,
@@ -4970,23 +4978,29 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   }
   suspend fun scrollMessagesToBottom(force: Boolean = false) {
     if (jumpJob != null || waitingForUserScrollEnd || olderAnchor != null ||
-      (positionedAtLatest && !followBottom && !force)) return
+      (positionedAtLatest && !followBottom && !force)) {
+      if (!positionedAtLatest && messageListState.layoutInfo.totalItemsCount > 0) {
+        positionedAtLatest = true
+      }
+      return
+    }
     val layout = messageListState.layoutInfo
-    if (layout.viewportSize.height <= 0 || latestRowIndex >= layout.totalItemsCount) return
+    if (layout.viewportSize.height <= 0 || layout.totalItemsCount <= 0) return
+    val targetIndex = latestRowIndex.coerceIn(0, layout.totalItemsCount - 1)
     if (!latestIsVisible(1) || force) {
       val bottomOffset = (layout.viewportEndOffset - bottomChromePx - latestMarkerPx).coerceAtLeast(0)
       if (!positionedAtLatest) {
         // Commit the initial jump before revealing the timeline so frame 1 at index 0 never flashes.
-        messageListState.scrollToItem(latestRowIndex, -bottomOffset)
+        messageListState.scrollToItem(targetIndex, -bottomOffset)
         if (!isSettledAtBottom()) {
           val updated = messageListState.layoutInfo
           val retryOffset = (updated.viewportEndOffset - bottomChromePx - latestMarkerPx).coerceAtLeast(0)
-          if (latestRowIndex < updated.totalItemsCount) {
-            messageListState.scrollToItem(latestRowIndex, -retryOffset)
+          if (updated.totalItemsCount > 0) {
+            messageListState.scrollToItem(latestRowIndex.coerceIn(0, updated.totalItemsCount - 1), -retryOffset)
           }
         }
       } else {
-        messageListState.requestScrollToItem(latestRowIndex, -bottomOffset)
+        messageListState.requestScrollToItem(targetIndex, -bottomOffset)
       }
     }
     positionedAtLatest = true
@@ -5062,7 +5076,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val starterProjectId = connection.context?.project?.id?.takeIf(String::isNotBlank)
     ?: connection.projectChatOriginId?.takeIf(String::isNotBlank)
   val isEmptyForWelcome = !connection.historyLoading && displayMessages.isEmpty() && generatedCards.isEmpty() &&
-    answeredSecrets.isEmpty() &&
+    answeredSecrets.isEmpty() && !connection.chatError &&
     connection.historyBefore == null && connection.activeRunId == null &&
     connection.liveText.isBlank() && connection.optimisticText.isBlank() && !showStagedProgress
   val isStarterEligible = chatStarters != null && starterGatewayId != null &&
@@ -5144,14 +5158,16 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
           Text(stringResource(R.string.assistant_stop))
         }
       }
+      val topBannerActive = statusIssue != null || reader.state.phase != "idle"
+      val contentTopClearance = if (topBannerActive) 0.dp else headerClearance
       if (connection.historyLoading && displayMessages.isEmpty()) {
-        Box(modifier = Modifier.weight(1f).padding(top = headerClearance)) { AssistantHistorySkeleton() }
+        Box(modifier = Modifier.weight(1f).padding(top = contentTopClearance)) { AssistantHistorySkeleton() }
       } else if (!connection.historyLoading && displayMessages.isEmpty() && generatedCards.isEmpty() &&
-        answeredSecrets.isEmpty() &&
+        answeredSecrets.isEmpty() && !connection.chatError &&
         connection.historyBefore == null && connection.activeRunId == null &&
         connection.liveText.isBlank() && connection.optimisticText.isBlank() && !showStagedProgress) {
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()
-          .padding(top = headerClearance, bottom = bottomChromeHeight).testTag("assistant-welcome-viewport")) {
+          .padding(top = contentTopClearance, bottom = bottomChromeHeight).testTag("assistant-welcome-viewport")) {
           val viewportMaxHeight = maxHeight
           Column(modifier = Modifier.fillMaxSize()) {
             if (!isAssistantChat && connection.handoffFrom != null) {
@@ -5297,10 +5313,13 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
           label = "chat-timeline-reveal",
         )
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+          val effectiveTimelineHeaderClearance = if (topBannerActive) {
+            if (showStickyMusic) with(density) { stickyMusicHeightPx.toDp() } + 4.dp else 0.dp
+          } else timelineHeaderClearance
           LazyColumn(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = timelineAlpha }.testTag("assistant-message-list")
             .nestedScroll(messageScrollDirection),
             state = messageListState,
-            contentPadding = ChatMessagePadding(bottomChromeInsets, timelineHeaderClearance, bottomGap),
+            contentPadding = ChatMessagePadding(bottomChromeInsets, effectiveTimelineHeaderClearance, bottomGap),
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Top)) {
         if (!isAssistantChat && connection.handoffFrom != null) {
           val handoffFrom = connection.handoffFrom

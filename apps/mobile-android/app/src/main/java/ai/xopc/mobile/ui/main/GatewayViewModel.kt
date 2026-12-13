@@ -16,6 +16,8 @@ import ai.xopc.mobile.gateway.GatewayProfile
 import ai.xopc.mobile.gateway.GatewayProbe
 import ai.xopc.mobile.gateway.GatewaySession
 import ai.xopc.mobile.gateway.GeneratedMediaAccess
+import ai.xopc.mobile.gateway.MobileCacheManager
+import ai.xopc.mobile.gateway.SpaceBundleCache
 import ai.xopc.mobile.gateway.GatewayHttpException
 import ai.xopc.mobile.gateway.VoiceCallConnection
 import ai.xopc.mobile.gateway.voiceConversationRequest
@@ -677,7 +679,7 @@ class GatewayViewModel internal constructor(application: Application, private va
   private val automationRepository = AutomationRepository(session)
   val assistantOverviewAccess = ai.xopc.mobile.gateway.AssistantOverviewAccess(session, automationRepository)
   private val noteRepository = NoteRepository(session)
-  private var unfilteredNotes: NotesUiState? = null
+  @Volatile private var unfilteredNotes: NotesUiState? = null
   private val fileRepository = FileRepository(session)
   internal val noteRecordings = ai.xopc.mobile.gateway.NoteRecordingsAccess(session)
   private val shareRepository = ShareRepository(session)
@@ -689,6 +691,18 @@ class GatewayViewModel internal constructor(application: Application, private va
   internal val browserPreview = ai.xopc.mobile.gateway.BrowserPreviewAccess(session, realtime)
   internal val sideChats = SideChatController(application, session, realtime, viewModelScope)
   internal val chatStarters = ChatStartersController(application, session, viewModelScope)
+  val cacheManager: MobileCacheManager = MobileCacheManager.create(
+    context = application,
+    chatHistoryDiskUsageBytes = conversations::historyCacheDiskUsageBytes,
+    clearChatHistory = conversations::clearHistoryCache,
+    clearSecureStoreMetadata = conversations::clearMetadataCaches,
+    clearChatStartersSnapshots = chatStarters::clearCachedSnapshots,
+    clearInMemoryChatCaches = ::clearInMemorySnapshots,
+    hasChatMetadataMemoryEntries = ::hasInMemoryChatCaches,
+    clearMediaMemoryCaches = ::clearCapabilityLogoCache,
+    hasMediaMemoryEntries = ::hasCapabilityLogoCacheEntries,
+    spaceBundleCache = SpaceBundleCache.shared(application),
+  )
   private val mutableState = MutableStateFlow(ConnectionUiState())
   private val cachedChatSnapshots = LinkedHashMap<String, ChatSessionSnapshot>()
   private val streamBuffer = ChatStreamBuffer()
@@ -816,7 +830,34 @@ class GatewayViewModel internal constructor(application: Application, private va
         prevActiveRun = active
       }
     }
+    viewModelScope.launch(Dispatchers.IO) {
+      delay(5_000)
+      runCatching { cacheManager.performStartupHygiene() }
+    }
   }
+
+  /**
+   * Clears in-memory view/list/session snapshots after user-triggered cache cleanup.
+   * Never touches authentication, gateway profiles, preferences, or unsent drafts.
+   */
+  fun clearInMemorySnapshots() {
+    spaceLibraryAccess.clearCache()
+    generatedMediaAccess.clearCache()
+    realtime.clearBootstrapCache()
+    unfilteredNotes = null
+    viewModelScope.launch(Dispatchers.Main.immediate) {
+      unfilteredNotes = null
+      cachedChatSnapshots.clear()
+    }
+  }
+
+  private fun hasInMemoryChatCaches(): Boolean =
+    conversations.hasMetadataCacheEntries() ||
+      chatStarters.hasCachedSnapshots() ||
+      spaceLibraryAccess.hasCachedEntries() ||
+      generatedMediaAccess.hasCachedEntries() ||
+      unfilteredNotes != null ||
+      cachedChatSnapshots.isNotEmpty()
 
   override fun onCleared() {
     RealtimeKeepAliveController.stop(getApplication())
@@ -4313,15 +4354,20 @@ class GatewayViewModel internal constructor(application: Application, private va
         draftWriteJob?.join()
         refWriteJob?.join()
         val restored = runInterruptible(Dispatchers.IO) {
-          if (remember) session.saveMainConversationId(id)
-          if (initialDraft.isNotBlank()) conversations.saveComposerDraft(id, initialDraft)
-          val localDraft = conversations.draft(id)
+          if (remember) runCatching { session.saveMainConversationId(id) }
+          if (initialDraft.isNotBlank()) runCatching { conversations.saveComposerDraft(id, initialDraft) }
+          val localDraft = runCatching { conversations.draft(id) }.getOrNull()
           if (localDraft != null && taskId == null && !automationConfiguration && localDraft.agentSetupLanguage == null) {
-            conversations.rememberSelectedAgent(localDraft.agentId)
-            conversations.rememberLastChatScope(localDraft.projectId)
+            runCatching { conversations.rememberSelectedAgent(localDraft.agentId) }
+            runCatching { conversations.rememberLastChatScope(localDraft.projectId) }
           }
-          RestoredComposer(localDraft, conversations.composerDraft(id),
-            conversations.composerRefs(id), conversations.composerAttachments(id), conversations.pendingInput(id))
+          RestoredComposer(
+            draft = localDraft,
+            text = runCatching { conversations.composerDraft(id) }.getOrDefault(""),
+            refs = runCatching { conversations.composerRefs(id) }.getOrDefault(emptyList()),
+            attachments = runCatching { conversations.composerAttachments(id) }.getOrDefault(emptyList()),
+            pending = runCatching { conversations.pendingInput(id) }.getOrNull(),
+          )
         }
         val (local, composer, refs, attachments, pending) = restored
         if (revision == historyRevision) mutableState.update {
@@ -4394,6 +4440,7 @@ class GatewayViewModel internal constructor(application: Application, private va
       } catch (error: CancellationException) {
         throw error
       } catch (error: Exception) {
+        android.util.Log.w("GatewayViewModel", "Failed to load conversation history (${error.javaClass.simpleName}: ${error.message})")
         if (revision != historyRevision) return@launch
         val networkError = error.isChatConnectionError()
         mutableState.update { state ->
@@ -5407,7 +5454,10 @@ class GatewayViewModel internal constructor(application: Application, private va
     historyJob = viewModelScope.launch {
       try {
         val (history, pending) = runInterruptible(Dispatchers.IO) {
-          (if (conversations.draft(id) != null) null else conversations.history(id)) to conversations.pendingInput(id)
+          val isLocalDraft = runCatching { conversations.draft(id) != null }.getOrDefault(false)
+          val loadedHistory = if (isLocalDraft) null else conversations.history(id)
+          val loadedPending = runCatching { conversations.pendingInput(id) }.getOrNull()
+          loadedHistory to loadedPending
         }
         if (revision == historyRevision && history != null) wakeRealtimeIfAuthBlocked()
         if (revision == historyRevision) flushStream()
@@ -5465,12 +5515,13 @@ class GatewayViewModel internal constructor(application: Application, private va
               history == null || retainOlder -> state.historyBefore
               else -> history.nextBeforeCursor?.takeIf { _ -> history.transcriptId != null }
             }, historyLoadingOlder = false, historyOlderError = false,
-            historyLoading = false, chatError = false)
+            historyLoading = false, chatError = false, chatSyncError = false)
           updated.copy(subscriptionSyncState = computeSubscriptionSyncState(updated))
         }
       } catch (error: CancellationException) {
         throw error
       } catch (error: Exception) {
+        android.util.Log.w("GatewayViewModel", "Failed to refresh conversation history (${error.javaClass.simpleName}: ${error.message})")
         if (revision == historyRevision) mutableState.update { state ->
           val networkError = error.isChatConnectionError()
           val updated = state.copy(historyLoading = false, chatError = !networkError, chatSyncError = networkError)
