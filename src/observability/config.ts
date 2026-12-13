@@ -11,6 +11,7 @@ export const TracingConfigSchema = z.object({
     maxSpans: z.number().int().min(100).max(1000000).default(100000),
     maxTraceKiB: z.number().int().min(16).max(4096).default(1024),
     maxWriteMiBPerMinute: z.number().int().min(1).max(100).default(2),
+    workbenchCapture: z.boolean().default(true),
   }).prefault({}),
   langfuse: z.object({
     enabled: z.boolean().default(false),

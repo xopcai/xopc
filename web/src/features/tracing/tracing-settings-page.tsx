@@ -1,5 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import useSWR from 'swr';
 
 import { SlidingTabList } from '@/components/ui/sliding-tab-list';
@@ -75,7 +76,7 @@ export function TracingSettingsPage() {
     value: cfg ?? null,
     dirty: Boolean(draft && JSON.stringify(draft) !== JSON.stringify(savedConfig ?? settings.data?.config)),
     validate: snapshot => {
-      const limits: [keyof TracingConfig['local'], number, number][] = [
+      const limits: [Exclude<keyof TracingConfig['local'], 'workbenchCapture'>, number, number][] = [
         ['retentionDays', 1, 90], ['maxStoreMiB', 16, 4096], ['maxTraces', 10, 100000],
         ['maxSpans', 100, 1000000], ['maxTraceKiB', 16, 4096], ['maxWriteMiBPerMinute', 1, 100],
       ];
@@ -118,7 +119,7 @@ export function TracingSettingsPage() {
     }, t('Exported', '已导出'));
   }
   return <SettingsPageFrame className="space-y-6">
-    <SettingsPageHeader title={t('Runtime tracing', '运行追踪')} subtitle={t('Local diagnostics with bounded retention. Enable Langfuse to also export new traces.', '默认保留有界本地记录；启用 Langfuse 后同时导出新采集的追踪。')} actions={view === 'settings' ? <div className="flex flex-wrap items-center gap-3"><span className="text-xs text-fg-muted">{t('Changes save automatically', '修改后自动保存')}</span><AutosaveStatus status={configAutosave.status} error={configAutosave.error} /></div> : <Button disabled={list.isValidating} onClick={resetPages}>{t('Refresh records', '刷新记录')}</Button>} />
+    <SettingsPageHeader title={t('Runtime tracing', '运行追踪')} subtitle={t('Local diagnostics with bounded retention. Enable Langfuse to also export new traces.', '默认保留有界本地记录；启用 Langfuse 后同时导出新采集的追踪。')} actions={view === 'settings' ? <div className="flex flex-wrap items-center gap-3"><Link to="/debug" className="rounded-lg border border-edge bg-surface-panel px-3 py-1.5 text-xs font-medium text-accent-fg hover:bg-surface-hover">{t('Open Debug Workbench', '打开调试工作台')}</Link><span className="text-xs text-fg-muted">{t('Changes save automatically', '修改后自动保存')}</span><AutosaveStatus status={configAutosave.status} error={configAutosave.error} /></div> : <div className="flex items-center gap-2"><Link to="/debug" className="rounded-lg border border-edge bg-surface-panel px-3 py-1.5 text-xs font-medium text-accent-fg hover:bg-surface-hover">{t('Open Debug Workbench', '打开调试工作台')}</Link><Button disabled={list.isValidating} onClick={resetPages}>{t('Refresh records', '刷新记录')}</Button></div>} />
     {notice && <p role={failed ? 'alert' : 'status'} className="text-sm text-fg-muted">{notice}</p>}
     {settings.error && <div role="alert" className={panelClass}><p>{t('Unable to load tracing settings.', '无法加载追踪设置。')}</p><Button variant="ghost" onClick={() => void settings.mutate()}>{t('Retry loading settings', '重新加载设置')}</Button></div>}
     <SlidingTabList as="nav" aria-label={t('Tracing sections', '追踪页面分区')} className="flex gap-2 border-b border-edge pb-3">
@@ -130,6 +131,7 @@ export function TracingSettingsPage() {
         <h2 className="font-medium">{t('Local recording', '本地记录')}</h2>
         {configAutosave.error && <Button variant="ghost" onClick={configAutosave.retry}>{t('Retry autosave', '重试自动保存')}</Button>}
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={cfg.enabled} onChange={e => edit(c => { c.enabled = e.target.checked; })} />{t('Record traces', '记录运行追踪')}</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={cfg.local.workbenchCapture !== false} onChange={e => edit(c => { c.local.workbenchCapture = e.target.checked; })} />{t('Lossless local Workbench capture (deduplicated System Prompt, Tool Schemas & payloads; never uploaded)', '本地调试工作台无损去重采集（完整记录 System Prompt、工具定义与返回载荷，绝不上传远端）')}</label>
         <div className="grid gap-4 sm:grid-cols-3">
           <label className="space-y-1 text-sm">{t('Retention (days)', '保留天数')}<NumberInput className={inputClass} type="number" min={1} max={90} value={cfg.local.retentionDays} onChange={e => edit(c => { c.local.retentionDays = Number(e.target.value); })} /></label>
           <label className="space-y-1 text-sm">{t('Storage budget (MiB)', '存储上限（MiB）')}<NumberInput className={inputClass} type="number" min={16} max={4096} value={cfg.local.maxStoreMiB} onChange={e => edit(c => { c.local.maxStoreMiB = Number(e.target.value); })} /></label>
@@ -216,7 +218,7 @@ export function TracingSettingsPage() {
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto py-4">{detail.error ? <div role="alert" className="space-y-3"><p>{t('Unable to load this record.', '无法加载此记录。')}</p><Button variant="ghost" onClick={() => void detail.mutate()}>{t('Retry loading record', '重新加载此记录')}</Button></div> : !detail.data ? <TracingSkeleton /> : <>
         <p className="text-sm">{detail.data.trace.status} {detail.data.trace.partialReason && ` · ${detail.data.trace.partialReason}`}</p>
         {orderedSpans(detail.data.spans).map(span => <details key={span.spanId} style={{ marginLeft: spanDepth(span, detail.data!.spans) * 12 }} className="rounded-lg border border-edge p-3 text-sm"><summary className="cursor-pointer">{span.name} · {span.status} · {span.endedAt ? `${Math.round(span.endedAt - span.startedAt)} ms` : '—'}</summary><pre className="mt-3 whitespace-pre-wrap break-all text-xs text-fg-muted">{JSON.stringify(span.attributes, null, 2)}</pre></details>)}
-      </>}</div><div className="shrink-0 border-t border-edge pt-3"><Button disabled={!detail.data || busy} onClick={() => void download()}>{t('Export JSON', '导出 JSON')}</Button></div>
+      </>}</div><div className="flex shrink-0 items-center justify-between gap-2 border-t border-edge pt-3"><Button disabled={!detail.data || busy} onClick={() => void download()}>{t('Export JSON', '导出 JSON')}</Button>{selected && <Link to={`/debug?traceId=${encodeURIComponent(selected)}`} className="rounded-lg border border-edge bg-surface-panel px-3 py-1.5 text-xs font-medium text-accent-fg hover:bg-surface-hover">{t('Open in Debug Workbench →', '在调试工作台深度剖析 →')}</Link>}</div>
     </Dialog.Content></Dialog.Portal></Dialog.Root>
     <Dialog.Root open={confirmClear} onOpenChange={setConfirmClear}><Dialog.Portal><Dialog.Overlay className="fixed inset-0 z-[90] bg-black/40" /><Dialog.Content className="fixed left-1/2 top-1/2 z-[91] w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 space-y-4 rounded-xl border border-edge bg-surface-overlay p-5"><Dialog.Title>{t('Clear local traces?', '清空本地追踪？')}</Dialog.Title><Dialog.Description className="text-sm text-fg-muted">{t('Removes retained local traces. Conversations, usage records and Langfuse data remain available.', '删除已保留的本地追踪。会话、用量记录及 Langfuse 数据仍保留。')}</Dialog.Description><div className="flex gap-2"><Button disabled={busy || saving} onClick={() => void action(async () => { await traceRequest('traces', 'DELETE'); setConfirmClear(false); setSelected(undefined); })}>{t('Clear', '清空')}</Button><Dialog.Close asChild><Button>{t('Cancel', '取消')}</Button></Dialog.Close></div></Dialog.Content></Dialog.Portal></Dialog.Root>
   </SettingsPageFrame>;

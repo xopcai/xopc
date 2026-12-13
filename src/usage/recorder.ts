@@ -3,7 +3,7 @@ import { getExecutionAuthority } from '../infra/execution-authority.js';
 
 import type { AssistantMessage, AssistantMessageEventStream } from '@earendil-works/pi-ai/compat';
 
-import { startObservation, type Observation } from '../observability/runtime.js';
+import { startObservation, storeDebugBlob, type Observation } from '../observability/runtime.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { finishAiUsageEvent, insertAiUsageEvent } from '../storage/sqlite/ai-usage-repository.js';
 import { createLogger } from '../utils/logger.js';
@@ -33,7 +33,11 @@ export function continuesAfterTool(messages: readonly { role?: string }[]): bool
 export function startAiUsageCall(model: AiUsageModel, context: AiUsageContext, input?: unknown): AiUsageCall {
   getExecutionAuthority()?.reserveModel(model);
   const observation = startObservation(context.operation, 'generation', context);
-  observation.update({ 'gen_ai.request.model': model.id, 'gen_ai.system': model.provider });
+  observation.update({
+    'gen_ai.request.model': model.id,
+    'gen_ai.system': model.provider,
+    ...(context.debugAttributes ?? {}),
+  });
   if (!context.metadataOnly) observation.input(input);
   const operation = context.operation;
   const scenario = resolveAiUsageScenario(operation);
@@ -77,6 +81,9 @@ export function startAiUsageCall(model: AiUsageModel, context: AiUsageContext, i
     finish(result) {
       if (completed) return;
       completed = true;
+      const outputBlob = !context.metadataOnly && result.output !== undefined
+        ? storeDebugBlob('generation_output', result.output)
+        : undefined;
       observation.update({
         'gen_ai.usage.input_tokens': result.usage?.input,
         'gen_ai.usage.output_tokens': result.usage?.output,
@@ -85,6 +92,7 @@ export function startAiUsageCall(model: AiUsageModel, context: AiUsageContext, i
         'langfuse.observation.usage_details': JSON.stringify({ input: result.usage?.input, output: result.usage?.output, cache_read: result.usage?.cacheRead, cache_write: result.usage?.cacheWrite }),
         'langfuse.observation.cost_details': costSource === 'unknown' ? undefined : JSON.stringify({ total: result.usage?.cost?.total }),
         'xopc.costSource': costSource,
+        ...(outputBlob ? { 'xopc.debug.outputBlobHash': outputBlob.hash, 'xopc.debug.outputRawBytes': outputBlob.rawBytes } : {}),
       });
       observation.finish(result.status === 'failed' ? 'error' : result.status === 'aborted' ? 'cancelled' : 'success',
         context.metadataOnly ? undefined : result.output ?? result.errorSummary);

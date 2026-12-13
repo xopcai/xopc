@@ -1083,7 +1083,16 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'observability',
-    samplePaths: ['/api/observability/traces'],
+    samplePaths: [
+      '/api/observability/traces',
+      '/api/observability/workbench/runs',
+      '/api/observability/workbench/runs/0123456789abcdef0123456789abcdef',
+      '/api/observability/workbench/by-run/run-1',
+      '/api/observability/workbench/blobs',
+      '/api/observability/workbench/conversations/conv-1/agents',
+      '/api/observability/workbench/conversations/conv-1/subagents/child-1/stop',
+      '/api/observability/workbench/feedback',
+    ],
     match: prefixPaths('/api/observability'),
     load: async () => {
       const { registerObservabilityRoutes } = await import('./observability.js');
