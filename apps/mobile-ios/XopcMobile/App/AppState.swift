@@ -23,6 +23,7 @@ final class AppState {
     private(set) var externalIntakeRevision = 0
     private(set) var listCacheRevision = 0
     var externalIntakeError: String?
+    var assistantDraftHandoff: AssistantDraftHandoff?
 
     private(set) var gatewayConfiguration: GatewayConfiguration {
         didSet { handleGatewayScopeChangeIfNeeded() }

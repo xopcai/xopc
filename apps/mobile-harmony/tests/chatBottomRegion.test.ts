@@ -9,7 +9,6 @@ const home = readFileSync(new URL('../entry/src/main/ets/view/HomeView.ets', imp
 const sessions = readFileSync(new URL('../entry/src/main/ets/view/SessionsView.ets', import.meta.url), 'utf8');
 const notesTab = readFileSync(new URL('../entry/src/main/ets/view/NotesTabView.ets', import.meta.url), 'utf8');
 const homeHubs = readFileSync(new URL('../entry/src/main/ets/view/HomeHubs.ets', import.meta.url), 'utf8');
-const meView = readFileSync(new URL('../entry/src/main/ets/view/MeView.ets', import.meta.url), 'utf8');
 const mobileComponents = readFileSync(new URL('../entry/src/main/ets/view/MobileComponents.ets', import.meta.url), 'utf8');
 const sidebar = readFileSync(new URL('../entry/src/main/ets/view/ChatSidebar.ets', import.meta.url), 'utf8');
 const actionPanel = readFileSync(new URL('../entry/src/main/ets/view/ChatActionPanel.ets', import.meta.url), 'utf8');
@@ -195,7 +194,6 @@ describe('chat bottom region composition', () => {
     expect(notesTab).toMatch(/if \(!this\.rootTab && !this\.model\.selecting\) \{\s*Column\(\) \{\s*XopcSegmentedTabs\(/);
     expect(sessions).not.toContain("padding({ left: 20, right: 20, bottom: 20 }).cachedCount(5)");
     expect(homeHubs).not.toContain("padding({ left: 20, right: 20, bottom: 28 })");
-    expect(meView).not.toContain("padding({ left: 20, right: 20, bottom: 28 })");
   });
 
   it('keeps the leading new button and trailing search and settings visible while history scrolls', () => {

@@ -22,6 +22,8 @@ internal data class AssistantDelivery(
 internal data class AssistantDeliveryPage(val items: List<AssistantDelivery>, val nextOffset: Int?)
 
 class AssistantOverviewAccess internal constructor(private val gateway: GatewaySession, private val automations: AutomationRepository) {
+  private val proactivity = ProactivityRepository(gateway)
+
   internal fun work(offset: Int, limit: Int = 10): AssistantWorkPage {
     val data = payload("/api/assistant/activity?view=work&limit=$limit&offset=$offset")
     return AssistantWorkPage(tasks(data.getJSONArray("current")), tasks(data.getJSONArray("items")), data.getInt("total"))
@@ -65,6 +67,29 @@ class AssistantOverviewAccess internal constructor(private val gateway: GatewayS
   }
 
   internal fun schedules(): List<AutomationSummary> = automations.assistantSchedules()
+
+  internal fun setScheduleEnabled(id: String, enabled: Boolean, expectedRevision: Long) =
+    proactivity.setAssistantScheduleEnabled(id, enabled, expectedRevision)
+
+  internal fun runScheduleNow(id: String) = proactivity.runAssistantScheduleNow(id)
+
+  internal fun following(): ProactiveFollowingSnapshot = proactivity.following()
+
+  internal fun pendingPromotions(): List<AutonomyPromotion> = proactivity.pendingPromotions()
+
+  internal fun acceptPromotion(id: String) = proactivity.acceptPromotion(id)
+
+  internal fun dismissPromotion(id: String) = proactivity.dismissPromotion(id)
+
+  internal fun patchAttentionStatus(id: String, revision: Int, status: String) =
+    proactivity.patchAttentionStatus(id, revision, status)
+
+  internal fun focusRules(): List<ProactiveFocusRule> = proactivity.focusRules()
+
+  internal fun setFocusRuleEnabled(id: String, enabled: Boolean, expectedRevision: Int): ProactiveFocusRule? =
+    proactivity.setFocusRuleEnabled(id, enabled, expectedRevision)
+
+  internal fun deleteFocusRule(id: String) = proactivity.deleteFocusRule(id)
 
   private fun payload(path: String): JSONObject = JSONObject(gateway.request(path)).getJSONObject("payload")
 

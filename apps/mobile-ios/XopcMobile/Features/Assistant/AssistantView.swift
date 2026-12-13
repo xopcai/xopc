@@ -44,6 +44,8 @@ struct AssistantView<Dock: View>: View {
     var automationSetup = false
     var externalIntake: ExternalIntakeBatch?
     var onExternalIntakeFinished: (UUID, String?) -> Void = { _, _ in }
+    var pendingDraftHandoff: AssistantDraftHandoff?
+    var onConsumeDraftHandoff: (UUID) -> Void = { _ in }
     let bottomDock: (AssistantComposer) -> Dock
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -693,6 +695,8 @@ struct AssistantView<Dock: View>: View {
                 if !isActive {
                     state.pauseConversation()
                     presentedGeneratedVideo = nil
+                } else {
+                    applyPendingDraftHandoffIfNeeded()
                 }
             }
             .onChange(of: conversation?.id, initial: true) {
@@ -735,6 +739,7 @@ struct AssistantView<Dock: View>: View {
             .onChange(of: attachments) { scheduleComposerSave() }
             .onChange(of: references) { scheduleComposerSave() }
             .onChange(of: externalIntake?.id) { handleExternalIntake() }
+            .onChange(of: pendingDraftHandoff?.id, initial: true) { applyPendingDraftHandoffIfNeeded() }
             .onChange(of: sidebarOpen) {
                 if sidebarOpen {
                     isActionPanelExpanded = false
@@ -742,6 +747,26 @@ struct AssistantView<Dock: View>: View {
                 }
             }
             .onDisappear(perform: chatDidDisappear)
+    }
+
+    private func applyPendingDraftHandoffIfNeeded() {
+        guard isActive, let handoff = pendingDraftHandoff else { return }
+        draft = handoff.text
+        voiceMode = false
+        isActionPanelExpanded = false
+        onConsumeDraftHandoff(handoff.id)
+        Task { @MainActor in
+            await Task.yield()
+            if isActive, !sidebarOpen, !voiceMode, !state.isLoadingHistory {
+                composerFocused = true
+            }
+            if !composerFocused {
+                try? await Task.sleep(for: .milliseconds(150))
+                if isActive, !sidebarOpen, !voiceMode, !state.isLoadingHistory {
+                    composerFocused = true
+                }
+            }
+        }
     }
 
     private func chatDidDisappear() {

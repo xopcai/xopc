@@ -1751,7 +1751,8 @@ export struct XopcChatView {
     if (this.draftScope !== scope) return;
     const submission = this.draftIntake.consume(this.chat.selectedId);
     if (!submission) return;
-    this.draft = submission.text; this.refs = submission.refs;
+    this.showVoice = false;
+    this.draft = submission.text; this.refs = submission.refs; this.cursor = submission.text.length;
     this.saveDraft();
     this.focusComposerOnMount = true;
     this.focusMountedComposer();

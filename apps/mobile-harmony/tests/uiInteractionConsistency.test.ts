@@ -177,7 +177,7 @@ describe('HarmonyOS UI & interaction unification guard', () => {
       'AssistantSettings.ets',
       'ConversationShare.ets',
       'ModelSettingsView.ets',
-      'MeView.ets',
+      'AboutYouView.ets',
       'SessionRenameForm.ets',
     ];
     for (const view of required) {

@@ -703,90 +703,142 @@ struct FileResource: Decodable, Identifiable, Hashable, Sendable {
     let capabilities: [String]
 }
 
-struct MobileUserSummary: Decodable, Sendable {
-    let profile: MobileUserProfile
-    let suggestedCallName: String?
-    let settings: MobileUserSettings
-    let counts: MobileUserCounts
-    let goals: [MobileUserGoal]
-    let recent: [MobileUserAssertion]
-    let primaryFocus: MobileUserFocus?
-    let rules: [MobileUserRule]?
-}
-
-struct MobileUserFocus: Decodable, Sendable {
-    let title: String
-    let desiredOutcome: String?
-}
-
-struct MobileUserRule: Decodable, Identifiable, Sendable {
-    let id: String
-    let statement: String
-}
-
-struct MobileUserProfile: Decodable, Sendable {
-    let callName: String?
-    let role: String?
-    let pronouns: String?
-    let timezone: String?
-    let locale: String?
-}
-
 struct MobileUserSettings: Decodable, Sendable {
     let memoryEnabled: Bool
     let showMemoryReferences: Bool
     let sensitiveWritePolicy: String
 }
 
-struct MobileUserCounts: Decodable, Sendable {
-    let total: Int
-    let explicit: Int
-    let learned: Int
-    let review: Int
-    let workMemory: Int
+struct MemoryDocMeta: Decodable, Identifiable, Sendable {
+    let docId: String
+    let relPath: String
+    let kind: String
+    let title: String
+    let scopeType: String
+    let scopeId: String
+    let summary: String
+    let lineCount: Int
+    let charCount: Int
+    let entryCount: Int
+    let updatedAt: Int64
+
+    var id: String { docId }
 }
 
-struct MobileUserGoal: Decodable, Identifiable, Sendable {
+struct MemoryTreeResponse: Decodable, Sendable {
+    let memoryDir: String
+    let profile: MemoryDocMeta?
+    let projects: [MemoryDocMeta]
+    let topics: [MemoryDocMeta]
+    let agents: [MemoryDocMeta]
+    let journals: [MemoryDocMeta]
+    let recentRevisionCount: Int
+    let totalEntries: Int
+    let profileCharLimit: Int
+    let lastDreamingAt: Int64?
+    let lastDreamingSummary: String?
+}
+
+struct MemoryDocFrontmatter: Decodable, Sendable {
     let id: String
     let title: String
-    let desiredOutcome: String?
-    let status: String
-    let isPrimary: Bool?
-    let targetAt: Int64?
-}
-
-struct MobileUserAssertion: Decodable, Identifiable, Sendable {
-    let id: String
-    let statement: String
     let kind: String
-    let status: String
-    let confidence: Double?
-    let authority: String?
-    let scope: MobileUserScope?
-    let sources: [MobileUserSource]?
+    let scope: String
+    let scopeType: String
+    let scopeId: String
+    let summary: String
+    let updated: String
 }
 
-struct MobileUserScope: Decodable, Sendable { let type: String }
-struct MobileUserSource: Decodable, Sendable { let label: String? }
-struct MobileUserAssertionPage: Decodable, Sendable {
-    let items: [MobileUserAssertion]
-    let nextCursor: String?
+struct MemoryParsedEntry: Decodable, Identifiable, Sendable {
+    let entryKey: String
+    let docId: String
+    let sectionTitle: String
+    let entryDate: String?
+    let pinned: Bool
+    let isHardRule: Bool
+    let checked: Bool?
+    let origin: String
+    let sourceRef: String?
+    let rawText: String
+    let cleanText: String
+
+    var id: String { entryKey }
 }
 
-struct MobileUserAssertionEnvelope: Decodable, Sendable { let assertion: MobileUserAssertion }
+struct MemoryParsedSection: Decodable, Identifiable, Sendable {
+    let title: String
+    let bodyText: String
+    let entries: [MemoryParsedEntry]
 
-struct MobileWorkMemory: Decodable, Identifiable, Sendable {
-    let id: String
-    let content: String
-    let kind: String
-    let status: String
-    let scope: MobileUserScope
+    var id: String { title }
+}
+
+struct MemoryParsedDoc: Decodable, Identifiable, Sendable {
+    let docId: String
+    let relPath: String
+    let frontmatter: MemoryDocFrontmatter
+    let narrativeSummary: String?
+    let sections: [MemoryParsedSection]
+    let rawMarkdown: String
+    let lineCount: Int
+    let charCount: Int
     let updatedAt: Int64
+
+    var id: String { docId }
 }
 
-struct MobileWorkMemoryPage: Decodable, Sendable {
-    let items: [MobileWorkMemory]
-    let nextCursor: String?
+struct MemoryReceipt: Decodable, Sendable {
+    let status: String
+    let revisionId: String?
+    let docId: String
+    let docTitle: String
+    let summary: String
+    let newContent: String?
+}
+
+struct MemoryRevision: Decodable, Identifiable, Sendable {
+    let revisionId: String
+    let batchId: String
+    let docId: String
+    let relPath: String
+    let docTitle: String
+    let actor: String
+    let action: String
+    let summary: String
+    let diffUnified: String
+    let createdAt: Int64
+    let revertedAt: Int64?
+
+    var id: String { revisionId }
+}
+
+struct MemorySearchHit: Decodable, Identifiable, Sendable {
+    let entryKey: String
+    let docId: String
+    let docTitle: String
+    let docKind: String
+    let sectionTitle: String
+    let entryDate: String?
+    let cleanText: String
+    let finalScore: Double
+
+    var id: String { entryKey }
+}
+
+struct MemoryQuickCorrectResponse: Decodable, Sendable {
+    let batchId: String
+    let receipts: [MemoryReceipt]
+    let doc: MemoryParsedDoc
+    let usedLlm: Bool
+}
+
+struct MemoryConsolidationResult: Decodable, Sendable {
+    let batchId: String
+    let summary: String
+    let deduplicatedCount: Int
+    let archivedTodoCount: Int
+    let llmAppliedCount: Int
 }
 
 struct MobileShare: Decodable, Identifiable, Sendable {

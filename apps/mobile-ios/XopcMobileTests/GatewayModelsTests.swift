@@ -88,27 +88,25 @@ struct GatewayModelsTests {
         #expect(store.load(account: account) == "keychain-updated")
     }
 
-    @Test func decodesUserUnderstandingDashboardAndDetails() throws {
-        let summary = try JSONDecoder().decode(MobileUserSummary.self, from: Data(#"""
-        {"profile":{"callName":"小林","role":"设计师","pronouns":"","timezone":"Asia/Shanghai","locale":"zh"},
-         "suggestedCallName":"小林","settings":{"memoryEnabled":true,"showMemoryReferences":true,"sensitiveWritePolicy":"confirm"},
-         "counts":{"total":2,"explicit":1,"learned":1,"review":1,"workMemory":3},
-         "primaryFocus":{"title":"完成原型","desiredOutcome":"可测试"},
-         "goals":[{"id":"goal-1","title":"完成原型","desiredOutcome":"可测试","status":"active","targetAt":1791168000000,"isPrimary":true}],
-         "recent":[{"id":"assertion-1","statement":"喜欢简洁界面","kind":"preference","status":"active","authority":"user_explicit","confidence":1}],
-         "rules":[{"id":"rule-1","statement":"先展示草稿"}]}
+    @Test func decodesMemoryV2TreeDocumentAndRevisions() throws {
+        let tree = try JSONDecoder().decode(MemoryTreeResponse.self, from: Data(#"""
+        {"memoryDir":"/Users/tester/.xopc/memory",
+         "profile":{"docId":"profile","relPath":"PROFILE.md","kind":"profile","title":"关于你","scopeType":"global","scopeId":"","summary":"核心画像","lineCount":16,"charCount":320,"entryCount":2,"updatedAt":1791168000000},
+         "projects":[{"docId":"project-xopc","relPath":"projects/xopc.md","kind":"project","title":"xopc 项目","scopeType":"project","scopeId":"xopc","summary":"架构决策","lineCount":10,"charCount":200,"entryCount":1,"updatedAt":1791168000000}],
+         "topics":[],"agents":[],"journals":[],"recentRevisionCount":3,"totalEntries":3,"profileCharLimit":2500}
         """#.utf8))
-        #expect(summary.primaryFocus?.title == "完成原型")
-        #expect(summary.goals.first?.targetAt == 1_791_168_000_000)
-        #expect(summary.rules?.first?.statement == "先展示草稿")
+        #expect(tree.profile?.title == "关于你")
+        #expect(tree.projects.first?.docId == "project-xopc")
 
-        let page = try JSONDecoder().decode(MobileUserAssertionPage.self, from: Data(#"""
-        {"items":[{"id":"assertion-1","statement":"喜欢简洁界面","kind":"preference","status":"active",
-          "authority":"user_explicit","confidence":0.9,"scope":{"type":"global"},"sources":[{"label":"对话"}]}],
-         "nextCursor":"next"}
+        let doc = try JSONDecoder().decode(MemoryParsedDoc.self, from: Data(#"""
+        {"docId":"profile","relPath":"PROFILE.md",
+         "frontmatter":{"id":"profile","title":"关于你","kind":"profile","scope":"global","scopeType":"global","scopeId":"","summary":"核心画像","updated":"2026-12-13"},
+         "narrativeSummary":"你是 Alex，喜欢简洁直接的中文风格。",
+         "sections":[{"title":"协作偏好与规则","bodyText":"","entries":[{"entryKey":"e1","docId":"profile","sectionTitle":"协作偏好与规则","entryDate":"2026-12-10","pinned":true,"isHardRule":false,"checked":null,"origin":"explicit","rawText":"- 先给结论","cleanText":"先给结论"}]}],
+         "rawMarkdown":"---\nid: profile\n---","lineCount":10,"charCount":120,"updatedAt":1791168000000}
         """#.utf8))
-        #expect(page.items.first?.sources?.first?.label == "对话")
-        #expect(page.nextCursor == "next")
+        #expect(doc.narrativeSummary?.contains("Alex") == true)
+        #expect(doc.sections.first?.entries.first?.pinned == true)
     }
 
     @Test func readsGatewayContractPairingInvitation() throws {

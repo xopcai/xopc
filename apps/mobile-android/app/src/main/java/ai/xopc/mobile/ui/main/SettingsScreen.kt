@@ -55,7 +55,7 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
   onOpenGateways: () -> Unit = {},
   onOpenSharing: () -> Unit = {},
   onOpenModelSettings: (() -> Unit)? = null,
-  onOpenAppAbout: () -> Unit = {}, onOpenAbout: () -> Unit = {}, onOpenGoals: () -> Unit = {},
+  onOpenAppAbout: () -> Unit = {}, onOpenAbout: () -> Unit = {},
   assistantSettings: @Composable () -> Unit = {},
   notifications: @Composable () -> Unit = {},
   onOpenNotifications: (() -> Unit)? = null,
@@ -153,7 +153,6 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
             assistantSettings()
             SettingsRow(stringResource(R.string.settings_privacy_memory), "", true, onOpenAbout,
               "settings-privacy-memory")
-            SettingsRow(stringResource(R.string.me_goals), "", true, onOpenGoals, "settings-goals")
           }
           SettingsSectionLabel(R.string.settings_connection_notifications)
           SettingsRow(profile?.name ?: stringResource(R.string.gateways_title),
