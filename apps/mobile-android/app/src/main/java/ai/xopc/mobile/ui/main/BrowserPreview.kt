@@ -107,6 +107,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
@@ -587,7 +588,7 @@ internal fun BrowserActivityCard(
           modifier = Modifier
             .fillMaxWidth()
             .height(if (status.viewportPreset == "mobile") 216.dp else 172.dp)
-            .background(Color(0xFF0B0D10))
+            .background(colorResource(R.color.browser_preview_background))
             .clickable(enabled = openAction != null) { openAction?.invoke() },
         ) {
           Image(
