@@ -7,7 +7,7 @@ import { createLogger } from '../utils/logger.js';
 import { redactString } from './sanitize.js';
 import { traceStoreWorkerSource } from './storeWorker.js';
 import type { TracingConfig } from './config.js';
-import type { TraceRecord } from './types.js';
+import type { DebugBlobWrite, TraceRecord } from './types.js';
 
 const log = createLogger('Observability:Store');
 
@@ -108,6 +108,24 @@ export class LocalTraceStore {
       this.lastError = undefined;
     }
     catch (error) { this.dropped++; this.lastError = error instanceof Error ? error.message : 'Trace write failed'; }
+  }
+  async putBlobs(blobs: DebugBlobWrite[]): Promise<number> {
+    if (!blobs.length) return 0;
+    try {
+      const worker = await this.readyWorker();
+      const stored = await this.dispatch(worker, 'putBlobs', blobs);
+      this.lastError = undefined;
+      return Number(stored ?? 0);
+    } catch (error) {
+      this.dropped++;
+      this.lastError = error instanceof Error ? error.message : 'Debug blob write failed';
+      return 0;
+    }
+  }
+  async getBlobs(hashes: string[]): Promise<Record<string, string>> {
+    if (!hashes.length) return {};
+    const worker = await this.readyWorker();
+    return await this.dispatch(worker, 'getBlobs', hashes) as Record<string, string>;
   }
   async clear(): Promise<void> { this.epoch = await this.request('clear'); }
   async flush(): Promise<void> { await this.request('status'); }

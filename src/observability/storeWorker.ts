@@ -4,6 +4,7 @@ const { parentPort, workerData } = require('node:worker_threads');
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const file = workerData.path;
 fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 const db = new DatabaseSync(file);
@@ -27,9 +28,9 @@ function limits() {
 }
 db.exec('PRAGMA busy_timeout=100;');
 retryStartup(() => {
-if (Number(db.prepare('PRAGMA user_version').get().user_version) > 1) throw new Error('Trace database schema is newer than this runtime');
+if (Number(db.prepare('PRAGMA user_version').get().user_version) > 2) throw new Error('Trace database schema is newer than this runtime');
 db.exec('PRAGMA page_size=4096; PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=128; PRAGMA journal_size_limit=1048576;');
-db.exec('CREATE TABLE IF NOT EXISTS traces (trace_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, ended_at INTEGER, status TEXT NOT NULL, conversation_id TEXT, run_id TEXT, agent_id TEXT, owner TEXT, data TEXT NOT NULL, partial_reason TEXT); CREATE INDEX IF NOT EXISTS trace_time ON traces(started_at,trace_id); CREATE INDEX IF NOT EXISTS trace_conversation ON traces(conversation_id,started_at); CREATE TABLE IF NOT EXISTS spans (trace_id TEXT NOT NULL, span_id TEXT NOT NULL, data TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(trace_id,span_id)); CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, epoch INTEGER NOT NULL, window INTEGER NOT NULL, written INTEGER NOT NULL); INSERT OR IGNORE INTO state VALUES(1,0,0,0); CREATE TABLE IF NOT EXISTS leases (owner TEXT PRIMARY KEY, heartbeat INTEGER NOT NULL); PRAGMA user_version=1;');
+db.exec('CREATE TABLE IF NOT EXISTS traces (trace_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, ended_at INTEGER, status TEXT NOT NULL, conversation_id TEXT, run_id TEXT, agent_id TEXT, owner TEXT, data TEXT NOT NULL, partial_reason TEXT); CREATE INDEX IF NOT EXISTS trace_time ON traces(started_at,trace_id); CREATE INDEX IF NOT EXISTS trace_conversation ON traces(conversation_id,started_at); CREATE TABLE IF NOT EXISTS spans (trace_id TEXT NOT NULL, span_id TEXT NOT NULL, data TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(trace_id,span_id)); CREATE TABLE IF NOT EXISTS debug_blobs (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, raw_bytes INTEGER NOT NULL, compressed_bytes INTEGER NOT NULL, data BLOB NOT NULL, last_used_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS debug_blobs_used ON debug_blobs(last_used_at); CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, epoch INTEGER NOT NULL, window INTEGER NOT NULL, written INTEGER NOT NULL); INSERT OR IGNORE INTO state VALUES(1,0,0,0); CREATE TABLE IF NOT EXISTS leases (owner TEXT PRIMARY KEY, heartbeat INTEGER NOT NULL); PRAGMA user_version=2;');
 limits();
 });
 function size() {
@@ -50,11 +51,14 @@ function allocatedBytes() { return (Number(db.prepare('PRAGMA page_count').get()
 function counts() {
   const t=db.prepare('SELECT COUNT(*) AS traces FROM traces').get();
   const s=db.prepare('SELECT COUNT(*) AS spans,COALESCE(SUM(bytes),0) AS bytes FROM spans').get();
-  return { ...t,...s };
+  const b=db.prepare('SELECT COUNT(*) AS blobs,COALESCE(SUM(compressed_bytes),0) AS blobBytes FROM debug_blobs').get();
+  return { ...t,...s,...b };
 }
 function prune() {
   transaction(() => {
-    remove(db.prepare('SELECT trace_id FROM traces WHERE ended_at IS NOT NULL AND started_at < ? LIMIT 1000').all(Date.now()-config.local.retentionDays*86400000));
+    const expiry = Date.now()-config.local.retentionDays*86400000;
+    remove(db.prepare('SELECT trace_id FROM traces WHERE ended_at IS NOT NULL AND started_at < ? LIMIT 1000').all(expiry));
+    db.prepare('DELETE FROM debug_blobs WHERE last_used_at < ?').run(expiry);
     for(let i=0;i<10;i++) {
       const c=counts();
       if(c.traces < config.local.maxTraces && c.spans < config.local.maxSpans && c.bytes < (config.local.maxStoreMiB-4)*1048576*0.3 && allocatedBytes() < (config.local.maxStoreMiB-4)*1048576*0.3) break;
@@ -62,10 +66,55 @@ function prune() {
       if(!old.length) break;
       remove(old);
     }
+    const maxBlobBytes = Math.max(4*1048576, (config.local.maxStoreMiB-4)*1048576*0.45);
+    for(let i=0;i<10;i++) {
+      const c=counts();
+      if(c.blobBytes <= maxBlobBytes) break;
+      const oldBlobs=db.prepare('SELECT hash FROM debug_blobs ORDER BY last_used_at ASC LIMIT 200').all();
+      if(!oldBlobs.length) break;
+      const del=db.prepare('DELETE FROM debug_blobs WHERE hash=?');
+      for(const row of oldBlobs) del.run(row.hash);
+    }
   });
   db.exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum(16384); PRAGMA wal_checkpoint(TRUNCATE);');
   lastPruned=Date.now();
   permissions();
+}
+function putBlobs(items) {
+  if(!Array.isArray(items) || !items.length) return 0;
+  const max=config.local.maxStoreMiB*1048576;
+  if(size()>max*0.85) prune();
+  if(size()>max-2097152) { dropped+=items.length; return 0; }
+  const now=Date.now();
+  let stored=0;
+  transaction(() => {
+    const exists=db.prepare('SELECT 1 FROM debug_blobs WHERE hash=?');
+    const touch=db.prepare('UPDATE debug_blobs SET last_used_at=? WHERE hash=?');
+    const ins=db.prepare('INSERT OR IGNORE INTO debug_blobs VALUES(?,?,?,?,?,?)');
+    for(const item of items) {
+      if(!item || typeof item.hash!=='string' || typeof item.content!=='string') continue;
+      if(exists.get(item.hash)) { touch.run(now,item.hash); continue; }
+      const gz=zlib.gzipSync(Buffer.from(item.content,'utf8'));
+      ins.run(item.hash, String(item.kind||'unknown'), Number(item.rawBytes||Buffer.byteLength(item.content)), gz.length, gz, now);
+      stored++;
+    }
+  });
+  permissions();
+  return stored;
+}
+function getBlobs(hashes) {
+  const result={};
+  if(!Array.isArray(hashes) || !hashes.length) return result;
+  const query=db.prepare('SELECT hash, data FROM debug_blobs WHERE hash=?');
+  const seen=new Set();
+  for(const hash of hashes.slice(0, 250)) {
+    if(typeof hash!=='string' || seen.has(hash)) continue;
+    seen.add(hash);
+    const row=query.get(hash);
+    if(!row) continue;
+    try { result[hash]=zlib.gunzipSync(Buffer.from(row.data)).toString('utf8'); } catch {}
+  }
+  return result;
 }
 function put(records, epoch) {
   const max=config.local.maxStoreMiB*1048576;
@@ -120,6 +169,58 @@ function put(records, epoch) {
   permissions();
   return acceptedEpoch;
 }
+function summarizeTraceSpans(traceId) {
+  const stats={
+    generations:0, toolCalls:0, toolErrors:0, tokens:0,
+    inputTokens:0, outputTokens:0, cacheReadTokens:0, cacheWriteTokens:0,
+    knownCostUsd:0, unknownCostCalls:0, hasIntervention:false, model:undefined,
+  };
+  for(const value of db.prepare('SELECT data FROM spans WHERE trace_id=?').all(traceId)) {
+    const span=JSON.parse(value.data);
+    if(span.name==='context.compaction' || span.name==='model.fallback') stats.hasIntervention=true;
+    if(span.type==='tool') {
+      stats.toolCalls++;
+      if(span.status==='error') stats.toolErrors++;
+      continue;
+    }
+    if(span.type!=='generation') continue;
+    stats.generations++;
+    const inp=Number(span.attributes['gen_ai.usage.input_tokens']||0);
+    const out=Number(span.attributes['gen_ai.usage.output_tokens']||0);
+    stats.inputTokens+=inp; stats.outputTokens+=out;
+    stats.tokens+=inp+out;
+    if(!stats.model && typeof span.attributes['gen_ai.request.model']==='string') {
+      const sys=typeof span.attributes['gen_ai.system']==='string' ? span.attributes['gen_ai.system']+'/' : '';
+      stats.model=sys+span.attributes['gen_ai.request.model'];
+    }
+    const usageRaw=span.attributes['langfuse.observation.usage_details'];
+    if(usageRaw) {
+      try {
+        const u=JSON.parse(usageRaw);
+        stats.cacheReadTokens+=Number(u.cache_read||0);
+        stats.cacheWriteTokens+=Number(u.cache_write||0);
+      } catch {}
+    }
+    const intervRaw=span.attributes['xopc.debug.interventions'];
+    if(intervRaw) {
+      try {
+        const iv=JSON.parse(intervRaw);
+        if(iv.prunedToolResults>0 || iv.prunedImages>0 || iv.loopWarningInjected || iv.transcriptRepaired || iv.sharedEvidenceChars>0) stats.hasIntervention=true;
+      } catch {}
+    }
+    const cacheRaw=span.attributes['xopc.debug.promptCache'];
+    if(cacheRaw) {
+      try {
+        const pc=JSON.parse(cacheRaw);
+        if(Array.isArray(pc.changes) && pc.changes.length>0) stats.hasIntervention=true;
+      } catch {}
+    }
+    const cost=span.attributes['langfuse.observation.cost_details'];
+    const total=cost ? JSON.parse(cost).total : undefined;
+    if(typeof total==='number') stats.knownCostUsd+=total; else stats.unknownCostCalls++;
+  }
+  return stats;
+}
 function list(q) {
   const where=[]; const values=[];
   for(const [key,column] of [['status','status'],['conversationId','conversation_id'],['runId','run_id'],['agentId','agent_id']]) if(q[key]) { where.push(column+'=?'); values.push(q[key]); }
@@ -129,7 +230,35 @@ function list(q) {
   const limit=Math.min(100,Math.max(1,q.limit||30));
   const rows=db.prepare('SELECT * FROM traces'+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY started_at DESC,trace_id DESC LIMIT ?').all(...values,limit+1);
   const more=rows.length>limit; const page=rows.slice(0,limit);
-  return { traces:page.map(row => { const r=JSON.parse(row.data); delete r.attributes['langfuse.observation.input']; delete r.attributes['langfuse.observation.output']; const stats={generations:0,tokens:0,knownCostUsd:0,unknownCostCalls:0}; for(const value of db.prepare('SELECT data FROM spans WHERE trace_id=?').all(row.trace_id)) { const span=JSON.parse(value.data); if(span.type!=='generation') continue; stats.generations++; stats.tokens+=Number(span.attributes['gen_ai.usage.input_tokens']||0)+Number(span.attributes['gen_ai.usage.output_tokens']||0); const cost=span.attributes['langfuse.observation.cost_details']; const total=cost ? JSON.parse(cost).total : undefined; if(typeof total==='number') stats.knownCostUsd+=total; else stats.unknownCostCalls++; } return {...r,partialReason:row.partial_reason,stats}; }), nextCursor:more? page.at(-1).started_at+':'+page.at(-1).trace_id:null };
+  return { traces:page.map(row => { const r=JSON.parse(row.data); delete r.attributes['langfuse.observation.input']; delete r.attributes['langfuse.observation.output']; const s=summarizeTraceSpans(row.trace_id); return {...r,partialReason:row.partial_reason,stats:{generations:s.generations,tokens:s.tokens,knownCostUsd:s.knownCostUsd,unknownCostCalls:s.unknownCostCalls}}; }), nextCursor:more? page.at(-1).started_at+':'+page.at(-1).trace_id:null };
+}
+function listWorkbench(q) {
+  const where=[]; const values=[];
+  for(const [key,column] of [['status','status'],['conversationId','conversation_id'],['runId','run_id'],['agentId','agent_id']]) if(q[key]) { where.push(column+'=?'); values.push(q[key]); }
+  if(q.from!==undefined) { where.push('started_at>=?'); values.push(q.from); }
+  if(q.to!==undefined) { where.push('started_at<?'); values.push(q.to); }
+  if(q.cursor) { const [time,id]=q.cursor.split(':'); where.push('(started_at < ? OR (started_at=? AND trace_id<?))'); values.push(Number(time),Number(time),id); }
+  const limit=Math.min(100,Math.max(1,q.limit||30));
+  const includeAux=q.includeAuxiliary===true;
+  const scanLimit=(!includeAux || q.onlyInterventions || q.search) ? Math.min(500, limit*8) : limit+1;
+  const rows=db.prepare('SELECT * FROM traces'+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY started_at DESC,trace_id DESC LIMIT ?').all(...values,scanLimit);
+  const searchTerm=typeof q.search==='string' ? q.search.trim().toLowerCase() : '';
+  const mapped=[];
+  for(const row of rows) {
+    const r=JSON.parse(row.data);
+    delete r.attributes['langfuse.observation.input']; delete r.attributes['langfuse.observation.output'];
+    if(!includeAux && r.type!=='agent' && r.name!=='agent.run') continue;
+    const stats=summarizeTraceSpans(row.trace_id);
+    if(q.onlyInterventions && !stats.hasIntervention && row.status!=='error' && stats.toolErrors===0) continue;
+    if(searchTerm) {
+      const hay=[r.name, r.traceId, row.run_id, row.conversation_id, row.agent_id, stats.model].filter(Boolean).join(' ').toLowerCase();
+      if(!hay.includes(searchTerm)) continue;
+    }
+    mapped.push({...r,partialReason:row.partial_reason,stats});
+    if(mapped.length>limit) break;
+  }
+  const more=mapped.length>limit; const page=mapped.slice(0,limit);
+  return { traces:page, nextCursor:more? page.at(-1).startedAt+':'+page.at(-1).traceId:null };
 }
 retryStartup(heartbeat); permissions();
 const timer=setInterval(() => { try { heartbeat(); prune(); } catch {} },60000); timer.unref();
@@ -137,15 +266,18 @@ parentPort.on('message', msg => {
   try {
     let value;
     if(msg.op==='put') value=put(msg.data.records,msg.data.epoch);
+    if(msg.op==='putBlobs') value=putBlobs(msg.data);
+    if(msg.op==='getBlobs') value=getBlobs(msg.data);
     if(msg.op==='configure') { config=msg.data; limits(); prune(); }
     if(msg.op==='status') value={...counts(),physicalBytes:size(),dropped,paused,lastPruned,epoch:db.prepare('SELECT epoch FROM state WHERE id=1').get().epoch};
     if(msg.op==='list') value=list(msg.data);
+    if(msg.op==='listWorkbench') value=listWorkbench(msg.data);
     if(msg.op==='detail') {
       const row=db.prepare('SELECT * FROM traces WHERE trace_id=?').get(msg.data);
-      value=row? {trace:{...JSON.parse(row.data),partialReason:row.partial_reason},spans:db.prepare('SELECT data FROM spans WHERE trace_id=? ORDER BY json_extract(data,\'$.startedAt\'),span_id LIMIT 1000').all(msg.data).map(x=>JSON.parse(x.data))}:null;
+      value=row? {trace:{...JSON.parse(row.data),partialReason:row.partial_reason,stats:summarizeTraceSpans(msg.data)},spans:db.prepare('SELECT data FROM spans WHERE trace_id=? ORDER BY json_extract(data,\'$.startedAt\'),span_id LIMIT 1000').all(msg.data).map(x=>JSON.parse(x.data))}:null;
     }
     if(msg.op==='prune') { prune(); value=true; }
-    if(msg.op==='clear') { value=transaction(() => { db.exec('DELETE FROM spans; DELETE FROM traces; UPDATE state SET epoch=epoch+1 WHERE id=1'); return db.prepare('SELECT epoch FROM state WHERE id=1').get().epoch; }); prune(); }
+    if(msg.op==='clear') { value=transaction(() => { db.exec('DELETE FROM debug_blobs; DELETE FROM spans; DELETE FROM traces; UPDATE state SET epoch=epoch+1 WHERE id=1'); return db.prepare('SELECT epoch FROM state WHERE id=1').get().epoch; }); prune(); }
     parentPort.postMessage({id:msg.id,value});
   } catch(error) { parentPort.postMessage({id:msg.id,error:'Trace storage operation failed: '+String(error.message).slice(0,200)}); }
 });
