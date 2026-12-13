@@ -96,8 +96,9 @@ internal data class InlineMathSegment(
 internal object MathMarkdownSyntax {
   private val DISPLAY_CANDIDATE_REGEX = Regex("""\\[\(\[]|\$\$|(?:`{3,}|~{3,})math\b""")
   private val FONT_ASSET_REGEX = Regex("^fonts/[A-Za-z0-9._-]+\\.(?:woff2|woff|ttf)$")
-  private val CURRENCY_BODY_REGEX = Regex("""^\d[\d,.]*(?:\s|[-–—]|$)""")
+  private val CURRENCY_BODY_REGEX = Regex("""^\d[\d,.]*(?:[kKmMbB万亿万元美元美金元%％/]|(?:\s|[-–—~]|$))""")
   private val MATH_OPERATOR_REGEX = Regex("""[\\^_=+*<>±×÷∑∫√{}]""")
+  private val CJK_CHAR_REGEX = Regex("""[\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]""")
 
   fun candidateCount(source: String): Int {
     val stripped = stripInlineCodeSpans(source)
@@ -275,8 +276,11 @@ internal object MathMarkdownSyntax {
     return slashes % 2 == 1
   }
 
-  private fun looksLikeCurrencyRange(body: String): Boolean =
-    CURRENCY_BODY_REGEX.containsMatchIn(body) && !MATH_OPERATOR_REGEX.containsMatchIn(body)
+  private fun looksLikeCurrencyRange(body: String): Boolean {
+    if (CURRENCY_BODY_REGEX.containsMatchIn(body) && !MATH_OPERATOR_REGEX.containsMatchIn(body)) return true
+    if (CJK_CHAR_REGEX.containsMatchIn(body) && !MATH_OPERATOR_REGEX.containsMatchIn(body)) return true
+    return false
+  }
 
   internal fun looksLikeMathContinuation(rest: String): Boolean =
     rest.startsWith("\\") || MATH_OPERATOR_REGEX.containsMatchIn(rest)
@@ -565,7 +569,7 @@ private fun colorToHexRgb(color: Color): String {
 @Composable
 internal fun MathMarkdownView(source: String, streaming: Boolean, modifier: Modifier = Modifier,
   display: Boolean = false, fontSize: Float = 16f, enabled: Boolean = true, onOpenLink: ((String) -> Unit)? = null,
-  onCopy: ((String) -> Unit)? = null) {
+  onCopy: ((String) -> Unit)? = null, fallbackContent: (@Composable () -> Unit)? = null) {
   val selectable = LocalMarkdownSelection.current
   val context = LocalContext.current
   val window = LocalView.current
@@ -591,10 +595,15 @@ internal fun MathMarkdownView(source: String, streaming: Boolean, modifier: Modi
     visible = bounds.bottom > 0 && bounds.top < window.height && bounds.width > 0
   }) {
     if (!enabled) {
-      Text(source, modifier = Modifier.fillMaxWidth())
+      if (fallbackContent != null) fallbackContent()
+      else Text(source, modifier = Modifier.fillMaxWidth())
     } else if (webFailed || !active) {
-      val fallbackText = remember(source) { SimpleNativeMath.readableFallback(source) }
-      Text(fallbackText, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge)
+      if (fallbackContent != null) {
+        fallbackContent()
+      } else {
+        val fallbackText = remember(source) { SimpleNativeMath.readableFallback(source) }
+        Text(fallbackText, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge)
+      }
     } else {
       AndroidView(modifier = Modifier.fillMaxWidth().height(height.dp).testTag("markdown-math"),
         factory = { androidContext ->

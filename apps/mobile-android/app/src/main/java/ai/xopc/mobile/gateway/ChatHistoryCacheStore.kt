@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -19,6 +20,8 @@ interface ChatHistoryCache {
   fun writePage(gatewayId: String, conversationId: String, transcriptId: String, before: String, payload: String)
   fun removeConversation(gatewayId: String, conversationId: String)
   fun removeGateway(gatewayId: String)
+  fun diskUsageBytes(): Long = 0L
+  fun clearAll() {}
 }
 
 /**
@@ -26,7 +29,8 @@ interface ChatHistoryCache {
  * Keeps up to 32 MB / 50 conversation heads and 32 MB / 60 older pages with LRU eviction.
  */
 class ChatHistoryCacheStore(context: Context) : ChatHistoryCache {
-  private val database = HistoryCacheDatabase(context.applicationContext)
+  private val appContext = context.applicationContext
+  private val database = HistoryCacheDatabase(appContext)
 
   @Synchronized
   override fun readHead(gatewayId: String, conversationId: String): String? {
@@ -48,13 +52,13 @@ class ChatHistoryCacheStore(context: Context) : ChatHistoryCache {
   @Synchronized
   override fun writeHead(gatewayId: String, conversationId: String, payload: String) {
     if (gatewayId.isBlank() || conversationId.isBlank()) return
-    val bytes = payload.toByteArray(Charsets.UTF_8)
-    val db = database.writableDatabase
-    if (bytes.size > HEAD_MAX_BYTES) {
-      db.delete(HEADS_TABLE, "gateway_id=? AND conversation_id=?", arrayOf(gatewayId, conversationId))
-      return
-    }
     runCatching {
+      val bytes = payload.toByteArray(Charsets.UTF_8)
+      val db = database.writableDatabase
+      if (bytes.size > HEAD_MAX_BYTES) {
+        db.delete(HEADS_TABLE, "gateway_id=? AND conversation_id=?", arrayOf(gatewayId, conversationId))
+        return
+      }
       val encrypted = encrypt(aad(gatewayId, conversationId), bytes)
       val values = ContentValues().apply {
         put("gateway_id", gatewayId)
@@ -90,8 +94,8 @@ class ChatHistoryCacheStore(context: Context) : ChatHistoryCache {
     if (gatewayId.isBlank() || conversationId.isBlank() || transcriptId.isBlank() || before.isBlank()) return
     val bytes = payload.toByteArray(Charsets.UTF_8)
     if (bytes.size > PAGE_MAX_BYTES) return
-    val db = database.writableDatabase
     runCatching {
+      val db = database.writableDatabase
       val encrypted = encrypt(aad(gatewayId, "$conversationId:$transcriptId:$before"), bytes)
       val values = ContentValues().apply {
         put("gateway_id", gatewayId)
@@ -110,17 +114,56 @@ class ChatHistoryCacheStore(context: Context) : ChatHistoryCache {
   @Synchronized
   override fun removeConversation(gatewayId: String, conversationId: String) {
     if (gatewayId.isBlank() || conversationId.isBlank()) return
-    val db = database.writableDatabase
-    db.delete(HEADS_TABLE, "gateway_id=? AND conversation_id=?", arrayOf(gatewayId, conversationId))
-    db.delete(PAGES_TABLE, "gateway_id=? AND conversation_id=?", arrayOf(gatewayId, conversationId))
+    runCatching {
+      val db = database.writableDatabase
+      db.delete(HEADS_TABLE, "gateway_id=? AND conversation_id=?", arrayOf(gatewayId, conversationId))
+      db.delete(PAGES_TABLE, "gateway_id=? AND conversation_id=?", arrayOf(gatewayId, conversationId))
+    }
   }
 
   @Synchronized
   override fun removeGateway(gatewayId: String) {
     if (gatewayId.isBlank()) return
-    val db = database.writableDatabase
-    db.delete(HEADS_TABLE, "gateway_id=?", arrayOf(gatewayId))
-    db.delete(PAGES_TABLE, "gateway_id=?", arrayOf(gatewayId))
+    runCatching {
+      val db = database.writableDatabase
+      db.delete(HEADS_TABLE, "gateway_id=?", arrayOf(gatewayId))
+      db.delete(PAGES_TABLE, "gateway_id=?", arrayOf(gatewayId))
+    }
+  }
+
+  @Synchronized
+  override fun diskUsageBytes(): Long {
+    val dbFile = appContext.getDatabasePath(DB_NAME)
+    if (!dbFile.exists()) return 0L
+    val rowCount = runCatching {
+      database.readableDatabase.rawQuery(
+        "SELECT (SELECT COUNT(*) FROM $HEADS_TABLE) + (SELECT COUNT(*) FROM $PAGES_TABLE)",
+        null,
+      ).use { cursor ->
+        if (cursor.moveToFirst()) cursor.getLong(0) else 0L
+      }
+    }.getOrDefault(0L)
+    if (rowCount <= 0L) return 0L
+    return listOf(dbFile, File("${dbFile.path}-wal"), File("${dbFile.path}-shm"))
+      .filter { it.isFile }
+      .sumOf { it.length().coerceAtLeast(0L) }
+  }
+
+  @Synchronized
+  override fun clearAll() {
+    val dbFile = appContext.getDatabasePath(DB_NAME)
+    if (!dbFile.exists()) return
+    runCatching {
+      val db = database.writableDatabase
+      db.delete(HEADS_TABLE, null, null)
+      db.delete(PAGES_TABLE, null, null)
+      runCatching {
+        db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+      }
+      runCatching {
+        db.execSQL("VACUUM")
+      }
+    }
   }
 
   private fun pruneHeads(db: SQLiteDatabase) {

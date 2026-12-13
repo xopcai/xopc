@@ -173,6 +173,11 @@ struct AppRootView: View {
         // State initializers also run for discarded view values; refresh only the mounted view.
         .onAppear { registerMobileAppToolBridge() }
         .task { await appState.refreshGatewayOnForeground() }
+        .task {
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            await MobileCacheManager.shared.performStartupHygiene()
+        }
         .task(id: "\(appState.activeGatewayProfileID ?? "")|\(appState.gatewayConfiguration.baseURL.absoluteString)") {
             guard appState.gatewayConfiguration.isUsableForNetwork else { return }
             await push.restore(appState.gatewayConfiguration)
@@ -1522,7 +1527,7 @@ struct AppRootView: View {
                                   onPrefillChat: appState.handoffAssistantDraft)
             }
         case let .settingsSection(section):
-            SettingsSectionView(configuration: configuration, section: section)
+            SettingsSectionView(configuration: configuration, section: section, onCacheCleared: appState.notifyCacheCleared)
         case .settings:
             AppSettingsView(configuration: configuration,
                             gatewayName: appState.gatewayProfiles.first { $0.id == appState.activeGatewayProfileID }?.name ?? "Gateway",
@@ -1534,7 +1539,8 @@ struct AppRootView: View {
                             onAssistantSaved: { updated in
                                 assistantAgent.applyProfile(updated, using: configuration)
                                 appState.syncAssistant(updated)
-                            })
+                            },
+                            onCacheCleared: appState.notifyCacheCleared)
         }
     }
 

@@ -16,6 +16,10 @@ export class XopcAssistantAudioAutoplay {
     this.queue = new XopcAssistantAudioQueue((item: XopcAssistantAudioItem): Promise<XopcAssistantAudioResult> => this.play(item));
   }
 
+  isActive(): boolean {
+    return !!this.path || this.player.state !== 'idle';
+  }
+
   enqueue(context: common.Context, item: XopcAssistantAudioItem): void {
     this.context = context;
     this.queue.enqueue(item);

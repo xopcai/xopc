@@ -61,6 +61,16 @@ class AndroidSecureStore(
     check(editor.commit()) { "SECURE_RECORD_REMOVE_FAILED" }
   }
 
+  @Synchronized
+  fun removeByPrefix(prefix: String) = removeMatchingPrefix(prefix)
+
+  @Synchronized
+  fun hasMatchingPrefix(prefix: String): Boolean {
+    require(prefix.endsWith('.') && prefix.length in 2..100 &&
+      prefix.dropLast(1).matches(Regex("[A-Za-z0-9._-]+"))) { "INVALID_SECURE_RECORD_NAME" }
+    return preferences.all.keys.any { it.startsWith(prefix) }
+  }
+
   private fun encryptionKey(): SecretKey {
     val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     val existing = keyStore.getKey(keyAlias, null) as? SecretKey

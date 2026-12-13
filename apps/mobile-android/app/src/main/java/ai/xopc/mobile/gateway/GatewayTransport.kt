@@ -245,7 +245,7 @@ class GatewayTransport : GatewayHttp {
     private const val MAX_BYTES = 5 * 1024 * 1024
     private const val MAX_RESPONSE_BYTES = 16 * 1024 * 1024
     private const val MAX_ATTACHMENT_REQUEST_BYTES = 56 * 1024 * 1024
-    private val pathPattern = Regex("^/api/[A-Za-z0-9_./%-]+(?:\\?[A-Za-z0-9_&=%+.-]*)?$")
+    private val pathPattern = Regex("^/api/[A-Za-z0-9_./%-]+(?:\\?[A-Za-z0-9_&=%+.*-]*)?$")
 
     private fun isAttachmentInputPath(path: String, method: String): Boolean {
       val clean = path.substringBefore('?')

@@ -46,6 +46,12 @@ class SpaceLibraryAccess internal constructor(private val gateway: GatewaySessio
     snapshots.get(Triple(profile.gatewayId, profile.deviceId, endpoint(view, query, kind)))
       ?.takeIf { SystemClock.elapsedRealtime() - it.time < 30 * 60 * 1000 }?.page
 
+  fun clearCache() {
+    snapshots.evictAll()
+  }
+
+  fun hasCachedEntries(): Boolean = snapshots.size() > 0
+
   internal suspend fun page(profile: GatewayProfile, view: String, query: String, kind: String,
     cursor: String? = null): LibraryPage = scoped(profile) {
     val endpoint = endpoint(view, query, kind)

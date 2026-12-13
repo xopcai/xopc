@@ -553,11 +553,51 @@ export struct XopcBottomActionSearchBar {
 }
 
 @ComponentV2
+export struct XopcSkeletonBar {
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
+  @Local pulsed: boolean = false;
+  @Param barWidth: Length = 64;
+  @Param barHeight: number = 14;
+  @Param radius: number = 7;
+
+  @Computed get shouldAnimate(): boolean {
+    return this.layout.foreground && !this.layout.reduceMotion;
+  }
+
+  aboutToAppear(): void {
+    if (this.shouldAnimate) this.pulsed = true;
+  }
+
+  @Monitor('layout.foreground', 'layout.reduceMotion')
+  onMotionChanged(): void {
+    this.pulsed = this.shouldAnimate;
+  }
+
+  build() {
+    Row()
+      .width(this.barWidth)
+      .height(this.barHeight)
+      .borderRadius(this.colors.corner(this.radius))
+      .backgroundColor(this.colors.input)
+      .opacity(this.shouldAnimate && this.pulsed ? 0.45 : 0.92)
+      .animation({
+        duration: this.shouldAnimate ? XOPC_MOTION_SKELETON_MS : 0,
+        curve: Curve.EaseInOut,
+        iterations: this.shouldAnimate ? -1 : 1,
+        playMode: PlayMode.Alternate,
+      })
+      .accessibilityLevel('no')
+  }
+}
+
+@ComponentV2
 export struct XopcHubRow {
   @Local colors: XopcThemeColors = appThemeColors;
   @Param heading: ResourceStr = '';
   @Param summary: ResourceStr = '';
   @Param trailingValue: ResourceStr = '';
+  @Param trailingSkeleton: boolean = false;
   @Param symbol: Resource = $r('sys.symbol.doc');
   @Param navigable: boolean = true;
   @Param showChevron: boolean = true;
@@ -581,7 +621,9 @@ export struct XopcHubRow {
               .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        if (this.trailingValue !== '') {
+        if (this.trailingSkeleton) {
+          XopcSkeletonBar({ barWidth: 54, barHeight: 14, radius: 7 })
+        } else if (this.trailingValue !== '') {
           Text(this.trailingValue).fontSize(13).fontColor(this.colors.secondary).textAlign(TextAlign.End)
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '38%' })
         }

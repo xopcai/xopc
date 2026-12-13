@@ -106,6 +106,11 @@ struct CapabilityLogo: View {
         return cache
     }()
 
+    @MainActor
+    static func clearCache() {
+        cache.removeAllObjects()
+    }
+
     var body: some View {
         let source = CapabilityLogoLoader.source(reference, origin: origin)
         Group {
@@ -155,6 +160,11 @@ struct SpaceAppIconView: View {
         cache.countLimit = 96
         return cache
     }()
+
+    @MainActor
+    static func clearCache() {
+        cache.removeAllObjects()
+    }
 
     var body: some View {
         let source = CapabilityLogoLoader.source(iconUrl, origin: nil)

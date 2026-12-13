@@ -1,5 +1,6 @@
 package ai.xopc.mobile.ui.main
 
+import ai.xopc.mobile.gateway.MobileCacheManager
 import ai.xopc.mobile.gateway.speechChunks
 import ai.xopc.mobile.gateway.speechLanguage
 import android.content.Context
@@ -172,13 +173,19 @@ internal class ReadAloudController(private val context: Context, private val sco
 
   private suspend fun play(bytes: ByteArray, current: Int, position: Position) {
     val output = File(context.cacheDir, "xopc-speech-${UUID.randomUUID()}.audio")
+    MobileCacheManager.registerActiveTempFile(output)
     try {
       withContext(Dispatchers.IO) { output.writeBytes(bytes) }
     } catch (error: Exception) {
+      MobileCacheManager.unregisterActiveTempFile(output)
       output.delete()
       throw error
     }
-    if (current != generation) { output.delete(); return }
+    if (current != generation) {
+      MobileCacheManager.unregisterActiveTempFile(output)
+      output.delete()
+      return
+    }
     file = output
     val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
       .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
@@ -237,7 +244,10 @@ internal class ReadAloudController(private val context: Context, private val sco
     val active = player; player = null
     if (active != null) runCatching { active.release() }
     val output = file; file = null
-    output?.delete()
+    if (output != null) {
+      MobileCacheManager.unregisterActiveTempFile(output)
+      output.delete()
+    }
   }
 
   private fun releaseOutput() {
