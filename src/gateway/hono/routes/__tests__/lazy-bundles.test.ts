@@ -502,8 +502,27 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/browser/setup')?.id).toBe('browser-setup');
   });
   it('maps tracing routes without capturing usage or neighboring paths', () => {
-    for (const path of ['/api/observability/tracing/settings', '/api/observability/tracing/status', '/api/observability/tracing/langfuse/credentials', '/api/observability/tracing/langfuse/credentials/publicKey/reveal', '/api/observability/tracing/langfuse/credentials/secretKey/reveal', '/api/observability/tracing/langfuse/test', '/api/observability/traces', '/api/observability/traces/prune', '/api/observability/traces/id', '/api/observability/traces/id/export']) expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('observability');
+    for (const path of [
+      '/api/observability/tracing/settings',
+      '/api/observability/tracing/status',
+      '/api/observability/tracing/langfuse/credentials',
+      '/api/observability/tracing/langfuse/credentials/publicKey/reveal',
+      '/api/observability/tracing/langfuse/credentials/secretKey/reveal',
+      '/api/observability/tracing/langfuse/test',
+      '/api/observability/traces',
+      '/api/observability/traces/prune',
+      '/api/observability/traces/id',
+      '/api/observability/traces/id/export',
+      '/api/observability/workbench/runs',
+      '/api/observability/workbench/runs/0123456789abcdef0123456789abcdef',
+      '/api/observability/workbench/by-run/run-123',
+      '/api/observability/workbench/blobs',
+      '/api/observability/workbench/conversations/conv-1/agents',
+      '/api/observability/workbench/conversations/conv-1/subagents/child-1/stop',
+      '/api/observability/workbench/feedback',
+    ]) expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('observability');
     expect(findAuthenticatedLazyRouteBundle('/api/observability-other/traces')).toBeUndefined();
+    expect(findAuthenticatedLazyRouteBundle('/api/observability-workbench/runs')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/usage/traces/id')?.id).toBe('usage');
   });
   it('maps Cloud onboarding to models without capturing neighboring routes', () => {

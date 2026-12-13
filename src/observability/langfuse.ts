@@ -4,7 +4,9 @@ import type { TraceRecord } from './types.js';
 const log = createLogger('Observability:Langfuse');
 
 function otlp(record: TraceRecord) {
-  const attributes = Object.entries(record.attributes).map(([key, value]) => ({ key, value: typeof value === 'number' ? { doubleValue: value } : typeof value === 'boolean' ? { boolValue: value } : { stringValue: value } }));
+  const attributes = Object.entries(record.attributes)
+    .filter(([key]) => !key.startsWith('xopc.debug.'))
+    .map(([key, value]) => ({ key, value: typeof value === 'number' ? { doubleValue: value } : typeof value === 'boolean' ? { boolValue: value } : { stringValue: value } }));
   return {
     traceId: record.traceId, spanId: record.spanId, parentSpanId: record.parentSpanId,
     name: record.name, kind: 1,

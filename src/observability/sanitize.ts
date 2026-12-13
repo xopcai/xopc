@@ -52,3 +52,77 @@ export function boundedJson(value: unknown, maxBytes = 8192): string {
   if (Buffer.byteLength(text) <= maxBytes) return text;
   return JSON.stringify({ preview: Buffer.from(redactString(text)).subarray(0, Math.floor(maxBytes / 8)).toString('utf8'), truncated: true });
 }
+
+const DEFAULT_DEBUG_BLOB_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Redacts secrets and omits inline binary media while preserving full structure
+ * for local workbench inspection (bounded only by a generous safety ceiling).
+ */
+export function redactForDebugBlob(
+  value: unknown,
+  extraRedact?: (text: string) => string,
+  maxBytes = DEFAULT_DEBUG_BLOB_MAX_BYTES,
+): { text: string; truncated: boolean } {
+  const cleanStr = (raw: string) => {
+    const step1 = redactString(raw);
+    return extraRedact ? extraRedact(step1) : step1;
+  };
+  if (typeof value === 'string') {
+    const cleaned = cleanStr(value);
+    const buf = Buffer.from(cleaned, 'utf8');
+    if (buf.length <= maxBytes) return { text: cleaned, truncated: false };
+    return { text: `${buf.subarray(0, maxBytes).toString('utf8')}\n…[TRUNCATED AT ${maxBytes} BYTES]`, truncated: true };
+  }
+  const seen = new WeakSet<object>();
+  let truncated = false;
+  const walk = (v: unknown, depth: number): unknown => {
+    if (depth > 16) { truncated = true; return '[MAX_DEPTH]'; }
+    if (v === null || typeof v === 'number' || typeof v === 'boolean') return v;
+    if (typeof v === 'string') return cleanStr(v);
+    if (typeof v !== 'object') return undefined;
+    if (seen.has(v)) return '[CIRCULAR]';
+    seen.add(v);
+    if (Array.isArray(v)) {
+      return v.map(item => walk(item, depth + 1));
+    }
+    const record = v as Record<string, unknown>;
+    // Preserve lightweight image metadata while omitting raw base64 bytes.
+    if ((record.type === 'image' || record.type === 'image_url') && ('data' in record || 'source' in record || 'image_url' in record)) {
+      return {
+        type: record.type,
+        ...(typeof record.mimeType === 'string' ? { mimeType: record.mimeType } : {}),
+        omitted: '[IMAGE_BYTES_OMITTED]',
+      };
+    }
+    const result: Record<string, unknown> = {};
+    for (const key of Object.keys(record)) {
+      try {
+        result[key] = SECRET_KEY.test(key)
+          ? '[REDACTED]'
+          : OMIT_KEY.test(key)
+            ? '[OMITTED]'
+            : walk(record[key], depth + 1);
+      } catch {
+        result[key] = '[UNAVAILABLE]';
+      }
+    }
+    return result;
+  };
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(walk(value, 0)) ?? 'null';
+  } catch {
+    serialized = JSON.stringify('[UNAVAILABLE]');
+  }
+  const buf = Buffer.from(serialized, 'utf8');
+  if (buf.length <= maxBytes) return { text: serialized, truncated };
+  return {
+    text: JSON.stringify({
+      truncated: true,
+      originalBytes: buf.length,
+      preview: buf.subarray(0, Math.min(maxBytes, 262_144)).toString('utf8'),
+    }),
+    truncated: true,
+  };
+}
