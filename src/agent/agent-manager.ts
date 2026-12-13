@@ -44,7 +44,7 @@ import { CredentialResolver } from '../auth/credentials.js';
 import { resolveBundledSkillsDir, resolveStateDir } from '../config/paths.js';
 import { extractTextContent } from './context/workspace.js';
 import { AssistantPromptContext } from '../assistant/prompt-context.js';
-import { promptToolNames } from './embedded/tool-availability.js';
+import { promptToolNames, resolveConfiguredMcpAvailability } from './embedded/tool-availability.js';
 import { resolveExecutionToolPolicy } from './embedded/execution-tool-policy.js';
 import { isAssistantConversation } from '../assistant/repository.js';
 import { buildExecutionScopeContextForPrompt } from './context/execution-scope.js';
@@ -771,15 +771,27 @@ export class AgentManager implements AgentInstanceGateway {
       'medium';
     const { rebuild, activeProjectContext, ...promptOverrides } = overrides ?? {};
     const baseProjectContext = activeProjectContext !== undefined ? activeProjectContext : instance.activeProjectContext;
+    const executionToolPolicy = resolveExecutionToolPolicy(instance.conversationId);
+    const effectiveToolNames = promptToolNames(
+      instance.agent.state.tools,
+      registeredToolNames,
+      executionToolPolicy,
+      instance.effectiveProfile.config.runtime.codemode,
+      resolveConfiguredMcpAvailability({
+        config: this.config.config,
+        workspaceDir: resolvedWorkspacePath,
+        agentId: instance.effectiveProfile.agentId,
+        enabled: executionToolPolicy.nativeMcp,
+      }),
+    );
     const buildOptions: SystemPromptBuildOptions = {
       workspaceOverride: resolvedWorkspacePath,
       profileMarkdownPathRoot: resolveAgentProfileDir(instance.effectiveProfile.agentId),
       customInstructions: instance.effectiveProfile.customInstructions,
       agentProfile: instance.effectiveProfile.config.profile,
       skillAllowlist: instance.effectiveProfile.skillsAllowlist,
-      registeredToolNames: promptToolNames(instance.agent.state.tools, registeredToolNames,
-        resolveExecutionToolPolicy(instance.conversationId), instance.effectiveProfile.config.runtime.codemode),
-      browserRuntimeContext: registeredToolNames.includes('browser_use') ? this.toolsFactory.getBrowserRuntimeContext(instance.conversationId) : undefined,
+      registeredToolNames: effectiveToolNames,
+      browserRuntimeContext: effectiveToolNames.includes('browser_use') ? this.toolsFactory.getBrowserRuntimeContext(instance.conversationId) : undefined,
       conversationId: instance.conversationId,
       modelRef,
       agentId: instance.effectiveProfile.agentId,
@@ -1517,6 +1529,19 @@ export class AgentManager implements AgentInstanceGateway {
     const thinkingLevel = profile.config.runtime.thinkingLevel ?? this.config.thinkingLevel ?? 'medium';
     const turnPolicy = this.buildAgentTurnPolicy(conversationId, profile, fixedAgentId);
     const providerStreamFn = createExtensionAwareStreamFn();
+    const executionToolPolicy = resolveExecutionToolPolicy(conversationId);
+    const effectiveToolNames = promptToolNames(
+      tools,
+      registeredToolNames,
+      executionToolPolicy,
+      profile.config.runtime.codemode,
+      resolveConfiguredMcpAvailability({
+        config: this.config.config,
+        workspaceDir: resolvedWorkspacePath,
+        agentId: profile.agentId,
+        enabled: executionToolPolicy.nativeMcp,
+      }),
+    );
 
     agent = new Agent({
       initialState: {
@@ -1526,8 +1551,8 @@ export class AgentManager implements AgentInstanceGateway {
           customInstructions: profile.customInstructions,
           agentProfile: profile.config.profile,
           skillAllowlist: profile.skillsAllowlist,
-          registeredToolNames: promptToolNames(tools, registeredToolNames, resolveExecutionToolPolicy(conversationId), profile.config.runtime.codemode),
-          browserRuntimeContext: registeredToolNames.includes('browser_use') ? this.toolsFactory.getBrowserRuntimeContext(conversationId) : undefined,
+          registeredToolNames: effectiveToolNames,
+          browserRuntimeContext: effectiveToolNames.includes('browser_use') ? this.toolsFactory.getBrowserRuntimeContext(conversationId) : undefined,
           conversationId,
           modelRef,
           agentId: profile.agentId,
