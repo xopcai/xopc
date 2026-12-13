@@ -1,48 +1,32 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 
 import type { Config } from '../../config/schema.js';
-import { loadMergedMcpConfig } from '../mcp/config.js';
 import { getExternalToolRegistry } from '../external-tools/tool-registry.js';
 import { getXopcToolMetadata } from './tool-metadata.js';
 
 export type McpAvailability = { hasMcp: boolean; usesMcpCodemode: boolean };
 
-function serverUsesCodemode(server: { enabled?: unknown; exposure?: unknown; toolExposure?: unknown }): boolean {
-  if (server.enabled === false) return false;
-  const exposure = typeof server.exposure === 'string' ? server.exposure : 'codemode';
-  const overrides = server.toolExposure && typeof server.toolExposure === 'object'
-    ? Object.values(server.toolExposure as Record<string, unknown>)
-    : [];
-  return exposure === 'codemode' || overrides.includes('codemode');
+type ServerExposure = { enabled?: boolean; exposure?: string; toolExposure?: Record<string, string> };
+
+function summarizeMcp(servers: readonly ServerExposure[]): McpAvailability {
+  let hasMcp = false;
+  for (const server of servers) {
+    if (server.enabled === false) continue;
+    const exposures = [server.exposure ?? 'codemode', ...Object.values(server.toolExposure ?? {})];
+    if (exposures.includes('codemode')) return { hasMcp: true, usesMcpCodemode: true };
+    if (exposures.some(value => value !== 'hidden')) hasMcp = true;
+  }
+  return { hasMcp, usesMcpCodemode: false };
 }
 
-/** Synchronously summarize MCP discovery/codemode availability for system prompt composition. */
-export function resolveConfiguredMcpAvailability(params: {
-  config?: Config;
-  workspaceDir: string;
-  agentId?: string;
-  enabled?: boolean;
-}): McpAvailability {
-  if (!params.config || params.enabled === false) return { hasMcp: false, usesMcpCodemode: false };
-  const servers = Object.values(loadMergedMcpConfig({
-    cfg: params.config,
-    workspaceDir: params.workspaceDir,
-    agentId: params.agentId,
-  }).config.mcpServers);
-  return {
-    hasMcp: servers.length > 0,
-    usesMcpCodemode: servers.some(server => serverUsesCodemode(server)),
-  };
+/** Pre-turn estimate only. Plugin resolution and credential checks belong to turn preparation. */
+export function resolveConfiguredMcpAvailability(params: { config?: Config; enabled?: boolean }): McpAvailability {
+  const servers = params.enabled === false ? [] : Object.values(params.config?.mcp?.servers ?? {});
+  return summarizeMcp(servers.filter(server => (server.xopcConnector as { enabled?: boolean } | undefined)?.enabled !== false));
 }
 
-export function resolveLoadedMcpAvailability(
-  servers?: readonly { config: { enabled?: boolean; exposure?: string; toolExposure?: Record<string, string> } }[],
-): McpAvailability {
-  if (!servers?.length) return { hasMcp: false, usesMcpCodemode: false };
-  return {
-    hasMcp: true,
-    usesMcpCodemode: servers.some(server => serverUsesCodemode(server.config)),
-  };
+export function resolveLoadedMcpAvailability(servers?: readonly { config: ServerExposure }[]): McpAvailability {
+  return summarizeMcp(servers?.map(server => server.config) ?? []);
 }
 
 /** Shared by prompt composition and the embedded runner. Deferred schemas require discovery. */

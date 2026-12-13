@@ -166,6 +166,28 @@ describe('pre-turn auto-compaction', () => {
     runEmbeddedTurnForSession = mod.runEmbeddedTurnForSession;
   });
 
+  it('builds the turn prompt from the MCP servers that actually passed preparation', async () => {
+    const manager = createMockAgentManager();
+    const agent = manager.getOrCreateAgent();
+    manager.setModelForSession.mockImplementation((_id: string, _model: string, names: string[]) => {
+      agent.state.systemPrompt = 'Tools ' + names.join(' ');
+      return true;
+    });
+    const config = { ...configWithCompaction(false), mcp: { servers: {
+      valid: { type: 'http', url: 'https://example.com', exposure: 'direct' },
+      'invalid name': { type: 'http', url: 'https://example.com', exposure: 'codemode' },
+    } } };
+    await runEmbeddedTurnForSession({ conversationId: 'mcp-forwarding',
+      userMessage: { role: 'user', content: 'Inspect tools' } as AgentMessage,
+      sessionStore: createMockSessionStore({ needsCompaction: false }) as any,
+      agentManager: manager as any, modelManager: createMockModelManager() as any,
+      getConfig: () => config as any });
+    const turn = mockRunXopcEmbeddedTurn.mock.calls[0][0];
+    expect(turn.mcp.servers.map((item: { name: string }) => item.name)).toEqual(['valid']);
+    expect(turn.systemPrompt).toContain('Tools tool_search');
+    expect(turn.systemPrompt).not.toContain('codemode');
+  });
+
   it('passes the live workspace trust policy to embedded execution', async () => {
     const manager = { ...createMockAgentManager(),
       isProjectWorkspaceTrusted: vi.fn(function (this: unknown, path: string) {

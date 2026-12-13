@@ -753,6 +753,7 @@ export class AgentManager implements AgentInstanceGateway {
     activeCapabilityNames: readonly string[] = this.activeCapabilityNames(instance),
     overrides?: Pick<SystemPromptBuildOptions, 'promptMode' | 'modelRef' | 'thinkingLevel' | 'extraSystemPrompt'> & {
       rebuild?: boolean;
+      turnToolNames?: string[];
       activeProjectContext?: string;
     },
   ): string {
@@ -769,18 +770,16 @@ export class AgentManager implements AgentInstanceGateway {
       instance.effectiveProfile.config.runtime.thinkingLevel ??
       this.config.thinkingLevel ??
       'medium';
-    const { rebuild, activeProjectContext, ...promptOverrides } = overrides ?? {};
+    const { rebuild, activeProjectContext, turnToolNames, ...promptOverrides } = overrides ?? {};
     const baseProjectContext = activeProjectContext !== undefined ? activeProjectContext : instance.activeProjectContext;
     const executionToolPolicy = resolveExecutionToolPolicy(instance.conversationId);
-    const effectiveToolNames = promptToolNames(
+    const effectiveToolNames = turnToolNames ?? promptToolNames(
       instance.agent.state.tools,
       registeredToolNames,
       executionToolPolicy,
       instance.effectiveProfile.config.runtime.codemode,
       resolveConfiguredMcpAvailability({
         config: this.config.config,
-        workspaceDir: resolvedWorkspacePath,
-        agentId: instance.effectiveProfile.agentId,
         enabled: executionToolPolicy.nativeMcp,
       }),
     );
@@ -1537,8 +1536,6 @@ export class AgentManager implements AgentInstanceGateway {
       profile.config.runtime.codemode,
       resolveConfiguredMcpAvailability({
         config: this.config.config,
-        workspaceDir: resolvedWorkspacePath,
-        agentId: profile.agentId,
         enabled: executionToolPolicy.nativeMcp,
       }),
     );
@@ -1835,7 +1832,7 @@ export class AgentManager implements AgentInstanceGateway {
   /**
    * Set model for a specific session
    */
-  setModelForSession(conversationId: string, modelId: string): boolean {
+  setModelForSession(conversationId: string, modelId: string, turnToolNames?: string[]): boolean {
     const instance = this.agents.get(conversationId);
     if (!instance) {
       log.warn(
@@ -1851,7 +1848,7 @@ export class AgentManager implements AgentInstanceGateway {
       instance.activeProjectContext = this.buildExecutionScopeContext(conversationId);
       replaceAgentSystemPrompt(
         instance.agent,
-        this.buildSystemPromptForInstance(instance, undefined, undefined, { modelRef: modelId }),
+        this.buildSystemPromptForInstance(instance, undefined, undefined, { modelRef: modelId, turnToolNames }),
       );
 
       log.info({ conversationId, modelId }, 'Model set for session');

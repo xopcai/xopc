@@ -223,6 +223,11 @@ export type ExternalInteractionRequest =
       question: string;
       detail?: string;
       actionKind?: 'command' | 'file_change' | 'other';
+      /** Driver-supplied identity. UI text alone is never a reusable authorization. */
+      operation?: { runtime: string; workspace: string } & (
+        | { kind: 'command'; command: string; cwd: string }
+        | { kind: 'file_change'; file: string; action: string }
+      );
     }
   | {
       kind: 'question';

@@ -410,6 +410,8 @@ function selectAutoOption(options: ReadonlyArray<AcpRecord>, allow: boolean): Ac
 
 async function handleAcpPermissionRequest(input: {
   params: AcpRecord;
+  workspace: string;
+  runtime: string;
   permissionMode: ExternalPermissionMode;
   sessionPolicy: SessionInteractionPolicy;
   requestInteraction: ExternalDriverTurnContext['requestInteraction'];
@@ -455,18 +457,20 @@ async function handleAcpPermissionRequest(input: {
   if (!readOnly && permissionMode === 'auto_edit' && isEditTool) return selectAutoOption(options, true);
 
   const rawInput = asRecord(toolCall?.rawInput);
-  const detail = firstNonEmpty(
-    rawInput?.CommandLine,
-    rawInput?.command,
-    rawInput?.TargetFile,
-    rawInput?.path,
-  );
+  const command = firstNonEmpty(rawInput?.CommandLine, rawInput?.command_line, rawInput?.commandLine, rawInput?.command);
+  const file = firstNonEmptyRaw(rawInput?.TargetFile, rawInput?.path);
+  const detail = command || file;
   const response = await requestInteraction({
     kind: 'approval',
     title: kind === 'execute' ? 'Approve command' : isEditTool ? 'Approve file change' : 'Approve action',
     question: title || detail || 'Allow the agent to run this action?',
     ...(detail && detail !== title ? { detail } : {}),
     actionKind: kind === 'execute' ? 'command' : isEditTool ? 'file_change' : 'other',
+    operation: kind === 'execute' && command
+      ? { kind: 'command', runtime: input.runtime, workspace: input.workspace, command,
+        cwd: firstNonEmptyRaw(rawInput?.Cwd, rawInput?.WorkingDirectory, rawInput?.working_dir, rawInput?.workingDir, rawInput?.cwd, input.workspace) }
+      : kind === 'edit' && file ? { kind: 'file_change', runtime: input.runtime, workspace: input.workspace, file, action: kind }
+        : undefined,
   });
   return selectAutoOption(options, response.kind === 'approval' && response.decision === 'approve');
 }
@@ -928,7 +932,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
             return { outcome: { outcome: 'cancelled' } };
           }
           return handleAcpPermissionRequest({
-            params,
+            params, workspace: cwd, runtime: execution.kind,
             permissionMode,
             sessionPolicy,
             requestInteraction,

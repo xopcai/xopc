@@ -59,7 +59,9 @@ function buildClarificationWait(input: {
 } {
   const now = Date.now();
   const req = input.request;
-  const dangerousCommand = req.kind === 'approval' && req.actionKind === 'command' && isDangerousExternalCommand(req.operation?.kind === 'command' ? req.operation.command : req.question);
+  const dangerousCommand = req.kind === 'approval' && req.actionKind === 'command'
+    && (isDangerousExternalCommand(req.question)
+      || (req.operation?.kind === 'command' && isDangerousExternalCommand(req.operation.command)));
   const rememberScope = req.kind === 'approval' && !dangerousCommand
     ? buildExternalRememberScope(req)
     : undefined;
