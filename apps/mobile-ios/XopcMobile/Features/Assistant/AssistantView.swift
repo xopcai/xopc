@@ -2297,10 +2297,6 @@ struct AssistantView<Dock: View>: View {
                 .padding(.vertical, 10)
                 .frame(minHeight: 44, alignment: .leading)
                 .background(mobileTheme.card, in: .rect(cornerRadius: mobileTheme.corner(16)))
-                .overlay(
-                    RoundedRectangle(cornerRadius: mobileTheme.corner(16))
-                        .strokeBorder(mobileTheme.secondary.opacity(0.18), lineWidth: 1)
-                )
                 .contentShape(.rect(cornerRadius: mobileTheme.corner(16)))
             }
             .buttonStyle(.plain)
