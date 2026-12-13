@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { webview } from '@kit.ArkWeb';
-import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, xopcBackIcon, xopcMoreIcon } from '../common/designTokens';
-import { xopcToast } from '../common/dialogActions';
+import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, xopcBackIcon } from '../common/designTokens';
+import { xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import { xopcClickEffect } from '../common/motionTokens';
 import { sanitizeSpaceAssetPath, XopcSpaceCachedAsset } from '../common/spaceBundleCacheCore';
 import {
@@ -18,6 +18,7 @@ import {
   XopcPersistentSpaceRecordsStore,
 } from '../service/spaceBundleCache';
 import { XopcSpaceNativeBridge, XopcSpaceNotificationPayload } from '../service/spaceNativeBridge';
+import { XopcSpaceQuickSettingsSheet } from './SpaceQuickSettingsSheet';
 import { XopcSpaceWebView } from './SpaceWebView';
 
 const REFINE_SUGGESTION_CHIPS: string[] = [
@@ -47,6 +48,7 @@ export struct XopcSpaceContainerView {
   @Event onOpenHub: () => void = (): void => {};
   @Event onToggleBottomPin: () => void = (): void => {};
   @Event onEditBottomTabs: () => void = (): void => {};
+  @Event onRefreshSpaces: () => void = (): void => {};
 
   @Local colors: XopcThemeColors = appThemeColors;
   @Local loading: boolean = true;
@@ -58,6 +60,7 @@ export struct XopcSpaceContainerView {
   @Local conflicts: XopcSpaceRecordConflictItem[] = [];
   @Local showConflicts: boolean = false;
   @Local showRefineBar: boolean = false;
+  @Local showQuickSettings: boolean = false;
   @Local refineText: string = '';
   @Local refineBusy: boolean = false;
   @Local refineNotice: string = '';
@@ -236,20 +239,32 @@ export struct XopcSpaceContainerView {
   }
 
   @Builder
-  private spaceMoreMenu() {
-    Menu() {
-      if (this.canPinToBottomBar) {
-        MenuItem({ content: this.isPinnedToBottomBar ? '取消底栏固定' : '固定到底栏' })
-          .onClick((): void => { this.onToggleBottomPin(); })
-      }
-      MenuItem({ content: '编辑底部导航' })
-        .onClick((): void => { this.onEditBottomTabs(); })
-      MenuItem({ content: '刷新应用' })
-        .onClick((): void => { void this.prepareSpaceRuntime(true); })
-      MenuItem({ content: '管理全部应用' })
-        .onClick((): void => { this.onOpenHub(); })
-    }
-    .borderRadius(this.colors.corner(16))
+  private quickSettingsSheetBuilder() {
+    XopcSpaceQuickSettingsSheet({
+      space: this.space,
+      isPinnedToBottomBar: this.isPinnedToBottomBar,
+      canPinToBottomBar: this.canPinToBottomBar,
+      onToggleBottomPin: (): void => { this.onToggleBottomPin(); },
+      onEditBottomTabs: (): void => { this.onEditBottomTabs(); },
+      onRefine: (): void => { this.showRefineBar = true; },
+      onOpenHub: (): void => { this.onOpenHub(); },
+      onAppearanceApplied: (updated: XopcSpaceSummary): void => {
+        if (this.bridge) {
+          this.bridge.accentPreset = updated.accentPreset;
+          this.bridge.pushEnvironmentUpdate();
+        }
+        this.onRefreshSpaces();
+      },
+      onRolledBack: (_updated: XopcSpaceSummary): void => {
+        this.onRefreshSpaces();
+        void this.prepareSpaceRuntime(true);
+      },
+      onSeedCleared: (): void => {
+        this.onRefreshSpaces();
+        this.reloadToken++;
+      },
+      onClose: (): void => { this.showQuickSettings = false; },
+    })
   }
 
   build() {
@@ -321,17 +336,6 @@ export struct XopcSpaceContainerView {
           .alignItems(HorizontalAlign.Start)
 
           Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.wand_and_stars')).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.accent])
-          }
-          .id('space-toggle-refine')
-          .width(44)
-          .height(44)
-          .padding(0)
-          .backgroundColor(this.showRefineBar ? this.colors.accentSoft : this.colors.panel)
-          .clickEffect(xopcClickEffect())
-          .onClick((): void => { this.showRefineBar = !this.showRefineBar; })
-
-          Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
           }
           .id('space-reload')
@@ -340,18 +344,20 @@ export struct XopcSpaceContainerView {
           .padding(0)
           .backgroundColor(this.colors.panel)
           .clickEffect(xopcClickEffect())
+          .accessibilityText('刷新应用')
           .onClick((): void => { void this.prepareSpaceRuntime(true); })
 
           Button({ type: ButtonType.Circle }) {
-            SymbolGlyph(xopcMoreIcon()).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
+            SymbolGlyph($r('sys.symbol.gearshape')).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
           }
-          .id('space-open-hub')
+          .id('space-settings')
           .width(44)
           .height(44)
           .padding(0)
           .backgroundColor(this.colors.panel)
           .clickEffect(xopcClickEffect())
-          .bindMenu(this.spaceMoreMenu(), { placement: Placement.BottomRight })
+          .accessibilityText('应用设置')
+          .onClick((): void => { this.showQuickSettings = true; })
         }
         .width('100%')
         .padding({
@@ -409,6 +415,25 @@ export struct XopcSpaceContainerView {
 
         if (this.showRefineBar) {
           Column({ space: 8 }) {
+            Row() {
+              Text('让 Ada 修改这个应用')
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.accent)
+                .layoutWeight(1)
+              Button('收起', { type: ButtonType.Normal })
+                .id('space-refine-close')
+                .height(30)
+                .padding({ left: 10, right: 10 })
+                .fontSize(12)
+                .fontColor(this.colors.secondary)
+                .backgroundColor(Color.Transparent)
+                .clickEffect(xopcClickEffect())
+                .onClick((): void => { this.showRefineBar = false; })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
             Scroll() {
               Row({ space: 6 }) {
                 ForEach(REFINE_SUGGESTION_CHIPS, (chip: string): void => {
@@ -553,5 +578,6 @@ export struct XopcSpaceContainerView {
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors.surface)
+    .bindSheet($$this.showQuickSettings, this.quickSettingsSheetBuilder, xopcSheetOptions('large'))
   }
 }

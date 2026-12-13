@@ -54,7 +54,15 @@ internal fun ProjectComparisonPanel(comparison: ChatProjectComparison) {
   var failed by remember(comparison.surfaceId) { mutableStateOf(false) }
   val surfaces by processor.activeSurfaces.collectAsState()
   LaunchedEffect(processor) {
-    launch(Dispatchers.Default) { processor.collectMessages() }
+    launch(Dispatchers.Default) {
+      try {
+        processor.collectMessages()
+      } catch (error: CancellationException) {
+        throw error
+      } catch (_: Throwable) {
+        failed = true
+      }
+    }
     launch(start = CoroutineStart.UNDISPATCHED) {
       processor.outboundEvents.collect { event ->
         when (event) {
@@ -83,15 +91,21 @@ internal fun ProjectComparisonPanel(comparison: ChatProjectComparison) {
               patches.values.forEach { processor.processInput(parser, it.toString()) }
             } catch (error: CancellationException) {
               throw error
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
               failed = true
             }
           }
         }
       }
     }
-    comparison.messages.forEach { processor.processInput(parser, it) }
-    patchesBySurface[comparison.surfaceId]?.values?.forEach { processor.processInput(parser, it.toString()) }
+    try {
+      comparison.messages.forEach { processor.processInput(parser, it) }
+      patchesBySurface[comparison.surfaceId]?.values?.forEach { processor.processInput(parser, it.toString()) }
+    } catch (error: CancellationException) {
+      throw error
+    } catch (_: Throwable) {
+      failed = true
+    }
   }
   ChatA2uiCard("project-comparison-${comparison.surfaceId}") {
     surfaces.firstOrNull { it.id == comparison.surfaceId }?.let { A2uiSurface(surfaceModel = it) }

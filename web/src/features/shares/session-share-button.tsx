@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { ExternalLink, Loader2, MessageSquareShare, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Select, SelectOption } from '@/components/ui/popover-select';
@@ -16,6 +16,7 @@ import {
   refreshSessionShare,
   revokeHostedSessionShare,
   revokeShare,
+  type SessionShareListItem,
   type SessionSharePreview,
   type SessionShareResult,
 } from '@/features/shares/shares-api';
@@ -47,13 +48,22 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
   const [attachmentIds, setAttachmentIds] = useState<string[]>([]);
   const [delivery, setDelivery] = useState<'hosted' | 'local'>('hosted');
   const [hostedConnected, setHostedConnected] = useState(false);
-  const [hostedPublishingAllowed, setHostedPublishingAllowed] = useState(false);
+  const [hostedPublishingState, setHostedPublishingState] = useState<'idle' | 'loading' | 'allowed' | 'disabled' | 'error'>('idle');
+  const [hostedPublishingError, setHostedPublishingError] = useState<string | null>(null);
+  const capabilitiesRequestRef = useRef(0);
+  const hostedPublishingAllowed = hostedPublishingState === 'allowed';
 
   useEffect(() => {
-    if (!open || preview || result) return;
+    if (!open) return;
     let cancelled = false;
-    setLoading(true);
+    capabilitiesRequestRef.current += 1;
+    setPreview(null);
+    setResult(null);
     setError(null);
+    setHostedConnected(false);
+    setHostedPublishingState('idle');
+    setHostedPublishingError(null);
+    setLoading(true);
     void Promise.all([
       fetchSessionSharePreview(conversationId),
       fetchSessionShares(conversationId),
@@ -61,27 +71,43 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
     ])
       .then(async ([value, localShares, connected]) => {
         if (cancelled) return;
-        setPreview(value);
-        setHostedConnected(connected);
-        const capabilities = connected
-          ? await fetchHostedPublicationCapabilities().catch(() => null)
-          : null;
-        if (cancelled) return;
-        setHostedPublishingAllowed(capabilities?.publishing.allowed === true);
-        const hostedShares = connected
-          ? await fetchHostedSessionShares(conversationId).catch(() => [])
-          : [];
-        if (cancelled) return;
+        let nextPublishingState: 'idle' | 'allowed' | 'disabled' | 'error' = 'idle';
+        let nextPublishingError: string | null = null;
+        let hostedShares: SessionShareListItem[] = [];
+        if (connected) {
+          const [capabilitiesResult, remoteShares] = await Promise.all([
+            fetchHostedPublicationCapabilities()
+              .then((capabilities) => ({ ok: true as const, capabilities }))
+              .catch((err) => ({ ok: false as const, message: err instanceof Error ? err.message : String(err) })),
+            fetchHostedSessionShares(conversationId).catch(() => []),
+          ]);
+          if (cancelled) return;
+          hostedShares = remoteShares;
+          if (capabilitiesResult.ok) {
+            nextPublishingState = capabilitiesResult.capabilities.publishing.allowed ? 'allowed' : 'disabled';
+          } else {
+            nextPublishingState = 'error';
+            nextPublishingError = capabilitiesResult.message;
+          }
+        }
         const shares = [...hostedShares, ...localShares];
         const active = shares.find((share) => !share.revoked && !share.expired);
+        setPreview(value);
+        setHostedConnected(connected);
+        setHostedPublishingState(nextPublishingState);
+        setHostedPublishingError(nextPublishingError);
         if (active) setResult(active);
       })
       .catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : String(err)); })
       .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [open, preview, result, conversationId]);
+    return () => {
+      cancelled = true;
+      capabilitiesRequestRef.current += 1;
+    };
+  }, [open, conversationId]);
 
   const reset = () => {
+    capabilitiesRequestRef.current += 1;
     setPreview(null);
     setResult(null);
     setError(null);
@@ -89,7 +115,9 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
     setDescription('');
     setIncludeToolActivities(false);
     setAttachmentIds([]);
-    setHostedPublishingAllowed(false);
+    setHostedConnected(false);
+    setHostedPublishingState('idle');
+    setHostedPublishingError(null);
   };
 
   const create = async () => {
@@ -245,15 +273,30 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
                     connected={false}
                     onConnected={() => {
                       setHostedConnected(true);
+                      setHostedPublishingState('loading');
+                      setHostedPublishingError(null);
+                      const requestId = ++capabilitiesRequestRef.current;
                       void fetchHostedPublicationCapabilities()
-                        .then((capabilities) => setHostedPublishingAllowed(capabilities.publishing.allowed))
-                        .catch(() => setHostedPublishingAllowed(false));
+                        .then((capabilities) => {
+                          if (capabilitiesRequestRef.current !== requestId) return;
+                          setHostedPublishingState(capabilities.publishing.allowed ? 'allowed' : 'disabled');
+                        })
+                        .catch((err) => {
+                          if (capabilitiesRequestRef.current !== requestId) return;
+                          setHostedPublishingState('error');
+                          setHostedPublishingError(err instanceof Error ? err.message : String(err));
+                        });
                     }}
                   />
                 ) : null}
-                {delivery === 'hosted' && hostedConnected && !hostedPublishingAllowed ? (
+                {delivery === 'hosted' && hostedConnected && hostedPublishingState === 'disabled' ? (
                   <p className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning">
                     {t.hostedDisabled}
+                  </p>
+                ) : null}
+                {delivery === 'hosted' && hostedConnected && hostedPublishingState === 'error' ? (
+                  <p className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning">
+                    {hostedPublishingError ? `${t.hostedStatusError} ${hostedPublishingError}` : t.hostedStatusError}
                   </p>
                 ) : null}
                 {preview.toolActivities.length ? (
@@ -360,6 +403,7 @@ const LABELS_ZH = {
   revision: '快照版本 {{revision}}', sharedAttachments: '{{count}} 个附件', newShare: '新建分享',
   delivery: '分享方式', hosted: 'XOPC 托管分享', local: '本机 Gateway 分享',
   hostedDisabled: '管理员已暂停你的公网分享能力。已有托管链接当前不可访问，但仍可撤销。',
+  hostedStatusError: '暂时无法检查 XOPC 托管分享状态，请稍后重试或切换为本机 Gateway 分享。',
   reviewContent: '检查将要公开的内容', you: '你', assistant: '智能体',
 };
 
@@ -373,5 +417,6 @@ const LABELS_EN = {
   revision: 'Snapshot revision {{revision}}', sharedAttachments: '{{count}} attachments', newShare: 'New share',
   delivery: 'Delivery', hosted: 'XOPC Hosted Share', local: 'Local Gateway Share',
   hostedDisabled: 'An administrator has paused public sharing for your account. Existing hosted links are unavailable, but can still be revoked.',
+  hostedStatusError: 'Could not check XOPC Hosted Share status. Try again or switch to Local Gateway Share.',
   reviewContent: 'Review the content to publish', you: 'You', assistant: 'Agent',
 };

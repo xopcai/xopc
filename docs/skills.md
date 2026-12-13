@@ -2,7 +2,9 @@
 
 A Skill is a reusable set of instructions and optional resources that teaches an Agent how to perform a particular kind of work. Skills shape how work is done; tools provide the actions used to do it.
 
-New installations start with a compact Core set: `chat-charts`, `configure-xopc`, `define-task`, `doc-coauthoring`, and `find-skills`. The Gateway Agent Defaults screen also provides Office, Local App, and Desktop Pet capability packs, while specialized developer and domain skills are available from the Skills Store. A pack is a convenient Agent allowlist, not a separate installation format; installed Skills remain visible in the Skills catalog and can be assigned to individual Agents.
+The Gateway Agent Defaults screen offers Core, Office, Local App, and Desktop Pet presets. Core includes `chat-charts`, `configure-xopc`, `define-task`, `doc-coauthoring`, and `find-skills`.
+
+The Office preset uses existing Word, PDF, PowerPoint, and spreadsheet Skills. If a Skill is missing, use **Install and apply Office** to install it from XOPC Store and apply the preset. If an installation fails, your current Skill policy stays in effect and retrying installs only the missing Skills. You can also assign installed Skills to individual Agents.
 
 Existing configurations are preserved. Selecting **Use every enabled skill** opts an Agent into the complete enabled catalog, including Skills installed later.
 

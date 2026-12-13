@@ -246,6 +246,65 @@ class SpacesAccess internal constructor(private val gateway: GatewaySession) {
     )
   }
 
+  suspend fun fetchSpaceDetailWithReleases(profile: GatewayProfile, appId: String): SpaceDetailWithReleases = scoped(profile) {
+    val root = JSONObject(gateway.request("/api/local-apps/${encode(appId)}"))
+    val app = root.getJSONObject("app")
+    val permsArr = app.optJSONArray("permissions") ?: JSONArray()
+    val releasesArr = app.optJSONArray("releases") ?: JSONArray()
+    SpaceDetailWithReleases(
+      id = app.getString("id"),
+      extensionId = app.optString("extensionId", app.getString("id")),
+      name = app.optString("name", ""),
+      permissions = List(permsArr.length()) { permsArr.optString(it) }.filter(String::isNotBlank),
+      releases = List(releasesArr.length()) { index ->
+        val rel = releasesArr.getJSONObject(index)
+        SpaceReleaseSummary(
+          id = rel.getString("id"),
+          version = rel.optInt("version", index + 1),
+          healthStatus = rel.optString("healthStatus", "healthy"),
+          createdAt = rel.optLong("createdAt", 0L),
+          isActive = rel.optBoolean("isActive", false),
+        )
+      },
+    )
+  }
+
+  suspend fun updateSpaceQuickSettings(
+    profile: GatewayProfile,
+    appId: String,
+    patch: SpaceQuickSettingsPatch,
+  ): SpaceSummary = scoped(profile) {
+    val body = JSONObject().apply {
+      patch.name?.let { put("name", it) }
+      patch.description?.let { put("description", it) }
+      patch.icon?.let { put("icon", it) }
+      patch.accentPreset?.let { put("accentPreset", it.wireValue) }
+    }
+    val root = JSONObject(gateway.request("/api/local-apps/${encode(appId)}/quick-settings", "PATCH", body.toString()))
+    parseSpaceSummary(root.getJSONObject("app"))
+  }
+
+  suspend fun clearSpaceSeedRecords(profile: GatewayProfile, appId: String): SpaceClearSeedResponse = scoped(profile) {
+    val root = JSONObject(gateway.request("/api/local-apps/${encode(appId)}/records/seed", "DELETE"))
+    SpaceClearSeedResponse(
+      appId = root.optString("appId", appId),
+      extensionId = root.optString("extensionId", ""),
+      clearedCount = root.optInt("clearedCount", 0),
+    )
+  }
+
+  suspend fun rollbackSpace(
+    profile: GatewayProfile,
+    appId: String,
+    releaseId: String? = null,
+  ): SpaceSummary = scoped(profile) {
+    val body = JSONObject().apply {
+      releaseId?.let { put("releaseId", it) }
+    }
+    val root = JSONObject(gateway.request("/api/local-apps/${encode(appId)}/rollback", "POST", body.toString()))
+    parseSpaceSummary(root.getJSONObject("app"))
+  }
+
   suspend fun fetchUiGrant(profile: GatewayProfile, extensionId: String): SpaceUiGrant = scoped(profile) {
     val root = JSONObject(gateway.request("/api/extensions/${encode(extensionId)}/ui-grant"))
     val grant = root.optJSONObject("grant") ?: JSONObject()
@@ -312,6 +371,11 @@ class SpacesAccess internal constructor(private val gateway: GatewaySession) {
     updatedAt = obj.optLong("updatedAt", 0L),
     icon = obj.optString("icon", "").ifBlank { null },
     iconUrl = obj.optString("iconUrl", "").ifBlank { null },
+    accentPreset = obj.optString("accentPreset", "").ifBlank { null },
+    seedRecordCount = if (obj.isNull("seedRecordCount")) null else obj.optInt("seedRecordCount").takeIf { it >= 0 },
+    suggestedRefinements = obj.optJSONArray("suggestedRefinements")?.let { arr ->
+      List(arr.length()) { arr.optString(it) }.filter(String::isNotBlank)
+    } ?: emptyList(),
   )
 
   private fun parseLayout(obj: JSONObject): SpacesLayout {

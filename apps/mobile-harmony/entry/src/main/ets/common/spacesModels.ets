@@ -44,6 +44,40 @@ export interface XopcSpaceSummary {
   customized?: boolean;
   icon?: string;
   iconUrl?: string;
+  accentPreset?: string;
+  seedRecordCount?: number;
+  suggestedRefinements?: string[];
+}
+
+export type XopcSpaceAccentPreset = 'default' | 'emerald' | 'clay' | 'slate';
+
+export interface XopcSpaceQuickSettingsPatch {
+  name?: string;
+  description?: string;
+  icon?: string;
+  accentPreset?: XopcSpaceAccentPreset;
+}
+
+export interface XopcSpaceClearSeedResponse {
+  appId: string;
+  extensionId: string;
+  clearedCount: number;
+}
+
+export interface XopcSpaceReleaseSummary {
+  id: string;
+  version: number;
+  healthStatus: string;
+  createdAt: number;
+  isActive: boolean;
+}
+
+export interface XopcSpaceDetailWithReleases {
+  id: string;
+  extensionId: string;
+  name: string;
+  permissions: string[];
+  releases: XopcSpaceReleaseSummary[];
 }
 
 export interface XopcStoreAppItem {

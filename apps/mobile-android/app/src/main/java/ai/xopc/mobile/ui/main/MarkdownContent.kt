@@ -115,6 +115,18 @@ private val LocalMathEnabled = androidx.compose.runtime.compositionLocalOf { tru
 
 internal data class MarkdownRenderBlock(val id: String, val node: Node, val fingerprint: String)
 
+private data class ParsedMarkdown(val source: String, val blocks: List<MarkdownRenderBlock>)
+private class RetainedBlocksHolder(var blocks: List<MarkdownRenderBlock> = emptyList())
+
+internal fun sliceSourceSpans(raw: String, node: Node): String {
+  if (raw.isEmpty()) return ""
+  return node.sourceSpans.joinToString("\n") { span ->
+    val start = span.inputIndex.coerceIn(0, raw.length)
+    val end = (span.inputIndex + span.length).coerceIn(start, raw.length)
+    raw.substring(start, end)
+  }
+}
+
 internal fun projectMarkdown(source: String, previous: List<MarkdownRenderBlock> = emptyList()): List<MarkdownRenderBlock> {
   val retained = previous.associateBy { it.id }
   return markdownParser.parse(source).children().mapIndexed { index, node ->
@@ -291,46 +303,63 @@ private fun MarkdownDocument(
   collapsibleHeadings: Boolean,
   onBlockTap: ((Int) -> Unit)?,
 ) {
-  val retainedBlocks = remember { mutableStateOf<List<MarkdownRenderBlock>>(emptyList()) }
-  val syncDocument = remember(markdown) {
+  val retainedRef = remember { RetainedBlocksHolder() }
+  val syncParsed = remember(markdown) {
     if (markdown.length <= MARKDOWN_SYNC_PARSE_LIMIT) {
-      val projected = projectMarkdown(markdown, retainedBlocks.value)
-      retainedBlocks.value = projected
-      projected
+      val projected = projectMarkdown(markdown, retainedRef.blocks)
+      retainedRef.blocks = projected
+      ParsedMarkdown(markdown, projected)
     } else {
       null
     }
   }
-  var asyncDocument by remember { mutableStateOf<List<MarkdownRenderBlock>>(emptyList()) }
+  var asyncParsed by remember { mutableStateOf<ParsedMarkdown?>(null) }
   val latestMarkdown by rememberUpdatedState(markdown)
   LaunchedEffect(markdown.length > MARKDOWN_SYNC_PARSE_LIMIT) {
     if (latestMarkdown.length <= MARKDOWN_SYNC_PARSE_LIMIT) return@LaunchedEffect
     // Single-flight conflated loop prevents cancellation starvation on large streaming docs.
     snapshotFlow { latestMarkdown }.conflate().collect { source ->
       if (source.length > MARKDOWN_SYNC_PARSE_LIMIT) {
-        val projected = withContext(Dispatchers.Default) { projectMarkdown(source, retainedBlocks.value) }
-        retainedBlocks.value = projected
-        asyncDocument = projected
+        val previous = asyncParsed?.blocks ?: retainedRef.blocks
+        val projected = withContext(Dispatchers.Default) { projectMarkdown(source, previous) }
+        retainedRef.blocks = projected
+        asyncParsed = ParsedMarkdown(source, projected)
       }
     }
   }
-  val document = syncDocument ?: asyncDocument.ifEmpty { retainedBlocks.value }
-  LaunchedEffect(noteReader, document) {
+  val parsed = syncParsed ?: asyncParsed
+  if (parsed == null) {
+    if (markdown.isNotBlank()) {
+      MarkdownSelection {
+        Text(
+          text = markdown.take(4096),
+          modifier = modifier.testTag("markdown-content"),
+          style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
+          maxLines = maxLines ?: Int.MAX_VALUE,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+    return
+  }
+  val document = parsed.blocks
+  val documentSource = parsed.source
+  LaunchedEffect(noteReader, parsed) {
     if (noteReader != null) noteReader.entries = withContext(Dispatchers.Default) {
       document.mapNotNull { block ->
         val spans = block.node.sourceSpans
         if (spans.isEmpty()) return@mapNotNull null
-        val start = spans.first().inputIndex.coerceIn(0, markdown.length)
-        val end = (spans.last().inputIndex + spans.last().length).coerceIn(start, markdown.length)
+        val start = spans.first().inputIndex.coerceIn(0, documentSource.length)
+        val end = (spans.last().inputIndex + spans.last().length).coerceIn(start, documentSource.length)
         val level = (block.node as? Heading)?.level ?: 0
-        val text = markdown.substring(start, end).trim().let { if (level == 0) it else it.trimStart('#').trim() }
+        val text = documentSource.substring(start, end).trim().let { if (level == 0) it else it.trimStart('#').trim() }
         MarkdownNoteReadingEntry(block.id, text, level)
       }
     }
   }
   val linkColor = MaterialTheme.colorScheme.primary
   val semanticColors = LocalNoteSemanticColors.current
-  val mathEnabled = remember(markdown) { MathMarkdownSyntax.candidateCount(markdown) <= 256 }
+  val mathEnabled = remember(documentSource) { MathMarkdownSyntax.candidateCount(documentSource) <= 256 }
   val taskIndices = remember(document) { collectTaskNodeIndices(document) }
   var collapsedHeadings by remember { mutableStateOf<Set<Int>>(emptySet()) }
   if (maxLines != null) {
@@ -355,7 +384,7 @@ private fun MarkdownDocument(
         }
         key(block.id) {
           CompositionLocalProvider(
-            LocalMarkdownSource provides markdown,
+            LocalMarkdownSource provides documentSource,
             LocalMathEnabled provides mathEnabled,
             LocalMarkdownTaskIndices provides taskIndices,
             LocalStreamingMarkdown provides (streaming && block.id == document.lastOrNull()?.id && block.node !is TableBlock),
@@ -483,7 +512,7 @@ private fun MarkdownBlock(
       ChartMarkdownView(node.literal, closed = node.hasClosedChartFence(), onCopy = onCopyCode)
     } else if (node.info.trim() == "math") {
       val raw = LocalMarkdownSource.current
-      val text = node.sourceSpans.map { raw.substring(it.inputIndex, (it.inputIndex + it.length).coerceAtMost(raw.length)) }.joinToString("\n")
+      val text = sliceSourceSpans(raw, node).ifBlank { node.literal }
       MathMarkdownView(text, LocalStreamingMarkdown.current, display = true, enabled = LocalMathEnabled.current, onCopy = onCopyCode)
     } else MarkdownCodeBlock(node.literal, node.info, onCopyCode)
     is IndentedCodeBlock -> MarkdownCodeBlock(node.literal, "", onCopyCode)
@@ -640,21 +669,33 @@ private fun MarkdownInlineText(
   taskMarker: String? = null,
 ) {
   val rawSource = LocalMarkdownSource.current
-  val original = node.sourceSpans.map { rawSource.substring(it.inputIndex.coerceAtMost(rawSource.length), (it.inputIndex + it.length).coerceAtMost(rawSource.length)) }.joinToString("\n")
+  val original = sliceSourceSpans(rawSource, node)
   val readingText = original.removePrefix(taskMarker.orEmpty())
-  if (MathMarkdownSyntax.mayContain(readingText)) {
+  val hasMath = MathMarkdownSyntax.mayContain(readingText)
+  val nativeMathMode = remember(node, readingText, hasMath) {
+    if (!hasMath) NativeMathMode.NONE
+    else classifyNativeInlineMath(node, readingText)
+  }
+  if (hasMath && nativeMathMode == NativeMathMode.WEBVIEW) {
     MathMarkdownView(prefix + readingText, LocalStreamingMarkdown.current, modifier, fontSize = style.fontSize.value,
       enabled = LocalMathEnabled.current, onOpenLink = onOpenLink)
     return
   }
-  val content = remember(node, linkColor, semanticColors, onOpenLink, prefix, taskMarker) {
+  val content = remember(node, linkColor, semanticColors, onOpenLink, prefix, taskMarker, nativeMathMode, readingText) {
     buildAnnotatedString {
       append(prefix)
-      node.children().forEachIndexed { index, child ->
-        if (index == 0 && taskMarker != null && child is MarkdownTextNode) {
-          appendTextWithHighlights(child.literal.removePrefix(taskMarker), semanticColors)
-        } else {
-          appendInline(child, linkColor, semanticColors, onOpenLink)
+      if (nativeMathMode == NativeMathMode.RAW_TEXT) {
+        appendTextWithSimpleMath(readingText, semanticColors)
+      } else {
+        val renderSimpleMath = nativeMathMode == NativeMathMode.INLINE_NODES
+        node.children().forEachIndexed { index, child ->
+          if (index == 0 && taskMarker != null && child is MarkdownTextNode) {
+            val cleaned = child.literal.removePrefix(taskMarker)
+            if (renderSimpleMath) appendTextWithSimpleMath(cleaned, semanticColors)
+            else appendTextWithHighlights(cleaned, semanticColors)
+          } else {
+            appendInline(child, linkColor, semanticColors, onOpenLink, renderSimpleMath = renderSimpleMath)
+          }
         }
       }
     }
@@ -856,11 +897,11 @@ private fun MarkdownTable(
     }
     val tableScroll = rememberScrollState()
     Column {
-      Column(modifier = Modifier.fillMaxWidth().claimSidebarRightSwipe(tableScroll.value > 0).horizontalScroll(tableScroll).testTag("markdown-table")) {
-        visibleRows.forEach { row ->
-          Row {
-            row.forEachIndexed { column, cell ->
-              MarkdownSelection {
+      MarkdownSelection {
+        Column(modifier = Modifier.fillMaxWidth().claimSidebarRightSwipe(tableScroll.value > 0).horizontalScroll(tableScroll).testTag("markdown-table")) {
+          visibleRows.forEach { row ->
+            Row {
+              row.forEachIndexed { column, cell ->
                 Text(cell.content, modifier = Modifier.width(widths[column])
                   .border(1.dp, MaterialTheme.colorScheme.outlineVariant)
                   .padding(horizontal = inset, vertical = 8.dp), style = style,
@@ -917,37 +958,86 @@ private fun AnnotatedString.Builder.appendTextWithHighlights(
   }
 }
 
+private enum class NativeMathMode { NONE, INLINE_NODES, RAW_TEXT, WEBVIEW }
+
+private fun classifyNativeInlineMath(node: Node, readingText: String): NativeMathMode {
+  if (!SimpleNativeMath.canRenderParagraphNatively(readingText)) return NativeMathMode.WEBVIEW
+  val expectedSegments = MathMarkdownSyntax.findInlineMathSegments(
+    MathMarkdownSyntax.stripInlineCodeSpans(readingText),
+  ).size
+  var leafSegments = 0
+  var hasNonTextFormatting = false
+  fun walk(current: Node) {
+    when (current) {
+      is MarkdownTextNode -> leafSegments += MathMarkdownSyntax.findInlineMathSegments(current.literal).size
+      is Code, is Link, is Image, is Strikethrough, is StrongEmphasis, is HtmlInline -> hasNonTextFormatting = true
+      else -> current.children().forEach { walk(it) }
+    }
+  }
+  node.children().forEach { walk(it) }
+  if (leafSegments == expectedSegments) return NativeMathMode.INLINE_NODES
+  // CommonMark can split `$x_1 + x_2$` across Emphasis nodes due to underscores; render raw text natively when safe.
+  if (!hasNonTextFormatting && node !is Heading) return NativeMathMode.RAW_TEXT
+  return NativeMathMode.WEBVIEW
+}
+
+private fun AnnotatedString.Builder.appendTextWithSimpleMath(
+  text: String,
+  semanticColors: NoteSemanticColors?,
+) {
+  val segments = MathMarkdownSyntax.findInlineMathSegments(text)
+  if (segments.isEmpty()) {
+    appendTextWithHighlights(text, semanticColors)
+    return
+  }
+  var cursor = 0
+  for (segment in segments) {
+    if (segment.start > cursor) {
+      appendTextWithHighlights(text.substring(cursor, segment.start), semanticColors)
+    }
+    if (!SimpleNativeMath.appendFormula(this, segment.body)) {
+      append(text.substring(segment.start, segment.end))
+    }
+    cursor = segment.end
+  }
+  if (cursor < text.length) {
+    appendTextWithHighlights(text.substring(cursor), semanticColors)
+  }
+}
+
 private fun AnnotatedString.Builder.appendInline(
   node: Node,
   linkColor: Color,
   semanticColors: NoteSemanticColors?,
   onOpenLink: ((String) -> Unit)?,
+  renderSimpleMath: Boolean = false,
 ) {
   when (node) {
-    is MarkdownTextNode -> appendTextWithHighlights(node.literal, semanticColors)
+    is MarkdownTextNode -> if (renderSimpleMath) appendTextWithSimpleMath(node.literal, semanticColors)
+      else appendTextWithHighlights(node.literal, semanticColors)
     is Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.9.em,
       background = Color.Gray.copy(alpha = 0.12f))) { append(node.literal) }
     is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
-      node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
+      node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath) }
     }
     is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-      node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
+      node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath) }
     }
     is Strikethrough -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
-      node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
+      node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath) }
     }
     is Link -> if (onOpenLink != null && safeMarkdownLink(node.destination)) {
       withLink(LinkAnnotation.Url(node.destination,
         TextLinkStyles(style = SpanStyle(color = linkColor,
           textDecoration = TextDecoration.Underline))) { onOpenLink(node.destination) }) {
-        node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
+        node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath) }
       }
-    } else node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
-    is Image -> node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
+    } else node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath) }
+    is Image -> node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath) }
     is SoftLineBreak -> append(' ')
     is HardLineBreak -> append('\n')
     is HtmlInline -> append(node.literal)
-    else -> node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
+    else -> node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink, renderSimpleMath) }
   }
 }
 
@@ -968,6 +1058,8 @@ private fun AnnotatedString.Builder.appendPreview(
   semanticColors: NoteSemanticColors? = null,
 ) {
   when (node) {
+    is MathSourceBlock -> append(SimpleNativeMath.readableFallback(node.source))
+    is HtmlBlock -> append(node.literal.trim())
     is FencedCodeBlock -> append(node.literal.trim())
     is IndentedCodeBlock -> append(node.literal.trim())
     is OrderedList -> node.children().forEachIndexed { index, child ->
@@ -980,16 +1072,16 @@ private fun AnnotatedString.Builder.appendPreview(
     is Heading -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
       node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
     }
-    is TableCell -> if (forSelection) {
+    is TableCell -> {
       node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
-      append("  ")
+      append(if (forSelection) "  " else " · ")
     }
     is Paragraph -> node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
     else -> node.children().forEach { appendPreview(it, linkColor, onOpenLink, forSelection, semanticColors) }
   }
-  if (node is Paragraph || node is Heading || node is FencedCodeBlock || node is IndentedCodeBlock)
+  if (node is Paragraph || node is Heading || node is FencedCodeBlock || node is IndentedCodeBlock ||
+    node is MathSourceBlock || node is HtmlBlock || node is TableRow)
     append('\n')
-  if (forSelection && node is TableRow) append('\n')
 }
 
 private fun safeMarkdownLink(url: String): Boolean = externalMessageLink(url) || messageLinkTarget(url) != null

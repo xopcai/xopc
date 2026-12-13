@@ -4440,8 +4440,12 @@ class GatewayViewModel internal constructor(application: Application, private va
           else if (older.transcriptId != transcriptId || older.nextBeforeCursor == before) {
             state.copy(historyLoadingOlder = false, historyOlderError = true)
           } else {
-            val existing = state.messages.mapTo(mutableSetOf()) { it.id }
-            state.copy(messages = older.messages.filter { existing.add(it.id) } + state.messages,
+            val existingIds = state.messages.mapTo(mutableSetOf()) { it.id }
+            val existingSourceIds = state.messages.flatMapTo(mutableSetOf()) { it.sourceIds }
+            val filteredOlder = older.messages.filter { msg ->
+              existingIds.add(msg.id) && msg.sourceIds.none { it in existingSourceIds }
+            }
+            state.copy(messages = ensureUniqueRenderIds(filteredOlder + state.messages),
               historyBefore = older.nextBeforeCursor, historyLoadingOlder = false,
               historyOlderError = false)
           }
@@ -5415,19 +5419,30 @@ class GatewayViewModel internal constructor(application: Application, private va
             history.transcriptId == state.historyTranscriptId && overlap != null
           val rawMessages = when {
               history == null -> state.messages
-              retainOlder -> state.messages.take(overlap) + history.messages
+              retainOlder -> {
+                val incomingIds = history.messages.mapTo(hashSetOf()) { it.id }
+                val incomingSourceIds = history.messages.flatMapTo(hashSetOf()) { it.sourceIds }
+                state.messages.take(overlap).filter { old ->
+                  old.id !in incomingIds && old.sourceIds.none { it in incomingSourceIds }
+                } + history.messages
+              }
               else -> history.messages
             }
           val previousSurfaces = (state.messages + state.liveMessages).flatMap { it.a2uiSurfaces }.associateBy { it.id }
-          val nextMessages = rawMessages.map { original ->
+          val usedRenderIds = HashSet<String>(rawMessages.size)
+          val nextMessages = ensureUniqueRenderIds(rawMessages.map { original ->
             val surfaces = original.a2uiSurfaces.map { surface -> surface.merge(previousSurfaces[surface.id] ?: surface) }
             val message = if (surfaces == original.a2uiSurfaces) original else original.copy(a2uiSurfaces = surfaces)
             val retained = state.messages.firstOrNull { old -> old.sourceIds.any { it in message.sourceIds } }
               ?: state.liveMessages.firstOrNull { it.id in message.sourceIds }
-            if (retained == null) message else message.copy(renderId = retained.renderId).let {
-              if (it == retained) retained else it
+            val resolved = if (retained == null || !usedRenderIds.add(retained.renderId)) {
+              usedRenderIds.add(message.renderId)
+              message
+            } else {
+              message.copy(renderId = retained.renderId).let { if (it == retained) retained else it }
             }
-          }
+            resolved
+          })
           val latestUser = nextMessages.lastOrNull { it.role == "user" }
           val optimisticConfirmed = state.optimisticText.isNotBlank() && latestUser != null &&
             (latestUser.renderId == state.chatSendMessageId || latestUser.renderId == latestUser.id &&

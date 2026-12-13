@@ -274,6 +274,30 @@ class SpacesRuntimeTest {
     assertEquals("<script>boot();</script><div>plain</div>", injectSpaceBootstrapIntoHtml(noHead, "boot();"))
   }
 
+  @Test
+  fun spaceContainerHeaderOnlyExposesRefreshAndSettings() {
+    val root = File(System.getProperty("user.dir") ?: ".")
+    val mainDir = listOf(
+      File(root, "app/src/main/java/ai/xopc/mobile/ui/main"),
+      File(root, "src/main/java/ai/xopc/mobile/ui/main"),
+    ).first { it.isDirectory }
+    val screens = File(mainDir, "SpacesScreens.kt").readText()
+    val settingsSheet = File(mainDir, "SpaceQuickSettingsSheet.kt").readText()
+
+    assertTrue(screens.contains("""testTag("space-reload")"""))
+    assertTrue(screens.contains("""testTag("space-settings")"""))
+    assertTrue(screens.contains("R.drawable.action_refresh"))
+    assertTrue(screens.contains("R.drawable.action_settings"))
+    assertFalse(screens.contains("action_more_horizontal"))
+    assertFalse(screens.contains("DropdownMenu"))
+    assertTrue(screens.contains("SpaceQuickSettingsSheet("))
+
+    assertTrue(settingsSheet.contains("微调这个应用"))
+    assertTrue(settingsSheet.contains("固定到底部导航栏"))
+    assertTrue(settingsSheet.contains("编辑底部导航"))
+    assertTrue(settingsSheet.contains("管理全部应用"))
+  }
+
   private fun sha256Hex(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 }

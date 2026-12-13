@@ -143,14 +143,19 @@ class XopcMoreCard {
   readonly page: string;
   readonly id: string;
   readonly profile: boolean;
+  readonly itemId: string;
 
-  constructor(label: Resource, icon: Resource, tone: string, page: string, id: string, profile: boolean = false) {
+  constructor(
+    label: Resource, icon: Resource, tone: string, page: string, id: string,
+    profile: boolean = false, itemId: string = '',
+  ) {
     this.label = label;
     this.icon = icon;
     this.tone = tone;
     this.page = page;
     this.id = id;
     this.profile = profile;
+    this.itemId = itemId;
   }
 }
 
@@ -167,7 +172,12 @@ const MORE_CARDS: XopcMoreCard[] = [
   new XopcMoreCard($r('app.string.automations'), $r('app.media.more_automations'), 'purple', 'automations', 'more-automations'),
   new XopcMoreCard($r('app.string.notes'), $r('app.media.more_notes'), 'mint', 'notes-list', 'more-notes'),
   new XopcMoreCard($r('app.string.library_title'), $r('app.media.more_library'), 'neutral', 'library', 'more-library'),
-  new XopcMoreCard($r('app.string.capability_title'), $r('app.media.more_capabilities'), 'blue', 'capabilities', 'more-capabilities'),
+  new XopcMoreCard($r('app.string.capability_plugins'), $r('app.media.more_plugins'), 'blue', 'capabilities', 'more-capability-plugins', false, 'plugins'),
+  new XopcMoreCard($r('app.string.capability_skills'), $r('app.media.more_skills'), 'amber', 'capabilities', 'more-capability-skills', false, 'skills'),
+  new XopcMoreCard($r('app.string.capability_connections'), $r('app.media.more_connections'), 'mint', 'capabilities', 'more-capability-connections', false, 'connections'),
+  new XopcMoreCard($r('app.string.device_connection_devices'), $r('app.media.more_devices'), 'neutral', 'capabilities', 'more-capability-devices', false, 'devices'),
+  new XopcMoreCard($r('app.string.capability_agents'), $r('app.media.more_agents'), 'purple', 'capabilities', 'more-capability-agents', false, 'agents'),
+  new XopcMoreCard($r('app.string.capability_channels'), $r('app.media.more_channels'), 'mint', 'capabilities', 'more-capability-channels', false, 'channels'),
   new XopcMoreCard($r('app.string.progress'), $r('app.media.chat_dock_progress'), 'blue', 'progress', 'more-progress'),
   new XopcMoreCard($r('app.string.about_you'), $r('app.media.more_profile'), 'blue', 'about-you', 'more-about-you', true),
   new XopcMoreCard($r('app.string.sidebar_goals'), $r('app.media.more_goals'), 'amber', 'user-goals', 'more-goals', true),
@@ -216,7 +226,6 @@ export struct XopcHomeView {
   @Local moreTopRoute: string = '';
   @Local ordinaryRootId: string = '';
   @Local ordinaryRootError: string = '';
-  @Local moreCapabilitiesExpanded: boolean = false;
   @Local dockSearchOpen: boolean = false;
   @Local dockSearchQuery: string = '';
   @Local notesSearchOpen: boolean = false;
@@ -820,7 +829,6 @@ export struct XopcHomeView {
     this.ordinaryRootId = '';
     this.ordinaryRootError = '';
     this.resetSidebarSessions();
-    this.moreCapabilitiesExpanded = false;
     this.notesSearchOpen = false;
     this.adaDepth = 0;
     this.conversationsDepth = 0;
@@ -1623,6 +1631,7 @@ export struct XopcHomeView {
               );
               this.openBottomTabEditor(pinned && target ? ('space:' + target.extensionId) as XopcMobileTab : undefined);
             },
+            onRefreshSpaces: (): void => { void this.refreshSpaces(); },
           })
         } else {
           Column() {
@@ -2017,13 +2026,6 @@ export struct XopcHomeView {
     return text.toLowerCase().includes(keyword);
   }
 
-  private hasMatchingMoreCategory(pushed: boolean): boolean {
-    return [$r('app.string.capability_plugins'), $r('app.string.capability_skills'),
-      $r('app.string.capability_connections'), $r('app.string.device_connection_devices'),
-      $r('app.string.capability_agents'), $r('app.string.capability_channels')]
-      .some((label: Resource): boolean => this.matchesMoreSearch(label, pushed));
-  }
-
   private moreRows(profile: boolean, pushed: boolean): XopcMoreCard[][] {
     const cards = this.moreEntries(profile).filter((card: XopcMoreCard): boolean => this.matchesMoreSearch(card.label, pushed));
     const rows: XopcMoreCard[][] = [];
@@ -2139,19 +2141,9 @@ export struct XopcHomeView {
         Column({ space: 12 }) {
           this.moreGrid(false, pushed)
           if (this.moreSearchKeyword(pushed) && this.moreRows(false, pushed).length === 0
-            && this.moreRows(true, pushed).length === 0 && !this.hasMatchingMoreCategory(pushed)) {
+            && this.moreRows(true, pushed).length === 0) {
             Text($r('app.string.dock_search_no_results')).fontSize(15).fontColor(this.colors.secondary)
               .width('100%').padding({ top: 24 }).textAlign(TextAlign.Center)
-          }
-          if ((this.moreCapabilitiesExpanded || this.moreSearchKeyword(pushed)) && !this.moreEditing && this.hasMatchingMoreCategory(pushed)) {
-            Column() {
-              if (this.matchesMoreSearch($r('app.string.capability_plugins'), pushed)) this.moreLink($r('app.string.capability_plugins'), 'capabilities', 'more-capability-plugins', 'plugins')
-              if (this.matchesMoreSearch($r('app.string.capability_skills'), pushed)) this.moreLink($r('app.string.capability_skills'), 'capabilities', 'more-capability-skills', 'skills')
-              if (this.matchesMoreSearch($r('app.string.capability_connections'), pushed)) this.moreLink($r('app.string.capability_connections'), 'capabilities', 'more-capability-connections', 'connections')
-              if (this.matchesMoreSearch($r('app.string.device_connection_devices'), pushed)) this.moreLink($r('app.string.device_connection_devices'), 'capabilities', 'more-capability-devices', 'devices')
-              if (this.matchesMoreSearch($r('app.string.capability_agents'), pushed)) this.moreLink($r('app.string.capability_agents'), 'capabilities', 'more-capability-agents', 'agents')
-              if (this.matchesMoreSearch($r('app.string.capability_channels'), pushed)) this.moreLink($r('app.string.capability_channels'), 'capabilities', 'more-capability-channels', 'channels')
-            }.width('100%').backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16)).clip(true)
           }
           if (this.moreRows(true, pushed).length > 0) Column({ space: 12 }) {
             Text($r('app.string.sidebar_section_mine'))
@@ -2246,7 +2238,7 @@ export struct XopcHomeView {
   }
 
   @Builder
-  moreCardFace(card: XopcMoreCard, editing: boolean) {
+  moreCardFace(card: XopcMoreCard) {
     Column({ space: 12 }) {
       Row() {
         Row() {
@@ -2256,12 +2248,6 @@ export struct XopcHomeView {
         }.width(40).height(40).justifyContent(FlexAlign.Center)
           .backgroundColor(card.tone === 'neutral' ? this.colors.input : this.colors.highlightBg(card.tone))
           .borderRadius(this.colors.corner(12))
-        if (card.page === 'capabilities' && !editing) {
-          Blank().layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(14)
-            .fontColor([this.colors.secondary]).rotate({ angle: this.moreCapabilitiesExpanded ? 180 : 0 })
-            .accessibilityLevel('no')
-        }
       }.width('100%').alignItems(VerticalAlign.Top)
       Text(card.label).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -2272,7 +2258,7 @@ export struct XopcHomeView {
     if (this.moreEditing && this.moreEditingPushed === pushed) {
       Stack() {
         Stack() {
-          this.moreCardFace(card, true)
+          this.moreCardFace(card)
         }.id(card.id).accessibilityText(card.label).constraintSize({ minHeight: 108 }).width('100%')
           .padding(14).borderRadius(this.colors.corner(20))
           .rotate({ angle: this.moreWiggle(card) })
@@ -2306,15 +2292,14 @@ export struct XopcHomeView {
         )
     } else {
       Button({ type: ButtonType.Normal }) {
-        this.moreCardFace(card, false)
+        this.moreCardFace(card)
       }.id(card.id).accessibilityText(card.label).constraintSize({ minHeight: 108 }).layoutWeight(1)
         .padding(14).backgroundColor(this.colors.panel).borderRadius(this.colors.corner(20))
         .onClick((): void => {
           if (this.isRootTabClickSuppressed()) return;
-          if (card.page === 'capabilities') this.moreCapabilitiesExpanded = !this.moreCapabilitiesExpanded;
-          else if (card.page === 'edit-tabs') this.openBottomTabEditor();
+          if (card.page === 'edit-tabs') this.openBottomTabEditor();
           else if (card.page === 'progress') this.selectTab('workbench');
-          else this.openSidebarRoute({ page: card.page, itemId: '' });
+          else this.openSidebarRoute({ page: card.page, itemId: card.itemId });
         }, CHAT_MESSAGE_TAP_SLOP_VP)
         .gesture(LongPressGesture({ duration: 300, repeat: false }).onAction((): void => {
           if (this.isRootTabClickSuppressed()) return;
@@ -2333,23 +2318,6 @@ export struct XopcHomeView {
           },
         })
     }
-  }
-
-  @Builder
-  moreLink(label: Resource, page: string, id: string, itemId: string = '') {
-    Button({ type: ButtonType.Normal }) {
-      Row({ space: 12 }) {
-        Text(label).fontSize(15).fontColor(this.colors.foreground).layoutWeight(1)
-        SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.secondary]).accessibilityLevel('no')
-      }.width('100%')
-    }.id(id).accessibilityText(label).width('100%').constraintSize({ minHeight: 48 })
-      .padding({ left: 16, right: 16, top: 8, bottom: 8 }).backgroundColor(Color.Transparent)
-      .onClick((): void => {
-        if (this.isRootTabClickSuppressed()) return;
-        if (page === 'edit-tabs') this.openBottomTabEditor();
-        else if (page === 'progress') this.selectTab('workbench');
-        else this.openSidebarRoute({ page, itemId });
-      }, CHAT_MESSAGE_TAP_SLOP_VP)
   }
 
   @Builder
@@ -2399,6 +2367,7 @@ export struct XopcHomeView {
             onEditBottomTabs: (): void => {
               this.openBottomTabEditor(('pinnedSpace:' + pinnedSpace.extensionId) as XopcMobileTab);
             },
+            onRefreshSpaces: (): void => { void this.refreshSpaces(); },
           })
             .width('100%')
             .height('100%')

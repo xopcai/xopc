@@ -345,4 +345,27 @@ extension UIArchitectureGuardTests {
             #expect(text.contains("ActiveSearchChip("), "\(rel) must adopt ActiveSearchChip")
         }
     }
+
+    @Test func morePageFlattensCapabilitiesWithDedicatedIcons() throws {
+        let rootSource = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("App/AppRootView.swift"),
+            encoding: .utf8
+        )
+        #expect(!rootSource.contains("more-capabilities"), "More page must not collapse capabilities into a single card")
+        #expect(!rootSource.contains("MoreCapabilities"), "More page must not reference removed MoreCapabilities icon")
+        let assetsDir = Self.iosSourceRoot.appendingPathComponent("Resources/Assets.xcassets", isDirectory: true)
+        for (entryID, iconName) in [
+            ("more-capability-plugins", "MorePlugins"),
+            ("more-capability-skills", "MoreSkills"),
+            ("more-capability-connections", "MoreConnections"),
+            ("more-capability-devices", "MoreDevices"),
+            ("more-capability-agents", "MoreAgents"),
+            ("more-capability-channels", "MoreChannels")
+        ] {
+            #expect(rootSource.contains(entryID), "More page must flatten \(entryID)")
+            #expect(rootSource.contains("\"\(iconName)\""), "More page must use dedicated \(iconName) icon")
+            let glyphURL = assetsDir.appendingPathComponent("\(iconName).imageset/glyph.svg")
+            #expect(FileManager.default.fileExists(atPath: glyphURL.path), "\(iconName) asset must exist")
+        }
+    }
 }

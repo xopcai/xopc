@@ -9,7 +9,7 @@ struct SpaceContainerHeader: View {
     let isPinnedTabRoot: Bool
     let onOpenSidebar: (() -> Void)?
     let onBack: (() -> Void)?
-    let onRefine: () -> Void
+    let onRefresh: () -> Void
     let onOpenSettings: () -> Void
 
     var body: some View {
@@ -50,23 +50,25 @@ struct SpaceContainerHeader: View {
 
             Spacer()
 
-            Button(action: onRefine) {
-                Image(systemName: "sparkles")
+            Button(action: onRefresh) {
+                Image(systemName: "arrow.clockwise")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(mobileTheme.action)
+                    .foregroundStyle(mobileTheme.foreground)
                     .frame(width: 38, height: 38)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("微调这个应用")
+            .accessibilityLabel("刷新应用")
+            .accessibilityIdentifier("space-reload")
 
             Button(action: onOpenSettings) {
-                Image(systemName: "ellipsis.circle")
-                    .font(.body)
-                    .foregroundStyle(mobileTheme.secondary)
+                Image(systemName: "gearshape")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(mobileTheme.foreground)
                     .frame(width: 38, height: 38)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("应用设置")
+            .accessibilityIdentifier("space-settings")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)

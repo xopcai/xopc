@@ -64,9 +64,12 @@ struct SpaceContainerView: View {
                     isPinnedTabRoot: isPinnedTabRoot,
                     onOpenSidebar: onOpenSidebar,
                     onBack: onBack,
-                    onRefine: {
-                        withAnimation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion)) {
-                            showRefineBar.toggle()
+                    onRefresh: {
+                        if entryURL == nil {
+                            Task { await prepareSpaceRuntime() }
+                        } else {
+                            reloadToken += 1
+                            Task { _ = await bridge?.flushPendingMutations() }
                         }
                     },
                     onOpenSettings: { showQuickSettings = true }
@@ -136,9 +139,10 @@ struct SpaceContainerView: View {
                 isPinnedToBottomBar: isPinnedToBottomBar,
                 onToggleBottomPin: onToggleBottomPin,
                 onEditBottomTabs: onEditBottomTabs,
-                onRefreshApp: {
-                    reloadToken += 1
-                    Task { _ = await bridge?.flushPendingMutations() }
+                onRefine: {
+                    withAnimation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion)) {
+                        showRefineBar = true
+                    }
                 },
                 onOpenHub: onOpenHub,
                 onAppearanceApplied: { updated in
