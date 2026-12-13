@@ -11,14 +11,16 @@ import org.junit.Test
  */
 class UiArchitectureGuardTest {
 
-  private fun uiMainDir(): File {
+  private fun mainSourceDir(): File {
     val candidates = listOf(
-      File("src/main/java/ai/xopc/mobile/ui/main"),
-      File("app/src/main/java/ai/xopc/mobile/ui/main"),
+      File("src/main"),
+      File("app/src/main"),
     )
-    return candidates.firstOrNull { it.isDirectory }
+    return candidates.firstOrNull { it.resolve("java/ai/xopc/mobile/ui/main").isDirectory }
       ?: error("Could not locate Android ui/main source directory from ${File(".").absolutePath}")
   }
+
+  private fun uiMainDir(): File = mainSourceDir().resolve("java/ai/xopc/mobile/ui/main")
 
   private fun uiMainKotlinFiles(): List<File> =
     uiMainDir().listFiles { f -> f.isFile && f.extension == "kt" }?.sortedBy { it.name }.orEmpty()
@@ -189,7 +191,7 @@ class UiArchitectureGuardTest {
 
     assertTrue("More screen must not collapse capabilities into a single card",
       !mainScreen.contains("more-capabilities") && !mainScreen.contains("more_capabilities"))
-    val drawableDir = File(uiMainDir().parentFile.parentFile.parentFile.parentFile.parentFile, "res/drawable")
+    val drawableDir = mainSourceDir().resolve("res/drawable")
     for ((entryId, drawable) in listOf(
       "more-capability-plugins" to "more_plugins",
       "more-capability-skills" to "more_skills",

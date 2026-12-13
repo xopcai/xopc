@@ -520,8 +520,11 @@ class MobileTabNavigationTest {
     for (keptTag in listOf("search", "conversation-", "new", "history", "more", "load-more")) {
       assertTrue("Conversation sidebar must contain $keptTag", sidebar.contains("chat-sidebar-$keptTag"))
     }
-    for (moreTag in listOf("spaces", "capabilities", "automations", "about-you", "goals", "settings")) {
+    for (moreTag in listOf("spaces", "automations", "about-you", "goals", "settings")) {
       assertTrue("More must contain $moreTag", mainScreen.contains("more-$moreTag"))
+    }
+    for (capability in listOf("plugins", "skills", "connections", "devices", "agents", "channels")) {
+      assertTrue("More must expose $capability directly", mainScreen.contains("more-capability-$capability"))
     }
 
     assertTrue("MainScreen must provide HorizontalSwipeExclusionRegistry", mainScreen.contains("LocalHorizontalSwipeExclusions provides"))

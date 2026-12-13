@@ -120,11 +120,13 @@ private class RetainedBlocksHolder(var blocks: List<MarkdownRenderBlock> = empty
 
 internal fun sliceSourceSpans(raw: String, node: Node): String {
   if (raw.isEmpty()) return ""
-  return node.sourceSpans.joinToString("\n") { span ->
-    val start = span.inputIndex.coerceIn(0, raw.length)
-    val end = (span.inputIndex + span.length).coerceIn(start, raw.length)
-    raw.substring(start, end)
-  }
+  return node.sourceSpans.asSequence()
+    .filter { it.inputIndex < raw.length }
+    .joinToString("\n") { span ->
+      val start = span.inputIndex.coerceIn(0, raw.length)
+      val end = (span.inputIndex + span.length).coerceIn(start, raw.length)
+      raw.substring(start, end)
+    }
 }
 
 internal fun projectMarkdown(source: String, previous: List<MarkdownRenderBlock> = emptyList()): List<MarkdownRenderBlock> {
