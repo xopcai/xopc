@@ -1,11 +1,12 @@
 import { secretInputLabelsFromChannels } from '@/lib/secret-input-labels';
 import { TelegramSetupGuide } from './telegram-setup-guide';
 import { channelDocsUrl } from '@/navigation';
-import { AlertTriangle, CircleAlert, CircleCheck, ExternalLink, Loader2, RotateCcw, Settings } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, CircleAlert, CircleCheck, ExternalLink, Loader2, RotateCcw, Settings } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 
+import { ExternalRuntimeAvatar } from '@/components/brand/external-runtime-avatar';
 import { SettingsAdvancedSection } from '@/features/settings/settings-advanced-section';
 import { Button } from '@/components/ui/button';
 import type { CapabilityHeaderActionChange } from '@/features/capabilities/capability-header-actions';
@@ -1047,6 +1048,34 @@ export function ChannelsSettingsPanel({
                 disabled={saving || !agentsData}
                 onChange={(agentId) => setAgentBindingDraft(agentId)}
               />
+              {agentsData && !agentsData.items.some((item) => Boolean(item.execution)) ? (
+                <div
+                  data-channel-external-agent-tip
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-edge bg-surface-base/60 px-3 py-2 text-xs"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2 text-fg-muted">
+                    <span className="flex shrink-0 items-center -space-x-1">
+                      <ExternalRuntimeAvatar kind="claude" size={16} />
+                      <ExternalRuntimeAvatar kind="codex" size={16} />
+                      <ExternalRuntimeAvatar kind="agy" size={16} />
+                    </span>
+                    <span className="min-w-0">
+                      {language === 'zh'
+                        ? '接入本机 Claude Code / Codex 后，可直接在该消息通道里远程派活与点审批。'
+                        : 'Connect local Claude Code or Codex to delegate coding tasks and approve actions right from this channel.'}
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-7 shrink-0 gap-1 px-2 text-xs"
+                    onClick={() => navigate('/capabilities/agents?tab=external')}
+                  >
+                    <span>{language === 'zh' ? '去接入' : 'Connect'}</span>
+                    <ArrowUpRight className="size-3" aria-hidden />
+                  </Button>
+                </div>
+              ) : null}
             </section>
 
             {/* Section 4: Advanced Configuration (Progressive Disclosure) */}

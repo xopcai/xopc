@@ -1,4 +1,6 @@
+import { externalRuntimeLabel } from '@/components/brand/external-runtime-badge';
 import type { WelcomeRecommendation } from '@/features/chat/welcome/welcome-suggestions';
+import { EXTERNAL_AGENT_KINDS, type ExternalAgentKind } from '@/features/settings/types/agent-gateway';
 import type { StoredLanguage } from '@/lib/storage';
 
 export type WelcomeIdeaIcon =
@@ -15,7 +17,8 @@ export type WelcomeIdeaIcon =
   | 'skills'
   | 'browser'
   | 'voice'
-  | 'customize';
+  | 'customize'
+  | 'externalAgent';
 
 export type WelcomeIdeaCategory = 'context' | 'capability' | 'setup';
 export type WelcomeIdeaSubmitMode = 'prefill' | 'send' | 'navigate';
@@ -51,6 +54,8 @@ export interface WelcomeConfigReadiness {
   hasLocalApps: boolean;
   hasProjects: boolean;
   agentCount: number;
+  hasExternalAgents?: boolean;
+  detectedExternalRuntimes?: ExternalAgentKind[];
 }
 
 export interface SelectWelcomeIdeasInput {
@@ -84,6 +89,8 @@ export const DEFAULT_WELCOME_READINESS: WelcomeConfigReadiness = {
   hasLocalApps: false,
   hasProjects: false,
   agentCount: 1,
+  hasExternalAgents: false,
+  detectedExternalRuntimes: [],
 };
 
 interface CapabilityIdeaDefinition {
@@ -102,8 +109,14 @@ interface SetupIdeaDefinition {
   when: (readiness: WelcomeConfigReadiness) => boolean;
   /** Real settings/capability page where the user can configure this feature directly. */
   navigateTo: string;
-  zh: { title: string };
-  en: { title: string };
+  zh: { title: string | ((readiness: WelcomeConfigReadiness) => string) };
+  en: { title: string | ((readiness: WelcomeConfigReadiness) => string) };
+}
+
+function formatDetectedExternalNames(readiness: WelcomeConfigReadiness, zh: boolean): string {
+  const kinds = readiness.detectedExternalRuntimes ?? [];
+  const names = kinds.map((kind) => externalRuntimeLabel(kind, 'full'));
+  return names.join(zh ? ' / ' : ', ');
 }
 
 const CORE_CAPABILITY_IDEAS: readonly CapabilityIdeaDefinition[] = [
@@ -174,6 +187,22 @@ const CORE_CAPABILITY_IDEAS: readonly CapabilityIdeaDefinition[] = [
 ];
 
 const GUIDED_SETUP_IDEAS: readonly SetupIdeaDefinition[] = [
+  {
+    id: 'setup:connect-detected-external-agent',
+    icon: 'externalAgent',
+    when: (readiness) =>
+      readiness.loaded
+      && (readiness.detectedExternalRuntimes?.length ?? 0) > 0,
+    navigateTo: '/capabilities/agents?tab=external',
+    zh: {
+      title: (readiness) =>
+        `检测到本机 ${formatDetectedExternalNames(readiness, true)}，一键接入并叠加记忆与手机远程控制`,
+    },
+    en: {
+      title: (readiness) =>
+        `Detected ${formatDetectedExternalNames(readiness, false)} locally — connect in one click with memory & mobile control`,
+    },
+  },
   {
     id: 'setup:connect-mcp',
     icon: 'mcp',
@@ -247,6 +276,21 @@ const GUIDED_SETUP_IDEAS: readonly SetupIdeaDefinition[] = [
     },
   },
   {
+    id: 'setup:connect-external-agent',
+    icon: 'externalAgent',
+    when: (readiness) =>
+      readiness.loaded
+      && readiness.hasExternalAgents === false
+      && (readiness.detectedExternalRuntimes?.length ?? 0) === 0,
+    navigateTo: '/capabilities/agents?tab=external',
+    zh: {
+      title: '接入 Claude Code / Codex / Antigravity，复用你的编程 Agent 订阅',
+    },
+    en: {
+      title: 'Connect Claude Code, Codex, or Antigravity to reuse your coding subscriptions',
+    },
+  },
+  {
     id: 'setup:personalize-assistant',
     icon: 'customize',
     when: (readiness) => readiness.loaded && readiness.agentCount <= 1,
@@ -273,6 +317,13 @@ export function extractWelcomeReadinessResponse(response: unknown): WelcomeConfi
     return DEFAULT_WELCOME_READINESS;
   }
 
+  const rawDetected = Array.isArray(payload.detectedExternalRuntimes)
+    ? payload.detectedExternalRuntimes.filter(
+        (item): item is ExternalAgentKind =>
+          typeof item === 'string' && (EXTERNAL_AGENT_KINDS as readonly string[]).includes(item),
+      )
+    : [];
+
   return {
     loaded: true,
     hasWebSearch: payload.hasWebSearch === true,
@@ -289,6 +340,8 @@ export function extractWelcomeReadinessResponse(response: unknown): WelcomeConfi
     agentCount: typeof payload.agentCount === 'number' && Number.isFinite(payload.agentCount)
       ? payload.agentCount
       : 1,
+    ...(typeof payload.hasExternalAgents === 'boolean' ? { hasExternalAgents: payload.hasExternalAgents } : {}),
+    ...(Array.isArray(payload.detectedExternalRuntimes) ? { detectedExternalRuntimes: rawDetected } : {}),
   };
 }
 
@@ -305,14 +358,19 @@ function localizeCapabilityIdea(def: CapabilityIdeaDefinition, language: StoredL
   };
 }
 
-function localizeSetupIdea(def: SetupIdeaDefinition, language: StoredLanguage): WelcomeIdeaItem {
+function localizeSetupIdea(
+  def: SetupIdeaDefinition,
+  language: StoredLanguage,
+  readiness: WelcomeConfigReadiness,
+): WelcomeIdeaItem {
   const copy = language === 'zh' ? def.zh : def.en;
+  const title = typeof copy.title === 'function' ? copy.title(readiness) : copy.title;
   return {
     id: def.id,
     dismissKey: def.id,
     category: 'setup',
     icon: def.icon,
-    title: copy.title,
+    title,
     prompt: '',
     submitMode: 'navigate',
     navigateTo: def.navigateTo,
@@ -409,7 +467,7 @@ export function selectWelcomeIdeas(input: SelectWelcomeIdeasInput): WelcomeIdeaI
   // Only recommend setup items verified as genuinely unconfigured once readiness has loaded.
   const setupItems = GUIDED_SETUP_IDEAS
     .filter((def) => def.when(readiness))
-    .map((def) => localizeSetupIdea(def, input.language))
+    .map((def) => localizeSetupIdea(def, input.language, readiness))
     .filter(isVisible);
 
   // Fill capability slots (leave 1 slot for truthful setup guidance when applicable).

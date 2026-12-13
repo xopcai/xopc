@@ -11,6 +11,7 @@ import {
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { listCapabilities, mobileCapabilityCategories } from '../../../capabilities/capability-catalog.js';
 import { registerMobileCapabilityActions } from './mobile-capability-actions.js';
+import { listRecommendedStoreConnections } from '../../../agent/skills/marketplace/adapters/store/store-api-client.js';
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -54,6 +55,16 @@ export function registerCapabilityRoutes(authenticated: Hono, deps: Authenticate
         category: c.req.query('category'),
       });
       return c.json({ ok: true, payload: result });
+    } catch (error) {
+      return c.json({ ok: false, error: errorMessage(error) }, 502);
+    }
+  });
+
+  authenticated.get('/api/capabilities/connectors/recommended', async (c) => {
+    try {
+      const locale = c.req.query('locale') ?? c.req.header('Accept-Language') ?? 'en';
+      const payload = await listRecommendedStoreConnections(service.currentConfig, locale);
+      return c.json({ ok: true, payload });
     } catch (error) {
       return c.json({ ok: false, error: errorMessage(error) }, 502);
     }

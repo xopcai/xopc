@@ -21,6 +21,7 @@ import {
   useState,
 } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import useSWR from 'swr';
 
 
 import { Button } from '@/components/ui/button';
@@ -33,7 +34,20 @@ import { appendTranscriptToDraft } from '@/features/chat/composer/append-transcr
 import { createComposerPayloadHandoff } from '@/features/chat/composer/composer-payload-handoff';
 import { useComposerAttachments } from '@/features/chat/composer/use-composer-attachments';
 import { useRealtimeVoice } from '@/features/voice/realtime/use-realtime-voice';
+import { ChatAgentSelector } from '@/features/chat/agent-selection/chat-agent-selector';
+import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
+import {
+  readNewSessionPreferences,
+  rememberSelectedAgent,
+} from '@/features/chat/session/new-session-preferences';
 import { newChatAutoSendHref } from '@/features/chat/session/composer-handoff-params';
+import { probeExternalAgentRuntime } from '@/features/settings/agents-admin-api';
+import {
+  useExternalRuntimesFast,
+  useQuickConnectExternalRuntime,
+} from '@/features/settings/agents/use-external-runtimes-discovery';
+import type { ExternalAgentKind } from '@/features/settings/types/agent-gateway';
+import { useGatewayStore } from '@/stores/gateway-store';
 import {
   acknowledgeWorkAttention,
   actOnHomeOpportunity,
@@ -369,6 +383,57 @@ export function HomePage() {
     await processAttachmentFiles(Array.from(event.dataTransfer.files));
   }, [attachments.setIsDragging, processAttachmentFiles]);
 
+  const token = useGatewayStore((state) => state.conversationId);
+  const { data: chatAgentsData } = useSWR(
+    token ? ['gateway-chat-agents', token] : null,
+    fetchChatAgents,
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  );
+  const [selectedHomeAgentId, setSelectedHomeAgentId] = useState<string>(
+    () => readNewSessionPreferences().selectedAgentId ?? '',
+  );
+  const homeSelectableAgents = useMemo(() => chatAgentsData?.items ?? [], [chatAgentsData]);
+  const resolvedHomeAgentId = useMemo(() => {
+    if (selectedHomeAgentId && homeSelectableAgents.some((item) => item.id === selectedHomeAgentId)) {
+      return selectedHomeAgentId;
+    }
+    return chatAgentsData?.defaultId || homeSelectableAgents[0]?.id || '';
+  }, [chatAgentsData?.defaultId, homeSelectableAgents, selectedHomeAgentId]);
+  const { installedKinds: installedExternalKinds } = useExternalRuntimesFast(Boolean(token) && homeSelectableAgents.length > 0);
+  const {
+    connectingKind: connectingExternalKind,
+    connect: quickConnectExternalRuntime,
+  } = useQuickConnectExternalRuntime();
+  const connectableExternalKinds = useMemo<ExternalAgentKind[]>(() => {
+    const connected = new Set(
+      homeSelectableAgents
+        .map((item) => item.execution)
+        .filter((kind): kind is ExternalAgentKind => Boolean(kind)),
+    );
+    return installedExternalKinds.filter((kind) => !connected.has(kind));
+  }, [homeSelectableAgents, installedExternalKinds]);
+
+  const handleSelectHomeAgent = useCallback((agentId: string) => {
+    const normalized = agentId.trim().toLowerCase();
+    if (!normalized) return;
+    setSelectedHomeAgentId(normalized);
+    rememberSelectedAgent(normalized);
+  }, []);
+
+  const handleQuickConnectHomeExternal = useCallback(async (kind: ExternalAgentKind) => {
+    try {
+      const result = await quickConnectExternalRuntime(kind);
+      const probe = await probeExternalAgentRuntime({ kind }).catch(() => null);
+      if (probe?.status === 'unauthenticated') {
+        navigate(`/capabilities/agents/${encodeURIComponent(result.agentId)}`);
+        return;
+      }
+      handleSelectHomeAgent(result.agentId);
+    } catch {
+      navigate('/capabilities/agents?tab=external');
+    }
+  }, [handleSelectHomeAgent, navigate, quickConnectExternalRuntime]);
+
   const startConversation = useCallback((event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const wireAttachments = attachments.wireAttachmentsPayload();
@@ -380,8 +445,9 @@ export function HomePage() {
     setConversationOpen(false);
     setIntent('');
     attachments.clearAttachments();
-    navigate(href);
-  }, [attachments.clearAttachments, attachments.wireAttachmentsPayload, intent, navigate]);
+    if (resolvedHomeAgentId) rememberSelectedAgent(resolvedHomeAgentId);
+    navigate(href, resolvedHomeAgentId ? { state: { agentId: resolvedHomeAgentId, forceNewChat: true } } : undefined);
+  }, [attachments.clearAttachments, attachments.wireAttachmentsPayload, intent, navigate, resolvedHomeAgentId]);
 
   const startIdeaConversation = useCallback((prompt: string) => {
     const href = newChatAutoSendHref(prompt, undefined, { projectScope: 'none' });
@@ -389,8 +455,27 @@ export function HomePage() {
     setConversationOpen(false);
     setIntent('');
     attachments.clearAttachments();
-    navigate(href);
-  }, [attachments.clearAttachments, navigate]);
+    if (resolvedHomeAgentId) rememberSelectedAgent(resolvedHomeAgentId);
+    navigate(href, resolvedHomeAgentId ? { state: { agentId: resolvedHomeAgentId, forceNewChat: true } } : undefined);
+  }, [attachments.clearAttachments, navigate, resolvedHomeAgentId]);
+
+  const homeAgentSelectorNode = homeSelectableAgents.length > 0 ? (
+    <ChatAgentSelector
+      items={homeSelectableAgents}
+      value={resolvedHomeAgentId}
+      placeholder={msg.chat.agentPlaceholder}
+      searchPlaceholder={msg.chat.agentSearchPlaceholder}
+      noMatches={msg.chat.agentNoMatches}
+      variant="composer"
+      contentSide="top"
+      contentAlign="start"
+      onChange={handleSelectHomeAgent}
+      connectableExternalKinds={connectableExternalKinds}
+      connectingExternalKind={connectingExternalKind}
+      onQuickConnectExternal={handleQuickConnectHomeExternal}
+      onManageExternalRuntimes={() => navigate('/capabilities/agents?tab=external')}
+    />
+  ) : undefined;
 
   const attachmentsFull = attachments.attachments.length >= MAX_CHAT_ATTACHMENTS;
   const attachTitle = attachmentsFull
@@ -1074,6 +1159,7 @@ export function HomePage() {
               attachmentsFull={attachmentsFull}
               voice={voice}
               chat={msg.chat}
+              agentSelector={homeAgentSelectorNode}
               cancelAction={(
                 <Dialog.Close asChild>
                   <Button type="button" variant="ghost">{t.cancel}</Button>
@@ -1149,6 +1235,7 @@ export function HomePage() {
                 attachmentsFull={attachmentsFull}
                 voice={voice}
                 chat={msg.chat}
+                agentSelector={homeAgentSelectorNode}
                 onIntentChange={setIntent}
                 onPickFiles={() => attachments.fileInputRef.current?.click()}
                 onRemoveAttachment={attachments.removeAttachment}

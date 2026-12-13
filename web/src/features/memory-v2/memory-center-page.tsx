@@ -1037,9 +1037,9 @@ export function MemoryCenterPage() {
 
                 <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                   <div>
-                    <p className="text-sm font-medium text-fg">{zh ? '在回答底部显示参考记忆' : 'Show memory references in chat'}</p>
+                    <p className="text-sm font-medium text-fg">{zh ? '显示回答参考记忆' : 'Show memory references in chat'}</p>
                     <p className="text-xs text-fg-muted">
-                      {zh ? '在助手回复下方显示「参考了 N 条记忆」徽标，点击可溯源、纠错或遗忘。' : 'Display clickable memory source badges beneath answers.'}
+                      {zh ? '在助手回复的更多菜单中显示「参考了 N 条记忆」，点击可溯源、纠错或遗忘。' : 'Show referenced memories in the answer menu to inspect, correct, or forget them.'}
                     </p>
                   </div>
                   <SwitchToggle

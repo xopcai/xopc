@@ -28,19 +28,20 @@ import { AgentPluginStore } from '../../extensions/agent-plugins/store.js';
 import { PluginSetupService } from '../../extensions/agent-plugins/setup.js';
 import { ConnectionRecoveryService, type ConnectionAction } from '../connection-recovery-service.js';
 import { resolveConnectionCandidate } from '../connection-candidates.js';
+import { seedComposioCatalog } from './composio-catalog-fixture.js';
 import { installConnectorDefinition } from '../install.js';
 import type { ConnectorDefinition } from '../types.js';
 import type { ComposioSessionsAdapter } from '../composio-sessions.js';
 
 const conversationId = "f04efcc8-b008-406b-8c54-760428488f0a";
-const need = resolveConnectionCandidate('composio-gmail');
-const connectorId = need.target.connectorId;
+const connectorId = 'composio-gmail';
 const origin = { type: 'endpoint' as const, endpointId: 'test' };
 
 describe('durable connection recovery', () => {
   let dir: string;
   let config: Config;
   let recovery: ConnectionRecoveryService;
+  let need: ReturnType<typeof resolveConnectionCandidate>;
   const authorize = vi.fn();
   const syncConnections = vi.fn();
   const searchCapabilities = vi.fn();
@@ -51,6 +52,8 @@ describe('durable connection recovery', () => {
     resetXopcDatabaseSingletonForTest();
     seedTestDatabase(join(dir, 'xopc.db'));
     openXopcDatabase({ path: join(dir, 'xopc.db') });
+    seedComposioCatalog();
+    need = resolveConnectionCandidate(connectorId);
     ensureSessionRecord(conversationId, dir, { agentId: "main", sourceChannel: "webchat", sourceChatId: "recovery" });
     config = ConfigSchema.parse({});
     config.connectors = { instances: {} };

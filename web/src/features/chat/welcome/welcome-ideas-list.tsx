@@ -14,6 +14,7 @@ import {
   Plug,
   SlidersHorizontal,
   Sparkles,
+  Terminal,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -38,6 +39,7 @@ const IDEA_ICON_MAP: Record<WelcomeIdeaIcon, LucideIcon> = {
   browser: Monitor,
   voice: AudioLines,
   customize: SlidersHorizontal,
+  externalAgent: Terminal,
 };
 
 const IDEA_ICON_COLOR: Record<WelcomeIdeaIcon, string> = {
@@ -55,6 +57,7 @@ const IDEA_ICON_COLOR: Record<WelcomeIdeaIcon, string> = {
   browser: 'text-accent',
   voice: 'text-fg-muted group-hover:text-fg',
   customize: 'text-fg-muted group-hover:text-fg',
+  externalAgent: 'text-accent',
 };
 
 export interface WelcomeIdeasListProps {

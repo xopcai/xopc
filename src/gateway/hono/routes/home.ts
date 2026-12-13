@@ -10,6 +10,7 @@ import {
   HomeOpportunityFeedbackRequestSchema,
 } from '@xopcai/gateway-contract';
 import { listAgentEntries } from '../../../agent/agent-scope.js';
+import { detectAllExternalAgentRuntimesFast } from '../../../agent/external/registry.js';
 import { listAutomations } from '../../../automations/storage/index.js';
 import {
   buildChannelCatalogForConfig,
@@ -156,11 +157,28 @@ export function registerHomeRoutes(authenticated: Hono, deps: AuthenticatedRoute
       }
     })();
 
-    const agentCount = (() => {
+    const enabledAgents = (() => {
       try {
-        return listAgentEntries().filter((entry) => entry.enabled !== false).length;
+        return listAgentEntries().filter((entry) => entry.enabled !== false);
       } catch {
-        return 1;
+        return [];
+      }
+    })();
+
+    const agentCount = enabledAgents.length > 0 ? enabledAgents.length : 1;
+    const connectedExternalKinds = new Set(
+      enabledAgents
+        .map((entry) => entry.execution?.kind)
+        .filter((kind): kind is NonNullable<typeof kind> => Boolean(kind)),
+    );
+    const hasExternalAgents = connectedExternalKinds.size > 0;
+    const detectedExternalRuntimes = (() => {
+      try {
+        return detectAllExternalAgentRuntimesFast()
+          .filter((entry) => entry.installed && !connectedExternalKinds.has(entry.kind))
+          .map((entry) => entry.kind);
+      } catch {
+        return [];
       }
     })();
 
@@ -193,6 +211,8 @@ export function registerHomeRoutes(authenticated: Hono, deps: AuthenticatedRoute
       hasLocalApps,
       hasProjects,
       agentCount,
+      hasExternalAgents,
+      detectedExternalRuntimes,
     };
   }
 

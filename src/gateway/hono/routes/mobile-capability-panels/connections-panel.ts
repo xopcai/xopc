@@ -565,7 +565,7 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
       };
     }
 
-    const definition = getConnectorDefinition(id);
+    const definition = getConnectorDefinition(id, service.currentConfig);
     if (definition?.auth.mode !== 'oauth' || definition.auth.provider !== 'composio') {
       const instance = listConnectorInstances(service.currentConfig).find(row => row.connectorId === id);
       const known = instance ? getInstalledConnectorDefinition(service.currentConfig, instance.instanceId) ?? definition : definition;

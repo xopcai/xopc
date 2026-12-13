@@ -63,7 +63,7 @@ Conversation and the workspace are two ways to begin; both can help with work an
 
 - **Live browser & Computer Use takeover.** Native Electron built-in browser (`WebContentsView`), self-owned Rust `xopc-HCU` desktop driver, and real-time H.264 WebRTC live view with one-click human takeover across desktop, web, iOS, Android, and HarmonyOS. [Computer Use](https://xopcai.github.io/xopc/computer-use)
 - **Embedded P2P `xopc Link` & Rich UI.** Direct peer-to-peer connectivity between your mobile devices and local Gateway, plus interactive A2UI v1.0 cards, sandboxed MCP Apps, and cross-platform action approvals. [Remote access](https://xopcai.github.io/xopc/remote-access) · [MCP](https://xopcai.github.io/xopc/mcp)
-- **External agent runtimes, Side Chat & more.** Run Codex, Claude Code, or Antigravity alongside native agents, open parallel Side Chats, delegate background async subagents, and connect WeCom, Slack, or Discord. [What’s new](https://xopcai.github.io/xopc/whats-new)
+- **External agent runtimes, Side Chat & more.** Run Codex, Claude Code, or Antigravity alongside native agents with shared memory, built-in browser, and mobile/channel approvals; open parallel Side Chats, delegate background async subagents, and connect WeCom, Slack, or Discord. [External agents](https://xopcai.github.io/xopc/external-agents) · [What’s new](https://xopcai.github.io/xopc/whats-new)
 
 ## Finish something real
 

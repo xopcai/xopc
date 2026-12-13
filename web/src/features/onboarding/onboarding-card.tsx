@@ -387,8 +387,8 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
                 </span>
                 <span className="truncate">
                   {zh
-                    ? `已检测到本机 ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join('、')}，下一步可一键接入`
-                    : `Detected ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join(', ')} — connect in the next step`}
+                    ? `已检测到本机 ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join('、')}，下一步可一键接入并叠加记忆与手机远程控制`
+                    : `Detected ${detectedRuntimes.map((entry) => externalRuntimeLabel(entry.kind, 'short')).join(', ')} — connect in the next step for memory & mobile control`}
                 </span>
               </div>
             ) : null}

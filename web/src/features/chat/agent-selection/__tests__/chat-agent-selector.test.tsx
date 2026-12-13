@@ -162,4 +162,85 @@ describe('ChatAgentSelector in ComposerToolbar', () => {
     expect(scrollRegion).not.toBeNull();
     expect(scrollRegion?.className).toContain('overflow-y-auto');
   });
+
+  it('surfaces host-detected unconnected external runtimes with one-click connect inside the selector', async () => {
+    const onQuickConnect = vi.fn();
+    const onManage = vi.fn();
+    const chat = messages('zh').chat;
+    const singleAgent: ChatAgentOption[] = [
+      { id: 'main', name: '默认助手', description: '通用个人助手' },
+    ];
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ChatAgentSelector
+            items={singleAgent}
+            value="main"
+            placeholder={chat.agentPlaceholder}
+            searchPlaceholder={chat.agentSearchPlaceholder}
+            noMatches={chat.agentNoMatches}
+            variant="composer"
+            onChange={vi.fn()}
+            connectableExternalKinds={['claude', 'codex']}
+            onQuickConnectExternal={onQuickConnect}
+            onManageExternalRuntimes={onManage}
+          />
+        </MemoryRouter>,
+      );
+    });
+
+    const trigger = container.querySelector<HTMLButtonElement>('[data-chat-agent-selector-trigger]');
+    expect(trigger).not.toBeNull();
+    await act(async () => {
+      trigger?.click();
+    });
+
+    const quickConnectSection = document.querySelector('[data-chat-agent-selector-quick-connect]');
+    expect(quickConnectSection).not.toBeNull();
+    const claudeBtn = document.querySelector<HTMLButtonElement>('[data-quick-connect-runtime="claude"]');
+    expect(claudeBtn).not.toBeNull();
+    await act(async () => {
+      claudeBtn?.click();
+    });
+    expect(onQuickConnect).toHaveBeenCalledWith('claude');
+  });
+
+  it('shows a compact external agents promo entry when no external agent is connected or detected', async () => {
+    const onManage = vi.fn();
+    const chat = messages('zh').chat;
+    const singleAgent: ChatAgentOption[] = [
+      { id: 'main', name: '默认助手', description: '通用个人助手' },
+    ];
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ChatAgentSelector
+            items={singleAgent}
+            value="main"
+            placeholder={chat.agentPlaceholder}
+            searchPlaceholder={chat.agentSearchPlaceholder}
+            noMatches={chat.agentNoMatches}
+            variant="composer"
+            onChange={vi.fn()}
+            connectableExternalKinds={[]}
+            onManageExternalRuntimes={onManage}
+          />
+        </MemoryRouter>,
+      );
+    });
+
+    const trigger = container.querySelector<HTMLButtonElement>('[data-chat-agent-selector-trigger]');
+    await act(async () => {
+      trigger?.click();
+    });
+
+    const promoBtn = document.querySelector<HTMLButtonElement>('[data-chat-agent-selector-external-promo] button');
+    expect(promoBtn).not.toBeNull();
+    await act(async () => {
+      promoBtn?.click();
+    });
+    expect(onManage).toHaveBeenCalledTimes(1);
+  });
 });

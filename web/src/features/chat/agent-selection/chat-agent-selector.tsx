@@ -1,5 +1,5 @@
 import * as Popover from '@radix-ui/react-popover';
-import { Check, ChevronDown, ChevronsUpDown, Search, SquarePen } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronDown, ChevronsUpDown, Loader2, Plus, Search, SquarePen } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import {
@@ -19,6 +19,7 @@ import {
   useSettingsShellPopoverLayer,
 } from '@/lib/settings-shell-layer-context';
 
+import { ExternalRuntimeAvatar } from '@/components/brand/external-runtime-avatar';
 import {
   ExternalRuntimePill,
   externalRuntimeLabel,
@@ -30,6 +31,7 @@ import {
   agentListDisplayDescription,
   agentListDisplayName,
 } from '@/features/settings/agents/agent-display-names';
+import type { ExternalAgentKind } from '@/features/settings/types/agent-gateway';
 import type { AgentsSettingsMessages } from '@/i18n/messages';
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -71,6 +73,10 @@ export function ChatAgentSelector({
   onChange,
   onStartBlankChat,
   blankChatLabel,
+  connectableExternalKinds,
+  connectingExternalKind,
+  onQuickConnectExternal,
+  onManageExternalRuntimes,
 }: {
   items: ChatAgentOption[];
   value: string;
@@ -87,8 +93,13 @@ export function ChatAgentSelector({
   onChange: (agentId: string) => void;
   onStartBlankChat?: (agentId: string) => void;
   blankChatLabel?: string;
+  connectableExternalKinds?: readonly ExternalAgentKind[];
+  connectingExternalKind?: ExternalAgentKind | null;
+  onQuickConnectExternal?: (kind: ExternalAgentKind) => void | Promise<void>;
+  onManageExternalRuntimes?: () => void;
 }) {
   const language = useLocaleStore((s) => s.language);
+  const zh = language === 'zh';
   const agentsMessages = messages(language).agentsSettings;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -114,6 +125,19 @@ export function ChatAgentSelector({
     : undefined;
   const isComposer = variant === 'composer';
   const showSearch = items.length > 4;
+  const hasConnectedExternal = useMemo(
+    () => items.some((item) => Boolean(item.execution)),
+    [items],
+  );
+  const visibleConnectableExternalKinds = useMemo(() => {
+    if (!connectableExternalKinds?.length || !onQuickConnectExternal) return [];
+    const normalized = query.trim().toLowerCase();
+    return connectableExternalKinds.filter((kind) => {
+      if (!normalized) return true;
+      const haystackText = `${kind} ${externalRuntimeLabel(kind, 'full')} ${externalRuntimeLabel(kind, 'short')}`.toLowerCase();
+      return haystackText.includes(normalized);
+    });
+  }, [connectableExternalKinds, onQuickConnectExternal, query]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
@@ -307,9 +331,119 @@ export function ChatAgentSelector({
               })
             )}
           </ul>
-          {newChatLabel ? (
-            <div className="shrink-0 border-t border-edge-subtle bg-surface-panel/50 px-3 py-2">
-              <p className="truncate text-[11px] leading-tight text-fg-subtle">{newChatLabel}</p>
+          {visibleConnectableExternalKinds.length > 0 && onQuickConnectExternal ? (
+            <div
+              data-chat-agent-selector-quick-connect
+              className="shrink-0 border-t border-edge-subtle bg-surface-panel/45 p-1.5"
+            >
+              <div className="flex items-center justify-between px-2 pb-1 pt-0.5">
+                <span className="text-[11px] font-medium text-fg-subtle">
+                  {zh ? '本机已检测到，一键接入' : 'Detected locally · Quick connect'}
+                </span>
+                {onManageExternalRuntimes ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      setQuery('');
+                      onManageExternalRuntimes();
+                    }}
+                    className="text-[11px] font-medium text-fg-muted transition-colors hover:text-fg"
+                  >
+                    {zh ? '管理' : 'Manage'}
+                  </button>
+                ) : null}
+              </div>
+              <div className="space-y-0.5">
+                {visibleConnectableExternalKinds.map((kind) => {
+                  const busyKind = connectingExternalKind === kind;
+                  const runtimeName = externalRuntimeLabel(kind, 'full');
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      data-quick-connect-runtime={kind}
+                      disabled={Boolean(connectingExternalKind)}
+                      onClick={() => {
+                        void Promise.resolve(onQuickConnectExternal(kind)).then(() => {
+                          setOpen(false);
+                          setQuery('');
+                        });
+                      }}
+                      className={cn(
+                        'flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-sm text-fg transition-colors hover:bg-surface-hover/75 disabled:cursor-wait disabled:opacity-60',
+                        interaction.focusRingPanel,
+                      )}
+                    >
+                      <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface-inset/75">
+                        <ExternalRuntimeAvatar kind={kind} size={18} />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">
+                        {runtimeName}
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg">
+                        {busyKind ? (
+                          <Loader2 className="size-3 animate-spin" aria-hidden />
+                        ) : (
+                          <Plus className="size-3" aria-hidden />
+                        )}
+                        {busyKind ? (zh ? '接入中…' : 'Connecting…') : (zh ? '一键接入' : 'Connect')}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : !hasConnectedExternal && onManageExternalRuntimes ? (
+            <div
+              data-chat-agent-selector-external-promo
+              className="shrink-0 border-t border-edge-subtle bg-surface-panel/45 p-1.5"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setQuery('');
+                  onManageExternalRuntimes();
+                }}
+                className={cn(
+                  'flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover/75 hover:text-fg',
+                  interaction.focusRingPanel,
+                )}
+              >
+                <span className="flex shrink-0 items-center -space-x-1">
+                  <ExternalRuntimeAvatar kind="claude" size={16} />
+                  <ExternalRuntimeAvatar kind="codex" size={16} />
+                  <ExternalRuntimeAvatar kind="agy" size={16} />
+                </span>
+                <span className="min-w-0 flex-1 truncate">
+                  {zh ? '接入 Claude Code / Codex / Antigravity' : 'Connect Claude Code, Codex, or Antigravity'}
+                </span>
+                <ArrowUpRight className="size-3.5 shrink-0 opacity-70" aria-hidden />
+              </button>
+            </div>
+          ) : null}
+          {newChatLabel || (hasConnectedExternal && onManageExternalRuntimes && visibleConnectableExternalKinds.length === 0) ? (
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-edge-subtle bg-surface-panel/50 px-3 py-2">
+              {newChatLabel ? (
+                <p className="min-w-0 flex-1 truncate text-[11px] leading-tight text-fg-subtle">{newChatLabel}</p>
+              ) : (
+                <span />
+              )}
+              {hasConnectedExternal && onManageExternalRuntimes && visibleConnectableExternalKinds.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    setQuery('');
+                    onManageExternalRuntimes();
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-fg-muted transition-colors hover:text-fg"
+                >
+                  <span>{zh ? '外部智能体' : 'External agents'}</span>
+                  <ArrowUpRight className="size-3" aria-hidden />
+                </button>
+              ) : null}
             </div>
           ) : null}
         </Popover.Content>

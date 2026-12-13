@@ -4,7 +4,6 @@ import {
   ArrowUpRight,
   BookOpen,
   Check,
-  CircleHelp,
   Copy,
   FileCode2,
   FilePlus2,
@@ -127,7 +126,6 @@ export function AssistantMessageActions({
   const [savingToSpace, setSavingToSpace] = useState(false);
   const [forkBusy, setForkBusy] = useState(false);
   const [responseFeedback, setResponseFeedback] = useState<'helpful' | 'not_helpful' | null>(null);
-  const [responseFeedbackLoaded, setResponseFeedbackLoaded] = useState(false);
   const [responseFeedbackBusy, setResponseFeedbackBusy] = useState(false);
   const [responseFeedbackError, setResponseFeedbackError] = useState(false);
   const [responseFeedbackPromptOpen, setResponseFeedbackPromptOpen] = useState(false);
@@ -241,7 +239,6 @@ export function AssistantMessageActions({
     (rating: 'helpful' | 'not_helpful', reason?: ResponseFeedbackReason) => {
       if (!message.turnId || responseFeedbackBusy) return;
       setResponseFeedbackBusy(true);
-      setResponseFeedbackLoaded(true);
       setResponseFeedbackError(false);
       void fetchJson<{ ok: true }>(
         apiUrl(`/api/turns/${encodeURIComponent(message.turnId)}/execution-context/feedback`),
@@ -269,7 +266,6 @@ export function AssistantMessageActions({
     dispatchFillChatComposer(chatLabels.messageFeedbackRepairPrompts[responseFeedbackReason]);
   }, [chatLabels.messageFeedbackRepairPrompts, responseFeedbackReason]);
 
-  const actionsRootRef = useRef<HTMLDivElement | null>(null);
   const feedbackAbortRef = useRef<AbortController | null>(null);
   const loadedTurnIdRef = useRef<string | null>(null);
 
@@ -278,7 +274,6 @@ export function AssistantMessageActions({
       feedbackAbortRef.current?.abort();
       feedbackAbortRef.current = null;
       loadedTurnIdRef.current = null;
-      setResponseFeedbackLoaded(false);
       setResponseUserContext([]);
     }
   }, [message.turnId]);
@@ -336,36 +331,15 @@ export function AssistantMessageActions({
       .catch(() => undefined)
       .finally(() => {
         if (!controller.signal.aborted) {
-          setResponseFeedbackLoaded(true);
           setResponseFeedbackBusy(false);
         }
       });
   }, [message.turnId, responseFeedbackBusy]);
 
-  useEffect(() => {
-    if (!message.turnId || responseFeedbackLoaded) return undefined;
-    const node = actionsRootRef.current;
-    if (!node || typeof IntersectionObserver === 'undefined') {
-      return undefined;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          observer.disconnect();
-          loadResponseFeedback();
-        }
-      },
-      { rootMargin: '120px 0px' },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [loadResponseFeedback, message.turnId, responseFeedbackLoaded]);
-
   return (
     <>
       <ChatActionTooltipProvider>
         <div
-          ref={actionsRootRef}
           onMouseEnter={loadResponseFeedback}
           data-assistant-message-actions
           className={cn(
@@ -375,21 +349,10 @@ export function AssistantMessageActions({
             'pointer-events-none opacity-0 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100',
             'group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100',
             '[@media(hover:none)_and_(pointer:coarse)]:pointer-events-auto [@media(hover:none)_and_(pointer:coarse)]:opacity-100',
-            (moreActionsOpen || responseFeedbackPromptOpen || responseFeedbackError || responsePersonalContext.length > 0)
+            (moreActionsOpen || responseFeedbackPromptOpen || responseFeedbackError)
               && 'pointer-events-auto opacity-100',
           )}
         >
-          {responsePersonalContext.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => setResponseContextOpen(true)}
-              className="mr-1 inline-flex h-7 items-center gap-1 rounded-full border border-edge-subtle bg-surface-panel/90 px-2.5 text-[11px] font-medium text-fg-muted transition-colors hover:border-edge hover:bg-surface-hover hover:text-fg"
-              title={chatLabels.messageWhyThisAnswer}
-            >
-              <BookOpen className="size-3 text-accent-fg" strokeWidth={1.75} aria-hidden />
-              <span>{language === 'zh' ? `参考了 ${responsePersonalContext.length} 条记忆` : `${responsePersonalContext.length} memories`}</span>
-            </button>
-          ) : null}
           <ChatActionTooltip
             label={copyFeedback === 'plain' ? chatLabels.messageCopied : chatLabels.messageCopyPlainText}
           >
@@ -579,10 +542,15 @@ export function AssistantMessageActions({
                     <button
                       type="button"
                       className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-fg-muted hover:bg-surface-hover hover:text-fg"
-                      onClick={() => setResponseContextOpen((open) => !open)}
+                      onClick={() => setResponseContextOpen(true)}
+                      title={chatLabels.messageWhyThisAnswer}
                     >
-                      <CircleHelp className="size-4" strokeWidth={1.75} aria-hidden />
-                      {chatLabels.messageWhyThisAnswer}
+                      <BookOpen className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+                      <span className="truncate">
+                        {language === 'zh'
+                          ? `参考了 ${responsePersonalContext.length} 条记忆`
+                          : `Referenced ${responsePersonalContext.length} ${responsePersonalContext.length === 1 ? 'memory' : 'memories'}`}
+                      </span>
                     </button>
                   </Popover.Close>
                 ) : null}

@@ -1,15 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  COMPOSIO_AGENT_READY_TOOLKITS,
-  connectorDefinitionFromComposioToolkit,
-} from '../composio-catalog.js';
+import { connectorDefinitionFromComposioToolkit } from '../composio-catalog.js';
+import { COMPOSIO_AGENT_READY_TOOLKITS } from '../composio-toolkits.js';
 import { composioLogoResponse } from '../composio-logo.js';
 import {
-  COMPOSIO_CONNECTORS,
   scopeForComposioAction,
   toolkitFromComposioSlug,
 } from '../composio.js';
+
+const onlineDefinitions = COMPOSIO_AGENT_READY_TOOLKITS.map(slug =>
+  connectorDefinitionFromComposioToolkit({ slug, name: slug, isNoAuth: false, connected: false }),
+);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -37,7 +38,7 @@ describe('Composio agent-ready catalog', () => {
   });
 
   it('uses local logos for core productivity connectors', () => {
-    const logoById = new Map(COMPOSIO_CONNECTORS.map((definition) => [definition.id, definition.branding?.logoUrl]));
+    const logoById = new Map(onlineDefinitions.map((definition) => [definition.id, definition.branding?.logoUrl]));
 
     expect(logoById.has('composio-api-key')).toBe(false);
     expect(logoById.get('composio-airtable')).toBe('/connector-icons/airtable.svg');
@@ -50,7 +51,7 @@ describe('Composio agent-ready catalog', () => {
   });
 
   it('keeps native channels separate and uses Composio for GitHub', () => {
-    const strategyById = new Map(COMPOSIO_CONNECTORS.map((definition) => [definition.id, definition.integrationStrategy]));
+    const strategyById = new Map(onlineDefinitions.map((definition) => [definition.id, definition.integrationStrategy]));
 
     expect(strategyById.get('composio-telegram')).toEqual({
       lane: 'native',
@@ -115,14 +116,6 @@ describe('Composio agent-ready catalog', () => {
     expect(definition('github').understanding?.mode).toBe('activity');
     expect(definition('googledrive').understanding?.mode).toBe('inventory');
     expect(definition('outlook').understanding).toBeUndefined();
-  });
-
-  it('gives every built-in Composio connector a logo', () => {
-    expect(COMPOSIO_CONNECTORS).toHaveLength(COMPOSIO_AGENT_READY_TOOLKITS.length);
-    for (const definition of COMPOSIO_CONNECTORS) {
-      expect(definition.source).toBe('builtin');
-      expect(definition.branding?.logoUrl).toMatch(/^\/connector-icons\/[^/]+\.svg$/);
-    }
   });
 
   it('proxies logo images with bounded public caching and content hardening', async () => {

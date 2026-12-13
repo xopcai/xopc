@@ -1,36 +1,8 @@
 import type { ConnectorDefinition, ConnectorInstance } from '../connectors-api';
 import type { McpServerRow } from '../mcp/mcp-config-api';
 
-type ConnectorSort = 'name' | 'source';
-
 export function isProductConnector(connector: ConnectorDefinition): boolean {
   return !(connector.runtime.type === 'composio' && connector.runtime.role === 'credential');
-}
-
-function connectorMatchesQuery(connector: ConnectorDefinition, query: string): boolean {
-  const normalized = query.trim().toLowerCase();
-  if (!normalized) return true;
-  return [
-    connector.displayName,
-    connector.description,
-    connector.category,
-    connector.kind,
-    connector.source,
-    ...(connector.tags ?? []),
-  ].some((value) => value.toLowerCase().includes(normalized));
-}
-
-export function filterAndSortConnectors(
-  connectors: ConnectorDefinition[],
-  query: string,
-  sort: ConnectorSort,
-): ConnectorDefinition[] {
-  return connectors
-    .filter((connector) => connectorMatchesQuery(connector, query))
-    .toSorted((a, b) => {
-      if (sort === 'source' && a.source !== b.source) return a.source.localeCompare(b.source);
-      return a.displayName.localeCompare(b.displayName);
-    });
 }
 
 export function installedConnectorMatchesQuery(instance: ConnectorInstance, query: string): boolean {
