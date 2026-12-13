@@ -27,6 +27,9 @@ import {
 } from '../../../channels/slack-runtime-bridge.js';
 import { setChannelRealtimeEventPublisher } from '../../../channels/channel-event-bridge.js';
 import { dispatchChannelWebhook } from '../../../channels/channel-webhook-bridge.js';
+import { SpacePublicShareContributeRequestSchema } from '@xopcai/gateway-contract';
+
+import { capabilityHttpError } from '../../../capabilities/adapters/http.js';
 import type { GatewayService } from '../../service.js';
 import { serveStaticFile } from '../lib/static-ui.js';
 import { isTunnelIngress } from '../../security/tunnel-ingress.js';
@@ -357,6 +360,32 @@ export function registerPublicGatewayRoutes(app: Hono, service: GatewayService):
     const response = serveStaticFile(`channel-icons/${path}`, c.req.raw);
     if (response) return response;
     return c.text('Not found', 404);
+  });
+
+  app.get('/api/public/space-shares/:token', (c) => {
+    try {
+      const shares = service.localApps?.shares;
+      if (!shares) return c.json({ error: 'Space sharing is unavailable' }, 404);
+      return c.json(shares.readPublicShare(c.req.param('token')));
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.post('/api/public/space-shares/:token', async (c) => {
+    try {
+      const shares = service.localApps?.shares;
+      if (!shares) return c.json({ error: 'Space sharing is unavailable' }, 404);
+      const raw = await c.req.json().catch(() => null);
+      const parsed = SpacePublicShareContributeRequestSchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid contribution payload', issues: parsed.error.issues }, 400);
+      }
+      const outcome = shares.submitGuestContribution(c.req.param('token'), parsed.data);
+      return c.json(outcome, 201);
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
   });
 
   app.get('/connector-icons/composio/:toolkit', async (c) => {

@@ -78,7 +78,8 @@ extension GatewayClient {
     func fetchSpaceRecords(
         appOrExtensionID: String,
         collection: String,
-        sinceMs: Int64? = nil
+        sinceMs: Int64? = nil,
+        reviewState: String? = nil
     ) async throws -> SpaceRecordsListDTO {
         let escapedApp = appOrExtensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appOrExtensionID
         let escapedCol = collection.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? collection
@@ -87,9 +88,53 @@ extension GatewayClient {
             queryItems.append(URLQueryItem(name: "sinceMs", value: String(sinceMs)))
             queryItems.append(URLQueryItem(name: "includeDeleted", value: "1"))
         }
+        if let reviewState, !reviewState.isEmpty {
+            queryItems.append(URLQueryItem(name: "reviewState", value: reviewState))
+        }
         return try await request(
             path: "/api/local-apps/\(escapedApp)/records/\(escapedCol)",
             queryItems: queryItems
+        )
+    }
+
+    func fetchSpaceRecordsRaw(
+        appOrExtensionID: String,
+        collection: String,
+        reviewState: String? = nil,
+        limit: Int? = nil,
+        offset: Int? = nil
+    ) async throws -> AnyCodableJSON {
+        let escapedApp = appOrExtensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appOrExtensionID
+        let escapedCol = collection.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? collection
+        var queryItems: [URLQueryItem] = []
+        if let reviewState, !reviewState.isEmpty {
+            queryItems.append(URLQueryItem(name: "reviewState", value: reviewState))
+        }
+        if let limit {
+            queryItems.append(URLQueryItem(name: "limit", value: String(limit)))
+        }
+        if let offset {
+            queryItems.append(URLQueryItem(name: "offset", value: String(offset)))
+        }
+        return try await request(
+            path: "/api/local-apps/\(escapedApp)/records/\(escapedCol)",
+            queryItems: queryItems
+        )
+    }
+
+    func reviewSpaceRecord(
+        appOrExtensionID: String,
+        collection: String,
+        recordID: String,
+        body: Data
+    ) async throws -> AnyCodableJSON {
+        let escapedApp = appOrExtensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appOrExtensionID
+        let escapedCol = collection.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? collection
+        let escapedRec = recordID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? recordID
+        return try await request(
+            path: "/api/local-apps/\(escapedApp)/records/\(escapedCol)/\(escapedRec)/review",
+            method: "POST",
+            body: body
         )
     }
 
@@ -335,6 +380,82 @@ extension GatewayClient {
             path: "/api/local-app-capabilities/\(escapedExt)/\(escapedCap)/invocations",
             method: "POST",
             body: body
+        )
+    }
+
+    func fetchSpaceFeeds(appOrExtensionID: String) async throws -> AnyCodableJSON {
+        let escapedApp = appOrExtensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appOrExtensionID
+        return try await request(path: "/api/local-apps/\(escapedApp)/feeds")
+    }
+
+    func syncSpaceFeed(appOrExtensionID: String, feedID: String) async throws -> AnyCodableJSON {
+        let escapedApp = appOrExtensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appOrExtensionID
+        let escapedFeed = feedID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? feedID
+        return try await request(
+            path: "/api/local-apps/\(escapedApp)/feeds/\(escapedFeed)/sync",
+            method: "POST",
+            body: Data("{}".utf8)
+        )
+    }
+
+    func fetchSpaceRecipes(appOrExtensionID: String) async throws -> AnyCodableJSON {
+        let escapedApp = appOrExtensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appOrExtensionID
+        return try await request(path: "/api/local-apps/\(escapedApp)/recipes")
+    }
+
+    func runSpaceRecipe(appOrExtensionID: String, recipeID: String, body: Data) async throws -> AnyCodableJSON {
+        let escapedApp = appOrExtensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appOrExtensionID
+        let escapedRecipe = recipeID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? recipeID
+        return try await request(
+            path: "/api/local-apps/\(escapedApp)/recipes/\(escapedRecipe)/runs",
+            method: "POST",
+            body: body
+        )
+    }
+
+    func fetchSpaceRecipeRuns(appOrExtensionID: String, limit: Int? = nil) async throws -> AnyCodableJSON {
+        let escapedApp = appOrExtensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appOrExtensionID
+        var queryItems: [URLQueryItem] = []
+        if let limit {
+            queryItems.append(URLQueryItem(name: "limit", value: String(limit)))
+        }
+        return try await request(
+            path: "/api/local-apps/\(escapedApp)/recipe-runs",
+            queryItems: queryItems
+        )
+    }
+
+    func fetchSpaceDecisionPacks(appOrExtensionID: String, status: String? = nil) async throws -> AnyCodableJSON {
+        let escapedApp = appOrExtensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appOrExtensionID
+        var queryItems: [URLQueryItem] = []
+        if let status, !status.isEmpty {
+            queryItems.append(URLQueryItem(name: "status", value: status))
+        }
+        return try await request(
+            path: "/api/local-apps/\(escapedApp)/decision-packs",
+            queryItems: queryItems
+        )
+    }
+
+    func reviewSpaceDecisionPack(appOrExtensionID: String, packID: String, body: Data) async throws -> AnyCodableJSON {
+        let escapedApp = appOrExtensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appOrExtensionID
+        let escapedPack = packID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? packID
+        return try await request(
+            path: "/api/local-apps/\(escapedApp)/decision-packs/\(escapedPack)/review",
+            method: "POST",
+            body: body
+        )
+    }
+
+    func fetchSpaceMemorySlices(appOrExtensionID: String, slices: [String]) async throws -> AnyCodableJSON {
+        let escapedApp = appOrExtensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appOrExtensionID
+        var queryItems: [URLQueryItem] = []
+        if !slices.isEmpty {
+            queryItems.append(URLQueryItem(name: "slices", value: slices.joined(separator: ",")))
+        }
+        return try await request(
+            path: "/api/local-apps/\(escapedApp)/memory-slices",
+            queryItems: queryItems
         )
     }
 }

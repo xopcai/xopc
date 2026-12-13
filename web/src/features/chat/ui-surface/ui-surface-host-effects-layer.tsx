@@ -19,9 +19,11 @@ import { showActivity } from '@/stores/activity-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useRightWorkspaceStore, type UiSurfaceTab } from '@/stores/right-workspace-store';
 
+import { promoteToSpace } from '@/features/local-apps/api';
 import {
   dispatchHostEffect,
   UI_SURFACE_PERMISSION_REVIEW_EVENT,
+  UI_SURFACE_PROMOTE_TO_SPACE_EVENT,
   UI_SURFACE_TOAST_EVENT,
 } from './host-effects';
 import {
@@ -61,6 +63,32 @@ function parseToastDetail(raw: unknown): Omit<UiSurfaceToastEntry, 'id'> | null 
       ? candidate.message.trim()
       : undefined;
   return { level, title, message };
+}
+
+interface PromoteToSpaceEventDetail {
+  surfaceId: string;
+  suggestedTitle?: string;
+  conversationId?: string;
+}
+
+function parsePromoteToSpaceDetail(raw: unknown): PromoteToSpaceEventDetail | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as {
+    surfaceId?: unknown;
+    suggestedTitle?: unknown;
+    conversationId?: unknown;
+  };
+  const surfaceId = typeof candidate.surfaceId === 'string' ? candidate.surfaceId.trim() : '';
+  if (!surfaceId) return null;
+  const suggestedTitle =
+    typeof candidate.suggestedTitle === 'string' && candidate.suggestedTitle.trim()
+      ? candidate.suggestedTitle.trim()
+      : undefined;
+  const conversationId =
+    typeof candidate.conversationId === 'string' && candidate.conversationId.trim()
+      ? candidate.conversationId.trim()
+      : undefined;
+  return { surfaceId, suggestedTitle, conversationId };
 }
 
 function parsePermissionDetail(raw: unknown): PermissionReviewPrompt {
@@ -258,6 +286,7 @@ export function UiSurfaceHostEffectsLayer() {
   const [permissionReview, setPermissionReview] = useState<PermissionReviewPrompt | null>(null);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
   const toastCounterRef = useRef(0);
+  const promotingSurfaceIdsRef = useRef<Set<string>>(new Set());
 
   const dismissToast = useCallback((id: string) => {
     const timer = toastTimersRef.current.get(id);
@@ -313,18 +342,73 @@ export function UiSurfaceHostEffectsLayer() {
       setPermissionReview(detail);
     };
 
+    const handlePromoteToSpaceEvent = (event: Event) => {
+      const detail = parsePromoteToSpaceDetail((event as CustomEvent<unknown>).detail);
+      if (!detail) return;
+      if (promotingSurfaceIdsRef.current.has(detail.surfaceId)) return;
+      promotingSurfaceIdsRef.current.add(detail.surfaceId);
+
+      const snapshot = useUiSurfaceStore.getState().surfaceSnapshots[detail.surfaceId];
+      const title = detail.suggestedTitle ?? snapshot?.title;
+      const conversationId = detail.conversationId ?? 'default';
+
+      showActivity({
+        tone: 'info',
+        title: zh ? '正在升格为常驻 Space…' : 'Promoting to a Living Space…',
+        message: title,
+        source: 'Space',
+      });
+
+      void promoteToSpace({
+        sourceKind: 'ui_surface',
+        ...(title ? { title } : {}),
+        payload: {
+          kind: 'ui_surface',
+          conversationId,
+          surfaceId: detail.surfaceId,
+          ...(title ? { title } : {}),
+        },
+        autoPinDesktop: true,
+        preferStoreMatch: true,
+      })
+        .then((promoted) => {
+          showActivity({
+            tone: 'success',
+            title: zh ? `已升格为 Space：${promoted.name}` : `Promoted to Space: ${promoted.name}`,
+            message: zh
+              ? `已导入 ${promoted.seededRecordCount} 条记录`
+              : `Seeded ${promoted.seededRecordCount} record(s)`,
+            source: 'Space',
+          });
+          navigate(promoted.openRoute);
+        })
+        .catch((cause) => {
+          showActivity({
+            tone: 'error',
+            title: zh ? '升格 Space 失败' : 'Failed to promote to Space',
+            message: cause instanceof Error ? cause.message : String(cause),
+            source: 'Space',
+          });
+        })
+        .finally(() => {
+          promotingSurfaceIdsRef.current.delete(detail.surfaceId);
+        });
+    };
+
     window.addEventListener(UI_SURFACE_TOAST_EVENT, handleToastEvent);
     window.addEventListener(UI_SURFACE_PERMISSION_REVIEW_EVENT, handlePermissionEvent);
+    window.addEventListener(UI_SURFACE_PROMOTE_TO_SPACE_EVENT, handlePromoteToSpaceEvent);
 
     return () => {
       window.removeEventListener(UI_SURFACE_TOAST_EVENT, handleToastEvent);
       window.removeEventListener(UI_SURFACE_PERMISSION_REVIEW_EVENT, handlePermissionEvent);
+      window.removeEventListener(UI_SURFACE_PROMOTE_TO_SPACE_EVENT, handlePromoteToSpaceEvent);
       for (const timer of timers.values()) {
         window.clearTimeout(timer);
       }
       timers.clear();
     };
-  }, []);
+  }, [navigate, zh]);
 
   const handleCloseModal = useCallback(() => {
     if (modalSurface) {

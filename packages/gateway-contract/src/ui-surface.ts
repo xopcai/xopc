@@ -127,6 +127,11 @@ export const HostEffectSpecSchema = z.discriminatedUnion('kind', [
     message: z.string().trim().max(500).optional(),
   }),
   z.strictObject({
+    kind: z.literal('promote_to_space'),
+    surfaceId: UiSurfaceIdSchema,
+    suggestedTitle: z.string().trim().min(1).max(60).optional(),
+  }),
+  z.strictObject({
     kind: z.literal('open_permission_review'),
     requestId: z.string().trim().min(1).max(256).optional(),
   }),

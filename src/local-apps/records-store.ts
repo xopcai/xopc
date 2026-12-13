@@ -7,12 +7,17 @@ import {
   SpaceCollectionSchema,
   SpaceRecordIdSchema,
   SpaceRecordMutationSchema,
+  SpaceRecordReviewInputSchema,
+  SpaceRecordSourceOriginSchema,
   SpaceRecordUpsertInputSchema,
   type SpaceCollection,
   type SpaceRecord,
   type SpaceRecordActor,
   type SpaceRecordConflict,
   type SpaceRecordMutation,
+  type SpaceRecordReviewInput,
+  type SpaceRecordReviewState,
+  type SpaceRecordSourceOrigin,
   type SpaceRecordsListResponse,
   type SpaceRecordsSyncResponse,
   type SpaceRecordUpsertInput,
@@ -29,6 +34,9 @@ type RecordRow = {
   updated_at_ms: number;
   updated_by: string;
   deleted_at_ms: number | null;
+  review_state?: string | null;
+  source_origin_json?: string | null;
+  feed_dedupe_key?: string | null;
 };
 
 type MutationRow = {
@@ -45,7 +53,27 @@ const MAX_RECORD_JSON_BYTES = 64 * 1024;
 export const MAX_RECORDS_PER_APP = 5000;
 export const MAX_TOTAL_RECORD_BYTES_PER_APP = 20 * 1024 * 1024;
 
+const RECORD_SELECT_COLUMNS =
+  'extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms, review_state, source_origin_json, feed_dedupe_key';
+
+function parseSourceOrigin(raw: string | null | undefined): SpaceRecordSourceOrigin | null {
+  if (!raw) return null;
+  try {
+    const parsed = SpaceRecordSourceOriginSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeReviewState(raw: string | null | undefined): SpaceRecordReviewState {
+  if (raw === 'pending' || raw === 'dismissed' || raw === 'accepted') return raw;
+  return 'accepted';
+}
+
 function rowToRecord(row: RecordRow): SpaceRecord {
+  const reviewState = normalizeReviewState(row.review_state);
+  const sourceOrigin = parseSourceOrigin(row.source_origin_json);
   return {
     extensionId: row.extension_id,
     collection: row.collection,
@@ -55,6 +83,9 @@ function rowToRecord(row: RecordRow): SpaceRecord {
     updatedAtMs: row.updated_at_ms,
     updatedBy: row.updated_by as SpaceRecordActor,
     deletedAtMs: row.deleted_at_ms,
+    ...(reviewState !== 'accepted' ? { reviewState } : { reviewState: 'accepted' }),
+    ...(sourceOrigin ? { sourceOrigin } : {}),
+    ...(row.feed_dedupe_key ? { feedDedupeKey: row.feed_dedupe_key } : {}),
   };
 }
 
@@ -154,59 +185,55 @@ export class SpaceRecordsStore {
   list(
     extensionId: string,
     collection: string,
-    options?: { sinceMs?: number; includeDeleted?: boolean; limit?: number; offset?: number },
+    options?: {
+      sinceMs?: number;
+      includeDeleted?: boolean;
+      reviewState?: SpaceRecordReviewState | 'all';
+      limit?: number;
+      offset?: number;
+    },
   ): SpaceRecordsListResponse {
     const safeCollection = SpaceCollectionNameSchema.parse(collection);
     const limit = Math.min(MAX_RECORDS_PER_QUERY, Math.max(1, options?.limit ?? 200));
     const offset = Math.max(0, Math.floor(options?.offset ?? 0));
     const sinceMs = options?.sinceMs;
     const includeDeleted = Boolean(options?.includeDeleted || sinceMs !== undefined);
+    const reviewFilter: SpaceRecordReviewState | 'all' =
+      options?.reviewState ?? (sinceMs !== undefined ? 'all' : 'accepted');
     const db = getSqliteDatabase();
 
-    let rows: RecordRow[];
-    let totalRow: { total: number };
+    const whereClauses = ['extension_id = ?', 'collection = ?'];
+    const params: Array<string | number> = [extensionId, safeCollection];
+    let orderBy = 'updated_at_ms DESC, record_id ASC';
+
     if (sinceMs !== undefined && Number.isFinite(sinceMs)) {
-      const safeSince = Math.max(0, Math.floor(sinceMs));
-      totalRow = db.prepare(`
-        SELECT COUNT(*) AS total
-        FROM local_app_records
-        WHERE extension_id = ? AND collection = ? AND updated_at_ms >= ?
-      `).get(extensionId, safeCollection, safeSince) as { total: number };
-      rows = db.prepare(`
-        SELECT extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms
-        FROM local_app_records
-        WHERE extension_id = ? AND collection = ? AND updated_at_ms >= ?
-        ORDER BY updated_at_ms ASC, record_id ASC
-        LIMIT ? OFFSET ?
-      `).all(extensionId, safeCollection, safeSince, limit, offset) as RecordRow[];
-    } else if (includeDeleted) {
-      totalRow = db.prepare(`
-        SELECT COUNT(*) AS total
-        FROM local_app_records
-        WHERE extension_id = ? AND collection = ?
-      `).get(extensionId, safeCollection) as { total: number };
-      rows = db.prepare(`
-        SELECT extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms
-        FROM local_app_records
-        WHERE extension_id = ? AND collection = ?
-        ORDER BY updated_at_ms DESC, record_id ASC
-        LIMIT ? OFFSET ?
-      `).all(extensionId, safeCollection, limit, offset) as RecordRow[];
-    } else {
-      totalRow = db.prepare(`
-        SELECT COUNT(*) AS total
-        FROM local_app_records
-        WHERE extension_id = ? AND collection = ? AND deleted_at_ms IS NULL
-      `).get(extensionId, safeCollection) as { total: number };
-      rows = db.prepare(`
-        SELECT extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms
-        FROM local_app_records
-        WHERE extension_id = ? AND collection = ? AND deleted_at_ms IS NULL
-        ORDER BY updated_at_ms DESC, record_id ASC
-        LIMIT ? OFFSET ?
-      `).all(extensionId, safeCollection, limit, offset) as RecordRow[];
+      whereClauses.push('updated_at_ms >= ?');
+      params.push(Math.max(0, Math.floor(sinceMs)));
+      orderBy = 'updated_at_ms ASC, record_id ASC';
+    } else if (!includeDeleted) {
+      whereClauses.push('deleted_at_ms IS NULL');
     }
 
+    if (reviewFilter !== 'all') {
+      whereClauses.push('review_state = ?');
+      params.push(reviewFilter);
+    }
+
+    const whereSql = whereClauses.join(' AND ');
+    const totalRow = db.prepare(`
+      SELECT COUNT(*) AS total
+      FROM local_app_records
+      WHERE ${whereSql}
+    `).get(...params) as { total: number };
+    const rows = db.prepare(`
+      SELECT ${RECORD_SELECT_COLUMNS}
+      FROM local_app_records
+      WHERE ${whereSql}
+      ORDER BY ${orderBy}
+      LIMIT ? OFFSET ?
+    `).all(...params, limit, offset) as RecordRow[];
+
+    const pendingInboxCount = this.countPendingInbox(extensionId, safeCollection);
     const total = Number(totalRow?.total ?? 0);
     const records = rows.map(rowToRecord);
     const cursorMs = records.reduce((max, item) => Math.max(max, item.updatedAtMs), Date.now());
@@ -216,9 +243,29 @@ export class SpaceRecordsStore {
       records,
       cursorMs,
       total,
+      pendingInboxCount,
       hasMore,
       nextOffset: hasMore ? offset + records.length : null,
     };
+  }
+
+  countPendingInbox(extensionId: string, collection?: string): number {
+    const db = getSqliteDatabase();
+    if (collection) {
+      const safeCollection = SpaceCollectionNameSchema.parse(collection);
+      const row = db.prepare(`
+        SELECT COUNT(*) AS cnt
+        FROM local_app_records
+        WHERE extension_id = ? AND collection = ? AND deleted_at_ms IS NULL AND review_state = 'pending'
+      `).get(extensionId, safeCollection) as { cnt: number };
+      return Number(row?.cnt ?? 0);
+    }
+    const row = db.prepare(`
+      SELECT COUNT(*) AS cnt
+      FROM local_app_records
+      WHERE extension_id = ? AND deleted_at_ms IS NULL AND review_state = 'pending'
+    `).get(extensionId) as { cnt: number };
+    return Number(row?.cnt ?? 0);
   }
 
   listCollectionNames(extensionId: string): string[] {
@@ -237,10 +284,21 @@ export class SpaceRecordsStore {
     const safeRecordId = SpaceRecordIdSchema.parse(recordId);
     const db = getSqliteDatabase();
     const row = db.prepare(`
-      SELECT extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms
+      SELECT ${RECORD_SELECT_COLUMNS}
       FROM local_app_records
       WHERE extension_id = ? AND collection = ? AND record_id = ?
     `).get(extensionId, safeCollection, safeRecordId) as RecordRow | undefined;
+    return row ? rowToRecord(row) : null;
+  }
+
+  findByFeedDedupeKey(extensionId: string, collection: string, feedDedupeKey: string): SpaceRecord | null {
+    const safeCollection = SpaceCollectionNameSchema.parse(collection);
+    const db = getSqliteDatabase();
+    const row = db.prepare(`
+      SELECT ${RECORD_SELECT_COLUMNS}
+      FROM local_app_records
+      WHERE extension_id = ? AND collection = ? AND feed_dedupe_key = ?
+    `).get(extensionId, safeCollection, feedDedupeKey) as RecordRow | undefined;
     return row ? rowToRecord(row) : null;
   }
 
@@ -270,6 +328,13 @@ export class SpaceRecordsStore {
         }
       }
 
+      if (input.feedDedupeKey) {
+        const deduped = this.findByFeedDedupeKey(extensionId, safeCollection, input.feedDedupeKey);
+        if (deduped) {
+          return { record: deduped, deduplicated: true };
+        }
+      }
+
       const existing = this.get(extensionId, safeCollection, recordId);
       if (
         existing &&
@@ -282,6 +347,13 @@ export class SpaceRecordsStore {
       const now = Date.now();
       const nextVersion = existing ? existing.version + 1 : 1;
       const dataJson = JSON.stringify(input.data);
+      const nextReviewState: SpaceRecordReviewState = input.reviewState ?? existing?.reviewState ?? 'accepted';
+      const sourceOriginJson = input.sourceOrigin
+        ? JSON.stringify(input.sourceOrigin)
+        : existing?.sourceOrigin
+          ? JSON.stringify(existing.sourceOrigin)
+          : null;
+      const feedDedupeKey = input.feedDedupeKey ?? existing?.feedDedupeKey ?? null;
       const nextBytes = Buffer.byteLength(dataJson, 'utf8');
       const stats = db.prepare(`
         SELECT COUNT(*) AS count, COALESCE(SUM(LENGTH(CAST(data_json AS BLOB))), 0) AS totalBytes
@@ -304,15 +376,30 @@ export class SpaceRecordsStore {
       }
       db.prepare(`
         INSERT INTO local_app_records (
-          extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+          extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms,
+          review_state, source_origin_json, feed_dedupe_key
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
         ON CONFLICT(extension_id, collection, record_id) DO UPDATE SET
           data_json = excluded.data_json,
           version = excluded.version,
           updated_at_ms = excluded.updated_at_ms,
           updated_by = excluded.updated_by,
-          deleted_at_ms = NULL
-      `).run(extensionId, safeCollection, recordId, dataJson, nextVersion, now, updatedBy);
+          deleted_at_ms = NULL,
+          review_state = excluded.review_state,
+          source_origin_json = COALESCE(excluded.source_origin_json, local_app_records.source_origin_json),
+          feed_dedupe_key = COALESCE(excluded.feed_dedupe_key, local_app_records.feed_dedupe_key)
+      `).run(
+        extensionId,
+        safeCollection,
+        recordId,
+        dataJson,
+        nextVersion,
+        now,
+        updatedBy,
+        nextReviewState,
+        sourceOriginJson,
+        feedDedupeKey,
+      );
 
       if (input.clientMutationId) {
         db.prepare(`
@@ -324,6 +411,84 @@ export class SpaceRecordsStore {
 
       const saved = this.get(extensionId, safeCollection, recordId)!;
       return { record: saved, deduplicated: false };
+    });
+  }
+
+  review(
+    extensionId: string,
+    collection: string,
+    recordId: string,
+    rawInput: SpaceRecordReviewInput,
+    collectionSchema?: SpaceCollection,
+  ): { record: SpaceRecord; deduplicated: boolean; pendingInboxCount: number } {
+    const safeCollection = SpaceCollectionNameSchema.parse(collection);
+    const safeRecordId = SpaceRecordIdSchema.parse(recordId);
+    const input = SpaceRecordReviewInputSchema.parse(rawInput);
+
+    return runSqliteWriteTransaction(() => {
+      const db = getSqliteDatabase();
+      if (input.clientMutationId) {
+        const seen = db.prepare(`
+          SELECT extension_id, client_mutation_id, collection, record_id, applied_version, created_at_ms
+          FROM local_app_record_mutations
+          WHERE extension_id = ? AND client_mutation_id = ?
+        `).get(extensionId, input.clientMutationId) as MutationRow | undefined;
+        if (seen) {
+          const existing = this.get(extensionId, seen.collection, seen.record_id);
+          if (existing) {
+            return {
+              record: existing,
+              deduplicated: true,
+              pendingInboxCount: this.countPendingInbox(extensionId, safeCollection),
+            };
+          }
+        }
+      }
+
+      const existing = this.get(extensionId, safeCollection, safeRecordId);
+      if (!existing || existing.deletedAtMs !== null) {
+        throw new Error(`Record '${safeRecordId}' not found in collection '${safeCollection}'`);
+      }
+      if (input.expectedVersion !== undefined && input.expectedVersion !== existing.version) {
+        throw new SpaceRecordVersionConflictError(existing);
+      }
+
+      const nextData = input.patchData
+        ? ({ ...existing.data, ...input.patchData } as SpaceRecord['data'])
+        : existing.data;
+      validateRecordData(nextData, collectionSchema);
+
+      const nextReviewState: SpaceRecordReviewState = input.decision === 'accept' ? 'accepted' : 'dismissed';
+      const now = Date.now();
+      const nextVersion = existing.version + 1;
+      db.prepare(`
+        UPDATE local_app_records
+        SET data_json = ?, version = ?, updated_at_ms = ?, updated_by = 'user', review_state = ?
+        WHERE extension_id = ? AND collection = ? AND record_id = ?
+      `).run(
+        JSON.stringify(nextData),
+        nextVersion,
+        now,
+        nextReviewState,
+        extensionId,
+        safeCollection,
+        safeRecordId,
+      );
+
+      if (input.clientMutationId) {
+        db.prepare(`
+          INSERT OR IGNORE INTO local_app_record_mutations (
+            extension_id, client_mutation_id, collection, record_id, applied_version, created_at_ms
+          ) VALUES (?, ?, ?, ?, ?, ?)
+        `).run(extensionId, input.clientMutationId, safeCollection, safeRecordId, nextVersion, now);
+      }
+
+      const saved = this.get(extensionId, safeCollection, safeRecordId)!;
+      return {
+        record: saved,
+        deduplicated: false,
+        pendingInboxCount: this.countPendingInbox(extensionId, safeCollection),
+      };
     });
   }
 

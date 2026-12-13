@@ -7,11 +7,36 @@ import type {
   LocalAppPreviewSnapshot,
   LocalAppRecord,
   LocalAppValidationResult,
+  SpaceBlueprintExport,
+  SpaceBlueprintImportRequest,
+  SpaceBlueprintImportResponse,
+  SpaceCaptureRequest,
+  SpaceCaptureResponse,
+  SpaceDecisionPackListResponse,
+  SpaceDecisionPackReviewRequest,
+  SpaceDecisionPackReviewResponse,
+  SpaceFeedBinding,
+  SpaceFeedListResponse,
+  SpaceFeedPatch,
+  SpaceFeedSyncResponse,
   SpaceMobileRefineRequest,
   SpaceMobileRefineResponse,
+  SpacePromoteRequest,
+  SpacePromoteResponse,
+  SpaceRecipeBinding,
+  SpaceRecipeListResponse,
+  SpaceRecipePatch,
+  SpaceRecipeRunRequest,
+  SpaceRecipeRunSnapshot,
   SpaceRecord,
+  SpaceRecordReviewInput,
+  SpaceRecordReviewResponse,
   SpaceRecordsListResponse,
   SpaceRecordUpsertInput,
+  SpaceShareCreateRequest,
+  SpaceShareCreateResponse,
+  SpaceShareListResponse,
+  SpacesGlancesResponse,
   SpacesLayout,
   SpacesLayoutPatch,
   StoreAppCatalogItem,
@@ -252,6 +277,146 @@ export async function removeStoreApp(
   const query = options?.deleteRecords ? '?deleteRecords=1' : '';
   return fetchJson<StoreAppRemoveResult>(
     apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/store${query}`),
+    { method: 'DELETE' },
+  );
+}
+
+export async function reviewSpaceRecord(
+  appId: string,
+  collection: string,
+  recordId: string,
+  input: SpaceRecordReviewInput,
+): Promise<SpaceRecordReviewResponse> {
+  return fetchJson<SpaceRecordReviewResponse>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/records/${encodeURIComponent(collection)}/${encodeURIComponent(recordId)}/review`),
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+}
+
+export async function listSpaceFeeds(appId: string): Promise<SpaceFeedListResponse> {
+  return fetchJson<SpaceFeedListResponse>(apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/feeds`));
+}
+
+export async function patchSpaceFeed(
+  appId: string,
+  feedId: string,
+  patch: SpaceFeedPatch,
+): Promise<SpaceFeedBinding> {
+  return (await fetchJson<{ feed: SpaceFeedBinding }>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/feeds/${encodeURIComponent(feedId)}`),
+    { method: 'PATCH', body: JSON.stringify(patch) },
+  )).feed;
+}
+
+export async function syncSpaceFeed(appId: string, feedId: string): Promise<SpaceFeedSyncResponse> {
+  return fetchJson<SpaceFeedSyncResponse>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/feeds/${encodeURIComponent(feedId)}/sync`),
+    { method: 'POST' },
+  );
+}
+
+export async function promoteToSpace(input: SpacePromoteRequest): Promise<SpacePromoteResponse> {
+  return fetchJson<SpacePromoteResponse>(apiUrl('/api/local-apps/promote'), {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function captureToSpace(input: SpaceCaptureRequest): Promise<SpaceCaptureResponse> {
+  return fetchJson<SpaceCaptureResponse>(apiUrl('/api/local-apps/capture'), {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function getSpaceGlances(): Promise<SpacesGlancesResponse> {
+  return fetchJson<SpacesGlancesResponse>(apiUrl('/api/spaces/glances'));
+}
+
+export async function listSpaceRecipes(appId: string): Promise<SpaceRecipeListResponse> {
+  return fetchJson<SpaceRecipeListResponse>(apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/recipes`));
+}
+
+export async function patchSpaceRecipe(
+  appId: string,
+  recipeId: string,
+  patch: SpaceRecipePatch,
+): Promise<SpaceRecipeBinding> {
+  return (await fetchJson<{ recipe: SpaceRecipeBinding }>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/recipes/${encodeURIComponent(recipeId)}`),
+    { method: 'PATCH', body: JSON.stringify(patch) },
+  )).recipe;
+}
+
+export async function runSpaceRecipe(
+  appId: string,
+  recipeId: string,
+  input?: Partial<SpaceRecipeRunRequest>,
+): Promise<SpaceRecipeRunSnapshot> {
+  return (await fetchJson<{ run: SpaceRecipeRunSnapshot }>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/recipes/${encodeURIComponent(recipeId)}/runs`),
+    { method: 'POST', body: JSON.stringify(input ?? {}) },
+  )).run;
+}
+
+export async function listSpaceRecipeRuns(appId: string, limit = 20): Promise<SpaceRecipeRunSnapshot[]> {
+  return (await fetchJson<{ runs: SpaceRecipeRunSnapshot[] }>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/recipe-runs?limit=${encodeURIComponent(String(limit))}`),
+  )).runs;
+}
+
+export async function listSpaceDecisionPacks(
+  appId: string,
+  status: 'pending' | 'all' = 'all',
+): Promise<SpaceDecisionPackListResponse> {
+  return fetchJson<SpaceDecisionPackListResponse>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/decision-packs?status=${encodeURIComponent(status)}`),
+  );
+}
+
+export async function reviewSpaceDecisionPack(
+  appId: string,
+  packId: string,
+  input: SpaceDecisionPackReviewRequest,
+): Promise<SpaceDecisionPackReviewResponse> {
+  return fetchJson<SpaceDecisionPackReviewResponse>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/decision-packs/${encodeURIComponent(packId)}/review`),
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+}
+
+export async function exportSpaceBlueprint(appId: string): Promise<SpaceBlueprintExport> {
+  return (await fetchJson<{ blueprint: SpaceBlueprintExport }>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/blueprint/export`),
+  )).blueprint;
+}
+
+export async function importSpaceBlueprint(
+  input: SpaceBlueprintImportRequest,
+): Promise<SpaceBlueprintImportResponse> {
+  return fetchJson<SpaceBlueprintImportResponse>(
+    apiUrl('/api/local-apps/blueprint/import'),
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+}
+
+export async function listSpaceShares(appId: string): Promise<SpaceShareListResponse> {
+  return fetchJson<SpaceShareListResponse>(apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/shares`));
+}
+
+export async function createSpaceShare(
+  appId: string,
+  input: SpaceShareCreateRequest,
+): Promise<SpaceShareCreateResponse> {
+  return fetchJson<SpaceShareCreateResponse>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/shares`),
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+}
+
+export async function revokeSpaceShare(appId: string, shareId: string): Promise<{ revoked: boolean }> {
+  return fetchJson<{ revoked: boolean }>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/shares/${encodeURIComponent(shareId)}`),
     { method: 'DELETE' },
   );
 }

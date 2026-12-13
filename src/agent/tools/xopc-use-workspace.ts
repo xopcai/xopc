@@ -141,6 +141,7 @@ export async function handleDirectWorkspaceCommand(
       || command === 'records_list'
       || command === 'records_upsert'
       || command === 'records_delete'
+      || command === 'records_review'
     )
   ) {
     const caller: CapabilityContext = {
