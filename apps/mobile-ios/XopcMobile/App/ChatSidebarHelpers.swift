@@ -1,6 +1,47 @@
 import SwiftUI
 import UIKit
 
+struct SidebarConversationRowLabel: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    let name: String
+    let projectName: String?
+    let relativeTime: String
+    let selected: Bool
+    let menuTarget: Bool
+    let showsIndicator: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if showsIndicator {
+                Circle().fill(mobileTheme.action).frame(width: 7, height: 7).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: name)
+                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(mobileTheme.foreground)
+                    .lineLimit(1)
+                if let projectName, !projectName.isEmpty {
+                    Text(verbatim: projectName)
+                        .font(.caption2)
+                        .foregroundStyle(mobileTheme.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !relativeTime.isEmpty {
+                Text(verbatim: relativeTime)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(mobileTheme.secondary.opacity(0.85))
+            }
+        }
+        .frame(minHeight: projectName == nil ? 42 : 48)
+        .padding(.horizontal, 10)
+        .contentShape(.rect)
+        .background(menuTarget ? mobileTheme.active : selected ? mobileTheme.accentSoft : .clear,
+                    in: .rect(cornerRadius: mobileTheme.corner(10)))
+    }
+}
+
 struct SidebarConversationMenuAnchor: PreferenceKey {
     static var defaultValue: Anchor<CGRect>? {
         nil

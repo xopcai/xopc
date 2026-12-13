@@ -349,34 +349,10 @@ private extension ChatSidebarView {
         return Button {
             onOpenRecent(conversation)
         } label: {
-            HStack(spacing: 8) {
-                if running || count > 0 {
-                    Circle().fill(mobileTheme.action).frame(width: 7, height: 7).accessibilityHidden(true)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: conversation.displayName)
-                        .font(.subheadline.weight(selected ? .semibold : .regular))
-                        .foregroundStyle(mobileTheme.foreground)
-                        .lineLimit(1)
-                    if let projectName, !projectName.isEmpty {
-                        Text(verbatim: projectName)
-                            .font(.caption2)
-                            .foregroundStyle(mobileTheme.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if !relativeTime.isEmpty {
-                    Text(verbatim: relativeTime)
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(mobileTheme.secondary.opacity(0.85))
-                }
-            }
-            .frame(minHeight: projectName == nil ? 42 : 48)
-            .padding(.horizontal, 10)
-            .contentShape(.rect)
-            .background(menuTarget ? mobileTheme.active : selected ? mobileTheme.accentSoft : .clear,
-                        in: .rect(cornerRadius: mobileTheme.corner(10)))
+            SidebarConversationRowLabel(
+                name: conversation.displayName, projectName: projectName, relativeTime: relativeTime,
+                selected: selected, menuTarget: menuTarget, showsIndicator: running || count > 0
+            )
         }
         .buttonStyle(SidebarConversationButtonStyle { openConversationMenu(conversation, haptic: true) })
         .background { SidebarSecondaryClick(enabled: menuConversationID == nil && !menuClosing) { openConversationMenu(conversation, haptic: false) } }
