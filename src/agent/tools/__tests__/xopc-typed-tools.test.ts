@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createXopcAgentTool, createXopcSettingsTool } from '../xopc-typed-tools.js';
 import { errorText } from '../xopc-use-shared.js';
 
-it('review contract: typed rollback preview cannot mutate settings', async () => {
+it('typed rollback preview cannot mutate settings', async () => {
   const rollback = vi.fn(async () => ({ ok: true }));
   const tool = createXopcSettingsTool({
     canConfigureFromConversation: () => true,
@@ -46,8 +46,11 @@ describe('typed xopc product tools', () => {
     expect(revText).toContain('mode="agent"');
     expect((revErr.details.result as { nextAction?: string }).nextAction).toContain('latest revision');
 
+    const typed = errorText('revision conflict', { typed: true, mode: 'agent', command: 'set_default', dryRun: false });
+    expect(typed.content[0]).toMatchObject({ text: expect.stringContaining('xopc_agent command="list"') });
+
     const cmdErr = errorText('Unknown command: bogus', { mode: 'settings', command: 'bogus', dryRun: false });
     const cmdText = (cmdErr.content[0] as { text: string }).text;
-    expect(cmdText).toContain('tool_manual({ tool: "xopc_use", topic="settings" })');
+    expect(cmdText).toContain('tool_manual({ tool: "xopc_use", topic: "settings" })');
   });
 });

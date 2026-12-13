@@ -1,4 +1,9 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import type { AgentTool } from '@earendil-works/pi-agent-core';
+
+/** Only nested script calls must enforce the extra batch-read contract at execution. */
+export const codemodeToolCall = new AsyncLocalStorage<string>();
 
 const trustedRead = Symbol('xopc.codemode.trustedRead');
 const READ_TOOLS = new Set([

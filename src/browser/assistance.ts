@@ -7,7 +7,11 @@ import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repo
 import { findSessionInputByRunId, getSessionInputById, insertSessionInput, type SessionInput } from '../storage/sqlite/session-input-repository.js';
 import { TaskRunRepository } from '../tasks/task-run-repository.js';
 
+import { browserSubagentRegistry } from './subagent-registry.js';
+
 export interface BrowserAssistanceCheckpoint {
+  resumeId?: string;
+  browserTarget?: 'builtin' | 'chrome';
   browserSessionId: string;
   reason: string;
   url: string;
@@ -182,9 +186,14 @@ export function queueBrowserAssistance(
     const original = (wait.objectiveInputId ? getSessionInputById(conversationId, wait.objectiveInputId) : undefined)
       ?? findSessionInputByRunId(conversationId, wait.originRunId);
     const isEmbedded = Boolean(options?.embeddedBrowserGrantId || wait.checkpoint.embeddedTab);
-    const observeHint = isEmbedded
+    const resumeId = wait.checkpoint.resumeId;
+    const resume = !isEmbedded && resumeId && browserSubagentRegistry.get(resumeId, conversationId);
+    const target = wait.checkpoint.browserTarget ? `，browserTarget: "${wait.checkpoint.browserTarget}"` : '';
+    const observeHint = resume
+      ? `使用 delegate_subagent(mode="browser", resumeId="${resume.resumeId}"${target}) 恢复原浏览器任务，先观察当前页面，避免重复执行已完成的操作。`
+      : isEmbedded
       ? '请先调用 browser_use 的 observe（无需传 sessionId）读取当前最新页面状态，不要重复用户已经完成的登录或表单操作，然后继续完成原任务。'
-      : `请先调用 browser_use 的 observe（sessionId: "${wait.checkpoint.browserSessionId}"）读取当前最新页面状态，不要重复用户已经完成的登录或表单操作，然后继续完成原任务。`;
+      : `请先调用 browser_use 的 observe（sessionId: "${wait.checkpoint.browserSessionId}"${target}）读取当前最新页面状态，不要重复用户已经完成的登录或表单操作，然后继续完成原任务。`;
     const input = insertSessionInput({
       id: randomUUID(),
       conversationId,

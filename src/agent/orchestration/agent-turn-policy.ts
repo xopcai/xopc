@@ -22,13 +22,23 @@ export interface AgentTurnPolicy {
   stopReason?(): 'completed' | 'limit';
 }
 
+type ToolLimit = { id: string; maxCalls: number };
+
+/** Keep both the gateway's aggregate budget and any narrower operation policy. */
+export function toolPolicyIds(toolName: string, args: unknown): string[] {
+  if (toolName === 'xopc_settings' || toolName === 'xopc_agent') return ['xopc_use', toolName];
+  const ref = (args as { toolRef?: unknown } | undefined)?.toolRef;
+  return toolName === 'xopc_tool_execute' && typeof ref === 'string' && ref && ref !== toolName
+    ? [toolName, ref] : [toolName];
+}
+
 export interface AgentTurnPolicyOptions {
   maxTurns?: number;
   maxToolFailures?: number;
   resolveToolLimit?: (
     toolName: string,
     args: unknown,
-  ) => { id: string; maxCalls: number } | undefined;
+  ) => ToolLimit | ToolLimit[] | undefined;
   authorizeToolCall?: (
     context: BeforeToolCallContext,
     signal?: AbortSignal,
@@ -68,8 +78,8 @@ export function createAgentTurnPolicy(options: AgentTurnPolicyOptions): AgentTur
         : [context];
       for (const item of contexts) {
         signal?.throwIfAborted();
-        const limit = options.resolveToolLimit?.(item.toolCall.name, item.args);
-        if (limit) {
+        const limits = options.resolveToolLimit?.(item.toolCall.name, item.args) ?? [];
+        for (const limit of Array.isArray(limits) ? limits : [limits]) {
           const count = (toolCalls.get(limit.id) ?? 0) + 1;
           toolCalls.set(limit.id, count);
           if (count > limit.maxCalls) return { block: true, terminate: true, reason: `${limit.id} exceeded its per-turn call limit.` };

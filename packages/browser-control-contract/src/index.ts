@@ -1,5 +1,6 @@
 export type BrowserVisualMode = 'never' | 'auto' | 'always';
 export * from './dom.js';
+export * from './expectation.js';
 export * from './query-dom.js';
 export * from './network.js';
 export * from './ax-tree.js';

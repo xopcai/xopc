@@ -8,7 +8,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 
 import type { EffectiveAgentConfig } from '../../agent-config/schema.js';
-import { isCodemodeCoreRead } from '../tools/codemode-permissions.js';
+import { codemodeToolCall, isCodemodeCoreRead } from '../tools/codemode-permissions.js';
 import { withDataToolPermissions } from '../tools/dataBatch.js';
 import { getXopcToolMetadata } from './tool-metadata.js';
 import { retainCodemodeOutput } from './codemode-output.js';
@@ -29,11 +29,13 @@ export function createXopcCodemodeExtension(
   policy: CodemodePolicy,
   tools: readonly AgentTool[],
   getSession: () => AgentSession | undefined,
+  liveTools: ReadonlyMap<string, AgentTool> = new Map(tools.map(tool => [tool.name, tool])),
 ): ExtensionFactory {
-  const allowed = new Set(tools.filter(tool => isCodemodeCoreRead(tool)
-    || getXopcToolMetadata(tool)?.external?.readOnly === true).map(tool => tool.name));
-  const isAllowed = (name: string) => allowed.has(name) || name.startsWith('mcp__')
-    || ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'].includes(name);
+  const isAllowed = (name: string) => {
+    const tool = liveTools.get(name);
+    if (tool) return isCodemodeCoreRead(tool) || getXopcToolMetadata(tool)?.external?.readOnly === true;
+    return name.startsWith('mcp__') || ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'].includes(name);
+  };
   const inlineReads = tools.filter(isCodemodeCoreRead).map(tool => tool.name);
   const execution = new AsyncLocalStorage<Execution>();
   const original = createCodemodeExtension({ mode: 'on', models: false });
@@ -158,14 +160,14 @@ export function createXopcCodemodeExtension(
                 running++;
                 try {
                   return await execution.run({ parentId: id, signal: callSignal, ctx },
-                    () => ctx.executeTool(name, args, { ...options, signal: callSignal }));
+                    () => codemodeToolCall.run(name, () => ctx.executeTool(name, args, { ...options, signal: callSignal })));
                 } finally {
                   running--;
                   waiting.values().next().value?.();
                 }
               },
             };
-            return execution.run({ parentId: id, signal: combined, ctx }, () => withDataToolPermissions(allowed, async () => {
+            return execution.run({ parentId: id, signal: combined, ctx }, () => withDataToolPermissions(new Set([...liveTools.keys()].filter(isAllowed)), async () => {
               const result = await definition.execute(id, { ...params, code: source }, combined, onUpdate, boundedContext);
               const details = result.details as Record<string, unknown>;
               let outputPath: string | undefined;

@@ -146,7 +146,7 @@ export class ExternalToolService {
     };
   }
 
-  async describe(toolRefs: string[]): Promise<{
+  async describe(toolRefs: string[], signal?: AbortSignal): Promise<{
     tools: VersionedExternalToolDescriptor[];
     notFound: string[];
   }> {
@@ -156,6 +156,7 @@ export class ExternalToolService {
     const tools: VersionedExternalToolDescriptor[] = [];
     const notFound: string[] = [];
     for (const toolRef of toolRefs) {
+      signal?.throwIfAborted();
       const provider = this.providerForRef(toolRef);
       const descriptor = provider ? await provider.describe(toolRef) : undefined;
       if (!descriptor) {

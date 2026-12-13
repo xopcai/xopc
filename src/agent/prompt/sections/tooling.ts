@@ -1,4 +1,5 @@
 import { isExternalMessagingChannel } from '../../../channels/internal-outbound.js';
+import { browserRouting } from '../browser-routing.js';
 import { isEagerCoreTool } from '../../tools/toolExposure.js';
 import type { PromptRole } from '../types.js';
 
@@ -6,8 +7,7 @@ const ALWAYS_SHOWN_SYSTEM_TOOLS = new Set([
   'tool_search',
   'codemode',
   'xopc_require_connection',
-  'xopc_tool_describe',
-  'xopc_tool_execute',
+  'xopc_update_connection_objective',
 ]);
 
 const CORE_TOOL_ORDER = [
@@ -72,7 +72,7 @@ const CORE_TOOL_SUMMARIES: Record<string, string> = {
   web_search: 'Search the web for facts and static docs',
   web_fetch: 'Fetch readable content from a static URL',
   web_extract: 'Extract structured content from a static URL',
-  browser_use: 'Operate the live browser (prefer delegate_subagent mode="browser" for multi-step flows)',
+  browser_use: 'Operate the selected live browser or bound tab',
   send_message: 'Send messages to the current or configured channel',
   send_media: 'Send media attachments to the current channel',
   publish_artifacts: 'Publish completed requested files (cannot read/edit/execute)',
@@ -232,24 +232,7 @@ export function buildToolingSection(params: {
       `- Async coordination → call \`${waitAsyncToolName}\` (\`wakeOn="any"|"all"\`) to wait on ${sourcePhrase} instead of polling; completed handles notify automatically, and inspect interrupted post-restart handles before retrying.`,
     );
   }
-  if (hasBrowser && isPersonalDelegating) {
-    orchestrationLines.push(
-      '- Live web & browser UI tasks → for a quick 1–2 step read on an already-bound tab, call `browser_use` directly; for multi-step browsing, logins, forms, or `localhost` UI workflows, delegate via `delegate_task(command="submit")`. Reserve `web_search`/`web_fetch` for static documentation and simple factual lookups.',
-    );
-  } else if (hasDelegate && hasBrowser) {
-    orchestrationLines.push(
-      '- Live web & browser UI tasks → for a quick 1-step read on an already-bound/attached tab, `browser_use` directly is fine; for interactive web apps, JS-rendered sites (flights, hotels, shopping, maps, forms), authenticated portals, multi-step browsing, or `localhost` UI checks, call `delegate_subagent(mode="browser", goal, context?)` on the first turn—do not substitute `curl`/`web_fetch` unless explicitly asked for CLI. Resume post-login/CAPTCHA/payment or same-tab follow-ups via `resumeId`. Reserve `web_search`/`web_fetch` for static documentation and simple factual lookups.',
-    );
-  } else if (hasBrowser) {
-    orchestrationLines.push(
-      '- Live web & browser UI tasks → use `browser_use` directly for interactive web apps, JS-rendered pages, authenticated portals, and `localhost` UI inspection instead of `curl`/`web_fetch`; Reserve `web_search`/`web_fetch` for static documentation and simple factual lookups.',
-    );
-  }
-  if (hasBrowser) {
-    orchestrationLines.push(
-      '- Keep interactive tasks in the requested browser and tab (respect active browser driver capabilities/constraints reported by runtime). For a login or verification step, use the live page and call `request_user`. If a chosen browser or tab is unavailable, explain how to reconnect it or ask before switching profiles; launching a URL in the system browser does not perform webpage interaction.',
-    );
-  }
+  if (hasBrowser) orchestrationLines.push(browserRouting(availableTools));
 
   return [
     '## Tooling',
@@ -257,11 +240,10 @@ export function buildToolingSection(params: {
     (hasToolSearch || availableTools.has('xopc_require_connection') || availableTools.has('browser_use'))
       ? 'Use exact case-sensitive schema names; never probe invented names. On policy denial or missing prerequisites, state the blocker (unconnected external apps are recoverable via discovery, setup, or browser_use).'
       : 'Use exact case-sensitive schema names; never probe invented names. Missing prerequisites: state the blocker without unrelated calls.',
-    (hasToolSearch || availableTools.has('xopc_tool_execute'))
-      ? (availableTools.has('codemode')
-        ? 'Use tool_search (keywords + optional server="<name>") for 1-2 step calls (loads MCP, plugin, device, and connected app tools directly); use codemode for batching >2 calls, loops, or filtering large payloads; unresolved externalTools require xopc_tool_describe then xopc_tool_execute.'
-        : 'Use tool_search (keywords + optional server="<name>") for discovery (loads MCP, plugin, device, and connected app tools directly); unresolved externalTools require xopc_tool_describe then xopc_tool_execute.')
-      : '',
+    hasToolSearch ? 'Use tool_search (keywords + optional server="<name>") for discovery. Call loaded tools directly.' : '',
+    availableTools.has('codemode') ? 'Prefer codemode for allowed batch reads, loops and filtering large payloads.' : '',
+    availableTools.has('xopc_tool_describe') && availableTools.has('xopc_tool_execute')
+      ? 'Use xopc_tool_describe then xopc_tool_execute only for unresolved externalTools.' : '',
     mediaCardTools.length > 0
       ? `For image, music, or video creation in this conversation, prefer the built-in async media tools (${mediaCardTools.map((n) => `\`${resolveToolName(n)}\``).join(', ')}${hasToolSearch ? '; load via `tool_search` if deferred' : ''}) over external MCP media tools; results deliver automatically.`
       : '',
@@ -297,11 +279,11 @@ export function buildToolingSection(params: {
     hasWrite && !isPersonalDelegating
       ? `Use \`${writeToolName}\` only for new files or intentional complete rewrites.`
       : '',
-    hasXopcUse && hasRead && hasWrite
-      ? `When the user explicitly asks to change or customize the current agent's name, identity, personality, instructions, style, tools, or workspace, persist it (inspect first; \`${readToolName}\`/\`${writeToolName}\` for profile Markdown, \`xopc_use\` mode \`agent\` for structured settings). Target only the current runtime agent unless another is named, verify the saved result, and ask before ambiguous scope expansion.`
+    availableTools.has('xopc_agent') || hasXopcUse
+      ? `For structured Agent settings use ${availableTools.has('xopc_agent') ? '`xopc_agent`' : '`xopc_use` mode `agent`'}. When the user explicitly asks to change or customize the current agent's name, style or instructions, inspect first and persist the change. Target only the current runtime agent unless another is named, then verify the saved result. To create an Agent, list first, create the Agent without a Project or custom workspace unless requested, verify it and explain how to open its own conversation.`
       : '',
-    hasXopcUse
-      ? 'To create an Agent, use `xopc_use` mode `agent`: list first, create the Agent without a Project or custom workspace unless requested, verify, and identify it so the user can open its own conversation.'
+    availableTools.has('xopc_settings')
+      ? 'Prefer `xopc_settings` for product settings. Inspect first, preview when required, confirm within the requested scope, read back and resume the original task.'
       : '',
     (hasGrep || hasFind) && !isPersonalDelegating
       ? `Use ${[
@@ -331,7 +313,7 @@ export function buildToolingSection(params: {
       ? `Use \`${planToolName}\` for multi-step coding work (one active step at a time).`
       : '',
     hasToolManual
-      ? 'Use `tool_manual(tool)` before non-trivial use of complex tools.'
+      ? 'Read the relevant `tool_manual` topic when the workflow or arguments are unclear.'
       : '',
     ...orchestrationLines,
   ]

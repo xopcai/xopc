@@ -685,15 +685,30 @@ describe('durable connection recovery', () => {
     const first = await prepare(setup.create(installed.id, owner).revision);
     const completed = await complete(first.revision);
 
+    const project = join(dir, 'project-b');
+    mkdirSync(project);
+    store.setWorkspaceScope(installed.id, [project]);
+    const { readPluginConnection } = await import('../plugin-connection.js');
+    expect(readPluginConnection({
+      key: installed.id, label: 'Notes', capabilities: ['server:missing'],
+      target: { type: 'plugin', pluginId: installed.id, revision: installed.receipt.revision },
+    }, 'main', project).view).toMatchObject({ phase: 'blocked', reason: expect.stringContaining('capability') });
+    let workspace = dir;
+    recovery = new ConnectionRecoveryService({ getConfig: () => config, saveConfig: async () => ({ saved: true }), drain,
+      workspaceForSession: id => { expect(id).toBe(conversationId); return workspace; } });
     const candidateRef = `agent-plugin:${installed.id}`;
     const tool = createExternalToolGatewayTools([], () => ({ conversationId, channel: 'webchat', chatId: conversationId }))
       .find(item => item.name === 'xopc_require_connection')!;
     const result = await tool.execute('request-plugin', {
-      requirements: [{ candidateRef }], purpose: 'Read notes',
+      requirements: [{ candidateRef, pluginCapability: 'skill:notes' }], purpose: 'Read notes',
       checkpoint: { completedSteps: [], pendingSteps: ['Read notes'] },
     });
     expect(JSON.stringify(result)).toContain('connection_required');
-    expect(recovery.snapshot(conversationId).wait?.needs[0]).toMatchObject({ phase: 'reconnect', pluginId: installed.id });
+    expect(recovery.snapshot(conversationId).wait?.needs[0]).toMatchObject({ phase: 'blocked' });
+    workspace = project;
+    expect(recovery.snapshot(conversationId).wait?.needs[0]).toMatchObject({
+      phase: 'reconnect', pluginId: installed.id, capabilities: ['skill:notes'],
+    });
     await recovery.act(conversationId, action('connect', { needKey: candidateRef }));
     await recovery.poll();
     expect(getActiveConnectionWait(conversationId)?.status).toBe('open');

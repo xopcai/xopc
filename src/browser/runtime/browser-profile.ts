@@ -48,6 +48,7 @@ export function resolveBrowserRuntimeProfile(params: {
   configuredDriver?: 'playwright' | 'extension' | 'cdp' | 'remote';
   target?: BrowserTarget;
   embeddedMode?: 'read' | 'act';
+  attachedMode?: 'read' | 'act';
   embeddedOrigin?: string;
   supportsUserTakeover?: boolean;
   isElectronManaged?: boolean;
@@ -83,7 +84,8 @@ export function resolveBrowserRuntimeProfile(params: {
       driver: 'chrome_attached_tab',
       label: 'Chrome extension (attached user tab)',
       capabilities: ['dom', 'extract', 'query_dom', 'visual', 'takeover'],
-      constraints: ['same_origin_only', 'no_tabs'],
+      constraints: ['same_origin_only', 'no_tabs', 'no_uploads',
+        ...(params.attachedMode === 'act' ? [] : ['read_only' as const])],
     };
   }
 

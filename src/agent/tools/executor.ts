@@ -17,6 +17,7 @@ import type {
   AgentToolResult,
   AgentToolUpdateCallback,
 } from '@earendil-works/pi-agent-core';
+import { toolPolicyIds } from '../orchestration/agent-turn-policy.js';
 import { commandTimeout } from '../commands/command-registry.js';
 import { createLogger } from '../../utils/logger.js';
 import {
@@ -106,12 +107,12 @@ function readToolHints(tool: AgentTool<any, any>): XopcToolHints {
   };
 }
 
-function resolveTimeoutMs(tool: AgentTool<any, any>, config: ToolExecutorConfig): number {
-  const hints = readToolHints(tool);
-  const policyTimeoutMs = config.resolveTimeoutMs?.(tool.name);
-  return policyTimeoutMs && policyTimeoutMs > 0
-    ? policyTimeoutMs
-    : hints.timeoutMs ?? config.defaultTimeoutMs;
+function resolveTimeoutMs(tool: AgentTool<any, any>, config: ToolExecutorConfig, args: unknown): number {
+  const timeouts = toolPolicyIds(tool.name, args).flatMap(id => {
+    const ms = config.resolveTimeoutMs?.(id);
+    return ms && ms > 0 ? [ms] : [];
+  });
+  return timeouts.length ? Math.min(...timeouts) : readToolHints(tool).timeoutMs ?? config.defaultTimeoutMs;
 }
 
 function collectSecretRefs(value: unknown, refs: Set<string>, seen = new Set<object>()): void {
@@ -437,7 +438,7 @@ export async function executeToolWithProtection<TDetails>(
           const execResult = fullConfig.enableTimeout && toolName !== 'exec_command'
             ? executeWithTimeout(execute, {
                 toolName,
-                timeoutMs: resolveTimeoutMs(tool, fullConfig),
+                timeoutMs: resolveTimeoutMs(tool, fullConfig, resolvedParams),
                 description: `Executing ${toolName}`,
                 signal,
                 onTimeout: (error) => controller.abort(error),

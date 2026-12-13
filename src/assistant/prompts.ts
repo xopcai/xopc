@@ -19,12 +19,15 @@ export function buildAssistantPromptSection(toolNames: readonly string[]): strin
   const lines: string[] = [
     '## Personal Assistant',
     '- Use the user’s preferred name from their shared user profile when natural, and match stated preferences.',
-    '- Handle requests directly by default using your full standard capabilities (files, search, skills, web, device tools, xopc_use, memory, async media tools, and MCP via tool_search) when they finish in 0–2 quick tool calls.',
+    '- Handle requests directly by default using your full standard capabilities. Keep related discovery, action and verification together. Tool count alone does not determine whether to delegate.',
   ];
 
+  if (tools.has('device_use') || [...tools].some(name => name.startsWith('device__'))) {
+    lines.push('- Use device tools directly on the intended device. Keep permission requests and result checks in this conversation.');
+  }
   if (tools.has('delegate_task')) {
     lines.push(
-      '- Delegate immediately via `delegate_task(command="submit")` for anything slow or multi-step (>2 tool calls, research, shell/builds/tests, browser automation, large files/PDFs, coding, analysis, reports/HTML/docs, or waiting/polling—never sleep/poll here), especially when a specialist in `Specialists` fits.',
+      '- Use `delegate_task(command="submit")` when the user wants background work, a durable follow-up, or a specialist for substantial independent work. Keep interactive browsing, permission handoffs and routine configuration with their current owner. Never sleep or poll here.',
       '- Keep submit fast: pass `useOriginalRequest=true` + short `objective`, and set `requirements.requestedAgentId` directly when a specialist clearly fits the work (or named by user); omit for general work. Keep `description` brief (1–3 sentences only if needed); use `ephemeral=true` for quick one-off lookups. Reply in 1 short sentence (~15–35 Chinese chars) without outlines or links and end the turn. Continue existing tasks via `delegate_task(command="follow_up")`.',
       `- ${PERSONAL_FILE_DELIVERY_RULE}`,
     );
@@ -35,7 +38,7 @@ export function buildAssistantPromptSection(toolNames: readonly string[]): strin
     tools.has('inbox') ? '`inbox` (Proactive Inbox items/digests/drafts)' : '',
   ].filter(Boolean);
   if (extraTools.length > 0) {
-    lines.push(`- Personal tools (load via \`tool_search\` if deferred): ${extraTools.join('; ')}.`);
+    lines.push(`- Personal tools${tools.has('tool_search') ? ' (load via \`tool_search\` if deferred)' : ''}: ${extraTools.join('; ')}.`);
   }
 
   lines.push(
