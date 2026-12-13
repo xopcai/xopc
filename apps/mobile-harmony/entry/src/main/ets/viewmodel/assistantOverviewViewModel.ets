@@ -1,11 +1,30 @@
 import { XopcClarification } from '../model/clarification';
-import { assistantPromptNeedsAttention, assistantWorkNeedsAttention,
-  XopcAssistantDelivery, XopcAssistantWorkGroup, XopcAssistantWorkItem } from '../model/assistantOverview';
+import {
+  assistantPromptNeedsAttention,
+  assistantWorkNeedsAttention,
+  countFollowingBadge,
+  XopcAssistantDelivery,
+  XopcAssistantWorkGroup,
+  XopcAssistantWorkItem,
+  XopcAutonomyPromotion,
+  XopcFocusRule,
+  XopcProactiveFollowingSnapshot,
+  XopcProactiveMatter,
+  XopcProactiveOneShot,
+  XopcProactiveRecurring,
+} from '../model/assistantOverview';
 import { XopcAutomation } from '../model/workspace';
 import { XopcAssistantOverviewRepository } from '../repository/assistantOverviewRepository';
 
 function ended(item: XopcAssistantWorkItem): boolean {
   return item.phase === 'closed' || item.operationalState === 'failed' || item.operationalState === 'cancelled';
+}
+
+function sortSchedules(items: XopcAutomation[]): XopcAutomation[] {
+  return items.slice().sort((a: XopcAutomation, b: XopcAutomation): number => {
+    const next = (a.state?.nextRunAtMs ?? Number.MAX_SAFE_INTEGER) - (b.state?.nextRunAtMs ?? Number.MAX_SAFE_INTEGER);
+    return next || (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0);
+  });
 }
 
 @ObservedV2
@@ -22,6 +41,22 @@ export class XopcAssistantOverviewViewModel {
   @Trace schedulesLoading: boolean = false;
   @Trace schedulesLoaded: boolean = false;
   @Trace scheduleError: string = '';
+  @Trace following?: XopcProactiveFollowingSnapshot;
+  @Trace followingLoading: boolean = false;
+  @Trace followingLoaded: boolean = false;
+  @Trace followingError: string = '';
+  @Trace promotions: XopcAutonomyPromotion[] = [];
+  @Trace promotionsLoading: boolean = false;
+  @Trace promotionsLoaded: boolean = false;
+  @Trace promotionsError: string = '';
+  @Trace focusRules: XopcFocusRule[] = [];
+  @Trace focusRulesLoading: boolean = false;
+  @Trace focusRulesLoaded: boolean = false;
+  @Trace focusRulesError: string = '';
+  @Trace busyPromotionId: string = '';
+  @Trace busyAttentionId: string = '';
+  @Trace busyScheduleId: string = '';
+  @Trace busyFocusRuleId: string = '';
   @Trace deliveries: XopcAssistantDelivery[] = [];
   @Trace deliveryLoading: boolean = false;
   @Trace deliveryLoaded: boolean = false;
@@ -63,6 +98,29 @@ export class XopcAssistantOverviewViewModel {
       if (group) group.items.push(item); else groups.push({ id, items: [item] });
     }
     return groups;
+  }
+  @Computed get tasksEmpty(): boolean {
+    return this.workLoaded && !this.workLoading && !this.workError
+      && this.attentionCount === 0 && this.active.length === 0 && this.groups.length === 0;
+  }
+  @Computed get matters(): XopcProactiveMatter[] { return this.following?.matters ?? []; }
+  @Computed get oneShotFollowUps(): XopcProactiveOneShot[] { return this.following?.oneShot ?? []; }
+  @Computed get recurringFollowUps(): XopcProactiveRecurring[] { return this.following?.recurring ?? []; }
+  @Computed get hasFollowingItems(): boolean {
+    return this.matters.length > 0 || this.oneShotFollowUps.length > 0 || this.recurringFollowUps.length > 0;
+  }
+  @Computed get followingBadgeCount(): number {
+    return countFollowingBadge(this.following, this.promotions, this.schedules);
+  }
+  @Computed get followingTabInitialLoading(): boolean {
+    return !this.followingLoaded && !this.schedulesLoaded && !this.focusRulesLoaded
+      && (this.followingLoading || this.schedulesLoading || this.focusRulesLoading);
+  }
+  @Computed get followingTabEmpty(): boolean {
+    return this.followingLoaded && this.promotionsLoaded && this.schedulesLoaded && this.focusRulesLoaded
+      && !this.followingLoading && !this.promotionsLoading && !this.schedulesLoading && !this.focusRulesLoading
+      && !this.followingError && !this.promotionsError && !this.scheduleError && !this.focusRulesError
+      && !this.hasFollowingItems && this.promotions.length === 0 && this.schedules.length === 0 && this.focusRules.length === 0;
   }
 
   dispose(): void { this.generation++; }
@@ -106,6 +164,179 @@ export class XopcAssistantOverviewViewModel {
       if (generation === this.generation) { this.schedules = items; this.schedulesLoaded = true; }
     } catch (error) { if (generation === this.generation) this.scheduleError = (error as Error).message; }
     finally { if (generation === this.generation) this.schedulesLoading = false; }
+  }
+
+  async loadFollowing(): Promise<void> {
+    if (this.followingLoading) return;
+    const generation = this.generation;
+    this.followingLoading = true;
+    this.followingError = '';
+    try {
+      const snapshot = await this.repository.following();
+      if (generation === this.generation) { this.following = snapshot; this.followingLoaded = true; }
+    } catch (error) { if (generation === this.generation) this.followingError = (error as Error).message; }
+    finally { if (generation === this.generation) this.followingLoading = false; }
+  }
+
+  async loadPromotions(): Promise<void> {
+    if (this.promotionsLoading) return;
+    const generation = this.generation;
+    this.promotionsLoading = true;
+    this.promotionsError = '';
+    try {
+      const items = await this.repository.promotions();
+      if (generation === this.generation) { this.promotions = items; this.promotionsLoaded = true; }
+    } catch (error) { if (generation === this.generation) this.promotionsError = (error as Error).message; }
+    finally { if (generation === this.generation) this.promotionsLoading = false; }
+  }
+
+  async loadFocusRules(): Promise<void> {
+    if (this.focusRulesLoading) return;
+    const generation = this.generation;
+    this.focusRulesLoading = true;
+    this.focusRulesError = '';
+    try {
+      const rules = await this.repository.focusRules();
+      if (generation === this.generation) { this.focusRules = rules; this.focusRulesLoaded = true; }
+    } catch (error) { if (generation === this.generation) this.focusRulesError = (error as Error).message; }
+    finally { if (generation === this.generation) this.focusRulesLoading = false; }
+  }
+
+  async acceptPromotion(id: string): Promise<boolean> {
+    if (!id || this.busyPromotionId) return false;
+    const generation = this.generation;
+    this.busyPromotionId = id;
+    try {
+      await this.repository.acceptPromotion(id);
+      if (generation !== this.generation) return false;
+      this.promotions = this.promotions.filter((item: XopcAutonomyPromotion): boolean => item.id !== id);
+      void this.loadFocusRules();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      if (generation === this.generation && this.busyPromotionId === id) this.busyPromotionId = '';
+    }
+  }
+
+  async dismissPromotion(id: string): Promise<boolean> {
+    if (!id || this.busyPromotionId) return false;
+    const generation = this.generation;
+    this.busyPromotionId = id;
+    try {
+      await this.repository.dismissPromotion(id);
+      if (generation !== this.generation) return false;
+      this.promotions = this.promotions.filter((item: XopcAutonomyPromotion): boolean => item.id !== id);
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      if (generation === this.generation && this.busyPromotionId === id) this.busyPromotionId = '';
+    }
+  }
+
+  async toggleRecurringAttention(item: XopcProactiveRecurring): Promise<boolean> {
+    if (!item.id || this.busyAttentionId) return false;
+    const generation = this.generation;
+    const nextStatus = item.status === 'paused' ? 'active' : 'paused';
+    this.busyAttentionId = item.id;
+    try {
+      await this.repository.patchAttention(item.id, item.revision, nextStatus);
+      if (generation !== this.generation) return false;
+      await this.loadFollowing();
+      return true;
+    } catch (_) {
+      if (generation === this.generation) void this.loadFollowing();
+      return false;
+    } finally {
+      if (generation === this.generation && this.busyAttentionId === item.id) this.busyAttentionId = '';
+    }
+  }
+
+  async stopRecurringAttention(item: XopcProactiveRecurring): Promise<boolean> {
+    if (!item.id || this.busyAttentionId) return false;
+    const generation = this.generation;
+    this.busyAttentionId = item.id;
+    try {
+      await this.repository.patchAttention(item.id, item.revision, 'completed');
+      if (generation !== this.generation) return false;
+      await this.loadFollowing();
+      return true;
+    } catch (_) {
+      if (generation === this.generation) void this.loadFollowing();
+      return false;
+    } finally {
+      if (generation === this.generation && this.busyAttentionId === item.id) this.busyAttentionId = '';
+    }
+  }
+
+  async toggleScheduleEnabled(item: XopcAutomation): Promise<boolean> {
+    if (!item.id || this.busyScheduleId) return false;
+    const generation = this.generation;
+    this.busyScheduleId = item.id;
+    try {
+      const updated = await this.repository.patchScheduleEnabled(item.id, !item.enabled, item.updatedAtMs ?? 0);
+      if (generation !== this.generation) return false;
+      const nextList = this.schedules.map((entry: XopcAutomation): XopcAutomation =>
+        entry.id === updated.id ? updated : entry);
+      this.schedules = sortSchedules(nextList);
+      return true;
+    } catch (_) {
+      if (generation === this.generation) void this.loadSchedules();
+      return false;
+    } finally {
+      if (generation === this.generation && this.busyScheduleId === item.id) this.busyScheduleId = '';
+    }
+  }
+
+  async runScheduleNow(item: XopcAutomation): Promise<boolean> {
+    if (!item.id || this.busyScheduleId) return false;
+    const generation = this.generation;
+    this.busyScheduleId = item.id;
+    try {
+      await this.repository.runScheduleNow(item.id);
+      if (generation !== this.generation) return false;
+      void this.loadSchedules();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      if (generation === this.generation && this.busyScheduleId === item.id) this.busyScheduleId = '';
+    }
+  }
+
+  async toggleFocusRuleEnabled(rule: XopcFocusRule): Promise<boolean> {
+    if (!rule.id || this.busyFocusRuleId) return false;
+    const generation = this.generation;
+    this.busyFocusRuleId = rule.id;
+    try {
+      const updated = await this.repository.patchFocusRuleEnabled(rule.id, !rule.enabled, rule.revision);
+      if (generation !== this.generation) return false;
+      this.focusRules = this.focusRules.map((entry: XopcFocusRule): XopcFocusRule =>
+        entry.id === updated.id ? updated : entry);
+      return true;
+    } catch (_) {
+      if (generation === this.generation) void this.loadFocusRules();
+      return false;
+    } finally {
+      if (generation === this.generation && this.busyFocusRuleId === rule.id) this.busyFocusRuleId = '';
+    }
+  }
+
+  async deleteFocusRule(rule: XopcFocusRule): Promise<boolean> {
+    if (!rule.id || this.busyFocusRuleId) return false;
+    const generation = this.generation;
+    this.busyFocusRuleId = rule.id;
+    try {
+      await this.repository.deleteFocusRule(rule.id);
+      if (generation !== this.generation) return false;
+      this.focusRules = this.focusRules.filter((entry: XopcFocusRule): boolean => entry.id !== rule.id);
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      if (generation === this.generation && this.busyFocusRuleId === rule.id) this.busyFocusRuleId = '';
+    }
   }
 
   retryDeliveries(): Promise<void> {

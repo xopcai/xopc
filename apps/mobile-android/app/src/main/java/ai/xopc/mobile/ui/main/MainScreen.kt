@@ -65,7 +65,7 @@ import ai.xopc.mobile.gateway.NoteAiPreview
 import ai.xopc.mobile.gateway.VoiceCallConnection
 import ai.xopc.mobile.gateway.ManagedFile
 import ai.xopc.mobile.gateway.ManagedFileSpace
-import ai.xopc.mobile.gateway.UserAssertion
+import ai.xopc.mobile.gateway.MemoryRepository
 import ai.xopc.mobile.gateway.PairingProtocol
 import ai.xopc.mobile.gateway.PairingQrScanner
 import ai.xopc.mobile.gateway.isBrowserTakeoverTarget
@@ -653,7 +653,7 @@ internal fun MainScreen(
   onCloseShares: () -> Unit = {},
   onRevokeShare: (String) -> Unit = {},
   onExtendShare: (String, Int) -> Unit = { _, _ -> },
-  onLoadUserModel: () -> Unit = {},
+  memoryRepository: MemoryRepository? = null,
   onLoadAssistant: () -> Unit = {},
   onOpenAssistant: () -> Unit = {},
   onLoadAssistantVoiceChoices: () -> Unit = {},
@@ -663,15 +663,6 @@ internal fun MainScreen(
   onLoadProactivity: suspend () -> ai.xopc.mobile.gateway.ProactivitySettings = { error("UNAVAILABLE") },
   onSaveProactivity: suspend (ai.xopc.mobile.gateway.ProactivitySettings) -> ai.xopc.mobile.gateway.ProactivitySettings = { error("UNAVAILABLE") },
   onUploadAssistantAvatar: suspend (ByteArray) -> Unit = {},
-  onSaveUserGoal: (String?, String, String, String, Long?) -> Unit = { _, _, _, _, _ -> },
-  loadWorkMemory: (suspend (String, String?) -> ai.xopc.mobile.gateway.WorkMemoryPage)? = null,
-  onLoadUserAssertions: (String, String, Boolean) -> Unit = { _, _, _ -> },
-  onOpenUserAssertion: (String) -> Unit = {},
-  onCloseUserAssertion: () -> Unit = {},
-  onSaveUserProfile: (ai.xopc.mobile.gateway.UserProfile) -> Unit = {},
-  onSaveUserStatement: (String) -> Unit = {},
-  onDeleteUserAssertion: () -> Unit = {},
-  onStartUnderstandingChat: (UserAssertion?) -> Unit = {},
   onOpenGatewayProfiles: () -> Unit = {},
   onProbeGateway: (String) -> Unit = {},
   onActivateGateway: (String) -> Unit = {},
@@ -1075,7 +1066,7 @@ internal fun MainScreen(
     onNoteInsertBlockChange = onNoteInsertBlockChange,
     onLoadShares = onLoadShares, onCloseShares = onCloseShares,
     onRevokeShare = onRevokeShare, onExtendShare = onExtendShare,
-    onLoadUserModel = onLoadUserModel,
+    memoryRepository = memoryRepository,
     onLoadAssistant = onLoadAssistant,
     onOpenAssistant = onOpenAssistant,
     onLoadAssistantVoiceChoices = onLoadAssistantVoiceChoices,
@@ -1084,15 +1075,6 @@ internal fun MainScreen(
     onLoadProactivity = onLoadProactivity,
     onSaveProactivity = onSaveProactivity,
     onUploadAssistantAvatar = onUploadAssistantAvatar,
-    onSaveUserGoal = onSaveUserGoal,
-    loadWorkMemory = loadWorkMemory,
-    onLoadUserAssertions = onLoadUserAssertions,
-    onOpenUserAssertion = onOpenUserAssertion,
-    onCloseUserAssertion = onCloseUserAssertion,
-    onSaveUserProfile = onSaveUserProfile,
-    onSaveUserStatement = onSaveUserStatement,
-    onDeleteUserAssertion = onDeleteUserAssertion,
-    onStartUnderstandingChat = onStartUnderstandingChat,
     onOpenGatewayProfiles = onOpenGatewayProfiles,
     onProbeGateway = onProbeGateway,
     onActivateGateway = onActivateGateway,
@@ -1339,7 +1321,7 @@ internal fun MainContent(
   onCloseShares: () -> Unit = {},
   onRevokeShare: (String) -> Unit = {},
   onExtendShare: (String, Int) -> Unit = { _, _ -> },
-  onLoadUserModel: () -> Unit = {},
+  memoryRepository: MemoryRepository? = null,
   onLoadAssistant: () -> Unit = {},
   onOpenAssistant: () -> Unit = {},
   onLoadAssistantVoiceChoices: () -> Unit = {},
@@ -1349,15 +1331,6 @@ internal fun MainContent(
   onLoadProactivity: suspend () -> ai.xopc.mobile.gateway.ProactivitySettings = { error("UNAVAILABLE") },
   onSaveProactivity: suspend (ai.xopc.mobile.gateway.ProactivitySettings) -> ai.xopc.mobile.gateway.ProactivitySettings = { error("UNAVAILABLE") },
   onUploadAssistantAvatar: suspend (ByteArray) -> Unit = {},
-  onSaveUserGoal: (String?, String, String, String, Long?) -> Unit = { _, _, _, _, _ -> },
-  loadWorkMemory: (suspend (String, String?) -> ai.xopc.mobile.gateway.WorkMemoryPage)? = null,
-  onLoadUserAssertions: (String, String, Boolean) -> Unit = { _, _, _ -> },
-  onOpenUserAssertion: (String) -> Unit = {},
-  onCloseUserAssertion: () -> Unit = {},
-  onSaveUserProfile: (ai.xopc.mobile.gateway.UserProfile) -> Unit = {},
-  onSaveUserStatement: (String) -> Unit = {},
-  onDeleteUserAssertion: () -> Unit = {},
-  onStartUnderstandingChat: (UserAssertion?) -> Unit = {},
   onOpenGatewayProfiles: () -> Unit = {},
   onProbeGateway: (String) -> Unit = {},
   onActivateGateway: (String) -> Unit = {},
@@ -1948,7 +1921,6 @@ internal fun MainContent(
     tabStateHolder.removeState("${gatewayId}:${activeTab.key}:${removed.routeKey}")
     when (removed) {
       is MobileRoute.ShareCenter -> onCloseShares()
-      is MobileRoute.AboutYou -> if (removed.itemId != null) onCloseUserAssertion()
       is MobileRoute.AutomationSetupChat -> {
         removed.projectId?.let(onOpenProgressProject) ?: onLoadAutomations()
       }
@@ -1971,14 +1943,6 @@ internal fun MainContent(
     onRoutePopped(removed)
   }
 
-  LaunchedEffect(connection.me.assertionDeletedRevision) {
-    val top = topRoute
-    if (top is MobileRoute.AboutYou && top.itemId != null &&
-      connection.me.assertionDeletedRevision > 0 &&
-      connection.me.selectedAssertionId == null) {
-      popCurrentRoute()
-    }
-  }
   LaunchedEffect(gatewayId) {
     if (isPaired) {
       while (true) {
@@ -1996,11 +1960,9 @@ internal fun MainContent(
     when (topRoute) {
       is MobileRoute.Automations -> onLoadAutomations()
       is MobileRoute.Settings -> {
-        onLoadUserModel()
         if (topRoute.section == "gateways") onOpenGatewayProfiles()
         if (topRoute.section == "sharing") onLoadShares()
       }
-      is MobileRoute.AboutYou, MobileRoute.UserGoals -> onLoadUserModel()
       MobileRoute.ShareCenter -> onLoadShares()
       else -> Unit
     }
@@ -2164,9 +2126,10 @@ internal fun MainContent(
     if (assistantComposerValue.text != activeChatConnection.draftText) assistantComposerValue =
       TextFieldValue(activeChatConnection.draftText, selection = TextRange(activeChatConnection.draftText.length))
   }
-  LaunchedEffect(conversationId, assistantFocusRevision) {
-    if (assistantFocusRevision > 0 && isChatRoute) {
-      assistantComposerFocus.requestFocus()
+  LaunchedEffect(conversationId, assistantFocusRevision, showBottomChrome) {
+    if (assistantFocusRevision > 0 && isChatRoute && showBottomChrome) {
+      assistantFocusRevision = 0
+      runCatching { assistantComposerFocus.requestFocus() }
       keyboardController?.show()
     }
   }
@@ -2725,8 +2688,7 @@ internal fun MainContent(
                         agentId = summary?.agentId ?: connection.defaultAgentId, title = summary?.title))
                     }
                     "user_assertion" -> {
-                      onOpenUserAssertion(msgTarget.id)
-                      navState.push(MobileRoute.AboutYou(itemId = msgTarget.id))
+                      navState.push(MobileRoute.AboutYou())
                     }
                     "settings" -> navState.push(MobileRoute.Settings(section = msgTarget.id.ifEmpty { null }))
                   }
@@ -3058,7 +3020,13 @@ internal fun MainContent(
                       onClose = ::popCurrentRoute,
                       onEdit = { editingOverviewProfile = true },
                       onTask = ::openTaskConversation,
-                      onSchedule = { prompt -> arrangeAutomation(null, true, prompt) },
+                      onPrefillChat = { prompt ->
+                        val cursor = ai.xopc.mobile.gateway.ProactivityRepository.prefillCursorOffset(prompt)
+                        assistantComposerValue = TextFieldValue(prompt, selection = TextRange(cursor))
+                        onDraftChange(prompt)
+                        popCurrentRoute()
+                        assistantFocusRevision++
+                      },
                       onOpenSchedule = { id ->
                         onOpenAutomation(id)
                         navState.push(MobileRoute.AutomationDetail(id))
@@ -3388,38 +3356,13 @@ internal fun MainContent(
                 deviceScope = connection.profile?.let { it.gatewayId + ':' + it.deviceId },
                 initialCategoryKey = route.section,
               )
-              is MobileRoute.AboutYou -> {
-                val profile = connection.profile
-                val meState = if (profile == null) MeUiState(gatewayId = "")
-                  else connection.me.takeIf { it.gatewayId == profile.gatewayId }
-                    ?: MeUiState(gatewayId = profile.gatewayId, loading = true)
+              is MobileRoute.AboutYou, MobileRoute.UserGoals -> {
                 AboutYouScreen(
-                  state = meState,
-                  page = if (route.itemId != null) "detail" else "about",
+                  gatewayId = connection.profile?.gatewayId,
+                  repository = memoryRepository,
                   insets = insets,
-                  initialSection = route.startSection,
                   onBack = ::popCurrentRoute,
-                  onOpenList = {},
-                  onOpenDetail = { id ->
-                    onOpenUserAssertion(id)
-                    navState.push(MobileRoute.AboutYou(itemId = id))
-                  },
-                  onLoadList = onLoadUserAssertions,
-                  onRetryDetail = { route.itemId?.let(onOpenUserAssertion) },
-                  loadWorkMemory = loadWorkMemory,
-                  onSaveProfile = onSaveUserProfile,
-                  onSaveStatement = onSaveUserStatement,
-                  onDeleteAssertion = onDeleteUserAssertion,
-                  onStartChat = onStartUnderstandingChat,
-                  chatBusy = connection.creatingConversation,
                 )
-              }
-              MobileRoute.UserGoals -> {
-                val profile = connection.profile
-                val meState = if (profile == null) MeUiState(gatewayId = "")
-                  else connection.me.takeIf { it.gatewayId == profile.gatewayId }
-                    ?: MeUiState(gatewayId = profile.gatewayId, loading = true)
-                UserGoalsScreen(meState, rootInsets, onLoadUserModel, onSaveUserGoal, ::popCurrentRoute)
               }
               MobileRoute.ShareCenter -> {
                 val profile = connection.profile
@@ -3485,7 +3428,6 @@ internal fun MainContent(
                       if (profile != null && mobilePush != null) MobilePushSettings(profile, mobilePush)
                     },
                     onOpenAbout = { navState.push(MobileRoute.AboutYou(startSection = "overview")) },
-                    onOpenGoals = { navState.push(MobileRoute.UserGoals) },
                     assistantSettings = {
                       AssistantSettings(meState, {
                         navState.openPushTarget(PushNavTarget.AdaHome)

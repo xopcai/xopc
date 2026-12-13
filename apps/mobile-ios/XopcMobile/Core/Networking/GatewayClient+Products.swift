@@ -13,40 +13,53 @@ private struct MessageNoteCapture: Encodable {
     let platform = "ios"
 }
 
-private struct UserProfileMutation: Encodable {
-    let callName: String
-    let role: String
-    let pronouns: String
-    let timezone: String
-    let locale: String
-}
-
-private struct MobileUserProfileEnvelope: Decodable { let profile: MobileUserProfile }
-private struct UserGoalScope: Encodable { let type: String }
-private struct UserGoalMutation: Encodable {
+private struct MemoryDocEnvelope: Decodable { let doc: MemoryParsedDoc }
+private struct MemoryPatchEnvelope: Decodable { let receipt: MemoryReceipt; let doc: MemoryParsedDoc }
+private struct MemorySearchEnvelope: Decodable { let hits: [MemorySearchHit] }
+private struct MemoryRevisionsEnvelope: Decodable { let revisions: [MemoryRevision] }
+private struct MemorySettingsAboutEnvelope: Decodable { let settings: MobileUserSettings? }
+private struct MemoryCreateDocBody: Encodable {
+    let kind: String
     let title: String
-    let desiredOutcome: String
-    let status: String?
-    let targetAt: Int64?
-    let scope: UserGoalScope?
+    let summary: String?
+}
+private struct MemoryRawSaveBody: Encodable { let rawMarkdown: String }
+private struct MemoryQuickCorrectBody: Encodable { let instruction: String }
+private struct MemorySettingsPatchBody: Encodable {
+    let memoryEnabled: Bool?
+    let showMemoryReferences: Bool?
+    let sensitiveWritePolicy: String?
+}
+struct MemoryPatchRequest: Encodable {
+    let action: String
+    let section: String?
+    let content: String?
+    let entryKey: String?
+    let pinned: Bool?
+    let isHardRule: Bool?
+    let checked: Bool?
+    let recordHistory: Bool?
 
-    func encode(to encoder: Encoder) throws {
-        enum Key: String, CodingKey { case title, desiredOutcome, status, targetAt, scope }
-        var container = encoder.container(keyedBy: Key.self)
-        try container.encode(title, forKey: .title)
-        try container.encode(desiredOutcome, forKey: .desiredOutcome)
-        try container.encodeIfPresent(status, forKey: .status)
-        try container.encodeIfPresent(scope, forKey: .scope)
-        if status != nil {
-            try container.encode(targetAt, forKey: .targetAt)
-        } else {
-            try container.encodeIfPresent(targetAt, forKey: .targetAt)
-        }
+    init(
+        action: String,
+        section: String? = nil,
+        content: String? = nil,
+        entryKey: String? = nil,
+        pinned: Bool? = nil,
+        isHardRule: Bool? = nil,
+        checked: Bool? = nil,
+        recordHistory: Bool? = nil
+    ) {
+        self.action = action
+        self.section = section
+        self.content = content
+        self.entryKey = entryKey
+        self.pinned = pinned
+        self.isHardRule = isHardRule
+        self.checked = checked
+        self.recordHistory = recordHistory
     }
 }
-
-private struct UserGoalEnvelope: Decodable { let goal: MobileUserGoal }
-private struct UserStatementMutation: Encodable { let statement: String }
 private struct UserMutationResult: Decodable {}
 private struct ShareExtension: Encodable { let extendTtlMs: Int64 }
 
@@ -560,59 +573,86 @@ extension GatewayClient {
         return destination
     }
 
-    func fetchMobileUserSummary() async throws -> MobileUserSummary {
-        try await request(path: "/api/user-model/mobile-summary")
+    func fetchMemoryTree() async throws -> MemoryTreeResponse {
+        try await request(path: "/api/memory/tree")
     }
 
-    func fetchUserAssertions(filter: String, query: String, cursor: String? = nil) async throws -> MobileUserAssertionPage {
-        var items = [
-            URLQueryItem(name: "view", value: "mobile"),
-            URLQueryItem(name: "limit", value: "20"),
-            URLQueryItem(name: "filter", value: filter)
-        ]
-        if !query.isEmpty {
-            items.append(URLQueryItem(name: "q", value: query))
-        }
-        if let cursor {
-            items.append(URLQueryItem(name: "cursor", value: cursor))
-        }
-        return try await request(path: "/api/user-model/assertions", queryItems: items)
+    func fetchMemoryDoc(docId: String) async throws -> MemoryParsedDoc {
+        let encoded = docId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? docId
+        let response: MemoryDocEnvelope = try await request(path: "/api/memory/docs/\(encoded)")
+        return response.doc
     }
 
-    func fetchUserAssertion(id: String) async throws -> MobileUserAssertion {
-        let response: MobileUserAssertionEnvelope = try await request(path: "/api/user-model/assertions/\(id)")
-        return response.assertion
+    func createMemoryDoc(kind: String, title: String, summary: String? = nil) async throws -> MemoryParsedDoc {
+        let body = try encoder.encode(MemoryCreateDocBody(kind: kind, title: title, summary: summary))
+        let response: MemoryDocEnvelope = try await request(path: "/api/memory/docs", method: "POST", body: body)
+        return response.doc
     }
 
-    func updateUserProfile(callName: String, role: String, pronouns: String, timezone: String, locale: String) async throws {
-        let body = try encoder.encode(UserProfileMutation(callName: callName, role: role, pronouns: pronouns,
-                                                          timezone: timezone, locale: locale))
-        let _: MobileUserProfileEnvelope = try await request(path: "/api/user-model/profile", method: "PATCH", body: body)
+    func patchMemoryDoc(docId: String, patch: MemoryPatchRequest) async throws -> (receipt: MemoryReceipt, doc: MemoryParsedDoc) {
+        let encoded = docId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? docId
+        let body = try encoder.encode(patch)
+        let response: MemoryPatchEnvelope = try await request(path: "/api/memory/docs/\(encoded)/patch", method: "POST", body: body)
+        return (response.receipt, response.doc)
     }
 
-    func saveUserGoal(id: String?, title: String, desiredOutcome: String, status: String, targetAt: Int64?) async throws {
-        let body = try encoder.encode(UserGoalMutation(title: title, desiredOutcome: desiredOutcome,
-                                                       status: id == nil ? nil : status, targetAt: targetAt,
-                                                       scope: id == nil ? UserGoalScope(type: "global") : nil))
-        let path = id.map { "/api/user-model/goals/\($0)" } ?? "/api/user-model/goals"
-        let _: UserGoalEnvelope = try await request(path: path, method: id == nil ? "POST" : "PATCH", body: body)
+    func saveMemoryDocRaw(docId: String, rawMarkdown: String) async throws -> MemoryParsedDoc {
+        let encoded = docId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? docId
+        let body = try encoder.encode(MemoryRawSaveBody(rawMarkdown: rawMarkdown))
+        let response: MemoryDocEnvelope = try await request(path: "/api/memory/docs/\(encoded)/raw", method: "PUT", body: body)
+        return response.doc
     }
 
-    func updateUserAssertion(id: String, statement: String) async throws {
-        let body = try encoder.encode(UserStatementMutation(statement: statement))
-        let _: UserMutationResult = try await request(path: "/api/user-model/assertions/\(id)", method: "PATCH", body: body)
+    func deleteMemoryDoc(docId: String) async throws {
+        let encoded = docId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? docId
+        let _: UserMutationResult = try await request(path: "/api/memory/docs/\(encoded)", method: "DELETE")
     }
 
-    func deleteUserAssertion(id: String) async throws {
-        let _: UserMutationResult = try await request(path: "/api/user-model/assertions/\(id)", method: "DELETE")
+    func quickCorrectMemory(instruction: String) async throws -> MemoryQuickCorrectResponse {
+        let body = try encoder.encode(MemoryQuickCorrectBody(instruction: instruction))
+        return try await request(path: "/api/memory/quick-correct", method: "POST", body: body)
     }
 
-    func fetchWorkMemory(cursor: String? = nil) async throws -> MobileWorkMemoryPage {
-        var query = [URLQueryItem(name: "view", value: "manage")]
-        if let cursor {
-            query.append(URLQueryItem(name: "cursor", value: cursor))
-        }
-        return try await request(path: "/api/knowledge-memory", queryItems: query)
+    func searchMemory(query: String) async throws -> [MemorySearchHit] {
+        let response: MemorySearchEnvelope = try await request(
+            path: "/api/memory/search",
+            queryItems: [URLQueryItem(name: "q", value: query)]
+        )
+        return response.hits
+    }
+
+    func fetchMemoryRevisions(limit: Int = 40) async throws -> [MemoryRevision] {
+        let response: MemoryRevisionsEnvelope = try await request(
+            path: "/api/memory/revisions",
+            queryItems: [URLQueryItem(name: "limit", value: String(limit))]
+        )
+        return response.revisions
+    }
+
+    func revertMemoryRevision(revisionId: String) async throws {
+        let encoded = revisionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? revisionId
+        let _: UserMutationResult = try await request(path: "/api/memory/revisions/\(encoded)/revert", method: "POST")
+    }
+
+    func consolidateMemory() async throws -> MemoryConsolidationResult {
+        try await request(path: "/api/memory/consolidate", method: "POST")
+    }
+
+    func fetchMemorySettings() async throws -> MobileUserSettings {
+        let response: MemorySettingsAboutEnvelope = try await request(
+            path: "/api/user-model",
+            queryItems: [URLQueryItem(name: "view", value: "about")]
+        )
+        return response.settings ?? MobileUserSettings(memoryEnabled: true, showMemoryReferences: true, sensitiveWritePolicy: "confirm")
+    }
+
+    func updateMemorySettings(memoryEnabled: Bool? = nil, showMemoryReferences: Bool? = nil, sensitiveWritePolicy: String? = nil) async throws {
+        let body = try encoder.encode(MemorySettingsPatchBody(
+            memoryEnabled: memoryEnabled,
+            showMemoryReferences: showMemoryReferences,
+            sensitiveWritePolicy: sensitiveWritePolicy
+        ))
+        let _: UserMutationResult = try await request(path: "/api/user-model/settings", method: "PATCH", body: body)
     }
 
     func fetchShares() async throws -> [MobileShare] {

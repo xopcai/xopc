@@ -1,11 +1,13 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import {
+  ArrowLeft,
   ArrowUpRight,
   Bot,
   Calendar,
   Check,
   CheckSquare,
   ChevronDown,
+  ChevronRight,
   Code2,
   Copy,
   Download,
@@ -123,6 +125,7 @@ export function MemoryCenterPage() {
 
   const [viewMode, setViewMode] = useState<ViewMode>('cards');
   const [searchInput, setSearchInput] = useState('');
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [debouncedSearch] = useDebounce(searchInput.trim(), 220);
 
   // Quick correction ("AI 眼中的你" 底部一句话修正框)
@@ -503,10 +506,123 @@ export function MemoryCenterPage() {
     return zh ? '全局主题' : 'Global Topic';
   };
 
+  const isMobileSubDoc = !activePane && Boolean(activeDocId && activeDocId !== 'profile');
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface-base md:flex-row">
-      {/* Left Rail: Human-friendly Memory Tree (weakened file-path feel) */}
-      <aside className="flex w-full shrink-0 flex-col border-b border-edge-subtle bg-surface-panel/50 md:w-64 md:border-b-0 md:border-r lg:w-72">
+      {/* Mobile-Only Top Navigation Bar (< md): 3 intuitive views + search or back bar for sub-notebooks */}
+      <div className="shrink-0 border-b border-edge-subtle bg-surface-panel/70 px-3 py-2.5 md:hidden">
+        {isMobileSubDoc ? (
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => selectDoc('profile')}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-fg-muted hover:bg-surface-hover hover:text-fg"
+            >
+              <ArrowLeft className="size-3.5" aria-hidden />
+              <span>{zh ? '返回关于你' : 'Back'}</span>
+            </button>
+            <span className="min-w-0 flex-1 truncate text-right text-xs font-semibold text-fg">
+              {activeDoc?.frontmatter.title ?? ''}
+            </span>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <div className="grid flex-1 grid-cols-3 rounded-lg border border-edge-subtle bg-surface-base p-0.5">
+                <button
+                  type="button"
+                  onClick={() => selectDoc('profile')}
+                  className={cn(
+                    'rounded-md py-1.5 text-xs font-medium transition-colors',
+                    !activePane ? 'bg-accent-soft text-accent-fg' : 'text-fg-muted',
+                  )}
+                >
+                  {zh ? '关于你' : 'About'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectPane('timeline')}
+                  className={cn(
+                    'rounded-md py-1.5 text-xs font-medium transition-colors',
+                    activePane === 'timeline' ? 'bg-accent-soft text-accent-fg' : 'text-fg-muted',
+                  )}
+                >
+                  {zh ? '动态' : 'Timeline'}
+                  {(tree?.recentRevisionCount ?? 0) > 0 ? ` (${tree!.recentRevisionCount})` : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectPane('settings')}
+                  className={cn(
+                    'rounded-md py-1.5 text-xs font-medium transition-colors',
+                    activePane === 'settings' ? 'bg-accent-soft text-accent-fg' : 'text-fg-muted',
+                  )}
+                >
+                  {zh ? '设置' : 'Settings'}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileSearchOpen((v) => !v);
+                  if (mobileSearchOpen) setSearchInput('');
+                }}
+                aria-label={zh ? '搜索记忆' : 'Search memory'}
+                className={cn(
+                  'flex size-8 shrink-0 items-center justify-center rounded-lg border border-edge-subtle transition-colors',
+                  mobileSearchOpen ? 'bg-accent-soft text-accent-fg' : 'bg-surface-base text-fg-muted',
+                )}
+              >
+                <Search className="size-3.5" aria-hidden />
+              </button>
+            </div>
+
+            {mobileSearchOpen ? (
+              <div className="space-y-2">
+                <input
+                  type="search"
+                  autoFocus
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder={zh ? '搜索全部记忆本...' : 'Search all memories...'}
+                  className="h-9 w-full rounded-lg border border-edge bg-surface-base px-3 text-xs text-fg placeholder:text-fg-subtle focus:border-accent focus:outline-none"
+                />
+                {debouncedSearch ? (
+                  <div className="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-edge-subtle bg-surface-base p-1.5">
+                    {searching ? (
+                      <Skeleton className="h-10 w-full rounded-md" />
+                    ) : (searchHits?.length ?? 0) > 0 ? (
+                      searchHits!.map((hit) => (
+                        <button
+                          key={hit.entryKey}
+                          type="button"
+                          onClick={() => {
+                            selectDoc(hit.docId);
+                            setMobileSearchOpen(false);
+                            setSearchInput('');
+                          }}
+                          className="w-full rounded-md px-2.5 py-2 text-left hover:bg-surface-hover"
+                        >
+                          <p className="truncate text-xs font-medium text-fg">
+                            {hit.docTitle} <span className="font-normal text-fg-subtle">· {hit.sectionTitle}</span>
+                          </p>
+                          <p className="mt-0.5 line-clamp-2 text-[11px] text-fg-muted">{hit.cleanText}</p>
+                        </button>
+                      ))
+                    ) : (
+                      <p className="px-2 py-3 text-center text-xs text-fg-subtle">{zh ? '未找到相关记忆' : 'No matches'}</p>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        )}
+      </div>
+
+      {/* Desktop Left Rail (hidden on mobile < md): Human-friendly Memory Tree */}
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-edge-subtle bg-surface-panel/50 md:flex lg:w-72">
         <div className="p-3">
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-fg-subtle" aria-hidden />
@@ -1383,6 +1499,66 @@ export function MemoryCenterPage() {
                       </section>
                     );
                   })}
+
+                  {/* Mobile-Only Notebooks Section on Profile ("我的记忆本"): 1-tap drill-down into Projects / Topics / Agents / Journals */}
+                  {activeDoc.frontmatter.kind === 'profile' && tree ? (
+                    <section className="overflow-hidden rounded-2xl border border-edge-subtle bg-surface-panel md:hidden">
+                      <div className="flex items-center justify-between gap-2 border-b border-edge-subtle px-4 py-3">
+                        <h2 className="text-sm font-semibold text-fg">{zh ? '我的记忆本' : 'Memory Notebooks'}</h2>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => { setCreateKind('project'); setCreateOpen(true); }}
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-accent-fg hover:bg-accent-soft"
+                          >
+                            <Plus className="size-3.5" aria-hidden />
+                            <span>{zh ? '项目' : 'Project'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setCreateKind('topic'); setCreateOpen(true); }}
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-fg-muted hover:bg-surface-hover"
+                          >
+                            <Plus className="size-3.5" aria-hidden />
+                            <span>{zh ? '主题' : 'Topic'}</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div className="divide-y divide-edge-subtle">
+                        {[
+                          ...tree.projects.map((d) => ({ doc: d, icon: <FolderKanban className="size-4 text-accent-fg" />, tag: zh ? '项目' : 'Project' })),
+                          ...tree.topics.map((d) => ({ doc: d, icon: <Tag className="size-4 text-fg-muted" />, tag: zh ? '主题' : 'Topic' })),
+                          ...tree.agents.map((d) => ({ doc: d, icon: <Bot className="size-4 text-fg-muted" />, tag: zh ? '助手' : 'Agent' })),
+                          ...tree.journals.slice(0, 3).map((d) => ({ doc: d, icon: <Calendar className="size-4 text-fg-muted" />, tag: zh ? '日志' : 'Journal' })),
+                        ].map(({ doc, icon, tag }) => (
+                          <button
+                            key={doc.docId}
+                            type="button"
+                            onClick={() => selectDoc(doc.docId)}
+                            className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-hover"
+                          >
+                            <span className="shrink-0">{icon}</span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <span className="truncate text-sm font-medium text-fg">{doc.title}</span>
+                                <span className="rounded bg-surface-hover px-1.5 py-0.5 text-[10px] text-fg-subtle">{tag}</span>
+                              </div>
+                              {doc.summary ? (
+                                <p className="mt-0.5 truncate text-xs text-fg-muted">{doc.summary}</p>
+                              ) : null}
+                            </div>
+                            <span className="shrink-0 text-xs tabular-nums text-fg-subtle">{doc.entryCount}</span>
+                            <ChevronRight className="size-4 shrink-0 text-fg-subtle" aria-hidden />
+                          </button>
+                        ))}
+                        {tree.projects.length === 0 && tree.topics.length === 0 && tree.agents.length === 0 && tree.journals.length === 0 ? (
+                          <p className="px-4 py-5 text-xs text-fg-subtle">
+                            {zh ? '还没有项目或主题记忆本，点击右上角新建，或在对话中直接让助手记住。' : 'No notebooks yet.'}
+                          </p>
+                        ) : null}
+                      </div>
+                    </section>
+                  ) : null}
                 </div>
               )}
             </div>

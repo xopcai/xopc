@@ -56,6 +56,9 @@ describe('Personal AI header', () => {
       if (String(url).includes('/clarification')) return { ok: true, payload: { clarification: null } };
       if (String(url).includes('/models')) return { ok: true, payload: [] };
       if (String(url).includes('/schedules')) return { ok: true, payload: [] };
+      if (String(url).includes('/proactivity/following')) return { ok: true, payload: { matters: [], oneShot: [], recurring: [], waitingMatterCount: 0, inboxPendingCount: 0, digestBufferedCount: 0, activeCount: 0 } };
+      if (String(url).includes('/proactivity/focus-rules')) return { ok: true, payload: { rules: [] } };
+      if (String(url).includes('/proactivity/autonomy-promotions')) return { ok: true, payload: { items: [] } };
       const body = options?.method === 'PATCH' ? JSON.parse(String(options.body)) : null;
       return { ok: true, payload: {
         agentId: 'personal',
@@ -199,9 +202,9 @@ describe('Personal AI header', () => {
     });
     act(() => headerRoot.render(usePageHeaderStore.getState().main));
     expect(container.querySelector('aside')?.textContent).toContain('Completed');
-    expect([...container.querySelectorAll('aside h3')].map(node => node.textContent)).toEqual(['Scheduled tasks', 'Today']);
-    const tabs = container.querySelectorAll('aside [aria-label="Tasks and Library"] [role="tab"]');
-    expect([...tabs].map(tab => tab.textContent)).toEqual(['Tasks', 'Library']);
+    expect([...container.querySelectorAll('aside [role="tabpanel"]:not([hidden]) h3')].map(node => node.textContent)).toEqual(['Today']);
+    const tabs = container.querySelectorAll('aside [aria-label="Tasks, Following and Library"] [role="tab"]');
+    expect([...tabs].map(tab => tab.textContent)).toEqual(['Tasks', 'Following', 'Library']);
     expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
     expect(container.querySelector('[data-personal-task-identity]')?.textContent).toContain('Just delivered');
     expect(headerContainer.textContent).not.toContain('Just delivered');
@@ -222,7 +225,7 @@ describe('Personal AI header', () => {
     await act(async () => root.render(<SWRConfig value={{ provider: () => new Map() }}>
       <MemoryRouter initialEntries={['/assistant']}><AssistantTaskPanel scope="conversation-1" zh={false} /><Source /></MemoryRouter>
     </SWRConfig>));
-    await act(async () => container.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1].click());
+    await act(async () => container.querySelectorAll<HTMLButtonElement>('[role="tab"]')[2].click());
     const trigger = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes(title));
     expect(trigger).toBeDefined();
     act(() => trigger!.click());
