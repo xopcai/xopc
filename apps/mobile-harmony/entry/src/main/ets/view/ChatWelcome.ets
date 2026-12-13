@@ -1,9 +1,11 @@
 import { formatStarterGreeting } from '../common/chatStartersProtocol';
+import { XOPC_MOTION_MICRO_MS, xopcFadeTransition } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcContextSummary } from '../model/chat';
 import { XopcStarterCard, XopcStarterGreeting } from '../model/chatStarters';
 import { XopcWelcomeData } from '../common/chatWelcome';
 import { XopcChatWelcomeViewModel } from '../viewmodel/chatWelcomeViewModel';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { fromUtf8 } from '../service/secureStore';
 import { XopcStarterCollapsedStack } from './ChatStarterDeck';
 import { XopcLoopi } from './Loopi';
@@ -13,6 +15,7 @@ import { XopcAssistantAvatar } from './AssistantAvatar';
 export struct XopcChatWelcome {
   @Param activePage: boolean = true;
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
   @Param scope: XopcContextSummary | undefined = undefined;
   @Param language: string = 'en';
   @Param contextPending: boolean = false;
@@ -155,10 +158,15 @@ export struct XopcChatWelcome {
           }
             .width('100%')
           if (this.starterCards.length > 0 && !this.composerActive) {
-            XopcStarterCollapsedStack({
-              cards: this.starterCards,
-              onExpand: (): void => { this.onExpandStarters(); },
-            })
+            Column() {
+              XopcStarterCollapsedStack({
+                cards: this.starterCards,
+                onExpand: (): void => { this.onExpandStarters(); },
+              })
+            }
+              .width('100%')
+              .alignItems(HorizontalAlign.Center)
+              .transition(xopcFadeTransition(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion))
           }
         } else {
           Text(this.assistant ? $r('app.string.assistant_chat_greeting', this.assistantName) : this.standaloneDraft ? $r('app.string.chat_draft_greeting')

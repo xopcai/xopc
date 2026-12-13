@@ -90,3 +90,121 @@ import Foundation
         }
     }
 }
+
+/// Smooths uneven LLM/network delta bursts into a steady, grapheme-safe reveal cadence.
+struct AdaptiveStreamPacer: Sendable {
+    static let snapshotBypassThreshold = 240
+    static let openingRevealChars = 4
+
+    private(set) var targetCount: Int
+    private var lastArrivalMs: Double?
+    private var lastDrainMs: Double?
+    private var arrivalRate: Double = 36
+    private var outputRate: Double = 36
+    private var carry: Double = 0
+
+    init(initialCount: Int = 0) {
+        targetCount = max(0, initialCount)
+    }
+
+    mutating func reset(to count: Int) {
+        targetCount = max(0, count)
+        lastArrivalMs = nil
+        lastDrainMs = nil
+        arrivalRate = 36
+        outputRate = 36
+        carry = 0
+    }
+
+    mutating func observe(targetCount nextCount: Int, nowMs: Double) {
+        let clamped = max(0, nextCount)
+        if clamped < targetCount {
+            reset(to: clamped)
+            return
+        }
+        let added = clamped - targetCount
+        guard added > 0 else { return }
+        if let previousArrival = lastArrivalMs {
+            let elapsedMs = max(16.0, nowMs - previousArrival)
+            // Clamp extreme burst spikes so one coalesced packet never causes a sudden full pop.
+            let sample = min(360.0, Double(added) * 1000.0 / elapsedMs)
+            arrivalRate = max(20.0, arrivalRate * 0.85 + sample * 0.15)
+        }
+        targetCount = clamped
+        lastArrivalMs = nowMs
+        if lastDrainMs == nil {
+            lastDrainMs = nowMs
+        }
+    }
+
+    mutating func nextCount(displayedCount: Int, targetCount nextTarget: Int, nowMs: Double, streamEnded: Bool) -> Int {
+        let target = max(0, nextTarget)
+        let displayed = max(0, min(displayedCount, target))
+        let backlog = target - displayed
+        guard backlog > 0 else {
+            lastDrainMs = nil
+            carry = 0
+            return target
+        }
+
+        let rawElapsed = lastDrainMs.map { nowMs - $0 } ?? 24.0
+        // Cap elapsed time so idle pauses between token bursts always resume gently.
+        let elapsedMs = rawElapsed > 80.0 ? 24.0 : min(48.0, max(12.0, rawElapsed))
+        lastDrainMs = nowMs
+
+        let targetRate: Double = if streamEnded {
+            max(56.0, arrivalRate * 1.25, Double(backlog) / 0.22)
+        } else {
+            max(32.0, arrivalRate, Double(backlog) / 0.36)
+        }
+        let tauMs = streamEnded ? 70.0 : 120.0
+        outputRate += (targetRate - outputRate) * (1.0 - exp(-elapsedMs / tauMs))
+
+        let credit = carry + outputRate * (elapsedMs / 1000.0)
+        var step = Int(floor(credit))
+        if step < 1, elapsedMs >= 24.0 {
+            step = 1
+        }
+        let next = min(target, displayed + step)
+        carry = max(0.0, credit - Double(next - displayed))
+        if next >= target {
+            lastDrainMs = nil
+            carry = 0
+        }
+        return next
+    }
+
+    static func initialDisplayCount(for totalCount: Int, isPending: Bool, conversationSurface: Bool, revealAnswer: Bool) -> Int {
+        guard totalCount > 0 else { return 0 }
+        if isPending, conversationSurface {
+            return totalCount > snapshotBypassThreshold ? totalCount : min(totalCount, openingRevealChars)
+        }
+        if revealAnswer {
+            return min(totalCount, openingRevealChars)
+        }
+        return totalCount
+    }
+
+    static func commitIntervalMs(for text: String) -> Int {
+        let tail = text.count > 4096 ? String(text.suffix(4096)) : text
+        var fenceCount = 0
+        var hasTableSeparator = false
+        for line in tail.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                fenceCount += 1
+            } else if !hasTableSeparator, trimmed.contains("|"), trimmed.contains("---"),
+                      trimmed.allSatisfy({ $0 == "|" || $0 == "-" || $0 == ":" || $0 == " " || $0 == "\t" })
+            {
+                hasTableSeparator = true
+            }
+        }
+        if hasTableSeparator {
+            return 56
+        }
+        if fenceCount % 2 == 1 || text.count >= 4096 {
+            return 40
+        }
+        return 24
+    }
+}

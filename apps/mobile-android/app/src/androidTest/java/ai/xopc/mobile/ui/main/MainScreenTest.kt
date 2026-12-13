@@ -1023,8 +1023,56 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("pairing-scan").performClick()
     composeTestRule.onNodeWithTag("pairing-scanner").assertExists()
     composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.pairing_scanner_hint)).assertExists()
+    composeTestRule.onNodeWithTag("pairing-scanner-pick-image").assertExists()
     composeTestRule.onNodeWithTag("pairing-scanner-close").performClick()
     composeTestRule.onNodeWithTag("pairing-scanner").assertDoesNotExist()
+  }
+
+  @Test fun unpairedGatewaySupportsDirectLocalImageScanAction() {
+    var imageScans = 0
+    composeTestRule.setContent {
+      androidx.compose.runtime.CompositionLocalProvider(
+        LocalPairingImageScanAction provides PairingImageScanAction(onScanImage = { imageScans++ }),
+      ) {
+        MainContent(
+          selectedTab = HomeTab.Assistant,
+          onSelectTab = {},
+          connection = ConnectionUiState(),
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("pairing-scan-image").assertIsEnabled().performClick()
+    composeTestRule.runOnIdle { assertEquals(1, imageScans) }
+  }
+
+  @Test fun pairingScannerDialogDecodesPickedLocalImageAndShowsErrorWhenMissingQr() {
+    var detected = ""
+    var pickAttempt = 0
+    val invalidUri = android.net.Uri.parse("content://ai.xopc.test/no-qr.png")
+    val validUri = android.net.Uri.parse("content://ai.xopc.test/valid-qr.png")
+    composeTestRule.setContent {
+      PairingQrScannerDialog(
+        onDetected = { detected = it },
+        onClose = {},
+        onError = {},
+        decodeImageUri = { _, uri ->
+          if (uri == validUri) "xopc://pair/v4/from-local-image" else null
+        },
+        onPickImageOverride = { deliver ->
+          pickAttempt++
+          deliver(if (pickAttempt == 1) invalidUri else validUri)
+        },
+      )
+    }
+    composeTestRule.onNodeWithTag("pairing-scanner-pick-image").performClick()
+    composeTestRule.waitUntil(3_000) {
+      composeTestRule.onAllNodesWithTag("pairing-scanner-image-error").fetchSemanticsNodes().isNotEmpty()
+    }
+    assertEquals("", detected)
+
+    composeTestRule.onNodeWithTag("pairing-scanner-pick-image").performClick()
+    composeTestRule.waitUntil(3_000) { detected == "xopc://pair/v4/from-local-image" }
+    assertEquals("xopc://pair/v4/from-local-image", detected)
   }
 
   @Test fun settingsOpensShareCenterWithoutTheTopLevelDockAndReturns() {

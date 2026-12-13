@@ -20,9 +20,13 @@ import {
 import { xopcSheetOptions } from '../common/dialogActions';
 import { mobileRoute } from '../common/homeProtocol';
 import {
+  XOPC_MOTION_EXIT_MS,
   XOPC_MOTION_MICRO_MS,
+  XOPC_MOTION_STANDARD_MS,
   xopcClickEffect,
   xopcFadeTransition,
+  xopcMotionDuration,
+  xopcStandardCurve,
 } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import {
@@ -203,6 +207,40 @@ export struct XopcChatStarterDeck {
 
   @Local evidenceOpen: boolean = false;
   @Local activeCitation?: XopcStarterCitation = undefined;
+  @Local deckViewportHeight: number = 0;
+  @Local renderedFocusedCard?: XopcStarterCard = undefined;
+
+  aboutToAppear(): void {
+    this.renderedFocusedCard = this.focusedCard;
+  }
+
+  @Monitor('focusedCard')
+  onFocusedCardChange(): void {
+    if (this.focusedCard) {
+      this.renderedFocusedCard = this.focusedCard;
+    }
+  }
+
+  private activeFocusedCard(): XopcStarterCard | undefined {
+    return this.focusedCard ?? this.renderedFocusedCard;
+  }
+
+  private stageTransition(): TransitionEffect {
+    if (this.layout.reduceMotion) return TransitionEffect.IDENTITY;
+    return TransitionEffect.asymmetric(
+      TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.98, y: 0.98 }))
+        .animation({ duration: XOPC_MOTION_STANDARD_MS, curve: xopcStandardCurve() }),
+      TransitionEffect.OPACITY
+        .animation({ duration: XOPC_MOTION_EXIT_MS, curve: xopcStandardCurve() }),
+    );
+  }
+
+  @Builder
+  private focusedCardContent(card: XopcStarterCard | undefined) {
+    if (card) {
+      this.starterCardView(card, false)
+    }
+  }
 
   private openCitation(citation: XopcStarterCitation): void {
     this.activeCitation = citation;
@@ -461,149 +499,159 @@ export struct XopcChatStarterDeck {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (this.deckState === 'focused' && this.focusedCard) {
-        Column()
-          .id('chat-starter-focused-scrim')
-          .width('100%')
-          .height('100%')
-          .backgroundColor(this.colors.scrim)
-          .onClick((): void => { this.onBackToExpanded(); })
-
-        Column({ space: 12 }) {
-          Row({ space: 12 }) {
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph(xopcCloseIcon())
-                .fontSize(XOPC_ICON_HEADER)
-                .fontColor([this.colors.foreground])
-            }
-              .id('chat-starter-focused-close')
-              .width(XOPC_BUTTON_HEIGHT_MD)
-              .height(XOPC_BUTTON_HEIGHT_MD)
-              .padding(0)
-              .backgroundColor(this.colors.panel)
-              .clickEffect(xopcClickEffect())
-              .accessibilityText($r('app.string.close'))
-              .onClick((): void => { this.onBackToExpanded(); })
-            Blank().layoutWeight(1)
+      Column() {
+        Row({ space: 12 }) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(xopcCloseIcon())
+              .fontSize(XOPC_ICON_HEADER)
+              .fontColor([this.colors.foreground])
           }
-            .width('100%')
-            .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X })
-
-          Scroll() {
-            Column() {
-              this.starterCardView(this.focusedCard, false)
-            }
-              .width('100%')
-              .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 16 })
-          }
-            .width('100%')
-            .layoutWeight(1)
-            .scrollBar(BarState.Off)
-            .align(Alignment.Top)
-        }
-          .width('100%')
-          .height('100%')
-          .padding({ top: this.topInset + 8, bottom: this.bottomClearance + 8 })
-          .hitTestBehavior(HitTestMode.Transparent)
-      } else if (this.deckState === 'expanded') {
-        Column() {
-          Row({ space: 12 }) {
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph(xopcCloseIcon())
-                .fontSize(XOPC_ICON_HEADER)
-                .fontColor([this.colors.foreground])
-            }
-              .id('chat-starter-expanded-close')
-              .width(XOPC_BUTTON_HEIGHT_MD)
-              .height(XOPC_BUTTON_HEIGHT_MD)
-              .padding(0)
-              .backgroundColor(this.colors.panel)
-              .clickEffect(xopcClickEffect())
-              .accessibilityText($r('app.string.close'))
-              .onClick((): void => { this.onClose(); })
-
-            Text(this.projectName
-              ? $r('app.string.chat_starter_deck_project_title', this.projectName)
-              : $r('app.string.chat_starter_deck_title'))
-              .fontSize(17)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.foreground)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-          }
-            .width('100%')
-            .padding({
-              left: XOPC_PAGE_PADDING_X,
-              right: XOPC_PAGE_PADDING_X,
-              top: this.topInset + 8,
-              bottom: 10,
-            })
-            .alignItems(VerticalAlign.Center)
-
-          Scroll() {
-            Column({ space: 12 }) {
-              ForEach(this.cards, (card: XopcStarterCard) => {
-                this.starterCardView(card, true)
-              }, (card: XopcStarterCard): string => card.id)
-
-              Column({ space: 10 }) {
-                Text($r('app.string.chat_starter_hard_stop', this.cards.length))
-                  .fontSize(13)
-                  .lineHeight(18)
-                  .fontColor(this.colors.tertiary)
-                  .textAlign(TextAlign.Center)
-                  .width('100%')
-
-                Button({ type: ButtonType.Normal }) {
-                  Row({ space: 6 }) {
-                    if (this.refreshing) {
-                      LoadingProgress().width(16).height(16).color(this.colors.secondary)
-                    } else {
-                      SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-                        .fontSize(15)
-                        .fontColor([this.colors.secondary])
-                    }
-                    Text(this.refreshing
-                      ? $r('app.string.chat_starter_refreshing')
-                      : $r('app.string.chat_starter_refresh'))
-                      .fontSize(14)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(this.colors.secondary)
-                  }
-                }
-                  .id('chat-starter-refresh')
-                  .height(XOPC_BUTTON_HEIGHT_MD)
-                  .padding({ left: 18, right: 18 })
-                  .backgroundColor(this.colors.panel)
-                  .borderRadius(XOPC_RADIUS_PILL)
-                  .enabled(!this.refreshing)
-                  .clickEffect(xopcClickEffect())
-                  .onClick((): void => { this.onRefresh(); })
+            .id(this.deckState === 'focused' ? 'chat-starter-focused-close' : 'chat-starter-expanded-close')
+            .width(XOPC_BUTTON_HEIGHT_MD)
+            .height(XOPC_BUTTON_HEIGHT_MD)
+            .padding(0)
+            .backgroundColor(this.colors.panel)
+            .clickEffect(xopcClickEffect())
+            .accessibilityText($r('app.string.close'))
+            .onClick((): void => {
+              if (this.deckState === 'focused') {
+                this.onBackToExpanded();
+              } else {
+                this.onClose();
               }
-                .id('chat-starter-hard-stop-footer')
-                .width('100%')
-                .padding({ top: 12, bottom: 20 })
-                .alignItems(HorizontalAlign.Center)
-            }
-              .width('100%')
-              .padding({
-                left: XOPC_PAGE_PADDING_X,
-                right: XOPC_PAGE_PADDING_X,
-                top: 4,
-                bottom: this.bottomClearance + 20,
-              })
-          }
-            .width('100%')
+            })
+
+          Text(this.projectName
+            ? $r('app.string.chat_starter_deck_project_title', this.projectName)
+            : $r('app.string.chat_starter_deck_title'))
+            .fontSize(17)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.foreground)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
-            .scrollBar(BarState.Off)
-            .align(Alignment.Top)
+            .opacity(this.deckState === 'expanded' ? 1 : 0)
+            .animation({
+              duration: xopcMotionDuration(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion),
+              curve: xopcStandardCurve(),
+            })
+            .accessibilityLevel(this.deckState === 'expanded' ? 'auto' : 'no')
         }
-          .id('chat-starter-expanded-deck')
           .width('100%')
-          .height('100%')
-          .backgroundColor(this.colors.chat.canvas)
+          .padding({
+            left: XOPC_PAGE_PADDING_X,
+            right: XOPC_PAGE_PADDING_X,
+            top: this.topInset + 8,
+            bottom: 10,
+          })
+          .alignItems(VerticalAlign.Center)
+
+        Stack({ alignContent: Alignment.TopStart }) {
+          if (this.deckState === 'focused' && this.activeFocusedCard()) {
+            Scroll() {
+              Column() {
+                Column() {
+                  this.focusedCardContent(this.activeFocusedCard())
+                }
+                  .width('100%')
+                  .constraintSize({ maxWidth: 520 })
+                  .onClick((): void => {})
+              }
+                .width('100%')
+                .constraintSize({ minHeight: this.deckViewportHeight })
+                .justifyContent(FlexAlign.Center)
+                .alignItems(HorizontalAlign.Center)
+                .padding({
+                  left: XOPC_PAGE_PADDING_X,
+                  right: XOPC_PAGE_PADDING_X,
+                  top: 12,
+                  bottom: Math.max(20, this.bottomClearance + 8),
+                })
+                .onClick((): void => { this.onBackToExpanded(); })
+            }
+              .id('chat-starter-focused-layer')
+              .width('100%')
+              .height('100%')
+              .scrollBar(BarState.Off)
+              .align(Alignment.Top)
+              .transition(this.stageTransition())
+          } else if (this.deckState === 'expanded') {
+            Scroll() {
+              Column() {
+                Column({ space: 12 }) {
+                  ForEach(this.cards, (card: XopcStarterCard) => {
+                    this.starterCardView(card, true)
+                  }, (card: XopcStarterCard): string => card.id)
+
+                  Column({ space: 10 }) {
+                    Text($r('app.string.chat_starter_hard_stop', this.cards.length))
+                      .fontSize(13)
+                      .lineHeight(18)
+                      .fontColor(this.colors.tertiary)
+                      .textAlign(TextAlign.Center)
+                      .width('100%')
+
+                    Button({ type: ButtonType.Normal }) {
+                      Row({ space: 6 }) {
+                        if (this.refreshing) {
+                          LoadingProgress().width(16).height(16).color(this.colors.secondary)
+                        } else {
+                          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                            .fontSize(15)
+                            .fontColor([this.colors.secondary])
+                        }
+                        Text(this.refreshing
+                          ? $r('app.string.chat_starter_refreshing')
+                          : $r('app.string.chat_starter_refresh'))
+                          .fontSize(14)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(this.colors.secondary)
+                      }
+                    }
+                      .id('chat-starter-refresh')
+                      .height(XOPC_BUTTON_HEIGHT_MD)
+                      .padding({ left: 18, right: 18 })
+                      .backgroundColor(this.colors.panel)
+                      .borderRadius(XOPC_RADIUS_PILL)
+                      .enabled(!this.refreshing)
+                      .clickEffect(xopcClickEffect())
+                      .onClick((): void => { this.onRefresh(); })
+                  }
+                    .id('chat-starter-hard-stop-footer')
+                    .width('100%')
+                    .padding({ top: 10, bottom: 4 })
+                    .alignItems(HorizontalAlign.Center)
+                }
+                  .width('100%')
+                  .constraintSize({ maxWidth: 520 })
+              }
+                .width('100%')
+                .constraintSize({ minHeight: this.deckViewportHeight })
+                .justifyContent(FlexAlign.Center)
+                .alignItems(HorizontalAlign.Center)
+                .padding({
+                  left: XOPC_PAGE_PADDING_X,
+                  right: XOPC_PAGE_PADDING_X,
+                  top: 12,
+                  bottom: Math.max(20, this.bottomClearance + 8),
+                })
+            }
+              .id('chat-starter-expanded-deck')
+              .width('100%')
+              .height('100%')
+              .scrollBar(BarState.Off)
+              .align(Alignment.Top)
+              .transition(this.stageTransition())
+          }
+        }
+          .width('100%')
+          .layoutWeight(1)
+          .onSizeChange((_before: SizeOptions, after: SizeOptions): void => {
+            this.deckViewportHeight = Number(after.height ?? 0);
+          })
       }
+        .width('100%')
+        .height('100%')
 
       Column()
         .id('chat-starter-evidence-sheet-host')
@@ -615,6 +663,6 @@ export struct XopcChatStarterDeck {
     }
       .width('100%')
       .height('100%')
-      .transition(xopcFadeTransition(XOPC_MOTION_MICRO_MS, this.layout.reduceMotion))
+      .backgroundColor(this.colors.chat.canvas)
   }
 }

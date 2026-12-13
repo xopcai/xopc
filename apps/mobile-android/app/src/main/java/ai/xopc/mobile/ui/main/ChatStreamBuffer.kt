@@ -256,6 +256,126 @@ internal class ChatStreamBuffer {
   fun clear() { pending.clear() }
 }
 
+/** Smooths uneven LLM/network delta bursts into a steady, grapheme-safe reveal cadence. */
+internal class AdaptiveStreamPacer(initialLength: Int = 0) {
+  var targetLength: Int = initialLength.coerceAtLeast(0)
+    private set
+  private var lastArrivalMs: Long? = null
+  private var lastDrainMs: Long? = null
+  private var arrivalRate: Double = 36.0
+  private var outputRate: Double = 36.0
+  private var carry: Double = 0.0
+
+  fun reset(length: Int) {
+    targetLength = length.coerceAtLeast(0)
+    lastArrivalMs = null
+    lastDrainMs = null
+    arrivalRate = 36.0
+    outputRate = 36.0
+    carry = 0.0
+  }
+
+  fun observe(nextLength: Int, nowMs: Long) {
+    val clamped = nextLength.coerceAtLeast(0)
+    if (clamped < targetLength) {
+      reset(clamped)
+      return
+    }
+    val added = clamped - targetLength
+    if (added <= 0) return
+    val previousArrival = lastArrivalMs
+    if (previousArrival != null) {
+      val elapsedMs = (nowMs - previousArrival).coerceAtLeast(16L).toDouble()
+      val sample = minOf(360.0, added * 1000.0 / elapsedMs)
+      arrivalRate = maxOf(20.0, arrivalRate * 0.85 + sample * 0.15)
+    }
+    targetLength = clamped
+    lastArrivalMs = nowMs
+    if (lastDrainMs == null) lastDrainMs = nowMs
+  }
+
+  fun nextLength(displayedLength: Int, text: String, nowMs: Long, streamEnded: Boolean): Int {
+    val target = text.length
+    val displayed = displayedLength.coerceIn(0, target)
+    val backlog = target - displayed
+    if (backlog <= 0) {
+      lastDrainMs = null
+      carry = 0.0
+      return target
+    }
+
+    val rawElapsed = lastDrainMs?.let { (nowMs - it).toDouble() } ?: 24.0
+    val elapsedMs = if (rawElapsed > 80.0) 24.0 else rawElapsed.coerceIn(12.0, 48.0)
+    lastDrainMs = nowMs
+
+    val targetRate = if (streamEnded) {
+      maxOf(56.0, arrivalRate * 1.25, backlog / 0.22)
+    } else {
+      maxOf(32.0, arrivalRate, backlog / 0.36)
+    }
+    val tauMs = if (streamEnded) 70.0 else 120.0
+    outputRate += (targetRate - outputRate) * (1.0 - kotlin.math.exp(-elapsedMs / tauMs))
+
+    val credit = carry + outputRate * (elapsedMs / 1000.0)
+    var step = kotlin.math.floor(credit).toInt()
+    if (step < 1 && elapsedMs >= 24.0) step = 1
+    val candidate = (displayed + step).coerceAtMost(target)
+    val next = graphemeBoundary(text, candidate, displayed)
+    carry = (credit - (next - displayed)).coerceAtLeast(0.0)
+    if (next >= target) {
+      lastDrainMs = null
+      carry = 0.0
+    }
+    return next
+  }
+
+  companion object {
+    const val SNAPSHOT_BYPASS_THRESHOLD = 240
+    const val OPENING_REVEAL_CHARS = 4
+
+    fun initialDisplayLength(text: String, isLiveConversation: Boolean, revealAnswer: Boolean): Int {
+      if (text.isEmpty()) return 0
+      val shouldOpenGradually = if (isLiveConversation) {
+        text.length <= SNAPSHOT_BYPASS_THRESHOLD
+      } else {
+        revealAnswer
+      }
+      if (!shouldOpenGradually) return text.length
+      return graphemeBoundary(text, minOf(text.length, OPENING_REVEAL_CHARS), 0)
+    }
+
+    fun graphemeBoundary(text: String, desired: Int, floorIndex: Int = 0): Int {
+      if (desired <= 0) return 0
+      if (desired >= text.length) return text.length
+      val iterator = java.text.BreakIterator.getCharacterInstance()
+      iterator.setText(text)
+      if (iterator.isBoundary(desired)) return desired
+      val following = iterator.following(desired)
+      if (following != java.text.BreakIterator.DONE && following > floorIndex) return following
+      val preceding = iterator.preceding(desired)
+      return if (preceding != java.text.BreakIterator.DONE && preceding > floorIndex) preceding else text.length
+    }
+
+    fun commitIntervalMs(text: String): Long {
+      val tail = if (text.length > 4096) text.takeLast(4096) else text
+      var fenceCount = 0
+      var hasTableSeparator = false
+      for (line in tail.lineSequence()) {
+        val trimmed = line.trim()
+        if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+          fenceCount++
+        } else if (!hasTableSeparator && '|' in trimmed && "---" in trimmed &&
+          trimmed.all { it == '|' || it == '-' || it == ':' || it == ' ' || it == '\t' }) {
+          hasTableSeparator = true
+        }
+      }
+      if (hasTableSeparator) return 56L
+      if (fenceCount % 2 == 1 || text.length >= 4096) return 40L
+      return 24L
+    }
+  }
+}
+
 internal fun chatPresentationMessages(history: List<ConversationMessage>, live: List<ConversationMessage>): List<ConversationMessage> {
   val saved = history.flatMapTo(hashSetOf()) { it.sourceIds }
   val rows = history.filter { it.role != "assistant" || it.text.isNotBlank() || it.media.isNotEmpty() ||

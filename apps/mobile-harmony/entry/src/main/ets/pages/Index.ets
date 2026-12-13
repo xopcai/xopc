@@ -8,6 +8,7 @@ import { XopcHomeView } from '../view/HomeView';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { readMobilePairingInvitation } from '../common/protocol';
+import { decodePairingQrFromImageUri, pickLocalPairingQrImageUri } from '../service/pairingQrImage';
 import { XopcSettingsView } from '../view/SettingsView';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { voiceCall, XopcVoiceCall } from '../service/voiceCall';
@@ -31,6 +32,7 @@ struct XopcIndex {
   @Local manualEntry: boolean = false;
   @Local showHelp: boolean = false;
   @Local scanning: boolean = false;
+  @Local scanningImage: boolean = false;
   @Local contentHeight: number = 0;
   @Local viewportWidth: number = 0;
   @Local viewportHeight: number = 0;
@@ -94,7 +96,7 @@ struct XopcIndex {
   }
 
   private backFromGatewayFlow(): void {
-    if (this.connection.busy || this.scanning) return;
+    if (this.connection.busy || this.scanning || this.scanningImage) return;
     if (this.connection.gatewayPage === 'add') {
       if (this.manualEntry || this.showHelp) this.closeSecondary(); else void this.connection.cancel();
     } else {
@@ -111,13 +113,14 @@ struct XopcIndex {
     if (error.includes('EXPIRED')) return $r('app.string.pair_error_expired');
     if (error.includes('REJECTED')) return $r('app.string.pair_error_rejected');
     if (error.includes('IDENTITY') || error.includes('SIGNATURE')) return $r('app.string.pair_error_identity');
+    if (error.includes('QR_IMAGE_NOT_FOUND')) return $r('app.string.pair_error_qr_image');
     if (error.includes('INVITATION') || error.includes('INVALID_URL') || error.includes('INVALID_ORIGIN')) return $r('app.string.pair_error_link');
     if (error.includes('SCAN') || error.includes('PERMISSION')) return $r('app.string.pair_error_camera');
     return $r('app.string.pair_error_retry');
   }
 
   private async scan(): Promise<void> {
-    if (this.scanning || this.connection.busy) return;
+    if (this.scanning || this.scanningImage || this.connection.busy) return;
     if (!canIUse('SystemCapability.Multimedia.Scan.ScanBarcode')) { this.connection.errorMessage = 'SCAN_UNAVAILABLE'; return; }
     this.scanning = true; this.connection.errorMessage = ''; this.invitationEditor.stopEditing();
     try {
@@ -136,6 +139,31 @@ struct XopcIndex {
     } catch (error) {
       if ((error as BusinessError).code !== 1000500002) this.connection.errorMessage = (error as Error).message;
     } finally { this.scanning = false; }
+  }
+
+  private async scanFromLocalImage(): Promise<void> {
+    if (this.scanning || this.scanningImage || this.connection.busy) return;
+    this.scanningImage = true; this.connection.errorMessage = ''; this.invitationEditor.stopEditing();
+    try {
+      const context = this.getUIContext().getHostContext();
+      if (!context) return;
+      const uri = await pickLocalPairingQrImageUri(context);
+      if (!uri) return;
+      const decoded = await decodePairingQrFromImageUri(context, uri);
+      if (!decoded) {
+        this.connection.errorMessage = 'QR_IMAGE_NOT_FOUND';
+        return;
+      }
+      readMobilePairingInvitation(decoded, Date.now());
+      this.invitation = decoded;
+      // Pairing credentials must not appear in logs or toasts.
+      await this.connection.connect(this.invitation);
+    } catch (error) {
+      const code = (error as BusinessError).code;
+      if (code !== 1000500002) {
+        this.connection.errorMessage = (error as Error).message || 'QR_IMAGE_NOT_FOUND';
+      }
+    } finally { this.scanningImage = false; }
   }
 
   @Builder
@@ -158,7 +186,7 @@ struct XopcIndex {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.slider_horizontal_2')).fontSize(22).fontColor([this.colors.secondary])
         }.id('open-settings').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
-          .accessibilityText($r('app.string.settings')).enabled(!this.connection.busy && !this.scanning)
+          .accessibilityText($r('app.string.settings')).enabled(!this.connection.busy && !this.scanning && !this.scanningImage)
           .onClick((): void => { this.invitationEditor.stopEditing(); this.showSettings = true; })
       }
     }.width('100%').height(56).padding({ left: 24, right: 16 })
@@ -214,12 +242,22 @@ struct XopcIndex {
             Text($r('app.string.pair_scan')).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.onAccent)
           }.justifyContent(FlexAlign.Center).width('100%')
         }.id('pairing-scan').height(52).width('100%').borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16)).backgroundColor(this.colors.accent)
-          .enabled(!this.scanning).accessibilityText($r('app.string.pair_scan')).onClick((): void => { this.scan(); })
+          .enabled(!this.scanning && !this.scanningImage).accessibilityText($r('app.string.pair_scan')).onClick((): void => { this.scan(); })
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.picture')).fontSize(20).fontColor([this.colors.foreground])
+            Text(this.scanningImage ? $r('app.string.pair_scanning_image') : $r('app.string.pair_scan_image'))
+              .fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+          }.justifyContent(FlexAlign.Center).width('100%')
+        }.id('pairing-scan-image').height(48).width('100%').borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
+          .backgroundColor(this.colors.panel)
+          .enabled(!this.scanning && !this.scanningImage).accessibilityText($r('app.string.pair_scan_image'))
+          .onClick((): void => { void this.scanFromLocalImage(); })
         Button($r('app.string.pair_manual')).id('pairing-manual').height(48).width('100%').fontSize(15)
-          .backgroundColor(Color.Transparent).fontColor(this.colors.secondary).enabled(!this.scanning)
+          .backgroundColor(Color.Transparent).fontColor(this.colors.secondary).enabled(!this.scanning && !this.scanningImage)
           .onClick((): void => { this.manualEntry = true; this.connection.errorMessage = ''; })
         Button($r('app.string.pair_help')).id('pairing-help').height(44).width('100%').fontSize(14)
-          .backgroundColor(Color.Transparent).fontColor(this.colors.tertiary).enabled(!this.scanning)
+          .backgroundColor(Color.Transparent).fontColor(this.colors.tertiary).enabled(!this.scanning && !this.scanningImage)
           .onClick((): void => { this.showHelp = true; this.connection.errorMessage = ''; })
       }
       Text($r('app.string.pair_requirement')).fontSize(12).fontColor(this.colors.tertiary).textAlign(TextAlign.Center)

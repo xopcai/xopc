@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct StreamingMarkdownText: View {
+    private static let syncParseLimitUTF16 = 4096
+
     let source: String
     let streaming: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -9,50 +11,105 @@ struct StreamingMarkdownText: View {
     @State private var suffix = AttributedString()
     @State private var rendered = ""
     @State private var renderedCount = 0
+    @State private var parsedSource: String?
+    @State private var pendingSource: String?
+    @State private var parseTask: Task<Void, Never>?
     @State private var tailAlpha = 1.0
 
     var body: some View {
-        Text("\(Text(prefix))\(Text(suffix).foregroundStyle(.primary.opacity(tailAlpha)))")
-            .task(id: source) {
-                let text = source
-                let parse = Task.detached(priority: .userInitiated) {
-                    let parsed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-                        ?? AttributedString(text)
-                    let plain = String(parsed.characters)
-                    return (parsed, plain, plain.count, text.utf16.count <= 8192)
-                }
-                let (parsed, next, count, bounded) = await withTaskCancellationHandler { await parse.value } onCancel: { parse.cancel() }
+        let initialFallback: AttributedString? = if parsedSource == nil, source.utf16.count <= Self.syncParseLimitUTF16 {
+            Self.parseInline(source).parsed
+        } else {
+            nil
+        }
+        Group {
+            if let initialFallback {
+                Text(initialFallback)
+            } else {
+                Text("\(Text(prefix))\(Text(suffix).foregroundStyle(.primary.opacity(tailAlpha)))")
+            }
+        }
+        .onChange(of: source, initial: true) { _, next in
+            updateInline(for: next)
+        }
+        .onDisappear {
+            parseTask?.cancel()
+            parseTask = nil
+        }
+        .onChange(of: streaming) {
+            if !streaming {
+                tailAlpha = 1
+            }
+        }
+        .onChange(of: reduceMotion) {
+            if reduceMotion {
+                tailAlpha = 1
+            }
+        }
+        .onChange(of: scenePhase) {
+            if scenePhase != .active {
+                tailAlpha = 1
+            }
+        }
+    }
+
+    private struct ParsedInline: Sendable {
+        let parsed: AttributedString
+        let plain: String
+        let count: Int
+        let bounded: Bool
+    }
+
+    private nonisolated static func parseInline(_ text: String) -> ParsedInline {
+        let parsed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+        let plain = String(parsed.characters)
+        return ParsedInline(parsed: parsed, plain: plain, count: plain.count, bounded: text.utf16.count <= 8192)
+    }
+
+    private func updateInline(for text: String) {
+        guard text != parsedSource else { return }
+        if text.utf16.count <= Self.syncParseLimitUTF16 {
+            parseTask?.cancel()
+            parseTask = nil
+            pendingSource = nil
+            let result = Self.parseInline(text)
+            commit(parsed: result.parsed, plain: result.plain, count: result.count, bounded: result.bounded, rawSource: text)
+            return
+        }
+        pendingSource = text
+        guard parseTask == nil else { return }
+        parseTask = Task { @MainActor in
+            defer { parseTask = nil }
+            while !Task.isCancelled, let candidate = pendingSource {
+                pendingSource = nil
+                let result = await Task.detached(priority: .userInitiated) {
+                    Self.parseInline(candidate)
+                }.value
                 guard !Task.isCancelled else { return }
-                let added = count - renderedCount
-                let fade = bounded && streaming && !reduceMotion && scenePhase == .active && !rendered.isEmpty &&
-                    next.hasPrefix(rendered) && (1 ... 256).contains(added)
-                if fade {
-                    let split = parsed.characters.index(parsed.startIndex, offsetBy: renderedCount)
-                    prefix = AttributedString(parsed[..<split]); suffix = AttributedString(parsed[split...])
-                } else {
-                    prefix = parsed; suffix = AttributedString()
-                }
-                rendered = next
-                renderedCount = count
-                tailAlpha = fade ? 0.45 : 1
-                if fade {
-                    MobileMotion.perform(MobileMotion.exitDuration, reduceMotion: reduceMotion) { tailAlpha = 1 }
-                }
+                commit(parsed: result.parsed, plain: result.plain, count: result.count, bounded: result.bounded, rawSource: candidate)
             }
-            .onChange(of: streaming) {
-                if !streaming {
-                    tailAlpha = 1
-                }
-            }
-            .onChange(of: reduceMotion) {
-                if reduceMotion {
-                    tailAlpha = 1
-                }
-            }
-            .onChange(of: scenePhase) {
-                if scenePhase != .active {
-                    tailAlpha = 1
-                }
-            }
+        }
+    }
+
+    private func commit(parsed: AttributedString, plain next: String, count: Int, bounded: Bool, rawSource: String) {
+        let added = count - renderedCount
+        let fade = bounded && streaming && !reduceMotion && scenePhase == .active && !rendered.isEmpty
+            && next.hasPrefix(rendered) && (1 ... 256).contains(added) && renderedCount <= count
+        if fade {
+            let split = parsed.characters.index(parsed.startIndex, offsetBy: renderedCount)
+            prefix = AttributedString(parsed[..<split])
+            suffix = AttributedString(parsed[split...])
+        } else {
+            prefix = parsed
+            suffix = AttributedString()
+        }
+        rendered = next
+        renderedCount = count
+        parsedSource = rawSource
+        tailAlpha = fade ? 0.45 : 1
+        if fade {
+            MobileMotion.perform(MobileMotion.exitDuration, reduceMotion: reduceMotion) { tailAlpha = 1 }
+        }
     }
 }
