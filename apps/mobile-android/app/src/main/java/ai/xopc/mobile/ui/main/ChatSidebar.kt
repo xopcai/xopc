@@ -372,6 +372,7 @@ internal fun ChatSidebar(
 
       if (actionError != null) XopcInlineBanner(actionError, tone = XopcBannerTone.Danger)
       var inboxCollapsed by remember { mutableStateOf(false) }
+      var pinnedExpanded by remember { mutableStateOf(false) }
       val activeProjectId = remember(selectedConversationId, recentRows, sidebarDisplay) {
         selectedConversationId?.let { id ->
           recentRows.firstOrNull { it.id == id }?.projectId
@@ -427,13 +428,16 @@ internal fun ChatSidebar(
           val pinned = sidebarDisplay.pinnedSessions.filterNot { it.id in hiddenConversationIds }
           val pinnedIds = pinned.mapTo(mutableSetOf()) { it.id }
           if (pinned.isNotEmpty()) {
+            val pinnedSlice = SidebarPreferencesStore.resolvePinnedVisibility(
+              pinned, selectedConversationId, pinnedExpanded,
+            ) { it.id }
             item("pinned-heading") {
               SidebarSectionHeaderRow(
                 title = stringResource(R.string.conversations_pinned),
                 trailing = { SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions) },
               )
             }
-            items(pinned, key = { "pin:${it.id}" }) { row ->
+            items(pinnedSlice.visibleItems, key = { "pin:${it.id}" }) { row ->
               SidebarConversationRow(
                 row, row.id == selectedConversationId, menuId == row.id,
                 unreadByConversation[row.id], hasUnreadSummary, canDelete(row),
@@ -441,6 +445,34 @@ internal fun ChatSidebar(
                 onOpen = onRecent, onMenuChange = { if (it) menuId = row.id else if (menuId == row.id) menuId = null },
                 onAction = { if (it == SidebarConversationAction.Delete) deleteTarget = row else onConversationAction(it, row) },
               )
+            }
+            if (pinnedSlice.canToggle) {
+              item("pinned-toggle") {
+                Row(
+                  Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 34.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(role = Role.Button) { pinnedExpanded = !pinnedExpanded }
+                    .padding(horizontal = 10.dp)
+                    .testTag("chat-sidebar-pinned-toggle"),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Icon(
+                    painterResource(R.drawable.action_chevron_down),
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp).graphicsLayer { rotationZ = if (pinnedSlice.showLess) 180f else 0f },
+                    tint = scheme.onSurfaceVariant,
+                  )
+                  Text(
+                    if (pinnedSlice.showLess) stringResource(R.string.sidebar_show_less)
+                    else stringResource(R.string.sidebar_show_more_count, pinnedSlice.remainingCount),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                  )
+                }
+              }
             }
             item("pinned-divider") { HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) }
           }
@@ -635,13 +667,16 @@ internal fun ChatSidebar(
           val pinned = recentRows.filter { it.status == "pinned" }
           val unpinned = recentRows.filterNot { it.status == "pinned" }
           if (pinned.isNotEmpty()) {
+            val pinnedSlice = SidebarPreferencesStore.resolvePinnedVisibility(
+              pinned, selectedConversationId, pinnedExpanded,
+            ) { it.id }
             item("pinned-heading") {
               SidebarSectionHeaderRow(
                 title = stringResource(R.string.conversations_pinned),
                 trailing = { SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions) },
               )
             }
-            items(pinned, key = { it.id }) { row ->
+            items(pinnedSlice.visibleItems, key = { it.id }) { row ->
               SidebarConversationRow(
                 row, row.id == selectedConversationId, menuId == row.id,
                 unreadByConversation[row.id], hasUnreadSummary, canDelete(row),
@@ -649,6 +684,34 @@ internal fun ChatSidebar(
                 onOpen = onRecent, onMenuChange = { if (it) menuId = row.id else if (menuId == row.id) menuId = null },
                 onAction = { if (it == SidebarConversationAction.Delete) deleteTarget = row else onConversationAction(it, row) },
               )
+            }
+            if (pinnedSlice.canToggle) {
+              item("pinned-toggle") {
+                Row(
+                  Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 34.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(role = Role.Button) { pinnedExpanded = !pinnedExpanded }
+                    .padding(horizontal = 10.dp)
+                    .testTag("chat-sidebar-pinned-toggle"),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Icon(
+                    painterResource(R.drawable.action_chevron_down),
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp).graphicsLayer { rotationZ = if (pinnedSlice.showLess) 180f else 0f },
+                    tint = scheme.onSurfaceVariant,
+                  )
+                  Text(
+                    if (pinnedSlice.showLess) stringResource(R.string.sidebar_show_less)
+                    else stringResource(R.string.sidebar_show_more_count, pinnedSlice.remainingCount),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                  )
+                }
+              }
             }
             item("pinned-divider") { HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) }
           }

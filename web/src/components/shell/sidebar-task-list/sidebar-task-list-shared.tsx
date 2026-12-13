@@ -77,6 +77,7 @@ export const OLDER_SESSION_PREVIEW_LIMIT = 4;
 export const PROJECT_LIMIT = 12;
 export const PROJECT_PREVIEW_LIMIT = 5;
 export const PROJECT_DEFAULT_VISIBLE_LIMIT = 3;
+export const PINNED_DEFAULT_VISIBLE_LIMIT = 5;
 export const DEFAULT_EXPANDED_PROJECT_COUNT = 2;
 export const SIDEBAR_STALE_DAYS = 60;
 export const SIDEBAR_LOAD_MORE_THRESHOLD_PX = 100;
@@ -166,6 +167,30 @@ export function isProjectCollapsed(
   if (state.expanded.has(projectId)) return false;
   if (activeProjectId && projectId === activeProjectId) return false;
   return index >= DEFAULT_EXPANDED_PROJECT_COUNT;
+}
+
+export function resolvePinnedVisibility<T extends { key: string }>(
+  sessions: readonly T[],
+  activeConversationId: string | undefined,
+  isExpanded: boolean,
+  defaultLimit: number = PINNED_DEFAULT_VISIBLE_LIMIT,
+): {
+  visibleSessions: T[];
+  remainingCount: number;
+  canToggle: boolean;
+  showLess: boolean;
+} {
+  const activeIndex = activeConversationId
+    ? sessions.findIndex((session) => session.key === activeConversationId)
+    : -1;
+  const previewLimit = activeIndex >= 0
+    ? Math.max(defaultLimit, activeIndex + 1)
+    : defaultLimit;
+  const visibleSessions = isExpanded ? [...sessions] : sessions.slice(0, previewLimit);
+  const remainingCount = Math.max(0, sessions.length - visibleSessions.length);
+  const canToggle = sessions.length > previewLimit;
+  const showLess = isExpanded && canToggle;
+  return { visibleSessions, remainingCount, canToggle, showLess };
 }
 
 export function readSessionViewOrder(): SessionView[] {
