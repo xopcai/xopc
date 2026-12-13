@@ -143,17 +143,17 @@ struct AssistantOverview: View {
     }
 
     @ViewBuilder private var tasks: some View {
-        HStack {
-            Spacer()
+        HStack(spacing: 10) {
             Button {
                 handoffToChat(AssistantOverviewDrafts.newTask(locale: locale))
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     Image(systemName: "plus")
                         .font(.caption.weight(.semibold))
                         .accessibilityHidden(true)
                     Text("新建")
                         .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
                 }
                 .foregroundStyle(mobileTheme.action)
                 .padding(.horizontal, 14)
@@ -161,6 +161,7 @@ struct AssistantOverview: View {
             }
             .buttonStyle(MobilePressStyle(radius: mobileTheme.corner(18), restingBackground: mobileTheme.active))
             .accessibilityIdentifier("assistant-overview-new-task")
+            Spacer()
         }
         .padding(.top, 4)
 

@@ -812,6 +812,7 @@ export struct XopcChatView {
   private optionsId: string = '';
   private editor: TextAreaController = new TextAreaController();
   private focusComposerOnMount: boolean = false;
+  private pendingCaretOffset: number = -1;
   private appliedFocusRevision: number = 0;
   private composerFocusAttempts: number = 0;
   private composerFocusTimer: number = -1;
@@ -1568,6 +1569,7 @@ export struct XopcChatView {
     if (this.requestedId === this.chat.selectedId) return;
     this.chat.taskId = this.taskId;
     this.dismissComposer(); this.sheetOpen = false; this.scheduleSheetOpen = false; this.scheduleSheetPrefill = undefined;
+    this.pendingCaretOffset = -1;
     this.resetMessagePosition(true);
     this.saveDraft(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.showVoice = false;
     this.options.dispose(); this.context.dispose(); this.prompt.dispose(); this.scheduleVm.dispose();
@@ -1763,7 +1765,11 @@ export struct XopcChatView {
     const submission = this.draftIntake.consume(this.chat.selectedId);
     if (!submission) return;
     this.showVoice = false;
-    this.draft = submission.text; this.refs = submission.refs; this.cursor = submission.text.length;
+    const nextCaret = submission.caretOffset !== undefined && Number.isFinite(submission.caretOffset)
+      ? Math.max(0, Math.min(Math.trunc(submission.caretOffset), submission.text.length))
+      : submission.text.length;
+    this.draft = submission.text; this.refs = submission.refs; this.cursor = nextCaret;
+    this.pendingCaretOffset = submission.caretOffset !== undefined ? nextCaret : -1;
     this.saveDraft();
     this.focusComposerOnMount = true;
     this.focusMountedComposer();
@@ -1785,6 +1791,7 @@ export struct XopcChatView {
       if (this.focusedStarterCard) this.completeFocusedStarterOnSend();
       this.followAfterSend();
       if (this.draft === text) this.draft = '';
+      this.pendingCaretOffset = -1;
       if (this.attachments === files) this.attachments = [];
       if (this.refs === refs) this.refs = [];
       this.palette.close(); this.saveDraft(); this.setPanel(false);
@@ -1967,9 +1974,14 @@ export struct XopcChatView {
     this.composerFocusTimer = setTimeout((): void => {
       if (this.visible && !this.disposed && !this.showVoice && !this.sheetOpen && !this.panelOpen) {
         try {
+          const pending = this.pendingCaretOffset;
+          const targetOffset = pending >= 0
+            ? capabilityDisplayOffset(this.draftPresentation, Math.max(0, Math.min(pending, this.draft.length)))
+            : this.draftPresentation.text.length;
           this.getUIContext().getFocusController().requestFocus('chat-composer');
-          this.editor.caretPosition(this.draftPresentation.text.length);
+          this.editor.caretPosition(targetOffset);
           this.focusComposerOnMount = false; this.composerFocusAttempts = 0;
+          if (pending >= 0 && this.composerFocused) this.pendingCaretOffset = -1;
         } catch (_) {
           this.composerFocusAttempts++;
           if (this.composerFocusAttempts < 4) this.focusMountedComposer();
@@ -2925,8 +2937,19 @@ export struct XopcChatView {
               .onAppear((): void => { this.focusMountedComposer(); })
               .onEditChange((editing: boolean): void => {
                 this.composerFocused = editing;
-                if (editing) this.setPanel(false);
-                else this.draftComposing = false;
+                if (editing) {
+                  this.setPanel(false);
+                  if (this.pendingCaretOffset >= 0) {
+                    const target = capabilityDisplayOffset(
+                      this.draftPresentation,
+                      Math.max(0, Math.min(this.pendingCaretOffset, this.draft.length)),
+                    );
+                    this.pendingCaretOffset = -1;
+                    this.editor.caretPosition(target);
+                  }
+                } else {
+                  this.draftComposing = false;
+                }
               })
               .onWillChange((change: EditableTextChangeValue): boolean => {
                 this.draftChange = change.options;

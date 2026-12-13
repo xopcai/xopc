@@ -117,6 +117,7 @@ import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { XopcProgressViewModel } from '../viewmodel/homeViewModel';
 import { accessibility } from '@kit.AccessibilityKit';
 import { chatDraftIntake } from '../service/chatDraftIntake';
+import { resolveAssistantPromptCaretOffset } from '../model/assistantOverview';
 import {
   XopcBrandLoading,
   XOPC_DOCK_FADE_HEIGHT_VP,
@@ -963,7 +964,7 @@ export struct XopcHomeView {
   private draftInAdaChat(prompt: string): void {
     const conversationId = this.assistant.record?.conversationId || this.adaConversationId;
     if (conversationId && prompt) {
-      chatDraftIntake.stage(conversationId, prompt, []);
+      chatDraftIntake.stage(conversationId, prompt, [], resolveAssistantPromptCaretOffset(prompt));
     }
     this.switchToAdaRoot();
     this.adaFocusRevision++;

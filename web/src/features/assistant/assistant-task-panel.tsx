@@ -2,7 +2,6 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { CalendarClock, CircleCheck, Clock3, Compass, Files, ListTodo, Paperclip, Pencil, Plus, ShieldCheck } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 
-import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SlidingTabList } from '@/components/ui/sliding-tab-list';
 import { attachmentFromDeliverable } from '@/features/chat/attachments/attachment-utils-core';
@@ -45,6 +44,8 @@ import {
 
 const rowClass = 'flex min-w-0 items-start gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent';
 const rowIconClass = 'mt-0.5 grid size-5 shrink-0 place-items-center text-fg-muted';
+const createActionBarClass = 'mb-3 flex flex-wrap items-center gap-1.5 px-1';
+const createActionPillClass = 'inline-flex min-h-8 items-center gap-1.5 rounded-full bg-surface-inset px-3 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 type PersonalTab = 'tasks' | 'following' | 'deliverables';
 
 function groupTasksByDate(items: AssistantWorkItem[], zh: boolean) {
@@ -290,17 +291,16 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
     </SlidingTabList>
     <div ref={listRef} hidden={!tasksVisible} role="tabpanel" id={`${panelId}-tasks`} aria-labelledby={`${panelId}-tasks-tab`}
       className="personal-panel-stagger personal-panel-stagger-4 min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-2 [scrollbar-gutter:stable] sm:px-6">
-      <div className="mb-3 flex items-center justify-end">
-        <Button
+      <div className={createActionBarClass}>
+        <button
           type="button"
-          variant="ghost"
-          className="h-8 gap-1 rounded-full px-3 text-xs text-fg-muted hover:text-fg"
           disabled={scope === 'new'}
           onClick={() => handleChatPrompt(assistantTaskCreatePrompt(zh))}
+          className={createActionPillClass}
         >
-          <Plus className="size-3.5" aria-hidden />
+          <Plus className="size-3.5 text-fg-muted" aria-hidden />
           {zh ? '新建任务' : 'New task'}
-        </Button>
+        </button>
       </div>
       {!data && !error && !mainPrompt ? <div className="space-y-2" aria-label={zh ? '正在读取任务' : 'Loading tasks'}>{[0, 1, 2].map(key => <Skeleton key={key} className="h-14 rounded-xl" />)}</div> : null}
       {error ? <p role="alert" className="px-3 pb-3 text-sm text-fg-muted">{zh ? '暂时无法更新任务。' : 'Could not update tasks.'} <button type="button" className="text-accent-fg underline" onClick={() => void mutate()}>{zh ? '重试' : 'Try again'}</button></p> : null}
@@ -344,12 +344,12 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
     </div>
     <div hidden={!followingVisible} role="tabpanel" id={`${panelId}-following`} aria-labelledby={`${panelId}-following-tab`}
       className="personal-panel-stagger personal-panel-stagger-4 min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-2 [scrollbar-gutter:stable] sm:px-6">
-      <div className="mb-3 flex flex-wrap items-center gap-1.5 px-1">
+      <div className={createActionBarClass}>
         <button
           type="button"
           disabled={scope === 'new'}
           onClick={() => handleChatPrompt(assistantFollowUpCreatePrompt(zh))}
-          className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-surface-inset px-3 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className={createActionPillClass}
         >
           <Plus className="size-3.5 text-fg-muted" aria-hidden />
           {zh ? '新增跟进' : 'New follow-up'}
@@ -358,7 +358,7 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
           type="button"
           disabled={scope === 'new'}
           onClick={() => handleChatPrompt(assistantScheduleCreatePrompt(zh))}
-          className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-surface-inset px-3 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className={createActionPillClass}
         >
           <CalendarClock className="size-3.5 text-fg-muted" aria-hidden />
           {zh ? '新增定时' : 'New schedule'}

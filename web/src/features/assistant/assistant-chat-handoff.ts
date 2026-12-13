@@ -56,6 +56,23 @@ export function assistantFollowingStarterChips(zh: boolean): readonly string[] {
       ];
 }
 
+const EMPTY_PLACEHOLDER_PAIRS = ['「」', '""'] as const;
+
+/**
+ * Returns the caret offset inside the first empty quote pair (e.g. `「」` or `""`)
+ * so the user can type immediately where content is expected.
+ */
+export function resolveAssistantPromptCaretOffset(prompt: string): number | undefined {
+  let earliest = -1;
+  for (const pair of EMPTY_PLACEHOLDER_PAIRS) {
+    const index = prompt.indexOf(pair);
+    if (index >= 0 && (earliest < 0 || index < earliest)) {
+      earliest = index;
+    }
+  }
+  return earliest >= 0 ? earliest + 1 : undefined;
+}
+
 /**
  * Hands off creation or adjustment directly into Ada's main chat composer,
  * closing the side panel when requested so the user stays in one chat flow.
@@ -64,10 +81,12 @@ export function handoffToAssistantChat(
   prompt: string,
   scope: string,
   onClosePanel?: () => void,
+  caretOffset = resolveAssistantPromptCaretOffset(prompt),
 ): void {
   onClosePanel?.();
   dispatchFillChatComposer(prompt, undefined, undefined, {
     conversationId: scope && scope !== 'new' ? scope : undefined,
     replace: true,
+    caretOffset,
   });
 }
