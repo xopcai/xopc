@@ -77,6 +77,12 @@ import {
   buildWelcomeSpotlight,
   type WelcomeSuggestionSelection,
 } from '@/features/chat/welcome/welcome-suggestions';
+import {
+  useExternalRuntimesFast,
+  useQuickConnectExternalRuntime,
+} from '@/features/settings/agents/use-external-runtimes-discovery';
+import { probeExternalAgentRuntime } from '@/features/settings/agents-admin-api';
+import type { ExternalAgentKind } from '@/features/settings/types/agent-gateway';
 import { useAssistantUnread } from '@/features/assistant/use-assistant-unread';
 import { folderDisplayName } from '@/features/fs/directory-path-utils';
 import { useTaskDetail } from '@/features/tasks/use-task-detail';
@@ -296,6 +302,35 @@ export function ChatPage({
     navigate,
     m,
   });
+
+  const showComposerAgentSelector = !embedded && !personal && !automationWorkspace && !agentSetup && !taskId && agents.showChatAgentSelector;
+  const { installedKinds: installedExternalKinds } = useExternalRuntimesFast(showComposerAgentSelector);
+  const {
+    connectingKind: connectingExternalKind,
+    connect: quickConnectExternalRuntime,
+  } = useQuickConnectExternalRuntime();
+  const connectableExternalKinds = useMemo<ExternalAgentKind[]>(() => {
+    const connectedKinds = new Set(
+      agents.selectableAgents
+        .map((item) => item.execution)
+        .filter((kind): kind is ExternalAgentKind => Boolean(kind)),
+    );
+    return installedExternalKinds.filter((kind) => !connectedKinds.has(kind));
+  }, [agents.selectableAgents, installedExternalKinds]);
+
+  const handleQuickConnectExternalAgent = useCallback(async (kind: ExternalAgentKind) => {
+    try {
+      const result = await quickConnectExternalRuntime(kind);
+      const probe = await probeExternalAgentRuntime({ kind }).catch(() => null);
+      if (probe?.status === 'unauthenticated') {
+        navigate(`/capabilities/agents/${encodeURIComponent(result.agentId)}`);
+        return;
+      }
+      handleChatAgentSelect(result.agentId);
+    } catch {
+      navigate('/capabilities/agents?tab=external');
+    }
+  }, [handleChatAgentSelect, navigate, quickConnectExternalRuntime]);
 
   const latestMessage = msgSlice.items.at(-1);
   const showPersonalCalibration = personal && !personalCalibrationDismissed && !stream.streaming && !stream.sending
@@ -1194,7 +1229,7 @@ export function ChatPage({
                 showModelSelector: true,
                 onModelChange: session.onSessionModelChange,
                 agentSelector:
-                  !embedded && !personal && !automationWorkspace && !agentSetup && !taskId && agents.showChatAgentSelector ? (
+                  showComposerAgentSelector ? (
                     <ChatAgentSelector
                       items={agents.selectableAgents}
                       value={agents.displayAgentId}
@@ -1213,6 +1248,10 @@ export function ChatPage({
                       onChange={handleChatAgentSelect}
                       onStartBlankChat={!isSessionTransitioning && msgSlice.items.length > 0 ? agents.startBlankChatWithAgent : undefined}
                       blankChatLabel={m.chat.handoffBlankChatTooltip}
+                      connectableExternalKinds={connectableExternalKinds}
+                      connectingExternalKind={connectingExternalKind}
+                      onQuickConnectExternal={handleQuickConnectExternalAgent}
+                      onManageExternalRuntimes={() => navigate('/capabilities/agents?tab=external')}
                     />
                   ) : undefined,
                 externalAgentId: welcomeAgent.execution ? agents.displayAgentId : undefined,

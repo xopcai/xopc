@@ -1240,7 +1240,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'capabilities',
-    samplePaths: ['/api/capabilities/connectors', '/api/capabilities/mobile-catalog'],
+    samplePaths: ['/api/capabilities/connectors', '/api/capabilities/connectors/recommended', '/api/capabilities/mobile-catalog'],
     match: prefixPaths('/api/capabilities'),
     load: async () => {
       const { registerCapabilityRoutes } = await import('./capabilities.js');

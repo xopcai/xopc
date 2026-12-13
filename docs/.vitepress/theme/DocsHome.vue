@@ -16,7 +16,7 @@ const copy = computed(() => zh.value ? {
   groups: [
     { title: '对话与个人智能体', description: '从一次对话开始，让背景和偏好持续积累。', links: [['认识 Ada', 'personal-ai'], ['聊天与 Session', 'session'], ['用户理解', 'user-understanding'], ['分享会话', 'session-sharing']] },
     { title: '文件与任务交付', description: '带入资料、组织工作，把想法变成可以验收的成果。', links: [['工作空间', 'workspace-guide'], ['任务交付', 'task-delegation'], ['任务验收', 'task-review'], ['Project、Task 与笔记', 'projects-tasks-notes']] },
-    { title: '智能体、操控与自动化', description: '选择合适的智能体，实时观看并接管浏览器或桌面操作，按计划运行重复工作。', links: [['Agent', 'routing-system'], ['电脑控制', 'computer-use'], ['自动化', 'automations'], ['连接器', 'connectors/']] },
+    { title: '智能体、操控与自动化', description: '选择合适的智能体，接入本机 Claude Code / Codex / Antigravity，实时观看并接管浏览器或桌面操作。', links: [['外部编程 Agent', 'external-agents'], ['Agent', 'routing-system'], ['电脑控制', 'computer-use'], ['自动化', 'automations'], ['连接器', 'connectors/']] },
     { title: '随时随地使用', description: '从你常用的设备、浏览器和消息应用继续工作。', links: [['消息通道', 'channels/'], ['Chrome 浏览器扩展', 'browser-extension'], ['手机应用', 'mobile-app'], ['远程访问', 'remote-access']] },
   ],
   more: '配置与维护',
@@ -38,7 +38,7 @@ const copy = computed(() => zh.value ? {
   groups: [
     { title: 'Chat and your agent', description: 'Start a conversation and carry context and preferences forward.', links: [['Meet Ada', 'personal-ai'], ['Chat and Sessions', 'session'], ['User understanding', 'user-understanding'], ['Share a conversation', 'session-sharing']] },
     { title: 'Files and task delivery', description: 'Bring your material, organize the work, and review tangible results.', links: [['Workspace', 'workspace-guide'], ['Task delivery', 'task-delegation'], ['Task acceptance', 'task-review'], ['Projects, Tasks, and Notes', 'projects-tasks-notes']] },
-    { title: 'Agents, control & automations', description: 'Choose an agent, watch and take over browser or desktop work live, and schedule repeatable runs.', links: [['Agents', 'routing-system'], ['Computer Use', 'computer-use'], ['Automations', 'automations'], ['Connectors', 'connectors/']] },
+    { title: 'Agents, control & automations', description: 'Choose an agent, connect local Claude Code, Codex, or Antigravity, watch and take over browser or desktop work live, and schedule repeatable runs.', links: [['External coding agents', 'external-agents'], ['Agents', 'routing-system'], ['Computer Use', 'computer-use'], ['Automations', 'automations'], ['Connectors', 'connectors/']] },
     { title: 'Work from anywhere', description: 'Continue from your devices, browser, and messaging apps.', links: [['Channels', 'channels/'], ['Chrome extension', 'browser-extension'], ['Mobile app', 'mobile-app'], ['Remote access', 'remote-access']] },
   ],
   more: 'Configuration and maintenance',

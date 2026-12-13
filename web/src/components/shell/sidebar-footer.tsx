@@ -81,7 +81,7 @@ export function SidebarFooter({
       className={cn(
         'flex shrink-0 flex-col',
         collapsed && 'mt-auto',
-        collapsed ? 'items-center px-1 py-2' : 'px-3 pt-1.5 pb-3',
+        collapsed ? 'items-center px-1 py-2' : 'px-3 pt-0.5 pb-3',
       )}
     >
       {pairingDialog.open ? (
@@ -152,7 +152,7 @@ export function SidebarFooter({
             </Popover.Trigger>
           </div>
         ) : (
-          <div className="mx-1 flex min-w-0 items-center gap-0.5 pt-2">
+          <div className="mx-1 flex min-w-0 items-center gap-0.5 pt-1.5">
             <Link
               to="/user-model"
               onClick={() => onNavigate?.()}

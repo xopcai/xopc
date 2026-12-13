@@ -14,11 +14,6 @@ import {
   upsertConnectorConnection,
   upsertConnectorInstallation,
 } from '../storage/sqlite/connector-repository.js';
-import {
-  COMPOSIO_AGENT_READY_TOOLKITS,
-  COMPOSIO_TOOLKIT_DISPLAY_NAMES,
-  connectorDefinitionFromComposioToolkit,
-} from './composio-catalog.js';
 import { readComposioActions, scopeForComposioAction, toolkitFromComposioSlug } from './composio-actions.js';
 import { connectorIdentityKey } from './connector-identity.js';
 import { canAccessConnectorAccount, currentAccountConnections } from './account-access.js';
@@ -32,7 +27,6 @@ import {
 import type {
   ConnectorConfirmationPolicy,
   ConnectorConnection,
-  ConnectorDefinition,
   ConnectorInstallationPolicy,
 } from './types.js';
 
@@ -188,18 +182,6 @@ export function canUseComposioAction(config: Config | undefined, slug: string, t
   }
   return { ok: true, toolkit: action.toolkit, scope: action.scope };
 }
-
-export const COMPOSIO_CONNECTORS: readonly ConnectorDefinition[] = [
-  ...COMPOSIO_AGENT_READY_TOOLKITS.map((toolkit) => {
-    const definition = connectorDefinitionFromComposioToolkit({
-      slug: toolkit,
-      name: COMPOSIO_TOOLKIT_DISPLAY_NAMES[toolkit],
-      isNoAuth: false,
-      connected: false,
-    });
-    return { ...definition, version: '1.0.0', source: 'builtin' as const };
-  }),
-];
 
 export async function configureComposioApiKey(apiKey: string, resolver = new CredentialResolver(), replaceBackendId?: string): Promise<void> {
   const normalized = apiKey.trim();

@@ -1,6 +1,8 @@
 import { storeConnectorCandidateRef } from '../../capabilities/store-connector.js';
 import type { Config } from '../../config/schema.js';
 import { getConnectorDefinition, listConnectorCatalog } from '../../connectors/catalog.js';
+import { listComposioConnectorCatalog } from '../../connectors/composio-catalog.js';
+import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import { connectionCandidates } from '../../connectors/connection-candidates.js';
 import { isExcludedStoreConnector, preferredStorePlugin } from '../../connectors/excluded-connectors.js';
 import { listConnectorInstances } from '../../connectors/instances.js';
@@ -27,7 +29,7 @@ export async function findManagedMcpIntegrations(config: Config, serviceName: st
 
   const instances = includeInstalled ? listConnectorInstances(config) : [];
   const connected = instances.filter(instance => matches(serviceName, instance.connectorId, instance.displayName,
-    getConnectorDefinition(instance.connectorId)?.displayName));
+    getConnectorDefinition(instance.connectorId, config)?.displayName));
   if (connected.length) return connected.map(instance => ({
     kind: 'connector', label: instance.displayName ?? instance.connectorId,
     managementPath: `/capabilities/connectors?tab=connected&instance=${encodeURIComponent(instance.instanceId)}`,
@@ -64,5 +66,15 @@ export async function findManagedMcpIntegrations(config: Config, serviceName: st
     });
   }));
   signal?.throwIfAborted();
-  return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+  const store = results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+  if (store.length || !isXopcDatabaseOpen()) return store;
+  const composio = await listComposioConnectorCatalog({ query: serviceName, verification: 'verified' }).catch(() => undefined);
+  return (composio?.connectors ?? []).filter(entry =>
+    entry.runtime.type === 'composio' && matches(serviceName, entry.id, entry.displayName, entry.runtime.toolkit),
+  ).map(entry => ({
+    kind: 'connector',
+    label: entry.displayName,
+    candidateRef: entry.id,
+    managementPath: `/capabilities/connectors?tab=discover&connector=${encodeURIComponent(entry.id)}`,
+  }));
 }

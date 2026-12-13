@@ -1,7 +1,6 @@
 import type { Config } from '../config/schema.js';
 import { listConnectorConnections, getConnectorInstallation } from '../storage/sqlite/connector-repository.js';
 import { getComposioToolkitScope } from './composio.js';
-import { getConnectorDefinition } from './catalog.js';
 import { listConnectorInstances } from './instances.js';
 import type { ConnectorScope } from './types.js';
 import { canAccessConnectorAccount, currentAccountConnections } from './account-access.js';
@@ -69,12 +68,12 @@ export function preflightConnectorRequirements(input: ConnectorRequirementPrefli
       add(requirement, issue(requirement, 'disabled', `${requirement.connectorId} is disabled.`));
       continue;
     }
-    const definition = getConnectorDefinition(requirement.connectorId);
-    if (definition?.runtime.type !== 'cli' && (definition?.runtime.type !== 'composio' || definition.runtime.role !== 'toolkit')) continue;
+    const runtime = instance.materialized;
+    if (runtime.type !== 'cli' && (runtime.type !== 'composio' || runtime.role !== 'toolkit')) continue;
 
-    const toolkit = definition.runtime.type === 'composio' ? definition.runtime.toolkit : undefined;
+    const toolkit = runtime.type === 'composio' ? runtime.toolkit : undefined;
     const installation = getConnectorInstallation(`${requirement.connectorId}-${principalId}`);
-    if (definition.runtime.type === 'cli' && (!installation || !installation.enabled)) {
+    if (runtime.type === 'cli' && (!installation || !installation.enabled)) {
       add(requirement, issue(requirement, 'disabled', `${requirement.connectorId} policy is disabled or missing.`));
       continue;
     }
@@ -89,7 +88,7 @@ export function preflightConnectorRequirements(input: ConnectorRequirementPrefli
       continue;
     }
     if (requirement.connectionRequired === false) continue;
-    const connections = listConnectorConnections({ principalId, connectorId: requirement.connectorId }).filter(connection => definition.runtime.type !== 'cli' || (connection.provider === 'cli' && connection.metadata.runtimeInstanceId === instance.instanceId));
+    const connections = listConnectorConnections({ principalId, connectorId: requirement.connectorId }).filter(connection => runtime.type !== 'cli' || (connection.provider === 'cli' && connection.metadata.runtimeInstanceId === instance.instanceId));
     const selected = installation && installation.selectedAccountIds !== null
       ? connections.filter((connection) => connection.accountId && installation.selectedAccountIds!.includes(connection.accountId))
       : connections;

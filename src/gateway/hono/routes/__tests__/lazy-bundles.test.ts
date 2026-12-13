@@ -627,6 +627,8 @@ describe('lazy route bundles', () => {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('capability-operations');
     }
     expect(findAuthenticatedLazyRouteBundle('/api/capabilities/connectors')?.id).toBe('capabilities');
+    expect(findAuthenticatedLazyRouteBundle('/api/capabilities/connectors/recommended')?.id).toBe('capabilities');
+    expect(findAuthenticatedLazyRouteBundle('/api/connectors/composio/catalog')?.id).toBe('connectors');
     expect(findAuthenticatedLazyRouteBundle('/api/capabilities/operations-other')?.id).not.toBe('capability-operations');
   });
   it('maps CLI authorization, accounts and policy routes', () => {

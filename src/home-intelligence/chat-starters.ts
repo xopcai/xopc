@@ -28,6 +28,8 @@ export interface WelcomeReadinessSnapshot {
   hasLocalApps: boolean;
   hasProjects: boolean;
   agentCount: number;
+  hasExternalAgents?: boolean;
+  detectedExternalRuntimes?: string[];
 }
 
 export interface BuildMobileChatStartersInput {

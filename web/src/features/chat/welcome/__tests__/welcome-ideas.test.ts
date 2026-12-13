@@ -196,4 +196,55 @@ describe('welcome-ideas', () => {
     expect(items[2].submitMode).toBe('navigate');
     expect(items[2].navigateTo).toBe('/capabilities/channels');
   });
+
+  it('prioritizes detected unconnected host external runtimes ahead of generic setup items', () => {
+    const readiness = makeReadiness({
+      hasExternalAgents: false,
+      detectedExternalRuntimes: ['claude', 'codex'],
+    });
+
+    const items = selectWelcomeIdeas({
+      language: 'zh',
+      surface: 'home',
+      readiness,
+    });
+
+    expect(items).toHaveLength(3);
+    expect(items[2]).toMatchObject({
+      id: 'setup:connect-detected-external-agent',
+      category: 'setup',
+      icon: 'externalAgent',
+      submitMode: 'navigate',
+      navigateTo: '/capabilities/agents?tab=external',
+    });
+    expect(items[2].title).toContain('Claude Code');
+    expect(items[2].title).toContain('Codex');
+  });
+
+  it('suggests connecting external coding agents when all earlier setup items are configured and none are connected', () => {
+    const readiness = makeReadiness({
+      hasConnectedTools: true,
+      hasChannels: true,
+      hasWebSearch: true,
+      hasCustomSkills: true,
+      hasBrowser: true,
+      hasVoice: true,
+      agentCount: 2,
+      hasExternalAgents: false,
+      detectedExternalRuntimes: [],
+    });
+
+    const items = selectWelcomeIdeas({
+      language: 'zh',
+      surface: 'chat',
+      readiness,
+    });
+
+    expect(items[2]).toMatchObject({
+      id: 'setup:connect-external-agent',
+      category: 'setup',
+      icon: 'externalAgent',
+      navigateTo: '/capabilities/agents?tab=external',
+    });
+  });
 });

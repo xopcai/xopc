@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Config } from '../../config/schema.js';
 import {
@@ -8,8 +8,15 @@ import {
   suppressedComposioConnectorIdsForChannels,
 } from '../channel-overlap.js';
 import { connectionCandidates } from '../connection-candidates.js';
+import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/index.js';
+import { seedComposioCatalog } from './composio-catalog-fixture.js';
 
 describe('native channel / Composio overlap suppression', () => {
+  beforeEach(() => {
+    openXopcDatabase({ path: ':memory:' });
+    seedComposioCatalog(['slack', 'discord', 'telegram', 'microsoft_teams']);
+  });
+  afterEach(closeXopcDatabase);
   it('maps overlapping Composio connectors to their native xopc channel ids', () => {
     expect(resolveNativeChannelIdForConnector('composio-slack')).toBe('slack');
     expect(resolveNativeChannelIdForConnector('composio-discord')).toBe('discord');

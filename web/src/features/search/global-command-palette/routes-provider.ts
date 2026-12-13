@@ -76,6 +76,32 @@ export function buildRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
       keywords: ['agent', 'persona', 'switch'],
     },
     {
+      id: 'route:agents:external',
+      title: language === 'zh'
+        ? '接入外部 Agent（Claude Code / Codex / Antigravity）'
+        : 'Connect external agents (Claude Code / Codex / Antigravity)',
+      subtitle: language === 'zh'
+        ? '复用本机编程 Agent 订阅，叠加记忆上下文、内置浏览器与手机远程控制'
+        : 'Reuse local coding CLI subscriptions with memory, built-in browser, and mobile control',
+      path: `${AGENTS_APP_LIST_PATH}?tab=external`,
+      keywords: [
+        'external',
+        'agent',
+        'claude',
+        'claude code',
+        'codex',
+        'antigravity',
+        'agy',
+        'coding',
+        'cli',
+        'runtime',
+        '外部',
+        '外部智能体',
+        '外部 agent',
+        '编程',
+      ],
+    },
+    {
       id: 'route:extensions',
       title: m.nav.extensions,
       subtitle: r.extensionsSubtitle,
@@ -220,9 +246,11 @@ export function buildRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
     {
       id: 'route:settings:mcp-server',
       title: m.nav.settingsMcpServer,
-      subtitle: r.mcpServerSubtitle,
+      subtitle: language === 'zh'
+        ? '对外开放 xopc MCP 服务，供终端里的外部 AI 工具调用'
+        : 'Expose xopc as an MCP server for external AI tools to call',
       path: '/settings/mcp-server',
-      keywords: ['mcp', 'oauth', 'claude', 'cursor', 'codex', 'stdio', 'external ai', '外部 ai'],
+      keywords: ['mcp', 'mcp server', 'oauth', 'cursor', 'stdio', 'external ai', '外部 ai', '对外 mcp'],
     },
     {
       id: 'route:settings:updates',

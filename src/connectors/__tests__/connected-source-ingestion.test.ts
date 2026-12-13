@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { seedComposioCatalog } from './composio-catalog-fixture.js';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -30,6 +31,7 @@ describe('connected source ingestion', () => {
     stateDir = mkdtempSync(join(tmpdir(), 'xopc-connector-memory-'));
     resetXopcDatabaseSingletonForTest();
     openXopcDatabase({ path: join(stateDir, 'xopc.db') });
+    seedComposioCatalog();
     seedTestAgentCatalog();
     upsertConnectorInstallation({
       id: 'composio-gmail-local-owner',

@@ -63,7 +63,7 @@ https://github.com/user-attachments/assets/b9f96383-dac3-4071-96ce-9696ccb1e559
 
 - **内置浏览器与电脑控制实时接管。** 默认采用 Electron 原生内置浏览器（`WebContentsView`）与自研 Rust 桌面驱动 `xopc-HCU`，并在桌面、网页及 iOS / Android / HarmonyOS 上支持 H.264 WebRTC 实时画面与一键接管。[电脑控制](https://xopcai.github.io/xopc/zh/computer-use)
 - **内置 P2P `xopc Link` 与交互式富界面。** 移动端可通过内嵌 Iroh P2P 通道直连本机 Gateway；新增 A2UI v1.0 交互卡片、沙箱化 MCP Apps 及跨端高风险动作审批。[远程访问](https://xopcai.github.io/xopc/zh/remote-access) · [MCP](https://xopcai.github.io/xopc/zh/mcp)
-- **外部 Agent 运行时、侧边对话与异步子代理。** 支持接入 Codex、Claude Code 与 Antigravity 等外部运行时，新增并行侧边对话（Side Chat）、异步后台子代理调度，以及企业微信、Slack 与 Discord 通道支持。[近期变化](https://xopcai.github.io/xopc/zh/whats-new)
+- **外部 Agent 运行时、侧边对话与异步子代理。** 支持一键接入 Codex、Claude Code 与 Antigravity，叠加记忆上下文、内置浏览器与手机/消息渠道审批，并新增并行侧边对话（Side Chat）、异步后台子代理与企业微信/Slack/Discord 支持。[外部编程智能体](https://xopcai.github.io/xopc/zh/external-agents) · [近期变化](https://xopcai.github.io/xopc/zh/whats-new)
 
 ## 先完成一件实际的事
 

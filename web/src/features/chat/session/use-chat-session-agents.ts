@@ -231,7 +231,7 @@ export function useChatSessionAgents(opts: {
     [currentSessionAgentId, preferredAgentId, chatAgentsData],
   );
 
-  const showChatAgentSelector = selectableAgents.length > 1;
+  const showChatAgentSelector = selectableAgents.length >= 1;
 
   return {
     token,

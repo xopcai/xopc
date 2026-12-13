@@ -6,11 +6,14 @@ import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { openXopcDatabase, closeXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import type { CredentialResolver } from '../../auth/credentials.js';
 import type { Config } from '../../config/schema.js';
-import { listConnectorCatalog } from '../catalog.js';
+import { getConnectorDefinition, listConnectorCatalog, listLocalConnectors } from '../catalog.js';
+import { replaceConnectorCatalogEntries } from '../../storage/sqlite/connector-repository.js';
+import { seedComposioCatalog } from './composio-catalog-fixture.js';
 import { BUILTIN_CONNECTORS } from '../builtin-catalog.js';
 import { installConnector, installConnectorDefinition, uninstallConnector, updateConnectorConfig } from '../install.js';
 import { setConnectorEnabled } from '../lifecycle.js';
 import { listConnectorInstances } from '../instances.js';
+import { preflightConnectorRequirements } from '../requirements-preflight.js';
 import {
   canUseComposioAction,
   getConfiguredComposioAuthConfigs,
@@ -23,6 +26,7 @@ beforeEach(() => {
   resetXopcDatabaseSingletonForTest();
   openXopcDatabase({ path: ':memory:' });
   seedTestAgentCatalog();
+  seedComposioCatalog();
 });
 afterEach(() => {
   closeXopcDatabase(); resetXopcDatabaseSingletonForTest();
@@ -36,6 +40,7 @@ describe('connectors catalog', () => {
   it('exposes connector-only built-ins without secret values', () => {
     const ids = listConnectorCatalog().map((connector) => connector.id);
 
+    expect(listLocalConnectors().map(item => item.id)).toEqual(['filesystem', 'local-files']);
     expect(ids).toContain('filesystem');
     expect(ids).not.toEqual(expect.arrayContaining([
       'brave-search', 'fetch', 'memory', 'playwright', 'sequential-thinking', 'time',
@@ -58,6 +63,21 @@ describe('connectors catalog', () => {
     expect(notion.map((connector) => connector.id)).toEqual([]);
     expect(googleDrive.map((connector) => connector.id)).toEqual(['composio-googledrive']);
     expect(github.map((connector) => connector.id)).toEqual(['composio-github']);
+  });
+
+  it('resolves an installed Composio definition from its saved snapshot after cache eviction', () => {
+    const definition = getConnectorDefinition('composio-gmail')!;
+    const config = { connectors: { instances: { 'composio-gmail': {
+      runtime: definition.runtime,
+      xopcConnector: { managed: true, connectorId: definition.id, definition },
+    } } } } as Config;
+    replaceConnectorCatalogEntries('composio', []);
+
+    expect(getConnectorDefinition('composio-gmail')).toBeUndefined();
+    expect(getConnectorDefinition('composio-gmail', config)).toEqual(definition);
+    expect(preflightConnectorRequirements({
+      config, agentId: 'main', requirements: [{ connectorId: 'composio-gmail', scope: 'write', connectionRequired: false }],
+    }).issues).toMatchObject([{ code: 'scope_too_narrow' }]);
   });
 
   it('ships a local logo for every core built-in connector', () => {

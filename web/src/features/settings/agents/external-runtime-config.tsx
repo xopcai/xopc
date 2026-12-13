@@ -57,17 +57,17 @@ export function externalRuntimeDisplayName(kind: ExternalAgentKind): string {
 export function externalRuntimeShortDescription(kind: ExternalAgentKind, zh: boolean): string {
   if (kind === 'codex') {
     return zh
-      ? '通过本机 codex app-server 运行，支持在界面中直接完成 ChatGPT / API Key 登录。'
-      : 'Runs via local codex app-server with built-in ChatGPT or API key sign-in.';
+      ? '复用你的 ChatGPT / OpenAI 订阅，叠加 xopc 记忆上下文、内置浏览器与跨端远程审批。'
+      : 'Reuse your ChatGPT / OpenAI subscription with xopc memory, built-in browser, and remote approvals.';
   }
   if (kind === 'claude') {
     return zh
-      ? '通过本机 Claude Code CLI (stream-json) 运行，支持多轮连接复用、审批卡片与思考级别。'
-      : 'Runs via local Claude Code CLI (stream-json) with warm session reuse, approvals, and effort controls.';
+      ? '复用你的 Claude 订阅与代码能力，支持热会话复用、记忆读写与手机/消息渠道远程派活。'
+      : 'Reuse your Claude subscription with warm sessions, xopc memory access, and mobile/channel control.';
   }
   return zh
-    ? '通过本机 agy acp (ACP 协议) 运行，支持在界面中直接完成 Google OAuth 登录。'
-    : 'Runs via local agy acp (ACP protocol) with built-in Google OAuth sign-in.';
+    ? '复用你的 Google / Gemini 账号，自动注入项目上下文并支持随时远程协作与审批。'
+    : 'Reuse your Google / Gemini account with automatic project context, approvals, and remote control.';
 }
 
 const STATUS_DOT_CLASS: Record<ExternalRuntimeStatus, string> = {
@@ -294,10 +294,214 @@ export function externalRuntimeMatchesQuery(
   return haystacks.some((value) => value.toLowerCase().includes(query));
 }
 
+function CatalogInlineAuthPanel({
+  kind,
+  zh,
+  onSignedIn,
+  onClose,
+}: {
+  kind: ExternalAgentKind;
+  zh: boolean;
+  onSignedIn: (probe?: ExternalRuntimeProbeResult) => void;
+  onClose: () => void;
+}) {
+  const [execution] = useState<ExternalAgentExecution>(() => ({ kind }));
+  const {
+    authFlow,
+    authBusy,
+    authError,
+    responseInput,
+    setResponseInput,
+    submittingResponse,
+    showApiKeyInput,
+    setShowApiKeyInput,
+    apiKeyInput,
+    setApiKeyInput,
+    isAuthInProgress,
+    handleStartAuth,
+    handleSubmitAuthResponse,
+    handleCancelAuth,
+  } = useExternalRuntimeAuth({
+    execution,
+    zh,
+    onSignedIn,
+  });
+
+  return (
+    <div
+      data-external-runtime-inline-auth={kind}
+      className="space-y-2 rounded-lg border border-edge-subtle bg-surface-base/75 p-2.5 text-xs"
+    >
+      {!authFlow ? (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                variant="primary"
+                className="h-7 gap-1 px-2.5 text-xs"
+                disabled={authBusy}
+                onClick={() => void handleStartAuth('browser')}
+              >
+                {authBusy ? <Loader2 className="size-3 animate-spin" aria-hidden /> : <LogIn className="size-3" aria-hidden />}
+                {kind === 'codex'
+                  ? (zh ? 'ChatGPT 登录' : 'Sign in with ChatGPT')
+                  : kind === 'claude'
+                    ? (zh ? 'Claude 登录' : 'Sign in with Claude')
+                    : (zh ? 'Google 登录' : 'Sign in with Google')}
+              </Button>
+              {kind === 'codex' ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="h-7 gap-1 px-2 text-xs"
+                    disabled={authBusy}
+                    onClick={() => void handleStartAuth('device_code')}
+                  >
+                    <Smartphone className="size-3" aria-hidden />
+                    {zh ? '设备码' : 'Device code'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-7 gap-1 px-2 text-xs"
+                    disabled={authBusy}
+                    onClick={() => setShowApiKeyInput((open) => !open)}
+                  >
+                    <KeyRound className="size-3" aria-hidden />
+                    API Key
+                  </Button>
+                </>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-[11px] font-medium text-fg-muted hover:text-fg"
+            >
+              {zh ? '收起' : 'Close'}
+            </button>
+          </div>
+          {kind === 'codex' && showApiKeyInput ? (
+            <div className="flex items-center gap-1.5">
+              <input
+                type="password"
+                className={`${inputClass} min-w-0 flex-1 py-1.5 font-mono text-xs`}
+                value={apiKeyInput}
+                disabled={authBusy}
+                onChange={(event) => setApiKeyInput(event.target.value)}
+                placeholder="sk-..."
+                aria-label="OpenAI API Key"
+              />
+              <Button
+                type="button"
+                variant="primary"
+                className="h-7 shrink-0 px-2.5 text-xs"
+                disabled={authBusy || !apiKeyInput.trim()}
+                onClick={() => void handleStartAuth('api_key', apiKeyInput.trim())}
+              >
+                {zh ? '保存' : 'Save'}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-medium text-fg">
+              {isAuthInProgress ? <Loader2 className="size-3 animate-spin text-accent" aria-hidden /> : null}
+              {authFlow.phase === 'failed'
+                ? (zh ? '登录未完成' : 'Sign-in failed')
+                : authFlow.phase === 'verifying'
+                  ? (zh ? '正在校验登录状态…' : 'Verifying sign-in…')
+                  : (zh ? '等待浏览器完成授权' : 'Waiting for browser sign-in')}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void handleCancelAuth();
+                onClose();
+              }}
+              className="text-[11px] font-medium text-fg-muted hover:text-fg"
+            >
+              {zh ? '取消' : 'Cancel'}
+            </button>
+          </div>
+          {authFlow.message ? (
+            <p className={cn('leading-5', authFlow.phase === 'failed' ? 'text-danger' : 'text-fg-muted')}>
+              {authFlow.message}
+            </p>
+          ) : null}
+          {authFlow.userCode ? <CopyTextChip text={authFlow.userCode} icon="code" zh={zh} /> : null}
+          {authFlow.authorizationUrl ? (
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-7 gap-1 px-2.5 text-xs"
+              onClick={() => {
+                const win = reserveOAuthAuthorizationWindow();
+                void openOAuthAuthorizationUrl(authFlow.authorizationUrl!, win);
+              }}
+            >
+              <ExternalLink className="size-3" aria-hidden />
+              {zh ? '打开授权页面' : 'Open sign-in page'}
+            </Button>
+          ) : null}
+          {authFlow.phase === 'waiting' && (authFlow.inputKind === 'code_or_url' || authFlow.inputKind === 'callback_url') ? (
+            <div className="flex items-center gap-1.5">
+              <input
+                className={`${inputClass} min-w-0 flex-1 py-1.5 font-mono text-xs`}
+                value={responseInput}
+                disabled={submittingResponse}
+                onChange={(event) => setResponseInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && responseInput.trim()) {
+                    event.preventDefault();
+                    void handleSubmitAuthResponse();
+                  }
+                }}
+                placeholder={
+                  authFlow.inputKind === 'code_or_url'
+                    ? (zh ? '粘贴授权码或回调链接…' : 'Paste code or callback URL…')
+                    : (zh ? '粘贴跳转后的 localhost 链接…' : 'Paste redirected localhost URL…')
+                }
+              />
+              <Button
+                type="button"
+                variant="primary"
+                className="h-7 shrink-0 px-2.5 text-xs"
+                disabled={submittingResponse || !responseInput.trim()}
+                onClick={() => void handleSubmitAuthResponse()}
+              >
+                {submittingResponse ? <Loader2 className="size-3 animate-spin" aria-hidden /> : null}
+                {zh ? '提交' : 'Submit'}
+              </Button>
+            </div>
+          ) : null}
+          {authFlow.phase === 'failed' ? (
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-7 gap-1 px-2.5 text-xs"
+              onClick={() => void handleStartAuth(authFlow.mode)}
+            >
+              <RefreshCw className="size-3" aria-hidden />
+              {zh ? '重试登录' : 'Try again'}
+            </Button>
+          ) : null}
+        </div>
+      )}
+      {authError ? <p className="text-danger" role="alert">{authError}</p> : null}
+    </div>
+  );
+}
+
 export function ExternalRuntimeCatalogSection({
   runtimes,
   loading,
   refreshing,
+  connectingKind = null,
   agents,
   zh,
   messages,
@@ -305,11 +509,14 @@ export function ExternalRuntimeCatalogSection({
   headingId,
   onRefresh,
   onAddRuntime,
+  onQuickConnect,
+  onRuntimeSignedIn,
   onOpenAgent,
 }: {
   runtimes?: ExternalRuntimeProbeResult[];
   loading: boolean;
   refreshing: boolean;
+  connectingKind?: ExternalAgentKind | null;
   agents: GatewayAgentRow[];
   zh: boolean;
   messages: AgentsSettingsMessages;
@@ -317,8 +524,11 @@ export function ExternalRuntimeCatalogSection({
   headingId?: string;
   onRefresh: () => void;
   onAddRuntime: (kind: ExternalAgentKind) => void;
+  onQuickConnect?: (kind: ExternalAgentKind) => void;
+  onRuntimeSignedIn?: (kind: ExternalAgentKind, probe?: ExternalRuntimeProbeResult) => void;
   onOpenAgent: (agentId: string) => void;
 }) {
+  const [authOpenKind, setAuthOpenKind] = useState<ExternalAgentKind | null>(null);
   const kinds: ExternalAgentKind[] = ['codex', 'agy', 'claude'];
   const normalizedQuery = query.trim().toLowerCase();
   const visibleKinds = kinds.filter((kind) =>
@@ -373,6 +583,10 @@ export function ExternalRuntimeCatalogSection({
             const configured = agents.filter((agent) => agent.override.execution?.kind === kind);
             const firstConfigured = configured[0];
             const needsSignIn = probe?.status === 'unauthenticated';
+            const isReady = probe?.status === 'ready';
+            const notInstalled = probe?.status === 'not_installed';
+            const isConnecting = connectingKind === kind;
+            const authOpen = authOpenKind === kind && needsSignIn;
             const summary = formatExternalRuntimeSummary(kind, probe, zh);
             return (
               <li
@@ -407,6 +621,20 @@ export function ExternalRuntimeCatalogSection({
                   <p className="line-clamp-2 min-w-0 break-words text-xs leading-5 text-fg-muted" title={summary}>
                     {summary}
                   </p>
+                  {notInstalled && probe?.hintCommand ? (
+                    <CopyTextChip text={probe.hintCommand} zh={zh} />
+                  ) : null}
+                  {authOpen ? (
+                    <CatalogInlineAuthPanel
+                      kind={kind}
+                      zh={zh}
+                      onClose={() => setAuthOpenKind(null)}
+                      onSignedIn={(updatedProbe) => {
+                        setAuthOpenKind(null);
+                        onRuntimeSignedIn?.(kind, updatedProbe);
+                      }}
+                    />
+                  ) : null}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-edge-subtle pt-2.5">
@@ -420,23 +648,50 @@ export function ExternalRuntimeCatalogSection({
                       <Button
                         variant="ghost"
                         className="h-8 gap-1 px-2 text-xs"
-                        onClick={() => onOpenAgent(firstConfigured.id)}
+                        onClick={() => {
+                          if (needsSignIn && onRuntimeSignedIn) {
+                            setAuthOpenKind((current) => (current === kind ? null : kind));
+                            return;
+                          }
+                          onOpenAgent(firstConfigured.id);
+                        }}
                       >
                         {needsSignIn ? <LogIn className="size-3.5" aria-hidden /> : <Settings2 className="size-3.5" aria-hidden />}
                         {needsSignIn ? messages.listExternalSignInAction : messages.listExternalConfigureAction}
                       </Button>
                     ) : null}
                     <Button
-                      variant="secondary"
+                      variant={!firstConfigured && isReady ? 'primary' : 'secondary'}
                       className="h-8 gap-1 px-2.5 text-xs"
-                      onClick={() => onAddRuntime(kind)}
+                      disabled={isConnecting}
+                      onClick={() => {
+                        if (!firstConfigured && isReady && onQuickConnect) {
+                          onQuickConnect(kind);
+                          return;
+                        }
+                        if (!firstConfigured && needsSignIn && onRuntimeSignedIn) {
+                          setAuthOpenKind((current) => (current === kind ? null : kind));
+                          return;
+                        }
+                        onAddRuntime(kind);
+                      }}
                     >
-                      <Plus className="size-3.5" aria-hidden />
-                      {firstConfigured
-                        ? messages.listExternalAddInstance
-                        : needsSignIn
-                          ? messages.listExternalSignInAndConnect
-                          : messages.listExternalConnectAction}
+                      {isConnecting ? (
+                        <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                      ) : needsSignIn && !firstConfigured ? (
+                        <LogIn className="size-3.5" aria-hidden />
+                      ) : (
+                        <Plus className="size-3.5" aria-hidden />
+                      )}
+                      {isConnecting
+                        ? (zh ? '接入中…' : 'Connecting…')
+                        : firstConfigured
+                          ? messages.listExternalAddInstance
+                          : needsSignIn
+                            ? messages.listExternalSignInAndConnect
+                            : isReady && onQuickConnect
+                              ? (zh ? '一键接入' : 'Quick connect')
+                              : messages.listExternalConnectAction}
                     </Button>
                   </div>
                 </div>

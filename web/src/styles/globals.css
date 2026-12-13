@@ -1440,6 +1440,30 @@ html.dark .chat-messages::-webkit-scrollbar-thumb:hover {
   height: 0;
 }
 
+/**
+ * Softly dissolve scrolling sidebar rows into the pinned footer without
+ * painting a solid fill over themed or gradient rail backgrounds.
+ */
+.app-sidebar-scroll-fade {
+  --sidebar-bottom-fade: 2.5rem;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - var(--sidebar-bottom-fade)),
+    rgb(0 0 0 / 0.72) calc(100% - var(--sidebar-bottom-fade) * 0.65),
+    rgb(0 0 0 / 0.28) calc(100% - var(--sidebar-bottom-fade) * 0.3),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - var(--sidebar-bottom-fade)),
+    rgb(0 0 0 / 0.72) calc(100% - var(--sidebar-bottom-fade) * 0.65),
+    rgb(0 0 0 / 0.28) calc(100% - var(--sidebar-bottom-fade) * 0.3),
+    transparent 100%
+  );
+}
+
 /* Mobile nav drawer: push-in from left (Radix Dialog sets data-state on overlay + content). */
 @keyframes xopc-overlay-in {
   from {

@@ -71,7 +71,7 @@ export function SidebarNav({
     <div className="app-sidebar-content flex min-h-0 flex-1 flex-col">
       <div
         className={cn(
-          'flex min-h-0 flex-1 flex-col overflow-hidden',
+          'app-sidebar-scroll-fade flex min-h-0 flex-1 flex-col overflow-hidden',
           collapsed && 'hidden',
         )}
         aria-hidden={collapsed ? true : undefined}
@@ -129,7 +129,7 @@ export function SidebarNav({
       </div>
 
       {collapsed ? (
-        <nav className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2 pt-4" aria-label="Main">
+        <nav className="app-sidebar-nav-scroll app-sidebar-scroll-fade min-h-0 flex-1 overflow-y-auto px-1.5 pb-8 pt-4" aria-label="Main">
           <div className="flex flex-col gap-0.5">
             <SidebarNavItems collapsed onNavigate={onNavigate} visibleLimit={DEFAULT_VISIBLE_NAV_ITEMS} />
           </div>

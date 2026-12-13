@@ -690,7 +690,7 @@ function SidebarTaskListContent({
 
   if (!token) {
     return (
-      <div className="app-sidebar-nav-scroll min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-2">
+      <div className="app-sidebar-nav-scroll min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-9">
         {scrollHeader}
         <div className="flex flex-col gap-1.5 px-4 pt-4">
           <div className="rounded-xl bg-surface-panel p-3">
@@ -751,7 +751,7 @@ function SidebarTaskListContent({
           <div className="flex min-h-0 flex-1 flex-col">
           <div
             ref={scrollRegionRef}
-            className="app-sidebar-nav-scroll min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-2"
+            className="app-sidebar-nav-scroll min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-9"
             onScroll={onScroll}
           >
             {scrollHeader}
