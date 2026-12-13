@@ -246,7 +246,7 @@ private fun AssistantWorkCarouselPill(
           .height(ASSISTANT_WORK_TOUCH_HEIGHT)
           .testTag("chat-assistant-work-carousel"),
       ) { page ->
-        val task = working[page]
+        val task = working.getOrNull(page) ?: return@HorizontalPager
         AssistantWorkSlideButton(
           task = task,
           marqueeEnabled = animate && pagerState.settledPage == page,

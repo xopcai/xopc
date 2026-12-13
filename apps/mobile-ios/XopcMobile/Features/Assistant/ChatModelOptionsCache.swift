@@ -113,6 +113,18 @@ final class ChatModelOptionsCache {
         defaults.removeObject(forKey: keyPrefix + trimmedScope)
     }
 
+    func removeAll() {
+        buckets.removeAll()
+        loadedScopes.removeAll()
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(keyPrefix) {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    var hasMemoryEntries: Bool {
+        !buckets.isEmpty
+    }
+
     private func bucket(for scope: String) -> ScopeBucket {
         if let existing = buckets[scope] {
             return existing

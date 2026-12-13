@@ -32,6 +32,13 @@ struct ChatStarterCacheStore: @unchecked Sendable {
         defaults.set(data, forKey: storageKey)
     }
 
+    func clearCachedResponses() {
+        let responsePrefix = "\(keyPrefix).response."
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(responsePrefix) {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
     func readDismissedReadinessIDs(accountScope: String) -> Set<String> {
         let storageKey = dismissedStorageKey(accountScope: accountScope)
         let list = defaults.stringArray(forKey: storageKey) ?? []

@@ -3,6 +3,9 @@ package ai.xopc.mobile.ui.main
 import ai.xopc.mobile.theme.themedCorners
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.GatewayProfile
+import ai.xopc.mobile.gateway.MobileCacheManager
+import ai.xopc.mobile.gateway.MobileCacheUsageSnapshot
+import ai.xopc.mobile.gateway.formatCacheBytes
 import ai.xopc.mobile.theme.AppearancePreference
 import ai.xopc.mobile.theme.LocalChatDisplayPreferences
 import ai.xopc.mobile.theme.xopcPalette
@@ -25,7 +28,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.IconButton
@@ -33,6 +38,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +65,8 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
   language: String, section: String, insets: PaddingValues, onBack: () -> Unit,
   onOpenGateways: () -> Unit = {},
   onOpenSharing: () -> Unit = {},
+  onOpenStorage: () -> Unit = {},
+  cacheManager: MobileCacheManager? = null,
   onOpenModelSettings: (() -> Unit)? = null,
   onOpenAppAbout: () -> Unit = {}, onOpenAbout: () -> Unit = {},
   assistantSettings: @Composable () -> Unit = {},
@@ -67,8 +80,23 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
   @Suppress("DEPRECATION")
   val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
   val motionAllowed = rememberMotionAllowed()
+  var storageSnapshot by remember(cacheManager) { mutableStateOf<MobileCacheUsageSnapshot?>(null) }
+  var storageScanning by remember(cacheManager) { mutableStateOf(cacheManager != null) }
+  LaunchedEffect(cacheManager, section) {
+    if (cacheManager == null) {
+      storageScanning = false
+      return@LaunchedEffect
+    }
+    if (section == "root" || storageSnapshot == null) {
+      if (storageSnapshot == null) storageScanning = true
+      runCatching { cacheManager.scanUsage() }
+        .onSuccess { storageSnapshot = it }
+      storageScanning = false
+    }
+  }
   val headerTitle = when (section) {
     "notifications" -> stringResource(R.string.push_title)
+    "storage" -> stringResource(R.string.settings_storage_cache)
     "appearance" -> stringResource(R.string.settings_appearance)
     "language" -> stringResource(R.string.settings_language)
     "about" -> stringResource(R.string.settings_about_xopc)
@@ -145,6 +173,12 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
           }
         } else if (currentSection == "notifications") {
           notifications()
+        } else if (currentSection == "storage") {
+          StorageSettingsSection(
+            cacheManager = cacheManager,
+            initialSnapshot = storageSnapshot,
+            onSnapshotUpdated = { storageSnapshot = it },
+          )
         } else if (currentSection == "about") {
           AboutAppContent(version)
         } else {
@@ -166,6 +200,35 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
           SettingsSectionLabel(R.string.settings_data_sharing)
           SettingsRow(stringResource(R.string.share_center),
             stringResource(R.string.share_center_help), true, onOpenSharing)
+          val storageSkeletonAlpha = rememberSkeletonAlpha()
+          val loadingLabel = stringResource(R.string.brand_loading)
+          SettingsRow(
+            title = stringResource(R.string.settings_storage_cache),
+            summary = "",
+            navigable = true,
+            onClick = onOpenStorage,
+            tag = "settings-storage",
+            trailing = {
+              if (storageScanning && storageSnapshot == null) {
+                Box(
+                  modifier = Modifier
+                    .width(52.dp)
+                    .height(14.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .alpha(storageSkeletonAlpha)
+                    .semantics { contentDescription = loadingLabel },
+                )
+              } else {
+                Text(
+                  text = formatCacheBytes(storageSnapshot?.totalBytes ?: 0L),
+                  style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                )
+              }
+            },
+          )
           SettingsSectionLabel(R.string.settings_preferences)
           SettingsRow(stringResource(R.string.settings_language),
             stringResource(when (language) {
@@ -254,12 +317,21 @@ private fun SettingsSectionLabel(label: Int) {
 }
 
 @Composable
-private fun SettingsRow(title: String, summary: String, navigable: Boolean, onClick: () -> Unit, tag: String = "") {
+private fun SettingsRow(
+  title: String,
+  summary: String,
+  navigable: Boolean,
+  onClick: () -> Unit,
+  tag: String = "",
+  trailing: (@Composable () -> Unit)? = null,
+) {
   Row(Modifier.fillMaxWidth().heightIn(min = 58.dp)
     .then(if (tag.isEmpty()) Modifier else Modifier.testTag(tag))
     .clip(themedCorners(16)).background(MaterialTheme.colorScheme.surfaceContainerLow)
     .then(if (navigable) Modifier.clickable(onClick = onClick) else Modifier)
-    .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    .padding(horizontal = 16.dp, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
       Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
         overflow = TextOverflow.Ellipsis)
@@ -267,6 +339,7 @@ private fun SettingsRow(title: String, summary: String, navigable: Boolean, onCl
         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
         overflow = TextOverflow.Ellipsis)
     }
+    trailing?.invoke()
     if (navigable) ActionIcon(R.drawable.action_chevron_right, color = MaterialTheme.colorScheme.onSurfaceVariant, size = 16.dp)
   }
 }

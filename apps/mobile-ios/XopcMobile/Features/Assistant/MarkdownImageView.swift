@@ -23,6 +23,11 @@ struct MarkdownImageView: View {
         return cache
     }()
 
+    @MainActor
+    static func clearThumbnailCache() {
+        thumbnails.removeAllObjects()
+    }
+
     private var requestIdentity: RequestIdentity {
         RequestIdentity(source: source, configuration: configuration, conversationID: conversationID,
                         maxPixel: Int((tileSize ?? (compact ? 108 : 320)) * displayScale))

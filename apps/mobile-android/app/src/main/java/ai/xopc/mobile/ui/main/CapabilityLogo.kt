@@ -41,6 +41,12 @@ import okhttp3.Request
 
 private const val LOGO_LIMIT = 512 * 1024L
 private val logoCache = LruCache<String, Bitmap>(96)
+
+internal fun clearCapabilityLogoCache() {
+  logoCache.evictAll()
+}
+
+internal fun hasCapabilityLogoCacheEntries(): Boolean = logoCache.size() > 0
 private val logoHttp = OkHttpClient.Builder()
   .withLoopbackNoProxy()
   .followRedirects(false)

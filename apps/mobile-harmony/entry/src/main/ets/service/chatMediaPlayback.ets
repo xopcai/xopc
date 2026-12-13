@@ -16,6 +16,23 @@ export interface XopcChatMediaPlaybackOptions {
 }
 
 const GUARDED_VIDEO_REPREPARE_DISTANCE = 10;
+const activePlaybackPaths: Map<string, number> = new Map<string, number>();
+
+export function isChatMediaPlaybackPathActive(path: string): boolean {
+  return (activePlaybackPaths.get(path) ?? 0) > 0;
+}
+
+function retainPlaybackPath(path: string): void {
+  if (!path) return;
+  activePlaybackPaths.set(path, (activePlaybackPaths.get(path) ?? 0) + 1);
+}
+
+function releasePlaybackPath(path: string): void {
+  if (!path) return;
+  const count = (activePlaybackPaths.get(path) ?? 0) - 1;
+  if (count > 0) activePlaybackPaths.set(path, count);
+  else activePlaybackPaths.delete(path);
+}
 
 interface XopcVideoSeek {
   position: number;
@@ -40,6 +57,7 @@ export class XopcChatMediaPlayback {
   private generation: number = 0;
   private player?: media.AVPlayer;
   private file?: fs.File;
+  private localPath: string = '';
   private terminalResult?: XopcChatMediaPlaybackResult;
   private terminal?: (result: XopcChatMediaPlaybackResult) => void;
   private options?: XopcChatMediaPlaybackOptions;
@@ -67,6 +85,8 @@ export class XopcChatMediaPlayback {
         const file = await fs.open(source, fs.OpenMode.READ_ONLY);
         if (generation !== this.generation) { await fs.close(file); return; }
         this.file = file;
+        this.localPath = source;
+        retainPlaybackPath(source);
       }
       const player = await media.createAVPlayer();
       if (generation !== this.generation) { await player.release(); return; }
@@ -277,11 +297,12 @@ export class XopcChatMediaPlayback {
   async stop(): Promise<void> {
     this.settle('interrupted');
     this.generation++; this.state = 'idle'; this.position = 0; this.duration = 0; this.error = '';
-    const player = this.player; const file = this.file;
+    const player = this.player; const file = this.file; const localPath = this.localPath;
     this.options = undefined;
     this.guardedVideo?.seek?.onPrepared?.();
     this.guardedVideo = undefined;
-    this.player = undefined; this.file = undefined;
+    this.player = undefined; this.file = undefined; this.localPath = '';
+    if (localPath) releasePlaybackPath(localPath);
     try { await player?.release(); } catch (_) {}
     if (file) { try { await fs.close(file); } catch (_) {} }
   }

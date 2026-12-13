@@ -454,4 +454,65 @@ describe('sidebar project collapse persistence, status bubbling, and archive', (
     expect(showRemainingBtn).toBeDefined();
   });
 
+  it('never leaks pinned sessions into a project list even if excludedConversationIds is stale', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    localStorage.setItem('xopc-web-sidebar-session-view', 'projects');
+
+    const project = { id: 'p1', name: 'Alpha', status: 'active' } as Project;
+    const pinnedInProject = {
+      ...makeSession('pin-stale', 'Pinned in project', 'p1'),
+      status: 'pinned' as const,
+      updatedAt: '2026-12-13T10:00:00.000Z',
+    };
+    const regularNew = {
+      ...makeSession('reg-new', 'Regular newer', 'p1'),
+      updatedAt: '2026-12-13T09:00:00.000Z',
+    };
+    const regularOld = {
+      ...makeSession('reg-old', 'Regular older', 'p1'),
+      updatedAt: '2026-12-13T08:00:00.000Z',
+    };
+
+    vi.mocked(fetchSidebarChatList).mockResolvedValue({
+      ok: true,
+      projects: {
+        items: [{ project, sessions: [pinnedInProject, regularNew, regularOld], sessionTotal: 3, sessionHasMore: false }],
+        total: 1,
+        limit: 12,
+        offset: 0,
+        hasMore: false,
+      },
+      inbox: { items: [], total: 0, limit: 20, offset: 0, hasMore: false },
+      // Simulate stale pinned list not yet containing pin-stale.
+      pinned: [],
+      layouts: {},
+      childrenByConversationId: {},
+    });
+    vi.mocked(listSessions).mockResolvedValue({
+      items: [pinnedInProject, regularNew, regularOld],
+      total: 3,
+      limit: 20,
+      offset: 0,
+      hasMore: false,
+    });
+
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
+          <MemoryRouter initialEntries={['/chat/reg-new']}>
+            <SidebarTaskList />
+          </MemoryRouter>
+        </SWRConfig>,
+      );
+    });
+
+    const projectLinks = [...container.querySelectorAll('section[aria-label="Alpha"] a[href^="/chat/"]')].map(
+      (anchor) => anchor.getAttribute('href'),
+    );
+    expect(projectLinks).toEqual(['/chat/reg-new', '/chat/reg-old']);
+  });
+
 });

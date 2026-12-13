@@ -167,6 +167,7 @@ function sessionListFilter(query: SessionListQuery): { where: string; params: Ar
   }
 
   if (query.excludeArchived) conditions.push(`s.status != 'archived'`);
+  if (query.excludePinned) conditions.push(`s.status != 'pinned'`);
   if (query.sources?.length) {
     conditions.push(`${SESSION_SOURCE_SQL} IN (${query.sources.map(() => '?').join(',')})`);
     params.push(...query.sources);
@@ -194,7 +195,7 @@ function sessionListFilter(query: SessionListQuery): { where: string; params: Ar
   if (query.updatedAfter !== undefined) {
     const clauses = [`s.updated_at >= ?`];
     params.push(query.updatedAfter);
-    if (query.includePinned) {
+    if (query.includePinned && !query.excludePinned) {
       clauses.push(`s.status = 'pinned'`);
     }
     const includeConversationId = query.includeConversationId?.trim();

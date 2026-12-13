@@ -18,6 +18,9 @@ import { XopcMobileRoute } from '../model/home';
 import { XopcAssistantRecord } from '../model/assistant';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 import { userErrorMessage } from '../common/userError';
+import { formatCacheBytes } from '../common/mobileCacheCore';
+import { mobileCacheService, XopcMobileCacheService } from '../service/mobileCacheService';
+import { XopcStorageSettingsView } from './StorageSettingsView';
 
 @ComponentV2
 struct XopcPreferenceOption {
@@ -57,11 +60,16 @@ export struct XopcSettingsView {
   @Local selectedScheme: XopcColorScheme = 'default';
   @Local error: string = '';
   @Local push: XopcPushNotifications = pushNotifications;
+  @Local cache: XopcMobileCacheService = mobileCacheService;
   aboutToAppear(): void {
     this.selectedLanguage = this.preferences.language;
     this.selectedTheme = this.preferences.theme;
     this.selectedScheme = this.preferences.colorScheme;
     if (this.section === 'notifications') void this.push.restore();
+    if (!this.section) {
+      const context = this.getUIContext().getHostContext();
+      if (context) void this.cache.refresh(context).catch((): void => {});
+    }
   }
   private languageLabel(): ResourceStr {
     return this.selectedLanguage === 'zh-CN' ? '中文' : this.selectedLanguage === 'en-US' ? 'English' : $r('app.string.system');
@@ -76,6 +84,7 @@ export struct XopcSettingsView {
       case 'language': return $r('app.string.language');
       case 'appearance': return $r('app.string.appearance');
       case 'notifications': return $r('app.string.notifications');
+      case 'storage': return $r('app.string.settings_storage_cache');
       default: return $r('app.string.settings');
     }
   }
@@ -251,11 +260,18 @@ export struct XopcSettingsView {
       XopcHubRow({ heading: $r('app.string.notifications'), trailingValue: this.notificationStatus(),
         symbol: $r('sys.symbol.bell'), onOpen: (): void => { this.onOpenSection('notifications'); } }).id('settings-notifications')
     }
+    XopcSectionLabel({ heading: $r('app.string.settings_data_sharing') })
     if (this.useNavigation) {
-      XopcSectionLabel({ heading: $r('app.string.settings_data_sharing') })
       XopcHubRow({ heading: $r('app.string.share_center'),
         symbol: $r('sys.symbol.share'), onOpen: (): void => { this.onNavigate({ page: 'sharing', itemId: '' }); } }).id('settings-share-history')
     }
+    XopcHubRow({
+      heading: $r('app.string.settings_storage_cache'),
+      trailingValue: this.cache.usage ? formatCacheBytes(this.cache.usage.totalBytes) : '',
+      trailingSkeleton: this.cache.scanning && !this.cache.usage,
+      symbol: $r('sys.symbol.archivebox'),
+      onOpen: (): void => { this.onOpenSection('storage'); },
+    }).id('settings-storage')
     XopcSectionLabel({ heading: $r('app.string.preferences') })
     XopcHubRow({ heading: $r('app.string.language'), trailingValue: this.languageLabel(),
       symbol: $r('sys.symbol.doc_text'), onOpen: (): void => { this.onOpenSection('language'); } }).id('open-language')
@@ -320,6 +336,8 @@ export struct XopcSettingsView {
             }.columnsTemplate('1fr 1fr').columnsGap(12).rowsGap(12).height(180).width('100%')
           } else if (this.section === 'notifications') {
             this.notificationPreferences()
+          } else if (this.section === 'storage') {
+            XopcStorageSettingsView()
           }
           if (this.error) { Text(userErrorMessage(this.error, 'save')).fontColor(this.colors.danger).margin({ top: 16 }) }
         }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: XOPC_PAGE_HEADER_HEIGHT_VP, bottom: 24 }).alignItems(HorizontalAlign.Start)
