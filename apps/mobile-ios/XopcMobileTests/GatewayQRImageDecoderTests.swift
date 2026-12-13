@@ -54,7 +54,7 @@ struct GatewayQRImageDecoderTests {
         #expect(GatewayQRImageDecoder.decode(imageData: data) == payload)
     }
 
-    @Test func prefersMatchingPairingQRWhenScreenshotContainsMultipleQRCodes() throws {
+    @Test func prefersMatchingPairingQRWhenScreenshotContainsMultipleQRCodes() {
         let decoy = "https://example.com/decoy"
         let invitation = "https://link.xopc.ai/c#ios-preferred-qr"
         let left = makeQRImage(decoy, size: 220)
