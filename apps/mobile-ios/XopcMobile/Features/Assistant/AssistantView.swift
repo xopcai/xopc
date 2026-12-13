@@ -56,6 +56,7 @@ struct AssistantView<Dock: View>: View {
     @AppStorage(ChatAppearance.collapseLongMessagesKey) private var collapseLongMessages = ChatAppearance.defaultCollapseLongMessages
 
     @FocusState private var composerFocused: Bool
+    @State private var externalCaretRequest: ComposerCaretRequest?
     @State var state = AssistantState()
     @State var draft = ""
     @State var composerDraftScope: String?
@@ -754,16 +755,31 @@ struct AssistantView<Dock: View>: View {
         draft = handoff.text
         voiceMode = false
         isActionPanelExpanded = false
+        if let caretOffset = handoff.caretOffset {
+            externalCaretRequest = ComposerCaretRequest(offset: caretOffset)
+        }
         onConsumeDraftHandoff(handoff.id)
         Task { @MainActor in
             await Task.yield()
             if isActive, !sidebarOpen, !voiceMode, !state.isLoadingHistory {
                 composerFocused = true
+                if let caretOffset = handoff.caretOffset, draft == handoff.text {
+                    await Task.yield()
+                    if draft == handoff.text {
+                        externalCaretRequest = ComposerCaretRequest(offset: caretOffset)
+                    }
+                }
             }
             if !composerFocused {
                 try? await Task.sleep(for: .milliseconds(150))
                 if isActive, !sidebarOpen, !voiceMode, !state.isLoadingHistory {
                     composerFocused = true
+                    if let caretOffset = handoff.caretOffset, draft == handoff.text {
+                        await Task.yield()
+                        if draft == handoff.text {
+                            externalCaretRequest = ComposerCaretRequest(offset: caretOffset)
+                        }
+                    }
                 }
             }
         }
@@ -2355,6 +2371,7 @@ struct AssistantView<Dock: View>: View {
             onSend: { send() },
             onVoiceStart: prepareComposerVoiceInput,
             onVoiceAttachment: { send(voice: $0) },
+            externalCaretRequest: externalCaretRequest,
             isComposerFocused: $composerFocused
         )
     }

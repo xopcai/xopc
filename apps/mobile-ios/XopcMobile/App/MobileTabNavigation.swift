@@ -322,7 +322,10 @@ extension AppState {
     }
 
     func handoffAssistantDraft(_ text: String) {
-        assistantDraftHandoff = AssistantDraftHandoff(text: text)
+        assistantDraftHandoff = AssistantDraftHandoff(
+            text: text,
+            caretOffset: AssistantOverviewDrafts.caretOffset(for: text)
+        )
         selectedTab = .ada
         popToRoot(in: .ada)
     }

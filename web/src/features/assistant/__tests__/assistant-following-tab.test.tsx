@@ -6,6 +6,13 @@ import { MemoryRouter } from 'react-router-dom';
 import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  assistantFocusRuleCreatePrompt,
+  assistantFollowUpCreatePrompt,
+  assistantFollowingStarterChips,
+  assistantScheduleCreatePrompt,
+  resolveAssistantPromptCaretOffset,
+} from '@/features/assistant/assistant-chat-handoff';
 import { AssistantTaskPanel } from '@/features/assistant/assistant-task-panel';
 import { FILL_CHAT_COMPOSER_EVENT, type FillChatComposerDetail } from '@/features/chat/composer/fill-composer-dispatch';
 import { fetchJson } from '@/lib/fetch';
@@ -179,10 +186,15 @@ describe('AssistantTaskPanel 3-tab and chat-first Following flow', () => {
         .find(btn => btn.textContent?.includes('新增跟进'));
       const newScheduleBtn = [...followingPanel!.querySelectorAll<HTMLButtonElement>('button')]
         .find(btn => btn.textContent?.includes('新增定时'));
+      expect(newTaskBtn!.className).toBe(newFollowBtn!.className);
+      expect(newTaskBtn!.parentElement?.className).toBe(newFollowBtn!.parentElement?.className);
       act(() => newFollowBtn!.click());
-      expect(fills.at(-1)?.text).toContain('帮我持续跟进一下');
+      const followFill = fills.at(-1);
+      expect(followFill?.text).toBe('帮我持续跟进一下「」，有进展或到时间再提醒我');
+      expect(followFill?.caretOffset).toBe('帮我持续跟进一下「'.length);
       act(() => newScheduleBtn!.click());
       expect(fills.at(-1)?.text).toContain('帮我设一个定时任务');
+      expect(fills.at(-1)?.caretOffset).toBeUndefined();
       expect(document.querySelector('[role="dialog"]')).toBeNull();
 
       // Clicking "在对话里调整" on schedule fills composer with schedule name context.
@@ -224,5 +236,32 @@ describe('AssistantTaskPanel 3-tab and chat-first Following flow', () => {
       expect.stringContaining('/api/proactivity/focus-rules/rule-1'),
       expect.objectContaining({ method: 'PATCH' }),
     );
+  });
+
+  it('resolves caret offsets inside empty quotes for assistant handoff prompts', () => {
+    const zhFollowUp = assistantFollowUpCreatePrompt(true);
+    const zhOffset = resolveAssistantPromptCaretOffset(zhFollowUp);
+    expect(zhOffset).toBe('帮我持续跟进一下「'.length);
+    expect(zhFollowUp.slice(0, zhOffset) + '测试' + zhFollowUp.slice(zhOffset)).toBe(
+      '帮我持续跟进一下「测试」，有进展或到时间再提醒我',
+    );
+
+    const enFollowUp = assistantFollowUpCreatePrompt(false);
+    const enOffset = resolveAssistantPromptCaretOffset(enFollowUp);
+    expect(enOffset).toBe('Keep following up on "'.length);
+    expect(enFollowUp.slice(0, enOffset) + 'launch' + enFollowUp.slice(enOffset)).toBe(
+      'Keep following up on "launch", and remind me when there is an update or when it is due',
+    );
+
+    const zhFocus = assistantFocusRuleCreatePrompt(true);
+    expect(resolveAssistantPromptCaretOffset(zhFocus)).toBe('以后重点帮我盯着「'.length);
+
+    const enFocus = assistantFocusRuleCreatePrompt(false);
+    expect(resolveAssistantPromptCaretOffset(enFocus)).toBe('Keep a close watch on updates about "'.length);
+
+    const zhChip = assistantFollowingStarterChips(true)[2];
+    expect(resolveAssistantPromptCaretOffset(zhChip)).toBe('以后重点帮我关注「'.length);
+
+    expect(resolveAssistantPromptCaretOffset(assistantScheduleCreatePrompt(true))).toBeUndefined();
   });
 });
