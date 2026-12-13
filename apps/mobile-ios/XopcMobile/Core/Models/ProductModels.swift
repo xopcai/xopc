@@ -722,7 +722,9 @@ struct MemoryDocMeta: Decodable, Identifiable, Sendable {
     let entryCount: Int
     let updatedAt: Int64
 
-    var id: String { docId }
+    var id: String {
+        docId
+    }
 }
 
 struct MemoryTreeResponse: Decodable, Sendable {
@@ -763,7 +765,9 @@ struct MemoryParsedEntry: Decodable, Identifiable, Sendable {
     let rawText: String
     let cleanText: String
 
-    var id: String { entryKey }
+    var id: String {
+        entryKey
+    }
 }
 
 struct MemoryParsedSection: Decodable, Identifiable, Sendable {
@@ -771,7 +775,9 @@ struct MemoryParsedSection: Decodable, Identifiable, Sendable {
     let bodyText: String
     let entries: [MemoryParsedEntry]
 
-    var id: String { title }
+    var id: String {
+        title
+    }
 }
 
 struct MemoryParsedDoc: Decodable, Identifiable, Sendable {
@@ -785,7 +791,9 @@ struct MemoryParsedDoc: Decodable, Identifiable, Sendable {
     let charCount: Int
     let updatedAt: Int64
 
-    var id: String { docId }
+    var id: String {
+        docId
+    }
 }
 
 struct MemoryReceipt: Decodable, Sendable {
@@ -810,7 +818,9 @@ struct MemoryRevision: Decodable, Identifiable, Sendable {
     let createdAt: Int64
     let revertedAt: Int64?
 
-    var id: String { revisionId }
+    var id: String {
+        revisionId
+    }
 }
 
 struct MemorySearchHit: Decodable, Identifiable, Sendable {
@@ -823,7 +833,9 @@ struct MemorySearchHit: Decodable, Identifiable, Sendable {
     let cleanText: String
     let finalScore: Double
 
-    var id: String { entryKey }
+    var id: String {
+        entryKey
+    }
 }
 
 struct MemoryQuickCorrectResponse: Decodable, Sendable {
