@@ -37,29 +37,27 @@ describe('browser subagent routing guidance', () => {
       agentId: 'main',
       toolNames: ['tool_search', 'browser_use', 'delegate_subagent'],
     });
-    expect(proactive).toContain('delegate_subagent(mode="browser"');
-    expect(proactive).toContain('resumeId');
+    expect(proactive).toContain('per Tooling');
     expect(proactive).toContain('browser_use(action="request_user")');
 
     const configGuide = getConversationalConfigurationGuide(['xopc_use', 'browser_use', 'delegate_subagent']);
-    expect(configGuide).toContain('`delegate_subagent(mode="browser")`');
-    expect(configGuide).toContain('resumeId');
+    expect(configGuide).toContain('browser route in Tooling');
   });
 
-  it('aligns Personal Agent browser delegation with delegate_task instead of conflicting delegate_subagent instructions', () => {
+  it('keeps live browsing with the same owner for the resident assistant', () => {
     const section = buildToolingSection({
       promptRole: 'personal',
       toolNames: ['read_file', 'browser_use', 'delegate_task', 'delegate_subagent'],
     });
-    expect(section).toContain('delegate_task(command="submit")');
-    expect(section).not.toContain('call `delegate_subagent(mode="browser"');
+    expect(section).toContain('delegate_subagent(mode="browser"');
+    expect(section).not.toContain('delegate_task(command="submit")');
 
     const proactive = buildProactiveDataAccessGuide({
       agentId: 'personal-1',
       promptRole: 'personal',
       toolNames: ['tool_search', 'browser_use', 'delegate_task', 'delegate_subagent'],
     });
-    expect(proactive).toContain('delegate_task(command="submit")');
+    expect(proactive).not.toContain('delegate_task(command="submit")');
     expect(proactive).not.toContain('call `delegate_subagent(mode="browser"');
   });
 });

@@ -23,6 +23,7 @@ import { xopcToolsToDefinitions } from './xopc-tools-bridge.js';
 import type { CodemodePolicy } from './codemode-extension.js';
 import { isCodemodeCoreRead } from '../tools/codemode-permissions.js';
 import { deferredToolContract, getXopcToolMetadata } from './tool-metadata.js';
+import { resolveDiscovery } from './tool-availability.js';
 import { getExternalToolRegistry } from '../external-tools/tool-registry.js';
 import { materializeNativeExternalTools } from './external-tool-discovery.js';
 import { type NativeMcpConfig, getNativePiAgentDir } from '../mcp/native-mcp.js';
@@ -124,6 +125,7 @@ type PooledRunner = {
   runtimeId: string;
   fingerprint: string;
   session: AgentSession;
+  liveTools: ReadonlyMap<string, AgentTool>;
   piSm: GuardedPiTranscriptManager;
   settingsManager: SettingsManager;
   baseStreamFn: AgentSession['agent']['streamFunction'];
@@ -154,6 +156,7 @@ export type AcquireEmbeddedSessionRunnerParams = {
 
 export type AcquiredEmbeddedSessionRunner = {
   session: AgentSession;
+  liveTools: ReadonlyMap<string, AgentTool>;
   piSm: GuardedPiTranscriptManager;
   reused: boolean;
   release: () => void;
@@ -300,6 +303,7 @@ export class EmbeddedSessionRunnerPool {
     let released = false;
     return {
       session: entry.session,
+      liveTools: entry.liveTools,
       piSm: entry.piSm,
       reused,
       release: () => {
@@ -420,10 +424,8 @@ export class EmbeddedSessionRunnerPool {
       : params.codemode?.enabled ? params.codemode : usesMcpCodemode
       ? { enabled: true, timeoutMs: 60_000, maxConcurrentCalls: 4, maxCalls: 32, maxOutputTokens: 4000 } : undefined;
     if (codemode) toolNames.push('codemode');
-    const registry = getExternalToolRegistry(tools);
-    const nativeDiscovery = params.executionToolPolicy?.discovery !== false && registry?.discovery?.native !== false;
-    const externalDiscovery = registry?.discovery?.connectors !== false;
-    const discovery = nativeDiscovery && (hasMcp || (externalDiscovery && Boolean(registry)) || tools.some(tool => getXopcToolMetadata(tool)?.exposure === 'deferred'));
+    const liveTools = new Map(tools.map(tool => [tool.name, tool]));
+    const { registry, nativeDiscovery, externalDiscovery, discovery } = resolveDiscovery(tools, params.executionToolPolicy?.discovery, hasMcp);
     if (discovery) toolNames.push('tool_search');
 
     const modelRuntime = await createEmbeddedModelRuntime(model.provider);
@@ -450,8 +452,8 @@ export class EmbeddedSessionRunnerPool {
         },
         createMcpSetupContinuationGuard(runtimeId, tools.some(tool => tool.name === 'mcp_setup')),
         ...(mcp?.automationSourceRunId ? [createAutomationMcpSourceGuard(mcp.automationSourceRunId)] : []),
-        ...(codemode ? [createXopcCodemodeExtension(codemode, tools, () => boundSession)] : []),
-        ...(discovery ? [createXopcToolSearchExtension(tools, { nativeDiscovery, externalDiscovery, registry,
+        ...(codemode ? [createXopcCodemodeExtension(codemode, tools, () => boundSession, liveTools)] : []),
+        ...(discovery ? [createXopcToolSearchExtension(tools, { nativeDiscovery, externalDiscovery, registry, liveTools,
           ...(registry ? { refreshNative: () => materializeNativeExternalTools({ conversationId: runtimeId,
             tools: tools.filter(tool => !getXopcToolMetadata(tool)?.external) }) } : {}) })] : []),
         ...(mcp ? [(pi: ExtensionAPI) => createMcpExtension({
@@ -579,6 +581,7 @@ export class EmbeddedSessionRunnerPool {
     return {
       runtimeId,
       fingerprint,
+      liveTools,
       session,
       piSm,
       settingsManager,

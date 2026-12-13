@@ -19,7 +19,11 @@ or topic:"settings", "automation", "connections" as relevant; no need to load a 
 
 /** Tool registration already reflects the host's allowlist and deny policy. */
 export function getConversationalConfigurationGuide(toolNames: readonly string[]): string {
-  if (!toolNames.includes('xopc_use')) return '';
+  if (!toolNames.includes('xopc_use')) {
+    return toolNames.some(name => name === 'xopc_settings' || name === 'xopc_agent')
+      ? 'Use the registered typed configuration tool. Inspect the target first, preserve unrelated fields, and verify the saved result before resuming the original task.'
+      : '';
+  }
   const hasManual = toolNames.includes('tool_manual');
   const manualGuide = hasManual
     ? conversationalConfigurationGuide
@@ -27,7 +31,7 @@ export function getConversationalConfigurationGuide(toolNames: readonly string[]
       'No tool_manual is registered. Use documented registered parameters; report a blocker if required details are unavailable.\n');
   const parts: string[] = [
     manualGuide.trimEnd(),
-    'xopc_use may be deferred; discover it via tool_search if absent. Never bypass policy.',
+    ...(toolNames.includes('tool_search') ? ['Discover deferred product commands via tool_search when needed.'] : []),
   ];
   if (toolNames.includes('mcp_setup')) {
     parts.push(
@@ -35,12 +39,7 @@ export function getConversationalConfigurationGuide(toolNames: readonly string[]
     );
   }
   if (toolNames.includes('browser_use')) {
-    const browserTarget = toolNames.includes('delegate_subagent')
-      ? '`delegate_subagent(mode="browser")` (or `browser_use`, reusing `resumeId` for follow-ups/post-login)'
-      : '`browser_use`';
-    parts.push(
-      `For web account portals, ${browserTarget} owns navigation and verification: trust visible labels/values on the page, re-observe in Browser Use for missing details, and do not cross-check via shell or raw HTTP.`,
-    );
+    parts.push('For account portals follow the browser route in Tooling. Verify visible values on the selected page without shell or raw HTTP.');
   }
   if (toolNames.includes('skill_manage')) {
     parts.push(

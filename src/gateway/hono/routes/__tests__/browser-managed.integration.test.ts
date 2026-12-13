@@ -11,6 +11,9 @@ import { browserAssistance, queueBrowserAssistance, requireBrowserAssistance } f
 import type { BrowserInteractiveInput, ManagedBrowserFrame, ManagedBrowserLiveHandle } from '../../../../browser/drivers/browser-driver.js';
 import { ManagedBrowserLiveRuntime } from '../../../../browser/managed-live-runtime.js';
 import { ConfigSchema } from '../../../../config/schema.js';
+import { InMemoryTranscriptRuntime } from '../../../../agent/embedded/transcript-runtime.js';
+import { browserSubagentRegistry } from '../../../../browser/subagent-registry.js';
+import { getSessionInputById } from '../../../../storage/sqlite/session-input-repository.js';
 import { BrowserPreviewRuntime } from '../../../../realtime/browser-preview.js';
 import { createDevice, issueDeviceTokenPair } from '../../../../storage/sqlite/device-access-repository.js';
 import { signedDeviceHeaders } from '../../../security/__tests__/signed-device-headers.js';
@@ -80,7 +83,12 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     publicKeyJwk: keys.publicKey.export({ format: 'jwk' }), scopes: [...DEFAULT_BROWSER_EXTENSION_SCOPES],
   });
   const extensionConversation = createConversation({ agentId: 'main', channel: 'webchat', chatId: 'extension-wait' });
+  browserSubagentRegistry.save({
+    resumeId: 'chrome-child', parentConversationId: extensionConversation.key, workspace: dir, browserTarget: 'chrome',
+    transcriptRuntime: new InMemoryTranscriptRuntime({ runtimeId: 'chrome-child', cwd: dir }),
+  });
   const extensionWait = requireBrowserAssistance(extensionConversation.key, 'chrome-run', 'chrome-call', {
+    resumeId: 'chrome-child', browserTarget: 'chrome',
     browserSessionId: 'chrome-session', reason: 'Finish fixture login',
     url: 'https://portal.example.test/login?code=fixture-secret', title: 'Fixture',
     extensionTab: { endpointId: 'chrome-endpoint', tabId: 17, origin: 'https://portal.example.test' },
@@ -271,9 +279,13 @@ it('completes the managed browser live view, privacy-isolated takeover, input, a
     expect((await requestChrome('handback', 'POST', target)).status).toBe(200);
     const queuedInputId = browserAssistance(extensionConversation.key)?.queuedInputId;
     expect(queuedInputId).toBeTruthy();
+    const continuation = getSessionInputById(extensionConversation.key, queuedInputId!)!.content;
+    expect(continuation).toContain('resumeId="chrome-child"');
+    expect(continuation).toContain('browserTarget: "chrome"');
     expect((await requestChrome('handback', 'POST', target)).status).toBe(200);
     expect(browserAssistance(extensionConversation.key)?.queuedInputId).toBe(queuedInputId);
   } finally {
+    browserSubagentRegistry.delete('chrome-child');
     managedBrowserLive.close();
     gateway.close();
     closeXopcDatabase();

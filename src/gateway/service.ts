@@ -880,6 +880,7 @@ export class GatewayService {
   }
 
   readonly connectionRecovery = new ConnectionRecoveryService({
+    workspaceForSession: conversationId => this.agentService.getResolvedWorkspaceForSession(conversationId),
     getConfig: () => this.config,
     saveConfig: (config) => this.saveConfig(config),
     drain: (conversationId) => { void this.agentRunner.inputs.drain(conversationId); },

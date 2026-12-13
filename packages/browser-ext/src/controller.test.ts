@@ -97,7 +97,7 @@ describe('browser-ext controller', () => {
     expect(cdpMocks.evaluate).toHaveBeenCalledWith(42, expect.stringContaining('globalThis.scrollBy(0, deltaY)'));
   });
 
-  it('review contract: hover cannot verify a missing visible target', async () => {
+  it('hover cannot verify a missing visible target', async () => {
     cdpMocks.evaluate.mockResolvedValue({
       marker: 'fixture|1', nodes: [{ ref: 'xopc-e1', role: 'link', name: 'Menu', states: [] }], hasVisualSurface: false,
     });
@@ -140,13 +140,13 @@ describe('browser-ext controller', () => {
     });
   });
 
-  it('review contract: missing extract ref must not return the whole page', async () => {
+  it('missing extract ref must not return the whole page', async () => {
     cdpMocks.evaluate.mockImplementation(async (_tabId: number, expression: string) => {
       if (expression.includes('__xopcRefCounter')) {
         return { marker: 'fixture|1', nodes: [], hasVisualSurface: false };
       }
-      const doc = { body: { innerText: 'outside requested scope' }, documentElement: { scrollHeight: 10 }, querySelector: () => null };
-      return new Function('document', 'return ' + expression)(doc);
+      const doc = { body: { innerText: 'outside requested scope' }, documentElement: { scrollHeight: 10 }, querySelectorAll: () => [] };
+      return new Function('document', 'CSS', 'return ' + expression)(doc, { escape: String });
     });
     const { executeBrowserCommand } = await import('./controller');
     const { BROWSER_EXTENSION_PROTOCOL_VERSION } = await import('./protocol');

@@ -107,6 +107,7 @@ describe('browser subagent isolation and model intent', () => {
 
     const first = await tool.execute('call-1', {
       mode: 'browser',
+      browserTarget: 'chrome',
       goal: 'Open portal.example and sign in',
     });
     const firstDetails = first.details as { resumeId?: string };
@@ -126,6 +127,10 @@ describe('browser subagent isolation and model intent', () => {
     expect(String(capturedOpts[1]?.context ?? '')).toContain('Resuming existing browser subagent session');
     expect(String(capturedOpts[1]?.context ?? '')).toContain('bsess-1');
 
+    expect(browserSubagentRegistry.get(firstDetails.resumeId!, parentConversationId)?.browserTarget).toBe('chrome');
+    await expect(tool.execute('conflict', {
+      mode: 'browser', browserTarget: 'builtin', resumeId: firstDetails.resumeId, goal: 'Continue',
+    })).rejects.toThrow('Cannot switch browsers');
     browserSubagentRegistry.delete(firstDetails.resumeId!);
   });
 });

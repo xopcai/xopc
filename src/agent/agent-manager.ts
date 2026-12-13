@@ -44,6 +44,7 @@ import { CredentialResolver } from '../auth/credentials.js';
 import { resolveBundledSkillsDir, resolveStateDir } from '../config/paths.js';
 import { extractTextContent } from './context/workspace.js';
 import { AssistantPromptContext } from '../assistant/prompt-context.js';
+import { promptToolNames } from './embedded/tool-availability.js';
 import { resolveExecutionToolPolicy } from './embedded/execution-tool-policy.js';
 import { isAssistantConversation } from '../assistant/repository.js';
 import { buildExecutionScopeContextForPrompt } from './context/execution-scope.js';
@@ -127,6 +128,7 @@ import { replaceAgentSystemPrompt } from './prompt/agent-system-prompt.js';
 import type { SystemPromptBuildOptions } from './prompt/service-prompt-builder.js';
 import {
   createAgentTurnPolicy as buildAgentTurnPolicy,
+  toolPolicyIds,
   type AgentTurnPolicy,
 } from './orchestration/agent-turn-policy.js';
 
@@ -775,7 +777,9 @@ export class AgentManager implements AgentInstanceGateway {
       customInstructions: instance.effectiveProfile.customInstructions,
       agentProfile: instance.effectiveProfile.config.profile,
       skillAllowlist: instance.effectiveProfile.skillsAllowlist,
-      registeredToolNames,
+      registeredToolNames: promptToolNames(instance.agent.state.tools, registeredToolNames,
+        resolveExecutionToolPolicy(instance.conversationId), instance.effectiveProfile.config.runtime.codemode),
+      browserRuntimeContext: registeredToolNames.includes('browser_use') ? this.toolsFactory.getBrowserRuntimeContext(instance.conversationId) : undefined,
       conversationId: instance.conversationId,
       modelRef,
       agentId: instance.effectiveProfile.agentId,
@@ -1522,7 +1526,8 @@ export class AgentManager implements AgentInstanceGateway {
           customInstructions: profile.customInstructions,
           agentProfile: profile.config.profile,
           skillAllowlist: profile.skillsAllowlist,
-          registeredToolNames,
+          registeredToolNames: promptToolNames(tools, registeredToolNames, resolveExecutionToolPolicy(conversationId), profile.config.runtime.codemode),
+          browserRuntimeContext: registeredToolNames.includes('browser_use') ? this.toolsFactory.getBrowserRuntimeContext(conversationId) : undefined,
           conversationId,
           modelRef,
           agentId: profile.agentId,
@@ -1565,9 +1570,11 @@ export class AgentManager implements AgentInstanceGateway {
       maxTurns: profile.config.runtime.maxTurns,
       maxToolFailures: profile.config.runtime.maxToolFailuresPerTurn,
       resolveToolLimit: (toolName, args) => {
-        const policy = this.resolveToolPolicy(currentProfile(), toolName, args);
-        const maxCalls = policy?.maxCallsPerTurn;
-        return policy && maxCalls ? { id: policy.id, maxCalls } : undefined;
+        const policies = currentProfile().config.tools;
+        return toolPolicyIds(toolName, args).flatMap(id => {
+          const maxCalls = policies[id]?.maxCallsPerTurn;
+          return maxCalls ? [{ id, maxCalls }] : [];
+        });
       },
       authorizeToolCall: async ({ toolCall, args }) => {
         const toolName = toolCall.name;
@@ -1714,17 +1721,11 @@ export class AgentManager implements AgentInstanceGateway {
     toolName: string,
     args: unknown,
   ): ({ id: string; mode: 'allow' | 'ask' | 'deny'; maxCallsPerTurn?: number; timeoutMs?: number }) | undefined {
-    const gatewayPolicy = profile.config.tools[toolName];
-    if (gatewayPolicy && gatewayPolicy.mode !== 'allow') return { id: toolName, ...gatewayPolicy };
-    if (toolName !== 'xopc_tool_execute') {
-      const policy = profile.config.tools[toolName];
-      return policy ? { id: toolName, ...policy } : undefined;
-    }
-    const toolRef = typeof (args as { toolRef?: unknown })?.toolRef === 'string'
-      ? (args as { toolRef: string }).toolRef
-      : '';
-    const externalPolicy = profile.config.tools[toolRef];
-    return externalPolicy ? { id: toolRef, ...externalPolicy } : gatewayPolicy ? { id: toolName, ...gatewayPolicy } : undefined;
+    const policies = toolPolicyIds(toolName, args).flatMap(id => {
+      const rule = profile.config.tools[id];
+      return rule ? [{ id, ...rule }] : [];
+    });
+    return policies.find(rule => rule.mode === 'deny') ?? policies.find(rule => rule.mode === 'ask') ?? policies.at(-1);
   }
 
   private async requestToolConfirmation(

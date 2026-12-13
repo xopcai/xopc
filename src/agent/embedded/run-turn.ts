@@ -502,6 +502,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
 
     preparationTimings.runnerAcquireMs = performance.now() - runnerStartedAt;
     const { session, reused, piSm } = runner;
+    const liveTools = runner.liveTools ?? new Map(tools.map(tool => [tool.name, tool]));
     await runLease.attach(session, async () => session.abort());
     ensureEmbeddedAsyncHandleWakeup();
     const turnDeadline = new AbortController();
@@ -887,8 +888,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     const nativeAfterTool = session.agent.afterToolCall;
     const computerProgramOperation = Symbol('computerProgramOperation');
     const hostBeforeTool: NonNullable<typeof nativeBeforeTool> = async (context, signal) => {
-      getExecutionAuthority()?.assertTool?.(context.toolCall.name, context.args);
-      if (!allowsExecutionTool(executionToolPolicy, context.toolCall.name)) {
+      const policyContext = externalPolicyContext(context, liveTools);
+      getExecutionAuthority()?.assertTool?.(policyContext.toolCall.name, policyContext.args);
+      if (!allowsExecutionTool(executionToolPolicy, policyContext.toolCall.name)) {
         return { block: true, reason: 'Tool is outside this execution scope.' };
       }
       const currentToolPolicy = resolveExecutionToolPolicy(toolPolicyConversationId);
@@ -960,7 +962,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           }
         }
       }
-      const decision = await params.turnPolicy?.beforeToolCall(externalPolicyContext(context, tools), signal);
+      const decision = await params.turnPolicy?.beforeToolCall(policyContext, signal);
       if (decision?.block) {
         if (isClarificationSuspended(conversationId, runId)) return pauseForClarification(context.toolCall.id);
         if (isSecretRequestSuspended(conversationId, runId)) return pauseForSecret(context.toolCall.id);
@@ -968,7 +970,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         if (decision.terminate) policyStopReason = decision.reason;
         return decision;
       }
-      const tool = tools.find(candidate => candidate.name === context.toolCall.name);
+      const tool = liveTools.get(context.toolCall.name);
       const metadata = tool && getXopcToolMetadata(tool);
       const readOnly = RECOVERY_READ_TOOLS.has(context.toolCall.name)
         || metadata?.external?.readOnly === true || metadata?.annotations?.readOnlyHint === true
@@ -1035,7 +1037,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       if (scoped && context.toolCall.name === 'data_batch') {
         checked.result = { content: [{ type: 'text', text: `${scoped}\n\nNew directory instructions were discovered. Apply them before retrying the affected data queries; this result is not evidence of a complete search.` }], details: { status: 'retry_required' } };
       } else if (scoped) checked.result.content.unshift({ type: 'text', text: scoped });
-      await params.turnPolicy?.afterToolCall({ ...externalPolicyContext(context, tools), ...checked });
+      await params.turnPolicy?.afterToolCall({ ...externalPolicyContext(context, liveTools), result: checked.result, isError: checked.isError });
       return { ...checked.result, isError: checked.isError };
     };
     // Keep pi's MCP readiness and result hooks alongside the per-turn host policy.
@@ -1192,7 +1194,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             return message?.role === 'assistant' ? { assistantMessage: message, context: { messages: session.agent.state.messages, tools: session.agent.state.tools } } : undefined;
           },
           authorizeToolCall: params.turnPolicy ? (context, signal) => runWithEmbeddedExecutionSession(conversationId,
-            () => params.turnPolicy!.beforeToolCall(context, signal), runId) : undefined,
+            () => params.turnPolicy!.beforeToolCall(externalPolicyContext(context, liveTools), signal), runId) : undefined,
         }, async () => {
           // The timeout wrapper defers this callback to a microtask.
           if (runAbortSignal.aborted) return;
@@ -1357,6 +1359,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
 
       if (browserStopped) {
         const wait = browserAssistance(conversationId);
+        browserNotice ??= wait?.checkpoint.reason.slice(0, 500);
         const text = `需要你在浏览器中完成一步操作。${browserNotice ? ` ${browserNotice}` : ''}`;
         const notice: AssistantMessage = { role: 'assistant', content: [{ type: 'text', text }],
           api: resolvedModel.api, provider: resolvedModel.provider, model: resolvedModel.id,

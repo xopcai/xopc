@@ -65,7 +65,7 @@ export class ConnectionRecoveryService {
       for (const wait of listConnectionWaitsToCheck()) {
         if (this.busy.has(wait.conversationId) || interruptedConnectionMessage(wait)) continue;
         // Plugin setup publishes its result to disk. Keep polling lightweight while it is incomplete.
-        if (wait.needs.some(need => need.target.type === 'plugin' && !readPluginConnection({ ...need, target: need.target }, wait.agentId).verified)) continue;
+        if (wait.needs.some(need => need.target.type === 'plugin' && !readPluginConnection({ ...need, target: need.target }, wait.agentId, this.deps.workspaceForSession?.(wait.conversationId)).verified)) continue;
         await this.act(wait.conversationId, { waitId: wait.id, expectedTranscriptId: wait.transcriptId,
           expectedVersion: wait.version, idempotencyKey: randomUUID(), action: 'check',
         }).catch(() => { /* Preserve the wait; network failures never imply authorization loss. */ });
@@ -78,6 +78,7 @@ export class ConnectionRecoveryService {
     drain: (conversationId: string) => void;
     adapter?: ComposioSessionsAdapter;
     checkTimeoutMs?: number;
+    workspaceForSession?: (conversationId: string) => string;
   }) {}
   private get adapter() { return this.deps.adapter ?? new ComposioSessionsAdapter(); }
 
@@ -146,7 +147,7 @@ export class ConnectionRecoveryService {
 
   private view(wait: ConnectionWait, verifiedIds?: Set<string>): ConnectionWaitView {
     const needs: ConnectionNeedView[] = wait.needs.map(need => {
-      if (need.target.type === 'plugin') return readPluginConnection({ ...need, target: need.target }, wait.agentId).view;
+      if (need.target.type === 'plugin') return readPluginConnection({ ...need, target: need.target }, wait.agentId, this.deps.workspaceForSession?.(wait.conversationId)).view;
       if (need.target.type === 'store-connector') {
         const target = need.target;
         const instance = listConnectorInstances(this.deps.getConfig()).find(item => item.connectorId === target.connectorId);
@@ -443,7 +444,7 @@ export class ConnectionRecoveryService {
           }
         }
         if (need.target.type === 'plugin') {
-          const plugin = readPluginConnection({ ...need, target: need.target }, wait.agentId);
+          const plugin = readPluginConnection({ ...need, target: need.target }, wait.agentId, this.deps.workspaceForSession?.(wait.conversationId));
           if (plugin.view.phase === 'blocked') throw new Error('This plugin cannot be connected from the current objective.');
           updateConnectionWait({ ...wait, needs: wait.needs.map(item => item.key === need.key
             ? { ...item, attempt: { id: action.idempotencyKey, connectionId: plugin.revision, expiresAt: Date.now() + INTENT_TTL } }
