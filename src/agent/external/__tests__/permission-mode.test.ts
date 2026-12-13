@@ -1,0 +1,126 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import {
+  getSessionInteractionPolicy,
+  setLastSelectedApprovalTier,
+  setSessionInteractionPolicy,
+} from '../../session/interaction-policy.js';
+import { resetApprovalTierPreferenceForTest } from '../../session/interaction-policy-state.js';
+import { closeXopcDatabase, openXopcDatabase } from '../../../storage/sqlite/connection.js';
+import { resolveExternalPermissionMode } from '../permission-mode.js';
+
+let root: string | undefined;
+
+afterEach(() => {
+  resetApprovalTierPreferenceForTest();
+  closeXopcDatabase();
+  if (root) {
+    rmSync(root, { force: true, recursive: true });
+    root = undefined;
+  }
+});
+
+describe('resolveExternalPermissionMode', () => {
+  it('follows the effective auto approval tier instead of silently falling back to full_access', () => {
+    root = mkdtempSync(join(tmpdir(), 'xopc-ext-perm-'));
+    openXopcDatabase({ path: join(root, 'xopc.db') });
+
+    const convId = 'conv-default-auto';
+    const policy = getSessionInteractionPolicy(convId);
+    expect(policy.approvalTier).toBe('auto');
+
+    expect(
+      resolveExternalPermissionMode({
+        conversationId: convId,
+        sessionPolicy: policy,
+        execution: { permissionMode: 'full_access' },
+      }),
+    ).toBe('auto_edit');
+
+    expect(
+      resolveExternalPermissionMode({
+        conversationId: convId,
+        sessionPolicy: policy,
+        execution: {},
+      }),
+    ).toBe('auto_edit');
+  });
+
+  it('preserves a stricter per-agent permissionMode ceiling until the session explicitly overrides approvalTier', () => {
+    root = mkdtempSync(join(tmpdir(), 'xopc-ext-perm-ceiling-'));
+    openXopcDatabase({ path: join(root, 'xopc.db') });
+
+    const convId = 'conv-agent-ask';
+    const defaultPolicy = getSessionInteractionPolicy(convId);
+
+    // Agent explicitly configured as `ask` stays `ask` under implicit `auto`.
+    expect(
+      resolveExternalPermissionMode({
+        conversationId: convId,
+        sessionPolicy: defaultPolicy,
+        execution: { permissionMode: 'ask' },
+      }),
+    ).toBe('ask');
+
+    // Explicit per-session `full` override takes precedence.
+    const explicitFull = setSessionInteractionPolicy(
+      convId,
+      { mode: 'default', access: 'configured', approvalTier: 'full' },
+      { updateDefaultTier: false },
+    );
+    expect(
+      resolveExternalPermissionMode({
+        conversationId: convId,
+        sessionPolicy: explicitFull,
+        execution: { permissionMode: 'ask' },
+      }),
+    ).toBe('full_access');
+  });
+
+  it('always tightens to ask in plan or read-only mode regardless of approvalTier or agent config', () => {
+    root = mkdtempSync(join(tmpdir(), 'xopc-ext-perm-plan-'));
+    openXopcDatabase({ path: join(root, 'xopc.db') });
+
+    const convId = 'conv-plan';
+    const planPolicy = setSessionInteractionPolicy(
+      convId,
+      { mode: 'plan', access: 'read-only', approvalTier: 'full' },
+      { updateDefaultTier: false },
+    );
+
+    expect(
+      resolveExternalPermissionMode({
+        conversationId: convId,
+        sessionPolicy: planPolicy,
+        execution: { permissionMode: 'full_access' },
+      }),
+    ).toBe('ask');
+  });
+
+  it('honors global last-selected approval tier for new sessions while respecting stricter agent ceilings', () => {
+    root = mkdtempSync(join(tmpdir(), 'xopc-ext-perm-global-'));
+    openXopcDatabase({ path: join(root, 'xopc.db') });
+
+    setLastSelectedApprovalTier('full');
+    const policy = getSessionInteractionPolicy('conv-new-global-full');
+
+    expect(
+      resolveExternalPermissionMode({
+        conversationId: 'conv-new-global-full',
+        sessionPolicy: policy,
+        execution: { permissionMode: 'full_access' },
+      }),
+    ).toBe('full_access');
+
+    expect(
+      resolveExternalPermissionMode({
+        conversationId: 'conv-new-global-full',
+        sessionPolicy: policy,
+        execution: { permissionMode: 'auto_edit' },
+      }),
+    ).toBe('auto_edit');
+  });
+});

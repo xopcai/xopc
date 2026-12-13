@@ -35,11 +35,16 @@ export type {
 } from './types.js';
 export {
   approvalSignatureForRequest,
+  buildExternalRememberScope,
   clearExternalSessionApprovals,
   isDangerousExternalCommand,
   isExternalApprovalRemembered,
   rememberExternalSessionApproval,
 } from './approval-memory.js';
+export {
+  mapApprovalTierToExternalPermissionMode,
+  resolveExternalPermissionMode,
+} from './permission-mode.js';
 export {
   cancelExternalInteractionsForConversation,
   canAccessExternalInteraction,

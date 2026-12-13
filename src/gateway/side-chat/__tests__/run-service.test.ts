@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
 import { getExternalAgentDriver } from '../../../agent/external/index.js';
+import { setSessionInteractionPolicy } from '../../../agent/session/interaction-policy.js';
 import type { AgentService } from '../../../agent/service.js';
 import type { GatewayAgentRunner } from '../../service/agent-runner.js';
 import type { SessionMetadata } from '../../../session/types.js';
@@ -242,6 +243,7 @@ describe('SideChatRunService', () => {
       expect(runTurnSpy).toHaveBeenCalledTimes(1);
       const firstCall = runTurnSpy.mock.calls[0]![0];
       expect(firstCall.agentId).toBe('agy-1');
+      expect(firstCall.permissionMode).toBe('auto_edit');
       expect(firstCall.existingBinding).toBeUndefined();
       expect(firstCall.content).toContain('<side_chat_context>');
       expect(firstCall.content).toContain('parent');
@@ -250,11 +252,18 @@ describe('SideChatRunService', () => {
         'run_start', 'user_message', 'assistant_message_start', 'assistant_delta', 'assistant_message_end', 'run_end',
       ]));
 
+      setSessionInteractionPolicy(
+        ctx.sideChat.parentConversationId,
+        { mode: 'default', access: 'configured', approvalTier: 'ask' },
+        { updateDefaultTier: false },
+      );
+
       const second = ctx.service.submit(ctx.sideChat.id, 'tab-1', { content: 'follow up' });
       await vi.waitFor(() => expect(ctx.completed).toContain(`run:${second.runId}`));
 
       expect(runTurnSpy).toHaveBeenCalledTimes(2);
       const secondCall = runTurnSpy.mock.calls[1]![0];
+      expect(secondCall.permissionMode).toBe('ask');
       expect(secondCall.existingBinding?.nativeSessionId).toBe('native-agy-1');
       expect(secondCall.content).toBe('follow up');
       expect(ctx.manager.getMessages(ctx.sideChat.id, 'tab-1')).toHaveLength(4);
